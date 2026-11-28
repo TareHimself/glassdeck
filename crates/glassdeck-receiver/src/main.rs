@@ -134,7 +134,7 @@ fn main() -> Result<()> {
         })?;
     }
     let folders = Folders { packages: cli.packages.clone() };
-    let config = widgets::Config { packages: cli.packages.clone(), state: cli.state.clone(), font };
+    let config = widgets::Config { packages: cli.packages.clone(), state: cli.state.clone(), font, drawing: compositor.widget_drawing() };
     let upstream = Arc::new(Upstream::default());
     let widgets = widgets::start(config, Arc::clone(&tiles), Arc::clone(&upstream))?;
     let listener = TcpListener::bind(cli.listen).with_context(|| format!("listening on {}", cli.listen))?;

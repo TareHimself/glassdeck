@@ -13,6 +13,9 @@ use resvg::usvg;
 
 use crate::text::{self, Fit, Scrolls};
 
+mod scene;
+pub use scene::{Bitmap, SceneCache, Shape, scene};
+
 /// Text keeps the key labels' shadow, so it reads over any wallpaper or effect.
 const SHADOW_OFFSET: f32 = 2.0;
 const SHADOW_ALPHA: u8 = 170;
@@ -317,6 +320,16 @@ pub fn render(
         }
     }
     Ok(pixmap)
+}
+
+/// `commands` drawn both ways, for checking a GPU against the rasteriser: the rasteriser's tile as
+/// premultiplied ARGB, and the scene a GPU draws. They use only the built-in font and no resources.
+pub fn rasterised_and_scene(commands: &[Command], size: (u32, u32), font: &Font) -> Result<(Vec<u32>, Vec<Shape>)> {
+    let no_assets = |resource: &ResourceRef| -> Result<Option<Vec<u8>>> { bail!("these commands have no {resource}") };
+    let now = Instant::now();
+    let tile = render(commands, size, font, &mut ResourceCache::new(), &no_assets, &mut Scrolls::default(), now)?;
+    let shapes = scene(commands, font, &mut ResourceCache::new(), &mut SceneCache::default(), &no_assets, &mut Scrolls::default(), now)?;
+    Ok((to_argb(&tile), shapes))
 }
 
 /// The tile as premultiplied ARGB words, the key layer's format.

@@ -19,7 +19,7 @@ use glassdeck_luau::options::read_values;
 use glassdeck_luau::placement::{PlacedWidget, Placement};
 use glassdeck_luau::{LiveName, PackageResources, Print};
 use glassdeck_package::{Package, QualifiedId, pack_folder};
-use glassdeck_widget::{Installed, Instance, LiveCache};
+use glassdeck_widget::{Drawing, Installed, Instance, LiveCache};
 use serde::Serialize;
 use specta::Type;
 use tauri::AppHandle;
@@ -251,7 +251,7 @@ pub(crate) fn step(cx: &Session, r: &mut Running) -> Drawn {
     let frame_dt = r.instance.wants_frame().then(|| r.last_frame.map_or(FRAME, |at| now - at));
     r.last_frame = frame_dt.map(|_| now);
     r.instance.tick(now, frame_dt);
-    let tile = r.instance.draw(&cx.font, &r.live);
+    let tile = r.instance.draw(&cx.font, &r.live, Drawing::Cpu);
     if let Some(error) = r.instance.error() {
         if r.reported.as_deref() == Some(error) {
             return Drawn::Nothing;
@@ -261,9 +261,9 @@ pub(crate) fn step(cx: &Session, r: &mut Running) -> Drawn {
         (cx.out)(PreviewChange::Failed { error: crate::script_errors::located(error) });
         return Drawn::Stopped;
     }
-    let Some(tile) = tile else { return Drawn::Nothing };
+    let Some(glassdeck_widget::Drawn::Pixels(pixels)) = tile else { return Drawn::Nothing };
     let Placement { w, h, .. } = r.instance.placement;
-    match png_of(&tile.pixels, w, h) {
+    match png_of(&pixels, w, h) {
         Ok(png) => Drawn::Frame { width: w, height: h, png },
         Err(e) => {
             cx.log(LogSource::Keyboard, LogLevel::Error, format!("encoding a frame: {e:#}"));

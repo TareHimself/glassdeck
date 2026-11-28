@@ -8,6 +8,7 @@ mod scanout;
 mod canvas;
 mod usb_link;
 mod web;
+mod widget_painter;
 
 use std::sync::OnceLock;
 

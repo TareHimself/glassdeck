@@ -11,6 +11,7 @@ use super::decode::Picture;
 use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
 use crate::widgets::Tile;
+use glassdeck_widget::{Drawing, Drawn};
 
 const UNTHROTTLED: usize = 0;
 /// How often the idle preview window handles its events.
@@ -61,6 +62,7 @@ impl Compositor {
     /// Keeps the latest tile per spot and blends them over every picture, like the keyboard's key layer.
     pub fn show_tiles(&mut self, tiles: Vec<Tile>) -> Result<()> {
         for tile in tiles {
+            anyhow::ensure!(matches!(tile.content, Drawn::Pixels(_)), "this compositor draws widgets as pixels, not scenes");
             self.widgets.retain(|t| !overlaps(t, &tile));
             self.widgets.push(tile);
         }
@@ -104,6 +106,11 @@ impl Compositor {
         super::Registrar
     }
 
+    /// Widgets come as pixels: this window has no GPU drawing.
+    pub fn widget_drawing(&self) -> Drawing {
+        Drawing::Cpu
+    }
+
     pub fn is_open(&self) -> bool {
         self.window.is_open() && !self.window.is_key_down(Key::Escape)
     }
@@ -119,7 +126,8 @@ fn overlaps(a: &Tile, b: &Tile) -> bool {
 
 /// Premultiplied source over an opaque frame; tiles past the frame's edge are cut off.
 fn composite_tile(tile: &Tile, frame: &mut [u32], width: usize, height: usize) {
-    for (row, pixels) in tile.pixels.chunks_exact(tile.w as usize).enumerate() {
+    let Drawn::Pixels(tile_pixels) = &tile.content else { return };
+    for (row, pixels) in tile_pixels.chunks_exact(tile.w as usize).enumerate() {
         let y = tile.y as usize + row;
         if y >= height {
             break;

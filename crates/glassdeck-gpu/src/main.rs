@@ -4,8 +4,6 @@
 
 #[cfg(target_os = "linux")]
 mod compositor;
-#[cfg(target_os = "linux")]
-mod gpu;
 
 use clap::Parser;
 
@@ -91,7 +89,7 @@ mod linux {
     use super::{Cli, PanelRotation};
     use crate::compositor::{Compositor, Received};
     use glassdeck_gpu::turn::Turn;
-    use crate::gpu::{Gpu, Target};
+    use glassdeck_gpu::gpu::{BufferFormat, Gpu, Target};
     use glassdeck_gpu::program::CanvasProgram as Canvas;
 
     /// One on screen, one waiting for the flip, one being drawn.
@@ -113,7 +111,7 @@ mod linux {
         let mut canvas = Canvas::new(&gpu.gl, files, None)?;
         let (scale, fps) = (canvas.canvas.scale, canvas.canvas.frame_rate);
         let size = glassdeck_gpu::program::render_size(scale);
-        let targets = (0..BUFFERS).map(|_| gpu.target(size.0, size.1)).collect::<Result<Vec<_>>>()?;
+        let targets = (0..BUFFERS).map(|_| gpu.target(size.0, size.1, BufferFormat::Xrgb8888)).collect::<Result<Vec<_>>>()?;
         println!("glassdeck-gpu: {} at {}x{}, modifier {:#x}", gpu.renderer_name(), size.0, size.1, targets[0].layout.modifier);
         if let Some(path) = &cli.snapshot {
             return snapshot(&gpu, &targets[0], &mut canvas, path);
@@ -197,7 +195,7 @@ mod linux {
     fn show_image(gpu: &Gpu, compositor: &Compositor, path: &std::path::Path, rotation: PanelRotation) -> Result<()> {
         use glassdeck_gpu::image::{ImageProgram, Picture};
         let picture = Picture::read(&Package::open(path)?).with_context(|| format!("opening the image {}", path.display()))?;
-        let target = gpu.target(picture.width, picture.height)?;
+        let target = gpu.target(picture.width, picture.height, BufferFormat::Xrgb8888)?;
         let turn = turn(gpu, size_of(&target), rotation)?;
         let into = turn.as_ref().map_or(target.framebuffer, Turn::framebuffer);
         ImageProgram::new(&gpu.gl, &picture)?.draw(&gpu.gl, into, size_of(&target));

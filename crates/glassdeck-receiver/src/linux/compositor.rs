@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::ptr::NonNull;
 use std::sync::Arc;
@@ -27,12 +27,15 @@ use rustix::io::Errno;
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 use rustix::time::{ClockId, clock_gettime};
 
+use super::widget_painter::{Done, Rect, WidgetPainter};
 use super::{Doorbell, Picture};
 use super::mpp::{Color, Encoding, Range};
 use super::scanout::{Effect, Event, Scanout, Update, step};
 use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
-use crate::widgets::Tile;
+use crate::widgets::{Layer, Tile};
+use glassdeck_widget::{Drawing, Drawn};
+use glassdeck_luau::placement::WidgetArea;
 
 const CARD: &str = "/dev/dri/card0";
 /// The keyboard's panel; a monitor offering this mode shows exactly what the keyboard would.
@@ -125,18 +128,19 @@ impl KeyLayer {
     fn write(&mut self, tiles: Vec<Tile>) -> Result<()> {
         let height = self.mirror.len() as u32 / self.width;
         for tile in tiles {
+            let Drawn::Pixels(pixels) = tile.content else { bail!("a scene can't go on the key layer, only pixels") };
             let region = Region { x: tile.x, y: tile.y, w: tile.w, h: tile.h };
             ensure!(
-                region.x + region.w <= self.width && region.y + region.h <= height && tile.pixels.len() == (region.w * region.h) as usize,
+                region.x + region.w <= self.width && region.y + region.h <= height && pixels.len() == (region.w * region.h) as usize,
                 "a widget tile at {region:?} doesn't fit the {}x{height} key layer",
                 self.width
             );
             let (region, pixels) = if self.turned {
                 // A half turn of a tile is its pixels in reverse, at the mirrored position.
                 let turned = Region { x: self.width - region.x - region.w, y: height - region.y - region.h, ..region };
-                (turned, tile.pixels.iter().rev().copied().collect())
+                (turned, pixels.iter().rev().copied().collect())
             } else {
-                (region, tile.pixels)
+                (region, pixels)
             };
             for (row, pixels) in pixels.chunks_exact(region.w as usize).enumerate() {
                 let at = (region.y as usize + row) * self.width as usize + region.x as usize;
@@ -167,6 +171,47 @@ impl KeyLayer {
     }
 }
 
+/// The widget area of the key layer, drawn by the GPU; tiles arrive in panel coordinates.
+struct GpuWidgets {
+    painter: WidgetPainter,
+    area: WidgetArea,
+    /// The label plane's IN_FENCE_FD, so a commit can wait for the GPU instead of this thread
+    in_fence: Option<property::Handle>,
+}
+
+impl GpuWidgets {
+    fn open(card: &Card, plane: plane::Handle, surfaces: &[Surface; 2], screen: (u32, u32), turned: bool) -> Result<Self> {
+        let area = WidgetArea::of_panel();
+        let (w, h) = (area.size.w, area.size.h);
+        let rect = if turned {
+            Rect { x: screen.0 - area.x - w, y: screen.1 - area.y - h, w, h }
+        } else {
+            Rect { x: area.x, y: area.y, w, h }
+        };
+        let export = |surface: &Surface| -> Result<(OwnedFd, BufferLayout)> {
+            let flags = (OFlags::CLOEXEC | OFlags::RDWR).bits();
+            let fd = card.buffer_to_prime_fd(surface._buffer.handle(), flags).context("sharing a key layer buffer with the GPU")?;
+            let layout = BufferLayout {
+                width: screen.0,
+                height: screen.1,
+                fourcc: DrmFourcc::Argb8888 as u32,
+                stride: surface._buffer.pitch(),
+                offset: 0,
+                modifier: LINEAR,
+            };
+            Ok((fd, layout))
+        };
+        let painter = WidgetPainter::new([export(&surfaces[0])?, export(&surfaces[1])?], rect, turned)?;
+        let in_fence = property_handle(card, plane, "IN_FENCE_FD").ok();
+        Ok(Self { painter, area, in_fence })
+    }
+
+    fn write(&mut self, tile: Tile) -> Result<()> {
+        ensure!(tile.x >= self.area.x && tile.y >= self.area.y, "a widget tile at ({}, {}) is outside the widget area", tile.x, tile.y);
+        self.painter.write(tile.x - self.area.x, tile.y - self.area.y, tile.w, tile.h, tile.content)
+    }
+}
+
 /// The video plane's properties, for atomic commits.
 #[derive(Clone)]
 struct VideoPlane {
@@ -194,6 +239,8 @@ pub struct Compositor {
     framebuffers: HashMap<u64, framebuffer::Handle>,
     outcomes: Vec<Outcome>,
     keys: KeyLayer,
+    /// `None` when the GPU can't draw into the key layer; widgets are then written there by the CPU
+    widgets: Option<GpuWidgets>,
     doorbell: Arc<Doorbell>,
     rotation: PanelRotation,
 }
@@ -252,6 +299,16 @@ impl Compositor {
             image.reverse();
         }
         let buffers = [Surface::new(&card, size, &image)?, Surface::new(&card, size, &image)?];
+        let widgets = match GpuWidgets::open(&card, label_plane, &buffers, size, turned) {
+            Ok(widgets) => {
+                println!("Widgets: drawn by the GPU{}", if widgets.in_fence.is_some() { ", fenced" } else { "" });
+                Some(widgets)
+            }
+            Err(e) => {
+                eprintln!("error: widgets are drawn by the CPU: {e:#}");
+                None
+            }
+        };
         card.set_crtc(crtc, Some(buffers[0].fb), (0, 0), &[connector.handle()], Some(mode))
             .context("setting the display mode")?;
         let keys = KeyLayer {
@@ -277,6 +334,7 @@ impl Compositor {
             framebuffers: HashMap::new(),
             outcomes: Vec::new(),
             keys,
+            widgets,
             doorbell: Arc::new(Doorbell::new()?),
             rotation,
         })
@@ -288,9 +346,16 @@ impl Compositor {
         self.apply(Event::Submitted(token), 0)
     }
 
-    /// Puts widget tiles on the key layer at the next commit.
+    /// Puts label and widget tiles on the key layer at the next commit.
     pub fn show_tiles(&mut self, tiles: Vec<Tile>) -> Result<()> {
-        self.keys.write(tiles)?;
+        let mut by_cpu = Vec::new();
+        for tile in tiles {
+            match (&mut self.widgets, tile.layer) {
+                (Some(widgets), Layer::Widgets) => widgets.write(tile)?,
+                _ => by_cpu.push(tile),
+            }
+        }
+        self.keys.write(by_cpu)?;
         self.apply(Event::KeysChanged, 0)
     }
 
@@ -336,17 +401,30 @@ impl Compositor {
     }
 
     fn commit(&mut self, update: Update) -> Result<()> {
+        // The GPU's fence stays open until the commit has taken it
+        let mut waiting_on: Option<OwnedFd> = None;
         let mut request = match update.video() {
             Some(token) => self.video_request(token)?,
             None => AtomicModeReq::new(),
         };
         if update.keys() {
+            let back = 1 - self.keys.front;
             let fb = self.keys.prepare_back();
+            if let Some(widgets) = &mut self.widgets
+                && let Done::After(fence) = widgets.painter.draw(back, widgets.in_fence.is_some())?
+                && let Some(in_fence) = widgets.in_fence
+            {
+                request.add_property(self.keys.plane, in_fence, Value::SignedRange(fence.as_raw_fd() as i64));
+                waiting_on = Some(fence);
+            }
             request.add_property(self.keys.plane, self.keys.fb_id, Value::Framebuffer(Some(fb)));
         }
-        self.card
+        let committed = self
+            .card
             .atomic_commit(AtomicCommitFlags::NONBLOCK | AtomicCommitFlags::PAGE_FLIP_EVENT, request)
-            .context("committing to the display")
+            .context("committing to the display");
+        drop(waiting_on);
+        committed
     }
 
     fn video_request(&mut self, token: u64) -> Result<AtomicModeReq> {
@@ -393,6 +471,11 @@ impl Compositor {
         }
         self.doorbell.answer();
         Ok(())
+    }
+
+    /// Whether widgets should come as scenes, for the GPU, or as pixels.
+    pub fn widget_drawing(&self) -> Drawing {
+        if self.widgets.is_some() { Drawing::Gpu } else { Drawing::Cpu }
     }
 
     pub fn is_open(&self) -> bool {

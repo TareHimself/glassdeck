@@ -1,6 +1,7 @@
 use fontdue::Font;
 
-use crate::widgets::Tile;
+use crate::widgets::{Layer, Tile};
+use glassdeck_widget::Drawn;
 use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Variant};
 
 use glassdeck_layout::keymap::Keymap;
@@ -96,7 +97,7 @@ impl Overlay {
                     let dst = &mut pixels[p.index as usize];
                     *dst = over_premultiplied(*dst, p.color, p.alpha);
                 }
-                Tile { x: cap.x as u32, y: cap.y as u32, w: w as u32, h: h as u32, pixels }
+                Tile { layer: Layer::Labels, x: cap.x as u32, y: cap.y as u32, w: w as u32, h: h as u32, content: Drawn::Pixels(pixels) }
             })
             .collect()
     }

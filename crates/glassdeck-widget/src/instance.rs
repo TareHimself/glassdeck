@@ -15,7 +15,7 @@ use glassdeck_package::{Package, ResourceKind};
 use mlua::{Function, Table, Value};
 
 use crate::Installed;
-use crate::draw::{self, Align, Area, Color, Command, Measure, Measurer, ResourceCache};
+use crate::draw::{self, Align, Area, Color, Command, Measure, Measurer, ResourceCache, SceneCache, Shape};
 use crate::text::{Fit, Overflow, Scrolls};
 use crate::live::LiveCache;
 use crate::ui::Ui;
@@ -40,7 +40,7 @@ struct DrawTimes {
 
 impl DrawTimes {
     /// Counts a draw, and gives the line to log once `DRAW_REPORT_EVERY` has passed, starting over.
-    fn record(&mut self, label: &str, luau: Duration, raster: Duration, now: Instant) -> Option<String> {
+    fn record(&mut self, label: &str, drawing: Drawing, luau: Duration, raster: Duration, now: Instant) -> Option<String> {
         let since = *self.since.get_or_insert(now);
         self.draws += 1;
         self.luau += luau;
@@ -52,10 +52,11 @@ impl DrawTimes {
         }
         let n = f64::from(self.draws);
         let line = format!(
-            "{label}: {:.1} draws/s, {:.2} ms Luau + {:.2} ms rasterising each, worst {:.2} ms, {:.1}% of a core",
+            "{label}: {:.1} draws/s, {:.2} ms Luau + {:.2} ms {} each, worst {:.2} ms, {:.1}% of a core",
             n / window.as_secs_f64(),
             ms(self.luau) / n,
             ms(self.raster) / n,
+            drawing.doing(),
             ms(self.worst),
             100.0 * (self.luau + self.raster).as_secs_f64() / window.as_secs_f64()
         );
@@ -71,6 +72,7 @@ pub struct Instance {
     pub installed: Installed,
     run: Run,
     images: ResourceCache,
+    scene_cache: SceneCache,
     /// What the last `on_draw` drew, redrawn without running it while text scrolls.
     drawn: Vec<Command>,
     scrolls: Scrolls,
@@ -105,8 +107,26 @@ struct Live {
     vm: Vm,
 }
 
-pub struct DrawnTile {
-    pub pixels: Vec<u32>,
+/// Who turns a widget's drawing into pixels: this process's CPU, or a GPU that takes scenes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drawing {
+    Cpu,
+    Gpu,
+}
+
+impl Drawing {
+    fn doing(self) -> &'static str {
+        match self {
+            Self::Cpu => "rasterising",
+            Self::Gpu => "making the scene",
+        }
+    }
+}
+
+/// A widget's new look: premultiplied ARGB pixels, or a scene for the GPU, in the widget's own pixels.
+pub enum Drawn {
+    Pixels(Vec<u32>),
+    Scene(Vec<Shape>),
 }
 
 impl Instance {
@@ -126,6 +146,7 @@ impl Instance {
             installed,
             run,
             images: ResourceCache::new(),
+            scene_cache: SceneCache::default(),
             drawn: Vec::new(),
             scrolls: Scrolls::default(),
             scrolling: false,
@@ -166,6 +187,7 @@ impl Instance {
     pub fn live_changed(&mut self, names: &[LiveName]) {
         for name in names {
             self.images.forget(&ResourceRef::Live(name.clone()));
+            self.scene_cache.forget(&ResourceRef::Live(name.clone()));
         }
         self.with_live(|live| {
             live.ui.request_redraw();
@@ -252,8 +274,8 @@ impl Instance {
         matches!(&self.run, Run::Running(live) if live.ui.wants_frame() || self.scrolling)
     }
 
-    /// The instance's new pixels, if anything asked for a redraw.
-    pub fn draw(&mut self, font: &Font, resources: &LiveCache) -> Option<DrawnTile> {
+    /// The instance's new look, if anything asked for a redraw. An error always comes as pixels.
+    pub fn draw(&mut self, font: &Font, resources: &LiveCache, drawing: Drawing) -> Option<Drawn> {
         let size = (self.placement.w, self.placement.h);
         let now = Instant::now();
         let pan_due = self.scrolling && self.last_scroll_frame.is_none_or(|at| now.saturating_duration_since(at) >= SCROLL_FRAME);
@@ -274,29 +296,32 @@ impl Instance {
             };
             let result = commands.map(|commands| self.drawn = commands).and_then(|()| {
                 let listed = started.elapsed();
-                let tile = draw::render(&self.drawn, size, font, &mut self.images, &read, &mut self.scrolls, now)?;
+                let drawn = match drawing {
+                    Drawing::Cpu => Drawn::Pixels(draw::to_argb(&draw::render(&self.drawn, size, font, &mut self.images, &read, &mut self.scrolls, now)?)),
+                    Drawing::Gpu => Drawn::Scene(draw::scene(&self.drawn, font, &mut self.images, &mut self.scene_cache, &read, &mut self.scrolls, now)?),
+                };
                 self.scrolling = self.scrolls.finish_render();
                 self.last_scroll_frame = Some(now);
-                Ok((tile, listed))
+                Ok((drawn, listed))
             });
             match result {
-                Ok((tile, listed)) => {
-                    let pixels = draw::to_argb(&tile);
+                Ok((drawn, listed)) => {
                     let total = started.elapsed();
-                    if let Some(line) = self.times.record(&self.label, listed, total - listed, Instant::now()) {
+                    if let Some(line) = self.times.record(&self.label, drawing, listed, total - listed, Instant::now()) {
                         println!("{line}");
                     }
                     if !self.measured {
                         self.measured = true;
                         let memory_kb = live.vm.used_memory() / 1024;
                         println!(
-                            "{}: first draw {:.2} ms in Luau + {:.2} ms rasterising, VM {memory_kb} KB",
+                            "{}: first draw {:.2} ms in Luau + {:.2} ms {}, VM {memory_kb} KB",
                             self.label,
                             ms(listed),
-                            ms(total - listed)
+                            ms(total - listed),
+                            drawing.doing()
                         );
                     }
-                    return Some(DrawnTile { pixels });
+                    return Some(drawn);
                 }
                 Err(e) => {
                     self.run = failed(&self.label, e);
@@ -405,7 +430,7 @@ fn failed(label: &str, error: anyhow::Error) -> Run {
     Run::Failed(format!("{error:#}"))
 }
 
-fn error_tile(module: &str, message: &str, (w, h): (u32, u32), font: &Font) -> DrawnTile {
+fn error_tile(module: &str, message: &str, (w, h): (u32, u32), font: &Font) -> Drawn {
     let color = |hex: &str| Color::parse(hex).expect("error tile colors are valid");
     let (w, h) = (w as f32, h as f32);
     let mut commands = vec![
@@ -439,7 +464,7 @@ fn error_tile(module: &str, message: &str, (w, h): (u32, u32), font: &Font) -> D
     let no_assets = |resource: &ResourceRef| -> Result<Option<Vec<u8>>> { anyhow::bail!("the error tile has no {resource}") };
     let tile = draw::render(&commands, (w as u32, h as u32), font, &mut ResourceCache::new(), &no_assets, &mut Scrolls::default(), Instant::now())
         .expect("the error tile draws");
-    DrawnTile { pixels: draw::to_argb(&tile) }
+    Drawn::Pixels(draw::to_argb(&tile))
 }
 
 fn ms(duration: Duration) -> f64 {
@@ -497,8 +522,15 @@ mod tests {
         crate::load_font(None).unwrap()
     }
 
-    fn opaque_pixels(tile: &DrawnTile) -> usize {
-        tile.pixels.iter().filter(|p| *p >> 24 == 0xFF).count()
+    fn pixels(drawn: &Drawn) -> &[u32] {
+        match drawn {
+            Drawn::Pixels(pixels) => pixels,
+            Drawn::Scene(_) => panic!("drawn on the CPU, so pixels"),
+        }
+    }
+
+    fn opaque_pixels(tile: &Drawn) -> usize {
+        pixels(tile).iter().filter(|p| *p >> 24 == 0xFF).count()
     }
 
     #[test]
@@ -510,12 +542,12 @@ mod tests {
         "##;
         let (_scratch, installed) = module("draws", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        let first = instance.draw(&font(), &LiveCache::default()).expect("the first draw");
+        let first = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
         assert_eq!(opaque_pixels(&first), 32 * 32);
-        assert!(instance.draw(&font(), &LiveCache::default()).is_none());
+        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none());
 
         instance.deliver_options(&rmpv_map_n(5));
-        assert!(instance.draw(&font(), &LiveCache::default()).is_some());
+        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_some());
     }
 
     #[test]
@@ -529,7 +561,7 @@ mod tests {
         let first = Instance::start(0, &widget(), installed.clone(), None, None);
         let saved = first.unload();
         let mut second = Instance::start(0, &widget(), installed, saved, None);
-        let tile = second.draw(&font(), &LiveCache::default()).expect("the first draw");
+        let tile = second.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
         assert_eq!(opaque_pixels(&tile), 2, "count was 1, then 2 after the reload");
 
         let (_scratch, installed) = module("no-draw", "script.on_resize(function() end)");
@@ -557,7 +589,7 @@ mod tests {
         "##;
         let (_scratch, installed) = module_with("image", script, &[("keyboard/icons/dot.svg", svg.as_bytes())]);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        let tile = instance.draw(&font(), &LiveCache::default()).expect("the first draw");
+        let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
         assert!(matches!(instance.run, Run::Running(_)));
         assert_eq!(opaque_pixels(&tile), 16 * 16);
     }
@@ -571,7 +603,7 @@ mod tests {
         let noto = include_bytes!("../fonts/NotoSansJP-Bold.otf");
         let (_scratch, installed) = module_with("font", script, &[("keyboard/fonts/noto.otf", noto)]);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        let tile = instance.draw(&font(), &LiveCache::default()).expect("the first draw");
+        let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
         assert!(matches!(instance.run, Run::Running(_)));
         assert!(opaque_pixels(&tile) > 0);
     }
@@ -584,7 +616,7 @@ mod tests {
         "##;
         let (_scratch, installed) = module_with("bad-font", script, &[("keyboard/fonts/bad.ttf", b"not a font")]);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        instance.draw(&font(), &LiveCache::default()).expect("an error tile");
+        instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
         assert!(
             matches!(instance.run, Run::Failed(ref m) if m.contains("as a font")),
             "{:?}",
@@ -604,20 +636,20 @@ mod tests {
         let (_scratch, installed) = module("live", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
         let mut live = LiveCache::default();
-        assert_eq!(opaque_pixels(&instance.draw(&font(), &live).expect("the first draw")), 0);
+        assert_eq!(opaque_pixels(&instance.draw(&font(), &live, Drawing::Cpu).expect("the first draw")), 0);
 
         let cover = LiveName::parse("cover").unwrap();
         let mut green = resvg::tiny_skia::Pixmap::new(4, 4).unwrap();
         green.fill(resvg::tiny_skia::Color::from_rgba8(0, 255, 0, 255));
         live.put(cover.clone(), green.encode_png().unwrap()).unwrap();
         instance.live_changed(std::slice::from_ref(&cover));
-        let tile = instance.draw(&font(), &live).expect("a redraw for the new resource");
+        let tile = instance.draw(&font(), &live, Drawing::Cpu).expect("a redraw for the new resource");
         assert!(matches!(instance.run, Run::Running(_)));
         assert_eq!(opaque_pixels(&tile), 16 * 16);
 
         live.put(cover.clone(), Vec::new()).unwrap();
         instance.live_changed(&[cover]);
-        assert_eq!(opaque_pixels(&instance.draw(&font(), &live).expect("a redraw after removal")), 0);
+        assert_eq!(opaque_pixels(&instance.draw(&font(), &live, Drawing::Cpu).expect("a redraw after removal")), 0);
     }
 
     #[test]
@@ -625,9 +657,9 @@ mod tests {
         let script = "script.on_draw(function() while true do end end)";
         let (_scratch, installed) = module("endless", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        let tile = instance.draw(&font(), &LiveCache::default()).expect("an error tile");
-        assert!(tile.pixels.iter().any(|p| *p != 0));
-        assert!(instance.draw(&font(), &LiveCache::default()).is_none());
+        let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
+        assert!(pixels(&tile).iter().any(|p| *p != 0));
+        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none());
         assert!(matches!(instance.run, Run::Failed(ref m) if m.contains("took longer than")));
     }
 
@@ -646,9 +678,9 @@ mod tests {
                 let installed = Installed { package: Rc::clone(&package), modified };
                 let placed = PlacedWidget { placement: Placement { x: 0, y: 0, w, h }, ..widget() };
                 let mut instance = Instance::start(0, &placed, installed, None, None);
-                let tile = instance.draw(&font(), &LiveCache::default()).expect("a first draw");
+                let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("a first draw");
                 assert!(instance.error().is_none(), "{name} at {w}x{h}: {:?}", instance.error());
-                assert!(tile.pixels.iter().any(|p| *p >> 24 != 0), "{name} at {w}x{h} drew nothing");
+                assert!(pixels(&tile).iter().any(|p| *p >> 24 != 0), "{name} at {w}x{h} drew nothing");
                 if let Some(shots) = std::env::var_os("GLASSDECK_WIDGET_SHOTS") {
                     save_png(&tile, (w, h), &PathBuf::from(shots).join(format!("{name}-{w}x{h}.png")));
                 }
@@ -656,9 +688,9 @@ mod tests {
         }
     }
 
-    fn save_png(tile: &DrawnTile, (w, h): (u32, u32), path: &std::path::Path) {
+    fn save_png(tile: &Drawn, (w, h): (u32, u32), path: &std::path::Path) {
         let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h).unwrap();
-        for (out, argb) in pixmap.pixels_mut().iter_mut().zip(&tile.pixels) {
+        for (out, argb) in pixmap.pixels_mut().iter_mut().zip(pixels(tile)) {
             let [b, g, r, _] = argb.to_le_bytes();
             *out = resvg::tiny_skia::PremultipliedColorU8::from_rgba(r, g, b, 255).unwrap();
         }
@@ -674,7 +706,7 @@ mod tests {
         "#;
         let (_scratch, installed) = module("outside", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        instance.draw(&font(), &LiveCache::default());
+        instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
         instance.deliver_options(&rmpv_map_n(1));
         assert!(matches!(instance.run, Run::Failed(ref m) if m.contains("only works inside script.on_draw")));
     }
@@ -684,7 +716,7 @@ mod tests {
         let script = "script.on_draw(function(ui) ui:text('hi', { colour = '#fff' }) end)";
         let (_scratch, installed) = module("typo", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        instance.draw(&font(), &LiveCache::default());
+        instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
         assert!(matches!(instance.run, Run::Failed(ref m) if m.contains("unknown option colour")));
     }
 
@@ -701,12 +733,12 @@ mod tests {
         "#;
         let (_scratch, installed) = module("frames", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        instance.draw(&font(), &LiveCache::default());
+        instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
         let now = Instant::now();
         for expected in [true, true, false] {
             assert_eq!(instance.wants_frame(), expected);
             instance.tick(now, Some(Duration::from_millis(16)));
-            assert_eq!(instance.draw(&font(), &LiveCache::default()).is_some(), expected);
+            assert_eq!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_some(), expected);
         }
     }
 
@@ -716,7 +748,7 @@ mod tests {
             let script = format!("script.on_draw(function(ui) ui:text({title:?}, {{ w = 64, overflow = 'scroll' }}) end)");
             let (_scratch, installed) = module("scroll", &script);
             let mut instance = Instance::start(0, &widget(), installed, None, None);
-            assert!(instance.draw(&font(), &LiveCache::default()).is_some());
+            assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_some());
             assert_eq!(instance.wants_frame(), scrolls, "{title}");
         }
     }
@@ -732,7 +764,7 @@ mod tests {
             let script = format!("script.on_draw(function(ui) ui:text('x', {options}) end)");
             let (_scratch, installed) = module("text-options", &script);
             let mut instance = Instance::start(0, &widget(), installed, None, None);
-            instance.draw(&font(), &LiveCache::default());
+            instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
             assert!(instance.error().is_some_and(|e| e.contains(says)), "{options}: {:?}", instance.error());
         }
     }
@@ -748,7 +780,7 @@ script.on_draw(function() error('boom') end)";
         let mut instance = Instance::start(0, &widget(), installed, None, Some(print));
         assert_eq!(*printed.borrow(), ["hello	2	true"]);
         assert_eq!(instance.error(), None);
-        instance.draw(&font(), &LiveCache::default());
+        instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
         assert!(instance.error().is_some_and(|e| e.contains("boom")));
     }
 
@@ -767,7 +799,7 @@ script.on_draw(function() error('boom') end)";
             let modified = fs::metadata(&out).unwrap().modified().unwrap();
             let placed = PlacedWidget { package: id, placement: Placement { x: 0, y: 0, w: 320, h: 160 } };
             let mut instance = Instance::start(0, &placed, Installed { package: Rc::new(package), modified }, None, None);
-            instance.draw(&font(), &LiveCache::default());
+            instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
             assert!(matches!(instance.run, Run::Running(_)), "{} doesn't run", folder.display());
             fs::remove_file(&out).unwrap();
             seen += 1;

@@ -1,12 +1,16 @@
 //! The canvas renderer's core, shared by glassdeck-gpu on the keyboard and the receiver's preview on
 //! the PC: the shader program, the script that drives it, the built-in gradient, and image backgrounds.
+//! On the keyboard, also the GPU itself, which the receiver uses to draw widgets.
 
+#[cfg(target_os = "linux")]
+pub mod gpu;
 pub mod image;
 #[cfg(windows)]
 pub mod offscreen;
 pub mod program;
 pub mod script;
 pub mod turn;
+pub mod widgets;
 
 /// `canvases/gradient`, packed; `the_built_in_gradient_matches_its_sources` checks it's current.
 pub const BUILT_IN: &[u8] = include_bytes!("../builtin/gradient.deck");

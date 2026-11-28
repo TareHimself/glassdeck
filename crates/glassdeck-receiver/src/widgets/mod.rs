@@ -18,7 +18,7 @@ use glassdeck_package::{Package, QualifiedId, is_package};
 use serde::{Deserialize, Serialize};
 
 use glassdeck_luau::LiveName;
-use glassdeck_widget::{Installed, Installing, Instance, LiveCache};
+use glassdeck_widget::{Drawing, Drawn, Installed, Installing, Instance, LiveCache};
 
 use glassdeck_proto::ScriptTarget;
 
@@ -29,13 +29,22 @@ use crate::upstream::Upstream;
 const RESCAN: Duration = Duration::from_secs(1);
 const FRAME: Duration = Duration::from_micros(16_667);
 
-/// New pixels for part of the panel, premultiplied ARGB, row by row.
+/// Which layer a tile goes on: the key labels, or the widgets above the keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    Labels,
+    Widgets,
+}
+
+/// New content for part of the panel: premultiplied ARGB pixels row by row, or a widget's scene for
+/// the GPU, in the tile's own pixels.
 pub struct Tile {
+    pub layer: Layer,
     pub x: u32,
     pub y: u32,
     pub w: u32,
     pub h: u32,
-    pub pixels: Vec<u32>,
+    pub content: Drawn,
 }
 
 /// Tiles waiting for the compositor. A newer tile for the same spot replaces the waiting one.
@@ -51,7 +60,7 @@ impl Tiles {
 
     pub fn put(&self, tile: Tile) {
         let mut waiting = self.waiting.lock().expect("tiles poisoned");
-        waiting.retain(|t| (t.x, t.y, t.w, t.h) != (tile.x, tile.y, tile.w, tile.h));
+        waiting.retain(|t| (t.layer, t.x, t.y, t.w, t.h) != (tile.layer, tile.x, tile.y, tile.w, tile.h));
         waiting.push(tile);
         drop(waiting);
         self.doorbell.ring();
@@ -97,6 +106,8 @@ pub struct Config {
     /// Where the keyboard keeps its own state: the widget layout, here
     pub state: PathBuf,
     pub font: Font,
+    /// Whether widgets go to the compositor as pixels or as scenes for its GPU
+    pub drawing: Drawing,
 }
 
 pub fn start(config: Config, tiles: Arc<Tiles>, upstream: Arc<Upstream>) -> Result<Sender<Input>> {
@@ -241,7 +252,9 @@ impl Host {
         if let Some(installing) = &mut self.installing {
             let size = (self.area.size.w, self.area.size.h);
             match installing.draw(size, &self.config.font) {
-                Ok(Some(pixels)) => self.tiles.put(Tile { x: self.area.x, y: self.area.y, w: size.0, h: size.1, pixels }),
+                Ok(Some(pixels)) => {
+                    self.tiles.put(Tile { layer: Layer::Widgets, x: self.area.x, y: self.area.y, w: size.0, h: size.1, content: Drawn::Pixels(pixels) })
+                }
                 Ok(None) => {}
                 Err(e) => eprintln!("error: drawing the install progress: {e:#}"),
             }
@@ -250,9 +263,9 @@ impl Host {
         let none = LiveCache::default();
         for (number, instance) in self.instances.iter_mut().enumerate() {
             let live = u16::try_from(number).ok().and_then(|n| self.live.get(&n)).unwrap_or(&none);
-            if let Some(tile) = instance.draw(&self.config.font, live) {
+            if let Some(content) = instance.draw(&self.config.font, live, self.config.drawing) {
                 let p = instance.placement;
-                self.tiles.put(Tile { x: self.area.x + p.x, y: self.area.y + p.y, w: p.w, h: p.h, pixels: tile.pixels });
+                self.tiles.put(Tile { layer: Layer::Widgets, x: self.area.x + p.x, y: self.area.y + p.y, w: p.w, h: p.h, content });
             }
         }
     }
@@ -288,7 +301,7 @@ impl Host {
 
     fn clear(&self, placement: Placement) {
         let Placement { x, y, w, h } = placement;
-        self.tiles.put(Tile { x: self.area.x + x, y: self.area.y + y, w, h, pixels: vec![0; (w * h) as usize] });
+        self.tiles.put(Tile { layer: Layer::Widgets, x: self.area.x + x, y: self.area.y + y, w, h, content: Drawn::Pixels(vec![0; (w * h) as usize]) });
     }
 
     /// Saves a new layout from the host and runs it; an unchanged one isn't written again.

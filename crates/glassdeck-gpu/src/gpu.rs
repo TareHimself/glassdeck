@@ -12,7 +12,22 @@ use glow::HasContext;
 use khronos_egl as egl;
 
 const DISPLAY_DRIVER: &str = "rockchip";
-const GBM_FORMAT_XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
+/// What a scanout buffer holds: opaque for a background, with alpha for a layer over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BufferFormat {
+    Xrgb8888,
+    Argb8888,
+}
+
+impl BufferFormat {
+    fn fourcc(self) -> u32 {
+        match self {
+            Self::Xrgb8888 => u32::from_le_bytes(*b"XR24"),
+            Self::Argb8888 => u32::from_le_bytes(*b"AR24"),
+        }
+    }
+}
+
 const GBM_BO_USE_SCANOUT: u32 = 1 << 0;
 const GBM_BO_USE_RENDERING: u32 = 1 << 2;
 const DRM_FORMAT_MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
@@ -25,7 +40,10 @@ const EGL_DMA_BUF_PLANE0_PITCH_EXT: egl::Attrib = 0x3274;
 const EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT: egl::Attrib = 0x3443;
 const EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT: egl::Attrib = 0x3444;
 
+const EGL_SYNC_NATIVE_FENCE_ANDROID: egl::Enum = 0x3144;
+
 type ImageTargetRenderbuffer = unsafe extern "C" fn(target: u32, image: *const c_void);
+type DupNativeFenceFd = unsafe extern "C" fn(display: *mut c_void, sync: *mut c_void) -> i32;
 
 /// The few libgbm calls we make.
 struct Gbm {
@@ -95,6 +113,8 @@ pub struct Gpu {
     display: egl::Display,
     pub gl: glow::Context,
     image_target_renderbuffer: ImageTargetRenderbuffer,
+    /// `None` without EGL_ANDROID_native_fence_sync
+    dup_native_fence_fd: Option<DupNativeFenceFd>,
 }
 
 /// A scanout buffer the GPU draws into.
@@ -133,7 +153,25 @@ impl Gpu {
         ensure!(!target.is_null(), "GLES lacks glEGLImageTargetRenderbufferStorageOES");
         // SAFETY: the pointer is that GL_OES_EGL_image entry point.
         let image_target_renderbuffer = unsafe { std::mem::transmute::<*const c_void, ImageTargetRenderbuffer>(target) };
-        Ok(Self { gbm, device, _card: card, egl, display, gl, image_target_renderbuffer })
+        let dup = load("eglDupNativeFenceFDANDROID");
+        // SAFETY: when present, the pointer is that EGL_ANDROID_native_fence_sync entry point.
+        let dup_native_fence_fd = (!dup.is_null()).then(|| unsafe { std::mem::transmute::<*const c_void, DupNativeFenceFd>(dup) });
+        Ok(Self { gbm, device, _card: card, egl, display, gl, image_target_renderbuffer, dup_native_fence_fd })
+    }
+
+    /// A fence that signals once the GPU has done everything asked of it so far, as a file the display
+    /// can wait on, so the CPU needn't. `None` when the driver can't make one.
+    pub fn fence(&self) -> Result<Option<OwnedFd>> {
+        let Some(dup) = self.dup_native_fence_fd else { return Ok(None) };
+        // SAFETY: the context is current; the sync is made, exported and destroyed here.
+        unsafe {
+            let sync = self.egl.create_sync(self.display, EGL_SYNC_NATIVE_FENCE_ANDROID, &[egl::ATTRIB_NONE]).context("making a GPU fence")?;
+            self.gl.flush();
+            let fd = dup(self.display.as_ptr(), sync.as_ptr());
+            self.egl.destroy_sync(self.display, sync).context("letting go of a GPU fence")?;
+            ensure!(fd >= 0, "exporting a GPU fence");
+            Ok(Some(OwnedFd::from_raw_fd(fd)))
+        }
     }
 
     pub fn renderer_name(&self) -> String {
@@ -141,10 +179,10 @@ impl Gpu {
         unsafe { self.gl.get_parameter_string(glow::RENDERER) }
     }
 
-    pub fn target(&self, width: u32, height: u32) -> Result<Target> {
+    pub fn target(&self, width: u32, height: u32, format: BufferFormat) -> Result<Target> {
         let gbm = &self.gbm;
         // SAFETY: `device` is live; GBM returns null on failure, checked below.
-        let bo = unsafe { (gbm.bo_create)(self.device, width, height, GBM_FORMAT_XRGB8888, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING) };
+        let bo = unsafe { (gbm.bo_create)(self.device, width, height, format.fourcc(), GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING) };
         ensure!(!bo.is_null(), "allocating a {width}x{height} scanout buffer");
         // SAFETY: `bo` is live; it stays allocated for the life of the process, as the buffer on screen.
         let (fd, layout) = unsafe {
@@ -161,7 +199,13 @@ impl Gpu {
         ensure!(fd >= 0, "exporting the scanout buffer");
         // SAFETY: gbm_bo_get_fd hands us a new descriptor.
         let dma_buf = unsafe { OwnedFd::from_raw_fd(fd) };
+        self.import(dma_buf, layout)
+    }
 
+    /// Draws into a buffer made elsewhere, such as a display buffer the CPU also writes to.
+    pub fn import(&self, dma_buf: OwnedFd, layout: BufferLayout) -> Result<Target> {
+        let fd = dma_buf.as_raw_fd();
+        let (width, height) = (layout.width, layout.height);
         let mut attribs = vec![
             egl::WIDTH as egl::Attrib,
             width as egl::Attrib,

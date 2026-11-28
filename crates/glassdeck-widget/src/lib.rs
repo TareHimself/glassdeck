@@ -19,7 +19,8 @@ use fontdue::{Font, FontSettings};
 use glassdeck_package::Package;
 
 pub use installing::Installing;
-pub use instance::{DrawnTile, Instance};
+pub use draw::{Align, Area, Bitmap, Color, Command, Shape, rasterised_and_scene};
+pub use instance::{Drawing, Drawn, Instance};
 pub use live::LiveCache;
 
 /// Noto Sans JP Bold (SIL Open Font License, `fonts/OFL.txt`): Latin, Cyrillic and Japanese.

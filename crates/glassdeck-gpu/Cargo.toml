@@ -11,6 +11,7 @@ glassdeck-luau.workspace = true
 glassdeck-messages.workspace = true
 glassdeck-package.workspace = true
 glassdeck-proto.workspace = true
+glassdeck-widget.workspace = true
 glow = "0.16"
 serde_json.workspace = true
 mlua = { version = "0.12.3", features = ["luau", "luau-vector4"] }
