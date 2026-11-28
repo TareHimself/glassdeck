@@ -22,9 +22,9 @@ A widget's or background's host half. `HostSide::start(sources, services)` runs 
 
 | Global | Module | What it does |
 |---|---|---|
-| `keyboard` | | `keyboard.bridge.<msg>(value)` sends to the keyboard half; `keyboard.resource(name)`; `keyboard.connected()` |
+| `keyboard` | | `keyboard.bridge.<msg>(value)` sends to the keyboard half; `keyboard.resources.<path>` and `keyboard.resource(name)`, its files; `keyboard.connected()` |
 | `script` | | `script.on_keyboard(fn(connected))`: the keyboard came or went. Not called at start; a script starts as if it's there |
-| `host` | | `host.resource(name)`: a resource that stays on the host |
+| `script` | | `script.resources.<path>` and `script.resource(name)`: this half's files, which stay on the host |
 | `live`, `image` | `api` | Live resources for the keyboard half; image fitting so the keyboard only decodes small PNGs |
 | `media` | `media` | Now playing, from Windows' media controls |
 | `audio` | `audio` | `audio.bands(n)`: loudness per band of what the speakers play (WASAPI loopback, FFT). Capture starts on first use |

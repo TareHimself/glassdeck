@@ -17,7 +17,7 @@ use base64::Engine;
 use glassdeck_host::{HostSide, Services, SharedNowPlaying, Sources, Wake};
 use glassdeck_luau::options::read_values;
 use glassdeck_luau::placement::{PlacedWidget, Placement};
-use glassdeck_luau::{LiveName, Print};
+use glassdeck_luau::{LiveName, PackageResources, Print};
 use glassdeck_package::{Package, QualifiedId, pack_folder};
 use glassdeck_widget::{Installed, Instance, LiveCache};
 use serde::Serialize;
@@ -333,12 +333,11 @@ pub(crate) fn show(
     pack_folder(&source, &deck)?;
     let package = Rc::new(Package::open(&deck)?);
     let id: QualifiedId = package.id().clone();
-    let readable = Rc::clone(&package);
     let sources = Sources {
         label: "host.luau".into(),
         options: package.options_script()?,
         host: package.host_script()?,
-        reader: Some(Rc::new(move |resource| readable.resource(resource))),
+        resources: Some(PackageResources::of(&package)),
         message_limit: None,
         print: Some(cx.printer(LogSource::Host)),
         messages: package.bridge_script()?,

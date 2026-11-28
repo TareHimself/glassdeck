@@ -4,10 +4,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
-use crate::resource::{Resource, ResourceKind, ResourceName, literal_resources};
+use crate::resource::{Resource, ResourceKind, ResourceName, ResourceTree, literal_resources};
 use crate::{
     ASSETS_FOLDER, FORMAT_VERSION, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, BRIDGE_SCRIPT, Manifest, OPTIONS_SCRIPT, Origin, Package, PackageId, PackageType, PackageWriter,
     Version, WidgetSize, source_digest,
@@ -102,6 +102,10 @@ pub fn pack_folder(folder: &Path, out: &Path) -> Result<Package> {
     let details = deck.details.clone().context("a widget's deck.json gives its sizes in details")?;
     let size: WidgetSize = serde_json::from_value(details).context("reading the widget's sizes")?;
     let resources = resource_files(&folder.join(ASSETS_FOLDER))?;
+    for kind in ResourceKind::ALL {
+        ResourceTree::of(resources.iter().filter(|(r, _)| r.kind == kind).map(|(r, _)| &r.name))
+            .with_context(|| format!("{ASSETS_FOLDER}/{}", kind.folder()))?;
+    }
     let mut scripts = Vec::new();
     for script in [KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT] {
         if let Some(source) = read_script(folder, script)? {
@@ -119,6 +123,11 @@ pub fn pack_folder(folder: &Path, out: &Path) -> Result<Package> {
         writer.add_file(&resource.entry(), path)?;
     }
     writer.finish()
+}
+
+/// A widget folder's resources, without their paths on disk.
+pub fn folder_resources(folder: &Path) -> Result<Vec<Resource>> {
+    Ok(resource_files(&folder.join(ASSETS_FOLDER))?.into_iter().map(|(resource, _)| resource).collect())
 }
 
 /// Every file under `assets/keyboard/` and `assets/host/`, each with a name a script can use.
@@ -153,12 +162,9 @@ fn collect_files(folder: &Path, prefix: &str, kind: ResourceKind, found: &mut Ve
 }
 
 fn check_literal_resources(script: &str, source: &str, resources: &[(Resource, PathBuf)]) -> Result<()> {
-    for (kind, name) in literal_resources(source) {
+    for (kind, name) in literal_resources(script, source) {
         let resource = Resource { kind, name: ResourceName::parse(&name).with_context(|| format!("{script} names {name:?}"))? };
-        if script == KEYBOARD_SCRIPT && kind == ResourceKind::Host {
-            bail!("{script} names {resource}, but host resources never reach the keyboard");
-        }
-        ensure!(resources.iter().any(|(r, _)| *r == resource), "{script} names {resource}, but {} isn't in the folder", resource.entry());
+        ensure!(resources.iter().any(|(r, _)| *r == resource), "{script} names {name:?}, but {resource} isn't in the folder");
     }
     Ok(())
 }
@@ -211,7 +217,7 @@ mod tests {
     #[test]
     fn packs_and_opens_a_widget_folder() {
         let scratch = Scratch::new("widget-pack");
-        let script = r#"local face = keyboard.resource("dial/face.svg") return {}"#;
+        let script = r#"local face = script.resource("dial/face.svg") return {}"#;
         let folder = clock_folder(&scratch, script, &[("keyboard/dial/face.svg", "<svg/>"), ("host/zones.json", "{}")]);
         let package = pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck")).unwrap();
         assert_eq!(package.id().as_str(), "widget.local.user.clock");
@@ -233,9 +239,9 @@ mod tests {
         };
         assert!(refused("widget-flat-asset", "return {}", &[("face.svg", "<svg/>")]).contains("holds only the keyboard/ and host/"));
         assert!(refused("widget-bad-name", "return {}", &[("keyboard/Face.svg", "<svg/>")]).contains("isn't a resource name"));
-        assert!(refused("widget-missing", r#"keyboard.resource("face.svg")"#, &[]).contains("isn't in the folder"));
-        let host_on_keyboard = refused("widget-host-on-kb", r#"host.resource("zones.json")"#, &[("host/zones.json", "{}")]);
-        assert!(host_on_keyboard.contains("never reach the keyboard"));
+        assert!(refused("widget-missing", r#"script.resource("face.svg")"#, &[]).contains("isn't in the folder"));
+        let clash = refused("widget-clash", "return {}", &[("keyboard/rain.svg", "<svg/>"), ("keyboard/rain.png", "png")]);
+        assert!(clash.contains("rename one"), "{clash}");
     }
 
     #[test]

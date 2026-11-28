@@ -29,7 +29,7 @@ export type TextOptions = {
     -- pixels per second, 30 by default, and seconds held at each end, 1.5 by default
     speed: number?,
     pause: number?,
-    -- a .ttf or .otf the module bundles, from keyboard.resource(...); the built-in font otherwise
+    -- a .ttf or .otf the package bundles, from script.resources; the built-in font otherwise
     font: Resource?,
     grow: number?,
     position: "absolute"?,
@@ -102,7 +102,7 @@ declare extern type Ui with
     function rect(self, x: number | RectOptions?, y: number?, w: number?, h: number?, options: RectOptions?): ()
     function bar(self, fraction: number, options: BarOptions?): ()
     function graph(self, values: { number }, options: GraphOptions?): ()
-    -- an .svg or .png: ui:image(keyboard.resource("icons/dot.svg"), ...)
+    -- an .svg or .png: ui:image(script.resources.icons.dot, ...)
     function image(self, image: Resource, options: ImageOptions?): ()
     -- degrees, clockwise from 12 o'clock
     function arc(self, cx: number, cy: number, r: number, from: number, to: number, options: ArcOptions?): ()
@@ -130,16 +130,17 @@ export type Widget = {
     redraw: () -> (),
     -- runs once at the next screen refresh, then on_draw runs; ask again to keep animating
     request_frame: (callback: (dt: number) -> ()) -> (),
+    -- assets/keyboard/ as tables: script.resources.icons.rain is icons/rain.svg (see resources.d.luau)
+    resources: KeyboardResources,
+    -- a file in assets/keyboard/ by a path built while running, like "icons/" .. name .. ".svg"
+    resource: (name: string) -> Resource,
 }
 
--- This script: its callbacks
+-- This script: its callbacks and its files
 declare script: Widget
 
 -- Messages from the host half (bridge.luau): bridge.on.<message>(callback)
 declare bridge: { on: MessagesHeard }
-
--- assets/keyboard/<name>: deployed with the module
-declare keyboard: { resource: (name: string) -> Resource }
 
 -- The host half: host.bridge.<message>(value) sends it one (bridge.luau)
 declare host: { bridge: MessagesSent }

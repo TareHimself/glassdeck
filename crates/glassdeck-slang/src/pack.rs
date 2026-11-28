@@ -9,7 +9,7 @@ use glassdeck_luau::options::{OptionsScript, Panel};
 use glassdeck_luau_check::{LuauChecker, LuauFile, definitions};
 use glassdeck_package::{
     CANVAS_API, Canvas, CanvasScripts, Content, DeckSource, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, BRIDGE_SCRIPT, OPTIONS_SCRIPT, Origin, Package, PackageWriter,
-    SHADER, PackageType, Pass, canvas_sources, pass_shader,
+    SHADER, PackageType, Pass, ResourceKind, ResourceTree, canvas_sources, folder_resources, pass_shader, resource_definitions,
 };
 
 use crate::canvas::{CanvasShape, FRAGMENT_ENTRY};
@@ -146,6 +146,39 @@ struct Types {
     messages: MessageTypes,
 }
 
+pub const RESOURCE_TYPES: &str = "resources.d.luau";
+
+/// A background's: it has no files of its own.
+const NO_RESOURCES: &str = "export type KeyboardResources = {}\nexport type HostResources = {}\n";
+
+/// `resources.d.luau` for the folder's `assets/` as they are now, and the problems that kept a half's
+/// tree empty, such as two files with one key.
+fn resource_types(folder: &Path) -> (String, Vec<String>) {
+    let mut problems = Vec::new();
+    let resources = folder_resources(folder).unwrap_or_else(|e| {
+        problems.push(format!("assets: {e:#}"));
+        Vec::new()
+    });
+    let mut tree = |kind: ResourceKind| {
+        ResourceTree::of(resources.iter().filter(|r| r.kind == kind).map(|r| &r.name)).unwrap_or_else(|e| {
+            problems.push(format!("assets/{}: {e:#}", kind.folder()));
+            ResourceTree::default()
+        })
+    };
+    let (keyboard, host) = (tree(ResourceKind::Keyboard), tree(ResourceKind::Host));
+    (resource_definitions(&keyboard, &host), problems)
+}
+
+/// Writes `resources.d.luau` into the folder's `.glassdeck/` after its files change; the problems in them.
+pub fn write_resource_types(folder: &Path) -> Result<Vec<String>> {
+    let (text, problems) = resource_types(folder);
+    let dir = folder.join(TYPES_FOLDER);
+    fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let path = dir.join(RESOURCE_TYPES);
+    fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+    Ok(problems)
+}
+
 /// What `bridge.luau` gives each half's script, and its problems.
 struct MessageTypes {
     keyboard: String,
@@ -210,6 +243,7 @@ fn write_types(folder: &Path, types: &Types) -> Result<()> {
         ("options.d.luau", types.options.as_str()),
         ("current.d.luau", definitions::CURRENT),
         ("common.d.luau", definitions::COMMON),
+        (RESOURCE_TYPES, NO_RESOURCES),
         ("host.d.luau", definitions::HOST),
         // For slangd, which finds `import glassdeck;` through its search path
         ("glassdeck.slang", API_MODULE),
@@ -244,7 +278,7 @@ fn check_scripts(luau: &LuauChecker, types: &Types, sources: &CanvasSources) -> 
         checked.push(OPTIONS_SCRIPT);
     }
     if let Some(host) = sources.host {
-        problems.extend(luau.check_host(host, &types.options, &types.messages.host)?);
+        problems.extend(luau.check_host(host, &types.options, &types.messages.host, NO_RESOURCES)?);
         checked.push(HOST_SCRIPT);
     }
     Ok(ScriptCheck { problems, checked })
@@ -277,6 +311,7 @@ pub fn widget_problems(luau: &LuauChecker, folder: &Path) -> Result<ScriptCheck>
         None => Panel { items: Vec::new() },
     };
     let generated = panel.definitions();
+    let (resources, resource_problems) = resource_types(folder);
     let types = folder.join(TYPES_FOLDER);
     fs::create_dir_all(&types).with_context(|| format!("creating {}", types.display()))?;
     for (name, text) in message_files(&messages).into_iter().chain([
@@ -284,6 +319,7 @@ pub fn widget_problems(luau: &LuauChecker, folder: &Path) -> Result<ScriptCheck>
         ("options.d.luau", generated.as_str()),
         ("current.d.luau", definitions::CURRENT),
         ("common.d.luau", definitions::COMMON),
+        (RESOURCE_TYPES, resources.as_str()),
         ("host.d.luau", definitions::HOST),
         ("keyboard.d.luau", definitions::KEYBOARD),
     ]) {
@@ -291,6 +327,7 @@ pub fn widget_problems(luau: &LuauChecker, folder: &Path) -> Result<ScriptCheck>
         fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
     }
     let mut problems = messages.problem_lines();
+    problems.extend(resource_problems);
     let mut checked = Vec::new();
     if messages_source.is_some() {
         checked.push(BRIDGE_SCRIPT);
@@ -300,7 +337,7 @@ pub fn widget_problems(luau: &LuauChecker, folder: &Path) -> Result<ScriptCheck>
         checked.push(OPTIONS_SCRIPT);
     }
     if let Some(host) = &host {
-        problems.extend(luau.check_host(host, &generated, &messages.host)?);
+        problems.extend(luau.check_host(host, &generated, &messages.host, &resources)?);
         checked.push(HOST_SCRIPT);
     }
     Ok(ScriptCheck { problems, checked })

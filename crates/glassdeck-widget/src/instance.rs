@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use fontdue::Font;
 use glassdeck_luau::placement::{Placement, PlacedWidget};
-use glassdeck_luau::{LiveName, LuaResultExt, Print, ResourceRef, Vm, decode, encode};
+use glassdeck_luau::{LiveName, LuaResultExt, PackageResources, Print, ResourceRef, Vm, decode, encode};
 use glassdeck_package::{Package, ResourceKind};
 use mlua::{Function, Table, Value};
 
@@ -25,7 +25,6 @@ const ERROR_STROKE: &str = "#ff6b6b";
 const ERROR_TEXT_SIZE: f32 = 12.0;
 /// Scrolling text redraws the tile at most this often, since it's rasterised on the CPU.
 const SCROLL_FRAME: Duration = Duration::from_millis(33);
-
 pub struct Instance {
     pub label: String,
     pub package: String,
@@ -284,13 +283,12 @@ impl Live {
             vm.install_print(print)?;
         }
         let ui = Ui::new(widget.placement.w, widget.placement.h);
-        let readable = Rc::clone(package);
-        vm.install_resources(&[ResourceKind::Keyboard], Rc::new(move |resource| readable.resource(resource)))?;
         vm.install_live_resources()?;
         vm.seal()?;
         let saved = saved.map(|bytes| decode(vm.lua(), &bytes)).transpose()?.unwrap_or(Value::Nil);
         let callbacks = Rc::new(RefCell::new(Callbacks::default()));
         let api = widget_api(&vm, &ui, &callbacks, saved)?;
+        vm.install_resources(&api, ResourceKind::Keyboard, &[], &PackageResources::of(package))?;
         vm.lua().globals().set("script", api).lua_context("injecting script")?;
         let messages = ScriptMessages::install(vm.lua(), read_messages(package.bridge_script()?.as_deref())?, Half::Keyboard, None)?;
         vm.load::<()>(&source, "keyboard.luau")?;
@@ -508,7 +506,7 @@ mod tests {
     fn draws_an_image_from_a_keyboard_resource() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#00ff00"/></svg>"##;
         let script = r##"
-            local dot = keyboard.resource("icons/dot.svg")
+            local dot = script.resource("icons/dot.svg")
             script.on_draw(function(ui) ui:image(dot, { x = 0, y = 0, w = 16, h = 16 }) end)
         "##;
         let (_scratch, installed) = module_with("image", script, &[("keyboard/icons/dot.svg", svg.as_bytes())]);
@@ -521,7 +519,7 @@ mod tests {
     #[test]
     fn draws_text_in_a_font_the_module_bundles() {
         let script = r##"
-            local noto = keyboard.resource("fonts/noto.otf")
+            local noto = script.resource("fonts/noto.otf")
             script.on_draw(function(ui) ui:text("漢A", { size = 24, font = noto }) end)
         "##;
         let noto = include_bytes!("../fonts/NotoSansJP-Bold.otf");
@@ -535,7 +533,7 @@ mod tests {
     #[test]
     fn a_font_that_isnt_one_becomes_an_error_tile() {
         let script = r##"
-            local bad = keyboard.resource("fonts/bad.ttf")
+            local bad = script.resource("fonts/bad.ttf")
             script.on_draw(function(ui) ui:text("A", { font = bad }) end)
         "##;
         let (_scratch, installed) = module_with("bad-font", script, &[("keyboard/fonts/bad.ttf", b"not a font")]);

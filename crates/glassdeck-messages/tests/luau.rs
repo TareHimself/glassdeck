@@ -50,6 +50,9 @@ fn host_luau_is_checked_against_its_messages_through_the_real_host_api() {
         LuauFile { name: "host-bridge.d.luau", text: &host_messages },
         LuauFile { name: "options.d.luau", text: "export type Options = {}\nexport type Changed = {}\n" },
         LuauFile { name: "common.d.luau", text: COMMON },
+        LuauFile { name: "resources.d.luau", text: "export type KeyboardResources = {}
+export type HostResources = {}
+" },
         LuauFile { name: "host.d.luau", text: HOST },
     ];
     let good = "--!strict\nbridge.on.tapped(function(t) local k: number = t.key end)\nkeyboard.bridge.palette({ colours = {}, speed = 2 })\n";

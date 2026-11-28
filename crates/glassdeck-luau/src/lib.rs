@@ -11,7 +11,7 @@ mod resource;
 pub mod waiting;
 
 pub use host_time::{HostTime, set_host_time};
-pub use resource::{LiveName, MAX_LIVE_RESOURCE_BYTES, ResourceReader, ResourceRef, resource_of};
+pub use resource::{LiveName, MAX_LIVE_RESOURCE_BYTES, PackageResources, ResourceReader, ResourceRef, resource_of};
 
 /// Where a script's `print` goes, when not to the process's own output.
 pub type Print = std::rc::Rc<dyn Fn(String)>;

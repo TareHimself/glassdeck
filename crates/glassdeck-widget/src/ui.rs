@@ -604,13 +604,13 @@ impl Opts {
         Ok(self.string("align")?.map(|a| Align::parse(&a)).transpose().map_err(self.wrap())?.unwrap_or(Align::Left))
     }
 
-    /// `font`: a .ttf or .otf from `keyboard.resource(...)`.
+    /// `font`: a .ttf or .otf from `script.resources`.
     fn font(&self) -> mlua::Result<Option<Resource>> {
         match self.get::<AnyUserData>("font")? {
             None => Ok(None),
             Some(handle) => match resource_of(&handle)? {
                 ResourceRef::Packaged(resource) => Ok(Some(resource)),
-                live @ ResourceRef::Live(_) => Err(self.error(format!("font: {live} can't be a font; bundle it and use keyboard.resource(...)"))),
+                live @ ResourceRef::Live(_) => Err(self.error(format!("font: {live} can't be a font; bundle it and use script.resources"))),
             },
         }
     }

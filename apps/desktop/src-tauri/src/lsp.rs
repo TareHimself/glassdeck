@@ -125,9 +125,9 @@ pub struct Launch {
 /// The `.glassdeck/` definition files a Luau script kind is typed by, the same ones its save-time check uses.
 pub fn definitions(server: LspServer, package: PackageType) -> &'static [&'static str] {
     match (server, package) {
-        (LspServer::LuauKeyboard, PackageType::Widget) => &["options.d.luau", "keyboard-bridge.d.luau", "common.d.luau", "keyboard.d.luau"],
+        (LspServer::LuauKeyboard, PackageType::Widget) => &["options.d.luau", "keyboard-bridge.d.luau", "common.d.luau", "resources.d.luau", "keyboard.d.luau"],
         (LspServer::LuauKeyboard, PackageType::Background) => &["options.d.luau", "keyboard-bridge.d.luau", "canvas.d.luau", "inputs.d.luau"],
-        (LspServer::LuauHost, _) => &["options.d.luau", "host-bridge.d.luau", "common.d.luau", "host.d.luau"],
+        (LspServer::LuauHost, _) => &["options.d.luau", "host-bridge.d.luau", "common.d.luau", "resources.d.luau", "host.d.luau"],
         (LspServer::LuauOptions, _) => &["options-api.d.luau", "options.d.luau", "current.d.luau"],
         (LspServer::LuauBridge, _) => &["bridge-api.d.luau"],
         (LspServer::Slang, _) => &[],
@@ -439,6 +439,7 @@ mod tests {
         std::fs::write(folder.join(TYPES_FOLDER).join("keyboard-bridge.d.luau"), no_messages).unwrap();
         std::fs::write(folder.join(TYPES_FOLDER).join("options.d.luau"), glassdeck_luau::options::Panel { items: Vec::new() }.definitions()).unwrap();
         std::fs::write(folder.join(TYPES_FOLDER).join("common.d.luau"), glassdeck_luau_check::definitions::COMMON).unwrap();
+        glassdeck_slang::pack::write_resource_types(&folder).unwrap();
         std::fs::write(folder.join(TYPES_FOLDER).join("keyboard.d.luau"), glassdeck_luau_check::definitions::KEYBOARD).unwrap();
         let Ok(launch) = launch(LspServer::LuauKeyboard, PackageType::Widget, &folder, &native) else {
             eprintln!("skipped: luau-lsp isn't built in {} (run native/build.py)", native.display());
@@ -485,6 +486,7 @@ mod tests {
         std::fs::write(folder.join(TYPES_FOLDER).join("host-bridge.d.luau"), no_messages).unwrap();
         std::fs::write(folder.join(TYPES_FOLDER).join("options.d.luau"), glassdeck_luau::options::Panel { items: Vec::new() }.definitions()).unwrap();
         std::fs::write(folder.join(TYPES_FOLDER).join("common.d.luau"), glassdeck_luau_check::definitions::COMMON).unwrap();
+        glassdeck_slang::pack::write_resource_types(&folder).unwrap();
         std::fs::write(folder.join(TYPES_FOLDER).join("host.d.luau"), glassdeck_luau_check::definitions::HOST).unwrap();
         let Ok(launch) = launch(LspServer::LuauHost, PackageType::Widget, &folder, &native) else {
             eprintln!("skipped: luau-lsp isn't built in {} (run native/build.py)", native.display());

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::Result;
 use glassdeck_luau::messages::Sent;
 use glassdeck_luau::options::read_values;
-use glassdeck_luau::ResourceReader;
+use glassdeck_luau::PackageResources;
 use glassdeck_package::{Package, QualifiedId, is_package};
 use glassdeck_api::KeyboardLink;
 use glassdeck_proto::ScriptTarget;
@@ -289,16 +289,15 @@ impl Host {
             ScriptTarget::Widget(number) => format!("widget {number} ({})", entry.package),
         };
         let started = (|| -> Result<Option<HostSide>> {
-            let readable = Rc::clone(package);
-            let (reader, message_limit): (Option<ResourceReader>, _) = match target {
-                ScriptTarget::Background => (None, Some(MAX_SCRIPT_PAYLOAD_LEN)),
-                ScriptTarget::Widget(_) => (Some(Rc::new(move |resource| readable.resource(resource))), None),
+            let (resources, message_limit) = match target {
+                ScriptTarget::Background => (Some(PackageResources::of(package)), Some(MAX_SCRIPT_PAYLOAD_LEN)),
+                ScriptTarget::Widget(_) => (Some(PackageResources::of(package)), None),
             };
             let sources = Sources {
                 label: label.clone(),
                 options: package.options_script()?,
                 host: package.host_script()?,
-                reader,
+                resources,
                 message_limit,
                 print: None,
                 messages: package.bridge_script()?,

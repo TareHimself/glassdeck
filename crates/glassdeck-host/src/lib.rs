@@ -20,7 +20,7 @@ use glassdeck_luau::json::json_api;
 use glassdeck_luau::waiting::Waits;
 use glassdeck_luau::options::{OptionsScript, Panel, Values, any_function, changed_table, options_table};
 use glassdeck_luau::messages::{ScriptMessages, Sent, read_messages};
-use glassdeck_luau::{LuaResultExt, Print, ResourceReader, Vm, encode};
+use glassdeck_luau::{LuaResultExt, PackageResources, Print, Vm, encode};
 use glassdeck_messages::Half;
 use glassdeck_package::{NetworkHost, ResourceKind};
 use mlua::{Function, Lua, Table, Value};
@@ -95,8 +95,8 @@ pub struct Sources {
     pub label: String,
     pub options: Option<String>,
     pub host: Option<String>,
-    /// Serves `host.resource` and `keyboard.resource`
-    pub reader: Option<ResourceReader>,
+    /// The package's files, for `script.resources` and `keyboard.resources`
+    pub resources: Option<PackageResources>,
     /// The most one message's packed values may be
     pub message_limit: Option<usize>,
     /// Where `print` goes, instead of the process's own output
@@ -114,7 +114,7 @@ static NO_OPTIONS: Panel = Panel { items: Vec::new() };
 impl HostSide {
     /// `None` when there's nothing to run: no options and no `host.luau`.
     pub fn start(sources: Sources, services: &Services) -> Result<Option<Self>> {
-        let Sources { label, options, host, reader, message_limit, print, messages, network, wake } = sources;
+        let Sources { label, options, host, resources, message_limit, print, messages, network, wake } = sources;
         if options.is_none() && host.is_none() {
             return Ok(None);
         }
@@ -127,7 +127,7 @@ impl HostSide {
             None => None,
         };
         let run = match host {
-            Some(script) => Run::Script(HostVm::start(&script, messages.as_deref(), Net::new(network, wake, print.clone()), reader, message_limit, print, services)?),
+            Some(script) => Run::Script(HostVm::start(&script, messages.as_deref(), Net::new(network, wake, print.clone()), resources, message_limit, print, services)?),
             None => Run::Forward { vm: Vm::new()?, slot: Rc::default() },
         };
         Ok(Some(Self { label, options, run }))
@@ -227,12 +227,12 @@ impl HostSide {
 }
 
 impl HostVm {
-    /// `reader` serves `host.resource` and `keyboard.resource`; `message_limit` caps one message.
+    /// `resources` gives `script.resources` and `keyboard.resources`; `message_limit` caps one message.
     fn start(
         script: &str,
         messages: Option<&str>,
         net: Rc<Net>,
-        reader: Option<ResourceReader>,
+        resources: Option<PackageResources>,
         message_limit: Option<usize>,
         print: Option<Print>,
         services: &Services,
@@ -254,8 +254,8 @@ impl HostVm {
         globals.set("audio", audio_api(lua, &services.audio)?).lua_context("installing audio")?;
         globals.set("color", color_api(lua)?).lua_context("installing color")?;
         globals.set("any", any_function(lua)?).lua_context("installing any")?;
-        if let Some(reader) = reader {
-            vm.install_resources(&ResourceKind::ALL, reader)?;
+        if let Some(resources) = &resources {
+            vm.install_resources(&global_table(lua, "script")?, ResourceKind::Host, &[ResourceKind::Keyboard], resources)?;
         }
         let on_options = Rc::new(RefCell::new(None));
         install_callback(lua, "on_options", &on_options)?;
@@ -364,7 +364,7 @@ mod tests {
             label: "test".into(),
             options: None,
             host: Some(script.into()),
-            reader: None,
+            resources: None,
             message_limit: None,
             print: None,
             messages: None,

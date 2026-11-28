@@ -1,14 +1,14 @@
-//! Resource handles: `keyboard.resource(name)`, `host.resource(name)` and, on the keyboard,
-//! `live.resource(name)` return an opaque `Resource`, with the name checked when the handle is made.
-//! Each host installs only the tables for resources it has, so `keyboard.luau` can't even name a host
-//! resource.
+//! Resource handles. A script's own files are `script.resources.<path>` and `script.resource(name)`;
+//! `host.luau` names the keyboard half's as `keyboard.resources` and `keyboard.resource`. On the
+//! keyboard, `live.resource(name)` names what the host half sent. Each handle is an opaque `Resource`,
+//! made only for a file the package has, so `keyboard.luau` can't even name a host resource.
 
 use std::fmt;
 use std::rc::Rc;
 
-use anyhow::{Result, ensure};
-use glassdeck_package::{Resource, ResourceKind, ResourceName};
-use mlua::{AnyUserData, MetaMethod, UserData, UserDataMethods};
+use anyhow::{Context, Result, ensure};
+use glassdeck_package::{Package, Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry};
+use mlua::{AnyUserData, Lua, MetaMethod, Table, UserData, UserDataMethods, Value};
 
 use crate::{LuaResultExt, Vm};
 
@@ -18,6 +18,25 @@ const MAX_LIVE_NAME_BYTES: usize = 64;
 
 /// Reads a resource's bytes for `Resource:read()`.
 pub type ResourceReader = Rc<dyn Fn(&Resource) -> Result<Vec<u8>>>;
+
+/// A package's files, and what reads them.
+#[derive(Clone)]
+pub struct PackageResources {
+    pub files: Vec<Resource>,
+    pub reader: ResourceReader,
+}
+
+impl PackageResources {
+    pub fn of(package: &Rc<Package>) -> Self {
+        let files = ResourceKind::ALL.into_iter().flat_map(|kind| package.resources(kind).into_iter().map(move |name| Resource { kind, name })).collect();
+        let readable = Rc::clone(package);
+        Self { files, reader: Rc::new(move |resource| readable.resource(resource)) }
+    }
+
+    fn names(&self, kind: ResourceKind) -> Vec<ResourceName> {
+        self.files.iter().filter(|r| r.kind == kind).map(|r| r.name.clone()).collect()
+    }
+}
 
 /// A live resource's name: one segment of the characters a resource name allows.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -74,27 +93,28 @@ impl UserData for Handle {
 pub fn resource_of(value: &AnyUserData) -> mlua::Result<ResourceRef> {
     match value.borrow::<Handle>() {
         Ok(handle) => Ok(handle.0.clone()),
-        Err(_) => Err(mlua::Error::runtime("expected a resource from keyboard.resource(...) or live.resource(...)")),
+        Err(_) => Err(mlua::Error::runtime("expected a resource from script.resources, script.resource(...) or live.resource(...)")),
     }
 }
 
 impl Vm {
-    /// Installs a `resource(name)` table for each kind, named after it, and the reader behind `:read()`.
-    pub fn install_resources(&self, kinds: &[ResourceKind], reader: ResourceReader) -> Result<()> {
+    /// Puts `own`'s files on `script` as `resource(name)` and the `resources` tree, and each of `others`
+    /// on its own global table the same way, with the reader behind `:read()`.
+    pub fn install_resources(&self, script: &Table, own: ResourceKind, others: &[ResourceKind], resources: &PackageResources) -> Result<()> {
         let lua = self.lua();
-        for &kind in kinds {
-            let resource = lua
-                .create_function(move |_, name: String| {
-                    let name =
-                        ResourceName::parse(&name).map_err(|e| mlua::Error::runtime(format!("{}.resource: {e:#}", kind.folder())))?;
-                    Ok(Handle(ResourceRef::Packaged(Resource { kind, name })))
-                })
-                .lua_context("creating resource")?;
-            let table = lua.create_table().lua_context("creating a resource table")?;
-            table.set("resource", resource).lua_context("filling a resource table")?;
-            lua.globals().set(kind.folder(), table).lua_context("installing a resource table")?;
+        fill_resources(lua, script, "script", own, resources)?;
+        for &kind in others {
+            let table = match lua.globals().get::<Option<Table>>(kind.folder()).lua_context("reading a resource table")? {
+                Some(table) => table,
+                None => {
+                    let table = lua.create_table().lua_context("creating a resource table")?;
+                    lua.globals().set(kind.folder(), &table).lua_context("installing a resource table")?;
+                    table
+                }
+            };
+            fill_resources(lua, &table, kind.folder(), kind, resources)?;
         }
-        lua.set_app_data(reader);
+        lua.set_app_data(Rc::clone(&resources.reader));
         Ok(())
     }
 
@@ -113,38 +133,97 @@ impl Vm {
     }
 }
 
+/// `<table>.resource(name)`, refusing names the package doesn't have, and `<table>.resources`.
+fn fill_resources(lua: &Lua, table: &Table, label: &'static str, kind: ResourceKind, resources: &PackageResources) -> Result<()> {
+    let names = resources.names(kind);
+    let tree = ResourceTree::of(&names).with_context(|| format!("assets/{}", kind.folder()))?;
+    let resource = lua
+        .create_function(move |_, name: String| {
+            let name = ResourceName::parse(&name).map_err(|e| mlua::Error::runtime(format!("{label}.resource: {e:#}")))?;
+            if !names.contains(&name) {
+                return Err(mlua::Error::runtime(format!("{label}.resource: assets/{}/{} isn't in this package", kind.folder(), name.as_str())));
+            }
+            Ok(Handle(ResourceRef::Packaged(Resource { kind, name })))
+        })
+        .lua_context("creating resource")?;
+    table.set("resource", resource).lua_context("filling a resource table")?;
+    table.set("resources", tree_table(lua, &tree, kind, &format!("{label}.resources"))?).lua_context("filling a resource table")
+}
+
+/// The tree as read-only tables of handles, where a key that isn't there is an error rather than nil.
+fn tree_table(lua: &Lua, tree: &ResourceTree, kind: ResourceKind, path: &str) -> Result<Table> {
+    let table = lua.create_table().lua_context("creating resources")?;
+    for (key, entry) in tree.entries() {
+        match entry {
+            TreeEntry::File(name) => table.set(key, Handle(ResourceRef::Packaged(Resource { kind, name: name.clone() }))),
+            TreeEntry::Folder(inner) => table.set(key, tree_table(lua, inner, kind, &format!("{path}.{key}"))?),
+        }
+        .lua_context("filling resources")?;
+    }
+    let at = path.to_owned();
+    let missing = lua
+        .create_function(move |_, (_, key): (Value, Value)| -> mlua::Result<()> {
+            Err(mlua::Error::runtime(format!("{at} has no {}", key.to_string().unwrap_or_else(|_| key.type_name().to_owned()))))
+        })
+        .lua_context("creating resources")?;
+    let meta = lua.create_table().lua_context("creating resources")?;
+    meta.set("__index", missing).lua_context("creating resources")?;
+    table.set_metatable(Some(meta)).lua_context("creating resources")?;
+    table.set_readonly(true);
+    Ok(table)
+}
+
 #[cfg(test)]
 mod tests {
-    use mlua::Value;
-
     use super::*;
     use crate::encode;
 
-    fn vm(kinds: &[ResourceKind]) -> Vm {
+    fn files() -> PackageResources {
+        let files = [(ResourceKind::Keyboard, "pet/idle.png"), (ResourceKind::Keyboard, "a.png"), (ResourceKind::Host, "limits.json")]
+            .map(|(kind, name)| Resource { kind, name: ResourceName::parse(name).unwrap() })
+            .to_vec();
+        PackageResources { files, reader: Rc::new(|r: &Resource| Ok(format!("bytes of {}", r.entry()).into_bytes())) }
+    }
+
+    fn vm(own: ResourceKind, others: &[ResourceKind]) -> Vm {
         let vm = Vm::new().unwrap();
-        let reader: ResourceReader = Rc::new(|r: &Resource| Ok(format!("bytes of {}", r.entry()).into_bytes()));
-        vm.install_resources(kinds, reader).unwrap();
+        let script = vm.lua().create_table().unwrap();
+        vm.install_resources(&script, own, others, &files()).unwrap();
+        vm.lua().globals().set("script", script).unwrap();
         vm.seal().unwrap();
         vm
     }
 
     #[test]
     fn a_handle_reads_its_own_file() {
-        let vm = vm(&ResourceKind::ALL);
-        let text: String = vm.load(r#"return host.resource("limits.json"):read()"#, "t").unwrap();
+        let vm = vm(ResourceKind::Host, &[ResourceKind::Keyboard]);
+        let text: String = vm.load(r#"return script.resource("limits.json"):read()"#, "t").unwrap();
         assert_eq!(text, "bytes of assets/host/limits.json");
-        let shown: String = vm.load(r#"return tostring(keyboard.resource("pet/idle.png"))"#, "t").unwrap();
-        assert_eq!(shown, r#"keyboard.resource("pet/idle.png")"#);
+        let text: String = vm.load(r#"return script.resources.limits:read()"#, "t").unwrap();
+        assert_eq!(text, "bytes of assets/host/limits.json");
+        let shown: String = vm.load(r#"return tostring(keyboard.resources.pet.idle)"#, "t").unwrap();
+        assert_eq!(shown, "assets/keyboard/pet/idle.png");
     }
 
     #[test]
     fn the_keyboard_has_no_host_table_and_names_are_checked() {
-        let vm = vm(&[ResourceKind::Keyboard]);
+        let vm = vm(ResourceKind::Keyboard, &[]);
         assert!(vm.load::<Value>(r#"return host.resource("limits.json")"#, "t").is_err());
-        assert!(vm.load::<Value>(r#"return keyboard.resource("../secret")"#, "t").is_err());
-        let handle: AnyUserData = vm.load(r#"return keyboard.resource("pet/idle.png")"#, "t").unwrap();
+        assert!(vm.load::<Value>(r#"return script.resource("limits.json")"#, "t").is_err());
+        assert!(vm.load::<Value>(r#"return script.resource("../secret")"#, "t").is_err());
+        let missing = vm.load::<Value>(r#"return script.resource("pet/gone.png")"#, "t").unwrap_err();
+        assert!(format!("{missing:#}").contains("isn't in this package"), "{missing:#}");
+        let handle: AnyUserData = vm.load(r#"return script.resources.pet.idle"#, "t").unwrap();
         let ResourceRef::Packaged(resource) = resource_of(&handle).unwrap() else { panic!("a packaged resource") };
         assert_eq!(resource.entry(), "assets/keyboard/pet/idle.png");
+    }
+
+    #[test]
+    fn the_tree_is_read_only_and_names_what_is_missing() {
+        let vm = vm(ResourceKind::Keyboard, &[]);
+        assert!(vm.load::<Value>(r#"script.resources.pet.idle = nil"#, "t").is_err());
+        let missing = vm.load::<Value>(r#"return script.resources.pet.run"#, "t").unwrap_err();
+        assert!(format!("{missing:#}").contains("script.resources.pet has no run"), "{missing:#}");
     }
 
     #[test]
@@ -161,8 +240,8 @@ mod tests {
 
     #[test]
     fn handles_are_not_plain_data() {
-        let vm = vm(&[ResourceKind::Keyboard]);
-        let sent: Value = vm.load(r#"return { icon = keyboard.resource("a.png") }"#, "t").unwrap();
+        let vm = vm(ResourceKind::Keyboard, &[]);
+        let sent: Value = vm.load(r#"return { icon = script.resources.a }"#, "t").unwrap();
         assert!(encode(sent).is_err());
     }
 }

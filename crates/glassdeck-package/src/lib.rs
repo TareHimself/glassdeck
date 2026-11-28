@@ -20,13 +20,13 @@ pub use canvas::{
     CANVAS_API, Canvas, CanvasFiles, CanvasScripts, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat, canvas_sources,
     source_digest,
 };
-pub use folder::{DECK_SOURCE, DeckSource, is_blank_script, pack_folder, read_script};
+pub use folder::{DECK_SOURCE, DeckSource, folder_resources, is_blank_script, pack_folder, read_script};
 pub use network::NetworkHost;
 pub use manifest::{
     Content, FrameRate, Kind, Manifest, Origin, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
     WidgetSize, check,
 };
-pub use resource::{Resource, ResourceKind, ResourceName, literal_resources};
+pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, literal_resources, resource_definitions, resource_key};
 pub use zip::{ALIGNMENT, Entry, check_name};
 
 pub const EXTENSION: &str = "deck";
@@ -176,6 +176,12 @@ impl Package {
 
     pub fn host_script(&self) -> Result<Option<String>> {
         self.text(HOST_SCRIPT)
+    }
+
+    /// One half's files, by name.
+    pub fn resources(&self, kind: ResourceKind) -> Vec<ResourceName> {
+        let prefix = format!("{ASSETS_FOLDER}/{}/", kind.folder());
+        self.entries.keys().filter_map(|entry| ResourceName::parse(entry.strip_prefix(&prefix)?).ok()).collect()
     }
 
     pub fn resource(&self, resource: &Resource) -> Result<Vec<u8>> {

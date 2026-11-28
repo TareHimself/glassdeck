@@ -3,13 +3,13 @@ type Day = { day: string, high: number, low: number }
 local DESIGN_W, DESIGN_H = 400, 222
 
 local icons = {
-    clear = keyboard.resource("icons/clear.svg"),
-    partly = keyboard.resource("icons/partly-cloudy.svg"),
-    cloudy = keyboard.resource("icons/cloudy.svg"),
-    fog = keyboard.resource("icons/fog.svg"),
-    rain = keyboard.resource("icons/rain.svg"),
-    snow = keyboard.resource("icons/snow.svg"),
-    storm = keyboard.resource("icons/storm.svg"),
+    clear = script.resources.icons.clear,
+    partly = script.resources.icons.partly_cloudy,
+    cloudy = script.resources.icons.cloudy,
+    fog = script.resources.icons.fog,
+    rain = script.resources.icons.rain,
+    snow = script.resources.icons.snow,
+    storm = script.resources.icons.storm,
 }
 
 local celsius: number? = nil
