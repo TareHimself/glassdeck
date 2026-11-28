@@ -449,8 +449,8 @@ fn compile<'a>(slang: &Slang, files: &'a [SourceFile]) -> Result<Compiled<'a>> {
     Ok(Compiled { files: canvas_files, options: sources.options, host: sources.host })
 }
 
-/// The canvas at `at` seconds, as a JPEG: options at their defaults, and nothing from the PC (no media,
-/// no timers), the way it first appears. A canvas with a history has it built up over the seconds
+/// The canvas at `at` seconds, as a JPEG: options at their defaults, and nothing from the PC (no
+/// host.luau, so no media, network or timers), the way it first appears. A canvas with a history has it built up over the seconds
 /// before. Makes its own GL context, so any thread may call it.
 pub fn render_still(slang: &Slang, files: &[SourceFile], at: f32) -> Result<Vec<u8>> {
     let compiled = compile(slang, files)?;
@@ -460,7 +460,7 @@ pub fn render_still(slang: &Slang, files: &[SourceFile], at: f32) -> Result<Vec<
     let sources = Sources {
         label: "host.luau".into(),
         options: compiled.options.map(str::to_owned),
-        host: compiled.host.map(str::to_owned),
+        host: None,
         reader: None,
         message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN),
         print: None,
@@ -469,7 +469,9 @@ pub fn render_still(slang: &Slang, files: &[SourceFile], at: f32) -> Result<Vec<
         wake: None,
     };
     let nothing_playing: SharedNowPlaying = Arc::new(Mutex::new(None));
-    if let Some(host) = HostSide::start(sources, &Services::new(nothing_playing))? {
+    if compiled.host.is_none()
+        && let Some(host) = HostSide::start(sources, &Services::new(nothing_playing))?
+    {
         host.apply_options(&read_values("still", host.first(), serde_json::Map::new().iter()), None)?;
         if let Some(payload) = host.take_options() {
             program.deliver_options(&payload)?;
@@ -631,6 +633,21 @@ mod tests {
         assert!(program.is_some() && frame.is_some() && program < frame, "the shader, then the first frame: {seen:?}");
         let Some(CanvasChange::Frame { inputs, .. }) = frame.map(|i| &seen[i]) else { unreachable!("found above") };
         assert!(!inputs.is_empty(), "the first frame writes the inputs the gradient's script sets");
+    }
+
+    #[test]
+    fn a_still_does_not_run_host_luau() {
+        let Some(native) = std::env::var_os("GLASSDECK_NATIVE").map(PathBuf::from) else {
+            eprintln!("skipped: set GLASSDECK_NATIVE to the native libraries' folder");
+            return;
+        };
+        let slang = Slang::load(&native).unwrap();
+        let mut files = crate::backgrounds::canvas_template();
+        let fetching = "script.on_options(function() net.get(\"https://api.example.com/\") end)
+";
+        files.iter_mut().find(|f| f.name == HOST_SCRIPT).expect("the template has a host.luau").text = fetching.into();
+        let jpeg = render_still(&slang, &files, 0.0).expect("a still, though host.luau would reach the network");
+        assert_eq!(&jpeg[..3], &[0xFF, 0xD8, 0xFF], "a JPEG");
     }
 
     /// e2e/canvas.spec.ts draws this fixture in WebGL2; it must stay the shader the gradient packs.
