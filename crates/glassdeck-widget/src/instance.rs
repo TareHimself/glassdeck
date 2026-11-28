@@ -604,7 +604,7 @@ mod tests {
                 let mut instance = Instance::start(0, &placed, installed, None, None);
                 let tile = instance.draw(&font(), &LiveCache::default()).expect("a first draw");
                 assert!(instance.error().is_none(), "{name} at {w}x{h}: {:?}", instance.error());
-                assert!(opaque_pixels(&tile) > 0, "{name} at {w}x{h} drew nothing");
+                assert!(tile.pixels.iter().any(|p| *p >> 24 != 0), "{name} at {w}x{h} drew nothing");
                 if let Some(shots) = std::env::var_os("GLASSDECK_WIDGET_SHOTS") {
                     save_png(&tile, (w, h), &PathBuf::from(shots).join(format!("{name}-{w}x{h}.png")));
                 }
@@ -728,7 +728,7 @@ script.on_draw(function() error('boom') end)";
             fs::remove_file(&out).unwrap();
             seen += 1;
         }
-        assert_eq!(seen, 5);
+        assert_eq!(seen, 6);
     }
 
     fn rmpv_map_n(n: u8) -> Vec<u8> {
