@@ -299,7 +299,7 @@ export function Overview() {
                 <div className={styles.currentTitle}>{background.title}</div>
               </div>
             </div>
-            <div className={styles.twoButtons} data-count={optionsSource ? 3 : undefined}>
+            <div className={styles.twoButtons} data-count={3}>
               <Link className={styles.linkButton} to="/choose/background">
                 Change
               </Link>
@@ -310,11 +310,9 @@ export function Overview() {
                   Edit
                 </Link>
               )}
-              {optionsSource && (
-                <Button className={styles.optionsButton} onClick={() => setOptionsOpen(true)}>
-                  Options
-                </Button>
-              )}
+              <Button className={styles.optionsButton} disabled={!optionsSource} onClick={() => setOptionsOpen(true)}>
+                Options
+              </Button>
             </div>
           </section>
 

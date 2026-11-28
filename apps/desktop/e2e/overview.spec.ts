@@ -169,7 +169,7 @@ test("a background's options open in a drawer, change the draft, and reset", asy
   await expect(widgetsCard(page)).toBeVisible();
 });
 
-test("a background without options has no Options button", async ({ page }) => {
+test("a background without options has its Options button turned off", async ({ page }) => {
   await expect(backgroundCard(page).getByText("Gradient")).toBeVisible();
-  await expect(backgroundCard(page).getByRole("button", { name: "Options" })).toHaveCount(0);
+  await expect(backgroundCard(page).getByRole("button", { name: "Options" })).toBeDisabled();
 });
