@@ -42,6 +42,29 @@ script.on_draw(function(ui: Ui)
 end)
 `;
 
+export const NOW_PLAYING_KEYBOARD = `local icons = {
+    play = script.resources.icons.play,
+    pause = script.resources.icons.pause,
+}
+
+script.on_draw(function(ui: Ui)
+    ui:image(icons.play, { w = 48, h = 48 })
+    ui:image(script.resource("icons/pause.svg"), { w = 48, h = 48 })
+end)
+`;
+
+const svg = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${body}</svg>`;
+
+/** Now playing's files in the mock: a few icons in folders, a font, and a file for the host half. */
+export const NOW_PLAYING_RESOURCES: { half: "keyboard" | "host"; path: string; text: string }[] = [
+  { half: "keyboard", path: "icons/play.svg", text: svg('<path d="M22 14l26 18-26 18z" fill="#e9edf3"/>') },
+  { half: "keyboard", path: "icons/pause.svg", text: svg('<path d="M18 14h10v36H18zM36 14h10v36H36z" fill="#e9edf3"/>') },
+  { half: "keyboard", path: "icons/skip.svg", text: svg('<path d="M14 14l22 18-22 18zM40 14h8v36h-8z" fill="#e9edf3"/>') },
+  { half: "keyboard", path: "icons/night/moon.svg", text: svg('<path d="M40 12a19 19 0 1 0 12 34 16 16 0 1 1-12-34z" fill="#ffe7a3"/>') },
+  { half: "keyboard", path: "fonts/inter-bold.ttf", text: "font bytes" },
+  { half: "host", path: "codes.json", text: "{}" },
+];
+
 export const CLOCK_OPTIONS =`return function(o)
   o.toggle("seconds", { label = "Show seconds", default = true })
 end

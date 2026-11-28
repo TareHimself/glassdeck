@@ -1,6 +1,6 @@
 import Editor from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LogLevel, LogSource, MessageProblem, ScriptError } from "../bindings";
 import { useLanguageServers, type LanguageSupport } from "../lsp/useLanguageServers";
 import { languageOf, THEME } from "../monaco";
@@ -83,6 +83,8 @@ type Props = {
   runError?: ScriptError | null;
   /** Problems the app found in one file (bridge.luau), marked at their places */
   problems?: { file: string; items: MessageProblem[] };
+  /** A tab after the files that shows something else in the code's place; it stays mounted while hidden */
+  extra?: { name: string; content: ReactNode };
 };
 
 /** Marks `problems` in their file's editor model, replacing the last ones. */
@@ -124,7 +126,7 @@ const TAB_TIPS: Record<string, string> = {
   "bridge.luau": "Messages",
 };
 
-export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status, log, onClearLog, language, runError = null, problems }: Props) {
+export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status, log, onClearLog, language, runError = null, problems, extra }: Props) {
   const logEnd = useRef<HTMLDivElement>(null);
   const [editorMounted, setEditorMounted] = useState(false);
   const languageUnavailable = useLanguageServers(language, tab, editorMounted);
@@ -157,8 +159,21 @@ export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status
             button
           );
         })}
+        {extra && (
+          <>
+            <span className={styles.tabsDivider} aria-hidden="true" />
+            <button type="button" role="tab" aria-selected={extra.name === tab} className={styles.extraTab} onClick={() => onTab(extra.name)}>
+              {extra.name}
+            </button>
+          </>
+        )}
       </div>
-      <div className={styles.code}>
+      {extra && (
+        <div className={styles.extra} hidden={extra.name !== tab}>
+          {extra.content}
+        </div>
+      )}
+      <div className={styles.code} hidden={extra?.name === tab}>
         <Editor
           path={tab}
           value={files[tab] ?? ""}

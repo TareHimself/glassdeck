@@ -17,10 +17,12 @@ import type {
   OptionsPanel,
   PlacedSource,
   SourceFile,
+  Half,
+  ResourceList,
   Theme,
   WidgetSummary,
 } from "../bindings";
-import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, PANEL_LAYOUT, STATUS, STREAMS, THEME, WIDGETS } from "./fixtures";
+import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, NOW_PLAYING_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, STATUS, STREAMS, THEME, WIDGETS } from "./fixtures";
 import { canvasFrame, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
 
 const STALE_FRAME = staleFrame();
@@ -223,12 +225,77 @@ function showWidget(id: string, files: SourceFile[], size: Dims, run: number) {
 function widgetFiles(id: string): SourceFile[] {
   const clock = id.endsWith(".clock");
   return [
-    { name: "keyboard.luau", text: clock ? CLOCK_KEYBOARD : "" },
+    { name: "keyboard.luau", text: clock ? CLOCK_KEYBOARD : id.endsWith(".now-playing") ? NOW_PLAYING_KEYBOARD : "" },
     { name: "options.luau", text: clock ? CLOCK_OPTIONS : "" },
     { name: "host.luau", text: "" },
     { name: "bridge.luau", text: "" },
   ];
 }
+
+type MockResource = { half: Half; path: string; text: string };
+type MockResources = { files: MockResource[]; folders: { half: Half; path: string }[]; deleted: Map<string, MockResources> };
+
+/** Each widget's resources: Now playing has some, the rest none. */
+const resources = new Map<string, MockResources>();
+
+function resourcesOf(id: string): MockResources {
+  let found = resources.get(id);
+  if (!found) {
+    const files = id.endsWith(".now-playing") ? structuredClone(NOW_PLAYING_RESOURCES) : [];
+    const folders = [...new Set(files.flatMap((f) => f.path.split("/").slice(0, -1).map((_, i, all) => `${f.half}:${all.slice(0, i + 1).join("/")}`)))].map((at) => {
+      const [half, path] = at.split(":") as [Half, string];
+      return { half, path };
+    });
+    found = { files, folders, deleted: new Map() };
+    resources.set(id, found);
+  }
+  return found;
+}
+
+/** A path's key in `script.resources`, the way glassdeck-package makes it. */
+function resourceKey(path: string): string {
+  const parts = path.split("/");
+  return parts
+    .map((part, i) => {
+      const stem = i === parts.length - 1 && part.lastIndexOf(".") > 0 ? part.slice(0, part.lastIndexOf(".")) : part;
+      const key = stem.replace(/[^a-z0-9_]/g, "_");
+      return /^[0-9]/.test(key) ? `_${key}` : key;
+    })
+    .join(".");
+}
+
+function resourceList(id: string): ResourceList {
+  const r = resourcesOf(id);
+  const sorted = <T extends { path: string }>(xs: T[]) => [...xs].sort((a, b) => a.path.localeCompare(b.path));
+  return {
+    files: sorted(r.files).map((f) => ({ half: f.half, path: f.path, key: resourceKey(f.path), bytes: f.text.length })),
+    folders: sorted(r.folders),
+    problems: [],
+  };
+}
+
+const plainName = (name: string) =>
+  name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+const under = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
+
+function moveResource(id: string, fromHalf: Half, from: string, toHalf: Half, to: string): ResourceList {
+  const r = resourcesOf(id);
+  const taken = r.files.some((f) => f.half === toHalf && f.path === to) || r.folders.some((f) => f.half === toHalf && f.path === to);
+  if (taken) throw { kind: "invalid_resource", reason: `${to} is already there` } satisfies LibraryError;
+  const shift = <T extends { half: Half; path: string }>(x: T): T => (x.half === fromHalf && under(x.path, from) ? { ...x, half: toHalf, path: to + x.path.slice(from.length) } : x);
+  r.files = r.files.map(shift);
+  r.folders = r.folders.map(shift);
+  const parent = to.includes("/") ? to.slice(0, to.lastIndexOf("/")) : "";
+  if (parent && !r.folders.some((f) => f.half === toHalf && f.path === parent)) r.folders.push({ half: toHalf, path: parent });
+  return resourceList(id);
+}
+
+const MOCK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="20" fill="#ffd166"/></svg>';
 
 /** A canvas's files: Aurora's declare options, the rest are the template. */
 function canvasFiles(id: string): SourceFile[] {
@@ -384,6 +451,51 @@ const handlers: Record<string, (args: Args) => unknown> = {
   },
   stop_layout: () => undefined,
   read_widget: ({ id }) => ({ widget: widget(id as string), files: widgetFiles(id as string) }),
+  list_resources: ({ id }) => resourceList(id as string),
+  read_resource: ({ id, half, path }) => {
+    const file = resourcesOf(id as string).files.find((f) => f.half === half && f.path === path);
+    return Array.from(new TextEncoder().encode(file?.text ?? ""));
+  },
+  pick_resource_files: () => ["C:\\Pictures\\sunrise.svg"],
+  add_resource_files: ({ id, half, folder, sources }) => {
+    const r = resourcesOf(id as string);
+    for (const source of sources as string[]) {
+      const name = plainName(source.split(/[\\/]/).pop() ?? "");
+      const path = folder ? `${folder as string}/${name}` : name;
+      r.files.push({ half: half as Half, path, text: MOCK_SVG });
+    }
+    return resourceList(id as string);
+  },
+  make_resource_folder: ({ id, half, parent, name }) => {
+    const path = parent ? `${parent as string}/${plainName(name as string)}` : plainName(name as string);
+    resourcesOf(id as string).folders.push({ half: half as Half, path });
+    return resourceList(id as string);
+  },
+  rename_resource: ({ id, half, path, name }) => {
+    const parent = (path as string).includes("/") ? (path as string).slice(0, (path as string).lastIndexOf("/")) : "";
+    const to = parent ? `${parent}/${plainName(name as string)}` : plainName(name as string);
+    return { path: to, list: moveResource(id as string, half as Half, path as string, half as Half, to) };
+  },
+  move_resource: ({ id, fromHalf, from, toHalf, to }) => moveResource(id as string, fromHalf as Half, from as string, toHalf as Half, to as string),
+  delete_resource: ({ id, half, path }) => {
+    const r = resourcesOf(id as string);
+    const token = String(r.deleted.size + 1);
+    const gone = (x: { half: Half; path: string }) => x.half === half && under(x.path, path as string);
+    r.deleted.set(token, { files: r.files.filter(gone), folders: r.folders.filter(gone), deleted: new Map() });
+    r.files = r.files.filter((f) => !gone(f));
+    r.folders = r.folders.filter((f) => !gone(f));
+    return { token, list: resourceList(id as string) };
+  },
+  restore_resource: ({ id, token }) => {
+    const r = resourcesOf(id as string);
+    const kept = r.deleted.get(token as string);
+    if (kept) {
+      r.files.push(...kept.files);
+      r.folders.push(...kept.folders);
+      r.deleted.delete(token as string);
+    }
+    return resourceList(id as string);
+  },
   save_widget: ({ id }) => widget(id as string),
   check_widget: () => ({ problems: [], checked: 2 }),
   format_luau: ({ text }) => (text as string).replace(/[ \t]+$/gm, ""),

@@ -12,11 +12,13 @@ import { formatScripts } from "../formatting";
 import { SourcePanel, useDebugLog, useSaveShortcut, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
 import { OptionControls, type Chosen } from "./OptionControls";
+import { ResourceGallery } from "./ResourceGallery";
 import styles from "./WidgetEditor.module.css";
 
 const LIBRARY = { to: "/widgets", label: "Widgets" };
 const SCRIPT_ORDER = ["keyboard.luau", "options.luau", "host.luau", "bridge.luau"];
 const OPTIONS_SCRIPT = "options.luau";
+const RESOURCES_TAB = "Resources";
 const PREVIEW_ROOM = { w: 300, h: 200 };
 const EDIT_SETTLE_MS = 400;
 
@@ -74,7 +76,12 @@ export function WidgetEditor() {
   const [tab, setTab] = useState("keyboard.luau");
   const [check, setCheck] = useState<Check>({ state: "checking" });
   const messageTypes = useMessageTypes(id, files, loaded.state === "ready");
-  const definitions = useMemo(() => (check.state === "checking" ? null : { check, messages: messageTypes.version }), [check, messageTypes.version]);
+  /** Goes up when the gallery changes the files, so the language servers read the new `script.resources` */
+  const [resourcesVersion, setResourcesVersion] = useState(0);
+  const definitions = useMemo(
+    () => (check.state === "checking" ? null : { check, messages: messageTypes.version, resources: resourcesVersion }),
+    [check, messageTypes.version, resourcesVersion],
+  );
   const messageProblems = useMemo(() => ({ file: BRIDGE_SCRIPT, items: messageTypes.problems }), [messageTypes.problems]);
   const [chosen, setChosen] = useState<Chosen>({});
   const [panel, setPanel] = useState<OptionsPanel | null>(null);
@@ -259,6 +266,10 @@ export function WidgetEditor() {
           language={{ packageId: id, definitions }}
           problems={messageProblems}
           runError={markedError(runStatus)}
+          extra={{
+            name: RESOURCES_TAB,
+            content: <ResourceGallery id={id} files={files} shown={tab === RESOURCES_TAB} onScripts={setFiles} onChanged={() => setResourcesVersion((v) => v + 1)} />,
+          }}
         />
 
         <aside className={styles.aside}>

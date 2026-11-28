@@ -66,6 +66,8 @@ pub enum LibraryError {
     CheckerUnavailable { reason: String },
     /// A widget folder in the library that can't be read as one
     Unreadable { folder: String, reason: String },
+    /// A resource name, move or file the gallery can't use
+    InvalidResource { reason: String },
     Io { reason: String },
 }
 

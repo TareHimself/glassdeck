@@ -1,0 +1,582 @@
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { commands, type Half, type LibraryError, type ResourceFile, type ResourceList } from "../bindings";
+import { usePathDrop } from "../fileDrop";
+import { describeLibraryError } from "../library";
+import { changedLine, movesFor, rewrite, usageLine, usages, type ResourceMove } from "../resourceRefs";
+import styles from "./ResourceGallery.module.css";
+
+type Files = Record<string, string>;
+type Result<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
+
+const HALVES: { half: Half; name: string }[] = [
+  { half: "keyboard", name: "Keyboard" },
+  { half: "host", name: "Host" },
+];
+const IMAGE = /\.(svg|png|jpe?g|gif|webp)$/i;
+const FONT = /\.(ttf|otf)$/i;
+const TOAST_MS = 6000;
+/** How far the pointer goes before a press on a tile becomes a drag */
+const DRAG_START_PX = 5;
+/** The dragged tile trails the pointer, so the folder under it still shows "Move here" */
+const GHOST_OFFSET_PX = 14;
+
+type Thumb = { url: string; w: number; h: number };
+type Toast = { text: string; undo: () => Promise<void> };
+/** Where a dragged tile would go: a folder of either half, by path ("" for its top). */
+type Target = { half: Half; folder: string };
+type Drag = { half: Half; path: string; folder: boolean; x: number; y: number; moved: boolean; over: Target | null };
+
+const baseName = (path: string) => path.split("/").pop() ?? path;
+const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+const joined = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
+const halfName = (half: Half) => HALVES.find((h) => h.half === half)?.name ?? half;
+
+function kindOf(path: string): "image" | "font" | "data" {
+  if (IMAGE.test(path)) return "image";
+  if (FONT.test(path)) return "font";
+  return "data";
+}
+
+function sizeText(bytes: number): string {
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024;
+    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  }
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function factsOf(file: ResourceFile, thumb: Thumb | undefined): string {
+  const ext = file.path.split(".").pop()?.toUpperCase() ?? "";
+  const kind = ext === "JPG" ? "JPEG" : ext;
+  const dims = thumb && thumb.w > 0 ? `${thumb.w} × ${thumb.h}, ` : "";
+  return `${kind}, ${dims}${sizeText(file.bytes)}`;
+}
+
+/** An SVG's own size: its width and height, else its viewBox's; the browser would say 150 × 150 for one with neither. */
+function svgSize(text: string): { w: number; h: number } | null {
+  const root = new DOMParser().parseFromString(text, "image/svg+xml").documentElement;
+  const w = parseFloat(root.getAttribute("width") ?? "");
+  const h = parseFloat(root.getAttribute("height") ?? "");
+  if (w > 0 && h > 0) return { w, h };
+  const box = (root.getAttribute("viewBox") ?? "").split(/[\s,]+/).map(Number);
+  return box.length === 4 && (box[2] ?? 0) > 0 && (box[3] ?? 0) > 0 ? { w: box[2] ?? 0, h: box[3] ?? 0 } : null;
+}
+
+/** Each image's thumbnail, read once per version of the file and let go when the gallery closes. */
+function useThumbs(id: string, files: ResourceFile[]) {
+  const [thumbs, setThumbs] = useState<Map<string, Thumb>>(new Map());
+  const asked = useRef(new Set<string>());
+  const urls = useRef<string[]>([]);
+  useEffect(() => {
+    for (const file of files) {
+      const at = `${file.half}:${file.path}:${file.bytes}`;
+      if (kindOf(file.path) !== "image" || asked.current.has(at)) continue;
+      asked.current.add(at);
+      void commands.readResource(id, file.half, file.path).then((result) => {
+        if (result.status === "error") return;
+        const type = file.path.toLowerCase().endsWith(".svg") ? "image/svg+xml" : "";
+        const url = URL.createObjectURL(new Blob([new Uint8Array(result.data)], { type }));
+        urls.current.push(url);
+        const declared = type ? svgSize(new TextDecoder().decode(new Uint8Array(result.data))) : null;
+        const img = new Image();
+        img.onload = () => setThumbs((t) => new Map(t).set(`${file.half}:${file.path}`, { url, ...(declared ?? { w: img.naturalWidth, h: img.naturalHeight }) }));
+        img.onerror = () => setThumbs((t) => new Map(t).set(`${file.half}:${file.path}`, { url, w: 0, h: 0 }));
+        img.src = url;
+      });
+    }
+  }, [id, files]);
+  useEffect(() => () => urls.current.forEach((url) => URL.revokeObjectURL(url)), []);
+  return thumbs;
+}
+
+function Preview({ file, thumb, size }: { file: ResourceFile; thumb: Thumb | undefined; size: number }) {
+  switch (kindOf(file.path)) {
+    case "image":
+      return thumb ? <img className={styles.image} style={{ maxWidth: size, maxHeight: size }} src={thumb.url} alt="" /> : null;
+    case "font":
+      return <span className={styles.fontMark}>Aa</span>;
+    case "data":
+      return <span className={styles.dataMark}>{"{ }"}</span>;
+  }
+}
+
+function FolderIcon() {
+  return (
+    <svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true">
+      <path d="M6 14a4 4 0 0 1 4-4h12l5 5h19a4 4 0 0 1 4 4v23a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z" fill="#3a4559" />
+      <path d="M6 20h44v22a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z" fill="#56647d" />
+    </svg>
+  );
+}
+
+/**
+ * The widget's resources as a gallery: one half at a time, in folders. Moving or renaming a file
+ * rewrites what the scripts call it, in the editor's unsaved text.
+ */
+export function ResourceGallery({
+  id,
+  files,
+  shown,
+  onScripts,
+  onChanged,
+}: {
+  id: string;
+  files: Files;
+  /** Its tab is open, so files dropped on the window come here */
+  shown: boolean;
+  onScripts: (files: Files) => void;
+  onChanged: () => void;
+}) {
+  const [list, setList] = useState<ResourceList | null>(null);
+  const [half, setHalf] = useState<Half>("keyboard");
+  const [folder, setFolder] = useState("");
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ path: string; name: string } | null>(null);
+  const [naming, setNaming] = useState<string | null>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const dragRef = useRef<Drag | null>(null);
+  /** A drag ends in a click on the tile it started on, which mustn't open or pick it */
+  const justDragged = useRef(false);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  const listRef = useRef(list);
+  listRef.current = list;
+
+  useEffect(() => {
+    void commands.listResources(id).then((result) => (result.status === "ok" ? setList(result.data) : setProblem(describeLibraryError(result.error))));
+  }, [id]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const all = useMemo(() => list?.files ?? [], [list]);
+  const thumbs = useThumbs(id, all);
+  const inHalf = all.filter((f) => f.half === half);
+  const foldersInHalf = (list?.folders ?? []).filter((f) => f.half === half);
+  const prefix = folder ? `${folder}/` : "";
+  const searching = query.trim() !== "";
+  const shownFiles = searching
+    ? inHalf.filter((f) => f.path.toLowerCase().includes(query.trim().toLowerCase()))
+    : inHalf.filter((f) => f.path.startsWith(prefix) && !f.path.slice(prefix.length).includes("/"));
+  const shownFolders = searching ? [] : foldersInHalf.filter((f) => f.path.startsWith(prefix) && !f.path.slice(prefix.length).includes("/"));
+  const empty = !searching && inHalf.length === 0 && foldersInHalf.length === 0;
+  const selected = shownFiles.find((f) => f.path === picked) ?? shownFiles[0] ?? null;
+  const crumbs = [halfName(half), ...(folder ? folder.split("/") : [])];
+
+  /** Runs a change, then takes its list as the gallery's and has the editor's types read again. */
+  const change = async <T,>(call: Promise<Result<T>>, listOf: (value: T) => ResourceList): Promise<T | null> => {
+    const result = await call;
+    if (result.status === "error") {
+      setProblem(describeLibraryError(result.error));
+      return null;
+    }
+    setProblem(null);
+    setList(listOf(result.data));
+    onChanged();
+    return result.data;
+  };
+  const same = (l: ResourceList) => l;
+
+  const applyMoves = (moves: ResourceMove[]) => {
+    const rewritten = rewrite(filesRef.current, moves);
+    if (rewritten.changed.length > 0) onScripts(rewritten.files);
+    return rewritten.changed;
+  };
+
+  const move = async (from: { half: Half; path: string }, to: { half: Half; path: string }, verb: "Moved" | "Renamed") => {
+    const before = listRef.current?.files ?? [];
+    const after = await change(commands.moveResource(id, from.half, from.path, to.half, to.path), same);
+    if (!after) return;
+    const moves = movesFor(before, after.files, from, to);
+    const changed = applyMoves(moves);
+    setPicked(to.path);
+    const where = verb === "Moved" ? ` to ${to.half === from.half ? parentOf(to.path) || halfName(to.half) : halfName(to.half)}` : ` to ${baseName(to.path)}`;
+    setToast({
+      text: `${verb} ${baseName(from.path)}${where}${changed.length > 0 ? `, and ${changedLine(changed)}` : ""}`,
+      undo: async () => {
+        const undone = await change(commands.moveResource(id, to.half, to.path, from.half, from.path), same);
+        if (undone) applyMoves(moves.map((m) => ({ from: m.to, to: m.from })));
+        setPicked(from.path);
+      },
+    });
+  };
+
+  const commitRename = async () => {
+    if (!renaming) return;
+    const { path, name } = renaming;
+    setRenaming(null);
+    if (!name.trim() || name === baseName(path)) return;
+    const before = listRef.current?.files ?? [];
+    const renamed = await change(commands.renameResource(id, half, path, name), (r) => r.list);
+    if (!renamed) return;
+    const moves = movesFor(before, renamed.list.files, { half, path }, { half, path: renamed.path });
+    const changed = applyMoves(moves);
+    setPicked(renamed.path);
+    setToast({
+      text: `Renamed ${baseName(path)} to ${baseName(renamed.path)}${changed.length > 0 ? `, and ${changedLine(changed)}` : ""}`,
+      undo: async () => {
+        const undone = await change(commands.moveResource(id, half, renamed.path, half, path), same);
+        if (undone) applyMoves(moves.map((m) => ({ from: m.to, to: m.from })));
+        setPicked(path);
+      },
+    });
+  };
+
+  const commitFolder = async () => {
+    const name = naming;
+    setNaming(null);
+    if (name === null || !name.trim()) return;
+    await change(commands.makeResourceFolder(id, half, folder, name), same);
+  };
+
+  const remove = async (path: string) => {
+    const deleted = await change(commands.deleteResource(id, half, path), (d) => d.list);
+    if (!deleted) return;
+    setToast({ text: `Deleted ${baseName(path)}`, undo: async () => void (await change(commands.restoreResource(id, deleted.token), same)) });
+  };
+
+  const addFrom = async (sources: string[]) => {
+    if (sources.length > 0) await change(commands.addResourceFiles(id, half, folder, sources), same);
+  };
+
+  const dropping = usePathDrop((paths) => void addFrom(paths), shown);
+
+  const startDrag = (event: ReactPointerEvent, path: string, isFolder: boolean) => {
+    if (event.button !== 0 || renaming) return;
+    const started = { half, path, folder: isFolder, x: event.clientX, y: event.clientY, moved: false, over: null };
+    dragRef.current = started;
+    setDrag(started);
+  };
+
+  useEffect(() => {
+    if (!drag) return;
+    const startX = drag.x;
+    const startY = drag.y;
+    const onMove = (e: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      const hit = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>("[data-drop-half]");
+      const over = hit ? { half: hit.dataset.dropHalf as Half, folder: hit.dataset.dropFolder ?? "" } : null;
+      const next = { ...d, x: e.clientX, y: e.clientY, moved: d.moved || Math.hypot(e.clientX - startX, e.clientY - startY) > DRAG_START_PX, over };
+      dragRef.current = next;
+      setDrag(next);
+    };
+    const onUp = () => {
+      const d = dragRef.current;
+      dragRef.current = null;
+      setDrag(null);
+      if (!d?.moved) return;
+      justDragged.current = true;
+      window.setTimeout(() => (justDragged.current = false));
+      if (!d.over) return;
+      const to = { half: d.over.half, path: joined(d.over.folder, baseName(d.path)) };
+      const stays = to.half === d.half && to.path === d.path;
+      const inside = d.over.half === d.half && d.folder && (d.over.folder === d.path || d.over.folder.startsWith(`${d.path}/`));
+      if (!stays && !inside) void move({ half: d.half, path: d.path }, to, "Moved");
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp, { once: true });
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drag !== null]);
+
+  const dragging = drag?.moved ? drag : null;
+  const isOver = (target: Target) => dragging?.over?.half === target.half && dragging.over.folder === target.folder;
+  const draggedFile = dragging && !dragging.folder ? all.find((f) => f.half === dragging.half && f.path === dragging.path) : undefined;
+
+  const openTile = (open: () => void) => () => {
+    if (!justDragged.current) open();
+  };
+
+  const snippet = selected ? `script.resources.${selected.key}` : "";
+
+  return (
+    <div className={styles.gallery} data-dragging={dragging ? "" : undefined}>
+      <div className={styles.toolbar}>
+        <label htmlFor="rg-search" className={styles.hidden}>
+          Search resources
+        </label>
+        <input id="rg-search" type="search" placeholder="Search" className={styles.search} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <div role="group" aria-label="Show" className={styles.halves}>
+          {HALVES.map((h) => (
+            <button
+              key={h.half}
+              type="button"
+              className={styles.half}
+              aria-pressed={h.half === half}
+              data-drop-half={h.half}
+              data-drop-folder=""
+              data-over={isOver({ half: h.half, folder: "" }) && h.half !== half ? "" : undefined}
+              onClick={() => {
+                setHalf(h.half);
+                setFolder("");
+                setPicked(null);
+              }}
+            >
+              {h.name}
+            </button>
+          ))}
+        </div>
+        <button type="button" className={styles.add} onClick={() => void commands.pickResourceFiles().then(addFrom)}>
+          Add files
+        </button>
+      </div>
+
+      <nav aria-label="Folder" className={styles.crumbs}>
+        {crumbs.map((name, i) => {
+          const path = crumbs.slice(1, i + 1).join("/");
+          const current = i === crumbs.length - 1;
+          return (
+            <span key={`${i}:${name}`} className={styles.crumbItem}>
+              {i > 0 && (
+                <span aria-hidden="true" className={styles.crumbSep}>
+                  ›
+                </span>
+              )}
+              <button
+                type="button"
+                className={styles.crumb}
+                aria-current={current ? "location" : undefined}
+                data-drop-half={half}
+                data-drop-folder={path}
+                data-over={isOver({ half, folder: path }) && !current ? "" : undefined}
+                onClick={() => {
+                  setFolder(path);
+                  setQuery("");
+                }}
+              >
+                {name}
+              </button>
+            </span>
+          );
+        })}
+        <span className={styles.spacer} />
+        <span className={styles.path}>{`assets/${half}/${prefix}`}</span>
+      </nav>
+
+      <div className={styles.grid}>
+        {empty && (
+          <div className={styles.empty}>
+            <svg width="44" height="44" viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="#6f7a8b" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="6" y="8" width="28" height="24" rx="4" />
+              <circle cx="15" cy="16" r="3" />
+              <path d="M8 29l9-8 6 5 4-3 7 6" />
+            </svg>
+            <div className={styles.emptyTitle}>No resources yet</div>
+            <div className={styles.emptyNote}>Drop pictures, fonts or data files here</div>
+            <button type="button" className={styles.add} onClick={() => void commands.pickResourceFiles().then(addFrom)}>
+              Add files
+            </button>
+          </div>
+        )}
+        {searching && shownFiles.length === 0 && <div className={styles.noMatch}>Nothing matches “{query.trim()}”</div>}
+
+        {shownFolders.map((f) => {
+          const Tile = renaming?.path === f.path ? "div" : "button";
+          return (
+          <Tile
+            key={f.path}
+            type={Tile === "button" ? "button" : undefined}
+            className={styles.tile}
+            aria-label={`Folder ${baseName(f.path)}`}
+            data-drop-half={half}
+            data-drop-folder={f.path}
+            data-over={isOver({ half, folder: f.path }) && dragging?.path !== f.path ? "" : undefined}
+            data-dragged={dragging?.path === f.path && dragging.half === half ? "" : undefined}
+            onPointerDown={(e) => startDrag(e, f.path, true)}
+            onClick={openTile(() => setFolder(f.path))}
+          >
+            {isOver({ half, folder: f.path }) && dragging?.path !== f.path && <span className={styles.moveHere}>Move here</span>}
+            <span className={styles.well}>
+              <FolderIcon />
+            </span>
+            {renaming?.path === f.path ? (
+              <RenameField value={renaming.name} label="Name" onChange={(name) => setRenaming({ path: f.path, name })} onDone={(keep) => (keep ? void commitRename() : setRenaming(null))} />
+            ) : (
+              <span className={styles.folderName}>
+                <span className={styles.name}>{baseName(f.path)}</span>
+                <span className={styles.count}>{countText(inHalf.filter((x) => x.path.startsWith(`${f.path}/`)).length)}</span>
+              </span>
+            )}
+          </Tile>
+          );
+        })}
+
+        {naming !== null && (
+          <div className={styles.tile} data-active="">
+            <span className={styles.well}>
+              <FolderIcon />
+            </span>
+            <RenameField value={naming} label="Folder name" onChange={setNaming} onDone={(keep) => (keep ? void commitFolder() : setNaming(null))} />
+          </div>
+        )}
+
+        {shownFiles.map((f) => {
+          const Tile = renaming?.path === f.path ? "div" : "button";
+          return (
+          <Tile
+            key={f.path}
+            type={Tile === "button" ? "button" : undefined}
+            className={styles.tile}
+            aria-label={f.path}
+            aria-pressed={Tile === "button" ? f.path === selected?.path : undefined}
+            data-active={f.path === selected?.path ? "" : undefined}
+            data-dragged={dragging?.path === f.path && dragging.half === half ? "" : undefined}
+            onPointerDown={(e) => startDrag(e, f.path, false)}
+            onClick={openTile(() => setPicked(f.path))}
+          >
+            <span className={styles.well}>
+              <Preview file={f} thumb={thumbs.get(`${f.half}:${f.path}`)} size={64} />
+            </span>
+            {renaming?.path === f.path ? (
+              <RenameField value={renaming.name} label="Name" onChange={(name) => setRenaming({ path: f.path, name })} onDone={(keep) => (keep ? void commitRename() : setRenaming(null))} />
+            ) : (
+              <span className={styles.name}>{baseName(f.path)}</span>
+            )}
+          </Tile>
+          );
+        })}
+
+        {!empty && !searching && naming === null && (
+          <button type="button" className={styles.newFolder} onClick={() => setNaming("new folder")}>
+            <span aria-hidden="true" className={styles.plus}>
+              +
+            </span>
+            New folder
+          </button>
+        )}
+
+        {dropping && (
+          <div className={styles.dropping}>
+            <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="#6aa8ff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M20 6v20M12 18l8 8 8-8M8 32h24" />
+            </svg>
+            <div className={styles.droppingTitle}>Add to {folder ? baseName(folder) : halfName(half)}</div>
+            <div className={styles.path}>{`assets/${half}/${prefix}`}</div>
+            <div className={styles.chips}>
+              {dropping.map((p) => (
+                <span key={p} className={styles.chip}>
+                  {p.split(/[\\/]/).pop()}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {toast && (
+          <div role="status" className={styles.toast}>
+            <span>{toast.text}</span>
+            <button
+              type="button"
+              className={styles.undo}
+              onClick={() => {
+                const undo = toast.undo;
+                setToast(null);
+                void undo();
+              }}
+            >
+              Undo
+            </button>
+          </div>
+        )}
+      </div>
+
+      {problem && (
+        <div role="alert" className={styles.problem}>
+          {problem}
+        </div>
+      )}
+      {list && list.problems.length > 0 && (
+        <div className={styles.problem}>
+          {list.problems.map((p) => (
+            <div key={p}>{p}</div>
+          ))}
+        </div>
+      )}
+
+      {selected && !empty && (
+        <div className={styles.drawer} aria-label="Selected resource">
+          <span className={styles.drawerThumb}>
+            <Preview file={selected} thumb={thumbs.get(`${selected.half}:${selected.path}`)} size={56} />
+          </span>
+          <div className={styles.drawerText}>
+            <div className={styles.drawerHead}>
+              <span className={styles.drawerName}>{selected.path}</span>
+              <span className={styles.facts}>{factsOf(selected, thumbs.get(`${selected.half}:${selected.path}`))}</span>
+            </div>
+            <code className={styles.snippet}>{snippet}</code>
+            <span className={styles.facts}>{usageLine(usages(files, selected))}</span>
+          </div>
+          <div className={styles.drawerActions}>
+            <button type="button" className={styles.action} onClick={() => void navigator.clipboard.writeText(snippet)}>
+              Copy
+            </button>
+            <button type="button" className={styles.action} onClick={() => setRenaming({ path: selected.path, name: baseName(selected.path) })}>
+              Rename
+            </button>
+            <button type="button" className={styles.danger} onClick={() => void remove(selected.path)}>
+              Delete
+            </button>
+          </div>
+        </div>
+      )}
+
+      {dragging && (
+        <div className={styles.ghost} style={{ left: dragging.x + GHOST_OFFSET_PX, top: dragging.y + GHOST_OFFSET_PX }} aria-hidden="true">
+          <span className={styles.ghostWell}>{draggedFile ? <Preview file={draggedFile} thumb={thumbs.get(`${draggedFile.half}:${draggedFile.path}`)} size={48} /> : <FolderIcon />}</span>
+          <div className={styles.ghostName}>{baseName(dragging.path)}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function countText(n: number) {
+  return n === 1 ? "1 file" : `${n} files`;
+}
+
+/** A name being typed in a tile: Enter keeps it, Escape or leaving drops it. */
+function RenameField({ value, label, onChange, onDone }: { value: string; label: string; onChange: (value: string) => void; onDone: (keep: boolean) => void }) {
+  const field = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+  const finish = (keep: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(keep);
+  };
+  useEffect(() => {
+    const input = field.current;
+    if (!input) return;
+    input.focus();
+    const dot = input.value.lastIndexOf(".");
+    input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
+  }, []);
+  return (
+    <input
+      ref={field}
+      type="text"
+      aria-label={label}
+      className={styles.nameField}
+      value={value}
+      spellCheck={false}
+      onChange={(e) => onChange(e.target.value)}
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") finish(true);
+        if (e.key === "Escape") finish(false);
+      }}
+      onBlur={() => finish(true)}
+    />
+  );
+}

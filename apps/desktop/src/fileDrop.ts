@@ -20,32 +20,40 @@ export function droppedFile(paths: string[]): DroppedFile | null {
 
 /** Follows files dragged over the window; `onDrop` gets one dropped image or video. */
 export function useFileDrop(onDrop: (file: DroppedFile) => void): FileDrag {
-  const [drag, setDrag] = useState<FileDrag>({ state: "none" });
+  const paths = usePathDrop((dropped) => {
+    const file = droppedFile(dropped);
+    if (file) onDrop(file);
+  });
+  if (paths === null) return { state: "none" };
+  const file = droppedFile(paths);
+  return file ? { state: "one", file } : { state: "refused" };
+}
+
+/** The paths of files dragged over the window now, or null; `onDrop` gets every dropped path. Only while `listening`. */
+export function usePathDrop(onDrop: (paths: string[]) => void, listening = true): string[] | null {
+  const [paths, setPaths] = useState<string[] | null>(null);
   const latest = useRef(onDrop);
   latest.current = onDrop;
 
   useEffect(() => {
+    if (!listening) return;
     let alive = true;
     let stop: (() => void) | null = null;
     void getCurrentWebview()
       .onDragDropEvent(({ payload }) => {
         switch (payload.type) {
-          case "enter": {
-            const file = droppedFile(payload.paths);
-            setDrag(file ? { state: "one", file } : { state: "refused" });
+          case "enter":
+            setPaths(payload.paths);
             break;
-          }
           case "over":
             break;
           case "leave":
-            setDrag({ state: "none" });
+            setPaths(null);
             break;
-          case "drop": {
-            setDrag({ state: "none" });
-            const file = droppedFile(payload.paths);
-            if (file) latest.current(file);
+          case "drop":
+            setPaths(null);
+            latest.current(payload.paths);
             break;
-          }
         }
       })
       .then((unlisten) => {
@@ -55,8 +63,9 @@ export function useFileDrop(onDrop: (file: DroppedFile) => void): FileDrag {
     return () => {
       alive = false;
       stop?.();
+      setPaths(null);
     };
-  }, []);
+  }, [listening]);
 
-  return drag;
+  return paths;
 }

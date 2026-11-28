@@ -21,6 +21,7 @@ export function describeLibraryError(error: LibraryError): string {
     case "invalid_version":
     case "invalid_time":
     case "checker_unavailable":
+    case "invalid_resource":
     case "io":
       return error.reason;
     case "already_exists":

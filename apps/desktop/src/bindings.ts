@@ -69,6 +69,23 @@ export const commands = {
 	importWidget: (options?: InvokeOptions) => typedError<WidgetSummary | null, LibraryError>(__TAURI_INVOKE("import_widget", undefined, options)),
 	readWidget: (id: string, options?: InvokeOptions) => typedError<WidgetSource, LibraryError>(__TAURI_INVOKE("read_widget", { id }, options)),
 	saveWidget: (id: string, edit: SourceEdit, options?: InvokeOptions) => typedError<WidgetSummary, LibraryError>(__TAURI_INVOKE("save_widget", { id, edit }, options)),
+	/**  The widget's resources, each with its key in `script.resources`. */
+	listResources: (id: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("list_resources", { id }, options)),
+	/**  A resource's bytes, for its thumbnail. */
+	readResource: (id: string, half: Half, path: string, options?: InvokeOptions) => typedError<number[], LibraryError>(__TAURI_INVOKE("read_resource", { id, half, path }, options)),
+	/**  Copies files from disk into a folder of the half ("" for its top). */
+	addResourceFiles: (id: string, half: Half, folder: string, sources: string[], options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("add_resource_files", { id, half, folder, sources }, options)),
+	/**  Asks for files to add as resources; empty when the dialog is cancelled. */
+	pickResourceFiles: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("pick_resource_files", undefined, options),
+	/**  A new folder named `name`, made plain, in `parent` ("" for the half's top). */
+	makeResourceFolder: (id: string, half: Half, parent: string, name: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("make_resource_folder", { id, half, parent, name }, options)),
+	/**  Gives a file or folder a new name, made plain, in the same folder. */
+	renameResource: (id: string, half: Half, path: string, name: string, options?: InvokeOptions) => typedError<Renamed, LibraryError>(__TAURI_INVOKE("rename_resource", { id, half, path, name }, options)),
+	/**  Moves a file or folder to `to`, in its half or the other one. */
+	moveResource: (id: string, fromHalf: Half, from: string, toHalf: Half, to: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("move_resource", { id, fromHalf, from, toHalf, to }, options)),
+	deleteResource: (id: string, half: Half, path: string, options?: InvokeOptions) => typedError<DeletedResource, LibraryError>(__TAURI_INVOKE("delete_resource", { id, half, path }, options)),
+	/**  Undoes a delete. */
+	restoreResource: (id: string, token: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("restore_resource", { id, token }, options)),
 	/**  Type-checks the widget's `options.luau` and `host.luau` as saved, skipping blank ones. */
 	checkWidget: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_widget", { id }, options)),
 	/**  A Luau script formatted the repo's way, for the editors to save. */
@@ -236,6 +253,12 @@ export type ConvertedVideo = {
 	preview: string | null,
 };
 
+export type DeletedResource = {
+	/**  Gives the file or folder back with `restore_resource` */
+	token: string,
+	list: ResourceList,
+};
+
 export type Dims = {
 	w: number,
 	h: number,
@@ -289,6 +312,8 @@ export type GlassdeckdError =
 
 /**  What the frontend hears about the connection to glassdeckd and what it sends. */
 export type GlassdeckdUpdate = { state: "connected" } | { state: "message"; event: Event } | { state: "lost"; error: GlassdeckdError };
+
+export type Half = "keyboard" | "host";
 
 /**  An image background as its page shows it. */
 export type ImageBackground = {
@@ -365,7 +390,9 @@ export type LibraryError = { kind: "invalid_title"; reason: string } | { kind: "
 /**  The type checker couldn't run, such as its native library missing */
 { kind: "checker_unavailable"; reason: string } | 
 /**  A widget folder in the library that can't be read as one */
-{ kind: "unreadable"; folder: string; reason: string } | { kind: "io"; reason: string };
+{ kind: "unreadable"; folder: string; reason: string } | 
+/**  A resource name, move or file the gallery can't use */
+{ kind: "invalid_resource"; reason: string } | { kind: "io"; reason: string };
 
 export type LinkStatus = {
 	/**  The keyboard's address, such as `10.0.0.186:7878` */
@@ -524,6 +551,33 @@ export type PreviewTarget = {
 export type PreviewUpdate = {
 	run: PreviewRun,
 	change: PreviewChange,
+};
+
+export type Renamed = {
+	/**  The name it got, made plain */
+	path: string,
+	list: ResourceList,
+};
+
+export type ResourceFile = {
+	half: Half,
+	/**  Its name in the half, like `icons/rain.svg` */
+	path: string,
+	/**  Where it sits in `script.resources`, like `icons.rain` */
+	key: string,
+	bytes: number,
+};
+
+export type ResourceFolder = {
+	half: Half,
+	path: string,
+};
+
+export type ResourceList = {
+	files: ResourceFile[],
+	folders: ResourceFolder[],
+	/**  What keeps a half's `script.resources` from being typed, such as two files with one key */
+	problems: string[],
 };
 
 export type ScriptError = {

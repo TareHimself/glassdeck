@@ -1,0 +1,111 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const WIDGET = "/widgets/widget.local.user.now-playing";
+
+async function openGallery(page: Page) {
+  await page.goto(WIDGET);
+  await page.getByRole("tab", { name: "Resources" }).click();
+  await expect(page.getByRole("button", { name: "icons/play.svg" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Folder icons" })).toBeVisible();
+}
+
+/** A script's text as its tab shows it, coming back to the gallery after. */
+async function scriptText(page: Page, name: string): Promise<string> {
+  await page.getByRole("tab", { name }).click();
+  const lines = page.locator(".monaco-editor .view-lines");
+  await expect(lines).toBeVisible();
+  const text = (await lines.innerText()).replace(/ /g, " ");
+  await page.getByRole("tab", { name: "Resources" }).click();
+  return text;
+}
+
+test("the gallery shows a half's folders and files, and a file's details", async ({ page }) => {
+  await openGallery(page);
+  await expect(page.getByRole("button", { name: "Folder fonts" })).toBeVisible();
+  await page.getByRole("button", { name: "Folder icons" }).click();
+  await expect(page.getByRole("navigation", { name: "Folder" })).toContainText("assets/keyboard/icons/");
+  await expect(page.getByRole("button", { name: "Folder night" })).toContainText("1 file");
+  await page.getByRole("button", { name: "icons/pause.svg" }).click();
+  const details = page.getByLabel("Selected resource");
+  await expect(details).toContainText("script.resources.icons.pause");
+  await expect(details).toContainText("SVG, 64 × 64");
+  await expect(details).toContainText("Used in keyboard.luau, lines 3, 8");
+  await page.getByRole("button", { name: "icons/skip.svg" }).click();
+  await expect(details).toContainText("Not used yet");
+  await page.getByRole("button", { name: "Host" }).click();
+  await expect(page.getByRole("button", { name: "codes.json" })).toBeVisible();
+});
+
+test("search narrows the half, and says when nothing matches", async ({ page }) => {
+  await openGallery(page);
+  await page.getByLabel("Search resources").fill("pa");
+  await expect(page.getByRole("button", { name: "icons/pause.svg" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Folder icons" })).toBeHidden();
+  await page.getByLabel("Search resources").fill("sunset");
+  await expect(page.getByText("Nothing matches “sunset”")).toBeVisible();
+});
+
+test("dragging a file onto a folder moves it, rewrites the scripts and can be undone", async ({ page }) => {
+  await openGallery(page);
+  await page.getByRole("button", { name: "Folder icons" }).click();
+  const tile = page.getByRole("button", { name: "icons/play.svg" });
+  const folder = page.getByRole("button", { name: "Folder night" });
+  const from = await tile.boundingBox();
+  const to = await folder.boundingBox();
+  if (!from || !to) throw new Error("tiles not laid out");
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 20, to.y + 20, { steps: 6 });
+  await expect(folder).toContainText("Move here");
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 2 });
+  await page.mouse.up();
+  await expect(page.getByRole("status")).toContainText("Moved play.svg to icons/night, and updated 1 line in keyboard.luau");
+  expect(await scriptText(page, "keyboard.luau")).toContain("play = script.resources.icons.night.play,");
+  await expect(page.getByRole("button", { name: "icons/play.svg" })).toBeHidden();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("button", { name: "icons/play.svg" })).toBeVisible();
+  expect(await scriptText(page, "keyboard.luau")).toContain("play = script.resources.icons.play,");
+});
+
+test("renaming a file updates both ways the scripts name it", async ({ page }) => {
+  await openGallery(page);
+  await page.getByRole("button", { name: "Folder icons" }).click();
+  await page.getByRole("button", { name: "icons/pause.svg" }).click();
+  await page.getByRole("button", { name: "Rename" }).click();
+  const field = page.getByRole("textbox", { name: "Name" });
+  await field.fill("Hold.svg");
+  await field.press("Enter");
+  await expect(page.getByRole("status")).toContainText("Renamed pause.svg to hold.svg, and updated 2 lines in keyboard.luau");
+  const text = await scriptText(page, "keyboard.luau");
+  expect(text).toContain("pause = script.resources.icons.hold,");
+  expect(text).toContain('script.resource("icons/hold.svg")');
+});
+
+test("a new folder, a delete with undo, and files dropped in", async ({ page }) => {
+  await openGallery(page);
+  await page.getByRole("button", { name: "New folder" }).click();
+  const name = page.getByRole("textbox", { name: "Folder name" });
+  await name.fill("Art Work");
+  await name.press("Enter");
+  await expect(page.getByRole("button", { name: "Folder art-work" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Folder fonts" }).click();
+  await page.getByRole("button", { name: "fonts/inter-bold.ttf" }).click();
+  await page.getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByRole("status")).toContainText("Deleted inter-bold.ttf");
+  await expect(page.getByRole("button", { name: "fonts/inter-bold.ttf" })).toBeHidden();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("button", { name: "fonts/inter-bold.ttf" })).toBeVisible();
+
+  await page.evaluate(() => window.glassdeckMock?.dragFiles("enter", ["C:\\Pictures\\Sun Rise.svg"]));
+  await expect(page.getByText("Add to fonts")).toBeVisible();
+  await page.evaluate(() => window.glassdeckMock?.dragFiles("drop", ["C:\\Pictures\\Sun Rise.svg"]));
+  await expect(page.getByRole("button", { name: "fonts/sun-rise.svg" })).toBeVisible();
+});
+
+test("a widget without resources shows where to drop them", async ({ page }) => {
+  await page.goto("/widgets/widget.local.user.pomodoro");
+  await page.getByRole("tab", { name: "Resources" }).click();
+  await expect(page.getByText("No resources yet")).toBeVisible();
+  await expect(page.getByLabel("Selected resource")).toBeHidden();
+});

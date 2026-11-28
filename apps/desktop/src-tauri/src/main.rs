@@ -12,6 +12,7 @@ mod library;
 mod lsp;
 mod options;
 mod preview;
+mod resources;
 mod script_errors;
 mod stills;
 mod tray;
@@ -539,7 +540,93 @@ async fn reveal_package(id: String) -> Result<(), LibraryError> {
 #[tauri::command]
 #[specta::specta]
 async fn read_widget(id: String) -> Result<WidgetSource, LibraryError> {
-    in_library(move |root| library::read_widget(root, &id)).await
+    in_library(move |root| {
+        resources::forget_deleted(&library::widget_folder(root, &id)?)?;
+        library::read_widget(root, &id)
+    })
+    .await
+}
+
+/// Runs a gallery change on the widget's folder.
+async fn in_widget<T: Send + 'static>(id: String, call: impl FnOnce(&Path) -> Result<T, LibraryError> + Send + 'static) -> Result<T, LibraryError> {
+    in_library(move |root| call(&library::widget_folder(root, &id)?)).await
+}
+
+/// The widget's resources, each with its key in `script.resources`.
+#[tauri::command]
+#[specta::specta]
+async fn list_resources(id: String) -> Result<resources::ResourceList, LibraryError> {
+    in_widget(id, resources::list).await
+}
+
+/// A resource's bytes, for its thumbnail.
+#[tauri::command]
+#[specta::specta]
+async fn read_resource(id: String, half: resources::Half, path: String) -> Result<Vec<u8>, LibraryError> {
+    in_widget(id, move |folder| resources::read(folder, half, &path)).await
+}
+
+/// Copies files from disk into a folder of the half ("" for its top).
+#[tauri::command]
+#[specta::specta]
+async fn add_resource_files(id: String, half: resources::Half, folder: String, sources: Vec<String>) -> Result<resources::ResourceList, LibraryError> {
+    in_widget(id, move |widget| resources::add_files(widget, half, &folder, &sources)).await
+}
+
+/// Asks for files to add as resources; empty when the dialog is cancelled.
+#[tauri::command]
+#[specta::specta]
+async fn pick_resource_files(app: AppHandle) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app.dialog().file().blocking_pick_files().unwrap_or_default();
+        picked.into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.display().to_string()).collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// A new folder named `name`, made plain, in `parent` ("" for the half's top).
+#[tauri::command]
+#[specta::specta]
+async fn make_resource_folder(id: String, half: resources::Half, parent: String, name: String) -> Result<resources::ResourceList, LibraryError> {
+    in_widget(id, move |folder| resources::make_folder(folder, half, &joined(&parent, &resources::plain_name(&name)?))).await
+}
+
+/// Gives a file or folder a new name, made plain, in the same folder.
+#[tauri::command]
+#[specta::specta]
+async fn rename_resource(id: String, half: resources::Half, path: String, name: String) -> Result<resources::Renamed, LibraryError> {
+    in_widget(id, move |folder| {
+        let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+        let to = joined(parent, &resources::plain_name(&name)?);
+        let list = resources::move_to(folder, half, &path, half, &to)?;
+        Ok(resources::Renamed { path: to, list })
+    })
+    .await
+}
+
+/// Moves a file or folder to `to`, in its half or the other one.
+#[tauri::command]
+#[specta::specta]
+async fn move_resource(id: String, from_half: resources::Half, from: String, to_half: resources::Half, to: String) -> Result<resources::ResourceList, LibraryError> {
+    in_widget(id, move |folder| resources::move_to(folder, from_half, &from, to_half, &to)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn delete_resource(id: String, half: resources::Half, path: String) -> Result<resources::DeletedResource, LibraryError> {
+    in_widget(id, move |folder| resources::delete(folder, half, &path)).await
+}
+
+/// Undoes a delete.
+#[tauri::command]
+#[specta::specta]
+async fn restore_resource(id: String, token: String) -> Result<resources::ResourceList, LibraryError> {
+    in_widget(id, move |folder| resources::restore(folder, &token)).await
+}
+
+fn joined(parent: &str, name: &str) -> String {
+    if parent.is_empty() { name.to_owned() } else { format!("{parent}/{name}") }
 }
 
 #[tauri::command]
@@ -774,6 +861,15 @@ fn bindings() -> Builder<tauri::Wry> {
             import_widget,
             read_widget,
             save_widget,
+            list_resources,
+            read_resource,
+            add_resource_files,
+            pick_resource_files,
+            make_resource_folder,
+            rename_resource,
+            move_resource,
+            delete_resource,
+            restore_resource,
             check_widget,
             format_luau,
             refresh_message_types,
