@@ -73,7 +73,7 @@ pub enum Leaf {
     Text(FlowText),
     Image { resource: ResourceRef, radius: f32 },
     Bar { fraction: f32, color: Color },
-    Graph { values: Vec<f32>, color: Color, min: Option<f32>, max: Option<f32> },
+    Graph { values: Vec<f32>, color: Color, fill: Option<Color>, min: Option<f32>, max: Option<f32> },
     Rect(Decor),
     /// Drawn by hand in its laid out box, once the layout is known.
     Box(Function),
@@ -217,8 +217,8 @@ impl Ui {
                 Leaf::Text(text) => out.push(text_in(text, r, measure)?),
                 Leaf::Image { resource, radius } => out.push(Command::Image { resource: resource.clone(), area, radius: *radius }),
                 Leaf::Bar { fraction, color } => out.push(Command::Bar { fraction: *fraction, area, color: *color }),
-                Leaf::Graph { values, color, min, max } => {
-                    out.push(Command::Graph { values: values.clone(), area, color: *color, min: *min, max: *max })
+                Leaf::Graph { values, color, fill, min, max } => {
+                    out.push(Command::Graph { values: values.clone(), area, color: *color, fill: *fill, min: *min, max: *max })
                 }
                 Leaf::Rect(decor) => out.push(Command::Rect { area, fill: decor.fill, stroke: decor.stroke, radius: decor.radius }),
                 Leaf::Box(draw) => {
@@ -474,21 +474,23 @@ impl UserData for Ui {
         });
         methods.add_method("graph", |_, ui, (values, opts): (Vec<f32>, Option<Table>)| match ui.place("graph")? {
             Where::Top { size } => {
-                let o = Opts::new("graph", opts, &["x", "y", "w", "h", "color", "min", "max"])?;
+                let o = Opts::new("graph", opts, &["x", "y", "w", "h", "color", "fill", "min", "max"])?;
                 let command = Command::Graph {
                     values,
                     area: o.area(size)?,
                     color: o.color("color")?.unwrap_or(Color::WHITE),
+                    fill: o.color("fill")?,
                     min: o.optional_number("min")?,
                     max: o.optional_number("max")?,
                 };
                 ui.record("graph", command)
             }
             Where::Flow => {
-                let o = Opts::new("graph", opts, &with_placement(&["color", "min", "max"]))?;
+                let o = Opts::new("graph", opts, &with_placement(&["color", "fill", "min", "max"]))?;
                 let leaf = Leaf::Graph {
                     values,
                     color: o.color("color")?.unwrap_or(Color::WHITE),
+                    fill: o.color("fill")?,
                     min: o.optional_number("min")?,
                     max: o.optional_number("max")?,
                 };

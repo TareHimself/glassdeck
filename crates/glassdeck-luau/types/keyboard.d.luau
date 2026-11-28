@@ -71,7 +71,8 @@ export type ImageOptions = Placement & { radius: number? }
 
 export type BarOptions = Placement & { color: string? }
 
-export type GraphOptions = Placement & { color: string?, min: number?, max: number? }
+-- fill: a color for the area under the line
+export type GraphOptions = Placement & { color: string?, fill: string?, min: number?, max: number? }
 
 export type ContainerOptions = Placement & {
     gap: number?,

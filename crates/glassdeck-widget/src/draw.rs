@@ -87,7 +87,8 @@ pub enum Command {
     Text { text: String, x: f32, y: f32, size: f32, color: Color, align: Align, fit: Option<Fit>, font: Option<Resource> },
     Rect { area: Area, fill: Option<Color>, stroke: Option<(Color, f32)>, radius: f32 },
     Bar { fraction: f32, area: Area, color: Color },
-    Graph { values: Vec<f32>, area: Area, color: Color, min: Option<f32>, max: Option<f32> },
+    /// `fill` paints the area under the line.
+    Graph { values: Vec<f32>, area: Area, color: Color, fill: Option<Color>, min: Option<f32>, max: Option<f32> },
     /// `radius` rounds the image's corners.
     Image { resource: ResourceRef, area: Area, radius: f32 },
     /// Degrees, clockwise from 12 o'clock.
@@ -102,7 +103,7 @@ impl Command {
             Self::Text { text, x, y, size, color, align, fit, font } => Self::Text { text, x: x + dx, y: y + dy, size, color, align, fit, font },
             Self::Rect { area, fill, stroke, radius } => Self::Rect { area: moved(area), fill, stroke, radius },
             Self::Bar { fraction, area, color } => Self::Bar { fraction, area: moved(area), color },
-            Self::Graph { values, area, color, min, max } => Self::Graph { values, area: moved(area), color, min, max },
+            Self::Graph { values, area, color, fill, min, max } => Self::Graph { values, area: moved(area), color, fill, min, max },
             Self::Image { resource, area, radius } => Self::Image { resource, area: moved(area), radius },
             Self::Arc { cx, cy, r, from, to, width, color } => Self::Arc { cx: cx + dx, cy: cy + dy, r, from, to, width, color },
         }
@@ -273,7 +274,12 @@ pub fn render(
                     pixmap.fill_path(&bar, &color.paint(), FillRule::Winding, Transform::identity(), None);
                 }
             }
-            Command::Graph { values, area, color, min, max } => {
+            Command::Graph { values, area, color, fill, min, max } => {
+                if let Some(fill) = fill
+                    && let Some(under) = graph_area_path(values, *area, *min, *max)
+                {
+                    pixmap.fill_path(&under, &fill.paint(), FillRule::Winding, Transform::identity(), None);
+                }
                 if let Some(path) = graph_path(values, *area, *min, *max) {
                     let stroke = Stroke { width: 2.0, line_join: LineJoin::Round, ..Stroke::default() };
                     pixmap.stroke_path(&path, &color.paint(), &stroke, Transform::identity(), None);
@@ -402,7 +408,7 @@ fn rounded_rect(area: Area, radius: f32) -> Option<Path> {
     path.finish()
 }
 
-fn graph_path(values: &[f32], area: Area, min: Option<f32>, max: Option<f32>) -> Option<Path> {
+fn graph_points(values: &[f32], area: Area, min: Option<f32>, max: Option<f32>) -> Option<Vec<(f32, f32)>> {
     if values.len() < 2 {
         return None;
     }
@@ -410,12 +416,31 @@ fn graph_path(values: &[f32], area: Area, min: Option<f32>, max: Option<f32>) ->
     let high = max.unwrap_or_else(|| values.iter().copied().fold(f32::NEG_INFINITY, f32::max));
     let span = if high > low { high - low } else { 1.0 };
     let step = area.w / (values.len() - 1) as f32;
+    let point = |(i, value): (usize, &f32)| (area.x + i as f32 * step, area.y + area.h - ((value - low) / span).clamp(0.0, 1.0) * area.h);
+    Some(values.iter().enumerate().map(point).collect())
+}
+
+fn graph_path(values: &[f32], area: Area, min: Option<f32>, max: Option<f32>) -> Option<Path> {
+    let points = graph_points(values, area, min, max)?;
     let mut path = PathBuilder::new();
-    for (i, value) in values.iter().enumerate() {
-        let x = area.x + i as f32 * step;
-        let y = area.y + area.h - ((value - low) / span).clamp(0.0, 1.0) * area.h;
-        if i == 0 { path.move_to(x, y) } else { path.line_to(x, y) }
+    path.move_to(points[0].0, points[0].1);
+    for &(x, y) in &points[1..] {
+        path.line_to(x, y);
     }
+    path.finish()
+}
+
+/// The line closed down to the area's bottom edge.
+fn graph_area_path(values: &[f32], area: Area, min: Option<f32>, max: Option<f32>) -> Option<Path> {
+    let points = graph_points(values, area, min, max)?;
+    let bottom = area.y + area.h;
+    let mut path = PathBuilder::new();
+    path.move_to(points[0].0, bottom);
+    for &(x, y) in &points {
+        path.line_to(x, y);
+    }
+    path.line_to(points[points.len() - 1].0, bottom);
+    path.close();
     path.finish()
 }
 
@@ -461,6 +486,24 @@ mod tests {
         let argb = to_argb(&tile);
         assert_eq!(argb[3 * 8 + 3], 0xFF_FF_00_00);
         assert_eq!(argb[0], 0);
+    }
+
+    #[test]
+    fn graph_fill_paints_only_under_the_line() {
+        let red = Color { r: 255, g: 0, b: 0, a: 255 };
+        let commands = [Command::Graph {
+            values: vec![2.0, 2.0],
+            area: Area { x: 0.0, y: 0.0, w: 8.0, h: 8.0 },
+            color: red,
+            fill: Some(Color { r: 0, g: 0, b: 255, a: 255 }),
+            min: Some(0.0),
+            max: Some(8.0),
+        }];
+        let no_assets = |resource: &ResourceRef| -> Result<Option<Vec<u8>>> { bail!("no {resource}") };
+        let tile = render(&commands, (8, 8), &test_font(), &mut ResourceCache::new(), &no_assets, &mut Scrolls::default(), Instant::now()).unwrap();
+        let argb = to_argb(&tile);
+        assert_eq!(argb[7 * 8 + 4], 0xFF_00_00_FF, "below the line");
+        assert_eq!(argb[8 + 4], 0, "above the line");
     }
 
     #[test]
