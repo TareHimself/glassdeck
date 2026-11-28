@@ -273,12 +273,25 @@ struct Needs {
     ramp: Option<Vec<u8>>,
 }
 
-impl Needs {
-    /// It brings data of its own, which the next shape like it would replace before it's drawn.
-    fn alone(&self) -> bool {
-        self.points.is_some() || self.curves.is_some() || self.ramp.is_some()
-    }
+/// What's bound on the units shapes read: a shape whose textures differ ends the batch before it.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Bound {
+    bitmap: Option<(glow::Texture, bool)>,
+    points: Option<glow::Texture>,
+    curves: Option<glow::Texture>,
+    ramp: Option<glow::Texture>,
 }
+
+/// The kinds of data a shape brings, each a small texture of its own format.
+#[derive(Clone, Copy, Hash)]
+enum Data {
+    Points,
+    Curves,
+    Ramp,
+}
+
+/// Texels per row of the curve texture: as `CURVE_ROW` in the shader.
+const DATA_UNIT: u32 = glow::TEXTURE4;
 
 /// A fill's colour for the shader (solid) or its gradient: kind, spread, and the ramp to bind.
 fn paint_of(paint: &Paint, area: Area, (ox, oy): (f32, f32)) -> ([f32; 4], f32, [f32; 4], Option<Vec<u8>>) {
@@ -297,7 +310,21 @@ struct Uploaded {
     used: u64,
 }
 
-/// Draws scenes into whatever framebuffer and viewport are bound: the viewport is the widget area.
+/// Where a scene is drawn: a framebuffer, the viewport that is the widget area in it, what of it may
+/// be drawn on, the area's size in pixels, and whether it's drawn a half turn round for a panel
+/// mounted upside down.
+#[derive(Clone, Copy, Debug)]
+pub struct Target {
+    pub framebuffer: Option<glow::Framebuffer>,
+    /// x, y, width and height, in the framebuffer's pixels
+    pub viewport: [i32; 4],
+    /// A scissor box in the framebuffer's pixels, or `None` for all of it
+    pub clip: Option<[i32; 4]>,
+    pub area: (u32, u32),
+    pub turned: bool,
+}
+
+/// Draws widget scenes into a `Target`.
 pub struct ShapePainter {
     program: glow::Program,
     vertices: glow::VertexArray,
@@ -305,13 +332,66 @@ pub struct ShapePainter {
     area: Option<glow::UniformLocation>,
     turned: Option<glow::UniformLocation>,
     bitmaps: HashMap<u64, Uploaded>,
-    points: glow::Texture,
-    curves: glow::Texture,
-    ramp: glow::Texture,
-    /// Offscreen layers for groups, one per level of nesting
+    /// Points, curves and ramps by a hash of what they hold, so unchanged ones aren't sent again
+    data: HashMap<u64, Uploaded>,
+    /// Offscreen layers for groups, reused frame to frame in the order they're drawn
     layers: Vec<Layer>,
-    depth: usize,
+    used_layers: usize,
+    /// This frame's drawn layers, by the address of the group shape they're for
+    drawn: HashMap<usize, DrawnLayer>,
     frame: u64,
+    /// What drawing has cost since `take_counts`
+    pub counts: Counts,
+}
+
+/// What the painter did, to see where its time goes.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Counts {
+    pub batches: u32,
+    pub uploads: u32,
+    pub groups: u32,
+    pub batch_time: std::time::Duration,
+    pub group_time: std::time::Duration,
+}
+
+impl ShapePainter {
+    /// What it's done since the last call, starting the count again.
+    pub fn take_counts(&mut self) -> Counts {
+        std::mem::take(&mut self.counts)
+    }
+}
+
+/// A group's layer, drawn this frame, and how it's placed.
+#[derive(Clone, Copy)]
+struct DrawnLayer {
+    texture: glow::Texture,
+    /// The part of the layer that holds something
+    source: Area,
+    group: Area,
+    effect: Effect,
+    area: (u32, u32),
+}
+
+impl DrawnLayer {
+    /// Its quad: turned and scaled about the group's centre, faded by its alpha.
+    fn push(&self, vertices: &mut Vec<f32>) {
+        let s = self.source;
+        let corners = [(s.x, s.y), (s.x + s.w, s.y), (s.x, s.y + s.h), (s.x + s.w, s.y + s.h)];
+        let draw = Draw {
+            kind: 6.0,
+            quad: [0.0; 4],
+            a: [0.0, 0.0, self.area.0 as f32, self.area.1 as f32],
+            b: [self.effect.alpha, 0.0, 0.0, 0.0],
+            first: [0.0; 4],
+            second: [0.0; 4],
+            paint_kind: 0.0,
+            paint: [0.0; 4],
+        };
+        for corner in [0, 1, 2, 2, 1, 3] {
+            let local = corners[corner];
+            push_vertex(vertices, self.effect.place(self.group, local), local, &draw);
+        }
+    }
 }
 
 /// A group's offscreen picture: a texture with a framebuffer to draw into it.
@@ -343,186 +423,166 @@ impl ShapePainter {
                 gl.vertex_attrib_pointer_f32(location, floats, glow::FLOAT, false, stride, offset * 4);
                 offset += floats;
             }
-            let points = gl.create_texture().map_err(|e| anyhow!("creating the graph texture: {e}"))?;
-            gl.bind_texture(glow::TEXTURE_2D, Some(points));
-            for parameter in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::NEAREST as i32);
-            }
-            let curves = gl.create_texture().map_err(|e| anyhow!("creating the curve texture: {e}"))?;
-            gl.bind_texture(glow::TEXTURE_2D, Some(curves));
-            for parameter in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::NEAREST as i32);
-            }
-            let ramp = gl.create_texture().map_err(|e| anyhow!("creating the gradient texture: {e}"))?;
-            gl.bind_texture(glow::TEXTURE_2D, Some(ramp));
-            for parameter in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::LINEAR as i32);
-            }
-            for parameter in [glow::TEXTURE_WRAP_S, glow::TEXTURE_WRAP_T] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::CLAMP_TO_EDGE as i32);
-            }
             Ok(Self { program, vertices, buffer, area: at("area"), turned: at("turned"), bitmaps: HashMap::new(),
-                points,
-                curves,
-                ramp,
+                data: HashMap::new(),
                 layers: Vec::new(),
-                depth: 0,
+                used_layers: 0,
+                drawn: HashMap::new(),
                 frame: 0,
+                counts: Counts::default(),
             })
         }
     }
 
-    /// Draws one widget's `shapes`, its own pixels starting at `origin` of the widget area, which is
-    /// `area` pixels and the bound viewport. `turned` draws it a half turn round, for a panel mounted
-    /// upside down. Shapes blend over what's there, so clear the widget's box first.
-    pub fn draw(&mut self, gl: &glow::Context, shapes: &[Shape], origin: (f32, f32), area: (u32, u32), turned: bool) -> Result<()> {
-        // Uploads first: one binds its texture, which would change what a waiting batch samples.
+    /// Draws one widget's `shapes` into `target`, the widget's own pixels starting at `origin` of the
+    /// widget area. Shapes blend over what's there, so clear the widget's box first. Group layers
+    /// not drawn yet by `draw_layers` are drawn first, which breaks the target's render pass: call
+    /// `draw_layers` for every scene before drawing any.
+    pub fn draw(&mut self, gl: &glow::Context, shapes: &[Shape], origin: (f32, f32), target: &Target) -> Result<()> {
+        self.draw_layers(gl, shapes, origin, target.area)?;
+        self.draw_shapes(gl, shapes, origin, target)
+    }
+
+    /// Draws the layer of every group in `shapes`, innermost first, each into its own offscreen
+    /// image. Done before the target is drawn into, so its render pass isn't broken. On a tile-based
+    /// GPU each switch of framebuffer writes out and reloads every tile, which is what this saves.
+    pub fn draw_layers(&mut self, gl: &glow::Context, shapes: &[Shape], origin: (f32, f32), area: (u32, u32)) -> Result<()> {
+        for shape in shapes {
+            let Shape::Group { area: group, effect, shapes: inside } = shape else { continue };
+            let key = std::ptr::from_ref(shape) as usize;
+            if self.drawn.contains_key(&key) {
+                continue;
+            }
+            self.draw_layers(gl, inside, origin, area)?;
+            let started = std::time::Instant::now();
+            if let Some(drawn) = self.draw_layer(gl, inside, *group, *effect, origin, area)? {
+                self.drawn.insert(key, drawn);
+            }
+            self.counts.groups += 1;
+            self.counts.group_time += started.elapsed();
+        }
+        Ok(())
+    }
+
+    /// One group's layer: its shapes drawn unturned, cut to the group's box if it clips. Only the part
+    /// of the layer the group uses is cleared and drawn. `None` when it holds nothing.
+    fn draw_layer(&mut self, gl: &glow::Context, shapes: &[Shape], group: Area, effect: Effect, origin: (f32, f32), area: (u32, u32)) -> Result<Option<DrawnLayer>> {
+        let group = Area { x: origin.0 + group.x, y: origin.1 + group.y, ..group };
+        let held = shapes.iter().filter_map(|shape| extent(shape, origin)).reduce(union);
+        let Some(held) = held.map(|held| if effect.clip { intersection(held, group) } else { held }) else { return Ok(None) };
+        let whole = Area { x: 0.0, y: 0.0, w: area.0 as f32, h: area.1 as f32 };
+        // What the layer holds, with a transparent margin so the turned quad's edges are smoothed by
+        // filtering, as the rasteriser's are
+        let source = intersection(grown(held, LAYER_MARGIN), whole);
+        if source.w <= 0.0 || source.h <= 0.0 {
+            return Ok(None);
+        }
+        let index = self.used_layers;
+        self.used_layers += 1;
+        let layer = self.layer(gl, index, area)?;
+        let (left, top) = (source.x.floor(), source.y.floor());
+        let used = [left as i32, top as i32, (source.x + source.w - left).ceil() as i32, (source.y + source.h - top).ceil() as i32];
+        let drawn_in = if effect.clip {
+            let (gx, gy) = (group.x.floor(), group.y.floor());
+            [gx as i32, gy as i32, (group.x + group.w - gx).ceil() as i32, (group.y + group.h - gy).ceil() as i32]
+        } else {
+            used
+        };
+        let into_layer = Target { framebuffer: Some(layer.framebuffer), viewport: [0, 0, area.0 as i32, area.1 as i32], clip: Some(used), area, turned: false };
+        self.begin(gl, &into_layer);
+        // SAFETY: the caller has the context current; the layer is live and bound.
+        unsafe {
+            gl.clear_color(0.0, 0.0, 0.0, 0.0);
+            gl.clear(glow::COLOR_BUFFER_BIT);
+        }
+        self.draw_shapes(gl, shapes, origin, &Target { clip: Some(drawn_in), ..into_layer })?;
+        Ok(Some(DrawnLayer { texture: layer.texture, source, group, effect, area }))
+    }
+
+    /// The shapes' vertices gathered into one upload, then drawn in batches that each change only the
+    /// textures that differ. A group draws as its layer, which `draw_layers` made.
+    fn draw_shapes(&mut self, gl: &glow::Context, shapes: &[Shape], origin: (f32, f32), target: &Target) -> Result<()> {
+        // Uploads first: one binds its texture, which would change what a batch samples.
         for shape in shapes {
             if let Shape::Bitmap { bitmap, .. } = shape {
                 // SAFETY: the caller has the context current.
                 unsafe { self.texture_for(gl, bitmap)? };
             }
         }
-        self.begin(gl, area, turned);
-        let mut batch = Vec::new();
-        let mut bound: Option<(glow::Texture, bool)> = None;
+        let mut vertices = Vec::new();
+        let mut batches: Vec<(Bound, usize)> = Vec::new();
+        let mut bound = Bound::default();
         for shape in shapes {
-            if let Shape::Group { area: group, effect, shapes: inside } = shape {
-                flush(gl, &mut batch);
-                self.draw_group(gl, inside, *group, *effect, origin, area, turned)?;
-                self.begin(gl, area, turned);
-                bound = None;
-                continue;
-            }
-            let Some((draw, needs)) = self.prepare(shape, origin) else { continue };
-            let alone = needs.alone();
-            if let Some((texture, smooth)) = needs.bitmap
-                && bound != Some((texture, smooth))
-            {
-                flush(gl, &mut batch);
-                // SAFETY: the caller has the context current; the texture was uploaded above.
-                unsafe { bind_bitmap(gl, texture, smooth) };
-                bound = Some((texture, smooth));
-            }
-            if alone {
-                flush(gl, &mut batch);
-            }
-            // SAFETY: the caller has the context current; the textures were made by `new`.
-            unsafe {
-                if let Some(texels) = &needs.points {
-                    upload_points(gl, self.points, texels);
+            let before = vertices.len();
+            let wanted = if let Shape::Group { .. } = shape {
+                let Some(drawn) = self.drawn.get(&(std::ptr::from_ref(shape) as usize)) else { continue };
+                drawn.push(&mut vertices);
+                Bound { bitmap: Some((drawn.texture, true)), ..bound }
+            } else {
+                let Some((draw, needs)) = self.prepare(shape, origin) else { continue };
+                push_quad(&mut vertices, &draw);
+                Bound {
+                    bitmap: needs.bitmap.or(bound.bitmap),
+                    points: needs.points.map(|t| self.data_texture(gl, Data::Points, bytes_of(&t))).transpose()?.or(bound.points),
+                    curves: needs.curves.map(|t| self.data_texture(gl, Data::Curves, bytes_of(&t))).transpose()?.or(bound.curves),
+                    ramp: needs.ramp.map(|r| self.data_texture(gl, Data::Ramp, &r)).transpose()?.or(bound.ramp),
                 }
-                if let Some(texels) = &needs.curves {
-                    upload_curves(gl, self.curves, texels);
-                }
-                if let Some(ramp) = &needs.ramp {
-                    upload_ramp(gl, self.ramp, ramp);
-                }
-            }
-            push_quad(&mut batch, &draw);
-            // The next graph or path would replace this one's data before it's drawn
-            if alone {
-                flush(gl, &mut batch);
+            };
+            if wanted != bound || batches.is_empty() {
+                batches.push((wanted, before / VERTEX_FLOATS));
+                bound = wanted;
             }
         }
-        flush(gl, &mut batch);
+        if vertices.is_empty() {
+            return Ok(());
+        }
+        let started = std::time::Instant::now();
+        self.begin(gl, target);
+        let total = vertices.len() / VERTEX_FLOATS;
+        // SAFETY: the caller has the context current; the painter's buffer is bound by `begin`.
+        unsafe { gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes_of(&vertices), glow::STREAM_DRAW) };
+        let mut was = Bound::default();
+        for (i, &(wanted, first)) in batches.iter().enumerate() {
+            let next = batches.get(i + 1).map_or(total, |&(_, first)| first);
+            // SAFETY: the caller has the context current; every texture is live.
+            unsafe {
+                bind_changes(gl, was, wanted);
+                gl.draw_arrays(glow::TRIANGLES, first as i32, (next - first) as i32);
+            }
+            was = wanted;
+            self.counts.batches += 1;
+        }
         // SAFETY: the caller has the context current.
         unsafe { gl.disable(glow::BLEND) };
+        self.counts.batch_time += started.elapsed();
         Ok(())
     }
 
-    /// The program, buffers and blending shapes are drawn with.
-    fn begin(&self, gl: &glow::Context, area: (u32, u32), turned: bool) {
-        // SAFETY: the caller has the context current; every object was made by `new`.
+    /// Everything a draw sets: where it draws, the program, buffers and blending.
+    fn begin(&self, gl: &glow::Context, target: &Target) {
+        let [x, y, w, h] = target.viewport;
+        // SAFETY: the caller has the context current; every object was made by `new` or the caller.
         unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, target.framebuffer);
+            gl.viewport(x, y, w, h);
+            match target.clip {
+                Some([cx, cy, cw, ch]) => {
+                    gl.enable(glow::SCISSOR_TEST);
+                    gl.scissor(cx, cy, cw, ch);
+                }
+                None => gl.disable(glow::SCISSOR_TEST),
+            }
             gl.use_program(Some(self.program));
             gl.bind_vertex_array(Some(self.vertices));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.buffer));
-            gl.uniform_2_f32(self.area.as_ref(), area.0 as f32, area.1 as f32);
-            gl.uniform_1_i32(self.turned.as_ref(), i32::from(turned));
+            gl.uniform_2_f32(self.area.as_ref(), target.area.0 as f32, target.area.1 as f32);
+            gl.uniform_1_i32(self.turned.as_ref(), i32::from(target.turned));
             gl.enable(glow::BLEND);
             gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
         }
     }
 
-    /// Draws a group's shapes into a layer, unturned, then the layer where it goes: turned and scaled
-    /// about the group's centre, faded, and cut to the group's box if it clips. What was being drawn
-    /// into (framebuffer, viewport, scissor) is put back in between.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_group(&mut self, gl: &glow::Context, shapes: &[Shape], group: Area, effect: Effect, origin: (f32, f32), area: (u32, u32), turned: bool) -> Result<()> {
-        // SAFETY: the caller has the context current.
-        let (framebuffer, viewport, scissor, scissoring) = unsafe {
-            let mut viewport = [0; 4];
-            let mut scissor = [0; 4];
-            gl.get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
-            gl.get_parameter_i32_slice(glow::SCISSOR_BOX, &mut scissor);
-            (gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING), viewport, scissor, gl.is_enabled(glow::SCISSOR_TEST))
-        };
-        let depth = self.depth;
-        let layer = self.layer(gl, depth, area)?;
-        let group = Area { x: origin.0 + group.x, y: origin.1 + group.y, ..group };
-        // SAFETY: the caller has the context current; the layer is live.
-        unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(layer.framebuffer));
-            gl.viewport(0, 0, area.0 as i32, area.1 as i32);
-            gl.disable(glow::SCISSOR_TEST);
-            gl.clear_color(0.0, 0.0, 0.0, 0.0);
-            gl.clear(glow::COLOR_BUFFER_BIT);
-            // A clipping group keeps only its box: nothing is drawn into the layer outside it
-            if effect.clip {
-                gl.enable(glow::SCISSOR_TEST);
-                let (x, y) = (group.x.floor(), group.y.floor());
-                gl.scissor(x as i32, y as i32, (group.x + group.w - x).ceil() as i32, (group.y + group.h - y).ceil() as i32);
-            }
-        }
-        self.depth += 1;
-        let drawn = self.draw(gl, shapes, origin, area, false);
-        self.depth -= 1;
-        drawn?;
-        // SAFETY: the caller has the context current; everything put back was read above.
-        unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, framebuffer);
-            gl.viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-            gl.scissor(scissor[0], scissor[1], scissor[2], scissor[3]);
-            if scissoring {
-                gl.enable(glow::SCISSOR_TEST);
-            } else {
-                gl.disable(glow::SCISSOR_TEST);
-            }
-        }
-        // What the layer holds, with a transparent margin so the turned quad's edges are smoothed by
-        // filtering, as the rasteriser's are
-        let held = shapes.iter().filter_map(|shape| extent(shape, origin)).reduce(union);
-        let Some(held) = held.map(|held| if effect.clip { intersection(held, group) } else { held }) else { return Ok(()) };
-        let whole = Area { x: 0.0, y: 0.0, w: area.0 as f32, h: area.1 as f32 };
-        let source = intersection(grown(held, LAYER_MARGIN), whole);
-        if source.w <= 0.0 || source.h <= 0.0 {
-            return Ok(());
-        }
-        let corners = [(source.x, source.y), (source.x + source.w, source.y), (source.x, source.y + source.h), (source.x + source.w, source.y + source.h)];
-        let draw = Draw {
-            kind: 6.0,
-            quad: [0.0; 4],
-            a: [0.0, 0.0, area.0 as f32, area.1 as f32],
-            b: [effect.alpha, 0.0, 0.0, 0.0],
-            first: [0.0; 4],
-            second: [0.0; 4],
-            paint_kind: 0.0,
-            paint: [0.0; 4],
-        };
-        let mut batch = Vec::new();
-        for corner in [0, 1, 2, 2, 1, 3] {
-            let local = corners[corner];
-            push_vertex(&mut batch, effect.place(group, local), local, &draw);
-        }
-        self.begin(gl, area, turned);
-        // SAFETY: the caller has the context current; the layer is live.
-        unsafe { bind_bitmap(gl, layer.texture, true) };
-        flush(gl, &mut batch);
-        Ok(())
-    }
-
-    /// The layer for groups nested `depth` deep, made or remade at `size`.
+    /// The `index`th layer drawn this frame, made or remade at `size`.
     fn layer(&mut self, gl: &glow::Context, depth: usize, size: (u32, u32)) -> Result<Layer> {
         if let Some(layer) = self.layers.get(depth)
             && layer.size == size
@@ -560,18 +620,22 @@ impl ShapePainter {
         Ok(layer)
     }
 
-    /// Lets go of bitmaps no scene has used for a while; call once per frame.
+    /// Lets go of bitmaps no scene has used for a while, and of this frame's layers; call once per frame.
     pub fn end_frame(&mut self, gl: &glow::Context) {
         self.frame += 1;
+        self.used_layers = 0;
+        self.drawn.clear();
         let frame = self.frame;
-        self.bitmaps.retain(|_, uploaded| {
-            let keep = frame - uploaded.used <= KEEP_UNUSED_FRAMES;
-            if !keep {
-                // SAFETY: the caller has the context current; the texture is ours and unused from now.
-                unsafe { gl.delete_texture(uploaded.texture) };
-            }
-            keep
-        });
+        for textures in [&mut self.bitmaps, &mut self.data] {
+            textures.retain(|_, uploaded| {
+                let keep = frame - uploaded.used <= KEEP_UNUSED_FRAMES;
+                if !keep {
+                    // SAFETY: the caller has the context current; the texture is ours and unused from now.
+                    unsafe { gl.delete_texture(uploaded.texture) };
+                }
+                keep
+            });
+        }
     }
 
     /// The shader's parameters for `shape` and what it needs bound; `None` when it covers nothing.
@@ -689,6 +753,55 @@ impl ShapePainter {
         })
     }
 
+    /// A texture holding `bytes` of `kind`, made the first time those bytes are seen. Made on a unit no
+    /// shape reads, so it never changes what a waiting batch samples.
+    fn data_texture(&mut self, gl: &glow::Context, kind: Data, bytes: &[u8]) -> Result<glow::Texture> {
+        let frame = self.frame;
+        let key = {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&(kind, bytes), &mut hasher);
+            std::hash::Hasher::finish(&hasher)
+        };
+        if let Some(uploaded) = self.data.get_mut(&key) {
+            uploaded.used = frame;
+            return Ok(uploaded.texture);
+        }
+        let floats = bytes.len() / 4;
+        let (format, inner, kind_of, width, rows, filter) = match kind {
+            Data::Points => (glow::RG, glow::RG32F, glow::FLOAT, floats / 2, 1, glow::NEAREST),
+            Data::Curves => {
+                let texels = floats / 4;
+                (glow::RGBA, glow::RGBA32F, glow::FLOAT, texels.min(CURVE_ROW), texels.div_ceil(CURVE_ROW), glow::NEAREST)
+            }
+            Data::Ramp => (glow::RGBA, glow::RGBA8, glow::UNSIGNED_BYTE, RAMP_SAMPLES, 1, glow::LINEAR),
+        };
+        let mut padded = bytes.to_vec();
+        let row_bytes = match kind {
+            Data::Points => 8,
+            Data::Curves => 16,
+            Data::Ramp => 4,
+        };
+        padded.resize(width * rows * row_bytes, 0);
+        // SAFETY: the caller has the context current; the texture is checked.
+        unsafe {
+            let texture = gl.create_texture().map_err(|e| anyhow!("creating a shape's data texture: {e}"))?;
+            gl.active_texture(DATA_UNIT);
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+            gl.tex_image_2d(glow::TEXTURE_2D, 0, inner as i32, width as i32, rows as i32, 0, format, kind_of, glow::PixelUnpackData::Slice(Some(&padded)));
+            for parameter in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, filter as i32);
+            }
+            for parameter in [glow::TEXTURE_WRAP_S, glow::TEXTURE_WRAP_T] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::CLAMP_TO_EDGE as i32);
+            }
+            gl.active_texture(glow::TEXTURE0);
+            self.data.insert(key, Uploaded { texture, used: frame });
+            self.counts.uploads += 1;
+            Ok(texture)
+        }
+    }
+
     /// The bitmap's texture, uploading it the first time its key is seen.
     unsafe fn texture_for(&mut self, gl: &glow::Context, bitmap: &Bitmap) -> Result<glow::Texture> {
         let frame = self.frame;
@@ -718,6 +831,7 @@ impl ShapePainter {
                 gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::CLAMP_TO_EDGE as i32);
             }
             self.bitmaps.insert(bitmap.key, Uploaded { texture, used: frame });
+            self.counts.uploads += 1;
             Ok(texture)
         }
     }
@@ -785,19 +899,6 @@ fn push_vertex(batch: &mut Vec<f32>, (x, y): (f32, f32), (lx, ly): (f32, f32), d
     batch.extend_from_slice(&[lx, ly]);
 }
 
-/// Draws what's batched in one call, and empties it.
-fn flush(gl: &glow::Context, batch: &mut Vec<f32>) {
-    if batch.is_empty() {
-        return;
-    }
-    // SAFETY: the caller has the painter's buffer and vertex array bound and the context current.
-    unsafe {
-        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes_of(batch), glow::STREAM_DRAW);
-        gl.draw_arrays(glow::TRIANGLES, 0, (batch.len() / VERTEX_FLOATS) as i32);
-    }
-    batch.clear();
-}
-
 unsafe fn bind_bitmap(gl: &glow::Context, texture: glow::Texture, smooth: bool) {
     // SAFETY: the caller has the context current and the texture live.
     unsafe {
@@ -809,69 +910,21 @@ unsafe fn bind_bitmap(gl: &glow::Context, texture: glow::Texture, smooth: bool) 
     }
 }
 
-unsafe fn upload_points(gl: &glow::Context, points: glow::Texture, texels: &[f32]) {
-    // SAFETY: the caller has the context current and the texture live.
+/// Binds what differs between `bound` and `wanted`, each on its own unit.
+unsafe fn bind_changes(gl: &glow::Context, bound: Bound, wanted: Bound) {
+    // SAFETY: the caller has the context current and every texture live.
     unsafe {
-        gl.active_texture(glow::TEXTURE1);
-        gl.bind_texture(glow::TEXTURE_2D, Some(points));
-        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-        gl.tex_image_2d(
-            glow::TEXTURE_2D,
-            0,
-            glow::RG32F as i32,
-            (texels.len() / 2) as i32,
-            1,
-            0,
-            glow::RG,
-            glow::FLOAT,
-            glow::PixelUnpackData::Slice(Some(bytes_of(texels))),
-        );
-        gl.active_texture(glow::TEXTURE0);
-    }
-}
-
-unsafe fn upload_ramp(gl: &glow::Context, ramp: glow::Texture, samples: &[u8]) {
-    // SAFETY: the caller has the context current and the texture live.
-    unsafe {
-        gl.active_texture(glow::TEXTURE3);
-        gl.bind_texture(glow::TEXTURE_2D, Some(ramp));
-        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-        gl.tex_image_2d(
-            glow::TEXTURE_2D,
-            0,
-            glow::RGBA8 as i32,
-            RAMP_SAMPLES as i32,
-            1,
-            0,
-            glow::RGBA,
-            glow::UNSIGNED_BYTE,
-            glow::PixelUnpackData::Slice(Some(samples)),
-        );
-        gl.active_texture(glow::TEXTURE0);
-    }
-}
-
-unsafe fn upload_curves(gl: &glow::Context, curves: glow::Texture, texels: &[f32]) {
-    let count = texels.len() / 4;
-    let (width, rows) = (count.min(CURVE_ROW), count.div_ceil(CURVE_ROW));
-    let mut padded = texels.to_vec();
-    padded.resize(width * rows * 4, 0.0);
-    // SAFETY: the caller has the context current and the texture live.
-    unsafe {
-        gl.active_texture(glow::TEXTURE2);
-        gl.bind_texture(glow::TEXTURE_2D, Some(curves));
-        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-        gl.tex_image_2d(
-            glow::TEXTURE_2D,
-            0,
-            glow::RGBA32F as i32,
-            width as i32,
-            rows as i32,
-            0,
-            glow::RGBA,
-            glow::FLOAT,
-            glow::PixelUnpackData::Slice(Some(bytes_of(&padded))),
-        );
+        if wanted.bitmap != bound.bitmap
+            && let Some((texture, smooth)) = wanted.bitmap
+        {
+            bind_bitmap(gl, texture, smooth);
+        }
+        for (unit, was, now) in [(glow::TEXTURE1, bound.points, wanted.points), (glow::TEXTURE2, bound.curves, wanted.curves), (glow::TEXTURE3, bound.ramp, wanted.ramp)] {
+            if now != was && now.is_some() {
+                gl.active_texture(unit);
+                gl.bind_texture(glow::TEXTURE_2D, now);
+            }
+        }
         gl.active_texture(glow::TEXTURE0);
     }
 }
@@ -944,7 +997,7 @@ mod tests {
 
     /// Paths: curves, a cubic, a hole by winding, a translucent fill, and strokes with round joins.
     fn paths() -> Vec<Command> {
-        let path = |data: &str, viewbox| std::sync::Arc::new(VectorPath::parse(data, viewbox).unwrap());
+        let path = |data: &str, viewbox| std::sync::Arc::new(VectorPath::from_svg(data, viewbox).unwrap());
         vec![
             Command::Path {
                 path: path("M12 2 C17.5 2 22 6.5 22 12 C22 17.5 17.5 22 12 22 C6.5 22 2 17.5 2 12 C2 6.5 6.5 2 12 2 Z M12 7 L7 17 L17 17 Z", Some([0.0, 0.0, 24.0, 24.0])),
@@ -975,7 +1028,7 @@ mod tests {
             rect(160.0, 8.0, Paint::Linear { colors: vec![color(106, 168, 255, 255), color(255, 255, 255, 60), color(62, 207, 142, 255)], angle: 180.0 }),
             rect(8.0, 84.0, Paint::Radial { colors: vec![color(255, 255, 255, 230), color(40, 90, 200, 0)] }),
             Command::Path {
-                path: std::sync::Arc::new(VectorPath::parse("M0 60 L60 0 L120 60 Z", None).unwrap()),
+                path: std::sync::Arc::new(VectorPath::from_svg("M0 60 L60 0 L120 60 Z", None).unwrap()),
                 area: Area { x: 170.0, y: 88.0, w: 120.0, h: 60.0 },
                 fill: Some(Paint::Linear { colors: vec![color(229, 72, 77, 255), color(255, 209, 102, 255)], angle: 90.0 }),
                 stroke: None,
@@ -994,7 +1047,8 @@ mod tests {
             gl.clear_color(0.0, 0.0, 0.0, 0.0);
             gl.clear(glow::COLOR_BUFFER_BIT);
         }
-        painter.draw(gl, shapes, (0.0, 0.0), SIZE, turned).unwrap();
+        let target = Target { framebuffer: Some(offscreen.framebuffer()), viewport: [0, 0, SIZE.0 as i32, SIZE.1 as i32], clip: None, area: SIZE, turned };
+        painter.draw(gl, shapes, (0.0, 0.0), &target).unwrap();
         offscreen.read_rgb()
     }
 

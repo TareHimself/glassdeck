@@ -14,6 +14,7 @@ use taffy::prelude::{AvailableSpace, Size};
 
 use crate::draw::{Align, Area, Color, Command, Effect, Measure, Paint, Shadow, VectorPath};
 use crate::layout::{self, Arrange, Inset, Kind, Length, Node, Placement, Rect};
+use crate::path::LuaPath;
 use crate::text::{self, Fit, Overflow};
 
 /// A bar's thickness when nothing sizes it.
@@ -540,7 +541,7 @@ impl UserData for Ui {
                 ui.add_leaf("image", Node::Leaf { placement: o.placement()?, leaf })
             }
         });
-        methods.add_method("path", |_, ui, (data, opts): (String, Option<Table>)| {
+        methods.add_method("path", |_, ui, (shape, opts): (Value, Option<Table>)| {
             let top = matches!(ui.place("path")?, Where::Top { .. });
             let allowed: &[&str] = &["fill", "stroke", "stroke_width", "viewbox"];
             let o = if top {
@@ -548,7 +549,10 @@ impl UserData for Ui {
             } else {
                 Opts::new("path", opts, &with_placement(allowed))?
             };
-            let path = Arc::new(VectorPath::parse(&data, o.viewbox()?).map_err(o.wrap())?);
+            let not_a_path = || o.error("give it a path from path.new, path.circle, path.rect, path.polygon or path.svg".into());
+            let shape = shape.as_userdata().ok_or_else(not_a_path)?.borrow::<LuaPath>().map_err(|_| not_a_path())?;
+            let path = Arc::new(VectorPath::new(Arc::clone(&shape.0), o.viewbox()?).map_err(o.wrap())?);
+            drop(shape);
             let fill = o.paint("fill")?;
             let stroke = o.color("stroke")?.map(|color| o.number("stroke_width", 1.0).map(|width| (color, width))).transpose()?;
             if fill.is_none() && stroke.is_none() {
@@ -883,6 +887,7 @@ mod tests {
     fn draw(on_draw: &str) -> Result<Vec<Command>> {
         let lua = Lua::new();
         lua.globals().set("color", glassdeck_luau::color::color_api(&lua)?).map_err(|e| anyhow::anyhow!("{e}"))?;
+        lua.globals().set("path", crate::path::path_api(&lua)?).map_err(|e| anyhow::anyhow!("{e}"))?;
         let ui = Ui::new(100, 40);
         let draw: Function = lua.load(format!("return function(ui) {on_draw} end")).eval().map_err(|e| anyhow::anyhow!("{e}"))?;
         ui.begin_draw();
@@ -986,7 +991,7 @@ mod tests {
 
     #[test]
     fn a_path_fits_its_viewbox_to_its_box() {
-        let commands = draw("ui:path('M0 0 L24 24', { stroke = '#ffffff', viewbox = { 0, 0, 24, 24 }, x = 10, y = 5, w = 48, h = 24 })").unwrap();
+        let commands = draw("ui:path(path.new():move(0, 0):line(24, 24), { stroke = '#ffffff', viewbox = { 0, 0, 24, 24 }, x = 10, y = 5, w = 48, h = 24 })").unwrap();
         let [Command::Path { path, area, stroke, .. }] = &commands[..] else { panic!("one path: {commands:?}") };
         assert_eq!(*area, Area { x: 10.0, y: 5.0, w: 48.0, h: 24.0 });
         assert_eq!(*stroke, Some((Color::WHITE, 1.0)));
@@ -996,8 +1001,29 @@ mod tests {
 
     #[test]
     fn a_path_in_a_row_takes_its_viewboxs_size() {
-        let commands = draw("ui:row({ align = 'start' }, function() ui:path('M0 0 H10 V10 Z', { fill = '#ff0000', viewbox = { 0, 0, 30, 20 } }) end)").unwrap();
+        let commands = draw("ui:row({ align = 'start' }, function() ui:path(path.rect(0, 0, 10, 10), { fill = '#ff0000', viewbox = { 0, 0, 30, 20 } }) end)").unwrap();
         assert_eq!(areas(&commands), [(0.0, 0.0, 30.0, 20.0)]);
+        let commands = draw("ui:row({ align = 'start' }, function() ui:path(path.circle(8, 6, 4), { fill = '#ff0000' }) end)").unwrap();
+        assert_eq!(areas(&commands), [(0.0, 0.0, 12.0, 10.0)], "without a viewbox, out to its far edges");
+    }
+
+    #[test]
+    fn paths_are_built_with_chained_calls() {
+        let commands = draw(
+            "local p = path.new():move(0, 0):line(10, 0):quad(15, 5, 10, 10):cubic(8, 12, 2, 12, 0, 10):close() \
+             ui:path(p, { fill = '#ffffff', x = 0, y = 0, w = 100, h = 40 }) \
+             ui:path(path.new():arc(20, 20, 10, 0, 90), { stroke = '#ffffff', x = 0, y = 0, w = 100, h = 40 }) \
+             ui:path(path.polygon({ 0, 0, 10, 0, 5, 8 }), { fill = '#ffffff', x = 0, y = 0, w = 100, h = 40 }) \
+             ui:path(path.svg('M0 0 L4 4 Z'), { fill = '#ffffff', x = 0, y = 0, w = 100, h = 40 })",
+        )
+        .unwrap();
+        let paths: Vec<&VectorPath> = commands.iter().map(|c| if let Command::Path { path, .. } = c { &**path } else { panic!("paths: {c:?}") }).collect();
+        assert_eq!(paths[0].path.elements().len(), 5, "move, line, quad, cubic and close");
+        let ends: Vec<(i32, i32)> = paths[1].path.elements().iter().filter_map(|e| e.end_point()).map(|p| (p.x.round() as i32, p.y.round() as i32)).collect();
+        assert_eq!(ends.first(), Some(&(20, 10)), "an arc starts at 12 o'clock");
+        assert_eq!(ends.last(), Some(&(30, 20)), "and turns clockwise to 3 o'clock");
+        assert_eq!(paths[2].path.elements().len(), 4);
+        assert_eq!(paths[3].path.elements().len(), 3);
     }
 
     #[test]
@@ -1040,9 +1066,12 @@ mod tests {
 
     #[test]
     fn path_mistakes_fail_loudly() {
-        assert!(error("ui:path('M0 0 L', { fill = '#ff0000' })").contains("SVG path syntax"));
-        assert!(error("ui:path('M0 0 L1 1')").contains("a fill, a stroke or both"));
-        assert!(error("ui:path('M0 0 L1 1', { fill = '#ff0000', viewbox = { 0, 0, 0, 10 } })").contains("above 0"));
-        assert!(error("ui:path('M0 0 L1 1', { fill = '#ff0000', viewbox = { 1, 2 } })").contains("four numbers"));
+        assert!(error("ui:path(path.svg('M0 0 L'), { fill = '#ff0000' })").contains("isn't SVG path data"));
+        assert!(error("ui:path('M0 0 L1 1', { fill = '#ff0000' })").contains("give it a path"));
+        assert!(error("ui:path(path.rect(0, 0, 1, 1))").contains("a fill, a stroke or both"));
+        assert!(error("ui:path(path.rect(0, 0, 1, 1), { fill = '#ff0000', viewbox = { 0, 0, 0, 10 } })").contains("above 0"));
+        assert!(error("ui:path(path.rect(0, 0, 1, 1), { fill = '#ff0000', viewbox = { 1, 2 } })").contains("four numbers"));
+        assert!(error("path.new():line(1, 1)").contains("start with path:move"));
+        assert!(error("path.polygon({ 0, 0, 1, 1 })").contains("three points or more"));
     }
 }

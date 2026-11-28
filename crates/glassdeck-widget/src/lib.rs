@@ -7,6 +7,7 @@ mod installing;
 mod instance;
 mod layout;
 mod live;
+mod path;
 mod text;
 mod ui;
 

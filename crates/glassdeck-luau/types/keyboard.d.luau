@@ -101,8 +101,35 @@ export type Box = { width: number, height: number }
 
 export type ArcOptions = { width: number?, color: string? }
 
--- viewbox: { x, y, w, h }, the coordinates the path data is in, fitted to its box; without one, the
--- box's own pixels. stroke_width is in pixels; strokes have round joins and caps.
+-- A shape to draw with ui:path, built once: each call adds to it and returns it, so calls chain.
+-- Angles are degrees clockwise from 12 o'clock, as ui:arc takes them.
+declare extern type Path with
+    -- starts a new outline at x, y
+    function move(self, x: number, y: number): Path
+    function line(self, x: number, y: number): Path
+    -- a curve bending toward the control point cx, cy
+    function quad(self, cx: number, cy: number, x: number, y: number): Path
+    -- a curve bending toward two control points
+    function cubic(self, ax: number, ay: number, bx: number, by: number, x: number, y: number): Path
+    -- around a circle from one angle to another; joins on with a line, or starts there on an empty path
+    function arc(self, cx: number, cy: number, r: number, from: number, to: number): Path
+    -- back to where the outline started
+    function close(self): Path
+end
+
+declare path: {
+    new: () -> Path,
+    circle: (cx: number, cy: number, r: number) -> Path,
+    -- radius rounds the corners
+    rect: (x: number, y: number, w: number, h: number, radius: number?) -> Path,
+    -- x, y pairs: { x1, y1, x2, y2, x3, y3, ... }
+    polygon: (points: { number }) -> Path,
+    -- SVG path data, such as an icon's "M4 12 L12 4 Z"
+    svg: (data: string) -> Path,
+}
+
+-- viewbox: { x, y, w, h }, the coordinates the path is in, fitted to its box; without one, the box's
+-- own pixels. stroke_width is in pixels; strokes have round joins and caps.
 export type PathOptions = Placement & {
     fill: Paint?,
     stroke: string?,
@@ -124,8 +151,8 @@ declare extern type Ui with
     function image(self, image: Resource, options: ImageOptions?): ()
     -- degrees, clockwise from 12 o'clock
     function arc(self, cx: number, cy: number, r: number, from: number, to: number, options: ArcOptions?): ()
-    -- SVG path data ("M4 12 L12 4 Z"), filled with the nonzero rule, stroked, or both
-    function path(self, data: string, options: PathOptions?): ()
+    -- a path from the path table, filled with the nonzero rule, stroked, or both
+    function path(self, shape: Path, options: PathOptions?): ()
 
     -- Containers: children run inside build and are placed in call order
     function row(self, options: ContainerOptions?, build: () -> ()): ()

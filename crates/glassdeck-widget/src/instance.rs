@@ -357,6 +357,7 @@ impl Live {
         vm.lua().globals().set("system", system_api(vm.lua())?).lua_context("installing system")?;
         vm.seal()?;
         vm.lua().globals().set("color", glassdeck_luau::color::color_api(vm.lua())?).lua_context("installing color")?;
+        vm.lua().globals().set("path", crate::path::path_api(vm.lua())?).lua_context("installing path")?;
         let saved = saved.map(|bytes| decode(vm.lua(), &bytes)).transpose()?.unwrap_or(Value::Nil);
         let callbacks = Rc::new(RefCell::new(Callbacks::default()));
         let api = widget_api(&vm, &ui, &callbacks, saved)?;

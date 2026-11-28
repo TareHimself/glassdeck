@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use glassdeck_gpu::gpu::{Gpu, Target};
-use glassdeck_gpu::widgets::ShapePainter;
+use glassdeck_gpu::widgets::{ShapePainter, Target as ShapeTarget};
 use glassdeck_proto::compositor::BufferLayout;
 use glassdeck_widget::{Drawn, Shape};
 use glow::HasContext;
@@ -221,6 +221,16 @@ impl WidgetPainter {
             gl.viewport(x as i32, y as i32, w as i32, h as i32);
             gl.enable(glow::SCISSOR_TEST);
         }
+        // Every group layer first, so the key layer's render pass isn't broken by switching to them
+        for (&at, shapes) in self.scenes.iter().filter(|&(&at, _)| stale.iter().any(|&dirty| overlaps(at, dirty))) {
+            self.shapes.draw_layers(gl, shapes, (at.0 as f32, at.1 as f32), (w, h))?;
+        }
+        // SAFETY: the context is current; the layers bound their own framebuffers.
+        unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target.framebuffer));
+            gl.viewport(x as i32, y as i32, w as i32, h as i32);
+            gl.enable(glow::SCISSOR_TEST);
+        }
         for &dirty in &stale {
             let (sx, sy, sw, sh) = scissor(dirty);
             // SAFETY: the context is current; every object was made by `new`.
@@ -241,9 +251,14 @@ impl WidgetPainter {
             for (&at, shapes) in self.scenes.iter().filter(|&(&at, _)| overlaps(at, dirty)) {
                 let clip = intersection(at, dirty);
                 let (cx, cy, cw, ch) = scissor(clip);
-                // SAFETY: the context is current.
-                unsafe { gl.scissor(cx, cy, cw, ch) };
-                self.shapes.draw(gl, shapes, (at.0 as f32, at.1 as f32), (w, h), turned)?;
+                let into = ShapeTarget {
+                    framebuffer: Some(target.framebuffer),
+                    viewport: [x as i32, y as i32, w as i32, h as i32],
+                    clip: Some([cx, cy, cw, ch]),
+                    area: (w, h),
+                    turned,
+                };
+                self.shapes.draw(gl, shapes, (at.0 as f32, at.1 as f32), &into)?;
             }
         }
         self.shapes.end_frame(gl);
@@ -289,6 +304,15 @@ impl WidgetPainter {
                 times.cpu.as_secs_f64() * 1000.0 / n,
                 times.worst.as_secs_f64() * 1000.0,
                 gpu_clock()
+            );
+            let c = self.shapes.take_counts();
+            println!(
+                "widgets on the GPU, per frame: {:.1} batches ({:.2} ms), {:.1} uploads, {:.1} groups ({:.2} ms)",
+                f64::from(c.batches) / n,
+                c.batch_time.as_secs_f64() * 1000.0 / n,
+                f64::from(c.uploads) / n,
+                f64::from(c.groups) / n,
+                c.group_time.as_secs_f64() * 1000.0 / n
             );
             *times = GpuTimes { since: Some(now), ..GpuTimes::default() };
         }

@@ -234,17 +234,17 @@ impl Paint {
     }
 }
 
-/// A `ui:path`: SVG path data, and the box of its own coordinates that's fitted to where it's drawn.
+/// What `ui:path` draws: a path, shared with the script that built it, and the box of its own
+/// coordinates that's fitted to where it's drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VectorPath {
-    pub path: BezPath,
+    pub path: Arc<BezPath>,
     /// x, y, width and height; without one, the path's coordinates are the box's own pixels
     pub viewbox: Option<[f64; 4]>,
 }
 
 impl VectorPath {
-    pub fn parse(data: &str, viewbox: Option<[f64; 4]>) -> Result<Self> {
-        let path = BezPath::from_svg(data).map_err(|e| anyhow!("the path data isn't SVG path syntax: {e}"))?;
+    pub fn new(path: Arc<BezPath>, viewbox: Option<[f64; 4]>) -> Result<Self> {
         if let Some([_, _, w, h]) = viewbox
             && !(w > 0.0 && h > 0.0)
         {
@@ -253,9 +253,22 @@ impl VectorPath {
         Ok(Self { path, viewbox })
     }
 
-    /// Its viewbox's size, which is how big it wants to be in a layout.
+    /// From SVG path data, as `path.svg` reads it.
+    pub fn from_svg(data: &str, viewbox: Option<[f64; 4]>) -> Result<Self> {
+        let path = BezPath::from_svg(data).map_err(|e| anyhow!("that isn't SVG path data: {e}"))?;
+        Self::new(Arc::new(path), viewbox)
+    }
+
+    /// How big it wants to be in a layout: its viewbox's size, or without one, out to its far edges.
     pub fn natural_size(&self) -> (f32, f32) {
-        self.viewbox.map_or((0.0, 0.0), |[_, _, w, h]| (w as f32, h as f32))
+        match self.viewbox {
+            Some([_, _, w, h]) => (w as f32, h as f32),
+            None if self.path.elements().is_empty() => (0.0, 0.0),
+            None => {
+                let bounds = kurbo::Shape::bounding_box(&*self.path);
+                (bounds.x1.max(0.0) as f32, bounds.y1.max(0.0) as f32)
+            }
+        }
     }
 
     /// The path in the widget's pixels, fitted over `area`.
@@ -267,7 +280,7 @@ impl VectorPath {
             }
             None => Affine::translate((f64::from(area.x), f64::from(area.y))),
         };
-        to_area * &self.path
+        to_area * &*self.path
     }
 }
 
