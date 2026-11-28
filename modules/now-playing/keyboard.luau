@@ -9,6 +9,9 @@ local heardAt = 0
 local heard = table.create(BANDS, 0)
 local shown = table.create(BANDS, 0)
 local animating = false
+local smooth = false
+-- How far apart band updates arrive; without smooth animation the bars move once per update
+local BAND_STEP = 1 / 30
 
 local function settled(): boolean
     for i = 1, BANDS do
@@ -19,19 +22,25 @@ local function settled(): boolean
     return true
 end
 
--- Bars jump up to a beat and fall back slowly, like a meter; frames stop once they rest and nothing plays.
+-- Bars jump up to a beat and fall back slowly, like a meter.
+local function advance(dt: number)
+    local rise, fall = math.min(1, dt * 30), math.min(1, dt * 3)
+    for i = 1, BANDS do
+        local goal = heard[i]
+        shown[i] += (goal - shown[i]) * (if goal > shown[i] then rise else fall)
+    end
+end
+
+-- Frames every screen refresh until the bars rest and nothing plays; without smooth animation, only
+-- for the fall after playback stops, since each band update moves the bars while it plays.
 local function animate()
-    if animating then
+    if animating or (playing and not smooth) then
         return
     end
     animating = true
     local function step(dt: number)
-        local rise, fall = math.min(1, dt * 30), math.min(1, dt * 3)
-        for i = 1, BANDS do
-            local goal = heard[i]
-            shown[i] += (goal - shown[i]) * (if goal > shown[i] then rise else fall)
-        end
-        if playing or not settled() then
+        advance(dt)
+        if (playing and smooth) or (not playing and not settled()) then
             script.request_frame(step)
         else
             animating = false
@@ -62,6 +71,16 @@ bridge.on.bands(function(bands)
     for i = 1, BANDS do
         heard[i] = bands.levels[i] or 0
     end
+    if smooth then
+        animate()
+    else
+        advance(BAND_STEP)
+        script.redraw()
+    end
+end)
+
+bridge.on.animation(function(animation)
+    smooth = animation.smooth
     animate()
 end)
 

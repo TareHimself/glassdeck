@@ -4,6 +4,10 @@ local COVER_SIDE = 256
 local BANDS = 20
 
 local sent_track: number? = nil
+
+script.on_options(function(options)
+    keyboard.bridge.animation({ smooth = options.smooth })
+end)
 local playing = false
 
 every(1, function()
