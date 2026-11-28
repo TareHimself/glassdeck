@@ -9,9 +9,13 @@ fn main() {
     println!("cargo:rerun-if-changed=src/web_shim.cpp");
     println!("cargo:rerun-if-env-changed=SILO");
     println!("cargo:rerun-if-changed=cef/silopkg.py");
+    println!("cargo:rerun-if-changed=../../native/pyproject.toml");
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let silo = env_path("SILO").unwrap_or_else(|| manifest.join("../../../silo"));
     let recipe = manifest.join("cef");
+    let silo = match env_path("SILO") {
+        Some(checkout) => Silo::Checkout(checkout),
+        None => Silo::Pinned { project: manifest.join("../../native"), repo: manifest.join("../..") },
+    };
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let cef = Cef::from_store(&silo_build(&silo, &recipe, &out_dir.join("silo")));
@@ -52,11 +56,22 @@ fn env_path(key: &str) -> Option<PathBuf> {
     std::env::var_os(key).map(PathBuf::from)
 }
 
+/// Which silo builds the recipe.
+enum Silo {
+    /// The one native/pyproject.toml pins, which uv fetches: nothing to clone
+    Pinned { project: PathBuf, repo: PathBuf },
+    /// A silo checkout, named by `SILO`, for working on silo itself
+    Checkout(PathBuf),
+}
+
 /// Builds the recipe (a store hit after the first time) and returns the package's store path.
-fn silo_build(silo: &Path, recipe: &Path, report: &Path) -> PathBuf {
-    let status = Command::new("uv")
-        .current_dir(silo)
-        .args(["run", "--package", "silo", "silo", "build"])
+fn silo_build(silo: &Silo, recipe: &Path, report: &Path) -> PathBuf {
+    let mut uv = Command::new("uv");
+    match silo {
+        Silo::Pinned { project, repo } => uv.current_dir(repo).arg("run").arg("--project").arg(project).args(["silo", "build"]),
+        Silo::Checkout(checkout) => uv.current_dir(checkout).args(["run", "--package", "silo", "silo", "build"]),
+    };
+    let status = uv
         .arg(recipe)
         .arg("--report")
         .arg(report)

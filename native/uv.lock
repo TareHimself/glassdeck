@@ -51,7 +51,7 @@ native = [
 [package.metadata]
 
 [package.metadata.requires-dev]
-native = [{ name = "silo", git = "https://github.com/TareHimself/silo?subdirectory=client&rev=5ba46999d8a5f7c554065a08d4d7967f5a499f26" }]
+native = [{ name = "silo", git = "https://github.com/TareHimself/silo?subdirectory=client&rev=049b045c3c62395e9ceb0779cfc6a730139f2b13" }]
 
 [[package]]
 name = "markdown-it-py"
@@ -213,7 +213,7 @@ wheels = [
 [[package]]
 name = "silo"
 version = "0.1.0"
-source = { git = "https://github.com/TareHimself/silo?subdirectory=client&rev=5ba46999d8a5f7c554065a08d4d7967f5a499f26#5ba46999d8a5f7c554065a08d4d7967f5a499f26" }
+source = { git = "https://github.com/TareHimself/silo?subdirectory=client&rev=049b045c3c62395e9ceb0779cfc6a730139f2b13#049b045c3c62395e9ceb0779cfc6a730139f2b13" }
 dependencies = [
     { name = "filelock" },
     { name = "pydantic" },

@@ -13,4 +13,4 @@ package = false
 default-groups = ["native"]
 
 [tool.uv.sources]
-silo = { git = "https://github.com/TareHimself/silo", rev = "5ba46999d8a5f7c554065a08d4d7967f5a499f26", subdirectory = "client" }
+silo = { git = "https://github.com/TareHimself/silo", rev = "049b045c3c62395e9ceb0779cfc6a730139f2b13", subdirectory = "client" }
