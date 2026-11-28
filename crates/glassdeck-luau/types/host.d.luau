@@ -2,11 +2,6 @@
 
 declare function every(seconds: number, callback: () -> ()): ()
 
-declare system: {
-    cpu_percent: () -> number,
-    memory_percent: () -> number,
-}
-
 -- This script: what it does when things happen to it, and its files
 declare script: {
     -- assets/host/ as tables: script.resources.codes is codes.json (see resources.d.luau); stays on the host

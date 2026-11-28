@@ -2096,7 +2096,6 @@ dependencies = [
  "image",
  "mlua",
  "rustfft",
- "sysinfo",
  "ureq",
  "windows",
 ]
@@ -2122,6 +2121,7 @@ dependencies = [
  "rmpv",
  "serde",
  "serde_json",
+ "sysinfo",
 ]
 
 [[package]]

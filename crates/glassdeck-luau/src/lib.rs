@@ -7,10 +7,12 @@ pub mod json;
 pub mod messages;
 pub mod options;
 pub mod placement;
+mod system;
 mod resource;
 pub mod waiting;
 
 pub use host_time::{HostTime, set_host_time};
+pub use system::system_api;
 pub use resource::{LiveName, MAX_LIVE_RESOURCE_BYTES, PackageResources, ResourceReader, ResourceRef, resource_of};
 
 /// Where a script's `print` goes, when not to the process's own output.

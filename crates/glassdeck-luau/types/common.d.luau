@@ -7,3 +7,11 @@ declare extern type Resource with
     function read(self): string
 end
 
+-- The machine this script runs on: the PC in host.luau, the keyboard in keyboard.luau.
+declare system: {
+    -- all cores together, since the last call; the first call gives 0
+    cpu_percent: () -> number,
+    memory_percent: () -> number,
+    -- the hottest sensor in °C (on the keyboard, its chip); nil where none is reported, as on Windows
+    temperature: () -> number?,
+}

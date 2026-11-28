@@ -7,7 +7,7 @@ A widget's or background's host half. `HostSide::start(sources, services)` runs 
 | Item | What it is |
 |---|---|
 | `Sources` | What a host side is made from: the two scripts, `bridge.luau`, the resource reader, the `network` hosts from `deck.json`, the message limit, `print` and the `net` wake callback |
-| `Services` | What every host side on a thread shares: system readings, now playing and the audio tap |
+| `Services` | What every host side on a thread shares: now playing and the audio tap |
 | `apply_options(chosen, changed)` | `script.on_options`, or the implicit host's forward |
 | `set_keyboard(connected)` | The keyboard came or went: `keyboard.connected()` follows it and `script.on_keyboard` hears each change |
 | `take_options()` | The implicit host's options since the last call, latest only |
@@ -18,7 +18,7 @@ A widget's or background's host half. `HostSide::start(sources, services)` runs 
 
 ## Luau APIs
 
-`host.luau` gets the shared ones from glassdeck-luau (`script.on_options`, `bridge.on.<msg>`, `color`, `json`, `every`, `any`) and these host-only ones:
+`host.luau` gets the shared ones from glassdeck-luau (`script.on_options`, `bridge.on.<msg>`, `color`, `json`, `every`, `any`, `system`) and these host-only ones:
 
 | Global | Module | What it does |
 |---|---|---|
@@ -29,6 +29,5 @@ A widget's or background's host half. `HostSide::start(sources, services)` runs 
 | `media` | `media` | Now playing, from Windows' media controls |
 | `audio` | `audio` | `audio.bands(n)`: loudness per band of what the speakers play (WASAPI loopback, FFT). Capture starts on first use |
 | `net` | `net` | `get`, `request`, `all`: HTTPS (plain HTTP to localhost only) to the hosts the package lists under `"network"`. The calling callback waits for the answer |
-| `system` | | `cpu_percent`, `memory_percent` |
 
 Types: `crates/glassdeck-luau/types/host.d.luau`.

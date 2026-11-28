@@ -20,11 +20,10 @@ use glassdeck_luau::json::json_api;
 use glassdeck_luau::waiting::Waits;
 use glassdeck_luau::options::{OptionsScript, Panel, Values, any_function, changed_table, options_table};
 use glassdeck_luau::messages::{ScriptMessages, Sent, read_messages};
-use glassdeck_luau::{LuaResultExt, PackageResources, Print, Vm, encode};
+use glassdeck_luau::{LuaResultExt, PackageResources, Print, Vm, encode, system_api};
 use glassdeck_messages::Half;
 use glassdeck_package::{NetworkHost, ResourceKind};
 use mlua::{Function, Lua, Table, Value};
-use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
 
 use api::{LiveOutbox, image_api, live_api, media_api};
 pub use audio::{SharedAudio, audio_tap};
@@ -32,25 +31,16 @@ pub use media::{NowPlaying, SharedNowPlaying, Track, start as start_media};
 pub use net::Wake;
 use net::{Net, net_api};
 
-/// The host's system stats, shared by every host side on one thread.
-pub type SharedSystem = Rc<RefCell<System>>;
-
 /// What every host side on one thread shares.
 pub struct Services {
-    pub system: SharedSystem,
     pub now_playing: SharedNowPlaying,
     pub audio: SharedAudio,
 }
 
 impl Services {
     pub fn new(now_playing: SharedNowPlaying) -> Self {
-        Self { system: system(), now_playing, audio: audio_tap() }
+        Self { now_playing, audio: audio_tap() }
     }
-}
-
-pub fn system() -> SharedSystem {
-    let refresh = RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing().with_usage()).with_memory(MemoryRefreshKind::nothing().with_ram());
-    Rc::new(RefCell::new(System::new_with_specifics(refresh).expect("system stats are readable")))
 }
 
 /// The implicit host's latest options, waiting to be taken; newer ones replace them.
@@ -246,7 +236,7 @@ impl HostVm {
         globals_set_net(lua, &net, &waits, wait)?;
         let globals = lua.globals();
         globals.set("every", vm.every_function()?).lua_context("installing every")?;
-        globals.set("system", system_api(lua, &services.system)?).lua_context("installing system")?;
+        globals.set("system", system_api(lua)?).lua_context("installing system")?;
         let live: LiveOutbox = Rc::default();
         globals.set("live", live_api(lua, &live)?).lua_context("installing live")?;
         globals.set("image", image_api(lua)?).lua_context("installing image")?;
@@ -326,26 +316,6 @@ fn audio_api(lua: &Lua, audio: &SharedAudio) -> Result<Table> {
     api.set("bands", bands).lua_context("installing audio.bands")?;
     Ok(api)
 }
-
-fn system_api(lua: &Lua, system: &SharedSystem) -> Result<Table> {
-    let api = lua.create_table().lua_context("creating system")?;
-    let cpu = Rc::clone(system);
-    let cpu_percent = lua.create_function(move |_, ()| {
-        let mut system = cpu.borrow_mut();
-        system.refresh_cpu_usage();
-        Ok(system.global_cpu_usage() as f64)
-    });
-    api.set("cpu_percent", cpu_percent.lua_context("creating cpu_percent")?).lua_context("installing cpu_percent")?;
-    let memory = Rc::clone(system);
-    let memory_percent = lua.create_function(move |_, ()| {
-        let mut system = memory.borrow_mut();
-        system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
-        Ok(system.used_memory() as f64 * 100.0 / system.total_memory().max(1) as f64)
-    });
-    api.set("memory_percent", memory_percent.lua_context("creating memory_percent")?).lua_context("installing memory_percent")?;
-    Ok(api)
-}
-
 
 #[cfg(test)]
 mod tests {

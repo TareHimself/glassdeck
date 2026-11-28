@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use fontdue::Font;
 use glassdeck_luau::placement::{Placement, PlacedWidget};
-use glassdeck_luau::{LiveName, LuaResultExt, PackageResources, Print, ResourceRef, Vm, decode, encode};
+use glassdeck_luau::{LiveName, LuaResultExt, PackageResources, Print, ResourceRef, Vm, decode, encode, system_api};
 use glassdeck_package::{Package, ResourceKind};
 use mlua::{Function, Table, Value};
 
@@ -329,6 +329,7 @@ impl Live {
         }
         let ui = Ui::new(widget.placement.w, widget.placement.h);
         vm.install_live_resources()?;
+        vm.lua().globals().set("system", system_api(vm.lua())?).lua_context("installing system")?;
         vm.seal()?;
         let saved = saved.map(|bytes| decode(vm.lua(), &bytes)).transpose()?.unwrap_or(Value::Nil);
         let callbacks = Rc::new(RefCell::new(Callbacks::default()));
