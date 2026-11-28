@@ -1,47 +1,40 @@
+local DESIGN_W, DESIGN_H = 360, 222
 local HISTORY = 60
 
-local cpu, shown, memory = 0, 0, 0
-local history: { number } = {}
-local animating = false
+type Meter = { name: string, color: string, fill: string, history: { number } }
 
--- Eases the bar toward the latest reading, then stops asking for frames.
-local function animate()
-    if animating then
-        return
+local meters: { Meter } = {
+    { name = "CPU", color = "#6be7ff", fill = "#6be7ff2e", history = {} },
+    { name = "Memory", color = "#c38bff", fill = "#c38bff2e", history = {} },
+}
+
+local function record(meter: Meter, value: number)
+    table.insert(meter.history, value)
+    if #meter.history > HISTORY then
+        table.remove(meter.history, 1)
     end
-    animating = true
-    local function step(dt: number)
-        shown += (cpu - shown) * math.min(1, dt * 8)
-        if math.abs(cpu - shown) < 0.2 then
-            shown = cpu
-            animating = false
-        else
-            script.request_frame(step)
-        end
-    end
-    script.request_frame(step)
 end
 
 bridge.on.usage(function(usage)
-    cpu = usage.cpu
-    memory = usage.memory
-    table.insert(history, usage.cpu)
-    if #history > HISTORY then
-        table.remove(history, 1)
-    end
-    animate()
+    record(meters[1], usage.cpu)
+    record(meters[2], usage.memory)
 end)
 
 script.on_draw(function(ui: Ui)
-    ui:text("CPU", { x = 16, y = 12, size = 16, color = "#ffffffb0" })
-    ui:text(string.format("%d%%", math.round(shown)), { x = 16, y = 32, size = 36 })
-    ui:text(string.format("RAM %d%%", math.round(memory)), {
-        x = ui.width - 16,
-        y = 14,
-        size = 14,
-        align = "right",
-        color = "#ffffffb0",
-    })
-    ui:graph(history, { x = 112, y = 40, w = ui.width - 128, h = ui.height - 76, min = 0, max = 100, color = "#7cc4ff" })
-    ui:bar(shown / 100, { x = 16, y = ui.height - 24, w = ui.width - 32, h = 8, color = "#7cc4ff" })
+    local s = math.min(ui.width / DESIGN_W, ui.height / DESIGN_H)
+    local padding = { top = 16 * s, bottom = 16 * s, left = 18 * s, right = 18 * s }
+    local card = { padding = padding, gap = 10 * s, align = "stretch", fill = "#0604146b", stroke = "#ffffff1f", stroke_width = 1, radius = 14 * s }
+    ui:column(card, function()
+        ui:text("SYSTEM", { size = 12 * s, color = "#ffffff99" })
+        for _, meter in meters do
+            local latest = meter.history[#meter.history]
+            ui:column({ gap = 4 * s, align = "stretch" }, function()
+                ui:row({}, function()
+                    ui:text(meter.name, { size = 14 * s, color = "#ffffffbf", w = "50%" })
+                    ui:text(if latest then string.format("%d%%", math.round(latest)) else "--", { size = 14 * s, w = "50%", align = "right" })
+                end)
+                ui:graph(meter.history, { h = 34 * s, w = "100%", min = 0, max = 100, color = meter.color, fill = meter.fill })
+            end)
+        end
+    end)
 end)
