@@ -1,7 +1,10 @@
--- Sends the track every second, and the cover only when the track changes.
+-- Sends the track every second, the cover only when the track changes, and the spectrum 30 times a
+-- second while it plays.
 local COVER_SIDE = 256
+local BANDS = 20
 
 local sent_track: number? = nil
+local playing = false
 
 every(1, function()
     local now = media.current()
@@ -10,6 +13,7 @@ every(1, function()
             live.clear("cover")
             sent_track = nil
         end
+        playing = false
         keyboard.bridge.nowPlaying({})
         return
     end
@@ -21,7 +25,14 @@ every(1, function()
             live.clear("cover")
         end
     end
+    playing = now.playing
     keyboard.bridge.nowPlaying({
         track = { title = now.title, artist = now.artist, playing = now.playing, position = now.position, duration = now.duration },
     })
+end)
+
+every(1 / 30, function()
+    if playing then
+        keyboard.bridge.bands({ levels = audio.bands(BANDS) })
+    end
 end)

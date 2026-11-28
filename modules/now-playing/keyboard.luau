@@ -1,37 +1,129 @@
+local DESIGN_W, DESIGN_H = 450, 222
+local BANDS = 20
+
 local cover = live.resource("cover")
 
 local title, artist, playing = "", "", false
-local progress: number? = nil
+local position: number?, duration: number? = nil, nil
+local heardAt = 0
+local heard = table.create(BANDS, 0)
+local shown = table.create(BANDS, 0)
+local animating = false
+
+local function settled(): boolean
+    for i = 1, BANDS do
+        if math.abs(heard[i] - shown[i]) > 0.002 then
+            return false
+        end
+    end
+    return true
+end
+
+-- Bars jump up to a beat and fall back slowly, like a meter; frames stop once they rest and nothing plays.
+local function animate()
+    if animating then
+        return
+    end
+    animating = true
+    local function step(dt: number)
+        local rise, fall = math.min(1, dt * 30), math.min(1, dt * 3)
+        for i = 1, BANDS do
+            local goal = heard[i]
+            shown[i] += (goal - shown[i]) * (if goal > shown[i] then rise else fall)
+        end
+        if playing or not settled() then
+            script.request_frame(step)
+        else
+            animating = false
+        end
+    end
+    script.request_frame(step)
+end
 
 bridge.on.nowPlaying(function(now)
     local track = now.track
     if track == nil then
-        title, artist, playing, progress = "", "", false, nil
-        return
+        title, artist, playing, position, duration = "", "", false, nil, nil
+    else
+        title, artist, playing = track.title, track.artist, track.playing
+        position, duration = track.position, track.duration
+        heardAt = os.clock()
     end
-    title, artist, playing = track.title, track.artist, track.playing
-    progress = if track.position and track.duration then track.position / track.duration else nil
+    if not playing then
+        table.clear(heard)
+        for i = 1, BANDS do
+            heard[i] = 0
+        end
+    end
+    animate()
 end)
 
+bridge.on.bands(function(bands)
+    for i = 1, BANDS do
+        heard[i] = bands.levels[i] or 0
+    end
+    animate()
+end)
+
+local function minutes(seconds: number): string
+    local whole = math.max(0, math.floor(seconds))
+    return string.format("%d:%02d", whole // 60, whole % 60)
+end
+
+-- Where the track is now: the last position heard, moved on while it plays.
+local function elapsed(): number?
+    if position == nil then
+        return nil
+    end
+    local moved = if playing then os.clock() - heardAt else 0
+    return if duration then math.min(duration, position + moved) else position + moved
+end
+
 script.on_draw(function(ui: Ui)
-    local h = ui.height
-    local pad = h * 0.13
-    ui:rect(0, 0, ui.width, h, { fill = "#1d1838c0", stroke = "#ffffff12", stroke_width = 2, radius = h * 0.11 })
-
-    local side = h - pad * 2
-    ui:rect(pad, pad, side, side, { fill = "#ffffff14", radius = side * 0.1 })
-    ui:image(cover, { x = pad, y = pad, w = side, h = side, radius = side * 0.1 })
-
-    local x = pad + side + pad * 1.1
-    local w = ui.width - x - pad
-    if title == "" then
-        ui:text("Nothing playing", { x = x, y = h * 0.42, size = h * 0.12, w = w, color = "#ffffff80" })
-        return
-    end
-    local dim = if playing then "#c8c2e6" else "#c8c2e680"
-    ui:text(title, { x = x, y = h * 0.27, size = h * 0.16, w = w, overflow = "scroll", color = if playing then "#ffffff" else "#ffffffa0" })
-    ui:text(artist, { x = x, y = h * 0.47, size = h * 0.12, w = w, color = dim })
-    if progress then
-        ui:bar(progress, { x = x, y = h * 0.72, w = math.min(w, ui.width * 0.42), h = math.max(4, h * 0.03), color = "#ffffff" })
-    end
+    local s = math.min(ui.width / DESIGN_W, ui.height / DESIGN_H)
+    local card = { padding = 16 * s, gap = 16 * s, align = "stretch", fill = "#0604146b", stroke = "#ffffff1f", stroke_width = 1, radius = 14 * s }
+    ui:row(card, function()
+        ui:stack({ w = 188 * s }, function()
+            ui:rect({ fill = "#ffffff14", radius = 12 * s, w = "100%", h = "100%" })
+            ui:image(cover, { w = "100%", h = "100%", radius = 12 * s })
+            ui:row({ position = "absolute", x = 10 * s, y = 10 * s, padding = { top = 3 * s, bottom = 3 * s, left = 8 * s, right = 8 * s }, fill = "#06041499", radius = 6 * s }, function()
+                ui:text("LIVE", { size = 11 * s })
+            end)
+        end)
+        ui:column({ grow = 1, w = 0, justify = "between", align = "stretch" }, function()
+            ui:column({ gap = 6 * s, align = "stretch" }, function()
+                ui:text("NOW PLAYING", { size = 12 * s, color = "#ffffff99" })
+                if title == "" then
+                    ui:text("Nothing playing", { size = 26 * s, color = "#ffffff80", w = "100%" })
+                    return
+                end
+                ui:text(title, { size = 26 * s, w = "100%", overflow = "scroll", color = if playing then "#ffffff" else "#ffffffa0" })
+                ui:text(artist, { size = 16 * s, w = "100%", color = "#ffffffb3" })
+            end)
+            if title == "" then
+                return
+            end
+            ui:column({ gap = 6 * s, align = "stretch" }, function()
+                ui:box({ h = 40 * s, w = "100%" }, function(box)
+                    local gap = 3 * s
+                    local w = (box.width - gap * (BANDS - 1)) / BANDS
+                    for i = 1, BANDS do
+                        local h = math.max(2 * s, shown[i] * box.height)
+                        ui:rect((i - 1) * (w + gap), box.height - h, w, h, { fill = "#7ca9ff", radius = 2 * s })
+                    end
+                end)
+                local at = elapsed()
+                if at and duration and duration > 0 then
+                    ui:box({ h = 4 * s, w = "100%" }, function(box)
+                        ui:rect(0, 0, box.width, box.height, { fill = "#ffffff26", radius = box.height / 2 })
+                        ui:rect(0, 0, box.width * at / duration, box.height, { fill = "#e9edf3", radius = box.height / 2 })
+                    end)
+                    ui:row({}, function()
+                        ui:text(minutes(at), { size = 12 * s, color = "#ffffff8c", w = "50%" })
+                        ui:text(minutes(duration), { size = 12 * s, color = "#ffffff8c", w = "50%", align = "right" })
+                    end)
+                end
+            end)
+        end)
+    end)
 end)
