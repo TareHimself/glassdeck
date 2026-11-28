@@ -337,6 +337,8 @@ export function Keyboard() {
       <PageHeader title="Keyboard" id={keyboard?.serial ? `Serial ${keyboard.serial}` : undefined} />
       {keyboard === null || keyboard.software === "absent" ? (
         <div className={styles.hint}>{keyboard === null ? (lookError ?? "Looking for the keyboard…") : "No keyboard found. Plug it into this PC."}</div>
+      ) : keyboard.software === "unknown" ? (
+        <div className={styles.hint}>The keyboard's computer isn't answering. If it just started, give it a minute.</div>
       ) : keyboard.software === "flux" ? (
         <SetUp keyboard={keyboard} />
       ) : (

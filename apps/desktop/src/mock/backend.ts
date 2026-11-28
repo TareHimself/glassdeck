@@ -97,7 +97,7 @@ function mockKeyboard(): Keyboard {
   return {
     software: keyboard.software,
     serial: MOCK_SERIAL,
-    firmware: keyboard.software === "flux" ? "1.4.9.D" : "glassdeck-scanner 0.0.1",
+    firmware: keyboard.software === "glassdeck" ? "glassdeck-scanner 0.0.1" : "1.4.9.D",
     computer: { bridge: "1.4.8", display: "1.4.19", os: "0.0.9", free_bytes: 5_900_000_000 },
   };
 }

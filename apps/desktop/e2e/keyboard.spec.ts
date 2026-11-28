@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /** Loads the app with the mock keyboard running Flux software or Glassdeck. */
-async function withKeyboard(page: Page, software: "flux" | "glassdeck", driver: "missing" | "ready" = "missing") {
+async function withKeyboard(page: Page, software: "flux" | "glassdeck" | "unknown", driver: "missing" | "ready" = "missing") {
   await page.addInitScript(
     ([s, d]) => {
       localStorage.setItem("glassdeck.mock.keyboard", s);
@@ -21,6 +21,14 @@ test("on Flux software, the page offers a backup and keeps Install locked", asyn
   await expect(section(page, "Back up").getByRole("button", { name: "Back up" })).toBeEnabled();
   await expect(section(page, "Install").getByRole("button", { name: "Install Glassdeck" })).toBeDisabled();
   await expect(section(page, "Install").getByText("Back up first")).toBeVisible();
+});
+
+test("a keyboard whose computer doesn't answer isn't offered setup", async ({ page }) => {
+  await withKeyboard(page, "unknown");
+  await page.goto("/keyboard");
+  await expect(page.getByText("The keyboard's computer isn't answering.")).toBeVisible();
+  await expect(section(page, "Install")).toBeHidden();
+  await expect(page.getByRole("img", { name: "Needs setup" })).toBeHidden();
 });
 
 test("a backup stops for the driver, then finishes and unlocks Install", async ({ page }) => {

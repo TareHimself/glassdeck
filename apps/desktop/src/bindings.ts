@@ -623,7 +623,9 @@ export type Software =
 /**  No keyboard is plugged in, or neither chip answers. */
 "absent" | 
 /**  Flux's own firmware and display software: Glassdeck isn't on it yet. */
-"flux" | "glassdeck";
+"flux" | "glassdeck" | 
+/**  The key scanner answers but the keyboard's computer doesn't, so what it starts can't be told. */
+"unknown";
 
 /**  What an editor saves: its scripts, and the title and version for `deck.json`. */
 export type SourceEdit = {

@@ -230,6 +230,18 @@ impl Versions {
     }
 }
 
+/// The boot guard's count file: glassdeck-bootstrap makes it, and falling back to stock or
+/// glassdeck-restore-stock deletes it, so it's there exactly while the keyboard starts Glassdeck.
+/// (The stock bridge lists only under /home/root, so the guard in /etc/init.d can't be seen.)
+const ARMED_DIR: &str = "/home/root/glassdeck";
+const ARMED: &str = "armed";
+
+/// Whether the keyboard starts Glassdeck rather than its stock software, asked of the stock bridge,
+/// so it answers whether or not this PC's glassdeckd is running.
+pub fn glassdeck_installed(bridge: &mut Bridge) -> Result<bool> {
+    is_present(bridge, ARMED_DIR, ARMED)
+}
+
 pub fn versions(bridge: &mut Bridge) -> Result<Versions> {
     let mut version = |code: u8, name: &str| -> Result<String> {
         Ok(text(&acked(

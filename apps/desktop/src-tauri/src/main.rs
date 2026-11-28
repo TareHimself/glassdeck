@@ -51,7 +51,7 @@ async fn keyboard(glassdeckd: State<'_, Glassdeckd>, running: State<'_, keyboard
     if running.is_running() {
         return Err(keyboard::KeyboardError::Busy);
     }
-    let link = glassdeckd.status().await.map(|s| s.link.connection).unwrap_or_default();
+    let link = glassdeckd.status().await.map(|s| s.link.connection).ok();
     tauri::async_runtime::spawn_blocking(move || keyboard::look(link))
         .await
         .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("looking at the keyboard: {e}") })
