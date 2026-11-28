@@ -30,6 +30,18 @@ pub enum LspServer {
     Slang,
 }
 
+impl LspServer {
+    fn script_kind(self) -> &'static str {
+        match self {
+            Self::LuauKeyboard => "keyboard",
+            Self::LuauHost => "host",
+            Self::LuauOptions => "options",
+            Self::LuauBridge => "bridge",
+            Self::Slang => "slang",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(transparent)]
 pub struct LspSession(u32);
@@ -136,15 +148,35 @@ pub fn launch(server: LspServer, package: PackageType, folder: &Path, native: &P
     let mut args: Vec<OsString> = Vec::new();
     if server != LspServer::Slang {
         args.extend(["lsp", "--stdio"].map(OsString::from));
-        for file in definitions(server, package) {
-            let path = folder.join(TYPES_FOLDER).join(file);
-            let stem = file.trim_end_matches(".d.luau");
-            let mut arg = OsString::from(format!("--definitions:@{stem}="));
-            arg.push(&path);
-            args.push(arg);
-        }
+        let mut arg = OsString::from("--definitions:@glassdeck=");
+        arg.push(combined_definitions(server, package, folder)?);
+        args.push(arg);
     }
     Ok(Launch { program, args, folder: folder.to_path_buf() })
+}
+
+/// The script kind's definition files joined in order into one, because luau-lsp loads separate files
+/// in an order of its own, and a file that uses a type from one not loaded yet (`Resource`) fails whole.
+fn combined_definitions(server: LspServer, package: PackageType, folder: &Path) -> Result<PathBuf, LspError> {
+    let types = folder.join(TYPES_FOLDER);
+    let io = |what: String| move |e: io::Error| LspError::Io { reason: format!("{what}: {e}") };
+    let mut joined = String::new();
+    let mut declared: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for file in definitions(server, package) {
+        let path = types.join(file);
+        let text = std::fs::read_to_string(&path).map_err(io(format!("reading {}", path.display())))?;
+        // Files that each declare the same alias (`export type Color = vector`) can't share one file twice.
+        for line in text.lines() {
+            if line.starts_with("export type ") && !declared.insert(line.to_string()) {
+                continue;
+            }
+            joined.push_str(line);
+            joined.push('\n');
+        }
+    }
+    let path = types.join(format!("{}.lsp.d.luau", server.script_kind()));
+    std::fs::write(&path, joined).map_err(io(format!("writing {}", path.display())))?;
+    Ok(path)
 }
 
 /// LSP's base protocol: each message is `Content-Length: N`, a blank line, then N bytes of JSON.
@@ -440,6 +472,42 @@ mod tests {
         let items = completion["result"]["items"].as_array().or_else(|| completion["result"].as_array()).cloned().unwrap_or_default();
         let labels: Vec<&str> = items.iter().filter_map(|i| i["label"].as_str()).collect();
         assert!(labels.contains(&"on_draw") && labels.contains(&"every"), "the widget API from keyboard.d.luau: {labels:?}");
+        sessions.stop(session).unwrap();
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn host_luau_knows_its_api_although_it_uses_types_from_common() {
+        let native = native();
+        let folder = std::env::temp_dir().join(format!("glassdeck-lsp-host-test-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join(TYPES_FOLDER)).unwrap();
+        let no_messages = glassdeck_messages::definitions(&glassdeck_messages::Messages::default(), glassdeck_messages::Half::Host, false);
+        std::fs::write(folder.join(TYPES_FOLDER).join("host-bridge.d.luau"), no_messages).unwrap();
+        std::fs::write(folder.join(TYPES_FOLDER).join("options.d.luau"), glassdeck_luau::options::Panel { items: Vec::new() }.definitions()).unwrap();
+        std::fs::write(folder.join(TYPES_FOLDER).join("common.d.luau"), glassdeck_luau_check::definitions::COMMON).unwrap();
+        std::fs::write(folder.join(TYPES_FOLDER).join("host.d.luau"), glassdeck_luau_check::definitions::HOST).unwrap();
+        let Ok(launch) = launch(LspServer::LuauHost, PackageType::Widget, &folder, &native) else {
+            eprintln!("skipped: luau-lsp isn't built in {} (run native/build.py)", native.display());
+            return;
+        };
+        let (sessions, rx) = sessions();
+        let session = sessions.start(&launch).unwrap();
+        let root = file_uri(&folder);
+        let send = |value: serde_json::Value| sessions.send(session, &value.to_string()).unwrap();
+        send(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "processId": null, "rootUri": root, "workspaceFolders": [{ "uri": root, "name": "widget" }],
+            "capabilities": { "textDocument": { "publishDiagnostics": {} } }
+        }}));
+        wait_for(&rx, |v| v["id"] == 1);
+        send(serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+        let text = "--!strict\nlocal count: number = \"three\"\nevery(1, function() print(system.cpu_percent()) end)\n";
+        send(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": { "uri": format!("{root}/host.luau"), "languageId": "luau", "version": 1, "text": text }
+        }}));
+        let published = wait_for(&rx, |v| v["method"] == "textDocument/publishDiagnostics" && v["params"]["diagnostics"].as_array().is_some_and(|d| !d.is_empty()));
+        let messages: Vec<&str> = published["params"]["diagnostics"].as_array().unwrap().iter().filter_map(|d| d["message"].as_str()).collect();
+        assert!(messages.iter().any(|m| m.contains("string") && m.contains("number")), "the planted type error is found: {messages:?}");
+        assert!(!messages.iter().any(|m| m.contains("Unknown global")), "every and system come from host.d.luau: {messages:?}");
         sessions.stop(session).unwrap();
         let _ = std::fs::remove_dir_all(folder);
     }
