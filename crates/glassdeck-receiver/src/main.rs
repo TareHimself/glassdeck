@@ -8,6 +8,7 @@ mod presentation;
 mod put;
 mod screen;
 mod stats;
+mod update;
 mod upstream;
 #[cfg(any(target_os = "linux", test))]
 mod usb_link;
@@ -114,6 +115,7 @@ impl From<KeyboardLayout> for Variant {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    update::exit_when_replaced()?;
     let font = load_font(cli.font.as_deref())?;
     let variant = Variant::from(cli.layout);
     let labels = (!cli.no_labels).then(|| Labels { font: font.clone(), variant, keymap: keymap(cli.keymap.as_deref(), variant) });

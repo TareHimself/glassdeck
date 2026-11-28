@@ -41,5 +41,5 @@ fi
 
 cp -p "$OURS" "$LAUNCHER.tmp" && chmod +x "$LAUNCHER.tmp" && mv -f "$LAUNCHER.tmp" "$LAUNCHER"
 sync
-log "installed; Glassdeck starts at the next boot (two boots without a receiver go back to stock)"
+log "installed; a running receiver restarts into this one, else Glassdeck starts at the next boot (two boots without a receiver go back to stock)"
 exit 0
