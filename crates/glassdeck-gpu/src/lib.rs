@@ -10,6 +10,7 @@ pub mod offscreen;
 pub mod program;
 pub mod script;
 pub mod turn;
+mod atlas;
 pub mod widgets;
 
 /// `canvases/gradient`, packed; `the_built_in_gradient_matches_its_sources` checks it's current.

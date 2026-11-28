@@ -1,23 +1,31 @@
 //! Widget scenes drawn on the GPU: each shape is one quad whose fragment shader works out how much of
-//! each pixel it covers, so edges are smooth without multisampling. Shapes go out in batches, one
-//! buffer and one draw call each, broken only where a shape needs a different texture. Bitmaps (text
-//! lines, images) are uploaded once per key and kept while scenes use them.
+//! each pixel it covers, so edges are smooth without multisampling. What shapes read is packed into
+//! two atlases: text lines, images and gradient ramps in a colour one, curves and graph points in a
+//! float one. So shapes go out in a few batches, broken only by group layers or an image too big for
+//! the atlas. A frame's vertices go to the GPU in one upload.
 
 use std::collections::HashMap;
 
+use std::sync::Arc;
+
 use anyhow::{Result, anyhow, ensure};
 use glassdeck_widget::{Area, Bitmap, Color, Effect, Paint, RAMP_SAMPLES, Shape, Spread};
+
+use crate::atlas::{Atlas, Texels};
 use glow::HasContext;
 
 /// Frames a bitmap may go unused before its texture is let go.
 const KEEP_UNUSED_FRAMES: u64 = 120;
 /// Past the drawn edge, for the edge's smoothing.
 const FRINGE: f32 = 1.0;
-/// Texels per row of the curve texture; a curve takes two (start and control, then end).
-const CURVE_ROW: usize = 512;
-/// Floats per vertex: position 2, kind 1, the four parameter vectors, the paint's kind and spread, then
-/// where the vertex is in the shape's own coordinates (the same as its position, except in a turned layer).
-const VERTEX_FLOATS: usize = 26;
+/// The colour atlas, RGBA8: 4 MB
+const COLOUR_ATLAS: (u32, u32) = (1024, 1024);
+/// The float atlas, RGBA32F: 4 MB. A shape's data runs along rows of this width.
+const DATA_ATLAS: (u32, u32) = (1024, 256);
+/// Floats per vertex: position 2, kind 1, the four parameter vectors, the paint's kind and spread,
+/// where the vertex is in the shape's own coordinates (the same as its position, except in a turned
+/// layer), then where its colour data and its float data are in their atlases.
+const VERTEX_FLOATS: usize = 34;
 
 const VERTEX: &str = r"#version 300 es
 uniform vec2 area;
@@ -31,7 +39,11 @@ layout(location = 5) in vec4 shape_second;
 layout(location = 6) in float shape_paint_kind;
 layout(location = 7) in vec4 shape_paint;
 layout(location = 8) in vec2 shape_local;
+layout(location = 9) in vec4 shape_colour_at;
+layout(location = 10) in vec4 shape_data_at;
 out vec2 p;
+flat out vec4 colour_at;
+flat out vec4 data_at;
 flat out int paint_kind;
 flat out vec4 paint;
 flat out int kind;
@@ -48,6 +60,8 @@ void main() {
     second = shape_second;
     paint_kind = int(shape_paint_kind + 0.5);
     paint = shape_paint;
+    colour_at = shape_colour_at;
+    data_at = shape_data_at;
     vec2 screen = turned ? area - position : position;
     gl_Position = vec4(screen / area * 2.0 - 1.0, 0.0, 1.0);
 }
@@ -56,11 +70,14 @@ void main() {
 const FRAGMENT: &str = r"#version 300 es
 precision highp float;
 precision highp int;
+// The colour atlas (or a texture of its own), and the float atlas
 uniform sampler2D image;
-uniform highp sampler2D points;
-uniform highp sampler2D curves;
-uniform sampler2D ramp;
+uniform highp sampler2D data;
 in vec2 p;
+// Where this shape's colour data is: a picture's corners, or a ramp's first and last samples
+flat in vec4 colour_at;
+// Where its float data starts, and the width its rows run to
+flat in vec4 data_at;
 flat in int paint_kind;
 flat in vec4 paint;
 flat in int kind;
@@ -77,7 +94,12 @@ const int PATH = 4;
 const int SHADOW = 5;
 const int LAYER = 6;
 const float TAU = 6.28318530718;
-const int CURVE_ROW = 512;
+
+// The shape's `i`th texel of float data.
+vec4 data_texel(int i) {
+    int width = int(data_at.z);
+    return texelFetch(data, ivec2(int(data_at.x) + i % width, int(data_at.y) + i / width), 0);
+}
 
 // A fill's colour here: `solid`, or the gradient's ramp at this pixel's place along it.
 vec4 fill_at(vec4 solid) {
@@ -91,11 +113,7 @@ vec4 fill_at(vec4 solid) {
     } else {
         t = length(p - paint.xy) / max(paint.z, 1e-6);
     }
-    return texture(ramp, vec2((clamp(t, 0.0, 1.0) * 255.0 + 0.5) / 256.0, 0.5));
-}
-
-vec4 curve_texel(int i) {
-    return texelFetch(curves, ivec2(i % CURVE_ROW, i / CURVE_ROW), 0);
+    return texture(image, mix(colour_at.xy, colour_at.zw, clamp(t, 0.0, 1.0)));
 }
 
 // Where a quadratic with coordinates c0, c1, c2 (relative to the pixel) crosses 0, as two t values.
@@ -169,12 +187,12 @@ void main() {
         float d = 1e9;
         for (int k = -1; k <= 1; k++) {
             int s = clamp(i + k, 0, count - 2);
-            d = min(d, segment(p, texelFetch(points, ivec2(s, 0), 0).xy, texelFetch(points, ivec2(s + 1, 0), 0).xy));
+            d = min(d, segment(p, data_texel(s).xy, data_texel(s + 1).xy));
         }
         vec4 below = vec4(0.0);
         if (b.y > 0.5) {
-            vec2 left = texelFetch(points, ivec2(i, 0), 0).xy;
-            vec2 right = texelFetch(points, ivec2(i + 1, 0), 0).xy;
+            vec2 left = data_texel(i).xy;
+            vec2 right = data_texel(i + 1).xy;
             float x = clamp(p.x, left.x, right.x);
             float line_y = mix(left.y, right.y, (x - left.x) / max(right.x - left.x, 1e-6));
             float last_x = a.x + a.y * float(count - 1);
@@ -184,25 +202,24 @@ void main() {
         color = over(first * coverage(d - a.w), below);
     } else if (kind == LAYER) {
         // a: the part of the layer drawn, b.x: the group's alpha; the layer is on unit 0
-        color = texture(image, (p - a.xy) / a.zw) * b.x;
+        color = texture(image, mix(colour_at.xy, colour_at.zw, (p - a.xy) / a.zw)) * b.x;
     } else if (kind == SHADOW) {
         // a: centre and half size; b.x: radius, b.y: blur, the pixels the edge fades over; first: colour
         float d = round_box(p - a.xy, a.zw, b.x);
         float t = clamp(0.5 - d / max(b.y, 1e-6), 0.0, 1.0);
         color = first * (b.y > 0.0 ? t * t * (3.0 - 2.0 * t) : coverage(d));
     } else if (kind == PATH) {
-        // a.x: the first curve's texel, a.y: how many curves; first: the colour.
+        // a.y: how many curves, in the float data; first: the colour.
         // Rays from the pixel toward +x and +y count signed crossings (nonzero winding), each softened
         // by how far into the pixel it lands, and are weighted by how near their nearest crossing is.
-        int start = int(a.x);
         int count = int(a.y);
         float xcov = 0.0;
         float ycov = 0.0;
         float xwgt = 0.0;
         float ywgt = 0.0;
         for (int c = 0; c < count; c++) {
-            vec4 head = curve_texel(start + 2 * c);
-            vec4 tail = curve_texel(start + 2 * c + 1);
+            vec4 head = data_texel(2 * c);
+            vec4 tail = data_texel(2 * c + 1);
             vec2 p0 = head.xy - p;
             vec2 p1 = head.zw - p;
             vec2 p2 = tail.xy - p;
@@ -241,7 +258,7 @@ void main() {
         // a: where the bitmap goes; b.x: corner radius
         vec2 uv = (p - a.xy) / a.zw;
         float mask = b.x > 0.0 ? coverage(round_box(p - a.xy - a.zw * 0.5, a.zw * 0.5, b.x)) : 1.0;
-        color = texture(image, uv) * mask;
+        color = texture(image, mix(colour_at.xy, colour_at.zw, uv)) * mask;
     }
 }
 ";
@@ -258,40 +275,72 @@ struct Draw {
     paint_kind: f32,
     /// A linear gradient's two ends, or a radial one's centre and radius
     paint: [f32; 4],
+    /// Where its colour data is, from 0 to 1 across the texture: a picture's corners, or a ramp's
+    /// first and last samples (x, y, then x, y)
+    colour_at: [f32; 4],
+    /// Where its float data starts in the float atlas, and the width its rows run to
+    data_at: [f32; 4],
 }
 
-/// What a shape needs bound to draw, beyond the shader.
+/// What a shape reads besides its parameters, placed in the atlases when it's drawn.
 #[derive(Default)]
 struct Needs {
-    /// Its bitmap's texture on unit 0, filtered or not
-    bitmap: Option<(glow::Texture, bool)>,
-    /// Its graph's points on unit 1, as x and y pairs
-    points: Option<Vec<f32>>,
-    /// Its path's curves on unit 2, two RGBA texels each
-    curves: Option<Vec<f32>>,
-    /// Its gradient's ramp on unit 3
+    bitmap: Option<Arc<Bitmap>>,
+    /// Graph points or path curves, as RGBA float texels
+    data: Option<(Data, Vec<f32>)>,
     ramp: Option<Vec<u8>>,
 }
 
-/// What's bound on the units shapes read: a shape whose textures differ ends the batch before it.
+/// What's bound on the two units shapes read: the colour atlas (or a texture of its own), and the
+/// float atlas (or one of its own). A shape whose textures differ ends the batch before it.
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Bound {
-    bitmap: Option<(glow::Texture, bool)>,
-    points: Option<glow::Texture>,
-    curves: Option<glow::Texture>,
-    ramp: Option<glow::Texture>,
+    image: Option<glow::Texture>,
+    data: Option<glow::Texture>,
 }
 
-/// The kinds of data a shape brings, each a small texture of its own format.
+/// The kinds of data a shape brings, which name its content with its bytes.
 #[derive(Clone, Copy, Hash)]
 enum Data {
     Points,
     Curves,
     Ramp,
+    Bitmap,
 }
 
-/// Texels per row of the curve texture: as `CURVE_ROW` in the shader.
-const DATA_UNIT: u32 = glow::TEXTURE4;
+/// The unit uploads bind on, which no draw reads.
+const UPLOAD_UNIT: u32 = glow::TEXTURE4;
+
+/// Where a shape's data ended up: in an atlas, or a texture of its own if it didn't fit.
+struct Placed {
+    texture: glow::Texture,
+    /// x, y, width and height in texels, in a texture of `size`
+    at: [u32; 4],
+    size: (u32, u32),
+}
+
+impl Placed {
+    /// Its corners from 0 to 1 across the texture.
+    fn corners(&self) -> [f32; 4] {
+        let [x, y, w, h] = self.at.map(|v| v as f32);
+        let (sw, sh) = (self.size.0 as f32, self.size.1 as f32);
+        [x / sw, y / sh, (x + w) / sw, (y + h) / sh]
+    }
+
+    /// A ramp's first and last sample centres, from 0 to 1 across the texture.
+    fn ramp_ends(&self) -> [f32; 4] {
+        let [x, y, w, _] = self.at.map(|v| v as f32);
+        let (sw, sh) = (self.size.0 as f32, self.size.1 as f32);
+        let v = (y + 0.5) / sh;
+        [(x + 0.5) / sw, v, (x + w - 0.5) / sw, v]
+    }
+}
+
+fn key_of(kind: Data, bytes: &[u8]) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(&(kind, bytes), &mut hasher);
+    std::hash::Hasher::finish(&hasher)
+}
 
 /// A fill's colour for the shader (solid) or its gradient: kind, spread, and the ramp to bind.
 fn paint_of(paint: &Paint, area: Area, (ox, oy): (f32, f32)) -> ([f32; 4], f32, [f32; 4], Option<Vec<u8>>) {
@@ -331,9 +380,12 @@ pub struct ShapePainter {
     buffer: glow::Buffer,
     area: Option<glow::UniformLocation>,
     turned: Option<glow::UniformLocation>,
-    bitmaps: HashMap<u64, Uploaded>,
-    /// Points, curves and ramps by a hash of what they hold, so unchanged ones aren't sent again
-    data: HashMap<u64, Uploaded>,
+    /// Text lines, images and gradient ramps
+    colours: Atlas,
+    /// Curves and graph points
+    floats: Atlas,
+    /// What didn't fit an atlas, by key, each a texture of its own
+    own: HashMap<u64, Uploaded>,
     /// Offscreen layers for groups, reused frame to frame in the order they're drawn
     layers: Vec<Layer>,
     used_layers: usize,
@@ -386,6 +438,8 @@ impl DrawnLayer {
             second: [0.0; 4],
             paint_kind: 0.0,
             paint: [0.0; 4],
+            colour_at: [0.0, 0.0, 1.0, 1.0],
+            data_at: [0.0; 4],
         };
         for corner in [0, 1, 2, 2, 1, 3] {
             let local = corners[corner];
@@ -409,22 +463,21 @@ impl ShapePainter {
             let at = |name: &str| gl.get_uniform_location(program, name);
             gl.use_program(Some(program));
             gl.uniform_1_i32(at("image").as_ref(), 0);
-            gl.uniform_1_i32(at("points").as_ref(), 1);
-            gl.uniform_1_i32(at("curves").as_ref(), 2);
-            gl.uniform_1_i32(at("ramp").as_ref(), 3);
+            gl.uniform_1_i32(at("data").as_ref(), 1);
             let vertices = gl.create_vertex_array().map_err(|e| anyhow!("creating a vertex array: {e}"))?;
             let buffer = gl.create_buffer().map_err(|e| anyhow!("creating a vertex buffer: {e}"))?;
             gl.bind_vertex_array(Some(vertices));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(buffer));
             let stride = (VERTEX_FLOATS * 4) as i32;
             let mut offset = 0;
-            for (location, floats) in [(0, 2), (1, 1), (2, 4), (3, 4), (4, 4), (5, 4), (6, 1), (7, 4), (8, 2)] {
+            for (location, floats) in [(0, 2), (1, 1), (2, 4), (3, 4), (4, 4), (5, 4), (6, 1), (7, 4), (8, 2), (9, 4), (10, 4)] {
                 gl.enable_vertex_attrib_array(location);
                 gl.vertex_attrib_pointer_f32(location, floats, glow::FLOAT, false, stride, offset * 4);
                 offset += floats;
             }
-            Ok(Self { program, vertices, buffer, area: at("area"), turned: at("turned"), bitmaps: HashMap::new(),
-                data: HashMap::new(),
+            Ok(Self { program, vertices, buffer, area: at("area"), turned: at("turned"), colours: Atlas::new(gl, COLOUR_ATLAS, Texels::Rgba8, 1, glow::LINEAR, UPLOAD_UNIT)?,
+                floats: Atlas::new(gl, DATA_ATLAS, Texels::Rgba32f, 0, glow::NEAREST, UPLOAD_UNIT)?,
+                own: HashMap::new(),
                 layers: Vec::new(),
                 used_layers: 0,
                 drawn: HashMap::new(),
@@ -502,31 +555,36 @@ impl ShapePainter {
     /// The shapes' vertices gathered into one upload, then drawn in batches that each change only the
     /// textures that differ. A group draws as its layer, which `draw_layers` made.
     fn draw_shapes(&mut self, gl: &glow::Context, shapes: &[Shape], origin: (f32, f32), target: &Target) -> Result<()> {
-        // Uploads first: one binds its texture, which would change what a batch samples.
-        for shape in shapes {
-            if let Shape::Bitmap { bitmap, .. } = shape {
-                // SAFETY: the caller has the context current.
-                unsafe { self.texture_for(gl, bitmap)? };
-            }
-        }
         let mut vertices = Vec::new();
         let mut batches: Vec<(Bound, usize)> = Vec::new();
         let mut bound = Bound::default();
         for shape in shapes {
             let before = vertices.len();
+            let atlases = Bound { image: Some(self.colours.texture()), data: Some(self.floats.texture()) };
             let wanted = if let Shape::Group { .. } = shape {
                 let Some(drawn) = self.drawn.get(&(std::ptr::from_ref(shape) as usize)) else { continue };
                 drawn.push(&mut vertices);
-                Bound { bitmap: Some((drawn.texture, true)), ..bound }
+                Bound { image: Some(drawn.texture), data: bound.data.or(atlases.data) }
             } else {
-                let Some((draw, needs)) = self.prepare(shape, origin) else { continue };
-                push_quad(&mut vertices, &draw);
-                Bound {
-                    bitmap: needs.bitmap.or(bound.bitmap),
-                    points: needs.points.map(|t| self.data_texture(gl, Data::Points, bytes_of(&t))).transpose()?.or(bound.points),
-                    curves: needs.curves.map(|t| self.data_texture(gl, Data::Curves, bytes_of(&t))).transpose()?.or(bound.curves),
-                    ramp: needs.ramp.map(|r| self.data_texture(gl, Data::Ramp, &r)).transpose()?.or(bound.ramp),
+                let Some((mut draw, needs)) = self.prepare(shape, origin) else { continue };
+                let mut wanted = Bound { image: bound.image.or(atlases.image), data: bound.data.or(atlases.data) };
+                if let Some(bitmap) = &needs.bitmap {
+                    let placed = self.place_colour(gl, key_of(Data::Bitmap, &bitmap.key.to_le_bytes()), (bitmap.width, bitmap.height), &bitmap.rgba)?;
+                    draw.colour_at = placed.corners();
+                    wanted.image = Some(placed.texture);
                 }
+                if let Some(ramp) = &needs.ramp {
+                    let placed = self.place_colour(gl, key_of(Data::Ramp, ramp), (RAMP_SAMPLES as u32, 1), ramp)?;
+                    draw.colour_at = placed.ramp_ends();
+                    wanted.image = Some(placed.texture);
+                }
+                if let Some((kind, texels)) = &needs.data {
+                    let placed = self.place_floats(gl, key_of(*kind, bytes_of(texels)), texels)?;
+                    draw.data_at = [placed.at[0] as f32, placed.at[1] as f32, placed.at[2] as f32, 0.0];
+                    wanted.data = Some(placed.texture);
+                }
+                push_quad(&mut vertices, &draw);
+                wanted
             };
             if wanted != bound || batches.is_empty() {
                 batches.push((wanted, before / VERTEX_FLOATS));
@@ -598,6 +656,10 @@ impl ShapePainter {
             for parameter in [glow::TEXTURE_WRAP_S, glow::TEXTURE_WRAP_T] {
                 gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::CLAMP_TO_EDGE as i32);
             }
+            // Without a filter that needs no mipmaps the texture is incomplete, and reads as nothing
+            for parameter in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::LINEAR as i32);
+            }
             let framebuffer = gl.create_framebuffer().map_err(|e| anyhow!("creating a group framebuffer: {e}"))?;
             let previous = gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING);
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
@@ -626,16 +688,17 @@ impl ShapePainter {
         self.used_layers = 0;
         self.drawn.clear();
         let frame = self.frame;
-        for textures in [&mut self.bitmaps, &mut self.data] {
-            textures.retain(|_, uploaded| {
-                let keep = frame - uploaded.used <= KEEP_UNUSED_FRAMES;
-                if !keep {
-                    // SAFETY: the caller has the context current; the texture is ours and unused from now.
-                    unsafe { gl.delete_texture(uploaded.texture) };
-                }
-                keep
-            });
-        }
+        let keep_since = frame.saturating_sub(KEEP_UNUSED_FRAMES);
+        self.colours.let_go_before(keep_since);
+        self.floats.let_go_before(keep_since);
+        self.own.retain(|_, uploaded| {
+            let keep = uploaded.used >= keep_since;
+            if !keep {
+                // SAFETY: the caller has the context current; the texture is ours and unused from now.
+                unsafe { gl.delete_texture(uploaded.texture) };
+            }
+            keep
+        });
     }
 
     /// The shader's parameters for `shape` and what it needs bound; `None` when it covers nothing.
@@ -659,6 +722,8 @@ impl ShapePainter {
                     second: stroke.map_or(none, |(color, _)| premultiplied(color)),
                     paint_kind,
                     paint,
+                    colour_at: [0.0; 4],
+                    data_at: [0.0; 4],
                 };
                 (draw, Needs { ramp, ..Needs::default() })
             }
@@ -675,6 +740,8 @@ impl ShapePainter {
                     second: none,
                     paint_kind: 0.0,
                     paint: none,
+                    colour_at: [0.0; 4],
+                    data_at: [0.0; 4],
                 };
                 (draw, Needs::default())
             }
@@ -691,12 +758,14 @@ impl ShapePainter {
                     second: none,
                     paint_kind: 0.0,
                     paint: none,
+                    colour_at: [0.0; 4],
+                    data_at: [0.0; 4],
                 };
                 (draw, Needs::default())
             }
             Shape::Graph { points, bottom, width, color, fill } => {
                 let (Some(first), Some(second), Some(last)) = (points.first(), points.get(1), points.last()) else { return None };
-                let texels: Vec<f32> = points.iter().flat_map(|(x, y)| [ox + x, oy + y]).collect();
+                let texels: Vec<f32> = points.iter().flat_map(|(x, y)| [ox + x, oy + y, 0.0, 0.0]).collect();
                 let top = points.iter().map(|(_, y)| *y).fold(f32::INFINITY, f32::min);
                 let grow = width / 2.0 + FRINGE;
                 let left = ox + first.0;
@@ -709,8 +778,10 @@ impl ShapePainter {
                     second: fill.map_or(none, premultiplied),
                     paint_kind: 0.0,
                     paint: none,
+                    colour_at: [0.0; 4],
+                    data_at: [0.0; 4],
                 };
-                (draw, Needs { points: Some(texels), ..Needs::default() })
+                (draw, Needs { data: Some((Data::Points, texels)), ..Needs::default() })
             }
             Shape::Bitmap { bitmap, area, radius, smooth, clip } => {
                 let (x, y) = (ox + area.x, oy + area.y);
@@ -722,7 +793,6 @@ impl ShapePainter {
                 if right <= left || area.h <= 0.0 {
                     return None;
                 }
-                let texture = self.bitmaps.get(&bitmap.key)?.texture;
                 let draw = Draw {
                     kind: 3.0,
                     quad: [left, y, right - left, area.h],
@@ -732,8 +802,11 @@ impl ShapePainter {
                     second: none,
                     paint_kind: 0.0,
                     paint: none,
+                    colour_at: [0.0; 4],
+                    data_at: [0.0; 4],
                 };
-                (draw, Needs { bitmap: Some((texture, *smooth)), ..Needs::default() })
+                let _ = smooth;
+                (draw, Needs { bitmap: Some(Arc::clone(bitmap)), ..Needs::default() })
             }
             Shape::Path { curves, bounds, area, paint } => {
                 let texels: Vec<f32> = curves.iter().flat_map(|c| [ox + c[0], oy + c[1], ox + c[2], oy + c[3], ox + c[4], oy + c[5], 0.0, 0.0]).collect();
@@ -747,48 +820,57 @@ impl ShapePainter {
                     second: none,
                     paint_kind,
                     paint: spread,
+                    colour_at: [0.0; 4],
+                    data_at: [0.0; 4],
                 };
-                (draw, Needs { curves: Some(texels), ramp, ..Needs::default() })
+                (draw, Needs { data: Some((Data::Curves, texels)), ramp, ..Needs::default() })
             }
         })
     }
 
-    /// A texture holding `bytes` of `kind`, made the first time those bytes are seen. Made on a unit no
-    /// shape reads, so it never changes what a waiting batch samples.
-    fn data_texture(&mut self, gl: &glow::Context, kind: Data, bytes: &[u8]) -> Result<glow::Texture> {
+    /// Where colour data `key` is: in the colour atlas, uploaded the first time, or a texture of its
+    /// own if it doesn't fit.
+    fn place_colour(&mut self, gl: &glow::Context, key: u64, size: (u32, u32), rgba: &[u8]) -> Result<Placed> {
+        if let Some(at) = self.colours.place(gl, key, size, rgba, self.frame)? {
+            return Ok(Placed { texture: self.colours.texture(), at, size: self.colours.size() });
+        }
+        let texture = self.own_texture(gl, key, size, rgba, Texels::Rgba8)?;
+        Ok(Placed { texture, at: [0, 0, size.0, size.1], size })
+    }
+
+    /// Where float data `key` is (RGBA texels, in rows of the float atlas's width): in the float atlas,
+    /// or a texture of its own if it doesn't fit.
+    fn place_floats(&mut self, gl: &glow::Context, key: u64, texels: &[f32]) -> Result<Placed> {
+        let count = (texels.len() / 4).max(1) as u32;
+        let width = count.min(DATA_ATLAS.0);
+        let rows = count.div_ceil(width);
+        let mut padded = texels.to_vec();
+        padded.resize((width * rows * 4) as usize, 0.0);
+        if let Some(at) = self.floats.place(gl, key, (width, rows), bytes_of(&padded), self.frame)? {
+            return Ok(Placed { texture: self.floats.texture(), at, size: self.floats.size() });
+        }
+        let texture = self.own_texture(gl, key, (width, rows), bytes_of(&padded), Texels::Rgba32f)?;
+        Ok(Placed { texture, at: [0, 0, width, rows], size: (width, rows) })
+    }
+
+    /// A texture of its own for what didn't fit an atlas, made once per key.
+    fn own_texture(&mut self, gl: &glow::Context, key: u64, (w, h): (u32, u32), bytes: &[u8], texels: Texels) -> Result<glow::Texture> {
         let frame = self.frame;
-        let key = {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            std::hash::Hash::hash(&(kind, bytes), &mut hasher);
-            std::hash::Hasher::finish(&hasher)
-        };
-        if let Some(uploaded) = self.data.get_mut(&key) {
+        if let Some(uploaded) = self.own.get_mut(&key) {
             uploaded.used = frame;
             return Ok(uploaded.texture);
         }
-        let floats = bytes.len() / 4;
-        let (format, inner, kind_of, width, rows, filter) = match kind {
-            Data::Points => (glow::RG, glow::RG32F, glow::FLOAT, floats / 2, 1, glow::NEAREST),
-            Data::Curves => {
-                let texels = floats / 4;
-                (glow::RGBA, glow::RGBA32F, glow::FLOAT, texels.min(CURVE_ROW), texels.div_ceil(CURVE_ROW), glow::NEAREST)
-            }
-            Data::Ramp => (glow::RGBA, glow::RGBA8, glow::UNSIGNED_BYTE, RAMP_SAMPLES, 1, glow::LINEAR),
+        let (inner, format, kind, filter) = match texels {
+            Texels::Rgba8 => (glow::RGBA8, glow::RGBA, glow::UNSIGNED_BYTE, glow::LINEAR),
+            Texels::Rgba32f => (glow::RGBA32F, glow::RGBA, glow::FLOAT, glow::NEAREST),
         };
-        let mut padded = bytes.to_vec();
-        let row_bytes = match kind {
-            Data::Points => 8,
-            Data::Curves => 16,
-            Data::Ramp => 4,
-        };
-        padded.resize(width * rows * row_bytes, 0);
         // SAFETY: the caller has the context current; the texture is checked.
         unsafe {
-            let texture = gl.create_texture().map_err(|e| anyhow!("creating a shape's data texture: {e}"))?;
-            gl.active_texture(DATA_UNIT);
+            let texture = gl.create_texture().map_err(|e| anyhow!("creating a texture: {e}"))?;
+            gl.active_texture(UPLOAD_UNIT);
             gl.bind_texture(glow::TEXTURE_2D, Some(texture));
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-            gl.tex_image_2d(glow::TEXTURE_2D, 0, inner as i32, width as i32, rows as i32, 0, format, kind_of, glow::PixelUnpackData::Slice(Some(&padded)));
+            gl.tex_image_2d(glow::TEXTURE_2D, 0, inner as i32, w as i32, h as i32, 0, format, kind, glow::PixelUnpackData::Slice(Some(bytes)));
             for parameter in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
                 gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, filter as i32);
             }
@@ -796,41 +878,7 @@ impl ShapePainter {
                 gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::CLAMP_TO_EDGE as i32);
             }
             gl.active_texture(glow::TEXTURE0);
-            self.data.insert(key, Uploaded { texture, used: frame });
-            self.counts.uploads += 1;
-            Ok(texture)
-        }
-    }
-
-    /// The bitmap's texture, uploading it the first time its key is seen.
-    unsafe fn texture_for(&mut self, gl: &glow::Context, bitmap: &Bitmap) -> Result<glow::Texture> {
-        let frame = self.frame;
-        if let Some(uploaded) = self.bitmaps.get_mut(&bitmap.key) {
-            uploaded.used = frame;
-            return Ok(uploaded.texture);
-        }
-        ensure!(bitmap.rgba.len() == (bitmap.width * bitmap.height * 4) as usize, "a bitmap's pixels don't match its size");
-        // SAFETY: the caller has the context current; the texture is checked.
-        unsafe {
-            let texture = gl.create_texture().map_err(|e| anyhow!("creating a bitmap texture: {e}"))?;
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-            gl.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                glow::RGBA8 as i32,
-                bitmap.width as i32,
-                bitmap.height as i32,
-                0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(&bitmap.rgba)),
-            );
-            for parameter in [glow::TEXTURE_WRAP_S, glow::TEXTURE_WRAP_T] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::CLAMP_TO_EDGE as i32);
-            }
-            self.bitmaps.insert(bitmap.key, Uploaded { texture, used: frame });
+            self.own.insert(key, Uploaded { texture, used: frame });
             self.counts.uploads += 1;
             Ok(texture)
         }
@@ -897,29 +945,15 @@ fn push_vertex(batch: &mut Vec<f32>, (x, y): (f32, f32), (lx, ly): (f32, f32), d
     batch.push(draw.paint_kind);
     batch.extend_from_slice(&draw.paint);
     batch.extend_from_slice(&[lx, ly]);
+    batch.extend_from_slice(&draw.colour_at);
+    batch.extend_from_slice(&draw.data_at);
 }
 
-unsafe fn bind_bitmap(gl: &glow::Context, texture: glow::Texture, smooth: bool) {
-    // SAFETY: the caller has the context current and the texture live.
-    unsafe {
-        gl.active_texture(glow::TEXTURE0);
-        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-        let filter = if smooth { glow::LINEAR } else { glow::NEAREST } as i32;
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, filter);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, filter);
-    }
-}
-
-/// Binds what differs between `bound` and `wanted`, each on its own unit.
+/// Binds what differs between `bound` and `wanted`: the colour texture on unit 0, the float one on 1.
 unsafe fn bind_changes(gl: &glow::Context, bound: Bound, wanted: Bound) {
     // SAFETY: the caller has the context current and every texture live.
     unsafe {
-        if wanted.bitmap != bound.bitmap
-            && let Some((texture, smooth)) = wanted.bitmap
-        {
-            bind_bitmap(gl, texture, smooth);
-        }
-        for (unit, was, now) in [(glow::TEXTURE1, bound.points, wanted.points), (glow::TEXTURE2, bound.curves, wanted.curves), (glow::TEXTURE3, bound.ramp, wanted.ramp)] {
+        for (unit, was, now) in [(glow::TEXTURE0, bound.image, wanted.image), (glow::TEXTURE1, bound.data, wanted.data)] {
             if now != was && now.is_some() {
                 gl.active_texture(unit);
                 gl.bind_texture(glow::TEXTURE_2D, now);
