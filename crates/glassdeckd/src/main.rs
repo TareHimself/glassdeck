@@ -85,6 +85,22 @@ fn main() -> ExitCode {
     }
 }
 
+/// How often glassdeckd looks at its offset from UTC, to pass a change on to the keyboard.
+const UTC_OFFSET_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Resends the host's time when its offset from UTC changes: daylight saving, or a new time zone.
+fn follow_utc_offset(uplink: &Uplink) {
+    let mut offset = link::utc_offset_now();
+    loop {
+        thread::sleep(UTC_OFFSET_CHECK);
+        let now = link::utc_offset_now();
+        if now != offset {
+            offset = now;
+            uplink.resend_host_time();
+        }
+    }
+}
+
 fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let paths = Paths::for_user()?;
     let _instance = system::single_instance(&paths.api)?;
@@ -137,6 +153,8 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     };
     let rate = config.link_bytes_per_sec;
     thread::Builder::new().name("link".into()).spawn(move || link::run(&linked, to, rate))?;
+    let timed = Arc::clone(&uplink);
+    thread::Builder::new().name("host time".into()).spawn(move || follow_utc_offset(&timed))?;
     let held = ActivePackages::open(paths.active.clone())?;
     let (kept, active) = restored_theme(&paths)?;
     module_host::start(paths.active.clone(), active.clone(), Arc::clone(&uplink), glassdeck_host::start_media()?, module_host.clone(), module_host_inbox)?;

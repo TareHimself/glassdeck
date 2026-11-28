@@ -47,6 +47,8 @@ pub enum Action<'a> {
     },
     /// Write a piece of a file; files arrive whether or not a stream is open.
     PutFile(&'a PutFile),
+    /// Keep the host's time: its wall clock in Unix milliseconds and its offset from UTC.
+    HostTime { unix_ms: u64, utc_offset_s: i32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +95,7 @@ pub fn step<'a>(state: SessionState, message: &'a Message) -> Result<(SessionSta
         (_, Message::SetWidgets { widgets }) => Ok((state, Action::SetWidgets(widgets))),
         (_, Message::RemovePackages { names }) => Ok((state, Action::RemovePackages(names))),
         (_, Message::ModuleData { instance, payload }) => Ok((state, Action::ModuleData { instance: *instance, payload })),
+        (_, Message::HostTime { unix_ms, utc_offset_s }) => Ok((state, Action::HostTime { unix_ms: *unix_ms, utc_offset_s: *utc_offset_s })),
         (SessionState::Idle, Message::ClockProbe { sent_us }) => Ok((state, Action::AnswerProbe { probe_sent_us: *sent_us })),
         (SessionState::Streaming(_), Message::ClockProbe { .. }) => Err(SessionError::ProbeWhileStreaming),
         (SessionState::Idle, Message::Frame(_)) => Err(SessionError::FrameWithoutStream),
@@ -148,6 +151,7 @@ mod tests {
             Ok((next, Action::ModuleResource { .. })) => Expect::Moves(next, "module resource"),
             Ok((next, Action::BackgroundData(_))) => Expect::Moves(next, "background data"),
             Ok((next, Action::ScriptMessage { .. })) => Expect::Moves(next, "script message"),
+            Ok((next, Action::HostTime { .. })) => Expect::Moves(next, "host time"),
             Err(e) => Expect::Refused(e),
         }
     }
@@ -167,7 +171,10 @@ mod tests {
         let refused = Message::PutRefused { target: FileTarget::Package("a.b.deck".into()), reason: "full".into() };
         let script = Message::ScriptMessage { to: ScriptTarget::Widget(0), kind: Kind::KeyboardEvent, message: 1, payload: vec![2] };
         let for_host = Message::ScriptMessage { to: ScriptTarget::Background, kind: Kind::HostEvent, message: 1, payload: vec![2] };
+        let time = Message::HostTime { unix_ms: 1, utc_offset_s: 3600 };
         let table = [
+            (Idle, time.clone(), Expect::Moves(Idle, "host time")),
+            (Streaming(a), time, Expect::Moves(Streaming(a), "host time")),
             (Idle, script.clone(), Expect::Moves(Idle, "script message")),
             (Streaming(a), script, Expect::Moves(Streaming(a), "script message")),
             (Idle, for_host.clone(), Expect::Refused(SessionError::HostEventToKeyboard)),

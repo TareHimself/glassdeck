@@ -33,6 +33,12 @@ pub enum Picture {
 
 static TURNER: OnceLock<rga::Turner> = OnceLock::new();
 
+/// Sets the system clock: the keyboard has no battery-backed one, so it starts at 1970 on every boot.
+pub fn set_clock(unix_ms: u64) -> Result<()> {
+    let at = rustix::time::Timespec { tv_sec: (unix_ms / 1000) as i64, tv_nsec: ((unix_ms % 1000) * 1_000_000) as i64 };
+    rustix::time::clock_settime(rustix::time::ClockId::Realtime, at).context("setting the system clock")
+}
+
 /// For a turned panel: the video plane can't turn, so every decoded frame is turned as it arrives.
 pub fn turn_decoded_video() -> Result<()> {
     let turner = rga::Turner::open().context("setting up the RGA to turn video")?;

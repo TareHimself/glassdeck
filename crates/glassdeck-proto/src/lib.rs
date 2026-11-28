@@ -12,7 +12,7 @@ pub use glassdeck_messages::Kind;
 
 pub use session::{Action, SessionError, SessionState, step};
 
-pub const VERSION: u8 = 14;
+pub const VERSION: u8 = 15;
 pub const HEADER_LEN: usize = 8;
 pub const MAX_BODY_LEN: u32 = 8 * 1024 * 1024;
 /// The built-in canvas's package id: the default background, always on the keyboard and never a file.
@@ -43,11 +43,13 @@ const KIND_SET_WIDGETS: u8 = 13;
 const KIND_INVENTORY: u8 = 14;
 const KIND_REMOVE_PACKAGES: u8 = 15;
 const KIND_SCRIPT_MESSAGE: u8 = 16;
+const KIND_HOST_TIME: u8 = 17;
 const STREAM_START_LEN: usize = 20;
 const FRAME_FIXED_LEN: usize = 20;
 const STREAM_END_LEN: usize = 4;
 const CLOCK_PROBE_LEN: usize = 8;
 const CLOCK_REPLY_LEN: usize = 16;
+const HOST_TIME_LEN: usize = 12;
 const MODULE_DATA_FIXED_LEN: usize = 4;
 /// tag (target and kind), instance, message number
 const SCRIPT_MESSAGE_FIXED_LEN: usize = 5;
@@ -229,6 +231,12 @@ pub enum Message {
         kind: Kind,
         message: u16,
         payload: Vec<u8>,
+    },
+    /// Host to keyboard, on connect and whenever the host's offset from UTC changes: the host's wall
+    /// clock in Unix milliseconds and that offset in seconds, so the keyboard keeps the host's time.
+    HostTime {
+        unix_ms: u64,
+        utc_offset_s: i32,
     },
 }
 
@@ -415,6 +423,11 @@ impl Message {
                 out.extend_from_slice(payload);
                 KIND_SCRIPT_MESSAGE
             }
+            Self::HostTime { unix_ms, utc_offset_s } => {
+                out.extend_from_slice(&unix_ms.to_le_bytes());
+                out.extend_from_slice(&utc_offset_s.to_le_bytes());
+                KIND_HOST_TIME
+            }
             Self::SetWidgets { widgets } => {
                 let count = u16::try_from(widgets.len()).expect("a layout holds at most u16::MAX widgets");
                 out.extend_from_slice(&count.to_le_bytes());
@@ -512,6 +525,9 @@ impl Message {
             }
             KIND_STREAM_END if body.len() == STREAM_END_LEN => Ok(Self::StreamEnd { stream_id: u32_at(&body, 0) }),
             KIND_CLOCK_PROBE if body.len() == CLOCK_PROBE_LEN => Ok(Self::ClockProbe { sent_us: u64_at(&body, 0) }),
+            KIND_HOST_TIME if body.len() == HOST_TIME_LEN => {
+                Ok(Self::HostTime { unix_ms: u64_at(&body, 0), utc_offset_s: i32::from_le_bytes([body[8], body[9], body[10], body[11]]) })
+            }
             KIND_CLOCK_REPLY if body.len() == CLOCK_REPLY_LEN => {
                 Ok(Self::ClockReply { probe_sent_us: u64_at(&body, 0), received_us: u64_at(&body, 8) })
             }
@@ -558,7 +574,8 @@ impl Message {
                 Ok(Self::ModuleResource { instance, name, data: body.split_off(name_end) })
             }
             KIND_STREAM_START | KIND_FRAME | KIND_STREAM_END | KIND_CLOCK_PROBE | KIND_CLOCK_REPLY | KIND_MODULE_DATA | KIND_PUT_FILE
-            | KIND_PUT_DONE | KIND_PUT_REFUSED | KIND_MODULE_RESOURCE | KIND_SET_WIDGETS | KIND_INVENTORY | KIND_REMOVE_PACKAGES => {
+            | KIND_PUT_DONE | KIND_PUT_REFUSED | KIND_MODULE_RESOURCE | KIND_SET_WIDGETS | KIND_INVENTORY | KIND_REMOVE_PACKAGES
+            | KIND_HOST_TIME => {
                 Err(bad_length())
             }
             other => Err(ProtoError::UnknownKind(other)),
@@ -704,6 +721,8 @@ mod tests {
         round_trip(Message::StreamEnd { stream_id: 3 });
         round_trip(Message::ClockProbe { sent_us: 1_795_567_092_181_099 });
         round_trip(Message::ClockReply { probe_sent_us: 1, received_us: 1_795_567_093_267_780 });
+        round_trip(Message::HostTime { unix_ms: 1_795_852_800_123, utc_offset_s: -8 * 3600 });
+        round_trip(Message::HostTime { unix_ms: 0, utc_offset_s: 5 * 3600 + 1800 });
         round_trip(Message::SelectBackground { name: "background.local.converted.late-night".into() });
         round_trip(Message::SetWidgets {
             widgets: vec![

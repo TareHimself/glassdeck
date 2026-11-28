@@ -443,6 +443,15 @@ impl Uplink {
         }
     }
 
+    /// Tells a connected keyboard the host's time again, after the host's offset from UTC changed.
+    pub fn resend_host_time(&self) {
+        let mut queues = self.lock();
+        if queues.link == KeyboardLink::Connected {
+            queues.control.push_back(host_time_now());
+            self.changed.notify_all();
+        }
+    }
+
     fn apply(&self, effect: LinkEffect) {
         let mut queues = self.lock();
         let was = queues.link;
@@ -453,6 +462,7 @@ impl Uplink {
                 queues.unsent_resources = queues.resources.keys().cloned().collect();
                 queues.unsent_script_states = queues.script_states.keys().copied().collect();
                 queues.background_data_unsent = queues.background_data.is_some();
+                queues.control.push_back(host_time_now());
                 if let Some(name) = queues.selected.clone() {
                     queues.control.push_back(Message::SelectBackground { name });
                 }
@@ -479,6 +489,17 @@ impl Uplink {
             (self.on_change)(link);
         }
     }
+}
+
+/// The host's wall clock and offset from UTC, for a keyboard with no clock of its own.
+pub fn host_time_now() -> Message {
+    let now = chrono::Local::now();
+    Message::HostTime { unix_ms: u64::try_from(now.timestamp_millis()).unwrap_or(0), utc_offset_s: now.offset().local_minus_utc() }
+}
+
+/// The host's offset from UTC now, to notice daylight saving or a new time zone.
+pub fn utc_offset_now() -> i32 {
+    chrono::Local::now().offset().local_minus_utc()
 }
 
 /// The Link thread: runs for the life of glassdeckd.
@@ -605,6 +626,7 @@ mod tests {
         uplink.put_module_data(0, vec![1]);
         uplink.push_stream(Message::StreamEnd { stream_id: 7 }).unwrap();
         uplink.select_background("a.b".into());
+        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::HostTime { .. })), "the keyboard learns the time first");
         assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::SelectBackground { .. })));
         assert!(matches!(uplink.next_outgoing(), Outgoing::Stream(Message::StreamEnd { stream_id: 7 })));
         assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { instance: 0, .. }));
@@ -616,7 +638,7 @@ mod tests {
         std::fs::write(&path, [7u8; 10]).unwrap();
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {});
         assert!(uplink.put_file(FileTarget::Package("a.b.deck".into()), &path).is_err());
-        uplink.apply(Resend);
+        reconnect(&uplink);
         let first = uplink.put_file(FileTarget::Package("a.b.deck".into()), &path).unwrap();
         let second = uplink.put_file(FileTarget::Package("a.b.deck".into()), &path).unwrap();
         uplink.put_module_data(0, vec![1]);
@@ -635,7 +657,7 @@ mod tests {
     #[test]
     fn resources_go_after_widget_data_latest_wins_and_come_back_after_a_reconnect() {
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {});
-        uplink.apply(Resend);
+        reconnect(&uplink);
         uplink.put_module_resource(2, "cover".into(), vec![1]);
         uplink.put_module_resource(2, "cover".into(), vec![2]);
         uplink.put_module_data(2, vec![9]);
@@ -644,9 +666,15 @@ mod tests {
             matches!(uplink.next_outgoing(), Outgoing::ModuleResource { instance: 2, ref name, ref data } if name == "cover" && *data == vec![2])
         );
         uplink.apply(DropQueued);
-        uplink.apply(Resend);
+        reconnect(&uplink);
         assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { instance: 2, .. }));
         assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleResource { instance: 2, .. }));
+    }
+
+    /// A reconnect, past the host's time it always sends first.
+    fn reconnect(uplink: &Uplink) {
+        uplink.apply(Resend);
+        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::HostTime { .. })));
     }
 
     fn is_script(outgoing: Outgoing, to: ScriptTarget, message: u16, p: &[u8]) -> bool {
@@ -659,7 +687,7 @@ mod tests {
         let state = |payload| Sent { message: 0, kind: Kind::KeyboardState, payload };
         let event = |payload| Sent { message: 1, kind: Kind::KeyboardEvent, payload };
         uplink.put_script_message(ScriptTarget::Widget(1), event(vec![9]));
-        uplink.apply(Resend);
+        reconnect(&uplink);
         uplink.put_script_message(ScriptTarget::Widget(1), state(vec![1]));
         uplink.put_script_message(ScriptTarget::Widget(1), state(vec![2]));
         uplink.put_script_message(ScriptTarget::Background, event(vec![3]));
@@ -669,7 +697,7 @@ mod tests {
         assert!(is_script(uplink.next_outgoing(), ScriptTarget::Widget(1), 0, &[2]));
         uplink.put_script_message(ScriptTarget::Widget(1), event(vec![5]));
         uplink.apply(DropQueued);
-        uplink.apply(Resend);
+        reconnect(&uplink);
         assert!(is_script(uplink.next_outgoing(), ScriptTarget::Widget(1), 0, &[2]));
         uplink.put_script_message(ScriptTarget::Widget(1), state(vec![6]));
         uplink.forget_module_instance(1);
@@ -692,6 +720,7 @@ mod tests {
         uplink.apply(Resend);
         uplink.put_module_data(3, vec![1]);
         uplink.put_module_data(3, vec![2]);
+        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::HostTime { .. })));
         assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { instance: 3, payload } if payload == vec![2]));
     }
 
@@ -701,12 +730,14 @@ mod tests {
         uplink.select_background("a.b".into());
         uplink.put_module_data(1, vec![9]);
         uplink.apply(Resend);
-        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(_)));
+        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::HostTime { .. })));
+        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::SelectBackground { .. })));
         assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { instance: 1, .. }));
         uplink.apply(DropQueued);
         assert_eq!(uplink.push_stream(Message::StreamEnd { stream_id: 1 }), Err(LinkDown));
         uplink.apply(Resend);
-        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(_)));
+        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::HostTime { .. })));
+        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::SelectBackground { .. })));
         assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { instance: 1, .. }));
     }
 }

@@ -2,6 +2,7 @@
 //! package's halves, and the plain-data encoding the implicit host forwards options in.
 
 pub mod color;
+mod host_time;
 pub mod json;
 pub mod messages;
 pub mod options;
@@ -9,6 +10,7 @@ pub mod placement;
 mod resource;
 pub mod waiting;
 
+pub use host_time::{HostTime, set_host_time};
 pub use resource::{LiveName, MAX_LIVE_RESOURCE_BYTES, ResourceReader, ResourceRef, resource_of};
 
 /// Where a script's `print` goes, when not to the process's own output.
@@ -50,6 +52,7 @@ impl Vm {
             }
             _ => Ok(VmState::Continue),
         });
+        host_time::install(&lua).lua_context("putting os.time and os.date on the host's time")?;
         Ok(Self { lua, deadline, timers: Rc::new(RefCell::new(Vec::new())), waiting: None })
     }
 

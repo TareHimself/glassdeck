@@ -20,6 +20,11 @@ pub fn start_usb_link(_function: &std::path::Path, _listener: std::net::SocketAd
     anyhow::bail!("--usb-function only works on the keyboard")
 }
 
+/// The desktop window runs on the host itself, whose clock this is.
+pub fn set_clock(_unix_ms: u64) -> anyhow::Result<()> {
+    anyhow::bail!("the desktop window leaves the host's clock alone")
+}
+
 pub fn decoded(picture: Picture) -> anyhow::Result<Picture> {
     Ok(picture)
 }

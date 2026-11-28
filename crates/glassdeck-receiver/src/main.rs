@@ -200,6 +200,30 @@ fn accept_loop(listener: TcpListener, mailbox: &Mailbox, director: &SharedDirect
     }
 }
 
+/// Whether setting the clock has been reported, so a host that resends its time isn't logged every time.
+static CLOCK_REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets the keyboard's clock to the host's; scripts follow the host's time and zone either way.
+fn keep_host_time(unix_ms: u64, utc_offset_s: i32) {
+    let set = platform::set_clock(unix_ms);
+    let first = !CLOCK_REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed);
+    let time = match set {
+        Ok(()) => {
+            if first {
+                println!("Clock set to the host's, UTC{utc_offset_s:+}s");
+            }
+            glassdeck_luau::HostTime { correction_s: 0, utc_offset_s }
+        }
+        Err(e) => {
+            if first {
+                eprintln!("error: {e:#}; scripts use the host's time anyway");
+            }
+            glassdeck_luau::HostTime::from_reading(unix_ms, utc_offset_s, std::time::SystemTime::now())
+        }
+    };
+    glassdeck_luau::set_host_time(time);
+}
+
 struct Playback {
     info: StreamInfo,
     decoder: Decoder,
@@ -273,6 +297,7 @@ fn serve(
             Action::ModuleResource { instance, name, data } => widgets
                 .send(Input::Resource { instance, name: name.to_owned(), data: data.to_vec() })
                 .context("the widget thread has stopped")?,
+            Action::HostTime { unix_ms, utc_offset_s } => keep_host_time(unix_ms, utc_offset_s),
             Action::PutFile(put) => pieces.send(put.clone()).context("the file writer has stopped")?,
             Action::AnswerProbe { probe_sent_us } => {
                 let reply = Message::ClockReply { probe_sent_us, received_us };
