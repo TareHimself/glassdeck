@@ -1,6 +1,6 @@
 # Glassdeck
 
-A customization stack for the Flux keyboard's 1920x1080 display. The display is driven by an RK3566 board (Mali-G52, panfrost, GLES 3). Glassdeck streams video to it from a Windows host, plays backgrounds on the keyboard itself, and runs widgets on the band above the F-row.
+A customization stack for the Flux keyboard's 1920x1080 display. The display is driven by an RK3566 board (Mali-G52, GLES 3). Glassdeck streams video to it from a Windows host, plays backgrounds on the keyboard itself, and runs widgets on the band above the F-row.
 
 Pre-release. Package formats and the protocol are versioned, and a build refuses versions other than its own.
 
@@ -33,12 +33,74 @@ flowchart LR
     gpu[glassdeck-gpu] -- compositor socket --> r
     web[glassdeck-local-web] -- compositor socket --> r
   end
-  d -- Link, TCP 7878 --> r
+  d -- Link, over USB --> r
 ```
 
 - Source and Encoder run in a source worker (one process per source, because CEF starts once per process).
 - glassdeckd owns the Link, keeps the active theme, runs the host halves of its background and widgets, and serves stream previews to the app (WHEP). The app owns the library, themes and options; glassdeckd only bridges.
 - glassdeck-receiver decodes (Rockchip MPP) and composites (DRM/KMS planes). With nothing streaming it starts a renderer process for the chosen background.
+
+## Getting started
+
+### What you need
+
+| Tool | For |
+|---|---|
+| Windows, Rust (stable) | everything on the host |
+| A `silo` checkout beside this repo: `git clone https://github.com/TareHimself/silo ../silo` | building CEF for glassdeck-capture, which `cargo build` does |
+| `uv` (Python 3.13+) | the native libraries, and silo |
+| Node 22+ and pnpm | the desktop app |
+| Docker | building the keyboard's programs |
+| Rockchip MPP headers, copied once over SSH from a board that has MPP (an Orange Pi 3B works; the keyboard itself has no SSH) | building the receiver |
+
+### 1. Build the host side
+
+```sh
+cd native && uv run python build.py && cd ..   # Slang, the Luau checker and the editors' language servers, into target/native
+cargo build
+```
+
+### 2. Run glassdeckd and the app
+
+In one terminal, from the repo root:
+
+```sh
+cargo run -p glassdeckd -- run
+```
+
+It talks to the keyboard over USB. To use a stand-in board on the network, pass `--keyboard <ip>:7878`. Leave out `--log` while setting up: with it, output goes to `%LOCALAPPDATA%\Glassdeck\logs\glassdeckd.log` and the console closes.
+
+In another:
+
+```sh
+cd apps/desktop
+pnpm install
+pnpm tauri dev
+```
+
+With no keyboard or glassdeckd at all, `pnpm dev:mock` serves the frontend with a fake backend at `http://localhost:1421`.
+
+Run both from your own terminal. An app that sandboxes the programs it starts (the Claude desktop app is one) redirects their `%APPDATA%` writes into its own storage, so the library you make there doesn't show up anywhere else.
+
+### 3. Put Glassdeck on the keyboard
+
+Build the keyboard's programs and every `.ipk` into `target/packages`:
+
+```sh
+sh device/keyboard-build.sh --fetch-mpp root@<board>    # once
+sh device/keyboard-build.sh glassdeck-receiver glassdeck-gpu
+sh device/build-packages.sh
+```
+
+Back up the keyboard from the app's Keyboard page before changing anything. It uses `glassdeck-backup.ipk` from `target/packages`, and walks through the driver the key scanner needs. Then install:
+
+```sh
+cargo run -p glassdeck -- keyboard install target/packages/glassdeck-bootstrap.ipk
+```
+
+Restart the keyboard: the install takes effect at the next boot, and the keyboard goes back to Flux's software by itself after two boots where Glassdeck doesn't come up. `cargo run -p glassdeck -- keyboard logs` shows the install, launcher and receiver logs. The app's Install Glassdeck button isn't ready yet, so install with the CLI.
+
+To update the keyboard later, run the last three commands again and restart it.
 
 ## Crates
 

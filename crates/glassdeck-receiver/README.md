@@ -53,7 +53,7 @@ On the Orange Pi stand-in (receiver built in `/opt/glassdeck/local`) it runs as 
 - Stop: `systemctl stop glassdeck-receiver`
 - Logs: `journalctl -u glassdeck-receiver -f`
 
-The real keyboard's stock system still needs its own way to start it.
+On the real keyboard, glassdeck-bootstrap (`device/packages/glassdeck-bootstrap`) starts it at boot in place of Flux's UI, keeping the stock bridge. The root README's Getting started section installs it.
 
 ## Test
 

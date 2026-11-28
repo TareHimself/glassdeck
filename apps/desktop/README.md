@@ -13,7 +13,7 @@ The app that edits widgets and backgrounds and applies a setup to the keyboard. 
 
 ## Run
 
-Needs Node 22+, pnpm, a running glassdeckd, and the native libraries and language servers in `target/native` for checks, canvas previews and the editors ([native/README.md](../../native/README.md)).
+Needs Node 22+, pnpm, a running glassdeckd (`cargo run -p glassdeckd -- run` from the repo root), and the native libraries and language servers in `target/native` for checks, canvas previews and the editors ([native/README.md](../../native/README.md)).
 
 ```sh
 pnpm install

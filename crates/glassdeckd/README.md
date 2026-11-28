@@ -43,7 +43,7 @@ flowchart LR
 
 | Path | What |
 |---|---|
-| `%APPDATA%\Glassdeck\config.json` | The keyboard's address and the Link's rate |
+| `%APPDATA%\Glassdeck\config.json` | Optional: the keyboard's address (`usb` when there's no file) and the Link's rate |
 | `%APPDATA%\Glassdeck\theme.json` | The active theme, as the app last pushed it |
 | `%LOCALAPPDATA%\Glassdeck\active\` | Copies of the active theme's packages only, with their keyboard copies in `keyboard\` and digests in `active.json` |
 | `%LOCALAPPDATA%\Glassdeck\api.json` | The API's port, the stream port and the token |
