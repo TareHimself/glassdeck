@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { commands, GRID, WIDGET_AREA, type Dims, type LibraryError, type Sizing } from "../bindings";
+import { commands, SMALLEST_WIDGET, WIDGET_AREA, type Dims, type LibraryError, type Sizing } from "../bindings";
 import { Button } from "../components/Button";
 import { Dialog, DialogActions } from "../components/Dialog";
 import { Field, Input } from "../components/Input";
@@ -58,15 +58,15 @@ function centred({ w, h }: Dims) {
   };
 }
 
-/** Whole grid steps, inside the widget area. */
-function snapped(value: number, limit: number): number {
-  return Math.min(limit, Math.max(GRID, Math.round(value / GRID) * GRID));
+/** Whole pixels, inside the widget area. */
+function wholeWithin(value: number, limit: number): number {
+  return Math.min(limit, Math.max(SMALLEST_WIDGET, Math.round(value)));
 }
 
 function DimsInput({ name, dims, onChange }: { name: string; dims: Dims; onChange: (dims: Dims) => void }) {
   const [draft, setDraft] = useState<Dims>(dims);
   const commit = (axis: keyof Dims, limit: number) => {
-    const next = { ...dims, [axis]: snapped(draft[axis], limit) };
+    const next = { ...dims, [axis]: wholeWithin(draft[axis], limit) };
     setDraft(next);
     onChange(next);
   };
@@ -75,7 +75,7 @@ function DimsInput({ name, dims, onChange }: { name: string; dims: Dims; onChang
       type="number"
       className={styles.number}
       aria-label={`${name} ${label}`}
-      step={GRID}
+      step={1}
       value={draft[axis]}
       onChange={(e) => setDraft({ ...draft, [axis]: Number(e.target.value) })}
       onBlur={() => commit(axis, limit)}

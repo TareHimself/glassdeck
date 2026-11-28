@@ -137,13 +137,13 @@ export const events = {
 /* Constants */
 export const BUILT_IN_BACKGROUND = "background.core.glassdeck.gradient" as const;
 
-export const GRID = 8 as const;
-
 export const IMAGE_EXTENSIONS = ["jpg","jpeg","png","webp","gif","bmp","jfif"] as const;
+
+export const SMALLEST_WIDGET = 8 as const;
 
 export const VIDEO_EXTENSIONS = ["mp4","m4v","mov","mkv","webm","wmv"] as const;
 
-export const WIDGET_AREA = {"h":248,"w":1896} as const;
+export const WIDGET_AREA = {"h":251,"w":1903} as const;
 
 /* Types */
 export type ApiError = {
@@ -555,7 +555,7 @@ export type ShowState = "shown" |
 
 /**  How a widget may be sized when placed. */
 export type Sizing = { kind: "fixed"; size: Dims } | { kind: "range"; size: Dims; min: Dims; max: Dims } | 
-/**  Any size in the widget area; stored as the grid's smallest step up to the whole area */
+/**  Any size in the widget area; stored as the smallest widget up to the whole area */
 { kind: "any"; size: Dims };
 
 /**  What the keyboard runs, as far as the host can tell. */

@@ -65,7 +65,7 @@ test("Delete on a widget in the panel removes it", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeEnabled();
 });
 
-test("dragging a widget moves it on the 8 px grid", async ({ page }) => {
+test("dragging a widget moves it freely, by whole pixels", async ({ page }) => {
   const tile = page.getByRole("button", { name: "Select Clock" });
   const box = await tile.boundingBox();
   if (!box) throw new Error("the Clock tile isn't laid out");
@@ -76,7 +76,7 @@ test("dragging a widget moves it on the 8 px grid", async ({ page }) => {
   const geometry = await widgetsCard(page).getByRole("button", { name: /Clock/ }).innerText();
   const [x] = geometry.match(/(\d+), \d+/)?.slice(1).map(Number) ?? [];
   expect(x).toBeGreaterThan(0);
-  expect((x ?? 1) % 8).toBe(0);
+  expect(Number.isInteger(x)).toBe(true);
 });
 
 test("an outdated keyboard is named, and Apply says to update it", async ({ page }) => {

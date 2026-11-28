@@ -1,13 +1,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use glassdeck_layout::{Layout, Variant};
 use glassdeck_package::{DECK_SOURCE, DeckSource, HOST_SCRIPT, read_script, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, Package, PackageId, PackageType, QualifiedId, Version, check_name};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use specta::Type;
 
-pub const GRID: u32 = 8;
+/// A widget's smallest side, when it may be any size.
+pub const SMALLEST_WIDGET: u32 = 8;
 pub(crate) const FIRST_VERSION: &str = "1.0.0";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -22,7 +22,7 @@ pub struct Dims {
 pub enum Sizing {
     Fixed { size: Dims },
     Range { size: Dims, min: Dims, max: Dims },
-    /// Any size in the widget area; stored as the grid's smallest step up to the whole area
+    /// Any size in the widget area; stored as the smallest widget up to the whole area
     Any { size: Dims },
 }
 
@@ -79,14 +79,13 @@ pub fn root() -> Result<PathBuf, LibraryError> {
     Ok(PathBuf::from(roaming).join("Glassdeck").join("library"))
 }
 
-/// The widget area's size in whole grid steps.
+/// The widget area's size, the one glassdeckd and the keyboard check layouts against.
 pub fn widget_area() -> Dims {
-    let area = Layout::new(Variant::Ansi).widget_area;
-    let snap = |v: f32| (v as u32) / GRID * GRID;
-    Dims { w: snap(area.width), h: snap(area.height) }
+    let area = glassdeck_luau::placement::WidgetArea::of_panel().size;
+    Dims { w: area.w, h: area.h }
 }
 
-const ANY_MIN: Dims = Dims { w: GRID, h: GRID };
+const ANY_MIN: Dims = Dims { w: SMALLEST_WIDGET, h: SMALLEST_WIDGET };
 
 fn sizing_of(details: &serde_json::Value) -> Result<Sizing, String> {
     let dims = |key: &str| -> Result<Option<Dims>, String> {
@@ -111,7 +110,7 @@ fn details_of(sizing: Sizing) -> serde_json::Value {
 
 fn check_sizing(sizing: Sizing) -> Result<(), String> {
     let area = widget_area();
-    let on_grid = |d: Dims| d.w > 0 && d.h > 0 && d.w.is_multiple_of(GRID) && d.h.is_multiple_of(GRID);
+    let empty = |d: Dims| d.w == 0 || d.h == 0;
     let fits = |d: Dims| d.w <= area.w && d.h <= area.h;
     let within = |d: Dims, lo: Dims, hi: Dims| (lo.w..=hi.w).contains(&d.w) && (lo.h..=hi.h).contains(&d.h);
     let (size, bounds) = match sizing {
@@ -119,8 +118,8 @@ fn check_sizing(sizing: Sizing) -> Result<(), String> {
         Sizing::Range { size, min, max } => (size, Some((min, max))),
     };
     let all: Vec<Dims> = [Some(size), bounds.map(|b| b.0), bounds.map(|b| b.1)].into_iter().flatten().collect();
-    if let Some(d) = all.iter().find(|d| !on_grid(**d)) {
-        return Err(format!("{}×{} isn't on the {GRID} px grid", d.w, d.h));
+    if let Some(d) = all.iter().find(|d| empty(**d)) {
+        return Err(format!("{}×{} has no area", d.w, d.h));
     }
     if let Some(d) = all.iter().find(|d| !fits(**d)) {
         return Err(format!("{}×{} is bigger than the widget area, {}×{}", d.w, d.h, area.w, area.h));
@@ -468,8 +467,9 @@ mod tests {
     }
 
     #[test]
-    fn sizes_must_be_on_the_grid_inside_the_area_and_bounds() {
-        assert!(check_sizing(Sizing::Fixed { size: Dims { w: 321, h: 160 } }).is_err());
+    fn sizes_must_have_area_and_fit_the_area_and_bounds() {
+        assert!(check_sizing(Sizing::Fixed { size: Dims { w: 321, h: 161 } }).is_ok());
+        assert!(check_sizing(Sizing::Fixed { size: Dims { w: 0, h: 160 } }).is_err());
         assert!(check_sizing(Sizing::Fixed { size: Dims { w: 320, h: 4000 } }).is_err());
         assert!(check_sizing(Sizing::Range { size: Dims { w: 800, h: 160 }, min: SIZE, max: Dims { w: 640, h: 240 } }).is_err());
         assert!(check_sizing(Sizing::Any { size: SIZE }).is_ok());

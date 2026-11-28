@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Link, useLocation } from "react-router";
-import { BUILT_IN_BACKGROUND, commands, events, GRID, WIDGET_AREA, type BackgroundSummary, type PanelLayout, type PanelRect, type PreviewRun, type ThemeWidget, type WidgetSummary } from "../bindings";
+import { BUILT_IN_BACKGROUND, commands, events, SMALLEST_WIDGET, WIDGET_AREA, type BackgroundSummary, type PanelLayout, type PanelRect, type PreviewRun, type ThemeWidget, type WidgetSummary } from "../bindings";
 import { Button } from "../components/Button";
 import { BACK_TO_OVERVIEW, PageHeader } from "../components/PageHeader";
 import { Select } from "../components/Select";
@@ -38,24 +38,24 @@ function boundsOf(widget: WidgetSummary | undefined, placedSize: Size): { min: S
     case "range":
       return { min: sizing.min, max: sizing.max };
     case "any":
-      return { min: { w: GRID, h: GRID }, max: WIDGET_AREA };
+      return { min: { w: SMALLEST_WIDGET, h: SMALLEST_WIDGET }, max: WIDGET_AREA };
     default:
       return { min: placedSize, max: placedSize };
   }
 }
 
-const snap = (value: number) => Math.round(value / GRID) * GRID;
+const whole = Math.round;
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
-/** Where a move or resize by (dx, dy) panel pixels lands: on the grid, inside the area and the widget's bounds. */
+/** Where a move or resize by (dx, dy) panel pixels lands: on a whole pixel, inside the area and the widget's bounds. */
 function dragged(start: Box, mode: "move" | "resize", dx: number, dy: number, bounds: { min: Size; max: Size }): Box {
   if (mode === "move") {
-    return { ...start, x: clamp(snap(start.x + dx), 0, WIDGET_AREA.w - start.w), y: clamp(snap(start.y + dy), 0, WIDGET_AREA.h - start.h) };
+    return { ...start, x: clamp(whole(start.x + dx), 0, WIDGET_AREA.w - start.w), y: clamp(whole(start.y + dy), 0, WIDGET_AREA.h - start.h) };
   }
   return {
     ...start,
-    w: clamp(snap(start.w + dx), bounds.min.w, Math.min(bounds.max.w, WIDGET_AREA.w - start.x)),
-    h: clamp(snap(start.h + dy), bounds.min.h, Math.min(bounds.max.h, WIDGET_AREA.h - start.y)),
+    w: clamp(whole(start.w + dx), bounds.min.w, Math.min(bounds.max.w, WIDGET_AREA.w - start.x)),
+    h: clamp(whole(start.h + dy), bounds.min.h, Math.min(bounds.max.h, WIDGET_AREA.h - start.y)),
   };
 }
 

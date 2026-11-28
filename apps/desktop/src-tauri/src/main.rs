@@ -793,7 +793,7 @@ fn bindings() -> Builder<tauri::Wry> {
         ])
         .events(collect_events![GlassdeckdUpdate, PreviewUpdate, CanvasUpdate, VideoUpdate, LayoutUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, keyboard::SetupUpdate])
         .constant("WIDGET_AREA", library::widget_area())
-        .constant("GRID", library::GRID)
+        .constant("SMALLEST_WIDGET", library::SMALLEST_WIDGET)
         .constant("BUILT_IN_BACKGROUND", glassdeck_proto::BUILT_IN_BACKGROUND)
         .constant("IMAGE_EXTENSIONS", images::EXTENSIONS)
         .constant("VIDEO_EXTENSIONS", VIDEO_EXTENSIONS)
