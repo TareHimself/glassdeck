@@ -148,7 +148,7 @@ pub struct ThemeBackground {
 pub struct ThemeWidget {
     /// A widget's qualified id, such as `widget.local.user.clock`
     pub package: String,
-    /// Where it sits in the widget area, in panel pixels on an 8 px grid
+    /// Where it sits in the widget area, in panel pixels
     pub x: u32,
     pub y: u32,
     pub w: u32,

@@ -5,9 +5,6 @@ use anyhow::{Result, bail, ensure};
 use glassdeck_layout::{Layout, Variant};
 use glassdeck_package::{QualifiedId, Size, WidgetSize};
 
-/// Positions snap to this, so widgets line up.
-pub const GRID: u32 = 8;
-
 /// The widget area in whole panel pixels: where widget (0, 0) sits, and how much room there is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WidgetArea {
@@ -50,7 +47,7 @@ pub struct PlacedWidget {
     pub placement: Placement,
 }
 
-/// A layout fits the area, lines up on the grid, keeps each widget's allowed sizes and never overlaps.
+/// A layout fits the area, keeps each widget's allowed sizes and never overlaps.
 /// `size_of` gives an installed widget's sizes, and `None` for anything that isn't one.
 pub fn check_widgets(widgets: &[PlacedWidget], area: Size, size_of: impl Fn(&QualifiedId) -> Option<WidgetSize>) -> Result<()> {
     ensure!(widgets.len() <= usize::from(u16::MAX), "a layout holds at most {} widgets", u16::MAX);
@@ -58,7 +55,6 @@ pub fn check_widgets(widgets: &[PlacedWidget], area: Size, size_of: impl Fn(&Qua
         let Placement { x, y, w, h } = widget.placement;
         let name = format!("widget {index} ({})", widget.package);
         let Some(sizes) = size_of(&widget.package) else { bail!("{name}: no widget with that id is installed") };
-        ensure!(x % GRID == 0 && y % GRID == 0, "{name}: x and y must be multiples of {GRID}");
         ensure!(sizes.resize.allows(sizes.size, Size { w, h }), "{name}: {w}x{h} is not a size this widget allows");
         ensure!(x + w <= area.w && y + h <= area.h, "{name}: reaches outside the {}x{} widget area", area.w, area.h);
         if let Some(other) = widgets[..index].iter().position(|o| o.placement.overlaps(&widget.placement)) {
@@ -98,10 +94,14 @@ mod tests {
     }
 
     #[test]
+    fn accepts_any_whole_pixel_position() {
+        check_widgets(&[widget(4, 3, 240, 120)], AREA, clock).unwrap();
+    }
+
+    #[test]
     fn refuses_bad_placements_with_a_reason() {
         let nope = PlacedWidget { package: QualifiedId::parse("widget.local.user.nope").unwrap(), placement: Placement { x: 0, y: 0, w: 8, h: 8 } };
         let cases = [
-            (vec![widget(4, 0, 240, 120)], "multiples of 8"),
             (vec![widget(0, 0, 100, 120)], "not a size"),
             (vec![widget(1800, 0, 240, 120)], "outside"),
             (vec![widget(0, 0, 240, 120), widget(232, 0, 240, 120)], "overlaps widget 0"),
