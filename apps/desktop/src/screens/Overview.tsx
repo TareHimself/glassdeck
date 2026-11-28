@@ -13,6 +13,7 @@ import { describeError, refreshStreams, useGlassdeckd } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { BUILT_IN, useBuiltInBackground } from "../library";
 import { overlaps, type Box } from "../widgetArea";
+import { BackgroundOptionsDrawer, useBackgroundOptionsSource } from "./BackgroundOptionsDrawer";
 import { SelectedWidget } from "./SelectedWidget";
 import { addedWidget } from "./Widgets";
 import styles from "./Overview.module.css";
@@ -145,6 +146,9 @@ export function Overview() {
   const known = draft ? library.backgrounds.find((b) => b.id === draft.background.package) : undefined;
   const background = known ?? { ...BUILT_IN, id: draft?.background.package ?? BUILT_IN_BACKGROUND, title: MISSING_BACKGROUND };
   const tiles = useWidgetTiles(draft?.widgets ?? []);
+  const optionsSource = useBackgroundOptionsSource(background);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  useEffect(() => setOptionsOpen(false), [background.id]);
 
   const apply = async () => {
     if (draft) await applyTheme(draft);
@@ -277,6 +281,16 @@ export function Overview() {
         </section>
 
         <aside className={styles.aside}>
+          {optionsOpen && optionsSource ? (
+            <BackgroundOptionsDrawer
+              background={background}
+              source={optionsSource}
+              chosen={draft.background.options ?? {}}
+              onChange={(options) => setDraft((d) => ({ ...d, background: { ...d.background, options } }))}
+              onClose={() => setOptionsOpen(false)}
+            />
+          ) : (
+            <>
           <section className={styles.card}>
             <h2 className={styles.cardTitle}>Background</h2>
             <div className={styles.current}>
@@ -285,7 +299,7 @@ export function Overview() {
                 <div className={styles.currentTitle}>{background.title}</div>
               </div>
             </div>
-            <div className={styles.twoButtons}>
+            <div className={styles.twoButtons} data-count={optionsSource ? 3 : undefined}>
               <Link className={styles.linkButton} to="/choose/background">
                 Change
               </Link>
@@ -295,6 +309,11 @@ export function Overview() {
                 <Link className={styles.linkButton} to={`/backgrounds/${background.id}`} state={BACK_TO_OVERVIEW}>
                   Edit
                 </Link>
+              )}
+              {optionsSource && (
+                <Button className={styles.optionsButton} onClick={() => setOptionsOpen(true)}>
+                  Options
+                </Button>
               )}
             </div>
           </section>
@@ -348,6 +367,8 @@ export function Overview() {
               onOptions={(options) => setDraft((d) => ({ ...d, widgets: (d.widgets ?? []).map((w, i) => (i === selected ? { ...w, options } : w)) }))}
               onRemove={() => removeWidget(selected)}
             />
+          )}
+            </>
           )}
         </aside>
       </div>

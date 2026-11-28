@@ -150,3 +150,26 @@ test("an editor opened from the Overview goes back to the Overview", async ({ pa
   await page.goto("/backgrounds/background.local.user.aurora");
   await expect(page.getByRole("link", { name: "← Backgrounds" })).toBeVisible();
 });
+
+test("a background's options open in a drawer, change the draft, and reset", async ({ page }) => {
+  await backgroundCard(page).getByRole("link", { name: "Change" }).click();
+  await page.getByRole("button", { name: /Aurora/ }).click();
+  await backgroundCard(page).getByRole("button", { name: "Options" }).click();
+  const drawer = page.getByRole("region", { name: "Aurora options" });
+  await expect(drawer).toBeVisible();
+  await expect(widgetsCard(page)).toHaveCount(0);
+  await drawer.getByLabel("Speed").fill("1.5");
+  await expect(drawer.getByRole("img", { name: "Changed" })).toHaveCount(1);
+  await drawer.getByRole("button", { name: "Colours" }).click();
+  await expect(drawer.getByLabel("Low colour")).toHaveCount(0);
+  await drawer.getByRole("button", { name: "Reset to defaults" }).click();
+  await expect(drawer.getByRole("img", { name: "Changed" })).toHaveCount(0);
+  await drawer.getByRole("button", { name: "Done" }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(widgetsCard(page)).toBeVisible();
+});
+
+test("a background without options has no Options button", async ({ page }) => {
+  await expect(backgroundCard(page).getByText("Gradient")).toBeVisible();
+  await expect(backgroundCard(page).getByRole("button", { name: "Options" })).toHaveCount(0);
+});

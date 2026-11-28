@@ -169,6 +169,14 @@
   gap: 8px;
 }
 
+.twoButtons[data-count="3"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.optionsButton {
+  border-color: var(--accent);
+}
+
 .twoButtons > * {
   min-height: 40px;
   border-radius: 8px;

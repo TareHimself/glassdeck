@@ -1,17 +1,33 @@
+import { useState } from "react";
 import type { OptionView, PanelItem, Value } from "../bindings";
 import { Select } from "../components/Select";
 import styles from "./OptionControls.module.css";
 
 export type Chosen = { [path: string]: Value };
 
-function Control({ option, onChange }: { option: OptionView; onChange: (value: Value) => void }) {
+/** Whether a chosen value differs from what `options.luau` gives by default. */
+function changedFromDefault(option: OptionView, chosen: Chosen): boolean {
+  return option.path in chosen && chosen[option.path] !== option.kind.default;
+}
+
+/** The option's label, with a dot when it's been changed from its default. */
+function Label({ option, changed }: { option: OptionView; changed: boolean }) {
+  return (
+    <span className={styles.label}>
+      {option.label}
+      {changed && <span role="img" aria-label="Changed" className={styles.changed} />}
+    </span>
+  );
+}
+
+function Control({ option, changed, onChange }: { option: OptionView; changed: boolean; onChange: (value: Value) => void }) {
   const id = `option-${option.path}`;
   const kind = option.kind;
   switch (kind.type) {
     case "toggle":
       return (
         <label className={styles.row}>
-          <span>{option.label}</span>
+          <Label option={option} changed={changed} />
           <input id={id} type="checkbox" checked={option.value === true} onChange={(e) => onChange(e.target.checked)} />
         </label>
       );
@@ -20,7 +36,9 @@ function Control({ option, onChange }: { option: OptionView; onChange: (value: V
       return (
         <div className={styles.range}>
           <div className={styles.rangeHead}>
-            <label htmlFor={id}>{option.label}</label>
+            <label htmlFor={id}>
+              <Label option={option} changed={changed} />
+            </label>
             <span className={styles.rangeValue}>
               {value}
               {kind.unit ? ` ${kind.unit}` : ""}
@@ -41,9 +59,10 @@ function Control({ option, onChange }: { option: OptionView; onChange: (value: V
     case "number":
       return (
         <label className={styles.row}>
-          <span>
+          <span className={styles.label}>
             {option.label}
             {kind.unit ? ` (${kind.unit})` : ""}
+            {changed && <span role="img" aria-label="Changed" className={styles.changed} />}
           </span>
           <input
             id={id}
@@ -59,7 +78,7 @@ function Control({ option, onChange }: { option: OptionView; onChange: (value: V
     case "text":
       return (
         <label className={styles.row}>
-          <span>{option.label}</span>
+          <Label option={option} changed={changed} />
           <input
             id={id}
             type="text"
@@ -73,7 +92,9 @@ function Control({ option, onChange }: { option: OptionView; onChange: (value: V
     case "choice":
       return (
         <div className={styles.row}>
-          <label htmlFor={id}>{option.label}</label>
+          <label htmlFor={id}>
+            <Label option={option} changed={changed} />
+          </label>
           <Select
             id={id}
             className={styles.choice}
@@ -87,7 +108,7 @@ function Control({ option, onChange }: { option: OptionView; onChange: (value: V
       const rgba = typeof option.value === "string" ? option.value : kind.default;
       return (
         <label className={styles.row}>
-          <span>{option.label}</span>
+          <Label option={option} changed={changed} />
           <input id={id} type="color" value={rgba.slice(0, 7)} onChange={(e) => onChange(`${e.target.value}${rgba.slice(7, 9) || "ff"}`)} />
         </label>
       );
@@ -95,8 +116,39 @@ function Control({ option, onChange }: { option: OptionView; onChange: (value: V
   }
 }
 
-/** Chosen values show at once; the panel from `options.luau` catches up after its next run. */
-export function OptionControls({ items, chosen, onChange }: { items: PanelItem[]; chosen: Chosen; onChange: (path: string, value: Value) => void }) {
+/** A section whose options fold away under its heading. */
+function FoldingSection({ label, children }: { label: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <div className={styles.section}>
+      <button type="button" className={styles.fold} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span aria-hidden="true" className={styles.foldMark} data-open={open || undefined}>
+          ▾
+        </span>
+        {label}
+      </button>
+      {open && children}
+    </div>
+  );
+}
+
+/**
+ * Chosen values show at once; the panel from `options.luau` catches up after its next run.
+ * `marks` dots each option changed from its default; `foldable` lets sections fold.
+ */
+export function OptionControls({
+  items,
+  chosen,
+  onChange,
+  marks = false,
+  foldable = false,
+}: {
+  items: PanelItem[];
+  chosen: Chosen;
+  onChange: (path: string, value: Value) => void;
+  marks?: boolean;
+  foldable?: boolean;
+}) {
   return (
     <div className={styles.list}>
       {items.map((item) => {
@@ -108,17 +160,29 @@ export function OptionControls({ items, chosen, onChange }: { items: PanelItem[]
           );
         }
         if (item.item === "section") {
+          const inner = <OptionControls items={item.items} chosen={chosen} onChange={onChange} marks={marks} foldable={foldable} />;
+          if (foldable) {
+            return (
+              <FoldingSection key={item.path} label={item.label}>
+                {inner}
+              </FoldingSection>
+            );
+          }
           return (
             <div key={item.path} className={styles.section}>
               <div className={styles.heading}>{item.label}</div>
-              <OptionControls items={item.items} chosen={chosen} onChange={onChange} />
+              {inner}
             </div>
           );
         }
         if (!item.visible) return null;
         return (
           <div key={item.path}>
-            <Control option={item.path in chosen ? { ...item, value: chosen[item.path] ?? item.value } : item} onChange={(value) => onChange(item.path, value)} />
+            <Control
+              option={item.path in chosen ? { ...item, value: chosen[item.path] ?? item.value } : item}
+              changed={marks && changedFromDefault(item, chosen)}
+              onChange={(value) => onChange(item.path, value)}
+            />
             {item.hint && <div className={styles.hint}>{item.hint}</div>}
           </div>
         );

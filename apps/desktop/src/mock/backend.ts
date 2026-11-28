@@ -20,7 +20,7 @@ import type {
   Theme,
   WidgetSummary,
 } from "../bindings";
-import { BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, PANEL_LAYOUT, STATUS, STREAMS, THEME, WIDGETS } from "./fixtures";
+import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, PANEL_LAYOUT, STATUS, STREAMS, THEME, WIDGETS } from "./fixtures";
 import { canvasFrame, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
 
 const STALE_FRAME = staleFrame();
@@ -230,8 +230,30 @@ function widgetFiles(id: string): SourceFile[] {
   ];
 }
 
+/** A canvas's files: Aurora's declare options, the rest are the template. */
+function canvasFiles(id: string): SourceFile[] {
+  if (!id.endsWith(".aurora")) return CANVAS_FILES;
+  return CANVAS_FILES.map((f) => (f.name === "options.luau" ? { ...f, text: AURORA_OPTIONS } : f));
+}
+
 function optionsPanel(source: string, values: Args): OptionsPanel {
   if (!source.trim()) return { state: "ready", items: [] };
+  if (source === AURORA_OPTIONS) {
+    const low = (values["colours.low"] as string | undefined) ?? "#50ffb4ff";
+    const speed = (values.speed as number | undefined) ?? 1;
+    return {
+      state: "ready",
+      items: [
+        {
+          item: "section",
+          path: "colours",
+          label: "Colours",
+          items: [{ item: "option", path: "colours.low", label: "Low colour", kind: { type: "color", default: "#50ffb4ff", alpha: true }, value: low, visible: true, hint: null }],
+        },
+        { item: "option", path: "speed", label: "Speed", kind: { type: "range", default: 1, min: 0.25, max: 2, step: 0.05, unit: "×" }, value: speed, visible: true, hint: null },
+      ],
+    };
+  }
   const value = values.seconds ?? true;
   return {
     state: "ready",
@@ -342,7 +364,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return summary;
   },
   canvas_template: () => CANVAS_FILES,
-  read_canvas: ({ id }) => ({ background: background(id as string), files: CANVAS_FILES }),
+  read_canvas: ({ id }) => ({ background: background(id as string), files: canvasFiles(id as string) }),
   save_canvas: ({ id }) => background(id as string),
   check_canvas: () => ({ shader_error: null, problems: [], checked: 3 }),
   preview_canvas: ({ files, run }) => startCanvas(JSON.stringify(files).length.toString(), run as number),
