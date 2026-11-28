@@ -1,2 +1,3 @@
-option("latitude", "Latitude", number(51.5))
-option("longitude", "Longitude", number(-0.13))
+option("place", "Place", text("Lagos"))
+option("latitude", "Latitude", number(6.455))
+option("longitude", "Longitude", number(3.384))
