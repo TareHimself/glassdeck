@@ -58,6 +58,16 @@ test("library cards play once hovered for a moment, and stop when left", async (
   }
 });
 
+test("a card whose widget is broken shows why instead of loading forever", async ({ page }) => {
+  await page.goto("/widgets");
+  const card = page.getByRole("link", { name: /Pomodoro/ });
+  await card.hover();
+  const problem = card.getByRole("img", { name: "Preview failed" });
+  await expect(problem).toBeVisible({ timeout: HOVER_PLAY_DELAY_MS + 3000 });
+  await expect(problem).toHaveAttribute("title", "keyboard.luau:2: attempt to index nil");
+  await expect(card.getByRole("status", { name: "Starting the preview" })).toHaveCount(0);
+});
+
 test("a hovered card plays in place of its still, with the previewing badge", async ({ page }) => {
   await page.goto("/choose/background");
   const aurora = page.getByRole("button", { name: /Aurora/ });

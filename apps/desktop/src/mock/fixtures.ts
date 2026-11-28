@@ -65,6 +65,12 @@ export const NOW_PLAYING_RESOURCES: { half: "keyboard" | "host"; path: string; t
   { half: "host", path: "codes.json", text: "{}" },
 ];
 
+/** Pomodoro is broken in the mock: it fails as soon as it draws. */
+export const POMODORO_KEYBOARD = `script.on_draw(function(ui: Ui)
+    ui:text(nil.label)
+end)
+`;
+
 export const CLOCK_OPTIONS =`return function(o)
   o.toggle("seconds", { label = "Show seconds", default = true })
 end

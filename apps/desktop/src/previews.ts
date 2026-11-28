@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { CanvasRenderer } from "./canvasRenderer";
 import { BUILT_IN_BACKGROUND, commands, events, type CanvasChange, type Dims, type PreviewRun, type SourceFile, type Still, type Value, type Watching } from "./bindings";
+import { errorLine } from "./runStatus";
+import { describeLibraryError } from "./library";
 
 type Values = { [key: string]: Value };
 
@@ -105,15 +107,22 @@ export function claimCanvas(onChange: (change: CanvasChange) => void): CanvasCla
   };
 }
 
+/** A live preview: waiting for its first frame, showing frames, or stopped because the package is broken. */
+export type LiveStatus = { state: "starting" } | { state: "playing" } | { state: "broken"; reason: string };
+
+const STARTING = { state: "starting" } as const;
+const PLAYING = { state: "playing" } as const;
+const broken = (reason: string) => ({ state: "broken", reason }) as const;
+
 /**
  * A `<canvas>` (give it `ref`) drawing whatever `show` gets, live, through the one canvas preview: the
  * shader runs here in WebGL2, and the app's side runs `keyboard.luau` and sends each frame's inputs.
- * `drawing` turns true at the first frame. `onChange` also hears every change (for an editor's log,
- * inputs and clock).
+ * `status` is playing from the first frame, and broken when the run can't start or stops on an error.
+ * `onChange` also hears every change (for an editor's log, inputs and clock).
  */
 export function useLiveCanvas(onChange?: (change: CanvasChange) => void) {
   const [element, setElement] = useState<HTMLCanvasElement | null>(null);
-  const [drawing, setDrawing] = useState(false);
+  const [status, setStatus] = useState<LiveStatus>(STARTING);
   const listener = useRef(onChange);
   listener.current = onChange;
   const claim = useRef<CanvasClaim | null>(null);
@@ -126,7 +135,9 @@ export function useLiveCanvas(onChange?: (change: CanvasChange) => void) {
     try {
       renderer = new CanvasRenderer(element);
     } catch (e) {
-      report(e instanceof Error ? e.message : String(e));
+      const reason = e instanceof Error ? e.message : String(e);
+      report(reason);
+      setStatus(broken(reason));
       return;
     }
     const own = claimCanvas((change) => {
@@ -134,15 +145,17 @@ export function useLiveCanvas(onChange?: (change: CanvasChange) => void) {
         if (change.state === "program") renderer.useProgram(change);
         if (change.state === "frame") {
           renderer.frame({ time: change.time ?? 0, delta: change.delta ?? 0, index: change.index, inputs: change.inputs });
-          setDrawing(true);
+          setStatus(PLAYING);
         }
-        if (change.state === "cleared") {
-          renderer.clear();
-          setDrawing(false);
-        }
+        if (change.state === "cleared") renderer.clear();
+        if (change.state === "failed") setStatus(broken(errorLine(change.error)));
+        // A held edit keeps the last working run, unless there is none yet
+        if (change.state === "held") setStatus((s) => (s.state === "playing" ? s : broken(errorLine(change.error))));
       } catch (e) {
         console.error("drawing a canvas preview:", e);
-        report(e instanceof Error ? e.message : String(e));
+        const reason = e instanceof Error ? e.message : String(e);
+        report(reason);
+        setStatus(broken(reason));
       }
       listener.current?.(change);
     });
@@ -152,16 +165,17 @@ export function useLiveCanvas(onChange?: (change: CanvasChange) => void) {
       own.release();
       if (claim.current === own) claim.current = null;
       renderer.dispose();
-      setDrawing(false);
+      setStatus(STARTING);
     };
   }, [element]);
 
   const show = useCallback((id: string | null, files: SourceFile[], values: Values) => {
     wanted.current = { id, files, values };
+    setStatus((s) => (s.state === "broken" ? STARTING : s));
     claim.current?.show(id, files, values);
   }, []);
 
-  return { ref: setElement, drawing, show };
+  return { ref: setElement, status, drawing: status.state === "playing", show };
 }
 
 /** The canvas `id` drawn live into a `<canvas>`, while mounted. */
@@ -182,23 +196,32 @@ export function useLivePackageCanvas(id: string, values: Values = {}) {
   return live;
 }
 
-/** The widget `id` running alone at `size`, as base64 PNG frames, while `id` isn't null. */
-export function useWidgetPreview(id: string | null, size: Dims): string | null {
-  const [png, setPng] = useState<string | null>(null);
+/** A widget preview: its latest frame once playing, as base64 PNG. */
+export type WidgetLive = { state: "starting" } | { state: "playing"; png: string } | { state: "broken"; reason: string };
+
+/** The widget `id` running alone at `size`, while `id` isn't null. */
+export function useWidgetPreview(id: string | null, size: Dims): WidgetLive {
+  const [live, setLive] = useState<WidgetLive>(STARTING);
   useEffect(() => {
-    setPng(null);
+    setLive(STARTING);
     if (id === null) return;
     const run = nextPreviewRun();
     const listening = events.previewUpdate.listen(({ payload }) => {
-      if (payload.run === run && payload.change.state === "frame") setPng(payload.change.png);
+      if (payload.run !== run) return;
+      const change = payload.change;
+      if (change.state === "frame") setLive({ state: "playing", png: change.png });
+      if (change.state === "failed") setLive(broken(errorLine(change.error)));
+      if (change.state === "held") setLive((l) => (l.state === "playing" ? l : broken(errorLine(change.error))));
     });
-    void commands.previewWidget(id, [], size, {}, run);
+    void commands.previewWidget(id, [], size, {}, run).then((result) => {
+      if (result.status === "error") setLive(broken(describeLibraryError(result.error)));
+    });
     return () => {
       void listening.then((unlisten) => unlisten());
       void commands.stopPreview();
     };
   }, [id, size.w, size.h]);
-  return png;
+  return live;
 }
 
 export type VideoSource = { src: string; poster: string | null };

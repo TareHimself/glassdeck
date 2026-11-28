@@ -1,26 +1,33 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { BackgroundSummary, Value, WidgetSummary } from "../bindings";
-import { pngUrl, useLivePackageCanvas, useStill, useStreamSnapshot, useStreamVideo, useVideoSource, useWidgetPreview } from "../previews";
+import { pngUrl, useLivePackageCanvas, useStill, useStreamSnapshot, useStreamVideo, useVideoSource, useWidgetPreview, type LiveStatus } from "../previews";
 import { classes } from "./classes";
-import { PreviewBadge } from "./PreviewBadge";
+import { PreviewBadge, PreviewProblem } from "./PreviewBadge";
 import styles from "./Thumbs.module.css";
 
 type Values = { [key: string]: Value };
 
-/** What shows while a live view runs: on a card, the previewing badge; elsewhere, a small spinner until its first frame. */
-function LiveIndicator({ badge, playing }: { badge: boolean; playing: boolean }) {
-  if (badge) return <PreviewBadge playing={playing} />;
-  return playing ? null : <span className={styles.spinner} role="status" aria-label="Loading the live preview" />;
+/**
+ * What shows while a live view runs: on a card, the previewing badge; elsewhere, a small spinner until
+ * its first frame, or a warning sign when it can't run.
+ */
+function LiveIndicator({ badge, status }: { badge: boolean; status: LiveStatus }) {
+  if (badge) return <PreviewBadge status={status} />;
+  if (status.state === "broken") return <PreviewProblem reason={status.reason} className={styles.problem} />;
+  return status.state === "playing" ? null : <span className={styles.spinner} role="status" aria-label="Loading the live preview" />;
 }
+
+const PLAYING: LiveStatus = { state: "playing" };
+const STARTING: LiveStatus = { state: "starting" };
 
 /** The canvas drawn live in WebGL, in place of its still from its first frame. */
 function LiveCanvasLayer({ id, still, values, badge }: { id: string; still: string | null; values?: Values; badge: boolean }) {
-  const { ref, drawing } = useLivePackageCanvas(id, values);
+  const { ref, status, drawing } = useLivePackageCanvas(id, values);
   return (
     <>
       {still && !drawing && <img className={styles.fill} alt="" src={still} />}
       <canvas ref={ref} className={classes(styles.fill, styles.live)} data-hidden={!drawing || undefined} />
-      <LiveIndicator badge={badge} playing={drawing} />
+      <LiveIndicator badge={badge} status={status} />
     </>
   );
 }
@@ -73,7 +80,7 @@ function VideoFrame({ background, live, badge }: FrameProps) {
           onPlaying={() => setPlaying(true)}
         />
       )}
-      {live && <LiveIndicator badge={badge} playing={playing} />}
+      {live && <LiveIndicator badge={badge} status={playing ? PLAYING : STARTING} />}
     </>
   );
 }
@@ -132,17 +139,18 @@ export function WidgetThumb({
   className?: string;
 }) {
   const { w, h } = widget.sizing.size;
-  const png = useWidgetPreview(live ? widget.id : null, widget.sizing.size);
+  const preview = useWidgetPreview(live ? widget.id : null, widget.sizing.size);
   const still = useStill(widget.id, widget.preview);
-  const liveSrc = png && pngUrl(png);
+  const liveSrc = preview.state === "playing" ? pngUrl(preview.png) : null;
+  const status: LiveStatus = preview.state === "playing" ? PLAYING : preview;
   return (
     <div className={classes(styles.stage, className)}>
       <div className={styles.footprint} data-empty={!still || undefined} style={{ "--w": w, "--h": h } as CSSProperties}>
         {still && !(live && liveSrc) && <img className={styles.fill} alt={widget.title} src={still} />}
         {live && liveSrc && <img className={classes(styles.fill, styles.live)} alt={widget.title} src={liveSrc} />}
-        {live && !badge && <LiveIndicator badge={false} playing={liveSrc !== null} />}
+        {live && !badge && <LiveIndicator badge={false} status={status} />}
       </div>
-      {live && badge && <PreviewBadge playing={liveSrc !== null} />}
+      {live && badge && <PreviewBadge status={status} />}
     </div>
   );
 }

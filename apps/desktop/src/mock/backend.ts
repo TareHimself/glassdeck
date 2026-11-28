@@ -22,7 +22,7 @@ import type {
   Theme,
   WidgetSummary,
 } from "../bindings";
-import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, NOW_PLAYING_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, STATUS, STREAMS, THEME, WIDGETS } from "./fixtures";
+import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, STATUS, STREAMS, THEME, WIDGETS } from "./fixtures";
 import { canvasFrame, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
 
 const STALE_FRAME = staleFrame();
@@ -213,7 +213,8 @@ function scriptProblem(files: SourceFile[]): { held: boolean; error: { file: str
 }
 
 function showWidget(id: string, files: SourceFile[], size: Dims, run: number) {
-  const problem = scriptProblem(files);
+  // Like the real preview, no files means the widget as saved
+  const problem = scriptProblem(files.length > 0 ? files : widgetFiles(id));
   if (problem?.held) return void emit("preview-update", { run, change: { state: "held", error: problem.error } });
   void emit("preview-update", { run, change: { state: "frame", width: size.w, height: size.h, png: widgetTile(widget(id).title, size.w, size.h, 0) } });
   if (problem) {
@@ -225,7 +226,7 @@ function showWidget(id: string, files: SourceFile[], size: Dims, run: number) {
 function widgetFiles(id: string): SourceFile[] {
   const clock = id.endsWith(".clock");
   return [
-    { name: "keyboard.luau", text: clock ? CLOCK_KEYBOARD : id.endsWith(".now-playing") ? NOW_PLAYING_KEYBOARD : "" },
+    { name: "keyboard.luau", text: clock ? CLOCK_KEYBOARD : id.endsWith(".now-playing") ? NOW_PLAYING_KEYBOARD : id.endsWith(".pomodoro") ? POMODORO_KEYBOARD : "" },
     { name: "options.luau", text: clock ? CLOCK_OPTIONS : "" },
     { name: "host.luau", text: "" },
     { name: "bridge.luau", text: "" },

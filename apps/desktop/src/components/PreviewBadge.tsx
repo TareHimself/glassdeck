@@ -1,8 +1,25 @@
+import type { LiveStatus } from "../previews";
 import styles from "./PreviewBadge.module.css";
 
-/** On a hovered card: a spinning arc while its preview starts, then a play mark with a ring pulsing out while it plays. */
-export function PreviewBadge({ playing }: { playing: boolean }) {
-  return playing ? (
+/** A broken preview's mark: a warning sign, with the reason on hover. */
+export function PreviewProblem({ reason, className }: { reason: string; className?: string }) {
+  return (
+    <span className={className ?? styles.problem} role="img" aria-label="Preview failed" title={reason}>
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 1.5l7 12.5H1z" fill="currentColor" />
+        <path d="M8 6v4M8 12v.01" stroke="#0d0f13" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
+
+/**
+ * On a hovered card: a spinning arc while its preview starts, then a play mark with a ring pulsing out
+ * while it plays, or a warning sign when the package is broken.
+ */
+export function PreviewBadge({ status }: { status: LiveStatus }) {
+  if (status.state === "broken") return <PreviewProblem reason={status.reason} />;
+  return status.state === "playing" ? (
     <span className={styles.badge} role="img" aria-label="Previewing" title="Previewing">
       <span className={styles.pulse} />
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" fill="currentColor">
