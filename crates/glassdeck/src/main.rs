@@ -132,8 +132,8 @@ fn run(command: Command) -> Result<()> {
         Command::Pack { folder, out, watch } if glassdeck_slang::pack::is_canvas_folder(&folder) => {
             let out = out.unwrap_or_else(|| folder.with_extension(glassdeck_package::EXTENSION));
             let native = native_libraries()?;
-            let slang = glassdeck_slang::Slang::load(&native)?;
-            let luau = glassdeck_luau_check::LuauChecker::load(&native)?;
+            let slang = glassdeck_slang::Slang::load(&native).with_context(|| native_missing(&native))?;
+            let luau = glassdeck_luau_check::LuauChecker::load(&native).with_context(|| native_missing(&native))?;
             let pack = || -> Result<()> {
                 let canvas = glassdeck_slang::pack::pack_canvas(&slang, &luau, &folder, &out)?;
                 println!("Packed the canvas {} into {}", canvas.manifest().title, out.display());
@@ -159,7 +159,8 @@ fn run(command: Command) -> Result<()> {
         Command::Pack { folder, out, .. } => {
             let out = out.unwrap_or_else(|| folder.with_extension(glassdeck_package::EXTENSION));
             if [glassdeck_package::OPTIONS_SCRIPT, glassdeck_package::HOST_SCRIPT].iter().any(|script| folder.join(script).is_file()) {
-                let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?)?;
+                let native = native_libraries()?;
+                let luau = glassdeck_luau_check::LuauChecker::load(&native).with_context(|| native_missing(&native))?;
                 glassdeck_slang::pack::check_widget(&luau, &folder)?;
             }
             let package = glassdeck_package::pack_folder(&folder, &out)?;
@@ -206,13 +207,20 @@ fn canvas_files(folder: &Path) -> Result<std::collections::BTreeMap<PathBuf, std
     Ok(files)
 }
 
-/// Where the native libraries are (Slang, Luau's checker; native/build.py collects them): GLASSDECK_NATIVE, else beside this program.
+/// Where the native libraries are (Slang, Luau's checker; native/build.py collects them): GLASSDECK_NATIVE,
+/// else beside this program, else (a dev build in `target/debug`) `target/native`.
 fn native_libraries() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("GLASSDECK_NATIVE") {
         return Ok(PathBuf::from(dir));
     }
     let exe = std::env::current_exe().context("finding this program")?;
-    Ok(exe.parent().context("this program has no folder")?.to_path_buf())
+    let beside = exe.parent().context("this program has no folder")?.to_path_buf();
+    let dev = beside.join("..").join("native");
+    Ok(if dev.is_dir() { dev } else { beside })
+}
+
+fn native_missing(looked_in: &Path) -> String {
+    format!("the native libraries aren't in {}: build them with native/build.py, or set GLASSDECK_NATIVE to their folder", looked_in.display())
 }
 
 fn convert(input: &Path, out: Option<PathBuf>, mbps: u32) -> Result<()> {

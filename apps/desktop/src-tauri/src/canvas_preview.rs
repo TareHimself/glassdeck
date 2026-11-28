@@ -610,12 +610,19 @@ mod tests {
         assert_eq!(resumed.played(true, second(20)).at(second(20)), 12.0, "playing again changes nothing");
     }
 
+    /// `GLASSDECK_NATIVE`, else the workspace's `target/native`, where native/build.py puts them.
+    fn native_for_tests() -> Option<PathBuf> {
+        let native = std::env::var_os("GLASSDECK_NATIVE").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"), PathBuf::from);
+        if native.is_dir() {
+            return Some(native);
+        }
+        eprintln!("skipped: no native libraries in {} (run native/build.py)", native.display());
+        None
+    }
+
     #[test]
     fn the_new_canvas_template_compiles_and_draws_a_frame() {
-        let Some(native) = std::env::var_os("GLASSDECK_NATIVE").map(PathBuf::from) else {
-            eprintln!("skipped: set GLASSDECK_NATIVE to the native libraries' folder");
-            return;
-        };
+        let Some(native) = native_for_tests() else { return };
         let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
         let sink = Rc::clone(&seen);
         let mut cx = Session {
@@ -637,10 +644,7 @@ mod tests {
 
     #[test]
     fn a_still_does_not_run_host_luau() {
-        let Some(native) = std::env::var_os("GLASSDECK_NATIVE").map(PathBuf::from) else {
-            eprintln!("skipped: set GLASSDECK_NATIVE to the native libraries' folder");
-            return;
-        };
+        let Some(native) = native_for_tests() else { return };
         let slang = Slang::load(&native).unwrap();
         let mut files = crate::backgrounds::canvas_template();
         let fetching = "script.on_options(function() net.get(\"https://api.example.com/\") end)
