@@ -1,0 +1,8 @@
+{
+  "$schema": "../../crates/glassdeck-package/schemas/deck.schema.json",
+  "id": "local.user.sky-now",
+  "title": "Sky now",
+  "version": "1.0.0",
+  "type": "background",
+  "network": ["api.open-meteo.com"]
+}
