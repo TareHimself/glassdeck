@@ -21,6 +21,8 @@ const BAR_HEIGHT: f32 = 8.0;
 const GRAPH_HEIGHT: f32 = 24.0;
 /// The size text is measured at to find the size that fills a box.
 const FILL_PROBE_PX: f32 = 100.0;
+/// Layout rounds each box's edges to whole pixels, which can take up to a pixel off text that fits.
+const LAYOUT_ROUNDING_PX: f32 = 1.0;
 
 #[derive(Clone)]
 pub struct Ui(Rc<RefCell<UiState>>);
@@ -382,6 +384,8 @@ fn text_in(text: &FlowText, r: Rect, measure: &mut dyn Measure) -> Result<Comman
         Overflow::Wrap { lines, line_height, .. } => (r.y, Overflow::Wrap { lines, line_height, height: Some(r.h) }),
         other => (r.y + (r.h - measure.line_height(font, px)?) / 2.0, other),
     };
+    let natural = measure.text_width(font, &text.text, px)?;
+    let width = if natural > r.w && natural - r.w <= LAYOUT_ROUNDING_PX { natural } else { r.w };
     Ok(Command::Text {
         text: text.text.clone(),
         x: r.x,
@@ -389,7 +393,7 @@ fn text_in(text: &FlowText, r: Rect, measure: &mut dyn Measure) -> Result<Comman
         size: px,
         color: text.color,
         align: text.align,
-        fit: Some(Fit { width: r.w, overflow }),
+        fit: Some(Fit { width, overflow }),
         font: text.font.clone(),
     })
 }
@@ -793,6 +797,13 @@ mod tests {
     fn top_level_drawing_is_where_it_says() {
         let commands = draw("ui:rect(1, 2, 3, 4, { fill = '#ff0000' }); ui:text('hi', { x = 5, y = 6 })").unwrap();
         assert_eq!(areas(&commands), [(1.0, 2.0, 3.0, 4.0), (5.0, 6.0, 0.0, 16.0)]);
+    }
+
+    #[test]
+    fn text_that_fits_keeps_its_width_when_layout_rounds_its_box() {
+        let commands = draw("ui:row({}, function() ui:rect({ w = 0.6, fill = '#ffffff' }) ui:text('abc', { size = 3 }) end)").unwrap();
+        let Command::Text { fit: Some(fit), .. } = &commands[1] else { panic!("the text is fitted: {commands:?}") };
+        assert!(fit.width >= 4.5, "three glyphs 1.5 wide get at least 4.5, not {}", fit.width);
     }
 
     #[test]
