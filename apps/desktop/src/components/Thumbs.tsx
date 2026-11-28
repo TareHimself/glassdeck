@@ -13,11 +13,12 @@ function LiveIndicator({ badge, playing }: { badge: boolean; playing: boolean })
   return playing ? null : <span className={styles.spinner} role="status" aria-label="Loading the live preview" />;
 }
 
-/** The canvas drawn live in WebGL over its still, shown from its first frame. */
-function LiveCanvasLayer({ id, values, badge }: { id: string; values?: Values; badge: boolean }) {
+/** The canvas drawn live in WebGL, in place of its still from its first frame. */
+function LiveCanvasLayer({ id, still, values, badge }: { id: string; still: string | null; values?: Values; badge: boolean }) {
   const { ref, drawing } = useLivePackageCanvas(id, values);
   return (
     <>
+      {still && !drawing && <img className={styles.fill} alt="" src={still} />}
       <canvas ref={ref} className={classes(styles.fill, styles.live)} data-hidden={!drawing || undefined} />
       <LiveIndicator badge={badge} playing={drawing} />
     </>
@@ -28,12 +29,8 @@ type FrameProps = { background: Pick<BackgroundSummary, "id" | "preview">; live:
 
 function CanvasFrame({ background, live, values, badge }: FrameProps & { values?: Values }) {
   const still = useStill(background.id, background.preview);
-  return (
-    <>
-      {still && <img className={styles.fill} alt="" src={still} />}
-      {live && <LiveCanvasLayer id={background.id} values={values} badge={badge} />}
-    </>
-  );
+  if (live) return <LiveCanvasLayer id={background.id} still={still} values={values} badge={badge} />;
+  return still && <img className={styles.fill} alt="" src={still} />;
 }
 
 /** A picture doesn't move, so its still is all there is to show. */
@@ -62,7 +59,7 @@ function VideoFrame({ background, live, badge }: FrameProps) {
   }, [live, source]);
   return (
     <>
-      {still && <img className={styles.fill} alt="" src={still} />}
+      {still && !(live && playing) && <img className={styles.fill} alt="" src={still} />}
       {source && (
         <video
           ref={video}
@@ -82,7 +79,7 @@ function VideoFrame({ background, live, badge }: FrameProps) {
 }
 
 /**
- * A background as its still, playing over it while `live`; its kind's pattern until it has a still.
+ * A background as its still, playing in its place while `live`; its kind's pattern until it has a still.
  * `badge`: a card shows the previewing badge while it plays, rather than a spinner.
  */
 export function BackgroundThumb({
@@ -110,19 +107,19 @@ export function BackgroundThumb({
   );
 }
 
-/** A stream playing live, over snapshots of it until the first frame decodes or whenever it drops. */
+/** A stream playing live, or snapshots of it until the first frame decodes or whenever it drops. */
 export function StreamLayer({ name, className }: { name: string; className?: string }) {
   const { ref, playing } = useStreamVideo(name);
   const snapshot = useStreamSnapshot(name, !playing);
   return (
     <>
-      {snapshot && <img className={className} alt={`${name} now`} src={snapshot} />}
+      {snapshot && !playing && <img className={className} alt={`${name} now`} src={snapshot} />}
       <video ref={ref} className={classes(className, styles.live)} data-hidden={!playing || undefined} aria-label={`${name} live`} muted autoPlay playsInline />
     </>
   );
 }
 
-/** A widget at its size on a sample background, as its still, or running over it while `live` (see `BackgroundThumb` for `badge`). */
+/** A widget at its size on a sample background, as its still, or running in its place while `live` (see `BackgroundThumb` for `badge`). */
 export function WidgetThumb({
   widget,
   live = false,
@@ -141,7 +138,7 @@ export function WidgetThumb({
   return (
     <div className={classes(styles.stage, className)}>
       <div className={styles.footprint} data-empty={!still || undefined} style={{ "--w": w, "--h": h } as CSSProperties}>
-        {still && <img className={styles.fill} alt={widget.title} src={still} />}
+        {still && !(live && liveSrc) && <img className={styles.fill} alt={widget.title} src={still} />}
         {live && liveSrc && <img className={classes(styles.fill, styles.live)} alt={widget.title} src={liveSrc} />}
         {live && !badge && <LiveIndicator badge={false} playing={liveSrc !== null} />}
       </div>

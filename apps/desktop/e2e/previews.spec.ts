@@ -40,30 +40,31 @@ test("cards ask for a missing still and show it", async ({ page }) => {
 });
 
 test("library cards play once hovered for a moment, and stop when left", async ({ page }) => {
-  for (const [route, name, live, still] of [
-    ["/backgrounds", /Aurora/, "canvas", 0],
-    ["/widgets", /Now playing/, "img", 1],
+  for (const [route, name] of [
+    ["/backgrounds", /Aurora/],
+    ["/widgets", /Now playing/],
   ] as const) {
     await page.goto(route);
     const card = page.getByRole("link", { name });
-    await expect(card.locator(live), `${route}: its still`).toHaveCount(still);
-    const before = still;
+    const playing = card.getByRole("img", { name: "Previewing" });
+    await expect(card.locator("img"), `${route}: its still`).toHaveCount(1);
     await card.hover();
     await page.waitForTimeout(HOVER_PLAY_DELAY_MS / 3);
-    await expect(card.locator(live), `${route}: not yet`).toHaveCount(before);
-    await expect.poll(() => card.locator(live).count(), { message: `${route}: playing` }).toBeGreaterThan(before);
+    await expect(playing, `${route}: not yet`).toHaveCount(0);
+    await expect(playing, `${route}: playing`).toBeVisible();
     await page.mouse.move(0, 0);
-    await expect(card.locator(live), `${route}: stopped`).toHaveCount(before);
+    await expect(playing, `${route}: stopped`).toHaveCount(0);
+    await expect(card.locator("img"), `${route}: its still again`).toHaveCount(1);
   }
 });
 
-test("a hovered card plays over its still, with the previewing badge", async ({ page }) => {
+test("a hovered card plays in place of its still, with the previewing badge", async ({ page }) => {
   await page.goto("/choose/background");
   const aurora = page.getByRole("button", { name: /Aurora/ });
   await expect(aurora.locator("img")).toHaveCount(1);
   await aurora.hover();
   await expect(aurora.locator("canvas")).toBeVisible();
-  await expect(aurora.locator("img")).toHaveCount(1);
+  await expect(aurora.locator("img")).toHaveCount(0);
   await expect(aurora.getByRole("img", { name: "Previewing" })).toBeVisible();
   await page.mouse.move(0, 0);
   await expect(aurora.getByRole("img", { name: "Previewing" })).toHaveCount(0);

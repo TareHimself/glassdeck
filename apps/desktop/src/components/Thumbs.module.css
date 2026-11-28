@@ -57,19 +57,8 @@
   border: 1px dashed rgba(255, 255, 255, 0.4);
 }
 
-/* The live view fades in over the still when its first frame is in */
-.live {
-  animation: fade-in 180ms ease-out;
-}
-
 .live[data-hidden] {
   visibility: hidden;
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
 }
 
 .spinner {
