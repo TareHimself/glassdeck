@@ -47,8 +47,7 @@ flowchart LR
 | Tool | For |
 |---|---|
 | Windows, Rust (stable) | everything on the host |
-| A `silo` checkout beside this repo: `git clone https://github.com/TareHimself/silo ../silo` | building CEF for glassdeck-capture, which `cargo build` does |
-| `uv` (Python 3.13+) | the native libraries, and silo |
+| `uv` (Python 3.13+) | silo, which builds CEF during `cargo build` and the native libraries. uv fetches the silo that `native/pyproject.toml` pins |
 | Node 22+ and pnpm | the desktop app |
 | Docker | building the keyboard's programs |
 | Rockchip MPP headers, copied once over SSH from a board that has MPP (an Orange Pi 3B works; the keyboard itself has no SSH) | building the receiver |

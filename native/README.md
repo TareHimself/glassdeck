@@ -4,7 +4,7 @@ C++ wrappers that give Rust a small C API over Slang and Luau's type checker, th
 
 ## Build
 
-Needs `uv` (Python 3.13+). silo comes from git, pinned in `pyproject.toml`.
+Needs `uv` (Python 3.13+). silo comes from git, pinned in `pyproject.toml`; glassdeck-capture's CEF build uses the same pin.
 
 ```sh
 cd native

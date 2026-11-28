@@ -37,7 +37,7 @@ Canvas backgrounds can't be streamed. The keyboard draws them itself.
 ## Platform
 
 - Windows only: Direct3D 11, Media Foundation and Windows.Graphics.Capture. Scene sources mute Wallpaper Engine in the volume mixer while they run.
-- The build script builds CEF with silo through `uv`. It needs `uv` and a silo checkout at `../silo` beside the repo, or `SILO` set. It copies the CEF runtime into `target/<profile>/`.
+- The build script builds CEF with silo through `uv`, using the silo that `native/pyproject.toml` pins (or a silo checkout named by `SILO`, to work on silo itself). It copies the CEF runtime into `target/<profile>/`.
 - Binaries that link it add `/DELAYLOAD:libcef.dll`, so only web sources need `libcef.dll`.
 
 ## Test
