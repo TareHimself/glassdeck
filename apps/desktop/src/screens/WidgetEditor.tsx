@@ -8,6 +8,7 @@ import { RunNote } from "../components/RunNote";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
+import { formatScripts } from "../formatting";
 import { SourcePanel, useDebugLog, useSaveShortcut, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
 import { OptionControls, type Chosen } from "./OptionControls";
@@ -183,13 +184,15 @@ export function WidgetEditor() {
   );
 
   const save = async (): Promise<boolean> => {
-    const result = await commands.saveWidget(id, { title, version, files: listOf(files) });
+    const formatted = await formatScripts(files);
+    setFiles(formatted);
+    const result = await commands.saveWidget(id, { title, version, files: listOf(formatted) });
     if (result.status === "error") {
       setProblem(result.error);
       return false;
     }
     setProblem(null);
-    setSaved({ files, title: result.data.title, version: result.data.version });
+    setSaved({ files: formatted, title: result.data.title, version: result.data.version });
     runLog.saved(runStatus);
     setLoaded((l) => (l.state === "ready" ? { state: "ready", source: { ...l.source, widget: result.data } } : l));
     await runCheck();

@@ -2,6 +2,7 @@
 
 mod backgrounds;
 mod canvas_preview;
+mod format;
 mod videos;
 mod glassdeckd;
 mod images;
@@ -592,6 +593,13 @@ async fn refresh_message_types(id: String, messages: String, host_blank: bool) -
     .await
 }
 
+/// A Luau script formatted the repo's way, for the editors to save.
+#[tauri::command]
+#[specta::specta]
+fn format_luau(text: String) -> Result<String, format::FormatError> {
+    format::format_luau(&text)
+}
+
 /// Type-checks the widget's `options.luau` and `host.luau` as saved, skipping blank ones.
 #[tauri::command]
 #[specta::specta]
@@ -767,6 +775,7 @@ fn bindings() -> Builder<tauri::Wry> {
             read_widget,
             save_widget,
             check_widget,
+            format_luau,
             refresh_message_types,
             widget_options,
             preview_widget,

@@ -65,3 +65,11 @@ test("Ctrl+S saves from the editor", async ({ page }) => {
   await page.keyboard.press("Control+S");
   await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeVisible();
 });
+
+test("saving formats the Luau files", async ({ page }) => {
+  await typeAtEnd(page, "-- tidy me   ");
+  await page.keyboard.press("Control+S");
+  await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeVisible();
+  const line = page.locator(".monaco-editor .view-line").filter({ hasText: "tidy me" });
+  await expect(line).toHaveText(/tidy\s+me$/);
+});

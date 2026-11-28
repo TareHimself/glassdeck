@@ -71,6 +71,8 @@ export const commands = {
 	saveWidget: (id: string, edit: SourceEdit, options?: InvokeOptions) => typedError<WidgetSummary, LibraryError>(__TAURI_INVOKE("save_widget", { id, edit }, options)),
 	/**  Type-checks the widget's `options.luau` and `host.luau` as saved, skipping blank ones. */
 	checkWidget: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_widget", { id }, options)),
+	/**  A Luau script formatted the repo's way, for the editors to save. */
+	formatLuau: (text: string, options?: InvokeOptions) => typedError<string, FormatError>(__TAURI_INVOKE("format_luau", { text }, options)),
 	/**
 	 *  Writes the package's message types from `messages` as the editor has it, so its language servers type
 	 *  the scripts' messages before a save; its problems. `host_blank`: the editor's `host.luau` is blank, so
@@ -269,6 +271,10 @@ export type Event =
 { type: "theme"; theme: Theme } | 
 /**  A program attached or detached a stream */
 { type: "streams"; streams: Streams };
+
+export type FormatError = 
+/**  The script doesn't parse, so it can't be formatted */
+{ kind: "unparsed"; reason: string };
 
 /**  Why a call to glassdeckd didn't get an answer. */
 export type GlassdeckdError = 

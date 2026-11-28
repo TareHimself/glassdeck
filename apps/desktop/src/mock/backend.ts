@@ -364,6 +364,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   read_widget: ({ id }) => ({ widget: widget(id as string), files: widgetFiles(id as string) }),
   save_widget: ({ id }) => widget(id as string),
   check_widget: () => ({ problems: [], checked: 2 }),
+  format_luau: ({ text }) => (text as string).replace(/[ \t]+$/gm, ""),
   widget_options: ({ source, values }) => optionsPanel(source as string, values as Args),
   preview_widget: ({ id, files, size, run }) => {
     showWidget(id as string, files as SourceFile[], size as Dims, run as number);
