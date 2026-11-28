@@ -39,7 +39,7 @@ impl Installing {
         let (w, h) = (size.0 as f32, size.1 as f32);
         let bar = Area { x: w * 0.25, y: h / 2.0 + GAP / 2.0, w: w * 0.5, h: BAR_HEIGHT };
         let commands = [
-            Command::Rect { area: Area { x: 0.0, y: 0.0, w, h }, fill: Some(PANEL), stroke: None, radius: 16.0 },
+            Command::Rect { area: Area { x: 0.0, y: 0.0, w, h }, fill: Some(PANEL.into()), stroke: None, radius: 16.0, shadow: None },
             Command::Text {
                 text: format!("Installing {}  {percent}%", self.what),
                 x: 0.0,
@@ -50,7 +50,7 @@ impl Installing {
                 fit: Some(Fit { width: w, overflow: Overflow::Shrink { min_size: None } }),
                 font: None,
             },
-            Command::Rect { area: bar, fill: Some(TRACK), stroke: None, radius: BAR_HEIGHT / 2.0 },
+            Command::Rect { area: bar, fill: Some(TRACK.into()), stroke: None, radius: BAR_HEIGHT / 2.0, shadow: None },
             Command::Bar { fraction: self.fraction, area: bar, color: Color::WHITE },
         ];
         let no_assets = |name: &ResourceRef| bail!("the install panel has no asset {name}");

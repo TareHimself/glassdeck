@@ -38,8 +38,12 @@ export type TextOptions = {
 }
 
 -- In a container, ui:rect takes only these, plus w, h, grow and position
+-- A soft shadow under the box: half-transparent black, 8 pixels of blur, not moved, unless given
+export type Shadow = { color: string?, blur: number?, x: number?, y: number? }
+
 export type RectOptions = {
-    fill: string?,
+    fill: Paint?,
+    shadow: Shadow?,
     stroke: string?,
     stroke_width: number?,
     radius: number?,
@@ -82,15 +86,29 @@ export type ContainerOptions = Placement & {
     align: ("start" | "center" | "end" | "stretch")?,
     -- along it
     justify: ("start" | "center" | "end" | "between" | "around" | "evenly")?,
-    fill: string?,
+    fill: Paint?,
+    shadow: Shadow?,
     stroke: string?,
     stroke_width: number?,
     radius: number?,
 }
 
+-- What a group does to what's drawn in it, as one layer: alpha 0 to 1, rotate in degrees clockwise and
+-- scale both about the group's centre, and clip to keep only what's inside its box
+export type GroupOptions = ContainerOptions & { alpha: number?, rotate: number?, scale: number?, clip: boolean? }
+
 export type Box = { width: number, height: number }
 
 export type ArcOptions = { width: number?, color: string? }
+
+-- viewbox: { x, y, w, h }, the coordinates the path data is in, fitted to its box; without one, the
+-- box's own pixels. stroke_width is in pixels; strokes have round joins and caps.
+export type PathOptions = Placement & {
+    fill: Paint?,
+    stroke: string?,
+    stroke_width: number?,
+    viewbox: { number }?,
+}
 
 declare extern type Ui with
     width: number
@@ -106,12 +124,16 @@ declare extern type Ui with
     function image(self, image: Resource, options: ImageOptions?): ()
     -- degrees, clockwise from 12 o'clock
     function arc(self, cx: number, cy: number, r: number, from: number, to: number, options: ArcOptions?): ()
+    -- SVG path data ("M4 12 L12 4 Z"), filled with the nonzero rule, stroked, or both
+    function path(self, data: string, options: PathOptions?): ()
 
     -- Containers: children run inside build and are placed in call order
     function row(self, options: ContainerOptions?, build: () -> ()): ()
     function column(self, options: ContainerOptions?, build: () -> ()): ()
     -- children layered in one box
     function stack(self, options: ContainerOptions?, build: () -> ()): ()
+    -- a stack whose contents are faded, turned, scaled or clipped together
+    function group(self, options: GroupOptions?, build: () -> ()): ()
     -- a laid out box, drawn by hand: inside draw, (0, 0) is the box's top-left and ui.width and ui.height its size
     function box(self, options: Placement?, draw: (box: Box) -> ()): ()
 end

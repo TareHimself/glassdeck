@@ -356,6 +356,7 @@ impl Live {
         vm.install_live_resources()?;
         vm.lua().globals().set("system", system_api(vm.lua())?).lua_context("installing system")?;
         vm.seal()?;
+        vm.lua().globals().set("color", glassdeck_luau::color::color_api(vm.lua())?).lua_context("installing color")?;
         let saved = saved.map(|bytes| decode(vm.lua(), &bytes)).transpose()?.unwrap_or(Value::Nil);
         let callbacks = Rc::new(RefCell::new(Callbacks::default()));
         let api = widget_api(&vm, &ui, &callbacks, saved)?;
@@ -436,9 +437,10 @@ fn error_tile(module: &str, message: &str, (w, h): (u32, u32), font: &Font) -> D
     let mut commands = vec![
         Command::Rect {
             area: Area { x: 1.0, y: 1.0, w: w - 2.0, h: h - 2.0 },
-            fill: Some(color(ERROR_FILL)),
+            fill: Some(color(ERROR_FILL).into()),
             stroke: Some((color(ERROR_STROKE), 2.0)),
             radius: 8.0,
+            shadow: None,
         },
         Command::Text {
             text: module.to_owned(),

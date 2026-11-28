@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 fontdue.workspace = true
+kurbo = "0.13"
 glassdeck-luau.workspace = true
 glassdeck-messages.workspace = true
 glassdeck-package.workspace = true

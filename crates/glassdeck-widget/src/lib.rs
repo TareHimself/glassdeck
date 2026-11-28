@@ -19,7 +19,7 @@ use fontdue::{Font, FontSettings};
 use glassdeck_package::Package;
 
 pub use installing::Installing;
-pub use draw::{Align, Area, Bitmap, Color, Command, Shape, rasterised_and_scene};
+pub use draw::{Align, Area, Bitmap, Color, Command, Effect, Paint, RAMP_SAMPLES, Shadow, Shape, Spread, VectorPath, rasterised_and_scene};
 pub use instance::{Drawing, Drawn, Instance};
 pub use live::LiveCache;
 

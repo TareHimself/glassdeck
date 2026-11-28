@@ -6,15 +6,18 @@
 use std::collections::HashMap;
 
 use anyhow::{Result, anyhow, ensure};
-use glassdeck_widget::{Bitmap, Color, Shape};
+use glassdeck_widget::{Area, Bitmap, Color, Effect, Paint, RAMP_SAMPLES, Shape, Spread};
 use glow::HasContext;
 
 /// Frames a bitmap may go unused before its texture is let go.
 const KEEP_UNUSED_FRAMES: u64 = 120;
 /// Past the drawn edge, for the edge's smoothing.
 const FRINGE: f32 = 1.0;
-/// Floats per vertex: position 2, kind 1, then the four parameter vectors.
-const VERTEX_FLOATS: usize = 19;
+/// Texels per row of the curve texture; a curve takes two (start and control, then end).
+const CURVE_ROW: usize = 512;
+/// Floats per vertex: position 2, kind 1, the four parameter vectors, the paint's kind and spread, then
+/// where the vertex is in the shape's own coordinates (the same as its position, except in a turned layer).
+const VERTEX_FLOATS: usize = 26;
 
 const VERTEX: &str = r"#version 300 es
 uniform vec2 area;
@@ -25,19 +28,26 @@ layout(location = 2) in vec4 shape_a;
 layout(location = 3) in vec4 shape_b;
 layout(location = 4) in vec4 shape_first;
 layout(location = 5) in vec4 shape_second;
+layout(location = 6) in float shape_paint_kind;
+layout(location = 7) in vec4 shape_paint;
+layout(location = 8) in vec2 shape_local;
 out vec2 p;
+flat out int paint_kind;
+flat out vec4 paint;
 flat out int kind;
 flat out vec4 a;
 flat out vec4 b;
 flat out vec4 first;
 flat out vec4 second;
 void main() {
-    p = position;
+    p = shape_local;
     kind = int(shape_kind + 0.5);
     a = shape_a;
     b = shape_b;
     first = shape_first;
     second = shape_second;
+    paint_kind = int(shape_paint_kind + 0.5);
+    paint = shape_paint;
     vec2 screen = turned ? area - position : position;
     gl_Position = vec4(screen / area * 2.0 - 1.0, 0.0, 1.0);
 }
@@ -48,7 +58,11 @@ precision highp float;
 precision highp int;
 uniform sampler2D image;
 uniform highp sampler2D points;
+uniform highp sampler2D curves;
+uniform sampler2D ramp;
 in vec2 p;
+flat in int paint_kind;
+flat in vec4 paint;
 flat in int kind;
 flat in vec4 a;
 flat in vec4 b;
@@ -59,7 +73,54 @@ out vec4 color;
 const int RECT = 0;
 const int ARC = 1;
 const int GRAPH = 2;
+const int PATH = 4;
+const int SHADOW = 5;
+const int LAYER = 6;
 const float TAU = 6.28318530718;
+const int CURVE_ROW = 512;
+
+// A fill's colour here: `solid`, or the gradient's ramp at this pixel's place along it.
+vec4 fill_at(vec4 solid) {
+    if (paint_kind == 0) {
+        return solid;
+    }
+    float t;
+    if (paint_kind == 1) {
+        vec2 along_line = paint.zw - paint.xy;
+        t = dot(p - paint.xy, along_line) / max(dot(along_line, along_line), 1e-6);
+    } else {
+        t = length(p - paint.xy) / max(paint.z, 1e-6);
+    }
+    return texture(ramp, vec2((clamp(t, 0.0, 1.0) * 255.0 + 0.5) / 256.0, 0.5));
+}
+
+vec4 curve_texel(int i) {
+    return texelFetch(curves, ivec2(i % CURVE_ROW, i / CURVE_ROW), 0);
+}
+
+// Where a quadratic with coordinates c0, c1, c2 (relative to the pixel) crosses 0, as two t values.
+vec2 roots(float c0, float c1, float c2) {
+    float a = c0 - 2.0 * c1 + c2;
+    float b = c0 - c1;
+    if (abs(a) < 1.0 / 65536.0) {
+        float t = c0 * 0.5 / b;
+        return vec2(t, t);
+    }
+    float d = sqrt(max(b * b - a * c0, 0.0));
+    return vec2((b - d) / a, (b + d) / a);
+}
+
+float along(float c0, float c1, float c2, float t) {
+    float a = c0 - 2.0 * c1 + c2;
+    float b = c0 - c1;
+    return (a * t - 2.0 * b) * t + c0;
+}
+
+// Which of a curve's roots cross the ray, from which side of it each control point is (Lengyel's Slug).
+uint crossing(float c0, float c1, float c2) {
+    uint index = (c0 > 0.0 ? 2u : 0u) + (c1 > 0.0 ? 4u : 0u) + (c2 > 0.0 ? 8u : 0u);
+    return (0x2E74u >> index) & 3u;
+}
 
 float round_box(vec2 at, vec2 half_size, float radius) {
     vec2 q = abs(at) - half_size + radius;
@@ -84,7 +145,7 @@ void main() {
     if (kind == RECT) {
         // a: centre and half size; b.x: radius, b.y: stroke width; first: fill, second: stroke
         float d = round_box(p - a.xy, a.zw, b.x);
-        vec4 fill = first * coverage(d);
+        vec4 fill = fill_at(first) * coverage(d);
         vec4 stroke = b.y > 0.0 ? second * coverage(abs(d) - b.y * 0.5) : vec4(0.0);
         color = over(stroke, fill);
     } else if (kind == ARC) {
@@ -121,6 +182,61 @@ void main() {
             below = second * inside;
         }
         color = over(first * coverage(d - a.w), below);
+    } else if (kind == LAYER) {
+        // a: the part of the layer drawn, b.x: the group's alpha; the layer is on unit 0
+        color = texture(image, (p - a.xy) / a.zw) * b.x;
+    } else if (kind == SHADOW) {
+        // a: centre and half size; b.x: radius, b.y: blur, the pixels the edge fades over; first: colour
+        float d = round_box(p - a.xy, a.zw, b.x);
+        float t = clamp(0.5 - d / max(b.y, 1e-6), 0.0, 1.0);
+        color = first * (b.y > 0.0 ? t * t * (3.0 - 2.0 * t) : coverage(d));
+    } else if (kind == PATH) {
+        // a.x: the first curve's texel, a.y: how many curves; first: the colour.
+        // Rays from the pixel toward +x and +y count signed crossings (nonzero winding), each softened
+        // by how far into the pixel it lands, and are weighted by how near their nearest crossing is.
+        int start = int(a.x);
+        int count = int(a.y);
+        float xcov = 0.0;
+        float ycov = 0.0;
+        float xwgt = 0.0;
+        float ywgt = 0.0;
+        for (int c = 0; c < count; c++) {
+            vec4 head = curve_texel(start + 2 * c);
+            vec4 tail = curve_texel(start + 2 * c + 1);
+            vec2 p0 = head.xy - p;
+            vec2 p1 = head.zw - p;
+            vec2 p2 = tail.xy - p;
+            uint across = crossing(p0.y, p1.y, p2.y);
+            if (across != 0u) {
+                vec2 t = roots(p0.y, p1.y, p2.y);
+                float x1 = along(p0.x, p1.x, p2.x, t.x);
+                float x2 = along(p0.x, p1.x, p2.x, t.y);
+                if ((across & 1u) != 0u) {
+                    xcov += clamp(x1 + 0.5, 0.0, 1.0);
+                    xwgt = max(xwgt, clamp(1.0 - abs(x1) * 2.0, 0.0, 1.0));
+                }
+                if (across > 1u) {
+                    xcov -= clamp(x2 + 0.5, 0.0, 1.0);
+                    xwgt = max(xwgt, clamp(1.0 - abs(x2) * 2.0, 0.0, 1.0));
+                }
+            }
+            across = crossing(p0.x, p1.x, p2.x);
+            if (across != 0u) {
+                vec2 t = roots(p0.x, p1.x, p2.x);
+                float y1 = along(p0.y, p1.y, p2.y, t.x);
+                float y2 = along(p0.y, p1.y, p2.y, t.y);
+                if ((across & 1u) != 0u) {
+                    ycov -= clamp(y1 + 0.5, 0.0, 1.0);
+                    ywgt = max(ywgt, clamp(1.0 - abs(y1) * 2.0, 0.0, 1.0));
+                }
+                if (across > 1u) {
+                    ycov += clamp(y2 + 0.5, 0.0, 1.0);
+                    ywgt = max(ywgt, clamp(1.0 - abs(y2) * 2.0, 0.0, 1.0));
+                }
+            }
+        }
+        float weighted = abs(xcov * xwgt + ycov * ywgt) / max(xwgt + ywgt, 1.0 / 65536.0);
+        color = fill_at(first) * clamp(max(weighted, min(abs(xcov), abs(ycov))), 0.0, 1.0);
     } else {
         // a: where the bitmap goes; b.x: corner radius
         vec2 uv = (p - a.xy) / a.zw;
@@ -138,15 +254,42 @@ struct Draw {
     b: [f32; 4],
     first: [f32; 4],
     second: [f32; 4],
+    /// 0 solid, 1 linear, 2 radial
+    paint_kind: f32,
+    /// A linear gradient's two ends, or a radial one's centre and radius
+    paint: [f32; 4],
 }
 
 /// What a shape needs bound to draw, beyond the shader.
-enum Needs {
-    Nothing,
+#[derive(Default)]
+struct Needs {
     /// Its bitmap's texture on unit 0, filtered or not
-    Bitmap(glow::Texture, bool),
+    bitmap: Option<(glow::Texture, bool)>,
     /// Its graph's points on unit 1, as x and y pairs
-    Points(Vec<f32>),
+    points: Option<Vec<f32>>,
+    /// Its path's curves on unit 2, two RGBA texels each
+    curves: Option<Vec<f32>>,
+    /// Its gradient's ramp on unit 3
+    ramp: Option<Vec<u8>>,
+}
+
+impl Needs {
+    /// It brings data of its own, which the next shape like it would replace before it's drawn.
+    fn alone(&self) -> bool {
+        self.points.is_some() || self.curves.is_some() || self.ramp.is_some()
+    }
+}
+
+/// A fill's colour for the shader (solid) or its gradient: kind, spread, and the ramp to bind.
+fn paint_of(paint: &Paint, area: Area, (ox, oy): (f32, f32)) -> ([f32; 4], f32, [f32; 4], Option<Vec<u8>>) {
+    match paint.spread(area) {
+        None => {
+            let Paint::Solid(color) = paint else { unreachable!("only a solid paint has no spread") };
+            (premultiplied(*color), 0.0, [0.0; 4], None)
+        }
+        Some((colors, Spread::Linear { from, to })) => ([0.0; 4], 1.0, [ox + from.0, oy + from.1, ox + to.0, oy + to.1], Some(Paint::ramp(colors))),
+        Some((colors, Spread::Radial { centre, radius })) => ([0.0; 4], 2.0, [ox + centre.0, oy + centre.1, radius, 0.0], Some(Paint::ramp(colors))),
+    }
 }
 
 struct Uploaded {
@@ -163,7 +306,19 @@ pub struct ShapePainter {
     turned: Option<glow::UniformLocation>,
     bitmaps: HashMap<u64, Uploaded>,
     points: glow::Texture,
+    curves: glow::Texture,
+    ramp: glow::Texture,
+    /// Offscreen layers for groups, one per level of nesting
+    layers: Vec<Layer>,
+    depth: usize,
     frame: u64,
+}
+
+/// A group's offscreen picture: a texture with a framebuffer to draw into it.
+struct Layer {
+    texture: glow::Texture,
+    framebuffer: glow::Framebuffer,
+    size: (u32, u32),
 }
 
 impl ShapePainter {
@@ -175,13 +330,15 @@ impl ShapePainter {
             gl.use_program(Some(program));
             gl.uniform_1_i32(at("image").as_ref(), 0);
             gl.uniform_1_i32(at("points").as_ref(), 1);
+            gl.uniform_1_i32(at("curves").as_ref(), 2);
+            gl.uniform_1_i32(at("ramp").as_ref(), 3);
             let vertices = gl.create_vertex_array().map_err(|e| anyhow!("creating a vertex array: {e}"))?;
             let buffer = gl.create_buffer().map_err(|e| anyhow!("creating a vertex buffer: {e}"))?;
             gl.bind_vertex_array(Some(vertices));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(buffer));
             let stride = (VERTEX_FLOATS * 4) as i32;
             let mut offset = 0;
-            for (location, floats) in [(0, 2), (1, 1), (2, 4), (3, 4), (4, 4), (5, 4)] {
+            for (location, floats) in [(0, 2), (1, 1), (2, 4), (3, 4), (4, 4), (5, 4), (6, 1), (7, 4), (8, 2)] {
                 gl.enable_vertex_attrib_array(location);
                 gl.vertex_attrib_pointer_f32(location, floats, glow::FLOAT, false, stride, offset * 4);
                 offset += floats;
@@ -191,7 +348,27 @@ impl ShapePainter {
             for parameter in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
                 gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::NEAREST as i32);
             }
-            Ok(Self { program, vertices, buffer, area: at("area"), turned: at("turned"), bitmaps: HashMap::new(), points, frame: 0 })
+            let curves = gl.create_texture().map_err(|e| anyhow!("creating the curve texture: {e}"))?;
+            gl.bind_texture(glow::TEXTURE_2D, Some(curves));
+            for parameter in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::NEAREST as i32);
+            }
+            let ramp = gl.create_texture().map_err(|e| anyhow!("creating the gradient texture: {e}"))?;
+            gl.bind_texture(glow::TEXTURE_2D, Some(ramp));
+            for parameter in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::LINEAR as i32);
+            }
+            for parameter in [glow::TEXTURE_WRAP_S, glow::TEXTURE_WRAP_T] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::CLAMP_TO_EDGE as i32);
+            }
+            Ok(Self { program, vertices, buffer, area: at("area"), turned: at("turned"), bitmaps: HashMap::new(),
+                points,
+                curves,
+                ramp,
+                layers: Vec::new(),
+                depth: 0,
+                frame: 0,
+            })
         }
     }
 
@@ -206,6 +383,56 @@ impl ShapePainter {
                 unsafe { self.texture_for(gl, bitmap)? };
             }
         }
+        self.begin(gl, area, turned);
+        let mut batch = Vec::new();
+        let mut bound: Option<(glow::Texture, bool)> = None;
+        for shape in shapes {
+            if let Shape::Group { area: group, effect, shapes: inside } = shape {
+                flush(gl, &mut batch);
+                self.draw_group(gl, inside, *group, *effect, origin, area, turned)?;
+                self.begin(gl, area, turned);
+                bound = None;
+                continue;
+            }
+            let Some((draw, needs)) = self.prepare(shape, origin) else { continue };
+            let alone = needs.alone();
+            if let Some((texture, smooth)) = needs.bitmap
+                && bound != Some((texture, smooth))
+            {
+                flush(gl, &mut batch);
+                // SAFETY: the caller has the context current; the texture was uploaded above.
+                unsafe { bind_bitmap(gl, texture, smooth) };
+                bound = Some((texture, smooth));
+            }
+            if alone {
+                flush(gl, &mut batch);
+            }
+            // SAFETY: the caller has the context current; the textures were made by `new`.
+            unsafe {
+                if let Some(texels) = &needs.points {
+                    upload_points(gl, self.points, texels);
+                }
+                if let Some(texels) = &needs.curves {
+                    upload_curves(gl, self.curves, texels);
+                }
+                if let Some(ramp) = &needs.ramp {
+                    upload_ramp(gl, self.ramp, ramp);
+                }
+            }
+            push_quad(&mut batch, &draw);
+            // The next graph or path would replace this one's data before it's drawn
+            if alone {
+                flush(gl, &mut batch);
+            }
+        }
+        flush(gl, &mut batch);
+        // SAFETY: the caller has the context current.
+        unsafe { gl.disable(glow::BLEND) };
+        Ok(())
+    }
+
+    /// The program, buffers and blending shapes are drawn with.
+    fn begin(&self, gl: &glow::Context, area: (u32, u32), turned: bool) {
         // SAFETY: the caller has the context current; every object was made by `new`.
         unsafe {
             gl.use_program(Some(self.program));
@@ -216,36 +443,121 @@ impl ShapePainter {
             gl.enable(glow::BLEND);
             gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
         }
-        let mut batch = Vec::new();
-        let mut bound: Option<(glow::Texture, bool)> = None;
-        for shape in shapes {
-            let Some((draw, needs)) = self.prepare(shape, origin) else { continue };
-            let graph = matches!(needs, Needs::Points(_));
-            match needs {
-                Needs::Nothing => {}
-                Needs::Bitmap(texture, smooth) if bound != Some((texture, smooth)) => {
-                    flush(gl, &mut batch);
-                    // SAFETY: the caller has the context current; the texture was uploaded above.
-                    unsafe { bind_bitmap(gl, texture, smooth) };
-                    bound = Some((texture, smooth));
-                }
-                Needs::Bitmap(..) => {}
-                Needs::Points(texels) => {
-                    flush(gl, &mut batch);
-                    // SAFETY: the caller has the context current; the texture was made by `new`.
-                    unsafe { upload_points(gl, self.points, &texels) };
-                }
-            }
-            push_quad(&mut batch, &draw);
-            // The next graph would replace these points before this one is drawn
-            if graph {
-                flush(gl, &mut batch);
+    }
+
+    /// Draws a group's shapes into a layer, unturned, then the layer where it goes: turned and scaled
+    /// about the group's centre, faded, and cut to the group's box if it clips. What was being drawn
+    /// into (framebuffer, viewport, scissor) is put back in between.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_group(&mut self, gl: &glow::Context, shapes: &[Shape], group: Area, effect: Effect, origin: (f32, f32), area: (u32, u32), turned: bool) -> Result<()> {
+        // SAFETY: the caller has the context current.
+        let (framebuffer, viewport, scissor, scissoring) = unsafe {
+            let mut viewport = [0; 4];
+            let mut scissor = [0; 4];
+            gl.get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
+            gl.get_parameter_i32_slice(glow::SCISSOR_BOX, &mut scissor);
+            (gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING), viewport, scissor, gl.is_enabled(glow::SCISSOR_TEST))
+        };
+        let depth = self.depth;
+        let layer = self.layer(gl, depth, area)?;
+        let group = Area { x: origin.0 + group.x, y: origin.1 + group.y, ..group };
+        // SAFETY: the caller has the context current; the layer is live.
+        unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(layer.framebuffer));
+            gl.viewport(0, 0, area.0 as i32, area.1 as i32);
+            gl.disable(glow::SCISSOR_TEST);
+            gl.clear_color(0.0, 0.0, 0.0, 0.0);
+            gl.clear(glow::COLOR_BUFFER_BIT);
+            // A clipping group keeps only its box: nothing is drawn into the layer outside it
+            if effect.clip {
+                gl.enable(glow::SCISSOR_TEST);
+                let (x, y) = (group.x.floor(), group.y.floor());
+                gl.scissor(x as i32, y as i32, (group.x + group.w - x).ceil() as i32, (group.y + group.h - y).ceil() as i32);
             }
         }
+        self.depth += 1;
+        let drawn = self.draw(gl, shapes, origin, area, false);
+        self.depth -= 1;
+        drawn?;
+        // SAFETY: the caller has the context current; everything put back was read above.
+        unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, framebuffer);
+            gl.viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+            gl.scissor(scissor[0], scissor[1], scissor[2], scissor[3]);
+            if scissoring {
+                gl.enable(glow::SCISSOR_TEST);
+            } else {
+                gl.disable(glow::SCISSOR_TEST);
+            }
+        }
+        // What the layer holds, with a transparent margin so the turned quad's edges are smoothed by
+        // filtering, as the rasteriser's are
+        let held = shapes.iter().filter_map(|shape| extent(shape, origin)).reduce(union);
+        let Some(held) = held.map(|held| if effect.clip { intersection(held, group) } else { held }) else { return Ok(()) };
+        let whole = Area { x: 0.0, y: 0.0, w: area.0 as f32, h: area.1 as f32 };
+        let source = intersection(grown(held, LAYER_MARGIN), whole);
+        if source.w <= 0.0 || source.h <= 0.0 {
+            return Ok(());
+        }
+        let corners = [(source.x, source.y), (source.x + source.w, source.y), (source.x, source.y + source.h), (source.x + source.w, source.y + source.h)];
+        let draw = Draw {
+            kind: 6.0,
+            quad: [0.0; 4],
+            a: [0.0, 0.0, area.0 as f32, area.1 as f32],
+            b: [effect.alpha, 0.0, 0.0, 0.0],
+            first: [0.0; 4],
+            second: [0.0; 4],
+            paint_kind: 0.0,
+            paint: [0.0; 4],
+        };
+        let mut batch = Vec::new();
+        for corner in [0, 1, 2, 2, 1, 3] {
+            let local = corners[corner];
+            push_vertex(&mut batch, effect.place(group, local), local, &draw);
+        }
+        self.begin(gl, area, turned);
+        // SAFETY: the caller has the context current; the layer is live.
+        unsafe { bind_bitmap(gl, layer.texture, true) };
         flush(gl, &mut batch);
-        // SAFETY: the caller has the context current.
-        unsafe { gl.disable(glow::BLEND) };
         Ok(())
+    }
+
+    /// The layer for groups nested `depth` deep, made or remade at `size`.
+    fn layer(&mut self, gl: &glow::Context, depth: usize, size: (u32, u32)) -> Result<Layer> {
+        if let Some(layer) = self.layers.get(depth)
+            && layer.size == size
+        {
+            return Ok(Layer { ..*layer });
+        }
+        // SAFETY: the caller has the context current; each object is checked.
+        let layer = unsafe {
+            let texture = gl.create_texture().map_err(|e| anyhow!("creating a group layer: {e}"))?;
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, size.0 as i32, size.1 as i32, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
+            for parameter in [glow::TEXTURE_WRAP_S, glow::TEXTURE_WRAP_T] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::CLAMP_TO_EDGE as i32);
+            }
+            let framebuffer = gl.create_framebuffer().map_err(|e| anyhow!("creating a group framebuffer: {e}"))?;
+            let previous = gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
+            gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(texture), 0);
+            let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, previous);
+            ensure!(status == glow::FRAMEBUFFER_COMPLETE, "a group layer isn't a complete framebuffer ({status:#x})");
+            Layer { texture, framebuffer, size }
+        };
+        if let Some(old) = self.layers.get(depth) {
+            // SAFETY: the caller has the context current; the old layer is ours and replaced.
+            unsafe {
+                gl.delete_framebuffer(old.framebuffer);
+                gl.delete_texture(old.texture);
+            }
+            self.layers[depth] = Layer { ..layer };
+        } else {
+            self.layers.push(Layer { ..layer });
+        }
+        Ok(layer)
     }
 
     /// Lets go of bitmaps no scene has used for a while; call once per frame.
@@ -270,15 +582,37 @@ impl ShapePainter {
                 let width = stroke.map_or(0.0, |(_, w)| w);
                 let grow = width / 2.0 + FRINGE;
                 let (x, y) = (ox + area.x, oy + area.y);
+                let (first, paint_kind, paint, ramp) = match fill {
+                    Some(fill) => paint_of(fill, *area, (ox, oy)),
+                    None => (none, 0.0, none, None),
+                };
                 let draw = Draw {
                     kind: 0.0,
                     quad: [x - grow, y - grow, area.w + 2.0 * grow, area.h + 2.0 * grow],
                     a: [x + area.w / 2.0, y + area.h / 2.0, area.w / 2.0, area.h / 2.0],
                     b: [*radius, width, 0.0, 0.0],
-                    first: fill.map_or(none, premultiplied),
+                    first,
                     second: stroke.map_or(none, |(color, _)| premultiplied(color)),
+                    paint_kind,
+                    paint,
                 };
-                (draw, Needs::Nothing)
+                (draw, Needs { ramp, ..Needs::default() })
+            }
+            Shape::Group { .. } => return None,
+            Shape::Shadow { area, radius, blur, color } => {
+                let reach = blur / 2.0 + FRINGE;
+                let (x, y) = (ox + area.x, oy + area.y);
+                let draw = Draw {
+                    kind: 5.0,
+                    quad: [x - reach, y - reach, area.w + 2.0 * reach, area.h + 2.0 * reach],
+                    a: [x + area.w / 2.0, y + area.h / 2.0, area.w / 2.0, area.h / 2.0],
+                    b: [*radius, *blur, 0.0, 0.0],
+                    first: premultiplied(*color),
+                    second: none,
+                    paint_kind: 0.0,
+                    paint: none,
+                };
+                (draw, Needs::default())
             }
             Shape::Arc { cx, cy, r, from, to, width, color } => {
                 let (start, end) = if to >= from { (*from, *to) } else { (*to, *from) };
@@ -291,8 +625,10 @@ impl ShapePainter {
                     b: [start.to_radians(), (end - start).to_radians(), 0.0, 0.0],
                     first: premultiplied(*color),
                     second: none,
+                    paint_kind: 0.0,
+                    paint: none,
                 };
-                (draw, Needs::Nothing)
+                (draw, Needs::default())
             }
             Shape::Graph { points, bottom, width, color, fill } => {
                 let (Some(first), Some(second), Some(last)) = (points.first(), points.get(1), points.last()) else { return None };
@@ -307,8 +643,10 @@ impl ShapePainter {
                     b: [oy + bottom, if fill.is_some() { 1.0 } else { 0.0 }, 0.0, 0.0],
                     first: premultiplied(*color),
                     second: fill.map_or(none, premultiplied),
+                    paint_kind: 0.0,
+                    paint: none,
                 };
-                (draw, Needs::Points(texels))
+                (draw, Needs { points: Some(texels), ..Needs::default() })
             }
             Shape::Bitmap { bitmap, area, radius, smooth, clip } => {
                 let (x, y) = (ox + area.x, oy + area.y);
@@ -321,8 +659,32 @@ impl ShapePainter {
                     return None;
                 }
                 let texture = self.bitmaps.get(&bitmap.key)?.texture;
-                let draw = Draw { kind: 3.0, quad: [left, y, right - left, area.h], a: [x, y, area.w, area.h], b: [*radius, 0.0, 0.0, 0.0], first: none, second: none };
-                (draw, Needs::Bitmap(texture, *smooth))
+                let draw = Draw {
+                    kind: 3.0,
+                    quad: [left, y, right - left, area.h],
+                    a: [x, y, area.w, area.h],
+                    b: [*radius, 0.0, 0.0, 0.0],
+                    first: none,
+                    second: none,
+                    paint_kind: 0.0,
+                    paint: none,
+                };
+                (draw, Needs { bitmap: Some((texture, *smooth)), ..Needs::default() })
+            }
+            Shape::Path { curves, bounds, area, paint } => {
+                let texels: Vec<f32> = curves.iter().flat_map(|c| [ox + c[0], oy + c[1], ox + c[2], oy + c[3], ox + c[4], oy + c[5], 0.0, 0.0]).collect();
+                let (first, paint_kind, spread, ramp) = paint_of(paint, *area, (ox, oy));
+                let draw = Draw {
+                    kind: 4.0,
+                    quad: [ox + bounds.x - FRINGE, oy + bounds.y - FRINGE, bounds.w + 2.0 * FRINGE, bounds.h + 2.0 * FRINGE],
+                    a: [0.0, curves.len() as f32, 0.0, 0.0],
+                    b: none,
+                    first,
+                    second: none,
+                    paint_kind,
+                    paint: spread,
+                };
+                (draw, Needs { curves: Some(texels), ramp, ..Needs::default() })
             }
         })
     }
@@ -361,15 +723,66 @@ impl ShapePainter {
     }
 }
 
+/// Transparent pixels kept around what a group layer holds when it's placed.
+const LAYER_MARGIN: f32 = 2.0;
+
+/// The box a shape draws in, with `origin` added; `None` when it draws nothing.
+fn extent(shape: &Shape, (ox, oy): (f32, f32)) -> Option<Area> {
+    let at = |a: Area| Area { x: ox + a.x, y: oy + a.y, ..a };
+    Some(match shape {
+        Shape::Rect { area, stroke, .. } => grown(at(*area), stroke.map_or(0.0, |(_, w)| w / 2.0) + FRINGE),
+        Shape::Shadow { area, blur, .. } => grown(at(*area), blur / 2.0 + FRINGE),
+        Shape::Arc { cx, cy, r, width, .. } => grown(at(Area { x: *cx, y: *cy, w: 0.0, h: 0.0 }), r + width / 2.0 + FRINGE),
+        Shape::Graph { points, bottom, width, .. } => {
+            let (left, right) = (points.first()?.0, points.last()?.0);
+            let top = points.iter().map(|(_, y)| *y).fold(f32::INFINITY, f32::min);
+            grown(at(Area { x: left, y: top, w: right - left, h: bottom.max(top) - top }), width / 2.0 + FRINGE)
+        }
+        Shape::Bitmap { area, .. } => at(*area),
+        Shape::Path { bounds, .. } => grown(at(*bounds), FRINGE),
+        Shape::Group { area, effect, shapes } => {
+            let inside = shapes.iter().filter_map(|s| extent(s, (ox, oy))).reduce(union)?;
+            let box_ = at(*area);
+            let held = if effect.clip { intersection(inside, box_) } else { inside };
+            let corners = [(held.x, held.y), (held.x + held.w, held.y), (held.x, held.y + held.h), (held.x + held.w, held.y + held.h)].map(|c| effect.place(box_, c));
+            let (left, right) = corners.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(l, r), (x, _)| (l.min(*x), r.max(*x)));
+            let (top, bottom) = corners.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(t, b), (_, y)| (t.min(*y), b.max(*y)));
+            Area { x: left, y: top, w: right - left, h: bottom - top }
+        }
+    })
+}
+
+fn grown(area: Area, by: f32) -> Area {
+    Area { x: area.x - by, y: area.y - by, w: area.w + 2.0 * by, h: area.h + 2.0 * by }
+}
+
+fn union(a: Area, b: Area) -> Area {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Area { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
+}
+
+fn intersection(a: Area, b: Area) -> Area {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+    Area { x, y, w: ((a.x + a.w).min(b.x + b.w) - x).max(0.0), h: ((a.y + a.h).min(b.y + b.h) - y).max(0.0) }
+}
+
 /// Two triangles covering `draw`'s quad, each vertex carrying the shape's parameters.
 fn push_quad(batch: &mut Vec<f32>, draw: &Draw) {
     let [x, y, w, h] = draw.quad;
-    for (cx, cy) in [(x, y), (x + w, y), (x, y + h), (x, y + h), (x + w, y), (x + w, y + h)] {
-        batch.extend_from_slice(&[cx, cy, draw.kind]);
-        for vector in [draw.a, draw.b, draw.first, draw.second] {
-            batch.extend_from_slice(&vector);
-        }
+    for corner in [(x, y), (x + w, y), (x, y + h), (x, y + h), (x + w, y), (x + w, y + h)] {
+        push_vertex(batch, corner, corner, draw);
     }
+}
+
+/// One vertex: where it goes on screen, and where that is in the shape's own coordinates.
+fn push_vertex(batch: &mut Vec<f32>, (x, y): (f32, f32), (lx, ly): (f32, f32), draw: &Draw) {
+    batch.extend_from_slice(&[x, y, draw.kind]);
+    for vector in [draw.a, draw.b, draw.first, draw.second] {
+        batch.extend_from_slice(&vector);
+    }
+    batch.push(draw.paint_kind);
+    batch.extend_from_slice(&draw.paint);
+    batch.extend_from_slice(&[lx, ly]);
 }
 
 /// Draws what's batched in one call, and empties it.
@@ -417,6 +830,52 @@ unsafe fn upload_points(gl: &glow::Context, points: glow::Texture, texels: &[f32
     }
 }
 
+unsafe fn upload_ramp(gl: &glow::Context, ramp: glow::Texture, samples: &[u8]) {
+    // SAFETY: the caller has the context current and the texture live.
+    unsafe {
+        gl.active_texture(glow::TEXTURE3);
+        gl.bind_texture(glow::TEXTURE_2D, Some(ramp));
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::RGBA8 as i32,
+            RAMP_SAMPLES as i32,
+            1,
+            0,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(Some(samples)),
+        );
+        gl.active_texture(glow::TEXTURE0);
+    }
+}
+
+unsafe fn upload_curves(gl: &glow::Context, curves: glow::Texture, texels: &[f32]) {
+    let count = texels.len() / 4;
+    let (width, rows) = (count.min(CURVE_ROW), count.div_ceil(CURVE_ROW));
+    let mut padded = texels.to_vec();
+    padded.resize(width * rows * 4, 0.0);
+    // SAFETY: the caller has the context current and the texture live.
+    unsafe {
+        gl.active_texture(glow::TEXTURE2);
+        gl.bind_texture(glow::TEXTURE_2D, Some(curves));
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::RGBA32F as i32,
+            width as i32,
+            rows as i32,
+            0,
+            glow::RGBA,
+            glow::FLOAT,
+            glow::PixelUnpackData::Slice(Some(bytes_of(&padded))),
+        );
+        gl.active_texture(glow::TEXTURE0);
+    }
+}
+
 fn premultiplied(color: Color) -> [f32; 4] {
     let a = f32::from(color.a) / 255.0;
     [f32::from(color.r) / 255.0 * a, f32::from(color.g) / 255.0 * a, f32::from(color.b) / 255.0 * a, a]
@@ -453,7 +912,7 @@ pub(crate) unsafe fn link(gl: &glow::Context, vertex: &str, fragment: &str) -> R
 
 #[cfg(all(test, windows))]
 mod tests {
-    use glassdeck_widget::{Align, Area, Color, Command, load_font, rasterised_and_scene};
+    use glassdeck_widget::{Align, Area, Color, Command, Effect, Paint, Shadow, VectorPath, load_font, rasterised_and_scene};
 
     use super::*;
     use crate::offscreen::Offscreen;
@@ -467,8 +926,8 @@ mod tests {
     /// One of each command, including translucent ones and strokes, where the two drawings could differ.
     fn commands() -> Vec<Command> {
         vec![
-            Command::Rect { area: Area { x: 8.0, y: 8.0, w: 140.0, h: 60.0 }, fill: Some(color(40, 90, 200, 255)), stroke: Some((color(255, 255, 255, 200), 2.0)), radius: 12.0 },
-            Command::Rect { area: Area { x: 20.5, y: 80.0, w: 90.0, h: 30.0 }, fill: Some(color(250, 60, 60, 128)), stroke: None, radius: 0.0 },
+            Command::Rect { area: Area { x: 8.0, y: 8.0, w: 140.0, h: 60.0 }, fill: Some(color(40, 90, 200, 255).into()), stroke: Some((color(255, 255, 255, 200), 2.0)), radius: 12.0, shadow: None },
+            Command::Rect { area: Area { x: 20.5, y: 80.0, w: 90.0, h: 30.0 }, fill: Some(color(250, 60, 60, 128).into()), stroke: None, radius: 0.0, shadow: None },
             Command::Bar { fraction: 0.6, area: Area { x: 8.0, y: 130.0, w: 200.0, h: 12.0 }, color: color(80, 220, 120, 255) },
             Command::Graph {
                 values: (0..30).map(|i| ((i as f32) * 0.5).sin()).collect(),
@@ -480,6 +939,47 @@ mod tests {
             },
             Command::Arc { cx: 240.0, cy: 115.0, r: 30.0, from: -120.0, to: 150.0, width: 6.0, color: color(120, 200, 255, 255) },
             Command::Text { text: "Glassdeck 12:34".into(), x: 12.0, y: 20.0, size: 22.0, color: Color::WHITE, align: Align::Left, fit: None, font: None },
+        ]
+    }
+
+    /// Paths: curves, a cubic, a hole by winding, a translucent fill, and strokes with round joins.
+    fn paths() -> Vec<Command> {
+        let path = |data: &str, viewbox| std::sync::Arc::new(VectorPath::parse(data, viewbox).unwrap());
+        vec![
+            Command::Path {
+                path: path("M12 2 C17.5 2 22 6.5 22 12 C22 17.5 17.5 22 12 22 C6.5 22 2 17.5 2 12 C2 6.5 6.5 2 12 2 Z M12 7 L7 17 L17 17 Z", Some([0.0, 0.0, 24.0, 24.0])),
+                area: Area { x: 10.0, y: 10.0, w: 96.0, h: 96.0 },
+                fill: Some(color(255, 209, 102, 255).into()),
+                stroke: None,
+            },
+            Command::Path {
+                path: path("M0 40 Q40 -20 80 40 T160 40", None),
+                area: Area { x: 130.0, y: 20.0, w: 160.0, h: 60.0 },
+                fill: None,
+                stroke: Some((color(106, 168, 255, 255), 4.0)),
+            },
+            Command::Path {
+                path: path("M10 10 H90 V60 H10 Z", None),
+                area: Area { x: 120.0, y: 80.0, w: 100.0, h: 70.0 },
+                fill: Some(color(250, 60, 60, 128).into()),
+                stroke: Some((color(255, 255, 255, 220), 3.0)),
+            },
+        ]
+    }
+
+    /// Gradients: linear at a slant, three stops with a translucent one, radial, and one in a path.
+    fn gradients() -> Vec<Command> {
+        let rect = |x: f32, y: f32, fill: Paint| Command::Rect { area: Area { x, y, w: 140.0, h: 64.0 }, fill: Some(fill), stroke: None, radius: 10.0, shadow: None };
+        vec![
+            rect(8.0, 8.0, Paint::Linear { colors: vec![color(255, 122, 0, 255), color(255, 209, 102, 255)], angle: 60.0 }),
+            rect(160.0, 8.0, Paint::Linear { colors: vec![color(106, 168, 255, 255), color(255, 255, 255, 60), color(62, 207, 142, 255)], angle: 180.0 }),
+            rect(8.0, 84.0, Paint::Radial { colors: vec![color(255, 255, 255, 230), color(40, 90, 200, 0)] }),
+            Command::Path {
+                path: std::sync::Arc::new(VectorPath::parse("M0 60 L60 0 L120 60 Z", None).unwrap()),
+                area: Area { x: 170.0, y: 88.0, w: 120.0, h: 60.0 },
+                fill: Some(Paint::Linear { colors: vec![color(229, 72, 77, 255), color(255, 209, 102, 255)], angle: 90.0 }),
+                stroke: None,
+            },
         ]
     }
 
@@ -519,6 +1019,97 @@ mod tests {
         let font = load_font(None).unwrap();
         let (argb, shapes) = rasterised_and_scene(&commands(), SIZE, &font).unwrap();
         // The rasteriser's premultiplied ARGB is the picture over black, as the cleared framebuffer is.
+        let cpu: Vec<u32> = argb.iter().map(|p| p & 0x00ff_ffff).collect();
+        let gpu = gpu_drawing(&shapes, false);
+        let (mean, far) = difference(&cpu, &gpu);
+        assert!(mean < 2.0 && far < 0.01, "mean channel difference {mean:.2}, {:.2}% of pixels far off", far * 100.0);
+    }
+
+    #[test]
+    fn the_gpu_draws_paths_as_the_rasteriser_does() {
+        let font = load_font(None).unwrap();
+        let (argb, shapes) = rasterised_and_scene(&paths(), SIZE, &font).unwrap();
+        let cpu: Vec<u32> = argb.iter().map(|p| p & 0x00ff_ffff).collect();
+        let gpu = gpu_drawing(&shapes, false);
+        let (mean, far) = difference(&cpu, &gpu);
+        assert!(mean < 2.0 && far < 0.01, "mean channel difference {mean:.2}, {:.2}% of pixels far off", far * 100.0);
+    }
+
+    /// Shadows: blurred and moved, under a translucent card, and a hard one with no blur.
+    fn shadows() -> Vec<Command> {
+        let card = |x: f32, y: f32, fill: Color, shadow: Shadow| Command::Rect {
+            area: Area { x, y, w: 120.0, h: 60.0 },
+            fill: Some(fill.into()),
+            stroke: None,
+            radius: 12.0,
+            shadow: Some(shadow),
+        };
+        vec![
+            Command::Rect { area: Area { x: 0.0, y: 0.0, w: 320.0, h: 160.0 }, fill: Some(color(40, 46, 58, 255).into()), stroke: None, radius: 0.0, shadow: None },
+            card(20.0, 20.0, color(240, 240, 245, 255), Shadow { color: color(0, 0, 0, 200), blur: 16.0, offset: (4.0, 8.0) }),
+            card(180.0, 20.0, color(106, 168, 255, 120), Shadow { color: color(255, 209, 102, 255), blur: 24.0, offset: (0.0, 0.0) }),
+            card(100.0, 92.0, color(229, 72, 77, 255), Shadow { color: color(0, 0, 0, 255), blur: 0.0, offset: (6.0, 6.0) }),
+        ]
+    }
+
+    /// Groups: a turned and faded card with text, a scaled one that clips what spills out, and one in another.
+    fn groups() -> Vec<Command> {
+        let card = |x: f32, y: f32, fill: Color| Command::Rect { area: Area { x, y, w: 100.0, h: 60.0 }, fill: Some(fill.into()), stroke: None, radius: 10.0, shadow: None };
+        let text = |x: f32, y: f32| Command::Text { text: "Turned".into(), x, y, size: 20.0, color: Color::WHITE, align: Align::Left, fit: None, font: None };
+        let group = |area: Area, effect: Effect, commands: Vec<Command>| Command::Group { area, effect, commands };
+        vec![
+            group(
+                Area { x: 20.0, y: 40.0, w: 100.0, h: 60.0 },
+                Effect { alpha: 0.7, rotate: 20.0, scale: 1.0, clip: false },
+                vec![card(20.0, 40.0, color(106, 168, 255, 255)), card(60.0, 70.0, color(229, 72, 77, 200)), text(30.0, 50.0)],
+            ),
+            group(
+                Area { x: 160.0, y: 20.0, w: 120.0, h: 60.0 },
+                Effect { alpha: 1.0, rotate: 0.0, scale: 1.2, clip: true },
+                vec![card(140.0, 10.0, color(62, 207, 142, 255))],
+            ),
+            group(
+                Area { x: 170.0, y: 100.0, w: 120.0, h: 50.0 },
+                Effect { alpha: 0.8, rotate: -10.0, scale: 1.0, clip: false },
+                vec![group(Area { x: 180.0, y: 105.0, w: 90.0, h: 40.0 }, Effect { alpha: 1.0, rotate: 30.0, scale: 0.8, clip: true }, vec![card(180.0, 100.0, color(255, 209, 102, 255))])],
+            ),
+        ]
+    }
+
+    #[test]
+    fn the_gpu_draws_groups_as_the_rasteriser_does() {
+        let font = load_font(None).unwrap();
+        let (argb, shapes) = rasterised_and_scene(&groups(), SIZE, &font).unwrap();
+        let cpu: Vec<u32> = argb.iter().map(|p| p & 0x00ff_ffff).collect();
+        let gpu = gpu_drawing(&shapes, false);
+        let (mean, far) = difference(&cpu, &gpu);
+        assert!(mean < 2.0 && far < 0.01, "mean channel difference {mean:.2}, {:.2}% of pixels far off", far * 100.0);
+    }
+
+    #[test]
+    fn a_turned_panel_turns_groups_too() {
+        let font = load_font(None).unwrap();
+        let (argb, shapes) = rasterised_and_scene(&groups(), SIZE, &font).unwrap();
+        let cpu: Vec<u32> = argb.iter().rev().map(|p| p & 0x00ff_ffff).collect();
+        let gpu = gpu_drawing(&shapes, true);
+        let (mean, far) = difference(&cpu, &gpu);
+        assert!(mean < 2.0 && far < 0.01, "mean channel difference {mean:.2}, {:.2}% of pixels far off", far * 100.0);
+    }
+
+    #[test]
+    fn the_gpu_draws_shadows_as_the_rasteriser_does() {
+        let font = load_font(None).unwrap();
+        let (argb, shapes) = rasterised_and_scene(&shadows(), SIZE, &font).unwrap();
+        let cpu: Vec<u32> = argb.iter().map(|p| p & 0x00ff_ffff).collect();
+        let gpu = gpu_drawing(&shapes, false);
+        let (mean, far) = difference(&cpu, &gpu);
+        assert!(mean < 2.0 && far < 0.01, "mean channel difference {mean:.2}, {:.2}% of pixels far off", far * 100.0);
+    }
+
+    #[test]
+    fn the_gpu_draws_gradients_as_the_rasteriser_does() {
+        let font = load_font(None).unwrap();
+        let (argb, shapes) = rasterised_and_scene(&gradients(), SIZE, &font).unwrap();
         let cpu: Vec<u32> = argb.iter().map(|p| p & 0x00ff_ffff).collect();
         let gpu = gpu_drawing(&shapes, false);
         let (mean, far) = difference(&cpu, &gpu);

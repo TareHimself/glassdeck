@@ -2,13 +2,18 @@
 
 use std::collections::HashMap;
 use std::f32::consts::PI;
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
 use fontdue::{Font, FontSettings, Metrics};
 use glassdeck_package::Resource;
 use glassdeck_luau::ResourceRef;
-use resvg::tiny_skia::{self, FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
+use kurbo::{Affine, BezPath, PathEl};
+use resvg::tiny_skia::{
+    self, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint as SkiaPaint, Path, PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient,
+    SpreadMode, Stroke, Transform,
+};
 use resvg::usvg;
 
 use crate::text::{self, Fit, Scrolls};
@@ -22,6 +27,8 @@ const SHADOW_ALPHA: u8 = 170;
 /// Bezier handle length for a quarter circle.
 const KAPPA: f32 = 0.552_284_8;
 const ARC_STEP_DEGREES: f32 = 3.0;
+/// How closely curves are followed when a stroke is outlined or a cubic split, in pixels.
+const PATH_TOLERANCE: f64 = 0.1;
 /// Glyphs kept per module before the cache starts over; text fitted to a width can ask for many sizes.
 const MAX_CACHED_GLYPHS: usize = 2048;
 
@@ -49,8 +56,8 @@ impl Color {
         Self { a: (self.a as u32 * by as u32 / 255) as u8, ..self }
     }
 
-    fn paint(self) -> Paint<'static> {
-        let mut paint = Paint::default();
+    fn paint(self) -> SkiaPaint<'static> {
+        let mut paint = SkiaPaint::default();
         paint.set_color_rgba8(self.r, self.g, self.b, self.a);
         paint.anti_alias = true;
         paint
@@ -83,12 +90,193 @@ pub struct Area {
     pub h: f32,
 }
 
+/// A soft shadow under a rect: its colour, how many pixels its edge fades over, and how far it's moved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub color: Color,
+    pub blur: f32,
+    pub offset: (f32, f32),
+}
+
+impl Shadow {
+    /// How much of the shadow covers a point `distance` pixels outside its box (negative inside): a
+    /// smooth step across `blur` pixels centred on the edge. The rasteriser and a GPU share it.
+    pub fn coverage(distance: f32, blur: f32) -> f32 {
+        if blur <= 0.0 {
+            return (0.5 - distance).clamp(0.0, 1.0);
+        }
+        let t = (0.5 - distance / blur).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    /// The box the shadow is the soft copy of, for a rect over `area`.
+    pub fn moved(&self, area: Area) -> Area {
+        Area { x: area.x + self.offset.0, y: area.y + self.offset.1, ..area }
+    }
+}
+
+/// What a group does to what's drawn in it, as one layer: fades it, turns it `rotate` degrees
+/// clockwise and scales it about its box's centre, and with `clip` keeps only what's in its box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Effect {
+    pub alpha: f32,
+    pub rotate: f32,
+    pub scale: f32,
+    pub clip: bool,
+}
+
+impl Effect {
+    /// Where a point of the layer lands, turning and scaling about the centre of `area`.
+    pub fn place(&self, area: Area, (x, y): (f32, f32)) -> (f32, f32) {
+        let (cx, cy) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
+        let (sin, cos) = self.rotate.to_radians().sin_cos();
+        let (dx, dy) = ((x - cx) * self.scale, (y - cy) * self.scale);
+        (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+    }
+
+    fn skia_transform(&self, area: Area) -> Transform {
+        let (cx, cy) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
+        Transform::from_translate(cx, cy).pre_rotate(self.rotate).pre_scale(self.scale, self.scale).pre_translate(-cx, -cy)
+    }
+}
+
+/// How far a point is outside a rounded box (negative inside).
+fn round_box_distance((px, py): (f32, f32), area: Area, radius: f32) -> f32 {
+    let (cx, cy) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
+    let (qx, qy) = ((px - cx).abs() - area.w / 2.0 + radius, (py - cy).abs() - area.h / 2.0 + radius);
+    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - radius
+}
+
+/// Samples in a gradient's ramp, for a GPU to look colours up in.
+pub const RAMP_SAMPLES: usize = 256;
+
+/// What fills a shape: one colour, or colours spread evenly across the shape's box.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Paint {
+    Solid(Color),
+    /// Along `angle` degrees as in CSS: 0 is to the top, 90 to the right
+    Linear { colors: Vec<Color>, angle: f32 },
+    /// From the box's centre out to its corners
+    Radial { colors: Vec<Color> },
+}
+
+impl From<Color> for Paint {
+    fn from(color: Color) -> Self {
+        Self::Solid(color)
+    }
+}
+
+/// Where a gradient runs across a box, which the rasteriser and a GPU both draw it from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spread {
+    Linear { from: (f32, f32), to: (f32, f32) },
+    Radial { centre: (f32, f32), radius: f32 },
+}
+
+impl Paint {
+    /// Its colours and where they spread over `area`; `None` for a solid colour.
+    pub fn spread(&self, area: Area) -> Option<(&[Color], Spread)> {
+        let centre = (area.x + area.w / 2.0, area.y + area.h / 2.0);
+        match self {
+            Self::Solid(_) => None,
+            Self::Linear { colors, angle } => {
+                // CSS's gradient line: through the centre, long enough that the corners get the end colours
+                let (dx, dy) = (angle.to_radians().sin(), -angle.to_radians().cos());
+                let half = (area.w * dx.abs() + area.h * dy.abs()) / 2.0;
+                let from = (centre.0 - dx * half, centre.1 - dy * half);
+                let to = (centre.0 + dx * half, centre.1 + dy * half);
+                Some((colors, Spread::Linear { from, to }))
+            }
+            Self::Radial { colors } => Some((colors, Spread::Radial { centre, radius: (area.w / 2.0).hypot(area.h / 2.0) })),
+        }
+    }
+
+    /// The gradient as `RAMP_SAMPLES` premultiplied RGBA samples, its colours mixed as the rasteriser
+    /// mixes them: unpremultiplied, then premultiplied.
+    pub fn ramp(colors: &[Color]) -> Vec<u8> {
+        let last = colors.len().saturating_sub(1).max(1) as f32;
+        (0..RAMP_SAMPLES)
+            .flat_map(|i| {
+                let at = i as f32 / (RAMP_SAMPLES - 1) as f32 * last;
+                let (low, t) = ((at.floor() as usize).min(colors.len() - 1), at.fract());
+                let (a, b) = (colors[low], colors[(low + 1).min(colors.len() - 1)]);
+                let mix = |x: u8, y: u8| f32::from(x) + (f32::from(y) - f32::from(x)) * t;
+                let alpha = mix(a.a, b.a) / 255.0;
+                [mix(a.r, b.r) * alpha, mix(a.g, b.g) * alpha, mix(a.b, b.b) * alpha, alpha * 255.0].map(|c| c.round().clamp(0.0, 255.0) as u8)
+            })
+            .collect()
+    }
+
+    /// The rasteriser's paint for this over `area`.
+    fn skia(&self, area: Area) -> SkiaPaint<'static> {
+        let Some((colors, spread)) = self.spread(area) else {
+            let Self::Solid(color) = self else { unreachable!("only a solid paint has no spread") };
+            return color.paint();
+        };
+        let last = (colors.len() - 1).max(1) as f32;
+        let stops: Vec<GradientStop> =
+            colors.iter().enumerate().map(|(i, c)| GradientStop::new(i as f32 / last, tiny_skia::Color::from_rgba8(c.r, c.g, c.b, c.a))).collect();
+        let shader = match spread {
+            Spread::Linear { from, to } => {
+                LinearGradient::new(Point::from_xy(from.0, from.1), Point::from_xy(to.0, to.1), stops, SpreadMode::Pad, Transform::identity())
+            }
+            Spread::Radial { centre, radius } => {
+                let at = Point::from_xy(centre.0, centre.1);
+                RadialGradient::new(at, 0.0, at, radius, stops, SpreadMode::Pad, Transform::identity())
+            }
+        };
+        let mut paint = SkiaPaint { anti_alias: true, ..SkiaPaint::default() };
+        match shader {
+            Some(shader) => paint.shader = shader,
+            None => paint.set_color_rgba8(colors[0].r, colors[0].g, colors[0].b, colors[0].a),
+        }
+        paint
+    }
+}
+
+/// A `ui:path`: SVG path data, and the box of its own coordinates that's fitted to where it's drawn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VectorPath {
+    pub path: BezPath,
+    /// x, y, width and height; without one, the path's coordinates are the box's own pixels
+    pub viewbox: Option<[f64; 4]>,
+}
+
+impl VectorPath {
+    pub fn parse(data: &str, viewbox: Option<[f64; 4]>) -> Result<Self> {
+        let path = BezPath::from_svg(data).map_err(|e| anyhow!("the path data isn't SVG path syntax: {e}"))?;
+        if let Some([_, _, w, h]) = viewbox
+            && !(w > 0.0 && h > 0.0)
+        {
+            bail!("a viewbox needs a width and height above 0");
+        }
+        Ok(Self { path, viewbox })
+    }
+
+    /// Its viewbox's size, which is how big it wants to be in a layout.
+    pub fn natural_size(&self) -> (f32, f32) {
+        self.viewbox.map_or((0.0, 0.0), |[_, _, w, h]| (w as f32, h as f32))
+    }
+
+    /// The path in the widget's pixels, fitted over `area`.
+    pub fn placed(&self, area: Area) -> BezPath {
+        let to_area = match self.viewbox {
+            Some([x, y, w, h]) => {
+                let (sx, sy) = (f64::from(area.w) / w, f64::from(area.h) / h);
+                Affine::new([sx, 0.0, 0.0, sy, f64::from(area.x) - x * sx, f64::from(area.y) - y * sy])
+            }
+            None => Affine::translate((f64::from(area.x), f64::from(area.y))),
+        };
+        to_area * &self.path
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     /// `fit` given: aligned within its width, overflowing as it says. Otherwise aligned at `x`. `font`: a
     /// keyboard resource, or the built-in font when `None`.
     Text { text: String, x: f32, y: f32, size: f32, color: Color, align: Align, fit: Option<Fit>, font: Option<Resource> },
-    Rect { area: Area, fill: Option<Color>, stroke: Option<(Color, f32)>, radius: f32 },
+    Rect { area: Area, fill: Option<Paint>, stroke: Option<(Color, f32)>, radius: f32, shadow: Option<Shadow> },
     Bar { fraction: f32, area: Area, color: Color },
     /// `fill` paints the area under the line.
     Graph { values: Vec<f32>, area: Area, color: Color, fill: Option<Color>, min: Option<f32>, max: Option<f32> },
@@ -96,6 +284,10 @@ pub enum Command {
     Image { resource: ResourceRef, area: Area, radius: f32 },
     /// Degrees, clockwise from 12 o'clock.
     Arc { cx: f32, cy: f32, r: f32, from: f32, to: f32, width: f32, color: Color },
+    /// Filled with the nonzero rule; the stroke has round joins and caps, `width` in pixels.
+    Path { path: Arc<VectorPath>, area: Area, fill: Option<Paint>, stroke: Option<(Color, f32)> },
+    /// `commands` drawn as one layer, then placed with `effect` about `area`.
+    Group { area: Area, effect: Effect, commands: Vec<Command> },
 }
 
 impl Command {
@@ -104,11 +296,13 @@ impl Command {
         let moved = |area: Area| Area { x: area.x + dx, y: area.y + dy, ..area };
         match self {
             Self::Text { text, x, y, size, color, align, fit, font } => Self::Text { text, x: x + dx, y: y + dy, size, color, align, fit, font },
-            Self::Rect { area, fill, stroke, radius } => Self::Rect { area: moved(area), fill, stroke, radius },
+            Self::Rect { area, fill, stroke, radius, shadow } => Self::Rect { area: moved(area), fill, stroke, radius, shadow },
             Self::Bar { fraction, area, color } => Self::Bar { fraction, area: moved(area), color },
             Self::Graph { values, area, color, fill, min, max } => Self::Graph { values, area: moved(area), color, fill, min, max },
             Self::Image { resource, area, radius } => Self::Image { resource, area: moved(area), radius },
             Self::Arc { cx, cy, r, from, to, width, color } => Self::Arc { cx: cx + dx, cy: cy + dy, r, from, to, width, color },
+            Self::Path { path, area, fill, stroke } => Self::Path { path, area: moved(area), fill, stroke },
+            Self::Group { area, effect, commands } => Self::Group { area: moved(area), effect, commands: commands.into_iter().map(|c| c.translated((dx, dy))).collect() },
         }
     }
 }
@@ -256,10 +450,13 @@ pub fn render(
                     draw_line(&mut pixmap, &mut face, &line.text, (x + line.x - pan, y + line.y), laid.px, *color, clip);
                 }
             }
-            Command::Rect { area, fill, stroke, radius } => {
+            Command::Rect { area, fill, stroke, radius, shadow } => {
+                if let Some(shadow) = shadow {
+                    draw_shadow(&mut pixmap, shadow, *area, radius.clamp(0.0, area.w.min(area.h) / 2.0));
+                }
                 if let Some(path) = rounded_rect(*area, *radius) {
                     if let Some(fill) = fill {
-                        pixmap.fill_path(&path, &fill.paint(), FillRule::Winding, Transform::identity(), None);
+                        pixmap.fill_path(&path, &fill.skia(*area), FillRule::Winding, Transform::identity(), None);
                     }
                     if let Some((color, width)) = stroke {
                         let stroke = Stroke { width: *width, ..Stroke::default() };
@@ -317,9 +514,82 @@ pub fn render(
                     pixmap.stroke_path(&path, &color.paint(), &stroke, Transform::identity(), None);
                 }
             }
+            Command::Group { area, effect, commands } => {
+                let mut layer = render(commands, size, font, images, read_resource, scrolls, now)?;
+                if effect.clip {
+                    keep_only(&mut layer, *area);
+                }
+                let paint = PixmapPaint { opacity: effect.alpha.clamp(0.0, 1.0), quality: tiny_skia::FilterQuality::Bilinear, ..PixmapPaint::default() };
+                pixmap.draw_pixmap(0, 0, layer.as_ref(), &paint, effect.skia_transform(*area), None);
+            }
+            Command::Path { path, area, fill, stroke } => {
+                if let Some(placed) = skia_path(&path.placed(*area)) {
+                    if let Some(fill) = fill {
+                        pixmap.fill_path(&placed, &fill.skia(*area), FillRule::Winding, Transform::identity(), None);
+                    }
+                    if let Some((color, width)) = stroke {
+                        let stroke = Stroke { width: *width, line_join: LineJoin::Round, line_cap: LineCap::Round, ..Stroke::default() };
+                        pixmap.stroke_path(&placed, &color.paint(), &stroke, Transform::identity(), None);
+                    }
+                }
+            }
         }
     }
     Ok(pixmap)
+}
+
+/// Clears everything outside `area`, for a group that clips to its box.
+fn keep_only(layer: &mut Pixmap, area: Area) {
+    let (w, h) = (layer.width() as f32, layer.height() as f32);
+    let (left, top, right, bottom) = (area.x.max(0.0), area.y.max(0.0), (area.x + area.w).min(w), (area.y + area.h).min(h));
+    let clear = SkiaPaint { blend_mode: tiny_skia::BlendMode::Clear, ..SkiaPaint::default() };
+    for (x, y, rw, rh) in [(0.0, 0.0, w, top), (0.0, bottom, w, h - bottom), (0.0, top, left, bottom - top), (right, top, w - right, bottom - top)] {
+        if let Some(rect) = tiny_skia::Rect::from_xywh(x, y, rw, rh) {
+            layer.fill_rect(rect, &clear, Transform::identity(), None);
+        }
+    }
+}
+
+/// A shadow pixel by pixel, with the same falloff a GPU uses.
+fn draw_shadow(pixmap: &mut Pixmap, shadow: &Shadow, area: Area, radius: f32) {
+    let shape = shadow.moved(area);
+    let reach = shadow.blur / 2.0 + 1.0;
+    let (left, top) = ((shape.x - reach).floor().max(0.0) as i32, (shape.y - reach).floor().max(0.0) as i32);
+    let (right, bottom) = ((shape.x + shape.w + reach).ceil() as i32, (shape.y + shape.h + reach).ceil() as i32);
+    for y in top..bottom.min(pixmap.height() as i32) {
+        for x in left..right.min(pixmap.width() as i32) {
+            let distance = round_box_distance((x as f32 + 0.5, y as f32 + 0.5), shape, radius);
+            let coverage = Shadow::coverage(distance, shadow.blur);
+            blend(pixmap, x, y, shadow.color, (coverage * 255.0).round() as u8);
+        }
+    }
+}
+
+fn skia_path(path: &BezPath) -> Option<Path> {
+    let point = |p: kurbo::Point| (p.x as f32, p.y as f32);
+    let mut builder = PathBuilder::new();
+    for element in path.elements() {
+        match *element {
+            PathEl::MoveTo(p) => {
+                let (x, y) = point(p);
+                builder.move_to(x, y);
+            }
+            PathEl::LineTo(p) => {
+                let (x, y) = point(p);
+                builder.line_to(x, y);
+            }
+            PathEl::QuadTo(c, p) => {
+                let ((cx, cy), (x, y)) = (point(c), point(p));
+                builder.quad_to(cx, cy, x, y);
+            }
+            PathEl::CurveTo(a, b, p) => {
+                let ((ax, ay), (bx, by), (x, y)) = (point(a), point(b), point(p));
+                builder.cubic_to(ax, ay, bx, by, x, y);
+            }
+            PathEl::ClosePath => builder.close(),
+        }
+    }
+    builder.finish()
 }
 
 /// `commands` drawn both ways, for checking a GPU against the rasteriser: the rasteriser's tile as
@@ -490,9 +760,10 @@ mod tests {
     fn rect_fills_only_its_area() {
         let commands = [Command::Rect {
             area: Area { x: 2.0, y: 2.0, w: 4.0, h: 4.0 },
-            fill: Some(Color { r: 255, g: 0, b: 0, a: 255 }),
+            fill: Some(Color { r: 255, g: 0, b: 0, a: 255 }.into()),
             stroke: None,
             radius: 0.0,
+            shadow: None,
         }];
         let no_assets = |resource: &ResourceRef| -> Result<Option<Vec<u8>>> { bail!("no {resource}") };
         let tile = render(&commands, (8, 8), &test_font(), &mut ResourceCache::new(), &no_assets, &mut Scrolls::default(), Instant::now()).unwrap();

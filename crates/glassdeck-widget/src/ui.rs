@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use glassdeck_luau::{ResourceRef, resource_of};
@@ -11,7 +12,7 @@ use glassdeck_package::Resource;
 use mlua::{AnyUserData, FromLua, Function, MultiValue, Table, UserData, UserDataFields, UserDataMethods, Value};
 use taffy::prelude::{AvailableSpace, Size};
 
-use crate::draw::{Align, Area, Color, Command, Measure};
+use crate::draw::{Align, Area, Color, Command, Effect, Measure, Paint, Shadow, VectorPath};
 use crate::layout::{self, Arrange, Inset, Kind, Length, Node, Placement, Rect};
 use crate::text::{self, Fit, Overflow};
 
@@ -48,7 +49,7 @@ struct Scope {
 struct Open {
     placement: Placement,
     arrange: Arrange,
-    decor: Option<Decor>,
+    shell: Shell,
     children: Vec<UiNode>,
     /// Where a top-level container sits in its scope.
     origin: (f32, f32),
@@ -60,14 +61,22 @@ pub enum Item {
     Tree { origin: (f32, f32), space: (f32, f32), root: UiNode },
 }
 
-type UiNode = Node<Leaf, Option<Decor>>;
+type UiNode = Node<Leaf, Shell>;
+
+/// What a container draws of its own: a background, and for a group, what it does to its contents.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shell {
+    decor: Option<Decor>,
+    effect: Option<Effect>,
+}
 
 /// A container's own background.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Decor {
-    fill: Option<Color>,
+    fill: Option<Paint>,
     stroke: Option<(Color, f32)>,
     radius: f32,
+    shadow: Option<Shadow>,
 }
 
 /// Something a container lays out.
@@ -77,6 +86,7 @@ pub enum Leaf {
     Bar { fraction: f32, color: Color },
     Graph { values: Vec<f32>, color: Color, fill: Option<Color>, min: Option<f32>, max: Option<f32> },
     Rect(Decor),
+    Path { path: Arc<VectorPath>, fill: Option<Paint>, stroke: Option<(Color, f32)> },
     /// Drawn by hand in its laid out box, once the layout is known.
     Box(Function),
 }
@@ -95,6 +105,15 @@ enum TextSize {
     Px(f32),
     /// As big as fits the box.
     Fill,
+}
+
+/// A natural size, scaled to keep its shape when layout has already fixed one side.
+fn keep_aspect((w, h): (f32, f32), known: Size<Option<f32>>) -> (f32, f32) {
+    match (known.width, known.height) {
+        (Some(kw), None) if w > 0.0 => (kw, kw * h / w),
+        (None, Some(kh)) if h > 0.0 => (kh * w / h, kh),
+        _ => (w, h),
+    }
 }
 
 /// The size `ui:box`'s callback gets.
@@ -207,12 +226,17 @@ impl Ui {
         let r = Rect { x: laid.x + origin.0, y: laid.y + origin.1, ..laid };
         let area = Area { x: r.x, y: r.y, w: r.w, h: r.h };
         match node {
-            Node::Container { decor, children, .. } => {
-                if let Some(decor) = decor {
-                    out.push(Command::Rect { area, fill: decor.fill, stroke: decor.stroke, radius: decor.radius });
+            Node::Container { decor: shell, children, .. } => {
+                let mut inside = Vec::new();
+                if let Some(decor) = &shell.decor {
+                    inside.push(Command::Rect { area, fill: decor.fill.clone(), stroke: decor.stroke, radius: decor.radius, shadow: decor.shadow });
                 }
                 for child in children {
-                    self.emit(child, rects, origin, measure, call, out)?;
+                    self.emit(child, rects, origin, measure, call, &mut inside)?;
+                }
+                match shell.effect {
+                    Some(effect) => out.push(Command::Group { area, effect, commands: inside }),
+                    None => out.extend(inside),
                 }
             }
             Node::Leaf { leaf, .. } => match leaf {
@@ -222,7 +246,8 @@ impl Ui {
                 Leaf::Graph { values, color, fill, min, max } => {
                     out.push(Command::Graph { values: values.clone(), area, color: *color, fill: *fill, min: *min, max: *max })
                 }
-                Leaf::Rect(decor) => out.push(Command::Rect { area, fill: decor.fill, stroke: decor.stroke, radius: decor.radius }),
+                Leaf::Rect(decor) => out.push(Command::Rect { area, fill: decor.fill.clone(), stroke: decor.stroke, radius: decor.radius, shadow: decor.shadow }),
+                Leaf::Path { path, fill, stroke } => out.push(Command::Path { path: Arc::clone(path), area, fill: fill.clone(), stroke: *stroke }),
                 Leaf::Box(draw) => {
                     let items = self.in_box(draw, (r.w, r.h), call).context("in ui:box")?;
                     out.extend(self.expand(items, (r.x, r.y), measure, call)?);
@@ -271,7 +296,13 @@ impl Ui {
     /// Runs a container's callback with the container open, then files it with its parent.
     fn container(&self, method: &'static str, kind: Kind, opts: Option<Table>, build: Function) -> mlua::Result<()> {
         let context = self.place(method)?;
-        let o = Opts::new(method, opts, &container_options(&context))?;
+        let group = method == "group";
+        let mut allowed = container_options(&context);
+        if group {
+            allowed.extend(GROUP_OPTIONS);
+        }
+        let o = Opts::new(method, opts, &allowed)?;
+        let effect = if group { Some(o.effect()?) } else { None };
         let (placement, origin) = match context {
             Where::Top { size } => {
                 let (x, y) = (o.number("x", 0.0)?, o.number("y", 0.0)?);
@@ -288,10 +319,10 @@ impl Ui {
             align: o.string("align")?.map(|a| layout::Align::parse(&a)).transpose().map_err(o.wrap())?,
             justify: o.string("justify")?.map(|j| layout::Justify::parse(&j)).transpose().map_err(o.wrap())?,
         };
-        let decor = o.decor(false)?;
+        let shell = Shell { decor: o.decor(false)?, effect };
         self.scopes_mut(|scopes| {
             let scope = scopes.last_mut().expect("context found a scope");
-            scope.open.push(Open { placement, arrange, decor, children: Vec::new(), origin });
+            scope.open.push(Open { placement, arrange, shell, children: Vec::new(), origin });
         })
         .map_err(|_| outside(method))?;
         let built = build.call::<()>(());
@@ -299,7 +330,7 @@ impl Ui {
         let scope = state.scopes.as_mut().and_then(|scopes| scopes.last_mut()).ok_or_else(|| outside(method))?;
         let open = scope.open.pop().ok_or_else(|| mlua::Error::runtime(format!("ui:{method}: its container is gone")))?;
         built?;
-        let node = Node::Container { placement: open.placement, arrange: open.arrange, decor: open.decor, children: open.children };
+        let node = Node::Container { placement: open.placement, arrange: open.arrange, decor: open.shell, children: open.children };
         match scope.open.last_mut() {
             Some(parent) => parent.children.push(node),
             None => scope.items.push(Item::Tree { origin: open.origin, space: scope.size, root: node }),
@@ -355,14 +386,11 @@ fn measure_leaf(leaf: &Leaf, known: Size<Option<f32>>, available: Size<Available
         }
         Leaf::Image { resource, .. } => match measure.image_size(resource)? {
             None => (0.0, 0.0),
-            Some((w, h)) => match (known.width, known.height) {
-                (Some(kw), None) if w > 0.0 => (kw, kw * h / w),
-                (None, Some(kh)) if h > 0.0 => (kh * w / h, kh),
-                _ => (w, h),
-            },
+            Some(natural) => keep_aspect(natural, known),
         },
         Leaf::Bar { .. } => (0.0, BAR_HEIGHT),
         Leaf::Graph { .. } => (0.0, GRAPH_HEIGHT),
+        Leaf::Path { path, .. } => keep_aspect(path.natural_size(), known),
         Leaf::Rect(_) | Leaf::Box(_) => (0.0, 0.0),
     })
 }
@@ -454,7 +482,7 @@ impl UserData for Ui {
                 let opts = Option::<Table>::from_lua(args.next().unwrap_or(Value::Nil), lua)?;
                 let o = Opts::new("rect", opts, RECT_OPTIONS)?;
                 let decor = o.decor(true)?.expect("a rect always has a look");
-                ui.record("rect", Command::Rect { area: Area { x, y, w, h }, fill: decor.fill, stroke: decor.stroke, radius: decor.radius })
+                ui.record("rect", Command::Rect { area: Area { x, y, w, h }, fill: decor.fill, stroke: decor.stroke, radius: decor.radius, shadow: decor.shadow })
             }
             Where::Flow => {
                 let mut args = args.into_iter();
@@ -512,6 +540,25 @@ impl UserData for Ui {
                 ui.add_leaf("image", Node::Leaf { placement: o.placement()?, leaf })
             }
         });
+        methods.add_method("path", |_, ui, (data, opts): (String, Option<Table>)| {
+            let top = matches!(ui.place("path")?, Where::Top { .. });
+            let allowed: &[&str] = &["fill", "stroke", "stroke_width", "viewbox"];
+            let o = if top {
+                Opts::new("path", opts, &[allowed, &["x", "y", "w", "h"]].concat())?
+            } else {
+                Opts::new("path", opts, &with_placement(allowed))?
+            };
+            let path = Arc::new(VectorPath::parse(&data, o.viewbox()?).map_err(o.wrap())?);
+            let fill = o.paint("fill")?;
+            let stroke = o.color("stroke")?.map(|color| o.number("stroke_width", 1.0).map(|width| (color, width))).transpose()?;
+            if fill.is_none() && stroke.is_none() {
+                return Err(o.error("give it a fill, a stroke or both".into()));
+            }
+            match ui.place("path")? {
+                Where::Top { size } => ui.record("path", Command::Path { path, area: o.area(size)?, fill, stroke }),
+                Where::Flow => ui.add_leaf("path", Node::Leaf { placement: o.placement()?, leaf: Leaf::Path { path, fill, stroke } }),
+            }
+        });
         methods.add_method("arc", |_, ui, (cx, cy, r, from, to, opts): (f32, f32, f32, f32, f32, Option<Table>)| match ui.place("arc")? {
             Where::Top { .. } => {
                 let o = Opts::new("arc", opts, &["width", "color"])?;
@@ -524,6 +571,7 @@ impl UserData for Ui {
         methods.add_method("row", |_, ui, (opts, build): (Option<Table>, Function)| ui.container("row", Kind::Row, opts, build));
         methods.add_method("column", |_, ui, (opts, build): (Option<Table>, Function)| ui.container("column", Kind::Column, opts, build));
         methods.add_method("stack", |_, ui, (opts, build): (Option<Table>, Function)| ui.container("stack", Kind::Stack, opts, build));
+        methods.add_method("group", |_, ui, (opts, build): (Option<Table>, Function)| ui.container("group", Kind::Stack, opts, build));
         methods.add_method("box", |_, ui, (opts, draw): (Option<Table>, Function)| match ui.place("box")? {
             Where::Top { .. } => Err(mlua::Error::runtime("ui:box only works inside a row, column or stack; at the top level draw where you like")),
             Where::Flow => {
@@ -537,14 +585,17 @@ impl UserData for Ui {
 const TEXT_OPTIONS: &[&str] =
     &["x", "y", "size", "color", "align", "w", "font", "overflow", "min_size", "lines", "line_height", "h", "speed", "pause"];
 const FLOW_TEXT_OPTIONS: &[&str] = &["size", "color", "align", "font", "overflow", "min_size", "lines", "line_height", "speed", "pause"];
-const RECT_OPTIONS: &[&str] = &["fill", "stroke", "stroke_width", "radius"];
+const RECT_OPTIONS: &[&str] = &["fill", "stroke", "stroke_width", "radius", "shadow"];
 /// How anything sits in a row, column or stack.
 const PLACEMENT_OPTIONS: &[&str] = &["w", "h", "grow", "position", "x", "y", "right", "bottom"];
-const ARRANGE_OPTIONS: &[&str] = &["gap", "padding", "align", "justify", "fill", "stroke", "stroke_width", "radius"];
+const ARRANGE_OPTIONS: &[&str] = &["gap", "padding", "align", "justify", "fill", "stroke", "stroke_width", "radius", "shadow"];
 
 fn with_placement(own: &[&'static str]) -> Vec<&'static str> {
     own.iter().chain(PLACEMENT_OPTIONS).copied().collect()
 }
+
+/// What only `ui:group` takes, besides a stack's options.
+const GROUP_OPTIONS: [&str; 4] = ["alpha", "rotate", "scale", "clip"];
 
 fn container_options(context: &Where) -> Vec<&'static str> {
     match context {
@@ -660,6 +711,70 @@ impl Opts {
         Ok(())
     }
 
+    /// A group's `alpha` (0 to 1), `rotate` (degrees clockwise), `scale` and `clip`.
+    fn effect(&self) -> mlua::Result<Effect> {
+        let alpha = self.number("alpha", 1.0)?;
+        if !(0.0..=1.0).contains(&alpha) {
+            return Err(self.error(format!("alpha: {alpha} isn't between 0 and 1")));
+        }
+        let scale = self.number("scale", 1.0)?;
+        if scale <= 0.0 {
+            return Err(self.error(format!("scale: {scale} isn't above 0")));
+        }
+        Ok(Effect { alpha, rotate: self.number("rotate", 0.0)?, scale, clip: self.get::<bool>("clip")?.unwrap_or(false) })
+    }
+
+    /// `shadow = { color, blur, x, y }`, each optional: half-transparent black, 8 pixels of blur, not moved.
+    fn shadow(&self) -> mlua::Result<Option<Shadow>> {
+        let Some(table) = self.get::<Table>("shadow")? else { return Ok(None) };
+        let inner = Opts::new(self.method, Some(table), &["color", "blur", "x", "y"])?;
+        let color = inner.color("color")?.unwrap_or(Color { r: 0, g: 0, b: 0, a: 128 });
+        let blur = inner.number("blur", 8.0)?;
+        if blur < 0.0 {
+            return Err(self.error("shadow: blur can't be below 0".into()));
+        }
+        Ok(Some(Shadow { color, blur, offset: (inner.number("x", 0.0)?, inner.number("y", 0.0)?) }))
+    }
+
+    /// `viewbox = { x, y, w, h }`.
+    fn viewbox(&self) -> mlua::Result<Option<[f64; 4]>> {
+        let Some(numbers) = self.get::<Vec<f64>>("viewbox")? else { return Ok(None) };
+        let [x, y, w, h] = numbers[..] else { return Err(self.error("viewbox: give it four numbers, { x, y, w, h }".into())) };
+        Ok(Some([x, y, w, h]))
+    }
+
+    /// A hex string, a colour (a vector from `color`), or a gradient from `color.linear` or `color.radial`.
+    fn paint(&self, key: &str) -> mlua::Result<Option<Paint>> {
+        let colour = |value: Value| -> mlua::Result<Color> {
+            match value {
+                Value::String(hex) => Color::parse(&hex.to_str()?).map_err(self.wrap()),
+                Value::Vector(v) => {
+                    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    Ok(Color { r: byte(v.x()), g: byte(v.y()), b: byte(v.z()), a: byte(v.w()) })
+                }
+                other => Err(self.error(format!("{key}: a colour is a hex string or a vector, not a {}", other.type_name()))),
+            }
+        };
+        match self.get::<Value>(key)? {
+            None | Some(Value::Nil) => Ok(None),
+            Some(Value::Table(gradient)) => {
+                let kind = gradient.get::<String>("kind")?;
+                if kind != "linear" && kind != "radial" {
+                    return Err(self.error(format!("{key}: {kind:?} isn't a gradient; make one with color.linear or color.radial")));
+                }
+                let colors = gradient.get::<Vec<Value>>("colors")?.into_iter().map(colour).collect::<mlua::Result<Vec<Color>>>()?;
+                if colors.len() < 2 {
+                    return Err(self.error(format!("{key}: a gradient needs two colours or more")));
+                }
+                Ok(Some(match kind.as_str() {
+                    "linear" => Paint::Linear { colors, angle: gradient.get::<Option<f32>>("angle")?.unwrap_or(180.0) },
+                    _ => Paint::Radial { colors },
+                }))
+            }
+            Some(value) => colour(value).map(|c| Some(c.into())),
+        }
+    }
+
     fn color(&self, key: &str) -> mlua::Result<Option<Color>> {
         self.string(key)?.map(|text| Color::parse(&text)).transpose().map_err(self.wrap())
     }
@@ -726,13 +841,13 @@ impl Opts {
 
     /// A rect's fill and stroke (white when it has neither), or a container's background if it has one.
     fn decor(&self, always: bool) -> mlua::Result<Option<Decor>> {
-        let (fill, stroke) = (self.color("fill")?, self.color("stroke")?);
+        let (fill, stroke, shadow) = (self.paint("fill")?, self.color("stroke")?, self.shadow()?);
         let stroke = stroke.map(|color| self.number("stroke_width", 2.0).map(|width| (color, width))).transpose()?;
-        if fill.is_none() && stroke.is_none() && !always {
+        if fill.is_none() && stroke.is_none() && shadow.is_none() && !always {
             return Ok(None);
         }
-        let fill = if fill.is_none() && stroke.is_none() { Some(Color::WHITE) } else { fill };
-        Ok(Some(Decor { fill, stroke, radius: self.number("radius", 0.0)? }))
+        let fill = if fill.is_none() && stroke.is_none() && shadow.is_none() { Some(Color::WHITE.into()) } else { fill };
+        Ok(Some(Decor { fill, stroke, radius: self.number("radius", 0.0)?, shadow }))
     }
 
     fn error(&self, message: String) -> mlua::Error {
@@ -767,6 +882,7 @@ mod tests {
 
     fn draw(on_draw: &str) -> Result<Vec<Command>> {
         let lua = Lua::new();
+        lua.globals().set("color", glassdeck_luau::color::color_api(&lua)?).map_err(|e| anyhow::anyhow!("{e}"))?;
         let ui = Ui::new(100, 40);
         let draw: Function = lua.load(format!("return function(ui) {on_draw} end")).eval().map_err(|e| anyhow::anyhow!("{e}"))?;
         ui.begin_draw();
@@ -780,7 +896,7 @@ mod tests {
         commands
             .iter()
             .map(|c| match c {
-                Command::Rect { area, .. } | Command::Bar { area, .. } | Command::Image { area, .. } | Command::Graph { area, .. } => {
+                Command::Rect { area, .. } | Command::Bar { area, .. } | Command::Image { area, .. } | Command::Graph { area, .. } | Command::Path { area, .. } | Command::Group { area, .. } => {
                     (area.x, area.y, area.w, area.h)
                 }
                 Command::Text { x, y, size, fit, .. } => (*x, *y, fit.map_or(0.0, |f| f.width), *size),
@@ -866,5 +982,67 @@ mod tests {
         assert!(error("ui:text('hi', { size = 'fill' })").contains("only works inside a row, column or stack"));
         assert!(error("ui:column({}, function() ui:arc(1, 1, 1, 0, 1) end)").contains("ui:box"));
         assert!(error("ui:row({ grow = 1 }, function() end)").contains("unknown option grow"));
+    }
+
+    #[test]
+    fn a_path_fits_its_viewbox_to_its_box() {
+        let commands = draw("ui:path('M0 0 L24 24', { stroke = '#ffffff', viewbox = { 0, 0, 24, 24 }, x = 10, y = 5, w = 48, h = 24 })").unwrap();
+        let [Command::Path { path, area, stroke, .. }] = &commands[..] else { panic!("one path: {commands:?}") };
+        assert_eq!(*area, Area { x: 10.0, y: 5.0, w: 48.0, h: 24.0 });
+        assert_eq!(*stroke, Some((Color::WHITE, 1.0)));
+        let ends: Vec<(f64, f64)> = path.placed(*area).elements().iter().filter_map(|e| e.end_point()).map(|p| (p.x, p.y)).collect();
+        assert_eq!(ends, [(10.0, 5.0), (58.0, 29.0)], "the viewbox's corners land on the box's");
+    }
+
+    #[test]
+    fn a_path_in_a_row_takes_its_viewboxs_size() {
+        let commands = draw("ui:row({ align = 'start' }, function() ui:path('M0 0 H10 V10 Z', { fill = '#ff0000', viewbox = { 0, 0, 30, 20 } }) end)").unwrap();
+        assert_eq!(areas(&commands), [(0.0, 0.0, 30.0, 20.0)]);
+    }
+
+    #[test]
+    fn fills_take_a_hex_string_a_colour_or_a_gradient() {
+        let commands = draw(
+            "ui:rect(0, 0, 10, 10, { fill = color.linear({ '#ff0000', color.rgb(0, 0, 255) }, 90) })              ui:rect(0, 0, 10, 10, { fill = color.radial({ '#ffffff', '#00000000' }) })              ui:rect(0, 0, 10, 10, { fill = color.hsv(120, 1, 1) })",
+        )
+        .unwrap();
+        let fills: Vec<Option<Paint>> = commands.into_iter().map(|c| if let Command::Rect { fill, .. } = c { fill } else { None }).collect();
+        let red = Color { r: 255, g: 0, b: 0, a: 255 };
+        let blue = Color { r: 0, g: 0, b: 255, a: 255 };
+        assert_eq!(fills[0], Some(Paint::Linear { colors: vec![red, blue], angle: 90.0 }));
+        assert_eq!(fills[1], Some(Paint::Radial { colors: vec![Color::WHITE, Color { r: 0, g: 0, b: 0, a: 0 }] }));
+        assert_eq!(fills[2], Some(Paint::Solid(Color { r: 0, g: 255, b: 0, a: 255 })));
+    }
+
+    #[test]
+    fn gradient_mistakes_fail_loudly() {
+        assert!(error("ui:rect(0, 0, 1, 1, { fill = color.linear({ '#ff0000' }) })").contains("two colours or more"));
+        assert!(error("ui:rect(0, 0, 1, 1, { fill = color.linear({ '#ff0000', 3 }) })").contains("not a hex string or a colour"));
+        assert!(error("ui:rect(0, 0, 1, 1, { fill = { kind = 'conic', colors = { '#fff', '#000' } } })").contains("isn't a gradient"));
+        assert!(error("ui:rect(0, 0, 1, 1, { fill = true })").contains("hex string or a vector"));
+    }
+
+    #[test]
+    fn a_group_wraps_what_is_drawn_in_it() {
+        let commands = draw("ui:group({ rotate = 30, alpha = 0.5, clip = true, x = 10, y = 0, w = 40, h = 40 }, function() ui:rect({ fill = '#ff0000' }) end)").unwrap();
+        let [Command::Group { area, effect, commands }] = &commands[..] else { panic!("one group: {commands:?}") };
+        assert_eq!(*area, Area { x: 10.0, y: 0.0, w: 40.0, h: 40.0 });
+        assert_eq!(*effect, Effect { alpha: 0.5, rotate: 30.0, scale: 1.0, clip: true });
+        assert_eq!(areas(commands), [(10.0, 0.0, 40.0, 40.0)], "its contents fill it, as in a stack");
+    }
+
+    #[test]
+    fn group_mistakes_fail_loudly() {
+        assert!(error("ui:group({ alpha = 2 }, function() end)").contains("between 0 and 1"));
+        assert!(error("ui:group({ scale = 0 }, function() end)").contains("above 0"));
+        assert!(error("ui:stack({ rotate = 10 }, function() end)").contains("unknown option rotate"));
+    }
+
+    #[test]
+    fn path_mistakes_fail_loudly() {
+        assert!(error("ui:path('M0 0 L', { fill = '#ff0000' })").contains("SVG path syntax"));
+        assert!(error("ui:path('M0 0 L1 1')").contains("a fill, a stroke or both"));
+        assert!(error("ui:path('M0 0 L1 1', { fill = '#ff0000', viewbox = { 0, 0, 0, 10 } })").contains("above 0"));
+        assert!(error("ui:path('M0 0 L1 1', { fill = '#ff0000', viewbox = { 1, 2 } })").contains("four numbers"));
     }
 }

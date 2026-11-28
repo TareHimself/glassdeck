@@ -14,7 +14,9 @@ use fontdue::Font;
 use glassdeck_luau::ResourceRef;
 use resvg::tiny_skia::{Pixmap, Transform};
 
-use super::{Area, Color, Command, Face, Image, ReadResource, ResourceCache, SHADOW_OFFSET, draw_line, graph_points};
+use kurbo::{BezPath, Cap, CubicBez, Join, PathEl, Point, StrokeOpts};
+
+use super::{Area, Color, Command, Effect, Face, Image, PATH_TOLERANCE, Paint, ReadResource, ResourceCache, SHADOW_OFFSET, draw_line, graph_points};
 use crate::text::{self, Scrolls};
 
 /// Text bitmaps kept per module before the cache starts over.
@@ -34,7 +36,11 @@ pub struct Bitmap {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     /// `stroke` is centred on the edge, as the rasteriser strokes it.
-    Rect { area: Area, fill: Option<Color>, stroke: Option<(Color, f32)>, radius: f32 },
+    Rect { area: Area, fill: Option<Paint>, stroke: Option<(Color, f32)>, radius: f32 },
+    /// `shapes` drawn as one layer, then placed with `effect` about `area`.
+    Group { area: Area, effect: Effect, shapes: Vec<Shape> },
+    /// The soft copy of a rounded box, under the rect it belongs to.
+    Shadow { area: Area, radius: f32, blur: f32, color: Color },
     /// Degrees, clockwise from 12 o'clock, with round caps.
     Arc { cx: f32, cy: f32, r: f32, from: f32, to: f32, width: f32, color: Color },
     /// A line through `points` (left to right) `width` wide, with round joins; `fill` paints down to
@@ -43,6 +49,9 @@ pub enum Shape {
     /// `bitmap` stretched over `area`; `smooth` filters it, else it's drawn pixel for pixel. `clip`
     /// keeps only what's between two x positions.
     Bitmap { bitmap: Arc<Bitmap>, area: Area, radius: f32, smooth: bool, clip: Option<(f32, f32)> },
+    /// An outline of quadratic curves (start, control, end), filled with the nonzero rule. A stroke
+    /// comes as the outline of its stroke. `bounds` holds every curve; a gradient spreads over `area`.
+    Path { curves: Arc<Vec<[f32; 6]>>, bounds: Area, area: Area, paint: Paint },
 }
 
 /// The bitmaps a module's scenes reuse: text lines by what they show, images by resource and size.
@@ -87,18 +96,22 @@ pub fn scene(
                     }
                 }
             }
-            Command::Rect { area, fill, stroke, radius } => {
+            Command::Rect { area, fill, stroke, radius, shadow } => {
                 if area.w > 0.0 && area.h > 0.0 {
-                    shapes.push(Shape::Rect { area: *area, fill: *fill, stroke: *stroke, radius: radius.clamp(0.0, area.w.min(area.h) / 2.0) });
+                    let radius = radius.clamp(0.0, area.w.min(area.h) / 2.0);
+                    if let Some(shadow) = shadow {
+                        shapes.push(Shape::Shadow { area: shadow.moved(*area), radius, blur: shadow.blur, color: shadow.color });
+                    }
+                    shapes.push(Shape::Rect { area: *area, fill: fill.clone(), stroke: *stroke, radius });
                 }
             }
             Command::Bar { fraction, area, color } => {
                 if area.w > 0.0 && area.h > 0.0 {
                     let radius = area.h / 2.0;
-                    shapes.push(Shape::Rect { area: *area, fill: Some(color.with_alpha_scaled(64)), stroke: None, radius: radius.min(area.w / 2.0) });
+                    shapes.push(Shape::Rect { area: *area, fill: Some(color.with_alpha_scaled(64).into()), stroke: None, radius: radius.min(area.w / 2.0) });
                     let filled = Area { w: area.w * fraction.clamp(0.0, 1.0), ..*area };
                     if filled.w > 0.0 {
-                        shapes.push(Shape::Rect { area: filled, fill: Some(*color), stroke: None, radius: radius.min(filled.w / 2.0) });
+                        shapes.push(Shape::Rect { area: filled, fill: Some((*color).into()), stroke: None, radius: radius.min(filled.w / 2.0) });
                     }
                 }
             }
@@ -114,6 +127,21 @@ pub fn scene(
             }
             Command::Arc { cx, cy, r, from, to, width, color } => {
                 shapes.push(Shape::Arc { cx: *cx, cy: *cy, r: *r, from: *from, to: *to, width: *width, color: *color });
+            }
+            Command::Group { area, effect, commands } => {
+                let shapes_in = scene(commands, font, images, cache, read_resource, scrolls, now)?;
+                shapes.push(Shape::Group { area: *area, effect: *effect, shapes: shapes_in });
+            }
+            Command::Path { path, area, fill, stroke } => {
+                let placed = path.placed(*area);
+                if let Some(fill) = fill {
+                    shapes.extend(path_shape(&placed, *area, fill.clone()));
+                }
+                if let Some((color, width)) = stroke {
+                    let style = kurbo::Stroke::new(f64::from(*width)).with_join(Join::Round).with_caps(Cap::Round);
+                    let outline = kurbo::stroke(placed.iter(), &style, &StrokeOpts::default(), PATH_TOLERANCE);
+                    shapes.extend(path_shape(&outline, *area, (*color).into()));
+                }
             }
         }
     }
@@ -212,4 +240,62 @@ fn image_bitmap(
     let bitmap = Arc::new(Bitmap { key, width: pixmap.width(), height: pixmap.height(), rgba: pixmap.take() });
     cache.insert(cache_key, Arc::clone(&bitmap));
     Ok(Some(bitmap))
+}
+
+/// `path` as a filled outline of quadratic curves; `None` when it has none.
+fn path_shape(path: &BezPath, area: Area, paint: Paint) -> Option<Shape> {
+    let curves = quadratics(path);
+    let (mut left, mut top, mut right, mut bottom) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for curve in &curves {
+        for [x, y] in curve.as_chunks::<2>().0 {
+            left = left.min(*x);
+            right = right.max(*x);
+            top = top.min(*y);
+            bottom = bottom.max(*y);
+        }
+    }
+    (!curves.is_empty()).then(|| Shape::Path { curves: Arc::new(curves), bounds: Area { x: left, y: top, w: right - left, h: bottom - top }, area, paint })
+}
+
+/// Every segment of `path` as a quadratic curve, each subpath closed as filling closes it: a line is a
+/// curve with its control at its middle, and a cubic is split into quadratics.
+pub(crate) fn quadratics(path: &BezPath) -> Vec<[f32; 6]> {
+    let mut curves = Vec::new();
+    let mut push = |from: Point, control: Point, to: Point| {
+        curves.push([from.x as f32, from.y as f32, control.x as f32, control.y as f32, to.x as f32, to.y as f32]);
+    };
+    let line = |from: Point, to: Point, push: &mut dyn FnMut(Point, Point, Point)| {
+        if from != to {
+            push(from, from.midpoint(to), to);
+        }
+    };
+    let (mut start, mut at) = (Point::ZERO, Point::ZERO);
+    for element in path.elements() {
+        match *element {
+            PathEl::MoveTo(p) => {
+                line(at, start, &mut push);
+                (start, at) = (p, p);
+            }
+            PathEl::LineTo(p) => {
+                line(at, p, &mut push);
+                at = p;
+            }
+            PathEl::QuadTo(c, p) => {
+                push(at, c, p);
+                at = p;
+            }
+            PathEl::CurveTo(a, b, p) => {
+                for (_, _, quad) in CubicBez::new(at, a, b, p).to_quads(PATH_TOLERANCE) {
+                    push(quad.p0, quad.p1, quad.p2);
+                }
+                at = p;
+            }
+            PathEl::ClosePath => {
+                line(at, start, &mut push);
+                at = start;
+            }
+        }
+    }
+    line(at, start, &mut push);
+    curves
 }

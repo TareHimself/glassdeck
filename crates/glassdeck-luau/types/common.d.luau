@@ -15,3 +15,21 @@ declare system: {
     -- the hottest sensor in °C (on the keyboard, its chip); nil where none is reported, as on Windows
     temperature: () -> number?,
 }
+
+-- Colours spread evenly across a shape's box: linear at an angle as in CSS (0 is to the top, 90 to the
+-- right; 180 by default), radial from the box's centre out to its corners.
+export type Gradient = { kind: "linear", colors: { vector }, angle: number } | { kind: "radial", colors: { vector } }
+
+-- What fills a shape: a hex string, a colour, or a gradient.
+export type Paint = string | vector | Gradient
+
+declare color: {
+    -- "#rgb", "#rrggbb" or "#rrggbbaa"
+    hex: (text: string) -> vector,
+    -- 0 to 255 each; alpha defaults to 255
+    rgb: (r: number, g: number, b: number, a: number?) -> vector,
+    -- hue in degrees, saturation and value 0 to 1; alpha defaults to 1
+    hsv: (h: number, s: number, v: number, a: number?) -> vector,
+    linear: (colors: { string | vector }, angle: number?) -> Gradient,
+    radial: (colors: { string | vector }) -> Gradient,
+}

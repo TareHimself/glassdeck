@@ -2,7 +2,7 @@
 //! knows only 3-wide `vector.create`, and colours carry alpha.
 
 use anyhow::Result;
-use mlua::{Lua, Table, Vector};
+use mlua::{Lua, Table, Value, Vector};
 
 use crate::LuaResultExt;
 use crate::options::parse_color;
@@ -20,7 +20,41 @@ pub fn color_api(lua: &Lua) -> Result<Table> {
     color.set("rgb", rgb.lua_context("creating color.rgb")?).lua_context("installing color.rgb")?;
     let hsv_of = lua.create_function(|_, (h, s, v, a): (f32, f32, f32, Option<f32>)| Ok(hsv(h, s, v, a.unwrap_or(1.0))));
     color.set("hsv", hsv_of.lua_context("creating color.hsv")?).lua_context("installing color.hsv")?;
+    let linear = lua.create_function(|lua, (colors, angle): (Vec<Value>, Option<f32>)| {
+        let gradient = gradient(lua, "linear", colors)?;
+        gradient.set("angle", angle.unwrap_or(DEFAULT_LINEAR_ANGLE))?;
+        Ok(gradient)
+    });
+    color.set("linear", linear.lua_context("creating color.linear")?).lua_context("installing color.linear")?;
+    let radial = lua.create_function(|lua, colors: Vec<Value>| gradient(lua, "radial", colors));
+    color.set("radial", radial.lua_context("creating color.radial")?).lua_context("installing color.radial")?;
     Ok(color)
+}
+
+/// As in CSS, a linear gradient with no angle runs top to bottom.
+const DEFAULT_LINEAR_ANGLE: f32 = 180.0;
+
+/// `{ kind = kind, colors = { ... } }`, each colour a vector, from colours given as hex or vectors.
+fn gradient(lua: &Lua, kind: &str, colors: Vec<Value>) -> mlua::Result<Table> {
+    if colors.len() < 2 {
+        return Err(mlua::Error::runtime(format!("color.{kind}: give it two colours or more")));
+    }
+    let vectors = lua.create_table()?;
+    for (i, color) in colors.into_iter().enumerate() {
+        let vector = match color {
+            Value::Vector(vector) => vector,
+            Value::String(hex) => {
+                let [r, g, b, a] = parse_color(&hex.to_str()?).map_err(|e| mlua::Error::runtime(format!("color.{kind}: {e:#}")))?;
+                Vector::new(r, g, b, a)
+            }
+            other => return Err(mlua::Error::runtime(format!("color.{kind}: colour {} is a {}, not a hex string or a colour", i + 1, other.type_name()))),
+        };
+        vectors.raw_push(vector)?;
+    }
+    let gradient = lua.create_table()?;
+    gradient.set("kind", kind)?;
+    gradient.set("colors", vectors)?;
+    Ok(gradient)
 }
 
 /// Hue in degrees, saturation and value from 0 to 1.
