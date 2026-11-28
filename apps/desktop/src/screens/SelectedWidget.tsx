@@ -51,10 +51,12 @@ export function SelectedWidget({
   widget,
   summary,
   onOptions,
+  onRemove,
 }: {
   widget: ThemeWidget;
   summary: WidgetSummary | undefined;
   onOptions: (chosen: Record<string, Value>) => void;
+  onRemove: () => void;
 }) {
   return (
     <section className={styles.card}>
@@ -62,6 +64,9 @@ export function SelectedWidget({
         <div className={styles.names}>
           <h2 className={styles.title}>{summary?.title ?? widget.package}</h2>
         </div>
+        <button type="button" className={styles.remove} onClick={onRemove}>
+          Remove
+        </button>
         {summary && (
           <Link className={styles.edit} to={`/widgets/${widget.package}`} state={BACK_TO_OVERVIEW}>
             Edit

@@ -33,6 +33,17 @@
   font-weight: 500;
 }
 
+.remove {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  background: transparent;
+  color: var(--danger);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
 .none {
   color: var(--muted);
   font-size: 13px;

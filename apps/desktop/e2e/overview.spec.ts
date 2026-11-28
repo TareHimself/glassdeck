@@ -50,6 +50,21 @@ test("a selected widget shows its options", async ({ page }) => {
   await expect(page.getByLabel("Show seconds")).toBeChecked();
 });
 
+test("Remove takes the selected widget off the draft", async ({ page }) => {
+  await widgetsCard(page).getByRole("button", { name: /Clock/ }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(widgetsCard(page).getByRole("button", { name: /Clock/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Select Clock" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeEnabled();
+});
+
+test("Delete on a widget in the panel removes it", async ({ page }) => {
+  await page.getByRole("button", { name: "Select Clock" }).focus();
+  await page.keyboard.press("Delete");
+  await expect(widgetsCard(page).getByRole("button", { name: /Clock/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeEnabled();
+});
+
 test("dragging a widget moves it on the 8 px grid", async ({ page }) => {
   const tile = page.getByRole("button", { name: "Select Clock" });
   const box = await tile.boundingBox();

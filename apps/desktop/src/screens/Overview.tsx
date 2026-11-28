@@ -163,6 +163,10 @@ export function Overview() {
   const titleOf = (id: string) => library.widgets.find((w) => w.id === id)?.title ?? id;
   const placedWidgets = draft.widgets ?? [];
   const selectedWidget = selected === null ? undefined : placedWidgets[selected];
+  const removeWidget = (index: number) => {
+    setDraft((d) => ({ ...d, widgets: (d.widgets ?? []).filter((_, i) => i !== index) }));
+    setSelected(null);
+  };
 
   const startDrag = (e: ReactPointerEvent, index: number, mode: "move" | "resize") => {
     e.stopPropagation();
@@ -248,6 +252,7 @@ export function Overview() {
                     onPointerDown={(e) => startDrag(e, i, "move")}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") setSelected(i);
+                      if (e.key === "Delete" || e.key === "Backspace") removeWidget(i);
                     }}
                   >
                     {tileOf(tiles[i], titleOf(widget.package))}
@@ -341,6 +346,7 @@ export function Overview() {
               widget={selectedWidget}
               summary={library.widgets.find((w) => w.id === selectedWidget.package)}
               onOptions={(options) => setDraft((d) => ({ ...d, widgets: (d.widgets ?? []).map((w, i) => (i === selected ? { ...w, options } : w)) }))}
+              onRemove={() => removeWidget(selected)}
             />
           )}
         </aside>
