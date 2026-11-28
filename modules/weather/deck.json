@@ -9,5 +9,5 @@
     "min": { "w": 280, "h": 160 },
     "max": { "w": 640, "h": 400 }
   },
-  "network": ["api.open-meteo.com"]
+  "network": ["api.open-meteo.com", "geocoding-api.open-meteo.com"]
 }

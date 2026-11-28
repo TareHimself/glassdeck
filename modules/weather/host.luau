@@ -1,7 +1,29 @@
--- Asks Open-Meteo for the weather and the next five days when the place changes, and every ten minutes.
+-- Finds the place by name, then asks Open-Meteo for the weather and the next five days when the place
+-- changes, and every ten minutes.
 local DAYS = 5
 
-local place = { name = "", latitude = 0, longitude = 0 }
+type Place = { name: string, latitude: number, longitude: number }
+
+local place: Place? = nil
+
+-- Open-Meteo's place search: the best match for a name, or nil when nothing matches.
+local function find(name: string): Place?
+    local query = (string.gsub(name, "[^%w%-%._~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+    local response = net.get(`https://geocoding-api.open-meteo.com/v1/search?name={query}&count=1`)
+    if not response.ok then
+        print("weather: finding", name, response.status, response.error)
+        return nil
+    end
+    local results = json.decode(response.body).results
+    if results == nil or #results == 0 then
+        print(`weather: no place called {name}`)
+        return nil
+    end
+    local best = results[1]
+    return { name = best.name, latitude = best.latitude, longitude = best.longitude }
+end
 
 local function weekday(date: string): string
     local year, month, day = string.match(date, "(%d+)-(%d+)-(%d+)")
@@ -9,6 +31,9 @@ local function weekday(date: string): string
 end
 
 local function refresh()
+    if place == nil then
+        return
+    end
     local url = string.format(
         "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=temperature_2m,weather_code"
             .. "&daily=temperature_2m_max,temperature_2m_min,weather_code&timezone=auto&forecast_days=%d",
@@ -35,7 +60,7 @@ local function refresh()
 end
 
 script.on_options(function(options)
-    place = { name = options.place, latitude = options.latitude, longitude = options.longitude }
+    place = find(options.place)
     refresh()
 end)
 
