@@ -40,7 +40,7 @@ use glassdeck_layout::keymap::Keymap;
 use mailbox::{Mailbox, ShownFrame, Timing};
 use overlay::{Labels, Overlay};
 use platform::{Compositor, Decoder};
-use playout::{PlayoutClock, wait_until};
+use playout::{PlayoutClock, steady_micros, wait_until};
 use presentation::Outcome;
 use put::{Folders, QUEUED_PIECES};
 use screen::Event;
@@ -266,7 +266,7 @@ fn serve(
                         },
                         Mode::Paced => {
                             let clock =
-                                *playback.clock.get_or_insert(PlayoutClock::start(picture.time_us, unix_micros(), PACED_PLAYOUT_DELAY_US));
+                                *playback.clock.get_or_insert(PlayoutClock::start(picture.time_us, steady_micros(), PACED_PLAYOUT_DELAY_US));
                             Timing::Paced { late_us: wait_until(clock.due_us(picture.time_us)) }
                         }
                     };

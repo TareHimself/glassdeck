@@ -7,12 +7,12 @@ use std::thread::{self, JoinHandle};
 
 use anyhow::{Context, Result, anyhow};
 use glassdeck_package::{Content, Entry, Kind, Package};
-use glassdeck_proto::{Mode, StreamInfo, unix_micros};
+use glassdeck_proto::{Mode, StreamInfo};
 
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
 use crate::mp4::{ReadAt, VideoTrack};
 use crate::platform::{self, CanvasBackground, Decoder, ImageBackground, Registrar, WebBackground};
-use crate::playout::{PlayoutClock, wait_until};
+use crate::playout::{PlayoutClock, steady_micros, wait_until};
 use crate::upstream::Upstream;
 
 /// Local files need no network buffer, only enough lead for the decoder's first pictures.
@@ -143,7 +143,7 @@ fn play_video(background: &Package, entry: Entry, mailbox: &Mailbox, stop: &Atom
             let access_unit = track.access_unit(sample, &data)?;
             let pts_us = lap * track.duration_us + sample.pts_us;
             for picture in decoder.decode(&access_unit, pts_us)? {
-                let clock = *clock.get_or_insert(PlayoutClock::start(picture.time_us, unix_micros(), LOCAL_PLAYOUT_DELAY_US));
+                let clock = *clock.get_or_insert(PlayoutClock::start(picture.time_us, steady_micros(), LOCAL_PLAYOUT_DELAY_US));
                 let late_us = wait_until(clock.due_us(picture.time_us));
                 mailbox.put(ShownFrame { picture: platform::decoded(picture)?, timing: Timing::Paced { late_us } });
             }

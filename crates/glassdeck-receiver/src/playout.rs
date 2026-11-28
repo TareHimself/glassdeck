@@ -1,9 +1,15 @@
+use std::sync::OnceLock;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use glassdeck_proto::unix_micros;
+/// Microseconds on a clock that only moves forward. Pacing can't use the wall clock: the keyboard
+/// boots in 1970 and the host then sets it, which would make every frame decades late.
+pub fn steady_micros() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_micros() as u64
+}
 
-/// Maps paced presentation times onto this machine's wall clock, `delay_us` behind the first picture.
+/// Maps paced presentation times onto `steady_micros`, `delay_us` behind the first picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlayoutClock {
     anchor_wall_us: u64,
@@ -20,9 +26,9 @@ impl PlayoutClock {
     }
 }
 
-/// Sleeps until `due_us`; returns how late we already were if it had passed.
+/// Sleeps until `due_us` on `steady_micros`; returns how late we already were if it had passed.
 pub fn wait_until(due_us: u64) -> u64 {
-    let now = unix_micros();
+    let now = steady_micros();
     match due_us.checked_sub(now) {
         Some(ahead) => {
             thread::sleep(Duration::from_micros(ahead));
