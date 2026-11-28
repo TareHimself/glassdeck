@@ -649,7 +649,7 @@ export type ThemeBackground = {
 export type ThemeWidget = {
 	/**  A widget's qualified id, such as `widget.local.user.clock` */
 	package: string,
-	/**  Where it sits in the widget area, in panel pixels on an 8 px grid */
+	/**  Where it sits in the widget area, in panel pixels */
 	x: number,
 	y: number,
 	w: number,
