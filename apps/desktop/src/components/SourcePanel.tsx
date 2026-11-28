@@ -31,6 +31,22 @@ export function useDebugLog() {
   return { lines, add, clear: () => setLines([]) };
 }
 
+/** Ctrl+S, or Cmd+S on a Mac, calls `save` from anywhere on the page, instead of the webview saving the page. */
+export function useSaveShortcut(save: () => void) {
+  const latest = useRef(save);
+  latest.current = save;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        latest.current();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+}
+
 /**
  * Errors reach the debug log only from runs of the saved files, and on saving; while you type, the
  * preview's status shows them instead.
@@ -159,6 +175,8 @@ export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status
             padding: { top: 14, bottom: 14 },
             renderLineHighlight: "none",
             automaticLayout: true,
+            // Hovers and suggestions draw above the page, so the panel's rounded clip can't cut them off
+            fixedOverflowWidgets: true,
             lineNumbersMinChars: 4,
             glyphMargin: false,
             folding: false,

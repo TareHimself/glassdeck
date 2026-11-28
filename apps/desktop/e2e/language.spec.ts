@@ -58,3 +58,10 @@ test("bridge.luau has its own tab, and a kind that isn't one is marked at its pl
   await page.keyboard.type("export type tapped = HostEvent<{ key: number }>", { delay: 20 });
   await expect(page.locator(".monaco-editor .squiggly-error")).toHaveCount(0);
 });
+
+test("Ctrl+S saves from the editor", async ({ page }) => {
+  await typeAtEnd(page, "-- a note");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+  await page.keyboard.press("Control+S");
+  await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeVisible();
+});

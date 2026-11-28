@@ -9,7 +9,7 @@ import { RunNote } from "../components/RunNote";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
+import { SourcePanel, useDebugLog, useSaveShortcut, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
 import { OptionControls, type Chosen } from "./OptionControls";
 import styles from "./CanvasEditor.module.css";
@@ -215,6 +215,8 @@ export function CanvasEditor({ id }: { id: string }) {
     await runCheck();
     return true;
   };
+
+  useSaveShortcut(() => void (dirty && save()));
 
   const pack = async () => {
     if (dirty && !(await save())) return;
