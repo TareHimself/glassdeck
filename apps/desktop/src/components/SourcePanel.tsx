@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { LogLevel, LogSource, MessageProblem, ScriptError } from "../bindings";
 import { useLanguageServers, type LanguageSupport } from "../lsp/useLanguageServers";
 import { languageOf, THEME } from "../monaco";
+import { errorLine, type RunStatus } from "../runStatus";
 import { classes } from "./classes";
 import styles from "./SourcePanel.module.css";
 import { Tooltip } from "./Tooltip";
@@ -28,6 +29,26 @@ export function useDebugLog() {
   const add = (source: LogSource, level: LogLevel, text: string) =>
     setLines((all) => (repeats(all.at(-1), source, level, text) ? all : [...all, { n: (all.at(-1)?.n ?? 0) + 1, at: clock(), source, level, text }].slice(-LOG_LIMIT)));
   return { lines, add, clear: () => setLines([]) };
+}
+
+/**
+ * Errors reach the debug log only from runs of the saved files, and on saving; while you type, the
+ * preview's status shows them instead.
+ */
+export function useSavedRunErrors(add: ReturnType<typeof useDebugLog>["add"]) {
+  const fromSaved = useRef(true);
+  return {
+    startRun: (savedFiles: boolean) => {
+      fromSaved.current = savedFiles;
+    },
+    add: (source: LogSource, level: LogLevel, text: string) => {
+      if (level !== "error" || fromSaved.current) add(source, level, text);
+    },
+    saved: (status: RunStatus) => {
+      fromSaved.current = true;
+      if (status.state !== "running" && !status.error.syntax) add("keyboard", "error", errorLine(status.error));
+    },
+  };
 }
 
 type Props = {

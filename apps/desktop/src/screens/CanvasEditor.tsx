@@ -9,7 +9,7 @@ import { RunNote } from "../components/RunNote";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { SourcePanel, useDebugLog, type StatusTone } from "../components/SourcePanel";
+import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
 import { OptionControls, type Chosen } from "./OptionControls";
 import styles from "./CanvasEditor.module.css";
@@ -114,6 +114,7 @@ export function CanvasEditor({ id }: { id: string }) {
   const [panel, setPanel] = useState<OptionsPanel | null>(null);
   const [problem, setProblem] = useState<LibraryError | null>(null);
   const log = useDebugLog();
+  const runLog = useSavedRunErrors(log.add);
   const started = useRef(false);
 
   const runCheck = async () => {
@@ -159,9 +160,9 @@ export function CanvasEditor({ id }: { id: string }) {
       case "inputs":
         return setInputs(change.inputs);
       case "log":
-        return log.add(change.source, change.level, change.text);
+        return runLog.add(change.source, change.level, change.text);
       case "held":
-        if (!change.error.syntax) log.add("keyboard", "error", errorLine(change.error));
+        if (!change.error.syntax) runLog.add("keyboard", "error", errorLine(change.error));
         return setRunStatus({ state: "held", error: change.error });
       case "failed":
         return setRunStatus({ state: "failed", error: change.error });
@@ -175,6 +176,7 @@ export function CanvasEditor({ id }: { id: string }) {
       () => {
         started.current = true;
         setRunStatus(RUNNING);
+        runLog.startRun(filesKey === JSON.stringify(saved.files));
         live.show(id, listOf(files), chosen);
       },
       started.current ? EDIT_SETTLE_MS : 0,
@@ -208,6 +210,7 @@ export function CanvasEditor({ id }: { id: string }) {
     setProblem(null);
     setBackground(result.data);
     setSaved({ files, title: result.data.title, version: result.data.version });
+    runLog.saved(runStatus);
     noteSaved(id);
     await runCheck();
     return true;

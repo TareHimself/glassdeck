@@ -37,12 +37,14 @@ test("an edit that doesn't parse holds the last working preview and stays out of
   await expect(page.getByRole("img", { name: /Clock preview/ })).toBeVisible();
 });
 
-test("an error while running is marked at its line and logged once", async ({ page }) => {
+test("an error while typing is marked at its line, and logged once on save", async ({ page }) => {
   await typeAtEnd(page, "local x = nil.on_draw");
   await expect(page.getByText(/Stopped at line \d+/)).toBeVisible();
   await expect(page.locator(".monaco-editor .squiggly-error").first()).toBeVisible();
   await page.keyboard.type(" -- still broken", { delay: 40 });
   await page.waitForTimeout(1200);
+  await expect(page.getByRole("log").getByText(/attempt to index nil/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("log").getByText(/attempt to index nil/)).toHaveCount(1);
 });
 

@@ -8,7 +8,7 @@ import { RunNote } from "../components/RunNote";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { SourcePanel, useDebugLog, type StatusTone } from "../components/SourcePanel";
+import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
 import { OptionControls, type Chosen } from "./OptionControls";
 import styles from "./WidgetEditor.module.css";
@@ -81,7 +81,8 @@ export function WidgetEditor() {
   const [frame, setFrame] = useState<Frame>({ state: "none" });
   const [runStatus, setRunStatus] = useState<RunStatus>(RUNNING);
   const log = useDebugLog();
-  const addLog = log.add;
+  const runLog = useSavedRunErrors(log.add);
+  const addLog = runLog.add;
   const [problem, setProblem] = useState<LibraryError | null>(null);
   const started = useRef(false);
 
@@ -148,6 +149,7 @@ export function WidgetEditor() {
       () => {
         started.current = true;
         run.current = nextPreviewRun();
+        runLog.startRun(filesKey === JSON.stringify(saved.files));
         setRunStatus(RUNNING);
         void commands.previewWidget(id, listOf(files), size, chosen, run.current).then((result) => {
           if (result.status === "error") addLog("pack", "error", describeLibraryError(result.error));
@@ -188,6 +190,7 @@ export function WidgetEditor() {
     }
     setProblem(null);
     setSaved({ files, title: result.data.title, version: result.data.version });
+    runLog.saved(runStatus);
     setLoaded((l) => (l.state === "ready" ? { state: "ready", source: { ...l.source, widget: result.data } } : l));
     await runCheck();
     return true;
