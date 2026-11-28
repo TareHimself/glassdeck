@@ -1,0 +1,13 @@
+{
+  "$schema": "../../crates/glassdeck-package/schemas/deck.schema.json",
+  "id": "local.user.world-clock",
+  "title": "World clock",
+  "version": "1.0.0",
+  "type": "widget",
+  "details": {
+    "size": { "w": 310, "h": 222 },
+    "min": { "w": 200, "h": 120 },
+    "max": { "w": 640, "h": 400 }
+  },
+  "network": ["api.open-meteo.com"]
+}
