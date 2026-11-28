@@ -25,6 +25,45 @@ const ERROR_STROKE: &str = "#ff6b6b";
 const ERROR_TEXT_SIZE: f32 = 12.0;
 /// Scrolling text redraws the tile at most this often, since it's rasterised on the CPU.
 const SCROLL_FRAME: Duration = Duration::from_millis(33);
+/** How often a widget that keeps drawing logs what its draws cost */
+const DRAW_REPORT_EVERY: Duration = Duration::from_secs(10);
+
+/// What a widget's draws cost since its last report.
+#[derive(Default)]
+struct DrawTimes {
+    draws: u32,
+    luau: Duration,
+    raster: Duration,
+    worst: Duration,
+    since: Option<Instant>,
+}
+
+impl DrawTimes {
+    /// Counts a draw, and gives the line to log once `DRAW_REPORT_EVERY` has passed, starting over.
+    fn record(&mut self, label: &str, luau: Duration, raster: Duration, now: Instant) -> Option<String> {
+        let since = *self.since.get_or_insert(now);
+        self.draws += 1;
+        self.luau += luau;
+        self.raster += raster;
+        self.worst = self.worst.max(luau + raster);
+        let window = now.saturating_duration_since(since);
+        if window < DRAW_REPORT_EVERY {
+            return None;
+        }
+        let n = f64::from(self.draws);
+        let line = format!(
+            "{label}: {:.1} draws/s, {:.2} ms Luau + {:.2} ms rasterising each, worst {:.2} ms, {:.1}% of a core",
+            n / window.as_secs_f64(),
+            ms(self.luau) / n,
+            ms(self.raster) / n,
+            ms(self.worst),
+            100.0 * (self.luau + self.raster).as_secs_f64() / window.as_secs_f64()
+        );
+        *self = Self { since: Some(now), ..Self::default() };
+        Some(line)
+    }
+}
+
 pub struct Instance {
     pub label: String,
     pub package: String,
@@ -40,6 +79,7 @@ pub struct Instance {
     /// The error tile still has to be drawn.
     error_unshown: bool,
     measured: bool,
+    times: DrawTimes,
 }
 
 enum Run {
@@ -91,6 +131,7 @@ impl Instance {
             scrolling: false,
             last_scroll_frame: None,
             measured: false,
+            times: DrawTimes::default(),
         }
     }
 
@@ -240,9 +281,13 @@ impl Instance {
             });
             match result {
                 Ok((tile, listed)) => {
+                    let pixels = draw::to_argb(&tile);
+                    let total = started.elapsed();
+                    if let Some(line) = self.times.record(&self.label, listed, total - listed, Instant::now()) {
+                        println!("{line}");
+                    }
                     if !self.measured {
                         self.measured = true;
-                        let total = started.elapsed();
                         let memory_kb = live.vm.used_memory() / 1024;
                         println!(
                             "{}: first draw {:.2} ms in Luau + {:.2} ms rasterising, VM {memory_kb} KB",
@@ -251,7 +296,7 @@ impl Instance {
                             ms(total - listed)
                         );
                     }
-                    return Some(DrawnTile { pixels: draw::to_argb(&tile) });
+                    return Some(DrawnTile { pixels });
                 }
                 Err(e) => {
                     self.run = failed(&self.label, e);

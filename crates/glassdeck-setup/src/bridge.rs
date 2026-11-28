@@ -53,7 +53,6 @@ const LOGS: [&str; 3] = [
     "/home/root/glassdeck/launch.log",
     "/home/root/glassdeck/receiver.log",
 ];
-const LOG_TAIL_LINES: usize = 40;
 /// How long the stock installer may take to pick a package up.
 const INSTALL_WAIT: Duration = Duration::from_secs(60);
 const PROBE_WAIT: Duration = Duration::from_secs(120);
@@ -265,7 +264,8 @@ pub struct LogTail {
     pub tail: Option<(Vec<String>, usize)>,
 }
 
-pub fn logs(bridge: &mut Bridge) -> Result<Vec<LogTail>> {
+/// The last `lines` lines of each log.
+pub fn logs(bridge: &mut Bridge, lines: usize) -> Result<Vec<LogTail>> {
     let mut tails = Vec::new();
     for path in LOGS {
         let (dir, name) = path.rsplit_once('/').expect("an absolute path");
@@ -275,14 +275,14 @@ pub fn logs(bridge: &mut Bridge) -> Result<Vec<LogTail>> {
         }
         let data = acked(bridge, GET_FILE, &c_path(path), &format!("send {path}"))?;
         let text = String::from_utf8_lossy(&data);
-        let lines: Vec<&str> = text.lines().collect();
-        let tail = lines[lines.len().saturating_sub(LOG_TAIL_LINES)..]
+        let all: Vec<&str> = text.lines().collect();
+        let tail = all[all.len().saturating_sub(lines)..]
             .iter()
             .map(|l| l.to_string())
             .collect();
         tails.push(LogTail {
             path,
-            tail: Some((tail, lines.len())),
+            tail: Some((tail, all.len())),
         });
     }
     Ok(tails)
@@ -734,3 +734,4 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 }
+

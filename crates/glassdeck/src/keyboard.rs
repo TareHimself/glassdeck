@@ -21,7 +21,11 @@ pub enum KeyboardCommand {
     /// Install an .ipk: it goes to /home/root, where the keyboard installs it as root
     Install { ipk: PathBuf },
     /// The end of Glassdeck's logs on the keyboard: the bootstrap's install, the launcher, the receiver
-    Logs,
+    Logs {
+        /// How many lines from the end of each log
+        #[arg(long, default_value_t = 40)]
+        lines: usize,
+    },
     /// Install glassdeck-probe, wait for its report and save it
     Probe {
         #[arg(long, default_value = PROBE_PACKAGE)]
@@ -57,8 +61,8 @@ pub fn run(command: KeyboardCommand) -> Result<()> {
         KeyboardCommand::Versions => {
             print!("{}", bridge::versions(&mut Bridge::open()?)?.describe())
         }
-        KeyboardCommand::Logs => {
-            for log in bridge::logs(&mut Bridge::open()?)? {
+        KeyboardCommand::Logs { lines } => {
+            for log in bridge::logs(&mut Bridge::open()?, lines)? {
                 match log.tail {
                     None => println!("===== {}: not there", log.path),
                     Some((lines, total)) => {
