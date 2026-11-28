@@ -45,7 +45,7 @@ struct Cli {
 enum Command {
     /// Run glassdeckd
     Run {
-        /// `usb`, or the keyboard's network address, overriding config.json
+        /// `usb` (the default), or the keyboard's network address, overriding config.json
         #[arg(long)]
         keyboard: Option<KeyboardAddress>,
         /// Write output to the log file and close this console, as when started at login
@@ -88,10 +88,11 @@ fn main() -> ExitCode {
 fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let paths = Paths::for_user()?;
     let _instance = system::single_instance(&paths.api)?;
+    // Before the console goes to the log, so a bad config.json is reported where glassdeckd was started.
+    let config = config::load(&paths, keyboard)?;
     if log {
         system::log_to(&paths.log)?;
     }
-    let config = config::load(&paths, keyboard)?;
     println!("glassdeckd: keyboard at {}, theme {}", config.keyboard, paths.theme.display());
 
     let token = new_token()?;

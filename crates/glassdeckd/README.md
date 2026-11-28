@@ -51,8 +51,9 @@ flowchart LR
 ## Run
 
 ```sh
-glassdeckd run [--keyboard 10.0.0.186:7878] [--log]
-glassdeckd install     # start at login
+glassdeckd run        # the keyboard over USB
+glassdeckd run --keyboard 10.0.0.186:7878   # or over the network, as config.json's "keyboard" can also say
+glassdeckd install     # start at login (runs with --log: output goes to %LOCALAPPDATA%\Glassdeck\logs\glassdeckd.log)
 glassdeckd uninstall
 ```
 

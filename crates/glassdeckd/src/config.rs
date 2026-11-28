@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
 use crate::link::USB2_PRACTICAL_BYTES_PER_SEC;
@@ -88,25 +88,11 @@ pub struct Config {
     pub link_bytes_per_sec: Option<u64>,
 }
 
-/// `--keyboard` wins over the file; with no file, a network Link is throttled like USB 2.0 and a USB
-/// one is left to USB.
+/// `--keyboard` wins over the file.
 pub fn load(paths: &Paths, keyboard: Option<KeyboardAddress>) -> Result<Config> {
     let text = match std::fs::read_to_string(&paths.config) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let Some(keyboard) = keyboard else {
-                bail!(
-                    "no keyboard address: pass --keyboard, or create {} like\n{}",
-                    paths.config.display(),
-                    r#"{ "format": 1, "keyboard": "10.0.0.186:7878", "link_mbytes_per_sec": 35 }"#
-                );
-            };
-            let link_bytes_per_sec = match keyboard {
-                KeyboardAddress::Usb => None,
-                KeyboardAddress::Network(_) => Some(USB2_PRACTICAL_BYTES_PER_SEC),
-            };
-            return Ok(Config { keyboard, link_bytes_per_sec });
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(without_file(keyboard)),
         Err(e) => return Err(e).with_context(|| format!("reading {}", paths.config.display())),
     };
     let raw: RawConfig = serde_json::from_str(&text).with_context(|| format!("parsing {}", paths.config.display()))?;
@@ -114,9 +100,28 @@ pub fn load(paths: &Paths, keyboard: Option<KeyboardAddress>) -> Result<Config> 
     Ok(Config { keyboard: keyboard.unwrap_or(raw.keyboard), link_bytes_per_sec: raw.link_mbytes_per_sec.map(|mb| mb * 1_000_000) })
 }
 
+/// With no config.json: the real keyboard over USB unless `--keyboard` says otherwise. A network Link is
+/// throttled like USB 2.0, and a USB one is left to USB.
+fn without_file(keyboard: Option<KeyboardAddress>) -> Config {
+    let keyboard = keyboard.unwrap_or(KeyboardAddress::Usb);
+    let link_bytes_per_sec = match keyboard {
+        KeyboardAddress::Usb => None,
+        KeyboardAddress::Network(_) => Some(USB2_PRACTICAL_BYTES_PER_SEC),
+    };
+    Config { keyboard, link_bytes_per_sec }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_no_file_it_is_the_keyboard_over_usb() {
+        let usb = without_file(None);
+        assert_eq!((usb.keyboard, usb.link_bytes_per_sec), (KeyboardAddress::Usb, None));
+        let pi = without_file(Some("10.0.0.186:7878".parse().unwrap()));
+        assert_eq!(pi.link_bytes_per_sec, Some(USB2_PRACTICAL_BYTES_PER_SEC));
+    }
 
     #[test]
     fn the_link_speed_must_be_given_even_if_null() {
