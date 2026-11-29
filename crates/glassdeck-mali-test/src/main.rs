@@ -2,6 +2,7 @@
 //! draws the canvases with ARM's driver instead, for the checks to compare with. With `--takeover`,
 //! checks that ARM's driver takes over from ours. With `--bench`, times the canvases with both drivers,
 //! and with `--counters`, counts what the GPU does for them. Both can take another folder of canvases.
+//! With `--exact` and a folder, compares the square roots its canvases draw with the CPU's.
 //! With `--images`, checks image backgrounds. With `--widgets`, only runs the checks up to the widgets, for a shader compiler change.
 
 #[cfg(target_os = "linux")]
@@ -14,6 +15,8 @@ mod canvases;
 mod compare;
 #[cfg(target_os = "linux")]
 mod counted;
+#[cfg(any(target_os = "linux", test))]
+mod exact;
 #[cfg(target_os = "linux")]
 mod half_floats;
 #[cfg(target_os = "linux")]
@@ -49,9 +52,10 @@ fn main() -> anyhow::Result<()> {
         [mode, folder] if mode == "--bench" => bench::run(folder.as_ref()),
         [mode] if mode == "--counters" => counted::run(canvases::FOLDER.as_ref()),
         [mode, folder] if mode == "--counters" => counted::run(folder.as_ref()),
+        [mode, folder] if mode == "--exact" => exact::run(folder.as_ref()),
         [mode] if mode == "--images" => images::run(),
         [mode] if mode == "--widgets" => checks::run_widgets().map(drop),
-        _ => anyhow::bail!("usage: glassdeck-mali-test [--arm | --takeover | --bench [folder] | --counters [folder] | --images | --widgets]"),
+        _ => anyhow::bail!("usage: glassdeck-mali-test [--arm | --takeover | --bench [folder] | --counters [folder] | --exact folder | --images | --widgets]"),
     }
 }
 
