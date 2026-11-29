@@ -1,7 +1,12 @@
-//! Runs glassdeck-mali's checks on the keyboard, off-screen, and prints what happened.
+//! Runs glassdeck-mali's checks on the keyboard, off-screen, and prints what happened. With `--arm`,
+//! draws the canvases with ARM's driver instead, for the checks to compare with.
 
 #[cfg(target_os = "linux")]
+mod arm;
+#[cfg(target_os = "linux")]
 mod canvases;
+#[cfg(any(target_os = "linux", test))]
+mod compare;
 #[cfg(target_os = "linux")]
 mod half_floats;
 #[cfg(target_os = "linux")]
@@ -24,7 +29,12 @@ mod widgets;
 
 #[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {
-    checks::run()
+    checks::check_unprivileged()?;
+    match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => checks::run(),
+        [mode] if mode == "--arm" => arm::run(),
+        _ => anyhow::bail!("usage: glassdeck-mali-test [--arm]"),
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -56,7 +66,11 @@ mod checks {
         ("NoNewPrivs", "1"),
     ];
 
-    fn check_unprivileged() -> Result<()> {
+    pub fn check_unprivileged() -> Result<()> {
+        unprivileged().context("not running unprivileged, so not touching the GPU")
+    }
+
+    fn unprivileged() -> Result<()> {
         let status = std::fs::read_to_string("/proc/self/status").context("reading our status")?;
         for (field, expected) in UNPRIVILEGED {
             let value = status
@@ -71,7 +85,6 @@ mod checks {
     }
 
     pub fn run() -> Result<()> {
-        check_unprivileged().context("not running unprivileged, so not touching the GPU")?;
         let gpu = Kbase::open().context("step 1, handshake")?;
         print_handshake(&gpu);
         ensure!(gpu.props().cores() == 1, "step 1, handshake: expected 1 core");

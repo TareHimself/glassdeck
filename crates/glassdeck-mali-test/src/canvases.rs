@@ -2,6 +2,7 @@
 //! `native/glassdeck-shaderc/canvases.sh --test-data` makes the files.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
@@ -13,23 +14,32 @@ use glassdeck_mali::texture::{self, Tables};
 use glassdeck_mali::{Frame, Kbase, Memory};
 use serde::Deserialize;
 
+use crate::arm::PICTURES;
 use crate::checks;
+use crate::compare::{Differences, OddOneOut, TOLERANCE};
 
-const FOLDER: &str = "/usr/lib/glassdeck-mali-test/canvases";
+pub const FOLDER: &str = "/usr/lib/glassdeck-mali-test/canvases";
 const DESCRIPTION: &str = ".canvas.json";
 const ATOM: u8 = 1;
 const PANEL: [f32; 2] = [1920.0, 1080.0];
 const FRAME_PAGES: usize = 16;
-const TOLERANCE: u8 = 4;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Canvas {
-    screen: [u32; 2],
+pub struct Canvas {
+    pub screen: [u32; 2],
     targets: Vec<Target>,
     /// Which target each pass draws into
     passes: Vec<usize>,
-    frames: Vec<Inputs>,
+    pub frames: Vec<Inputs>,
+}
+
+impl Canvas {
+    pub fn read(folder: &Path, name: &str) -> Result<Self> {
+        let path = folder.join(format!("{name}{DESCRIPTION}"));
+        let json = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+        serde_json::from_slice(&json).with_context(|| format!("reading {}", path.display()))
+    }
 }
 
 #[derive(Deserialize)]
@@ -50,11 +60,11 @@ enum Format {
 /// Floats are as their bits.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Inputs {
-    time: u32,
+pub struct Inputs {
+    pub time: u32,
     delta: u32,
-    index: u32,
-    inputs: Vec<u32>,
+    pub index: u32,
+    pub inputs: Vec<u32>,
 }
 
 struct Picture<'a> {
@@ -77,6 +87,13 @@ impl<'a> Picture<'a> {
         let image = Image::new(format, memory.gpu_address(0), width, height, stride)?;
         Ok(Self { memory, image, stride })
     }
+
+    /// For an RGBA8 picture.
+    fn rgb(&self) -> Vec<u8> {
+        let pixel = |x, y| self.memory.read_u32((y * self.stride + x * 4) as usize).to_le_bytes();
+        let places = (0..self.image.height()).flat_map(|y| (0..self.image.width()).map(move |x| (x, y)));
+        places.map(|(x, y)| pixel(x, y)).flat_map(|[r, g, b, _]| [r, g, b]).collect()
+    }
 }
 
 /// A target's picture, or with feedback the two it swaps between.
@@ -91,16 +108,8 @@ pub fn run(gpu: &Kbase) -> Result<()> {
         println!("milestone 5, canvases: SKIPPED, as there's no {FOLDER}");
         return Ok(());
     }
-    let mut names = Vec::new();
-    for entry in fs::read_dir(folder)? {
-        let file = entry?.file_name().to_string_lossy().into_owned();
-        names.extend(file.strip_suffix(DESCRIPTION).map(str::to_owned));
-    }
-    names.sort();
-    ensure!(!names.is_empty(), "there are no canvases in {FOLDER}");
-
     let mut failed = Vec::new();
-    for name in names {
+    for name in names(folder)? {
         let same = draw(gpu, folder, &name).with_context(|| format!("drawing {name}"))?;
         println!("milestone 5, {name} within {TOLERANCE} of GL: {}", if same { "PASS" } else { "FAIL" });
         if !same {
@@ -111,12 +120,23 @@ pub fn run(gpu: &Kbase) -> Result<()> {
     Ok(())
 }
 
+pub fn names(folder: &Path) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(folder).with_context(|| format!("listing {}", folder.display()))? {
+        let file = entry?.file_name().to_string_lossy().into_owned();
+        names.extend(file.strip_suffix(DESCRIPTION).map(str::to_owned));
+    }
+    ensure!(!names.is_empty(), "there are no canvases in {}", folder.display());
+    names.sort();
+    Ok(names)
+}
+
 fn draw(gpu: &Kbase, folder: &Path, name: &str) -> Result<bool> {
     let read = |suffix: &str| {
         let path = folder.join(format!("{name}{suffix}"));
         fs::read(&path).with_context(|| format!("reading {}", path.display()))
     };
-    let canvas: Canvas = serde_json::from_slice(&read(DESCRIPTION)?)?;
+    let canvas = Canvas::read(folder, name)?;
     let stages = (0..=canvas.passes.len())
         .map(|stage| {
             let json = String::from_utf8(read(&format!(".{stage}.json"))?)?;
@@ -151,7 +171,7 @@ fn draw(gpu: &Kbase, folder: &Path, name: &str) -> Result<bool> {
         recorder.check_stack_guards().with_context(|| format!("stage {stage}"))?;
     }
     println!("canvas {name}: {} frames of {} stages drawn, nothing wrote beside a stack", canvas.frames.len(), stages.len());
-    compare(name, &screen, &read(".rgb")?)
+    compare(name, screen.image.width(), &screen.rgb(), &read(".rgb")?)
 }
 
 fn stage(
@@ -206,26 +226,19 @@ fn stage(
     checks::take_events(gpu, ATOM, fence_atom)
 }
 
-/// Whether every pixel is close enough to GL's.
-fn compare(name: &str, drawn: &Picture, expected: &[u8]) -> Result<bool> {
-    const LIMITS: [u8; 4] = [1, 2, TOLERANCE, 16];
-    let (width, height) = (drawn.image.width(), drawn.image.height());
-    let count = (width * height) as usize;
-    ensure!(expected.len() == count * 3, "GL's picture is {} bytes", expected.len());
-    let (mut over, mut worst, mut total) = ([0u32; LIMITS.len()], (0, String::new()), 0u64);
-    for (i, want) in (0..).zip(expected.chunks(3)) {
-        let (x, y) = (i % width, i / width);
-        let got = drawn.memory.read_u32((y * drawn.stride + x * 4) as usize).to_le_bytes();
-        let furthest = got.iter().zip(want).map(|(got, want)| got.abs_diff(*want)).max().unwrap_or(0);
-        total += u64::from(furthest);
-        for (over, limit) in over.iter_mut().zip(LIMITS) {
-            *over += u32::from(furthest > limit);
+/// Whether every pixel is close enough to the PC's. ARM's picture only helps explain the differences.
+fn compare(name: &str, width: u32, ours: &[u8], pc: &[u8]) -> Result<bool> {
+    let from_pc = Differences::between(ours, pc)?;
+    println!("canvas {name}, ours and the PC's: {from_pc}, at {:?}", from_pc.at(width));
+    let path = Path::new(PICTURES).join(format!("{name}.rgb"));
+    match fs::read(&path) {
+        Ok(arm) => {
+            println!("canvas {name}, ours and ARM's: {}", Differences::between(ours, &arm)?);
+            println!("canvas {name}, ARM's and the PC's: {}", Differences::between(&arm, pc)?);
+            println!("canvas {name}, {}", OddOneOut::among(ours, &arm, pc)?);
         }
-        if furthest > worst.0 {
-            worst = (furthest, format!(" at ({x}, {y}): {got:?}, GL {want:?}"));
-        }
+        Err(e) if e.kind() == ErrorKind::NotFound => println!("canvas {name}: ARM's driver didn't draw it"),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
     }
-    let average = total as f64 / count as f64;
-    println!("canvas {name}: of {count} pixels, out by more than {LIMITS:?}: {over:?}; average {average:.3}, largest {}{}", worst.0, worst.1);
-    Ok(worst.0 <= TOLERANCE)
+    Ok(from_pc.largest <= TOLERANCE)
 }

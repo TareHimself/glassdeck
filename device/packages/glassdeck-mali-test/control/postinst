@@ -4,19 +4,31 @@
 # until a fault, and while it's open kbase holds back the jobs of any context that faults.
 REPORT=/home/root/glassdeck-mali-test.txt
 TEST=/usr/lib/glassdeck-mali-test/glassdeck-mali-test
+# Where ARM's driver leaves its pictures, for the checks to compare with. /run is in memory.
+PICTURES=/run/glassdeck-mali-test
 # BusyBox's setpriv can't change the user. Any step that fails raises, so the test never starts.
 UNPRIVILEGED='
 import os, sys
 os.setgroups([])
 os.setresgid(28, 28, 28)
 os.setresuid(65534, 65534, 65534)
-os.execvp("setpriv", ["setpriv", "--nnp", sys.argv[1]])
+os.execvp("setpriv", ["setpriv", "--nnp", "--", *sys.argv[1:]])
 '
 
 {
+    echo "===== glassdeck-mali-test --arm"
+    rm -rf "$PICTURES"
+    if mkdir -m 700 "$PICTURES" && chown 65534:28 "$PICTURES"; then
+        timeout -k 5 30 python3 -I -c "$UNPRIVILEGED" "$TEST" --arm </dev/null
+        echo "exit status: $?"
+    else
+        echo "couldn't make $PICTURES"
+    fi
+    echo
     echo "===== glassdeck-mali-test"
     timeout -k 5 30 python3 -I -c "$UNPRIVILEGED" "$TEST" </dev/null
     echo "exit status: $?"
+    rm -rf "$PICTURES"
     echo
     echo "===== dmesg"
     dmesg | tail -50

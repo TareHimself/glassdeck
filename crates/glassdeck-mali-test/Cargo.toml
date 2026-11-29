@@ -12,7 +12,9 @@ serde_json.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 glassdeck-gpu.workspace = true
 glassdeck-mali.workspace = true
+glassdeck-package.workspace = true
 glassdeck-proto.workspace = true
 glassdeck-widget = { workspace = true, features = ["serde"] }
+glow = "0.16"
 rmpv = { version = "1.3.1", features = ["with-serde"] }
 rustix = { version = "1.1.6", features = ["fs", "mm"] }

@@ -1,5 +1,6 @@
 //! Draws a canvas with GL on the PC, and writes what another driver needs to draw the same frames:
-//! `canvas_frames DECK OUT` writes `OUT.canvas.json` and the last frame as `OUT.rgb`, top row first.
+//! `canvas_frames DECK OUT` writes `OUT.canvas.json`, the last frame as `OUT.rgb`, top row first, and
+//! `OUT.replay.luau`, a script that writes the same inputs.
 //! glassdeck-mali-test's `canvases` reads them.
 
 #[cfg(windows)]
@@ -14,13 +15,13 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(windows)]
 mod windows {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::fmt::Write;
     use std::path::Path;
 
     use anyhow::{Context, Result, bail, ensure};
     use glassdeck_gpu::offscreen::Offscreen;
-    use glassdeck_gpu::program::{CanvasProgram, render_size};
+    use glassdeck_gpu::program::{CanvasProgram, input_words, render_size};
     use glassdeck_gpu::script::InputValue;
     use glassdeck_package::{Canvas, CanvasFiles, Package};
     use serde_json::{Value, json};
@@ -32,6 +33,8 @@ mod windows {
 
     struct Drawn {
         frames: Vec<Value>,
+        /// Each frame's
+        replayed: Vec<Values>,
         /// The last frame's
         values: Values,
         rgb: Vec<u8>,
@@ -51,6 +54,12 @@ mod windows {
             drawn = draw(&canvas, CanvasFiles { script: Some(script), messages: None, ..read()? })?;
             ensure!(!drawn.values.values().any(is_zero), "the test script left an input at 0");
         }
+
+        let script = replay(&drawn.replayed)?;
+        let replayed = draw(&canvas, CanvasFiles { script: Some(script.clone()), messages: None, ..read()? })?;
+        ensure!(replayed.frames == drawn.frames, "the replay script's inputs aren't the same");
+        ensure!(replayed.rgb == drawn.rgb, "the replay script's picture isn't the same");
+        std::fs::write(format!("{out}.replay.luau"), script)?;
 
         let targets: Vec<_> = canvas
             .targets
@@ -75,33 +84,19 @@ mod windows {
         let mut program = CanvasProgram::new(&offscreen.gl, files, None)?;
         let feedback = canvas.targets.iter().any(|target| target.feedback);
         let count = if feedback { FEEDBACK_FRAMES } else { 1 };
-        let (mut frames, mut last) = (Vec::new(), None);
+        let (mut frames, mut replayed, mut last) = (Vec::new(), Vec::new(), None);
         for index in 0..count {
             let time = START + index as f32 / canvas.frame_rate as f32;
             let delta = last.map_or(0.0, |last| time - last);
             last = Some(time);
             let took = program.draw(&offscreen.gl, offscreen.framebuffer(), screen, time)?;
             ensure!(took.is_some(), "frame {index} wasn't drawn");
-            let inputs = words(canvas, program.inputs())?;
+            let inputs = input_words(canvas, program.inputs())?;
             frames.push(json!({ "time": time.to_bits(), "delta": delta.to_bits(), "index": index, "inputs": inputs }));
+            replayed.push(program.inputs().clone());
         }
         let rgb = offscreen.read_rgb().iter().flat_map(|pixel| [(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]).collect();
-        Ok(Drawn { frames, values: program.inputs().clone(), rgb })
-    }
-
-    /// The inputs as our own Mali driver takes them: in order, with no gaps.
-    fn words(canvas: &Canvas, values: &Values) -> Result<Vec<u32>> {
-        let mut words = Vec::new();
-        for field in &canvas.inputs {
-            let start = words.len();
-            match values.get(&field.name).with_context(|| format!("no value for {}", field.name))? {
-                InputValue::Float(values) | InputValue::Array(values) => words.extend(values.iter().map(|value| value.to_bits())),
-                InputValue::Uint(value) => words.push(*value),
-            }
-            let count = words.len() - start;
-            ensure!(count == field.kind.words() as usize, "{} is {count} words, not {}", field.name, field.kind.words());
-        }
-        Ok(words)
+        Ok(Drawn { frames, replayed, values: program.inputs().clone(), rgb })
     }
 
     fn is_zero(value: &InputValue) -> bool {
@@ -123,19 +118,43 @@ mod windows {
         let mut script = String::new();
         for (name, value) in values {
             let zero = is_zero(value);
-            let mut floats = |values: &[f32]| -> Vec<String> {
+            let mut floats = |values: &[f32]| -> Vec<f32> {
                 let mut part = |given: &f32| if zero { tests.next().expect("one for each part") } else { *given };
-                values.iter().map(|given| f64::from(part(given)).to_string()).collect()
+                values.iter().map(&mut part).collect()
             };
-            let text = match value {
-                InputValue::Float(values) if values.len() == 1 => floats(values).concat(),
-                InputValue::Float(values) => format!("vector.create({})", floats(values).join(", ")),
-                InputValue::Array(values) => format!("{{ {} }}", floats(values).join(", ")),
-                InputValue::Uint(0) => "1".into(),
-                InputValue::Uint(value) => value.to_string(),
+            let value = match value {
+                InputValue::Float(values) => InputValue::Float(floats(values)),
+                InputValue::Array(values) => InputValue::Array(floats(values)),
+                InputValue::Uint(value) => InputValue::Uint((*value).max(1)),
             };
-            writeln!(script, "inputs.{name} = {text}")?;
+            writeln!(script, "inputs.{name} = {}", luau(&value))?;
         }
         Ok(script)
+    }
+
+    /// A script that writes exactly `frames`' inputs.
+    fn replay(frames: &[Values]) -> Result<String> {
+        let mut script = String::from("local frames = {\n");
+        for values in frames {
+            let fields: Vec<String> = values.iter().map(|(name, value)| format!("{name} = {}", luau(value))).collect();
+            writeln!(script, "    {{ {} }},", fields.join(", "))?;
+        }
+        script.push_str("}\nscript.on_frame(function(frame)\n    local now = frames[frame.index + 1]\n");
+        for name in frames.iter().flat_map(Values::keys).collect::<BTreeSet<_>>() {
+            writeln!(script, "    inputs.{name} = now.{name}")?;
+        }
+        script.push_str("end)\n");
+        Ok(script)
+    }
+
+    /// Every digit of each float, so Luau reads back the same bits.
+    fn luau(value: &InputValue) -> String {
+        let list = |values: &[f32]| values.iter().map(|value| f64::from(*value).to_string()).collect::<Vec<_>>().join(", ");
+        match value {
+            InputValue::Float(values) if values.len() == 1 => list(values),
+            InputValue::Float(values) => format!("vector.create({})", list(values)),
+            InputValue::Array(values) => format!("{{ {} }}", list(values)),
+            InputValue::Uint(value) => value.to_string(),
+        }
     }
 }

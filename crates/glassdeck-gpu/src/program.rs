@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use glassdeck_luau::Print;
 use glassdeck_luau::messages::Sent;
 use glassdeck_package::{Canvas, CanvasFiles, RenderTarget, TargetFormat};
@@ -29,6 +29,21 @@ const PANEL: (f32, f32) = (1920.0, 1080.0);
 pub fn render_size(scale: f32) -> (u32, u32) {
     let side = |panel: f32| (((panel * scale) / 2.0).round() as u32 * 2).max(2);
     (side(PANEL.0), side(PANEL.1))
+}
+
+/// `values` as our own Mali driver takes them: 32-bit words in the canvas's order, with no gaps.
+pub fn input_words(canvas: &Canvas, values: &BTreeMap<String, InputValue>) -> Result<Vec<u32>> {
+    let mut words = Vec::new();
+    for field in &canvas.inputs {
+        let start = words.len();
+        match values.get(&field.name).with_context(|| format!("no value for {}", field.name))? {
+            InputValue::Float(values) | InputValue::Array(values) => words.extend(values.iter().map(|value| value.to_bits())),
+            InputValue::Uint(value) => words.push(*value),
+        }
+        let count = words.len() - start;
+        ensure!(count == field.kind.words() as usize, "{} is {count} words, not {}", field.name, field.kind.words());
+    }
+    Ok(words)
 }
 
 /// One linked shader, a pass's or the canvas's.
