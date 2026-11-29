@@ -1,5 +1,5 @@
 #!/bin/sh
-# Has the receiver try our own GPU driver once: it deletes the marker before it uses the driver, so
+# Has the receiver try our own GPU driver once, for widgets, and for canvases if it knows how: it deletes the marker before it uses the driver, so
 # any later start goes back to the usual one, and so does a reboot, which clears /run.
 # Always exits 0 so opkg never records a failed install.
 MARKER=/run/glassdeck-try-mali

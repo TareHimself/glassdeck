@@ -107,6 +107,32 @@ pub enum WidgetDriver {
     Mali,
 }
 
+/// Which driver glassdeck-gpu draws canvases with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanvasDriver {
+    /// ARM's
+    Gl,
+    /// Our own, or ARM's if ours can't or fails
+    Mali,
+}
+
+impl CanvasDriver {
+    /// The driver to start a canvas again with if it stops by itself with this one, as a crash also
+    /// stops the code that would let ARM's take over. `None` if nothing is left to try.
+    pub fn after_it_stops(self) -> Option<Self> {
+        match self {
+            Self::Mali => Some(Self::Gl),
+            Self::Gl => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Drivers {
+    pub widgets: WidgetDriver,
+    pub canvases: CanvasDriver,
+}
+
 /// How the panel is mounted. Flux's keyboard has it upside down (its Weston config says
 /// `transform=rotate-180`), so the display controller turns every plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -149,7 +175,8 @@ fn run() -> Result<()> {
     let font = load_font(cli.font.as_deref())?;
     let variant = Variant::from(cli.layout);
     let labels = (!cli.no_labels).then(|| Labels { font: font.clone(), variant, keymap: keymap(cli.keymap.as_deref(), variant) });
-    let compositor = Compositor::open(labels.clone(), cli.panel_rotation, platform::widget_driver(cli.widget_driver, &cli.state))?;
+    let drivers = platform::drivers(cli.widget_driver, &cli.state);
+    let compositor = Compositor::open(labels.clone(), cli.panel_rotation, drivers.widgets)?;
     if cli.panel_rotation == PanelRotation::Turned180 {
         platform::turn_decoded_video()?;
     }
@@ -174,7 +201,7 @@ fn run() -> Result<()> {
     }
 
     let mailbox = Arc::new(Mailbox::new(compositor.doorbell()));
-    let director = Director::start(cli.packages, cli.state, compositor.registrar(), Arc::clone(&mailbox), Arc::clone(&upstream))?;
+    let director = Director::start(cli.packages, cli.state, drivers.canvases, compositor.registrar(), Arc::clone(&mailbox), Arc::clone(&upstream))?;
     let producer = Arc::clone(&mailbox);
     thread::Builder::new().name("receive".into()).spawn(move || accept_loop(listener, &producer, &director, &widgets, &folders, &upstream))?;
     compose_loop(&mailbox, &changes, compositor)
@@ -406,4 +433,15 @@ fn compose_loop(mailbox: &Mailbox, changes: &Changes, mut compositor: Compositor
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_canvas_is_started_again_once_at_most() {
+        assert_eq!(CanvasDriver::Mali.after_it_stops(), Some(CanvasDriver::Gl));
+        assert_eq!(CanvasDriver::Gl.after_it_stops(), None);
+    }
 }

@@ -41,9 +41,14 @@ On Windows only `--snapshot` works, through the same shaders and script, so host
 - `CanvasState` has a canvas's script, clock and inputs, and works out which frames need drawing. It reads each GL shader's text for uses of the clock. If it isn't sure, it counts as using it, so a frame that changed is never skipped.
 - `GlCanvas` draws with GL: ARM's driver on the keyboard, or WGL on the PC. `CanvasProgram` is a `CanvasState` and a `GlCanvas`.
 - `MaliCanvas` draws with our own driver, from the package's `mali/` code. Each frame's passes are one submission, turned as they're drawn, and it waits for them to finish.
-- `LiveCanvas`, which `glassdeck-gpu` uses on the keyboard, draws with ARM's driver unless `--canvas-driver mali` asks for ours. ARM's also draws if the package has no code, or ours can't use it or start. If ours fails, ARM's draws that frame and every later one, with the same script, clock and inputs. A canvas with feedback starts its history again. Nothing here handles a crash of the whole process.
+- `LiveCanvas`, which `glassdeck-gpu` uses on the keyboard, draws with ARM's driver unless `--canvas-driver mali` asks for ours. ARM's also draws if the package has no code, or ours can't use it or start. If ours fails, ARM's draws that frame and every later one, with the same script, clock and inputs. A canvas with feedback starts its history again. If the whole process crashes, the receiver starts the canvas again with ARM's driver.
 
-**`MaliCanvas` and `LiveCanvas` haven't run on the keyboard yet.** `glassdeck-mali-test` checks them: it draws every canvas from its package, both ways up, and `--takeover` makes our driver fail without a GPU fault.
+`glassdeck-mali-test` checks these off-screen on the keyboard:
+
+- **Pictures:** `MaliCanvas` draws all 12 canvases from their packages. Each comparison with the PC's and ARM's pictures is the same as before. Turned, each one's last frame is exactly the same picture. As before, chrome-silk and liquid-metal are over the limit.
+- **Taking over:** `--takeover` makes our driver fail without a GPU fault, for gradient, tesseract and rain-on-glass, both ways up. From then on, every pixel is the same as if ARM's driver had drawn from the start. ARM's also draws a package with no GPU code. These checks made the live video skip frames, as they share the GPU.
+
+**It hasn't drawn a canvas on the live display yet.**
 
 ## Platform
 

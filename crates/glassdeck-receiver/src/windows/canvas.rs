@@ -25,7 +25,12 @@ use crate::upstream::Upstream;
 pub struct FallbackCanvas(PreviewCanvas);
 
 impl FallbackCanvas {
-    pub fn start(_registrar: Registrar, mailbox: Arc<Mailbox>, stopped: impl FnOnce(anyhow::Error) + Send + 'static) -> Result<Self> {
+    pub fn start(
+        _driver: crate::CanvasDriver,
+        _registrar: Registrar,
+        mailbox: Arc<Mailbox>,
+        stopped: impl FnOnce(anyhow::Error) + Send + 'static,
+    ) -> Result<Self> {
         PreviewCanvas::start("built-in canvas", glassdeck_gpu::built_in()?, mailbox, None, stopped).map(Self)
     }
 
@@ -40,6 +45,7 @@ pub struct CanvasBackground(PreviewCanvas);
 impl CanvasBackground {
     pub fn start(
         background: &Path,
+        _driver: crate::CanvasDriver,
         _registrar: Registrar,
         mailbox: Arc<Mailbox>,
         upstream: Arc<Upstream>,

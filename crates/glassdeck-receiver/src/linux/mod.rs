@@ -18,7 +18,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 
 use crate::driver_crashes::{Crashes, Records};
-use crate::{WidgetDriver, trial, update};
+use crate::{CanvasDriver, Drivers, WidgetDriver, trial, update};
 
 pub use compositor::{Compositor, Registrar};
 pub use doorbell::Doorbell;
@@ -57,17 +57,18 @@ const CRASHES_FILE: &str = "mali-crashes.json";
 /// A receiver that runs this long clears the crashes before it.
 const CRASHES_FORGIVEN_AFTER: Duration = Duration::from_secs(60 * 60);
 
-/// Our own driver if a trial is due, or else `usual`, unless that's ours and it keeps crashing.
-pub fn widget_driver(usual: WidgetDriver, state: &Path) -> WidgetDriver {
+/// Our own driver for widgets and canvases if a trial is due. Otherwise, ARM's draws canvases, and `usual`
+/// draws widgets, unless that's ours and it keeps crashing.
+pub fn drivers(usual: WidgetDriver, state: &Path) -> Drivers {
     let driver = trial::take(Path::new(TRIAL_MARKER), usual).unwrap_or_else(|e| {
         // Trying it anyway could try it again at every start.
         eprintln!("error: not trying our own GPU driver: {e:#}");
         usual
     });
-    match (usual, driver) {
+    let widgets = match (usual, driver) {
         (WidgetDriver::Gl, WidgetDriver::Mali) => {
-            println!("Trying our own GPU driver for widgets until the receiver next starts");
-            driver
+            println!("Trying our own GPU driver for widgets and canvases until the receiver next starts");
+            return Drivers { widgets: WidgetDriver::Mali, canvases: CanvasDriver::Mali };
         }
         (WidgetDriver::Mali, WidgetDriver::Mali) => unless_it_keeps_crashing(state).unwrap_or_else(|e| {
             // Without a record, it could crash at every start.
@@ -75,7 +76,8 @@ pub fn widget_driver(usual: WidgetDriver, state: &Path) -> WidgetDriver {
             WidgetDriver::Gl
         }),
         (_, WidgetDriver::Gl) => driver,
-    }
+    };
+    Drivers { widgets, canvases: CanvasDriver::Gl }
 }
 
 fn unless_it_keeps_crashing(state: &Path) -> Result<WidgetDriver> {

@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 
 use super::compositor::Registrar;
 use super::renderer::RendererProcess;
-use crate::PanelRotation;
+use crate::{CanvasDriver, PanelRotation};
 use crate::mailbox::Mailbox;
 use crate::upstream::Upstream;
 
@@ -22,12 +22,25 @@ fn rotation_arg(registrar: &Registrar) -> String {
     format!("--panel-rotation={degrees}")
 }
 
+fn driver_arg(driver: CanvasDriver) -> String {
+    let driver = match driver {
+        CanvasDriver::Gl => "gl",
+        CanvasDriver::Mali => "mali",
+    };
+    format!("--canvas-driver={driver}")
+}
+
 pub struct FallbackCanvas(RendererProcess);
 
 impl FallbackCanvas {
-    pub fn start(registrar: Registrar, mailbox: Arc<Mailbox>, stopped: impl FnOnce(anyhow::Error) + Send + 'static) -> Result<Self> {
+    pub fn start(
+        driver: CanvasDriver,
+        registrar: Registrar,
+        mailbox: Arc<Mailbox>,
+        stopped: impl FnOnce(anyhow::Error) + Send + 'static,
+    ) -> Result<Self> {
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
-        let args = [rotation_arg(&registrar)];
+        let args = [driver_arg(driver), rotation_arg(&registrar)];
         RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, mailbox, None, stopped).map(Self)
     }
 
@@ -42,6 +55,7 @@ pub struct CanvasBackground(RendererProcess);
 impl CanvasBackground {
     pub fn start(
         background: &Path,
+        driver: CanvasDriver,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         upstream: Arc<Upstream>,
@@ -49,7 +63,7 @@ impl CanvasBackground {
     ) -> Result<Self> {
         println!("Local background {}: canvas", background.display());
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
-        let args = [format!("--canvas={}", background.display()), rotation_arg(&registrar)];
+        let args = [format!("--canvas={}", background.display()), driver_arg(driver), rotation_arg(&registrar)];
         RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, mailbox, Some(upstream), stopped).map(Self)
     }
 
