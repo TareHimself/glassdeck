@@ -35,6 +35,8 @@ The two libraries are plain C exports, loaded at run time with `libloading`. Eac
 
 Each wrapper is a CMake project (`CMakeLists.txt`, `CMakePresets.json`) built by its `silopkg.py`, with `cmake@4.3` as a tool.
 
+`glassdeck-shaderc` is separate: silo doesn't build it. It's a developer-only Docker tool that compiles our own shaders for the keyboard's GPU; see [its README](glassdeck-shaderc/README.md).
+
 ## Recipes
 
 `recipes/` holds the dependencies, found through the `glassdeck` registry in `silo.config.toml`:

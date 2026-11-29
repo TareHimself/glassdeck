@@ -1,0 +1,20 @@
+Keep Bifrost texture operations that can have a dynamic index where they are.
+
+GCM pins a nir_tex whose texture or sampler index isn't uniform, but by the time it runs on
+Bifrost, pan_nir_lower_tex has turned them into texc1_pan and texc2_pan, which it moves freely.
+It moves them out of the loop nir_lower_non_uniform_access made, where each thread has a
+different index again.
+
+--- a/src/compiler/nir/nir_opt_gcm.c
++++ b/src/compiler/nir/nir_opt_gcm.c
+@@ -301,7 +301,9 @@
+ {
+    nir_instr *instr = &intrin->instr;
+
+-   if (!nir_intrinsic_can_reorder(intrin)) {
++   if (!nir_intrinsic_can_reorder(intrin) ||
++       intrin->intrinsic == nir_intrinsic_texc1_pan ||
++       intrin->intrinsic == nir_intrinsic_texc2_pan) {
+       instr->pass_flags = GCM_INSTR_PINNED;
+       return;
+    }

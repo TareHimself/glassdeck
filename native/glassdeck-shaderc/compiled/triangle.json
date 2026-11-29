@@ -1,0 +1,40 @@
+{
+  "gpu_id": 1946292224,
+  "root_bytes": 24,
+  "viewport_offset": 24,
+  "varying_stride": 16,
+  "vertex": {
+    "code_bytes": 912,
+    "work_registers": 32, "preload": [58, 59, 61],
+    "push_uniforms": 6,
+    "textures": {"count": 0, "dynamic": false},
+    "samplers": {"count": 0, "dynamic": false},
+    "tls_bytes": 0,
+    "contains_barrier": false,
+    "varyings": [
+      {"buffer": "position"},
+      {"buffer": "general", "location": 0, "offset": 0, "type": "f32", "components": 4}
+    ],
+    "varying_shader": {"offset": 368, "work_registers": 32, "preload": [61, 62]}
+  },
+  "fragment": {
+    "code_bytes": 160,
+    "work_registers": 32, "preload": [0, 1, 2, 3, 60],
+    "push_uniforms": 3,
+    "textures": {"count": 0, "dynamic": false},
+    "samplers": {"count": 0, "dynamic": false},
+    "tls_bytes": 0,
+    "contains_barrier": false,
+    "varyings": [
+      {"buffer": "general", "location": 0, "offset": 0, "type": "f32", "components": 4}
+    ],
+    "colour_type": "f32",
+    "can_discard": false,
+    "can_forward_kill": true,
+    "early_fragment_tests": false,
+    "flat_shading": false,
+    "wait_6": true,
+    "wait_7": false,
+    "messages": [{"kind": "ld_var", "varying": 0, "type": "f32", "components": 4}, null]
+  }
+}
