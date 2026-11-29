@@ -7,9 +7,10 @@ use anyhow::{Context, Result, ensure};
 use glassdeck_mali::abi::CoreReq;
 use glassdeck_mali::draw::{self, DrawJob, POSITION_STRIDE, Triangles};
 use glassdeck_mali::framebuffer::{self, Area, Image};
+use glassdeck_mali::pipeline::{self, Blending};
 use glassdeck_mali::program::Program;
 use glassdeck_mali::job::{self, Job};
-use glassdeck_mali::{Code, Frame, GpuPtr, Kbase, Memory, Work, pipeline, tiler};
+use glassdeck_mali::{Code, Frame, GpuPtr, Kbase, Memory, Work, tiler};
 
 use crate::checks::{self, HEIGHT, ROWS, STRIDE, UNTOUCHED, WIDTH};
 
@@ -20,6 +21,7 @@ const GAP_PAGES: usize = 1;
 const FRAME_PAGES: usize = 4;
 const LINKED_FRAMES: u8 = 40;
 const FIRST_LINKED_ATOM: u8 = 20;
+const BLENDED_ATOM: u8 = 150;
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
@@ -55,6 +57,7 @@ pub fn run(gpu: &Kbase) -> Result<()> {
     let bytes = (STRIDE * ROWS) as usize;
     let mut painter = Painter {
         gpu,
+        blending: Blending::Opaque,
         program,
         code,
         heap: gpu.alloc(HEAP_PAGES + GAP_PAGES)?,
@@ -92,25 +95,13 @@ pub fn run(gpu: &Kbase) -> Result<()> {
         .context("blending a triangle's corner colours")?;
     println!("milestone 3, colours across a triangle: PASS");
 
-    let ([left, top], [right, bottom]) = ([33, 17], [150, 101]);
-    let rectangle = [
-        [left, top],
-        [right, top],
-        [left, bottom],
-        [left, bottom],
-        [right, top],
-        [right, bottom],
-    ];
-    painter.draw(&rectangle.map(|at| Corner { at, colour: WHITE }), tint, 11)?;
+    let rectangle = Rectangle { min: [33, 17], max: [150, 101], colour: WHITE };
+    painter.draw(&rectangle.corners(), tint, 11)?;
     let colour = [51.0, 204.0, 153.0, 255.0];
     painter
-        .check(|[x, y]| {
-            let inside = (left as f32..right as f32).contains(&x)
-                && (top as f32..bottom as f32).contains(&y);
-            match inside {
-                true => Expected::Drawn { colour, tolerance: 0.5 },
-                false => Expected::Background,
-            }
+        .check(|centre| match rectangle.covers(centre) {
+            true => Expected::Drawn { colour, tolerance: 0.5 },
+            false => Expected::Background,
         })
         .context("drawing two triangles as a rectangle")?;
     println!("milestone 3, two triangles with no gap: PASS");
@@ -135,11 +126,72 @@ pub fn run(gpu: &Kbase) -> Result<()> {
     }
     println!("{LINKED_FRAMES} linked frames, with their checks, took {:?}", started.elapsed());
     println!("milestone 4, linked jobs: PASS");
+
+    painter.blending = Blending::Premultiplied;
+    let corners: Vec<Corner> = BLENDED.iter().flat_map(Rectangle::corners).collect();
+    painter
+        .draw_linked(&corners, WHITE, BLENDED_ATOM, |centre| {
+            let covering = BLENDED.iter().filter(|rectangle| rectangle.covers(centre));
+            match covering.clone().next() {
+                None => Expected::Background,
+                Some(_) => Expected::Drawn {
+                    colour: covering.fold(BACKGROUND.map(f32::from), Rectangle::over),
+                    tolerance: 1.0,
+                },
+            }
+        })
+        .context("blending rectangles")?;
+    println!("milestone 4, blending: PASS");
     Ok(())
+}
+
+struct Rectangle {
+    min: [i32; 2],
+    max: [i32; 2],
+    /// Premultiplied
+    colour: [f32; 4],
+}
+
+/// Overlapping, and drawn in this order in one draw.
+const BLENDED: [Rectangle; 5] = [
+    Rectangle { min: [20, 10], max: [120, 80], colour: [0.5, 0.25, 0.0, 0.5] },
+    Rectangle { min: [70, 40], max: [180, 110], colour: [0.0, 0.2, 0.6, 0.75] },
+    // Opaque, then one that only adds light, then one that does nothing
+    Rectangle { min: [90, 30], max: [130, 100], colour: [1.0, 0.8, 0.2, 1.0] },
+    Rectangle { min: [10, 60], max: [110, 90], colour: [0.2, 0.0, 0.1, 0.0] },
+    Rectangle { min: [5, 5], max: [190, 115], colour: [0.0; 4] },
+];
+
+impl Rectangle {
+    fn corners(&self) -> [Corner; 6] {
+        let ([left, top], [right, bottom]) = (self.min, self.max);
+        [
+            [left, top],
+            [right, top],
+            [left, bottom],
+            [left, bottom],
+            [right, top],
+            [right, bottom],
+        ]
+        .map(|at| Corner { at, colour: self.colour })
+    }
+
+    fn covers(&self, point: [f32; 2]) -> bool {
+        (0..2).all(|i| (self.min[i] as f32..self.max[i] as f32).contains(&point[i]))
+    }
+
+    /// It over `below`, whose channels are from 0 to 255, rounded as the target stores it.
+    fn over(below: [f32; 4], rectangle: &Self) -> [f32; 4] {
+        let [.., alpha] = rectangle.colour;
+        std::array::from_fn(|i| {
+            (rectangle.colour[i] * 255.0 + below[i] * (1.0 - alpha)).min(255.0).round()
+        })
+    }
 }
 
 struct Painter<'a> {
     gpu: &'a Kbase,
+    blending: Blending,
     program: Program,
     code: Code<'a, 2>,
     heap: Memory<'a>,
@@ -207,7 +259,7 @@ impl Painter<'_> {
         for offset in (0..(STRIDE * ROWS) as usize).step_by(4) {
             self.pixels.write_u32s(offset, &[UNTOUCHED]);
         }
-        let Self { gpu, program, frame, .. } = self;
+        let Self { gpu, blending, program, frame, .. } = self;
         let image = Image::rgba8(self.pixels.gpu_address(0), WIDTH, HEIGHT, STRIDE)?;
         let all = Area::all(&image);
         let vertices = corners.len() as u32;
@@ -230,10 +282,11 @@ impl Painter<'_> {
         let varying_buffers = draw::varying_buffers(program, vertices, general, positions)?;
         let vertex_varyings = pipeline::varyings(&program.info.vertex.varyings)?;
         let fragment_varyings = pipeline::varyings(&program.info.fragment.varyings)?;
+        let fragment_state = pipeline::fragment_state(program, *blending, fragment_code)?;
         let triangles = Triangles {
             vertices,
             vertex_state: frame.push(&pipeline::vertex_state(program, vertex_code)?)?,
-            fragment_state: frame.push(&pipeline::fragment_state(program, fragment_code)?)?,
+            fragment_state: frame.push(&fragment_state)?,
             push_uniforms: frame.push_slice(&push_uniforms)?,
             vertex_varyings: frame.push_slice(&vertex_varyings)?,
             fragment_varyings: frame.push_slice(&fragment_varyings)?,

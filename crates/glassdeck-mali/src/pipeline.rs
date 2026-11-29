@@ -1,4 +1,4 @@
-//! Renderer states, filled in as Mesa's `pan_shader_prepare_rsd` and PanVK do, for one opaque RGBA8
+//! Renderer states, filled in as Mesa's `pan_shader_prepare_rsd` and PanVK do, for one RGBA8
 //! target with no depth or stencil.
 
 use anyhow::{Result, bail, ensure};
@@ -45,8 +45,23 @@ pub fn vertex_state(program: &Program, code: u64) -> Result<VertexState> {
     Ok(state.pack()?)
 }
 
+/// How a draw's colours go onto what's already there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blending {
+    /// They replace it.
+    Opaque,
+    /// They go over it, with their colours already multiplied by their alpha.
+    Premultiplied,
+}
+
+impl Blending {
+    fn reads_target(self) -> bool {
+        self == Self::Premultiplied
+    }
+}
+
 /// The fragment shader's state, for code at GPU address `code`.
-pub fn fragment_state(program: &Program, code: u64) -> Result<FragmentState> {
+pub fn fragment_state(program: &Program, blending: Blending, code: u64) -> Result<FragmentState> {
     let fragment = &program.info.fragment;
     let early = match fragment.early_fragment_tests {
         true => PixelKill::ForceEarly,
@@ -60,7 +75,7 @@ pub fn fragment_state(program: &Program, code: u64) -> Result<FragmentState> {
             shader_contains_barrier: fragment.contains_barrier,
             shader_register_allocation: registers(fragment.work_registers),
             shader_modifies_coverage: fragment.can_discard,
-            allow_forward_pixel_to_kill: fragment.can_forward_kill,
+            allow_forward_pixel_to_kill: fragment.can_forward_kill && !blending.reads_target(),
             allow_forward_pixel_to_be_killed: true,
             pixel_kill_operation: early,
             zs_update_operation: early,
@@ -92,7 +107,7 @@ pub fn fragment_state(program: &Program, code: u64) -> Result<FragmentState> {
     let mut words = [0; STATE_WORDS + BLEND_WORDS];
     let (state_words, blend_words) = words.split_at_mut(STATE_WORDS);
     state_words.copy_from_slice(&state.pack()?);
-    blend_words.copy_from_slice(&opaque(fragment.colour_type)?.pack()?);
+    blend_words.copy_from_slice(&blend(blending, fragment.colour_type)?.pack()?);
     Ok(words)
 }
 
@@ -181,25 +196,36 @@ fn message(message: Option<&Message>) -> Result<MessagePreload> {
     })
 }
 
-fn opaque(colour: ValueType) -> Result<Blend> {
+/// Each channel is A + B * C, as Mesa's `pan_blend_to_fixed_function_equation` fills it in.
+fn blend(blending: Blending, colour: ValueType) -> Result<Blend> {
     ensure!(colour == ValueType::F32, "shaders that output {colour:?} aren't supported yet");
-    let replace = BlendFunction {
-        a: Some(BlendOperandA::Src),
-        b: BlendOperandB::Src,
-        c: Some(BlendOperandC::Zero),
-        ..BlendFunction::default()
-    };
     let conversion = InternalConversion {
         register_format: RegisterFileFormat::F32,
         ..InternalConversion::new(rgba(Format::Rgba8Tb))
     };
+    let target = BlendFixedFunction { num_comps: 4, ..BlendFixedFunction::new(conversion) };
+    let source = BlendFunction { a: Some(BlendOperandA::Src), ..BlendFunction::default() };
+    let (function, internal) = match blending {
+        Blending::Opaque => (
+            BlendFunction { b: BlendOperandB::Src, c: Some(BlendOperandC::Zero), ..source },
+            InternalBlend::Opaque(target),
+        ),
+        Blending::Premultiplied => (
+            BlendFunction {
+                b: BlendOperandB::Dest,
+                c: Some(BlendOperandC::SrcAlpha),
+                invert_c: true,
+                ..source
+            },
+            // Not alpha_zero_nop: a colour with no alpha still adds light.
+            InternalBlend::FixedFunction(BlendFixedFunction { alpha_one_store: true, ..target }),
+        ),
+    };
     Ok(Blend {
+        load_destination: blending.reads_target(),
         round_to_fb_precision: true,
-        equation: BlendEquation { rgb: replace, alpha: replace, color_mask: 0b1111 },
-        ..Blend::new(InternalBlend::Opaque(BlendFixedFunction {
-            num_comps: 4,
-            ..BlendFixedFunction::new(conversion)
-        }))
+        equation: BlendEquation { rgb: function, alpha: function, color_mask: 0b1111 },
+        ..Blend::new(internal)
     })
 }
 
@@ -220,7 +246,7 @@ mod tests {
 
     #[test]
     fn the_triangles_fragment_state_is_followed_by_opaque_blending() {
-        let state = fragment_state(&triangle(), 0x7_0000_2000).unwrap();
+        let state = fragment_state(&triangle(), Blending::Opaque, 0x7_0000_2000).unwrap();
         assert_eq!(state[..4], [0x2000, 7, 0, 1 << 16]);
         let weak_early = 2;
         let properties =
@@ -233,6 +259,21 @@ mod tests {
         assert_eq!(state[17] >> 28, 0b1111);
         assert_eq!(state[18], 1 | 3 << 3);
         assert_eq!(state[19], tile_buffer_rgba8 | f32_registers);
+    }
+
+    #[test]
+    fn premultiplied_blending_reads_the_target_and_never_hides_whats_behind() {
+        let state = fragment_state(&triangle(), Blending::Premultiplied, 0x7_0000_2000).unwrap();
+        let allow_forward_pixel_to_kill = 1 << 19;
+        assert_eq!(state[4] & allow_forward_pixel_to_kill, 0);
+
+        let (load_destination, enable, round) = (1, 1 << 9, 1 << 11);
+        assert_eq!(state[16], load_destination | enable | round);
+        let (source, dest, inverted_source_alpha) = (2, 3 << 4, 5 << 8 | 1 << 11);
+        let function = source | dest | inverted_source_alpha;
+        assert_eq!(state[17], function | function << 12 | 0b1111 << 28);
+        let (fixed_function, four_components, alpha_one_store) = (2, 3 << 3, 1 << 6);
+        assert_eq!(state[18], fixed_function | four_components | alpha_one_store);
     }
 
     #[test]
