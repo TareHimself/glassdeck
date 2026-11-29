@@ -28,7 +28,7 @@ This needs Docker, because littlefs is C and needs an Arm C compiler. Output: `f
 
 `glassdeck scanner flash` only runs with a complete backup of the same keyboard. It reads the keyboard's factory calibration before writing anything, and stops if that doesn't match the backup. The calibration can't be remade, so never skip the backup, and keep a copy off this PC.
 
-It also refuses a `.uf2` that isn't ordinary RP2040 firmware, or has any block outside the firmware's part of flash (below 15 MiB). That includes programs that run from RAM, such as `flash_nuke.uf2`. **It can't tell what firmware does once it's running, so only flash firmware you trust.** Copying a `.uf2` onto the RPI-RP2 drive skips all these checks, so don't.
+It also refuses a `.uf2` that isn't ordinary RP2040 firmware, or has any block outside the firmware's part of flash (below 15 MiB). That includes programs that run from RAM, such as `flash_nuke.uf2`. It writes through the same USB connection it checked the calibration on, reading each sector back, instead of copying the file to a drive. **It can't tell what firmware does once it's running, so only flash firmware you trust.** Copying a `.uf2` onto the RPI-RP2 drive skips all these checks, so don't.
 
 ### Once per Windows PC: the boot ROM driver
 
@@ -82,7 +82,7 @@ This puts the backup's whole settings partition back, so the keymap, profiles an
 3. It stops if the keyboard's calibration still loads, whether or not it's the backup's.
 4. It rewrites the sectors that differ, reads the whole partition back, and checks that it matches the backup.
 
-The boot ROM can't say which keyboard it is. If you used a reset button, plug the keyboard back in without pressing it. If its firmware doesn't start (for example, the whole flash was erased), **unplug any other RP2040** and add `--put-firmware-back`. This saves the flash, stops if a calibration still loads, then puts the backup's firmware back and starts it to check the serial. It checks the calibration again before it writes the partition. On another board, this would replace its firmware but not its settings partition, though the firmware may change that when it starts. The saved file has what was there before.
+The boot ROM can't say which keyboard it is, so every command that reboots into it only uses the one on the same USB port, and stops if it isn't there. If you used a reset button, plug the keyboard back in without pressing it. If its firmware doesn't start (for example, the whole flash was erased), **unplug any other RP2040** and add `--put-firmware-back`. This saves the flash, stops if a calibration still loads, then puts the backup's firmware back and starts it to check the serial. It checks the calibration again before it writes the partition. On another board, this would replace its firmware but not its settings partition, though the firmware may change that when it starts. The saved file has what was there before.
 
 ### If something goes wrong
 

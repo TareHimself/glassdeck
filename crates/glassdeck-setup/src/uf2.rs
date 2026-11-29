@@ -1,12 +1,16 @@
 //! Key scanner firmware as a UF2 file. The boot ROM writes each block wherever it says, so a bad
 //! file can overwrite the factory calibration, or run from RAM and erase the whole flash.
 
+use std::collections::BTreeMap;
+
 use anyhow::{Context, Result, ensure};
 
 use crate::flash_image::PARTITION_OFFSET;
-use crate::picoboot::FLASH_BASE;
+use crate::picoboot::{FLASH_BASE, SECTOR};
 
 const BLOCK: usize = 512;
+/// Where a block's data starts.
+const DATA: usize = 32;
 const PAGE: u32 = 256;
 const MAGIC_START: [u32; 2] = [0x0A32_4655, 0x9E5D_5157];
 const MAGIC_END: u32 = 0x0AB1_6F30;
@@ -18,27 +22,42 @@ const FIRMWARE_END: u32 = FLASH_BASE + PARTITION_OFFSET as u32;
 /// A whole RP2040 UF2 that starts at the beginning of flash and only writes below the settings
 /// partition. What the firmware does once it runs can't be checked.
 #[derive(Debug)]
-pub struct FirmwareImage(Vec<u8>);
+pub struct FirmwareImage {
+    /// The 4 KiB sectors it writes, by flash offset. Pages it leaves out are erased, as the boot ROM
+    /// would leave them.
+    sectors: BTreeMap<u32, Vec<u8>>,
+}
 
 impl FirmwareImage {
     pub fn parse(file: Vec<u8>) -> Result<Self> {
         ensure!(!file.is_empty() && file.len().is_multiple_of(BLOCK), "it isn't a UF2 file");
         let count = file.len() / BLOCK;
         let mut next_free = FLASH_BASE;
+        let mut sectors = BTreeMap::new();
         for (index, block) in file.as_chunks::<BLOCK>().0.iter().enumerate() {
-            next_free = check_block(block, index, count, next_free).with_context(|| format!("UF2 block {index} of {count}"))?;
+            let page = check_block(block, index, count, next_free).with_context(|| format!("UF2 block {index} of {count}"))?;
+            next_free = page.at + PAGE;
+            let offset = page.at - FLASH_BASE;
+            let within = (offset % SECTOR) as usize;
+            let sector = sectors.entry(offset - offset % SECTOR).or_insert_with(|| vec![0xFF; SECTOR as usize]);
+            sector[within..within + PAGE as usize].copy_from_slice(page.data);
         }
-        Ok(Self(file))
+        Ok(Self { sectors })
     }
 
-    pub fn bytes(&self) -> &[u8] {
-        &self.0
+    pub fn sectors(&self) -> impl ExactSizeIterator<Item = (u32, &[u8])> {
+        self.sectors.iter().map(|(&at, data)| (at, data.as_slice()))
     }
 }
 
-/// Checks one block, and returns where the page it writes ends. Pages must be in order, and the
-/// first must be at the start of flash.
-fn check_block(block: &[u8], index: usize, count: usize, next_free: u32) -> Result<u32> {
+struct Page<'a> {
+    at: u32,
+    data: &'a [u8],
+}
+
+/// Checks one block, and returns the page it writes. Pages must be in order, and the first must be
+/// at the start of flash.
+fn check_block(block: &[u8], index: usize, count: usize, next_free: u32) -> Result<Page<'_>> {
     let word = |at: usize| u32::from_le_bytes(block[at..at + 4].try_into().expect("four bytes"));
     ensure!([word(0), word(4)] == MAGIC_START && word(BLOCK - 4) == MAGIC_END, "it isn't a UF2 block");
     ensure!(
@@ -62,7 +81,7 @@ fn check_block(block: &[u8], index: usize, count: usize, next_free: u32) -> Resu
     );
     ensure!(at >= next_free, "it writes to {at:#x}, which is out of order or written twice");
     ensure!(index > 0 || at == FLASH_BASE, "the firmware starts at {at:#x}, not at the start of flash");
-    Ok(at + PAGE)
+    Ok(Page { at, data: &block[DATA..DATA + PAGE as usize] })
 }
 
 #[cfg(test)]
@@ -78,6 +97,7 @@ mod tests {
             for (word, value) in header.into_iter().enumerate() {
                 block[word * 4..word * 4 + 4].copy_from_slice(&value.to_le_bytes());
             }
+            block[DATA..DATA + PAGE as usize].fill(index as u8 + 1);
             block[BLOCK - 4..].copy_from_slice(&MAGIC_END.to_le_bytes());
             file.extend_from_slice(&block);
         }
@@ -90,8 +110,12 @@ mod tests {
 
     #[test]
     fn firmware_up_to_the_settings_partition_is_accepted() {
-        let file = uf2(&[FLASH_BASE, FLASH_BASE + PAGE, FIRMWARE_END - PAGE]);
-        assert_eq!(FirmwareImage::parse(file.clone()).unwrap().bytes(), file);
+        let image = FirmwareImage::parse(uf2(&[FLASH_BASE, FLASH_BASE + 2 * PAGE, FIRMWARE_END - PAGE])).unwrap();
+        let page = |byte: u8, count: usize| vec![byte; count * PAGE as usize];
+        let first = [page(1, 1), page(0xFF, 1), page(2, 1), page(0xFF, 13)].concat();
+        let last = [page(0xFF, 15), page(3, 1)].concat();
+        let sectors: Vec<_> = image.sectors().collect();
+        assert_eq!(sectors, [(0, first.as_slice()), (PARTITION_OFFSET as u32 - SECTOR, last.as_slice())]);
     }
 
     #[test]

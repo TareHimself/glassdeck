@@ -25,7 +25,7 @@ use crate::flash_image::{
     self, CALIBRATION_FACTORS, CALIBRATION_INFO, FactoryCalibration, PARTITION_LEN,
     PARTITION_OFFSET,
 };
-use crate::picoboot::{self, BootRom, FLASH_SIZE, SECTOR};
+use crate::picoboot::{self, BootRom, FLASH_SIZE, Port, SECTOR};
 use crate::uf2::FirmwareImage;
 use crate::usb_command::{self, Pipe};
 use crate::{Note, Notes, said};
@@ -45,6 +45,7 @@ struct UsbPipe {
     input: nusb::Endpoint<Bulk, In>,
     /// The USB serial number, if the firmware reports one.
     serial: Option<String>,
+    port: Port,
 }
 
 /// Key scanners running their firmware on USB.
@@ -70,6 +71,7 @@ impl UsbPipe {
             n => bail!("{n} key scanners are plugged in; unplug all but one"),
         };
         let serial = info.serial_number().map(str::to_owned);
+        let port = Port::of(&info)?;
         let device = info.open().wait().context("opening the key scanner")?;
         let interface = device.claim_interface(INTERFACE_COMMANDS).wait().context(
             "claiming the command interface; on Windows it must be bound to WinUSB (the firmware asks for that itself)",
@@ -78,6 +80,7 @@ impl UsbPipe {
             out: interface.endpoint::<Bulk, Out>(EP_COMMANDS_OUT)?,
             input: interface.endpoint::<Bulk, In>(EP_COMMANDS_IN)?,
             serial,
+            port,
         })
     }
 }
@@ -438,7 +441,7 @@ fn read_flash(rom: &mut BootRom, offset: u32, len: u32, notes: Notes) -> Result<
 /// key scanner into its firmware. Returns what the backup records.
 pub fn backup(dir: &Path, notes: Notes) -> Result<String> {
     let mut pipe = UsbPipe::open()?;
-    if picoboot::count() > 0 {
+    if !picoboot::ports()?.is_empty() {
         bail!(
             "an RP2040 is already in its boot ROM; unplug it so the backup can't read the wrong board"
         );
@@ -454,9 +457,7 @@ pub fn backup(dir: &Path, notes: Notes) -> Result<String> {
         notes,
     )?;
 
-    enter_bootloader(&mut pipe, notes)?;
-    drop(pipe);
-    let mut rom = wait_for_boot_rom()?;
+    let mut rom = reboot_to_boot_rom(pipe, notes)?;
     let flash = read_flash(&mut rom, 0, FLASH_SIZE, notes)?;
     let cal = flash_image::factory_calibration(partition(&flash))
         .context("the flash dump's factory calibration")?;
@@ -493,10 +494,10 @@ fn enter_bootloader(pipe: &mut impl Pipe, notes: Notes) -> Result<()> {
     }
 }
 
-fn wait_for<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> Result<T> {
+fn wait_for<T>(what: &str, mut ready: impl FnMut() -> Result<Option<T>>) -> Result<T> {
     let start = Instant::now();
     while start.elapsed() < BOOT_ROM_WAIT {
-        if let Some(t) = ready() {
+        if let Some(t) = ready()? {
             return Ok(t);
         }
         sleep(Duration::from_millis(250));
@@ -504,18 +505,33 @@ fn wait_for<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> Result<T> {
     bail!("{what} didn't appear within {BOOT_ROM_WAIT:?}")
 }
 
-fn wait_for_boot_rom() -> Result<BootRom> {
-    wait_for("the RP2040 boot ROM", || {
-        (picoboot::count() > 0).then_some(())
+/// Waits for the firmware to answer. It can't be opened until Windows has set it up.
+fn wait_for_firmware(what: &str) -> Result<UsbPipe> {
+    wait_for(what, || Ok(UsbPipe::open().ok()))
+}
+
+/// Opens the boot ROM on `port` once it's there. A boot ROM on any other port is never opened.
+fn wait_for_boot_rom(port: &Port) -> Result<BootRom> {
+    wait_for("the RP2040 boot ROM on the keyboard's USB port", || {
+        Ok(picoboot::ports()?.contains(port).then_some(()))
     })?;
-    open_boot_rom()
+    open_boot_rom(port)
+}
+
+/// Where the RP2040 in its boot ROM is, if there's only one.
+fn only_boot_rom() -> Result<Port> {
+    match picoboot::ports()?.as_slice() {
+        [port] => Ok(port.clone()),
+        [] => bail!("the RP2040 boot ROM isn't on USB"),
+        more => bail!("{} RP2040s are in their boot ROM; unplug all but this keyboard", more.len()),
+    }
 }
 
 /// Windows can take a moment to make a new device openable.
-fn open_boot_rom() -> Result<BootRom> {
+fn open_boot_rom(port: &Port) -> Result<BootRom> {
     let mut last = None;
     for _ in 0..8 {
-        match BootRom::open() {
+        match BootRom::open(port) {
             Ok(rom) => return Ok(rom),
             Err(e) => last = Some(e),
         }
@@ -532,7 +548,7 @@ fn find_drive() -> Option<PathBuf> {
 }
 
 fn wait_for_drive() -> Result<PathBuf> {
-    wait_for("the boot ROM's drive", find_drive)
+    wait_for("the boot ROM's drive", || Ok(find_drive()))
 }
 
 /// Reboots the key scanner into its USB boot ROM and returns the boot ROM's drive.
@@ -543,7 +559,7 @@ pub fn enter_boot_rom(notes: Notes) -> Result<PathBuf> {
 
 /// Leaves the boot ROM and starts the firmware in flash.
 pub fn reboot() -> Result<()> {
-    BootRom::open()?.reboot()
+    BootRom::open(&only_boot_rom()?)?.reboot()
 }
 
 /// Whether the boot ROM's PICOBOOT interface, which backups read the flash through, can be opened.
@@ -557,31 +573,33 @@ pub enum Driver {
 /// is rebooted into its firmware again; when it doesn't, it's left in the boot ROM so a driver
 /// tool can see it.
 pub fn check_driver(notes: Notes) -> Result<Driver> {
-    if picoboot::count() == 0 {
-        enter_bootloader(&mut UsbPipe::open()?, notes)?;
-        wait_for("the RP2040 boot ROM", || {
-            (picoboot::count() > 0).then_some(())
-        })?;
-    }
-    match open_boot_rom() {
+    let rom = if picoboot::ports()?.is_empty() {
+        let mut pipe = UsbPipe::open()?;
+        enter_bootloader(&mut pipe, notes)?;
+        wait_for_boot_rom(&pipe.port)
+    } else {
+        open_boot_rom(&only_boot_rom()?)
+    };
+    match rom {
         Ok(rom) => {
             rom.reboot().context("rebooting into the firmware")?;
-            wait_for("the key scanner's firmware", || UsbPipe::open().ok())?;
+            wait_for_firmware("the key scanner's firmware")?;
             Ok(Driver::Ready)
         }
-        Err(_) => Ok(Driver::Missing),
+        Err(_) if picoboot::ports()?.len() == 1 => Ok(Driver::Missing),
+        Err(e) => Err(e),
     }
 }
 
 /// Whether a key scanner is waiting in its boot ROM instead of running its firmware.
 pub fn in_boot_rom() -> bool {
-    UsbPipe::open().is_err() && picoboot::count() == 1
+    UsbPipe::open().is_err() && only_boot_rom().is_ok()
 }
 
 /// Leaves the boot ROM and waits for the firmware to answer.
 pub fn leave_boot_rom() -> Result<()> {
-    open_boot_rom()?.reboot()?;
-    wait_for("the key scanner's firmware", || UsbPipe::open().ok())?;
+    open_boot_rom(&only_boot_rom()?)?.reboot()?;
+    wait_for_firmware("the key scanner's firmware")?;
     Ok(())
 }
 
@@ -589,8 +607,9 @@ pub fn leave_boot_rom() -> Result<()> {
 /// boot ROM (as after three crashes in a row) is taken to be this keyboard; the calibration
 /// check that follows proves it or stops.
 fn into_boot_rom(backup: &Backup, allow_boot_rom: bool, notes: Notes) -> Result<BootRom> {
-    match (UsbPipe::open(), picoboot::count()) {
-        (Ok(mut pipe), 0) => {
+    match (key_scanners()?, picoboot::ports()?.as_slice()) {
+        (1, []) => {
+            let pipe = UsbPipe::open()?;
             if let (Some(now), Some(then)) = (&pipe.serial, &backup.manifest.usb_serial)
                 && now != then
             {
@@ -598,16 +617,19 @@ fn into_boot_rom(backup: &Backup, allow_boot_rom: bool, notes: Notes) -> Result<
                     "this keyboard's USB serial is {now}, the backup's is {then}; back up this keyboard first"
                 );
             }
-            enter_bootloader(&mut pipe, notes)?;
+            reboot_to_boot_rom(pipe, notes)
         }
-        (Err(_), 1) if allow_boot_rom => said(notes, "the key scanner is already in its boot ROM"),
-        (Err(e), 0) => return Err(e),
+        (0, [port]) if allow_boot_rom => {
+            said(notes, "the key scanner is already in its boot ROM");
+            open_boot_rom(port)
+        }
+        (0, []) => bail!("no key scanner on USB; is the keyboard plugged in?"),
+        (2.., []) => bail!("more than one key scanner is plugged in; unplug all but one"),
         _ => bail!(
             "an RP2040 is already in its boot ROM; unplug it (or, if it's this keyboard, replug it \
              so it starts its firmware) so this can't write the wrong board"
         ),
     }
-    wait_for_boot_rom()
 }
 
 /// A keyboard's factory calibration, compared with a backup's.
@@ -687,37 +709,23 @@ fn check_same_keyboard(
 }
 
 /// Flashes a .uf2 firmware that only writes to the firmware's part of flash, and only onto the
-/// keyboard `backup` is of.
+/// keyboard `backup` is of. It's written through the boot ROM connection that was checked, as its
+/// drive could be another board's.
 pub fn flash(uf2: &Path, backup: &Backup, notes: Notes) -> Result<()> {
     let image = fs::read(uf2).with_context(|| format!("reading {}", uf2.display()))?;
     let image = FirmwareImage::parse(image)
         .with_context(|| format!("{} can't be flashed; nothing was written", uf2.display()))?;
-    if find_drive().is_some() {
-        bail!("an RP2040 boot drive is already mounted; unplug that board so this can't flash it");
-    }
     let rom = into_boot_rom(backup, false, notes)?;
-    let (rom, _) = check_same_keyboard(rom, backup, notes)?;
-    drop(rom);
-
-    let drive = wait_for_drive()?;
-    let target = drive.join(uf2.file_name().context("the .uf2 path has no file name")?);
+    let (mut rom, _) = check_same_keyboard(rom, backup, notes)?;
+    write_sectors(&mut rom, image.sectors(), notes).context(
+        "the firmware is only partly written. Put the backup's back with `glassdeck scanner restore`. If it \
+         can't find the key scanner, plug the keyboard in with its reset button pressed and try again",
+    )?;
+    rom.reboot().context("the firmware is written, but rebooting into it failed")?;
     said(
         notes,
-        format!("copying {} to {}", uf2.display(), target.display()),
+        "done; the key scanner is rebooting into the new firmware",
     );
-    // The boot ROM reboots into the new image as soon as the last block lands, so the copy
-    // can end in an error once the drive vanishes.
-    match fs::write(&target, image.bytes()) {
-        Ok(()) => said(
-            notes,
-            "done; the key scanner is rebooting into the new firmware",
-        ),
-        Err(e) if find_drive().is_none() => said(
-            notes,
-            format!("the drive went away at the end of the copy ({e}); that's the reboot"),
-        ),
-        Err(e) => return Err(e).with_context(|| format!("writing {}", target.display())),
-    }
     Ok(())
 }
 
@@ -733,17 +741,29 @@ fn changed_sectors(wanted: &[u8], current: &[u8], base: usize) -> Vec<usize> {
         .collect()
 }
 
-/// Writes these sectors from the backup, checking each one.
-fn rewrite(rom: &mut BootRom, backup: &Backup, sectors: &[usize], notes: Notes) -> Result<()> {
-    for (i, &at) in sectors.iter().enumerate() {
+/// Writes each 4 KiB sector at its flash offset, reading it back.
+fn write_sectors<'a>(
+    rom: &mut BootRom,
+    sectors: impl ExactSizeIterator<Item = (u32, &'a [u8])>,
+    notes: Notes,
+) -> Result<()> {
+    let count = sectors.len();
+    for (i, (at, data)) in sectors.enumerate() {
         notes(Note::Progress(format!(
-            "rewriting sector {} of {} ({at:#08x})",
-            i + 1,
-            sectors.len()
+            "writing sector {} of {count} ({at:#08x})",
+            i + 1
         )));
-        rom.rewrite_sector(at as u32, &backup.flash[at..at + SECTOR as usize])?;
+        rom.rewrite_sector(at, data)?;
     }
     Ok(())
+}
+
+/// Writes these sectors from the backup.
+fn rewrite(rom: &mut BootRom, backup: &Backup, sectors: &[usize], notes: Notes) -> Result<()> {
+    let from_backup = sectors
+        .iter()
+        .map(|&at| (at as u32, &backup.flash[at..at + SECTOR as usize]));
+    write_sectors(rom, from_backup, notes)
 }
 
 /// Puts the backup's firmware (and with `settings`, its settings partition) back, rewriting
@@ -813,32 +833,32 @@ pub fn restore_calibration(
     if save_current.exists() {
         bail!("{} already exists; nothing was written", save_current.display());
     }
-    let (rom, live, written) = match (key_scanners()?, picoboot::count()) {
-        (1, 0) => {
+    let (rom, live, written) = match (key_scanners()?, picoboot::ports()?.as_slice()) {
+        (1, []) => {
             let pipe = UsbPipe::open()?;
             check_serial(pipe.serial.as_deref(), serial).context(NOTHING_WRITTEN)?;
             let mut rom = reboot_to_boot_rom(pipe, notes)?;
             let flash = save_flash(&mut rom, save_current, notes)?;
             (rom, partition(&flash).to_vec(), NOTHING_WRITTEN)
         }
-        (0, 1) if in_boot_rom == InBootRom::PutFirmwareBack => {
-            let mut rom = open_boot_rom()?;
+        (0, [port]) if in_boot_rom == InBootRom::PutFirmwareBack => {
+            let mut rom = open_boot_rom(port)?;
             let flash = save_flash(&mut rom, save_current, notes)?;
             let refusal = refuse_recovery(&compare_calibration(partition(&flash), &backup.calibration));
             let rom = unless_refused(rom, refusal, NOTHING_WRITTEN)?;
             let saved = || format!("the calibration wasn't written, but the firmware may have been; the flash from before is in {}", save_current.display());
-            let pipe = start_backup_firmware(rom, backup, &flash, notes).with_context(saved)?;
+            let pipe = start_backup_firmware(rom, port, backup, &flash, notes).with_context(saved)?;
             check_serial(pipe.serial.as_deref(), serial).with_context(saved)?;
             let mut rom = reboot_to_boot_rom(pipe, notes).with_context(saved)?;
             let live = read_partition(&mut rom, notes).with_context(saved)?;
             (rom, live, ONLY_FIRMWARE_WRITTEN)
         }
-        (0, 1) => bail!(
+        (0, [_]) => bail!(
             "an RP2040 is in its boot ROM, which can't say which keyboard it is; nothing was written. If it's \
              this keyboard, plug it back in without pressing a reset button and try again. If its firmware \
              doesn't start, unplug any other RP2040 and add --put-firmware-back"
         ),
-        (0, 0) => bail!("no key scanner on USB; is the keyboard plugged in?"),
+        (0, []) => bail!("no key scanner on USB; is the keyboard plugged in?"),
         _ => bail!("more than one RP2040 could be this keyboard; unplug the others. Nothing was written"),
     };
     let refusal = refuse_recovery(&compare_calibration(&live, &backup.calibration));
@@ -864,8 +884,9 @@ pub fn restore_calibration(
 
 fn reboot_to_boot_rom(mut pipe: UsbPipe, notes: Notes) -> Result<BootRom> {
     enter_bootloader(&mut pipe, notes)?;
+    let port = pipe.port.clone();
     drop(pipe);
-    wait_for_boot_rom()
+    wait_for_boot_rom(&port)
 }
 
 fn save_flash(rom: &mut BootRom, path: &Path, notes: Notes) -> Result<Vec<u8>> {
@@ -878,6 +899,7 @@ fn save_flash(rom: &mut BootRom, path: &Path, notes: Notes) -> Result<Vec<u8>> {
 /// isn't written.
 fn start_backup_firmware(
     mut rom: BootRom,
+    port: &Port,
     backup: &Backup,
     flash: &[u8],
     notes: Notes,
@@ -885,9 +907,9 @@ fn start_backup_firmware(
     let sectors = changed_sectors(&backup.flash[..PARTITION_OFFSET], &flash[..PARTITION_OFFSET], 0);
     rewrite(&mut rom, backup, &sectors, notes)?;
     rom.reboot().context("rebooting into the backup's firmware")?;
-    let pipe = wait_for("the backup's firmware", || UsbPipe::open().ok())?;
-    if picoboot::count() > 0 {
-        bail!("another RP2040 is in its boot ROM; unplug it");
+    let pipe = wait_for_firmware("the backup's firmware")?;
+    if pipe.port != *port {
+        bail!("the key scanner that started is on another USB port, so it's another keyboard");
     }
     Ok(pipe)
 }

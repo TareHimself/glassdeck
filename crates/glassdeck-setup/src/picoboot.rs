@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
-use nusb::MaybeFuture;
+use anyhow::{Context, Result, bail, ensure};
+use nusb::{DeviceInfo, MaybeFuture};
 use nusb::descriptors::TransferType;
 use nusb::transfer::{Buffer, Bulk, Direction, In, Out};
 
@@ -37,21 +37,45 @@ pub struct BootRom {
     token: u32,
 }
 
-/// RP2040s in their boot ROM on USB.
-pub fn count() -> usize {
-    nusb::list_devices().wait().map_or(0, |d| {
-        d.filter(|d| d.vendor_id() == BOOT_ROM_VID && d.product_id() == BOOT_ROM_PID)
-            .count()
-    })
+/// A physical USB port. The boot ROM can't say which board it's on, but a board stays on its port
+/// when it reboots into it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Port {
+    bus: String,
+    chain: Vec<u8>,
+}
+
+impl Port {
+    pub fn of(device: &DeviceInfo) -> Result<Self> {
+        let chain = device.port_chain().to_vec();
+        ensure!(!chain.is_empty(), "Windows doesn't say which USB port the board is on");
+        Ok(Self {
+            bus: device.bus_id().to_owned(),
+            chain,
+        })
+    }
+}
+
+fn boot_roms() -> Result<impl Iterator<Item = DeviceInfo>> {
+    let devices = nusb::list_devices().wait().context("listing USB devices")?;
+    Ok(devices.filter(|d| d.vendor_id() == BOOT_ROM_VID && d.product_id() == BOOT_ROM_PID))
+}
+
+/// Where each RP2040 in its boot ROM is.
+pub fn ports() -> Result<Vec<Port>> {
+    boot_roms()?.map(|device| Port::of(&device)).collect()
 }
 
 impl BootRom {
-    pub fn open() -> Result<Self> {
-        let info = nusb::list_devices()
-            .wait()
-            .context("listing USB devices")?
-            .find(|d| d.vendor_id() == BOOT_ROM_VID && d.product_id() == BOOT_ROM_PID)
-            .context("the RP2040 boot ROM isn't on USB")?;
+    /// Opens the RP2040 in its boot ROM on `port`, and no other.
+    pub fn open(port: &Port) -> Result<Self> {
+        let mut found = None;
+        for device in boot_roms()? {
+            if Port::of(&device)? == *port {
+                found = Some(device);
+            }
+        }
+        let info = found.context("the RP2040 boot ROM isn't on the keyboard's USB port")?;
         let device = info.open().wait().context("opening the RP2040 boot ROM")?;
         let interface = device.claim_interface(PICOBOOT_INTERFACE).wait().context(
             "claiming the boot ROM's PICOBOOT interface. On Windows it has no driver until you give it one: \
