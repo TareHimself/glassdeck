@@ -1,4 +1,4 @@
-//! A canvas on the keyboard, drawn with our own driver if it's wanted and can be used, or else with
+//! A canvas or image on the keyboard, drawn with our own driver if it's wanted and can be used, or else with
 //! ARM's, which also takes over if ours fails.
 
 use std::os::fd::AsFd;
@@ -8,7 +8,9 @@ use anyhow::{Context, Result, bail};
 use glassdeck_package::{CanvasFiles, MaliCode, Package};
 
 use crate::gpu::{Gpu, Target};
+use crate::image::{ImageProgram, Picture};
 use crate::mali_canvas::MaliCanvas;
+use crate::mali_image;
 use crate::program::GlCanvas;
 use crate::state::CanvasState;
 use crate::turn::Turn;
@@ -18,6 +20,9 @@ pub enum Wanted {
     Arms,
     Ours,
 }
+
+pub const OURS: &str = "our own driver";
+pub const ARMS: &str = "ARM's driver";
 
 enum Driver {
     Arms { canvas: GlCanvas, turn: Option<Turn> },
@@ -73,8 +78,8 @@ impl LiveCanvas {
 
     pub fn driver(&self) -> &'static str {
         match &self.driver {
-            Some(Driver::Arms { .. }) => "ARM's driver",
-            Some(Driver::Ours(_)) => "our own driver",
+            Some(Driver::Arms { .. }) => ARMS,
+            Some(Driver::Ours(_)) => OURS,
             None => "no driver",
         }
     }
@@ -110,6 +115,27 @@ impl LiveCanvas {
         self.driver = Some(driver);
         Ok(Some(started.elapsed()))
     }
+}
+
+/// Draws `picture` over all of `target`, waits for the GPU, and says which driver drew it. `turned`: the
+/// panel is mounted upside down.
+pub fn draw_image(gpu: &Gpu, picture: &Picture, target: &Target, turned: bool, wanted: Wanted) -> Result<&'static str> {
+    if wanted == Wanted::Ours {
+        match mali_image::draw(picture, (target.dma_buf.as_fd(), target.layout), turned) {
+            Ok(()) => return Ok(OURS),
+            Err(e) => eprintln!("error: our own GPU driver can't draw this image, so ARM's does: {e:#}"),
+        }
+    }
+    let size = (target.layout.width, target.layout.height);
+    let program = ImageProgram::new(&gpu.gl, picture)?;
+    if turned {
+        let turn = Turn::new(&gpu.gl, size)?;
+        program.draw(&gpu.gl, turn.framebuffer(), size);
+        turn.onto(&gpu.gl, target.framebuffer);
+    } else {
+        program.draw(&gpu.gl, target.framebuffer, size);
+    }
+    Ok(ARMS)
 }
 
 fn fail() -> Result<&'static mut MaliCanvas> {

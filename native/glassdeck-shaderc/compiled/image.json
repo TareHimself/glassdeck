@@ -1,0 +1,37 @@
+{
+  "gpu_id": 1946292224,
+  "root_bytes": 16,
+  "viewport_offset": 16,
+  "varying_stride": 0,
+  "vertex": {
+    "code_bytes": 192,
+    "work_registers": 32, "preload": [58, 59, 61],
+    "push_uniforms": 5,
+    "textures": {"count": 0, "dynamic": false},
+    "samplers": {"count": 0, "dynamic": false},
+    "tls_bytes": 0,
+    "contains_barrier": false,
+    "varyings": [
+      {"buffer": "position"}
+    ],
+    "varying_shader": null
+  },
+  "fragment": {
+    "code_bytes": 352,
+    "work_registers": 32, "preload": [59, 60],
+    "push_uniforms": 2,
+    "textures": {"count": 1, "dynamic": false},
+    "samplers": {"count": 1, "dynamic": false},
+    "tls_bytes": 0,
+    "contains_barrier": true,
+    "varyings": [],
+    "colour_type": "f32",
+    "can_discard": false,
+    "can_forward_kill": true,
+    "early_fragment_tests": false,
+    "flat_shading": false,
+    "wait_6": false,
+    "wait_7": false,
+    "messages": [null, null]
+  }
+}

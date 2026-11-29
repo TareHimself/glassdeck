@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use glassdeck_gpu::gpu::Gpu;
-use glassdeck_gpu::live::Wanted;
+use glassdeck_gpu::live::{ARMS, OURS, Wanted};
 use glassdeck_package::Package;
 
 use crate::canvases::FOLDER;
-use crate::takeover::{ARMS, BUFFERS, FRAME_SECONDS, OURS, START, open};
+use crate::takeover::{BUFFERS, FRAME_SECONDS, START, open};
 
 /// Not timed: the first frames compile shaders and fill caches.
 const WARM_UP: usize = 3;

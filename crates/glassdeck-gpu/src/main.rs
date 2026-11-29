@@ -25,17 +25,17 @@ struct Cli {
     /// Draw one frame at 10 s and write it here as raw RGBA, to compare canvases
     #[arg(long)]
     snapshot: Option<std::path::PathBuf>,
-    /// Which driver draws a canvas on the keyboard's GPU
-    #[arg(long, value_enum, default_value_t = CanvasDriver::Gl)]
-    canvas_driver: CanvasDriver,
+    /// Which driver draws a canvas or image on the keyboard's GPU
+    #[arg(long, value_enum, default_value_t = Driver::Gl)]
+    driver: Driver,
     /// How the panel is mounted; on Flux's keyboard it's turned, and the video plane can't turn
     #[arg(long, value_enum, default_value_t = PanelRotation::Upright)]
     panel_rotation: PanelRotation,
 }
 
-/// Which driver draws a canvas on the keyboard's GPU.
+/// Which driver draws a canvas or image on the keyboard's GPU.
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-enum CanvasDriver {
+enum Driver {
     /// ARM's
     Gl,
     /// Our own, or ARM's if ours can't or fails
@@ -98,11 +98,11 @@ mod linux {
     use glassdeck_package::{Content, Kind, Package};
     use glassdeck_proto::compositor::FromCompositor;
 
-    use super::{CanvasDriver, Cli, PanelRotation};
+    use super::{Cli, Driver, PanelRotation};
     use crate::compositor::{Compositor, Received};
-    use glassdeck_gpu::turn::Turn;
     use glassdeck_gpu::gpu::{BufferFormat, Gpu, Target};
-    use glassdeck_gpu::live::{LiveCanvas, Wanted};
+    use glassdeck_gpu::image::Picture;
+    use glassdeck_gpu::live::{self, LiveCanvas, Wanted};
 
     /// One on screen, one waiting for the flip, one being drawn.
     const BUFFERS: usize = 3;
@@ -110,11 +110,15 @@ mod linux {
 
     pub fn run(cli: Cli) -> Result<()> {
         let gpu = Gpu::open()?;
+        let wanted = match cli.driver {
+            Driver::Gl => Wanted::Arms,
+            Driver::Mali => Wanted::Ours,
+        };
         if let Some(path) = &cli.image {
             let fd = cli.compositor_fd.context("an image background needs --compositor-fd (from the receiver)")?;
             // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
             let compositor = unsafe { Compositor::from_fd(fd) };
-            return show_image(&gpu, &compositor, path, cli.panel_rotation);
+            return show_image(&gpu, &compositor, path, cli.panel_rotation, wanted);
         }
         let package = match &cli.canvas {
             Some(path) => Package::open(path).with_context(|| format!("opening the canvas {}", path.display()))?,
@@ -127,10 +131,6 @@ mod linux {
         let modifier = targets[0].layout.modifier;
         // Only a canvas on the display is turned.
         let turned = cli.compositor_fd.is_some() && cli.panel_rotation == PanelRotation::Turned180;
-        let wanted = match cli.canvas_driver {
-            CanvasDriver::Gl => Wanted::Arms,
-            CanvasDriver::Mali => Wanted::Ours,
-        };
         let mut canvas = LiveCanvas::new(&gpu, &package, targets, size, turned, wanted)?;
         println!("glassdeck-gpu: {} at {}x{}, modifier {modifier:#x}, drawn with {}", gpu.renderer_name(), size.0, size.1, canvas.driver());
         if let Some(path) = &cli.snapshot {
@@ -144,13 +144,6 @@ mod linux {
             }
             (None, Some(frames)) => bench(&gpu, &mut canvas, frames),
             _ => bail!("give either --compositor-fd (from the receiver) or --bench"),
-        }
-    }
-
-    fn turn(gpu: &Gpu, size: (u32, u32), rotation: PanelRotation) -> Result<Option<Turn>> {
-        match rotation {
-            PanelRotation::Upright => Ok(None),
-            PanelRotation::Turned180 => Turn::new(&gpu.gl, size).map(Some),
         }
     }
 
@@ -212,19 +205,13 @@ mod linux {
 
     /// Draws the picture once into one buffer and presents it; the compositor keeps showing it, so all
     /// that's left is to answer until the receiver closes the socket.
-    fn show_image(gpu: &Gpu, compositor: &Compositor, path: &std::path::Path, rotation: PanelRotation) -> Result<()> {
-        use glassdeck_gpu::image::{ImageProgram, Picture};
+    fn show_image(gpu: &Gpu, compositor: &Compositor, path: &std::path::Path, rotation: PanelRotation, wanted: Wanted) -> Result<()> {
         let picture = Picture::read(&Package::open(path)?).with_context(|| format!("opening the image {}", path.display()))?;
         let target = gpu.target(picture.width, picture.height, BufferFormat::Xrgb8888)?;
-        let turn = turn(gpu, size_of(&target), rotation)?;
-        let into = turn.as_ref().map_or(target.framebuffer, Turn::framebuffer);
-        ImageProgram::new(&gpu.gl, &picture)?.draw(&gpu.gl, into, size_of(&target));
-        if let Some(turn) = &turn {
-            turn.onto(&gpu.gl, target.framebuffer);
-        }
+        let driver = live::draw_image(gpu, &picture, &target, rotation == PanelRotation::Turned180, wanted)?;
         let id = compositor.register(target.dma_buf.as_fd(), target.layout)?;
         compositor.present(id)?;
-        println!("glassdeck-gpu: image {}x{} shown", picture.width, picture.height);
+        println!("glassdeck-gpu: image {}x{} shown, drawn with {driver}", picture.width, picture.height);
         loop {
             match compositor.receive(true)? {
                 Received::Closed => return Ok(()),

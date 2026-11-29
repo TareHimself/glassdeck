@@ -8,6 +8,8 @@ pub mod gpu;
 pub mod live;
 #[cfg(target_os = "linux")]
 pub mod mali_canvas;
+#[cfg(target_os = "linux")]
+mod mali_image;
 pub mod gpu_shape;
 pub mod image;
 #[cfg(windows)]

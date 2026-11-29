@@ -1,7 +1,7 @@
 //! An image background: one JPEG at the panel's size, uploaded once and drawn once. Nothing changes
 //! after that, so there's no frame loop.
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use glassdeck_package::{Content, Kind, Package};
 use glow::HasContext;
 
@@ -34,6 +34,57 @@ impl Picture {
         let bytes = background.read_entry(entry).with_context(|| format!("reading {file}"))?;
         let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).with_context(|| format!("decoding {file}"))?.to_rgb8();
         Ok(Self { width: decoded.width(), height: decoded.height(), rgb: decoded.into_raw() })
+    }
+
+    /// The same picture as RGBA, opaque, with each row's start a multiple of `align` bytes.
+    pub fn rgba_rows(&self, align: u32) -> Result<RgbaRows> {
+        let pixels = self.rgb.as_chunks::<3>();
+        let expected = self.width as usize * self.height as usize;
+        ensure!(expected > 0, "a picture can't be {}x{}", self.width, self.height);
+        ensure!(
+            pixels.0.len() == expected && pixels.1.is_empty(),
+            "{} bytes isn't a {}x{} RGB picture",
+            self.rgb.len(),
+            self.width,
+            self.height
+        );
+        ensure!(align > 0 && align.is_multiple_of(4), "rows can't start every {align} bytes");
+        let stride = (self.width * 4).next_multiple_of(align);
+        let mut words = vec![0; stride as usize / 4 * self.height as usize];
+        for (row, pixels) in words.chunks_exact_mut(stride as usize / 4).zip(pixels.0.chunks_exact(self.width as usize)) {
+            for (word, [r, g, b]) in row.iter_mut().zip(pixels) {
+                *word = u32::from_le_bytes([*r, *g, *b, 255]);
+            }
+        }
+        Ok(RgbaRows { stride, words })
+    }
+}
+
+/// RGBA pixels, one to a word, with red in its lowest byte
+pub struct RgbaRows {
+    /// From one row's start to the next's, in bytes
+    pub stride: u32,
+    pub words: Vec<u32>,
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::Picture;
+
+    #[test]
+    fn rgba_rows_are_opaque_and_padded() {
+        let picture = Picture { width: 3, height: 2, rgb: (1..=18).collect() };
+        let rows = picture.rgba_rows(16).unwrap();
+        assert_eq!(rows.stride, 16);
+        assert_eq!(rows.words, [0xff03_0201, 0xff06_0504, 0xff09_0807, 0, 0xff0c_0b0a, 0xff0f_0e0d, 0xff12_1110, 0]);
+    }
+
+    #[test]
+    fn a_picture_with_the_wrong_size_is_refused() {
+        for (width, height, bytes) in [(3, 2, 17), (3, 2, 19), (3, 2, 21), (0, 2, 0), (2, 0, 0)] {
+            let picture = Picture { width, height, rgb: vec![0; bytes] };
+            assert!(picture.rgba_rows(64).is_err(), "{width}x{height} from {bytes} bytes");
+        }
     }
 }
 

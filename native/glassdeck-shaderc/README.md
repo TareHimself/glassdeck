@@ -13,6 +13,7 @@ Run it from the repo root, after building the [native modules](../README.md#buil
 |---|---|
 | `shaders/triangle.slang` | Reads vertices through a pointer in the root |
 | `shaders/textured.slang` | Picks textures and samplers from the shared table, per draw and per quad |
+| `shaders/image.slang` | Draws an image background over a whole buffer, a half turn round if asked |
 | `shaders/widgets.slang` | Draws every kind of widget shape, read through pointers. [More below](#the-widget-shader) |
 | `shaders/shared/widget_shading.slang` | Its maths, ported from `glassdeck-gpu`'s GLSL |
 | `shaders/desktop/widgets.slang` | The same maths in desktop GL, for `glassdeck-gpu`'s tests. `run.sh` writes and checks its GLSL in `compiled/desktop` |
@@ -32,7 +33,7 @@ The compiler gets `arch = 7` and the model `pan_get_model()` finds for the raw G
 
 ## The Windows build
 
-`silo build glassdeck-shaderc`, run in `native/`, makes a Windows program that only needs DLLs Windows 10 and 11 include. It's the same Mesa, options and tool as the Docker build, plus one patch. `crates/glassdeck-slang` runs it to pack canvases for the keyboard, without Docker. `glassdeck-gpu --canvas-driver mali` uses that code.
+`silo build glassdeck-shaderc`, run in `native/`, makes a Windows program that only needs DLLs Windows 10 and 11 include. It's the same Mesa, options and tool as the Docker build, plus one patch. `crates/glassdeck-slang` runs it to pack canvases for the keyboard, without Docker. `glassdeck-gpu --driver mali` uses that code.
 
 It's built with `llvm-mingw`'s Clang, and needs `-mno-ms-bitfields`. Mesa relies on GCC's struct packing, and Clang can't use that when it targets MSVC. Don't turn off the size checks that fail there: the GPU code could be wrong.
 

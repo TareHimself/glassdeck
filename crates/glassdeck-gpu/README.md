@@ -29,7 +29,7 @@ Each pass draws into its target, then the canvas draws the screen, reading the t
 
 ```sh
 glassdeck-gpu --compositor-fd <fd> [--canvas bg.deck | --image bg.deck]   # keyboard, as the receiver starts it
-# On the keyboard, --canvas-driver mali draws a canvas with our own driver
+# On the keyboard, --driver mali draws a canvas or image with our own driver
 glassdeck-gpu --bench <frames> [--canvas bg.deck]                        # keyboard, no receiver: frame costs
 glassdeck-gpu --snapshot out.rgba [--canvas bg.deck | --image bg.deck]   # one frame at 10 s as raw RGBA
 ```
@@ -41,12 +41,16 @@ On Windows only `--snapshot` works, through the same shaders and script, so host
 - `CanvasState` has a canvas's script, clock and inputs, and works out which frames need drawing. It reads each GL shader's text for uses of the clock. If it isn't sure, it counts as using it, so a frame that changed is never skipped.
 - `GlCanvas` draws with GL: ARM's driver on the keyboard, or WGL on the PC. `CanvasProgram` is a `CanvasState` and a `GlCanvas`.
 - `MaliCanvas` draws with our own driver, from the package's `mali/` code. Each frame's passes are one submission, turned as they're drawn, and it waits for them to finish.
-- `LiveCanvas`, which `glassdeck-gpu` uses on the keyboard, draws with ARM's driver unless `--canvas-driver mali` asks for ours. ARM's also draws if the package has no code, or ours can't use it or start. If ours fails, ARM's draws that frame and every later one, with the same script, clock and inputs. A canvas with feedback starts its history again. If the whole process crashes, the receiver starts the canvas again with ARM's driver.
+- `LiveCanvas`, which `glassdeck-gpu` uses on the keyboard, draws with ARM's driver unless `--driver mali` asks for ours. ARM's also draws if the package has no code, or ours can't use it or start. If ours fails, ARM's draws that frame and every later one, with the same script, clock and inputs. A canvas with feedback starts its history again. If the whole process crashes, the receiver starts the canvas again with ARM's driver.
+- `live::draw_image` draws an image background once, with ours if `--driver mali` asks for it, and ARM's if not or if ours fails. Ours turns it in the same pass, so it doesn't need a second one as GL does. It frees its GPU memory once the GPU has finished. After an error, the GPU may still be using that memory, so it's kept until the process exits.
+
+`glassdeck-gpu` always opens GL, for its display buffers and so ARM's driver can take over.
 
 `glassdeck-mali-test` checks these off-screen on the keyboard:
 
 - **Pictures:** `MaliCanvas` draws all 12 canvases from their packages. Each comparison with the PC's and ARM's pictures is the same as before. Turned, each one's last frame is exactly the same picture. As before, chrome-silk and liquid-metal are over the limit.
 - **Taking over:** `--takeover` makes our driver fail without a GPU fault, for gradient, tesseract and rain-on-glass, both ways up. From then on, every pixel is the same as if ARM's driver had drawn from the start. ARM's also draws a package with no GPU code. These checks made the live video skip frames, as they share the GPU.
+- **Images:** `--images` draws two generated pictures, one with rows that need padding, both ways up. Ours, ARM's and the picture itself must all be within 1 level, and every pixel was exactly the same. It hasn't run on the live display yet, and ARM's taking over an image from ours hasn't been tested.
 
 On the live display, in a one-time trial, it has drawn lava-lamp, aurora and tesseract with no errors. Tesseract only got 3.4 to 4 fps: see [glassdeck-shaderc's README](../../native/glassdeck-shaderc/README.md#canvases).
 

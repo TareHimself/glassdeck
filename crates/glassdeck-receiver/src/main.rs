@@ -107,17 +107,17 @@ pub enum WidgetDriver {
     Mali,
 }
 
-/// Which driver glassdeck-gpu draws canvases with.
+/// Which driver glassdeck-gpu draws canvases and images with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CanvasDriver {
+pub enum BackgroundDriver {
     /// ARM's
     Gl,
     /// Our own, or ARM's if ours can't or fails
     Mali,
 }
 
-impl CanvasDriver {
-    /// The driver to start a canvas again with if it stops by itself with this one, as a crash also
+impl BackgroundDriver {
+    /// The driver to start a canvas or image again with if it stops by itself with this one, as a crash also
     /// stops the code that would let ARM's take over. `None` if nothing is left to try.
     pub fn after_it_stops(self) -> Option<Self> {
         match self {
@@ -130,7 +130,7 @@ impl CanvasDriver {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Drivers {
     pub widgets: WidgetDriver,
-    pub canvases: CanvasDriver,
+    pub backgrounds: BackgroundDriver,
 }
 
 /// How the panel is mounted. Flux's keyboard has it upside down (its Weston config says
@@ -201,7 +201,7 @@ fn run() -> Result<()> {
     }
 
     let mailbox = Arc::new(Mailbox::new(compositor.doorbell()));
-    let director = Director::start(cli.packages, cli.state, drivers.canvases, compositor.registrar(), Arc::clone(&mailbox), Arc::clone(&upstream))?;
+    let director = Director::start(cli.packages, cli.state, drivers.backgrounds, compositor.registrar(), Arc::clone(&mailbox), Arc::clone(&upstream))?;
     let producer = Arc::clone(&mailbox);
     thread::Builder::new().name("receive".into()).spawn(move || accept_loop(listener, &producer, &director, &widgets, &folders, &upstream))?;
     compose_loop(&mailbox, &changes, compositor)
@@ -440,8 +440,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_canvas_is_started_again_once_at_most() {
-        assert_eq!(CanvasDriver::Mali.after_it_stops(), Some(CanvasDriver::Gl));
-        assert_eq!(CanvasDriver::Gl.after_it_stops(), None);
+    fn a_canvas_or_image_is_started_again_once_at_most() {
+        assert_eq!(BackgroundDriver::Mali.after_it_stops(), Some(BackgroundDriver::Gl));
+        assert_eq!(BackgroundDriver::Gl.after_it_stops(), None);
     }
 }

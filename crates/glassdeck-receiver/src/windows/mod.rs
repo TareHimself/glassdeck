@@ -22,7 +22,7 @@ pub fn exit_now(status: i32) -> ! {
 
 /// Only the keyboard has another one.
 pub fn drivers(usual: crate::WidgetDriver, _state: &std::path::Path) -> crate::Drivers {
-    crate::Drivers { widgets: usual, canvases: crate::CanvasDriver::Gl }
+    crate::Drivers { widgets: usual, backgrounds: crate::BackgroundDriver::Gl }
 }
 
 /// The USB link needs FunctionFS, so it only runs on the keyboard.

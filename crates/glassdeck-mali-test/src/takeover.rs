@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use glassdeck_gpu::gpu::{BufferFormat, Gpu};
-use glassdeck_gpu::live::{LiveCanvas, Wanted};
+use glassdeck_gpu::live::{ARMS, LiveCanvas, OURS, Wanted};
 use glassdeck_gpu::program::render_size;
 use glassdeck_package::{CanvasFiles, MaliCode, Package};
 use glow::HasContext;
@@ -19,8 +19,6 @@ use crate::compare::{Differences, TOLERANCE};
 /// Their scripts give the same inputs every time, and none has feedback, which starts again in a takeover.
 /// Tesseract has the most inputs, a pass and a stack.
 const CANVASES: [&str; 3] = ["gradient", "tesseract", "rain-on-glass"];
-pub const OURS: &str = "our own driver";
-pub const ARMS: &str = "ARM's driver";
 pub const BUFFERS: usize = 3;
 const FRAMES: usize = 4;
 /// The first frame ARM's driver draws
@@ -56,7 +54,7 @@ fn take_over(gpu: &Gpu, package: &Package, turned: bool) -> Result<bool> {
     let mut ours = open(gpu, package, turned, Wanted::Ours)?;
     let mut arms = open(gpu, package, turned, Wanted::Arms)?;
     ensure!((ours.driver(), arms.driver()) == (OURS, ARMS), "they're drawn with {} and {}", ours.driver(), arms.driver());
-    let reader = Reader::new(gpu, package)?;
+    let reader = Reader::new(gpu, render_size(CanvasFiles::read(package)?.canvas.scale))?;
     let mut passed = true;
     let (mut drawing, mut reading) = (Duration::ZERO, Duration::ZERO);
     for n in 0..FRAMES {
@@ -86,18 +84,17 @@ fn take_over(gpu: &Gpu, package: &Package, turned: bool) -> Result<bool> {
 }
 
 /// Reads display buffers through a copy in ordinary memory, as the CPU may read them slowly.
-struct Reader {
+pub struct Reader {
     copy: glow::Framebuffer,
     size: (u32, u32),
 }
 
 impl Reader {
-    fn new(gpu: &Gpu, package: &Package) -> Result<Self> {
-        let size = render_size(CanvasFiles::read(package)?.canvas.scale);
+    pub fn new(gpu: &Gpu, size: (u32, u32)) -> Result<Self> {
         Ok(Self { copy: arm::target(&gpu.gl, size)?, size })
     }
 
-    fn read(&self, gpu: &Gpu, shown: glow::Framebuffer) -> Result<Vec<u8>> {
+    pub fn read(&self, gpu: &Gpu, shown: glow::Framebuffer) -> Result<Vec<u8>> {
         let (gl, width, height) = (&gpu.gl, self.size.0 as i32, self.size.1 as i32);
         // SAFETY: the context is current, and both framebuffers are its own, live and this size.
         unsafe {

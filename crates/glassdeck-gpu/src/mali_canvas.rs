@@ -12,23 +12,23 @@ use glassdeck_mali::pass::{Draw, Pass, Recorder};
 use glassdeck_mali::pipeline::Blending;
 use glassdeck_mali::program::Program;
 use glassdeck_mali::texture::{self, Tables};
-use glassdeck_mali::{Frame, Imported, Kbase, Memory};
+use glassdeck_mali::{Frame, Imported, Kbase, Memory, Work};
 use glassdeck_package::{Canvas, MaliCode, TargetFormat};
 use glassdeck_proto::compositor::BufferLayout;
 
 use crate::program::{PANEL, input_words, render_size};
 use crate::state::{Clock, Values};
 
-const PAGE: usize = 4096;
-const ROW_ALIGN: u32 = 64;
-const FIRST_ATOM: u8 = 1;
+pub(crate) const PAGE: usize = 4096;
+pub(crate) const ROW_ALIGN: u32 = 64;
+pub(crate) const FIRST_ATOM: u8 = 1;
 /// More of a frame than a stage's descriptors take
-const STAGE_PAGES: usize = 2;
-/// Longer than any canvas takes to draw
+pub(crate) const STAGE_PAGES: usize = 2;
+/// Longer than any canvas or image takes to draw
 const DRAW_WAIT: Duration = Duration::from_secs(2);
 /// For jobs' events once their fence has signalled
 const EVENT_WAIT: Duration = Duration::from_secs(1);
-const TRANSPARENT: [u8; 4] = [0; 4];
+pub(crate) const TRANSPARENT: [u8; 4] = [0; 4];
 
 struct Picture {
     image: Image,
@@ -65,10 +65,17 @@ impl Surface {
     }
 }
 
-struct Buffer {
+/// A display buffer
+pub(crate) struct Buffer<'a> {
     image: Image,
     /// Keeps the image's memory
-    _memory: Imported<'static>,
+    _memory: Imported<'a>,
+}
+
+impl Buffer<'_> {
+    pub(crate) fn image(&self) -> Image {
+        self.image
+    }
 }
 
 /// The GPU may still be using its memory after an error, so it's never freed, and nothing can drop it.
@@ -79,7 +86,7 @@ pub struct MaliCanvas {
     passes: Vec<(Recorder<'static>, usize)>,
     screen: Recorder<'static>,
     surfaces: Vec<Surface>,
-    buffers: Vec<Buffer>,
+    buffers: Vec<Buffer<'static>>,
     turned: bool,
     frame: Frame<'static>,
 }
@@ -143,16 +150,10 @@ impl MaliCanvas {
         let stage = Stage { recorder: &self.screen, target: screen, turned: self.turned };
         let recorded = stage.record(&mut self.frame, &self.surfaces, inputs, clock)?;
         work.extend(recorded.work(next_atom(work.len())?));
-        let fence_atom = next_atom(work.len())?;
 
         // SAFETY: the jobs only use this canvas's memory, which is never freed. Nothing touches it until
-        // the events below, or ever again after an error.
-        let fence = unsafe { self.gpu.submit_linked(&work, fence_atom) }?;
-        fence.wait(DRAW_WAIT).context("waiting for the GPU")?;
-        let events = (FIRST_ATOM..=fence_atom).map(|_| self.gpu.next_event(EVENT_WAIT)).collect::<Result<Vec<_>>>()?;
-        for event in events {
-            ensure!(event.code == EventCode::DONE, "GPU atom {} ended as {:?}", event.atom_number, event.code);
-        }
+        // they've finished, or ever again after an error.
+        unsafe { run(self.gpu, &work) }?;
         Ok(self)
     }
 
@@ -161,6 +162,22 @@ impl MaliCanvas {
         let recorders = self.passes.iter().map(|(recorder, _)| recorder).chain([&self.screen]);
         recorders.map(Recorder::check_stack_guards).collect()
     }
+}
+
+/// Runs `work`, numbered from `FIRST_ATOM`, and waits for all of it.
+///
+/// # Safety
+/// As for `submit_linked`. After an error, some of it may still run until exit.
+pub(crate) unsafe fn run(gpu: &Kbase, work: &[Work]) -> Result<()> {
+    let fence_atom = next_atom(work.len())?;
+    // SAFETY: as the caller promised.
+    let fence = unsafe { gpu.submit_linked(work, fence_atom) }?;
+    fence.wait(DRAW_WAIT).context("waiting for the GPU")?;
+    let events = (FIRST_ATOM..=fence_atom).map(|_| gpu.next_event(EVENT_WAIT)).collect::<Result<Vec<_>>>()?;
+    for event in events {
+        ensure!(event.code == EventCode::DONE, "GPU atom {} ended as {:?}", event.atom_number, event.code);
+    }
+    Ok(())
 }
 
 fn next_atom(jobs: usize) -> Result<u8> {
@@ -221,7 +238,7 @@ fn root(inputs: u64, clock: Clock, (width, height): (u32, u32), turned: bool) ->
     ]
 }
 
-fn import(gpu: &'static Kbase, (dma_buf, layout): &(BorrowedFd, BufferLayout)) -> Result<Buffer> {
+pub(crate) fn import<'a>(gpu: &'a Kbase, (dma_buf, layout): &(BorrowedFd, BufferLayout)) -> Result<Buffer<'a>> {
     let BufferLayout { width, height, fourcc, stride, offset, modifier } = *layout;
     let linear = modifier == u64::from(DrmModifier::Linear);
     ensure!(fourcc == DrmFourcc::Xrgb8888 as u32 && linear, "we can only draw into linear XRGB8888 buffers, not {layout:?}");

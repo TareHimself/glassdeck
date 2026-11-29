@@ -11,7 +11,7 @@ use std::thread;
 use anyhow::{Context, Result, bail, ensure};
 use glassdeck_proto::Kind;
 
-use crate::CanvasDriver;
+use crate::BackgroundDriver;
 use crate::local::LocalBackground;
 use crate::mailbox::Mailbox;
 use crate::platform::{FallbackCanvas, Registrar};
@@ -51,9 +51,9 @@ pub struct Director {
     packages: PathBuf,
     /// Where the keyboard keeps its own state: the chosen background, here
     state: PathBuf,
-    /// What every canvas starts with, the built-in one too. Once one stops by itself with our own
-    /// driver, it's ARM's until the receiver next starts.
-    canvas_driver: CanvasDriver,
+    /// What every canvas and image starts with, the built-in canvas too. Once one stops by itself with
+    /// our own driver, it's ARM's until the receiver next starts.
+    background_driver: BackgroundDriver,
     registrar: Registrar,
     mailbox: Arc<Mailbox>,
     upstream: Arc<Upstream>,
@@ -64,7 +64,7 @@ impl Director {
     pub fn start(
         packages: PathBuf,
         state: PathBuf,
-        canvas_driver: CanvasDriver,
+        background_driver: BackgroundDriver,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         upstream: Arc<Upstream>,
@@ -86,7 +86,7 @@ impl Director {
             generation: 0,
             packages,
             state,
-            canvas_driver,
+            background_driver,
             registrar,
             mailbox,
             upstream,
@@ -160,10 +160,10 @@ impl Director {
             Runner::Background => {
                 let Some(background) = self.running.take() else { return Ok(()) };
                 eprintln!("error: the local background stopped: {:#}", report.error);
-                let is_canvas = background.is_canvas();
+                let uses_driver = background.uses_background_driver();
                 background.stop();
                 match &self.screen {
-                    Screen::Local(name) if is_canvas && self.canvas_driver.after_it_stops().is_some() => {
+                    Screen::Local(name) if uses_driver && self.background_driver.after_it_stops().is_some() => {
                         let again = Effect::Start(name.clone());
                         self.start_again(again)
                     }
@@ -174,7 +174,7 @@ impl Director {
                 let Some(canvas) = self.fallback.take() else { return Ok(()) };
                 eprintln!("error: the built-in canvas stopped: {:#}", report.error);
                 canvas.stop();
-                match self.canvas_driver.after_it_stops() {
+                match self.background_driver.after_it_stops() {
                     Some(_) => self.start_again(Effect::ShowFallback),
                     None => Ok(()),
                 }
@@ -182,10 +182,10 @@ impl Director {
         }
     }
 
-    /// Starts a canvas that stopped by itself again, with the next driver.
+    /// Starts a canvas or image that stopped by itself again, with the next driver.
     fn start_again(&mut self, start: Effect) -> Result<()> {
-        self.canvas_driver = self.canvas_driver.after_it_stops().context("there's no other driver for canvases")?;
-        eprintln!("error: a canvas stopped with our own GPU driver, so ARM's draws canvases until the receiver next starts");
+        self.background_driver = self.background_driver.after_it_stops().context("there's no other driver for canvases and images")?;
+        eprintln!("error: a canvas or image stopped with our own GPU driver, so ARM's draws them until the receiver next starts");
         self.apply(vec![start])
     }
 
@@ -211,7 +211,7 @@ impl Director {
                     let report = self.report_for(Runner::Background);
                     match LocalBackground::start(
                         &self.packages.join(background.file_name()),
-                        self.canvas_driver,
+                        self.background_driver,
                         self.registrar.clone(),
                         Arc::clone(&self.mailbox),
                         Arc::clone(&self.upstream),
@@ -236,7 +236,7 @@ impl Director {
                 Effect::ShowFallback => {
                     ensure!(self.fallback.is_none(), "asked to show the built-in canvas while it was showing");
                     let report = self.report_for(Runner::Fallback);
-                    match FallbackCanvas::start(self.canvas_driver, self.registrar.clone(), Arc::clone(&self.mailbox), report) {
+                    match FallbackCanvas::start(self.background_driver, self.registrar.clone(), Arc::clone(&self.mailbox), report) {
                         Ok(canvas) => self.fallback = Some(canvas),
                         Err(e) => eprintln!("error: showing the built-in canvas: {e:#}"),
                     }
