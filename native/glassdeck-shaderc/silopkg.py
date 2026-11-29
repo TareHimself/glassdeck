@@ -53,7 +53,6 @@ class GlassdeckShaderc(SiloPackage):
         src.apply("pin-bifrost-textures.patch")
         src.apply("fuse-bifrost-shifts.patch")
         src.apply("schedule-bifrost-long-chains.patch")
-        src.apply("shorten-bifrost-square-roots.patch")
         src.apply("pair-bifrost-instructions.patch")
         src.apply("unused-unix-headers.patch")
         # Without a driver, Mesa only builds NIR's headers, so this turns on the rest of NIR

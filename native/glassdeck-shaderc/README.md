@@ -23,7 +23,7 @@ Run it from the repo root, after building the [native modules](../README.md#buil
 | `build-shaders.sh` | Runs `glassdeck-shaderc` on each SPIR-V pair, in the container |
 | `pin-bifrost-textures.patch` | Keeps a texture read where it's safe, [below](#the-mesa-patches) |
 | `fuse-bifrost-shifts.patch`, `schedule-bifrost-long-chains.patch` | Make faster code, also below |
-| `shorten-bifrost-square-roots.patch`, `pair-bifrost-instructions.patch` | The same, but **not tested on the keyboard yet** |
+| `pair-bifrost-instructions.patch` | The same. Its pictures **haven't been compared on the keyboard yet** |
 | `unused-unix-headers.patch` | Removes two unused includes that Windows doesn't have |
 | `silopkg.py` | Builds the tool for Windows, [below](#the-windows-build) |
 | `LICENSE.mesa` | Mesa's MIT notice |
@@ -88,14 +88,42 @@ With both patches, the full test passes and fails the same checks as before, and
 
 The other 7 changed by 0.8 ms or less, which could be noise. Gradient's main function only went from 62 tuples to 61, and ARM's time also rose, from 4.1 ms, so its change is probably noise too. ARM's is still clearly faster on aurora, chrome-silk and tesseract. Chrome-silk works out 33 sines for each pixel, and ours took 15.4 ms for 32 of them where ARM's took 12.6 ms. That was right after a GPU hang, so it's rough. We haven't looked into why, or found why aurora and tesseract are slower.
 
-#### Not tested on the keyboard yet
+#### Pairing more instructions
 
-`compiled/` hasn't been rebuilt with these, so `run.sh --check` will say it's different:
+**`pair-bifrost-instructions.patch`:** a tuple can read three registers. Mesa also counted a value that `+ADD` gets straight from its own `*FMA`, and never let a pair read four even if one could come from the tuple before. So a multiply-add and an add often couldn't share a tuple. This isn't meant to change what's calculated, and none of the canvases or probes takes more tuples with it. `compiled/` hasn't been rebuilt with it, so `run.sh --check` will say it's different.
 
-- **`shorten-bifrost-square-roots.patch`:** Mesa works out `sqrt(x)` as `1 / (1 / sqrt(x))`, which takes two special instructions. For 32-bit floats, this uses `x * (1 / sqrt(x))`, which takes one. `FMA_RSCALE.left` treats a multiply by zero as its first value, so 0 and infinity should be right too. That's how Mesa describes it for Valhall, not Bifrost. **This changes how results are rounded,** so `glassdeck-mali-test --exact` compares them with the CPU's.
-- **`pair-bifrost-instructions.patch`:** a tuple can read three registers. Mesa also counted a value that `+ADD` gets straight from its own `*FMA`, and never let a pair read four even if one could come from the tuple before. So a multiply-add and an add often couldn't share a tuple. This isn't meant to change what's calculated. The sine probe goes from 268 tuples to 220, and chrome-silk's main function from 339 to 317.
+To check it, a script followed every value through the final code, with Bifrost's delay before a register write can be read. All 113 stages of the canvases and probes calculate the same things with and without it, and stay within the register limits. It caught all 2,940 operands we broke on purpose. It only checks those shaders, not the widgets' or the images', and can't check anything Bifrost does differently from those rules.
 
-To check the pairing patch, a script followed every value through the final code, with Bifrost's delay before a register write can be read. All 87 stages of the canvases and probes calculate the same things with and without it, and stay within the register limits. It caught all 2,220 operands we broke on purpose. It only checks those shaders, not the widgets' or the images', and can't check anything Bifrost does differently from those rules.
+**Report 44 timed and counted it, but didn't compare pictures.** These are core cycles for a frame, in millions, with the live widgets' taken out. "Before" has the square root patch below, but for these, it gives the same code as without it. Pairing alone also gives exactly the code that was tested:
+
+| Canvas | Before | With pairing | ARM's |
+|---|---|---|---|
+| 32 sines | 9.77 | 7.85 | 7.26 |
+| chrome-silk | 20.11 | 18.27 | 15.89 |
+
+The widget samples are rough. Chrome-silk's median frame went from 30.9 ms to 29.0 ms, where ARM's took 24.9 ms in both. Tesseract barely changed. Rain-on-glass was about 5% faster with both patches, but pairing alone only takes it from 380 tuples to 377, not 369, so that result doesn't apply to it.
+
+#### A square root shortcut that gets subnormals wrong
+
+Mesa works out `sqrt(x)` as `1 / (1 / sqrt(x))`, which takes two special instructions. We tried `x * (1 / sqrt(x))`, with `FMA_RSCALE.left` for the multiply. For the 128,585 normal numbers in report 44, the totals were exactly the same as ARM's: 91,743 exact, 36,827 one float out and 15 further, and the same three worst results. Zero, infinity, negative numbers and NaN were right too. **But negative subnormals gave infinity.** All 506 positive ones were more than one float out too. The report doesn't show them, but the same maths would give infinity. `FRSQ` seems to treat a subnormal as 0, and the multiply doesn't. Mesa's way gives 0 for both, and ARM's gives the right answer for positive ones.
+
+So we don't use it. It took the probe of 32 square roots from 5.08 to 3.14 million core cycles, but chrome-silk and rain-on-glass didn't get faster, and warp-field only by about 3%. ARM may scale `x` first, with `FREXPM` and `FREXPE`. We haven't tried that. `glassdeck-mali-test --exact` checks square roots.
+
+#### Code that's too long runs slower
+
+For straight-line multiply-adds, these are core cycles for each instruction the core issues, from report 44. **ARM's slows down the same way**, as its code is about as long. It doesn't show up as starving or as more memory reads, so the likely cause is the instruction cache, with misses that its L2 cache serves. That isn't proven.
+
+| Fragment code | Ours | ARM's (its size isn't known) |
+|---|---|---|
+| 1,872 bytes | 1.01 | 1.01 |
+| 2,640 | 1.00 | 1.01 |
+| 3,408 | 1.09 | 1.11 |
+| 4,176 | 1.29 | 1.32 |
+| 4,944 | 1.43 | 1.44 |
+| 6,480 | 1.57 | 1.58 |
+| 9,552 | 1.51 | 1.51 |
+
+**A canvas can keep a loop with `[loop]`, or ask Mesa to unroll one with `[unroll]`.** Other loops still follow Mesa's rules. With `[loop]`, aurora's main code goes from 4,896 bytes to 2,176. It issues 12% more instructions but takes 15% fewer cycles (14.1 million instead of 16.5, where ARM's takes 13.3). Its median frame went from 26.8 ms to 23.7 ms, where ARM's took 21.8 to 21.9 ms. **Don't keep every loop.** With `[loop]`, lava-lamp loses its pilot and works out 21 sines for each pixel instead of none. Time both.
 
 These are each pixel's tuples, with pilots, before and after the first two patches:
 
