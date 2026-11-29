@@ -29,6 +29,8 @@ half4 glow(Pixel p, Inputs i) {
     const half3 green = half3(0.31h, 1.0h, 0.70h);
     const half3 violet = half3(0.47h, 0.35h, 1.0h);
     half3 c = half3(0.0h);
+    // Unrolled, this is over 4 KB of GPU code, which runs slower on the keyboard.
+    [loop]
     for (int k = 0; k < LAYERS; k++) {
         float n = float(k);
         // Each curtain's lower edge wanders along a slow noise line.
