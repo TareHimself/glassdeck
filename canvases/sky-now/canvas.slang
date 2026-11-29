@@ -7,7 +7,7 @@ struct Inputs {
 }
 
 // How thick the cloud is over each spot; soft, so a quarter size is plenty.
-[Target] [Scale(0.25)] [Format("rgba16f")]
+[Target] [Scale(0.25)] [FormatRGBA16F]
 Sampler2D<half4> clouds;
 
 static const int OCTAVES = 3;

@@ -12,7 +12,7 @@ struct Inputs {
 }
 
 // The cube's faces and edges, soft enough to draw at half size.
-[Target] [Scale(0.5)] [Format("rgba16f")]
+[Target] [Scale(0.5)] [FormatRGBA16F]
 Sampler2D<half4> shape;
 
 static const int CORNERS = 16;

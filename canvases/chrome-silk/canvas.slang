@@ -7,7 +7,7 @@ struct Inputs {
 }
 
 // The cloth's slope (xy) and height (z), smooth enough to work out at half size.
-[Target] [Scale(0.5)] [Format("rgba16f")]
+[Target] [Scale(0.5)] [FormatRGBA16F]
 Sampler2D<half4> cloth;
 
 static const float TAU = 6.2831853;

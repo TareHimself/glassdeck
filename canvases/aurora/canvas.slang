@@ -7,7 +7,7 @@ struct Inputs {
 }
 
 // The curtains alone, soft enough to draw at half size.
-[Target] [Scale(0.5)] [Format("rgba16f")]
+[Target] [Scale(0.5)] [FormatRGBA16F]
 Sampler2D<half4> curtains;
 
 static const int LAYERS = 3;

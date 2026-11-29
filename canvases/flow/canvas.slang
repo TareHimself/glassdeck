@@ -8,7 +8,7 @@ struct Inputs {
 }
 
 // What the ink was last frame, swirled and faded each frame by flow below.
-[Target] [Feedback] [Scale(0.25)] [Format("rgba16f")]
+[Target] [Feedback] [Scale(0.25)] [FormatRGBA16F]
 Sampler2D<half4> ink;
 
 static const int ORBS = 5;

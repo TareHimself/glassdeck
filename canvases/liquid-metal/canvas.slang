@@ -1,7 +1,7 @@
 import glassdeck;
 
 // How high the surface is now (r) and was a frame ago (g); ripples spread from one frame to the next.
-[Target] [Feedback] [Scale(0.25)] [Format("rgba16f")]
+[Target] [Feedback] [Scale(0.25)] [FormatRGBA16F]
 Sampler2D<half4> surface;
 
 static const int STIRRERS = 4;

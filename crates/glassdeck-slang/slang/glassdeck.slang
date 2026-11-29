@@ -31,8 +31,15 @@ public struct LingerAttribute { float seconds; };
 [__AttributeUsage(_AttributeTargets.Function)]
 public struct WritesAttribute { string target; };
 
+// Image formats. A [Target] needs exactly one.
+
+// 8 bits a channel, 0 to 1
 [__AttributeUsage(_AttributeTargets.Var)]
-public struct FormatAttribute { string format; };
+public struct FormatRGBA8Attribute {};
+
+// 16-bit floats, for slow fades and values past 1
+[__AttributeUsage(_AttributeTargets.Var)]
+public struct FormatRGBA16FAttribute {};
 
 [__AttributeUsage(_AttributeTargets.Var)]
 public struct FeedbackAttribute {};

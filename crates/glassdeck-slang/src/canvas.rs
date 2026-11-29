@@ -184,25 +184,21 @@ fn read_targets(declarations: &[Declaration]) -> Result<Vec<RenderTarget>> {
     for declaration in declarations {
         let Declaration::Variable { name, r#type, attributes } = declaration else { continue };
         if !has(attributes, "Target") {
-            for option in ["Feedback", "Format"] {
+            for option in FORMATS.map(|(format, _)| format).into_iter().chain(["Feedback"]) {
                 ensure!(!has(attributes, option), "[{option}] goes on a [Target], and {name} isn't one");
             }
             continue;
         }
         ensure!(TARGET_TYPES.contains(&r#type.as_str()), "[Target] {name} must be a Sampler2D<half4> or Sampler2D<float4>, not {}", r#type);
-        let mut target = RenderTarget { name: name.clone(), scale: DEFAULT_SCALE, format: TargetFormat::Rgba8, feedback: false };
+        // Not a default: Slang only warns about an attribute it doesn't know, so a misspelt format would get it
+        let format = format_of(attributes, name)?.with_context(|| format!("[Target] {name} needs a format: {}", format_names()))?;
+        let mut target = RenderTarget { name: name.clone(), scale: DEFAULT_SCALE, format, feedback: false };
         for attribute in attributes {
             match attribute.name.as_str() {
                 "Target" => {}
                 "Feedback" => target.feedback = true,
                 "Scale" => target.scale = number(attribute, name)? as f32,
-                "Format" => {
-                    target.format = match attribute.args.as_slice() {
-                        [serde_json::Value::String(f)] if f == "rgba8" => TargetFormat::Rgba8,
-                        [serde_json::Value::String(f)] if f == "rgba16f" => TargetFormat::Rgba16f,
-                        _ => bail!("[Format] on {name} takes \"rgba8\" or \"rgba16f\""),
-                    }
-                }
+                format if FORMATS.iter().any(|(known, _)| *known == format) => {}
                 other => bail!("[{other}] doesn't go on a [Target] ({name})"),
             }
         }
@@ -317,6 +313,21 @@ fn load(slot: &InputSlot) -> String {
     }
 }
 
+/// Every image format attribute in glassdeck.slang
+const FORMATS: [(&str, TargetFormat); 2] = [("FormatRGBA8", TargetFormat::Rgba8), ("FormatRGBA16F", TargetFormat::Rgba16f)];
+
+fn format_names() -> String {
+    FORMATS.map(|(format, _)| format!("[{format}]")).join(" or ")
+}
+
+/// The one format `attributes` have, if any. What having none means is up to the item.
+fn format_of(attributes: &[Attribute], name: &str) -> Result<Option<TargetFormat>> {
+    let mut formats = attributes.iter().filter_map(|a| FORMATS.iter().find(|(format, _)| *format == a.name)).map(|(_, format)| *format);
+    let first = formats.next();
+    ensure!(formats.next().is_none(), "{name} has more than one format; it takes {}", format_names());
+    Ok(first)
+}
+
 fn has(attributes: &[Attribute], name: &str) -> bool {
     attributes.iter().any(|a| a.name == name)
 }
@@ -421,7 +432,7 @@ mod tests {
 
     #[test]
     fn targets_and_the_passes_that_write_them_are_read() {
-        let target = vec![attribute("Target", vec![]), attribute("Feedback", vec![]), attribute("Scale", vec![json!(0.25)]), attribute("Format", vec![json!("rgba16f")])];
+        let target = vec![attribute("Target", vec![]), attribute("Feedback", vec![]), attribute("Scale", vec![json!(0.25)]), attribute("FormatRGBA16F", vec![])];
         let shape = CanvasShape::read(&trail(target, vec![attribute("Pass", vec![json!(0)]), attribute("Writes", vec![json!("trail")])])).unwrap();
         assert_eq!(shape.targets, [RenderTarget { name: "trail".into(), scale: 0.25, format: TargetFormat::Rgba16f, feedback: true }]);
         assert_eq!(shape.passes, [PassShape { function: "smear".into(), writes: "trail".into() }]);
@@ -432,13 +443,35 @@ mod tests {
     #[test]
     fn target_and_pass_mistakes_are_named() {
         let error = |d: &[Declaration]| format!("{:#}", CanvasShape::read(d).unwrap_err());
-        let target = || vec![attribute("Target", vec![])];
+        let target = || vec![attribute("Target", vec![]), attribute("FormatRGBA8", vec![])];
         assert!(error(&trail(target(), vec![attribute("Pass", vec![json!(0)])])).contains("needs [Writes(\"target\")]"));
         assert!(error(&trail(target(), vec![attribute("Pass", vec![json!(0)]), attribute("Writes", vec![json!("smoke")])])).contains("smoke, which isn't a target"));
         assert!(error(&trail(target(), vec![])).contains("written by 0 passes"));
         assert!(error(&trail(vec![attribute("Feedback", vec![])], vec![])).contains("[Feedback] goes on a [Target]"));
-        let format = vec![attribute("Target", vec![]), attribute("Format", vec![json!("rgb565")])];
-        assert!(error(&trail(format, vec![attribute("Pass", vec![json!(0)]), attribute("Writes", vec![json!("trail")])])).contains("takes \"rgba8\" or \"rgba16f\""));
+        assert!(error(&trail(vec![attribute("FormatRGBA16F", vec![])], vec![])).contains("[FormatRGBA16F] goes on a [Target]"));
+        assert!(error(&trail(vec![attribute("Target", vec![])], vec![])).contains("trail needs a format: [FormatRGBA8] or [FormatRGBA16F]"));
+        let both = vec![attribute("Target", vec![]), attribute("FormatRGBA8", vec![]), attribute("FormatRGBA16F", vec![])];
+        assert!(error(&trail(both, vec![])).contains("trail has more than one format"));
+    }
+
+    #[test]
+    fn each_format_attribute_is_read_as_its_own_format() {
+        for (name, format) in FORMATS {
+            let target = vec![attribute("Target", vec![]), attribute(name, vec![])];
+            let shape = CanvasShape::read(&trail(target, vec![attribute("Pass", vec![json!(0)]), attribute("Writes", vec![json!("trail")])])).unwrap();
+            assert_eq!(shape.targets[0].format, format);
+        }
+    }
+
+    #[test]
+    fn the_formats_are_the_apis() {
+        let api = include_str!("../slang/glassdeck.slang");
+        let listed: Vec<String> = api
+            .lines()
+            .filter_map(|line| line.strip_prefix("public struct Format")?.strip_suffix("Attribute {};"))
+            .map(|name| format!("Format{name}"))
+            .collect();
+        assert_eq!(listed, FORMATS.map(|(format, _)| format));
     }
 
     #[test]
