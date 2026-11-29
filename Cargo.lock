@@ -2159,6 +2159,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "glassdeck-mali",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

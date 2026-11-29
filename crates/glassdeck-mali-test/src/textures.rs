@@ -97,7 +97,8 @@ pub fn run(gpu: &Kbase) -> Result<()> {
     let mut assets = Frame::new(gpu, ASSET_PAGES)?;
     let mut textures = Vec::new();
     for pixels in &images {
-        textures.extend(upload(&mut assets, pixels)?);
+        let words: Vec<u32> = pixels.rgba.iter().copied().map(u32::from_le_bytes).collect();
+        textures.extend(upload(&mut assets, [pixels.width, pixels.height], &words)?);
     }
     let tables = Tables {
         textures: assets.push_slice(&textures)?,
@@ -131,18 +132,19 @@ pub fn run(gpu: &Kbase) -> Result<()> {
     Ok(())
 }
 
-fn upload(assets: &mut Frame, pixels: &Pixels) -> Result<texture::TextureWords> {
-    let stride = (pixels.width * 4).next_multiple_of(64);
-    let mut words = vec![0; (stride / 4 * pixels.height) as usize];
-    for (row, colours) in
-        words.chunks_mut(stride as usize / 4).zip(pixels.rgba.chunks(pixels.width as usize))
-    {
-        for (word, colour) in row.iter_mut().zip(colours) {
-            *word = u32::from_le_bytes(*colour);
-        }
+/// Copies in `pixels`, which have no padding, and makes a texture of them.
+pub fn upload(
+    assets: &mut Frame,
+    [width, height]: [u32; 2],
+    pixels: &[u32],
+) -> Result<texture::TextureWords> {
+    let stride = (width * 4).next_multiple_of(64);
+    let mut words = vec![0; (stride / 4 * height) as usize];
+    for (row, pixels) in words.chunks_mut(stride as usize / 4).zip(pixels.chunks(width as usize)) {
+        row[..pixels.len()].copy_from_slice(pixels);
     }
     let base = assets.push_slice(&words)?.address();
-    let image = Image::rgba8(base, pixels.width, pixels.height, stride)?;
+    let image = Image::rgba8(base, width, height, stride)?;
     let surface = assets.push(&texture::surface(&image)?)?;
     texture::texture(&image, surface)
 }

@@ -1,6 +1,6 @@
 # glassdeck-shaderc
 
-Compiles our own fixed shaders to Mali-G52 r1 (Bifrost v7) machine code for `glassdeck-mali`, with Mesa 26.3.1's compiler. Developer-only: Mesa runs in Docker, and the output is committed. **`triangle` and `textured` both draw correctly on the keyboard. `widgets` hasn't run on the GPU yet.**
+Compiles our own fixed shaders to Mali-G52 r1 (Bifrost v7) machine code for `glassdeck-mali`, with Mesa 26.3.1's compiler. Developer-only: Mesa runs in Docker, and the output is committed. **`triangle`, `textured` and `widgets` all draw correctly on the keyboard.**
 
 ```sh
 sh native/glassdeck-shaderc/run.sh          # shaders/*.slang -> compiled/
@@ -55,7 +55,9 @@ Files are only written after both stages have compiled. Anything these checks mi
 
 ## The widget shader
 
-`widgets` hasn't run on the GPU. `glassdeck-gpu`'s tests run its maths, `widget_shading.slang`, in desktop GL, and compare it with the GL painter. They don't run `widgets.slang` itself, so they don't check its pointers, texture table, flat varying or anything Mesa does.
+On the keyboard, `widgets` draws all 8 of `glassdeck-gpu`'s widget scenes, with no channel more than 2 levels from the pictures the GL painter drew on a PC. It hasn't been compared with the GL painter on the keyboard itself, and its speed hasn't been measured.
+
+On the PC, `glassdeck-gpu`'s tests run its maths, `widget_shading.slang`, in desktop GL, and compare it with the GL painter. They don't run `widgets.slang` itself, so they don't check its pointers, texture table, flat varying or anything Mesa does.
 
 **What the painter must give it:**
 
@@ -147,7 +149,7 @@ How sure we are of each part:
 - **[ours]**: our choice, made by this tool.
 - **[inferred]**: not shown by any of those.
 
-`glassdeck-mali` follows this to draw `triangle` and `textured` on the keyboard, with every pixel checked. That doesn't test anything those two don't use.
+`glassdeck-mali` follows this to draw `triangle`, `textured` and `widgets` on the keyboard, with every pixel checked. That doesn't test anything those three don't use.
 
 ### Push uniforms
 

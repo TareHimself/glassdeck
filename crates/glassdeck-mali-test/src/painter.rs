@@ -39,29 +39,99 @@ pub struct Painter<'a> {
     gpu: &'a Kbase,
     pub blending: Blending,
     tables: Option<Tables>,
-    program: Program,
-    code: Code<'a, 2>,
-    heap: Memory<'a>,
+    recorder: Recorder<'a>,
     frame: Frame<'a>,
     pixels: Memory<'a>,
 }
 
 /// A recorded draw's jobs: vertex shading and tiling, then the fragments.
-struct Recorded {
-    geometry: GpuPtr<DrawJob>,
-    fragments: GpuPtr<Job>,
+pub struct Recorded {
+    pub geometry: GpuPtr<DrawJob>,
+    pub fragments: GpuPtr<Job>,
+}
+
+/// One draw into all of `image`, once it's cleared to `background`
+pub struct Pass<'a> {
+    pub image: Image,
+    pub background: [u8; 4],
+    /// The only pixels the draw can change
+    pub drawn_in: Area,
+    pub blending: Blending,
+    pub tables: Option<Tables>,
+    pub root: &'a [u32],
+    pub vertices: u32,
+}
+
+/// A program, and the tiler heap its passes share, so each must wait for the one before.
+pub struct Recorder<'a> {
+    gpu: &'a Kbase,
+    program: Program,
+    code: Code<'a, 2>,
+    heap: Memory<'a>,
+}
+
+impl<'a> Recorder<'a> {
+    pub fn new(gpu: &'a Kbase, program: Program) -> Result<Self> {
+        let code = gpu.load_code([&program.vertex_code, &program.fragment_code])?;
+        Ok(Self { gpu, program, code, heap: gpu.alloc(HEAP_PAGES + GAP_PAGES)? })
+    }
+
+    pub fn record(&self, frame: &mut Frame, pass: &Pass) -> Result<Recorded> {
+        let Self { gpu, program, .. } = self;
+        let Pass { image, vertices, .. } = *pass;
+        let push_uniforms = program.push_uniforms(pass.root, image.width(), image.height())?;
+
+        let heap_bytes = (HEAP_PAGES * 4096) as u32;
+        let heap = tiler::heap(self.heap.gpu_address(0), heap_bytes, gpu.props().va_bits)?;
+        let heap = frame.push(&heap)?;
+        let levels = gpu.props().tiler_max_active_levels;
+        let tiler = frame.push(&tiler::context(&image, heap, levels)?)?;
+
+        let [vertex_code, fragment_code] = self.code.addresses();
+        let general = frame.reserve(program.info.varying_stride * vertices)?;
+        let positions = frame.reserve(POSITION_STRIDE * vertices)?;
+        let varying_buffers = draw::varying_buffers(program, vertices, general, positions)?;
+        let vertex_varyings = pipeline::varyings(&program.info.vertex.varyings)?;
+        let fragment_varyings = pipeline::varyings(&program.info.fragment.varyings)?;
+        let fragment_state = pipeline::fragment_state(
+            program,
+            pass.blending,
+            pass.tables.as_ref(),
+            fragment_code,
+        )?;
+        let triangles = Triangles {
+            vertices,
+            vertex_state: frame.push(&pipeline::vertex_state(program, vertex_code)?)?,
+            fragment_state: frame.push(&fragment_state)?,
+            push_uniforms: frame.push_slice(&push_uniforms)?,
+            vertex_varyings: frame.push_slice(&vertex_varyings)?,
+            fragment_varyings: frame.push_slice(&fragment_varyings)?,
+            varying_buffers: frame.push(&varying_buffers)?,
+            positions,
+            viewport: frame.push(&draw::viewport(pass.drawn_in)?)?,
+            thread_storage: frame.push(&draw::no_thread_storage()?)?,
+            tiler,
+            tables: pass.tables,
+        };
+        let geometry = frame.push(&draw::job(program, &triangles)?)?;
+
+        let samples = frame.push(&framebuffer::sample_locations())?;
+        let all = Area::all(&image);
+        let framebuffer =
+            framebuffer::clear(&image, all, pass.background, samples, Some(tiler))?;
+        let framebuffer = frame.push(&framebuffer)?;
+        let fragments = frame.push(&job::fragment(framebuffer, all.tiles(), None)?)?;
+        Ok(Recorded { geometry, fragments })
+    }
 }
 
 impl<'a> Painter<'a> {
     pub fn new(gpu: &'a Kbase, program: Program, tables: Option<Tables>) -> Result<Self> {
-        let code = gpu.load_code([&program.vertex_code, &program.fragment_code])?;
         Ok(Self {
             gpu,
             blending: Blending::Opaque,
             tables,
-            program,
-            code,
-            heap: gpu.alloc(HEAP_PAGES + GAP_PAGES)?,
+            recorder: Recorder::new(gpu, program)?,
             frame: Frame::new(gpu, FRAME_PAGES)?,
             pixels: gpu.alloc(((STRIDE * ROWS) as usize).div_ceil(4096))?,
         })
@@ -73,7 +143,7 @@ impl<'a> Painter<'a> {
         let Recorded { geometry, fragments } = self.record(scene)?;
         let Self { gpu, frame, .. } = self;
 
-        // SAFETY: the jobs only use `frame`, `code`, `heap` and `pixels`, which all stay mapped and
+        // SAFETY: the jobs only use `frame`, `recorder` and `pixels`, which all stay mapped and
         // untouched until each job's `wait` returns.
         unsafe { gpu.submit(geometry.address(), atom, CoreReq::Geometry) }?;
         let event = checks::wait(gpu);
@@ -119,51 +189,19 @@ impl<'a> Painter<'a> {
         for offset in (0..(STRIDE * ROWS) as usize).step_by(4) {
             self.pixels.write_u32s(offset, &[UNTOUCHED]);
         }
-        let Self { gpu, blending, tables, program, frame, .. } = self;
         let image = Image::rgba8(self.pixels.gpu_address(0), WIDTH, HEIGHT, STRIDE)?;
-        let all = Area::all(&image);
-        let vertices = scene.vertices;
-
-        let data = frame.push_slice(&scene.data)?.address();
+        let data = self.frame.push_slice(&scene.data)?.address();
         let [a, b, c, d] = scene.root;
-        let root = [data as u32, (data >> 32) as u32, a, b, c, d];
-        let push_uniforms = program.push_uniforms(&root, WIDTH, HEIGHT)?;
-
-        let heap_bytes = (HEAP_PAGES * 4096) as u32;
-        let heap = tiler::heap(self.heap.gpu_address(0), heap_bytes, gpu.props().va_bits)?;
-        let heap = frame.push(&heap)?;
-        let levels = gpu.props().tiler_max_active_levels;
-        let tiler = frame.push(&tiler::context(&image, heap, levels)?)?;
-
-        let [vertex_code, fragment_code] = self.code.addresses();
-        let general = frame.reserve(program.info.varying_stride * vertices)?;
-        let positions = frame.reserve(POSITION_STRIDE * vertices)?;
-        let varying_buffers = draw::varying_buffers(program, vertices, general, positions)?;
-        let vertex_varyings = pipeline::varyings(&program.info.vertex.varyings)?;
-        let fragment_varyings = pipeline::varyings(&program.info.fragment.varyings)?;
-        let fragment_state = 
-            pipeline::fragment_state(program, *blending, tables.as_ref(), fragment_code)?;
-        let triangles = Triangles {
-            vertices,
-            vertex_state: frame.push(&pipeline::vertex_state(program, vertex_code)?)?,
-            fragment_state: frame.push(&fragment_state)?,
-            push_uniforms: frame.push_slice(&push_uniforms)?,
-            vertex_varyings: frame.push_slice(&vertex_varyings)?,
-            fragment_varyings: frame.push_slice(&fragment_varyings)?,
-            varying_buffers: frame.push(&varying_buffers)?,
-            positions,
-            viewport: frame.push(&draw::viewport(all)?)?,
-            thread_storage: frame.push(&draw::no_thread_storage()?)?,
-            tiler,
-            tables: *tables,
+        let pass = Pass {
+            image,
+            background: BACKGROUND,
+            drawn_in: Area::all(&image),
+            blending: self.blending,
+            tables: self.tables,
+            root: &[data as u32, (data >> 32) as u32, a, b, c, d],
+            vertices: scene.vertices,
         };
-        let geometry = frame.push(&draw::job(program, &triangles)?)?;
-
-        let samples = frame.push(&framebuffer::sample_locations())?;
-        let framebuffer = framebuffer::clear(&image, all, BACKGROUND, samples, Some(tiler))?;
-        let framebuffer = frame.push(&framebuffer)?;
-        let fragments = frame.push(&job::fragment(framebuffer, all.tiles(), None)?)?;
-        Ok(Recorded { geometry, fragments })
+        self.recorder.record(&mut self.frame, &pass)
     }
 
     /// Checks every pixel against what's `expected` at its centre, and the memory around the image.

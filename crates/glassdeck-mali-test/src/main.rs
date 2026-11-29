@@ -2,10 +2,15 @@
 
 #[cfg(target_os = "linux")]
 mod painter;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod scenes;
 #[cfg(target_os = "linux")]
 mod textures;
 #[cfg(target_os = "linux")]
 mod triangles;
+#[cfg(target_os = "linux")]
+mod widgets;
 
 #[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {
@@ -27,7 +32,7 @@ mod checks {
     use glassdeck_mali::job::{self, Job};
     use glassdeck_mali::{Frame, GpuPtr, Kbase, Memory, Work};
 
-    use crate::{textures, triangles};
+    use crate::{textures, triangles, widgets};
 
     pub const EVENT_WAIT: Duration = Duration::from_secs(10);
 
@@ -67,6 +72,7 @@ mod checks {
         fenced_clear(&gpu).context("step 4, fence")?;
         triangles::run(&gpu).context("drawing triangles")?;
         textures::run(&gpu).context("drawing textures")?;
+        widgets::run(&gpu).context("drawing widgets")?;
         Ok(())
     }
 
