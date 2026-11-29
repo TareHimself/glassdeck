@@ -28,6 +28,7 @@ uv run python build.py
 | `glassdeck-luau-check-native` | `glassdeck_luau_check` (shared): Luau's Analysis library (strict-mode type check) | `crates/glassdeck-luau-check` |
 | `glassdeck-language-servers` | `luau-lsp` and `slangd`, copied from their recipes | the desktop app's editors (`apps/desktop/src-tauri/src/lsp.rs`) |
 | `glassdeck-slangc` | `slangc`, Slang's command-line compiler, copied from its recipe | [`glassdeck-shaderc`](glassdeck-shaderc/README.md) |
+| `glassdeck-shaderc` | `glassdeck-shaderc`, our compiler for the keyboard's GPU. Windows only, so `build.py` stops there on other systems | nothing yet; [its README](glassdeck-shaderc/README.md) explains why |
 
 The two libraries are plain C exports, loaded at run time with `libloading`. Each header documents its API, and its status enum is mirrored by `Status` on the Rust side.
 
@@ -36,7 +37,7 @@ The two libraries are plain C exports, loaded at run time with `libloading`. Eac
 
 Each wrapper is a CMake project (`CMakeLists.txt`, `CMakePresets.json`) built by its `silopkg.py`, with `cmake@4.3` as a tool.
 
-`glassdeck-shaderc` is separate: silo only provides its `slangc`. It's a developer-only tool, with Mesa in Docker, that compiles our own shaders for the keyboard's GPU; see [its README](glassdeck-shaderc/README.md).
+`glassdeck-shaderc` is a Meson project instead: Mesa, with our tool added. Its `silopkg.py` builds it with `llvm-mingw`, whatever compiler the silo profile has. Our own shaders are still compiled by its Docker build.
 
 ## Recipes
 
@@ -46,6 +47,8 @@ Each wrapper is a CMake project (`CMakeLists.txt`, `CMakePresets.json`) built by
 |---|---|
 | `slang/2025.9.2` | Upstream's prebuilt release archive, checked by sha256. Nothing is compiled. Windows, Linux and macOS, x86_64 and arm64. Also provides `slangd` and `slangc` |
 | `luau/0.748` | Built from source at a pinned commit, for its Analysis library and what it links. The same Luau release `mlua` runs |
+| `llvm-mingw/20261117` | Upstream's prebuilt release archive, checked by sha256. Nothing is compiled. Windows x86_64 only. It's a build tool, so it isn't copied into `target/native` |
+| `mesa-python/1.0` | The Python packages Mesa's build scripts import, from PyPI at fixed versions |
 | `luau-lsp/1.70.1` | Upstream's prebuilt release archive, checked by sha256. Nothing is compiled |
 
 `silo.config.toml` also adds the `silo-recipes` registry, pinned to a commit, for recipes not kept in `recipes/`.

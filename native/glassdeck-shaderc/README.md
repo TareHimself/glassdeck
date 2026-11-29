@@ -21,11 +21,28 @@ Run it from the repo root, after building the [native modules](../README.md#buil
 | `run.sh` | Runs `slangc`, then the container. Entry points are `vertexMain` and `fragmentMain` |
 | `build-shaders.sh` | Runs `glassdeck-shaderc` on each SPIR-V pair, in the container |
 | `pin-bifrost-textures.patch` | Our one compiler change, below |
+| `unused-unix-headers.patch` | Removes two unused includes that Windows doesn't have |
+| `silopkg.py` | Builds the tool for Windows, [below](#the-windows-build) |
 | `LICENSE.mesa` | Mesa's MIT notice |
 
 The two stages compile together, because their varyings and roots must match.
 
 The compiler gets `arch = 7` and the model `pan_get_model()` finds for the raw GPU_ID register, `0x74021000` (Mesa's 7.4.2, "G52 r1"). It's an optimised debug build, so Mesa's assertions and NIR validation are on.
+
+## The Windows build
+
+`silo build glassdeck-shaderc`, run in `native/`, makes a Windows program that only needs DLLs Windows 10 and 11 include. It's the same Mesa, options and tool as the Docker build, plus one patch. **Nothing uses it yet.** It's for compiling canvases in the app, without Docker.
+
+It's built with `llvm-mingw`'s Clang, and needs `-mno-ms-bitfields`. Mesa relies on GCC's struct packing, and Clang can't use that when it targets MSVC. Don't turn off the size checks that fail there: the GPU code could be wrong.
+
+**Which compiler builds Mesa changes the GPU code.** On our 3 shaders and the canvases' 18 functions:
+
+| Builds of Mesa | GPU code |
+|---|---|
+| This one (Clang 23) and one in Docker with Debian 13's Clang | The same for all 21 |
+| Either of those and the normal Docker build (GCC) | Differs for 5: `widgets`, and the fragment shaders of plasma-grid, rain-on-glass, sky-now (its clouds) and warp-field |
+
+We haven't traced why. C doesn't say which of a call's arguments is worked out first, so each compiler could have Mesa make instructions in a different order. It isn't the C library's sort: with a stable one, the same files differed. **`compiled/` and every keyboard result here come from the GCC build. Clang's 5 haven't run on the keyboard**, so test them there before using this build's output.
 
 ## The Mesa patch
 

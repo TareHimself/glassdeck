@@ -1,0 +1,17 @@
+Don't include two Unix headers that the file doesn't use. Windows doesn't have them.
+
+--- a/src/panfrost/compiler/midgard/midgard_compile.c
++++ b/src/panfrost/compiler/midgard/midgard_compile.c
+@@ -4,12 +4,10 @@
+  * SPDX-License-Identifier: MIT
+  */
+
+-#include <err.h>
+ #include <fcntl.h>
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+-#include <sys/mman.h>
+ #include <sys/stat.h>
+ #include <sys/types.h>
+
