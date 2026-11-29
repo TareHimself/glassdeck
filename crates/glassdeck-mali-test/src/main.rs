@@ -3,6 +3,7 @@
 //! checks that ARM's driver takes over from ours. With `--bench`, times the canvases with both drivers,
 //! and with `--counters`, counts what the GPU does for them. Both can take another folder of canvases.
 //! With `--exact` and a folder, compares the square roots its canvases draw with the CPU's.
+//! With `--canvases`, only checks the canvases, and with `--before`, compares them with older packages'.
 //! With `--images`, checks image backgrounds. With `--widgets`, only runs the checks up to the widgets, for a shader compiler change.
 
 #[cfg(target_os = "linux")]
@@ -53,9 +54,11 @@ fn main() -> anyhow::Result<()> {
         [mode] if mode == "--counters" => counted::run(canvases::FOLDER.as_ref()),
         [mode, folder] if mode == "--counters" => counted::run(folder.as_ref()),
         [mode, folder] if mode == "--exact" => exact::run(folder.as_ref()),
+        [mode] if mode == "--canvases" => canvases::run(&checks::heap()?),
+        [mode] if mode == "--before" => canvases::run_before(&checks::heap()?),
         [mode] if mode == "--images" => images::run(),
         [mode] if mode == "--widgets" => checks::run_widgets().map(drop),
-        _ => anyhow::bail!("usage: glassdeck-mali-test [--arm | --takeover | --bench [folder] | --counters [folder] | --exact folder | --images | --widgets]"),
+        _ => anyhow::bail!("usage: glassdeck-mali-test [--arm | --takeover | --bench [folder] | --counters [folder] | --exact folder | --canvases | --before | --images | --widgets]"),
     }
 }
 
@@ -66,6 +69,7 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(target_os = "linux")]
 mod checks {
+    use std::os::fd::OwnedFd;
     use std::time::{Duration, Instant};
 
     use anyhow::{Context, Result, ensure};
@@ -136,6 +140,10 @@ mod checks {
             }
         }
         Ok(())
+    }
+
+    pub fn heap() -> Result<OwnedFd> {
+        imported::open_heap()?.context("we can't use any heap")
     }
 
     fn print_handshake(gpu: &Kbase) {

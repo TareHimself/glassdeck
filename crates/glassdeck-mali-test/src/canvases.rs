@@ -1,7 +1,7 @@
 //! Draws whole canvases as glassdeck-gpu does with our own driver: from their packages, with their GPU
 //! code and scripts, into display-like buffers. It compares every frame with what GL drew on the PC, but
 //! only the last one decides whether a canvas passes. Each is also drawn turned, and the last frame must
-//! be exactly the same picture turned round.
+//! be exactly the same picture turned round. `run_before` compares each with an older package's pictures.
 //! `native/glassdeck-shaderc/canvases.sh --test-data` makes the files.
 
 use std::fs;
@@ -19,11 +19,15 @@ use glassdeck_proto::compositor::BufferLayout;
 use serde::Deserialize;
 
 use crate::arm::PICTURES;
+use crate::bench::decks;
 use crate::compare::{Differences, OddOneOut, TOLERANCE};
 use crate::imported::Buffer;
 
 pub const FOLDER: &str = "/usr/lib/glassdeck-mali-test/canvases";
 const DESCRIPTION: &str = ".canvas.json";
+/// Folders of older packages, and how far each pixel can be from theirs. A compiler change that only
+/// schedules differently mustn't change any, but one that changes the maths can round differently.
+const BEFORE: [(&str, u8); 2] = [("before-same", 0), ("before-close", 1)];
 /// Drawn into in turn, as on the display
 const BUFFERS: usize = 2;
 const PIXEL_BYTES: u32 = 4;
@@ -100,6 +104,38 @@ pub fn run(heap: &OwnedFd) -> Result<()> {
         }
     }
     ensure!(failed.is_empty(), "not as expected: {}", failed.join(", "));
+    Ok(())
+}
+
+pub fn run_before(heap: &OwnedFd) -> Result<()> {
+    let folder = Path::new(FOLDER);
+    let mut failed = Vec::new();
+    for (older, limit) in BEFORE {
+        for deck in decks(&folder.join(older))? {
+            let name = deck.file_stem().context("a canvas has no name")?.to_string_lossy().into_owned();
+            let after = Replay::read(folder, &name)?;
+            let before = Replay { package: Package::open(&deck)?, ..Replay::read(folder, &name)? };
+            let code = |replay: &Replay| MaliCode::read(&replay.package, &replay.files.canvas);
+            ensure!(code(&before)? != code(&after)?, "{name}'s code is the same as in {older}, so this wouldn't compare anything");
+            for turned in [false, true] {
+                let pictures = [&before, &after].map(|replay| draw(heap, replay, turned));
+                let [before, after] = pictures;
+                let (before, after) = (before.with_context(|| format!("drawing {name} from {older}"))?, after.with_context(|| format!("drawing {name}"))?);
+                ensure!(before.len() == after.len(), "{name} has {} frames, not {}", after.len(), before.len());
+                let mut passed = true;
+                for (n, (before, after)) in before.iter().zip(&after).enumerate() {
+                    let found = Differences::between(before, after)?;
+                    println!("{name} frame {n}, turned {turned}, and {older}'s: {found}, allowed {limit}");
+                    passed &= found.largest <= limit;
+                }
+                println!("{name}, turned {turned}, within {limit} of {older}'s: {}", verdict(passed));
+                if !passed {
+                    failed.push(format!("{name}, turned {turned}"));
+                }
+            }
+        }
+    }
+    ensure!(failed.is_empty(), "not as expected: {}", failed.join("; "));
     Ok(())
 }
 
