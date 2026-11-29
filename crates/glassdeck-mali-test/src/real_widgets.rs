@@ -13,7 +13,7 @@ use glassdeck_gpu::widgets::plan::Scene;
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
 use glassdeck_mali::Kbase;
-use glassdeck_mali::framebuffer::ByteOrder;
+use glassdeck_mali::framebuffer::ImageFormat;
 use glassdeck_proto::compositor::BufferLayout;
 use glassdeck_widget::{Drawn, Shape};
 
@@ -247,7 +247,7 @@ fn draw_for_the_display(
         })
     };
 
-    let mut buffer = Target::with_order(gpu, ByteOrder::Bgra, SIZE)?;
+    let mut buffer = Target::with_format(gpu, ImageFormat::Bgra8, SIZE)?;
     let target = mali::Target { image: buffer.image, at };
     let timing = submit(gpu, painter, &scenes, &[Rect::of_size(size)], turned, &target)?;
     check_placed(&buffer, SIZE, expected, &format!("all of it, {timing}"))?;

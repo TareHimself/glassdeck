@@ -5,7 +5,7 @@ use std::fmt;
 use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
-use glassdeck_mali::framebuffer::{Area, ByteOrder, Image};
+use glassdeck_mali::framebuffer::{Area, Image, ImageFormat};
 use glassdeck_mali::pass::{Draw, Pass, Recorder};
 use glassdeck_mali::pipeline::Blending;
 use glassdeck_mali::program::Program;
@@ -30,15 +30,15 @@ pub struct Target<'a> {
 
 impl<'a> Target<'a> {
     pub fn new(gpu: &'a Kbase, size: [u32; 2]) -> Result<Self> {
-        Self::with_order(gpu, ByteOrder::Rgba, size)
+        Self::with_format(gpu, ImageFormat::Rgba8, size)
     }
 
-    pub fn with_order(gpu: &'a Kbase, order: ByteOrder, [width, height]: [u32; 2]) -> Result<Self> {
+    pub fn with_format(gpu: &'a Kbase, format: ImageFormat, [width, height]: [u32; 2]) -> Result<Self> {
         let stride = (width * 4).next_multiple_of(64) + 64;
         let bytes = (stride * (height + 1)) as usize;
         let mut memory = gpu.alloc(bytes.div_ceil(4096))?;
         memory.write_u32s(0, &vec![UNTOUCHED; bytes / 4]);
-        let image = Image::new(order, memory.gpu_address(0), width, height, stride)?;
+        let image = Image::new(format, memory.gpu_address(0), width, height, stride)?;
         Ok(Self { memory, image, stride })
     }
 

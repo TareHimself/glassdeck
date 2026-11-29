@@ -1,9 +1,9 @@
 //! Texture and sampler descriptors, filled in as Mesa's `pan_sampled_texture_emit` and PanVK do for 2D
 //! images with one level.
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 
-use crate::framebuffer::{ByteOrder, Image};
+use crate::framebuffer::{Image, ImageFormat};
 use crate::program::{Program, TableUse};
 use crate::ptr::GpuPtr;
 use crate::v7::{
@@ -54,12 +54,12 @@ pub fn surface(image: &Image) -> Result<Surface> {
 
 /// `surface` must be `image`'s own.
 pub fn texture(image: &Image, surface: GpuPtr<Surface>) -> Result<TextureWords> {
-    ensure!(image.order() == ByteOrder::Rgba, "shaders can only read RGBA images");
-    let format = PixelFormat {
-        format: Format::Rgba8Unorm,
-        order: RgbComponentOrder::Rgba,
-        srgb: false,
+    let format = match image.format() {
+        ImageFormat::Rgba8 => Format::Rgba8Unorm,
+        ImageFormat::Rgba16F => Format::Rgba16F,
+        ImageFormat::Bgra8 => bail!("shaders can't read BGRA images"),
     };
+    let format = PixelFormat { format, order: RgbComponentOrder::Rgba, srgb: false };
     let channels = [Channel::R, Channel::G, Channel::B, Channel::A];
     let texture = Texture {
         dimension: TextureDimension::_2D,
@@ -95,8 +95,19 @@ mod tests {
     }
 
     #[test]
+    fn an_rgba16f_texture_only_differs_in_its_format() {
+        let words = |format| {
+            let image = Image::new(format, 0x1000, 24, 30, 192).unwrap();
+            texture(&image, GpuPtr::new(0x40)).unwrap()
+        };
+        let (rgba8, rgba16f) = (words(ImageFormat::Rgba8), words(ImageFormat::Rgba16F));
+        assert_eq!(rgba8[1..], rgba16f[1..]);
+        assert_eq!((rgba8[0] >> 22, rgba16f[0] >> 22), (187, 223));
+    }
+
+    #[test]
     fn bgra_images_cant_be_textures() {
-        let image = Image::new(ByteOrder::Bgra, 0x1000, 40, 30, 192).unwrap();
+        let image = Image::new(ImageFormat::Bgra8, 0x1000, 40, 30, 192).unwrap();
         assert!(texture(&image, GpuPtr::new(0x40)).is_err());
     }
 

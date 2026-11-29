@@ -6,7 +6,7 @@ use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use std::ptr::NonNull;
 
 use anyhow::{Context, Result, ensure};
-use glassdeck_mali::framebuffer::{Area, ByteOrder, Image};
+use glassdeck_mali::framebuffer::{Area, Image, ImageFormat};
 use glassdeck_mali::pass::{Pass, Recorder};
 use glassdeck_mali::program::Program;
 use glassdeck_mali::{Frame, Kbase};
@@ -144,7 +144,7 @@ fn clear_part(
     let imported = gpu.import(buffer.fd.as_fd())?;
     ensure!(imported.gpu_address(CLEARED_LEN, 1).is_err(), "the import is bigger than the buffer");
     let address = imported.gpu_address(OFFSET, (STRIDE * HEIGHT) as usize)?;
-    let image = Image::new(ByteOrder::Bgra, address, WIDTH, HEIGHT, STRIDE)?;
+    let image = Image::new(ImageFormat::Bgra8, address, WIDTH, HEIGHT, STRIDE)?;
     // SAFETY: each round takes every event of its jobs before the next.
     unsafe { frame.reset() };
     let area = Area::new(&image, min, max)?;

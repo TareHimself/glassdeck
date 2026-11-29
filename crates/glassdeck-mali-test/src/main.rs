@@ -1,6 +1,8 @@
 //! Runs glassdeck-mali's checks on the keyboard, off-screen, and prints what happened.
 
 #[cfg(target_os = "linux")]
+mod half_floats;
+#[cfg(target_os = "linux")]
 mod imported;
 #[cfg(target_os = "linux")]
 mod painter;
@@ -38,7 +40,7 @@ mod checks {
     use glassdeck_mali::job::{self, Job};
     use glassdeck_mali::{Frame, GpuPtr, Kbase, Memory, Work};
 
-    use crate::{imported, partial, real_widgets, textures, triangles, widgets};
+    use crate::{half_floats, imported, partial, real_widgets, textures, triangles, widgets};
 
     pub const EVENT_WAIT: Duration = Duration::from_secs(10);
 
@@ -81,6 +83,7 @@ mod checks {
         widgets::run(&gpu).context("drawing widgets")?;
         real_widgets::run(&gpu).context("drawing real widgets")?;
         partial::run(&gpu).context("replacing parts of an image")?;
+        half_floats::run(&gpu).context("using RGBA16F images")?;
         let Some(heap) = imported::open_heap()? else {
             println!("milestone 4, drawing into our own dma-bufs: SKIPPED, as we can't use any heap");
             return Ok(());

@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use drm::buffer::{DrmFourcc, DrmModifier};
 use glassdeck_mali::abi::EventCode;
-use glassdeck_mali::framebuffer::{ByteOrder, Image};
+use glassdeck_mali::framebuffer::{Image, ImageFormat};
 use glassdeck_mali::{Fence, Imported, Kbase};
 use glassdeck_proto::compositor::BufferLayout;
 
@@ -79,6 +79,6 @@ fn import(gpu: &'static Kbase, (dma_buf, layout): (BorrowedFd, BufferLayout), at
     ensure!(at.pixels() > 0 && Rect::of_size((width, height)).contains(at), "{at:?} isn't in a {width}x{height} buffer");
     let memory = gpu.import(dma_buf)?;
     let address = memory.gpu_address(offset as usize, stride as usize * height as usize)?;
-    let image = Image::new(ByteOrder::Bgra, address, width, height, stride)?;
+    let image = Image::new(ImageFormat::Bgra8, address, width, height, stride)?;
     Ok(Buffer { target: Target { image, at }, _memory: memory })
 }

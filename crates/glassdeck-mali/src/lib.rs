@@ -3,6 +3,7 @@
 pub mod abi;
 pub mod draw;
 pub mod framebuffer;
+pub mod half;
 pub mod job;
 pub mod pipeline;
 pub mod program;

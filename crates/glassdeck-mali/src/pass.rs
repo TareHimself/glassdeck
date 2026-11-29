@@ -3,7 +3,7 @@ use anyhow::Result;
 use crate::abi::CoreReq;
 use crate::draw::{self, DrawJob, Link, POSITION_STRIDE, Triangles};
 use crate::frame::Frame;
-use crate::framebuffer::{self, Area, Image};
+use crate::framebuffer::{self, Area, Image, ImageFormat};
 use crate::job::{self, Job};
 use crate::kbase::{Code, Kbase, Memory, Work};
 use crate::pipeline::{self, Blending};
@@ -16,7 +16,8 @@ const HEAP_PAGES: usize = 1024;
 /// Keeps the end of the heap below the top of GPU memory, where `tiler::heap` refuses it.
 const GAP_PAGES: usize = 1;
 
-/// Clears an area to `background`, then draws into it. Nothing outside the area changes.
+/// Clears an area to `background`, which is RGBA with 255 as 1, then draws into it. Nothing outside
+/// the area changes.
 pub struct Pass<'a> {
     pub image: Image,
     pub area: Area,
@@ -88,7 +89,7 @@ impl<'a> Recorder<'a> {
             // Backwards, as each job needs the next one's address
             for (position, draw) in pass.draws.iter().enumerate().rev() {
                 let link = Link { position: u16::try_from(position)?, next: geometry };
-                geometry = Some(self.draw(frame, draw, tiler, link)?);
+                geometry = Some(self.draw(frame, image.format(), draw, tiler, link)?);
             }
         }
         let samples = frame.push(&framebuffer::sample_locations())?;
@@ -110,6 +111,7 @@ impl<'a> Recorder<'a> {
     fn draw(
         &self,
         frame: &mut Frame,
+        target: ImageFormat,
         draw: &Draw,
         tiler: GpuPtr<tiler::Context>,
         link: Link,
@@ -128,7 +130,7 @@ impl<'a> Recorder<'a> {
         let fragment_varyings = pipeline::varyings(&program.info.fragment.varyings)?;
         let tables = draw.tables;
         let fragment_state =
-            pipeline::fragment_state(program, draw.blending, tables.as_ref(), fragment_code)?;
+            pipeline::fragment_state(program, target, draw.blending, tables.as_ref(), fragment_code)?;
         let triangles = Triangles {
             vertices,
             vertex_state: frame.push(&pipeline::vertex_state(program, vertex_code)?)?,

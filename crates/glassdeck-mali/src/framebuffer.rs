@@ -2,6 +2,7 @@
 
 use anyhow::{Result, ensure};
 
+use crate::half;
 use crate::ptr::GpuPtr;
 use crate::tiler;
 use crate::v7::{
@@ -21,18 +22,45 @@ const RENDER_TARGET_WORDS: usize = RenderTarget::SIZE / 4;
 /// The framebuffer, then its one render target.
 pub type Framebuffer = [u32; FRAMEBUFFER_WORDS + RENDER_TARGET_WORDS];
 
-/// The order of a pixel's bytes in memory. While it's drawn, a pixel is always RGBA.
+/// How a pixel is kept in memory. While it's drawn, a pixel is always RGBA.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ByteOrder {
-    Rgba,
+pub enum ImageFormat {
+    Rgba8,
     /// The display's, which DRM calls ARGB8888
-    Bgra,
+    Bgra8,
+    /// Not limited to 0 to 1. This GPU can't blend into it without a blend shader.
+    Rgba16F,
 }
 
-/// A linear image with 8 bits a channel.
+impl ImageFormat {
+    /// What a pixel takes, both in memory and in a tile
+    fn bytes(self) -> u32 {
+        match self {
+            Self::Rgba8 | Self::Bgra8 => 4,
+            Self::Rgba16F => 8,
+        }
+    }
+
+    pub(crate) fn can_blend(self) -> bool {
+        match self {
+            Self::Rgba8 | Self::Bgra8 => true,
+            Self::Rgba16F => false,
+        }
+    }
+
+    fn clear(self, colour: [u8; 4]) -> Result<RtClear> {
+        let [color_0, color_1] = match self {
+            Self::Rgba8 | Self::Bgra8 => [u32::from_le_bytes(colour); 2],
+            Self::Rgba16F => half::encode_pixel(colour.map(|channel| f32::from(channel) / 255.0))?,
+        };
+        Ok(RtClear { color_0, color_1, color_2: color_0, color_3: color_1 })
+    }
+}
+
+/// A linear image.
 #[derive(Clone, Copy, Debug)]
 pub struct Image {
-    order: ByteOrder,
+    format: ImageFormat,
     base: u64,
     width: u32,
     height: u32,
@@ -41,20 +69,20 @@ pub struct Image {
 
 impl Image {
     pub fn rgba8(base: u64, width: u32, height: u32, stride: u32) -> Result<Self> {
-        Self::new(ByteOrder::Rgba, base, width, height, stride)
+        Self::new(ImageFormat::Rgba8, base, width, height, stride)
     }
 
-    pub fn new(order: ByteOrder, base: u64, width: u32, height: u32, stride: u32) -> Result<Self> {
+    pub fn new(format: ImageFormat, base: u64, width: u32, height: u32, stride: u32) -> Result<Self> {
         let sides = 1..=1 << 16;
         ensure!(sides.contains(&width) && sides.contains(&height), "an image can't be {width}x{height}");
         ensure!(base.is_multiple_of(ROW_ALIGN.into()), "image address {base:#x} isn't {ROW_ALIGN}-byte aligned");
         ensure!(stride.is_multiple_of(ROW_ALIGN), "a stride of {stride} isn't a multiple of {ROW_ALIGN}");
-        ensure!(stride >= width * 4, "a stride of {stride} is too short for {width} pixels");
-        Ok(Self { order, base, width, height, stride })
+        ensure!(stride >= width * format.bytes(), "a stride of {stride} is too short for {width} pixels");
+        Ok(Self { format, base, width, height, stride })
     }
 
-    pub(crate) fn order(&self) -> ByteOrder {
-        self.order
+    pub(crate) fn format(&self) -> ImageFormat {
+        self.format
     }
 
     pub(crate) fn base(&self) -> u64 {
@@ -84,8 +112,8 @@ pub fn sample_locations() -> [u32; 64] {
     table
 }
 
-/// Clears what's in both `area` and its fragment job's tiles to `colour`, always given as RGBA, then draws
-/// what `tiler` has binned.
+/// Clears what's in both `area` and its fragment job's tiles to `colour`, then draws what `tiler` has
+/// binned. `colour` is always RGBA, with 255 as 1.
 pub fn clear(
     image: &Image,
     area: Area,
@@ -105,25 +133,30 @@ pub fn clear(
         tie_break_rule: TieBreakRule::Minus180In0Out,
         effective_tile_size: TILE_PIXELS,
         render_target_count: RENDER_TARGETS,
-        color_buffer_allocation: TILE_PIXELS * 4,
+        color_buffer_allocation: TILE_PIXELS * image.format.bytes(),
         z_internal_format: ZInternalFormat::D24,
         tiler: tiler.map_or(0, GpuPtr::address),
         ..FramebufferParameters::default()
     };
-    let colour = u32::from_le_bytes(colour);
-    let channels = match image.order {
-        ByteOrder::Rgba => [Channel::R, Channel::G, Channel::B, Channel::A],
-        ByteOrder::Bgra => [Channel::B, Channel::G, Channel::R, Channel::A],
+    let channels = match image.format {
+        ImageFormat::Rgba8 | ImageFormat::Rgba16F => [Channel::R, Channel::G, Channel::B, Channel::A],
+        ImageFormat::Bgra8 => [Channel::B, Channel::G, Channel::R, Channel::A],
+    };
+    let (internal_format, writeback_format) = match image.format {
+        ImageFormat::Rgba8 | ImageFormat::Bgra8 => {
+            (ColorBufferInternalFormat::R8G8B8A8, ColorFormat::R8G8B8A8)
+        }
+        ImageFormat::Rgba16F => (ColorBufferInternalFormat::Raw64, ColorFormat::Raw64),
     };
     let target = RenderTarget::Rgb(RgbRenderTarget {
-        internal_format: ColorBufferInternalFormat::R8G8B8A8,
+        internal_format,
         write_enable: true,
-        writeback_format: ColorFormat::R8G8B8A8,
+        writeback_format,
         writeback_block_format: BlockFormat::Linear,
         // Without this, tiles nothing was drawn in aren't written back.
         clean_tile_write_enable: true,
         writeback_buffer: RtBuffer { base: image.base, row_stride: image.stride, surface_stride: 0 },
-        clear: RtClear { color_0: colour, color_1: colour, color_2: colour, color_3: colour },
+        clear: image.format.clear(colour)?,
         ..RgbRenderTarget::new(channels)
     });
 
@@ -240,15 +273,32 @@ mod tests {
 
     #[test]
     fn a_bgra_image_only_swaps_red_and_blue_as_theyre_written() {
-        let words = |order| {
-            let image = Image::new(order, 0x1000, 200, 120, 1024).unwrap();
+        let words = |format| {
+            let image = Image::new(format, 0x1000, 200, 120, 1024).unwrap();
             clear(&image, Area::all(&image), [1, 2, 3, 4], GpuPtr::new(0x100), None).unwrap()
         };
-        let (rgba, bgra) = (words(ByteOrder::Rgba), words(ByteOrder::Bgra));
+        let (rgba, bgra) = (words(ImageFormat::Rgba8), words(ImageFormat::Bgra8));
         let changed: Vec<usize> = (0..rgba.len()).filter(|&i| rgba[i] != bgra[i]).collect();
         assert_eq!(changed, [33]);
         let swizzle = |word: u32| [16, 19, 22, 25].map(|shift| word >> shift & 7);
         assert_eq!((swizzle(rgba[33]), swizzle(bgra[33])), ([0, 1, 2, 3], [2, 1, 0, 3]));
+    }
+
+    #[test]
+    fn an_rgba16f_image_is_raw_64_bit_pixels() {
+        let words = |format| {
+            let image = Image::new(format, 0x1000, 100, 120, 1024).unwrap();
+            clear(&image, Area::all(&image), [255, 0, 255, 0], GpuPtr::new(0x100), None).unwrap()
+        };
+        let (rgba8, rgba16f) = (words(ImageFormat::Rgba8), words(ImageFormat::Rgba16F));
+        let changed: Vec<usize> = (0..rgba8.len()).filter(|&i| rgba8[i] != rgba16f[i]).collect();
+        assert_eq!(changed, [11, 32, 33, 44, 45, 46, 47]);
+
+        let allocation = |words: &Framebuffer| (words[11] >> 24) * 1024;
+        assert_eq!((allocation(&rgba8), allocation(&rgba16f)), (1024, 2048));
+        assert_eq!(rgba16f[11] & 0x00ff_ffff, rgba8[11] & 0x00ff_ffff, "tiles stay the same size");
+        let one = 0x3c00;
+        assert_eq!(rgba16f[44..], [one, one, one, one]);
     }
 
     #[test]
@@ -264,6 +314,8 @@ mod tests {
         assert!(Image::rgba8(0x1000, 16, 16, 100).is_err());
         assert!(Image::rgba8(0x1000, 32, 16, 64).is_err());
         assert!(Image::rgba8(0x1000, 0, 16, 64).is_err());
+        assert!(Image::new(ImageFormat::Rgba16F, 0x1000, 16, 16, 64).is_err());
+        assert!(Image::new(ImageFormat::Rgba16F, 0x1000, 16, 16, 128).is_ok());
     }
 
     #[test]
