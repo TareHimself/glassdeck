@@ -4,7 +4,7 @@
   "viewport_offset": 24,
   "varying_stride": 16,
   "vertex": {
-    "code_bytes": 1744,
+    "code_bytes": 1712,
     "work_registers": 32, "preload": [58, 59, 61],
     "push_uniforms": 6,
     "textures": {"count": 0, "dynamic": false},

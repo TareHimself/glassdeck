@@ -19,7 +19,7 @@
     "varying_shader": {"offset": 800, "work_registers": 32, "preload": [61, 62]}
   },
   "fragment": {
-    "code_bytes": 10288,
+    "code_bytes": 9888,
     "work_registers": 32, "preload": [0, 1, 60],
     "push_uniforms": 3,
     "textures": {"count": 1, "dynamic": true},

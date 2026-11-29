@@ -268,8 +268,6 @@ ds(0) nbb load ncph next_attr dwb(0)
     *IMUL.i32 t0, r0, 0x00000006 /* 0.000000 */
     +ISUB.s32 r0:t1, r61, t
     *NOP t0
-    +ICMP.i32.m1.eq r9:t1, t1, 0x00000004 /* 0.000000 */
-    *NOP t0
     +IADD.s32 r8:t1, r2, 0x00000024 /* 0.000000 */
     *NOP t0
     +ICMP.u32.gt t1, r2, t1
@@ -279,28 +277,28 @@ ds(0) nbb load ncph next_attr dwb(0)
     +LOAD.i32 t1, r8, t1, @r1
 }
 
-clause_41:
+clause_39:
 ds(0) nbb attr ncph next_store dwb(0) 
 {
+    *NOP t0
+    +ICMP.i32.m1.eq r9:t1, r0, 0x00000004 /* 0.000000 */
     *NOP t0
     +ICMP.i32.m1.eq r2:t1, r0, 0x00000001 /* 0.000000 */
     *NOP t0
     +ICMP.i32.m1.eq r8:t1, r0, 0x00000002 /* 0.000000 */
+    *CSEL.i32.eq t0, r2, #0, t1, r2
+    +MUX.i32 t1, r9, t, t
     *NOP t0
-    +MUX.i32 t1, t1, r2, r2
-    *CSEL.i32.eq r2:t0, t1, #0, r9, t1
-    +ICMP.i32.m1.eq t1, r0, 0x00000005 /* 0.000000 */
+    +MUX.i32 r2:t1, r5, r7, t1
     *CSEL.i32.eq t0, r8, #0, r9, r8
-    +MUX.i32 r0:t1, t1, t, t
-    *NOP t0
-    +MUX.i32 r2:t1, r5, r7, r2
-    *NOP t0
-    +MUX.i32 r0:t1, r6, r3, r0
+    +ICMP.i32.m1.eq t1, r0, 0x00000005 /* 0.000000 */
+    *CSEL.i32.eq t0, t0, #0, t1, t0
+    +MUX.i32 r0:t1, r6, r3, t
     *NOP t0
     +LEA_ATTR_IMM.f32 t1, r61, r62, attribute_index:1, @r5
 }
 
-clause_48:
+clause_46:
 ds(0) nbb store ncph next_attr 
 {
     *NOP t0
@@ -309,28 +307,28 @@ ds(0) nbb store ncph next_attr
     +ST_CVT.v2 t1, r5, r6, r7, @r2
 }
 
-clause_50:
+clause_48:
 ds(0) nbb attr ncph next_store dwb(0) 
 {
     *NOP t0
     +LEA_ATTR_IMM.u32 t1, r61, r62, attribute_index:2, @r5
 }
 
-clause_51:
+clause_49:
 ds(0) osrb nbb store ncph next_attr 
 {
     *NOP t0
     +ST_CVT t1, r5, r6, r7, @r4
 }
 
-clause_52:
+clause_50:
 ds(0) nbb attr ncph next_store dwb(0) 
 {
     *NOP t0
     +LEA_ATTR_IMM.u32 t1, r61, r62, attribute_index:3, @r2
 }
 
-clause_53:
+clause_51:
 ds(0) eos store 
 {
     *NOP t0
