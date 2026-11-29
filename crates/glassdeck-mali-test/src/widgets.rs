@@ -1,18 +1,18 @@
 //! Draws glassdeck-gpu's widget scenes with the widget shader, and compares them with the GL painter's
 //! pictures of them.
 
+use std::fmt;
 use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
-use glassdeck_mali::abi::CoreReq;
 use glassdeck_mali::framebuffer::{Area, Image};
+use glassdeck_mali::pass::{Draw, Pass, Recorder};
 use glassdeck_mali::pipeline::Blending;
 use glassdeck_mali::program::Program;
 use glassdeck_mali::texture::{self, Tables};
-use glassdeck_mali::{Frame, Kbase, Memory, Work};
+use glassdeck_mali::{Frame, Kbase, Memory};
 
 use crate::checks::{self, UNTOUCHED};
-use crate::painter::{Pass, Recorder};
 use crate::scenes::{self, SCENES, SHAPE_WORDS, Scene, SceneFile};
 use crate::textures;
 
@@ -22,14 +22,14 @@ const ASSET_PAGES: usize = 64;
 const TRANSPARENT: [u8; 4] = [0; 4];
 
 /// An image to draw into, with a gap after each row and a row after the last, to catch stray writes
-struct Target<'a> {
+pub struct Target<'a> {
     memory: Memory<'a>,
-    image: Image,
+    pub image: Image,
     stride: u32,
 }
 
 impl<'a> Target<'a> {
-    fn new(gpu: &'a Kbase, [width, height]: [u32; 2]) -> Result<Self> {
+    pub fn new(gpu: &'a Kbase, [width, height]: [u32; 2]) -> Result<Self> {
         let stride = (width * 4).next_multiple_of(64) + 64;
         let bytes = (stride * (height + 1)) as usize;
         let mut memory = gpu.alloc(bytes.div_ceil(4096))?;
@@ -39,12 +39,31 @@ impl<'a> Target<'a> {
     }
 }
 
-#[derive(Default)]
-struct Differences {
+/// How a picture differs from its reference, by each pixel's furthest channel
+pub struct Differences {
+    tolerance: u8,
     largest: u8,
     over_one: u32,
     over_tolerance: u32,
+    /// Changed words round the picture
     outside: u32,
+}
+
+impl Differences {
+    pub fn passed(&self) -> bool {
+        self.over_tolerance == 0 && self.outside == 0
+    }
+}
+
+impl fmt::Display for Differences {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let Self { tolerance, largest, over_one, over_tolerance, outside } = self;
+        write!(
+            f,
+            "largest difference {largest} (allowed {tolerance}), {over_one} pixels out by more than 1, \
+             {over_tolerance} by too much, {outside} changed outside"
+        )
+    }
 }
 
 pub fn run(gpu: &Kbase) -> Result<()> {
@@ -62,15 +81,8 @@ pub fn run(gpu: &Kbase) -> Result<()> {
             draw(gpu, &recorder, &scene, file, atom).with_context(|| format!("drawing {}", file.name))?;
         atom += scene.passes.len() as u8 * 2 + 1;
 
-        let Differences { largest, over_one, over_tolerance, outside } = found;
-        let passed = over_tolerance == 0 && outside == 0;
-        println!(
-            "widgets, {}: largest difference {largest} (allowed {}), {over_one} pixels out by more \
-             than 1, {over_tolerance} by too much, {outside} changed outside: {}",
-            file.name,
-            file.tolerance,
-            if passed { "PASS" } else { "FAIL" }
-        );
+        let passed = found.passed();
+        println!("widgets, {}: {found}: {}", file.name, if passed { "PASS" } else { "FAIL" });
         if !passed {
             failed.push(file.name);
         }
@@ -140,25 +152,16 @@ fn draw(
             &Pass {
                 image: target.image,
                 background: TRANSPARENT,
-                drawn_in: Area::new(&target.image, [x, y], [x + width - 1, y + height - 1])?,
-                blending: Blending::Premultiplied,
-                tables: Some(tables),
-                root: &root,
-                vertices: pass.shapes as u32 * 6,
+                draw: Some(Draw {
+                    scissor: Area::new(&target.image, [x, y], [x + width - 1, y + height - 1])?,
+                    blending: Blending::Premultiplied,
+                    tables: Some(tables),
+                    root: &root,
+                    vertices: pass.shapes as u32 * 6,
+                }),
             },
         )?;
-        work.extend([
-            Work {
-                chain: recorded.geometry.address(),
-                atom_number: first,
-                needs: CoreReq::Geometry,
-            },
-            Work {
-                chain: recorded.fragments.address(),
-                atom_number: first + 1,
-                needs: CoreReq::Fragment,
-            },
-        ]);
+        work.extend(recorded.work(first));
     }
 
     let fence_atom = atom + work.len() as u8;
@@ -169,21 +172,20 @@ fn draw(
     let fence = checks::or_exit(unsafe { gpu.submit_linked(&work, fence_atom) });
     checks::or_exit(fence.wait(checks::EVENT_WAIT));
     println!("{}: {} passes, fence after {:?}", file.name, scene.passes.len(), started.elapsed());
-    let found = compare(&picture, scene, file.tolerance);
+    let found = compare(&picture, scene.area, &scene.reference, file.tolerance);
 
-    let mut events: Vec<_> = (atom..=fence_atom)
-        .map(|_| checks::or_exit(gpu.next_event(checks::EVENT_WAIT)))
-        .collect();
-    events.sort_by_key(|event| event.atom_number);
-    for (event, atom) in events.iter().zip(atom..) {
-        checks::check_done(event, atom)?;
-    }
+    checks::take_events(gpu, atom, fence_atom)?;
     Ok(found)
 }
 
-fn compare(picture: &Target, scene: &Scene, tolerance: u8) -> Differences {
-    let [width, height] = scene.area;
-    let mut found = Differences::default();
+pub fn compare(
+    picture: &Target,
+    [width, height]: [u32; 2],
+    reference: &[u32],
+    tolerance: u8,
+) -> Differences {
+    let mut found =
+        Differences { tolerance, largest: 0, over_one: 0, over_tolerance: 0, outside: 0 };
     let mut printed = 0;
     for y in 0..=height {
         for x in 0..picture.stride / 4 {
@@ -192,7 +194,7 @@ fn compare(picture: &Target, scene: &Scene, tolerance: u8) -> Differences {
                 found.outside += u32::from(got != UNTOUCHED);
                 continue;
             }
-            let want = scene.reference[(y * width + x) as usize];
+            let want = reference[(y * width + x) as usize];
             let channels = got.to_le_bytes().into_iter().zip(want.to_le_bytes());
             let difference = channels.map(|(got, want)| got.abs_diff(want)).max().unwrap_or(0);
             found.largest = found.largest.max(difference);

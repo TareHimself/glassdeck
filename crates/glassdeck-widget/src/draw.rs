@@ -33,6 +33,7 @@ const PATH_TOLERANCE: f64 = 0.1;
 const MAX_CACHED_GLYPHS: usize = 2048;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Color {
     pub r: u8,
     pub g: u8,
@@ -83,6 +84,7 @@ impl Align {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Area {
     pub x: f32,
     pub y: f32,
@@ -118,6 +120,7 @@ impl Shadow {
 /// What a group does to what's drawn in it, as one layer: fades it, turns it `rotate` degrees
 /// clockwise and scales it about its box's centre, and with `clip` keeps only what's in its box.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Effect {
     pub alpha: f32,
     pub rotate: f32,
@@ -152,6 +155,7 @@ pub const RAMP_SAMPLES: usize = 256;
 
 /// What fills a shape: one colour, or colours spread evenly across the shape's box.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Paint {
     Solid(Color),
     /// Along `angle` degrees as in CSS: 0 is to the top, 90 to the right

@@ -85,3 +85,17 @@ Each scene is `NAME.json` and `NAME.bin`. Everything in `NAME.bin` is little-end
 | A pass's `scissor` | x, y, width and height to draw in, with y down from the first row |
 
 Passes blend premultiplied colours: `source + destination * (1 - source alpha)`. Layers and the final picture are RGBA8.
+
+### Captured widgets
+
+`testdata/captures` holds shapes to draw with both painters, and the GL painter's picture of them. Six are what the widgets in `modules/` drew with made-up data. `groups` and `turned` have group layers, and `wide` has a picture too big for the atlas. On Windows, the tests draw them with the GL painter, and with `Planner` and the Slang shader's maths in desktop GL. `glassdeck-mali-test` draws them on the keyboard with `MaliPainter`.
+
+To capture them again on Windows:
+
+```sh
+cargo test -p glassdeck-gpu --lib write_the_captures -- --ignored
+```
+
+Every capture changes the times the clocks show. This also writes new pictures, so look at them first.
+
+`NAME.msgpack` is the area, the origin, whether it's turned, and the shapes, as `glassdeck-widget`'s `serde` feature writes them. `NAME.rgba` is the picture, as premultiplied RGBA8, first row first.

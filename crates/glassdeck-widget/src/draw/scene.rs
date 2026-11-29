@@ -25,6 +25,7 @@ const MAX_CACHED_TEXT: usize = 256;
 /// Premultiplied RGBA, row by row. `key` names the content: the same key is the same pixels, so a GPU
 /// uploads it once.
 #[derive(Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Bitmap {
     pub key: u64,
     pub width: u32,
@@ -34,6 +35,7 @@ pub struct Bitmap {
 
 /// What a GPU draws for a widget, in the widget's own pixels, in order.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Shape {
     /// `stroke` is centred on the edge, as the rasteriser strokes it.
     Rect { area: Area, fill: Option<Paint>, stroke: Option<(Color, f32)>, radius: f32 },

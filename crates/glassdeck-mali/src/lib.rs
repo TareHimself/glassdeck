@@ -18,6 +18,8 @@ mod fence;
 mod frame;
 #[cfg(target_os = "linux")]
 mod kbase;
+#[cfg(target_os = "linux")]
+pub mod pass;
 
 #[cfg(target_os = "linux")]
 pub use fence::{Fence, FenceState};

@@ -4,6 +4,10 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Lets tests keep the shapes widgets draw
+serde = ["dep:serde"]
+
 [dependencies]
 anyhow.workspace = true
 fontdue.workspace = true
@@ -12,5 +16,6 @@ glassdeck-luau.workspace = true
 glassdeck-messages.workspace = true
 glassdeck-package.workspace = true
 mlua = { version = "0.12.3", features = ["luau", "serde"] }
+serde = { workspace = true, features = ["rc"], optional = true }
 resvg = { version = "0.50.0", default-features = false, features = ["raster-images"] }
 taffy = { version = "0.9", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "content_size"] }

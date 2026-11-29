@@ -17,19 +17,19 @@ const SMALL: (u32, u32) = (160, 120);
 /// Textures the desktop shader can read, from unit 2.
 const DESKTOP_IMAGES: usize = 8;
 
-struct Scene {
-    name: &'static str,
-    area: (u32, u32),
-    turned: bool,
+pub(super) struct Scene {
+    pub(super) name: &'static str,
+    pub(super) area: (u32, u32),
+    pub(super) turned: bool,
     /// No bigger than the scene needs, as its pixels are kept in the file. Powers of 2, so texture
     /// coordinates are exact.
     atlas: (u32, u32),
-    shapes: Vec<Shape>,
+    pub(super) shapes: Vec<Shape>,
     /// The rasteriser's picture, as premultiplied ARGB, if it can draw this scene
     rasterised: Option<Vec<u32>>,
 }
 
-fn scenes() -> Vec<Scene> {
+pub(super) fn scenes() -> Vec<Scene> {
     let drawn = |name, area, turned, atlas, commands: &[Command]| {
         let (mut rasterised, shapes) = rasterised_and_scene(commands, area, &load_font(None).unwrap()).unwrap();
         if turned {
@@ -127,7 +127,7 @@ fn images() -> Vec<Shape> {
 }
 
 /// A premultiplied picture whose every texel differs from its neighbours, and fades from opaque.
-fn picture(key: u64, (width, height): (u32, u32), area: Area, radius: f32, clip: Option<(f32, f32)>) -> Shape {
+pub(super) fn picture(key: u64, (width, height): (u32, u32), area: Area, radius: f32, clip: Option<(f32, f32)>) -> Shape {
     let texel = |x: u32, y: u32| {
         let alpha = 255 - 160 * (x + y) / (width + height);
         let colour = [255 * x / width, 255 * y / height, if (x / 4 + y / 4).is_multiple_of(2) { 230 } else { 40 }];
@@ -138,7 +138,7 @@ fn picture(key: u64, (width, height): (u32, u32), area: Area, radius: f32, clip:
 }
 
 /// What `testdata/widgets` holds for one scene: NAME.json and NAME.bin.
-struct Files {
+pub(super) struct Files {
     json: Value,
     bin: Vec<u8>,
 }
@@ -177,7 +177,7 @@ fn numbers<const N: usize>(value: &Value) -> [u32; N] {
     numbers.try_into().unwrap()
 }
 
-fn files(plan: &Plan, atlas: (u32, u32), reference: &[u8]) -> Files {
+pub(super) fn files(plan: &Plan, atlas: (u32, u32), reference: &[u8]) -> Files {
     let mut bin = Vec::new();
     for shape in &plan.shapes {
         // SAFETY: GpuShape is repr(C) with no padding of its own, so all its bytes are initialised.
@@ -236,7 +236,7 @@ fn atlas_pixels(plan: &Plan, (width, height): (u32, u32)) -> Vec<u8> {
 }
 
 /// The framebuffer's pixels, first row first, as premultiplied RGBA.
-fn read_framebuffer(gl: &glow::Context, framebuffer: glow::Framebuffer, (w, h): (u32, u32)) -> Vec<u8> {
+pub(super) fn read_framebuffer(gl: &glow::Context, framebuffer: glow::Framebuffer, (w, h): (u32, u32)) -> Vec<u8> {
     let mut rgba = vec![0u8; (w * h * 4) as usize];
     // SAFETY: the offscreen context is current, and the framebuffer is live and this size.
     unsafe {
@@ -247,7 +247,7 @@ fn read_framebuffer(gl: &glow::Context, framebuffer: glow::Framebuffer, (w, h): 
     rgba
 }
 
-fn clear(gl: &glow::Context, framebuffer: glow::Framebuffer) {
+pub(super) fn clear(gl: &glow::Context, framebuffer: glow::Framebuffer) {
     // SAFETY: the offscreen context is current and the framebuffer is live.
     unsafe {
         gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
@@ -273,7 +273,7 @@ fn export(scene: &Scene) -> Files {
 }
 
 /// Draws a scene from its files, with the same maths as our own driver's shader, in desktop GL.
-fn drawn_by_the_slang_shader(files: &Files) -> Vec<u8> {
+pub(super) fn drawn_by_the_slang_shader(files: &Files) -> Vec<u8> {
     let area = files.area();
     let offscreen = Offscreen::new(area).unwrap();
     let gl = &offscreen.gl;
@@ -353,7 +353,7 @@ fn drawn_by_the_slang_shader(files: &Files) -> Vec<u8> {
 }
 
 /// How many pixels have a channel that's further out than `limit`, and the furthest any is.
-fn difference(ours: &[u8], theirs: &[u8], limit: u8) -> (usize, u8) {
+pub(super) fn difference(ours: &[u8], theirs: &[u8], limit: u8) -> (usize, u8) {
     assert_eq!(ours.len(), theirs.len());
     let furthest = |(a, b): (&[u8; 4], &[u8; 4])| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
     let furthest: Vec<u8> = ours.as_chunks::<4>().0.iter().zip(theirs.as_chunks::<4>().0).map(furthest).collect();

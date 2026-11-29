@@ -55,7 +55,7 @@ Files are only written after both stages have compiled. Anything these checks mi
 
 ## The widget shader
 
-On the keyboard, `widgets` draws all 8 of `glassdeck-gpu`'s widget scenes, with no channel more than 2 levels from the pictures the GL painter drew on a PC. It hasn't been compared with the GL painter on the keyboard itself, and its speed hasn't been measured.
+On the keyboard, `widgets` draws all 8 of `glassdeck-gpu`'s widget scenes, with no channel more than 2 levels from the pictures the GL painter drew on a PC. With `MaliPainter`, it also draws the real widgets and groups in `glassdeck-gpu`'s captures that closely. It hasn't been compared with the GL painter on the keyboard itself, and its speed hasn't been measured.
 
 On the PC, `glassdeck-gpu`'s tests run its maths, `widget_shading.slang`, in desktop GL, and compare it with the GL painter. They don't run `widgets.slang` itself, so they don't check its pointers, texture table, flat varying or anything Mesa does.
 

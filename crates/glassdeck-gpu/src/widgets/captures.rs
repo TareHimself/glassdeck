@@ -1,0 +1,203 @@
+//! What the widgets in `modules/` draw with made-up data, and scenes with what they don't use: groups,
+//! and a picture too big for the atlas. They're kept in `testdata/captures`, so the same shapes can be
+//! drawn here and on the keyboard. README.md has the format.
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant, SystemTime};
+
+use glassdeck_luau::LiveName;
+use glassdeck_luau::messages::read_messages;
+use glassdeck_luau::placement::{PlacedWidget, Placement};
+use glassdeck_messages::{Shape as Carries, Value as Carried, encode};
+use glassdeck_package::pack_folder;
+use glassdeck_widget::{Drawing, Drawn, Installed, Instance, LiveCache, load_font};
+use serde_json::{Value, json};
+
+use super::plan::Planner;
+use super::scenes::{clear, difference, drawn_by_the_slang_shader, files, picture, read_framebuffer, scenes};
+use super::*;
+use crate::offscreen::Offscreen;
+
+const NAMES: [&str; 9] = ["clock", "cpu-meter", "now-playing", "pomodoro", "weather", "world-clock", "groups", "turned", "wide"];
+/// Space round each widget, so shapes are drawn away from the picture's corner
+const ORIGIN: (u32, u32) = (9, 6);
+
+/// Area, origin, turned and shapes
+type Capture = ((u32, u32), (f32, f32), bool, Vec<Shape>);
+
+struct Module {
+    name: &'static str,
+    size: (u32, u32),
+    turned: bool,
+    messages: Vec<(&'static str, Value)>,
+}
+
+fn modules() -> Vec<Module> {
+    let module = |name, size, messages| Module { name, size, turned: false, messages };
+    let day = |day: &str, high: f64, low: f64| json!({ "day": day, "high": high, "low": low });
+    let usage = |i: i32| {
+        let i = f64::from(i);
+        ("usage", json!({ "cpu": 45.0 + 40.0 * (i * 0.4).sin(), "memory": 60.0 + i * 0.3 }))
+    };
+    let levels: Vec<f64> = (0..20).map(|band| 0.5 + 0.45 * (f64::from(band) * 0.9).sin()).collect();
+    let track = json!({ "title": "A song whose title is far too long to fit", "artist": "The Test Patterns", "playing": true, "position": 83.0, "duration": 245.0 });
+    let mut playing = vec![("nowPlaying", json!({ "track": track }))];
+    playing.extend((0..10).map(|_| ("bands", json!({ "levels": levels }))));
+    vec![
+        module("clock", (320, 160), vec![]),
+        module("cpu-meter", (360, 222), (0..60).map(usage).collect()),
+        module("now-playing", (450, 222), playing),
+        Module { turned: true, ..module("pomodoro", (200, 200), vec![]) },
+        module(
+            "weather",
+            (400, 222),
+            vec![(
+                "weather",
+                json!({ "celsius": 17.6, "code": 2, "place": "Springfield", "days": [day("Mon", 19.0, 11.0), day("Tue", 22.4, 12.0), day("Wed", 16.0, 9.5), day("Thu", 8.0, -3.0)] }),
+            )],
+        ),
+        module(
+            "world-clock",
+            (310, 222),
+            vec![("cities", json!({ "list": [{ "name": "Home", "offset": 0 }, { "name": "Tokyo", "offset": 32400 }, { "name": "Delhi", "offset": 19800 }, { "name": "Nowhere" }] }))],
+        ),
+    ]
+}
+
+fn carried(shape: &Carries, value: &Value) -> Carried {
+    match shape {
+        Carries::Optional(_) if value.is_null() => Carried::Absent,
+        Carries::Optional(inner) => carried(inner, value),
+        Carries::Number => Carried::Number(value.as_f64().unwrap()),
+        Carries::Boolean => Carried::Boolean(value.as_bool().unwrap()),
+        Carries::String => Carried::String(value.as_str().unwrap().to_owned()),
+        Carries::List(item) => Carried::List(value.as_array().unwrap().iter().map(|value| carried(item, value)).collect()),
+        Carries::Record(fields) => Carried::Record(fields.iter().map(|(name, shape)| carried(shape, &value[name])).collect()),
+        Carries::Color | Carries::Vector => unimplemented!("no module's messages have these"),
+    }
+}
+
+fn cover() -> Vec<u8> {
+    let picture = ::image::RgbaImage::from_fn(96, 96, |x, y| ::image::Rgba([(x * 2) as u8, (y * 2) as u8, if (x / 12 + y / 12) % 2 == 0 { 220 } else { 60 }, 255]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, ::image::ImageFormat::Png).unwrap();
+    png.into_inner()
+}
+
+/// Runs a module's own script, and gives what it draws.
+fn run(module: &Module) -> Vec<Shape> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules").join(module.name);
+    let scratch = std::env::temp_dir().join(format!("glassdeck-capture-{}-{}", module.name, std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let package = pack_folder(&folder, &scratch.join("widget.deck")).unwrap().write_keyboard_copy(&scratch.join("keyboard.deck")).unwrap();
+    let messages = read_messages(package.bridge_script().unwrap().as_deref()).unwrap();
+    let (w, h) = module.size;
+    let widget = PlacedWidget { package: package.id().clone(), placement: Placement { x: 0, y: 0, w, h } };
+    let mut instance = Instance::start(0, &widget, Installed { package: Rc::new(package), modified: SystemTime::UNIX_EPOCH }, None, None);
+
+    let mut live = LiveCache::default();
+    if module.name == "now-playing" {
+        let name = LiveName::parse("cover").unwrap();
+        live.put(name.clone(), cover()).unwrap();
+        instance.live_changed(&[name]);
+    }
+    for (name, value) in &module.messages {
+        let (number, message) = messages.get(name).unwrap();
+        instance.deliver_message(number, &encode(&message.shape, &carried(&message.shape, value)));
+    }
+    instance.tick(Instant::now(), Some(Duration::from_millis(16)));
+    let drawn = instance.draw(&load_font(None).unwrap(), &live, Drawing::Gpu);
+    assert_eq!(instance.error(), None, "{}", module.name);
+    let Some(Drawn::Scene(shapes)) = drawn else { panic!("{} didn't draw a scene", module.name) };
+    drop(instance);
+    std::fs::remove_dir_all(&scratch).unwrap();
+    shapes
+}
+
+fn captures() -> Vec<(&'static str, Capture)> {
+    let modules = modules().into_iter().map(|module| {
+        let area = (module.size.0 + 2 * ORIGIN.0, module.size.1 + 2 * ORIGIN.1);
+        (module.name, (area, (ORIGIN.0 as f32, ORIGIN.1 as f32), module.turned, run(&module)))
+    });
+    let groups = scenes().into_iter().filter(|scene| NAMES.contains(&scene.name));
+    let groups = groups.map(|scene| (scene.name, (scene.area, (0.0, 0.0), scene.turned, scene.shapes)));
+    let wide = picture(1, (COLOUR_ATLAS.0 + 76, 12), Area { x: 10.0, y: 20.0, w: 180.0, h: 60.0 }, 10.0, None);
+    let small = picture(2, (24, 24), Area { x: 70.25, y: 30.25, w: 48.0, h: 72.0 }, 6.0, None);
+    modules.chain(groups).chain([("wide", ((200, 120), (0.0, 0.0), false, vec![wide, small]))]).collect()
+}
+
+fn path(name: &str, extension: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/captures").join(format!("{name}.{extension}"))
+}
+
+fn read(name: &str) -> (Capture, Vec<u8>) {
+    let shapes = std::fs::read(path(name, "msgpack")).unwrap();
+    let shapes = rmpv::decode::read_value(&mut &shapes[..]).unwrap();
+    (rmpv::ext::from_value(shapes).unwrap(), std::fs::read(path(name, "rgba")).unwrap())
+}
+
+fn drawn_by_the_painter((area, origin, turned, shapes): &Capture) -> Vec<u8> {
+    let offscreen = Offscreen::new(*area).unwrap();
+    let gl = &offscreen.gl;
+    clear(gl, offscreen.framebuffer());
+    let target = Target { framebuffer: Some(offscreen.framebuffer()), viewport: [0, 0, area.0 as i32, area.1 as i32], clip: None, area: *area, turned: *turned };
+    ShapePainter::new(gl).unwrap().draw(gl, shapes, *origin, &target).unwrap();
+    read_framebuffer(gl, offscreen.framebuffer(), *area)
+}
+
+#[test]
+#[ignore = "writes testdata/captures, and the clocks' times change"]
+fn write_the_captures() {
+    let captures = captures();
+    assert_eq!(captures.iter().map(|(name, _)| *name).collect::<Vec<_>>(), NAMES);
+    for (name, capture) in captures {
+        let mut bytes = Vec::new();
+        rmpv::encode::write_value(&mut bytes, &rmpv::ext::to_value(&capture).unwrap()).unwrap();
+        std::fs::write(path(name, "msgpack"), bytes).unwrap();
+        std::fs::write(path(name, "rgba"), drawn_by_the_painter(&capture)).unwrap();
+        assert_eq!(read(name).0, capture, "{name} doesn't read back as it was");
+    }
+}
+
+/// One painter draws them all on the keyboard, and keeps each picture by its key.
+#[test]
+fn a_bitmaps_key_names_the_same_pixels_in_every_capture() {
+    fn check(shapes: Vec<Shape>, seen: &mut HashMap<u64, Arc<Bitmap>>) {
+        for shape in shapes {
+            match shape {
+                Shape::Group { shapes, .. } => check(shapes, seen),
+                Shape::Bitmap { bitmap, .. } => {
+                    let first = seen.entry(bitmap.key).or_insert_with(|| Arc::clone(&bitmap));
+                    assert_eq!(*first, bitmap, "two bitmaps have key {}", bitmap.key);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut seen = HashMap::new();
+    for name in NAMES {
+        check(read(name).0.3, &mut seen);
+    }
+    assert!(!seen.is_empty());
+}
+
+#[test]
+fn both_painters_draw_the_captures() {
+    for name in NAMES {
+        let (capture, reference) = read(name);
+        let (area, origin, turned, shapes) = &capture;
+        assert!(reference.iter().any(|&channel| channel != 0), "{name} is blank");
+
+        let (wrong, furthest) = difference(&drawn_by_the_painter(&capture), &reference, 1);
+        assert_eq!(wrong, 0, "{name}: the GL painter is out by {furthest}");
+
+        let mut planner = Planner::default();
+        let atlas = planner.atlas_size();
+        let plan = planner.plan(shapes, *origin, *area, *turned);
+        let ours = drawn_by_the_slang_shader(&files(&plan, atlas, &reference));
+        let (wrong, furthest) = difference(&ours, &reference, 1);
+        println!("{name}: {} shapes, {} passes, {} images, at most {furthest} out", plan.shapes.len(), plan.passes.len(), plan.images.len());
+        assert_eq!(wrong, 0, "{name}: the planned drawing is out by {furthest}");
+    }
+}

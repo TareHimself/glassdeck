@@ -81,7 +81,6 @@ impl Default for Planner {
 }
 
 impl Planner {
-
     pub(super) fn with_colour_atlas(size: (u32, u32)) -> Self {
         Self { colours: Packer::new(size, MARGIN), own: HashMap::new(), frame: 0 }
     }

@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "linux")]
 mod painter;
+#[cfg(target_os = "linux")]
+mod real_widgets;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod scenes;
@@ -32,7 +34,7 @@ mod checks {
     use glassdeck_mali::job::{self, Job};
     use glassdeck_mali::{Frame, GpuPtr, Kbase, Memory, Work};
 
-    use crate::{textures, triangles, widgets};
+    use crate::{real_widgets, textures, triangles, widgets};
 
     pub const EVENT_WAIT: Duration = Duration::from_secs(10);
 
@@ -73,6 +75,7 @@ mod checks {
         triangles::run(&gpu).context("drawing triangles")?;
         textures::run(&gpu).context("drawing textures")?;
         widgets::run(&gpu).context("drawing widgets")?;
+        real_widgets::run(&gpu).context("drawing real widgets")?;
         Ok(())
     }
 
@@ -134,6 +137,14 @@ mod checks {
             eprintln!("Error: {e:#}");
             std::process::exit(1)
         })
+    }
+
+    /// Takes the events of every atom from `first` to `last`, in any order, then checks them.
+    pub fn take_events(gpu: &Kbase, first: u8, last: u8) -> Result<()> {
+        let mut events: Vec<Event> =
+            (first..=last).map(|_| or_exit(gpu.next_event(EVENT_WAIT))).collect();
+        events.sort_by_key(|event| event.atom_number);
+        events.iter().zip(first..).try_for_each(|(event, atom)| check_done(event, atom))
     }
 
     pub fn check_done(event: &Event, atom: u8) -> Result<()> {
