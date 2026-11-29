@@ -10,6 +10,7 @@ mod error;
 mod feeds;
 mod link;
 mod module_host;
+mod restarts;
 mod runner;
 mod streams;
 mod system;

@@ -27,7 +27,7 @@ flowchart LR
 | `link` | The Link to the keyboard: a reconnecting state machine (`step`), plus `Uplink`, which queues streams, uploads, widget data, the background choice and the widget layout |
 | `runner` | Runs at most one thing on the keyboard at a time: a source in a worker process, or an attached stream (`step` is the state table). `StatusBoard` holds its status for waiters and publishes every change |
 | `worker` | The worker side, run as `glassdeckd source`, because CEF can start only once per process |
-| `module_host` | Runs the host side of the theme's background and of each widget through [glassdeck-host](../glassdeck-host). Restarts only what changed |
+| `module_host` | Runs the host side of the theme's background and of each widget through [glassdeck-host](../glassdeck-host). Restarts only what changed. One that fails, such as by taking too long while the PC is busy, starts again after 1 s, and waits longer each time it keeps failing, up to 60 s |
 | `theme` | The active theme: checked against the installed packages, kept in `theme.json`, and turned into the keyboard's widget layout |
 | `active` | glassdeckd's copies of the active theme's packages and their keyboard copies, so it runs host sides and restores at login without the app |
 | `feeds` | Who watches which source: the keyboard's own encoder feeds viewers of what it plays; any other watched source gets a preview worker until its last viewer leaves |

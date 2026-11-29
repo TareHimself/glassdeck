@@ -2,7 +2,7 @@
 //! and hands what each sends to the Link. A host side is a package's options (from
 //! `options.luau`) and its `host.luau`, which turns them into data for the keyboard; a package with
 //! options but no `host.luau` gets an implicit one that forwards them as they are. Picks up new themes
-//! and package installs while running, and restarts only what changed.
+//! and package installs while running, and restarts only what changed, and what failed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -24,6 +24,7 @@ use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 
 use glassdeck_host::{HostSide, Services, SharedNowPlaying, Sources, Wake};
 use crate::link::Uplink;
+use crate::restarts::Restarts;
 use crate::theme::{self, ActiveTheme, Chosen};
 
 /// How often the profile and module folder are checked for changes.
@@ -72,6 +73,7 @@ struct Host {
     widgets: BTreeMap<u16, Running>,
     /// Whether the keyboard is there, for host sides started later; it isn't until the Link says so.
     keyboard: bool,
+    restarts: Restarts,
     /// The packages folder as the last scan saw it, to notice installs.
     seen: Option<Vec<(PathBuf, SystemTime)>>,
 }
@@ -130,7 +132,7 @@ fn widget_changes(running: &BTreeMap<u16, SideEntry>, wanted: &BTreeMap<u16, Sid
 impl Host {
     fn new(packages: PathBuf, theme: ActiveTheme, uplink: Arc<Uplink>, now_playing: SharedNowPlaying, wake: Wake) -> Self {
         let services = Services::new(now_playing);
-        Self { packages, theme, uplink, services, wake, background: None, widgets: BTreeMap::new(), keyboard: false, seen: None }
+        Self { packages, theme, uplink, services, wake, background: None, widgets: BTreeMap::new(), keyboard: false, restarts: Restarts::default(), seen: None }
     }
 
     fn run(mut self, commands: &Receiver<HostCommand>) {
@@ -141,34 +143,57 @@ impl Host {
                 self.rescan();
                 next_scan = now + RESCAN;
             }
-            self.widgets.retain(|_, widget| keeps_running(&widget.side, now));
-            if self.background.as_ref().is_some_and(|b| !keeps_running(&b.side, now)) {
-                self.background = None;
-            }
+            self.start_failed_again(now);
+            self.run_each(now, |side| side.run_timers(now));
             self.flush();
             let sides = self.widgets.values().chain(&self.background).map(|r| &r.side);
-            let wake = sides.filter_map(HostSide::next_timer).min().map_or(next_scan, |at| at.min(next_scan));
+            let wake = sides.filter_map(HostSide::next_timer).chain(self.restarts.next_due()).min().map_or(next_scan, |at| at.min(next_scan));
             match commands.recv_timeout(wake.saturating_duration_since(Instant::now())) {
                 Ok(HostCommand::Theme(theme)) => {
                     self.theme = theme;
-                    self.sync();
+                    self.sync(Instant::now());
                 }
                 Ok(HostCommand::Message(from, sent)) => self.deliver(from, &sent),
                 Ok(HostCommand::Keyboard(connected)) => {
                     self.keyboard = connected;
-                    self.widgets.retain(|_, widget| keeps_running_after(&widget.side, |side| side.set_keyboard(connected)));
-                    if self.background.as_ref().is_some_and(|b| !keeps_running_after(&b.side, |side| side.set_keyboard(connected))) {
-                        self.background = None;
-                    }
+                    self.run_each(Instant::now(), |side| side.set_keyboard(connected));
                 }
-                Ok(HostCommand::Answered) => {
-                    self.widgets.retain(|_, widget| keeps_running_after(&widget.side, HostSide::run_answers));
-                    if self.background.as_ref().is_some_and(|b| !keeps_running_after(&b.side, HostSide::run_answers)) {
-                        self.background = None;
-                    }
-                }
+                Ok(HostCommand::Answered) => self.run_each(Instant::now(), HostSide::run_answers),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+
+    /// Runs `step` on every host side. One that fails is reported and stops, to start again later, and
+    /// the others keep running.
+    fn run_each(&mut self, now: Instant, step: impl Fn(&HostSide) -> Result<()>) {
+        let restarts = &mut self.restarts;
+        let mut keeps_running = |target, side: &HostSide| match step(side) {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("error: {}: {e:#}; it stops and starts again soon, and the others keep running", side.label);
+                restarts.failed(target, now);
+                false
+            }
+        };
+        self.widgets.retain(|&number, widget| keeps_running(ScriptTarget::Widget(number), &widget.side));
+        self.background.take_if(|background| !keeps_running(ScriptTarget::Background, &background.side));
+    }
+
+    /// Starts the failed host sides that are due.
+    fn start_failed_again(&mut self, now: Instant) {
+        let due = self.restarts.due(now);
+        if due.is_empty() {
+            return;
+        }
+        let synced = self.sync(now);
+        // Anything still due would be due again at once.
+        for target in self.restarts.due(now) {
+            if synced {
+                self.restarts.forget(target);
+            } else {
+                self.restarts.failed(target, now);
             }
         }
     }
@@ -216,14 +241,18 @@ impl Host {
             return;
         }
         self.seen = Some(snapshot);
-        self.sync();
+        self.sync(Instant::now());
     }
 
-    /// Brings the running host sides in line with the theme and the installed packages.
-    fn sync(&mut self) {
+    /// Brings the running host sides in line with the theme and the installed packages. Reports
+    /// whether it could read the packages; if not, nothing changes.
+    fn sync(&mut self, now: Instant) -> bool {
         let mut installed = match theme::installed(&self.packages) {
             Ok(installed) => installed,
-            Err(e) => return eprintln!("error: module host: {e:#}"),
+            Err(e) => {
+                eprintln!("error: module host: {e:#}");
+                return false;
+            }
         };
         let mut entry_of = |entry: &theme::Entry| -> Option<(SideEntry, Rc<Package>)> {
             let found = installed.get(&entry.package).filter(|i| i.package.runs_on_host())?;
@@ -246,7 +275,7 @@ impl Host {
                 self.uplink.forget_background_messages();
             }
             let old = self.background.take();
-            self.background = self.changed(ScriptTarget::Background, old, change, background);
+            self.background = self.changed(ScriptTarget::Background, old, change, background, now);
         }
         let running: BTreeMap<u16, SideEntry> = self.widgets.iter().map(|(&n, r)| (n, r.entry.clone())).collect();
         let entries: BTreeMap<u16, SideEntry> = wanted.iter().map(|(&n, (e, _))| (n, e.clone())).collect();
@@ -255,20 +284,28 @@ impl Host {
             if matches!(change, Change::Start | Change::Stop) {
                 self.uplink.forget_module_instance(number);
             }
-            if let Some(kept) = self.changed(ScriptTarget::Widget(number), old, change, wanted.remove(&number)) {
+            if let Some(kept) = self.changed(ScriptTarget::Widget(number), old, change, wanted.remove(&number), now) {
                 self.widgets.insert(number, kept);
             }
         }
+        true
     }
 
     /// Carries out one change, and returns what then runs in that place.
-    fn changed(&self, target: ScriptTarget, old: Option<Running>, change: Change, wanted: Option<(SideEntry, Rc<Package>)>) -> Option<Running> {
+    fn changed(&mut self, target: ScriptTarget, old: Option<Running>, change: Change, wanted: Option<(SideEntry, Rc<Package>)>, now: Instant) -> Option<Running> {
         match change {
-            Change::Stop => None,
+            Change::Stop => {
+                self.restarts.forget(target);
+                None
+            }
             Change::Start => {
+                if old.is_some() {
+                    // Its package changed, so how the old one did says nothing about it.
+                    self.restarts.forget(target);
+                }
                 drop(old);
                 let (entry, package) = wanted.expect("a start has what it starts");
-                self.start_side(target, entry, &package)
+                self.start_side(target, entry, &package, now)
             }
             Change::Reapply(changed) => {
                 let mut running = old.expect("only running host sides are reapplied");
@@ -283,7 +320,7 @@ impl Host {
         }
     }
 
-    fn start_side(&self, target: ScriptTarget, entry: SideEntry, package: &Rc<Package>) -> Option<Running> {
+    fn start_side(&mut self, target: ScriptTarget, entry: SideEntry, package: &Rc<Package>, now: Instant) -> Option<Running> {
         let label = match target {
             ScriptTarget::Background => format!("background ({})", entry.package),
             ScriptTarget::Widget(number) => format!("widget {number} ({})", entry.package),
@@ -312,28 +349,14 @@ impl Host {
         match started {
             Ok(side) => {
                 println!("Module host: started {label}");
+                self.restarts.started(target, now);
                 side.map(|side| Running { entry, side })
             }
             Err(e) => {
-                eprintln!("error: {label}: {e:#}");
+                eprintln!("error: {label}: {e:#}; it'll try to start again soon");
+                self.restarts.failed(target, now);
                 None
             }
-        }
-    }
-}
-
-/// Runs a side's due timers; a failed one is reported and stops, and the others keep running.
-fn keeps_running(side: &HostSide, now: Instant) -> bool {
-    keeps_running_after(side, |side| side.run_timers(now))
-}
-
-/// Whether `side` survives `step`; a failure is reported, and that side stops.
-fn keeps_running_after(side: &HostSide, step: impl FnOnce(&HostSide) -> Result<()>) -> bool {
-    match step(side) {
-        Ok(()) => true,
-        Err(e) => {
-            eprintln!("error: {}: {e:#}; it stops, the others keep running", side.label);
-            false
         }
     }
 }
@@ -369,6 +392,93 @@ mod tests {
             modified: SystemTime::UNIX_EPOCH + Duration::from_secs(at),
             options: options.as_object().cloned().unwrap_or_default(),
         }
+    }
+
+    /// A host whose theme has widgets with these `host.luau`s, numbered as they are here
+    fn host(name: &str, scripts: &[(&str, &str)]) -> (Host, PathBuf) {
+        let folder = std::env::temp_dir().join(format!("glassdeckd-host-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let packages = folder.join("packages");
+        fs::create_dir_all(&packages).unwrap();
+        let widget = |&(id, script): &(&str, &str)| {
+            let source = folder.join(id);
+            fs::create_dir_all(&source).unwrap();
+            let deck = format!(r#"{{ "id": "local.user.{id}", "title": "Test", "version": "1.0.0", "type": "widget", "details": {{ "size": {{ "w": 64, "h": 32 }} }} }}"#);
+            fs::write(source.join("deck.json"), deck).unwrap();
+            fs::write(source.join("keyboard.luau"), "script.on_draw(function(ui) end)").unwrap();
+            fs::write(source.join("host.luau"), script).unwrap();
+            let package = glassdeck_package::pack_folder(&source, &packages.join(format!("widget.local.user.{id}.deck"))).unwrap();
+            let placement = glassdeck_luau::placement::Placement { x: 0, y: 0, w: 64, h: 32 };
+            (placement, theme::Entry { package: package.id().clone(), options: Chosen::default() })
+        };
+        let theme = ActiveTheme {
+            background: theme::Entry { package: QualifiedId::parse("background.local.user.none").unwrap(), options: Chosen::default() },
+            stream: None,
+            widgets: scripts.iter().map(widget).collect(),
+        };
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {});
+        (Host::new(packages, theme, Arc::new(uplink), SharedNowPlaying::default(), Arc::new(|| {})), folder)
+    }
+
+    fn running(host: &Host) -> Vec<u16> {
+        host.widgets.keys().copied().collect()
+    }
+
+    const FAILS_LATER: &str = "every(1, function() error('too slow') end)";
+    const WORKS: &str = "every(1, function() end)";
+
+    #[test]
+    fn a_failed_host_side_starts_again_and_the_others_keep_running() {
+        let (mut host, folder) = host("restart", &[("fails", FAILS_LATER), ("works", WORKS)]);
+        let start = Instant::now();
+        assert!(host.sync(start));
+        assert_eq!(running(&host), [0, 1]);
+        let mut now = start;
+        for wait in [1, 2, 4] {
+            // Later than any timer set since the last start
+            now += Duration::from_secs(5);
+            host.run_each(now, |side| side.run_timers(now));
+            assert_eq!(running(&host), [1], "only the one that failed stops");
+            host.start_failed_again(now + Duration::from_millis(wait * 1000 - 1));
+            assert_eq!(running(&host), [1], "it waits first");
+            now += Duration::from_secs(wait);
+            host.start_failed_again(now);
+            assert_eq!(running(&host), [0, 1], "it starts again");
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn one_that_cant_start_is_tried_again_until_it_isnt_wanted() {
+        let (mut host, folder) = host("start", &[("broken", "error('no')")]);
+        let now = Instant::now();
+        assert!(host.sync(now));
+        assert!(running(&host).is_empty());
+        host.start_failed_again(now + Duration::from_secs(1));
+        assert_eq!(host.restarts.next_due(), Some(now + Duration::from_secs(3)));
+
+        host.theme.widgets.clear();
+        host.start_failed_again(now + Duration::from_secs(3));
+        assert_eq!(host.restarts.next_due(), None);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn restarts_wait_while_the_packages_cant_be_read() {
+        let (mut host, folder) = host("unreadable", &[("fails", FAILS_LATER)]);
+        let now = Instant::now();
+        assert!(host.sync(now));
+        let later = now + Duration::from_secs(5);
+        host.run_each(later, |side| side.run_timers(later));
+        let packages = std::mem::replace(&mut host.packages, folder.join("fails/host.luau"));
+        let due = later + Duration::from_secs(1);
+        host.start_failed_again(due);
+        assert_eq!(host.restarts.next_due(), Some(due + Duration::from_secs(2)), "it must not be due again at once");
+
+        host.packages = packages;
+        host.start_failed_again(due + Duration::from_secs(2));
+        assert_eq!(running(&host), [0]);
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
