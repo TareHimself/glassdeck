@@ -265,8 +265,8 @@ pub(crate) fn compile(gl: &glow::Context, fragment: &str) -> Result<glow::Progra
     }
 }
 
-/// The member Slang's std140 wrapper struct keeps an array in.
-const STD140_ARRAY_MEMBER: &str = ".data_0";
+/// The member Slang's std140 wrapper structs keep an array in, numbered by the array's size.
+const STD140_ARRAY_MEMBER: &str = "data";
 
 fn active_uniforms(gl: &glow::Context, program: glow::Program) -> HashMap<String, glow::UniformLocation> {
     let mut uniforms = HashMap::new();
@@ -285,17 +285,17 @@ fn active_uniforms(gl: &glow::Context, program: glow::Program) -> HashMap<String
 /// `gd_inputs_0.roseAt_0` to `gd_inputs.roseAt`, and an array, `gd_inputs_0.bands_0[0]` or as Slang
 /// wraps it for std140, `gd_inputs_0.bands_0.data_0[0]`, to `gd_inputs.bands`.
 fn slang_name(glsl: &str) -> String {
+    let unnumbered = |part| match str::rsplit_once(part, '_') {
+        Some((name, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => name,
+        _ => part,
+    };
     let unindexed = glsl.strip_suffix("[0]");
-    unindexed
-        .map(|array| array.strip_suffix(STD140_ARRAY_MEMBER).unwrap_or(array))
-        .unwrap_or(glsl)
-        .split('.')
-        .map(|part| match part.rsplit_once('_') {
-            Some((name, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => name,
-            _ => part,
-        })
-        .collect::<Vec<_>>()
-        .join(".")
+    let mut parts: Vec<&str> = unindexed.unwrap_or(glsl).split('.').map(unnumbered).collect();
+    // Two parts would be an input that's itself called data.
+    if unindexed.is_some() && parts.len() > 2 && parts.last() == Some(&STD140_ARRAY_MEMBER) {
+        parts.pop();
+    }
+    parts.join(".")
 }
 
 #[cfg(test)]
@@ -307,6 +307,9 @@ mod tests {
         assert_eq!(slang_name("gd_inputs_0.roseAt_0"), "gd_inputs.roseAt");
         assert_eq!(slang_name("gd_inputs_0.bands_0[0]"), "gd_inputs.bands");
         assert_eq!(slang_name("gd_inputs_0.levels_0.data_0[0]"), "gd_inputs.levels");
+        assert_eq!(slang_name("gd_inputs_0.faces_0.data_2[0]"), "gd_inputs.faces");
         assert_eq!(slang_name("gd_inputs_0.data_0"), "gd_inputs.data");
+        assert_eq!(slang_name("gd_inputs_0.data_0[0]"), "gd_inputs.data");
+        assert_eq!(slang_name("gd_inputs_0.data_0.data_1[0]"), "gd_inputs.data");
     }
 }

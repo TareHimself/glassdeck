@@ -27,20 +27,19 @@ type Stage = { program: WebGLProgram; uniforms: Map<string, WebGLUniformLocation
 /** A target's texture, or with feedback the two it swaps between; `shown` is the one drawn last. */
 type Surface = { target: PreviewTarget; textures: WebGLTexture[]; framebuffers: WebGLFramebuffer[]; shown: number };
 
-/** The member Slang's std140 wrapper struct keeps an array in. */
-const STD140_ARRAY_MEMBER = ".data_0";
+/** The member Slang's std140 wrapper structs keep an array in, numbered by the array's size. */
+const STD140_ARRAY_MEMBER = "data";
 
 /**
  * `gd_inputs_0.roseAt_0` to `gd_inputs.roseAt`, and an array, `gd_inputs_0.bands_0[0]` or as Slang wraps
  * it for std140, `gd_inputs_0.bands_0.data_0[0]`, to `gd_inputs.bands`.
  */
 export function slangName(glsl: string): string {
-  const array = glsl.endsWith("[0]") ? glsl.slice(0, -"[0]".length) : null;
-  const unwrapped = array?.endsWith(STD140_ARRAY_MEMBER) ? array.slice(0, -STD140_ARRAY_MEMBER.length) : array;
-  return (unwrapped ?? glsl)
-    .split(".")
-    .map((part) => part.replace(/_\d+$/, ""))
-    .join(".");
+  const isArray = glsl.endsWith("[0]");
+  const parts = (isArray ? glsl.slice(0, -"[0]".length) : glsl).split(".").map((part) => part.replace(/_\d+$/, ""));
+  // Two parts would be an input that's itself called data.
+  const wrapped = isArray && parts.length > 2 && parts.at(-1) === STD140_ARRAY_MEMBER;
+  return (wrapped ? parts.slice(0, -1) : parts).join(".");
 }
 
 export class CanvasRenderer {
