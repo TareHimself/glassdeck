@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail, ensure};
 use drm::buffer::{Buffer, DrmFourcc, DrmModifier, Handle as BufferHandle, PlanarBuffer};
 use drm::control::atomic::AtomicModeReq;
 
-use crate::PanelRotation;
+use crate::{PanelRotation, WidgetDriver};
 use drm::control::dumbbuffer::DumbBuffer;
 use drm::control::property::{Value, ValueType};
 use drm::control::{
@@ -165,7 +165,7 @@ struct GpuWidgets {
 }
 
 impl GpuWidgets {
-    fn open(card: &Card, plane: plane::Handle, surfaces: &[Surface; 2], screen: (u32, u32), turned: bool) -> Result<Self> {
+    fn open(card: &Card, plane: plane::Handle, surfaces: &[Surface; 2], screen: (u32, u32), turned: bool, driver: WidgetDriver) -> Result<Self> {
         let area = WidgetArea::of_panel();
         let (w, h) = (area.size.w, area.size.h);
         let rect = if turned {
@@ -186,7 +186,7 @@ impl GpuWidgets {
             };
             Ok((fd, layout))
         };
-        let painter = WidgetPainter::new([export(&surfaces[0])?, export(&surfaces[1])?], rect, turned)?;
+        let painter = WidgetPainter::new([export(&surfaces[0])?, export(&surfaces[1])?], rect, turned, driver)?;
         let in_fence = property_handle(card, plane, "IN_FENCE_FD").ok();
         Ok(Self { painter, in_fence })
     }
@@ -242,7 +242,7 @@ pub struct Compositor {
 }
 
 impl Compositor {
-    pub fn open(labels: Option<Labels>, rotation: PanelRotation) -> Result<Self> {
+    pub fn open(labels: Option<Labels>, rotation: PanelRotation, driver: WidgetDriver) -> Result<Self> {
         // Non-blocking, so polling for flip events never stalls the compose loop.
         let card = Card(
             OpenOptions::new()
@@ -295,9 +295,9 @@ impl Compositor {
             image.reverse();
         }
         let buffers = [Surface::new(&card, size, &image)?, Surface::new(&card, size, &image)?];
-        let widgets = match GpuWidgets::open(&card, label_plane, &buffers, size, turned) {
+        let widgets = match GpuWidgets::open(&card, label_plane, &buffers, size, turned, driver) {
             Ok(widgets) => {
-                println!("Widgets: drawn by the GPU{}", if widgets.in_fence.is_some() { ", fenced" } else { "" });
+                println!("Widgets: drawn by the GPU with {}{}", widgets.painter.driver(), if widgets.in_fence.is_some() { ", fenced" } else { "" });
                 Widgets::Gpu(widgets)
             }
             Err(e) => {

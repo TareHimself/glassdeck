@@ -1090,6 +1090,8 @@ pub(crate) unsafe fn link(gl: &glow::Context, vertex: &str, fragment: &str) -> R
 
 #[cfg(target_os = "linux")]
 pub mod mali;
+#[cfg(target_os = "linux")]
+pub mod mali_display;
 pub mod plan;
 pub mod rect;
 pub mod screen;

@@ -81,7 +81,12 @@ mod checks {
         widgets::run(&gpu).context("drawing widgets")?;
         real_widgets::run(&gpu).context("drawing real widgets")?;
         partial::run(&gpu).context("replacing parts of an image")?;
-        imported::run(&gpu).context("using a dma-buf")?;
+        let Some(heap) = imported::open_heap()? else {
+            println!("milestone 4, drawing into our own dma-bufs: SKIPPED, as we can't use any heap");
+            return Ok(());
+        };
+        imported::run(&gpu, &heap).context("using a dma-buf")?;
+        real_widgets::draw_as_the_receiver(&heap).context("drawing as the receiver does")?;
         Ok(())
     }
 

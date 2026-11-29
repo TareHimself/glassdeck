@@ -108,7 +108,13 @@ cargo test -p glassdeck-gpu --lib write_the_stack -- --ignored
 
 ### Redrawing what changes
 
-`Screen` keeps each widget on its own layer, and they can overlap. It also keeps which parts of each display buffer are out of date. `Planner` plans a pass for each of those parts. The pass clears it, then draws every widget that touches it, from the bottom layer to the top. The GPU doesn't write anything outside a pass's area, so the old pixels there never have to be loaded.
+`Screen` keeps each widget on its own layer, and they can overlap. It also keeps which parts of each display buffer are out of date. Both painters redraw just those, and `ShapePainter::redraw` does it with GL. For our own driver, `Planner` plans a pass for each of those parts. The pass clears it, then draws every widget that touches it, from the bottom layer to the top. The GPU doesn't write anything outside a pass's area, so the old pixels there never have to be loaded.
 
 - On the PC, the tests make random changes with overlapping widgets, and check that each buffer matches a full redraw after every update, even when it missed some.
 - On the keyboard, `glassdeck-mali-test` does the same with changes to the captures, and the pixels have to match exactly.
+
+### Drawing for the display
+
+`MaliDisplay` draws into the receiver's two key layer buffers with our own driver. It imports them as dma-bufs, and draws the widget area in part of each, in the display's byte order. `redraw` checks that every job of the last one worked before it starts, and only gives the display back if nothing failed. Its memory is never freed, since the GPU could still be using it.
+
+On the keyboard, `glassdeck-mali-test` draws with it into two 1920x1080 dma-bufs of its own. It makes 60 partial redraws, then undoes the changes, and compares both with the GL painter's picture. It never uses the display's buffers, and says it was skipped if it can't allocate any. Failing after it has started hasn't been tested, as that takes a GPU fault.

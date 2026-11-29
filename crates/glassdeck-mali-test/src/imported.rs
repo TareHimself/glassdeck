@@ -31,7 +31,7 @@ const HEIGHT: u32 = 200;
 /// Wider than the image, and it doesn't start at the buffer's start, so stray writes show up
 const STRIDE: u32 = 1280;
 const OFFSET: usize = 4096;
-const LEN: usize = (OFFSET + (STRIDE * (HEIGHT + 16)) as usize).next_multiple_of(4096);
+const CLEARED_LEN: usize = (OFFSET + (STRIDE * (HEIGHT + 16)) as usize).next_multiple_of(4096);
 
 /// `dma_heap_allocation_data`
 #[repr(C)]
@@ -49,15 +49,16 @@ const SYNC_READ_WRITE: u64 = 3;
 const SYNC_END: u64 = 1 << 2;
 
 /// A dma-buf of our own, mapped for the CPU
-struct Buffer {
-    fd: OwnedFd,
+pub struct Buffer {
+    pub fd: OwnedFd,
     address: NonNull<c_void>,
+    len: usize,
 }
 
 impl Buffer {
-    fn new(heap: &OwnedFd) -> Result<Self> {
+    pub fn new(heap: &OwnedFd, len: usize) -> Result<Self> {
         let flags = (OFlags::RDWR | OFlags::CLOEXEC).bits();
-        let mut request = HeapAllocation { len: LEN as u64, fd: 0, fd_flags: flags, heap_flags: 0 };
+        let mut request = HeapAllocation { len: len as u64, fd: 0, fd_flags: flags, heap_flags: 0 };
         // SAFETY: the opcode takes a HeapAllocation.
         unsafe { ioctl(heap, Updater::<HEAP_ALLOC, _>::new(&mut request)) }
             .context("allocating a dma-buf")?;
@@ -65,16 +66,16 @@ impl Buffer {
         let fd = unsafe { OwnedFd::from_raw_fd(request.fd as i32) };
         let access = ProtFlags::READ | ProtFlags::WRITE;
         // SAFETY: a new mapping, at an address the kernel picks.
-        let address = unsafe { mmap(std::ptr::null_mut(), LEN, access, MapFlags::SHARED, &fd, 0) }
+        let address = unsafe { mmap(std::ptr::null_mut(), len, access, MapFlags::SHARED, &fd, 0) }
             .context("mapping our dma-buf for the CPU")?;
-        Ok(Self { fd, address: NonNull::new(address).context("our dma-buf mapped at null")? })
+        Ok(Self { fd, address: NonNull::new(address).context("our dma-buf mapped at null")?, len })
     }
 
     /// Lets the CPU use the buffer while `act` runs, with its caches kept in step.
-    fn with_words<T>(&mut self, act: impl FnOnce(&mut [u32]) -> T) -> Result<T> {
+    pub fn with_words<T>(&mut self, act: impl FnOnce(&mut [u32]) -> T) -> Result<T> {
         self.sync(SYNC_READ_WRITE)?;
         // SAFETY: the mapping is this long and aligned, and only borrowed here. No GPU job is running.
-        let words = unsafe { std::slice::from_raw_parts_mut(self.address.as_ptr().cast(), LEN / 4) };
+        let words = unsafe { std::slice::from_raw_parts_mut(self.address.as_ptr().cast(), self.len / 4) };
         let result = act(words);
         self.sync(SYNC_READ_WRITE | SYNC_END)?;
         Ok(result)
@@ -90,17 +91,13 @@ impl Buffer {
 impl Drop for Buffer {
     fn drop(&mut self) {
         // SAFETY: the mapping is ours, and nothing borrows from it.
-        if let Err(e) = unsafe { munmap(self.address.as_ptr(), LEN) } {
+        if let Err(e) = unsafe { munmap(self.address.as_ptr(), self.len) } {
             eprintln!("unmapping our dma-buf failed: {e}");
         }
     }
 }
 
-pub fn run(gpu: &Kbase) -> Result<()> {
-    let Some(heap) = open_heap()? else {
-        println!("milestone 4, drawing into our own dma-buf: SKIPPED, as we can't use any dma-buf heap");
-        return Ok(());
-    };
+pub fn run(gpu: &Kbase, heap: &OwnedFd) -> Result<()> {
     let program = Program::parse(
         include_str!("../../../native/glassdeck-shaderc/compiled/triangle.json"),
         include_bytes!("../../../native/glassdeck-shaderc/compiled/triangle.vert.bin"),
@@ -108,7 +105,7 @@ pub fn run(gpu: &Kbase) -> Result<()> {
     )?;
     let recorder = Recorder::new(gpu, program)?;
     let mut frame = Frame::new(gpu, 4)?;
-    let mut buffer = Buffer::new(&heap)?;
+    let mut buffer = Buffer::new(heap, CLEARED_LEN)?;
     for round in 0..ROUNDS {
         clear_part(gpu, &recorder, &mut frame, &mut buffer, round)
             .with_context(|| format!("drawing into our own dma-buf, round {round}"))?;
@@ -118,7 +115,7 @@ pub fn run(gpu: &Kbase) -> Result<()> {
 }
 
 /// `None` if there are no heaps, or we aren't allowed to use any. Any other error is a failure.
-fn open_heap() -> Result<Option<OwnedFd>> {
+pub fn open_heap() -> Result<Option<OwnedFd>> {
     for path in HEAPS {
         match open(path, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty()) {
             Ok(heap) => {
@@ -145,7 +142,7 @@ fn clear_part(
     buffer.with_words(|words| (0..).zip(words).for_each(|(i, word)| *word = before(i)))?;
 
     let imported = gpu.import(buffer.fd.as_fd())?;
-    ensure!(imported.gpu_address(LEN, 1).is_err(), "the import is bigger than the buffer");
+    ensure!(imported.gpu_address(CLEARED_LEN, 1).is_err(), "the import is bigger than the buffer");
     let address = imported.gpu_address(OFFSET, (STRIDE * HEIGHT) as usize)?;
     let image = Image::new(ByteOrder::Bgra, address, WIDTH, HEIGHT, STRIDE)?;
     // SAFETY: each round takes every event of its jobs before the next.

@@ -3,18 +3,22 @@
 //! compares that with redrawing all of it. Last, it draws the stack as the display needs it: in part of
 //! a bigger image, with its byte order.
 
+use std::os::fd::{AsFd, OwnedFd};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use glassdeck_gpu::widgets::mali::{self, MaliPainter};
+use glassdeck_gpu::widgets::mali_display::MaliDisplay;
 use glassdeck_gpu::widgets::plan::Scene;
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
 use glassdeck_mali::Kbase;
 use glassdeck_mali::framebuffer::ByteOrder;
+use glassdeck_proto::compositor::BufferLayout;
 use glassdeck_widget::{Drawn, Shape};
 
 use crate::checks::{self, UNTOUCHED};
+use crate::imported::Buffer;
 use crate::widgets::{Target, compare};
 
 /// Each draw's atoms have finished before the next, so they can have the same numbers.
@@ -271,6 +275,126 @@ fn draw_for_the_display(
     ensure!(wrong == 0, "{wrong} pixels are wrong after redrawing part of it");
     ensure!(buffer.around_is(UNTOUCHED), "memory round the image changed");
     println!("milestone 4, drawing as the display needs it: PASS");
+    Ok(())
+}
+
+/// Draws the stack with the code the receiver would use, but into two dma-bufs of our own, like the
+/// display's. Each redraw starts without waiting for the last, as the receiver's do, and the stack
+/// changes meanwhile. They're all undone, so both buffers have to end up as the GL painter's picture.
+pub fn draw_as_the_receiver(heap: &OwnedFd) -> Result<()> {
+    const SIZE: (u32, u32) = (1920, 1080);
+    const STRIDE: u32 = SIZE.0 * 4;
+    const AT: (u32, u32) = (37, 21);
+    const UPDATES: u32 = 60;
+    /// DRM's ARGB8888, as `AR24`
+    const ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
+    const LINEAR: u64 = 0;
+
+    let captures = CAPTURES.iter().map(Capture::read).collect::<Result<Vec<_>>>()?;
+    let (size, turned, widgets): Stack =
+        rmpv::ext::from_value(rmpv::decode::read_value(&mut &STACK[..])?)?;
+    let placed = |layer: u32| -> Result<(Rect, Drawn)> {
+        let (name, at) = widgets.get(layer as usize).context("there's no such layer")?;
+        let capture = captures.iter().find(|capture| capture.name == name);
+        let (at, shapes) = capture.with_context(|| format!("there's no {name}"))?.at(*at);
+        Ok((at, Drawn::Scene(shapes)))
+    };
+    let layers = widgets.len() as u32;
+    let mut screen = Screen::new(size);
+    for layer in 0..layers {
+        let (at, look) = placed(layer)?;
+        screen.put(layer, at, look)?;
+    }
+
+    let len = (STRIDE * SIZE.1) as usize;
+    let mut buffers = [Buffer::new(heap, len)?, Buffer::new(heap, len)?];
+    for buffer in &mut buffers {
+        buffer.with_words(|words| words.fill(UNTOUCHED))?;
+    }
+    let layout = BufferLayout {
+        width: SIZE.0,
+        height: SIZE.1,
+        fourcc: ARGB8888,
+        stride: STRIDE,
+        offset: 0,
+        modifier: LINEAR,
+    };
+    let at = Rect { x: AT.0, y: AT.1, w: size.0, h: size.1 };
+    let handles = || buffers.each_ref().map(|buffer| (buffer.fd.as_fd(), layout));
+    let wrong = BufferLayout { fourcc: ARGB8888 + 1, ..layout };
+    ensure!(MaliDisplay::open(handles().map(|(fd, _)| (fd, wrong)), at).is_err(), "it took the wrong format");
+    let outside = Rect { x: SIZE.0 - 1, ..at };
+    ensure!(MaliDisplay::open(handles(), outside).is_err(), "it took a picture outside its buffers");
+    let mut display = MaliDisplay::open(handles(), at)?;
+
+    let started = Instant::now();
+    let mut last = None;
+    let mut waits = Duration::ZERO;
+    for update in 0..UPDATES {
+        let layer = update / 2 % layers;
+        match (update % 2, update / 2 % 3) {
+            (0, 0) => screen.remove(layer),
+            (0, 1) => {
+                let pixel = 0x8040_2060 + update;
+                screen.put(layer, Rect { x: 50, y: 40, w: 200, h: 150 }, Drawn::Pixels(vec![pixel; 200 * 150]))?;
+            }
+            (0, _) => {
+                let (at, look) = placed((layer + 1) % layers)?;
+                screen.put(layer, Rect { x: at.x / 2, y: at.y / 2, ..at }, look)?;
+            }
+            _ => {
+                let (at, look) = placed(layer)?;
+                screen.put(layer, at, look)?;
+            }
+        }
+        let index = update as usize % buffers.len();
+        let stale = screen.take_stale(index)?;
+        let unused = screen.take_unused();
+        let before = Instant::now();
+        let (next, fence) = display.redraw(index, &screen.scenes(), &stale, &unused, turned)?;
+        waits += before.elapsed();
+        display = next;
+        last = Some(fence);
+    }
+    println!("{UPDATES} redraws took {:?}, {waits:?} of it waiting or recording", started.elapsed());
+
+    // Only what each still lacks: redrawing it all would hide what the updates got wrong.
+    for index in 0..buffers.len() {
+        let stale = screen.take_stale(index)?;
+        if !stale.is_empty() {
+            let unused = screen.take_unused();
+            let (next, fence) = display.redraw(index, &screen.scenes(), &stale, &unused, turned)?;
+            display = next;
+            last = Some(fence);
+        }
+    }
+    // Each redraw checked that the one before it worked, so only the last is left.
+    checks::or_exit(last.context("nothing was drawn")?.wait(checks::EVENT_WAIT));
+
+    let reference = picture(STACK_REFERENCE, [size.0, size.1])?;
+    for (index, buffer) in buffers.iter_mut().enumerate() {
+        let (largest, outside) = buffer.with_words(|words| {
+            let (mut largest, mut outside) = (0, 0);
+            for (i, &got) in (0..).zip(words.iter()) {
+                let (x, y): (u32, u32) = (i % SIZE.0, i / SIZE.0);
+                if at.intersection(Rect { x, y, w: 1, h: 1 }).is_none() {
+                    outside += u32::from(got != UNTOUCHED);
+                    continue;
+                }
+                let want = reference[((y - at.y) * at.w + x - at.x) as usize].to_le_bytes();
+                let [b, g, r, a] = got.to_le_bytes();
+                let channels = [r, g, b, a].into_iter().zip(want);
+                largest = channels.map(|(got, want)| got.abs_diff(want)).fold(largest, u8::max);
+            }
+            (largest, outside)
+        })?;
+        println!(
+            "as the receiver draws, buffer {index}: largest difference {largest} \
+             (allowed {TOLERANCE}), {outside} changed outside"
+        );
+        ensure!(largest <= TOLERANCE && outside == 0, "buffer {index} is wrong");
+    }
+    println!("milestone 4, drawing as the receiver does: PASS");
     Ok(())
 }
 

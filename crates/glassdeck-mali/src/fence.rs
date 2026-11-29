@@ -45,6 +45,12 @@ impl Fence {
     }
 }
 
+impl From<Fence> for OwnedFd {
+    fn from(fence: Fence) -> Self {
+        fence.fd
+    }
+}
+
 impl AsFd for Fence {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.fd.as_fd()

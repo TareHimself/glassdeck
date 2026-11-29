@@ -1,11 +1,13 @@
 //! The widget area, drawn by the GPU straight into the key layer's buffers: what changed is cleared, and
 //! every widget that touches it is drawn again. The labels around the area stay as the CPU wrote them.
 
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use glassdeck_gpu::gpu::{Gpu, Target};
+use glassdeck_gpu::widgets::mali_display::MaliDisplay;
+use glassdeck_gpu::widgets::plan::Scene;
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
 use glassdeck_gpu::widgets::ShapePainter;
@@ -13,8 +15,12 @@ use glassdeck_proto::compositor::BufferLayout;
 use glassdeck_widget::Drawn;
 use glow::HasContext;
 
+use crate::WidgetDriver;
+
 /// How often the time the GPU spends on widgets is logged.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
+/// Longer than any redraw takes, even behind a canvas's
+const FENCE_WAIT: Duration = Duration::from_secs(1);
 
 /// What the display must wait for before it shows a buffer the painter drew into.
 pub enum Done {
@@ -35,10 +41,52 @@ struct GpuTimes {
     since: Option<Instant>,
 }
 
-pub struct WidgetPainter {
+/// ARM's driver
+struct GlDisplay {
     gpu: Gpu,
     targets: [Target; 2],
     shapes: ShapePainter,
+}
+
+impl GlDisplay {
+    fn open([first, second]: &[(OwnedFd, BufferLayout); 2]) -> Result<Self> {
+        let gpu = Gpu::open().context("opening the GPU for widgets")?;
+        let import = |(dma_buf, layout): &(OwnedFd, BufferLayout)| gpu.import(dma_buf.try_clone()?, *layout);
+        let targets = [import(first)?, import(second)?];
+        let shapes = ShapePainter::new(&gpu.gl)?;
+        Ok(Self { gpu, targets, shapes })
+    }
+
+    fn redraw(&mut self, index: usize, scenes: &[Scene], parts: &[Rect], unused: &[u64], at: Rect, turned: bool) -> Result<()> {
+        let gl = &self.gpu.gl;
+        self.shapes.forget(gl, unused);
+        self.shapes.redraw(gl, scenes, parts, Some(self.targets[index].framebuffer), at, turned)
+    }
+
+    /// For what's been drawn so far. Without one, or if it isn't wanted, waits for the GPU instead.
+    fn done(&self, fenced: bool) -> Result<Done> {
+        let fence = if fenced { self.gpu.fence()? } else { None };
+        Ok(match fence {
+            Some(fence) => Done::After(fence),
+            None => {
+                // SAFETY: the context is current.
+                unsafe { self.gpu.gl.finish() };
+                Done::Now
+            }
+        })
+    }
+}
+
+enum Driver {
+    Gl(GlDisplay),
+    Ours(&'static mut MaliDisplay),
+}
+
+pub struct WidgetPainter {
+    /// Kept so ARM's driver can take over
+    buffers: [(OwnedFd, BufferLayout); 2],
+    /// `None` only while it draws, or once no driver can
+    driver: Option<Driver>,
     screen: Screen,
     /// The receiver's CPU time when the GPU times were last reported, to report its share of a core
     cpu_at_report: Option<Duration>,
@@ -50,14 +98,30 @@ pub struct WidgetPainter {
 
 impl WidgetPainter {
     /// Draws into the two key layer `buffers` at `rect`; `turned`: the panel is mounted upside down, so
-    /// the widgets are drawn turned a half turn (`rect` is already where that puts them).
-    pub fn new(buffers: [(OwnedFd, BufferLayout); 2], rect: Rect, turned: bool) -> Result<Self> {
-        let gpu = Gpu::open().context("opening the GPU for widgets")?;
-        let [first, second] = buffers;
-        let targets = [gpu.import(first.0, first.1)?, gpu.import(second.0, second.1)?];
-        let shapes = ShapePainter::new(&gpu.gl)?;
+    /// the widgets are drawn turned a half turn (`rect` is already where that puts them). ARM's driver
+    /// takes over if `wanted` is ours and it can't start, or fails later.
+    pub fn new(buffers: [(OwnedFd, BufferLayout); 2], rect: Rect, turned: bool, wanted: WidgetDriver) -> Result<Self> {
+        let ours = match wanted {
+            WidgetDriver::Gl => None,
+            WidgetDriver::Mali => {
+                let opened = MaliDisplay::open(buffers.each_ref().map(|(dma_buf, layout)| (dma_buf.as_fd(), *layout)), rect);
+                opened.inspect_err(|e| eprintln!("error: our own GPU driver can't start, so ARM's draws the widgets: {e:#}")).ok()
+            }
+        };
+        let driver = match ours {
+            Some(ours) => Driver::Ours(ours),
+            None => Driver::Gl(GlDisplay::open(&buffers)?),
+        };
         let screen = Screen::new((rect.w, rect.h));
-        Ok(Self { gpu, targets, shapes, screen, cpu_at_report: None, rect, turned, times: GpuTimes::default() })
+        Ok(Self { buffers, driver: Some(driver), screen, cpu_at_report: None, rect, turned, times: GpuTimes::default() })
+    }
+
+    pub fn driver(&self) -> &'static str {
+        match &self.driver {
+            Some(Driver::Gl(_)) => "ARM's driver",
+            Some(Driver::Ours(_)) => "our own driver",
+            None => "no driver",
+        }
     }
 
     /// Puts a widget's new look on `layer`, `at` a place in the widget area.
@@ -79,17 +143,27 @@ impl WidgetPainter {
         if stale.is_empty() {
             return Ok(Done::Now);
         }
-        self.shapes.forget(&self.gpu.gl, &self.screen.take_unused());
-        let framebuffer = Some(self.targets[index].framebuffer);
-        self.shapes.redraw(&self.gpu.gl, &self.screen.scenes(), &stale, framebuffer, self.rect, self.turned)?;
-        let drawn = started.elapsed();
-        let fence = if fenced { self.gpu.fence()? } else { None };
-        let done = match fence {
-            Some(fence) => Done::After(fence),
-            None => {
-                // SAFETY: the context is current.
-                unsafe { self.gpu.gl.finish() };
-                Done::Now
+        let unused = self.screen.take_unused();
+        let (done, drawn) = match self.driver.take().context("no driver can draw the widgets")? {
+            Driver::Ours(ours) => match redraw_ours(ours, index, &self.screen.scenes(), &stale, &unused, self.turned, fenced) {
+                Ok((ours, done)) => {
+                    self.driver = Some(Driver::Ours(ours));
+                    (done, started.elapsed())
+                }
+                Err(e) => {
+                    eprintln!("error: our own GPU driver failed, so ARM's draws the widgets from now on: {e:#}");
+                    self.driver = Some(Driver::Gl(GlDisplay::open(&self.buffers)?));
+                    // Neither buffer can be trusted, so both are drawn again in full.
+                    self.screen.spoil_all();
+                    return self.draw(index, fenced);
+                }
+            },
+            Driver::Gl(mut gl) => {
+                gl.redraw(index, &self.screen.scenes(), &stale, &unused, self.rect, self.turned)?;
+                let drawn = started.elapsed();
+                let done = gl.done(fenced)?;
+                self.driver = Some(Driver::Gl(gl));
+                (done, drawn)
             }
         };
         self.record(started.elapsed(), drawn, thread_cpu_time().saturating_sub(cpu_started));
@@ -98,6 +172,7 @@ impl WidgetPainter {
 
     fn record(&mut self, took: Duration, drawing: Duration, cpu: Duration) {
         let now = Instant::now();
+        let driver = self.driver();
         let times = &mut self.times;
         let since = *times.since.get_or_insert(now);
         times.frames += 1;
@@ -115,7 +190,8 @@ impl WidgetPainter {
             };
             self.cpu_at_report = cpu;
             println!(
-                "widgets on the GPU: {:.1} frames/s, {:.2} ms each ({:.2} ms of it drawing, {:.2} ms running), worst {:.2} ms; receiver {share} of a core; GPU {}",
+                "widgets on the GPU with {}: {:.1} frames/s, {:.2} ms each ({:.2} ms of it drawing, {:.2} ms running), worst {:.2} ms; receiver {share} of a core; GPU {}",
+                driver,
                 n / window.as_secs_f64(),
                 times.total.as_secs_f64() * 1000.0 / n,
                 times.drawing.as_secs_f64() * 1000.0 / n,
@@ -123,18 +199,38 @@ impl WidgetPainter {
                 times.worst.as_secs_f64() * 1000.0,
                 gpu_clock()
             );
-            let c = self.shapes.take_counts();
-            println!(
-                "widgets on the GPU, per frame: {:.1} batches ({:.2} ms), {:.1} uploads, {:.1} groups ({:.2} ms)",
-                f64::from(c.batches) / n,
-                c.batch_time.as_secs_f64() * 1000.0 / n,
-                f64::from(c.uploads) / n,
-                f64::from(c.groups) / n,
-                c.group_time.as_secs_f64() * 1000.0 / n
-            );
+            if let Some(Driver::Gl(gl)) = &mut self.driver {
+                let c = gl.shapes.take_counts();
+                println!(
+                    "widgets on the GPU, per frame: {:.1} batches ({:.2} ms), {:.1} uploads, {:.1} groups ({:.2} ms)",
+                    f64::from(c.batches) / n,
+                    c.batch_time.as_secs_f64() * 1000.0 / n,
+                    f64::from(c.uploads) / n,
+                    f64::from(c.groups) / n,
+                    c.group_time.as_secs_f64() * 1000.0 / n
+                );
+            }
             *times = GpuTimes { since: Some(now), ..GpuTimes::default() };
         }
     }
+}
+
+/// Gives our driver back only if it worked.
+fn redraw_ours(
+    ours: &'static mut MaliDisplay,
+    index: usize,
+    scenes: &[Scene],
+    stale: &[Rect],
+    unused: &[u64],
+    turned: bool,
+    fenced: bool,
+) -> Result<(&'static mut MaliDisplay, Done)> {
+    let (ours, fence) = ours.redraw(index, scenes, stale, unused, turned)?;
+    if fenced {
+        return Ok((ours, Done::After(fence.into())));
+    }
+    fence.wait(FENCE_WAIT)?;
+    Ok((ours, Done::Now))
 }
 
 /// The GPU's clock and load from its devfreq governor, as `devfreq` reports them, if it does.

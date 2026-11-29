@@ -69,6 +69,9 @@ struct Cli {
     /// How the panel is mounted; Flux's keyboard turns it 180 degrees
     #[arg(long, value_enum, default_value_t = PanelRotation::Upright)]
     panel_rotation: PanelRotation,
+    /// Which driver draws widgets on the keyboard's GPU
+    #[arg(long, value_enum, default_value_t = WidgetDriver::Gl)]
+    widget_driver: WidgetDriver,
     /// The keyboard's own keymap document (Flux keeps it at /home/root/flux/config/keymap.json), so
     /// the labels follow remapped keys; without it, or if it can't be read, the built-in default
     #[arg(long)]
@@ -86,6 +89,15 @@ struct Cli {
     /// Where the keyboard keeps its own state: the chosen background and the widget layout
     #[arg(long, default_value = platform::DEFAULT_STATE)]
     state: PathBuf,
+}
+
+/// Which driver draws widgets on the keyboard's GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum WidgetDriver {
+    /// ARM's
+    Gl,
+    /// Our own, or ARM's if ours fails
+    Mali,
 }
 
 /// How the panel is mounted. Flux's keyboard has it upside down (its Weston config says
@@ -130,7 +142,7 @@ fn run() -> Result<()> {
     let font = load_font(cli.font.as_deref())?;
     let variant = Variant::from(cli.layout);
     let labels = (!cli.no_labels).then(|| Labels { font: font.clone(), variant, keymap: keymap(cli.keymap.as_deref(), variant) });
-    let compositor = Compositor::open(labels.clone(), cli.panel_rotation)?;
+    let compositor = Compositor::open(labels.clone(), cli.panel_rotation, cli.widget_driver)?;
     if cli.panel_rotation == PanelRotation::Turned180 {
         platform::turn_decoded_video()?;
     }
