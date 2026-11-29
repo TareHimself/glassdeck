@@ -1,6 +1,8 @@
 //! Runs glassdeck-mali's checks on the keyboard, off-screen, and prints what happened.
 
 #[cfg(target_os = "linux")]
+mod canvases;
+#[cfg(target_os = "linux")]
 mod half_floats;
 #[cfg(target_os = "linux")]
 mod imported;
@@ -40,7 +42,7 @@ mod checks {
     use glassdeck_mali::job::{self, Job};
     use glassdeck_mali::{Frame, GpuPtr, Kbase, Memory, Work};
 
-    use crate::{half_floats, imported, partial, real_widgets, textures, triangles, widgets};
+    use crate::{canvases, half_floats, imported, partial, real_widgets, textures, triangles, widgets};
 
     pub const EVENT_WAIT: Duration = Duration::from_secs(10);
 
@@ -84,13 +86,14 @@ mod checks {
         real_widgets::run(&gpu).context("drawing real widgets")?;
         partial::run(&gpu).context("replacing parts of an image")?;
         half_floats::run(&gpu).context("using RGBA16F images")?;
-        let Some(heap) = imported::open_heap()? else {
-            println!("milestone 4, drawing into our own dma-bufs: SKIPPED, as we can't use any heap");
-            return Ok(());
-        };
-        imported::run(&gpu, &heap).context("using a dma-buf")?;
-        real_widgets::draw_as_the_receiver(&heap).context("drawing as the receiver does")?;
-        Ok(())
+        match imported::open_heap()? {
+            None => println!("milestone 4, drawing into our own dma-bufs: SKIPPED, as we can't use any heap"),
+            Some(heap) => {
+                imported::run(&gpu, &heap).context("using a dma-buf")?;
+                real_widgets::draw_as_the_receiver(&heap).context("drawing as the receiver does")?;
+            }
+        }
+        canvases::run(&gpu).context("drawing canvases")
     }
 
     fn print_handshake(gpu: &Kbase) {
@@ -101,6 +104,7 @@ mod checks {
         println!("cores: {} (mask {:#x})", props.cores(), props.shader_present);
         println!("address bits: {} virtual, {} physical", props.va_bits, props.pa_bits);
         println!("L2 line: {} bytes", props.l2_line_bytes);
+        println!("stacks: {} a core", props.stacks_per_core);
         println!(
             "tiler: {} byte bins, {} active levels (features {:#x})",
             props.tiler_bin_bytes, props.tiler_max_active_levels, props.tiler_features

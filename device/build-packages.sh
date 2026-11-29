@@ -18,6 +18,11 @@ if [ -f target/keyboard/glassdeck-mali-test ]; then
   mkdir -p "$stage/data/usr/lib/glassdeck-mali-test"
   cp -r device/packages/glassdeck-mali-test/. "$stage/"
   cp target/keyboard/glassdeck-mali-test "$stage/data/usr/lib/glassdeck-mali-test/"
+  # From native/glassdeck-shaderc/canvases.sh --test-data
+  if ls target/canvas-mali/*.canvas.json >/dev/null 2>&1; then
+    mkdir "$stage/data/usr/lib/glassdeck-mali-test/canvases"
+    cp target/canvas-mali/*.json target/canvas-mali/*.bin target/canvas-mali/*.rgb "$stage/data/usr/lib/glassdeck-mali-test/canvases/"
+  fi
   "$python" device/build-ipk.py "$stage" -o "$out/glassdeck-mali-test.ipk"
 else
   echo "Skipped glassdeck-mali-test.ipk; run sh device/keyboard-build.sh glassdeck-mali-test to include it"

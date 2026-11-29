@@ -1,17 +1,26 @@
 #!/bin/sh
 # Compiles every canvas in canvases/ for the keyboard's GPU into target/canvas-mali, to check that they
 # all do. Keeps going after one fails, then exits with 1. Run from the repo root (Git Bash or WSL), after
-# run.sh has built the glassdeck-shaderc image: sh native/glassdeck-shaderc/canvases.sh [folder of canvases]
+# run.sh has built the glassdeck-shaderc image: sh native/glassdeck-shaderc/canvases.sh [--test-data]
+# --test-data also draws each with GL (Windows only), for glassdeck-mali-test to compare with.
 set -eu
-canvases=${1:-canvases}
 spirv=target/canvas-spirv
 out=target/canvas-mali
 native=${GLASSDECK_NATIVE:-target/native}
 export MSYS_NO_PATHCONV=1
 
+mode=${1:-}
+case "$mode" in
+  "" | --test-data) ;;
+  *)
+    echo "usage: canvases.sh [--test-data]" >&2
+    exit 1
+    ;;
+esac
+
 rm -rf "$spirv" "$out"
 mkdir -p "$spirv" "$out"
-for source in "$canvases"/*/canvas.slang; do
+for source in canvases/*/canvas.slang; do
   cargo run -q --locked -p glassdeck-slang --example canvas_spirv -- "$native" "$(dirname "$source")" "$spirv"
 done
 
@@ -28,3 +37,16 @@ docker run --rm --network none --cpus 4 -v "$repo/$spirv:/spirv:ro" -v "$repo/$o
     fi
   done
   exit $failed'
+
+if [ "$mode" = --test-data ]; then
+  decks=target/canvas-decks
+  rm -rf "$decks"
+  mkdir -p "$decks"
+  for source in canvases/*/canvas.slang; do
+    name=$(basename "$(dirname "$source")")
+    # Packing writes its types beside the sources, so it packs a copy.
+    cp -r "canvases/$name" "$decks/$name"
+    GLASSDECK_NATIVE=$native cargo run -q --locked -p glassdeck -- pack "$decks/$name" --out "$decks/$name.deck" >/dev/null
+    cargo run -q --locked -p glassdeck-gpu --example canvas_frames -- "$decks/$name.deck" "$out/$name"
+  done
+fi

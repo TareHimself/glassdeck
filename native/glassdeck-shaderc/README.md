@@ -60,7 +60,8 @@ Files are only written after both stages have compiled. Anything these checks mi
 ## Canvases
 
 ```sh
-sh native/glassdeck-shaderc/canvases.sh    # canvases/ -> target/canvas-mali, and each function's stack
+sh native/glassdeck-shaderc/canvases.sh                # canvases/ -> target/canvas-mali, and each function's stack
+sh native/glassdeck-shaderc/canvases.sh --test-data    # also draws them with GL, for glassdeck-mali-test
 ```
 
 It needs the image `run.sh` builds. `glassdeck_slang::mali` writes each function's glue and compiles it to SPIR-V. All 18 functions in the repo's 12 canvases (each pass, and each canvas's last function) compile, with no changes to the canvases.
