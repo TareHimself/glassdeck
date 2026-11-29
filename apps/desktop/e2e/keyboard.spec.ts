@@ -17,7 +17,7 @@ test("on Flux software, the page offers a backup and keeps Install locked", asyn
   await withKeyboard(page, "flux");
   await page.goto("/keyboard");
   await expect(page.getByRole("heading", { name: "Keyboard" })).toBeVisible();
-  await expect(page.getByText("Serial E4645852431F3223")).toBeVisible();
+  await expect(page.getByText("Serial E6614103E7452D2F")).toBeVisible();
   await expect(section(page, "Back up").getByRole("button", { name: "Back up" })).toBeEnabled();
   await expect(section(page, "Install").getByRole("button", { name: "Install Glassdeck" })).toBeDisabled();
   await expect(section(page, "Install").getByText("Back up first")).toBeVisible();

@@ -1,5 +1,6 @@
 //! kbase's Job Manager interface at 11.47, from Rockchip kernel commit d1b62d2e45b4
-//! (`include/uapi/gpu/arm/bifrost`).
+//! (`include/uapi/gpu/arm/bifrost`). Those headers are (C) COPYRIGHT 2010-2024 ARM Limited, under
+//! GPL-2.0 WITH Linux-syscall-note.
 
 use std::fmt;
 

@@ -1,6 +1,8 @@
 glassdeck_shaderc.c is partly derived from Mesa 26.3.1's src/panfrost/vulkan/panvk_vX_shader.c,
 src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c and src/vulkan/runtime/vk_nir.c.
-pin-bifrost-textures.patch changes its src/compiler/nir/nir_opt_gcm.c. The image's glassdeck-shaderc
+The .patch files change, and quote parts of, its src/compiler/nir/nir_opt_gcm.c,
+src/panfrost/compiler/bifrost/bifrost/bi_schedule.c, src/panfrost/compiler/bifrost/bifrost_compile.c
+and src/panfrost/compiler/midgard/midgard_compile.c. The image's glassdeck-shaderc
 also links Mesa's compiler libraries; Mesa's own licence files are in the image's /usr/share/doc/mesa.
 
 Copyright © 2014, 2015 Intel Corporation
@@ -8,6 +10,8 @@ Copyright © 2019-2026 Google LLC
 Copyright © 2021 Collabora Ltd.
 Copyright © 2022 Collabora, LTD
 Copyright © 2025 Arm Ltd.
+Copyright (C) 2018-2019, 2022 Alyssa Rosenzweig
+Copyright (C) 2019-2020, 2026 Collabora, Ltd.
 
 Permission is hereby granted, free of charge, to any person obtaining a
 copy of this software and associated documentation files (the "Software"),

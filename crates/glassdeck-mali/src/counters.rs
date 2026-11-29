@@ -1,5 +1,6 @@
 //! The GPU's performance counters, as kbase's `kinstr_prfcnt` interface gives them
-//! (`mali_kbase_hwcnt_reader.h`, from the same commit as `abi`). They cover the whole GPU, so they also
+//! (`mali_kbase_hwcnt_reader.h`, from the same commit as `abi` and under the same licence, (C) COPYRIGHT
+//! 2015-2023 ARM Limited). They cover the whole GPU, so they also
 //! count other programs' work.
 
 use std::collections::BTreeMap;

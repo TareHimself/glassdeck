@@ -76,7 +76,7 @@ function background(id: string): BackgroundSummary {
 
 const glassdeckd = (update: GlassdeckdUpdate) => void emit("glassdeckd-update", update);
 
-const MOCK_SERIAL = "E4645852431F3223";
+const MOCK_SERIAL = "E6614103E7452D2F";
 const BACKUPS_FOLDER = "C:\\Users\\you\\AppData\\Roaming\\Glassdeck\\Keyboard backups";
 
 /** A checked backup of the mock keyboard, saved as glassdeck-setup's archive would name it. */

@@ -1,0 +1,38 @@
+Parts of src/ follow, and may be adapted from, these files in Mesa 26.3.1:
+
+- draw.rs: src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c and panvk_vX_cmd_dispatch.c
+- framebuffer.rs, stack.rs and tiler.rs: src/panfrost/lib/pan_desc.c, pan_fb.c and pan_scratch.c
+- pipeline.rs: src/panfrost/lib/pan_shader.h and pan_blend.c, and src/panfrost/vulkan/panvk_vX_shader.c
+- texture.rs: src/panfrost/lib/pan_texture.c and src/panfrost/vulkan/panvk_vX_sampler.c
+
+v7.rs and tests/v7 are generated from Mesa's v7.xml, which has its own licence in genxml/mesa-26.3.1.
+
+Copyright (C) 2008 VMware, Inc.
+Copyright (C) 2014 Broadcom
+Copyright (C) 2015 Intel Corporation
+Copyright (C) 2016 Bas Nieuwenhuizen
+Copyright (C) 2016 Red Hat.
+Copyright (C) 2018-2019 Alyssa Rosenzweig
+Copyright (C) 2019-2021, 2024, 2026 Collabora, Ltd.
+Copyright (C) 2019-2026 Google LLC
+Copyright (C) 2024-2026 Arm Ltd.
+Copyright (C) 2026 NXP
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice (including the next
+paragraph) shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
