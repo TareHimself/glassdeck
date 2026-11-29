@@ -80,7 +80,8 @@ These are pixels more than 4 levels out. An odd one out differs from two picture
 | chrome-silk | 16 (largest 6) | 39 (largest 7) | 0 (largest 4) | 0 | 0 | 14 | 27 |
 | liquid-metal (10 frames) | 18 (largest 19) | 6 (largest 9) | 8 (largest 18) | 5 | 0 | 4 | 14 |
 
-Neither is explained. liquid-metal's differences could build up over its 10 frames, but that hasn't been checked.
+- **chrome-silk** isn't explained. No pixel is different only in ours, and ours is closer to the PC than ARM's is.
+- **liquid-metal:** small differences seem to build up through its feedback. In frames 0 and 1, all three match to within 2 levels. From frame 2 they drift apart, including ARM's from the PC's (by up to 16 levels). It isn't a steady rise, and there's no jump in only one of them. In every comparison from frame 2 on, the largest difference is near one of the four stirrers, where the ripples start. That fits rounding differences carried on by the ripples, but doesn't prove it. flow has feedback too, and none of its 10 frames differ by more than 2.
 
 **Float hashes don't match across GPUs.** aurora, flow, rain-on-glass, sky-now and warp-field used to share a float hash, and all but flow had up to thousands of pixels more than 4 levels out, in ours, ARM's or both. With `random` and `random3`, which only use whole numbers, none do.
 
