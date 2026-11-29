@@ -37,6 +37,7 @@ flowchart LR
 | `essl::fragment_to_essl` | GLSL 450 to GLSL ES 3.00, fragment shaders only |
 | `pack::{pack_canvas, check_widget, is_canvas_folder}` | The pack steps |
 | `pack::{compile_canvas, canvas_problems, widget_problems, CompiledCanvas, ScriptCheck}` | Compiling and checking without packing, for the desktop app |
+| `pack::write_slang_api` | Brings a folder's `glassdeck.slang` up to date, for slangd. The desktop app keeps one for every package, in `%LOCALAPPDATA%\Glassdeck\slang` |
 | `pack::write_message_types` | Writes each half's bridge types into `.glassdeck/` (`TYPES_FOLDER`) from unsaved `bridge.luau` text, for the language servers |
 
 ## Platform

@@ -78,18 +78,18 @@ float saturate_0(float x_0)
 }
 
 
-#line 56 3
+#line 63 3
 mediump float bump_0(vec2 p_0, vec2 centre_0, float radius_0)
 {
 
-#line 57
+#line 64
     vec2 d_0 = p_0 - centre_0;
     mediump float x_1 = float(saturate_0(1.0 - dot(d_0, d_0) / (radius_0 * radius_0)));
     return x_1 * x_1 * (3.0 - 2.0 * x_1);
 }
 
 
-#line 48
+#line 55
 struct Pixel_0
 {
     vec2 uv_0;
@@ -97,7 +97,7 @@ struct Pixel_0
 };
 
 
-#line 63
+#line 70
 mediump vec3 dither_0(mediump vec3 c_0, Pixel_0 p_1)
 {
 

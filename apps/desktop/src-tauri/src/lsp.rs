@@ -55,12 +55,13 @@ pub struct LspStarted {
     pub settings: serde_json::Map<String, serde_json::Value>,
 }
 
-/// What `server` asks the editor for: slangd finds the `glassdeck` module in `.glassdeck/`.
-pub fn settings(server: LspServer, folder: &Path) -> serde_json::Map<String, serde_json::Value> {
+/// What `server` asks the editor for: slangd finds the `glassdeck` module only in `slang_api`, so
+/// never in an out-of-date copy that's in the package.
+pub fn settings(server: LspServer, slang_api: &Path) -> serde_json::Map<String, serde_json::Value> {
     let mut settings = serde_json::Map::new();
     if server == LspServer::Slang {
-        let types = folder.join(TYPES_FOLDER).to_string_lossy().into_owned();
-        settings.insert("slang.additionalSearchPaths".into(), serde_json::json!([types]));
+        settings.insert("slang.additionalSearchPaths".into(), serde_json::json!([slang_api.to_string_lossy()]));
+        settings.insert("slang.searchInAllWorkspaceDirectories".into(), serde_json::json!(false));
     }
     settings
 }
@@ -135,7 +136,7 @@ pub fn definitions(server: LspServer, package: PackageType) -> &'static [&'stati
 }
 
 /// The program for `server`, from the native libraries folder, working in the package's `folder`.
-/// `.glassdeck/` must already be written there, which checking the package does.
+/// For Luau, `.glassdeck/` must already be written there, which checking the package does.
 pub fn launch(server: LspServer, package: PackageType, folder: &Path, native: &Path) -> Result<Launch, LspError> {
     let name = match server {
         LspServer::Slang => "slangd",
@@ -515,16 +516,18 @@ mod tests {
     }
 
     #[test]
-    fn slangd_finds_the_glassdeck_module_through_its_settings() {
+    fn slangd_uses_the_shared_glassdeck_module_not_an_old_one_in_the_package() {
         let native = native();
-        let folder = std::env::temp_dir().join(format!("glassdeck-slangd-test-{}", std::process::id()));
+        let scratch = std::env::temp_dir().join(format!("glassdeck-slangd-test-{}", std::process::id()));
+        let (folder, api) = (scratch.join("package"), scratch.join("api"));
+        glassdeck_slang::pack::write_slang_api(&api).unwrap();
         std::fs::create_dir_all(folder.join(TYPES_FOLDER)).unwrap();
-        std::fs::write(folder.join(TYPES_FOLDER).join("glassdeck.slang"), include_str!("../../../../crates/glassdeck-slang/slang/glassdeck.slang")).unwrap();
+        std::fs::write(folder.join(TYPES_FOLDER).join("glassdeck.slang"), "public struct OutOfDate { public float x; };\n").unwrap();
         let Ok(launch) = launch(LspServer::Slang, PackageType::Background, &folder, &native) else {
             eprintln!("skipped: slangd isn't built in {} (run native/build.py)", native.display());
             return;
         };
-        let settings = settings(LspServer::Slang, &folder);
+        let settings = settings(LspServer::Slang, &api);
         let (sessions, rx) = sessions();
         let session = sessions.start(&launch).unwrap();
         let root = file_uri(&folder);
@@ -564,14 +567,17 @@ mod tests {
             let completion = answer_until(&|v| v["id"] == id);
             let items = completion["result"]["items"].as_array().or_else(|| completion["result"].as_array()).cloned().unwrap_or_default();
             labels = items.iter().filter_map(|i| i["label"].as_str().map(str::to_owned)).collect();
-            if labels.iter().any(|l| l == "Frame") {
+            if labels.iter().any(|l| l == "Frame" || l == "OutOfDate") {
                 break;
             }
             std::thread::sleep(Duration::from_millis(250));
         }
-        assert!(labels.iter().any(|l| l == "Frame") && labels.iter().any(|l| l == "CanvasAttribute"), "the glassdeck module's types: {labels:?}");
+        for found in ["Frame", "CanvasAttribute", "FormatRGBA16FAttribute"] {
+            assert!(labels.iter().any(|l| l == found), "no {found} in the glassdeck module's types: {labels:?}");
+        }
+        assert!(!labels.iter().any(|l| l == "OutOfDate"), "the package's old module was used: {labels:?}");
         sessions.stop(session).unwrap();
-        let _ = std::fs::remove_dir_all(folder);
+        let _ = std::fs::remove_dir_all(scratch);
     }
 
     #[test]

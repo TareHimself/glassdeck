@@ -17,6 +17,7 @@ use crate::{Slang, Source, Target, essl};
 
 pub const CANVAS_SOURCE: &str = "canvas.slang";
 const API_MODULE: &str = include_str!("../slang/glassdeck.slang");
+const API_FILE: &str = "glassdeck.slang";
 /// Where packing writes a canvas's Luau type definitions, inside its folder
 pub const TYPES_FOLDER: &str = ".glassdeck";
 /// Slang's GLSL target closest to what `essl` rewrites from.
@@ -231,7 +232,7 @@ fn message_files(types: &MessageTypes) -> [(&'static str, &str); 3] {
     ]
 }
 
-/// `.glassdeck/`: the canvas API and the generated `inputs.d.luau` and `options.d.luau`, for editors and the checks.
+/// `.glassdeck/`: the Luau API and the generated `inputs.d.luau` and `options.d.luau`, for editors and the checks.
 fn write_types(folder: &Path, types: &Types) -> Result<()> {
     let folder = folder.join(TYPES_FOLDER);
     fs::create_dir_all(&folder).with_context(|| format!("creating {}", folder.display()))?;
@@ -245,14 +246,23 @@ fn write_types(folder: &Path, types: &Types) -> Result<()> {
         ("common.d.luau", definitions::COMMON),
         (RESOURCE_TYPES, NO_RESOURCES),
         ("host.d.luau", definitions::HOST),
-        // For slangd, which finds `import glassdeck;` through its search path
-        ("glassdeck.slang", API_MODULE),
     ]);
     for (name, text) in files {
         let path = folder.join(name);
         fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
     }
     Ok(())
+}
+
+/// Brings `folder`'s copy of the Slang API up to date, for slangd to find `import glassdeck;` in. Every
+/// package shares it: compiling uses the one built in, and never reads this.
+pub fn write_slang_api(folder: &Path) -> Result<()> {
+    let path = folder.join(API_FILE);
+    if fs::read(&path).is_ok_and(|current| current == API_MODULE.as_bytes()) {
+        return Ok(());
+    }
+    fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
+    fs::write(&path, API_MODULE).with_context(|| format!("writing {}", path.display()))
 }
 
 /// Luau's strict type check of each script there is, against its own API.
@@ -341,4 +351,25 @@ pub fn widget_problems(luau: &LuauChecker, folder: &Path) -> Result<ScriptCheck>
         checked.push(HOST_SCRIPT);
     }
     Ok(ScriptCheck { problems, checked })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_out_of_date_slang_api_is_replaced() {
+        let folder = std::env::temp_dir().join(format!("glassdeck-slang-api-{}", std::process::id()));
+        let file = folder.join(API_FILE);
+        write_slang_api(&folder).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), API_MODULE);
+        fs::write(&file, "public struct FormatAttribute { string format; };").unwrap();
+        write_slang_api(&folder).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), API_MODULE);
+
+        let written = fs::metadata(&file).unwrap().modified().unwrap();
+        write_slang_api(&folder).unwrap();
+        assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), written, "it's only written when it changes");
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

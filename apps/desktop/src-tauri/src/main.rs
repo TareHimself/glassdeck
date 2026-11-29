@@ -202,10 +202,15 @@ enum ApplyError {
     Glassdeckd { error: GlassdeckdError },
 }
 
+/// What Glassdeck keeps on this PC that can be made again.
+fn local_data() -> Result<PathBuf, LibraryError> {
+    let local = std::env::var_os("LOCALAPPDATA").ok_or(LibraryError::Io { reason: "LOCALAPPDATA isn't set".into() })?;
+    Ok(PathBuf::from(local).join("Glassdeck"))
+}
+
 /// Where Apply leaves each package for glassdeckd to read, overwritten on every Apply.
 fn outbox() -> Result<PathBuf, LibraryError> {
-    let local = std::env::var_os("LOCALAPPDATA").ok_or(LibraryError::Io { reason: "LOCALAPPDATA isn't set".into() })?;
-    let folder = PathBuf::from(local).join("Glassdeck").join("outbox");
+    let folder = local_data()?.join("outbox");
     std::fs::create_dir_all(&folder).map_err(|e| LibraryError::Io { reason: format!("creating {}: {e}", folder.display()) })?;
     Ok(folder)
 }
@@ -479,8 +484,14 @@ fn panel_layout() -> PanelLayout {
 async fn lsp_start(sessions: State<'_, lsp::Sessions>, server: lsp::LspServer, id: String) -> Result<lsp::LspStarted, lsp::LspError> {
     let (id, folder) = in_library(move |root| library::package_folder(root, &id)).await.map_err(|error| lsp::LspError::Library { error })?;
     let native = native_libraries().map_err(|error| lsp::LspError::Library { error })?;
+    // One for every package
+    let slang_api = local_data().map(|data| data.join("slang")).map_err(|error| lsp::LspError::Library { error })?;
+    if server == lsp::LspServer::Slang {
+        // Before slangd starts, whether or not the shader compiles, as an old API can be why it doesn't
+        glassdeck_slang::pack::write_slang_api(&slang_api).map_err(|e| lsp::LspError::Io { reason: format!("{e:#}") })?;
+    }
     let session = sessions.start(&lsp::launch(server, id.package_type(), &folder, &native)?)?;
-    Ok(lsp::LspStarted { session, root: lsp::file_uri(&folder), settings: lsp::settings(server, &folder) })
+    Ok(lsp::LspStarted { session, root: lsp::file_uri(&folder), settings: lsp::settings(server, &slang_api) })
 }
 
 /// Sends one JSON-RPC message to a running language server.
