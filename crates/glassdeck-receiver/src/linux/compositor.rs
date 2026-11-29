@@ -364,7 +364,13 @@ impl Compositor {
         for change in changes {
             match (&mut self.widgets, change) {
                 (_, Change::Label { at, pixels }) => self.keys.write(at, pixels)?,
-                (Widgets::Gpu(widgets), Change::Put { layer, at, look }) => widgets.painter.put(layer, at, look)?,
+                (Widgets::Gpu(widgets), Change::Put { layer, at, look }) => {
+                    // One bad widget isn't drawn, and the rest still are.
+                    if let Err(e) = widgets.painter.put(layer, at, look) {
+                        eprintln!("error: a widget can't be drawn: {e:#}");
+                        widgets.painter.remove(layer);
+                    }
+                }
                 (Widgets::Gpu(widgets), Change::Remove { layer }) => widgets.painter.remove(layer),
                 (Widgets::Cpu(flat), Change::Put { layer, at, look }) => {
                     let Drawn::Pixels(pixels) = look else { bail!("a scene can't go on the key layer, only pixels") };

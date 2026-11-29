@@ -298,7 +298,10 @@ impl TryFrom<RawWidgetSize> for WidgetSize {
         ensure!(raw.size.w > 0 && raw.size.h > 0, "size must not be zero");
         let resize = match (raw.min, raw.max) {
             (None, None) => Resize::Fixed,
-            (Some(min), Some(max)) => Resize::Between { min, max },
+            (Some(min), Some(max)) => {
+                ensure!(min.w > 0 && min.h > 0, "min must not be zero");
+                Resize::Between { min, max }
+            }
             _ => bail!("give both min and max, or neither for a fixed size"),
         };
         ensure!(resize.allows(raw.size, raw.size), "size {}x{} is outside min and max", raw.size.w, raw.size.h);
@@ -482,6 +485,8 @@ mod tests {
         let read = widget(r#"{"size":{"w":240,"h":120},"min":{"w":160,"h":80},"max":{"w":480,"h":240}}"#).unwrap();
         assert_eq!(read.widget().unwrap().resize, Resize::Between { min: Size { w: 160, h: 80 }, max: Size { w: 480, h: 240 } });
         assert!(widget(r#"{"size":{"w":8,"h":8},"min":{"w":8,"h":8}}"#).is_err());
+        assert!(widget(r#"{"size":{"w":8,"h":8},"min":{"w":0,"h":8},"max":{"w":8,"h":8}}"#).is_err());
+        assert!(widget(r#"{"size":{"w":8,"h":8},"min":{"w":8,"h":0},"max":{"w":8,"h":8}}"#).is_err());
         assert!(widget(r#"{"size":{"w":800,"h":8},"min":{"w":8,"h":8},"max":{"w":16,"h":16}}"#).is_err());
         assert!(widget(r#"{"size":{"w":0,"h":8}}"#).is_err());
     }
