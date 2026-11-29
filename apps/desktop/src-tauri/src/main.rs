@@ -17,11 +17,12 @@ mod script_errors;
 mod stills;
 mod tray;
 
-use backgrounds::{BackgroundSummary, CanvasCheck, CanvasSource, NewBackground};
+use backgrounds::{BackgroundSummary, CanvasCheck, CanvasSource, ExportFor, NewBackground};
 use canvas_preview::{CanvasPreview, CanvasUpdate};
 use layout_preview::{LayoutPreview, LayoutUpdate, PlacedSource};
 use videos::{Conversions, VideoBackground, VideoCut, VideoFacts, VideoUpdate};
 use glassdeck_api::{Status, Streams, Theme, ThemeApplied, ThemePush};
+use glassdeck_slang::pack::GpuCode;
 use glassdeck_package::PackageType;
 use glassdeckd::{Glassdeckd, GlassdeckdError, GlassdeckdUpdate};
 use library::{Dims, LibraryError, NewWidget, SourceFile, SourceEdit, WidgetSource, WidgetSummary};
@@ -215,32 +216,46 @@ fn outbox() -> Result<PathBuf, LibraryError> {
     Ok(folder)
 }
 
+/// What Apply did.
+#[derive(Clone, Debug, Serialize, Type)]
+struct Applied {
+    theme: ThemeApplied,
+    /// Why the keyboard can only draw the background with GL, if it's a canvas our own driver can't
+    gl_only: Option<String>,
+}
+
 /// Packs every package `theme` uses from the library, the built-in background aside, then makes it the active theme.
 #[tauri::command]
 #[specta::specta]
-async fn apply_theme(glassdeckd: State<'_, Glassdeckd>, theme: Theme) -> Result<ThemeApplied, ApplyError> {
+async fn apply_theme(glassdeckd: State<'_, Glassdeckd>, theme: Theme) -> Result<Applied, ApplyError> {
     let used = std::iter::once(theme.background.package.clone())
         .filter(|id| id != glassdeck_proto::BUILT_IN_BACKGROUND)
         .chain(theme.widgets.iter().map(|w| w.package.clone()))
         .collect::<std::collections::BTreeSet<String>>();
-    let packages = in_library(move |root| {
+    let (packages, gl_only) = in_library(move |root| {
         let outbox = outbox()?;
         let native = native_libraries()?;
         let mut paths = std::collections::BTreeMap::new();
+        let mut gl_only = None;
         for id in used {
             let (qualified, _) = library::package_folder(root, &id)?;
             let out = outbox.join(qualified.file_name());
             match qualified.package_type() {
                 PackageType::Widget => library::export_widget(root, &id, &out)?,
-                PackageType::Background => backgrounds::export_background(root, &id, &out, &native)?,
+                PackageType::Background => {
+                    if let GpuCode::Failed(reason) = backgrounds::export_background(root, &id, &out, &native, ExportFor::Keyboard)? {
+                        gl_only = Some(reason);
+                    }
+                }
             }
             paths.insert(id, out.display().to_string());
         }
-        Ok(paths)
+        Ok((paths, gl_only))
     })
     .await
     .map_err(|error| ApplyError::Library { error })?;
-    glassdeckd.put_theme(&ThemePush { theme, packages }).await.map_err(|error| ApplyError::Glassdeckd { error })
+    let theme = glassdeckd.put_theme(&ThemePush { theme, packages }).await.map_err(|error| ApplyError::Glassdeckd { error })?;
+    Ok(Applied { theme, gl_only })
 }
 
 /// Runs a library call off the async runtime, with the library's folder.
@@ -769,7 +784,7 @@ async fn export_package(app: AppHandle, id: String) -> Result<Option<String>, Li
         };
         match qualified.package_type() {
             PackageType::Widget => library::export_widget(root, &id, &out)?,
-            PackageType::Background => backgrounds::export_background(root, &id, &out, &native_libraries()?)?,
+            PackageType::Background => drop(backgrounds::export_background(root, &id, &out, &native_libraries()?, ExportFor::Sharing)?),
         }
         Ok(Some(out.display().to_string()))
     })

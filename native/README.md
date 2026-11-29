@@ -28,7 +28,7 @@ uv run python build.py
 | `glassdeck-luau-check-native` | `glassdeck_luau_check` (shared): Luau's Analysis library (strict-mode type check) | `crates/glassdeck-luau-check` |
 | `glassdeck-language-servers` | `luau-lsp` and `slangd`, copied from their recipes | the desktop app's editors (`apps/desktop/src-tauri/src/lsp.rs`) |
 | `glassdeck-slangc` | `slangc`, Slang's command-line compiler, copied from its recipe | [`glassdeck-shaderc`](glassdeck-shaderc/README.md) |
-| `glassdeck-shaderc` | `glassdeck-shaderc`, our compiler for the keyboard's GPU. Windows only, so `build.py` stops there on other systems | nothing yet; [its README](glassdeck-shaderc/README.md) explains why |
+| `glassdeck-shaderc` | `glassdeck-shaderc`, our compiler for the keyboard's GPU. Windows only, so `build.py` stops there on other systems | `crates/glassdeck-slang`, when packing a canvas for the keyboard |
 
 The two libraries are plain C exports, loaded at run time with `libloading`. Each header documents its API, and its status enum is mirrored by `Status` on the Rust side.
 

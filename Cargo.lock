@@ -2258,6 +2258,7 @@ dependencies = [
  "anyhow",
  "glassdeck-luau",
  "glassdeck-luau-check",
+ "glassdeck-mali",
  "glassdeck-messages",
  "glassdeck-package",
  "libloading 0.8.9",

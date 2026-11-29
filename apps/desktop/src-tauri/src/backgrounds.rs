@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use glassdeck_package::{DECK_SOURCE, DeckSource, HOST_SCRIPT, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, PackageId, PackageType, QualifiedId};
 use glassdeck_slang::pack::CANVAS_SOURCE;
+use glassdeck_slang::pack::{Destination, GpuCode, pack_canvas};
+use glassdeck_slang::shaderc::Shaderc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use specta::Type;
@@ -268,9 +270,17 @@ pub fn check_canvas(root: &Path, id: &str, native: &Path) -> Result<CanvasCheck,
     Ok(CanvasCheck { shader_error: None, problems: check.problems, checked: check.checked.len() as u32 })
 }
 
-/// Packs a canvas with Slang, a converted video, or a picture, to `out`. `native`: where Slang and the
-/// Luau checker are.
-pub fn export_background(root: &Path, id: &str, out: &Path, native: &Path) -> Result<(), LibraryError> {
+/// Who an exported background is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFor {
+    Sharing,
+    /// With code for our own driver, if it's a canvas
+    Keyboard,
+}
+
+/// Packs a canvas with Slang, a converted video, or a picture, to `out`. `native`: where Slang, the
+/// Luau checker and glassdeck-shaderc are.
+pub fn export_background(root: &Path, id: &str, out: &Path, native: &Path, export_for: ExportFor) -> Result<GpuCode, LibraryError> {
     let folder = typed_folder(root, id, PackageType::Background)?;
     let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
     match kind_of(&folder) {
@@ -278,10 +288,15 @@ pub fn export_background(root: &Path, id: &str, out: &Path, native: &Path) -> Re
             let unavailable = |e: anyhow::Error| LibraryError::CheckerUnavailable { reason: format!("{e:#}") };
             let slang = glassdeck_slang::Slang::load(native).map_err(unavailable)?;
             let luau = glassdeck_luau_check::LuauChecker::load(native).map_err(unavailable)?;
-            glassdeck_slang::pack::pack_canvas(&slang, &luau, &folder, out).map(drop).map_err(failed)
+            let shaderc = Shaderc::in_folder(native);
+            let destination = match export_for {
+                ExportFor::Sharing => Destination::Sharing,
+                ExportFor::Keyboard => Destination::Keyboard(&shaderc),
+            };
+            pack_canvas(&slang, &luau, &folder, out, destination).map(|packed| packed.gpu_code).map_err(failed)
         }
-        Some(BackgroundKind::Video) => videos::export(&folder, out),
-        Some(BackgroundKind::Image) => crate::images::export(&folder, out),
+        Some(BackgroundKind::Video) => videos::export(&folder, out).map(|()| GpuCode::Unwanted),
+        Some(BackgroundKind::Image) => crate::images::export(&folder, out).map(|()| GpuCode::Unwanted),
         None => Err(LibraryError::NotFound { id: id.to_owned() }),
     }
 }

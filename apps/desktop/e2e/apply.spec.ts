@@ -26,6 +26,15 @@ test("a background that isn't on the keyboard applies, then reads On the keyboar
   await expect(page.getByRole("button", { name: "On the keyboard" })).toBeDisabled();
 });
 
+test("a canvas that couldn't be compiled for our own driver is applied with GL, and says why", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.gl-only", "a thread needs 5000 bytes of stack"));
+  await page.goto("/backgrounds/background.local.user.aurora");
+  await page.getByRole("button", { name: "Apply to keyboard" }).click();
+  await expect(page.getByRole("button", { name: "On the keyboard" })).toBeDisabled();
+  const message = "Applied with GL only. It couldn't be compiled for our own driver: a thread needs 5000 bytes of stack";
+  await expect(page.getByText(message, { exact: true })).toBeVisible();
+});
+
 test("on Flux software, Apply to keyboard waits for setup", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("glassdeck.mock.keyboard", "flux"));
   await page.goto("/backgrounds/background.local.user.mountain-dawn");

@@ -8,11 +8,12 @@ use anyhow::{Context, Result, bail};
 use glassdeck_luau::options::{OptionsScript, Panel};
 use glassdeck_luau_check::{LuauChecker, LuauFile, definitions};
 use glassdeck_package::{
-    CANVAS_API, Canvas, CanvasScripts, Content, DeckSource, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, BRIDGE_SCRIPT, OPTIONS_SCRIPT, Origin, Package, PackageWriter,
+    MaliCode, CANVAS_API, Canvas, CanvasScripts, Content, DeckSource, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, BRIDGE_SCRIPT, OPTIONS_SCRIPT, Origin, Package, PackageWriter,
     SHADER, PackageType, Pass, ResourceKind, ResourceTree, canvas_sources, folder_resources, pass_shader, resource_definitions,
 };
 
 use crate::canvas::{CanvasShape, FRAGMENT_ENTRY};
+use crate::shaderc::Shaderc;
 use crate::{Slang, Source, Target, essl, mali};
 
 pub const CANVAS_SOURCE: &str = "canvas.slang";
@@ -90,7 +91,7 @@ pub fn compile_canvas(slang: &Slang, sources: &CanvasSources) -> Result<Compiled
     Ok(CompiledCanvas { canvas, fragment, passes: fragments, types })
 }
 
-/// The canvas `shader` as SPIR-V for our own Mali driver. Packing doesn't use it yet.
+/// The canvas `shader` as SPIR-V for our own Mali driver.
 pub fn compile_mali(slang: &Slang, shader: Source, scripted: bool) -> Result<Vec<mali::Function>> {
     mali::compile(slang, API_MODULE, shader, scripted)
 }
@@ -101,7 +102,32 @@ pub fn canvas_problems(luau: &LuauChecker, folder: &Path, compiled: &CompiledCan
     check_scripts(luau, &compiled.types, sources)
 }
 
-pub fn pack_canvas(slang: &Slang, luau: &LuauChecker, folder: &Path, out: &Path) -> Result<Package> {
+/// Who a packed canvas is for.
+#[derive(Clone, Copy)]
+pub enum Destination<'a> {
+    /// Anyone, so it only has what any keyboard can use
+    Sharing,
+    /// This keyboard, so it also has code for our own Mali driver
+    Keyboard(&'a Shaderc),
+}
+
+/// Whether a packed canvas has code for our own Mali driver. Every canvas has its GL shaders.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GpuCode {
+    /// It's for sharing
+    Unwanted,
+    Packed,
+    /// It couldn't be made, so the keyboard draws the canvas with GL; this says why
+    Failed(String),
+}
+
+pub struct PackedCanvas {
+    pub package: Package,
+    pub gpu_code: GpuCode,
+}
+
+/// Only the GL shaders and scripts must be right: without GPU code, the canvas still packs.
+pub fn pack_canvas(slang: &Slang, luau: &LuauChecker, folder: &Path, out: &Path, destination: Destination) -> Result<PackedCanvas> {
     let (deck, deck_text) = DeckSource::read(folder)?;
     if deck.kind != PackageType::Background || deck.details.is_some() {
         bail!("a canvas's deck.json says \"type\": \"background\" and no details; packing works them out from {CANVAS_SOURCE}");
@@ -128,6 +154,14 @@ pub fn pack_canvas(slang: &Slang, luau: &LuauChecker, folder: &Path, out: &Path)
         bail!("the canvas's scripts don't type-check:\n  {}", problems.join("\n  "));
     }
 
+    let (code, gpu_code) = match destination {
+        Destination::Sharing => (None, GpuCode::Unwanted),
+        Destination::Keyboard(shaderc) => match mali_code(slang, shaderc, &sources, &compiled.canvas) {
+            Ok(code) => (Some(code), GpuCode::Packed),
+            Err(e) => (None, GpuCode::Failed(format!("{e:#}"))),
+        },
+    };
+
     let from = folder.file_name().and_then(|n| n.to_str()).unwrap_or("canvas").to_owned();
     let origin = Origin::Packed { from, sources: canvas_sources(&deck_text, API_MODULE, &shader, sources.scripts()) };
     let mut writer = PackageWriter::create(out, deck.manifest(origin, Kind::Background(Content::Canvas(compiled.canvas))))?;
@@ -140,7 +174,19 @@ pub fn pack_canvas(slang: &Slang, luau: &LuauChecker, folder: &Path, out: &Path)
             writer.add_bytes(entry, text.as_bytes())?;
         }
     }
-    writer.finish()
+    if let Some(code) = code {
+        code.write(&mut writer)?;
+    }
+    Ok(PackedCanvas { package: writer.finish()?, gpu_code })
+}
+
+fn mali_code(slang: &Slang, shaderc: &Shaderc, sources: &CanvasSources, canvas: &Canvas) -> Result<MaliCode> {
+    let shader = Source { name: "canvas", path: sources.path, text: sources.shader };
+    let functions = compile_mali(slang, shader, sources.keyboard.is_some())?
+        .iter()
+        .map(|function| shaderc.compile(function).with_context(|| format!("compiling {} for the keyboard's GPU", function.name)))
+        .collect::<Result<_>>()?;
+    MaliCode::new(canvas, functions)
 }
 
 fn read_optional(folder: &Path, name: &str) -> Result<Option<String>> {

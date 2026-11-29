@@ -4,6 +4,7 @@
 
 mod canvas;
 mod folder;
+mod mali;
 mod manifest;
 mod network;
 mod resource;
@@ -21,6 +22,7 @@ pub use canvas::{
     source_digest,
 };
 pub use folder::{DECK_SOURCE, DeckSource, folder_resources, is_blank_script, pack_folder, read_script};
+pub use mali::{MALI_VERSION, MaliCode, MaliFunction};
 pub use network::NetworkHost;
 pub use manifest::{
     Content, FrameRate, Kind, Manifest, Origin, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,

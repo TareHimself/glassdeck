@@ -40,7 +40,7 @@ mod tests {
         );
         assert_eq!(
             sources, current,
-            "canvases/gradient or the glassdeck API changed; repack: glassdeck pack canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.deck"
+            "canvases/gradient or the glassdeck API changed; repack: glassdeck pack canvases/gradient --for-keyboard --out crates/glassdeck-gpu/builtin/gradient.deck"
         );
     }
 }

@@ -390,7 +390,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     }
     state.theme = structuredClone(theme as Theme);
     glassdeckd({ state: "message", event: { type: "theme", theme: state.theme } });
-    return { stream: null };
+    return { theme: { stream: null }, gl_only: localStorage.getItem("glassdeck.mock.gl-only") };
   },
   list_widgets: () => state.widgets,
   create_widget: ({ widget: created }) => {

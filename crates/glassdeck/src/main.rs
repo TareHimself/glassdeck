@@ -19,6 +19,8 @@ use glassdeck_capture::record::{self, RecordOptions};
 use glassdeck_convert::{Details, EncodeSettings};
 use glassdeck_api::{KeyboardLink, Status, Streams};
 use glassdeck_package::{Origin, PackageId, PackageType, QualifiedId};
+use glassdeck_slang::pack::{Destination, GpuCode, PackedCanvas, pack_canvas};
+use glassdeck_slang::shaderc::Shaderc;
 
 #[derive(Parser)]
 #[command(about = "Glassdeck: choose what the keyboard shows, and put files on it")]
@@ -70,6 +72,9 @@ enum Command {
         /// Canvases: pack again whenever a file in the folder changes, refreshing its .glassdeck types
         #[arg(long)]
         watch: bool,
+        /// Canvases: add code for our own driver on the keyboard's GPU, or fail. Leave it out to share the .deck
+        #[arg(long)]
+        for_keyboard: bool,
     },
     /// Turn a video file, or a web page (a folder with index.html, or an .html file), into a background .deck
     Convert {
@@ -136,15 +141,24 @@ fn run(command: Command) -> Result<()> {
         },
         Command::Theme { file: None, .. } => theme::show_theme(),
         Command::Theme { file: Some(file), library } => theme::push_theme_file(&file, library.as_deref().unwrap_or(Path::new("."))),
-        Command::Pack { folder, out, watch } if glassdeck_slang::pack::is_canvas_folder(&folder) => {
+        Command::Pack { folder, out, watch, for_keyboard } if glassdeck_slang::pack::is_canvas_folder(&folder) => {
             let out = out.unwrap_or_else(|| folder.with_extension(glassdeck_package::EXTENSION));
             let native = native_libraries()?;
             let slang = glassdeck_slang::Slang::load(&native).with_context(|| native_missing(&native))?;
             let luau = glassdeck_luau_check::LuauChecker::load(&native).with_context(|| native_missing(&native))?;
+            let shaderc = Shaderc::in_folder(&native);
+            let destination = if for_keyboard { Destination::Keyboard(&shaderc) } else { Destination::Sharing };
             let pack = || -> Result<()> {
-                let canvas = glassdeck_slang::pack::pack_canvas(&slang, &luau, &folder, &out)?;
-                println!("Packed the canvas {} into {}", canvas.manifest().title, out.display());
-                Ok(())
+                let PackedCanvas { package, gpu_code } = pack_canvas(&slang, &luau, &folder, &out, destination)?;
+                println!("Packed the canvas {} into {}", package.manifest().title, out.display());
+                match gpu_code {
+                    GpuCode::Unwanted => Ok(()),
+                    GpuCode::Packed => {
+                        println!("It has code for the keyboard's GPU");
+                        Ok(())
+                    }
+                    GpuCode::Failed(reason) => bail!("it only has its GL shaders, as its code for the keyboard's GPU couldn't be made: {reason}"),
+                }
             };
             if !watch {
                 return pack();
@@ -162,6 +176,7 @@ fn run(command: Command) -> Result<()> {
                 std::thread::sleep(WATCH_EVERY);
             }
         }
+        Command::Pack { for_keyboard: true, .. } => bail!("--for-keyboard is for canvas folders (with canvas.slang)"),
         Command::Pack { watch: true, .. } => bail!("--watch is for canvas folders (with canvas.slang)"),
         Command::Pack { folder, out, .. } => {
             let out = out.unwrap_or_else(|| folder.with_extension(glassdeck_package::EXTENSION));

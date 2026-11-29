@@ -46,8 +46,10 @@ On Windows only `--snapshot` works, through the same shaders and script, so host
 `the_built_in_gradient_matches_its_sources` fails when `canvases/gradient` or `glassdeck.slang` changed without repacking. Repack with:
 
 ```sh
-glassdeck pack canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.deck
+glassdeck pack canvases/gradient --for-keyboard --out crates/glassdeck-gpu/builtin/gradient.deck
 ```
+
+The test doesn't notice a new `glassdeck-shaderc` or `MALI_VERSION`, so repack after changing either.
 
 ### Widget scenes
 

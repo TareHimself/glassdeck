@@ -31,7 +31,7 @@ The compiler gets `arch = 7` and the model `pan_get_model()` finds for the raw G
 
 ## The Windows build
 
-`silo build glassdeck-shaderc`, run in `native/`, makes a Windows program that only needs DLLs Windows 10 and 11 include. It's the same Mesa, options and tool as the Docker build, plus one patch. **Nothing uses it yet.** It's for compiling canvases in the app, without Docker.
+`silo build glassdeck-shaderc`, run in `native/`, makes a Windows program that only needs DLLs Windows 10 and 11 include. It's the same Mesa, options and tool as the Docker build, plus one patch. `crates/glassdeck-slang` runs it to pack canvases for the keyboard, without Docker. The keyboard doesn't use that code yet.
 
 It's built with `llvm-mingw`'s Clang, and needs `-mno-ms-bitfields`. Mesa relies on GCC's struct packing, and Clang can't use that when it targets MSVC. Don't turn off the size checks that fail there: the GPU code could be wrong.
 

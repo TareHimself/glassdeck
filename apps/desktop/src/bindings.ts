@@ -15,7 +15,7 @@ export const commands = {
 	watchStream: (name: string, offer: string, options?: InvokeOptions) => typedError<Watching, GlassdeckdError>(__TAURI_INVOKE("watch_stream", { name, offer }, options)),
 	stopWatching: (stream: string, session: number, options?: InvokeOptions) => typedError<null, GlassdeckdError>(__TAURI_INVOKE("stop_watching", { stream, session }, options)),
 	/**  Packs every package `theme` uses from the library, the built-in background aside, then makes it the active theme. */
-	applyTheme: (theme: Theme, options?: InvokeOptions) => typedError<ThemeApplied, ApplyError>(__TAURI_INVOKE("apply_theme", { theme }, options)),
+	applyTheme: (theme: Theme, options?: InvokeOptions) => typedError<Applied, ApplyError>(__TAURI_INVOKE("apply_theme", { theme }, options)),
 	listWidgets: (options?: InvokeOptions) => typedError<WidgetSummary[], LibraryError>(__TAURI_INVOKE("list_widgets", undefined, options)),
 	createWidget: (widget: NewWidget, options?: InvokeOptions) => typedError<WidgetSummary, LibraryError>(__TAURI_INVOKE("create_widget", { widget }, options)),
 	/**  Copies a widget or background; the copy's qualified id. */
@@ -169,6 +169,13 @@ export type ApiError = {
 	code: ErrorCode,
 	/**  Says what went wrong, for showing to the user as is */
 	error: string,
+};
+
+/**  What Apply did. */
+export type Applied = {
+	theme: ThemeApplied,
+	/**  Why the keyboard can only draw the background with GL, if it's a canvas our own driver can't */
+	gl_only: string | null,
 };
 
 /**  Why Apply didn't reach the keyboard. */

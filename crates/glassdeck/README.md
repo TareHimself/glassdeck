@@ -11,7 +11,7 @@ The CLI. Most of what reaches the keyboard goes through [glassdeckd](../glassdec
 | `background [choice]` (alias `bg`) | Shows or sets the active theme's background: `gradient`, a package id glassdeckd already holds, a `.deck` file (pushed with the theme), or `stream:<name>`. It edits the theme and pushes it |
 | `theme [file] [--library dir]` | Shows the active theme as JSON, or pushes a theme file with the packages it names from a library folder (`<qualified id>.deck`, default the current folder) |
 | `options [--widget N] [path value \| path --reset]` | Shows or sets the theme's background options, or a widget's. It runs the package's `options.luau` here and pushes the theme. Values are typed as you'd say them: `on`, `0.5`, `#ff8000`, `ember` |
-| `pack <folder> [--out] [--watch]` | Packs a widget or canvas folder (with its `deck.json`) into a `.deck`. Scripts are type-checked first, and `--watch` repacks a canvas on every change |
+| `pack <folder> [--out] [--watch] [--for-keyboard]` | Packs a widget or canvas folder (with its `deck.json`) into a `.deck`. Scripts are type-checked first, and `--watch` repacks a canvas on every change. `--for-keyboard` adds a canvas's code for our own GPU driver, so leave it out to share the `.deck` |
 | `convert <input>` | Turns a video, or a web page folder or `.html`, into a background `.deck`, written as `background.local.converted.<name>.deck` in the current folder |
 | `monitors` | Lists monitors with their index and EDID name |
 | `record <monitor>` | Records a monitor to an MP4 |

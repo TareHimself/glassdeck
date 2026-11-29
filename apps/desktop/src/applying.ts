@@ -29,7 +29,10 @@ export function applyState(at: { needsSetup: boolean; onKeyboard: boolean; unsav
   return at.onKeyboard && !at.unsaved && at.saves === at.applied ? "on keyboard" : "ready";
 }
 
-/** Sends a theme to the keyboard, as the Overview's Apply does; what went wrong, worded for the user. */
+/**
+ * Sends a theme to the keyboard, as the Overview's Apply does; what went wrong, worded for the user. A
+ * background that only GL can draw is still applied.
+ */
 export function useApplyTheme() {
   const connection = useGlassdeckd((s) => s.connection);
   const [applying, setApplying] = useState(false);
@@ -41,7 +44,8 @@ export function useApplyTheme() {
     setApplying(false);
     if (result.status === "ok") {
       noteApplied(theme.background.package);
-      setProblem(null);
+      const reason = result.data.gl_only;
+      setProblem(reason === null ? null : `Applied with GL only. It couldn't be compiled for our own driver: ${reason}`);
       return true;
     }
     const error = result.error;

@@ -3,6 +3,7 @@
 
 pub mod essl;
 pub mod mali;
+pub mod shaderc;
 mod native;
 pub mod pack;
 pub mod canvas;
