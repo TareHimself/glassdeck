@@ -1,20 +1,21 @@
 # glassdeck-shaderc
 
-Compiles our own fixed shaders to Mali-G52 r1 (Bifrost v7) machine code for `glassdeck-mali`, with Mesa 26.3.1's compiler. Developer-only: it runs in Docker, and its output is committed. **Nothing here has run on the GPU yet.**
+Compiles our own fixed shaders to Mali-G52 r1 (Bifrost v7) machine code for `glassdeck-mali`, with Mesa 26.3.1's compiler. Developer-only: Mesa runs in Docker, and the output is committed. **Nothing here has run on the GPU yet.**
 
 ```sh
 sh native/glassdeck-shaderc/run.sh          # shaders/*.slang -> compiled/
 sh native/glassdeck-shaderc/run.sh --check  # fails if compiled/ is out of date
 ```
 
-Run it from the repo root. The image is `glassdeck-shaderc` (about 240 MB). Mesa, Slang (the release in `native/recipes/slang`) and the base image are pinned by checksum, but the Debian packages aren't. Shaders compile with no network.
+Run it from the repo root, after building the [native modules](../README.md#build). silo's `slangc` in `target/native` (or `GLASSDECK_NATIVE`) compiles Slang to SPIR-V on the PC. The `glassdeck-shaderc` image then compiles that with Mesa, with no network. Mesa and the base image are pinned by checksum, but the Debian packages aren't.
 
 | File | What |
 |---|---|
 | `shaders/triangle.slang` | Reads vertices through a pointer in the root |
 | `shaders/textured.slang` | Picks textures and samplers from the shared table, per draw and per quad |
 | `glassdeck_shaderc.c` | `glassdeck-shaderc --vertex FILE.spv:ENTRY --fragment FILE.spv:ENTRY --out PREFIX` |
-| `build-shaders.sh` | Runs in the container: Slang, then `glassdeck-shaderc`. Entry points are `vertexMain` and `fragmentMain` |
+| `run.sh` | Runs `slangc`, then the container. Entry points are `vertexMain` and `fragmentMain` |
+| `build-shaders.sh` | Runs `glassdeck-shaderc` on each SPIR-V pair, in the container |
 | `pin-bifrost-textures.patch` | Our one compiler change, below |
 | `LICENSE.mesa` | Mesa's MIT notice |
 

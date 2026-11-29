@@ -1,20 +1,14 @@
 #!/bin/sh
-# Compiles every .slang file in SOURCES into OUT. Runs in the container: run.sh starts it.
-# Warning 41012 is Slang widening its profile. glassdeck-shaderc checks the capabilities itself.
+# Compiles every NAME.vertex.spv and NAME.fragment.spv pair in SPIRV into OUT. Runs in the container:
+# run.sh makes the SPIR-V and starts it.
 set -eu
-sources=$1
+spirv=$1
 out=$2
-spirv=$(mktemp -d)
 
-for source in "$sources"/*.slang; do
-  name=$(basename "$source" .slang)
-  for entry in vertexMain:vertex fragmentMain:fragment; do
-    slangc "$source" -entry "${entry%:*}" -stage "${entry#*:}" \
-      -target spirv -profile spirv_1_5 -fvk-use-entrypoint-name -fvk-use-scalar-layout \
-      -warnings-as-errors all -warnings-disable 41012 -o "$spirv/$name.${entry#*:}.spv"
-  done
+for vertex in "$spirv"/*.vertex.spv; do
+  name=$(basename "$vertex" .vertex.spv)
   glassdeck-shaderc \
-    --vertex "$spirv/$name.vertex.spv:vertexMain" \
+    --vertex "$vertex:vertexMain" \
     --fragment "$spirv/$name.fragment.spv:fragmentMain" \
     --out "$out/$name"
 done

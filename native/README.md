@@ -27,6 +27,7 @@ uv run python build.py
 | `glassdeck-slang-native` | `glassdeck_slang` (shared): Slang's compilation API | `crates/glassdeck-slang` |
 | `glassdeck-luau-check-native` | `glassdeck_luau_check` (shared): Luau's Analysis library (strict-mode type check) | `crates/glassdeck-luau-check` |
 | `glassdeck-language-servers` | `luau-lsp` and `slangd`, copied from their recipes | the desktop app's editors (`apps/desktop/src-tauri/src/lsp.rs`) |
+| `glassdeck-slangc` | `slangc`, Slang's command-line compiler, copied from its recipe | [`glassdeck-shaderc`](glassdeck-shaderc/README.md) |
 
 The two libraries are plain C exports, loaded at run time with `libloading`. Each header documents its API, and its status enum is mirrored by `Status` on the Rust side.
 
@@ -35,7 +36,7 @@ The two libraries are plain C exports, loaded at run time with `libloading`. Eac
 
 Each wrapper is a CMake project (`CMakeLists.txt`, `CMakePresets.json`) built by its `silopkg.py`, with `cmake@4.3` as a tool.
 
-`glassdeck-shaderc` is separate: silo doesn't build it. It's a developer-only Docker tool that compiles our own shaders for the keyboard's GPU; see [its README](glassdeck-shaderc/README.md).
+`glassdeck-shaderc` is separate: silo only provides its `slangc`. It's a developer-only tool, with Mesa in Docker, that compiles our own shaders for the keyboard's GPU; see [its README](glassdeck-shaderc/README.md).
 
 ## Recipes
 
@@ -43,7 +44,7 @@ Each wrapper is a CMake project (`CMakeLists.txt`, `CMakePresets.json`) built by
 
 | Recipe | How |
 |---|---|
-| `slang/2025.9.2` | Upstream's prebuilt release archive, checked by sha256. Nothing is compiled. Windows, Linux and macOS, x86_64 and arm64. Also provides `slangd` |
+| `slang/2025.9.2` | Upstream's prebuilt release archive, checked by sha256. Nothing is compiled. Windows, Linux and macOS, x86_64 and arm64. Also provides `slangd` and `slangc` |
 | `luau/0.748` | Built from source at a pinned commit, for its Analysis library and what it links. The same Luau release `mlua` runs |
 | `luau-lsp/1.70.1` | Upstream's prebuilt release archive, checked by sha256. Nothing is compiled |
 
