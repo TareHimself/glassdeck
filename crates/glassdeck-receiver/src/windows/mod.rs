@@ -21,7 +21,7 @@ pub fn exit_now(status: i32) -> ! {
 }
 
 /// Only the keyboard tries another one.
-pub fn widget_driver(usual: crate::WidgetDriver) -> crate::WidgetDriver {
+pub fn widget_driver(usual: crate::WidgetDriver, _state: &std::path::Path) -> crate::WidgetDriver {
     usual
 }
 

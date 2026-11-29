@@ -27,6 +27,15 @@ fn replaced(running: Stamp, seen: Option<Stamp>, again: Option<Stamp>) -> bool {
     matches!((seen, again), (Some(seen), Some(again)) if seen != running && seen == again)
 }
 
+/// Tells this build from any other, and from itself once it's installed again.
+#[cfg(target_os = "linux")]
+pub fn running_build() -> Result<String> {
+    let exe = std::env::current_exe().context("finding the receiver's own file")?;
+    let Stamp { modified, len } = stamp(&exe).with_context(|| format!("reading {}", exe.display()))?;
+    let modified = modified.duration_since(SystemTime::UNIX_EPOCH).context("the receiver's file is from before 1970")?;
+    Ok(format!("{}-{len}", modified.as_nanos()))
+}
+
 /// Watches this program's file and exits once a new one has been installed over it.
 pub fn exit_when_replaced() -> Result<()> {
     let exe: PathBuf = std::env::current_exe().context("finding the receiver's own file")?;
