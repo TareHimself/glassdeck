@@ -6,6 +6,7 @@ mod keyboard;
 mod printer;
 mod scanner;
 mod theme;
+mod turn;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -116,8 +117,14 @@ fn main() -> ExitCode {
 fn run(command: Command) -> Result<()> {
     match command {
         Command::Status => status(),
-        Command::Scanner(command) => scanner::run(command),
-        Command::Keyboard(command) => keyboard::run(command),
+        Command::Scanner(command) => {
+            let _turn = turn::Turn::wait()?;
+            scanner::run(command)
+        }
+        Command::Keyboard(command) => {
+            let _turn = turn::Turn::wait()?;
+            keyboard::run(command)
+        }
         Command::Streams => streams(),
         Command::Background { choice: None } => theme::show_background(),
         Command::Background { choice: Some(choice) } => theme::set_background(&choice),

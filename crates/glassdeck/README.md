@@ -34,6 +34,8 @@ These don't go through glassdeckd. They're for getting onto a stock keyboard and
 
 `keyboard` only uploads checked `.ipk` files, reads only its own reports and logs, and deletes only the last probe and GPU test reports and the backup's `DONE` marker.
 
+`keyboard` and `scanner` commands take turns: each waits for the one before it to finish. The desktop app doesn't wait, so don't use its keyboard setup at the same time.
+
 ## Native libraries
 
 `pack` needs Slang and the Luau checker; see [native/README.md](../../native/README.md).
