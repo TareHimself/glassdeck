@@ -52,7 +52,7 @@ On Windows only `--snapshot` works, through the same shaders and script, so host
 - **Taking over:** `--takeover` makes our driver fail without a GPU fault, for gradient, tesseract and rain-on-glass, both ways up. From then on, every pixel is the same as if ARM's driver had drawn from the start. ARM's also draws a package with no GPU code. These checks made the live video skip frames, as they share the GPU.
 - **Images:** `--images` draws two generated pictures, one with rows that need padding, both ways up. Ours, ARM's and the picture itself must all be within 1 level, and every pixel was exactly the same. It hasn't run on the live display yet, and ARM's taking over an image from ours hasn't been tested.
 
-On the live display, in a one-time trial, it has drawn lava-lamp, aurora and tesseract with no errors. Tesseract only got 3.4 to 4 fps: see [glassdeck-shaderc's README](../../native/glassdeck-shaderc/README.md#canvases).
+On the keyboard, the receiver uses our driver by default, until it fails: see `gpu_driver` in [its README](../glassdeck-receiver/README.md#what-it-does). An image background has been drawn that way on the live display. In earlier one-time trials, it drew lava-lamp, aurora and tesseract with no errors. Tesseract only got 3.4 to 4 fps: see [glassdeck-shaderc's README](../../native/glassdeck-shaderc/README.md#canvases).
 
 ## Platform
 
