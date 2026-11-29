@@ -23,7 +23,7 @@ flowchart LR
 
 6. For a `Destination::Keyboard`, also compile each function for our own Mali driver: `mali` makes its SPIR-V, then `shaderc` runs `glassdeck-shaderc`, with a 10-second limit for each function, and checks that the driver can run the result. The code goes in `mali/` in the package. If any of it can't be made, the canvas still packs with its GL shaders, and `GpuCode::Failed` says why.
 
-The app's Apply packs for the keyboard. Exports, and `glassdeck pack` without `--for-keyboard`, are for sharing, so they leave the code out: it only works on this GPU, and goes out of date. With `--for-keyboard`, `glassdeck pack` still writes the `.deck` if the code can't be made, but exits with an error. **The keyboard doesn't use the code yet, so it still draws every canvas with GL.**
+The app's Apply packs for the keyboard. Exports, and `glassdeck pack` without `--for-keyboard`, are for sharing, so they leave the code out: it only works on this GPU, and goes out of date. With `--for-keyboard`, `glassdeck pack` still writes the `.deck` if the code can't be made, but exits with an error. The keyboard only uses the code with `glassdeck-gpu --canvas-driver mali`. By default it draws canvases with GL, and the receiver can't choose ours yet.
 
 `pack::check_widget(luau, folder)` does steps 2 and 3 for a widget's `options.luau` and `host.luau`. The desktop app runs the same steps without packing, through `compile_canvas`, `canvas_problems` and `widget_problems`.
 

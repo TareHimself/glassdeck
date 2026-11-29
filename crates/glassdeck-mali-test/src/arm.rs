@@ -6,11 +6,10 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use glassdeck_gpu::gpu::Gpu;
-use glassdeck_gpu::program::{CanvasProgram, input_words, render_size};
-use glassdeck_package::{CanvasFiles, Package};
+use glassdeck_gpu::program::{CanvasProgram, input_words};
 use glow::HasContext;
 
-use crate::canvases::{self, Canvas, FOLDER};
+use crate::canvases::{self, FOLDER, Replay};
 
 /// The postinst makes this for us, in memory, and deletes it afterwards.
 pub const PICTURES: &str = "/run/glassdeck-mali-test";
@@ -30,28 +29,23 @@ pub fn run() -> Result<()> {
 
 /// Every frame's picture, in order.
 fn draw(gl: &glow::Context, folder: &Path, name: &str) -> Result<Vec<u8>> {
-    let frames = Canvas::read(folder, name)?;
-    let files = CanvasFiles::read(&Package::open(&folder.join(format!("{name}.deck")))?)?;
+    let Replay { files, frames, .. } = Replay::read(folder, name)?;
     let canvas = files.canvas.clone();
-    let size = render_size(canvas.scale);
-    ensure!(size == frames.screen.into(), "the deck draws at {size:?}, not {:?}", frames.screen);
-    let replay = folder.join(format!("{name}.replay.luau"));
-    let script = fs::read_to_string(&replay).with_context(|| format!("reading {}", replay.display()))?;
-    let files = CanvasFiles { script: Some(script), messages: None, ..files };
+    let size = frames.screen.into();
     let mut program = CanvasProgram::new(gl, files, None)?;
     let framebuffer = target(gl, size)?;
     let mut pictures = Vec::new();
     for frame in &frames.frames {
         let drawn = program.draw(gl, framebuffer, size, f32::from_bits(frame.time))?;
         ensure!(drawn.is_some(), "frame {} wasn't drawn", frame.index);
-        let inputs = input_words(&canvas, program.inputs())?;
+        let inputs = input_words(&canvas, program.state.inputs())?;
         ensure!(inputs == frame.inputs, "frame {}'s inputs aren't the same bits", frame.index);
         pictures.extend(read_rgb(gl, framebuffer, size)?);
     }
     Ok(pictures)
 }
 
-fn read_rgb(gl: &glow::Context, framebuffer: glow::Framebuffer, (width, height): (u32, u32)) -> Result<Vec<u8>> {
+pub fn read_rgb(gl: &glow::Context, framebuffer: glow::Framebuffer, (width, height): (u32, u32)) -> Result<Vec<u8>> {
     let mut rgba = vec![0; (width * height * 4) as usize];
     // SAFETY: the context is current, and the framebuffer is live and this size.
     unsafe {

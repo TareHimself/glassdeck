@@ -474,11 +474,11 @@ pub fn render_still(slang: &Slang, files: &[SourceFile], at: f32) -> Result<Vec<
     {
         host.apply_options(&read_values("still", host.first(), serde_json::Map::new().iter()), None)?;
         if let Some(payload) = host.take_options() {
-            program.deliver_options(&payload)?;
+            program.state.deliver_options(&payload)?;
         }
     }
     let size = offscreen.size();
-    for seconds in still_frames(&program.canvas, at) {
+    for seconds in still_frames(&program.state.canvas, at) {
         program.draw(&offscreen.gl, offscreen.framebuffer(), size, seconds)?;
     }
     jpeg_bytes(&offscreen.read_rgb(), size, STILL_WIDTH)

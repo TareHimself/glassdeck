@@ -1,0 +1,194 @@
+//! A canvas's script, clock and inputs, whichever driver draws it, so another driver can take over.
+
+use std::collections::BTreeMap;
+
+use anyhow::{Result, bail, ensure};
+use glassdeck_luau::Print;
+use glassdeck_luau::messages::Sent;
+use glassdeck_package::{Canvas, CanvasFiles};
+
+use crate::script::{CanvasScript, InputValue};
+
+pub type Values = BTreeMap<String, InputValue>;
+
+/// What every stage of one frame is told about time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clock {
+    pub seconds: f32,
+    pub delta: f32,
+    pub index: u32,
+}
+
+/// A frame to draw, with the inputs its script changed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub clock: Clock,
+    pub changes: Values,
+}
+
+pub struct CanvasState {
+    pub canvas: Canvas,
+    /// Some shader reads the clock, or a target keeps a history, so every frame looks different.
+    animated: bool,
+    script: Option<CanvasScript>,
+    /// Every input's latest value, as the script last wrote it
+    values: Values,
+    last: Option<f32>,
+    index: u32,
+    /// There's been a frame to draw.
+    begun: bool,
+}
+
+impl CanvasState {
+    /// `print`: where `keyboard.luau`'s `print` goes, instead of the process's own output.
+    pub fn new(files: &CanvasFiles, print: Option<Print>) -> Result<Self> {
+        let canvas = files.canvas.clone();
+        let feedback = canvas.targets.iter().any(|target| target.feedback);
+        let animated = feedback || files.passes.iter().chain([&files.fragment]).any(|essl| may_read_clock(essl));
+        let script = match &files.script {
+            Some(source) => Some(CanvasScript::load(source, files.messages.as_deref(), &canvas.inputs, print)?),
+            None => None,
+        };
+        Ok(Self { canvas, animated, script, values: BTreeMap::new(), last: None, index: 0, begun: false })
+    }
+
+    /// Runs the script for the frame at `seconds`. `None` if it would look the same as the last one, so
+    /// it needn't be drawn.
+    pub fn step(&mut self, seconds: f32) -> Result<Option<Step>> {
+        let delta = self.last.map_or(0.0, |last| seconds - last);
+        self.last = Some(seconds);
+        let changes = match &self.script {
+            Some(script) => {
+                script.frame(seconds, delta, self.index)?;
+                if !self.begun {
+                    let unwritten = script.unwritten();
+                    ensure!(unwritten.is_empty(), "keyboard.luau never wrote these inputs: {}", unwritten.join(", "));
+                }
+                script.take_changes()
+            }
+            None => BTreeMap::new(),
+        };
+        if self.begun && changes.is_empty() && !self.animated {
+            return Ok(None);
+        }
+        let clock = Clock { seconds, delta, index: self.index };
+        self.values.extend(changes.clone());
+        self.index = self.index.wrapping_add(1);
+        self.begun = true;
+        Ok(Some(Step { clock, changes }))
+    }
+
+    /// Every input's latest value, as the script last wrote it.
+    pub fn inputs(&self) -> &Values {
+        &self.values
+    }
+
+    /// The options from the implicit host; a canvas without a script has nothing to give them to.
+    pub fn deliver_options(&self, payload: &[u8]) -> Result<()> {
+        match &self.script {
+            Some(script) => script.deliver_options(payload),
+            None => Ok(()),
+        }
+    }
+
+    /// What the script sent its host half since the last call.
+    pub fn take_messages(&self) -> Vec<Sent> {
+        self.script.as_ref().map_or_else(Vec::new, CanvasScript::take_messages)
+    }
+
+    /// A message from the host half; a canvas without a script has no `bridge.luau` to send it one.
+    pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
+        match &self.script {
+            Some(script) => script.deliver_message(message, payload),
+            None => bail!("message {message} for a canvas with no keyboard.luau"),
+        }
+    }
+}
+
+/// Whether `essl` could read the clock. It's only sure that it doesn't when each use of `frame` is its
+/// declaration or a field that isn't the clock's, so anything unfamiliar counts as reading it.
+fn may_read_clock(essl: &str) -> bool {
+    const FRAME: &str = "frame_0";
+    /// What's before it where it's declared, as a uniform or in the struct of them all
+    const DECLARATION: &str = "Frame_std140_0 ";
+    const NOT_THE_CLOCK: [&str; 2] = [".resolution_0", ".panel_0"];
+    let in_a_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    essl.match_indices(FRAME).any(|(at, _)| {
+        let (before, after) = (&essl[..at], &essl[at + FRAME.len()..]);
+        if before.ends_with(in_a_name) || after.starts_with(in_a_name) {
+            return false;
+        }
+        let declared = before.ends_with(DECLARATION) && after.starts_with(';');
+        let another_field = NOT_THE_CLOCK.iter().any(|field| after.strip_prefix(field).is_some_and(|rest| !rest.starts_with(in_a_name)));
+        !declared && !another_field
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use glassdeck_package::{CANVAS_API, InputField, InputKind, Origin};
+
+    use super::*;
+
+    const DECLARED: &str = "struct Frame_std140_0\n{\n    float time_0;\n};\nstruct GlobalParams_std140_0\n{\n    Frame_std140_0 frame_0;\n};\nuniform Frame_std140_0 frame_0;\n";
+
+    fn files(fragment: &str, script: Option<&str>) -> CanvasFiles {
+        let inputs = script.map(|_| InputField { name: "level".into(), kind: InputKind::Float { components: 1 } }).into_iter().collect();
+        CanvasFiles {
+            origin: Origin::Converted { from: "test".into() },
+            canvas: Canvas { api: CANVAS_API, scale: 0.5, frame_rate: 30, inputs, targets: vec![], passes: vec![] },
+            fragment: format!("{DECLARED}{fragment}"),
+            passes: vec![],
+            script: script.map(str::to_owned),
+            messages: None,
+        }
+    }
+
+    #[test]
+    fn only_known_other_fields_are_sure_not_to_be_the_clock() {
+        for still in ["", "x = frame_0.resolution_0.x;", "y = p / frame_0.panel_0;", "float frame_01 = my_frame_0;"] {
+            assert!(!may_read_clock(&format!("{DECLARED}{still}")), "{still}");
+        }
+        for moving in ["t = frame_0.time_0;", "t = frame_0.index_0;", "Frame_std140_0 f = frame_0;", "f(frame_0)", "frame_0 .time_0", "frame_0.resolution_01"] {
+            assert!(may_read_clock(&format!("{DECLARED}{moving}")), "{moving}");
+        }
+        assert!(may_read_clock("uniform Frame_1 frame_0;"));
+    }
+
+    #[test]
+    fn the_built_in_gradient_doesnt_read_the_clock() {
+        assert!(!may_read_clock(&crate::built_in().unwrap().fragment));
+    }
+
+    #[test]
+    fn a_still_canvas_is_only_drawn_once() {
+        let mut state = CanvasState::new(&files("", None), None).unwrap();
+        let first = state.step(5.0).unwrap().unwrap();
+        assert_eq!(first, Step { clock: Clock { seconds: 5.0, delta: 0.0, index: 0 }, changes: BTreeMap::new() });
+        assert_eq!(state.step(6.0).unwrap(), None);
+    }
+
+    #[test]
+    fn a_canvas_that_reads_the_clock_is_always_drawn() {
+        let mut state = CanvasState::new(&files("frame_0.time_0", None), None).unwrap();
+        state.step(5.0).unwrap().unwrap();
+        assert_eq!(state.step(5.5).unwrap().unwrap().clock, Clock { seconds: 5.5, delta: 0.5, index: 1 });
+    }
+
+    #[test]
+    fn inputs_are_kept_after_the_frame_that_changed_them() {
+        let script = "inputs.level = 0.5\nscript.on_frame(function(frame) if frame.index == 1 then inputs.level = 0.75 end end)";
+        let mut state = CanvasState::new(&files("", Some(script)), None).unwrap();
+        let level = |value| Values::from([("level".to_owned(), InputValue::Float(vec![value]))]);
+        assert_eq!(state.step(0.0).unwrap().unwrap().changes, level(0.5));
+        assert_eq!(state.step(1.0).unwrap().unwrap().changes, level(0.75));
+        assert_eq!(state.step(2.0).unwrap(), None);
+        assert_eq!(state.inputs(), &level(0.75));
+    }
+
+    #[test]
+    fn every_input_must_be_written_by_the_first_frame() {
+        let mut state = CanvasState::new(&files("", Some("script.on_frame(function() end)")), None).unwrap();
+        assert!(state.step(0.0).unwrap_err().to_string().contains("never wrote these inputs: level"));
+    }
+}

@@ -21,7 +21,7 @@ if [ -f target/keyboard/glassdeck-mali-test ]; then
   # From native/glassdeck-shaderc/canvases.sh --test-data
   if ls target/canvas-mali/*.canvas.json >/dev/null 2>&1; then
     mkdir "$stage/data/usr/lib/glassdeck-mali-test/canvases"
-    cp target/canvas-mali/*.json target/canvas-mali/*.bin target/canvas-mali/*.rgb target/canvas-mali/*.luau target/canvas-decks/*.deck "$stage/data/usr/lib/glassdeck-mali-test/canvases/"
+    cp target/canvas-mali/*.canvas.json target/canvas-mali/*.rgb target/canvas-mali/*.luau target/canvas-decks/*.deck target/canvas-decks/gradient.shared "$stage/data/usr/lib/glassdeck-mali-test/canvases/"
   fi
   "$python" device/build-ipk.py "$stage" -o "$out/glassdeck-mali-test.ipk"
 else

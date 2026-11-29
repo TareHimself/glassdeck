@@ -19,7 +19,7 @@ mod windows {
     use std::fmt::Write;
     use std::path::Path;
 
-    use anyhow::{Context, Result, bail, ensure};
+    use anyhow::{Result, bail, ensure};
     use glassdeck_gpu::offscreen::Offscreen;
     use glassdeck_gpu::program::{CanvasProgram, input_words, render_size};
     use glassdeck_gpu::script::InputValue;
@@ -61,17 +61,7 @@ mod windows {
         ensure!(replayed.rgb == drawn.rgb, "the replay script's picture isn't the same");
         std::fs::write(format!("{out}.replay.luau"), script)?;
 
-        let targets: Vec<_> = canvas
-            .targets
-            .iter()
-            .map(|target| json!({ "size": render_size(target.scale), "format": target.format, "feedback": target.feedback }))
-            .collect();
-        let passes = canvas
-            .passes
-            .iter()
-            .map(|pass| canvas.targets.iter().position(|target| target.name == pass.writes).with_context(|| format!("no target {}", pass.writes)))
-            .collect::<Result<Vec<_>>>()?;
-        let description = json!({ "screen": render_size(canvas.scale), "targets": targets, "passes": passes, "frames": drawn.frames });
+        let description = json!({ "screen": render_size(canvas.scale), "frames": drawn.frames });
         std::fs::write(format!("{out}.canvas.json"), serde_json::to_vec(&description)?)?;
         std::fs::write(format!("{out}.rgb"), drawn.rgb)?;
         println!("{out}: {} frames; test values for [{}]", drawn.frames.len(), unset.join(", "));
@@ -91,12 +81,12 @@ mod windows {
             last = Some(time);
             let took = program.draw(&offscreen.gl, offscreen.framebuffer(), screen, time)?;
             ensure!(took.is_some(), "frame {index} wasn't drawn");
-            let inputs = input_words(canvas, program.inputs())?;
+            let inputs = input_words(canvas, program.state.inputs())?;
             frames.push(json!({ "time": time.to_bits(), "delta": delta.to_bits(), "index": index, "inputs": inputs }));
-            replayed.push(program.inputs().clone());
+            replayed.push(program.state.inputs().clone());
             rgb.extend(offscreen.read_rgb().iter().flat_map(|pixel| [(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]));
         }
-        Ok(Drawn { frames, replayed, values: program.inputs().clone(), rgb })
+        Ok(Drawn { frames, replayed, values: program.state.inputs().clone(), rgb })
     }
 
     fn is_zero(value: &InputValue) -> bool {

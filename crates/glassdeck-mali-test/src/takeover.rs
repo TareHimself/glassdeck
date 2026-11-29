@@ -1,0 +1,96 @@
+//! Checks that a canvas starts with our driver, and that ARM's takes over if ours fails, with the same
+//! clock and inputs. It's off-screen, and the failure is made up, so there's no GPU fault. It's a run of
+//! its own, as both drivers share its process, as they do in glassdeck-gpu.
+
+use std::path::Path;
+
+use anyhow::{Context, Result, ensure};
+use glassdeck_gpu::gpu::{BufferFormat, Gpu};
+use glassdeck_gpu::live::{LiveCanvas, Wanted};
+use glassdeck_gpu::program::render_size;
+use glassdeck_package::{CanvasFiles, MaliCode, Package};
+
+use crate::arm::read_rgb;
+use crate::canvases::{FOLDER, verdict};
+use crate::compare::{Differences, TOLERANCE};
+
+/// Their scripts give the same inputs every time, and none has feedback, which starts again in a takeover.
+/// Tesseract has the most inputs, a pass and a stack.
+const CANVASES: [&str; 3] = ["gradient", "tesseract", "rain-on-glass"];
+const OURS: &str = "our own driver";
+const ARMS: &str = "ARM's driver";
+const BUFFERS: usize = 3;
+const FRAMES: usize = 6;
+/// The first frame ARM's driver draws
+const FAILS_AT: usize = 3;
+const START: f32 = 10.0;
+const FRAME_SECONDS: f32 = 1.0 / 30.0;
+
+pub fn run() -> Result<()> {
+    let folder = Path::new(FOLDER);
+    if !folder.is_dir() {
+        println!("milestone 5, taking over: SKIPPED, as there's no {FOLDER}");
+        return Ok(());
+    }
+    let gpu = Gpu::open()?;
+    let mut failed = Vec::new();
+    for name in CANVASES {
+        let package = Package::open(&folder.join(format!("{name}.deck")))?;
+        for turned in [false, true] {
+            let passed = take_over(&gpu, &package, turned).with_context(|| format!("{name}, turned: {turned}"))?;
+            println!("milestone 5, ARM's driver takes over {name}, turned {turned}: {}", verdict(passed));
+            if !passed {
+                failed.push(name);
+            }
+        }
+    }
+    start_without_code(&gpu)?;
+    ensure!(failed.is_empty(), "not as expected: {}", failed.join(", "));
+    Ok(())
+}
+
+/// Before the failure, our pictures must be close to ARM's. After it, they must be exactly the same.
+fn take_over(gpu: &Gpu, package: &Package, turned: bool) -> Result<bool> {
+    let mut ours = open(gpu, package, turned, Wanted::Ours)?;
+    let mut arms = open(gpu, package, turned, Wanted::Arms)?;
+    ensure!((ours.driver(), arms.driver()) == (OURS, ARMS), "they're drawn with {} and {}", ours.driver(), arms.driver());
+    let mut passed = true;
+    for n in 0..FRAMES {
+        if n == FAILS_AT {
+            ours.fail_our_next_draw();
+        }
+        let seconds = START + n as f32 * FRAME_SECONDS;
+        let index = n % BUFFERS;
+        let mut pictures = Vec::new();
+        for canvas in [&mut ours, &mut arms] {
+            ensure!(canvas.draw(gpu, index, seconds)?.is_some(), "frame {n} wasn't drawn");
+            let target = &canvas.targets()[index];
+            pictures.push(read_rgb(&gpu.gl, target.framebuffer, (target.layout.width, target.layout.height))?);
+        }
+        let expected = if n < FAILS_AT { OURS } else { ARMS };
+        ensure!(ours.driver() == expected, "frame {n} was drawn with {}, not {expected}", ours.driver());
+        let found = Differences::between(&pictures[0], &pictures[1])?;
+        let limit = if n < FAILS_AT { TOLERANCE } else { 0 };
+        println!("frame {n}, {expected} and ARM's: {found}, allowed {limit}");
+        passed &= found.largest <= limit;
+    }
+    Ok(passed)
+}
+
+fn open(gpu: &Gpu, package: &Package, turned: bool, wanted: Wanted) -> Result<LiveCanvas> {
+    let size = render_size(CanvasFiles::read(package)?.canvas.scale);
+    let targets = (0..BUFFERS).map(|_| gpu.target(size.0, size.1, BufferFormat::Xrgb8888)).collect::<Result<Vec<_>>>()?;
+    LiveCanvas::new(gpu, package, targets, size, turned, wanted)
+}
+
+/// A shared package has no GPU code, so ARM's driver must draw it from the start.
+fn start_without_code(gpu: &Gpu) -> Result<()> {
+    let package = Package::open(&Path::new(FOLDER).join("gradient.shared"))?;
+    let canvas = CanvasFiles::read(&package)?.canvas;
+    ensure!(MaliCode::read(&package, &canvas)?.is_none(), "the shared package has GPU code");
+    let mut live = open(gpu, &package, true, Wanted::Ours)?;
+    ensure!(live.driver() == ARMS, "it's drawn with {}", live.driver());
+    ensure!(live.draw(gpu, 0, START)?.is_some(), "it wasn't drawn");
+    println!("milestone 5, ARM's driver draws a canvas with no GPU code: PASS");
+    Ok(())
+}

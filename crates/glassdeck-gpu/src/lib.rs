@@ -4,12 +4,17 @@
 
 #[cfg(target_os = "linux")]
 pub mod gpu;
+#[cfg(target_os = "linux")]
+pub mod live;
+#[cfg(target_os = "linux")]
+pub mod mali_canvas;
 pub mod gpu_shape;
 pub mod image;
 #[cfg(windows)]
 pub mod offscreen;
 pub mod program;
 pub mod script;
+pub mod state;
 pub mod turn;
 mod atlas;
 pub mod widgets;
@@ -17,10 +22,15 @@ pub mod widgets;
 /// `canvases/gradient`, packed; `the_built_in_gradient_matches_its_sources` checks it's current.
 pub const BUILT_IN: &[u8] = include_bytes!("../builtin/gradient.deck");
 
+/// The built-in gradient's package.
+pub fn built_in_package() -> anyhow::Result<glassdeck_package::Package> {
+    glassdeck_package::Package::built_in(BUILT_IN)
+}
+
 /// The built-in gradient, ready to run.
 pub fn built_in() -> anyhow::Result<glassdeck_package::CanvasFiles> {
     use anyhow::Context;
-    glassdeck_package::CanvasFiles::read(&glassdeck_package::Package::built_in(BUILT_IN)?).context("opening the built-in gradient")
+    glassdeck_package::CanvasFiles::read(&built_in_package()?).context("opening the built-in gradient")
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! Runs glassdeck-mali's checks on the keyboard, off-screen, and prints what happened. With `--arm`,
-//! draws the canvases with ARM's driver instead, for the checks to compare with.
+//! draws the canvases with ARM's driver instead, for the checks to compare with. With `--takeover`,
+//! checks that ARM's driver takes over from ours.
 
 #[cfg(target_os = "linux")]
 mod arm;
@@ -21,6 +22,8 @@ mod real_widgets;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod scenes;
 #[cfg(target_os = "linux")]
+mod takeover;
+#[cfg(target_os = "linux")]
 mod textures;
 #[cfg(target_os = "linux")]
 mod triangles;
@@ -33,7 +36,8 @@ fn main() -> anyhow::Result<()> {
     match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => checks::run(),
         [mode] if mode == "--arm" => arm::run(),
-        _ => anyhow::bail!("usage: glassdeck-mali-test [--arm]"),
+        [mode] if mode == "--takeover" => takeover::run(),
+        _ => anyhow::bail!("usage: glassdeck-mali-test [--arm | --takeover]"),
     }
 }
 
@@ -100,13 +104,14 @@ mod checks {
         partial::run(&gpu).context("replacing parts of an image")?;
         half_floats::run(&gpu).context("using RGBA16F images")?;
         match imported::open_heap()? {
-            None => println!("milestone 4, drawing into our own dma-bufs: SKIPPED, as we can't use any heap"),
+            None => println!("drawing into our own dma-bufs, and canvases: SKIPPED, as we can't use any heap"),
             Some(heap) => {
                 imported::run(&gpu, &heap).context("using a dma-buf")?;
                 real_widgets::draw_as_the_receiver(&heap).context("drawing as the receiver does")?;
+                canvases::run(&heap).context("drawing canvases")?;
             }
         }
-        canvases::run(&gpu).context("drawing canvases")
+        Ok(())
     }
 
     fn print_handshake(gpu: &Kbase) {

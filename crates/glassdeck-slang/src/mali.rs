@@ -28,6 +28,8 @@ const ROOT: &str = "struct GdRoot {
     float height;
     float panelWidth;
     float panelHeight;
+    // 1 to draw the picture a half turn round, as a panel mounted upside down needs
+    uint turned;
 };
 
 [[vk::push_constant]] ConstantBuffer<GdRoot> gd_root;
@@ -93,7 +95,8 @@ float4 {FRAGMENT_ENTRY}(float4 at : SV_Position) : SV_Target {{
     frame.resolution = float2(gd_root.width, gd_root.height);
     frame.panel = float2(gd_root.panelWidth, gd_root.panelHeight);
     Pixel p;
-    p.uv = at.xy / frame.resolution;
+    float2 place = gd_root.turned == 0 ? at.xy : frame.resolution - at.xy;
+    p.uv = place / frame.resolution;
     p.position = p.uv * frame.panel;
     return float4({call});
 }}

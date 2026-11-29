@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Canvas, Package, PackageWriter};
 
 /// Bump when the glue's root or inputs, or the compiler's JSON, change what the driver must do.
-pub const MALI_VERSION: u32 = 1;
+pub const MALI_VERSION: u32 = 2;
 const INFO: &str = "mali/info.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,14 +132,14 @@ mod tests {
     fn code_for_another_version_or_with_parts_missing_is_an_error() {
         let another = Scratch::new("mali-version");
         let another = package(&another, |writer| {
-            writer.add_bytes(INFO, b"{\"version\": 2, \"new\": true}").unwrap();
+            writer.add_bytes(INFO, b"{\"version\": 1, \"old\": true}").unwrap();
         });
         let error = MaliCode::read(&another, &canvas()).unwrap_err().to_string();
-        assert!(error.contains("version Some(2)"), "{error}");
+        assert!(error.contains("version Some(1)"), "{error}");
 
         let incomplete = Scratch::new("mali-incomplete");
         let incomplete = package(&incomplete, |writer| {
-            writer.add_bytes(INFO, b"{\"version\": 1, \"functions\": 2}").unwrap();
+            writer.add_bytes(INFO, b"{\"version\": 2, \"functions\": 2}").unwrap();
             writer.add_bytes("mali/0.json", b"{}").unwrap();
             writer.add_bytes("mali/0.vert.bin", b"v").unwrap();
         });

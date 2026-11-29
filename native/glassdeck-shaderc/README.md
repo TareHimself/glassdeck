@@ -31,7 +31,7 @@ The compiler gets `arch = 7` and the model `pan_get_model()` finds for the raw G
 
 ## The Windows build
 
-`silo build glassdeck-shaderc`, run in `native/`, makes a Windows program that only needs DLLs Windows 10 and 11 include. It's the same Mesa, options and tool as the Docker build, plus one patch. `crates/glassdeck-slang` runs it to pack canvases for the keyboard, without Docker. The keyboard doesn't use that code yet.
+`silo build glassdeck-shaderc`, run in `native/`, makes a Windows program that only needs DLLs Windows 10 and 11 include. It's the same Mesa, options and tool as the Docker build, plus one patch. `crates/glassdeck-slang` runs it to pack canvases for the keyboard, without Docker. `glassdeck-gpu --canvas-driver mali` uses that code.
 
 It's built with `llvm-mingw`'s Clang, and needs `-mno-ms-bitfields`. Mesa relies on GCC's struct packing, and Clang can't use that when it targets MSVC. Don't turn off the size checks that fail there: the GPU code could be wrong.
 
@@ -78,13 +78,14 @@ Files are only written after both stages have compiled. Anything these checks mi
 
 ```sh
 sh native/glassdeck-shaderc/canvases.sh                # canvases/ -> target/canvas-mali, and each function's stack
-sh native/glassdeck-shaderc/canvases.sh --test-data    # also draws them with GL, for glassdeck-mali-test
+sh native/glassdeck-shaderc/canvases.sh --test-data    # also packs them for the keyboard and draws them with GL, for glassdeck-mali-test
 ```
 
 It needs the image `run.sh` builds. `glassdeck_slang::mali` writes each function's glue and compiles it to SPIR-V. All 18 functions in the repo's 12 canvases (each pass, and each canvas's last function) compile, with no changes to the canvases.
 
-- **Root:** 40 bytes for every function: a pointer to the inputs, `time`, `delta`, `index`, then the width and height of the image it draws into, the panel's width and height, and 4 bytes of padding. `frame` is a static variable the glue fills in from it.
+- **Root:** 40 bytes for every function: a pointer to the inputs, `time`, `delta`, `index`, then the width and height of the image it draws into, the panel's width and height, and `turned`. If that's 1, the glue turns the picture a half turn for an upside-down panel, so it doesn't need a pass of its own. `ddx` and `ddy` then have the opposite sign, unlike with GL, which turns the finished picture. `frame` is a static variable the glue fills in from it.
 - **Inputs:** 32-bit words in order with no gaps, as `InputKind::words` counts them. The glue converts them, so `half` inputs never come from memory.
+- **Changing the root or inputs:** also change `MALI_VERSION`, so packages made before then use GL.
 - **Targets:** each one's place in the texture table is its place in the shader, even if a function only reads a later one.
 - **Stack:** tesseract's `draw` needs 192 bytes and audio-spectrum's `spectrum` 96, the sizes of their input arrays. `glassdeck-mali` gives each thread a power of two, at least that size, up to 4096 bytes. Both match GL on a PC to within 2 levels on the keyboard, and nothing wrote to the guard pages.
 

@@ -15,7 +15,7 @@ flowchart LR
 
 | Item | Role |
 |---|---|
-| `program::CanvasProgram` | A canvas's GLSL ES shaders and its script. `new(gl, files, print)`; `deliver_options`, `deliver_message`, `take_messages` for `bridge`; `inputs()`; `draw(gl, framebuffer, size, seconds)` returns the frame's cost, or `None` when nothing was drawn |
+| `program::CanvasProgram` | A canvas's GLSL ES shaders and its script. `new(gl, files, print)`; its `state` has `deliver_options`, `deliver_message` and `take_messages` for `bridge`, and `inputs()`; `draw(gl, framebuffer, size, seconds)` returns the frame's cost, or `None` when nothing was drawn |
 | `program::render_size(scale)` | Render size for a canvas's scale |
 | `script::CanvasScript` | `keyboard.luau`: `load(source, messages, inputs, print)`, `deliver_options` (to `bridge.on.options`), `deliver_message`, `take_messages`, `frame`, `take_changes`, `unwritten` (inputs the script never set) |
 | `script::InputValue` | A written input value |
@@ -29,11 +29,21 @@ Each pass draws into its target, then the canvas draws the screen, reading the t
 
 ```sh
 glassdeck-gpu --compositor-fd <fd> [--canvas bg.deck | --image bg.deck]   # keyboard, as the receiver starts it
+# On the keyboard, --canvas-driver mali draws a canvas with our own driver
 glassdeck-gpu --bench <frames> [--canvas bg.deck]                        # keyboard, no receiver: frame costs
 glassdeck-gpu --snapshot out.rgba [--canvas bg.deck | --image bg.deck]   # one frame at 10 s as raw RGBA
 ```
 
 On Windows only `--snapshot` works, through the same shaders and script, so host and keyboard output compare directly.
+
+## Drivers
+
+- `CanvasState` has a canvas's script, clock and inputs, and works out which frames need drawing. It reads each GL shader's text for uses of the clock. If it isn't sure, it counts as using it, so a frame that changed is never skipped.
+- `GlCanvas` draws with GL: ARM's driver on the keyboard, or WGL on the PC. `CanvasProgram` is a `CanvasState` and a `GlCanvas`.
+- `MaliCanvas` draws with our own driver, from the package's `mali/` code. Each frame's passes are one submission, turned as they're drawn, and it waits for them to finish.
+- `LiveCanvas`, which `glassdeck-gpu` uses on the keyboard, draws with ARM's driver unless `--canvas-driver mali` asks for ours. ARM's also draws if the package has no code, or ours can't use it or start. If ours fails, ARM's draws that frame and every later one, with the same script, clock and inputs. A canvas with feedback starts its history again. Nothing here handles a crash of the whole process.
+
+**`MaliCanvas` and `LiveCanvas` haven't run on the keyboard yet.** `glassdeck-mali-test` checks them: it draws every canvas from its package, both ways up, and `--takeover` makes our driver fail without a GPU fault.
 
 ## Platform
 

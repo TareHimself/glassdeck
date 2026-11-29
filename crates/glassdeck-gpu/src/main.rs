@@ -25,9 +25,21 @@ struct Cli {
     /// Draw one frame at 10 s and write it here as raw RGBA, to compare canvases
     #[arg(long)]
     snapshot: Option<std::path::PathBuf>,
+    /// Which driver draws a canvas on the keyboard's GPU
+    #[arg(long, value_enum, default_value_t = CanvasDriver::Gl)]
+    canvas_driver: CanvasDriver,
     /// How the panel is mounted; on Flux's keyboard it's turned, and the video plane can't turn
     #[arg(long, value_enum, default_value_t = PanelRotation::Upright)]
     panel_rotation: PanelRotation,
+}
+
+/// Which driver draws a canvas on the keyboard's GPU.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum CanvasDriver {
+    /// ARM's
+    Gl,
+    /// Our own, or ARM's if ours can't or fails
+    Mali,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -83,14 +95,14 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use anyhow::{Context, Result, bail};
-    use glassdeck_package::{CanvasFiles, Package};
+    use glassdeck_package::{Content, Kind, Package};
     use glassdeck_proto::compositor::FromCompositor;
 
-    use super::{Cli, PanelRotation};
+    use super::{CanvasDriver, Cli, PanelRotation};
     use crate::compositor::{Compositor, Received};
     use glassdeck_gpu::turn::Turn;
     use glassdeck_gpu::gpu::{BufferFormat, Gpu, Target};
-    use glassdeck_gpu::program::CanvasProgram as Canvas;
+    use glassdeck_gpu::live::{LiveCanvas, Wanted};
 
     /// One on screen, one waiting for the flip, one being drawn.
     const BUFFERS: usize = 3;
@@ -104,26 +116,33 @@ mod linux {
             let compositor = unsafe { Compositor::from_fd(fd) };
             return show_image(&gpu, &compositor, path, cli.panel_rotation);
         }
-        let files = match &cli.canvas {
-            Some(path) => CanvasFiles::read(&Package::open(path)?).with_context(|| format!("opening the canvas {}", path.display()))?,
-            None => glassdeck_gpu::built_in()?,
+        let package = match &cli.canvas {
+            Some(path) => Package::open(path).with_context(|| format!("opening the canvas {}", path.display()))?,
+            None => glassdeck_gpu::built_in_package()?,
         };
-        let mut canvas = Canvas::new(&gpu.gl, files, None)?;
-        let (scale, fps) = (canvas.canvas.scale, canvas.canvas.frame_rate);
-        let size = glassdeck_gpu::program::render_size(scale);
+        let Kind::Background(Content::Canvas(details)) = &package.manifest().kind else { bail!("{} isn't a canvas", package.id()) };
+        let fps = details.frame_rate;
+        let size = glassdeck_gpu::program::render_size(details.scale);
         let targets = (0..BUFFERS).map(|_| gpu.target(size.0, size.1, BufferFormat::Xrgb8888)).collect::<Result<Vec<_>>>()?;
-        println!("glassdeck-gpu: {} at {}x{}, modifier {:#x}", gpu.renderer_name(), size.0, size.1, targets[0].layout.modifier);
+        let modifier = targets[0].layout.modifier;
+        // Only a canvas on the display is turned.
+        let turned = cli.compositor_fd.is_some() && cli.panel_rotation == PanelRotation::Turned180;
+        let wanted = match cli.canvas_driver {
+            CanvasDriver::Gl => Wanted::Arms,
+            CanvasDriver::Mali => Wanted::Ours,
+        };
+        let mut canvas = LiveCanvas::new(&gpu, &package, targets, size, turned, wanted)?;
+        println!("glassdeck-gpu: {} at {}x{}, modifier {modifier:#x}, drawn with {}", gpu.renderer_name(), size.0, size.1, canvas.driver());
         if let Some(path) = &cli.snapshot {
-            return snapshot(&gpu, &targets[0], &mut canvas, path);
+            return snapshot(&gpu, &mut canvas, path);
         }
         match (cli.compositor_fd, cli.bench) {
             (Some(fd), None) => {
                 // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
                 let compositor = unsafe { Compositor::from_fd(fd) };
-                let turn = turn(&gpu, size, cli.panel_rotation)?;
-                present(&gpu, &targets, &mut canvas, &compositor, fps, turn.as_ref())
+                present(&gpu, &mut canvas, &compositor, fps)
             }
-            (None, Some(frames)) => bench(&gpu, &targets, &mut canvas, frames),
+            (None, Some(frames)) => bench(&gpu, &mut canvas, frames),
             _ => bail!("give either --compositor-fd (from the receiver) or --bench"),
         }
     }
@@ -139,9 +158,9 @@ mod linux {
         (target.layout.width, target.layout.height)
     }
 
-    fn present(gpu: &Gpu, targets: &[Target], canvas: &mut Canvas, compositor: &Compositor, fps: u32, turn: Option<&Turn>) -> Result<()> {
-        let ids = targets.iter().map(|t| compositor.register(t.dma_buf.as_fd(), t.layout)).collect::<Result<Vec<_>>>()?;
-        let mut free: Vec<usize> = (0..targets.len()).collect();
+    fn present(gpu: &Gpu, canvas: &mut LiveCanvas, compositor: &Compositor, fps: u32) -> Result<()> {
+        let ids = canvas.targets().iter().map(|t| compositor.register(t.dma_buf.as_fd(), t.layout)).collect::<Result<Vec<_>>>()?;
+        let mut free: Vec<usize> = (0..ids.len()).collect();
         let period = Duration::from_secs_f64(1.0 / f64::from(fps));
         let started = Instant::now();
         let mut due = started;
@@ -156,11 +175,11 @@ mod linux {
                     continue;
                 }
                 Received::Message(FromCompositor::Data(payload)) => {
-                    canvas.deliver_options(&payload)?;
+                    canvas.state.deliver_options(&payload)?;
                     continue;
                 }
                 Received::Message(FromCompositor::ScriptMessage { message, payload, .. }) => {
-                    canvas.deliver_message(message, &payload)?;
+                    canvas.state.deliver_message(message, &payload)?;
                     continue;
                 }
                 Received::Message(other) => bail!("the receiver sent {other:?} outside registration"),
@@ -172,17 +191,18 @@ mod linux {
             }
             due = (due + period).max(Instant::now());
             let index = free.pop().expect("a free buffer, waited for above");
-            let into = turn.map_or(targets[index].framebuffer, Turn::framebuffer);
-            let drawn = canvas.draw(&gpu.gl, into, size_of(&targets[index]), started.elapsed().as_secs_f32())?;
-            if let (Some(turn), Some(_)) = (turn, drawn) {
-                turn.onto(&gpu.gl, targets[index].framebuffer);
+            let before = canvas.driver();
+            let drawn = canvas.draw(gpu, index, started.elapsed().as_secs_f32())?;
+            if canvas.driver() != before {
+                // Its times shouldn't be mixed with the other driver's.
+                stats = Stats::new();
             }
-            for sent in canvas.take_messages() {
+            for sent in canvas.state.take_messages() {
                 compositor.send_script_message(sent.message, sent.payload)?;
             }
             match drawn {
                 Some(took) => {
-                    stats.add(took, targets[index].layout.width, targets[index].layout.height);
+                    stats.add(took, canvas, index);
                     compositor.present(ids[index])?;
                 }
                 None => free.push(index),
@@ -214,22 +234,23 @@ mod linux {
         }
     }
 
-    fn bench(gpu: &Gpu, targets: &[Target], canvas: &mut Canvas, frames: u32) -> Result<()> {
+    fn bench(gpu: &Gpu, canvas: &mut LiveCanvas, frames: u32) -> Result<()> {
         let mut stats = Stats::new();
         let started = Instant::now();
         for frame in 0..frames {
-            let target = &targets[frame as usize % targets.len()];
-            if let Some(took) = canvas.draw(&gpu.gl, target.framebuffer, size_of(target), started.elapsed().as_secs_f32())? {
-                stats.add(took, target.layout.width, target.layout.height);
+            let index = frame as usize % canvas.targets().len();
+            if let Some(took) = canvas.draw(gpu, index, started.elapsed().as_secs_f32())? {
+                stats.add(took, canvas, index);
             }
         }
         stats.print();
         Ok(())
     }
 
-    fn snapshot(gpu: &Gpu, target: &Target, canvas: &mut Canvas, path: &std::path::Path) -> Result<()> {
+    fn snapshot(gpu: &Gpu, canvas: &mut LiveCanvas, path: &std::path::Path) -> Result<()> {
         use glow::HasContext;
-        canvas.draw(&gpu.gl, target.framebuffer, size_of(target), 10.0)?;
+        canvas.draw(gpu, 0, 10.0)?;
+        let target = &canvas.targets()[0];
         let (w, h) = (target.layout.width, target.layout.height);
         let mut pixels = vec![0u8; (w * h * 4) as usize];
         // SAFETY: the context is current and the target was just drawn.
@@ -247,19 +268,21 @@ mod linux {
         total: Duration,
         worst: Duration,
         size: (u32, u32),
+        driver: &'static str,
     }
 
     impl Stats {
         fn new() -> Self {
-            Self { since: Instant::now(), frames: 0, total: Duration::ZERO, worst: Duration::ZERO, size: (0, 0) }
+            Self { since: Instant::now(), frames: 0, total: Duration::ZERO, worst: Duration::ZERO, size: (0, 0), driver: "no driver" }
         }
 
         /// Prints and starts over every `STATS_EVERY`.
-        fn add(&mut self, took: Duration, width: u32, height: u32) {
+        fn add(&mut self, took: Duration, canvas: &LiveCanvas, index: usize) {
             self.frames += 1;
             self.total += took;
             self.worst = self.worst.max(took);
-            self.size = (width, height);
+            self.size = size_of(&canvas.targets()[index]);
+            self.driver = canvas.driver();
             if self.since.elapsed() >= STATS_EVERY {
                 self.print();
                 *self = Self::new();
@@ -269,7 +292,8 @@ mod linux {
         fn print(&self) {
             let ms = |d: Duration| d.as_secs_f64() * 1000.0;
             println!(
-                "canvas: {:.1} fps, draw {:.2} ms avg, {:.2} max at {}x{}",
+                "canvas with {}: {:.1} fps, draw {:.2} ms avg, {:.2} max at {}x{}",
+                self.driver,
                 f64::from(self.frames) / self.since.elapsed().as_secs_f64(),
                 ms(self.total) / f64::from(self.frames.max(1)),
                 ms(self.worst),

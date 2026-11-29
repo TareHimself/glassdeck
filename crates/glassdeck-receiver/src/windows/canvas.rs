@@ -125,11 +125,11 @@ fn run(label: &str, files: CanvasFiles, mailbox: &Mailbox, stop: &AtomicBool, in
     while !stop.load(Ordering::Relaxed) {
         while let Ok(input) = inbox.try_recv() {
             match input {
-                ToCanvas::Data(payload) => canvas.deliver_options(&payload)?,
-                ToCanvas::Message { message, payload } => canvas.deliver_message(message, &payload)?,
+                ToCanvas::Data(payload) => canvas.state.deliver_options(&payload)?,
+                ToCanvas::Message { message, payload } => canvas.state.deliver_message(message, &payload)?,
             }
         }
-        for sent in canvas.take_messages() {
+        for sent in canvas.state.take_messages() {
             if let Some(upstream) = upstream {
                 upstream.script_message(ScriptTarget::Background, sent.message, sent.payload);
             }

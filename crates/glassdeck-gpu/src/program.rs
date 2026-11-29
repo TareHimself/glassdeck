@@ -3,16 +3,16 @@
 //! targets as textures. Only inputs written since the last draw are uploaded, and a frame where nothing
 //! changed and nothing reads the clock or keeps a history isn't drawn at all.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use glassdeck_luau::Print;
-use glassdeck_luau::messages::Sent;
 use glassdeck_package::{Canvas, CanvasFiles, RenderTarget, TargetFormat};
 use glow::HasContext;
 
-use crate::script::{InputValue, CanvasScript};
+use crate::script::InputValue;
+use crate::state::{CanvasState, Clock, Step, Values};
 
 const VERTEX: &str = r"#version 300 es
 void main() {
@@ -23,7 +23,7 @@ void main() {
 
 /// The glue's uniform holding the inputs, as `glassdeck_slang::canvas::INPUTS_UNIFORM` names it.
 const INPUTS_UNIFORM: &str = "gd_inputs";
-const PANEL: (f32, f32) = (1920.0, 1080.0);
+pub(crate) const PANEL: (f32, f32) = (1920.0, 1080.0);
 
 /// The render target's size for a canvas's scale: even sides, which every scaler handles.
 pub fn render_size(scale: f32) -> (u32, u32) {
@@ -32,7 +32,7 @@ pub fn render_size(scale: f32) -> (u32, u32) {
 }
 
 /// `values` as our own Mali driver takes them: 32-bit words in the canvas's order, with no gaps.
-pub fn input_words(canvas: &Canvas, values: &BTreeMap<String, InputValue>) -> Result<Vec<u32>> {
+pub fn input_words(canvas: &Canvas, values: &Values) -> Result<Vec<u32>> {
     let mut words = Vec::new();
     for field in &canvas.inputs {
         let start = words.len();
@@ -57,10 +57,6 @@ impl Stage {
     fn new(gl: &glow::Context, fragment: &str) -> Result<Self> {
         let program = compile(gl, fragment)?;
         Ok(Self { program, uniforms: active_uniforms(gl, program) })
-    }
-
-    fn reads_the_clock(&self) -> bool {
-        ["frame.time", "frame.delta", "frame.index"].iter().any(|name| self.uniforms.contains_key(*name))
     }
 }
 
@@ -120,121 +116,76 @@ impl Surface {
     }
 }
 
-pub struct CanvasProgram {
-    pub canvas: Canvas,
+/// A canvas's GL shaders and surfaces. Its script, clock and inputs are in `CanvasState`.
+pub struct GlCanvas {
     /// Each pass's stage, with the surface it draws into
     passes: Vec<(Stage, usize)>,
     screen: Stage,
     surfaces: Vec<Surface>,
-    /// Some shader reads `frame`, or a target keeps a history, so every frame looks different.
-    animated: bool,
-    script: Option<CanvasScript>,
-    /// Every input's latest value, as the script last wrote it
-    values: BTreeMap<String, InputValue>,
-    last: Option<f32>,
-    index: u32,
-    drawn: bool,
+    /// Every input has been uploaded, so from now on only the changes are needed.
+    uploaded: bool,
 }
 
-impl CanvasProgram {
-    /// `print`: where `keyboard.luau`'s `print` goes, instead of the process's own output.
-    pub fn new(gl: &glow::Context, files: CanvasFiles, print: Option<Print>) -> Result<Self> {
-        let CanvasFiles { canvas, fragment, passes, script, messages, .. } = files;
+impl GlCanvas {
+    pub fn new(gl: &glow::Context, files: &CanvasFiles) -> Result<Self> {
+        let CanvasFiles { canvas, fragment, passes, .. } = files;
         ensure!(passes.len() == canvas.passes.len(), "the canvas lists {} passes but has {} shaders", canvas.passes.len(), passes.len());
         let surfaces = canvas.targets.iter().map(|target| Surface::new(gl, target.clone())).collect::<Result<Vec<_>>>()?;
         let passes = canvas
             .passes
             .iter()
-            .zip(&passes)
+            .zip(passes)
             .map(|(pass, fragment)| {
                 let surface = surfaces.iter().position(|s| s.target.name == pass.writes).ok_or_else(|| anyhow!("a pass writes {}, which isn't a target", pass.writes))?;
                 Ok((Stage::new(gl, fragment)?, surface))
             })
             .collect::<Result<Vec<_>>>()?;
-        let screen = Stage::new(gl, &fragment)?;
-        let animated = screen.reads_the_clock() || passes.iter().any(|(stage, _)| stage.reads_the_clock()) || surfaces.iter().any(|s| s.target.feedback);
-        let script = match script {
-            Some(source) => Some(CanvasScript::load(&source, messages.as_deref(), &canvas.inputs, print)?),
-            None => None,
-        };
-        Ok(Self { canvas, passes, screen, surfaces, animated, script, values: BTreeMap::new(), last: None, index: 0, drawn: false })
+        Ok(Self { passes, screen: Stage::new(gl, fragment)?, surfaces, uploaded: false })
     }
 
-    /// The options from the implicit host; a canvas without a script has nothing to give them to.
-    pub fn deliver_options(&self, payload: &[u8]) -> Result<()> {
-        match &self.script {
-            Some(script) => script.deliver_options(payload),
-            None => Ok(()),
-        }
-    }
-
-    /// What the script sent its host half since the last call.
-    pub fn take_messages(&self) -> Vec<Sent> {
-        self.script.as_ref().map_or_else(Vec::new, CanvasScript::take_messages)
-    }
-
-    /// A message from the host half; a canvas without a script has no `bridge.luau` to send it one.
-    pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
-        match &self.script {
-            Some(script) => script.deliver_message(message, payload),
-            None => bail!("message {message} for a canvas with no keyboard.luau"),
-        }
-    }
-
-    /// Every input's latest value, as the script last wrote it.
-    pub fn inputs(&self) -> &BTreeMap<String, InputValue> {
-        &self.values
-    }
-
-    /// Draws a frame if anything changed, and waits for the GPU, so the time returned is the frame's real cost.
-    pub fn draw(&mut self, gl: &glow::Context, framebuffer: glow::Framebuffer, size: (u32, u32), seconds: f32) -> Result<Option<Duration>> {
-        let started = Instant::now();
-        let delta = self.last.map_or(0.0, |last| seconds - last);
-        self.last = Some(seconds);
-        let changes = match &self.script {
-            Some(script) => {
-                script.frame(seconds, delta, self.index)?;
-                if !self.drawn {
-                    let unwritten = script.unwritten();
-                    ensure!(unwritten.is_empty(), "keyboard.luau never wrote these inputs: {}", unwritten.join(", "));
-                }
-                script.take_changes()
-            }
-            None => BTreeMap::new(),
-        };
-        if self.drawn && changes.is_empty() && !self.animated {
-            return Ok(None);
-        }
-        let clock = Clock { seconds, delta, index: self.index };
+    /// Draws `step` and waits for the GPU. `values` is every input's latest value, the step's changes included.
+    pub fn draw(&mut self, gl: &glow::Context, framebuffer: glow::Framebuffer, size: (u32, u32), step: &Step, values: &Values) -> Result<()> {
+        let inputs = if self.uploaded { &step.changes } else { values };
         // SAFETY: the context is current and every object here is live.
         unsafe {
             for (pass, surface) in &self.passes {
                 let drawing = self.surfaces[*surface].drawing();
                 let size = self.surfaces[*surface].size;
-                self.draw_stage(gl, pass, self.surfaces[*surface].framebuffers[drawing], size, clock, &changes)?;
+                self.draw_stage(gl, pass, self.surfaces[*surface].framebuffers[drawing], size, step.clock, inputs)?;
                 self.surfaces[*surface].shown = drawing;
             }
-            self.draw_stage(gl, &self.screen, framebuffer, size, clock, &changes)?;
+            self.draw_stage(gl, &self.screen, framebuffer, size, step.clock, inputs)?;
             gl.finish();
         }
-        self.values.extend(changes);
-        self.index = self.index.wrapping_add(1);
-        self.drawn = true;
+        self.uploaded = true;
+        Ok(())
+    }
+}
+
+/// A canvas drawn with GL.
+pub struct CanvasProgram {
+    pub state: CanvasState,
+    gl: GlCanvas,
+}
+
+impl CanvasProgram {
+    /// `print`: where `keyboard.luau`'s `print` goes, instead of the process's own output.
+    pub fn new(gl: &glow::Context, files: CanvasFiles, print: Option<Print>) -> Result<Self> {
+        Ok(Self { gl: GlCanvas::new(gl, &files)?, state: CanvasState::new(&files, print)? })
+    }
+
+    /// Draws a frame if anything changed, and waits for the GPU, so the time returned is the frame's real cost.
+    pub fn draw(&mut self, gl: &glow::Context, framebuffer: glow::Framebuffer, size: (u32, u32), seconds: f32) -> Result<Option<Duration>> {
+        let started = Instant::now();
+        let Some(step) = self.state.step(seconds)? else { return Ok(None) };
+        self.gl.draw(gl, framebuffer, size, &step, self.state.inputs())?;
         Ok(Some(started.elapsed()))
     }
 }
 
-/// What every stage of one frame is told about time.
-#[derive(Clone, Copy)]
-struct Clock {
-    seconds: f32,
-    delta: f32,
-    index: u32,
-}
-
-impl CanvasProgram {
-    /// One full-screen draw of `stage` into `framebuffer`, with the frame's uniforms, the inputs that
-    /// changed, and every target bound to the texture unit of its place in the list.
+impl GlCanvas {
+    /// One full-screen draw of `stage` into `framebuffer`, with the frame's uniforms, `inputs`, and
+    /// every target bound to the texture unit of its place in the list.
     ///
     /// # Safety
     /// The context is current, and `framebuffer` is live and `size`.
@@ -245,7 +196,7 @@ impl CanvasProgram {
         framebuffer: glow::Framebuffer,
         size: (u32, u32),
         clock: Clock,
-        changes: &BTreeMap<String, InputValue>,
+        inputs: &Values,
     ) -> Result<()> {
         let (w, h) = (size.0 as f32, size.1 as f32);
         // SAFETY: as the caller promised.
@@ -264,7 +215,7 @@ impl CanvasProgram {
                 gl.bind_texture(glow::TEXTURE_2D, Some(surface.textures[surface.shown]));
                 gl.uniform_1_i32(uniform(&surface.target.name), unit as i32);
             }
-            for (name, value) in changes {
+            for (name, value) in inputs {
                 let location = uniform(&format!("{INPUTS_UNIFORM}.{name}"));
                 match value {
                     InputValue::Float(v) => match v.as_slice() {

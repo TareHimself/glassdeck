@@ -1,37 +1,40 @@
-//! Draws whole canvases as GL does, and compares every frame with what GL drew on the PC. Only the last
-//! one decides whether a canvas passes.
+//! Draws whole canvases as glassdeck-gpu does with our own driver: from their packages, with their GPU
+//! code and scripts, into display-like buffers. It compares every frame with what GL drew on the PC, but
+//! only the last one decides whether a canvas passes. Each is also drawn turned, and the last frame must
+//! be exactly the same picture turned round.
 //! `native/glassdeck-shaderc/canvases.sh --test-data` makes the files.
 
 use std::fs;
 use std::io::ErrorKind;
+use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use glassdeck_mali::framebuffer::{Area, Image, ImageFormat};
-use glassdeck_mali::pass::{Draw, Pass, Recorder};
-use glassdeck_mali::pipeline::Blending;
-use glassdeck_mali::program::Program;
-use glassdeck_mali::texture::{self, Tables};
-use glassdeck_mali::{Frame, Kbase, Memory};
+use drm_fourcc::{DrmFourcc, DrmModifier};
+use glassdeck_gpu::mali_canvas::MaliCanvas;
+use glassdeck_gpu::program::{input_words, render_size};
+use glassdeck_gpu::state::CanvasState;
+use glassdeck_package::{CanvasFiles, MaliCode, Package};
+use glassdeck_proto::compositor::BufferLayout;
 use serde::Deserialize;
 
 use crate::arm::PICTURES;
-use crate::checks;
 use crate::compare::{Differences, OddOneOut, TOLERANCE};
+use crate::imported::Buffer;
 
 pub const FOLDER: &str = "/usr/lib/glassdeck-mali-test/canvases";
 const DESCRIPTION: &str = ".canvas.json";
-const ATOM: u8 = 1;
-const PANEL: [f32; 2] = [1920.0, 1080.0];
-const FRAME_PAGES: usize = 16;
+/// Drawn into in turn, as on the display
+const BUFFERS: usize = 2;
+const PIXEL_BYTES: u32 = 4;
+const UNTOUCHED: u32 = 0xa5a5_a5a5;
+/// After the picture in each buffer, to check that nothing else is written
+const SPARE_BYTES: u32 = 4096;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Canvas {
     pub screen: [u32; 2],
-    targets: Vec<Target>,
-    /// Which target each pass draws into
-    passes: Vec<usize>,
     pub frames: Vec<Inputs>,
 }
 
@@ -43,67 +46,37 @@ impl Canvas {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Target {
-    size: [u32; 2],
-    format: Format,
-    feedback: bool,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Format {
-    Rgba8,
-    Rgba16f,
-}
-
 /// Floats are as their bits.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Inputs {
     pub time: u32,
-    delta: u32,
+    pub delta: u32,
     pub index: u32,
     pub inputs: Vec<u32>,
 }
 
-struct Picture<'a> {
-    memory: Memory<'a>,
-    image: Image,
-    stride: u32,
+/// A canvas's package, with a script that writes the same inputs the PC used.
+pub struct Replay {
+    pub package: Package,
+    pub files: CanvasFiles,
+    pub frames: Canvas,
 }
 
-impl<'a> Picture<'a> {
-    /// Starts as zeros, as GL clears its targets.
-    fn new(gpu: &'a Kbase, format: Format, [width, height]: [u32; 2]) -> Result<Self> {
-        let (format, pixel) = match format {
-            Format::Rgba8 => (ImageFormat::Rgba8, 4),
-            Format::Rgba16f => (ImageFormat::Rgba16F, 8),
-        };
-        let stride = (width * pixel).next_multiple_of(64);
-        let bytes = (stride * height) as usize;
-        let mut memory = gpu.alloc(bytes.div_ceil(4096))?;
-        memory.write_u32s(0, &vec![0; bytes / 4]);
-        let image = Image::new(format, memory.gpu_address(0), width, height, stride)?;
-        Ok(Self { memory, image, stride })
-    }
-
-    /// For an RGBA8 picture.
-    fn rgb(&self) -> Vec<u8> {
-        let pixel = |x, y| self.memory.read_u32((y * self.stride + x * 4) as usize).to_le_bytes();
-        let places = (0..self.image.height()).flat_map(|y| (0..self.image.width()).map(move |x| (x, y)));
-        places.map(|(x, y)| pixel(x, y)).flat_map(|[r, g, b, _]| [r, g, b]).collect()
+impl Replay {
+    pub fn read(folder: &Path, name: &str) -> Result<Self> {
+        let package = Package::open(&folder.join(format!("{name}.deck")))?;
+        let path = folder.join(format!("{name}.replay.luau"));
+        let script = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        let files = CanvasFiles { script: Some(script), messages: None, ..CanvasFiles::read(&package)? };
+        let frames = Canvas::read(folder, name)?;
+        let size = render_size(files.canvas.scale);
+        ensure!(size == frames.screen.into(), "the package draws at {size:?}, not {:?}", frames.screen);
+        Ok(Self { package, files, frames })
     }
 }
 
-/// A target's picture, or with feedback the two it swaps between.
-struct Surface<'a> {
-    pictures: Vec<Picture<'a>>,
-    shown: usize,
-}
-
-pub fn run(gpu: &Kbase) -> Result<()> {
+pub fn run(heap: &OwnedFd) -> Result<()> {
     let folder = Path::new(FOLDER);
     if !folder.is_dir() {
         println!("milestone 5, canvases: SKIPPED, as there's no {FOLDER}");
@@ -111,14 +84,27 @@ pub fn run(gpu: &Kbase) -> Result<()> {
     }
     let mut failed = Vec::new();
     for name in names(folder)? {
-        let same = draw(gpu, folder, &name).with_context(|| format!("drawing {name}"))?;
-        println!("milestone 5, {name} within {TOLERANCE} of GL: {}", if same { "PASS" } else { "FAIL" });
-        if !same {
+        let replay = Replay::read(folder, &name)?;
+        let pictures = draw(heap, &replay, false).with_context(|| format!("drawing {name}"))?;
+        let turned = draw(heap, &replay, true).with_context(|| format!("drawing {name} turned"))?;
+        let upright = turned.last().map(|picture| picture.as_chunks::<3>().0.iter().rev().flatten().copied().collect());
+        let same_turned = pictures.last() == upright.as_ref();
+        println!("milestone 5, {name} is the same picture turned: {}", verdict(same_turned));
+
+        let pc = folder.join(format!("{name}.rgb"));
+        let pc = fs::read(&pc).with_context(|| format!("reading {}", pc.display()))?;
+        let close = compare(&name, replay.frames.screen[0], &pictures, &pc)?;
+        println!("milestone 5, {name} within {TOLERANCE} of GL: {}", verdict(close));
+        if !(close && same_turned) {
             failed.push(name);
         }
     }
-    ensure!(failed.is_empty(), "different from GL: {}", failed.join(", "));
+    ensure!(failed.is_empty(), "not as expected: {}", failed.join(", "));
     Ok(())
+}
+
+pub fn verdict(passed: bool) -> &'static str {
+    if passed { "PASS" } else { "FAIL" }
 }
 
 pub fn names(folder: &Path) -> Result<Vec<String>> {
@@ -132,101 +118,51 @@ pub fn names(folder: &Path) -> Result<Vec<String>> {
     Ok(names)
 }
 
-fn draw(gpu: &Kbase, folder: &Path, name: &str) -> Result<bool> {
-    let read = |suffix: &str| {
-        let path = folder.join(format!("{name}{suffix}"));
-        fs::read(&path).with_context(|| format!("reading {}", path.display()))
+/// Every frame's picture, in order, as RGB.
+fn draw(heap: &OwnedFd, replay: &Replay, turned: bool) -> Result<Vec<Vec<u8>>> {
+    let Replay { package, files, frames } = replay;
+    let [width, height] = frames.screen;
+    let stride = width * PIXEL_BYTES;
+    let layout = BufferLayout {
+        width,
+        height,
+        fourcc: DrmFourcc::Xrgb8888 as u32,
+        stride,
+        offset: 0,
+        modifier: DrmModifier::Linear.into(),
     };
-    let canvas = Canvas::read(folder, name)?;
-    let stages = (0..=canvas.passes.len())
-        .map(|stage| {
-            let json = String::from_utf8(read(&format!(".{stage}.json"))?)?;
-            let vertex = read(&format!(".{stage}.vert.bin"))?;
-            let fragment = read(&format!(".{stage}.frag.bin"))?;
-            Recorder::new(gpu, Program::parse(&json, &vertex, &fragment)?)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let mut surfaces = canvas
-        .targets
-        .iter()
-        .map(|target| {
-            let count = if target.feedback { 2 } else { 1 };
-            let pictures = (0..count).map(|_| Picture::new(gpu, target.format, target.size));
-            Ok(Surface { pictures: pictures.collect::<Result<_>>()?, shown: 0 })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let screen = Picture::new(gpu, Format::Rgba8, canvas.screen)?;
-    let mut frame = Frame::new(gpu, FRAME_PAGES)?;
+    let bytes = stride * height;
+    let len = (bytes + SPARE_BYTES).next_multiple_of(SPARE_BYTES) as usize;
+    let mut buffers = (0..BUFFERS).map(|_| Buffer::new(heap, len)).collect::<Result<Vec<_>>>()?;
+    for buffer in &mut buffers {
+        buffer.with_words(|words| words.fill(UNTOUCHED))?;
+    }
+    let code = MaliCode::read(package, &files.canvas)?.context("the package has no GPU code")?;
+    let shared: Vec<_> = buffers.iter().map(|buffer| (buffer.fd.as_fd(), layout)).collect();
+    let mut canvas = MaliCanvas::open(&files.canvas, &code, &shared, turned)?;
 
+    let mut state = CanvasState::new(files, None)?;
     let mut pictures = Vec::new();
-    let (show, passes) = stages.split_last().context("a canvas has at least one function")?;
-    for inputs in &canvas.frames {
-        for (recorder, &target) in passes.iter().zip(&canvas.passes) {
-            let surface = &surfaces[target];
-            let drawing = (surface.shown + 1) % surface.pictures.len();
-            stage(gpu, recorder, &mut frame, inputs, &surfaces, &surface.pictures[drawing].image)?;
-            surfaces[target].shown = drawing;
-        }
-        stage(gpu, show, &mut frame, inputs, &surfaces, &screen.image)?;
-        pictures.push(screen.rgb());
+    for (n, frame) in frames.frames.iter().enumerate() {
+        let step = state.step(f32::from_bits(frame.time))?.with_context(|| format!("frame {n} wasn't drawn"))?;
+        let clock = (step.clock.seconds.to_bits(), step.clock.delta.to_bits(), step.clock.index);
+        ensure!(clock == (frame.time, frame.delta, frame.index), "frame {n}'s clock isn't the same: {:?}", step.clock);
+        ensure!(input_words(&files.canvas, state.inputs())? == frame.inputs, "frame {n}'s inputs aren't the same bits");
+        let index = n % BUFFERS;
+        canvas = canvas.draw(index, step.clock, state.inputs())?;
+        let (picture, spare) = buffers[index].with_words(|words| {
+            let (picture, spare) = words.split_at((bytes / PIXEL_BYTES) as usize);
+            let rgb = picture.iter().flat_map(|pixel| {
+                let [b, g, r, _] = pixel.to_le_bytes();
+                [r, g, b]
+            });
+            (rgb.collect::<Vec<u8>>(), spare.iter().all(|word| *word == UNTOUCHED))
+        })?;
+        ensure!(spare, "frame {n} wrote after its picture");
+        pictures.push(picture);
     }
-    for (stage, recorder) in stages.iter().enumerate() {
-        recorder.check_stack_guards().with_context(|| format!("stage {stage}"))?;
-    }
-    println!("canvas {name}: {} frames of {} stages drawn, nothing wrote beside a stack", canvas.frames.len(), stages.len());
-    compare(name, screen.image.width(), &pictures, &read(".rgb")?)
-}
-
-fn stage(
-    gpu: &Kbase,
-    recorder: &Recorder,
-    frame: &mut Frame,
-    inputs: &Inputs,
-    surfaces: &[Surface],
-    target: &Image,
-) -> Result<()> {
-    // SAFETY: each stage waits for its jobs, so none is running.
-    unsafe { frame.reset() };
-    let mut textures = Vec::new();
-    for surface in surfaces {
-        let image = &surface.pictures[surface.shown].image;
-        let pixels = frame.push(&texture::surface(image)?)?;
-        textures.extend(texture::texture(image, pixels)?);
-    }
-    let tables = match surfaces.len() {
-        0 => None,
-        count => Some(Tables {
-            textures: frame.push_slice(&textures)?,
-            texture_count: count as u32,
-            samplers: frame.push_slice(&texture::linear_sampler()?)?,
-            sampler_count: 1,
-        }),
-    };
-    let words = frame.push_slice(&inputs.inputs)?.address();
-    let [width, height] = [target.width(), target.height()].map(|side| (side as f32).to_bits());
-    let [panel_width, panel_height] = PANEL.map(f32::to_bits);
-    let Inputs { time, delta, index, .. } = *inputs;
-    let padding = 0;
-    let root = [
-        words as u32, (words >> 32) as u32, time, delta, index, width, height, panel_width, panel_height, padding,
-    ];
-    let all = Area::all(target);
-    let draws = [Draw {
-        viewport: all,
-        scissor: all,
-        blending: Blending::Opaque,
-        tables,
-        root: &root,
-        vertices: 3,
-    }];
-    let pass = Pass { image: *target, area: all, background: [0; 4], draws: &draws };
-    let work = recorder.record(frame, &pass)?.work(ATOM);
-    let fence_atom = ATOM + work.len() as u8;
-    // SAFETY: what the jobs use stays mapped and untouched until the events below. Any error before
-    // then exits.
-    let fence = checks::or_exit(unsafe { gpu.submit_linked(&work, fence_atom) });
-    checks::or_exit(fence.wait(checks::EVENT_WAIT));
-    checks::take_events(gpu, ATOM, fence_atom)
+    canvas.check_stack_guards()?;
+    Ok(pictures)
 }
 
 /// Whether every pixel of the last frame is close enough to the PC's. The other frames, and ARM's

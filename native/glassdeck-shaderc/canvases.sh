@@ -2,7 +2,8 @@
 # Compiles every canvas in canvases/ for the keyboard's GPU into target/canvas-mali, to check that they
 # all do. Keeps going after one fails, then exits with 1. Run from the repo root (Git Bash or WSL), after
 # run.sh has built the glassdeck-shaderc image: sh native/glassdeck-shaderc/canvases.sh [--test-data]
-# --test-data also draws each with GL (Windows only), for glassdeck-mali-test to compare with.
+# --test-data also packs each for the keyboard and draws it with GL, for glassdeck-mali-test to run and
+# compare with. It's Windows only, and uses the native glassdeck-shaderc.
 set -eu
 spirv=target/canvas-spirv
 out=target/canvas-mali
@@ -46,7 +47,9 @@ if [ "$mode" = --test-data ]; then
     name=$(basename "$(dirname "$source")")
     # Packing writes its types beside the sources, so it packs a copy.
     cp -r "canvases/$name" "$decks/$name"
-    GLASSDECK_NATIVE=$native cargo run -q --locked -p glassdeck -- pack "$decks/$name" --out "$decks/$name.deck" >/dev/null
+    GLASSDECK_NATIVE=$native cargo run -q --locked -p glassdeck -- pack "$decks/$name" --for-keyboard --out "$decks/$name.deck" >/dev/null
     cargo run -q --locked -p glassdeck-gpu --example canvas_frames -- "$decks/$name.deck" "$out/$name"
   done
+  # With no GPU code, so ARM's driver must draw it
+  GLASSDECK_NATIVE=$native cargo run -q --locked -p glassdeck -- pack "$decks/gradient" --out "$decks/gradient.shared" >/dev/null
 fi

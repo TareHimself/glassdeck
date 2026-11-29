@@ -2160,6 +2160,7 @@ name = "glassdeck-mali-test"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "drm-fourcc",
  "glassdeck-gpu",
  "glassdeck-mali",
  "glassdeck-package",
