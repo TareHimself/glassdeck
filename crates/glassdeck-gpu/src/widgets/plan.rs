@@ -1,12 +1,26 @@
-//! What our own driver draws a widget scene from, worked out without a GPU: the shapes and their data,
-//! the texture table, what to upload, and a pass for each group layer and then the picture.
+//! What our own driver draws widgets' scenes from, worked out without a GPU: the shapes and their data,
+//! the texture table, what to upload, and a pass for each group layer and then each part of the
+//! picture that's redrawn.
 
+use super::rect::Rect;
 use super::*;
 use crate::atlas::{Packer, Spot, with_margin};
 use crate::gpu_shape::GpuShape;
 
 /// Transparent texels round each picture in the atlas
 const MARGIN: u32 = 1;
+/// Cleared pixels past what a layer holds, as layers are reused and filtering can reach that far
+const LAYER_BORDER: i32 = 1;
+
+/// A widget's shapes, and where they go in the picture before it's turned
+#[derive(Clone, Copy, Debug)]
+pub struct Scene<'a> {
+    pub shapes: &'a [Shape],
+    /// Where its own pixels start
+    pub origin: (f32, f32),
+    /// Only pixels in here change.
+    pub clip: Rect,
+}
 
 /// One entry in the texture table.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,7 +29,7 @@ pub enum Image {
     Atlas,
     /// Too big for the atlas. The painter keeps it by key until `Plan::dropped` says to let it go.
     Own { key: u64, size: (u32, u32) },
-    /// A group's, as big as the scene. Its pass comes before any that sample it.
+    /// A group's, as big as the picture. Its pass comes before any that sample it.
     Layer,
 }
 
@@ -33,14 +47,16 @@ pub enum Destination {
     Own { key: u64 },
 }
 
-/// Clears all of its target to transparent, then draws shapes into it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Clears an area of its target to transparent, then draws shapes into it. Nothing outside changes.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Pass {
-    /// The layer's entry in the texture table, or `None` for the picture, which comes last
+    /// The layer's entry in the texture table, or `None` for the picture, whose passes come last
     pub layer: Option<usize>,
+    /// In the target, so already turned if the pass is
+    pub area: Rect,
     pub turned: bool,
-    /// `None` if it only clears
-    pub draw: Option<PassShapes>,
+    /// In order, so later ones go on top. With none, it only clears.
+    pub draws: Vec<PassShapes>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,8 +64,8 @@ pub struct PassShapes {
     pub first: usize,
     /// At least 1
     pub count: usize,
-    /// x, y, width and height, inside the target, and never empty
-    pub scissor: [u32; 4],
+    /// In the target, but it can reach past the pass's area, which cuts it off too
+    pub scissor: Rect,
 }
 
 pub struct Plan {
@@ -89,9 +105,10 @@ impl Planner {
         self.colours.size()
     }
 
-    /// Plans `shapes` with their own pixels starting at `origin`. `turned`: the picture is drawn a half
-    /// turn round, for a panel mounted upside down.
-    pub fn plan(&mut self, shapes: &[Shape], origin: (f32, f32), area: (u32, u32), turned: bool) -> Plan {
+    /// Plans to redraw `parts` of a picture of size `area`, each with all of `scenes` in it, in order.
+    /// Both are as they are before the picture is turned. `turned`: it's drawn a half turn round, for a
+    /// panel mounted upside down.
+    pub fn plan(&mut self, scenes: &[Scene], parts: &[Rect], area: (u32, u32), turned: bool) -> Plan {
         self.frame += 1;
         let keep_since = self.frame.saturating_sub(KEEP_UNUSED_FRAMES);
         self.colours.let_go_before(keep_since);
@@ -99,13 +116,25 @@ impl Planner {
 
         let mut planning = Planning {
             planner: self,
-            origin,
+            origin: (0.0, 0.0),
             data_starts: Vec::new(),
             layers: HashMap::new(),
             plan: Plan { area, shapes: Vec::new(), data: Vec::new(), images: vec![Image::Atlas], uploads: Vec::new(), passes: Vec::new(), dropped },
         };
-        planning.layers(shapes);
-        planning.pass(shapes, None, [0, 0, area.0 as i32, area.1 as i32], turned);
+        let planned: Vec<_> = scenes
+            .iter()
+            .filter(|scene| parts.iter().any(|part| part.intersection(scene.clip).is_some()))
+            .map(|scene| (scene.clip, planning.scene(scene)))
+            .collect();
+        let place = |rect: Rect| if turned { rect.turned(area) } else { rect };
+        for &part in parts {
+            let draw = |&(clip, ref shapes): &(Rect, std::ops::Range<usize>)| {
+                let scissor = place(clip.intersection(part)?);
+                (!shapes.is_empty()).then(|| PassShapes { first: shapes.start, count: shapes.len(), scissor })
+            };
+            let draws = planned.iter().filter_map(draw).collect();
+            planning.plan.passes.push(Pass { layer: None, area: place(part), turned, draws });
+        }
         planning.finish()
     }
 }
@@ -120,15 +149,24 @@ struct PlannedLayer {
 
 struct Planning<'a> {
     planner: &'a mut Planner,
+    /// The scene's
     origin: (f32, f32),
     plan: Plan,
     /// For each shape, the float4 its data starts at
     data_starts: Vec<Option<usize>>,
-    /// By the address of the group's shape
+    /// The scene's, by the address of the group's shape
     layers: HashMap<usize, PlannedLayer>,
 }
 
 impl Planning<'_> {
+    /// Plans its layers, then its own shapes, and gives those.
+    fn scene(&mut self, scene: &Scene) -> std::ops::Range<usize> {
+        self.origin = scene.origin;
+        self.layers.clear();
+        self.layers(scene.shapes);
+        self.shapes(scene.shapes)
+    }
+
     /// Passes for the groups in `shapes`, innermost first.
     fn layers(&mut self, shapes: &[Shape]) {
         for shape in shapes {
@@ -136,23 +174,33 @@ impl Planning<'_> {
             self.layers(inside);
             let Some(boxes) = layer_boxes(inside, *area, *effect, self.origin, self.plan.area) else { continue };
             let image = self.image(Image::Layer);
-            self.pass(inside, Some(image), boxes.drawn_in, false);
+            self.layer_pass(inside, image, &boxes);
             let layer = PlannedLayer { image, source: boxes.source, group: boxes.group, effect: *effect };
             self.layers.insert(std::ptr::from_ref(shape) as usize, layer);
         }
     }
 
-    fn pass(&mut self, shapes: &[Shape], layer: Option<usize>, drawn_in: [i32; 4], turned: bool) {
-        let first = self.plan.shapes.len();
-        let scissor = inside(drawn_in, self.plan.area);
-        if scissor.is_some() {
-            for shape in shapes {
-                self.shape(shape);
+    fn layer_pass(&mut self, shapes: &[Shape], layer: usize, boxes: &LayerBoxes) {
+        let [x, y, w, h] = boxes.used;
+        let cleared = [x - LAYER_BORDER, y - LAYER_BORDER, w + 2 * LAYER_BORDER, h + 2 * LAYER_BORDER];
+        // What's used is never empty or outside the picture
+        let Some(area) = inside(cleared, self.plan.area) else { return };
+        let mut draws = Vec::new();
+        if let Some(scissor) = inside(boxes.drawn_in, self.plan.area) {
+            let shapes = self.shapes(shapes);
+            if !shapes.is_empty() {
+                draws.push(PassShapes { first: shapes.start, count: shapes.len(), scissor });
             }
         }
-        let count = self.plan.shapes.len() - first;
-        let draw = scissor.filter(|_| count > 0).map(|scissor| PassShapes { first, count, scissor });
-        self.plan.passes.push(Pass { layer, turned, draw });
+        self.plan.passes.push(Pass { layer: Some(layer), area, turned: false, draws });
+    }
+
+    fn shapes(&mut self, shapes: &[Shape]) -> std::ops::Range<usize> {
+        let first = self.plan.shapes.len();
+        for shape in shapes {
+            self.shape(shape);
+        }
+        first..self.plan.shapes.len()
     }
 
     fn shape(&mut self, shape: &Shape) {
@@ -232,10 +280,10 @@ impl Planning<'_> {
 }
 
 /// `drawn_in` cut to the target, as GL does with scissors but our driver doesn't; `None` if none is left
-fn inside([x, y, w, h]: [i32; 4], (width, height): (u32, u32)) -> Option<[u32; 4]> {
+fn inside([x, y, w, h]: [i32; 4], (width, height): (u32, u32)) -> Option<Rect> {
     let (left, top) = (x.max(0), y.max(0));
     let (right, bottom) = ((x + w).min(width as i32), (y + h).min(height as i32));
-    (left < right && top < bottom).then(|| [left, top, right - left, bottom - top].map(|side| side as u32))
+    (left < right && top < bottom).then(|| Rect { x: left as u32, y: top as u32, w: (right - left) as u32, h: (bottom - top) as u32 })
 }
 
 fn placed_layer(layer: &PlannedLayer, area: (u32, u32)) -> GpuShape {
@@ -283,7 +331,8 @@ mod tests {
     }
 
     fn plan(planner: &mut Planner, shapes: &[Shape]) -> Plan {
-        planner.plan(shapes, (0.0, 0.0), AREA, false)
+        let clip = Rect::of_size(AREA);
+        planner.plan(&[Scene { shapes, origin: (0.0, 0.0), clip }], &[clip], AREA, false)
     }
 
     #[test]
@@ -321,7 +370,7 @@ mod tests {
 
         let mut drawn = vec![0];
         for pass in &plan.passes {
-            let PassShapes { first, count, .. } = pass.draw.unwrap();
+            let [PassShapes { first, count, .. }] = pass.draws[..] else { panic!("it isn't one draw") };
             for shape in &plan.shapes[first..first + count] {
                 assert!(drawn.contains(&(shape.image as usize)));
             }
@@ -348,12 +397,60 @@ mod tests {
     #[test]
     fn a_pass_with_nothing_to_draw_only_clears() {
         let plan = plan(&mut Planner::default(), &[]);
-        assert_eq!(plan.passes, [Pass { layer: None, turned: false, draw: None }]);
+        assert_eq!(plan.passes, [Pass { layer: None, area: Rect::of_size(AREA), turned: false, draws: Vec::new() }]);
+    }
+
+    fn rect(x: u32, y: u32, w: u32, h: u32) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    #[test]
+    fn each_part_draws_what_touches_it_in_order() {
+        let shapes = [bitmap(1, (8, 8))];
+        let scene = |clip: Rect| Scene { shapes: &shapes, origin: (clip.x as f32, clip.y as f32), clip };
+        let scenes = [scene(rect(0, 0, 40, 40)), scene(rect(80, 80, 20, 20)), scene(rect(20, 20, 40, 40)), scene(rect(0, 90, 5, 5))];
+        let parts = [rect(10, 10, 20, 20), rect(50, 50, 40, 40), rect(60, 0, 5, 5)];
+        let plan = Planner::default().plan(&scenes, &parts, AREA, false);
+
+        // The last scene touches no part, and the others are only prepared once.
+        assert_eq!(plan.shapes.iter().map(|shape| shape.local[0] + 0.0).collect::<Vec<_>>(), [0.0, 80.0, 20.0]);
+        let draw = |first, scissor| PassShapes { first, count: 1, scissor };
+        let pass = |area, draws| Pass { layer: None, area, turned: false, draws };
+        assert_eq!(
+            plan.passes,
+            [
+                pass(parts[0], vec![draw(0, rect(10, 10, 20, 20)), draw(2, rect(20, 20, 10, 10))]),
+                pass(parts[1], vec![draw(1, rect(80, 80, 10, 10)), draw(2, rect(50, 50, 10, 10))]),
+                pass(parts[2], vec![]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_turned_pictures_parts_and_scissors_are_turned() {
+        let shapes = [bitmap(1, (8, 8))];
+        let scene = Scene { shapes: &shapes, origin: (0.0, 0.0), clip: rect(0, 0, 10, 20) };
+        let plan = Planner::default().plan(&[scene], &[rect(5, 0, 30, 40)], AREA, true);
+        assert_eq!(plan.passes, [Pass { layer: None, area: rect(65, 60, 30, 40), turned: true, draws: vec![PassShapes { first: 0, count: 1, scissor: rect(90, 80, 5, 20) }] }]);
+    }
+
+    /// The same shapes can be in two scenes, so a layer is only for the scene it was planned for.
+    #[test]
+    fn scenes_dont_share_layers() {
+        let shapes = [group(Area { x: 0.0, y: 0.0, w: 20.0, h: 20.0 }, true, vec![bitmap(1, (20, 20))])];
+        let clip = Rect::of_size(AREA);
+        let scenes = [(5.0, 5.0), (50.0, 60.0)].map(|origin| Scene { shapes: &shapes, origin, clip });
+        let plan = Planner::default().plan(&scenes, &[clip, clip], AREA, false);
+        assert_eq!(plan.passes.iter().map(|pass| pass.layer).collect::<Vec<_>>(), [Some(1), Some(2), None, None]);
+        let images = |pass: &Pass| pass.draws.iter().map(|draw| plan.shapes[draw.first].image).collect::<Vec<_>>();
+        assert_eq!(images(&plan.passes[2]), [1, 2]);
+        assert_eq!(images(&plan.passes[3]), [1, 2]);
+        assert_eq!(plan.passes[0].area, rect(2, 2, 26, 26));
     }
 
     #[test]
     fn scissors_are_cut_to_the_target() {
-        assert_eq!(inside([-5, 10, 20, 200], AREA), Some([0, 10, 15, 90]));
+        assert_eq!(inside([-5, 10, 20, 200], AREA), Some(rect(0, 10, 15, 90)));
         assert_eq!(inside([100, 0, 10, 10], AREA), None);
         assert_eq!(inside([-10, 0, 10, 10], AREA), None);
         assert_eq!(inside([5, 5, 0, 5], AREA), None);

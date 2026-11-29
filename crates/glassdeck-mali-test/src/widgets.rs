@@ -37,6 +37,13 @@ impl<'a> Target<'a> {
         let image = Image::rgba8(memory.gpu_address(0), width, height, stride)?;
         Ok(Self { memory, image, stride })
     }
+
+    /// Without what's around them
+    pub fn pixels(&self) -> Vec<u32> {
+        let (width, height) = (self.image.width(), self.image.height());
+        let pixel = |x, y| self.memory.read_u32((y * self.stride + x * 4) as usize);
+        (0..height).flat_map(|y| (0..width).map(move |x| pixel(x, y))).collect()
+    }
 }
 
 /// How a picture differs from its reference, by each pixel's furthest channel

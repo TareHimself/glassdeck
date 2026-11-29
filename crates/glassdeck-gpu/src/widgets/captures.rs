@@ -14,7 +14,8 @@ use glassdeck_package::pack_folder;
 use glassdeck_widget::{Drawing, Drawn, Installed, Instance, LiveCache, load_font};
 use serde_json::{Value, json};
 
-use super::plan::Planner;
+use super::plan::{Planner, Scene};
+use super::rect::Rect;
 use super::scenes::{clear, difference, drawn_by_the_slang_shader, files, picture, read_framebuffer, scenes};
 use super::*;
 use crate::offscreen::Offscreen;
@@ -25,6 +26,14 @@ const ORIGIN: (u32, u32) = (9, 6);
 
 /// Area, origin, turned and shapes
 type Capture = ((u32, u32), (f32, f32), bool, Vec<Shape>);
+
+/// Size, turned, and captures from the bottom one to the top, each with where its top left goes
+type Stack = ((u32, u32), bool, Vec<(String, (u32, u32))>);
+
+fn stack() -> Stack {
+    let captures = [("weather", (10, 10)), ("now-playing", (180, 120)), ("cpu-meter", (30, 170)), ("clock", (250, 40)), ("groups", (300, 200)), ("pomodoro", (120, 60))];
+    ((640, 400), true, captures.map(|(name, at)| (name.to_owned(), at)).to_vec())
+}
 
 struct Module {
     name: &'static str,
@@ -146,6 +155,57 @@ fn drawn_by_the_painter((area, origin, turned, shapes): &Capture) -> Vec<u8> {
     read_framebuffer(gl, offscreen.framebuffer(), *area)
 }
 
+fn read_stack() -> (Stack, Vec<u8>) {
+    let stack = std::fs::read(path("stack", "msgpack")).unwrap();
+    let stack = rmpv::decode::read_value(&mut &stack[..]).unwrap();
+    (rmpv::ext::from_value(stack).unwrap(), std::fs::read(path("stack", "rgba")).unwrap())
+}
+
+/// A stack's captures, from the bottom one to the top, and where each goes
+fn stacked((_, _, captures): &Stack) -> Vec<(Rect, Vec<Shape>)> {
+    let place = |(name, (x, y)): &(String, (u32, u32))| {
+        let (((w, h), (left, top), _, shapes), _) = read(name);
+        (Rect { x: *x, y: *y, w: w - 2 * left as u32, h: h - 2 * top as u32 }, shapes)
+    };
+    captures.iter().map(place).collect()
+}
+
+fn stack_drawn_by_the_painter(stack: &Stack) -> Vec<u8> {
+    let &(size, turned, _) = stack;
+    let offscreen = Offscreen::new(size).unwrap();
+    let gl = &offscreen.gl;
+    clear(gl, offscreen.framebuffer());
+    let mut painter = ShapePainter::new(gl).unwrap();
+    for (at, shapes) in &stacked(stack) {
+        let Rect { x, y, w, h } = if turned { at.turned(size) } else { *at };
+        let clip = Some([x, y, w, h].map(|side| side as i32));
+        let target = Target { framebuffer: Some(offscreen.framebuffer()), viewport: [0, 0, size.0 as i32, size.1 as i32], clip, area: size, turned };
+        painter.draw(gl, shapes, (at.x as f32, at.y as f32), &target).unwrap();
+    }
+    read_framebuffer(gl, offscreen.framebuffer(), size)
+}
+
+/// Uses the captures as they're kept, so they don't have to be captured again.
+#[test]
+#[ignore = "writes testdata/captures/stack.*"]
+fn write_the_stack() {
+    let mut bytes = Vec::new();
+    rmpv::encode::write_value(&mut bytes, &rmpv::ext::to_value(stack()).unwrap()).unwrap();
+    std::fs::write(path("stack", "msgpack"), bytes).unwrap();
+    std::fs::write(path("stack", "rgba"), stack_drawn_by_the_painter(&stack())).unwrap();
+}
+
+#[test]
+fn the_stack_is_up_to_date_and_overlaps() {
+    let (kept, reference) = read_stack();
+    assert_eq!(kept, stack());
+    let (wrong, furthest) = difference(&stack_drawn_by_the_painter(&kept), &reference, 1);
+    assert_eq!(wrong, 0, "the GL painter is out by {furthest}");
+    let widgets = stacked(&kept);
+    let covered = |(i, (at, _)): (usize, &(Rect, Vec<Shape>))| widgets[i + 1..].iter().any(|(above, _)| above.intersection(*at).is_some());
+    assert_eq!(widgets.iter().enumerate().filter(|&widget| covered(widget)).count(), widgets.len() - 1);
+}
+
 #[test]
 #[ignore = "writes testdata/captures, and the clocks' times change"]
 fn write_the_captures() {
@@ -194,7 +254,8 @@ fn both_painters_draw_the_captures() {
 
         let mut planner = Planner::default();
         let atlas = planner.atlas_size();
-        let plan = planner.plan(shapes, *origin, *area, *turned);
+        let all = Rect::of_size(*area);
+        let plan = planner.plan(&[Scene { shapes, origin: *origin, clip: all }], &[all], *area, *turned);
         let ours = drawn_by_the_slang_shader(&files(&plan, atlas, &reference));
         let (wrong, furthest) = difference(&ours, &reference, 1);
         println!("{name}: {} shapes, {} passes, {} images, at most {furthest} out", plan.shapes.len(), plan.passes.len(), plan.images.len());

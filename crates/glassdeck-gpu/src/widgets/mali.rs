@@ -9,9 +9,9 @@ use glassdeck_mali::pipeline::Blending;
 use glassdeck_mali::program::Program;
 use glassdeck_mali::texture::{self, Tables, TextureWords};
 use glassdeck_mali::{Frame, Kbase, Memory, Work};
-use glassdeck_widget::Shape;
 
-use super::plan::{self, Destination, PassShapes, Plan, Planner, Upload};
+use super::plan::{self, Destination, PassShapes, Plan, Planner, Scene, Upload};
+use super::rect::Rect;
 use crate::gpu_shape::{GpuShape, WidgetRoot};
 
 const PAGE: usize = 4096;
@@ -19,7 +19,7 @@ const ROW_ALIGN: u32 = 64;
 const SHAPE_WORDS: usize = size_of::<GpuShape>() / 4;
 const ROOT_WORDS: usize = size_of::<WidgetRoot>() / 4;
 const VERTICES: usize = 6;
-/// More of a frame than a pass's descriptors take
+/// More of a frame than a pass's descriptors take, or one of its draws'
 const PASS_BYTES: usize = 4096;
 /// As much of a frame as a texture's descriptors take, with their alignment
 const TEXTURE_BYTES: usize = 128;
@@ -54,6 +54,11 @@ impl<'a> Texture<'a> {
         }
         Ok(())
     }
+}
+
+fn area_of(image: &Image, Rect { x, y, w, h }: Rect) -> Result<Area> {
+    ensure!(w > 0 && h > 0, "there's nothing in a {w}x{h} area");
+    Area::new(image, [x, y], [x + w - 1, y + h - 1])
 }
 
 /// Draws widget scenes with our own driver.
@@ -94,16 +99,16 @@ impl<'a> MaliPainter<'a> {
         })
     }
 
-    /// Records `shapes`, with their own pixels starting at `origin`, as jobs that clear all of `target`
-    /// and draw them. They're atoms from `first_atom` on, and each needs the one before. After an
-    /// error, make a new painter: this one may not have what its planner thinks it has.
+    /// Records redrawing `parts` of `target`, as `Planner::plan` plans it, as jobs. They're atoms from
+    /// `first_atom` on, and each needs the one before. There are none for no parts. After an error,
+    /// make a new painter: this one may not have what its planner thinks it has.
     ///
     /// # Safety
     /// This writes memory that the jobs from its last call use, so they must all have finished. Until
     /// the new ones have too, this painter and `target`'s memory must be kept and left alone.
-    pub unsafe fn record(&mut self, shapes: &[Shape], origin: (f32, f32), turned: bool, target: &Image, first_atom: u8) -> Result<Vec<Work>> {
+    pub unsafe fn record(&mut self, scenes: &[Scene], parts: &[Rect], turned: bool, target: &Image, first_atom: u8) -> Result<Vec<Work>> {
         let area = (target.width(), target.height());
-        let plan = self.planner.plan(shapes, origin, area, turned);
+        let plan = self.planner.plan(scenes, parts, area, turned);
         self.make_room(&plan)?;
         self.upload(&plan)?;
         self.write_shapes(&plan);
@@ -115,21 +120,19 @@ impl<'a> MaliPainter<'a> {
                 Some(index) => self.image(&plan, index)?,
                 None => *target,
             };
-            let root = pass.draw.map(|draw| self.root(&plan, pass, draw));
-            let draw = match (&pass.draw, &root) {
-                (Some(shapes), Some(root)) => {
-                    let [x, y, width, height] = shapes.scissor;
-                    Some(Draw {
-                        scissor: Area::new(&image, [x, y], [x + width - 1, y + height - 1])?,
-                        blending: Blending::Premultiplied,
-                        tables: Some(tables),
-                        root,
-                        vertices: u32::try_from(shapes.count * VERTICES)?,
-                    })
-                }
-                _ => None,
+            let roots: Vec<_> = pass.draws.iter().map(|&draw| self.root(&plan, pass, draw)).collect();
+            let draw = |(shapes, root): (&PassShapes, _)| {
+                Ok(Draw {
+                    scissor: area_of(&image, shapes.scissor)?,
+                    blending: Blending::Premultiplied,
+                    tables: Some(tables),
+                    root,
+                    vertices: u32::try_from(shapes.count * VERTICES)?,
+                })
             };
-            let recorded = self.recorder.record(&mut self.frame, &Pass { image, area: Area::all(&image), background: TRANSPARENT, draws: draw.as_slice() })?;
+            let draws: Vec<Draw> = pass.draws.iter().zip(roots.iter().map(|root| &root[..])).map(draw).collect::<Result<_>>()?;
+            let area = area_of(&image, pass.area)?;
+            let recorded = self.recorder.record(&mut self.frame, &Pass { image, area, background: TRANSPARENT, draws: &draws })?;
             let atom = u8::try_from(work.len()).ok().and_then(|used| first_atom.checked_add(used));
             let atom = atom.filter(|&atom| atom < u8::MAX).context("the scene has too many passes for the atoms left")?;
             work.extend(recorded.work(atom));
@@ -161,8 +164,11 @@ impl<'a> MaliPainter<'a> {
             self.shapes = self.gpu.alloc(bytes / PAGE)?;
             self.shapes_bytes = bytes;
         }
-        let vertices = plan.shapes.len() * VERTICES * self.recorder.vertex_bytes() as usize;
-        let frame = PAGE + plan.passes.len() * PASS_BYTES + plan.images.len() * TEXTURE_BYTES + vertices;
+        // A scene can be drawn in several parts, with vertices of its own in each
+        let draws = plan.passes.iter().flat_map(|pass| &pass.draws);
+        let drawn: usize = draws.clone().map(|draw| draw.count).sum();
+        let vertices = drawn * VERTICES * self.recorder.vertex_bytes() as usize;
+        let frame = PAGE + (plan.passes.len() + draws.count()) * PASS_BYTES + plan.images.len() * TEXTURE_BYTES + vertices;
         if frame > self.frame_bytes {
             let bytes = frame.next_power_of_two();
             self.frame = Frame::new(self.gpu, bytes / PAGE)?;

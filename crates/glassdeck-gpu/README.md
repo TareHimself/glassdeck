@@ -99,3 +99,16 @@ cargo test -p glassdeck-gpu --lib write_the_captures -- --ignored
 Every capture changes the times the clocks show. This also writes new pictures, so look at them first.
 
 `NAME.msgpack` is the area, the origin, whether it's turned, and the shapes, as `glassdeck-widget`'s `serde` feature writes them. `NAME.rgba` is the picture, as premultiplied RGBA8, first row first.
+
+`stack.msgpack` is a size, whether it's turned, and captures from the bottom one to the top, each with where its top left goes. They overlap, and `stack.rgba` is the GL painter's picture of them. To write it again from the kept captures, such as after capturing them again:
+
+```sh
+cargo test -p glassdeck-gpu --lib write_the_stack -- --ignored
+```
+
+### Redrawing what changes
+
+`Screen` keeps each widget on its own layer, and they can overlap. It also keeps which parts of each display buffer are out of date. `Planner` plans a pass for each of those parts. The pass clears it, then draws every widget that touches it, from the bottom layer to the top. The GPU doesn't write anything outside a pass's area, so the old pixels there never have to be loaded.
+
+- On the PC, the tests make random changes with overlapping widgets, and check that each buffer matches a full redraw after every update, even when it missed some.
+- On the keyboard, `glassdeck-mali-test` does the same with changes to the captures, and the pixels have to match exactly.

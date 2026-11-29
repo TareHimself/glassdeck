@@ -11,7 +11,8 @@ use super::tests::{SIZE, color, commands, gradients, groups, paths, shadows};
 use super::*;
 use crate::gpu_shape::GpuShape;
 use crate::offscreen::Offscreen;
-use super::plan::{Destination, Image, Plan, Planner};
+use super::plan::{self, Destination, Image, Plan, Planner};
+use super::rect::Rect;
 
 const SMALL: (u32, u32) = (160, 120);
 /// Textures the desktop shader can read, from unit 2.
@@ -206,8 +207,9 @@ pub(super) fn files(plan: &Plan, atlas: (u32, u32), reference: &[u8]) -> Files {
         .passes
         .iter()
         .map(|pass| {
-            let draw = pass.draw.unwrap();
-            json!({ "target": pass.layer, "scissor": draw.scissor, "turned": pass.turned, "first_shape": draw.first, "shapes": draw.count })
+            let [draw] = pass.draws[..] else { panic!("the files only have passes with one draw") };
+            let Rect { x, y, w, h } = draw.scissor;
+            json!({ "target": pass.layer, "scissor": [x, y, w, h], "turned": pass.turned, "first_shape": draw.first, "shapes": draw.count })
         })
         .collect();
     let json = json!({
@@ -268,7 +270,9 @@ fn export(scene: &Scene) -> Files {
     painter.draw(gl, &scene.shapes, (0.0, 0.0), &target).unwrap();
     let reference = read_framebuffer(gl, offscreen.framebuffer(), scene.area);
 
-    let plan = Planner::with_colour_atlas(scene.atlas).plan(&scene.shapes, (0.0, 0.0), scene.area, scene.turned);
+    let all = Rect::of_size(scene.area);
+    let shapes = plan::Scene { shapes: &scene.shapes, origin: (0.0, 0.0), clip: all };
+    let plan = Planner::with_colour_atlas(scene.atlas).plan(&[shapes], &[all], scene.area, scene.turned);
     files(&plan, scene.atlas, &reference)
 }
 
