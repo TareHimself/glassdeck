@@ -20,7 +20,7 @@ use crate::abi::{
 use crate::fence::Fence;
 use crate::props::{GpuProps, MALI_G52_R1};
 
-const DEVICE: &str = "/dev/mali0";
+pub(crate) const DEVICE: &str = "/dev/mali0";
 /// What PanVK aligns shaders to.
 const CODE_ALIGN: usize = 128;
 

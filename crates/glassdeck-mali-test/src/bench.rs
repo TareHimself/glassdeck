@@ -9,24 +9,32 @@ use glassdeck_gpu::gpu::Gpu;
 use glassdeck_gpu::live::{ARMS, OURS, Wanted};
 use glassdeck_package::Package;
 
-use crate::canvases::FOLDER;
 use crate::takeover::{BUFFERS, FRAME_SECONDS, START, open};
 
 /// Not timed: the first frames compile shaders and fill caches.
 const WARM_UP: usize = 3;
 const TIMED: usize = 9;
 
-pub fn run() -> Result<()> {
+pub fn run(folder: &Path) -> Result<()> {
     let gpu = Gpu::open()?;
-    let entries = std::fs::read_dir(FOLDER).with_context(|| format!("reading {FOLDER}"))?;
-    let mut decks: Vec<PathBuf> = entries.map(|entry| Ok(entry?.path())).collect::<Result<_>>()?;
-    decks.retain(|path| path.extension().is_some_and(|extension| extension == "deck"));
-    decks.sort();
-    ensure!(!decks.is_empty(), "there are no canvases in {FOLDER}");
-    for deck in decks {
+    for deck in decks(folder)? {
         bench(&gpu, &deck).with_context(|| format!("timing {}", deck.display()))?;
     }
     Ok(())
+}
+
+pub fn decks(folder: &Path) -> Result<Vec<PathBuf>> {
+    let entries = std::fs::read_dir(folder).with_context(|| format!("reading {}", folder.display()))?;
+    let mut decks: Vec<PathBuf> = entries.map(|entry| Ok(entry?.path())).collect::<Result<_>>()?;
+    decks.retain(|path| path.extension().is_some_and(|extension| extension == "deck"));
+    decks.sort();
+    ensure!(!decks.is_empty(), "there are no canvases in {}", folder.display());
+    Ok(decks)
+}
+
+pub fn middle<T: Ord + Copy>(mut values: Vec<T>) -> Option<T> {
+    values.sort();
+    values.get(values.len() / 2).copied()
 }
 
 fn bench(gpu: &Gpu, deck: &Path) -> Result<()> {

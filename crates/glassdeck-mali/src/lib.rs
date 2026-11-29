@@ -1,6 +1,7 @@
 //! Our own driver for the keyboard's Mali-G52, through ARM's kernel driver (kbase).
 
 pub mod abi;
+pub mod counters;
 pub mod draw;
 pub mod framebuffer;
 pub mod half;
@@ -15,6 +16,8 @@ pub mod tiler;
 pub mod v7;
 
 #[cfg(target_os = "linux")]
+mod counter_reader;
+#[cfg(target_os = "linux")]
 mod fence;
 #[cfg(target_os = "linux")]
 mod frame;
@@ -23,6 +26,8 @@ mod kbase;
 #[cfg(target_os = "linux")]
 pub mod pass;
 
+#[cfg(target_os = "linux")]
+pub use counter_reader::CounterReader;
 #[cfg(target_os = "linux")]
 pub use fence::{Fence, FenceState};
 #[cfg(target_os = "linux")]

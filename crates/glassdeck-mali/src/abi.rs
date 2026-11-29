@@ -209,10 +209,102 @@ pub struct Event {
     pub udata: [u64; 2],
 }
 
+/// `prfcnt_request_item`, whose last 24 bytes depend on `kind`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CounterRequest {
+    kind: u16,
+    version: u16,
+    padding: [u8; 4],
+    /// The mode, the scope, or the block's type
+    choice: u8,
+    /// The block's set of counters: 0 is the primary set, the only one kbase allows by default
+    set: u8,
+    padding_2: [u8; 6],
+    /// The block's counters, one bit each. The other requests leave it at 0.
+    mask: [u64; 2],
+}
+
+impl CounterRequest {
+    const fn new(kind: u16, choice: u8, mask: [u64; 2]) -> Self {
+        Self { kind, version: 0, padding: [0; 4], choice, set: 0, padding_2: [0; 6], mask }
+    }
+
+    /// `PRFCNT_MODE_MANUAL`: kbase only samples when it's asked to.
+    pub const fn manual() -> Self {
+        Self::new(0x1000, 0, [0; 2])
+    }
+
+    /// `PRFCNT_SCOPE_GLOBAL`
+    pub const fn whole_gpu() -> Self {
+        Self::new(0x1002, 0, [0; 2])
+    }
+
+    /// Every counter in a type of block.
+    pub const fn all_of(block: u8) -> Self {
+        Self::new(0x1001, block, [u64::MAX; 2])
+    }
+
+    pub const fn end() -> Self {
+        Self::new(0, 0, [0; 2])
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CounterSetupIn {
+    pub count: u32,
+    pub size: u32,
+    /// Where the `CounterRequest`s are
+    pub requests: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CounterSetupOut {
+    pub item_bytes: u32,
+    pub buffer_bytes: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union CounterSetup {
+    pub input: CounterSetupIn,
+    pub output: CounterSetupOut,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CounterCommand {
+    command: u16,
+    padding: [u16; 3],
+    user_data: u64,
+}
+
+impl CounterCommand {
+    pub const fn new(command: u16) -> Self {
+        Self { command, padding: [0; 3], user_data: 0 }
+    }
+}
+
+pub const COUNTER_START: u16 = 1;
+/// `PRFCNT_CONTROL_CMD_SAMPLE_SYNC`
+pub const COUNTER_SAMPLE: u16 = 3;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CounterSample {
+    pub sequence: u64,
+    /// Where its items start in the mapped buffer
+    pub offset: u64,
+}
+
 const WRITE: u32 = 1;
+const READ: u32 = 2;
 const READ_WRITE: u32 = 3;
 
 const KBASE: u8 = 0x80;
+const COUNTERS: u8 = 0xbf;
 const SYNC_FILE: u8 = b'>';
 
 const fn opcode<T>(direction: u32, group: u8, number: u32) -> u32 {
@@ -227,6 +319,10 @@ pub const MEM_ALLOC: u32 = opcode::<MemAlloc>(READ_WRITE, KBASE, 5);
 pub const MEM_IMPORT: u32 = opcode::<MemImport>(READ_WRITE, KBASE, 22);
 pub const STICKY_RESOURCE_MAP: u32 = opcode::<StickyResources>(WRITE, KBASE, 29);
 pub const STICKY_RESOURCE_UNMAP: u32 = opcode::<StickyResources>(WRITE, KBASE, 30);
+pub const COUNTER_SETUP: u32 = opcode::<CounterSetup>(READ_WRITE, KBASE, 57);
+pub const COUNTER_COMMAND: u32 = opcode::<CounterCommand>(WRITE, COUNTERS, 0);
+pub const COUNTER_GET: u32 = opcode::<CounterSample>(READ, COUNTERS, 1);
+pub const COUNTER_PUT: u32 = opcode::<CounterSample>(WRITE, COUNTERS, 0x10);
 pub const SYNC_FILE_INFO: u32 = opcode::<SyncFileInfo>(READ_WRITE, SYNC_FILE, 4);
 
 #[cfg(test)]
@@ -244,6 +340,16 @@ mod tests {
             [MEM_IMPORT, STICKY_RESOURCE_MAP, STICKY_RESOURCE_UNMAP],
             [0xc018_8016, 0x4010_801d, 0x4010_801e]
         );
+        assert_eq!(
+            [COUNTER_SETUP, COUNTER_COMMAND, COUNTER_GET, COUNTER_PUT],
+            [0xc010_8039, 0x4010_bf00, 0x8010_bf01, 0x4010_bf10]
+        );
+        assert_eq!(size_of::<CounterRequest>(), 32);
+        assert_eq!(
+            [offset_of!(CounterRequest, choice), offset_of!(CounterRequest, set), offset_of!(CounterRequest, mask)],
+            [8, 9, 16]
+        );
+        assert_eq!([offset_of!(CounterCommand, command), offset_of!(CounterCommand, user_data)], [0, 8]);
         assert_eq!(size_of::<MemImportIn>(), size_of::<MemImportOut>());
         assert_eq!([offset_of!(MemImportIn, phandle), offset_of!(MemImportIn, kind)], [8, 16]);
         assert_eq!(size_of::<Atom>(), 64);
