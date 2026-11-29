@@ -3,8 +3,10 @@ use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -33,6 +35,7 @@ use super::mpp::{Color, Encoding, Range};
 use super::scanout::{Effect, Event, Scanout, Update, step};
 use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
+use crate::screenshot;
 use crate::widgets::Change;
 use crate::widgets::flat::Flat;
 use glassdeck_gpu::widgets::rect::Rect;
@@ -137,6 +140,19 @@ impl KeyLayer {
             stale.push(region);
         }
         Ok(())
+    }
+
+    /// What's on screen, the right way up. Nothing draws into that buffer until it's off screen.
+    fn on_screen(&mut self) -> Vec<u32> {
+        let width = self.width as usize;
+        let surface = &mut self.buffers[self.front];
+        let stride = surface.stride;
+        let rows = self.mirror.len() / width;
+        let mut pixels: Vec<u32> = surface.pixels.words().chunks(stride).take(rows).flat_map(|row| &row[..width]).copied().collect();
+        if self.turned {
+            pixels.reverse();
+        }
+        pixels
     }
 
     /// Brings the back buffer up to date and returns its framebuffer, to be committed.
@@ -453,6 +469,27 @@ impl Compositor {
             self.applied_color = Some(color);
         }
         Ok(request)
+    }
+
+    /// Saves what's on the key layer, if a screenshot was asked for. The background is on another plane,
+    /// so it isn't in it.
+    pub fn answer_screenshot(&mut self) {
+        match screenshot::take_request(Path::new(screenshot::REQUEST)) {
+            Ok(false) => return,
+            Ok(true) => {}
+            Err(e) => return eprintln!("error: not taking a screenshot: {e:#}"),
+        }
+        let (size, pixels) = (self.size, self.keys.on_screen());
+        // Making a PNG takes longer than a frame.
+        let saving = thread::Builder::new().name("screenshot".into()).spawn(move || {
+            match screenshot::save(size, &pixels, Path::new(screenshot::PICTURE)) {
+                Ok(()) => println!("Screenshot saved as {}", screenshot::PICTURE),
+                Err(e) => eprintln!("error: saving a screenshot: {e:#}"),
+            }
+        });
+        if let Err(e) = saving {
+            eprintln!("error: saving a screenshot: {e}");
+        }
     }
 
     /// Lets a renderer on the keyboard hand over scanout buffers from another thread.

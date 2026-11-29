@@ -7,7 +7,7 @@ use anyhow::Result;
 use clap::Subcommand;
 use glassdeck_setup::Note;
 use glassdeck_setup::bridge::{
-    self, Bridge, MALI_TEST_REPORT, OnKeyboard, PROBE_REPORT, Package, Report,
+    self, Bridge, MALI_TEST_REPORT, OnKeyboard, PROBE_REPORT, Package, Report, SCREENSHOT,
 };
 use glassdeck_setup::setup::{self, Ended, Packages};
 
@@ -15,6 +15,7 @@ use crate::printer::Printer;
 
 const PROBE_PACKAGE: &str = "target/packages/glassdeck-probe.ipk";
 const MALI_TEST_PACKAGE: &str = "target/packages/glassdeck-mali-test.ipk";
+const SCREENSHOT_PACKAGE: &str = "target/packages/glassdeck-screenshot.ipk";
 const BACKUP_PACKAGE: &str = "target/packages/glassdeck-backup.ipk";
 
 #[derive(Subcommand)]
@@ -43,6 +44,14 @@ pub enum KeyboardCommand {
         package: PathBuf,
         /// Must not exist yet
         #[arg(long, default_value = MALI_TEST_REPORT)]
+        out: PathBuf,
+    },
+    /// Save the widgets and key labels on screen as a PNG. The background isn't in it: it's transparent
+    Screenshot {
+        #[arg(long, default_value = SCREENSHOT_PACKAGE)]
+        package: PathBuf,
+        /// Must not exist yet
+        #[arg(long, default_value = SCREENSHOT)]
         out: PathBuf,
     },
     /// Install glassdeck-backup, wait for it, then download every piece into a new folder and
@@ -96,6 +105,10 @@ pub fn run(command: KeyboardCommand) -> Result<()> {
         KeyboardCommand::MaliTest { package, out } => {
             let package = Package::read(&package)?;
             bridge::report(&mut Bridge::open()?, &package, Report::MaliTest, &out, notes)?;
+        }
+        KeyboardCommand::Screenshot { package, out } => {
+            let package = Package::read(&package)?;
+            bridge::report(&mut Bridge::open()?, &package, Report::Screenshot, &out, notes)?;
         }
         KeyboardCommand::Backup { dir, package } => {
             let package = Package::read(&package)?;

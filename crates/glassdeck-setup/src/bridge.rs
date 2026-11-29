@@ -43,6 +43,8 @@ const GET_FREE_SPACE: u8 = 104;
 const HOME: &str = "/home/root";
 pub const PROBE_REPORT: &str = "glassdeck-probe.txt";
 pub const MALI_TEST_REPORT: &str = "glassdeck-mali-test.txt";
+/// What glassdeck-receiver's `screenshot::PICTURE` is called
+pub const SCREENSHOT: &str = "glassdeck-screenshot.png";
 const BACKUP_DIR: &str = "/home/root/glassdeck-backup";
 const BACKUP_DONE: &str = "DONE";
 const BACKUP_RESULTS: &str = "RESULTS";
@@ -404,6 +406,8 @@ pub fn install(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> Result<
 pub enum Report {
     Probe,
     MaliTest,
+    /// The receiver's picture of its widgets and key labels
+    Screenshot,
 }
 
 impl Report {
@@ -411,6 +415,7 @@ impl Report {
         match self {
             Self::Probe => PROBE_REPORT,
             Self::MaliTest => MALI_TEST_REPORT,
+            Self::Screenshot => SCREENSHOT,
         }
     }
 }
@@ -438,6 +443,10 @@ pub fn report(
     fs::File::create_new(out)
         .and_then(|mut f| f.write_all(&data))
         .with_context(|| format!("writing {}", out.display()))?;
+    if report == Report::Screenshot {
+        // It can show private things, such as what's playing.
+        delete_if_present(bridge, HOME, file, &format!("delete {file}"))?;
+    }
     said(
         notes,
         format!(

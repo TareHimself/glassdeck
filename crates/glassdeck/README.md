@@ -30,6 +30,7 @@ These don't go through glassdeckd. They're for getting onto a stock keyboard and
 | `keyboard install <file.ipk>` | Uploads one `.ipk` to `/home/root`, where the stock system installs it as root, and waits for it to be picked up |
 | `keyboard probe` | Installs `target/packages/glassdeck-probe.ipk` and saves its report as `glassdeck-probe.txt` |
 | `keyboard mali-test` | Installs `target/packages/glassdeck-mali-test.ipk`, which checks our GPU driver off-screen, and saves its report as `glassdeck-mali-test.txt` |
+| `keyboard screenshot` | Installs `target/packages/glassdeck-screenshot.ipk`, which has the receiver save its widgets and key labels, and saves them as `glassdeck-screenshot.png`. The background is transparent. It's deleted from the keyboard afterwards |
 | `keyboard backup <dir>` | Installs `glassdeck-backup.ipk`, waits for it, downloads every piece into a new folder and checks each partition against its SHA-256 |
 
 `keyboard` only uploads checked `.ipk` files, reads only its own reports and logs, and deletes only the last probe and GPU test reports and the backup's `DONE` marker.

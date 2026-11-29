@@ -7,6 +7,9 @@ mod playout;
 mod presentation;
 mod put;
 mod screen;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod screenshot;
 mod stats;
 #[cfg(any(target_os = "linux", test))]
 mod trial;
@@ -391,6 +394,7 @@ fn compose_loop(mailbox: &Mailbox, changes: &Changes, mut compositor: Compositor
         }
 
         if stats_since.elapsed() >= STATS_INTERVAL {
+            compositor.answer_screenshot();
             if let Some(summary) = stats.summary(stats_since.elapsed().as_secs_f64()) {
                 println!("recv: {summary}");
                 compositor.set_status(&summary);

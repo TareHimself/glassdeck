@@ -1,0 +1,19 @@
+#!/bin/sh
+# Asks the receiver for a screenshot. It looks for this file every second, deletes it, and then saves
+# /home/root/glassdeck-screenshot.png. Always exits 0 so opkg never records a failed install.
+REQUEST=/run/glassdeck-screenshot
+RECEIVER=/usr/lib/glassdeck/glassdeck-receiver
+LOG=/home/root/glassdeck/launch.log
+log() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') screenshot: $*" >> "$LOG"
+}
+
+# One that can't answer would leave the request there for a later one to find.
+if ! grep -q "$REQUEST" "$RECEIVER"; then
+    log "the installed receiver can't take screenshots"
+elif ! pidof glassdeck-receiver >/dev/null 2>&1; then
+    log "the receiver isn't running"
+elif ! : > "$REQUEST"; then
+    log "couldn't ask the receiver"
+fi
+exit 0
