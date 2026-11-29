@@ -23,7 +23,7 @@ Run it from the repo root, after building the [native modules](../README.md#buil
 | `build-shaders.sh` | Runs `glassdeck-shaderc` on each SPIR-V pair, in the container |
 | `pin-bifrost-textures.patch` | Keeps a texture read where it's safe, [below](#the-mesa-patches) |
 | `fuse-bifrost-shifts.patch`, `schedule-bifrost-long-chains.patch` | Make faster code, also below |
-| `pair-bifrost-instructions.patch` | The same. Its pictures **haven't been compared on the keyboard yet** |
+| `pair-bifrost-instructions.patch` | The same |
 | `unused-unix-headers.patch` | Removes two unused includes that Windows doesn't have |
 | `silopkg.py` | Builds the tool for Windows, [below](#the-windows-build) |
 | `LICENSE.mesa` | Mesa's MIT notice |
@@ -94,7 +94,9 @@ The other 7 changed by 0.8 ms or less, which could be noise. Gradient's main fun
 
 To check it, a script followed every value through the final code, with Bifrost's delay before a register write can be read. All 113 stages of the canvases and probes calculate the same things with and without it, and stay within the register limits. It caught all 2,940 operands we broke on purpose. It only checks those shaders, not the widgets' or the images', and can't check anything Bifrost does differently from those rules.
 
-**Report 44 timed and counted it, but didn't compare pictures.** These are core cycles for a frame, in millions, with the live widgets' taken out. "Before" has the square root patch below, but for these, it gives the same code as without it. Pairing alone also gives exactly the code that was tested:
+**Its pictures are exactly the same on the keyboard.** In report 45, all 12 canvases matched the compiler without it in every pixel of every frame, upright and turned, with recorded inputs. That's 1 frame each, or 10 for flow and liquid-metal. Only chrome-silk and liquid-metal were over the limit against the PC, as before. Of the 120 lines comparing ours, ARM's and the PC's pictures, 117 match report 41's. The other 3 are sky-now's, whose inputs were recorded at another time of day.
+
+Report 44 timed and counted it. These are core cycles for a frame, in millions, with the live widgets' taken out. "Before" has the square root patch below, but for these, it gives the same code as without it. Pairing alone also gives exactly the code that was tested:
 
 | Canvas | Before | With pairing | ARM's |
 |---|---|---|---|
@@ -123,7 +125,7 @@ For straight-line multiply-adds, these are core cycles for each instruction the 
 | 6,480 | 1.57 | 1.58 |
 | 9,552 | 1.51 | 1.51 |
 
-**A canvas can keep a loop with `[loop]`, or ask Mesa to unroll one with `[unroll]`.** Other loops still follow Mesa's rules. With `[loop]`, aurora's main code goes from 4,896 bytes to 2,176. It issues 12% more instructions but takes 15% fewer cycles (14.1 million instead of 16.5, where ARM's takes 13.3). Its median frame went from 26.8 ms to 23.7 ms, where ARM's took 21.8 to 21.9 ms. **Don't keep every loop.** With `[loop]`, lava-lamp loses its pilot and works out 21 sines for each pixel instead of none. Time both.
+**A canvas can keep a loop with `[loop]`, or ask Mesa to unroll one with `[unroll]`.** Other loops still follow Mesa's rules. With `[loop]`, aurora's main code goes from 4,896 bytes to 2,176. It issues 12% more instructions but takes 15% fewer cycles (14.1 million instead of 16.5, where ARM's takes 13.3). Its median frame went from 26.8 ms to 23.7 ms, where ARM's took 21.8 to 21.9 ms. In report 45, no pixel was more than 1 level from the unrolled one's or from ARM's. `canvases/aurora` doesn't use `[loop]` yet. **Don't keep every loop.** With `[loop]`, lava-lamp loses its pilot and works out 21 sines for each pixel instead of none. Time both.
 
 These are each pixel's tuples, with pilots, before and after the first two patches:
 
