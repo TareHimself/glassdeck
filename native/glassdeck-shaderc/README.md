@@ -23,6 +23,7 @@ Run it from the repo root, after building the [native modules](../README.md#buil
 | `build-shaders.sh` | Runs `glassdeck-shaderc` on each SPIR-V pair, in the container |
 | `pin-bifrost-textures.patch` | Keeps a texture read where it's safe, [below](#the-mesa-patches) |
 | `fuse-bifrost-shifts.patch`, `schedule-bifrost-long-chains.patch` | Make faster code, also below |
+| `shorten-bifrost-square-roots.patch`, `pair-bifrost-instructions.patch` | The same, but **not tested on the keyboard yet** |
 | `unused-unix-headers.patch` | Removes two unused includes that Windows doesn't have |
 | `silopkg.py` | Builds the tool for Windows, [below](#the-windows-build) |
 | `LICENSE.mesa` | Mesa's MIT notice |
@@ -61,7 +62,7 @@ GCM doesn't check implicit-derivative samples once they're lowered either, and M
 
 ### Faster code
 
-Neither patch is meant to change what's calculated:
+Neither of these is meant to change what's calculated:
 
 - **`fuse-bifrost-shifts.patch`:** Bifrost's bitwise instructions also shift their first source, but Mesa only uses that for kraid, its newer compiler. So `v ^= v >> 16`, which `random` does three times, took two instructions each time. Now an `and`, `or` or `xor` includes a constant 32-bit shift that nothing else uses.
 - **`schedule-bifrost-long-chains.patch`:** each tuple has two slots, which Mesa filled by a few rules and then by position. Now the longest chain of instructions still to be scheduled counts too. Mesa's checks on what can go together are the same.
@@ -87,7 +88,16 @@ With both patches, the full test passes and fails the same checks as before, and
 
 The other 7 changed by 0.8 ms or less, which could be noise. Gradient's main function only went from 62 tuples to 61, and ARM's time also rose, from 4.1 ms, so its change is probably noise too. ARM's is still clearly faster on aurora, chrome-silk and tesseract. Chrome-silk works out 33 sines for each pixel, and ours took 15.4 ms for 32 of them where ARM's took 12.6 ms. That was right after a GPU hang, so it's rough. We haven't looked into why, or found why aurora and tesseract are slower.
 
-These are each pixel's tuples, with pilots, before and after both:
+#### Not tested on the keyboard yet
+
+`compiled/` hasn't been rebuilt with these, so `run.sh --check` will say it's different:
+
+- **`shorten-bifrost-square-roots.patch`:** Mesa works out `sqrt(x)` as `1 / (1 / sqrt(x))`, which takes two special instructions. For 32-bit floats, this uses `x * (1 / sqrt(x))`, which takes one. `FMA_RSCALE.left` treats a multiply by zero as its first value, so 0 and infinity should be right too. That's how Mesa describes it for Valhall, not Bifrost. **This changes how results are rounded,** so `glassdeck-mali-test --exact` compares them with the CPU's.
+- **`pair-bifrost-instructions.patch`:** a tuple can read three registers. Mesa also counted a value that `+ADD` gets straight from its own `*FMA`, and never let a pair read four even if one could come from the tuple before. So a multiply-add and an add often couldn't share a tuple. This isn't meant to change what's calculated. The sine probe goes from 268 tuples to 220, and chrome-silk's main function from 339 to 317.
+
+To check the pairing patch, a script followed every value through the final code, with Bifrost's delay before a register write can be read. All 87 stages of the canvases and probes calculate the same things with and without it, and stay within the register limits. It caught all 2,220 operands we broke on purpose. It only checks those shaders, not the widgets' or the images', and can't check anything Bifrost does differently from those rules.
+
+These are each pixel's tuples, with pilots, before and after the first two patches:
 
 | Function | Before | After |
 |---|---|---|

@@ -1,0 +1,169 @@
+Pair instructions that only seem to read too many registers.
+
+A tuple can read three registers. Mesa also counted a value +ADD gets straight from its own *FMA, and
+never let a pair read four registers even if one could come from the tuple before, so a multiply-add
+and an add often couldn't share a tuple. A tuple before that doesn't make such a value gets a move.
+
+--- a/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
++++ b/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
+@@ -1055,6 +1055,82 @@
+    return count;
+ }
+ 
++/* Whether +ADD gets this value straight from the tuple's *FMA, so it isn't a register read. It is
++ * one if *FMA reads the register's old value too. */
++
++static bool
++bi_is_direct(bi_instr *fma, bi_index read)
++{
++   if (fma->nr_dests == 0 || !bi_is_word_equiv(fma->dest[0], read))
++      return false;
++
++   bi_foreach_src(fma, s) {
++      if (bi_is_word_equiv(fma->src[s], read))
++         return false;
++   }
++
++   return true;
++}
++
++/* Whether everything in a tuple that reads this register could get it from the tuple before. */
++
++static bool
++bi_can_pass(bi_index read, bi_instr *fma, bi_instr *add)
++{
++   bi_instr *instrs[] = {fma, add};
++   for (unsigned i = 0; i < ARRAY_SIZE(instrs); ++i) {
++      if (!instrs[i])
++         continue;
++
++      bi_foreach_src(instrs[i], s) {
++         if (bi_is_word_equiv(instrs[i]->src[s], read) &&
++             (bi_is_staging_src(instrs[i], s) || !bi_reads_temps(instrs[i], s)))
++            return false;
++      }
++   }
++
++   return true;
++}
++
++/* Whether a fourth register read by this pair could come from the tuple before */
++
++static bool
++bi_can_pass_fourth(bi_instr *fma, struct bi_tuple_state *tuple)
++{
++   for (unsigned i = 0; i < tuple->reg.nr_reads; ++i) {
++      if (!bi_is_direct(fma, tuple->reg.reads[i]) &&
++          bi_can_pass(tuple->reg.reads[i], fma, tuple->add))
++         return true;
++   }
++
++   bi_foreach_src(fma, s) {
++      if (bi_tuple_is_new_src(fma, &tuple->reg, s) &&
++          bi_can_pass(fma->src[s], fma, tuple->add))
++         return true;
++   }
++
++   return false;
++}
++
++/* Whether this +ADD makes a value the next tuple reads, and can pass it on. Messages can't: they
++ * write straight to registers. */
++
++static bool
++bi_makes_next_read(bi_instr *add, struct bi_tuple_state *tuple)
++{
++   if (add->nr_dests == 0 || bi_must_message(add) ||
++       bi_get_opcode_props(add)->sr_write)
++      return false;
++
++   for (unsigned i = 0; i < tuple->nr_prev_reads; ++i) {
++      if (bi_is_word_equiv(add->dest[0], tuple->prev_reads[i]) &&
++          bi_can_pass(add->dest[0], tuple->prev->fma, tuple->prev->add))
++         return true;
++   }
++
++   return false;
++}
++
+ /* Test if an instruction requires a specific flush-to-zero mode. */
+ static enum bi_ftz_state
+ bi_instr_ftz(bi_context *ctx, bi_instr *I)
+@@ -1201,7 +1277,13 @@
+ 
+    unsigned total_srcs = tuple->reg.nr_reads + unique_new_srcs;
+ 
+-   bool can_spill_to_moves = (!tuple->add);
++   if (fma) {
++      for (unsigned i = 0; i < tuple->reg.nr_reads; ++i)
++         total_srcs -= bi_is_direct(instr, tuple->reg.reads[i]);
++   }
++
++   bool can_spill_to_moves =
++      !tuple->add || (fma && bi_can_pass_fourth(instr, tuple));
+    can_spill_to_moves &=
+       (bi_nconstants(clause) < 13 - (clause->tuple_count + 2));
+    can_spill_to_moves &= (clause->tuple_count < 7);
+@@ -1265,6 +1347,9 @@
+    BITSET_FOREACH_SET(i, st.worklist, st.count) {
+       bi_instr *instr = st.instructions[i];
+ 
++      if (!fma && tuple->nr_prev_reads > 3 && !bi_makes_next_read(instr, tuple))
++         continue;
++
+       if (!bi_instr_schedulable(ctx, instr, clause, tuple, live_after_temp, fma))
+          continue;
+ 
+@@ -1308,6 +1393,15 @@
+    clause->access_count += instr->nr_dests;
+ 
+    tuple->reg.nr_writes += bi_write_count(instr, live_after_temp);
++
++   if (fma) {
++      unsigned kept = 0;
++      for (unsigned i = 0; i < tuple->reg.nr_reads; ++i) {
++         if (!bi_is_direct(instr, tuple->reg.reads[i]))
++            tuple->reg.reads[kept++] = tuple->reg.reads[i];
++      }
++      tuple->reg.nr_reads = kept;
++   }
+ 
+    bi_foreach_src(instr, s) {
+       if (bi_tuple_is_new_src(instr, &tuple->reg, s))
+@@ -1342,13 +1436,24 @@
+    else if (tuple->add && tuple->add->table)
+       return bi_lower_dtsel(ctx, clause, tuple);
+ 
+-   /* TODO: Optimize these moves */
+-   if (!fma && tuple->nr_prev_reads > 3) {
++   unsigned idx =
++      bi_choose_index(ctx, st, clause, tuple, live_after_temp, fma);
++
++   /* The next tuple needs a value passed on, and no instruction makes one, so move one */
++   if (!fma && tuple->nr_prev_reads > 3 && idx >= st.count) {
+       /* Only spill by one source for now */
+       assert(tuple->nr_prev_reads == 4);
+ 
+       /* Pick a source to spill */
+-      bi_index src = tuple->prev_reads[0];
++      bi_index src = bi_null();
++      for (unsigned i = 0; i < tuple->nr_prev_reads && bi_is_null(src); ++i) {
++         if (bi_can_pass(tuple->prev_reads[i], tuple->prev->fma, tuple->prev->add))
++            src = tuple->prev_reads[i];
++      }
++      if (bi_is_null(src)) {
++         fprintf(stderr, "a tuple reads four registers, and none can be passed on\n");
++         abort();
++      }
+ 
+       /* Schedule the spill */
+       bi_builder b = bi_init_builder(ctx, bi_before_tuple(tuple->prev));
+@@ -1362,8 +1467,6 @@
+    if ((bifrost_debug & BIFROST_DBG_NOSCHED) && tuple->add)
+       return NULL;
+ #endif
+-
+-   unsigned idx = bi_choose_index(ctx, st, clause, tuple, live_after_temp, fma);
+ 
+    if (idx >= st.count)
+       return NULL;
