@@ -20,7 +20,7 @@ mod counter_reader;
 #[cfg(target_os = "linux")]
 mod fence;
 #[cfg(target_os = "linux")]
-mod frame;
+pub mod frame;
 #[cfg(target_os = "linux")]
 mod kbase;
 #[cfg(target_os = "linux")]

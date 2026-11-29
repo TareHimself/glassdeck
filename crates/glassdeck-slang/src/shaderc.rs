@@ -43,7 +43,7 @@ impl Shaderc {
             fs::write(file(name), spirv).with_context(|| format!("writing {name}"))?;
         }
         let mut command = Command::new(&self.program);
-        command.current_dir(&scratch.0).args(["--vertex", &format!("vertex.spv:{ENTRY}"), "--fragment", &format!("fragment.spv:{ENTRY}"), "--out", "out", "--pilot"]);
+        command.current_dir(&scratch.0).args(["--vertex", &format!("vertex.spv:{ENTRY}"), "--fragment", &format!("fragment.spv:{ENTRY}"), "--out", "out", "--pilot", "--aligned-pointers"]);
         let status = run(command, &file(MESSAGES), TIME_LIMIT)?;
         if !status.success() {
             let messages = fs::read(file(MESSAGES)).with_context(|| format!("reading {MESSAGES}"))?;

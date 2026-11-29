@@ -3,8 +3,9 @@ use anyhow::{Result, ensure};
 use crate::kbase::{Kbase, Memory};
 use crate::ptr::GpuPtr;
 
-/// Every descriptor's alignment, and a cache line.
-const ALIGN: usize = 64;
+/// Every descriptor's alignment, and a cache line. Canvases' GPU code also relies on this for their
+/// inputs: it's what glassdeck-shaderc's `--aligned-pointers` promises.
+pub const ALIGN: usize = 64;
 
 /// What one frame's jobs use, packed into one allocation and reused once they've finished.
 pub struct Frame<'a> {

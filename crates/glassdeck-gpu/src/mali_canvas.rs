@@ -7,6 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use drm::buffer::{DrmFourcc, DrmModifier};
 use glassdeck_mali::abi::EventCode;
+use glassdeck_mali::frame::ALIGN;
 use glassdeck_mali::framebuffer::{Area, Image, ImageFormat};
 use glassdeck_mali::pass::{Draw, Pass, Recorder};
 use glassdeck_mali::pipeline::Blending;
@@ -137,6 +138,7 @@ impl MaliCanvas {
         // SAFETY: every earlier draw that returned `self` took the events of all its jobs.
         unsafe { self.frame.reset() };
         let inputs = self.frame.push_slice(&words)?.address();
+        ensure!(inputs.is_multiple_of(ALIGN as u64), "the inputs are at {inputs:#x}, which isn't aligned to {ALIGN}");
 
         let mut work = Vec::new();
         for (recorder, surface) in &self.passes {

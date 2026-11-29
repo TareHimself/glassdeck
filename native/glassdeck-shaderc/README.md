@@ -207,6 +207,23 @@ These are pixels more than 4 levels out. An odd one out differs from two picture
 - `glassdeck-mali` runs it as one thread, in an atom of its own that the drawing jobs wait for. The JSON's `pilot` describes it, and a program is refused if its layout isn't the one the fragment shader reads.
 - Without `--pilot`, the output is exactly the same, so our own shaders don't change.
 
+**Reading inputs:** `--aligned-pointers`, which only canvases use, promises that every pointer in the root is aligned to 64 bytes. `glassdeck-mali`'s `Frame` has always done that, and `mali_canvas.rs` checks it. **Don't lower `Frame`'s alignment.** Two things change, after the pilot has been split off:
+
+- **Loads can move later.** Slang copies a canvas's inputs when its function starts, and Mesa's `nir_opt_sink` can move `load_global` but not `load_global_constant`. So the 22 words of tesseract's that don't fit in push uniforms were read before its early return, by every pixel. They're now `load_global`, marked as memory that doesn't change.
+- **Loads can be wider.** Each load works out its own 64-bit address, which takes 3 more instructions. Bifrost's loads must be aligned to their width, and Mesa only knew about 4 bytes. Now it can read up to 4 words at once.
+
+Tesseract goes from 108 tuples to 16 before its early return, from 648 to 606 in its whole main function, and from 911 to 662 in its pilot. In report 49, every picture of the 9 canvases whose code changed was exactly the same as before, upright and turned. The rest of tesseract's numbers are for a whole frame, with the live widgets' work taken out of the counts but not the time:
+
+| Tesseract | Before | With it | ARM's |
+|---|---|---|---|
+| Instructions the core issued (half our tuples) | 11.98 million | 9.47 million | 8.8 to 9.0 million |
+| Core cycles | 16.82 million | 14.48 million | 13.5 to 13.8 million |
+| Median frame | 28.1 ms | 25.8 ms | 23.3 to 24.0 ms |
+
+Flow's and gradient's core cycles barely changed. Gradient's median frame went from 3.9 ms to 7.5 ms, but ARM's also went from 4.9 to 8.8, so that's noise.
+
+To check it on the PC, a script followed every route through the 14 stages that changed. It split each load into the words it reads, and checked each address's carries and alignment. Each route calculates the same things as before, and only reads words that were read before. It caught 5,567 of 5,600 operands we broke on purpose, and the other 33 only changed half of a pair that isn't used. Without the option, the output is exactly the same.
+
 **Speed against ARM's driver:** `glassdeck-mali-test --bench` takes turns drawing the same frames with both, off-screen, upright, at each canvas's own size. These are the medians of 9 frames, one run before pilots and one after, with a still image on the live display and our driver drawing the widgets. The times include the canvas's script. Differences of about 1 ms or less could be noise.
 
 | Canvas | Ours before | Ours with pilots | ARM's, in the run with pilots |

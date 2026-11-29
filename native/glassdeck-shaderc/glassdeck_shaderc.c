@@ -895,6 +895,37 @@ split_pilot(struct shader *fragment, struct shader *pilot)
    return true;
 }
 
+/* What --aligned-pointers promises. crates/glassdeck-mali's Frame places everything at this alignment. */
+#define POINTER_ALIGN 64
+
+/* Mesa can only sink load_global, not load_global_constant, so loads stayed before any early return.
+ * Knowing the alignment also lets it load up to 4 words at once. */
+static bool
+free_pointer_load(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+{
+   if (intr->intrinsic != nir_intrinsic_load_global_constant)
+      return false;
+
+   uint64_t offset = 0;
+   nir_scalar address = nir_get_scalar(intr->src[0].ssa, 0);
+   while (nir_scalar_is_alu(address) && nir_scalar_alu_op(address) == nir_op_iadd) {
+      nir_scalar left = nir_scalar_chase_alu_src(address, 0);
+      nir_scalar right = nir_scalar_chase_alu_src(address, 1);
+      if (!nir_scalar_is_const(right))
+         break;
+      offset += nir_scalar_as_uint(right);
+      address = left;
+   }
+   if (nir_scalar_is_intrinsic(address) &&
+       nir_scalar_intrinsic_op(address) == nir_intrinsic_load_push_constant)
+      nir_intrinsic_set_align(intr, POINTER_ALIGN, offset % POINTER_ALIGN);
+
+   /* They have the same sources and indices. */
+   intr->intrinsic = nir_intrinsic_load_global;
+   nir_intrinsic_set_access(intr, nir_intrinsic_access(intr) | ACCESS_NON_WRITEABLE | ACCESS_CAN_REORDER);
+   return true;
+}
+
 static void
 compile(struct shader *shader, const struct pan_varying_layout *layout, uint32_t noperspective)
 {
@@ -1212,9 +1243,10 @@ main(int argc, char **argv)
       {"fragment", required_argument, NULL, 'f'},
       {"out", required_argument, NULL, 'o'},
       {"pilot", no_argument, NULL, 'p'},
+      {"aligned-pointers", no_argument, NULL, 'a'},
       {0},
    };
-   bool want_pilot = false;
+   bool want_pilot = false, aligned_pointers = false;
    struct module vertex_module = {0}, fragment_module = {0};
    const char *prefix = NULL;
 
@@ -1233,12 +1265,16 @@ main(int argc, char **argv)
       case 'p':
          want_pilot = true;
          break;
+      case 'a':
+         aligned_pointers = true;
+         break;
       default:
          return 2;
       }
    }
    if (!vertex_module.path || !fragment_module.path || !prefix || optind != argc) {
-      fputs("usage: glassdeck-shaderc --vertex FILE.spv:ENTRY --fragment FILE.spv:ENTRY --out PREFIX [--pilot]\n",
+      fputs("usage: glassdeck-shaderc --vertex FILE.spv:ENTRY --fragment FILE.spv:ENTRY --out PREFIX [--pilot] "
+            "[--aligned-pointers]\n",
             stderr);
       return 2;
    }
@@ -1274,6 +1310,12 @@ main(int argc, char **argv)
    fragment.root_size = root_size;
    struct shader pilot_shader;
    struct shader *pilot = want_pilot && split_pilot(&fragment, &pilot_shader) ? &pilot_shader : NULL;
+
+   if (aligned_pointers) {
+      NIR_PASS(_, fragment.nir, nir_shader_intrinsics_pass, free_pointer_load, nir_metadata_all, NULL);
+      if (pilot)
+         NIR_PASS(_, pilot->nir, nir_shader_intrinsics_pass, free_pointer_load, nir_metadata_all, NULL);
+   }
 
    compile(&vertex, &layout, noperspective);
    compile(&fragment, &layout, noperspective);
