@@ -20,6 +20,11 @@ pub fn exit_now(status: i32) -> ! {
     std::process::exit(status)
 }
 
+/// Only the keyboard tries another one.
+pub fn widget_driver(usual: crate::WidgetDriver) -> crate::WidgetDriver {
+    usual
+}
+
 /// The USB link needs FunctionFS, so it only runs on the keyboard.
 pub fn start_usb_link(_function: &std::path::Path, _listener: std::net::SocketAddr) -> anyhow::Result<()> {
     anyhow::bail!("--usb-function only works on the keyboard")

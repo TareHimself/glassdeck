@@ -10,9 +10,12 @@ mod usb_link;
 mod web;
 mod widget_painter;
 
+use std::path::Path;
 use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
+
+use crate::{WidgetDriver, trial};
 
 pub use compositor::{Compositor, Registrar};
 pub use doorbell::Doorbell;
@@ -40,6 +43,26 @@ pub fn exit_now(status: i32) -> ! {
     }
     // SAFETY: `_exit` has no preconditions, and runs nothing else in this process.
     unsafe { _exit(status) }
+}
+
+/// The glassdeck-try-mali package makes this. A reboot clears /run.
+const TRIAL_MARKER: &str = "/run/glassdeck-try-mali";
+
+/// Our own driver if a trial is due, or else `usual`.
+pub fn widget_driver(usual: WidgetDriver) -> WidgetDriver {
+    match trial::take(Path::new(TRIAL_MARKER), usual) {
+        Ok(driver) => {
+            if driver != usual {
+                println!("Trying our own GPU driver for widgets until the receiver next starts");
+            }
+            driver
+        }
+        // Trying it anyway could try it again at every start.
+        Err(e) => {
+            eprintln!("error: not trying our own GPU driver: {e:#}");
+            usual
+        }
+    }
 }
 
 static TURNER: OnceLock<rga::Turner> = OnceLock::new();

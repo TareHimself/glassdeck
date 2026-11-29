@@ -8,7 +8,7 @@ python=${PYTHON:-python3}
 out=target/packages
 mkdir -p "$out"
 
-for pkg in glassdeck-probe glassdeck-backup glassdeck-restore-stock; do
+for pkg in glassdeck-probe glassdeck-backup glassdeck-restore-stock glassdeck-try-mali; do
   "$python" device/build-ipk.py "device/packages/$pkg" -o "$out/$pkg.ipk"
 done
 

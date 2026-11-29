@@ -8,6 +8,8 @@ mod presentation;
 mod put;
 mod screen;
 mod stats;
+#[cfg(any(target_os = "linux", test))]
+mod trial;
 mod update;
 mod upstream;
 #[cfg(any(target_os = "linux", test))]
@@ -142,7 +144,7 @@ fn run() -> Result<()> {
     let font = load_font(cli.font.as_deref())?;
     let variant = Variant::from(cli.layout);
     let labels = (!cli.no_labels).then(|| Labels { font: font.clone(), variant, keymap: keymap(cli.keymap.as_deref(), variant) });
-    let compositor = Compositor::open(labels.clone(), cli.panel_rotation, cli.widget_driver)?;
+    let compositor = Compositor::open(labels.clone(), cli.panel_rotation, platform::widget_driver(cli.widget_driver))?;
     if cli.panel_rotation == PanelRotation::Turned180 {
         platform::turn_decoded_video()?;
     }
