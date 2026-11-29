@@ -3,6 +3,8 @@
 #[cfg(target_os = "linux")]
 mod painter;
 #[cfg(target_os = "linux")]
+mod partial;
+#[cfg(target_os = "linux")]
 mod real_widgets;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -34,7 +36,7 @@ mod checks {
     use glassdeck_mali::job::{self, Job};
     use glassdeck_mali::{Frame, GpuPtr, Kbase, Memory, Work};
 
-    use crate::{real_widgets, textures, triangles, widgets};
+    use crate::{partial, real_widgets, textures, triangles, widgets};
 
     pub const EVENT_WAIT: Duration = Duration::from_secs(10);
 
@@ -76,6 +78,7 @@ mod checks {
         textures::run(&gpu).context("drawing textures")?;
         widgets::run(&gpu).context("drawing widgets")?;
         real_widgets::run(&gpu).context("drawing real widgets")?;
+        partial::run(&gpu).context("replacing parts of an image")?;
         Ok(())
     }
 

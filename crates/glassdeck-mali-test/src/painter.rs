@@ -102,6 +102,7 @@ impl<'a> Painter<'a> {
         let [a, b, c, d] = scene.root;
         let pass = Pass {
             image,
+            area: Area::all(&image),
             background: BACKGROUND,
             draw: Some(Draw {
                 scissor: Area::all(&image),

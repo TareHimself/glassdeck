@@ -129,7 +129,7 @@ impl<'a> MaliPainter<'a> {
                 }
                 _ => None,
             };
-            let recorded = self.recorder.record(&mut self.frame, &Pass { image, background: TRANSPARENT, draw })?;
+            let recorded = self.recorder.record(&mut self.frame, &Pass { image, area: Area::all(&image), background: TRANSPARENT, draw })?;
             let atom = u8::try_from(work.len()).ok().and_then(|used| first_atom.checked_add(used));
             let atom = atom.filter(|&atom| atom < u8::MAX).context("the scene has too many passes for the atoms left")?;
             work.extend(recorded.work(atom));

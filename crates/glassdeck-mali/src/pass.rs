@@ -16,15 +16,16 @@ const HEAP_PAGES: usize = 1024;
 /// Keeps the end of the heap below the top of GPU memory, where `tiler::heap` refuses it.
 const GAP_PAGES: usize = 1;
 
-/// Clears all of `image` to `background`, then draws into it.
+/// Clears an area to `background`, then draws into it. Nothing outside the area changes.
 pub struct Pass<'a> {
     pub image: Image,
+    pub area: Area,
     pub background: [u8; 4],
     pub draw: Option<Draw<'a>>,
 }
 
 pub struct Draw<'a> {
-    /// The only pixels it can change
+    /// The only pixels it can change, if they're also in the pass's area
     pub scissor: Area,
     pub blending: Blending,
     pub tables: Option<Tables>,
@@ -83,10 +84,9 @@ impl<'a> Recorder<'a> {
             None => (None, None),
         };
         let samples = frame.push(&framebuffer::sample_locations())?;
-        let all = Area::all(image);
-        let framebuffer = framebuffer::clear(image, all, pass.background, samples, tiler)?;
+        let framebuffer = framebuffer::clear(image, pass.area, pass.background, samples, tiler)?;
         let framebuffer = frame.push(&framebuffer)?;
-        let fragments = frame.push(&job::fragment(framebuffer, all.tiles(), None)?)?;
+        let fragments = frame.push(&job::fragment(framebuffer, pass.area.tiles(), None)?)?;
         Ok(Recorded { geometry, fragments })
     }
 
