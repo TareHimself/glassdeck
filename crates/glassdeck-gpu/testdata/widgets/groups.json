@@ -1,0 +1,107 @@
+{
+  "area": [
+    320,
+    160
+  ],
+  "buffer_bytes": 1440,
+  "images": [
+    {
+      "offset": 1440,
+      "size": [
+        128,
+        64
+      ]
+    },
+    {
+      "offset": null,
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "offset": null,
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "offset": null,
+      "size": [
+        320,
+        160
+      ]
+    },
+    {
+      "offset": null,
+      "size": [
+        320,
+        160
+      ]
+    }
+  ],
+  "passes": [
+    {
+      "first_shape": 0,
+      "scissor": [
+        17,
+        37,
+        146,
+        96
+      ],
+      "shapes": 3,
+      "target": 1,
+      "turned": false
+    },
+    {
+      "first_shape": 3,
+      "scissor": [
+        160,
+        20,
+        120,
+        60
+      ],
+      "shapes": 1,
+      "target": 2,
+      "turned": false
+    },
+    {
+      "first_shape": 4,
+      "scissor": [
+        180,
+        105,
+        90,
+        40
+      ],
+      "shapes": 1,
+      "target": 3,
+      "turned": false
+    },
+    {
+      "first_shape": 5,
+      "scissor": [
+        183,
+        91,
+        84,
+        68
+      ],
+      "shapes": 1,
+      "target": 4,
+      "turned": false
+    },
+    {
+      "first_shape": 6,
+      "scissor": [
+        0,
+        0,
+        320,
+        160
+      ],
+      "shapes": 3,
+      "target": null,
+      "turned": false
+    }
+  ],
+  "reference_offset": 34208
+}

@@ -1,0 +1,31 @@
+{
+  "area": [
+    320,
+    160
+  ],
+  "buffer_bytes": 2016,
+  "images": [
+    {
+      "offset": 2016,
+      "size": [
+        16,
+        16
+      ]
+    }
+  ],
+  "passes": [
+    {
+      "first_shape": 0,
+      "scissor": [
+        0,
+        0,
+        320,
+        160
+      ],
+      "shapes": 4,
+      "target": null,
+      "turned": false
+    }
+  ],
+  "reference_offset": 3040
+}

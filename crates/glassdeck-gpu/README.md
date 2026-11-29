@@ -48,3 +48,40 @@ On Windows only `--snapshot` works, through the same shaders and script, so host
 ```sh
 glassdeck pack canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.deck
 ```
+
+### Widget scenes
+
+`testdata/widgets` holds scenes for checking our own driver: what its shader (`native/glassdeck-shaderc/shaders/widgets.slang`) is given, and the picture the GL painter draws. Between them they cover every kind of shape. On Windows, the tests:
+
+- check the files are up to date, except each reference's pixels, which can differ a little between GPUs
+- draw each scene from its files with the Slang shader's maths in desktop GL, and allow 1 level of difference in each channel
+- compare the references with the CPU rasteriser's pictures, except for `images` and `turned`, which it can't draw
+
+After changing a scene or the painter, write them again on Windows:
+
+```sh
+cargo test -p glassdeck-gpu --lib write_the_scenes -- --ignored
+```
+
+Then look at what changed. This also writes new references, so it would accept a painter bug too.
+
+Each scene is `NAME.json` and `NAME.bin`. Everything in `NAME.bin` is little-endian, and offsets are in bytes from its start:
+
+| In `NAME.bin` | |
+|---|---|
+| From 0 to `buffer_bytes` | Every pass's `GpuShape`s, then the `float4`s they read. Copy it to an address that's a multiple of 16, and add that address to each shape's `data` unless it's 0 |
+| Each image's `offset` | Its pixels, as premultiplied RGBA8 with no padding, first row first |
+| `reference_offset` | The final picture, `area` in size, in the same format |
+
+`NAME.json` also has:
+
+| Key | Meaning |
+|---|---|
+| `area` | `WidgetRoot.area`, and the size of the final picture and of every layer |
+| `images` | The texture table, so a shape's `image` is an index into it. There's always at least one. If its `offset` is `null`, it's a group layer, so clear it to transparent |
+| `passes` | Draw them in order, and finish each one before a later one samples its layer. `target` is the index of the layer it draws into, or `null` for the final picture, which also starts out transparent |
+| A pass's `first_shape`, `shapes` | Which shapes it draws. `WidgetRoot.shapes` points at the first |
+| A pass's `turned` | `WidgetRoot.turned` |
+| A pass's `scissor` | x, y, width and height to draw in, with y down from the first row |
+
+Passes blend premultiplied colours: `source + destination * (1 - source alpha)`. Layers and the final picture are RGBA8.

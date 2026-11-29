@@ -12,6 +12,7 @@ use anyhow::{Result, anyhow, ensure};
 use glassdeck_widget::{Area, Bitmap, Color, Effect, Paint, RAMP_SAMPLES, Shape, Spread};
 
 use crate::atlas::{Atlas, Texels};
+use crate::gpu_shape::{PaintKind, ShapeKind};
 use glow::HasContext;
 
 /// Frames a bitmap may go unused before its texture is let go.
@@ -265,14 +266,13 @@ void main() {
 
 /// A shape's parameters for the shader, and the quad it covers.
 struct Draw {
-    kind: f32,
+    kind: ShapeKind,
     quad: [f32; 4],
     a: [f32; 4],
     b: [f32; 4],
     first: [f32; 4],
     second: [f32; 4],
-    /// 0 solid, 1 linear, 2 radial
-    paint_kind: f32,
+    paint_kind: PaintKind,
     /// A linear gradient's two ends, or a radial one's centre and radius
     paint: [f32; 4],
     /// Where its colour data is, from 0 to 1 across the texture: a picture's corners, or a ramp's
@@ -343,14 +343,14 @@ fn key_of(kind: Data, bytes: &[u8]) -> u64 {
 }
 
 /// A fill's colour for the shader (solid) or its gradient: kind, spread, and the ramp to bind.
-fn paint_of(paint: &Paint, area: Area, (ox, oy): (f32, f32)) -> ([f32; 4], f32, [f32; 4], Option<Vec<u8>>) {
+fn paint_of(paint: &Paint, area: Area, (ox, oy): (f32, f32)) -> ([f32; 4], PaintKind, [f32; 4], Option<Vec<u8>>) {
     match paint.spread(area) {
         None => {
             let Paint::Solid(color) = paint else { unreachable!("only a solid paint has no spread") };
-            (premultiplied(*color), 0.0, [0.0; 4], None)
+            (premultiplied(*color), PaintKind::Solid, [0.0; 4], None)
         }
-        Some((colors, Spread::Linear { from, to })) => ([0.0; 4], 1.0, [ox + from.0, oy + from.1, ox + to.0, oy + to.1], Some(Paint::ramp(colors))),
-        Some((colors, Spread::Radial { centre, radius })) => ([0.0; 4], 2.0, [ox + centre.0, oy + centre.1, radius, 0.0], Some(Paint::ramp(colors))),
+        Some((colors, Spread::Linear { from, to })) => ([0.0; 4], PaintKind::Linear, [ox + from.0, oy + from.1, ox + to.0, oy + to.1], Some(Paint::ramp(colors))),
+        Some((colors, Spread::Radial { centre, radius })) => ([0.0; 4], PaintKind::Radial, [ox + centre.0, oy + centre.1, radius, 0.0], Some(Paint::ramp(colors))),
     }
 }
 
@@ -425,22 +425,28 @@ struct DrawnLayer {
 }
 
 impl DrawnLayer {
-    /// Its quad: turned and scaled about the group's centre, faded by its alpha.
-    fn push(&self, vertices: &mut Vec<f32>) {
+    /// Its parameters, faded by its alpha. Its quad isn't turned or scaled yet.
+    fn draw(&self) -> Draw {
         let s = self.source;
-        let corners = [(s.x, s.y), (s.x + s.w, s.y), (s.x, s.y + s.h), (s.x + s.w, s.y + s.h)];
-        let draw = Draw {
-            kind: 6.0,
-            quad: [0.0; 4],
+        Draw {
+            kind: ShapeKind::Layer,
+            quad: [s.x, s.y, s.w, s.h],
             a: [0.0, 0.0, self.area.0 as f32, self.area.1 as f32],
             b: [self.effect.alpha, 0.0, 0.0, 0.0],
             first: [0.0; 4],
             second: [0.0; 4],
-            paint_kind: 0.0,
+            paint_kind: PaintKind::Solid,
             paint: [0.0; 4],
             colour_at: [0.0, 0.0, 1.0, 1.0],
             data_at: [0.0; 4],
-        };
+        }
+    }
+
+    /// Its quad, turned and scaled about the group's centre.
+    fn push(&self, vertices: &mut Vec<f32>) {
+        let s = self.source;
+        let corners = [(s.x, s.y), (s.x + s.w, s.y), (s.x, s.y + s.h), (s.x + s.w, s.y + s.h)];
+        let draw = self.draw();
         for corner in [0, 1, 2, 2, 1, 3] {
             let local = corners[corner];
             push_vertex(vertices, self.effect.place(self.group, local), local, &draw);
@@ -457,6 +463,10 @@ struct Layer {
 
 impl ShapePainter {
     pub fn new(gl: &glow::Context) -> Result<Self> {
+        Self::with_colour_atlas(gl, COLOUR_ATLAS)
+    }
+
+    fn with_colour_atlas(gl: &glow::Context, colour_atlas: (u32, u32)) -> Result<Self> {
         // SAFETY: the caller has the context current; every object is checked.
         unsafe {
             let program = link(gl, VERTEX, FRAGMENT)?;
@@ -475,7 +485,7 @@ impl ShapePainter {
                 gl.vertex_attrib_pointer_f32(location, floats, glow::FLOAT, false, stride, offset * 4);
                 offset += floats;
             }
-            Ok(Self { program, vertices, buffer, area: at("area"), turned: at("turned"), colours: Atlas::new(gl, COLOUR_ATLAS, Texels::Rgba8, 1, glow::LINEAR, UPLOAD_UNIT)?,
+            Ok(Self { program, vertices, buffer, area: at("area"), turned: at("turned"), colours: Atlas::new(gl, colour_atlas, Texels::Rgba8, 1, glow::LINEAR, UPLOAD_UNIT)?,
                 floats: Atlas::new(gl, DATA_ATLAS, Texels::Rgba32f, 0, glow::NEAREST, UPLOAD_UNIT)?,
                 own: HashMap::new(),
                 layers: Vec::new(),
@@ -520,27 +530,10 @@ impl ShapePainter {
     /// One group's layer: its shapes drawn unturned, cut to the group's box if it clips. Only the part
     /// of the layer the group uses is cleared and drawn. `None` when it holds nothing.
     fn draw_layer(&mut self, gl: &glow::Context, shapes: &[Shape], group: Area, effect: Effect, origin: (f32, f32), area: (u32, u32)) -> Result<Option<DrawnLayer>> {
-        let group = Area { x: origin.0 + group.x, y: origin.1 + group.y, ..group };
-        let held = shapes.iter().filter_map(|shape| extent(shape, origin)).reduce(union);
-        let Some(held) = held.map(|held| if effect.clip { intersection(held, group) } else { held }) else { return Ok(None) };
-        let whole = Area { x: 0.0, y: 0.0, w: area.0 as f32, h: area.1 as f32 };
-        // What the layer holds, with a transparent margin so the turned quad's edges are smoothed by
-        // filtering, as the rasteriser's are
-        let source = intersection(grown(held, LAYER_MARGIN), whole);
-        if source.w <= 0.0 || source.h <= 0.0 {
-            return Ok(None);
-        }
+        let Some(LayerBoxes { group, source, used, drawn_in }) = layer_boxes(shapes, group, effect, origin, area) else { return Ok(None) };
         let index = self.used_layers;
         self.used_layers += 1;
         let layer = self.layer(gl, index, area)?;
-        let (left, top) = (source.x.floor(), source.y.floor());
-        let used = [left as i32, top as i32, (source.x + source.w - left).ceil() as i32, (source.y + source.h - top).ceil() as i32];
-        let drawn_in = if effect.clip {
-            let (gx, gy) = (group.x.floor(), group.y.floor());
-            [gx as i32, gy as i32, (group.x + group.w - gx).ceil() as i32, (group.y + group.h - gy).ceil() as i32]
-        } else {
-            used
-        };
         let into_layer = Target { framebuffer: Some(layer.framebuffer), viewport: [0, 0, area.0 as i32, area.1 as i32], clip: Some(used), area, turned: false };
         self.begin(gl, &into_layer);
         // SAFETY: the caller has the context current; the layer is live and bound.
@@ -566,25 +559,10 @@ impl ShapePainter {
                 drawn.push(&mut vertices);
                 Bound { image: Some(drawn.texture), data: bound.data.or(atlases.data) }
             } else {
-                let Some((mut draw, needs)) = self.prepare(shape, origin) else { continue };
-                let mut wanted = Bound { image: bound.image.or(atlases.image), data: bound.data.or(atlases.data) };
-                if let Some(bitmap) = &needs.bitmap {
-                    let placed = self.place_colour(gl, key_of(Data::Bitmap, &bitmap.key.to_le_bytes()), (bitmap.width, bitmap.height), &bitmap.rgba)?;
-                    draw.colour_at = placed.corners();
-                    wanted.image = Some(placed.texture);
-                }
-                if let Some(ramp) = &needs.ramp {
-                    let placed = self.place_colour(gl, key_of(Data::Ramp, ramp), (RAMP_SAMPLES as u32, 1), ramp)?;
-                    draw.colour_at = placed.ramp_ends();
-                    wanted.image = Some(placed.texture);
-                }
-                if let Some((kind, texels)) = &needs.data {
-                    let placed = self.place_floats(gl, key_of(*kind, bytes_of(texels)), texels)?;
-                    draw.data_at = [placed.at[0] as f32, placed.at[1] as f32, placed.at[2] as f32, 0.0];
-                    wanted.data = Some(placed.texture);
-                }
+                let Some((draw, needs)) = self.prepare(shape, origin) else { continue };
+                let (draw, reads) = self.place(gl, draw, &needs)?;
                 push_quad(&mut vertices, &draw);
-                wanted
+                Bound { image: reads.image.or(bound.image).or(atlases.image), data: reads.data.or(bound.data).or(atlases.data) }
             };
             if wanted != bound || batches.is_empty() {
                 batches.push((wanted, before / VERTEX_FLOATS));
@@ -711,10 +689,10 @@ impl ShapePainter {
                 let (x, y) = (ox + area.x, oy + area.y);
                 let (first, paint_kind, paint, ramp) = match fill {
                     Some(fill) => paint_of(fill, *area, (ox, oy)),
-                    None => (none, 0.0, none, None),
+                    None => (none, PaintKind::Solid, none, None),
                 };
                 let draw = Draw {
-                    kind: 0.0,
+                    kind: ShapeKind::Rect,
                     quad: [x - grow, y - grow, area.w + 2.0 * grow, area.h + 2.0 * grow],
                     a: [x + area.w / 2.0, y + area.h / 2.0, area.w / 2.0, area.h / 2.0],
                     b: [*radius, width, 0.0, 0.0],
@@ -732,13 +710,13 @@ impl ShapePainter {
                 let reach = blur / 2.0 + FRINGE;
                 let (x, y) = (ox + area.x, oy + area.y);
                 let draw = Draw {
-                    kind: 5.0,
+                    kind: ShapeKind::Shadow,
                     quad: [x - reach, y - reach, area.w + 2.0 * reach, area.h + 2.0 * reach],
                     a: [x + area.w / 2.0, y + area.h / 2.0, area.w / 2.0, area.h / 2.0],
                     b: [*radius, *blur, 0.0, 0.0],
                     first: premultiplied(*color),
                     second: none,
-                    paint_kind: 0.0,
+                    paint_kind: PaintKind::Solid,
                     paint: none,
                     colour_at: [0.0; 4],
                     data_at: [0.0; 4],
@@ -750,13 +728,13 @@ impl ShapePainter {
                 let reach = r + width / 2.0 + FRINGE;
                 let (x, y) = (ox + cx, oy + cy);
                 let draw = Draw {
-                    kind: 1.0,
+                    kind: ShapeKind::Arc,
                     quad: [x - reach, y - reach, 2.0 * reach, 2.0 * reach],
                     a: [x, y, *r, width / 2.0],
                     b: [start.to_radians(), (end - start).to_radians(), 0.0, 0.0],
                     first: premultiplied(*color),
                     second: none,
-                    paint_kind: 0.0,
+                    paint_kind: PaintKind::Solid,
                     paint: none,
                     colour_at: [0.0; 4],
                     data_at: [0.0; 4],
@@ -770,13 +748,13 @@ impl ShapePainter {
                 let grow = width / 2.0 + FRINGE;
                 let left = ox + first.0;
                 let draw = Draw {
-                    kind: 2.0,
+                    kind: ShapeKind::Graph,
                     quad: [left - grow, oy + top - grow, last.0 - first.0 + 2.0 * grow, bottom.max(top) - top + 2.0 * grow],
                     a: [left, second.0 - first.0, points.len() as f32, width / 2.0],
                     b: [oy + bottom, if fill.is_some() { 1.0 } else { 0.0 }, 0.0, 0.0],
                     first: premultiplied(*color),
                     second: fill.map_or(none, premultiplied),
-                    paint_kind: 0.0,
+                    paint_kind: PaintKind::Solid,
                     paint: none,
                     colour_at: [0.0; 4],
                     data_at: [0.0; 4],
@@ -794,13 +772,13 @@ impl ShapePainter {
                     return None;
                 }
                 let draw = Draw {
-                    kind: 3.0,
+                    kind: ShapeKind::Bitmap,
                     quad: [left, y, right - left, area.h],
                     a: [x, y, area.w, area.h],
                     b: [*radius, 0.0, 0.0, 0.0],
                     first: none,
                     second: none,
-                    paint_kind: 0.0,
+                    paint_kind: PaintKind::Solid,
                     paint: none,
                     colour_at: [0.0; 4],
                     data_at: [0.0; 4],
@@ -812,7 +790,7 @@ impl ShapePainter {
                 let texels: Vec<f32> = curves.iter().flat_map(|c| [ox + c[0], oy + c[1], ox + c[2], oy + c[3], ox + c[4], oy + c[5], 0.0, 0.0]).collect();
                 let (first, paint_kind, spread, ramp) = paint_of(paint, *area, (ox, oy));
                 let draw = Draw {
-                    kind: 4.0,
+                    kind: ShapeKind::Path,
                     quad: [ox + bounds.x - FRINGE, oy + bounds.y - FRINGE, bounds.w + 2.0 * FRINGE, bounds.h + 2.0 * FRINGE],
                     a: [0.0, curves.len() as f32, 0.0, 0.0],
                     b: none,
@@ -826,6 +804,27 @@ impl ShapePainter {
                 (draw, Needs { data: Some((Data::Curves, texels)), ramp, ..Needs::default() })
             }
         })
+    }
+
+    /// Places what `draw` needs in the atlases. Returns it with where that is, and the textures it reads.
+    fn place(&mut self, gl: &glow::Context, mut draw: Draw, needs: &Needs) -> Result<(Draw, Bound)> {
+        let mut reads = Bound::default();
+        if let Some(bitmap) = &needs.bitmap {
+            let placed = self.place_colour(gl, key_of(Data::Bitmap, &bitmap.key.to_le_bytes()), (bitmap.width, bitmap.height), &bitmap.rgba)?;
+            draw.colour_at = placed.corners();
+            reads.image = Some(placed.texture);
+        }
+        if let Some(ramp) = &needs.ramp {
+            let placed = self.place_colour(gl, key_of(Data::Ramp, ramp), (RAMP_SAMPLES as u32, 1), ramp)?;
+            draw.colour_at = placed.ramp_ends();
+            reads.image = Some(placed.texture);
+        }
+        if let Some((kind, texels)) = &needs.data {
+            let placed = self.place_floats(gl, key_of(*kind, bytes_of(texels)), texels)?;
+            draw.data_at = [placed.at[0] as f32, placed.at[1] as f32, placed.at[2] as f32, 0.0];
+            reads.data = Some(placed.texture);
+        }
+        Ok((draw, reads))
     }
 
     /// Where colour data `key` is: in the colour atlas, uploaded the first time, or a texture of its
@@ -888,6 +887,38 @@ impl ShapePainter {
 /// Transparent pixels kept around what a group layer holds when it's placed.
 const LAYER_MARGIN: f32 = 2.0;
 
+/// A group's box in the widget area, the part of its layer that holds something, then in whole pixels:
+/// what of the layer is cleared, and what its shapes are cut to.
+struct LayerBoxes {
+    group: Area,
+    source: Area,
+    used: [i32; 4],
+    drawn_in: [i32; 4],
+}
+
+/// `None` when the layer holds nothing.
+fn layer_boxes(shapes: &[Shape], group: Area, effect: Effect, origin: (f32, f32), area: (u32, u32)) -> Option<LayerBoxes> {
+    let group = Area { x: origin.0 + group.x, y: origin.1 + group.y, ..group };
+    let held = shapes.iter().filter_map(|shape| extent(shape, origin)).reduce(union)?;
+    let held = if effect.clip { intersection(held, group) } else { held };
+    let whole = Area { x: 0.0, y: 0.0, w: area.0 as f32, h: area.1 as f32 };
+    // What the layer holds, with a transparent margin so the turned quad's edges are smoothed by
+    // filtering, as the rasteriser's are
+    let source = intersection(grown(held, LAYER_MARGIN), whole);
+    if source.w <= 0.0 || source.h <= 0.0 {
+        return None;
+    }
+    let (left, top) = (source.x.floor(), source.y.floor());
+    let used = [left as i32, top as i32, (source.x + source.w - left).ceil() as i32, (source.y + source.h - top).ceil() as i32];
+    let drawn_in = if effect.clip {
+        let (gx, gy) = (group.x.floor(), group.y.floor());
+        [gx as i32, gy as i32, (group.x + group.w - gx).ceil() as i32, (group.y + group.h - gy).ceil() as i32]
+    } else {
+        used
+    };
+    Some(LayerBoxes { group, source, used, drawn_in })
+}
+
 /// The box a shape draws in, with `origin` added; `None` when it draws nothing.
 fn extent(shape: &Shape, (ox, oy): (f32, f32)) -> Option<Area> {
     let at = |a: Area| Area { x: ox + a.x, y: oy + a.y, ..a };
@@ -938,11 +969,11 @@ fn push_quad(batch: &mut Vec<f32>, draw: &Draw) {
 
 /// One vertex: where it goes on screen, and where that is in the shape's own coordinates.
 fn push_vertex(batch: &mut Vec<f32>, (x, y): (f32, f32), (lx, ly): (f32, f32), draw: &Draw) {
-    batch.extend_from_slice(&[x, y, draw.kind]);
+    batch.extend_from_slice(&[x, y, draw.kind as u32 as f32]);
     for vector in [draw.a, draw.b, draw.first, draw.second] {
         batch.extend_from_slice(&vector);
     }
-    batch.push(draw.paint_kind);
+    batch.push(draw.paint_kind as u32 as f32);
     batch.extend_from_slice(&draw.paint);
     batch.extend_from_slice(&[lx, ly]);
     batch.extend_from_slice(&draw.colour_at);
@@ -998,20 +1029,23 @@ pub(crate) unsafe fn link(gl: &glow::Context, vertex: &str, fragment: &str) -> R
 }
 
 #[cfg(all(test, windows))]
+mod scenes;
+
+#[cfg(all(test, windows))]
 mod tests {
     use glassdeck_widget::{Align, Area, Color, Command, Effect, Paint, Shadow, VectorPath, load_font, rasterised_and_scene};
 
     use super::*;
     use crate::offscreen::Offscreen;
 
-    const SIZE: (u32, u32) = (320, 160);
+    pub(super) const SIZE: (u32, u32) = (320, 160);
 
-    fn color(r: u8, g: u8, b: u8, a: u8) -> Color {
+    pub(super) fn color(r: u8, g: u8, b: u8, a: u8) -> Color {
         Color { r, g, b, a }
     }
 
     /// One of each command, including translucent ones and strokes, where the two drawings could differ.
-    fn commands() -> Vec<Command> {
+    pub(super) fn commands() -> Vec<Command> {
         vec![
             Command::Rect { area: Area { x: 8.0, y: 8.0, w: 140.0, h: 60.0 }, fill: Some(color(40, 90, 200, 255).into()), stroke: Some((color(255, 255, 255, 200), 2.0)), radius: 12.0, shadow: None },
             Command::Rect { area: Area { x: 20.5, y: 80.0, w: 90.0, h: 30.0 }, fill: Some(color(250, 60, 60, 128).into()), stroke: None, radius: 0.0, shadow: None },
@@ -1030,7 +1064,7 @@ mod tests {
     }
 
     /// Paths: curves, a cubic, a hole by winding, a translucent fill, and strokes with round joins.
-    fn paths() -> Vec<Command> {
+    pub(super) fn paths() -> Vec<Command> {
         let path = |data: &str, viewbox| std::sync::Arc::new(VectorPath::from_svg(data, viewbox).unwrap());
         vec![
             Command::Path {
@@ -1055,7 +1089,7 @@ mod tests {
     }
 
     /// Gradients: linear at a slant, three stops with a translucent one, radial, and one in a path.
-    fn gradients() -> Vec<Command> {
+    pub(super) fn gradients() -> Vec<Command> {
         let rect = |x: f32, y: f32, fill: Paint| Command::Rect { area: Area { x, y, w: 140.0, h: 64.0 }, fill: Some(fill), stroke: None, radius: 10.0, shadow: None };
         vec![
             rect(8.0, 8.0, Paint::Linear { colors: vec![color(255, 122, 0, 255), color(255, 209, 102, 255)], angle: 60.0 }),
@@ -1124,7 +1158,7 @@ mod tests {
     }
 
     /// Shadows: blurred and moved, under a translucent card, and a hard one with no blur.
-    fn shadows() -> Vec<Command> {
+    pub(super) fn shadows() -> Vec<Command> {
         let card = |x: f32, y: f32, fill: Color, shadow: Shadow| Command::Rect {
             area: Area { x, y, w: 120.0, h: 60.0 },
             fill: Some(fill.into()),
@@ -1141,7 +1175,7 @@ mod tests {
     }
 
     /// Groups: a turned and faded card with text, a scaled one that clips what spills out, and one in another.
-    fn groups() -> Vec<Command> {
+    pub(super) fn groups() -> Vec<Command> {
         let card = |x: f32, y: f32, fill: Color| Command::Rect { area: Area { x, y, w: 100.0, h: 60.0 }, fill: Some(fill.into()), stroke: None, radius: 10.0, shadow: None };
         let text = |x: f32, y: f32| Command::Text { text: "Turned".into(), x, y, size: 20.0, color: Color::WHITE, align: Align::Left, fit: None, font: None };
         let group = |area: Area, effect: Effect, commands: Vec<Command>| Command::Group { area, effect, commands };

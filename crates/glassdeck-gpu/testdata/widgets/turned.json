@@ -1,0 +1,57 @@
+{
+  "area": [
+    160,
+    120
+  ],
+  "buffer_bytes": 1600,
+  "images": [
+    {
+      "offset": 1600,
+      "size": [
+        512,
+        64
+      ]
+    },
+    {
+      "offset": null,
+      "size": [
+        160,
+        120
+      ]
+    },
+    {
+      "offset": 132672,
+      "size": [
+        32,
+        32
+      ]
+    }
+  ],
+  "passes": [
+    {
+      "first_shape": 0,
+      "scissor": [
+        80,
+        40,
+        60,
+        40
+      ],
+      "shapes": 3,
+      "target": 1,
+      "turned": false
+    },
+    {
+      "first_shape": 3,
+      "scissor": [
+        0,
+        0,
+        160,
+        120
+      ],
+      "shapes": 6,
+      "target": null,
+      "turned": true
+    }
+  ],
+  "reference_offset": 136768
+}

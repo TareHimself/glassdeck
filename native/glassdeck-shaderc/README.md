@@ -1,6 +1,6 @@
 # glassdeck-shaderc
 
-Compiles our own fixed shaders to Mali-G52 r1 (Bifrost v7) machine code for `glassdeck-mali`, with Mesa 26.3.1's compiler. Developer-only: Mesa runs in Docker, and the output is committed. **`triangle` and `textured` both draw correctly on the keyboard.**
+Compiles our own fixed shaders to Mali-G52 r1 (Bifrost v7) machine code for `glassdeck-mali`, with Mesa 26.3.1's compiler. Developer-only: Mesa runs in Docker, and the output is committed. **`triangle` and `textured` both draw correctly on the keyboard. `widgets` hasn't run on the GPU yet.**
 
 ```sh
 sh native/glassdeck-shaderc/run.sh          # shaders/*.slang -> compiled/
@@ -13,6 +13,9 @@ Run it from the repo root, after building the [native modules](../README.md#buil
 |---|---|
 | `shaders/triangle.slang` | Reads vertices through a pointer in the root |
 | `shaders/textured.slang` | Picks textures and samplers from the shared table, per draw and per quad |
+| `shaders/widgets.slang` | Draws every kind of widget shape, read through pointers. [More below](#the-widget-shader) |
+| `shaders/shared/widget_shading.slang` | Its maths, ported from `glassdeck-gpu`'s GLSL |
+| `shaders/desktop/widgets.slang` | The same maths in desktop GL, for `glassdeck-gpu`'s tests. `run.sh` writes and checks its GLSL in `compiled/desktop` |
 | `shaders/shared/widget_shape.slang` | What the widget painter gives its shader. `layout.py` writes its offsets, as compiled, to `compiled/layout.txt`, and `glassdeck-gpu`'s tests check its Rust structs against that |
 | `glassdeck_shaderc.c` | `glassdeck-shaderc --vertex FILE.spv:ENTRY --fragment FILE.spv:ENTRY --out PREFIX` |
 | `run.sh` | Runs `slangc`, then the container. Entry points are `vertexMain` and `fragmentMain` |
@@ -49,6 +52,45 @@ GCM doesn't check implicit-derivative samples once they're lowered either, and M
 It also refuses a fragment shader that reads a varying the vertex shader doesn't write, stages with different-sized roots, and more than 512 bytes of push uniforms. Any SPIR-V capability that isn't on its list, and any other SPIR-V warning, is an error.
 
 Files are only written after both stages have compiled. Anything these checks miss that Mesa can't compile stops the tool on a Mesa assertion (exit code 134).
+
+## The widget shader
+
+`widgets` hasn't run on the GPU. `glassdeck-gpu`'s tests run its maths, `widget_shading.slang`, in desktop GL, and compare it with the GL painter. They don't run `widgets.slang` itself, so they don't check its pointers, texture table, flat varying or anything Mesa does.
+
+**What the painter must give it:**
+
+- `shapes` and every nonzero `data` must be multiples of 16, because of `loadAligned<16>`. A `Shape` is 160 bytes, so the whole array is aligned if its start is.
+- A graph's `data` needs as many `float4`s as its point count (`a.z`), and a path's needs two for each of its curves (`a.y`). Those counts are the only bounds checks. Other kinds don't read `data`, so it can be 0.
+- Each pixel also reads its shape through `shapes`, so that memory must last until the fragment job finishes.
+- `image` must be in the table for anything that samples: bitmaps, layers and gradients. Sampler 0 must be linear and clamp to the edge. No shape samples otherwise, but the table still needs an entry 0.
+- `p` is a smooth `RG32F` varying at offset 0, and the shape's index a flat `R32UI` one at offset 8. The index is the same at all three corners, so the provoking vertex doesn't matter.
+- Every quad is drawn, whichever way round its triangles are, so don't cull.
+
+**What it costs** (all **[asm]**; `i128` is a `float4`):
+
+| | Vertex | Fragment |
+|---|---|---|
+| Code | 1,472 bytes | 10,608 bytes |
+| Work registers | 32 | 32 |
+| Thread-local stack | 0 | 0 |
+| Push uniforms, in 64-bit slots | 6 | 3 |
+
+Every fragment also reads the flat index, and its shape's kind. Here's what it loads in all, with `n` curves:
+
+| Kind | Loads for each pixel | If it has more |
+|---|---|---|
+| Rect | 5 | Gradient: 7 and a sample. Stroke: 1 more |
+| Arc, Shadow | 4 | |
+| Graph | 11 | Fill: 14 |
+| Bitmap, Layer | 5 and a sample | |
+| Path | 5 + 2n | Gradient: 7 + 2n and a sample |
+
+- **Curves:** each takes an `i128` and an `i64`. A pass through the loop is 139 instructions in 101 tuples, whether or not the curve crosses a ray, because Mesa turned those branches into selects. Slang's `[branch]` didn't stop it: the code came out the same.
+- **Alignment:** without `loadAligned`, the fragment shader was 14,928 bytes, with 116 `LOAD.i32`s and 2 `LOAD.i64`s in all. Now it has 20 `i128`s, 16 `i64`s and 9 `i32`s.
+- **Flat varyings:** passing `a`, `b` and both kinds that way left 14 `i128`s, 11 `i64`s and 4 `i32`s, but used 64 work registers and 64 bytes per vertex instead of 12. That halves how many threads fit, so it isn't used.
+- **Textures:** there are 4 places that sample, each with its own loop for `NonUniformResourceIndex()`. In all 4, the `TEXC` is in the loop, before the jump out of it. The only other loop is over a path's curves.
+
+**Guards:** every read through `data` comes after its guard **[asm]**. Graphs read it after the check for at least two points, and paths after the loop's test. Only those two kinds load the `data` pointer. Check this again after any change to the shader or Mesa.
 
 ## Output
 
@@ -128,7 +170,8 @@ Slang's `T*` in the root works all the way to the machine code. The shader build
 
 - `T*` indices are signed and 32-bit, and are sign-extended **[asm]**.
 - Scalar layout puts fields at their natural alignment, so a `float4` only needs 4 bytes. `triangle`'s `Vertex` is 24 bytes: `position` at 0 and `color` at 8 **[asm]**.
-- On v7, Mesa splits a load that isn't known to be aligned to its size, rounded up to a power of two **[Mesa]**. These fields are only known to be 4-byte aligned **[inferred]**, so each one is loaded one 32-bit word at a time: 4 loads for `color`, and 2 for `position` **[asm]**. Measure this on the keyboard before choosing data layouts. Other layouts haven't been tried.
+- On v7, Mesa splits a load that isn't known to be aligned to its size, rounded up to a power of two **[Mesa]**. These fields are only known to be 4-byte aligned **[inferred]**, so each one is loaded one 32-bit word at a time: 4 loads for `color`, and 2 for `position` **[asm]**. Measure this on the keyboard before choosing data layouts.
+- With `loadAligned<16>(&p->field)`, a `float4` is one `LOAD.i128`, and a `float2` one `LOAD.i64` **[asm]**. That address must then be a multiple of 16. `widgets` loads this way.
 
 ### Draw
 
