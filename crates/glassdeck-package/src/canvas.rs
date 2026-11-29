@@ -77,6 +77,17 @@ pub enum InputKind {
     },
 }
 
+impl InputKind {
+    /// How many 32-bit words it takes, for our own Mali driver, which packs the inputs in order.
+    pub fn words(self) -> u32 {
+        match self {
+            Self::Float { components } => components.into(),
+            Self::Uint => 1,
+            Self::FloatArray { len } => len,
+        }
+    }
+}
+
 impl Canvas {
     pub fn validate(&self) -> Result<()> {
         ensure!(self.api == CANVAS_API, "the canvas uses glassdeck API {}, not the {CANVAS_API} this build runs", self.api);

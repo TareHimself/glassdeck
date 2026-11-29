@@ -13,7 +13,7 @@ use glassdeck_package::{
 };
 
 use crate::canvas::{CanvasShape, FRAGMENT_ENTRY};
-use crate::{Slang, Source, Target, essl};
+use crate::{Slang, Source, Target, essl, mali};
 
 pub const CANVAS_SOURCE: &str = "canvas.slang";
 const API_MODULE: &str = include_str!("../slang/glassdeck.slang");
@@ -86,6 +86,11 @@ pub fn compile_canvas(slang: &Slang, sources: &CanvasSources) -> Result<Compiled
     let messages = message_types(sources.messages, sources.host.is_none());
     let types = Types { inputs: shape.inputs_definitions(), options: panel.definitions(), messages };
     Ok(CompiledCanvas { canvas, fragment, passes: fragments, types })
+}
+
+/// The canvas `shader` as SPIR-V for our own Mali driver. Packing doesn't use it yet.
+pub fn compile_mali(slang: &Slang, shader: Source, scripted: bool) -> Result<Vec<mali::Function>> {
+    mali::compile(slang, API_MODULE, shader, scripted)
 }
 
 /// Writes `.glassdeck/` into `folder` and type-checks each script there is against its own API.

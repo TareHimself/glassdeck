@@ -59,7 +59,18 @@ Files are only written after both stages have compiled. Anything these checks mi
 
 ## Canvases
 
-All 18 functions in the repo's 12 canvases (each pass, and each canvas's last function) compile with a trial wrapper, with no changes to the canvases. It isn't in the repo. Its root has the frame and a pointer to the inputs, and `frame` is a static variable it fills in. It reads the inputs as they're declared, so gradient's and tesseract's `half` ones come from memory. The real wrapper must store floats and convert them, as the GL one does. **lava-lamp and liquid-metal draw correctly off-screen on the keyboard.** At 960x540, no channel of their first frame at 10 s is more than 2 levels from GL's on a PC. Liquid-metal's second pass reads an RGBA16F target, but its feedback history was still empty. Inputs, feedback from an earlier frame and the other canvases haven't been drawn yet. Two need a stack, which `glassdeck-mali` refuses: tesseract's `draw` (896 bytes) and audio-spectrum's `spectrum` (96).
+```sh
+sh native/glassdeck-shaderc/canvases.sh    # canvases/ -> target/canvas-mali, and each function's stack
+```
+
+It needs the image `run.sh` builds. `glassdeck_slang::mali` writes each function's glue and compiles it to SPIR-V. All 18 functions in the repo's 12 canvases (each pass, and each canvas's last function) compile, with no changes to the canvases.
+
+- **Root:** 40 bytes for every function: a pointer to the inputs, `time`, `delta`, `index`, then the width and height of the image it draws into, the panel's width and height, and 4 bytes of padding. `frame` is a static variable the glue fills in from it.
+- **Inputs:** 32-bit words in order with no gaps, as `InputKind::words` counts them. The glue converts them, so `half` inputs never come from memory.
+- **Targets:** each one's place in the texture table is its place in the shader, even if a function only reads a later one.
+- **Stack:** tesseract's `draw` needs 192 bytes and audio-spectrum's `spectrum` 96, the sizes of their input arrays. `glassdeck-mali` refuses both.
+
+**lava-lamp and liquid-metal draw correctly off-screen on the keyboard**, with an earlier trial glue. At 960x540, no channel of their first frame at 10 s is more than 2 levels from GL's on a PC. Liquid-metal's second pass reads an RGBA16F target, but its feedback history was still empty. This glue, inputs, feedback from an earlier frame and the other canvases haven't been drawn yet.
 
 ## The widget shader
 

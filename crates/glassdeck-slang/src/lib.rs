@@ -2,6 +2,7 @@
 //! `native/glassdeck-slang-native` that silo builds.
 
 pub mod essl;
+pub mod mali;
 mod native;
 pub mod pack;
 pub mod canvas;
