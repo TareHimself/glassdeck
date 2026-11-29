@@ -346,8 +346,22 @@ fn wait_for<T>(
     }
 }
 
+/// Whether uploading this much would be a whole number of 16 KiB, header packet included. The stock
+/// bridge never answered one that was, and took the same package a packet longer.
+fn stalls_upload(payload: usize) -> bool {
+    ((1 + payload.div_ceil(PACKET)) * PACKET).is_multiple_of(16 * 1024)
+}
+
 /// Uploads `package` to /home/root, where the keyboard installs it as root.
 pub fn install(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> Result<()> {
+    let mut payload = c_path(&format!("{HOME}/{}", package.name));
+    payload.extend_from_slice(&package.bytes);
+    if stalls_upload(payload.len()) {
+        bail!(
+            "{} is a size whose upload stalls the keyboard's bridge; rebuild it with device/build-ipk.py, which pads it",
+            package.name
+        );
+    }
     let free = free_bytes(pipe)?;
     if free < package.bytes.len() as u64 {
         bail!(
@@ -356,8 +370,6 @@ pub fn install(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> Result<
             package.bytes.len()
         );
     }
-    let mut payload = c_path(&format!("{HOME}/{}", package.name));
-    payload.extend_from_slice(&package.bytes);
     acked(
         pipe,
         PUT_FILE,
@@ -718,6 +730,20 @@ mod tests {
             &put[PACKET + path.len()..PACKET + path.len() + 8],
             b"!<arch>\n"
         );
+    }
+
+    #[test]
+    fn a_package_whose_upload_would_stall_the_bridge_is_never_sent() {
+        let path = "/home/root/glassdeck-mali-test.ipk\0".len();
+        assert!(stalls_upload(path + 245_176));
+        assert!(!stalls_upload(path + 245_706));
+
+        let mut bytes = ipk();
+        bytes.resize(245_176, 0);
+        let package = Package::new("glassdeck-mali-test.ipk".into(), bytes).unwrap();
+        let mut bridge = FakeBridge::default();
+        assert!(install(&mut bridge, &package, &mut |_| {}).is_err());
+        assert!(bridge.sent.is_empty());
     }
 
     #[test]

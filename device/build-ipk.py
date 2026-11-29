@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 SCRIPTS = {"preinst", "postinst", "prerm", "postrm"}
+USB_PACKET = 512
 
 
 def is_script(path: Path) -> bool:
@@ -34,9 +35,20 @@ def ar_member(name: str, payload: bytes, mtime: int) -> bytes:
     return header + payload + (b"\n" if len(payload) % 2 else b"")
 
 
-def tar_gz(folder: Path | None, mtime: int) -> bytes:
+def stalls_upload(name: str, size: int) -> bool:
+    """Uploading a whole number of 16 KiB stalls the stock bridge. `bridge::install` checks this too."""
+    path_and_package = len(f"/home/root/{name}\0".encode()) + size
+    packets = 1 + -(-path_and_package // USB_PACKET)
+    return packets * USB_PACKET % (16 * 1024) == 0
+
+
+def tar_gz(folder: Path | None, mtime: int, name: str = "") -> bytes:
+    """`name` goes in the gzip header, where readers skip it."""
     buffer = io.BytesIO()
-    with gzip.GzipFile(fileobj=buffer, mode="wb", mtime=mtime) as gz, tarfile.open(fileobj=gz, mode="w") as tar:
+    with (
+        gzip.GzipFile(filename=name, fileobj=buffer, mode="wb", mtime=mtime) as gz,
+        tarfile.open(fileobj=gz, mode="w") as tar,
+    ):
         paths = sorted(folder.rglob("*")) if folder and folder.is_dir() else []
         for path in paths:
             info = tar.gettarinfo(str(path), arcname=f"./{path.relative_to(folder).as_posix()}")
@@ -65,13 +77,17 @@ def main() -> None:
     if not (control / "control").is_file():
         raise SystemExit(f"{control / 'control'} is missing")
     mtime = int(time.time())
+    start = b"!<arch>\n" + ar_member("debian-binary", b"2.0\n", mtime)
+    data = ar_member("data.tar.gz", tar_gz(args.package / "data", mtime), mtime)
+    ipk = start + ar_member("control.tar.gz", tar_gz(control, mtime), mtime) + data
+    if stalls_upload(args.output.name, len(ipk)):
+        padded = tar_gz(control, mtime, name="x" * USB_PACKET)
+        ipk = start + ar_member("control.tar.gz", padded, mtime) + data
+        assert not stalls_upload(args.output.name, len(ipk)), "padding didn't change the upload's size"
+        print(f"Padded {args.output.name}: its upload would have stalled the keyboard's bridge")
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("wb") as out:
-        out.write(b"!<arch>\n")
-        out.write(ar_member("debian-binary", b"2.0\n", mtime))
-        out.write(ar_member("control.tar.gz", tar_gz(control, mtime), mtime))
-        out.write(ar_member("data.tar.gz", tar_gz(args.package / "data", mtime), mtime))
-    print(f"Built {args.output} ({args.output.stat().st_size} bytes)")
+    args.output.write_bytes(ipk)
+    print(f"Built {args.output} ({len(ipk)} bytes)")
 
 
 if __name__ == "__main__":
