@@ -27,13 +27,15 @@ use rustix::io::Errno;
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 use rustix::time::{ClockId, clock_gettime};
 
-use super::widget_painter::{Done, Rect, WidgetPainter};
+use super::widget_painter::{Done, WidgetPainter};
 use super::{Doorbell, Picture};
 use super::mpp::{Color, Encoding, Range};
 use super::scanout::{Effect, Event, Scanout, Update, step};
 use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
-use crate::widgets::{Layer, Tile};
+use crate::widgets::Change;
+use crate::widgets::flat::Flat;
+use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_widget::{Drawing, Drawn};
 use glassdeck_luau::placement::WidgetArea;
 
@@ -101,16 +103,7 @@ impl Drop for Mapped {
     }
 }
 
-/// A rectangle of the panel, in pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Region {
-    x: u32,
-    y: u32,
-    w: u32,
-    h: u32,
-}
-
-/// The key layer: labels plus widget tiles, double-buffered so a frame is never drawn into the
+/// The key layer: labels, and widgets if the CPU draws them, double-buffered so a frame is never drawn into the
 /// buffer on screen. `mirror` holds the latest content; each buffer lists the regions it lacks.
 struct KeyLayer {
     plane: plane::Handle,
@@ -119,36 +112,29 @@ struct KeyLayer {
     front: usize,
     mirror: Vec<u32>,
     width: u32,
-    stale: [Vec<Region>; 2],
+    stale: [Vec<Rect>; 2],
     /// The primary plane can't turn, so labels are drawn already turned when the panel is.
     turned: bool,
 }
 
 impl KeyLayer {
-    fn write(&mut self, tiles: Vec<Tile>) -> Result<()> {
-        let height = self.mirror.len() as u32 / self.width;
-        for tile in tiles {
-            let Drawn::Pixels(pixels) = tile.content else { bail!("a scene can't go on the key layer, only pixels") };
-            let region = Region { x: tile.x, y: tile.y, w: tile.w, h: tile.h };
-            ensure!(
-                region.x + region.w <= self.width && region.y + region.h <= height && pixels.len() == (region.w * region.h) as usize,
-                "a widget tile at {region:?} doesn't fit the {}x{height} key layer",
-                self.width
-            );
-            let (region, pixels) = if self.turned {
-                // A half turn of a tile is its pixels in reverse, at the mirrored position.
-                let turned = Region { x: self.width - region.x - region.w, y: height - region.y - region.h, ..region };
-                (turned, pixels.iter().rev().copied().collect())
-            } else {
-                (region, pixels)
-            };
-            for (row, pixels) in pixels.chunks_exact(region.w as usize).enumerate() {
-                let at = (region.y as usize + row) * self.width as usize + region.x as usize;
-                self.mirror[at..at + pixels.len()].copy_from_slice(pixels);
-            }
-            for stale in &mut self.stale {
-                stale.push(region);
-            }
+    /// Replaces what's `at` with `pixels`, as premultiplied ARGB.
+    fn write(&mut self, at: Rect, mut pixels: Vec<u32>) -> Result<()> {
+        let size = (self.width, self.mirror.len() as u32 / self.width);
+        ensure!(Rect::of_size(size).contains(at) && pixels.len() as u64 == at.pixels(), "{} pixels at {at:?} don't fit the {size:?} key layer", pixels.len());
+        let region = if self.turned {
+            // A half turn puts the pixels in reverse, at the mirrored position.
+            pixels.reverse();
+            at.turned(size)
+        } else {
+            at
+        };
+        for (row, pixels) in pixels.chunks_exact(region.w as usize).enumerate() {
+            let start = (region.y as usize + row) * self.width as usize + region.x as usize;
+            self.mirror[start..start + pixels.len()].copy_from_slice(pixels);
+        }
+        for stale in &mut self.stale {
+            stale.push(region);
         }
         Ok(())
     }
@@ -171,10 +157,9 @@ impl KeyLayer {
     }
 }
 
-/// The widget area of the key layer, drawn by the GPU; tiles arrive in panel coordinates.
+/// The widget area of the key layer, drawn by the GPU.
 struct GpuWidgets {
     painter: WidgetPainter,
-    area: WidgetArea,
     /// The label plane's IN_FENCE_FD, so a commit can wait for the GPU instead of this thread
     in_fence: Option<property::Handle>,
 }
@@ -203,13 +188,24 @@ impl GpuWidgets {
         };
         let painter = WidgetPainter::new([export(&surfaces[0])?, export(&surfaces[1])?], rect, turned)?;
         let in_fence = property_handle(card, plane, "IN_FENCE_FD").ok();
-        Ok(Self { painter, area, in_fence })
+        Ok(Self { painter, in_fence })
     }
+}
 
-    fn write(&mut self, tile: Tile) -> Result<()> {
-        ensure!(tile.x >= self.area.x && tile.y >= self.area.y, "a widget tile at ({}, {}) is outside the widget area", tile.x, tile.y);
-        self.painter.write(tile.x - self.area.x, tile.y - self.area.y, tile.w, tile.h, tile.content)
+/// What draws the widgets
+enum Widgets {
+    Gpu(GpuWidgets),
+    /// On the key layer, with the labels
+    Cpu(Flat),
+}
+
+/// Puts what's now in each of the widget area's `changed` parts on the key layer.
+fn show_flat(keys: &mut KeyLayer, flat: &Flat, changed: impl IntoIterator<Item = Rect>) -> Result<()> {
+    let area = WidgetArea::of_panel();
+    for part in changed {
+        keys.write(Rect { x: area.x + part.x, y: area.y + part.y, ..part }, flat.blended(part))?;
     }
+    Ok(())
 }
 
 /// The video plane's properties, for atomic commits.
@@ -240,7 +236,7 @@ pub struct Compositor {
     outcomes: Vec<Outcome>,
     keys: KeyLayer,
     /// `None` when the GPU can't draw into the key layer; widgets are then written there by the CPU
-    widgets: Option<GpuWidgets>,
+    widgets: Widgets,
     doorbell: Arc<Doorbell>,
     rotation: PanelRotation,
 }
@@ -302,11 +298,11 @@ impl Compositor {
         let widgets = match GpuWidgets::open(&card, label_plane, &buffers, size, turned) {
             Ok(widgets) => {
                 println!("Widgets: drawn by the GPU{}", if widgets.in_fence.is_some() { ", fenced" } else { "" });
-                Some(widgets)
+                Widgets::Gpu(widgets)
             }
             Err(e) => {
                 eprintln!("error: widgets are drawn by the CPU: {e:#}");
-                None
+                Widgets::Cpu(Flat::default())
             }
         };
         card.set_crtc(crtc, Some(buffers[0].fb), (0, 0), &[connector.handle()], Some(mode))
@@ -346,16 +342,24 @@ impl Compositor {
         self.apply(Event::Submitted(token), 0)
     }
 
-    /// Puts label and widget tiles on the key layer at the next commit.
-    pub fn show_tiles(&mut self, tiles: Vec<Tile>) -> Result<()> {
-        let mut by_cpu = Vec::new();
-        for tile in tiles {
-            match (&mut self.widgets, tile.layer) {
-                (Some(widgets), Layer::Widgets) => widgets.write(tile)?,
-                _ => by_cpu.push(tile),
+    /// Puts changes on the key layer at the next commit.
+    pub fn show_changes(&mut self, changes: Vec<Change>) -> Result<()> {
+        for change in changes {
+            match (&mut self.widgets, change) {
+                (_, Change::Label { at, pixels }) => self.keys.write(at, pixels)?,
+                (Widgets::Gpu(widgets), Change::Put { layer, at, look }) => widgets.painter.put(layer, at, look)?,
+                (Widgets::Gpu(widgets), Change::Remove { layer }) => widgets.painter.remove(layer),
+                (Widgets::Cpu(flat), Change::Put { layer, at, look }) => {
+                    let Drawn::Pixels(pixels) = look else { bail!("a scene can't go on the key layer, only pixels") };
+                    let before = flat.put(layer, at, pixels)?;
+                    show_flat(&mut self.keys, flat, before.into_iter().chain([at]))?;
+                }
+                (Widgets::Cpu(flat), Change::Remove { layer }) => {
+                    let before = flat.remove(layer);
+                    show_flat(&mut self.keys, flat, before)?;
+                }
             }
         }
-        self.keys.write(by_cpu)?;
         self.apply(Event::KeysChanged, 0)
     }
 
@@ -410,7 +414,7 @@ impl Compositor {
         if update.keys() {
             let back = 1 - self.keys.front;
             let fb = self.keys.prepare_back();
-            if let Some(widgets) = &mut self.widgets
+            if let Widgets::Gpu(widgets) = &mut self.widgets
                 && let Done::After(fence) = widgets.painter.draw(back, widgets.in_fence.is_some())?
                 && let Some(in_fence) = widgets.in_fence
             {
@@ -456,7 +460,7 @@ impl Compositor {
         Registrar { card: Arc::clone(&self.card), crtc: self.crtc, video: self.video.clone(), screen: self.size, rotation: self.rotation }
     }
 
-    /// What rings to wake `wait`: a new picture or new tiles.
+    /// What rings to wake `wait`: a new picture or new changes.
     pub fn doorbell(&self) -> Arc<Doorbell> {
         Arc::clone(&self.doorbell)
     }
@@ -475,7 +479,10 @@ impl Compositor {
 
     /// Whether widgets should come as scenes, for the GPU, or as pixels.
     pub fn widget_drawing(&self) -> Drawing {
-        if self.widgets.is_some() { Drawing::Gpu } else { Drawing::Cpu }
+        match self.widgets {
+            Widgets::Gpu(_) => Drawing::Gpu,
+            Widgets::Cpu(_) => Drawing::Cpu,
+        }
     }
 
     pub fn is_open(&self) -> bool {

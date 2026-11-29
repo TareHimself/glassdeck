@@ -87,6 +87,8 @@ pub struct Planner {
     colours: Packer,
     /// The frame each `Own` image was last used in
     own: HashMap<u64, u64>,
+    /// `Own` images the next plan drops
+    forgotten: Vec<u64>,
     frame: u64,
 }
 
@@ -98,11 +100,21 @@ impl Default for Planner {
 
 impl Planner {
     pub(super) fn with_colour_atlas(size: (u32, u32)) -> Self {
-        Self { colours: Packer::new(size, MARGIN), own: HashMap::new(), frame: 0 }
+        Self { colours: Packer::new(size, MARGIN), own: HashMap::new(), forgotten: Vec::new(), frame: 0 }
     }
 
     pub fn atlas_size(&self) -> (u32, u32) {
         self.colours.size()
+    }
+
+    /// Lets go of bitmaps that won't be drawn again, by their own keys.
+    pub fn forget(&mut self, bitmaps: &[u64]) {
+        for key in bitmaps.iter().map(|&bitmap| bitmap_key(bitmap)) {
+            self.colours.forget(key);
+            if self.own.remove(&key).is_some() {
+                self.forgotten.push(key);
+            }
+        }
     }
 
     /// Plans to redraw `parts` of a picture of size `area`, each with all of `scenes` in it, in order.
@@ -112,7 +124,8 @@ impl Planner {
         self.frame += 1;
         let keep_since = self.frame.saturating_sub(KEEP_UNUSED_FRAMES);
         self.colours.let_go_before(keep_since);
-        let dropped = self.own.extract_if(|_, used| *used < keep_since).map(|(key, _)| key).collect();
+        let mut dropped = std::mem::take(&mut self.forgotten);
+        dropped.extend(self.own.extract_if(|_, used| *used < keep_since).map(|(key, _)| key));
 
         let mut planning = Planning {
             planner: self,
@@ -213,7 +226,7 @@ impl Planning<'_> {
         let Some((mut draw, needs)) = ShapePainter::prepare(shape, self.origin) else { return };
         let mut image = 0;
         if let Some(bitmap) = &needs.bitmap {
-            let key = key_of(Data::Bitmap, &bitmap.key.to_le_bytes());
+            let key = bitmap_key(bitmap.key);
             let (index, at, size) = self.place(key, (bitmap.width, bitmap.height), &bitmap.rgba);
             draw.colour_at = corners(at, size);
             image = index;
@@ -358,6 +371,23 @@ mod tests {
         let dropped: Vec<u64> = (0..=KEEP_UNUSED_FRAMES).flat_map(|_| plan(&mut planner, &[]).dropped).collect();
         assert_eq!(dropped, [key]);
         assert_eq!(plan(&mut planner, &shapes).uploads.len(), 1);
+    }
+
+    #[test]
+    fn forgotten_pictures_are_let_go_at_once() {
+        let mut planner = Planner::with_colour_atlas((32, 32));
+        let big = [bitmap(2, (64, 64))];
+        let Destination::Own { key } = plan(&mut planner, &big).uploads[0].into else { panic!("it's in the atlas") };
+        planner.forget(&[2, 3]);
+        assert_eq!(plan(&mut planner, &[]).dropped, [key]);
+        assert!(plan(&mut planner, &[]).dropped.is_empty());
+
+        // Each fills the atlas, so the next only fits once the one before is gone.
+        for key in 10..15 {
+            let plan = plan(&mut planner, &[bitmap(key, (30, 30))]);
+            assert_eq!((plan.images.len(), plan.uploads.len()), (1, 1));
+            planner.forget(&[key]);
+        }
     }
 
     #[test]

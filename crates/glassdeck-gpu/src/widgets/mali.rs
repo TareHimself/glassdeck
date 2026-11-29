@@ -106,6 +106,11 @@ impl<'a> MaliPainter<'a> {
         })
     }
 
+    /// Lets go of bitmaps that won't be drawn again, by their own keys, at the next `record`.
+    pub fn forget(&mut self, bitmaps: &[u64]) {
+        self.planner.forget(bitmaps);
+    }
+
     /// Records redrawing `parts` of the picture in `target`, as `Planner::plan` plans it, as jobs. They're atoms from
     /// `first_atom` on, and each needs the one before. There are none for no parts. After an error,
     /// make a new painter: this one may not have what its planner thinks it has.

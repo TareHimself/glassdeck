@@ -10,7 +10,10 @@ use super::Doorbell;
 use super::decode::Picture;
 use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
-use crate::widgets::Tile;
+use crate::widgets::Change;
+use crate::widgets::flat::{Flat, Look, over};
+use glassdeck_gpu::widgets::rect::Rect;
+use glassdeck_luau::placement::WidgetArea;
 use glassdeck_widget::{Drawing, Drawn};
 
 const UNTHROTTLED: usize = 0;
@@ -19,14 +22,16 @@ const WINDOW_FRAME: Duration = Duration::from_millis(16);
 const PANEL: (usize, usize) = (PANEL_WIDTH as usize, PANEL_HEIGHT as usize);
 
 /// A desktop window standing in for the keyboard panel, open from the start so widgets show with
-/// no stream. Labels and widget tiles are blended on the CPU over the latest picture, or black.
+/// no stream. Labels and widgets are blended on the CPU over the latest picture, or black.
 pub struct Compositor {
     labels: Option<Labels>,
     window: Window,
     overlay: Option<Overlay>,
     background: Option<Picture>,
     outcomes: Vec<Outcome>,
-    widgets: Vec<Tile>,
+    /// Keys' new labels
+    keys: Vec<Look>,
+    widgets: Flat,
     doorbell: Arc<Doorbell>,
 }
 
@@ -44,7 +49,8 @@ impl Compositor {
             overlay: None,
             background: None,
             outcomes: Vec::new(),
-            widgets: Vec::new(),
+            keys: Vec::new(),
+            widgets: Flat::default(),
             doorbell: Arc::new(Doorbell::new()?),
         };
         compositor.present()?;
@@ -59,12 +65,22 @@ impl Compositor {
         Ok(())
     }
 
-    /// Keeps the latest tile per spot and blends them over every picture, like the keyboard's key layer.
-    pub fn show_tiles(&mut self, tiles: Vec<Tile>) -> Result<()> {
-        for tile in tiles {
-            anyhow::ensure!(matches!(tile.content, Drawn::Pixels(_)), "this compositor draws widgets as pixels, not scenes");
-            self.widgets.retain(|t| !overlaps(t, &tile));
-            self.widgets.push(tile);
+    /// Blends everything over every picture, like the keyboard's key layer.
+    pub fn show_changes(&mut self, changes: Vec<Change>) -> Result<()> {
+        for change in changes {
+            match change {
+                Change::Label { at, pixels } => {
+                    self.keys.retain(|key| key.at != at);
+                    self.keys.push(Look { at, pixels });
+                }
+                Change::Put { layer, at, look } => {
+                    let Drawn::Pixels(pixels) = look else { anyhow::bail!("this compositor draws widgets as pixels, not scenes") };
+                    self.widgets.put(layer, at, pixels)?;
+                }
+                Change::Remove { layer } => {
+                    self.widgets.remove(layer);
+                }
+            }
         }
         self.present()
     }
@@ -80,8 +96,12 @@ impl Compositor {
             }
             self.overlay.as_ref().expect("overlay built").composite_onto(&mut frame);
         }
-        for tile in &self.widgets {
-            composite_tile(tile, &mut frame, width, height);
+        for key in &self.keys {
+            blend_onto(key, (0, 0), &mut frame, width, height);
+        }
+        let area = WidgetArea::of_panel();
+        for widget in self.widgets.looks() {
+            blend_onto(widget, (area.x, area.y), &mut frame, width, height);
         }
         self.window.update_with_buffer(&frame, width, height)?;
         Ok(())
@@ -120,31 +140,13 @@ impl Compositor {
     }
 }
 
-fn overlaps(a: &Tile, b: &Tile) -> bool {
-    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
-}
-
-/// Premultiplied source over an opaque frame; tiles past the frame's edge are cut off.
-fn composite_tile(tile: &Tile, frame: &mut [u32], width: usize, height: usize) {
-    let Drawn::Pixels(tile_pixels) = &tile.content else { return };
-    for (row, pixels) in tile_pixels.chunks_exact(tile.w as usize).enumerate() {
-        let y = tile.y as usize + row;
-        if y >= height {
-            break;
-        }
-        for (col, &src) in pixels.iter().enumerate() {
-            let x = tile.x as usize + col;
-            let alpha = src >> 24;
-            if x >= width || alpha == 0 {
-                continue;
-            }
-            let dst = &mut frame[y * width + x];
-            let mix = |shift: u32| {
-                let s = (src >> shift) & 0xFF;
-                let d = (*dst >> shift) & 0xFF;
-                (s + (d * (255 - alpha) + 127) / 255).min(255) << shift
-            };
-            *dst = mix(16) | mix(8) | mix(0);
+/// Blends a look, moved by `by`, over a frame. What's past the frame's edge is cut off.
+fn blend_onto(Look { at: Rect { x, y, w, .. }, pixels }: &Look, by: (u32, u32), frame: &mut [u32], width: usize, height: usize) {
+    let (left, top) = ((x + by.0) as usize, (y + by.1) as usize);
+    for (row, pixels) in (top..height).zip(pixels.chunks_exact(*w as usize)) {
+        for (column, &pixel) in (left..width).zip(pixels) {
+            let below = &mut frame[row * width + column];
+            *below = over(pixel, *below);
         }
     }
 }

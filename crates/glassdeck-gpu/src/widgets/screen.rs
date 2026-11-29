@@ -1,9 +1,13 @@
 //! The widgets on screen, and what each display buffer lacks, so only that is drawn again.
 
 use std::collections::BTreeMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, ensure};
-use glassdeck_widget::Shape;
+use glassdeck_widget::{Area, Bitmap, Drawn, Shape};
 
 use super::plan::Scene;
 use super::rect::Rect;
@@ -13,6 +17,8 @@ const BUFFERS: usize = 2;
 struct Widget {
     at: Rect,
     shapes: Vec<Shape>,
+    /// The key of the bitmap made for it, if it came as pixels
+    bitmap: Option<u64>,
 }
 
 pub struct Screen {
@@ -20,25 +26,44 @@ pub struct Screen {
     /// By layer, so from the bottom one to the top. They can overlap.
     widgets: BTreeMap<u32, Widget>,
     stale: [Vec<Rect>; BUFFERS],
+    /// Bitmaps made for pixels that have since been replaced
+    unused: Vec<u64>,
 }
 
 impl Screen {
     /// Both buffers start out stale, as what's in them isn't known.
     pub fn new(size: (u32, u32)) -> Self {
-        Self { size, widgets: BTreeMap::new(), stale: std::array::from_fn(|_| vec![Rect::of_size(size)]) }
+        Self { size, widgets: BTreeMap::new(), stale: std::array::from_fn(|_| vec![Rect::of_size(size)]), unused: Vec::new() }
     }
 
     /// Puts a widget's new look on `layer`, in place of what was there.
-    pub fn put(&mut self, layer: u32, at: Rect, shapes: Vec<Shape>) -> Result<()> {
+    pub fn put(&mut self, layer: u32, at: Rect, look: Drawn) -> Result<()> {
         ensure!(at.pixels() > 0 && Rect::of_size(self.size).contains(at), "a widget at {at:?} doesn't fit the {:?} screen", self.size);
-        let before = self.widgets.insert(layer, Widget { at, shapes });
-        self.spoil(before.map(|widget| widget.at).into_iter().chain([at]));
+        let widget = match look {
+            Drawn::Scene(shapes) => Widget { at, shapes, bitmap: None },
+            Drawn::Pixels(pixels) => {
+                ensure!(pixels.len() as u64 == at.pixels(), "a widget at {at:?} has {} pixels", pixels.len());
+                let bitmap = bitmap_of(&pixels, at);
+                let area = Area { x: 0.0, y: 0.0, w: at.w as f32, h: at.h as f32 };
+                let key = bitmap.key;
+                let shape = Shape::Bitmap { bitmap: Arc::new(bitmap), area, radius: 0.0, smooth: false, clip: None };
+                Widget { at, shapes: vec![shape], bitmap: Some(key) }
+            }
+        };
+        let before = self.widgets.insert(layer, widget);
+        self.replaced(before);
+        self.spoil([at]);
         Ok(())
     }
 
     pub fn remove(&mut self, layer: u32) {
         let before = self.widgets.remove(&layer);
-        self.spoil(before.map(|widget| widget.at));
+        self.replaced(before);
+    }
+
+    /// Bitmaps that won't be drawn again, for the painter to let go of.
+    pub fn take_unused(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.unused)
     }
 
     /// For when what's in the buffers isn't known any more, such as after drawing failed.
@@ -53,7 +78,14 @@ impl Screen {
 
     /// Every widget, from the bottom one to the top
     pub fn scenes(&self) -> Vec<Scene<'_>> {
-        self.widgets.values().map(|Widget { at, shapes }| Scene { shapes, origin: (at.x as f32, at.y as f32), clip: *at }).collect()
+        self.widgets.values().map(|Widget { at, shapes, .. }| Scene { shapes, origin: (at.x as f32, at.y as f32), clip: *at }).collect()
+    }
+
+    fn replaced(&mut self, widget: Option<Widget>) {
+        if let Some(Widget { at, bitmap, .. }) = widget {
+            self.unused.extend(bitmap);
+            self.spoil([at]);
+        }
     }
 
     fn spoil(&mut self, changed: impl IntoIterator<Item = Rect>) {
@@ -63,6 +95,18 @@ impl Screen {
             }
         }
     }
+}
+
+/// Premultiplied ARGB pixels as a bitmap, whose key no other has
+fn bitmap_of(pixels: &[u32], at: Rect) -> Bitmap {
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    let mut hasher = DefaultHasher::new();
+    ("pixels", MADE.fetch_add(1, Ordering::Relaxed)).hash(&mut hasher);
+    let rgba = pixels.iter().flat_map(|pixel| {
+        let [b, g, r, a] = pixel.to_le_bytes();
+        [r, g, b, a]
+    });
+    Bitmap { key: hasher.finish(), width: at.w, height: at.h, rgba: rgba.collect() }
 }
 
 /// Adds `rect` to `stale`, merged with those it can be without redrawing more pixels.
@@ -75,7 +119,7 @@ fn add(stale: &mut Vec<Rect>, mut rect: Rect) {
 
 #[cfg(test)]
 mod tests {
-    use glassdeck_widget::{Area, Color};
+    use glassdeck_widget::Color;
 
     use super::*;
 
@@ -86,9 +130,9 @@ mod tests {
     }
 
     /// A widget whose only shape says which look it is
-    fn look(id: u32) -> Vec<Shape> {
+    fn look(id: u32) -> Drawn {
         let [r, g, b, a] = id.to_le_bytes();
-        vec![Shape::Rect { area: Area { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, fill: Some(Color { r, g, b, a }.into()), stroke: None, radius: 0.0 }]
+        Drawn::Scene(vec![Shape::Rect { area: Area { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, fill: Some(Color { r, g, b, a }.into()), stroke: None, radius: 0.0 }])
     }
 
     fn id_of(shapes: &[Shape]) -> u32 {
@@ -201,6 +245,28 @@ mod tests {
         assert_eq!(merged(&[a, rect(10, 0, 5, 10)]), [rect(0, 0, 15, 10)]);
         assert_eq!(merged(&[a, rect(9, 9, 10, 10)]).len(), 2);
         assert_eq!(merged(&[a, rect(20, 0, 10, 10), rect(10, 0, 10, 10)]), [rect(0, 0, 30, 10)]);
+    }
+
+    #[test]
+    fn pixels_become_a_bitmap_thats_unused_once_replaced() {
+        let mut screen = Screen::new(SIZE);
+        let at = rect(5, 6, 2, 1);
+        let keys: Vec<u64> = (0..3)
+            .map(|_| {
+                screen.put(1, at, Drawn::Pixels(vec![0x8011_2233, 0xff44_5566])).unwrap();
+                let [Scene { shapes: [Shape::Bitmap { bitmap, area, smooth: false, .. }], origin: (5.0, 6.0), .. }] = screen.scenes()[..] else { panic!("it isn't one bitmap") };
+                assert_eq!((bitmap.width, bitmap.height, &bitmap.rgba[..]), (2, 1, &[0x11, 0x22, 0x33, 0x80, 0x44, 0x55, 0x66, 0xff][..]));
+                assert_eq!(*area, Area { x: 0.0, y: 0.0, w: 2.0, h: 1.0 });
+                bitmap.key
+            })
+            .collect();
+        assert_eq!(screen.take_unused(), keys[..2]);
+        screen.put(1, at, look(1)).unwrap();
+        assert_eq!(screen.take_unused(), keys[2..]);
+        screen.remove(1);
+        assert!(screen.take_unused().is_empty());
+        assert!(keys[0] != keys[1] && keys[1] != keys[2]);
+        assert!(screen.put(1, at, Drawn::Pixels(vec![0; 3])).is_err());
     }
 
     #[test]

@@ -47,7 +47,7 @@ use put::{Folders, QUEUED_PIECES};
 use screen::Event;
 use stats::{FrameTimes, LatencyStats};
 use upstream::Upstream;
-use widgets::{Input, Tiles};
+use widgets::{Changes, Input};
 
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -134,20 +134,20 @@ fn run() -> Result<()> {
     if cli.panel_rotation == PanelRotation::Turned180 {
         platform::turn_decoded_video()?;
     }
-    let tiles = Arc::new(Tiles::new(compositor.doorbell()));
+    let changes = Arc::new(Changes::new(compositor.doorbell()));
     if let (Some(uart), Some(labels)) = (cli.scanner_uart.clone(), labels) {
-        let tiles = Arc::clone(&tiles);
+        let changes = Arc::clone(&changes);
         platform::follow_scanner(uart, move |shift| {
-            let changes = overlay::shift_changes(&labels.keymap, labels.variant, shift);
-            for tile in Overlay::key_tiles(&labels, &changes, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
-                tiles.put(tile);
+            let labelled = overlay::shift_changes(&labels.keymap, labels.variant, shift);
+            for change in Overlay::key_labels(&labels, &labelled, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
+                changes.put(change);
             }
         })?;
     }
     let folders = Folders { packages: cli.packages.clone() };
     let config = widgets::Config { packages: cli.packages.clone(), state: cli.state.clone(), font, drawing: compositor.widget_drawing() };
     let upstream = Arc::new(Upstream::default());
-    let widgets = widgets::start(config, Arc::clone(&tiles), Arc::clone(&upstream))?;
+    let widgets = widgets::start(config, Arc::clone(&changes), Arc::clone(&upstream))?;
     let listener = TcpListener::bind(cli.listen).with_context(|| format!("listening on {}", cli.listen))?;
     println!("Waiting for streams on {}", cli.listen);
     if let Some(function) = &cli.usb_function {
@@ -158,7 +158,7 @@ fn run() -> Result<()> {
     let director = Director::start(cli.packages, cli.state, compositor.registrar(), Arc::clone(&mailbox), Arc::clone(&upstream))?;
     let producer = Arc::clone(&mailbox);
     thread::Builder::new().name("receive".into()).spawn(move || accept_loop(listener, &producer, &director, &widgets, &folders, &upstream))?;
-    compose_loop(&mailbox, &tiles, compositor)
+    compose_loop(&mailbox, &changes, compositor)
 }
 
 pub(crate) use glassdeck_widget::load_font;
@@ -339,7 +339,7 @@ pub(crate) fn report(result: Result<()>) {
     }
 }
 
-fn compose_loop(mailbox: &Mailbox, tiles: &Tiles, mut compositor: Compositor) -> Result<()> {
+fn compose_loop(mailbox: &Mailbox, changes: &Changes, mut compositor: Compositor) -> Result<()> {
     let mut stats = LatencyStats::default();
     let mut stats_since = Instant::now();
     let mut in_flight: HashMap<u64, Timing> = HashMap::new();
@@ -348,10 +348,10 @@ fn compose_loop(mailbox: &Mailbox, tiles: &Tiles, mut compositor: Compositor) ->
     while compositor.is_open() {
         let (frame, replaced) = mailbox.take();
         stats = stats.replaced(replaced);
-        let new_tiles = tiles.take();
-        let idle = frame.is_none() && new_tiles.is_empty();
-        if !new_tiles.is_empty() {
-            compositor.show_tiles(new_tiles)?;
+        let changed = changes.take();
+        let idle = frame.is_none() && changed.is_empty();
+        if !changed.is_empty() {
+            compositor.show_changes(changed)?;
         }
         if let Some(ShownFrame { picture, timing }) = frame {
             in_flight.insert(next_token, timing);

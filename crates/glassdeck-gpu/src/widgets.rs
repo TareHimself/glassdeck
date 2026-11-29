@@ -13,6 +13,8 @@ use glassdeck_widget::{Area, Bitmap, Color, Effect, Paint, RAMP_SAMPLES, Shape, 
 
 use crate::atlas::{Atlas, Texels};
 use crate::gpu_shape::{PaintKind, ShapeKind};
+use plan::Scene;
+use rect::Rect;
 use glow::HasContext;
 
 /// Frames a bitmap may go unused before its texture is let go.
@@ -350,6 +352,11 @@ fn key_of(kind: Data, bytes: &[u8]) -> u64 {
     std::hash::Hasher::finish(&hasher)
 }
 
+/// What a bitmap with key `bitmap` is kept by.
+fn bitmap_key(bitmap: u64) -> u64 {
+    key_of(Data::Bitmap, &bitmap.to_le_bytes())
+}
+
 /// A fill's colour for the shader (solid) or its gradient: kind, spread, and the ramp to bind.
 fn paint_of(paint: &Paint, area: Area, (ox, oy): (f32, f32)) -> ([f32; 4], PaintKind, [f32; 4], Option<Vec<u8>>) {
     match paint.spread(area) {
@@ -668,6 +675,40 @@ impl ShapePainter {
         Ok(layer)
     }
 
+    /// Redraws `parts` of the picture that's `at` a place in `framebuffer`, each with all of `scenes` in
+    /// it, in order, and ends the frame. Both are as they are before the picture is turned.
+    pub fn redraw(&mut self, gl: &glow::Context, scenes: &[Scene], parts: &[Rect], framebuffer: Option<glow::Framebuffer>, at: Rect, turned: bool) -> Result<()> {
+        let area = (at.w, at.h);
+        let viewport = [at.x, at.y, at.w, at.h].map(|side| side as i32);
+        let scissor = |part: Rect| {
+            let part = if turned { part.turned(area) } else { part };
+            [at.x + part.x, at.y + part.y, part.w, part.h].map(|side| side as i32)
+        };
+        // Every group layer first, so the framebuffer's render pass isn't broken by switching to them
+        for scene in scenes.iter().filter(|scene| parts.iter().any(|part| part.intersection(scene.clip).is_some())) {
+            self.draw_layers(gl, scene.shapes, scene.origin, area)?;
+        }
+        for &part in parts {
+            let [x, y, w, h] = scissor(part);
+            // SAFETY: the caller has the context current, and made the framebuffer.
+            unsafe {
+                gl.bind_framebuffer(glow::FRAMEBUFFER, framebuffer);
+                gl.enable(glow::SCISSOR_TEST);
+                gl.scissor(x, y, w, h);
+                gl.clear_color(0.0, 0.0, 0.0, 0.0);
+                gl.clear(glow::COLOR_BUFFER_BIT);
+            }
+            for scene in scenes {
+                let Some(clip) = scene.clip.intersection(part) else { continue };
+                self.draw(gl, scene.shapes, scene.origin, &Target { framebuffer, viewport, clip: Some(scissor(clip)), area, turned })?;
+            }
+        }
+        // SAFETY: the caller has the context current.
+        unsafe { gl.disable(glow::SCISSOR_TEST) };
+        self.end_frame(gl);
+        Ok(())
+    }
+
     /// Lets go of bitmaps no scene has used for a while, and of this frame's layers; call once per frame.
     pub fn end_frame(&mut self, gl: &glow::Context) {
         self.frame += 1;
@@ -685,6 +726,17 @@ impl ShapePainter {
             }
             keep
         });
+    }
+
+    /// Lets go of bitmaps that won't be drawn again, by their own keys.
+    pub fn forget(&mut self, gl: &glow::Context, bitmaps: &[u64]) {
+        for key in bitmaps.iter().map(|&bitmap| bitmap_key(bitmap)) {
+            self.colours.forget(key);
+            if let Some(uploaded) = self.own.remove(&key) {
+                // SAFETY: the caller has the context current; the texture is ours and unused from now.
+                unsafe { gl.delete_texture(uploaded.texture) };
+            }
+        }
     }
 
     /// The shader's parameters for `shape` and what it needs bound; `None` when it covers nothing.
@@ -818,7 +870,7 @@ impl ShapePainter {
     fn place(&mut self, gl: &glow::Context, mut draw: Draw, needs: &Needs) -> Result<(Draw, Bound)> {
         let mut reads = Bound::default();
         if let Some(bitmap) = &needs.bitmap {
-            let placed = self.place_colour(gl, key_of(Data::Bitmap, &bitmap.key.to_le_bytes()), (bitmap.width, bitmap.height), &bitmap.rgba)?;
+            let placed = self.place_colour(gl, bitmap_key(bitmap.key), (bitmap.width, bitmap.height), &bitmap.rgba)?;
             draw.colour_at = placed.corners();
             reads.image = Some(placed.texture);
         }

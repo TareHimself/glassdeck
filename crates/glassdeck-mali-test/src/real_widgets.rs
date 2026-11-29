@@ -12,7 +12,7 @@ use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
 use glassdeck_mali::Kbase;
 use glassdeck_mali::framebuffer::ByteOrder;
-use glassdeck_widget::Shape;
+use glassdeck_widget::{Drawn, Shape};
 
 use crate::checks::{self, UNTOUCHED};
 use crate::widgets::{Target, compare};
@@ -164,7 +164,7 @@ fn redraw_changes(gpu: &Kbase, painter: &mut MaliPainter, captures: &[Capture]) 
     let mut screen = Screen::new(size);
     for (layer, (name, at)) in (0..).zip(&widgets) {
         let (at, shapes) = capture(name)?.at(*at);
-        screen.put(layer, at, shapes)?;
+        screen.put(layer, at, Drawn::Scene(shapes))?;
     }
 
     // These start out as garbage, like the display's.
@@ -185,7 +185,7 @@ fn redraw_changes(gpu: &Kbase, painter: &mut MaliPainter, captures: &[Capture]) 
             match *change {
                 Put(layer, name, at) => {
                     let (at, shapes) = capture(name)?.at(at);
-                    screen.put(layer, at, shapes)?;
+                    screen.put(layer, at, Drawn::Scene(shapes))?;
                 }
                 Remove(layer) => screen.remove(layer),
             }
@@ -230,7 +230,7 @@ fn draw_for_the_display(
     for (layer, (name, at)) in (0..).zip(&widgets) {
         let capture = captures.iter().find(|capture| capture.name == name);
         let (at, shapes) = capture.with_context(|| format!("there's no {name}"))?.at(*at);
-        screen.put(layer, at, shapes)?;
+        screen.put(layer, at, Drawn::Scene(shapes))?;
     }
     let scenes = screen.scenes();
     let at = Rect { x: AT.0, y: AT.1, w: size.0, h: size.1 };

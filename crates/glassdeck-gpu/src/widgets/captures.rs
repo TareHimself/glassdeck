@@ -195,6 +195,55 @@ fn write_the_stack() {
     std::fs::write(path("stack", "rgba"), stack_drawn_by_the_painter(&stack())).unwrap();
 }
 
+/// With pixels among them, and in part of a bigger framebuffer, as the receiver does
+#[test]
+fn the_gl_painter_redraws_what_changes_as_it_redraws_everything() {
+    use super::screen::Screen;
+
+    const SIZE: (u32, u32) = (700, 450);
+    let ((w, h), _, _) = stack();
+    let widgets = stacked(&stack());
+    let at = Rect { x: 37, y: 21, w, h };
+    let all = [Rect::of_size((w, h))];
+    for turned in [false, true] {
+        let offscreen = Offscreen::new(SIZE).unwrap();
+        let gl = &offscreen.gl;
+        let framebuffer = Some(offscreen.framebuffer());
+        let mut painter = ShapePainter::new(gl).unwrap();
+        let mut screen = Screen::new((w, h));
+        for (layer, (at, shapes)) in (0..).zip(&widgets) {
+            screen.put(layer, *at, Drawn::Scene(shapes.clone())).unwrap();
+        }
+        clear(gl, offscreen.framebuffer());
+        let stale = screen.take_stale(0).unwrap();
+        painter.redraw(gl, &screen.scenes(), &stale, framebuffer, at, turned).unwrap();
+
+        for step in 0..12u32 {
+            let (from, shapes) = &widgets[step as usize % widgets.len()];
+            match step % 4 {
+                0 => screen.remove(step % 6),
+                1 => screen.put(3, Rect { x: 40 + step * 9, y: 50 + step * 5, w: 150, h: 90 }, Drawn::Pixels(vec![0x8040_0020 + step; 150 * 90])).unwrap(),
+                _ => screen.put(step % 6, Rect { x: from.x / 2 + step, y: from.y / 2 + step, ..*from }, Drawn::Scene(shapes.clone())).unwrap(),
+            }
+            painter.forget(gl, &screen.take_unused());
+            let stale = screen.take_stale(0).unwrap();
+            painter.redraw(gl, &screen.scenes(), &stale, framebuffer, at, turned).unwrap();
+            let part = read_framebuffer(gl, offscreen.framebuffer(), SIZE);
+
+            clear(gl, offscreen.framebuffer());
+            painter.redraw(gl, &screen.scenes(), &all, framebuffer, at, turned).unwrap();
+            let full = read_framebuffer(gl, offscreen.framebuffer(), SIZE);
+            let (wrong, furthest) = difference(&part, &full, 0);
+            assert_eq!(wrong, 0, "step {step}, turned {turned}: out by {furthest}");
+            let outside = |(i, pixel): (usize, &[u8; 4])| {
+                let (x, y) = (i as u32 % SIZE.0, i as u32 / SIZE.0);
+                at.intersection(Rect { x, y, w: 1, h: 1 }).is_none() && *pixel != [0; 4]
+            };
+            assert!(!full.as_chunks::<4>().0.iter().enumerate().any(outside), "step {step}: it drew outside its place");
+        }
+    }
+}
+
 #[test]
 fn the_stack_is_up_to_date_and_overlaps() {
     let (kept, reference) = read_stack();

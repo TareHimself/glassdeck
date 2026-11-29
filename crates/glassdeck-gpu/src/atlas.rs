@@ -93,6 +93,13 @@ impl Packer {
         self.let_go(|entry| entry.used < frame);
     }
 
+    /// Lets go of `key`'s content, if it's here.
+    pub fn forget(&mut self, key: u64) {
+        if let Some(entry) = self.entries.remove(&key) {
+            self.allocator.deallocate(entry.id);
+        }
+    }
+
     fn let_go(&mut self, unused: impl Fn(&Entry) -> bool) {
         let allocator = &mut self.allocator;
         self.entries.retain(|_, entry| {
@@ -182,5 +189,10 @@ impl Atlas {
     /// Lets go of what hasn't been used since `frame`.
     pub fn let_go_before(&mut self, frame: u64) {
         self.packer.let_go_before(frame);
+    }
+
+    /// Lets go of `key`'s content, if it's here.
+    pub fn forget(&mut self, key: u64) {
+        self.packer.forget(key);
     }
 }

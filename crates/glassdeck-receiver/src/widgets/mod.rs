@@ -1,6 +1,8 @@
 //! The widget area's modules: a thread that runs each placed module's `keyboard.luau` and hands the
-//! compositor tiles to put on the key layer. Profile and module changes are picked up while running.
+//! compositor changes to put on the key layer. Profile and module changes are picked up while running.
 
+
+pub mod flat;
 
 use std::collections::HashMap;
 use std::fs;
@@ -17,6 +19,7 @@ use glassdeck_luau::placement::{Placement, PlacedWidget, WidgetArea, check_widge
 use glassdeck_package::{Package, QualifiedId, is_package};
 use serde::{Deserialize, Serialize};
 
+use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_luau::LiveName;
 use glassdeck_widget::{Drawing, Drawn, Installed, Installing, Instance, LiveCache};
 
@@ -29,47 +32,76 @@ use crate::upstream::Upstream;
 const RESCAN: Duration = Duration::from_secs(1);
 const FRAME: Duration = Duration::from_micros(16_667);
 
-/// Which layer a tile goes on: the key labels, or the widgets above the keys.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Layer {
-    Labels,
-    Widgets,
+/// A change to the key layer. Widgets are placed in the widget area, and everything else on the panel.
+pub enum Change {
+    /// A key's new label: premultiplied ARGB, row by row
+    Label { at: Rect, pixels: Vec<u32> },
+    /// A widget's new look. Higher layers go on top, and they can overlap.
+    Put { layer: u32, at: Rect, look: Drawn },
+    Remove { layer: u32 },
 }
 
-/// New content for part of the panel: premultiplied ARGB pixels row by row, or a widget's scene for
-/// the GPU, in the tile's own pixels.
-pub struct Tile {
-    pub layer: Layer,
-    pub x: u32,
-    pub y: u32,
-    pub w: u32,
-    pub h: u32,
-    pub content: Drawn,
+impl Change {
+    /// Whether this one makes `older` pointless
+    fn replaces(&self, older: &Self) -> bool {
+        match (self, older) {
+            (Self::Label { at, .. }, Self::Label { at: older, .. }) => at == older,
+            (Self::Put { layer, .. } | Self::Remove { layer }, Self::Put { layer: older, .. } | Self::Remove { layer: older }) => layer == older,
+            _ => false,
+        }
+    }
 }
 
-/// Tiles waiting for the compositor. A newer tile for the same spot replaces the waiting one.
-pub struct Tiles {
-    waiting: Mutex<Vec<Tile>>,
+/// Changes waiting for the compositor, without those a newer one replaces.
+pub struct Changes {
+    waiting: Mutex<Vec<Change>>,
     doorbell: Arc<Doorbell>,
 }
 
-impl Tiles {
+impl Changes {
     pub fn new(doorbell: Arc<Doorbell>) -> Self {
         Self { waiting: Mutex::new(Vec::new()), doorbell }
     }
 
-    pub fn put(&self, tile: Tile) {
-        let mut waiting = self.waiting.lock().expect("tiles poisoned");
-        waiting.retain(|t| (t.layer, t.x, t.y, t.w, t.h) != (tile.layer, tile.x, tile.y, tile.w, tile.h));
-        waiting.push(tile);
+    pub fn put(&self, change: Change) {
+        let mut waiting = self.waiting.lock().expect("changes poisoned");
+        waiting.retain(|older| !change.replaces(older));
+        waiting.push(change);
         drop(waiting);
         self.doorbell.ring();
     }
 
-    pub fn take(&self) -> Vec<Tile> {
-        std::mem::take(&mut *self.waiting.lock().expect("tiles poisoned"))
+    pub fn take(&self) -> Vec<Change> {
+        std::mem::take(&mut *self.waiting.lock().expect("changes poisoned"))
     }
 }
+
+#[cfg(test)]
+mod change_tests {
+    use super::*;
+
+    fn label(x: u32) -> Change {
+        Change::Label { at: Rect { x, y: 0, w: 1, h: 1 }, pixels: vec![0] }
+    }
+
+    fn put(layer: u32, x: u32) -> Change {
+        Change::Put { layer, at: Rect { x, y: 0, w: 1, h: 1 }, look: Drawn::Pixels(vec![0]) }
+    }
+
+    #[test]
+    fn only_a_change_to_the_same_thing_replaces_one() {
+        let remove = |layer| Change::Remove { layer };
+        assert!(put(1, 0).replaces(&put(1, 9)) && put(1, 0).replaces(&remove(1)));
+        assert!(remove(1).replaces(&put(1, 0)) && remove(1).replaces(&remove(1)));
+        assert!(label(4).replaces(&label(4)) && !label(4).replaces(&label(5)));
+        // Widgets can be in the same place, so only the layer counts.
+        assert!(!put(1, 0).replaces(&put(2, 0)) && !remove(1).replaces(&put(2, 0)));
+        assert!(!put(1, 4).replaces(&label(4)) && !label(4).replaces(&put(1, 4)));
+    }
+}
+
+/// Where install progress goes. The widgets below it, each on its number's layer, are gone meanwhile.
+const INSTALLING_LAYER: u32 = u32::MAX;
 
 /// The keyboard's own record of the widget layout, in its state folder
 const LAYOUT_FILE: &str = "widgets.json";
@@ -110,16 +142,16 @@ pub struct Config {
     pub drawing: Drawing,
 }
 
-pub fn start(config: Config, tiles: Arc<Tiles>, upstream: Arc<Upstream>) -> Result<Sender<Input>> {
+pub fn start(config: Config, changes: Arc<Changes>, upstream: Arc<Upstream>) -> Result<Sender<Input>> {
     let (inbox, inputs) = mpsc::channel();
-    thread::Builder::new().name("widgets".into()).spawn(move || Host::new(config, tiles, upstream).run(inputs))?;
+    thread::Builder::new().name("widgets".into()).spawn(move || Host::new(config, changes, upstream).run(inputs))?;
     Ok(inbox)
 }
 
 struct Host {
     config: Config,
     area: WidgetArea,
-    tiles: Arc<Tiles>,
+    changes: Arc<Changes>,
     upstream: Arc<Upstream>,
     instances: Vec<Instance>,
     /// What the host last asked for, kept across restarts
@@ -138,7 +170,7 @@ struct Host {
 }
 
 impl Host {
-    fn new(config: Config, tiles: Arc<Tiles>, upstream: Arc<Upstream>) -> Self {
+    fn new(config: Config, changes: Arc<Changes>, upstream: Arc<Upstream>) -> Self {
         let layout = read_layout(&config.state).unwrap_or_else(|e| {
             eprintln!("error: forgetting the saved widget layout: {e:#}");
             Vec::new()
@@ -146,7 +178,7 @@ impl Host {
         Self {
             config,
             area: WidgetArea::of_panel(),
-            tiles,
+            changes,
             upstream,
             instances: Vec::new(),
             layout,
@@ -253,7 +285,10 @@ impl Host {
             let size = (self.area.size.w, self.area.size.h);
             match installing.draw(size, &self.config.font) {
                 Ok(Some(pixels)) => {
-                    self.tiles.put(Tile { layer: Layer::Widgets, x: self.area.x, y: self.area.y, w: size.0, h: size.1, content: Drawn::Pixels(pixels) })
+                    for number in 0..self.instances.len() {
+                        self.take_down(number);
+                    }
+                    self.changes.put(Change::Put { layer: INSTALLING_LAYER, at: Rect::of_size(size), look: Drawn::Pixels(pixels) });
                 }
                 Ok(None) => {}
                 Err(e) => eprintln!("error: drawing the install progress: {e:#}"),
@@ -263,9 +298,9 @@ impl Host {
         let none = LiveCache::default();
         for (number, instance) in self.instances.iter_mut().enumerate() {
             let live = u16::try_from(number).ok().and_then(|n| self.live.get(&n)).unwrap_or(&none);
-            if let Some(content) = instance.draw(&self.config.font, live, self.config.drawing) {
-                let p = instance.placement;
-                self.tiles.put(Tile { layer: Layer::Widgets, x: self.area.x + p.x, y: self.area.y + p.y, w: p.w, h: p.h, content });
+            if let Some(look) = instance.draw(&self.config.font, live, self.config.drawing) {
+                let Placement { x, y, w, h } = instance.placement;
+                self.changes.put(Change::Put { layer: layer_of(number), at: Rect { x, y, w, h }, look });
             }
         }
     }
@@ -275,8 +310,7 @@ impl Host {
         if self.installing.take().is_none() {
             return;
         }
-        let (w, h) = (self.area.size.w, self.area.size.h);
-        self.clear(Placement { x: 0, y: 0, w, h });
+        self.changes.put(Change::Remove { layer: INSTALLING_LAYER });
         for instance in &mut self.instances {
             instance.request_redraw();
         }
@@ -299,9 +333,8 @@ impl Host {
         }
     }
 
-    fn clear(&self, placement: Placement) {
-        let Placement { x, y, w, h } = placement;
-        self.tiles.put(Tile { layer: Layer::Widgets, x: self.area.x + x, y: self.area.y + y, w, h, content: Drawn::Pixels(vec![0; (w * h) as usize]) });
+    fn take_down(&self, number: usize) {
+        self.changes.put(Change::Remove { layer: layer_of(number) });
     }
 
     /// Saves a new layout from the host and runs it; an unchanged one isn't written again.
@@ -383,7 +416,7 @@ impl Host {
             let instance = match previous {
                 Some(mut kept) if kept.package == widget.package.as_str() && kept.installed.same_version(&installed) => {
                     if kept.placement != widget.placement {
-                        self.clear(kept.placement);
+                        self.take_down(index);
                         match (kept.placement.w, kept.placement.h) == (widget.placement.w, widget.placement.h) {
                             true => kept.move_to(widget.placement),
                             false => kept.resize(widget.placement),
@@ -392,7 +425,7 @@ impl Host {
                     kept
                 }
                 Some(replaced) => {
-                    self.clear(replaced.placement);
+                    self.take_down(index);
                     let same_module = replaced.package == widget.package.as_str();
                     let saved = replaced.unload();
                     Instance::start(index, widget, installed, if same_module { saved } else { None }, None)
@@ -401,13 +434,19 @@ impl Host {
             };
             self.instances.push(instance);
         }
-        for removed in old.into_iter().flatten() {
-            self.clear(removed.placement);
+        for (index, removed) in old.into_iter().enumerate() {
+            let Some(removed) = removed else { continue };
+            self.take_down(index);
             drop(removed.unload());
         }
         let count = self.instances.len();
         self.live.retain(|number, _| usize::from(*number) < count);
     }
+}
+
+/// Widgets later in the layout go on top.
+fn layer_of(number: usize) -> u32 {
+    u32::try_from(number).expect("layouts hold at most u16::MAX widgets")
 }
 
 #[derive(Serialize, Deserialize)]

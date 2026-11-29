@@ -1,63 +1,26 @@
-//! The widget area, drawn by the GPU straight into the key layer's buffers. Each widget's latest scene
-//! is drawn in its box; pixel tiles (install progress, a widget's error) go into a texture the size of
-//! the area that's copied first. The labels around the area stay as the CPU wrote them.
+//! The widget area, drawn by the GPU straight into the key layer's buffers: what changed is cleared, and
+//! every widget that touches it is drawn again. The labels around the area stay as the CPU wrote them.
 
-use std::collections::HashMap;
 use std::os::fd::OwnedFd;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result};
 use glassdeck_gpu::gpu::{Gpu, Target};
-use glassdeck_gpu::widgets::{ShapePainter, Target as ShapeTarget};
+use glassdeck_gpu::widgets::rect::Rect;
+use glassdeck_gpu::widgets::screen::Screen;
+use glassdeck_gpu::widgets::ShapePainter;
 use glassdeck_proto::compositor::BufferLayout;
-use glassdeck_widget::{Drawn, Shape};
+use glassdeck_widget::Drawn;
 use glow::HasContext;
 
 /// How often the time the GPU spends on widgets is logged.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
-
-const VERTEX: &str = r"#version 300 es
-uniform bool turned;
-out vec2 uv;
-void main() {
-    vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
-    uv = turned ? 1.0 - corner : corner;
-    gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
-}
-";
-
-// Tiles are premultiplied ARGB words; little-endian, their bytes read as B, G, R, A.
-const FRAGMENT: &str = r"#version 300 es
-precision mediump float;
-uniform sampler2D tiles;
-in vec2 uv;
-out vec4 color;
-void main() {
-    color = texture(tiles, uv).bgra;
-}
-";
-
-/// Where the widget area is in a key layer buffer, in pixels from its top-left.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rect {
-    pub x: u32,
-    pub y: u32,
-    pub w: u32,
-    pub h: u32,
-}
 
 /// What the display must wait for before it shows a buffer the painter drew into.
 pub enum Done {
     Now,
     /// The GPU is still drawing; this fence signals when it's done
     After(OwnedFd),
-}
-
-/// A box in the widget area, in the area's own pixels.
-type Box = (u32, u32, u32, u32);
-
-fn overlaps(a: Box, b: Box) -> bool {
-    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
 }
 
 /// What drawing the widgets cost the GPU since the last report.
@@ -75,17 +38,11 @@ struct GpuTimes {
 pub struct WidgetPainter {
     gpu: Gpu,
     targets: [Target; 2],
-    texture: glow::Texture,
-    copy: glow::Program,
-    vertices: glow::VertexArray,
     shapes: ShapePainter,
-    scenes: HashMap<Box, Vec<Shape>>,
-    /// Boxes the texture holds pixels for; with none, the texture isn't drawn at all
-    pixel_boxes: Vec<Box>,
-    /// What each buffer lacks: boxes changed since it was last drawn. Only those are drawn again.
-    stale: [Vec<Box>; 2],
+    screen: Screen,
     /// The receiver's CPU time when the GPU times were last reported, to report its share of a core
     cpu_at_report: Option<Duration>,
+    /// Where the widget area is in a key layer buffer
     rect: Rect,
     turned: bool,
     times: GpuTimes,
@@ -98,179 +55,40 @@ impl WidgetPainter {
         let gpu = Gpu::open().context("opening the GPU for widgets")?;
         let [first, second] = buffers;
         let targets = [gpu.import(first.0, first.1)?, gpu.import(second.0, second.1)?];
-        let gl = &gpu.gl;
-        let shapes = ShapePainter::new(gl)?;
-        // SAFETY: the context is current on this thread, which keeps the painter; every object is checked.
-        let (texture, copy, vertices) = unsafe {
-            let texture = gl.create_texture().map_err(|e| anyhow!("creating the widget texture: {e}"))?;
-            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-            let clear = vec![0u8; rect.w as usize * rect.h as usize * 4];
-            gl.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                glow::RGBA8 as i32,
-                rect.w as i32,
-                rect.h as i32,
-                0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(&clear)),
-            );
-            for parameter in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::NEAREST as i32);
-            }
-            for parameter in [glow::TEXTURE_WRAP_S, glow::TEXTURE_WRAP_T] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::CLAMP_TO_EDGE as i32);
-            }
-            let copy = link(gl)?;
-            gl.use_program(Some(copy));
-            gl.uniform_1_i32(gl.get_uniform_location(copy, "turned").as_ref(), i32::from(turned));
-            gl.uniform_1_i32(gl.get_uniform_location(copy, "tiles").as_ref(), 0);
-            let vertices = gl.create_vertex_array().map_err(|e| anyhow!("creating a vertex array: {e}"))?;
-            (texture, copy, vertices)
-        };
-        Ok(Self { gpu, targets, texture, copy, vertices, shapes,
-            scenes: HashMap::new(),
-            pixel_boxes: Vec::new(),
-            stale: [vec![(0, 0, rect.w, rect.h)], vec![(0, 0, rect.w, rect.h)]],
-            cpu_at_report: None,
-            rect,
-            turned,
-            times: GpuTimes::default(),
-        })
+        let shapes = ShapePainter::new(&gpu.gl)?;
+        let screen = Screen::new((rect.w, rect.h));
+        Ok(Self { gpu, targets, shapes, screen, cpu_at_report: None, rect, turned, times: GpuTimes::default() })
     }
 
-    /// Takes a widget's new look at (`x`, `y`) of the widget area. Pixels replace any scene they cover;
-    /// a scene clears the pixels under it.
-    pub fn write(&mut self, x: u32, y: u32, w: u32, h: u32, content: Drawn) -> Result<()> {
-        ensure!(x + w <= self.rect.w && y + h <= self.rect.h, "a {w}x{h} widget tile at ({x}, {y}) doesn't fit the {}x{} widget area", self.rect.w, self.rect.h);
-        let at = (x, y, w, h);
-        for stale in &mut self.stale {
-            stale.push(at);
-        }
-        match content {
-            Drawn::Pixels(pixels) => {
-                ensure!(pixels.len() == (w * h) as usize, "a {w}x{h} widget tile has {} pixels", pixels.len());
-                self.scenes.retain(|&other, _| !overlaps(other, at));
-                self.upload(at, &pixels.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<u8>>());
-                if pixels.iter().any(|&p| p != 0) {
-                    self.pixel_boxes.push(at);
-                } else {
-                    self.pixel_boxes.retain(|&other| !overlaps(other, at));
-                }
-            }
-            Drawn::Scene(shapes) => {
-                let covered: Vec<Box> = self.pixel_boxes.iter().copied().filter(|&other| overlaps(other, at)).collect();
-                for &(px, py, pw, ph) in &covered {
-                    self.upload((px, py, pw, ph), &vec![0; (pw * ph * 4) as usize]);
-                }
-                self.pixel_boxes.retain(|other| !covered.contains(other));
-                self.scenes.retain(|&other, _| !overlaps(other, at));
-                self.scenes.insert(at, shapes);
-            }
-        }
-        Ok(())
+    /// Puts a widget's new look on `layer`, `at` a place in the widget area.
+    pub fn put(&mut self, layer: u32, at: Rect, look: Drawn) -> Result<()> {
+        self.screen.put(layer, at, look)
     }
 
-    fn upload(&mut self, (x, y, w, h): Box, bytes: &[u8]) {
-        let gl = &self.gpu.gl;
-        // SAFETY: the context is current; the texture was made by `new` at the area's size, which `write` checked.
-        unsafe {
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(self.texture));
-            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-            gl.tex_sub_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                x as i32,
-                y as i32,
-                w as i32,
-                h as i32,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(bytes)),
-            );
-        }
+    pub fn remove(&mut self, layer: u32) {
+        self.screen.remove(layer);
     }
 
-    /// Brings key layer buffer `index` up to date: only the boxes that changed since it was last drawn
-    /// are drawn again. With `fenced`, hands back a fence for the display to wait on; otherwise waits
-    /// for the GPU itself, so the buffer is whole before it's shown.
+    /// Brings key layer buffer `index` up to date: only what changed since it was last drawn is drawn
+    /// again. With `fenced`, hands back a fence for the display to wait on; otherwise waits for the GPU
+    /// itself, so the buffer is whole before it's shown.
     pub fn draw(&mut self, index: usize, fenced: bool) -> Result<Done> {
         let started = Instant::now();
         let cpu_started = thread_cpu_time();
-        let mut stale = std::mem::take(self.stale.get_mut(index).context("the key layer has two buffers")?);
-        // A widget that redraws every frame changed twice since this buffer was last drawn
-        stale.sort_unstable();
-        stale.dedup();
+        let stale = self.screen.take_stale(index)?;
         if stale.is_empty() {
             return Ok(Done::Now);
         }
-        let target = &self.targets[index];
-        let gl = &self.gpu.gl;
-        let Rect { x, y, w, h } = self.rect;
-        let turned = self.turned;
-        // A box of the area as the framebuffer's scissor: its rows run from the top of the screen.
-        let scissor = |(bx, by, bw, bh): Box| {
-            let (sx, sy) = if turned { (w - bx - bw, h - by - bh) } else { (bx, by) };
-            ((x + sx) as i32, (y + sy) as i32, bw as i32, bh as i32)
-        };
-        // SAFETY: the context is current; every object was made by `new`.
-        unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target.framebuffer));
-            gl.viewport(x as i32, y as i32, w as i32, h as i32);
-            gl.enable(glow::SCISSOR_TEST);
-        }
-        // Every group layer first, so the key layer's render pass isn't broken by switching to them
-        for (&at, shapes) in self.scenes.iter().filter(|&(&at, _)| stale.iter().any(|&dirty| overlaps(at, dirty))) {
-            self.shapes.draw_layers(gl, shapes, (at.0 as f32, at.1 as f32), (w, h))?;
-        }
-        // SAFETY: the context is current; the layers bound their own framebuffers.
-        unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target.framebuffer));
-            gl.viewport(x as i32, y as i32, w as i32, h as i32);
-            gl.enable(glow::SCISSOR_TEST);
-        }
-        for &dirty in &stale {
-            let (sx, sy, sw, sh) = scissor(dirty);
-            // SAFETY: the context is current; every object was made by `new`.
-            unsafe {
-                gl.scissor(sx, sy, sw, sh);
-                gl.disable(glow::BLEND);
-                if self.pixel_boxes.iter().any(|&p| overlaps(p, dirty)) {
-                    gl.use_program(Some(self.copy));
-                    gl.active_texture(glow::TEXTURE0);
-                    gl.bind_texture(glow::TEXTURE_2D, Some(self.texture));
-                    gl.bind_vertex_array(Some(self.vertices));
-                    gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
-                } else {
-                    gl.clear_color(0.0, 0.0, 0.0, 0.0);
-                    gl.clear(glow::COLOR_BUFFER_BIT);
-                }
-            }
-            for (&at, shapes) in self.scenes.iter().filter(|&(&at, _)| overlaps(at, dirty)) {
-                let clip = intersection(at, dirty);
-                let (cx, cy, cw, ch) = scissor(clip);
-                let into = ShapeTarget {
-                    framebuffer: Some(target.framebuffer),
-                    viewport: [x as i32, y as i32, w as i32, h as i32],
-                    clip: Some([cx, cy, cw, ch]),
-                    area: (w, h),
-                    turned,
-                };
-                self.shapes.draw(gl, shapes, (at.0 as f32, at.1 as f32), &into)?;
-            }
-        }
-        self.shapes.end_frame(gl);
-        // SAFETY: the context is current.
-        unsafe { gl.disable(glow::SCISSOR_TEST) };
+        self.shapes.forget(&self.gpu.gl, &self.screen.take_unused());
+        let framebuffer = Some(self.targets[index].framebuffer);
+        self.shapes.redraw(&self.gpu.gl, &self.screen.scenes(), &stale, framebuffer, self.rect, self.turned)?;
         let drawn = started.elapsed();
         let fence = if fenced { self.gpu.fence()? } else { None };
         let done = match fence {
             Some(fence) => Done::After(fence),
             None => {
                 // SAFETY: the context is current.
-                unsafe { gl.finish() };
+                unsafe { self.gpu.gl.finish() };
                 Done::Now
             }
         };
@@ -319,30 +137,6 @@ impl WidgetPainter {
     }
 }
 
-/// The program that copies the pixel texture onto the area.
-unsafe fn link(gl: &glow::Context) -> Result<glow::Program> {
-    // SAFETY: the caller has the context current; each object is checked.
-    unsafe {
-        let program = gl.create_program().map_err(|e| anyhow!("creating a program: {e}"))?;
-        let mut shaders = Vec::new();
-        for (kind, source) in [(glow::VERTEX_SHADER, VERTEX), (glow::FRAGMENT_SHADER, FRAGMENT)] {
-            let shader = gl.create_shader(kind).map_err(|e| anyhow!("creating a shader: {e}"))?;
-            gl.shader_source(shader, source);
-            gl.compile_shader(shader);
-            ensure!(gl.get_shader_compile_status(shader), "the widget shader doesn't compile: {}", gl.get_shader_info_log(shader));
-            gl.attach_shader(program, shader);
-            shaders.push(shader);
-        }
-        gl.link_program(program);
-        ensure!(gl.get_program_link_status(program), "the widget program doesn't link: {}", gl.get_program_info_log(program));
-        for shader in shaders {
-            gl.detach_shader(program, shader);
-            gl.delete_shader(shader);
-        }
-        Ok(program)
-    }
-}
-
 /// The GPU's clock and load from its devfreq governor, as `devfreq` reports them, if it does.
 fn gpu_clock() -> String {
     let Ok(entries) = std::fs::read_dir("/sys/class/devfreq") else { return "clock unknown".into() };
@@ -355,12 +149,6 @@ fn gpu_clock() -> String {
         return format!("at {} Hz (of {}), load {}, governor {}", read("cur_freq"), read("available_frequencies"), read("load"), read("governor"));
     }
     "clock unknown".into()
-}
-
-fn intersection(a: Box, b: Box) -> Box {
-    let (x, y) = (a.0.max(b.0), a.1.max(b.1));
-    let (right, bottom) = ((a.0 + a.2).min(b.0 + b.2), (a.1 + a.3).min(b.1 + b.3));
-    (x, y, right.saturating_sub(x), bottom.saturating_sub(y))
 }
 
 /// The whole receiver's CPU time so far, user and system, from /proc/self/stat.

@@ -1,7 +1,6 @@
 use fontdue::Font;
 
-use crate::widgets::{Layer, Tile};
-use glassdeck_widget::Drawn;
+use crate::widgets::Change;
 use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Variant};
 
 use glassdeck_layout::keymap::Keymap;
@@ -81,8 +80,8 @@ impl Overlay {
         Self { width, height, pixels: canvas.pixels }
     }
 
-    /// Each changed key's cap redrawn with its new label, as a tile covering just that key.
-    pub fn key_tiles(labels: &Labels, changes: &[(usize, String)], width: usize, height: usize) -> Vec<Tile> {
+    /// Each changed key's cap redrawn with its new label, covering just that key.
+    pub fn key_labels(labels: &Labels, changes: &[(usize, String)], width: usize, height: usize) -> Vec<Change> {
         let (scale_x, scale_y) = (width as f32 / PANEL_WIDTH, height as f32 / PANEL_HEIGHT);
         let layout = Layout::new(labels.variant);
         changes
@@ -97,7 +96,8 @@ impl Overlay {
                     let dst = &mut pixels[p.index as usize];
                     *dst = over_premultiplied(*dst, p.color, p.alpha);
                 }
-                Tile { layer: Layer::Labels, x: cap.x as u32, y: cap.y as u32, w: w as u32, h: h as u32, content: Drawn::Pixels(pixels) }
+                let at = glassdeck_gpu::widgets::rect::Rect { x: cap.x as u32, y: cap.y as u32, w: w as u32, h: h as u32 };
+                Change::Label { at, pixels }
             })
             .collect()
     }
