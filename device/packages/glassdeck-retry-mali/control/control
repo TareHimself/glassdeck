@@ -1,0 +1,7 @@
+Package: glassdeck-retry-mali
+Version: 0.1.0
+Architecture: aarch64
+Maintainer: Glassdeck
+Description: Restarts the receiver to use Glassdeck's own GPU driver again, after it failed and ARM's took over
+Section: utils
+Priority: optional

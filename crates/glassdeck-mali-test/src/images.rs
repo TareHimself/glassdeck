@@ -46,7 +46,7 @@ fn draw(gpu: &Gpu, picture: &Picture, turned: bool) -> Result<bool> {
     let mut pictures = Vec::new();
     for (wanted, expected) in [(Wanted::Ours, OURS), (Wanted::Arms, ARMS)] {
         let target = gpu.target(size.0, size.1, BufferFormat::Xrgb8888)?;
-        let driver = draw_image(gpu, picture, &target, turned, wanted)?;
+        let driver = draw_image(gpu, picture, &target, turned, wanted, |_| ())?;
         ensure!(driver == expected, "it was drawn with {driver}, not {expected}");
         pictures.push(reader.read(gpu, target.framebuffer)?);
     }

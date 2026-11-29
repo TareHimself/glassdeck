@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io::IoSliceMut;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +21,7 @@ use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
 use super::Picture;
 use super::compositor::{Registrar, SharedBuffer};
+use crate::gpu_driver::{Crashed, InUse, is_crash};
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
 use crate::upstream::Upstream;
 
@@ -92,6 +93,7 @@ pub struct RendererProcess {
 impl RendererProcess {
     /// Runs `program` as the renderer user with `--compositor-fd` added. `stopped` runs if it ends by
     /// itself, never after `stop`. A canvas background's script messages go `upstream`; others have none.
+    /// `driver` hears if it fails, for a renderer that can use ours.
     pub fn start(
         label: &'static str,
         program: &str,
@@ -99,6 +101,7 @@ impl RendererProcess {
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         upstream: Option<Arc<Upstream>>,
+        driver: Option<InUse>,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let (ours, theirs) = rustix::net::socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, SocketFlags::CLOEXEC, None)
@@ -129,12 +132,13 @@ impl RendererProcess {
         let thread = {
             let (stop, socket) = (Arc::clone(&stop), Arc::clone(&socket));
             thread::Builder::new().name(label.into()).spawn(move || {
-                let served = serve(label, &socket, &registrar, &mailbox, upstream.as_deref());
+                let served = serve(label, &socket, &registrar, &mailbox, upstream.as_deref(), driver.as_ref());
                 let status = child.wait();
                 if stop.load(Ordering::Relaxed) {
                     return;
                 }
                 let error = match (served, status) {
+                    (_, Ok(status)) if is_crash(status.code(), status.signal()) => Crashed(format!("{label} crashed ({status})")).into(),
                     (Err(e), _) => e,
                     (Ok(()), Ok(status)) => anyhow!("{label} exited ({status})"),
                     (Ok(()), Err(e)) => anyhow!("{label} vanished: {e}"),
@@ -191,7 +195,14 @@ unsafe extern "C" {
 }
 
 /// Serves one renderer until it closes the socket.
-fn serve(label: &str, socket: &Arc<OwnedFd>, registrar: &Registrar, mailbox: &Mailbox, upstream: Option<&Upstream>) -> Result<()> {
+fn serve(
+    label: &str,
+    socket: &Arc<OwnedFd>,
+    registrar: &Registrar,
+    mailbox: &Mailbox,
+    upstream: Option<&Upstream>,
+    driver: Option<&InUse>,
+) -> Result<()> {
     let mut buffers: HashMap<BufferId, Arc<SharedBuffer>> = HashMap::new();
     let mut next_id: BufferId = 1;
     let mut bytes = [0u8; MAX_MESSAGE_LEN];
@@ -235,6 +246,10 @@ fn serve(label: &str, socket: &Arc<OwnedFd>, registrar: &Registrar, mailbox: &Ma
             ToCompositor::ScriptMessage { message, payload } => match upstream {
                 Some(upstream) => upstream.script_message(ScriptTarget::Background, message, payload),
                 None => bail!("{label} sent a script message, which only a canvas background can"),
+            },
+            ToCompositor::DriverFailed { why } => match driver {
+                Some(driver) => driver.failed(&format!("{label}: {why}")),
+                None => bail!("{label} said our own GPU driver failed, but it can't use it"),
             },
         }
     }

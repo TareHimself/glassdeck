@@ -50,7 +50,7 @@ fn count(gpu: &Gpu, counters: &mut CounterReader, deck: &Path) -> Result<()> {
         }
         for (canvas, run) in runs {
             counters.take()?;
-            let took = canvas.draw(gpu, n % BUFFERS, seconds)?;
+            let took = canvas.draw(gpu, n % BUFFERS, seconds, |_| ())?;
             let sample = counters.take()?;
             if let Some(took) = took
                 && n >= WARM_UP

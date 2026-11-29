@@ -6,6 +6,8 @@ GLASSDECK=/home/root/glassdeck
 RESCUE=$GLASSDECK/rescue/flux-weston-autolaunch.sh
 ARMED=$GLASSDECK/armed
 LOG=$GLASSDECK/launch.log
+# The receiver adds our own GPU driver's failures to this too.
+DRIVER_LOG=$GLASSDECK/gpu-driver.log
 BIN=/usr/lib/glassdeck
 # A receiver that stays up this long counts as a good boot.
 CONFIRM_AFTER_S=60
@@ -158,6 +160,21 @@ run_receiver() {
     "$BIN/glassdeck-receiver" --panel-rotation "$ROTATION" --keymap "$FLUX_KEYMAP" --scanner-uart "$SCANNER_UART" --packages "$ROOT/packages/" --state "$ROOT/state/" "$@" >> "$GLASSDECK/receiver.log" 2>&1
 }
 
+# What the receiver and the kernel last said, before receiver.log is cut or a reboot clears the kernel's.
+log_crash() {
+    {
+        echo "===== The receiver stopped with $1"
+        echo "at: $(date '+%Y-%m-%d %H:%M:%S')"
+        echo "--- its last messages"
+        tail -n 60 "$GLASSDECK/receiver.log"
+        echo "--- the kernel's last messages"
+        dmesg | tail -n 40
+        echo
+    } >> "$DRIVER_LOG" 2>&1
+    tail -n 2000 "$DRIVER_LOG" > "$DRIVER_LOG.tmp" && mv -f "$DRIVER_LOG.tmp" "$DRIVER_LOG"
+    sync
+}
+
 while true; do
     if usb_prepare; then
         run_receiver --usb-function "$FFS" &
@@ -177,6 +194,7 @@ while true; do
         status=$?
     fi
     log "receiver exited with $status; restarting in ${RESTART_DELAY_S}s"
+    [ "$status" -eq 0 ] || log_crash "$status"
     tail -n 2000 "$GLASSDECK/receiver.log" > "$GLASSDECK/receiver.log.tmp" && mv -f "$GLASSDECK/receiver.log.tmp" "$GLASSDECK/receiver.log"
     sleep "$RESTART_DELAY_S"
 done

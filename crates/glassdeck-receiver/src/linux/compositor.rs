@@ -13,7 +13,8 @@ use anyhow::{Context, Result, bail, ensure};
 use drm::buffer::{Buffer, DrmFourcc, DrmModifier, Handle as BufferHandle, PlanarBuffer};
 use drm::control::atomic::AtomicModeReq;
 
-use crate::{PanelRotation, WidgetDriver};
+use crate::PanelRotation;
+use crate::gpu_driver::InUse;
 use drm::control::dumbbuffer::DumbBuffer;
 use drm::control::property::{Value, ValueType};
 use drm::control::{
@@ -181,7 +182,7 @@ struct GpuWidgets {
 }
 
 impl GpuWidgets {
-    fn open(card: &Card, plane: plane::Handle, surfaces: &[Surface; 2], screen: (u32, u32), turned: bool, driver: WidgetDriver) -> Result<Self> {
+    fn open(card: &Card, plane: plane::Handle, surfaces: &[Surface; 2], screen: (u32, u32), turned: bool, driver: InUse) -> Result<Self> {
         let area = WidgetArea::of_panel();
         let (w, h) = (area.size.w, area.size.h);
         let rect = if turned {
@@ -258,7 +259,7 @@ pub struct Compositor {
 }
 
 impl Compositor {
-    pub fn open(labels: Option<Labels>, rotation: PanelRotation, driver: WidgetDriver) -> Result<Self> {
+    pub fn open(labels: Option<Labels>, rotation: PanelRotation, driver: InUse) -> Result<Self> {
         // Non-blocking, so polling for flip events never stalls the compose loop.
         let card = Card(
             OpenOptions::new()

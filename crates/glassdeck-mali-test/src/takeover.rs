@@ -64,14 +64,16 @@ fn take_over(gpu: &Gpu, package: &Package, turned: bool) -> Result<bool> {
         let seconds = START + n as f32 * FRAME_SECONDS;
         let index = n % BUFFERS;
         let mut pictures = Vec::new();
+        let mut reported = false;
         for canvas in [&mut ours, &mut arms] {
             let started = Instant::now();
-            ensure!(canvas.draw(gpu, index, seconds)?.is_some(), "frame {n} wasn't drawn");
+            ensure!(canvas.draw(gpu, index, seconds, |_| reported = true)?.is_some(), "frame {n} wasn't drawn");
             let drawn = Instant::now();
             pictures.push(reader.read(gpu, canvas.targets()[index].framebuffer)?);
             drawing += drawn - started;
             reading += drawn.elapsed();
         }
+        ensure!(reported == (n == FAILS_AT), "frame {n}: whether a failure was reported: {reported}");
         let expected = if n < FAILS_AT { OURS } else { ARMS };
         ensure!(ours.driver() == expected, "frame {n} was drawn with {}, not {expected}", ours.driver());
         let found = Differences::between(&pictures[0], &pictures[1])?;
@@ -119,7 +121,7 @@ fn start_without_code(gpu: &Gpu) -> Result<()> {
     ensure!(MaliCode::read(&package, &canvas)?.is_none(), "the shared package has GPU code");
     let mut live = open(gpu, &package, true, Wanted::Ours)?;
     ensure!(live.driver() == ARMS, "it's drawn with {}", live.driver());
-    ensure!(live.draw(gpu, 0, START)?.is_some(), "it wasn't drawn");
+    ensure!(live.draw(gpu, 0, START, |_| ())?.is_some(), "it wasn't drawn");
     println!("milestone 5, ARM's driver draws a canvas with no GPU code: PASS");
     Ok(())
 }

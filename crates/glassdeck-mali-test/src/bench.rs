@@ -50,7 +50,7 @@ fn bench(gpu: &Gpu, deck: &Path) -> Result<()> {
             runs.reverse();
         }
         for (canvas, times) in runs {
-            if let Some(took) = canvas.draw(gpu, n % BUFFERS, seconds)?
+            if let Some(took) = canvas.draw(gpu, n % BUFFERS, seconds, |_| ())?
                 && n >= WARM_UP
             {
                 times.push(took);

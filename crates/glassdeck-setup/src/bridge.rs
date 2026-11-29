@@ -51,10 +51,11 @@ const BACKUP_RESULTS: &str = "RESULTS";
 const SYSTEM_FILES: &str = "files.tar.gz";
 const ROOTFS_PATHS: &str = "rootfs-paths.txt";
 /// Glassdeck's own logs on the keyboard, the only other files `logs` reads.
-const LOGS: [&str; 3] = [
+const LOGS: [&str; 4] = [
     "/home/root/glassdeck-bootstrap.log",
     "/home/root/glassdeck/launch.log",
     "/home/root/glassdeck/receiver.log",
+    "/home/root/glassdeck/gpu-driver.log",
 ];
 /// How long the stock installer may take to pick a package up.
 const INSTALL_WAIT: Duration = Duration::from_secs(60);

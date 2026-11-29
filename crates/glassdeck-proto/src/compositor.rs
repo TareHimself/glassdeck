@@ -21,6 +21,7 @@ const KIND_REFUSED: u8 = 4;
 const KIND_RELEASED: u8 = 5;
 const KIND_DATA: u8 = 6;
 const KIND_SCRIPT_MESSAGE: u8 = 7;
+const KIND_DRIVER_FAILED: u8 = 8;
 const REGISTER_LEN: usize = 28;
 const ID_LEN: usize = 4;
 /// kind, message number; `ToCompositor`'s has no kind, since a canvas only sends `HostEvent`s
@@ -54,6 +55,8 @@ pub enum ToCompositor {
     Present(BufferId),
     /// A `HostEvent` the canvas's script sent its host half.
     ScriptMessage { message: u16, payload: Vec<u8> },
+    /// Our own GPU driver failed. It's sent before ARM's takes over, in case that fails too.
+    DriverFailed { why: String },
 }
 
 /// Receiver to renderer.
@@ -129,6 +132,7 @@ impl ToCompositor {
             }
             Self::Present(id) => with_header(KIND_PRESENT, &id.to_le_bytes()),
             Self::ScriptMessage { message, payload } => with_header(KIND_SCRIPT_MESSAGE, &[&message.to_le_bytes(), payload.as_slice()].concat()),
+            Self::DriverFailed { why } => with_header(KIND_DRIVER_FAILED, truncate_utf8(why, MAX_REASON_LEN).as_bytes()),
         }
     }
 
@@ -146,6 +150,10 @@ impl ToCompositor {
             })),
             KIND_PRESENT if body.len() == ID_LEN => Ok(Self::Present(u32_at(body, 0))),
             KIND_SCRIPT_MESSAGE if body.len() >= 2 => Ok(Self::ScriptMessage { message: u16::from_le_bytes([body[0], body[1]]), payload: body[2..].to_vec() }),
+            KIND_DRIVER_FAILED => {
+                let why = std::str::from_utf8(body).map_err(|_| CompositorProtoError::ReasonNotUtf8)?;
+                Ok(Self::DriverFailed { why: why.to_owned() })
+            }
             KIND_REGISTER | KIND_PRESENT | KIND_SCRIPT_MESSAGE => Err(bad_length()),
             other => Err(CompositorProtoError::UnknownKind(other)),
         }
@@ -245,7 +253,12 @@ mod tests {
 
     #[test]
     fn every_message_round_trips() {
-        for message in [ToCompositor::Register(layout()), ToCompositor::Present(7), ToCompositor::ScriptMessage { message: 3, payload: vec![1, 2] }] {
+        for message in [
+            ToCompositor::Register(layout()),
+            ToCompositor::Present(7),
+            ToCompositor::ScriptMessage { message: 3, payload: vec![1, 2] },
+            ToCompositor::DriverFailed { why: "a job faulted".into() },
+        ] {
             assert_eq!(ToCompositor::decode(&message.encode()), Ok(message.clone()));
         }
         for message in [
@@ -290,6 +303,7 @@ mod tests {
         assert_eq!(ToCompositor::decode(&[1, 2, 0, 0, 1]), Err(CompositorProtoError::BadLength { kind: KIND_PRESENT, len: 1 }));
         assert_eq!(ToCompositor::decode(&FromCompositor::Released(1).encode()), Err(CompositorProtoError::UnknownKind(5)));
         assert_eq!(FromCompositor::decode(&[1, 4, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
+        assert_eq!(ToCompositor::decode(&[1, 8, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
     }
 
     #[test]
@@ -305,8 +319,11 @@ mod tests {
     #[test]
     fn long_reasons_are_cut_on_a_character_boundary() {
         let reason = "é".repeat(1024);
-        let encoded = FromCompositor::Refused { reason }.encode();
+        let encoded = FromCompositor::Refused { reason: reason.clone() }.encode();
         assert!(encoded.len() <= 512);
         assert!(FromCompositor::decode(&encoded).is_ok());
+        let encoded = ToCompositor::DriverFailed { why: reason }.encode();
+        assert!(encoded.len() <= 512);
+        assert!(ToCompositor::decode(&encoded).is_ok());
     }
 }

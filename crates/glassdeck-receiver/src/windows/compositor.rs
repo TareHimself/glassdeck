@@ -36,8 +36,7 @@ pub struct Compositor {
 }
 
 impl Compositor {
-    pub fn open(labels: Option<Labels>, rotation: crate::PanelRotation, driver: crate::WidgetDriver) -> Result<Self> {
-        anyhow::ensure!(driver == crate::WidgetDriver::Gl, "our own GPU driver only works on the keyboard");
+    pub fn open(labels: Option<Labels>, rotation: crate::PanelRotation, _driver: crate::gpu_driver::InUse) -> Result<Self> {
         if rotation != crate::PanelRotation::Upright {
             anyhow::bail!("the desktop window only shows the panel upright");
         }

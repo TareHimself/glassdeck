@@ -185,7 +185,7 @@ mod linux {
             due = (due + period).max(Instant::now());
             let index = free.pop().expect("a free buffer, waited for above");
             let before = canvas.driver();
-            let drawn = canvas.draw(gpu, index, started.elapsed().as_secs_f32())?;
+            let drawn = canvas.draw(gpu, index, started.elapsed().as_secs_f32(), |e| compositor.driver_failed(e))?;
             if canvas.driver() != before {
                 // Its times shouldn't be mixed with the other driver's.
                 stats = Stats::new();
@@ -208,7 +208,7 @@ mod linux {
     fn show_image(gpu: &Gpu, compositor: &Compositor, path: &std::path::Path, rotation: PanelRotation, wanted: Wanted) -> Result<()> {
         let picture = Picture::read(&Package::open(path)?).with_context(|| format!("opening the image {}", path.display()))?;
         let target = gpu.target(picture.width, picture.height, BufferFormat::Xrgb8888)?;
-        let driver = live::draw_image(gpu, &picture, &target, rotation == PanelRotation::Turned180, wanted)?;
+        let driver = live::draw_image(gpu, &picture, &target, rotation == PanelRotation::Turned180, wanted, |e| compositor.driver_failed(e))?;
         let id = compositor.register(target.dma_buf.as_fd(), target.layout)?;
         compositor.present(id)?;
         println!("glassdeck-gpu: image {}x{} shown, drawn with {driver}", picture.width, picture.height);
@@ -226,7 +226,7 @@ mod linux {
         let started = Instant::now();
         for frame in 0..frames {
             let index = frame as usize % canvas.targets().len();
-            if let Some(took) = canvas.draw(gpu, index, started.elapsed().as_secs_f32())? {
+            if let Some(took) = canvas.draw(gpu, index, started.elapsed().as_secs_f32(), |_| ())? {
                 stats.add(took, canvas, index);
             }
         }
@@ -236,7 +236,7 @@ mod linux {
 
     fn snapshot(gpu: &Gpu, canvas: &mut LiveCanvas, path: &std::path::Path) -> Result<()> {
         use glow::HasContext;
-        canvas.draw(gpu, 0, 10.0)?;
+        canvas.draw(gpu, 0, 10.0, |_| ())?;
         let target = &canvas.targets()[0];
         let (w, h) = (target.layout.width, target.layout.height);
         let mut pixels = vec![0u8; (w * h * 4) as usize];

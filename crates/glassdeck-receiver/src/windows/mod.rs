@@ -5,6 +5,8 @@ mod canvas;
 mod web;
 mod yuv;
 
+use crate::gpu_driver::{DriverChoice, GpuDriver};
+
 pub use compositor::Compositor;
 pub use doorbell::Doorbell;
 pub use decode::{Decoder, Picture, init_decoder_thread};
@@ -21,8 +23,12 @@ pub fn exit_now(status: i32) -> ! {
 }
 
 /// Only the keyboard has another one.
-pub fn drivers(usual: crate::WidgetDriver, _state: &std::path::Path) -> crate::Drivers {
-    crate::Drivers { widgets: usual, backgrounds: crate::BackgroundDriver::Gl }
+pub const DEFAULT_GPU_DRIVER: GpuDriver = GpuDriver::Arms;
+
+/// The preview draws with the PC's own driver, which stands in for ARM's.
+pub fn gpu_driver(wanted: GpuDriver, _state: &std::path::Path) -> anyhow::Result<std::sync::Arc<DriverChoice>> {
+    anyhow::ensure!(wanted == GpuDriver::Arms, "our own GPU driver only works on the keyboard");
+    Ok(DriverChoice::arms())
 }
 
 /// The USB link needs FunctionFS, so it only runs on the keyboard.

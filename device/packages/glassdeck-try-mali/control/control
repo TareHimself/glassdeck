@@ -1,7 +1,0 @@
-Package: glassdeck-try-mali
-Version: 0.1.0
-Architecture: aarch64
-Maintainer: Glassdeck
-Description: Restarts the receiver to draw widgets once with Glassdeck's own GPU driver; the next start goes back to the usual one
-Section: utils
-Priority: optional

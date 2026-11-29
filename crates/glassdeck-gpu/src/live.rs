@@ -85,8 +85,8 @@ impl LiveCanvas {
     }
 
     /// Draws a frame into target `index` if anything changed, and waits for the GPU, so the time returned
-    /// is the frame's real cost.
-    pub fn draw(&mut self, gpu: &Gpu, index: usize, seconds: f32) -> Result<Option<Duration>> {
+    /// is the frame's real cost. If our driver fails, `failed` runs before ARM's takes over.
+    pub fn draw(&mut self, gpu: &Gpu, index: usize, seconds: f32, failed: impl FnOnce(&anyhow::Error)) -> Result<Option<Duration>> {
         let started = Instant::now();
         let Some(step) = self.state.step(seconds)? else { return Ok(None) };
         let values = self.state.inputs();
@@ -100,6 +100,7 @@ impl LiveCanvas {
                 }
                 Err(e) => {
                     eprintln!("error: our own GPU driver failed, so ARM's draws the canvas from now on: {e:#}");
+                    failed(&e);
                     driver = Driver::arms(gpu, &self.files, self.size, self.turned)?;
                 }
             }
@@ -118,12 +119,22 @@ impl LiveCanvas {
 }
 
 /// Draws `picture` over all of `target`, waits for the GPU, and says which driver drew it. `turned`: the
-/// panel is mounted upside down.
-pub fn draw_image(gpu: &Gpu, picture: &Picture, target: &Target, turned: bool, wanted: Wanted) -> Result<&'static str> {
+/// panel is mounted upside down. If our driver fails, `failed` runs before ARM's takes over.
+pub fn draw_image(
+    gpu: &Gpu,
+    picture: &Picture,
+    target: &Target,
+    turned: bool,
+    wanted: Wanted,
+    failed: impl FnOnce(&anyhow::Error),
+) -> Result<&'static str> {
     if wanted == Wanted::Ours {
         match mali_image::draw(picture, (target.dma_buf.as_fd(), target.layout), turned) {
             Ok(()) => return Ok(OURS),
-            Err(e) => eprintln!("error: our own GPU driver can't draw this image, so ARM's does: {e:#}"),
+            Err(e) => {
+                eprintln!("error: our own GPU driver can't draw this image, so ARM's does: {e:#}");
+                failed(&e);
+            }
         }
     }
     let size = (target.layout.width, target.layout.height);

@@ -15,7 +15,7 @@ use glassdeck_proto::compositor::BufferLayout;
 use glassdeck_widget::Drawn;
 use glow::HasContext;
 
-use crate::WidgetDriver;
+use crate::gpu_driver::{GpuDriver, InUse};
 
 /// How often the time the GPU spends on widgets is logged.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
@@ -87,6 +87,8 @@ pub struct WidgetPainter {
     buffers: [(OwnedFd, BufferLayout); 2],
     /// `None` only while it draws, or once no driver can
     driver: Option<Driver>,
+    /// What it started with, to report if it's ours and fails
+    started_with: InUse,
     screen: Screen,
     /// The receiver's CPU time when the GPU times were last reported, to report its share of a core
     cpu_at_report: Option<Duration>,
@@ -99,13 +101,13 @@ pub struct WidgetPainter {
 impl WidgetPainter {
     /// Draws into the two key layer `buffers` at `rect`; `turned`: the panel is mounted upside down, so
     /// the widgets are drawn turned a half turn (`rect` is already where that puts them). ARM's driver
-    /// takes over if `wanted` is ours and it can't start, or fails later.
-    pub fn new(buffers: [(OwnedFd, BufferLayout); 2], rect: Rect, turned: bool, wanted: WidgetDriver) -> Result<Self> {
-        let ours = match wanted {
-            WidgetDriver::Gl => None,
-            WidgetDriver::Mali => {
+    /// takes over if `started_with` is ours and it can't start, or fails later.
+    pub fn new(buffers: [(OwnedFd, BufferLayout); 2], rect: Rect, turned: bool, started_with: InUse) -> Result<Self> {
+        let ours = match started_with.driver() {
+            GpuDriver::Arms => None,
+            GpuDriver::Ours => {
                 let opened = MaliDisplay::open(buffers.each_ref().map(|(dma_buf, layout)| (dma_buf.as_fd(), *layout)), rect);
-                opened.inspect_err(|e| eprintln!("error: our own GPU driver can't start, so ARM's draws the widgets: {e:#}")).ok()
+                opened.inspect_err(|e| started_with.failed(&format!("it can't start drawing the widgets: {e:#}"))).ok()
             }
         };
         let driver = match ours {
@@ -113,7 +115,7 @@ impl WidgetPainter {
             None => Driver::Gl(GlDisplay::open(&buffers)?),
         };
         let screen = Screen::new((rect.w, rect.h));
-        Ok(Self { buffers, driver: Some(driver), screen, cpu_at_report: None, rect, turned, times: GpuTimes::default() })
+        Ok(Self { buffers, driver: Some(driver), started_with, screen, cpu_at_report: None, rect, turned, times: GpuTimes::default() })
     }
 
     pub fn driver(&self) -> &'static str {
@@ -151,7 +153,7 @@ impl WidgetPainter {
                     (done, started.elapsed())
                 }
                 Err(e) => {
-                    eprintln!("error: our own GPU driver failed, so ARM's draws the widgets from now on: {e:#}");
+                    self.started_with.failed(&format!("drawing the widgets: {e:#}"));
                     self.driver = Some(Driver::Gl(GlDisplay::open(&self.buffers)?));
                     // Neither buffer can be trusted, so both are drawn again in full.
                     self.screen.spoil_all();

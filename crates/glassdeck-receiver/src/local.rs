@@ -9,7 +9,7 @@ use anyhow::{Context, Result, anyhow};
 use glassdeck_package::{Content, Entry, Kind, Package};
 use glassdeck_proto::{Mode, StreamInfo};
 
-use crate::BackgroundDriver;
+use crate::gpu_driver::InUse;
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
 use crate::mp4::{ReadAt, VideoTrack};
 use crate::platform::{self, CanvasBackground, Decoder, ImageBackground, Registrar, WebBackground};
@@ -35,7 +35,7 @@ impl LocalBackground {
     /// `stopped` runs if the background ends by itself, never after `stop`.
     pub fn start(
         path: &Path,
-        background_driver: BackgroundDriver,
+        driver: InUse,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         upstream: Arc<Upstream>,
@@ -46,8 +46,8 @@ impl LocalBackground {
             Kind::Widget(_) => anyhow::bail!("{} is a widget, not a background", background.id()),
             Kind::Background(Content::Video { file, .. }) => background.entry(file).context("the background's video is missing")?,
             Kind::Background(Content::Web { .. }) => return WebBackground::start(path, registrar, mailbox, stopped).map(Self::Web),
-            Kind::Background(Content::Canvas(_)) => return CanvasBackground::start(path, background_driver, registrar, mailbox, upstream, stopped).map(Self::Canvas),
-            Kind::Background(Content::Image { .. }) => return ImageBackground::start(path, background_driver, registrar, mailbox, stopped).map(Self::Image),
+            Kind::Background(Content::Canvas(_)) => return CanvasBackground::start(path, driver, registrar, mailbox, upstream, stopped).map(Self::Canvas),
+            Kind::Background(Content::Image { .. }) => return ImageBackground::start(path, driver, registrar, mailbox, stopped).map(Self::Image),
         };
         let stop = Arc::new(AtomicBool::new(false));
         let asked = Arc::clone(&stop);
@@ -63,8 +63,8 @@ impl LocalBackground {
         Ok(Self::Video { stop, thread })
     }
 
-    /// Whether `background_driver` chose how it's drawn.
-    pub fn uses_background_driver(&self) -> bool {
+    /// Whether `driver` chose how it's drawn.
+    pub fn uses_gpu_driver(&self) -> bool {
         match self {
             Self::Canvas(_) | Self::Image(_) => true,
             Self::Video { .. } | Self::Web(_) => false,

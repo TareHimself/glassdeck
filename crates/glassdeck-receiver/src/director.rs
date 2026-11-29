@@ -11,7 +11,7 @@ use std::thread;
 use anyhow::{Context, Result, bail, ensure};
 use glassdeck_proto::Kind;
 
-use crate::BackgroundDriver;
+use crate::gpu_driver::{Crashed, DriverChoice, InUse};
 use crate::local::LocalBackground;
 use crate::mailbox::Mailbox;
 use crate::platform::{FallbackCanvas, Registrar};
@@ -33,6 +33,7 @@ enum Runner {
 struct Stopped {
     runner: Runner,
     generation: u64,
+    drawn_with: InUse,
     error: anyhow::Error,
 }
 
@@ -51,9 +52,8 @@ pub struct Director {
     packages: PathBuf,
     /// Where the keyboard keeps its own state: the chosen background, here
     state: PathBuf,
-    /// What every canvas and image starts with, the built-in canvas too. Once one stops by itself with
-    /// our own driver, it's ARM's until the receiver next starts.
-    background_driver: BackgroundDriver,
+    /// What every canvas and image starts with, the built-in canvas too
+    gpu_driver: Arc<DriverChoice>,
     registrar: Registrar,
     mailbox: Arc<Mailbox>,
     upstream: Arc<Upstream>,
@@ -64,7 +64,7 @@ impl Director {
     pub fn start(
         packages: PathBuf,
         state: PathBuf,
-        background_driver: BackgroundDriver,
+        gpu_driver: Arc<DriverChoice>,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         upstream: Arc<Upstream>,
@@ -86,7 +86,7 @@ impl Director {
             generation: 0,
             packages,
             state,
-            background_driver,
+            gpu_driver,
             registrar,
             mailbox,
             upstream,
@@ -160,12 +160,12 @@ impl Director {
             Runner::Background => {
                 let Some(background) = self.running.take() else { return Ok(()) };
                 eprintln!("error: the local background stopped: {:#}", report.error);
-                let uses_driver = background.uses_background_driver();
+                let start_again = background.uses_gpu_driver() && should_start_again(&report);
                 background.stop();
                 match &self.screen {
-                    Screen::Local(name) if uses_driver && self.background_driver.after_it_stops().is_some() => {
+                    Screen::Local(name) if start_again => {
                         let again = Effect::Start(name.clone());
-                        self.start_again(again)
+                        self.apply(vec![again])
                     }
                     _ => self.handle(Event::BackgroundStopped),
                 }
@@ -174,28 +174,18 @@ impl Director {
                 let Some(canvas) = self.fallback.take() else { return Ok(()) };
                 eprintln!("error: the built-in canvas stopped: {:#}", report.error);
                 canvas.stop();
-                match self.background_driver.after_it_stops() {
-                    Some(_) => self.start_again(Effect::ShowFallback),
-                    None => Ok(()),
-                }
+                if should_start_again(&report) { self.apply(vec![Effect::ShowFallback]) } else { Ok(()) }
             }
         }
     }
 
-    /// Starts a canvas or image that stopped by itself again, with the next driver.
-    fn start_again(&mut self, start: Effect) -> Result<()> {
-        self.background_driver = self.background_driver.after_it_stops().context("there's no other driver for canvases and images")?;
-        eprintln!("error: a canvas or image stopped with our own GPU driver, so ARM's draws them until the receiver next starts");
-        self.apply(vec![start])
-    }
-
     /// What a background or canvas runs if it stops by itself.
-    fn report_for(&mut self, runner: Runner) -> impl FnOnce(anyhow::Error) + Send + 'static {
+    fn report_for(&mut self, runner: Runner, drawn_with: InUse) -> impl FnOnce(anyhow::Error) + Send + 'static {
         self.generation += 1;
         let generation = self.generation;
         let stopped = self.stopped.clone();
         // Only fails once the watch thread is gone, at shutdown, when nobody needs the report.
-        move |error| drop(stopped.send(Stopped { runner, generation, error }))
+        move |error| drop(stopped.send(Stopped { runner, generation, drawn_with, error }))
     }
 
     fn apply(&mut self, effects: Vec<Effect>) -> Result<()> {
@@ -208,10 +198,11 @@ impl Director {
                 },
                 Effect::Remember(selection) => write_recent(&self.state, &selection)?,
                 Effect::Start(background) => {
-                    let report = self.report_for(Runner::Background);
+                    let driver = self.gpu_driver.in_use();
+                    let report = self.report_for(Runner::Background, driver.clone());
                     match LocalBackground::start(
                         &self.packages.join(background.file_name()),
-                        self.background_driver,
+                        driver,
                         self.registrar.clone(),
                         Arc::clone(&self.mailbox),
                         Arc::clone(&self.upstream),
@@ -235,8 +226,9 @@ impl Director {
                 }
                 Effect::ShowFallback => {
                     ensure!(self.fallback.is_none(), "asked to show the built-in canvas while it was showing");
-                    let report = self.report_for(Runner::Fallback);
-                    match FallbackCanvas::start(self.background_driver, self.registrar.clone(), Arc::clone(&self.mailbox), report) {
+                    let driver = self.gpu_driver.in_use();
+                    let report = self.report_for(Runner::Fallback, driver.clone());
+                    match FallbackCanvas::start(driver, self.registrar.clone(), Arc::clone(&self.mailbox), report) {
                         Ok(canvas) => self.fallback = Some(canvas),
                         Err(e) => eprintln!("error: showing the built-in canvas: {e:#}"),
                     }
@@ -258,6 +250,15 @@ impl Director {
     }
 }
 
+/// Whether a canvas or image that stopped by itself should start again, with ARM's driver. If it
+/// crashed with ours, this records that. An error of its own, such as its script's, would only repeat.
+fn should_start_again(report: &Stopped) -> bool {
+    if let Some(Crashed(how)) = report.error.downcast_ref() {
+        report.drawn_with.failed(how);
+    }
+    report.drawn_with.is_out_of_date()
+}
+
 pub fn lock(director: &SharedDirector) -> std::sync::MutexGuard<'_, Director> {
     director.lock().expect("director poisoned")
 }
@@ -274,4 +275,43 @@ fn write_recent(state: &Path, selection: &Selection) -> Result<()> {
     let staging = state.join(format!("{RECENT_FILE}.tmp"));
     fs::write(&staging, selection.as_str()).context("remembering the background")?;
     fs::rename(&staging, state.join(RECENT_FILE)).context("remembering the background")
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::anyhow;
+
+    use super::*;
+    use crate::gpu_driver::{Files, GpuDriver, Run};
+
+    fn stopped(choice: &Arc<DriverChoice>, error: anyhow::Error) -> Stopped {
+        Stopped { runner: Runner::Background, generation: 1, drawn_with: choice.in_use(), error }
+    }
+
+    fn crash() -> anyhow::Error {
+        Crashed("glassdeck-gpu crashed".into()).into()
+    }
+
+    #[test]
+    fn only_what_lost_our_driver_starts_again() {
+        let folder = std::env::temp_dir().join(format!("glassdeck-director-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let choose = |name: &str| {
+            let files = Files { record: folder.join(name), log: folder.join("log"), diagnostics: String::new };
+            DriverChoice::ours_unless_it_failed(Run { build: "a".into(), boot: "1".into() }, files).unwrap()
+        };
+
+        let choice = choose("script");
+        assert!(!should_start_again(&stopped(&choice, anyhow!("its script failed"))));
+        assert_eq!(choice.now(), GpuDriver::Ours, "a canvas's own error isn't our driver's failure");
+
+        let choice = choose("crash");
+        let (crashed, other) = (stopped(&choice, crash()), stopped(&choice, anyhow!("ARM's driver couldn't take over")));
+        assert!(should_start_again(&crashed));
+        assert_eq!(choice.now(), GpuDriver::Arms);
+        assert!(should_start_again(&other), "our driver had failed while it was using it");
+        assert!(!should_start_again(&stopped(&choice, crash())), "there's nothing after ARM's");
+        assert!(!should_start_again(&stopped(&DriverChoice::arms(), crash())));
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }

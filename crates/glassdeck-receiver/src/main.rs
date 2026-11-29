@@ -1,6 +1,6 @@
 mod director;
-#[cfg(any(target_os = "linux", test))]
-mod driver_crashes;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod gpu_driver;
 mod local;
 mod mailbox;
 mod mp4;
@@ -13,8 +13,6 @@ mod screen;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod screenshot;
 mod stats;
-#[cfg(any(target_os = "linux", test))]
-mod trial;
 mod update;
 mod upstream;
 #[cfg(any(target_os = "linux", test))]
@@ -43,6 +41,7 @@ use glassdeck_package::QualifiedId;
 use glassdeck_proto::{Action, Message, Mode, PACED_PLAYOUT_DELAY_US, PutFile, ScriptTarget, SessionState, StreamInfo, WidgetSlot, step, unix_micros};
 
 use director::{Director, SharedDirector, lock};
+use gpu_driver::GpuDriver;
 use glassdeck_layout::{PANEL_HEIGHT, PANEL_WIDTH, Variant};
 use glassdeck_layout::keymap::Keymap;
 use mailbox::{Mailbox, ShownFrame, Timing};
@@ -76,9 +75,9 @@ struct Cli {
     /// How the panel is mounted; Flux's keyboard turns it 180 degrees
     #[arg(long, value_enum, default_value_t = PanelRotation::Upright)]
     panel_rotation: PanelRotation,
-    /// Which driver draws widgets on the keyboard's GPU
-    #[arg(long, value_enum, default_value_t = WidgetDriver::Gl)]
-    widget_driver: WidgetDriver,
+    /// Which driver draws on the keyboard's GPU
+    #[arg(long, value_enum, default_value_t = platform::DEFAULT_GPU_DRIVER)]
+    gpu_driver: GpuDriver,
     /// The keyboard's own keymap document (Flux keeps it at /home/root/flux/config/keymap.json), so
     /// the labels follow remapped keys; without it, or if it can't be read, the built-in default
     #[arg(long)]
@@ -96,41 +95,6 @@ struct Cli {
     /// Where the keyboard keeps its own state: the chosen background and the widget layout
     #[arg(long, default_value = platform::DEFAULT_STATE)]
     state: PathBuf,
-}
-
-/// Which driver draws widgets on the keyboard's GPU.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum WidgetDriver {
-    /// ARM's
-    Gl,
-    /// Our own, or ARM's if ours fails
-    Mali,
-}
-
-/// Which driver glassdeck-gpu draws canvases and images with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BackgroundDriver {
-    /// ARM's
-    Gl,
-    /// Our own, or ARM's if ours can't or fails
-    Mali,
-}
-
-impl BackgroundDriver {
-    /// The driver to start a canvas or image again with if it stops by itself with this one, as a crash also
-    /// stops the code that would let ARM's take over. `None` if nothing is left to try.
-    pub fn after_it_stops(self) -> Option<Self> {
-        match self {
-            Self::Mali => Some(Self::Gl),
-            Self::Gl => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Drivers {
-    pub widgets: WidgetDriver,
-    pub backgrounds: BackgroundDriver,
 }
 
 /// How the panel is mounted. Flux's keyboard has it upside down (its Weston config says
@@ -175,8 +139,8 @@ fn run() -> Result<()> {
     let font = load_font(cli.font.as_deref())?;
     let variant = Variant::from(cli.layout);
     let labels = (!cli.no_labels).then(|| Labels { font: font.clone(), variant, keymap: keymap(cli.keymap.as_deref(), variant) });
-    let drivers = platform::drivers(cli.widget_driver, &cli.state);
-    let compositor = Compositor::open(labels.clone(), cli.panel_rotation, drivers.widgets)?;
+    let gpu_driver = platform::gpu_driver(cli.gpu_driver, &cli.state)?;
+    let compositor = Compositor::open(labels.clone(), cli.panel_rotation, gpu_driver.in_use())?;
     if cli.panel_rotation == PanelRotation::Turned180 {
         platform::turn_decoded_video()?;
     }
@@ -201,7 +165,7 @@ fn run() -> Result<()> {
     }
 
     let mailbox = Arc::new(Mailbox::new(compositor.doorbell()));
-    let director = Director::start(cli.packages, cli.state, drivers.backgrounds, compositor.registrar(), Arc::clone(&mailbox), Arc::clone(&upstream))?;
+    let director = Director::start(cli.packages, cli.state, gpu_driver, compositor.registrar(), Arc::clone(&mailbox), Arc::clone(&upstream))?;
     let producer = Arc::clone(&mailbox);
     thread::Builder::new().name("receive".into()).spawn(move || accept_loop(listener, &producer, &director, &widgets, &folders, &upstream))?;
     compose_loop(&mailbox, &changes, compositor)
@@ -433,15 +397,4 @@ fn compose_loop(mailbox: &Mailbox, changes: &Changes, mut compositor: Compositor
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_canvas_or_image_is_started_again_once_at_most() {
-        assert_eq!(BackgroundDriver::Mali.after_it_stops(), Some(BackgroundDriver::Gl));
-        assert_eq!(BackgroundDriver::Gl.after_it_stops(), None);
-    }
 }

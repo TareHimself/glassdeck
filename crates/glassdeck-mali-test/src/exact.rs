@@ -140,7 +140,7 @@ pub fn run(folder: &std::path::Path) -> Result<()> {
         let reader = Reader::new(&gpu, size)?;
         for (wanted, expected) in [(Wanted::Ours, OURS), (Wanted::Arms, ARMS)] {
             let mut canvas = open(&gpu, &package, false, wanted)?;
-            ensure!(canvas.draw(&gpu, 0, START)?.is_some(), "{name} wasn't drawn");
+            ensure!(canvas.draw(&gpu, 0, START, |_| ())?.is_some(), "{name} wasn't drawn");
             ensure!(canvas.driver() == expected, "{name} was drawn with {}", canvas.driver());
             let picture = reader.read(&gpu, canvas.targets()[0].framebuffer)?;
             let found = results(&picture, size).with_context(|| format!("reading {name}, drawn with {expected}"))?;
