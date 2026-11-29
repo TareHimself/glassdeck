@@ -38,7 +38,7 @@ pub fn exit_when_replaced() -> Result<()> {
             let again = stamp(&exe);
             if replaced(running, seen, again) {
                 println!("A new receiver was installed; exiting so the launcher starts it");
-                std::process::exit(0);
+                crate::platform::exit_now(0);
             }
             seen = again;
         }

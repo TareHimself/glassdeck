@@ -113,7 +113,18 @@ impl From<KeyboardLayout> for Variant {
     }
 }
 
-fn main() -> Result<()> {
+fn main() {
+    let status = match run() {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("Error: {e:?}");
+            1
+        }
+    };
+    platform::exit_now(status)
+}
+
+fn run() -> Result<()> {
     let cli = Cli::parse();
     update::exit_when_replaced()?;
     let font = load_font(cli.font.as_deref())?;
@@ -172,7 +183,7 @@ fn keymap(path: Option<&std::path::Path>, variant: Variant) -> Keymap {
 fn accept_loop(listener: TcpListener, mailbox: &Mailbox, director: &SharedDirector, widgets: &Sender<Input>, folders: &Folders, upstream: &Upstream) {
     if let Err(e) = platform::init_decoder_thread() {
         eprintln!("error: starting the decoder: {e:#}");
-        std::process::exit(1);
+        platform::exit_now(1);
     }
     let mut digests = put::Digests::default();
     for connection in listener.incoming() {

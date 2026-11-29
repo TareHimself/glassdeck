@@ -32,6 +32,16 @@ pub enum Picture {
     Shared(renderer::SharedPicture),
 }
 
+/// Ends the process without running C libraries' exit handlers, which can clean up what other threads
+/// are still using and so crash them. The kernel frees everything anyway.
+pub fn exit_now(status: i32) -> ! {
+    unsafe extern "C" {
+        fn _exit(status: i32) -> !;
+    }
+    // SAFETY: `_exit` has no preconditions, and runs nothing else in this process.
+    unsafe { _exit(status) }
+}
+
 static TURNER: OnceLock<rga::Turner> = OnceLock::new();
 
 /// Sets the system clock: the keyboard has no battery-backed one, so it starts at 1970 on every boot.
