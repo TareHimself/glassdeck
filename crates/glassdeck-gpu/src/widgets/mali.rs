@@ -61,6 +61,13 @@ fn area_of(image: &Image, Rect { x, y, w, h }: Rect) -> Result<Area> {
     Area::new(image, [x, y], [x + w - 1, y + h - 1])
 }
 
+/// Where in an image the picture goes
+#[derive(Clone, Copy, Debug)]
+pub struct Target {
+    pub image: Image,
+    pub at: Rect,
+}
+
 /// Draws widget scenes with our own driver.
 pub struct MaliPainter<'a> {
     gpu: &'a Kbase,
@@ -99,15 +106,15 @@ impl<'a> MaliPainter<'a> {
         })
     }
 
-    /// Records redrawing `parts` of `target`, as `Planner::plan` plans it, as jobs. They're atoms from
+    /// Records redrawing `parts` of the picture in `target`, as `Planner::plan` plans it, as jobs. They're atoms from
     /// `first_atom` on, and each needs the one before. There are none for no parts. After an error,
     /// make a new painter: this one may not have what its planner thinks it has.
     ///
     /// # Safety
     /// This writes memory that the jobs from its last call use, so they must all have finished. Until
-    /// the new ones have too, this painter and `target`'s memory must be kept and left alone.
-    pub unsafe fn record(&mut self, scenes: &[Scene], parts: &[Rect], turned: bool, target: &Image, first_atom: u8) -> Result<Vec<Work>> {
-        let area = (target.width(), target.height());
+    /// the new ones have too, this painter and the target image's memory must be kept and left alone.
+    pub unsafe fn record(&mut self, scenes: &[Scene], parts: &[Rect], turned: bool, target: &Target, first_atom: u8) -> Result<Vec<Work>> {
+        let area = (target.at.w, target.at.h);
         let plan = self.planner.plan(scenes, parts, area, turned);
         self.make_room(&plan)?;
         self.upload(&plan)?;
@@ -116,14 +123,16 @@ impl<'a> MaliPainter<'a> {
         let tables = self.tables(&plan)?;
         let mut work = Vec::new();
         for pass in &plan.passes {
-            let image = match pass.layer {
-                Some(index) => self.image(&plan, index)?,
+            let Target { image, at } = match pass.layer {
+                Some(index) => Target { image: self.image(&plan, index)?, at: Rect::of_size(plan.area) },
                 None => *target,
             };
+            let in_image = |rect: Rect| area_of(&image, Rect { x: at.x + rect.x, y: at.y + rect.y, ..rect });
             let roots: Vec<_> = pass.draws.iter().map(|&draw| self.root(&plan, pass, draw)).collect();
             let draw = |(shapes, root): (&PassShapes, _)| {
                 Ok(Draw {
-                    scissor: area_of(&image, shapes.scissor)?,
+                    viewport: area_of(&image, at)?,
+                    scissor: in_image(shapes.scissor)?,
                     blending: Blending::Premultiplied,
                     tables: Some(tables),
                     root,
@@ -131,7 +140,7 @@ impl<'a> MaliPainter<'a> {
                 })
             };
             let draws: Vec<Draw> = pass.draws.iter().zip(roots.iter().map(|root| &root[..])).map(draw).collect::<Result<_>>()?;
-            let area = area_of(&image, pass.area)?;
+            let area = in_image(pass.area)?;
             let recorded = self.recorder.record(&mut self.frame, &Pass { image, area, background: TRANSPARENT, draws: &draws })?;
             let atom = u8::try_from(work.len()).ok().and_then(|used| first_atom.checked_add(used));
             let atom = atom.filter(|&atom| atom < u8::MAX).context("the scene has too many passes for the atoms left")?;

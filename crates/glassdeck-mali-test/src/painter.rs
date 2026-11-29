@@ -105,6 +105,7 @@ impl<'a> Painter<'a> {
             area: Area::all(&image),
             background: BACKGROUND,
             draws: &[Draw {
+                viewport: Area::all(&image),
                 scissor: Area::all(&image),
                 blending: self.blending,
                 tables: self.tables,

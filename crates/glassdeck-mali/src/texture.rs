@@ -3,7 +3,7 @@
 
 use anyhow::{Result, ensure};
 
-use crate::framebuffer::Image;
+use crate::framebuffer::{ByteOrder, Image};
 use crate::program::{Program, TableUse};
 use crate::ptr::GpuPtr;
 use crate::v7::{
@@ -54,6 +54,7 @@ pub fn surface(image: &Image) -> Result<Surface> {
 
 /// `surface` must be `image`'s own.
 pub fn texture(image: &Image, surface: GpuPtr<Surface>) -> Result<TextureWords> {
+    ensure!(image.order() == ByteOrder::Rgba, "shaders can only read RGBA images");
     let format = PixelFormat {
         format: Format::Rgba8Unorm,
         order: RgbComponentOrder::Rgba,
@@ -91,6 +92,12 @@ mod tests {
             words,
             [texture | two_d | rgba8, 29 << 16 | 39, rgba | linear, 0, 0x40, 7, 0, 0]
         );
+    }
+
+    #[test]
+    fn bgra_images_cant_be_textures() {
+        let image = Image::new(ByteOrder::Bgra, 0x1000, 40, 30, 192).unwrap();
+        assert!(texture(&image, GpuPtr::new(0x40)).is_err());
     }
 
     #[test]

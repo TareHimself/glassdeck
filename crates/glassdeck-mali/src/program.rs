@@ -133,16 +133,17 @@ impl Program {
         })
     }
 
-    /// The block both stages read: the root, then the viewport covering `width` x `height` pixels.
-    pub fn push_uniforms(&self, root: &[u32], width: u32, height: u32) -> Result<Vec<u32>> {
+    /// The block both stages read: the root, then the viewport, whose top left is at `at`.
+    pub fn push_uniforms(&self, root: &[u32], at: [u32; 2], size: [u32; 2]) -> Result<Vec<u32>> {
         let bytes = size_of_val(root);
         ensure!(
             bytes == self.info.root_bytes as usize,
             "a root is {bytes} bytes, but its program's is {}",
             self.info.root_bytes
         );
-        let [x, y] = [width, height].map(|side| side as f32 / 2.0);
-        let (scale, offset) = ([x, y, 1.0], [x, y, 0.0]);
+        let [x, y] = size.map(|side| side as f32 / 2.0);
+        let [left, top] = at.map(|side| side as f32);
+        let (scale, offset) = ([x, y, 1.0], [left + x, top + y, 0.0]);
         let viewport: Vec<u32> = scale.into_iter().chain(offset).map(f32::to_bits).collect();
         debug_assert_eq!(size_of_val(&viewport[..]), VIEWPORT_BYTES as usize);
         Ok([root, &viewport].concat())
@@ -177,12 +178,12 @@ pub(crate) mod tests {
     #[test]
     fn push_uniforms_are_the_root_then_the_viewport() {
         let program = triangle();
-        let words = program.push_uniforms(&[1, 2, 3, 4, 5, 6], 200, 120).unwrap();
-        let viewport = [100.0f32, 60.0, 1.0, 100.0, 60.0, 0.0].map(f32::to_bits);
+        let words = program.push_uniforms(&[1, 2, 3, 4, 5, 6], [7, 9], [200, 120]).unwrap();
+        let viewport = [100.0f32, 60.0, 1.0, 107.0, 69.0, 0.0].map(f32::to_bits);
         assert_eq!(words[..6], [1, 2, 3, 4, 5, 6]);
         assert_eq!(words[6..], viewport);
         assert_eq!(words.len() as u32, program.info.vertex.push_uniforms * 2);
-        assert!(program.push_uniforms(&[1], 200, 120).is_err());
+        assert!(program.push_uniforms(&[1], [0, 0], [200, 120]).is_err());
     }
 
     #[test]

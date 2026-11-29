@@ -26,6 +26,8 @@ pub struct Pass<'a> {
 }
 
 pub struct Draw<'a> {
+    /// What clip space, from -1 to 1, covers. It doesn't cut anything off.
+    pub viewport: Area,
     /// The only pixels it can change, if they're also in the pass's area
     pub scissor: Area,
     pub blending: Blending,
@@ -86,7 +88,7 @@ impl<'a> Recorder<'a> {
             // Backwards, as each job needs the next one's address
             for (position, draw) in pass.draws.iter().enumerate().rev() {
                 let link = Link { position: u16::try_from(position)?, next: geometry };
-                geometry = Some(self.draw(frame, image, draw, tiler, link)?);
+                geometry = Some(self.draw(frame, draw, tiler, link)?);
             }
         }
         let samples = frame.push(&framebuffer::sample_locations())?;
@@ -108,14 +110,15 @@ impl<'a> Recorder<'a> {
     fn draw(
         &self,
         frame: &mut Frame,
-        image: &Image,
         draw: &Draw,
         tiler: GpuPtr<tiler::Context>,
         link: Link,
     ) -> Result<GpuPtr<DrawJob>> {
         let program = &self.program;
         let vertices = draw.vertices;
-        let push_uniforms = program.push_uniforms(draw.root, image.width(), image.height())?;
+        let (min, max) = (draw.viewport.min(), draw.viewport.max());
+        let size = std::array::from_fn(|i| max[i] - min[i] + 1);
+        let push_uniforms = program.push_uniforms(draw.root, min, size)?;
 
         let [vertex_code, fragment_code] = self.code.addresses();
         let general = frame.reserve(program.info.varying_stride * vertices)?;

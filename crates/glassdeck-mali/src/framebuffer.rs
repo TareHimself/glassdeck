@@ -21,9 +21,18 @@ const RENDER_TARGET_WORDS: usize = RenderTarget::SIZE / 4;
 /// The framebuffer, then its one render target.
 pub type Framebuffer = [u32; FRAMEBUFFER_WORDS + RENDER_TARGET_WORDS];
 
-/// A linear RGBA8 image.
+/// The order of a pixel's bytes in memory. While it's drawn, a pixel is always RGBA.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ByteOrder {
+    Rgba,
+    /// The display's, which DRM calls ARGB8888
+    Bgra,
+}
+
+/// A linear image with 8 bits a channel.
 #[derive(Clone, Copy, Debug)]
 pub struct Image {
+    order: ByteOrder,
     base: u64,
     width: u32,
     height: u32,
@@ -32,12 +41,20 @@ pub struct Image {
 
 impl Image {
     pub fn rgba8(base: u64, width: u32, height: u32, stride: u32) -> Result<Self> {
+        Self::new(ByteOrder::Rgba, base, width, height, stride)
+    }
+
+    pub fn new(order: ByteOrder, base: u64, width: u32, height: u32, stride: u32) -> Result<Self> {
         let sides = 1..=1 << 16;
         ensure!(sides.contains(&width) && sides.contains(&height), "an image can't be {width}x{height}");
         ensure!(base.is_multiple_of(ROW_ALIGN.into()), "image address {base:#x} isn't {ROW_ALIGN}-byte aligned");
         ensure!(stride.is_multiple_of(ROW_ALIGN), "a stride of {stride} isn't a multiple of {ROW_ALIGN}");
         ensure!(stride >= width * 4, "a stride of {stride} is too short for {width} pixels");
-        Ok(Self { base, width, height, stride })
+        Ok(Self { order, base, width, height, stride })
+    }
+
+    pub(crate) fn order(&self) -> ByteOrder {
+        self.order
     }
 
     pub(crate) fn base(&self) -> u64 {
@@ -67,7 +84,7 @@ pub fn sample_locations() -> [u32; 64] {
     table
 }
 
-/// Clears what's in both `area` and its fragment job's tiles to `colour`, as RGBA bytes, then draws
+/// Clears what's in both `area` and its fragment job's tiles to `colour`, always given as RGBA, then draws
 /// what `tiler` has binned.
 pub fn clear(
     image: &Image,
@@ -94,6 +111,10 @@ pub fn clear(
         ..FramebufferParameters::default()
     };
     let colour = u32::from_le_bytes(colour);
+    let channels = match image.order {
+        ByteOrder::Rgba => [Channel::R, Channel::G, Channel::B, Channel::A],
+        ByteOrder::Bgra => [Channel::B, Channel::G, Channel::R, Channel::A],
+    };
     let target = RenderTarget::Rgb(RgbRenderTarget {
         internal_format: ColorBufferInternalFormat::R8G8B8A8,
         write_enable: true,
@@ -103,7 +124,7 @@ pub fn clear(
         clean_tile_write_enable: true,
         writeback_buffer: RtBuffer { base: image.base, row_stride: image.stride, surface_stride: 0 },
         clear: RtClear { color_0: colour, color_1: colour, color_2: colour, color_3: colour },
-        ..RgbRenderTarget::new([Channel::R, Channel::G, Channel::B, Channel::A])
+        ..RgbRenderTarget::new(channels)
     });
 
     let mut words = [0; FRAMEBUFFER_WORDS + RENDER_TARGET_WORDS];
@@ -215,6 +236,19 @@ mod tests {
         assert_eq!(words, expected);
         assert_eq!(area.tiles(), Tiles { min: [2, 1], max: [5, 3] });
         assert_eq!(Area::all(&image).tiles(), Tiles { min: [0, 0], max: [12, 7] });
+    }
+
+    #[test]
+    fn a_bgra_image_only_swaps_red_and_blue_as_theyre_written() {
+        let words = |order| {
+            let image = Image::new(order, 0x1000, 200, 120, 1024).unwrap();
+            clear(&image, Area::all(&image), [1, 2, 3, 4], GpuPtr::new(0x100), None).unwrap()
+        };
+        let (rgba, bgra) = (words(ByteOrder::Rgba), words(ByteOrder::Bgra));
+        let changed: Vec<usize> = (0..rgba.len()).filter(|&i| rgba[i] != bgra[i]).collect();
+        assert_eq!(changed, [33]);
+        let swizzle = |word: u32| [16, 19, 22, 25].map(|shift| word >> shift & 7);
+        assert_eq!((swizzle(rgba[33]), swizzle(bgra[33])), ([0, 1, 2, 3], [2, 1, 0, 3]));
     }
 
     #[test]

@@ -1,18 +1,20 @@
 //! Draws glassdeck-gpu's captured widgets with its painter for our driver, and compares them with the GL
 //! painter's pictures of them. Then it redraws only what changes in a stack of them that overlap, and
-//! compares that with redrawing all of it.
+//! compares that with redrawing all of it. Last, it draws the stack as the display needs it: in part of
+//! a bigger image, with its byte order.
 
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
-use glassdeck_gpu::widgets::mali::MaliPainter;
+use glassdeck_gpu::widgets::mali::{self, MaliPainter};
 use glassdeck_gpu::widgets::plan::Scene;
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
 use glassdeck_mali::Kbase;
+use glassdeck_mali::framebuffer::ByteOrder;
 use glassdeck_widget::Shape;
 
-use crate::checks;
+use crate::checks::{self, UNTOUCHED};
 use crate::widgets::{Target, compare};
 
 /// Each draw's atoms have finished before the next, so they can have the same numbers.
@@ -170,7 +172,7 @@ fn redraw_changes(gpu: &Kbase, painter: &mut MaliPainter, captures: &[Capture]) 
     for (index, buffer) in buffers.iter().enumerate() {
         let stale = screen.take_stale(index)?;
         ensure!(stale == everything, "a new buffer should lack everything, not {stale:?}");
-        submit(gpu, painter, &screen.scenes(), &stale, turned, buffer)?;
+        submit(gpu, painter, &screen.scenes(), &stale, turned, &all_of(buffer))?;
         let found = compare(buffer, area, &picture(STACK_REFERENCE, area)?, TOLERANCE);
         println!("a stack of {} widgets, buffer {index}: {found}", widgets.len());
         ensure!(found.passed(), "buffer {index} is wrong");
@@ -190,10 +192,10 @@ fn redraw_changes(gpu: &Kbase, painter: &mut MaliPainter, captures: &[Capture]) 
         }
         let stale = screen.take_stale(*index)?;
         let pixels: u64 = stale.iter().map(|part| part.pixels()).sum();
-        let part = submit(gpu, painter, &screen.scenes(), &stale, turned, &buffers[*index])?;
+        let part = submit(gpu, painter, &screen.scenes(), &stale, turned, &all_of(&buffers[*index]))?;
 
         let full = Target::new(gpu, area)?;
-        let all = submit(gpu, painter, &screen.scenes(), &everything, turned, &full)?;
+        let all = submit(gpu, painter, &screen.scenes(), &everything, turned, &all_of(&full))?;
         let found = compare(&buffers[*index], area, &full.pixels(), 0);
         println!(
             "update {step}, buffer {index}: {} parts, {}% of the pixels, {part}; all of it: {all}; {found}",
@@ -206,6 +208,96 @@ fn redraw_changes(gpu: &Kbase, painter: &mut MaliPainter, captures: &[Capture]) 
     let share = redrawn * 100 / (everything[0].pixels() * UPDATES.len() as u64);
     ensure!(share < 100, "it redrew {share}% of the pixels");
     println!("milestone 4, redrawing only what changes: PASS");
+    draw_for_the_display(gpu, painter, captures)
+}
+
+/// Draws the stack off-screen, but as it would go into a display buffer.
+fn draw_for_the_display(
+    gpu: &Kbase,
+    painter: &mut MaliPainter,
+    captures: &[Capture],
+) -> Result<()> {
+    // Not on a tile, or at an address an image could start at
+    const AT: (u32, u32) = (37, 21);
+    const SIZE: [u32; 2] = [711, 453];
+    // Part of several tiles
+    const PART: Rect = Rect { x: 211, y: 93, w: 157, h: 101 };
+    const SPOILT: u32 = 0x1234_5678;
+
+    let (size, turned, widgets): Stack =
+        rmpv::ext::from_value(rmpv::decode::read_value(&mut &STACK[..])?)?;
+    let mut screen = Screen::new(size);
+    for (layer, (name, at)) in (0..).zip(&widgets) {
+        let capture = captures.iter().find(|capture| capture.name == name);
+        let (at, shapes) = capture.with_context(|| format!("there's no {name}"))?.at(*at);
+        screen.put(layer, at, shapes)?;
+    }
+    let scenes = screen.scenes();
+    let at = Rect { x: AT.0, y: AT.1, w: size.0, h: size.1 };
+    let reference = picture(STACK_REFERENCE, [size.0, size.1])?;
+    let expected = |x: u32, y: u32| {
+        let inside = (at.x..at.x + at.w).contains(&x) && (at.y..at.y + at.h).contains(&y);
+        inside.then(|| {
+            let [r, g, b, a] = reference[((y - at.y) * at.w + x - at.x) as usize].to_le_bytes();
+            u32::from_le_bytes([b, g, r, a])
+        })
+    };
+
+    let mut buffer = Target::with_order(gpu, ByteOrder::Bgra, SIZE)?;
+    let target = mali::Target { image: buffer.image, at };
+    let timing = submit(gpu, painter, &scenes, &[Rect::of_size(size)], turned, &target)?;
+    check_placed(&buffer, SIZE, expected, &format!("all of it, {timing}"))?;
+
+    // Spoiling more than is redrawn shows that only that part is.
+    let drawn = buffer.pixels();
+    let redrawn = if turned { PART.turned(size) } else { PART };
+    let redrawn = Rect { x: at.x + redrawn.x, y: at.y + redrawn.y, ..redrawn };
+    for y in 0..SIZE[1] {
+        for x in 0..SIZE[0] {
+            buffer.write(x, y, SPOILT);
+        }
+    }
+    let timing = submit(gpu, painter, &scenes, &[PART], turned, &target)?;
+    let (mut wrong, mut redrawn_pixels) = (0, 0);
+    for (i, got) in (0..).zip(buffer.pixels()) {
+        let (x, y) = (i % SIZE[0], i / SIZE[0]);
+        let inside = redrawn.intersection(Rect { x, y, w: 1, h: 1 }).is_some();
+        redrawn_pixels += u32::from(inside);
+        let want = if inside { drawn[i as usize] } else { SPOILT };
+        wrong += u32::from(got != want);
+    }
+    println!("as the display needs it, part of it: {timing}; {redrawn_pixels} pixels, {wrong} wrong");
+    ensure!(u64::from(redrawn_pixels) == PART.pixels(), "the part isn't all inside the image");
+    ensure!(wrong == 0, "{wrong} pixels are wrong after redrawing part of it");
+    ensure!(buffer.around_is(UNTOUCHED), "memory round the image changed");
+    println!("milestone 4, drawing as the display needs it: PASS");
+    Ok(())
+}
+
+/// `expected` gives a pixel's colour in the picture, and nothing outside it.
+fn check_placed(
+    buffer: &Target,
+    [width, _]: [u32; 2],
+    expected: impl Fn(u32, u32) -> Option<u32>,
+    what: &str,
+) -> Result<()> {
+    let (mut largest, mut outside) = (0, 0);
+    for (i, got) in (0..).zip(buffer.pixels()) {
+        match expected(i % width, i / width) {
+            Some(want) => {
+                let channels = got.to_le_bytes().into_iter().zip(want.to_le_bytes());
+                largest = channels.map(|(got, want)| got.abs_diff(want)).fold(largest, u8::max);
+            }
+            None => outside += u32::from(got != UNTOUCHED),
+        }
+    }
+    println!(
+        "as the display needs it, {what}: largest difference {largest} (allowed {TOLERANCE}), \
+         {outside} changed outside"
+    );
+    ensure!(largest <= TOLERANCE, "a channel is out by {largest}");
+    ensure!(outside == 0, "{outside} pixels outside the picture changed");
+    ensure!(buffer.around_is(UNTOUCHED), "memory round the image changed");
     Ok(())
 }
 
@@ -222,19 +314,24 @@ impl std::fmt::Display for Timing {
     }
 }
 
-/// Redraws `parts` of `target`, and waits for every job.
+fn all_of(target: &Target) -> mali::Target {
+    let image = target.image;
+    mali::Target { image, at: Rect::of_size((image.width(), image.height())) }
+}
+
+/// Redraws `parts` of the picture in `target`, and waits for every job. Its caller keeps its memory.
 fn submit(
     gpu: &Kbase,
     painter: &mut MaliPainter,
     scenes: &[Scene],
     parts: &[Rect],
     turned: bool,
-    target: &Target,
+    target: &mali::Target,
 ) -> Result<Timing> {
     let started = Instant::now();
     // SAFETY: the last call took every event of its jobs, or exited. `target` and `painter` are kept
     // and left alone until this one has too.
-    let work = unsafe { painter.record(scenes, parts, turned, &target.image, ATOM) }?;
+    let work = unsafe { painter.record(scenes, parts, turned, target, ATOM) }?;
     let recorded = started.elapsed();
     if !work.is_empty() {
         let fence_atom = ATOM + work.len() as u8;
@@ -253,7 +350,7 @@ fn draw(gpu: &Kbase, painter: &mut MaliPainter, capture: &Capture) -> Result<boo
     let target = Target::new(gpu, *area)?;
     let clip = Rect::of_size((area[0], area[1]));
     let scene = Scene { shapes, origin: *origin, clip };
-    let timing = submit(gpu, painter, &[scene], &[clip], *turned, &target)?;
+    let timing = submit(gpu, painter, &[scene], &[clip], *turned, &all_of(&target))?;
     let found = compare(&target, *area, reference, TOLERANCE);
     println!("{name}: {timing}, {found}: {}", if found.passed() { "PASS" } else { "FAIL" });
     Ok(found.passed())

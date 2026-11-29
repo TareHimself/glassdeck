@@ -5,7 +5,7 @@ use std::fmt;
 use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
-use glassdeck_mali::framebuffer::{Area, Image};
+use glassdeck_mali::framebuffer::{Area, ByteOrder, Image};
 use glassdeck_mali::pass::{Draw, Pass, Recorder};
 use glassdeck_mali::pipeline::Blending;
 use glassdeck_mali::program::Program;
@@ -29,13 +29,30 @@ pub struct Target<'a> {
 }
 
 impl<'a> Target<'a> {
-    pub fn new(gpu: &'a Kbase, [width, height]: [u32; 2]) -> Result<Self> {
+    pub fn new(gpu: &'a Kbase, size: [u32; 2]) -> Result<Self> {
+        Self::with_order(gpu, ByteOrder::Rgba, size)
+    }
+
+    pub fn with_order(gpu: &'a Kbase, order: ByteOrder, [width, height]: [u32; 2]) -> Result<Self> {
         let stride = (width * 4).next_multiple_of(64) + 64;
         let bytes = (stride * (height + 1)) as usize;
         let mut memory = gpu.alloc(bytes.div_ceil(4096))?;
         memory.write_u32s(0, &vec![UNTOUCHED; bytes / 4]);
-        let image = Image::rgba8(memory.gpu_address(0), width, height, stride)?;
+        let image = Image::new(order, memory.gpu_address(0), width, height, stride)?;
         Ok(Self { memory, image, stride })
+    }
+
+    pub fn write(&mut self, x: u32, y: u32, pixel: u32) {
+        self.memory.write_u32s((y * self.stride + x * 4) as usize, &[pixel]);
+    }
+
+    /// Whether every word after a row or the last row is `word`
+    pub fn around_is(&self, word: u32) -> bool {
+        let (width, height) = (self.image.width(), self.image.height());
+        let around = |x, y| x >= width || y >= height;
+        (0..=height).flat_map(|y| (0..self.stride / 4).map(move |x| (x, y))).filter(|&(x, y)| around(x, y)).all(|(x, y)| {
+            self.memory.read_u32((y * self.stride + x * 4) as usize) == word
+        })
     }
 
     /// Without what's around them
@@ -161,6 +178,7 @@ fn draw(
                 area: Area::all(&target.image),
                 background: TRANSPARENT,
                 draws: &[Draw {
+                    viewport: Area::all(&target.image),
                     scissor: Area::new(&target.image, [x, y], [x + width - 1, y + height - 1])?,
                     blending: Blending::Premultiplied,
                     tables: Some(tables),

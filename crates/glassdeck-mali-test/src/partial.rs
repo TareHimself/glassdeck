@@ -119,6 +119,7 @@ fn draw_in_order(
         .iter()
         .zip(scissors)
         .map(|((root, vertices), scissor)| Draw {
+            viewport: Area::all(&image),
             scissor,
             blending: Blending::Opaque,
             tables: None,
@@ -150,6 +151,7 @@ fn draw(
         let mut root = vec![data as u32, (data >> 32) as u32];
         root.extend(tint);
         let draw = Draw {
+            viewport: Area::all(&image),
             scissor: Area::all(&image),
             blending: Blending::Opaque,
             tables: None,
