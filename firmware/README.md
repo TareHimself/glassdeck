@@ -26,7 +26,9 @@ This needs Docker, because littlefs is C and needs an Arm C compiler. Output: `f
 
 ## Flash a keyboard
 
-`glassdeck scanner flash` only runs with a complete backup of the same keyboard. It reads the keyboard's factory calibration before writing anything, and stops if that doesn't match the backup. The calibration can't be remade, so never skip the backup.
+`glassdeck scanner flash` only runs with a complete backup of the same keyboard. It reads the keyboard's factory calibration before writing anything, and stops if that doesn't match the backup. The calibration can't be remade, so never skip the backup, and keep a copy off this PC.
+
+It also refuses a `.uf2` that isn't ordinary RP2040 firmware, or has any block outside the firmware's part of flash (below 15 MiB). That includes programs that run from RAM, such as `flash_nuke.uf2`. **It can't tell what firmware does once it's running, so only flash firmware you trust.** Copying a `.uf2` onto the RPI-RP2 drive skips all these checks, so don't.
 
 ### Once per Windows PC: the boot ROM driver
 
@@ -55,7 +57,9 @@ The backup reads flash through the RP2040 boot ROM's USB interface (PICOBOOT, as
    glassdeck scanner version
    ```
 
-`glassdeck scanner check-backup <folder>` checks a backup without touching the keyboard.
+`glassdeck scanner check-backup <backup>` checks the key scanner's part of a backup without touching the keyboard.
+
+Everywhere a command takes a backup, it can be this folder, a zip the app or `glassdeck backup create` saved, or a zip or folder of a whole-keyboard backup.
 
 ### Back to stock
 
@@ -65,6 +69,21 @@ glassdeck scanner restore --backup D:\keyboard-backups\stock
 
 This puts the backup's firmware back. It checks the keyboard's calibration matches the backup first, rewrites only the 4 KiB sectors that differ, reads each one back, then reboots. It works from the running firmware or from the boot ROM, for example after a crash loop. The settings partition is left alone unless you add `--settings`, which also puts back the backup's keymap, profiles and rest references.
 
+### If the calibration is lost
+
+```powershell
+glassdeck scanner restore-calibration --backup D:\keyboard-backups\stock --save-current D:\flash-now.bin
+```
+
+This puts the backup's whole settings partition back, so the keymap, profiles and rest references go back too. **It hasn't been tried on a keyboard.**
+
+1. It only goes on if the running firmware's USB serial is the backup's.
+2. It saves all 16 MiB of flash to a new file.
+3. It stops if the keyboard's calibration still loads, whether or not it's the backup's.
+4. It rewrites the sectors that differ, reads the whole partition back, and checks that it matches the backup.
+
+The boot ROM can't say which keyboard it is. If you used a reset button, plug the keyboard back in without pressing it. If its firmware doesn't start (for example, the whole flash was erased), **unplug any other RP2040** and add `--put-firmware-back`. This saves the flash, stops if a calibration still loads, then puts the backup's firmware back and starts it to check the serial. It checks the calibration again before it writes the partition. On another board, this would replace its firmware but not its settings partition, though the firmware may change that when it starts. The saved file has what was there before.
+
 ### If something goes wrong
 
 | Problem | What to do |
@@ -72,5 +91,6 @@ This puts the backup's firmware back. It checks the keyboard's calibration match
 | `backup` fails at "claiming the boot ROM's PICOBOOT interface" | The driver isn't installed. The keyboard is in boot mode right now, so do step 2 of the driver setup, replug, and back up again into a new folder. A backup never reuses a folder. |
 | `flash` says another RP2040 is in its boot ROM | Unplug the other board. If it's this keyboard, replug it so it starts its firmware. |
 | `flash` says the calibration doesn't match | The backup is of a different keyboard. Back up this one first. |
-| The new firmware crashes | After three crashes in a row it reboots into the boot ROM by itself. Run `restore`, or copy a working `.uf2` onto the RPI-RP2 drive. |
+| The new firmware crashes | After three crashes in a row it reboots into the boot ROM by itself. Run `restore`. |
+| `flash` or `restore` says the calibration can't be read | See [If the calibration is lost](#if-the-calibration-is-lost). |
 | The new firmware misbehaves | `glassdeck scanner restore --backup <folder>` puts stock back. |

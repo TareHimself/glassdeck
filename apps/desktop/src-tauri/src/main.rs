@@ -76,8 +76,10 @@ async fn pick_backups_folder(app: AppHandle) -> Option<String> {
 
 #[tauri::command]
 #[specta::specta]
-async fn keyboard_backups(folder: String) -> Vec<keyboard::BackupSummary> {
-    tauri::async_runtime::spawn_blocking(move || keyboard::backups(Path::new(&folder))).await.unwrap_or_default()
+async fn keyboard_backups(folder: String) -> Result<Vec<keyboard::BackupSummary>, keyboard::KeyboardError> {
+    tauri::async_runtime::spawn_blocking(move || keyboard::list(Path::new(&folder)))
+        .await
+        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("listing the backups: {e}") })?
 }
 
 /// Starts backing up the keyboard into `folder`; progress arrives as `SetupUpdate`s.
@@ -107,8 +109,8 @@ async fn restore_flux_software(backup: String) -> Result<(), keyboard::KeyboardE
     })
 }
 
-/// Asks for a backup made elsewhere: a zip, or with `folder`, a folder `glassdeck keyboard setup`
-/// made. `None` when the dialog is cancelled.
+/// Asks for a backup made elsewhere: a zip, or with `folder`, a backup folder. `None` when the
+/// dialog is cancelled.
 #[tauri::command]
 #[specta::specta]
 async fn pick_backup(app: AppHandle, folder: bool) -> Option<String> {

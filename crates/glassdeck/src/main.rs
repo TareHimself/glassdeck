@@ -1,6 +1,7 @@
 //! The Glassdeck CLI. Anything that reaches the keyboard goes through glassdeckd, which owns the Link;
 //! the rest (monitors, recording, converting, packing modules) runs here.
 
+mod backup;
 mod client;
 mod keyboard;
 mod printer;
@@ -101,6 +102,9 @@ enum Command {
         #[arg(long, default_value_t = 60)]
         fps: u32,
     },
+    /// Back up the whole keyboard, and list, check or import backups, as the app does
+    #[command(subcommand)]
+    Backup(backup::BackupCommand),
     /// The key scanner (the keyboard's RP2040), straight over USB
     #[command(subcommand)]
     Scanner(scanner::ScannerCommand),
@@ -122,6 +126,7 @@ fn main() -> ExitCode {
 fn run(command: Command) -> Result<()> {
     match command {
         Command::Status => status(),
+        Command::Backup(command) => backup::run(command),
         Command::Scanner(command) => {
             let _turn = turn::Turn::wait()?;
             scanner::run(command)

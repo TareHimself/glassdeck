@@ -118,15 +118,15 @@ export const commands = {
 	defaultBackupsFolder: (options?: InvokeOptions) => typedError<string, KeyboardError>(__TAURI_INVOKE("default_backups_folder", undefined, options)),
 	/**  Asks for a folder to keep keyboard backups in. `None` when the dialog is cancelled. */
 	pickBackupsFolder: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_backups_folder", undefined, options),
-	keyboardBackups: (folder: string, options?: InvokeOptions) => __TAURI_INVOKE<BackupSummary[]>("keyboard_backups", { folder }, options),
+	keyboardBackups: (folder: string, options?: InvokeOptions) => typedError<BackupSummary[], KeyboardError>(__TAURI_INVOKE("keyboard_backups", { folder }, options)),
 	/**  Starts backing up the keyboard into `folder`; progress arrives as `SetupUpdate`s. */
 	backUpKeyboard: (folder: string, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("back_up_keyboard", { folder }, options)),
 	installGlassdeck: (options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("install_glassdeck", undefined, options)),
 	/**  Checks the backup a restore would use in full; restoring itself isn't built yet. */
 	restoreFluxSoftware: (backup: string, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("restore_flux_software", { backup }, options)),
 	/**
-	 *  Asks for a backup made elsewhere: a zip, or with `folder`, a folder `glassdeck keyboard setup`
-	 *  made. `None` when the dialog is cancelled.
+	 *  Asks for a backup made elsewhere: a zip, or with `folder`, a backup folder. `None` when the
+	 *  dialog is cancelled.
 	 */
 	pickBackup: (folder: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_backup", { folder }, options),
 	/**

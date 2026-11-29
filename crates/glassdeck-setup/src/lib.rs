@@ -4,11 +4,13 @@
 //! and setup [`Event`](setup::Event)s.
 
 pub mod archive;
+pub mod backups;
 pub mod bridge;
 mod flash_image;
 mod picoboot;
 pub mod scanner;
 pub mod setup;
+mod uf2;
 mod usb_command;
 
 /// What a long-running call has to say while it works.

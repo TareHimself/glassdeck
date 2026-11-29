@@ -94,10 +94,12 @@ type Store = {
   lookError: string | null;
   folder: string | null;
   backups: BackupSummary[];
+  /** Why the backups couldn't be listed last time, if they couldn't. */
+  backupsError: string | null;
   run: Run;
 };
 
-export const useKeyboard = create<Store>(() => ({ keyboard: null, lookError: null, folder: null, backups: [], run: IDLE }));
+export const useKeyboard = create<Store>(() => ({ keyboard: null, lookError: null, folder: null, backups: [], backupsError: null, run: IDLE }));
 
 export async function refreshKeyboard() {
   const looked = await commands.keyboard();
@@ -107,7 +109,10 @@ export async function refreshKeyboard() {
 
 export async function refreshBackups() {
   const folder = useKeyboard.getState().folder;
-  if (folder) useKeyboard.setState({ backups: await commands.keyboardBackups(folder) });
+  if (!folder) return;
+  const listed = await commands.keyboardBackups(folder);
+  if (listed.status === "ok") useKeyboard.setState({ backups: listed.data, backupsError: null });
+  else useKeyboard.setState({ backups: [], backupsError: describeKeyboardError(listed.error) });
 }
 
 export async function setFolder(folder: string) {
@@ -153,7 +158,7 @@ export function backedUp(store: Store): boolean {
   return store.run.backedUp !== null || mine(store).length > 0;
 }
 
-/** Adds a backup made elsewhere (a zip, or with `folder` a setup folder); why it was refused, or null. */
+/** Adds a backup made elsewhere (a zip, or with `folder` a backup folder); why it was refused, or null. */
 export async function importBackup(folder: boolean): Promise<string | null> {
   const { folder: store, keyboard } = useKeyboard.getState();
   if (!store) return "Pick where backups go first";

@@ -234,7 +234,7 @@ function Backups() {
           </Button>
         </div>
       </div>
-      {backups.length === 0 && <div className={styles.hint}>None yet</div>}
+      {backups.length === 0 && !store.backupsError && <div className={styles.hint}>None yet</div>}
       {backups.map((b) => (
         <div key={b.file} className={styles.backup}>
           <span className={styles.backupWhen}>
@@ -252,6 +252,7 @@ function Backups() {
         </div>
       ))}
       {backups.length > 0 && <div className={styles.hint}>Keep a copy off this PC. The factory calibration can't be made again.</div>}
+      {store.backupsError && <Problem>{store.backupsError}</Problem>}
       {problem && <Problem>{problem}</Problem>}
     </div>
   );

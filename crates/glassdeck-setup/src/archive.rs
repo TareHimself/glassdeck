@@ -1,6 +1,7 @@
 //! One keyboard's backup as a single zip: setup's folder layout (`scanner/`, `linux/`,
 //! `probe.txt`, `versions.txt`) plus `backup.json` saying what it holds. Only a backup that checks
-//! out is archived, and an archive is unpacked and checked again before it's trusted.
+//! out is archived, and an archive is unpacked and checked again before it's trusted. A zip of
+//! the folder made by hand has no `backup.json`, and is checked the same way.
 
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+use crate::backups::seconds;
 use crate::{bridge, scanner};
 
 pub const FORMAT: u32 = 1;
@@ -127,12 +129,34 @@ pub fn read_contents(zip: &Path) -> Result<Contents> {
     Ok(contents)
 }
 
-/// Unpacks the zip into the new folder `into` and checks it as a setup folder; the zip's own
-/// description has to agree with what's inside.
-pub fn unpack(zip: &Path, into: &Path) -> Result<Contents> {
+/// Unpacks the zip into the empty folder `into` and checks it as a setup folder, which is
+/// returned. If the zip describes itself, that has to agree with what's inside. If it was made by
+/// hand, its own file time is used for when it was archived.
+pub fn unpack(zip: &Path, into: &Path) -> Result<(PathBuf, Contents)> {
+    if !describes_itself(zip)? {
+        let archived = fs::metadata(zip)?.modified().context("finding when the zip was made")?;
+        extract(zip, into)?;
+        let folder = setup_folder(into)?;
+        let contents = verify(&folder, seconds(archived))?;
+        return Ok((folder, contents));
+    }
     let said = read_contents(zip)?;
-    let mut archive = ZipArchive::new(File::open(zip)?)?;
-    fs::create_dir(into).with_context(|| format!("creating {}", into.display()))?;
+    extract(zip, into)?;
+    let found = verify(into, said.created)?;
+    if found.serial != said.serial || found.scanner_firmware != said.scanner_firmware {
+        bail!("backup.json says keyboard {} ({}), but the backup inside is {} ({})", said.serial, said.scanner_firmware, found.serial, found.scanner_firmware);
+    }
+    Ok((into.to_owned(), said))
+}
+
+fn describes_itself(zip: &Path) -> Result<bool> {
+    let archive = ZipArchive::new(File::open(zip).with_context(|| format!("opening {}", zip.display()))?)?;
+    Ok(archive.index_for_name(CONTENTS).is_some())
+}
+
+/// Unpacks every file into the folder `into`, unchecked.
+pub(crate) fn extract(zip: &Path, into: &Path) -> Result<()> {
+    let mut archive = ZipArchive::new(File::open(zip).with_context(|| format!("opening {}", zip.display()))?)?;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
         let name = entry.enclosed_name().with_context(|| format!("entry {index} has an unsafe path"))?;
@@ -146,11 +170,7 @@ pub fn unpack(zip: &Path, into: &Path) -> Result<Contents> {
         }
         io::copy(&mut entry, &mut File::create(&path)?).with_context(|| format!("unpacking {}", path.display()))?;
     }
-    let found = verify(into, said.created)?;
-    if found.serial != said.serial || found.scanner_firmware != said.scanner_firmware {
-        bail!("backup.json says keyboard {} ({}), but the backup inside is {} ({})", said.serial, said.scanner_firmware, found.serial, found.scanner_firmware);
-    }
-    Ok(said)
+    Ok(())
 }
 
 /// `<serial> <YYYY-MM-DD HH.MM>.zip`, in UTC.

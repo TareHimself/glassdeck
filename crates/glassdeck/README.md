@@ -24,18 +24,19 @@ These don't go through glassdeckd. They're for getting onto a stock keyboard and
 
 | Command | What it does |
 |---|---|
-| `scanner version \| backup \| check-backup \| bootloader \| flash \| restore` | The key scanner (RP2040); see [firmware/README.md](../../firmware/README.md) |
+| `backup create \| list \| check \| import` | Whole-keyboard backups. The app uses the same code (`glassdeck_setup::backups`), so both make the same checked zips and keep them in `%APPDATA%\Glassdeck\Keyboard backups` by default. If you picked another folder in the app, pass it with `--folder`. `check` and `import` take one of those zips, a zip of a backup folder made by hand, or the folder |
+| `scanner version \| backup \| check-backup \| bootloader \| reboot \| flash \| restore \| restore-calibration` | The key scanner (RP2040). `--backup` takes any of those, or a folder from `scanner backup`, and only the key scanner's part is checked; see [firmware/README.md](../../firmware/README.md) |
 | `keyboard versions` | The stock bridge's bridge, display and OS versions, and free space |
 | `keyboard logs` | The end of Glassdeck's own logs on the keyboard: the bootstrap's install, the launcher, the receiver, GPU driver failures (at least the last 160 lines) |
 | `keyboard install <file.ipk>` | Uploads one `.ipk` to `/home/root`, where the stock system installs it as root, and waits for it to be picked up |
 | `keyboard probe` | Installs `target/packages/glassdeck-probe.ipk` and saves its report as `glassdeck-probe.txt` |
 | `keyboard mali-test` | Installs `target/packages/glassdeck-mali-test.ipk`, which checks our GPU driver off-screen, and saves its report as `glassdeck-mali-test.txt` |
 | `keyboard screenshot` | Installs `target/packages/glassdeck-screenshot.ipk`, which has the receiver save its widgets and key labels, and saves them as `glassdeck-screenshot.png`. The background is transparent. It's deleted from the keyboard afterwards |
-| `keyboard backup <dir>` | Installs `glassdeck-backup.ipk`, waits for it, downloads every piece into a new folder and checks each partition against its SHA-256 |
+| `keyboard backup <dir>` | Only the Linux side: installs `glassdeck-backup.ipk`, waits for it, downloads every piece into a new folder and checks each partition against its SHA-256 |
 
 `keyboard` only uploads checked `.ipk` files, reads only its own reports and logs, and deletes only the last probe and GPU test reports and the backup's `DONE` marker.
 
-`keyboard` and `scanner` commands take turns: each waits for the one before it to finish. The desktop app doesn't wait, so don't use its keyboard setup at the same time.
+`keyboard` and `scanner` commands, `backup create` and the part of `backup import` that uses the keyboard take turns: each waits for the one before it to finish. The desktop app doesn't wait, so don't use its keyboard setup at the same time.
 
 ## Native libraries
 

@@ -649,8 +649,24 @@ fn check_backup(dir: &Path) -> Result<Vec<String>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// A finished Linux backup with one small partition, in the new folder `dir`.
+    pub fn saved_backup(dir: &Path) {
+        let gz = |data: &[u8]| {
+            let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+            gz.write_all(data).unwrap();
+            gz.finish().unwrap()
+        };
+        let sum: String = Sha256::digest(b"a partition").iter().map(|b| format!("{b:02x}")).collect();
+        fs::create_dir(dir).unwrap();
+        fs::write(dir.join("mmcblk0p1.img.gz.000"), gz(b"a partition")).unwrap();
+        fs::write(dir.join("SHA256SUMS"), format!("{sum}  mmcblk0p1.img\n")).unwrap();
+        fs::write(dir.join(SYSTEM_FILES), gz(b"the system files")).unwrap();
+        fs::write(dir.join(ROOTFS_PATHS), "/\n/etc\n").unwrap();
+        fs::write(dir.join("VERIFIED"), "mmcblk0p1.img\n").unwrap();
+    }
 
     #[test]
     fn a_backup_is_whole_only_with_its_system_files_and_paths() {

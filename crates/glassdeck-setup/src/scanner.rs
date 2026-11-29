@@ -1,6 +1,7 @@
 //! Talks to the key scanner (the keyboard's RP2040) over USB: read what it runs, back it up
 //! (settings over its command interface, then the whole flash through the boot ROM), and flash
-//! a new firmware, which it only does with a verified backup of this keyboard.
+//! a new firmware, which it only does with a verified backup of this keyboard. A backup can also
+//! put a lost factory calibration back.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -25,6 +26,7 @@ use crate::flash_image::{
     PARTITION_OFFSET,
 };
 use crate::picoboot::{self, BootRom, FLASH_SIZE, SECTOR};
+use crate::uf2::FirmwareImage;
 use crate::usb_command::{self, Pipe};
 use crate::{Note, Notes, said};
 
@@ -43,6 +45,14 @@ struct UsbPipe {
     input: nusb::Endpoint<Bulk, In>,
     /// The USB serial number, if the firmware reports one.
     serial: Option<String>,
+}
+
+/// Key scanners running their firmware on USB.
+fn key_scanners() -> Result<usize> {
+    let devices = nusb::list_devices().wait().context("listing USB devices")?;
+    Ok(devices
+        .filter(|d| d.vendor_id() == VID && d.product_id() == PID)
+        .count())
 }
 
 impl UsbPipe {
@@ -296,6 +306,11 @@ impl Backup {
     pub fn describe(&self) -> String {
         self.manifest.describe()
     }
+}
+
+/// Whether `dir` is a finished key scanner backup, though it may not check out.
+pub(crate) fn is_backup(dir: &Path) -> bool {
+    dir.join(MANIFEST).is_file()
 }
 
 fn partition(flash: &[u8]) -> &[u8] {
@@ -570,13 +585,6 @@ pub fn leave_boot_rom() -> Result<()> {
     Ok(())
 }
 
-fn load_backup(dir: &Path, refused: &str, notes: Notes) -> Result<Backup> {
-    let backup = Backup::load(dir)
-        .with_context(|| format!("{} isn't a usable backup, so {refused}", dir.display()))?;
-    said(notes, format!("backup checked: {}", backup.describe()));
-    Ok(backup)
-}
-
 /// Gets the keyboard into its boot ROM. With `allow_boot_rom`, a lone RP2040 already in its
 /// boot ROM (as after three crashes in a row) is taken to be this keyboard; the calibration
 /// check that follows proves it or stops.
@@ -602,6 +610,70 @@ fn into_boot_rom(backup: &Backup, allow_boot_rom: bool, notes: Notes) -> Result<
     wait_for_boot_rom()
 }
 
+/// A keyboard's factory calibration, compared with a backup's.
+#[derive(Debug, PartialEq, Eq)]
+enum LiveCalibration {
+    Same,
+    /// It loads, but isn't the backup's.
+    Different,
+    /// It's missing or damaged, and why it doesn't load.
+    Lost(String),
+}
+
+fn compare_calibration(live: &[u8], backup: &FactoryCalibration) -> LiveCalibration {
+    match flash_image::factory_calibration(live) {
+        Ok(cal) if cal.info == backup.info && cal.factors == backup.factors => {
+            LiveCalibration::Same
+        }
+        Ok(_) => LiveCalibration::Different,
+        Err(e) => LiveCalibration::Lost(format!("{e:#}")),
+    }
+}
+
+/// Why firmware or settings can't be written to a keyboard with this calibration, if they can't.
+fn refuse_write(calibration: &LiveCalibration) -> Option<String> {
+    match calibration {
+        LiveCalibration::Same => None,
+        LiveCalibration::Different => Some(
+            "this keyboard's factory calibration isn't the one in the backup, so it's another keyboard".into(),
+        ),
+        LiveCalibration::Lost(why) => Some(format!(
+            "this keyboard's factory calibration can't be read ({why}). If it's been lost, \
+             `glassdeck scanner restore-calibration` puts it back"
+        )),
+    }
+}
+
+/// Why this calibration can't be replaced with the backup's, if it can't. One that loads never is.
+fn refuse_recovery(calibration: &LiveCalibration) -> Option<String> {
+    match calibration {
+        LiveCalibration::Lost(_) => None,
+        LiveCalibration::Same => Some(
+            "this keyboard still has the backup's factory calibration, so there's nothing to put back".into(),
+        ),
+        LiveCalibration::Different => Some(
+            "this keyboard has a working factory calibration that isn't the backup's, so it's left alone".into(),
+        ),
+    }
+}
+
+const NOTHING_WRITTEN: &str = "nothing was written";
+const ONLY_FIRMWARE_WRITTEN: &str = "only the backup's firmware was written";
+
+/// Stops if there's a `refusal`, rebooting the keyboard into its firmware first. `written` says
+/// what has been written to it so far.
+fn unless_refused(rom: BootRom, refusal: Option<String>, written: &str) -> Result<BootRom> {
+    let Some(why) = refusal else { return Ok(rom) };
+    match rom.reboot() {
+        Ok(()) => bail!("{why}; {written}"),
+        Err(e) => Err(e).with_context(|| format!("{why}; {written}, and rebooting into the firmware failed")),
+    }
+}
+
+fn read_partition(rom: &mut BootRom, notes: Notes) -> Result<Vec<u8>> {
+    read_flash(rom, PARTITION_OFFSET as u32, PARTITION_LEN as u32, notes)
+}
+
 /// Reads the keyboard's settings partition and checks its factory calibration is the backup's.
 /// On a mismatch it reboots the keyboard and stops.
 fn check_same_keyboard(
@@ -609,41 +681,22 @@ fn check_same_keyboard(
     backup: &Backup,
     notes: Notes,
 ) -> Result<(BootRom, Vec<u8>)> {
-    let live = read_flash(
-        &mut rom,
-        PARTITION_OFFSET as u32,
-        PARTITION_LEN as u32,
-        notes,
-    )?;
-    let same = match flash_image::factory_calibration(&live) {
-        Ok(cal) => cal.info == backup.calibration.info && cal.factors == backup.calibration.factors,
-        Err(e) => {
-            rom.reboot().context("rebooting back into the firmware")?;
-            return Err(e).context("this keyboard's factory calibration; nothing was written");
-        }
-    };
-    if !same {
-        rom.reboot().context("rebooting back into the firmware")?;
-        bail!(
-            "this keyboard's factory calibration isn't the one in the backup, so it's another \
-             keyboard; nothing was written"
-        );
-    }
-    Ok((rom, live))
+    let live = read_partition(&mut rom, notes)?;
+    let refusal = refuse_write(&compare_calibration(&live, &backup.calibration));
+    Ok((unless_refused(rom, refusal, NOTHING_WRITTEN)?, live))
 }
 
-/// Flashes a .uf2 firmware, only onto the keyboard `backup_dir` is a complete backup of.
-pub fn flash(uf2: &Path, backup_dir: &Path, notes: Notes) -> Result<()> {
-    let backup = load_backup(backup_dir, "nothing was flashed", notes)?;
+/// Flashes a .uf2 firmware that only writes to the firmware's part of flash, and only onto the
+/// keyboard `backup` is of.
+pub fn flash(uf2: &Path, backup: &Backup, notes: Notes) -> Result<()> {
     let image = fs::read(uf2).with_context(|| format!("reading {}", uf2.display()))?;
-    if !image.len().is_multiple_of(512) || image.get(..8) != Some(b"UF2\nWQ]\x9e".as_slice()) {
-        bail!("{} isn't a UF2 file", uf2.display());
-    }
+    let image = FirmwareImage::parse(image)
+        .with_context(|| format!("{} can't be flashed; nothing was written", uf2.display()))?;
     if find_drive().is_some() {
         bail!("an RP2040 boot drive is already mounted; unplug that board so this can't flash it");
     }
-    let rom = into_boot_rom(&backup, false, notes)?;
-    let (rom, _) = check_same_keyboard(rom, &backup, notes)?;
+    let rom = into_boot_rom(backup, false, notes)?;
+    let (rom, _) = check_same_keyboard(rom, backup, notes)?;
     drop(rom);
 
     let drive = wait_for_drive()?;
@@ -654,7 +707,7 @@ pub fn flash(uf2: &Path, backup_dir: &Path, notes: Notes) -> Result<()> {
     );
     // The boot ROM reboots into the new image as soon as the last block lands, so the copy
     // can end in an error once the drive vanishes.
-    match fs::write(&target, &image) {
+    match fs::write(&target, image.bytes()) {
         Ok(()) => said(
             notes,
             "done; the key scanner is rebooting into the new firmware",
@@ -680,12 +733,24 @@ fn changed_sectors(wanted: &[u8], current: &[u8], base: usize) -> Vec<usize> {
         .collect()
 }
 
+/// Writes these sectors from the backup, checking each one.
+fn rewrite(rom: &mut BootRom, backup: &Backup, sectors: &[usize], notes: Notes) -> Result<()> {
+    for (i, &at) in sectors.iter().enumerate() {
+        notes(Note::Progress(format!(
+            "rewriting sector {} of {} ({at:#08x})",
+            i + 1,
+            sectors.len()
+        )));
+        rom.rewrite_sector(at as u32, &backup.flash[at..at + SECTOR as usize])?;
+    }
+    Ok(())
+}
+
 /// Puts the backup's firmware (and with `settings`, its settings partition) back, rewriting
 /// only the sectors that differ.
-pub fn restore(backup_dir: &Path, settings: bool, notes: Notes) -> Result<()> {
-    let backup = load_backup(backup_dir, "nothing was restored", notes)?;
-    let rom = into_boot_rom(&backup, true, notes)?;
-    let (mut rom, live_partition) = check_same_keyboard(rom, &backup, notes)?;
+pub fn restore(backup: &Backup, settings: bool, notes: Notes) -> Result<()> {
+    let rom = into_boot_rom(backup, true, notes)?;
+    let (mut rom, live_partition) = check_same_keyboard(rom, backup, notes)?;
 
     let firmware = read_flash(&mut rom, 0, PARTITION_OFFSET as u32, notes)?;
     let mut sectors = changed_sectors(&backup.flash[..PARTITION_OFFSET], &firmware, 0);
@@ -699,14 +764,7 @@ pub fn restore(backup_dir: &Path, settings: bool, notes: Notes) -> Result<()> {
     if sectors.is_empty() {
         said(notes, "flash already matches the backup");
     }
-    for (i, &at) in sectors.iter().enumerate() {
-        notes(Note::Progress(format!(
-            "rewriting sector {} of {} ({at:#08x})",
-            i + 1,
-            sectors.len()
-        )));
-        rom.rewrite_sector(at as u32, &backup.flash[at..at + SECTOR as usize])?;
-    }
+    rewrite(&mut rom, backup, &sectors, notes)?;
     rom.reboot()
         .context("rebooting into the restored firmware")?;
     let what = if settings {
@@ -721,8 +779,121 @@ pub fn restore(backup_dir: &Path, settings: bool, notes: Notes) -> Result<()> {
     Ok(())
 }
 
+/// What calibration recovery may do with a key scanner that's already in its boot ROM, which
+/// can't say which keyboard it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InBootRom {
+    Refuse,
+    /// Put the backup's firmware back, and start it to ask.
+    PutFirmwareBack,
+}
+
+/// Our firmware's serial is the flash chip's own ID, so losing the calibration doesn't change it. We
+/// don't know where stock's comes from, but if it changes too, this refuses.
+fn check_serial(live: Option<&str>, backup: &str) -> Result<()> {
+    match live {
+        Some(live) if live == backup => Ok(()),
+        Some(live) => bail!("this keyboard's USB serial is {live}, the backup's is {backup}"),
+        None => bail!("this keyboard reports no USB serial, so it can't be matched to the backup"),
+    }
+}
+
+/// Puts back a lost factory calibration, and the rest of the settings partition with it. The whole
+/// flash is saved to the new file `save_current` first. The partition is only written once the
+/// firmware's USB serial matches the backup's and the live calibration doesn't load.
+pub fn restore_calibration(
+    backup: &Backup,
+    save_current: &Path,
+    in_boot_rom: InBootRom,
+    notes: Notes,
+) -> Result<()> {
+    let serial = backup
+        .usb_serial()
+        .context("the backup doesn't say which keyboard it's from; nothing was written")?;
+    if save_current.exists() {
+        bail!("{} already exists; nothing was written", save_current.display());
+    }
+    let (rom, live, written) = match (key_scanners()?, picoboot::count()) {
+        (1, 0) => {
+            let pipe = UsbPipe::open()?;
+            check_serial(pipe.serial.as_deref(), serial).context(NOTHING_WRITTEN)?;
+            let mut rom = reboot_to_boot_rom(pipe, notes)?;
+            let flash = save_flash(&mut rom, save_current, notes)?;
+            (rom, partition(&flash).to_vec(), NOTHING_WRITTEN)
+        }
+        (0, 1) if in_boot_rom == InBootRom::PutFirmwareBack => {
+            let mut rom = open_boot_rom()?;
+            let flash = save_flash(&mut rom, save_current, notes)?;
+            let refusal = refuse_recovery(&compare_calibration(partition(&flash), &backup.calibration));
+            let rom = unless_refused(rom, refusal, NOTHING_WRITTEN)?;
+            let saved = || format!("the calibration wasn't written, but the firmware may have been; the flash from before is in {}", save_current.display());
+            let pipe = start_backup_firmware(rom, backup, &flash, notes).with_context(saved)?;
+            check_serial(pipe.serial.as_deref(), serial).with_context(saved)?;
+            let mut rom = reboot_to_boot_rom(pipe, notes).with_context(saved)?;
+            let live = read_partition(&mut rom, notes).with_context(saved)?;
+            (rom, live, ONLY_FIRMWARE_WRITTEN)
+        }
+        (0, 1) => bail!(
+            "an RP2040 is in its boot ROM, which can't say which keyboard it is; nothing was written. If it's \
+             this keyboard, plug it back in without pressing a reset button and try again. If its firmware \
+             doesn't start, unplug any other RP2040 and add --put-firmware-back"
+        ),
+        (0, 0) => bail!("no key scanner on USB; is the keyboard plugged in?"),
+        _ => bail!("more than one RP2040 could be this keyboard; unplug the others. Nothing was written"),
+    };
+    let refusal = refuse_recovery(&compare_calibration(&live, &backup.calibration));
+    let mut rom = unless_refused(rom, refusal, written)?;
+
+    let sectors = changed_sectors(partition(&backup.flash), &live, PARTITION_OFFSET);
+    rewrite(&mut rom, backup, &sectors, notes).context(
+        "putting the settings partition back. If this says a factory calibration can't be read when you \
+         run it again, that's expected: save the flash to another new file. If it says there's nothing to \
+         put back, run `glassdeck scanner restore --settings` to finish",
+    )?;
+    let written = read_partition(&mut rom, notes)?;
+    if written != partition(&backup.flash) {
+        bail!("the settings partition doesn't match the backup after writing it");
+    }
+    rom.reboot().context("the calibration is back, but rebooting into the firmware failed")?;
+    said(
+        notes,
+        "the factory calibration and settings are back; the key scanner is rebooting",
+    );
+    Ok(())
+}
+
+fn reboot_to_boot_rom(mut pipe: UsbPipe, notes: Notes) -> Result<BootRom> {
+    enter_bootloader(&mut pipe, notes)?;
+    drop(pipe);
+    wait_for_boot_rom()
+}
+
+fn save_flash(rom: &mut BootRom, path: &Path, notes: Notes) -> Result<Vec<u8>> {
+    let flash = read_flash(rom, 0, FLASH_SIZE, notes)?;
+    write_new(path, &flash, notes)?;
+    Ok(flash)
+}
+
+/// Puts the backup's firmware back where `flash` differs, and starts it. The settings partition
+/// isn't written.
+fn start_backup_firmware(
+    mut rom: BootRom,
+    backup: &Backup,
+    flash: &[u8],
+    notes: Notes,
+) -> Result<UsbPipe> {
+    let sectors = changed_sectors(&backup.flash[..PARTITION_OFFSET], &flash[..PARTITION_OFFSET], 0);
+    rewrite(&mut rom, backup, &sectors, notes)?;
+    rom.reboot().context("rebooting into the backup's firmware")?;
+    let pipe = wait_for("the backup's firmware", || UsbPipe::open().ok())?;
+    if picoboot::count() > 0 {
+        bail!("another RP2040 is in its boot ROM; unplug it");
+    }
+    Ok(pipe)
+}
+
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use glassdeck_scanner_proto::usb::{Header, response_packets};
     use std::collections::VecDeque;
@@ -815,7 +986,9 @@ mod tests {
         );
     }
 
-    fn backup_folder(name: &str) -> PathBuf {
+    pub const SERIAL: &str = "E6614103E7452D2F";
+
+    pub fn backup_folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "glassdeck-backup-test-{name}-{}",
             std::process::id()
@@ -834,7 +1007,7 @@ mod tests {
         fs::write(dir.join(CALIBRATION_FACTORS), &factors).unwrap();
         let manifest = Manifest {
             firmware: "openflux-firmware 1.0.1".into(),
-            usb_serial: Some("E6614103E7452D2F".into()),
+            usb_serial: Some(SERIAL.into()),
             flash_fingerprint: fingerprint(&flash),
             calibration_version: 1,
         };
@@ -850,6 +1023,43 @@ mod tests {
         current[4 * SECTOR as usize - 1] = 0;
         assert_eq!(changed_sectors(&wanted, &current, 0x1000), [0x2000, 0x4000]);
         assert!(changed_sectors(&wanted, &wanted, 0).is_empty());
+    }
+
+    #[test]
+    fn only_a_lost_calibration_is_replaced_and_only_the_same_one_allows_other_writes() {
+        let (info, factors) = flash_image::tests::calibration_files();
+        let whole = |info: &[u8], factors: &[u8]| {
+            flash_image::build_partition(&[(CALIBRATION_INFO, info), (CALIBRATION_FACTORS, factors)])
+        };
+        let mine = whole(&info, &factors);
+        let backup = flash_image::factory_calibration(&mine).unwrap();
+
+        // Swapping two sensors keeps the checksum, so this still loads.
+        let mut swapped = factors.clone();
+        swapped.swap(0, 2);
+        let mut damaged = factors.clone();
+        damaged[0] ^= 1;
+
+        let erased = vec![0xFF; PARTITION_LEN];
+        let cases = [
+            ("the same", mine, true, false),
+            ("another keyboard's", whole(&info, &swapped), false, false),
+            ("damaged", whole(&info, &damaged), false, true),
+            ("missing", flash_image::build_partition(&[("keymap", b"km")]), false, true),
+            ("erased", erased, false, true),
+        ];
+        for (name, live, may_write, may_recover) in cases {
+            let calibration = compare_calibration(&live, &backup);
+            assert_eq!(refuse_write(&calibration).is_none(), may_write, "{name}");
+            assert_eq!(refuse_recovery(&calibration).is_none(), may_recover, "{name}");
+        }
+    }
+
+    #[test]
+    fn recovery_needs_the_same_serial() {
+        assert!(check_serial(Some(SERIAL), SERIAL).is_ok());
+        assert!(check_serial(Some("E4645852431F3223"), SERIAL).is_err());
+        assert!(check_serial(None, SERIAL).is_err());
     }
 
     #[test]
@@ -869,7 +1079,7 @@ mod tests {
         let backup = Backup::load(&dir).unwrap();
         assert_eq!(
             backup.manifest.usb_serial.as_deref(),
-            Some("E6614103E7452D2F")
+            Some(SERIAL)
         );
         fs::remove_dir_all(dir).unwrap();
     }
