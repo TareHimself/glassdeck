@@ -156,5 +156,5 @@ fn fail() -> Result<&'static mut MaliCanvas> {
 fn open_ours(package: &Package, files: &CanvasFiles, targets: &[Target], turned: bool) -> Result<&'static mut MaliCanvas> {
     let code = MaliCode::read(package, &files.canvas)?.context("its package has no code for our driver")?;
     let buffers: Vec<_> = targets.iter().map(|target| (target.dma_buf.as_fd(), target.layout)).collect();
-    MaliCanvas::open(&files.canvas, &code, &buffers, turned)
+    MaliCanvas::open(&files.canvas, files.script.is_some(), &code, &buffers, turned)
 }

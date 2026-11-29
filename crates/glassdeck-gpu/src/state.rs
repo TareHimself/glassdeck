@@ -187,6 +187,23 @@ mod tests {
     }
 
     #[test]
+    fn inputs_our_driver_cant_take_are_refused_before_drawing() {
+        use crate::program::input_word_count;
+        use glassdeck_package::{InputField, InputKind};
+        let mut canvas = files("", None).canvas;
+        let mut with = |lens: &[u32], scripted| {
+            canvas.inputs = lens.iter().map(|&len| InputField { name: format!("a{len}"), kind: InputKind::FloatArray { len } }).collect();
+            input_word_count(&canvas, scripted).ok()
+        };
+        assert_eq!(with(&[], false), Some(0));
+        assert_eq!(with(&[2048], false), None, "no script writes them");
+        assert_eq!(with(&[2048, 3], true), Some(2051));
+        assert_eq!(with(&[16 * 1024], true), Some(16 * 1024));
+        assert_eq!(with(&[16 * 1024, 1], true), None);
+        assert_eq!(with(&[u32::MAX, 1], true), None);
+    }
+
+    #[test]
     fn every_input_must_be_written_by_the_first_frame() {
         let mut state = CanvasState::new(&files("", Some("script.on_frame(function() end)")), None).unwrap();
         assert!(state.step(0.0).unwrap_err().to_string().contains("never wrote these inputs: level"));

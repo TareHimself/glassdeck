@@ -113,7 +113,12 @@ impl CanvasShape {
         Ok(())
     }
 
-    pub fn input_fields(&self) -> Vec<InputField> {
+    /// The inputs the keyboard fills in. Without a script there are none: the shader uses its own defaults.
+    pub fn written_inputs(&self, scripted: bool) -> Vec<InputField> {
+        if scripted { self.input_fields() } else { Vec::new() }
+    }
+
+    fn input_fields(&self) -> Vec<InputField> {
         self.inputs.iter().flat_map(|i| i.fields.iter().map(|s| s.field.clone())).collect()
     }
 
@@ -414,6 +419,9 @@ mod tests {
         let shape = CanvasShape::read(&gradient(vec![attribute("Canvas", vec![])])).unwrap();
         let glue = shape.glue("gradient", "canvas", false);
         assert!(glue.contains("Inputs i = {};") && !glue.contains("uniform"), "{glue}");
+        assert_eq!(shape.written_inputs(true), shape.input_fields());
+        assert!(!shape.input_fields().is_empty());
+        assert!(shape.written_inputs(false).is_empty());
         let error = shape.check_without_script().unwrap_err().to_string();
         assert!(error.contains("night, roseAt") && !error.contains("bands"), "{error}");
     }

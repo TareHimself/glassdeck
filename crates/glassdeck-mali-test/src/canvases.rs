@@ -177,7 +177,7 @@ fn draw(heap: &OwnedFd, replay: &Replay, turned: bool) -> Result<Vec<Vec<u8>>> {
     }
     let code = MaliCode::read(package, &files.canvas)?.context("the package has no GPU code")?;
     let shared: Vec<_> = buffers.iter().map(|buffer| (buffer.fd.as_fd(), layout)).collect();
-    let mut canvas = MaliCanvas::open(&files.canvas, &code, &shared, turned)?;
+    let mut canvas = MaliCanvas::open(&files.canvas, files.script.is_some(), &code, &shared, turned)?;
 
     let mut state = CanvasState::new(files, None)?;
     let mut pictures = Vec::new();

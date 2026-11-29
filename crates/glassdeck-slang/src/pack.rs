@@ -81,7 +81,7 @@ pub fn compile_canvas(slang: &Slang, sources: &CanvasSources) -> Result<Compiled
         api: CANVAS_API,
         scale: shape.scale,
         frame_rate: shape.frame_rate,
-        inputs: shape.input_fields(),
+        inputs: shape.written_inputs(sources.keyboard.is_some()),
         targets: shape.targets.clone(),
         passes: shape.passes.iter().map(|p| Pass { writes: p.writes.clone() }).collect(),
     };

@@ -17,7 +17,7 @@ use glassdeck_mali::{Frame, Imported, Kbase, Memory, Work};
 use glassdeck_package::{Canvas, MaliCode, TargetFormat};
 use glassdeck_proto::compositor::BufferLayout;
 
-use crate::program::{PANEL, input_words, render_size};
+use crate::program::{PANEL, input_word_count, input_words, render_size};
 use crate::state::{Clock, Values};
 
 pub(crate) const PAGE: usize = 4096;
@@ -94,14 +94,15 @@ pub struct MaliCanvas {
 
 impl MaliCanvas {
     /// Draws into `buffers`. `turned`: the panel is mounted upside down, so the picture is drawn a half
-    /// turn round.
-    pub fn open(canvas: &Canvas, code: &MaliCode, buffers: &[(BorrowedFd, BufferLayout)], turned: bool) -> Result<&'static mut Self> {
+    /// turn round. `scripted`: the canvas has a `keyboard.luau`.
+    pub fn open(canvas: &Canvas, scripted: bool, code: &MaliCode, buffers: &[(BorrowedFd, BufferLayout)], turned: bool) -> Result<&'static mut Self> {
         let (screen, passes) = code.functions().split_last().context("there's no code")?;
         ensure!(passes.len() == canvas.passes.len(), "there's code for {} passes, but the canvas has {}", passes.len(), canvas.passes.len());
         let parse = |function: &glassdeck_package::MaliFunction| {
             Program::parse_with_pilot(&function.json, &function.vertex, &function.fragment, function.pilot.as_deref())
         };
         // Checked before anything touches the GPU
+        let input_bytes = input_word_count(canvas, scripted)? as usize * 4;
         let screen = parse(screen).context("the canvas's code")?;
         let passes = passes.iter().map(parse).collect::<Result<Vec<_>>>().context("a pass's code")?;
 
@@ -125,7 +126,7 @@ impl MaliCanvas {
             })
             .collect::<Result<Vec<_>>>()?;
         let buffers = buffers.iter().map(|buffer| import(gpu, buffer)).collect::<Result<Vec<_>>>()?;
-        let frame = Frame::new(gpu, (passes.len() + 1) * STAGE_PAGES)?;
+        let frame = Frame::new(gpu, (passes.len() + 1) * STAGE_PAGES + input_bytes.div_ceil(PAGE))?;
         let canvas = canvas.clone();
         Ok(Box::leak(Box::new(Self { gpu, canvas, passes, screen, surfaces, buffers, turned, frame })))
     }

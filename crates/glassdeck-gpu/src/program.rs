@@ -31,6 +31,21 @@ pub fn render_size(scale: f32) -> (u32, u32) {
     (side(PANEL.0), side(PANEL.1))
 }
 
+/// The most words of inputs our own Mali driver takes.
+const MAX_INPUT_WORDS: u32 = 16 * 1024;
+
+/// How many words `input_words` gives for a canvas. An error means our own Mali driver can't draw it.
+/// Must come before anything touches the GPU, as a failed draw counts as a driver failure.
+pub fn input_word_count(canvas: &Canvas, scripted: bool) -> Result<u32> {
+    ensure!(scripted || canvas.inputs.is_empty(), "it has inputs, but no keyboard.luau to write them");
+    canvas
+        .inputs
+        .iter()
+        .try_fold(0u32, |words, field| words.checked_add(field.kind.words()))
+        .filter(|&words| words <= MAX_INPUT_WORDS)
+        .with_context(|| format!("its inputs take more than {MAX_INPUT_WORDS} words"))
+}
+
 /// `values` as our own Mali driver takes them: 32-bit words in the canvas's order, with no gaps.
 pub fn input_words(canvas: &Canvas, values: &Values) -> Result<Vec<u32>> {
     let mut words = Vec::new();
