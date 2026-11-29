@@ -12,13 +12,13 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(target_os = "linux")]
 mod checks {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use anyhow::{Context, Result, ensure};
     use glassdeck_mali::abi::{CoreReq, Event, EventCode, VERSION};
     use glassdeck_mali::framebuffer::{self, Area, Image, MAP_CELL, TILE, TileMap, Tiles};
     use glassdeck_mali::job::{self, Job};
-    use glassdeck_mali::{Frame, Kbase, Memory};
+    use glassdeck_mali::{Frame, GpuPtr, Kbase, Memory};
 
     const EVENT_WAIT: Duration = Duration::from_secs(10);
 
@@ -55,6 +55,7 @@ mod checks {
         first_job(&gpu).context("step 2, first job")?;
         println!("step 2, first job: PASS");
         off_screen_clears(&gpu).context("step 3, off-screen clear")?;
+        fenced_clear(&gpu).context("step 4, fence")?;
         Ok(())
     }
 
@@ -103,19 +104,19 @@ mod checks {
         Ok(())
     }
 
-    /// The next event. Without one the job may still be running, so this exits without unmapping
-    /// anything, and kbase stops the job.
     fn wait(gpu: &Kbase) -> Event {
-        match gpu.next_event(EVENT_WAIT) {
-            Ok(event) => {
-                println!("event: {:?}, atom {}", event.code, event.atom_number);
-                event
-            }
-            Err(e) => {
-                eprintln!("Error: {e:#}");
-                std::process::exit(1)
-            }
-        }
+        let event = or_exit(gpu.next_event(EVENT_WAIT));
+        println!("event: {:?}, atom {}", event.code, event.atom_number);
+        event
+    }
+
+    /// For errors while a job may still be running: exits without unmapping anything, and kbase
+    /// stops the job.
+    fn or_exit<T>(result: Result<T>) -> T {
+        result.unwrap_or_else(|e| {
+            eprintln!("Error: {e:#}");
+            std::process::exit(1)
+        })
     }
 
     fn check_done(event: &Event, atom: u8) -> Result<()> {
@@ -193,6 +194,46 @@ mod checks {
         Ok(())
     }
 
+    /// Clears an image the size of the panel, and checks it's all there once the fence signals, before
+    /// taking kbase's events: that's all the display has to go on.
+    fn fenced_clear(gpu: &Kbase) -> Result<()> {
+        const PANEL: [u32; 2] = [1920, 1080];
+        const COLOUR: [u8; 4] = [0x12, 0x34, 0x56, 0x78];
+        const CLEAR_ATOM: u8 = 5;
+        const FENCE_ATOM: u8 = 6;
+
+        let [width, height] = PANEL;
+        let count = (width * height) as usize;
+        let mut pixels = gpu.alloc((count * 4).div_ceil(4096))?;
+        for i in 0..count {
+            pixels.write_u32s(i * 4, &[UNTOUCHED]);
+        }
+        let image = Image::rgba8(pixels.gpu_address(0), width, height, width * 4)?;
+        let mut frame = Frame::new(gpu, 1)?;
+        let all = Area::all(&image);
+        let job = record(&mut frame, &image, COLOUR, Pass { area: all, tiles: all.tiles(), map: None })?;
+
+        let started = Instant::now();
+        // SAFETY: as in `clear`, until both events below. Any error before then exits.
+        let fence = or_exit(unsafe {
+            gpu.submit_with_fence(job.address(), CLEAR_ATOM, CoreReq::Fragment, FENCE_ATOM)
+        });
+        println!("fence right after submitting: {:?}", or_exit(fence.state()));
+        or_exit(fence.wait(EVENT_WAIT));
+        println!("fence signalled {:?} after submitting", started.elapsed());
+        let colour = u32::from_le_bytes(COLOUR);
+        let wrong = (0..count).filter(|i| pixels.read_u32(i * 4) != colour).count();
+
+        let mut events = [wait(gpu), wait(gpu)];
+        print_job_status(&frame.read(job));
+        events.sort_by_key(|event| event.atom_number);
+        check_done(&events[0], CLEAR_ATOM)?;
+        check_done(&events[1], FENCE_ATOM)?;
+        ensure!(wrong == 0, "{wrong} of {count} pixels weren't cleared when the fence signalled");
+        println!("step 4, fence: PASS");
+        Ok(())
+    }
+
     struct Pass<'a> {
         area: Area,
         tiles: Tiles,
@@ -209,17 +250,20 @@ mod checks {
     ) -> Result<()> {
         // SAFETY: each clear waits for its job, so none is running.
         unsafe { frame.reset() };
-        let samples = frame.push(&framebuffer::sample_locations())?;
-        let framebuffer = frame.push(&framebuffer::clear(image, pass.area, colour, samples))?;
-        let map = pass.map.map(|map| frame.push_slice(map)).transpose()?;
-        let job = frame.push(&job::fragment(framebuffer, pass.tiles, map))?;
-
+        let job = record(frame, image, colour, pass)?;
         // SAFETY: the job only reads `frame` and writes its own header and the image, all of which
         // stay mapped and untouched until `wait` returns.
         unsafe { gpu.submit(job.address(), atom, CoreReq::Fragment) }?;
         let event = wait(gpu);
         print_job_status(&frame.read(job));
         check_done(&event, atom)
+    }
+
+    fn record(frame: &mut Frame, image: &Image, colour: [u8; 4], pass: Pass) -> Result<GpuPtr<Job>> {
+        let samples = frame.push(&framebuffer::sample_locations())?;
+        let framebuffer = frame.push(&framebuffer::clear(image, pass.area, colour, samples))?;
+        let map = pass.map.map(|map| frame.push_slice(map)).transpose()?;
+        frame.push(&job::fragment(framebuffer, pass.tiles, map))
     }
 
     /// Checks every pixel, and the memory around the image, now that `cleared` pixels are `colour`.

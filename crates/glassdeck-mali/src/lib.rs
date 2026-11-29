@@ -7,10 +7,14 @@ pub mod props;
 mod ptr;
 
 #[cfg(target_os = "linux")]
+mod fence;
+#[cfg(target_os = "linux")]
 mod frame;
 #[cfg(target_os = "linux")]
 mod kbase;
 
+#[cfg(target_os = "linux")]
+pub use fence::{Fence, FenceState};
 #[cfg(target_os = "linux")]
 pub use frame::Frame;
 #[cfg(target_os = "linux")]

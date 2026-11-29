@@ -80,6 +80,30 @@ pub enum CoreReq {
     Compute = 1 << 1,
 }
 
+/// A kernel-side atom that makes a fence, and signals it once the atoms it depends on are done.
+pub const CORE_REQ_FENCE_TRIGGER: u32 = 1 << 9 | 2;
+pub const DEPENDENCY_DATA: u8 = 1 << 0;
+
+/// `base_fence`, where a fence atom's `jc` points. kbase fills in `fd` as it's submitted.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Fence {
+    pub fd: i32,
+    pub stream_fd: i32,
+}
+
+/// `sync_file_info`, from Linux's `sync_file.h`. `status` is 1 once signalled, and negative on error.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SyncFileInfo {
+    pub name: [u8; 32],
+    pub status: i32,
+    pub flags: u32,
+    pub num_fences: u32,
+    pub pad: u32,
+    pub sync_fence_info: u64,
+}
+
 /// `base_jd_atom`, which keeps `renderpass_id`: 11.46 removed it only from `base_jd_atom_v2`.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -143,15 +167,19 @@ pub struct Event {
 const WRITE: u32 = 1;
 const READ_WRITE: u32 = 3;
 
-const fn opcode<T>(direction: u32, number: u32) -> u32 {
-    direction << 30 | (size_of::<T>() as u32) << 16 | 0x80 << 8 | number
+const KBASE: u8 = 0x80;
+const SYNC_FILE: u8 = b'>';
+
+const fn opcode<T>(direction: u32, group: u8, number: u32) -> u32 {
+    direction << 30 | (size_of::<T>() as u32) << 16 | (group as u32) << 8 | number
 }
 
-pub const VERSION_CHECK: u32 = opcode::<Version>(READ_WRITE, 0);
-pub const SET_FLAGS: u32 = opcode::<SetFlags>(WRITE, 1);
-pub const JOB_SUBMIT: u32 = opcode::<JobSubmit>(WRITE, 2);
-pub const GET_GPUPROPS: u32 = opcode::<GetGpuProps>(WRITE, 3);
-pub const MEM_ALLOC: u32 = opcode::<MemAlloc>(READ_WRITE, 5);
+pub const VERSION_CHECK: u32 = opcode::<Version>(READ_WRITE, KBASE, 0);
+pub const SET_FLAGS: u32 = opcode::<SetFlags>(WRITE, KBASE, 1);
+pub const JOB_SUBMIT: u32 = opcode::<JobSubmit>(WRITE, KBASE, 2);
+pub const GET_GPUPROPS: u32 = opcode::<GetGpuProps>(WRITE, KBASE, 3);
+pub const MEM_ALLOC: u32 = opcode::<MemAlloc>(READ_WRITE, KBASE, 5);
+pub const SYNC_FILE_INFO: u32 = opcode::<SyncFileInfo>(READ_WRITE, SYNC_FILE, 4);
 
 #[cfg(test)]
 mod tests {
@@ -179,6 +207,8 @@ mod tests {
             ],
             [8, 16, 32, 40, 44, 48, 51, 52, 56]
         );
+        assert_eq!((size_of::<Fence>(), CORE_REQ_FENCE_TRIGGER), (8, 0x202));
+        assert_eq!((SYNC_FILE_INFO, offset_of!(SyncFileInfo, status)), (0xc038_3e04, 32));
         assert_eq!(size_of::<Event>(), 24);
         assert_eq!([offset_of!(Event, atom_number), offset_of!(Event, udata)], [4, 8]);
     }

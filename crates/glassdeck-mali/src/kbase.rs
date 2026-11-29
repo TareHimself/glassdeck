@@ -1,6 +1,6 @@
 use std::ffi::c_void;
 use std::marker::PhantomData;
-use std::os::fd::OwnedFd;
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{Ordering, fence};
 use std::time::Duration;
@@ -13,7 +13,11 @@ use rustix::ioctl::{Ioctl, IoctlOutput, Opcode, ioctl};
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 use rustix::param::page_size;
 
-use crate::abi::{self, Atom, CoreReq, Event,GetGpuProps, JobSubmit, MemAlloc, MemAllocIn, SetFlags, mem};
+use crate::abi::{
+    self, Atom, CoreReq, Dependency, Event, GetGpuProps, JobSubmit, MemAlloc, MemAllocIn, SetFlags,
+    mem,
+};
+use crate::fence::Fence;
 use crate::props::{GpuProps, MALI_G52_R1};
 
 const DEVICE: &str = "/dev/mali0";
@@ -23,7 +27,7 @@ struct Call<'a, T> {
     arg: &'a mut T,
 }
 
-// SAFETY: `arg` outlives the call, and kbase reads and writes exactly the size in the opcode.
+// SAFETY: `arg` outlives the call, and the kernel reads and writes exactly the size in the opcode.
 unsafe impl<T> Ioctl for Call<'_, T> {
     type Output = IoctlOutput;
     const IS_MUTATING: bool = true;
@@ -42,8 +46,8 @@ unsafe impl<T> Ioctl for Call<'_, T> {
 }
 
 /// # Safety
-/// `opcode` must be the kbase ioctl that takes a `T`, and any address in `arg` must be valid for it.
-unsafe fn call<T>(fd: &OwnedFd, opcode: u32, arg: &mut T) -> rustix::io::Result<IoctlOutput> {
+/// `opcode` must be `fd`'s ioctl that takes a `T`, and any address in `arg` must be valid for it.
+pub(crate) unsafe fn call<T>(fd: &OwnedFd, opcode: u32, arg: &mut T) -> rustix::io::Result<IoctlOutput> {
     unsafe { ioctl(fd, Call { opcode, arg }) }
 }
 
@@ -122,15 +126,52 @@ impl Kbase {
     /// `chain` must be a valid chain. It and everything it points to must stay mapped and untouched
     /// until the atom's event arrives.
     pub unsafe fn submit(&self, chain: u64, atom_number: u8, needs: CoreReq) -> Result<()> {
-        let mut atom = Atom { jc: chain, atom_number, core_req: needs as u32, ..Atom::default() };
+        let atom = Atom { jc: chain, atom_number, core_req: needs as u32, ..Atom::default() };
+        unsafe { self.submit_atoms(&[atom]) }
+    }
+
+    /// Queues the job chain at `chain` as atom `atom_number`, and as atom `fence_atom` the fence it
+    /// returns, which signals once the chain has ended. Both atoms send an event.
+    ///
+    /// # Safety
+    /// As for `submit`. After an error the chain may still run, so the same holds until exit.
+    pub unsafe fn submit_with_fence(
+        &self,
+        chain: u64,
+        atom_number: u8,
+        needs: CoreReq,
+        fence_atom: u8,
+    ) -> Result<Fence> {
+        const NO_FD: i32 = -1;
+        let mut made = abi::Fence { fd: NO_FD, stream_fd: NO_FD };
+        let work = Atom { jc: chain, atom_number, core_req: needs as u32, ..Atom::default() };
+        let signal = Atom {
+            jc: ptr::from_mut(&mut made) as u64,
+            atom_number: fence_atom,
+            core_req: abi::CORE_REQ_FENCE_TRIGGER,
+            pre_dep: [
+                Dependency { atom_id: atom_number, kind: abi::DEPENDENCY_DATA },
+                Dependency::default(),
+            ],
+            ..Atom::default()
+        };
+        unsafe { self.submit_atoms(&[work, signal]) }?;
+        // SAFETY: kbase wrote `fd` during the ioctl, which the compiler can't see.
+        let fd = unsafe { ptr::from_ref(&made.fd).read_volatile() };
+        ensure!(fd != NO_FD, "kbase didn't make a fence for atom {atom_number}");
+        // SAFETY: kbase opened this descriptor for us, and nothing else owns it.
+        Ok(Fence::new(unsafe { OwnedFd::from_raw_fd(fd) }))
+    }
+
+    unsafe fn submit_atoms(&self, atoms: &[Atom]) -> Result<()> {
         let mut request = JobSubmit {
-            addr: ptr::from_mut(&mut atom) as u64,
-            nr_atoms: 1,
+            addr: atoms.as_ptr() as u64,
+            nr_atoms: atoms.len() as u32,
             stride: size_of::<Atom>() as u32,
         };
         fence(Ordering::SeqCst);
         unsafe { call(&self.fd, abi::JOB_SUBMIT, &mut request) }
-            .with_context(|| format!("submitting atom {atom_number}"))?;
+            .with_context(|| format!("submitting atom {}", atoms[0].atom_number))?;
         Ok(())
     }
 
