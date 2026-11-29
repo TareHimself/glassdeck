@@ -2,6 +2,7 @@
 //! Mesa code stops the whole process when it meets something it can't compile, so it isn't a library.
 
 use std::fs::{self, File};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -42,7 +43,7 @@ impl Shaderc {
             fs::write(file(name), spirv).with_context(|| format!("writing {name}"))?;
         }
         let mut command = Command::new(&self.program);
-        command.current_dir(&scratch.0).args(["--vertex", &format!("vertex.spv:{ENTRY}"), "--fragment", &format!("fragment.spv:{ENTRY}"), "--out", "out"]);
+        command.current_dir(&scratch.0).args(["--vertex", &format!("vertex.spv:{ENTRY}"), "--fragment", &format!("fragment.spv:{ENTRY}"), "--out", "out", "--pilot"]);
         let status = run(command, &file(MESSAGES), TIME_LIMIT)?;
         if !status.success() {
             let messages = fs::read(file(MESSAGES)).with_context(|| format!("reading {MESSAGES}"))?;
@@ -52,8 +53,13 @@ impl Shaderc {
         let read = |name: &str| fs::read(file(name)).with_context(|| format!("glassdeck-shaderc wrote no {name}"));
         let json = String::from_utf8(read("out.json")?).context("its JSON isn't UTF-8")?;
         let (vertex, fragment) = (read("out.vert.bin")?, read("out.frag.bin")?);
-        Program::parse(&json, &vertex, &fragment).context("the driver can't run it")?;
-        Ok(MaliFunction { json, vertex, fragment })
+        let pilot = match fs::read(file("out.pilot.bin")) {
+            Ok(code) => Some(code),
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) => return Err(e).context("reading its pilot"),
+        };
+        Program::parse_with_pilot(&json, &vertex, &fragment, pilot.as_deref()).context("the driver can't run it")?;
+        Ok(MaliFunction { json, vertex, fragment, pilot })
     }
 }
 

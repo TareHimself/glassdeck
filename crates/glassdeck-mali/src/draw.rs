@@ -3,18 +3,19 @@
 use anyhow::{Result, ensure};
 
 use crate::framebuffer::Area;
-use crate::pipeline::{FragmentState, GENERAL_BUFFER, POSITION_BUFFER, VertexState};
+use crate::pipeline::{FragmentState, GENERAL_BUFFER, POSITION_BUFFER, PilotState, VertexState};
 use crate::program::Program;
 use crate::ptr::GpuPtr;
 use crate::stack::ThreadStorage;
 use crate::texture::Tables;
 use crate::tiler;
 use crate::v7::{
-    AttributeBuffer, Draw, DrawMode, IndexedVertexJob, Invocation, JobHeader, JobType,
+    AttributeBuffer, ComputeJob, ComputeJobParameters, Draw, DrawMode, IndexedVertexJob, Invocation, JobHeader, JobType,
     Primitive, PrimitiveSize, TilerPointer, Viewport,
 };
 
 pub type DrawJob = [u32; IndexedVertexJob::SIZE / 4];
+pub type PilotJob = [u32; ComputeJob::SIZE / 4];
 
 const BUFFER_WORDS: usize = AttributeBuffer::SIZE / 4;
 /// The general and position buffers, then an empty one that stops the GPU reading further.
@@ -104,6 +105,33 @@ pub fn job(program: &Program, triangles: &Triangles, link: Link) -> Result<DrawJ
             state: triangles.vertex_state.address(),
             varyings: triangles.vertex_varyings.address(),
             ..shared
+        },
+    };
+    Ok(job.pack()?)
+}
+
+/// What a pilot's job points at. It has no stack, so `thread_storage` has none.
+pub struct PilotRun {
+    pub state: GpuPtr<PilotState>,
+    pub push_uniforms: GpuPtr<[u32]>,
+    pub thread_storage: GpuPtr<ThreadStorage>,
+}
+
+/// A chain's only job: a pilot, as one workgroup of one thread, filled in as PanVK does.
+pub fn pilot_job(run: &PilotRun) -> Result<PilotJob> {
+    /// 1 for each dimension of a workgroup that's one thread
+    const TASK_SPLIT: u32 = 3;
+
+    let job = ComputeJob {
+        header: JobHeader { r#type: JobType::Compute, index: 1, ..JobHeader::default() },
+        // Every size and count is stored less 1, so in no bits.
+        invocation: Invocation::default(),
+        parameters: ComputeJobParameters { job_task_split: TASK_SPLIT },
+        draw: Draw {
+            state: run.state.address(),
+            push_uniforms: run.push_uniforms.address(),
+            thread_storage: run.thread_storage.address(),
+            ..Draw::default()
         },
     };
     Ok(job.pack()?)
@@ -201,6 +229,23 @@ mod tests {
 
         let full = Link { position: u16::MAX, next: None };
         assert!(job(&triangle(), &triangles(3), full).is_err());
+    }
+
+    #[test]
+    fn a_pilot_is_one_thread_that_points_at_its_own_descriptors() {
+        let job = pilot_job(&PilotRun {
+            state: GpuPtr::new(0x1000),
+            push_uniforms: GpuPtr::new(0x2000),
+            thread_storage: GpuPtr::new(0x3000),
+        })
+        .unwrap();
+        let (is_64b, compute, first) = (1, 4 << 1, 1 << 16);
+        assert_eq!(job[..8], [0, 0, 0, 0, is_64b | compute | first, 0, 0, 0]);
+        assert_eq!(job[8..11], [0, 0, 3 << 26]);
+        assert!(job[11..16].iter().all(|&word| word == 0));
+        let draw = &job[16..];
+        assert_eq!([12, 14, 28].map(|word| draw[word]), [0x2000, 0x1000, 0x3000]);
+        assert_eq!([4, 20, 22, 24].map(|word| draw[word]), [0; 4]);
     }
 
     #[test]

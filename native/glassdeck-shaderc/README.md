@@ -93,7 +93,7 @@ It needs the image `run.sh` builds. `glassdeck_slang::mali` writes each function
   - Mesa's own `nir_opt_find_array_copies` doesn't work through pointers.
   - It doesn't work for `half` input arrays, as they're converted, so **use `float` arrays in `[Inputs]`**.
 - **Stack:** with that, none of the 18 functions needs one. Before, tesseract's `draw` needed 192 bytes and audio-spectrum's `spectrum` 96, the sizes of their input arrays. `glassdeck-mali` gives each thread a power of two, at least what it needs, up to 4096 bytes. With a stack, both matched GL on a PC to within 2 levels on the keyboard, and nothing wrote to the guard pages. Without one, all 12 canvases' comparisons with the PC's and ARM's pictures are exactly the same as before, off-screen on the keyboard. It hasn't run on the live display yet.
-- **Speed:** on the live display, the code before that change drew lava-lamp at 30 fps (12 ms a frame), aurora at 26 to 27 fps (33 ms) and **tesseract at 3.4 to 4 fps (about 265 ms)**. The newer code hasn't been timed on its own. ARM's driver hasn't either, but it seems slow with tesseract too. In the takeover check with the older code, 8 pictures took 1.93 to 2.07 s to draw, and ours drew only 2 of them. Even if each of ours took 0.33 s, its slowest on the live display, ARM's took over 0.2 s each on average. Both shared the GPU with the live display, so that's only a rough guide.
+- **Speed:** on the live display, the code before that change drew lava-lamp at 30 fps (12 ms a frame), aurora at 26 to 27 fps (33 ms) and **tesseract at 3.4 to 4 fps (about 265 ms)**. With that change, tesseract got 6.5 to 8 fps (about 137 ms).
 
 **On the keyboard**, all 12 run off-screen with our driver, at 960x540 with the same inputs as GL. The test needs every channel to be within 4 levels of GL's on a PC (an NVIDIA card). **10 pass, all within 2 levels, and 2 fail.** In those 10, ARM's GL driver, given the same inputs on the same GPU, is also within 2 of both. ARM's driver would fail the same 2.
 
@@ -106,6 +106,37 @@ These are pixels more than 4 levels out. An odd one out differs from two picture
 
 - **chrome-silk** isn't explained. No pixel is different only in ours, and ours is closer to the PC than ARM's is.
 - **liquid-metal:** small differences seem to build up through its feedback. In frames 0 and 1, all three match to within 2 levels. From frame 2 they drift apart, including ARM's from the PC's (by up to 16 levels). It isn't a steady rise, and there's no jump in only one of them. In every comparison from frame 2 on, the largest difference is near one of the four stirrers, where the ripples start. That fits rounding differences carried on by the ripples, but doesn't prove it. flow has feedback too, and none of its 10 frames differ by more than 2.
+
+**Pilot shaders:** `--pilot`, which only canvases use, moves what's the same for a whole draw out of the fragment shader, as ARM's compiler does. Otherwise every pixel repeats it: lava-lamp did 14 sines that only depend on the time, and gradient read its 18 input words.
+
+- `nir_opt_preamble` picks what to move. With fewer than 16 instructions, the shader is left as it is.
+- It becomes a compute shader, `.pilot.bin`, with no stack, textures or barriers. Its push uniforms are the root, then a pointer to where its results go. It's the only shader that can write memory.
+- Its results go in the draw's push uniforms, after the root and viewport, so the fragment shader reads them as uniforms. All three share 512 bytes.
+- `glassdeck-mali` runs it as one thread, in an atom of its own that the drawing jobs wait for. The JSON's `pilot` describes it, and a program is refused if its layout isn't the one the fragment shader reads.
+- Without `--pilot`, the output is exactly the same, so our own shaders don't change.
+
+**Speed against ARM's driver:** `glassdeck-mali-test --bench` takes turns drawing the same frames with both, off-screen, upright, at each canvas's own size. These are the medians of 9 frames, one run before pilots and one after, with a still image on the live display and our driver drawing the widgets. The times include the canvas's script. Differences of about 1 ms or less could be noise.
+
+| Canvas | Ours before | Ours with pilots | ARM's, in the run with pilots |
+|---|---|---|---|
+| audio-spectrum (no pilot) | 5.2 ms | **5.3 ms** | 11.2 ms |
+| aurora | 33.7 ms | 30.6 ms | **21.5 ms** |
+| chrome-silk | 31.6 ms | 30.9 ms | **25.0 ms** |
+| flow | 12.8 ms | 6.6 ms | 6.8 ms |
+| gradient | 8.0 ms | 4.1 ms | 4.1 ms |
+| lava-lamp | 11.4 ms | 5.6 ms | 6.2 ms |
+| liquid-metal | 11.4 ms | 10.5 ms | 10.5 ms |
+| plasma-grid | 11.3 ms | 10.3 ms | 10.1 ms |
+| rain-on-glass | 28.8 ms | 27.4 ms | **24.1 ms** |
+| sky-now | 12.7 ms | 11.0 ms | 11.1 ms |
+| warp-field | 10.9 ms | 9.9 ms | 9.5 ms |
+| tesseract, unrolled (the one in the repo) | 117.3 ms | 27.1 ms | **23.4 ms** |
+| tesseract, the same in a loop | 43.8 ms | **37.4 ms** | 277.2 ms |
+| tesseract, the old shader | 130.4 ms | **119.1 ms** | 183.9 ms |
+
+ARM's is still clearly faster on aurora (1.4 times), chrome-silk (1.2), rain-on-glass (1.1) and the unrolled tesseract (1.2). We don't know why yet. Pilots only take 1 to 9% of the work out of those first three's main shaders.
+
+With pilots, off-screen on the keyboard, the pictures pass and fail the same checks as before, and the unrolled tesseract is within 1 level of ARM's. A few pixels changed in chrome-silk, which was already over the limit, and gradient: working something out in the pilot can round differently. It hasn't run on the live display.
 
 **Float hashes don't match across GPUs.** aurora, flow, rain-on-glass, sky-now and warp-field used to share a float hash, and all but flow had up to thousands of pixels more than 4 levels out, in ours, ARM's or both. With `random` and `random3`, which only use whole numbers, none do.
 

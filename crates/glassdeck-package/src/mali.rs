@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Canvas, Package, PackageWriter};
 
 /// Bump when the glue's root or inputs, or the compiler's JSON, change what the driver must do.
-pub const MALI_VERSION: u32 = 2;
+pub const MALI_VERSION: u32 = 3;
 const INFO: &str = "mali/info.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +23,8 @@ pub struct MaliFunction {
     pub json: String,
     pub vertex: Vec<u8>,
     pub fragment: Vec<u8>,
+    /// Runs once before a draw. The JSON says whether there must be one.
+    pub pilot: Option<Vec<u8>>,
 }
 
 /// Every function of a canvas: its passes in drawing order, then the canvas itself.
@@ -31,8 +33,8 @@ pub struct MaliCode {
     functions: Vec<MaliFunction>,
 }
 
-fn names(n: usize) -> [String; 3] {
-    ["json", "vert.bin", "frag.bin"].map(|kind| format!("mali/{n}.{kind}"))
+fn names(n: usize) -> [String; 4] {
+    ["json", "vert.bin", "frag.bin", "pilot.bin"].map(|kind| format!("mali/{n}.{kind}"))
 }
 
 impl MaliCode {
@@ -50,10 +52,13 @@ impl MaliCode {
         let info = Info { version: MALI_VERSION, functions: self.functions.len() };
         writer.add_bytes(INFO, &serde_json::to_vec(&info)?)?;
         for (n, function) in self.functions.iter().enumerate() {
-            let [json, vertex, fragment] = names(n);
+            let [json, vertex, fragment, pilot] = names(n);
             writer.add_bytes(&json, function.json.as_bytes())?;
             writer.add_bytes(&vertex, &function.vertex)?;
             writer.add_bytes(&fragment, &function.fragment)?;
+            if let Some(code) = &function.pilot {
+                writer.add_bytes(&pilot, code)?;
+            }
         }
         Ok(())
     }
@@ -67,11 +72,12 @@ impl MaliCode {
         let info: Info = serde_json::from_value(info).with_context(|| format!("reading {INFO}"))?;
         let functions = (0..info.functions)
             .map(|n| {
-                let [json, vertex, fragment] = names(n);
+                let [json, vertex, fragment, pilot] = names(n);
                 Ok(MaliFunction {
                     json: package.text(&json)?.with_context(|| format!("there's no {json}"))?,
                     vertex: package.bytes(&vertex)?,
                     fragment: package.bytes(&fragment)?,
+                    pilot: package.entry(&pilot).map(|_| package.bytes(&pilot)).transpose()?,
                 })
             })
             .collect::<Result<_>>()?;
@@ -91,7 +97,7 @@ mod tests {
     }
 
     fn function(n: u8) -> MaliFunction {
-        MaliFunction { json: format!("{{\"n\": {n}}}"), vertex: vec![n; 16], fragment: vec![n, 0, 255, 13, 10] }
+        MaliFunction { json: format!("{{\"n\": {n}}}"), vertex: vec![n; 16], fragment: vec![n, 0, 255, 13, 10], pilot: (n == 1).then(|| vec![9; 16]) }
     }
 
     fn code() -> MaliCode {
@@ -139,7 +145,7 @@ mod tests {
 
         let incomplete = Scratch::new("mali-incomplete");
         let incomplete = package(&incomplete, |writer| {
-            writer.add_bytes(INFO, b"{\"version\": 2, \"functions\": 2}").unwrap();
+            writer.add_bytes(INFO, b"{\"version\": 3, \"functions\": 2}").unwrap();
             writer.add_bytes("mali/0.json", b"{}").unwrap();
             writer.add_bytes("mali/0.vert.bin", b"v").unwrap();
         });

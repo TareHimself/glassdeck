@@ -33,6 +33,7 @@
 #define VIEWPORT_SCALE_OFFSET 0
 #define VIEWPORT_OFFSET_OFFSET 12
 #define VIEWPORT_SIZE 24
+#define RESULTS_POINTER_SIZE 8
 
 static const struct spirv_capabilities capabilities = {
    .DemoteToHelperInvocation = true,
@@ -62,6 +63,8 @@ struct shader {
    struct table_use textures;
    struct table_use samplers;
    struct pan_shader_info info;
+   /* Words of a fragment shader's push uniforms that its pilot works out */
+   unsigned result_words;
    struct util_dynarray code;
 };
 
@@ -694,13 +697,216 @@ lower_push_load(nir_builder *b, nir_intrinsic_instr *intr, void *data)
    return true;
 }
 
+/* A pilot with fewer instructions than this isn't worth a job of its own. */
+#define MIN_PILOT_INSTRS 16
+
+/* The results come after the root and viewport, which the vertex shader reads from the same block. */
+static unsigned
+results_offset(const struct shader *shader)
+{
+   return shader->root_size + VIEWPORT_SIZE;
+}
+
+/* Every result is whole words. */
+static unsigned
+result_words(const nir_def *def)
+{
+   return DIV_ROUND_UP(def->bit_size * def->num_components, 32);
+}
+
+static void
+result_size(nir_def *def, unsigned *size, unsigned *align, nir_preamble_class *class)
+{
+   *size = result_words(def);
+   *align = 1;
+   *class = nir_preamble_class_general;
+}
+
+/* Roughly how long each takes, next to a simple calculation */
+static float
+pilot_instr_cost(nir_instr *instr, const void *data)
+{
+   if (instr->type == nir_instr_type_intrinsic) {
+      nir_intrinsic_op op = nir_instr_as_intrinsic(instr)->intrinsic;
+      return op == nir_intrinsic_load_global_constant ? 8.0 : 0.0;
+   }
+   if (instr->type != nir_instr_type_alu)
+      return 0.0;
+
+   const nir_alu_instr *alu = nir_instr_as_alu(instr);
+   switch (alu->op) {
+   case nir_op_mov:
+   case nir_op_vec2:
+   case nir_op_vec3:
+   case nir_op_vec4:
+      return 0.0;
+   case nir_op_fsin:
+   case nir_op_fcos:
+   case nir_op_fexp2:
+   case nir_op_flog2:
+   case nir_op_fpow:
+      return 8.0 * alu->def.num_components;
+   case nir_op_frcp:
+   case nir_op_frsq:
+   case nir_op_fsqrt:
+   case nir_op_fdiv:
+      return 4.0 * alu->def.num_components;
+   default:
+      return alu->def.num_components;
+   }
+}
+
+static float
+pilot_rewrite_cost(nir_def *def, const void *data)
+{
+   return 0.5;
+}
+
+/* Booleans have no size in memory. */
+static bool
+keep_in_fragment(const nir_instr *instr, const void *data)
+{
+   const nir_def *def = nir_instr_def((nir_instr *)instr);
+   return def && def->bit_size == 1;
+}
+
+static bool
+lower_result_load(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+{
+   const struct shader *fragment = data;
+   if (intr->intrinsic != nir_intrinsic_load_preamble)
+      return false;
+
+   b->cursor = nir_before_instr(&intr->instr);
+   unsigned start = results_offset(fragment) + nir_intrinsic_base(intr) * 4;
+   nir_def *words[NIR_MAX_VEC_COMPONENTS];
+   for (unsigned i = 0; i < result_words(&intr->def); i++)
+      words[i] = nir_load_push_constant(b, 1, 32, nir_imm_int(b, start + i * 4), .range = 4);
+   nir_def *all = nir_vec(b, words, result_words(&intr->def));
+   nir_def_replace(&intr->def, nir_extract_bits(b, &all, 1, 0, intr->def.num_components,
+                                                intr->def.bit_size));
+   return true;
+}
+
+/* The pilot's own push uniforms are the root, then where its results go. */
+static bool
+lower_result_store(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+{
+   const struct shader *pilot = data;
+   if (intr->intrinsic != nir_intrinsic_store_preamble)
+      return false;
+
+   b->cursor = nir_before_instr(&intr->instr);
+   nir_def *value = intr->src[0].ssa;
+   unsigned count = result_words(value);
+   unsigned bits = value->bit_size * value->num_components;
+   if (bits % 32) {
+      nir_def *parts[NIR_MAX_VEC_COMPONENTS];
+      unsigned padded = count * 32 / value->bit_size;
+      for (unsigned i = 0; i < padded; i++)
+         parts[i] = i < value->num_components ? nir_channel(b, value, i)
+                                              : nir_imm_intN_t(b, 0, value->bit_size);
+      value = nir_vec(b, parts, padded);
+   }
+   nir_def *words = nir_extract_bits(b, &value, 1, 0, count, 32);
+   nir_def *results = nir_pack_64_2x32(
+      b, nir_load_push_constant(b, 2, 32, nir_imm_int(b, pilot->root_size), .range = 8));
+   for (unsigned i = 0; i < count; i++) {
+      nir_def *to = nir_iadd_imm(b, results, (nir_intrinsic_base(intr) + i) * 4);
+      nir_store_global(b, nir_channel(b, words, i), to, .align_mul = 4);
+   }
+   nir_instr_remove(&intr->instr);
+   return true;
+}
+
+/* Moves what's the same for a whole draw out of `fragment` and into a compute shader that runs once
+ * before it, as ARM's compiler does. False if there's too little to be worth it. */
+static bool
+split_pilot(struct shader *fragment, struct shader *pilot)
+{
+   const nir_opt_preamble_options options = {
+      .def_size = result_size,
+      .instr_cost_cb = pilot_instr_cost,
+      .rewrite_cost_cb = pilot_rewrite_cost,
+      .avoid_instr_cb = keep_in_fragment,
+      .preamble_storage_size = {
+         [nir_preamble_class_general] = PAN_MAX_PUSH - results_offset(fragment) / 4,
+      },
+   };
+   nir_shader *split = nir_shader_clone(NULL, fragment->nir);
+   NIR_PASS(_, split, nir_opt_copy_prop);
+   NIR_PASS(_, split, nir_opt_dce);
+   unsigned sizes[nir_preamble_num_classes] = {0};
+   nir_opt_preamble(split, &options, sizes);
+
+   unsigned instrs = 0;
+   nir_function *preamble = nir_shader_get_entrypoint(split)->preamble;
+   if (preamble) {
+      nir_foreach_block(block, preamble->impl) {
+         nir_foreach_instr(instr, block)
+            instrs += instr->type != nir_instr_type_load_const;
+      }
+   }
+   if (instrs < MIN_PILOT_INSTRS) {
+      ralloc_free(split);
+      return false;
+   }
+
+   nir_shader *nir = nir_shader_clone(NULL, split);
+   nir_function_impl *main = nir_shader_get_entrypoint(nir);
+   preamble = main->preamble;
+   main->preamble = NULL;
+   main->function->is_entrypoint = false;
+   preamble->is_preamble = false;
+   preamble->is_entrypoint = true;
+   nir_remove_non_entrypoints(nir);
+   nir_foreach_variable_in_shader_safe(var, nir)
+      exec_node_remove(&var->node);
+   nir->info = (struct shader_info){
+      .stage = MESA_SHADER_COMPUTE,
+      .name = nir->info.name,
+      .prev_stage = MESA_SHADER_NONE,
+      .next_stage = MESA_SHADER_NONE,
+      .max_subgroup_size = nir->info.max_subgroup_size,
+      .min_subgroup_size = nir->info.min_subgroup_size,
+      /* So calculations give the same results as they would in the fragment shader */
+      .float_controls_execution_mode = nir->info.float_controls_execution_mode,
+      .workgroup_size = {1, 1, 1},
+   };
+   nir->options = pan_get_nir_shader_compiler_options(ARCH, MESA_SHADER_COMPUTE, false);
+   *pilot = (struct shader){
+      .name = fragment->name,
+      .stage = MESA_SHADER_COMPUTE,
+      .nir = nir,
+      .root_size = fragment->root_size,
+   };
+   NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_result_store, nir_metadata_control_flow, pilot);
+   nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
+
+   main = nir_shader_get_entrypoint(split);
+   exec_node_remove(&main->preamble->node);
+   main->preamble = NULL;
+   ralloc_free(fragment->nir);
+   fragment->nir = split;
+   fragment->result_words = align(sizes[nir_preamble_class_general], 2);
+   NIR_PASS(_, split, nir_shader_intrinsics_pass, lower_result_load, nir_metadata_control_flow, fragment);
+   NIR_PASS(_, split, nir_opt_copy_prop);
+   NIR_PASS(_, split, nir_opt_dce);
+   return true;
+}
+
 static void
 compile(struct shader *shader, const struct pan_varying_layout *layout, uint32_t noperspective)
 {
    nir_shader *nir = shader->nir;
+   bool is_pilot = shader->stage == MESA_SHADER_COMPUTE;
    unsigned push_size = shader->root_size;
    if (shader->stage == MESA_SHADER_VERTEX)
       push_size += VIEWPORT_SIZE;
+   else if (is_pilot)
+      push_size += RESULTS_POINTER_SIZE;
+   else if (shader->result_words)
+      push_size = results_offset(shader) + shader->result_words * 4;
    if (push_size > PAN_MAX_PUSH * 4)
       fail(shader->name, "%u bytes of push uniforms, but only %u fit", push_size, PAN_MAX_PUSH * 4);
 
@@ -729,8 +935,10 @@ compile(struct shader *shader, const struct pan_varying_layout *layout, uint32_t
       fail(shader->name, "Mesa added its own push uniforms");
    if (info->attribute_count || info->ubo_count || info->images_used)
       fail(shader->name, "it needs attributes, uniform buffers or images");
-   if (info->writes_global || info->wls_size)
-      fail(shader->name, "it writes memory");
+   if (info->writes_global != is_pilot || info->wls_size)
+      fail(shader->name, is_pilot ? "its pilot must only write its results" : "it writes memory");
+   if (is_pilot && (info->tls_size || info->contains_barrier || info->texture_count || info->sampler_count))
+      fail(shader->name, "its pilot needs a stack, a barrier, textures or samplers");
    if (shader->stage == MESA_SHADER_VERTEX && !info->vs.idvs)
       fail(shader->name, "it can't run as an indexed vertex job");
 }
@@ -774,7 +982,8 @@ disassemble(FILE *file, const struct shader *shader, const char *title, unsigned
 }
 
 static void
-write_disassembly(const struct shader *vertex, const struct shader *fragment, const char *prefix)
+write_disassembly(const struct shader *vertex, const struct shader *fragment, const struct shader *pilot,
+                  const char *prefix)
 {
    char *path;
    FILE *file = create_file(prefix, ".asm", &path);
@@ -786,6 +995,8 @@ write_disassembly(const struct shader *vertex, const struct shader *fragment, co
       disassemble(file, vertex, "vertex: position", 0, vertex->code.size);
    }
    disassemble(file, fragment, "fragment", 0, fragment->code.size);
+   if (pilot)
+      disassemble(file, pilot, "pilot", 0, pilot->code.size);
    finish_file(file, path);
 }
 
@@ -897,8 +1108,8 @@ write_message(FILE *file, const struct bifrost_message_preload *message)
 }
 
 static void
-write_info(const struct shader *vertex, const struct shader *fragment, unsigned root_size,
-           const char *prefix)
+write_info(const struct shader *vertex, const struct shader *fragment, const struct shader *pilot,
+           unsigned root_size, const char *prefix)
 {
    const struct pan_varying_layout *written = &vertex->info.varyings.formats;
    const struct pan_shader_info *vs = &vertex->info;
@@ -937,7 +1148,14 @@ write_info(const struct shader *vertex, const struct shader *fragment, unsigned 
    write_message(file, &fs->bifrost.messages[0]);
    fputs(", ", file);
    write_message(file, &fs->bifrost.messages[1]);
-   fputs("]\n  }\n}\n", file);
+   fputs("]\n  }", file);
+   if (pilot) {
+      fprintf(file, ",\n  \"pilot\": {\"code_bytes\": %u, ", (unsigned)pilot->code.size);
+      write_registers(file, pilot->info.work_reg_count, pilot->info.preload);
+      fprintf(file, ", \"push_uniforms\": %u, \"results_offset\": %u, \"result_words\": %u}",
+              DIV_ROUND_UP(pilot->info.fau.count, 2), results_offset(fragment), fragment->result_words);
+   }
+   fputs("\n}\n", file);
 
    finish_file(file, path);
 }
@@ -964,8 +1182,10 @@ main(int argc, char **argv)
       {"vertex", required_argument, NULL, 'v'},
       {"fragment", required_argument, NULL, 'f'},
       {"out", required_argument, NULL, 'o'},
+      {"pilot", no_argument, NULL, 'p'},
       {0},
    };
+   bool want_pilot = false;
    struct module vertex_module = {0}, fragment_module = {0};
    const char *prefix = NULL;
 
@@ -981,12 +1201,15 @@ main(int argc, char **argv)
       case 'o':
          prefix = optarg;
          break;
+      case 'p':
+         want_pilot = true;
+         break;
       default:
          return 2;
       }
    }
    if (!vertex_module.path || !fragment_module.path || !prefix || optind != argc) {
-      fputs("usage: glassdeck-shaderc --vertex FILE.spv:ENTRY --fragment FILE.spv:ENTRY --out PREFIX\n",
+      fputs("usage: glassdeck-shaderc --vertex FILE.spv:ENTRY --fragment FILE.spv:ENTRY --out PREFIX [--pilot]\n",
             stderr);
       return 2;
    }
@@ -1018,13 +1241,22 @@ main(int argc, char **argv)
    pan_build_varying_layout_compact(&layout, vertex.nir, ARCH);
    check_varyings(&vertex, &layout, &fragment);
 
+   /* Both stages read one block, so neither's results can start before the whole root and viewport. */
+   fragment.root_size = root_size;
+   struct shader pilot_shader;
+   struct shader *pilot = want_pilot && split_pilot(&fragment, &pilot_shader) ? &pilot_shader : NULL;
+
    compile(&vertex, &layout, noperspective);
    compile(&fragment, &layout, noperspective);
+   if (pilot)
+      compile(pilot, NULL, 0);
 
    write_code(&vertex, prefix, ".vert.bin");
    write_code(&fragment, prefix, ".frag.bin");
-   write_disassembly(&vertex, &fragment, prefix);
-   write_info(&vertex, &fragment, root_size, prefix);
+   if (pilot)
+      write_code(pilot, prefix, ".pilot.bin");
+   write_disassembly(&vertex, &fragment, pilot, prefix);
+   write_info(&vertex, &fragment, pilot, root_size, prefix);
 
    glsl_type_singleton_decref();
    return 0;

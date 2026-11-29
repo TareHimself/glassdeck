@@ -55,7 +55,8 @@ impl<'a> Painter<'a> {
     /// Draws on a cleared image: first vertex shading and tiling as `atom`, then, only if that
     /// worked, the fragments as the next atom.
     pub fn draw(&mut self, scene: &Scene, atom: u8) -> Result<()> {
-        let Recorded { geometry, fragments } = self.record(scene)?;
+        let Recorded { pilot, geometry, fragments } = self.record(scene)?;
+        ensure!(pilot.is_none(), "this only runs programs with no pilot");
         let geometry = geometry.context("the scene has nothing to draw")?;
         let Self { gpu, frame, .. } = self;
 

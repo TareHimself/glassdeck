@@ -4,11 +4,11 @@
 use anyhow::{Result, bail, ensure};
 
 use crate::framebuffer::ImageFormat;
-use crate::program::{Fragment, Message, Program, ValueType, Varying};
+use crate::program::{Fragment, Message, Pilot, Program, ValueType, Varying};
 use crate::texture::Tables;
 use crate::v7::{
     Attribute, Blend, BlendEquation, BlendFixedFunction, BlendFunction, BlendOperandA,
-    BlendOperandB, BlendOperandC, DepthSource, Format, FragmentPreload, Func, InternalBlend,
+    BlendOperandB, BlendOperandC, ComputePreload, DepthSource, Format, FragmentPreload, Func, InternalBlend,
     InternalConversion, LdVarPreload, MessagePreload, MessagePreloadRegisterFormat,
     MultisampleMisc, PixelFormat, PixelKill, Preload, RegisterFileFormat, RendererProperties,
     RendererState, RgbComponentOrder, SecondaryShaderOrMessagePreloads, Shader,
@@ -18,6 +18,7 @@ use crate::v7::{
 const STATE_WORDS: usize = RendererState::SIZE / 4;
 const BLEND_WORDS: usize = Blend::SIZE / 4;
 pub type VertexState = [u32; STATE_WORDS];
+pub type PilotState = [u32; STATE_WORDS];
 /// The renderer state, then its target's blending.
 pub type FragmentState = [u32; STATE_WORDS + BLEND_WORDS];
 
@@ -44,6 +45,23 @@ pub fn vertex_state(program: &Program, code: u64) -> Result<VertexState> {
         state.secondary_shader_or_message_preloads =
             SecondaryShaderOrMessagePreloads::SecondaryShader(code + u64::from(varying.offset));
     }
+    Ok(state.pack()?)
+}
+
+/// A pilot's state, for code at GPU address `code`.
+pub fn pilot_state(pilot: &Pilot, code: u64) -> Result<PilotState> {
+    let state = RendererState {
+        shader: shader(code, &[]),
+        properties: RendererProperties {
+            shader_register_allocation: registers(pilot.info.work_registers),
+            ..RendererProperties::default()
+        },
+        preload: Preload {
+            stage: StagePreload::Compute(ComputePreload::default()),
+            uniform_count: pilot.info.push_uniforms,
+        },
+        ..RendererState::default()
+    };
     Ok(state.pack()?)
 }
 
@@ -258,7 +276,7 @@ fn blend(target: ImageFormat, blending: Blending, colour: ValueType) -> Result<B
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::program::tests::triangle;
+    use crate::program::tests::{piloted, triangle};
 
     #[test]
     fn the_triangles_vertex_state_has_both_its_shaders() {
@@ -268,6 +286,18 @@ mod tests {
         assert_eq!(state[12] >> 15 & 0x7f, 6);
         assert_eq!(state[13] >> 15 & 0x7f, 6);
         assert_eq!(state[14..], [0x1000 + 368, 7]);
+    }
+
+    #[test]
+    fn a_pilots_state_only_has_its_code_registers_and_uniforms() {
+        let pilot = piloted().pilot.unwrap();
+        let state = pilot_state(&pilot, 0x7_0000_3000).unwrap();
+        let mut expected = RendererState::default().pack().unwrap();
+        let registers_32 = 2 << 12;
+        expected[..2].copy_from_slice(&[0x3000, 7]);
+        expected[4] |= registers_32;
+        expected[12] |= 4 << 15;
+        assert_eq!(state, expected);
     }
 
     #[test]

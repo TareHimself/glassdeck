@@ -90,7 +90,9 @@ impl MaliCanvas {
     pub fn open(canvas: &Canvas, code: &MaliCode, buffers: &[(BorrowedFd, BufferLayout)], turned: bool) -> Result<&'static mut Self> {
         let (screen, passes) = code.functions().split_last().context("there's no code")?;
         ensure!(passes.len() == canvas.passes.len(), "there's code for {} passes, but the canvas has {}", passes.len(), canvas.passes.len());
-        let parse = |function: &glassdeck_package::MaliFunction| Program::parse(&function.json, &function.vertex, &function.fragment);
+        let parse = |function: &glassdeck_package::MaliFunction| {
+            Program::parse_with_pilot(&function.json, &function.vertex, &function.fragment, function.pilot.as_deref())
+        };
         // Checked before anything touches the GPU
         let screen = parse(screen).context("the canvas's code")?;
         let passes = passes.iter().map(parse).collect::<Result<Vec<_>>>().context("a pass's code")?;

@@ -1,7 +1,7 @@
 //! A vertex and fragment shader pair, as `native/glassdeck-shaderc` writes it. Its README documents
 //! the JSON, and the ABI that `pipeline` and `draw` follow.
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 
 use crate::stack::StackSize;
@@ -9,6 +9,9 @@ use crate::stack::StackSize;
 /// The GPU_ID register the shaders must be compiled for.
 const GPU_ID: u32 = 0x7402_1000;
 const VIEWPORT_BYTES: u32 = 24;
+const POINTER_BYTES: u32 = 8;
+/// Push uniforms are counted in pairs of words.
+const PAIR_BYTES: u32 = 8;
 
 pub struct Program {
     pub info: Info,
@@ -16,6 +19,50 @@ pub struct Program {
     pub fragment_code: Vec<u32>,
     /// What both stages' threads get
     pub stack: Option<StackSize>,
+    pub pilot: Option<Pilot>,
+}
+
+/// A compute shader that runs once before a draw. It works out what's the same for every pixel, and
+/// writes it after the viewport, where the fragment shader reads it as push uniforms.
+pub struct Pilot {
+    pub info: PilotInfo,
+    pub code: Vec<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PilotInfo {
+    code_bytes: u32,
+    pub work_registers: u32,
+    preload: Vec<u32>,
+    pub push_uniforms: u32,
+    pub results_offset: u32,
+    result_words: u32,
+}
+
+impl Pilot {
+    fn parse(info: PilotInfo, code_bytes: &[u8], program: &Info) -> Result<Self> {
+        ensure!(info.preload.is_empty(), "a pilot can't start with anything in its registers");
+        ensure!(
+            info.push_uniforms * PAIR_BYTES == program.root_bytes + POINTER_BYTES,
+            "a pilot's push uniforms aren't its root, then where its results go"
+        );
+        ensure!(
+            info.results_offset == program.root_bytes + VIEWPORT_BYTES,
+            "a pilot's results aren't right after the viewport"
+        );
+        let results_end = info.result_words.checked_mul(4).and_then(|bytes| bytes.checked_add(info.results_offset));
+        ensure!(
+            info.result_words > 0 && results_end == program.fragment.push_uniforms.checked_mul(PAIR_BYTES),
+            "a pilot's results aren't what the fragment shader reads"
+        );
+        Ok(Self { code: code(code_bytes, info.code_bytes).context("pilot code")?, info })
+    }
+
+    /// `results` is where its results go, as a GPU address.
+    pub fn push_uniforms(&self, root: &[u32], results: u64) -> Vec<u32> {
+        [root, &[results as u32, (results >> 32) as u32]].concat()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -27,6 +74,7 @@ pub struct Info {
     pub varying_stride: u32,
     pub vertex: Vertex,
     pub fragment: Fragment,
+    pilot: Option<PilotInfo>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -112,7 +160,17 @@ pub enum Message {
 impl Program {
     /// Refuses what `pipeline` and `draw` can't run yet.
     pub fn parse(json: &str, vertex_code: &[u8], fragment_code: &[u8]) -> Result<Self> {
-        let info: Info = serde_json::from_str(json).context("reading a program's JSON")?;
+        Self::parse_with_pilot(json, vertex_code, fragment_code, None)
+    }
+
+    /// As `parse`, for a program that may have a pilot. The JSON must agree.
+    pub fn parse_with_pilot(
+        json: &str,
+        vertex_code: &[u8],
+        fragment_code: &[u8],
+        pilot_code: Option<&[u8]>,
+    ) -> Result<Self> {
+        let mut info: Info = serde_json::from_str(json).context("reading a program's JSON")?;
         ensure!(
             info.gpu_id == GPU_ID,
             "a program is for GPU {:#x}, not {GPU_ID:#x}",
@@ -127,15 +185,23 @@ impl Program {
             ensure!(*table == no_table, "vertex shaders can't use textures yet");
         }
         let stack = StackSize::for_threads(info.vertex.tls_bytes.max(info.fragment.tls_bytes))?;
+        let pilot = match (info.pilot.take(), pilot_code) {
+            (Some(pilot), Some(code)) => Some(Pilot::parse(pilot, code, &info)?),
+            (None, None) => None,
+            (Some(_), None) => bail!("a program's pilot has no code"),
+            (None, Some(_)) => bail!("there's pilot code, but the JSON has no pilot"),
+        };
         Ok(Self {
             stack,
+            pilot,
             vertex_code: code(vertex_code, info.vertex.code_bytes).context("vertex code")?,
             fragment_code: code(fragment_code, info.fragment.code_bytes).context("fragment code")?,
             info,
         })
     }
 
-    /// The block both stages read: the root, then the viewport, whose top left is at `at`.
+    /// The block both stages read: the root, then the viewport, whose top left is at `at`, then room
+    /// for the pilot's results.
     pub fn push_uniforms(&self, root: &[u32], at: [u32; 2], size: [u32; 2]) -> Result<Vec<u32>> {
         let bytes = size_of_val(root);
         ensure!(
@@ -148,7 +214,8 @@ impl Program {
         let (scale, offset) = ([x, y, 1.0], [left + x, top + y, 0.0]);
         let viewport: Vec<u32> = scale.into_iter().chain(offset).map(f32::to_bits).collect();
         debug_assert_eq!(size_of_val(&viewport[..]), VIEWPORT_BYTES as usize);
-        Ok([root, &viewport].concat())
+        let results = self.pilot.as_ref().map_or(0, |pilot| pilot.info.result_words);
+        Ok([root, &viewport, &vec![0; results as usize]].concat())
     }
 }
 
@@ -186,6 +253,54 @@ pub(crate) mod tests {
         assert_eq!(words[6..], viewport);
         assert_eq!(words.len() as u32, program.info.vertex.push_uniforms * 2);
         assert!(program.push_uniforms(&[1], [0, 0], [200, 120]).is_err());
+    }
+
+    const PILOT: &[u8] = &[7; 16];
+
+    /// The triangle, with a fragment shader that also reads 4 words from a pilot.
+    fn pilot_json() -> String {
+        let pilot = r#", "pilot": {"code_bytes": 16, "work_registers": 32, "preload": [], "push_uniforms": 4, "results_offset": 48, "result_words": 4}}"#;
+        let (vertex, fragment) = JSON.trim_end().strip_suffix('}').unwrap().split_once("\"fragment\"").unwrap();
+        let changed = fragment.replacen("\"push_uniforms\": 3", "\"push_uniforms\": 8", 1);
+        assert_ne!(changed, fragment);
+        format!("{vertex}\"fragment\"{changed}{pilot}")
+    }
+
+    pub fn piloted() -> Program {
+        Program::parse_with_pilot(&pilot_json(), VERTEX, FRAGMENT, Some(PILOT)).unwrap()
+    }
+
+    #[test]
+    fn a_pilots_results_go_after_the_viewport() {
+        let program = piloted();
+        let root = [1, 2, 3, 4, 5, 6];
+        let words = program.push_uniforms(&root, [0, 0], [200, 120]).unwrap();
+        assert_eq!(words.len() as u32, program.info.fragment.push_uniforms * 2);
+        assert_eq!(words[12..], [0; 4]);
+        let pilot = program.pilot.unwrap();
+        assert_eq!(pilot.info.results_offset, 12 * 4);
+        assert_eq!(pilot.push_uniforms(&root, 0x7_1234_5678), [1, 2, 3, 4, 5, 6, 0x1234_5678, 7]);
+    }
+
+    #[test]
+    fn a_pilot_needs_its_code_and_a_layout_that_matches() {
+        let json = pilot_json();
+        let parse = |json: &str, pilot| Program::parse_with_pilot(json, VERTEX, FRAGMENT, pilot);
+        assert!(parse(&json, None).is_err() && Program::parse(&json, VERTEX, FRAGMENT).is_err());
+        assert!(parse(JSON, Some(PILOT)).is_err());
+        assert!(parse(&json, Some(&PILOT[4..])).is_err());
+        for (from, to) in [
+            ("\"preload\": [], ", "\"preload\": [55], "),
+            ("\"push_uniforms\": 4", "\"push_uniforms\": 3"),
+            ("\"results_offset\": 48", "\"results_offset\": 24"),
+            ("\"result_words\": 4", "\"result_words\": 6"),
+            ("\"result_words\": 4", "\"result_words\": 4294967295"),
+        ] {
+            let (before, pilot) = json.split_once("\"pilot\"").unwrap();
+            let changed = format!("{before}\"pilot\"{}", pilot.replacen(from, to, 1));
+            assert_ne!(changed, json, "{from} isn't in the pilot's JSON");
+            assert!(parse(&changed, Some(PILOT)).is_err(), "{to}");
+        }
     }
 
     #[test]
