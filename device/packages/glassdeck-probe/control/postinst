@@ -70,6 +70,7 @@ probe() {
     run 'ls /usr/lib/libmali* 2>/dev/null && for s in gbm_create_device gbm_bo_create eglGetPlatformDisplay; do printf "%s in libmali: " $s; grep -c "$s" /usr/lib/libmali.so* 2>/dev/null | head -1; done'
     run 'cat /sys/class/devfreq/*gpu*/governor /sys/class/devfreq/*gpu*/max_freq /sys/class/devfreq/*gpu*/available_frequencies 2>/dev/null'
     run 'dmesg | grep -i -E "mali|panfrost|bifrost" | head -20'
+    run 'dmesg | grep -i -E "mali|fde60000|kbase|gpu fault|page fault" | tail -20; echo; dmesg | tail -20'
 
     section "gpu driver"
     run 'ls -l /dev/mali* 2>/dev/null; dmesg | grep -i -E "ddk|mali.*(gpu_id|product|r[0-9]p[0-9])" | head'
