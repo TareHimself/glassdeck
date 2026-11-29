@@ -1,6 +1,6 @@
--- Turns a 4D cube in three planes and projects its 16 corners down to the screen, once a frame; the
--- shader only draws the flat shapes they make.
-local CORNERS = 16
+-- Turns a 4D cube in three planes and projects its 16 corners down to the screen, once a frame,
+-- along with what's the same for every pixel; the shader only draws the flat shapes they make.
+local CORNERS, AXES = 16, 4
 -- Radians a second each plane turns at speed 1, chosen so the motion never quite repeats
 local XY_RATE, ZW_RATE, XW_RATE = 0.21, 0.57, 0.13
 -- How far the 4D eye sits from the cube, and the 3D camera's distance and lens
@@ -14,6 +14,7 @@ local speed = 1
 local turnedAt, turnedBy = 0, 0
 local now = 0
 local xs, ys, zs = table.create(CORNERS, 0), table.create(CORNERS, 0), table.create(CORNERS, 0)
+local inverses, faces = table.create(32, 0), table.create(24, 0)
 
 inputs.first = color.hex("#6be7ff")
 inputs.second = color.hex("#c38bff")
@@ -34,6 +35,33 @@ end
 local function turned(a: number, b: number, angle: number): (number, number)
     local c, s = math.cos(angle), math.sin(angle)
     return a * c - b * s, a * s + b * c
+end
+
+-- In the same order as the shader's: 8 edges for each axis, then 4 faces for each pair of axes.
+local function measure()
+    local edge, face = 0, 0
+    for axis = 0, AXES - 1 do
+        local bit = bit32.lshift(1, axis)
+        for k = 0, CORNERS - 1 do
+            if bit32.band(k, bit) == 0 then
+                local x, y = xs[k + bit + 1] - xs[k + 1], ys[k + bit + 1] - ys[k + 1]
+                edge += 1
+                inverses[edge] = 1 / math.max(x * x + y * y, 1e-6)
+            end
+        end
+    end
+    for a = 0, AXES - 1 do
+        for b = a + 1, AXES - 1 do
+            local across = bit32.bor(bit32.lshift(1, a), bit32.lshift(1, b))
+            for k = 0, CORNERS - 1 do
+                if bit32.band(k, across) == 0 then
+                    local depth = (zs[k + 1] + zs[k + across + 1]) * 0.5
+                    face += 1
+                    faces[face] = math.clamp(0.11 + 0.035 * depth, 0.04, 0.2)
+                end
+            end
+        end
+    end
 end
 
 local cx, sx = math.cos(TILT_X), math.sin(TILT_X)
@@ -62,7 +90,9 @@ script.on_frame(function(frame)
         bottom = math.min(bottom, y * f)
         top = math.max(top, y * f)
     end
-    inputs.xs, inputs.ys, inputs.zs = xs, ys, zs
+    measure()
+    inputs.xs, inputs.ys = xs, ys
+    inputs.inverses, inputs.faces = inverses, faces
     inputs.lowest = vector.create(left, bottom)
     inputs.highest = vector.create(right, top)
 end)
