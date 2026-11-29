@@ -92,11 +92,22 @@ ROOT=$(state_root)
 mkdir -p "$ROOT/packages" "$ROOT/state"
 log "receiver keeps packages and state in $ROOT"
 
-# The boot counter (S04glassdeck-guard) falls back to stock after two boots that aren't
-# confirmed; a receiver that stays up confirms this one.
+# The boot counter (S04glassdeck-guard) falls back to stock after two boots that aren't confirmed. One
+# receiver process that stays up this long confirms this one; one that keeps restarting never does.
 confirm_when_up() {
-    sleep "$CONFIRM_AFTER_S"
-    if pidof glassdeck-receiver >/dev/null 2>&1 && [ -f "$ARMED" ]; then
+    up=0
+    last=
+    while [ "$up" -lt "$CONFIRM_AFTER_S" ]; do
+        sleep 1
+        running=$(pidof glassdeck-receiver)
+        if [ -n "$running" ] && [ "$running" = "$last" ]; then
+            up=$((up + 1))
+        else
+            up=0
+        fi
+        last=$running
+    done
+    if [ -f "$ARMED" ]; then
         echo 0 > "$ARMED"
         sync
         log "confirmed: the receiver has been up ${CONFIRM_AFTER_S}s"
