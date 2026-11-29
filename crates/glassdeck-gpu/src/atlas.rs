@@ -40,14 +40,89 @@ struct Entry {
     used: u64,
 }
 
-pub struct Atlas {
-    texture: glow::Texture,
+/// Where content goes in an atlas, whichever GPU API holds its texels.
+pub struct Packer {
     allocator: AtlasAllocator,
     entries: HashMap<u64, Entry>,
     size: (u32, u32),
-    texels: Texels,
     /// Transparent texels kept round each entry, so filtering never reaches a neighbour
     margin: u32,
+}
+
+/// Where an entry is: x, y, width and height in texels, inside its margin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Kept([u32; 4]),
+    /// Its texels have to be uploaded, with their margin.
+    New([u32; 4]),
+}
+
+impl Packer {
+    pub fn new(size: (u32, u32), margin: u32) -> Self {
+        let allocator = AtlasAllocator::new(size2(size.0 as i32, size.1 as i32));
+        Self { allocator, entries: HashMap::new(), size, margin }
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    /// Where `key`'s content goes. If it doesn't fit, what `frame` hasn't used is let go and it's tried
+    /// again; `None` if it still doesn't fit.
+    pub fn place(&mut self, key: u64, (w, h): (u32, u32), frame: u64) -> Option<Spot> {
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.used = frame;
+            return Some(Spot::Kept(entry.inner));
+        }
+        let outer = size2((w + 2 * self.margin) as i32, (h + 2 * self.margin) as i32);
+        let allocation = match self.allocator.allocate(outer) {
+            Some(allocation) => allocation,
+            None => {
+                self.let_go(|entry| entry.used < frame);
+                self.allocator.allocate(outer)?
+            }
+        };
+        let (x, y) = (allocation.rectangle.min.x as u32, allocation.rectangle.min.y as u32);
+        let inner = [x + self.margin, y + self.margin, w, h];
+        self.entries.insert(key, Entry { id: allocation.id, inner, used: frame });
+        Some(Spot::New(inner))
+    }
+
+    /// Lets go of what hasn't been used since `frame`.
+    pub fn let_go_before(&mut self, frame: u64) {
+        self.let_go(|entry| entry.used < frame);
+    }
+
+    fn let_go(&mut self, unused: impl Fn(&Entry) -> bool) {
+        let allocator = &mut self.allocator;
+        self.entries.retain(|_, entry| {
+            let keep = !unused(entry);
+            if !keep {
+                allocator.deallocate(entry.id);
+            }
+            keep
+        });
+    }
+}
+
+/// `bytes` (`w` by `h` texels of `texel` bytes) in the middle of a cleared block, so its margin is
+/// transparent too.
+pub fn with_margin(bytes: &[u8], (w, h): (u32, u32), margin: u32, texel: usize) -> Vec<u8> {
+    let (w, h, margin) = (w as usize, h as usize, margin as usize);
+    let outer = w + 2 * margin;
+    let mut block = vec![0u8; outer * (h + 2 * margin) * texel];
+    for row in 0..h {
+        let from = row * w * texel;
+        let to = ((row + margin) * outer + margin) * texel;
+        block[to..to + w * texel].copy_from_slice(&bytes[from..from + w * texel]);
+    }
+    block
+}
+
+pub struct Atlas {
+    texture: glow::Texture,
+    packer: Packer,
+    texels: Texels,
     /// The texture unit uploads bind on, which no draw reads
     upload_unit: u32,
 }
@@ -70,8 +145,7 @@ impl Atlas {
             gl.active_texture(glow::TEXTURE0);
             texture
         };
-        let allocator = AtlasAllocator::new(size2(size.0 as i32, size.1 as i32));
-        Ok(Self { texture, allocator, entries: HashMap::new(), size, texels, margin, upload_unit })
+        Ok(Self { texture, packer: Packer::new(size, margin), texels, upload_unit })
     }
 
     pub fn texture(&self) -> glow::Texture {
@@ -79,64 +153,34 @@ impl Atlas {
     }
 
     pub fn size(&self) -> (u32, u32) {
-        self.size
+        self.packer.size()
     }
 
-    /// Where `key`'s content is, uploading `bytes` (`w` by `h` texels, row by row) the first time. If
-    /// it doesn't fit, what `frame` hasn't used is let go and it's tried again; `None` if it still
-    /// doesn't fit.
-    pub fn place(&mut self, gl: &glow::Context, key: u64, (w, h): (u32, u32), bytes: &[u8], frame: u64) -> Result<Option<[u32; 4]>> {
-        if let Some(entry) = self.entries.get_mut(&key) {
-            entry.used = frame;
-            return Ok(Some(entry.inner));
-        }
-        let outer = (w + 2 * self.margin, h + 2 * self.margin);
-        let allocation = match self.allocator.allocate(size2(outer.0 as i32, outer.1 as i32)) {
-            Some(allocation) => allocation,
-            None => {
-                self.let_go(|entry| entry.used < frame);
-                match self.allocator.allocate(size2(outer.0 as i32, outer.1 as i32)) {
-                    Some(allocation) => allocation,
-                    None => return Ok(None),
-                }
-            }
+    /// Where `key`'s content is, as `Packer::place` says, uploading `bytes` (`w` by `h` texels, row by
+    /// row) the first time.
+    pub fn place(&mut self, gl: &glow::Context, key: u64, size: (u32, u32), bytes: &[u8], frame: u64) -> Result<Option<[u32; 4]>> {
+        let inner = match self.packer.place(key, size, frame) {
+            None => return Ok(None),
+            Some(Spot::Kept(inner)) => return Ok(Some(inner)),
+            Some(Spot::New(inner)) => inner,
         };
-        let (x, y) = (allocation.rectangle.min.x as u32, allocation.rectangle.min.y as u32);
-        let texel = self.texels.bytes();
-        // The content in the middle of a cleared block, so its margin is transparent too
-        let mut block = vec![0u8; outer.0 as usize * outer.1 as usize * texel];
-        for row in 0..h as usize {
-            let from = row * w as usize * texel;
-            let to = ((row + self.margin as usize) * outer.0 as usize + self.margin as usize) * texel;
-            block[to..to + w as usize * texel].copy_from_slice(&bytes[from..from + w as usize * texel]);
-        }
+        let margin = self.packer.margin;
+        let [x, y, w, h] = [inner[0] - margin, inner[1] - margin, size.0 + 2 * margin, size.1 + 2 * margin].map(|v| v as i32);
+        let block = with_margin(bytes, size, margin, self.texels.bytes());
         let (_, format, kind) = self.texels.formats();
         // SAFETY: the caller has the context current; the block lies inside the atlas.
         unsafe {
             gl.active_texture(self.upload_unit);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.texture));
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-            gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, x as i32, y as i32, outer.0 as i32, outer.1 as i32, format, kind, glow::PixelUnpackData::Slice(Some(&block)));
+            gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, x, y, w, h, format, kind, glow::PixelUnpackData::Slice(Some(&block)));
             gl.active_texture(glow::TEXTURE0);
         }
-        let inner = [x + self.margin, y + self.margin, w, h];
-        self.entries.insert(key, Entry { id: allocation.id, inner, used: frame });
         Ok(Some(inner))
     }
 
     /// Lets go of what hasn't been used since `frame`.
     pub fn let_go_before(&mut self, frame: u64) {
-        self.let_go(|entry| entry.used < frame);
-    }
-
-    fn let_go(&mut self, unused: impl Fn(&Entry) -> bool) {
-        let allocator = &mut self.allocator;
-        self.entries.retain(|_, entry| {
-            let keep = !unused(entry);
-            if !keep {
-                allocator.deallocate(entry.id);
-            }
-            keep
-        });
+        self.packer.let_go_before(frame);
     }
 }

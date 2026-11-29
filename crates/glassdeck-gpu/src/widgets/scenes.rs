@@ -11,6 +11,7 @@ use super::tests::{SIZE, color, commands, gradients, groups, paths, shadows};
 use super::*;
 use crate::gpu_shape::GpuShape;
 use crate::offscreen::Offscreen;
+use super::plan::{Destination, Image, Plan, Planner};
 
 const SMALL: (u32, u32) = (160, 120);
 /// Textures the desktop shader can read, from unit 2.
@@ -176,143 +177,60 @@ fn numbers<const N: usize>(value: &Value) -> [u32; N] {
     numbers.try_into().unwrap()
 }
 
-/// Gathers what the painter drew a scene from.
-struct Export<'a> {
-    gl: &'a glow::Context,
-    painter: &'a mut ShapePainter,
-    area: (u32, u32),
-    /// Each with the float4 in `data` that its own start at
-    shapes: Vec<(GpuShape, Option<usize>)>,
-    data: Vec<f32>,
-    /// Their textures and sizes. Layers have no pixels of their own.
-    images: Vec<(glow::Texture, (u32, u32), bool)>,
-    passes: Vec<Value>,
-}
-
-impl Export<'_> {
-    /// Passes for the layers in `shapes`, in the order the painter draws them.
-    fn layers(&mut self, shapes: &[Shape]) {
-        for shape in shapes {
-            let Shape::Group { area, effect, shapes: inside } = shape else { continue };
-            self.layers(inside);
-            let Some(texture) = self.painter.drawn.get(&(std::ptr::from_ref(shape) as usize)).map(|drawn| drawn.texture) else { continue };
-            let boxes = layer_boxes(inside, *area, *effect, (0.0, 0.0), self.area).unwrap();
-            self.images.push((texture, self.area, true));
-            let target = self.images.len() - 1;
-            self.pass(inside, Some(target), boxes.drawn_in, false);
-        }
+fn files(plan: &Plan, atlas: (u32, u32), reference: &[u8]) -> Files {
+    let mut bin = Vec::new();
+    for shape in &plan.shapes {
+        // SAFETY: GpuShape is repr(C) with no padding of its own, so all its bytes are initialised.
+        bin.extend_from_slice(unsafe { std::slice::from_raw_parts(std::ptr::from_ref(shape).cast(), size_of::<GpuShape>()) });
     }
-
-    fn pass(&mut self, shapes: &[Shape], target: Option<usize>, [x, y, w, h]: [i32; 4], turned: bool) {
-        let first = self.shapes.len();
-        for shape in shapes {
-            self.shape(shape);
-        }
-        // GL cuts scissors to the image, but our driver doesn't
-        let (width, height) = (self.area.0 as i32, self.area.1 as i32);
-        let (left, top, right, bottom) = (x.max(0), y.max(0), (x + w).min(width), (y + h).min(height));
-        self.passes.push(json!({
-            "target": target,
-            "scissor": [left, top, right - left, bottom - top],
-            "turned": turned,
-            "first_shape": first,
-            "shapes": self.shapes.len() - first,
-        }));
-    }
-
-    fn shape(&mut self, shape: &Shape) {
-        let key = std::ptr::from_ref(shape) as usize;
-        if let Some(drawn) = self.painter.drawn.get(&key).copied() {
-            let image = self.images.iter().position(|(texture, ..)| *texture == drawn.texture).unwrap();
-            // Turned and scaled about 0, a unit step is an axis
-            let about_zero = Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
-            let (x, y) = (drawn.effect.place(about_zero, (1.0, 0.0)), drawn.effect.place(about_zero, (0.0, 1.0)));
-            let gpu = gpu_shape(&drawn.draw(), drawn.effect.place(drawn.group, (0.0, 0.0)), [x.0, x.1, y.0, y.1], image);
-            let (Area { x, y, w, h }, axes) = (drawn.source, gpu.axes);
-            for corner in [(x, y), (x + w, y), (x, y + h), (x + w, y + h)] {
-                let ours = [0, 1].map(|i| gpu.origin[i] + axes[i] * corner.0 + axes[i + 2] * corner.1);
-                let theirs = drawn.effect.place(drawn.group, corner);
-                assert!((ours[0] - theirs.0).abs() < 1e-3 && (ours[1] - theirs.1).abs() < 1e-3, "{ours:?} isn't {theirs:?}");
-            }
-            self.shapes.push((gpu, None));
-            return;
-        }
-        let Some((draw, needs)) = self.painter.prepare(shape, (0.0, 0.0)) else { return };
-        let size = needs.bitmap.as_ref().map_or((RAMP_SAMPLES as u32, 1), |bitmap| (bitmap.width, bitmap.height));
-        let data = needs.data.as_ref().map(|(_, texels)| {
-            let start = self.data.len() / 4;
-            self.data.extend_from_slice(texels);
-            start
-        });
-        // The painter has drawn this scene, so this only finds where it put things
-        let (draw, reads) = self.painter.place(self.gl, draw, &needs).unwrap();
-        let image = reads.image.map_or(0, |read| {
-            self.images.iter().position(|(texture, ..)| *texture == read).unwrap_or_else(|| {
-                self.images.push((read, size, false));
-                self.images.len() - 1
-            })
-        });
-        self.shapes.push((gpu_shape(&draw, (0.0, 0.0), [1.0, 0.0, 0.0, 1.0], image), data));
-    }
-
-    fn files(self, reference: &[u8]) -> Files {
-        let data_at = self.shapes.len() * size_of::<GpuShape>();
-        let mut bin = Vec::new();
-        for (shape, data) in &self.shapes {
-            let shape = GpuShape { data: data.map_or(0, |start| (data_at + start * 16) as u64), ..*shape };
-            // SAFETY: GpuShape is repr(C) with no padding of its own, so all its bytes are initialised.
-            bin.extend_from_slice(unsafe { std::slice::from_raw_parts(std::ptr::from_ref(&shape).cast(), size_of::<GpuShape>()) });
-        }
-        bin.extend_from_slice(bytes_of(&self.data));
-        let buffer_bytes = bin.len();
-        let images: Vec<Value> = self
-            .images
-            .iter()
-            .map(|&(texture, (w, h), layer)| {
-                let offset = (!layer).then_some(bin.len());
-                if !layer {
-                    bin.extend(read_texture(self.gl, texture, (w, h)));
+    bin.extend_from_slice(bytes_of(&plan.data));
+    let buffer_bytes = bin.len();
+    let images: Vec<Value> = plan
+        .images
+        .iter()
+        .map(|image| {
+            let ((w, h), pixels) = match *image {
+                Image::Atlas => (atlas, Some(atlas_pixels(plan, atlas))),
+                Image::Own { key, size } => {
+                    let upload = plan.uploads.iter().find(|upload| upload.into == Destination::Own { key }).unwrap();
+                    (size, Some(upload.rgba.clone()))
                 }
-                json!({ "size": [w, h], "offset": offset })
-            })
-            .collect();
-        let json = json!({
-            "area": [self.area.0, self.area.1],
-            "buffer_bytes": buffer_bytes,
-            "images": images,
-            "passes": self.passes,
-            "reference_offset": bin.len(),
-        });
-        bin.extend_from_slice(reference);
-        Files { json, bin }
-    }
+                Image::Layer => (plan.area, None),
+            };
+            let offset = pixels.as_ref().map(|_| bin.len());
+            bin.extend(pixels.unwrap_or_default());
+            json!({ "size": [w, h], "offset": offset })
+        })
+        .collect();
+    let passes: Vec<Value> = plan
+        .passes
+        .iter()
+        .map(|pass| {
+            let draw = pass.draw.unwrap();
+            json!({ "target": pass.layer, "scissor": draw.scissor, "turned": pass.turned, "first_shape": draw.first, "shapes": draw.count })
+        })
+        .collect();
+    let json = json!({
+        "area": [plan.area.0, plan.area.1],
+        "buffer_bytes": buffer_bytes,
+        "images": images,
+        "passes": passes,
+        "reference_offset": bin.len(),
+    });
+    bin.extend_from_slice(reference);
+    Files { json, bin }
 }
 
-fn gpu_shape(draw: &Draw, origin: (f32, f32), axes: [f32; 4], image: usize) -> GpuShape {
-    GpuShape {
-        local: draw.quad,
-        axes,
-        origin: [origin.0, origin.1],
-        kind: draw.kind,
-        paint_kind: draw.paint_kind,
-        a: draw.a,
-        b: draw.b,
-        first: draw.first,
-        second: draw.second,
-        paint: draw.paint,
-        colour_at: draw.colour_at,
-        data: 0,
-        image: image as u32,
-        padding: 0,
-    }
-}
-
-fn read_texture(gl: &glow::Context, texture: glow::Texture, (w, h): (u32, u32)) -> Vec<u8> {
-    let mut rgba = vec![0u8; (w * h * 4) as usize];
-    // SAFETY: the offscreen context is current, and the texture is live and this size.
-    unsafe {
-        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-        gl.get_tex_image(glow::TEXTURE_2D, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut rgba)));
+/// A transparent atlas with a plan's uploads in it
+fn atlas_pixels(plan: &Plan, (width, height): (u32, u32)) -> Vec<u8> {
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
+    for upload in &plan.uploads {
+        let Destination::Atlas { x, y } = upload.into else { continue };
+        let row = upload.size.0 as usize * 4;
+        for (line, pixels) in (y..).zip(upload.rgba.chunks(row)) {
+            let start = ((line * width + x) * 4) as usize;
+            rgba[start..start + row].copy_from_slice(pixels);
+        }
     }
     rgba
 }
@@ -339,29 +257,19 @@ fn clear(gl: &glow::Context, framebuffer: glow::Framebuffer) {
     }
 }
 
+/// What `Planner` makes of the scene, and the GL painter's picture of it
 fn export(scene: &Scene) -> Files {
     let offscreen = Offscreen::new(scene.area).unwrap();
     let gl = &offscreen.gl;
     let mut painter = ShapePainter::with_colour_atlas(gl, scene.atlas).unwrap();
-    let atlas = painter.colours.texture();
-    let (w, h) = scene.atlas;
-    // SAFETY: the offscreen context is current. A new atlas's pixels are undefined, but they're kept in
-    // the file.
-    unsafe {
-        gl.bind_texture(glow::TEXTURE_2D, Some(atlas));
-        let blank = vec![0u8; (w * h * 4) as usize];
-        gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, w as i32, h as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(&blank)));
-    }
     clear(gl, offscreen.framebuffer());
     let (width, height) = (scene.area.0 as i32, scene.area.1 as i32);
     let target = Target { framebuffer: Some(offscreen.framebuffer()), viewport: [0, 0, width, height], clip: None, area: scene.area, turned: scene.turned };
     painter.draw(gl, &scene.shapes, (0.0, 0.0), &target).unwrap();
     let reference = read_framebuffer(gl, offscreen.framebuffer(), scene.area);
 
-    let mut export = Export { gl, painter: &mut painter, area: scene.area, shapes: Vec::new(), data: Vec::new(), images: vec![(atlas, scene.atlas, false)], passes: Vec::new() };
-    export.layers(&scene.shapes);
-    export.pass(&scene.shapes, None, [0, 0, width, height], scene.turned);
-    export.files(&reference)
+    let plan = Planner::with_colour_atlas(scene.atlas).plan(&scene.shapes, (0.0, 0.0), scene.area, scene.turned);
+    files(&plan, scene.atlas, &reference)
 }
 
 /// Draws a scene from its files, with the same maths as our own driver's shader, in desktop GL.

@@ -320,20 +320,28 @@ struct Placed {
 }
 
 impl Placed {
-    /// Its corners from 0 to 1 across the texture.
     fn corners(&self) -> [f32; 4] {
-        let [x, y, w, h] = self.at.map(|v| v as f32);
-        let (sw, sh) = (self.size.0 as f32, self.size.1 as f32);
-        [x / sw, y / sh, (x + w) / sw, (y + h) / sh]
+        corners(self.at, self.size)
     }
 
-    /// A ramp's first and last sample centres, from 0 to 1 across the texture.
     fn ramp_ends(&self) -> [f32; 4] {
-        let [x, y, w, _] = self.at.map(|v| v as f32);
-        let (sw, sh) = (self.size.0 as f32, self.size.1 as f32);
-        let v = (y + 0.5) / sh;
-        [(x + 0.5) / sw, v, (x + w - 0.5) / sw, v]
+        ramp_ends(self.at, self.size)
     }
+}
+
+/// The corners of `at` (x, y, width and height), from 0 to 1 across a texture of `size`.
+fn corners(at: [u32; 4], size: (u32, u32)) -> [f32; 4] {
+    let [x, y, w, h] = at.map(|v| v as f32);
+    let (sw, sh) = (size.0 as f32, size.1 as f32);
+    [x / sw, y / sh, (x + w) / sw, (y + h) / sh]
+}
+
+/// The first and last sample centres of a ramp at `at`, from 0 to 1 across a texture of `size`.
+fn ramp_ends(at: [u32; 4], size: (u32, u32)) -> [f32; 4] {
+    let [x, y, w, _] = at.map(|v| v as f32);
+    let (sw, sh) = (size.0 as f32, size.1 as f32);
+    let v = (y + 0.5) / sh;
+    [(x + 0.5) / sw, v, (x + w - 0.5) / sw, v]
 }
 
 fn key_of(kind: Data, bytes: &[u8]) -> u64 {
@@ -425,32 +433,32 @@ struct DrawnLayer {
 }
 
 impl DrawnLayer {
-    /// Its parameters, faded by its alpha. Its quad isn't turned or scaled yet.
-    fn draw(&self) -> Draw {
-        let s = self.source;
-        Draw {
-            kind: ShapeKind::Layer,
-            quad: [s.x, s.y, s.w, s.h],
-            a: [0.0, 0.0, self.area.0 as f32, self.area.1 as f32],
-            b: [self.effect.alpha, 0.0, 0.0, 0.0],
-            first: [0.0; 4],
-            second: [0.0; 4],
-            paint_kind: PaintKind::Solid,
-            paint: [0.0; 4],
-            colour_at: [0.0, 0.0, 1.0, 1.0],
-            data_at: [0.0; 4],
-        }
-    }
-
     /// Its quad, turned and scaled about the group's centre.
     fn push(&self, vertices: &mut Vec<f32>) {
         let s = self.source;
         let corners = [(s.x, s.y), (s.x + s.w, s.y), (s.x, s.y + s.h), (s.x + s.w, s.y + s.h)];
-        let draw = self.draw();
+        let draw = layer_draw(s, self.area, self.effect);
         for corner in [0, 1, 2, 2, 1, 3] {
             let local = corners[corner];
             push_vertex(vertices, self.effect.place(self.group, local), local, &draw);
         }
+    }
+}
+
+/// The parameters of a layer as big as `area`, faded by `effect`. Its quad, the part of it in `source`,
+/// isn't turned or scaled yet.
+fn layer_draw(source: Area, area: (u32, u32), effect: Effect) -> Draw {
+    Draw {
+        kind: ShapeKind::Layer,
+        quad: [source.x, source.y, source.w, source.h],
+        a: [0.0, 0.0, area.0 as f32, area.1 as f32],
+        b: [effect.alpha, 0.0, 0.0, 0.0],
+        first: [0.0; 4],
+        second: [0.0; 4],
+        paint_kind: PaintKind::Solid,
+        paint: [0.0; 4],
+        colour_at: [0.0, 0.0, 1.0, 1.0],
+        data_at: [0.0; 4],
     }
 }
 
@@ -559,7 +567,7 @@ impl ShapePainter {
                 drawn.push(&mut vertices);
                 Bound { image: Some(drawn.texture), data: bound.data.or(atlases.data) }
             } else {
-                let Some((draw, needs)) = self.prepare(shape, origin) else { continue };
+                let Some((draw, needs)) = Self::prepare(shape, origin) else { continue };
                 let (draw, reads) = self.place(gl, draw, &needs)?;
                 push_quad(&mut vertices, &draw);
                 Bound { image: reads.image.or(bound.image).or(atlases.image), data: reads.data.or(bound.data).or(atlases.data) }
@@ -680,7 +688,7 @@ impl ShapePainter {
     }
 
     /// The shader's parameters for `shape` and what it needs bound; `None` when it covers nothing.
-    fn prepare(&self, shape: &Shape, (ox, oy): (f32, f32)) -> Option<(Draw, Needs)> {
+    fn prepare(shape: &Shape, (ox, oy): (f32, f32)) -> Option<(Draw, Needs)> {
         let none = [0.0; 4];
         Some(match shape {
             Shape::Rect { area, fill, stroke, radius } => {
@@ -1028,6 +1036,7 @@ pub(crate) unsafe fn link(gl: &glow::Context, vertex: &str, fragment: &str) -> R
     }
 }
 
+pub mod plan;
 #[cfg(all(test, windows))]
 mod scenes;
 
