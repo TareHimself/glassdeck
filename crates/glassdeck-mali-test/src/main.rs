@@ -1,6 +1,8 @@
 //! Runs glassdeck-mali's checks on the keyboard, off-screen, and prints what happened.
 
 #[cfg(target_os = "linux")]
+mod imported;
+#[cfg(target_os = "linux")]
 mod painter;
 #[cfg(target_os = "linux")]
 mod partial;
@@ -36,7 +38,7 @@ mod checks {
     use glassdeck_mali::job::{self, Job};
     use glassdeck_mali::{Frame, GpuPtr, Kbase, Memory, Work};
 
-    use crate::{partial, real_widgets, textures, triangles, widgets};
+    use crate::{imported, partial, real_widgets, textures, triangles, widgets};
 
     pub const EVENT_WAIT: Duration = Duration::from_secs(10);
 
@@ -79,6 +81,7 @@ mod checks {
         widgets::run(&gpu).context("drawing widgets")?;
         real_widgets::run(&gpu).context("drawing real widgets")?;
         partial::run(&gpu).context("replacing parts of an image")?;
+        imported::run(&gpu).context("using a dma-buf")?;
         Ok(())
     }
 

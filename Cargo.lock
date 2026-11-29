@@ -2164,6 +2164,7 @@ dependencies = [
  "glassdeck-mali",
  "glassdeck-widget",
  "rmpv",
+ "rustix",
  "serde",
  "serde_json",
 ]

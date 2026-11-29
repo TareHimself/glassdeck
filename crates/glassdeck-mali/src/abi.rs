@@ -59,6 +59,45 @@ pub mod mem {
     /// in the same job.
     pub const COHERENT_LOCAL: u64 = 1 << 11;
     pub const SAME_VA: u64 = 1 << 13;
+    /// The address kbase gave is a cookie: mapping it picks the real one.
+    pub const NEED_MMAP: u64 = 1 << 14;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MemImportIn {
+    pub flags: u64,
+    /// The address of a handle, which for a dma-buf is its descriptor, as an i32
+    pub phandle: u64,
+    pub kind: u32,
+    pub padding: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MemImportOut {
+    pub flags: u64,
+    pub gpu_va: u64,
+    pub va_pages: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union MemImport {
+    pub input: MemImportIn,
+    pub output: MemImportOut,
+}
+
+/// `BASE_MEM_IMPORT_TYPE_UMM`
+pub const IMPORT_DMA_BUF: u32 = 2;
+
+/// Imported memory to keep mapped on the GPU, or to stop keeping mapped.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct StickyResources {
+    pub count: u64,
+    /// Where their `count` GPU addresses are
+    pub addresses: u64,
 }
 
 #[repr(C)]
@@ -185,6 +224,9 @@ pub const SET_FLAGS: u32 = opcode::<SetFlags>(WRITE, KBASE, 1);
 pub const JOB_SUBMIT: u32 = opcode::<JobSubmit>(WRITE, KBASE, 2);
 pub const GET_GPUPROPS: u32 = opcode::<GetGpuProps>(WRITE, KBASE, 3);
 pub const MEM_ALLOC: u32 = opcode::<MemAlloc>(READ_WRITE, KBASE, 5);
+pub const MEM_IMPORT: u32 = opcode::<MemImport>(READ_WRITE, KBASE, 22);
+pub const STICKY_RESOURCE_MAP: u32 = opcode::<StickyResources>(WRITE, KBASE, 29);
+pub const STICKY_RESOURCE_UNMAP: u32 = opcode::<StickyResources>(WRITE, KBASE, 30);
 pub const SYNC_FILE_INFO: u32 = opcode::<SyncFileInfo>(READ_WRITE, SYNC_FILE, 4);
 
 #[cfg(test)]
@@ -198,6 +240,12 @@ mod tests {
             [VERSION_CHECK, SET_FLAGS, JOB_SUBMIT, GET_GPUPROPS, MEM_ALLOC],
             [0xc004_8000, 0x4004_8001, 0x4010_8002, 0x4010_8003, 0xc020_8005]
         );
+        assert_eq!(
+            [MEM_IMPORT, STICKY_RESOURCE_MAP, STICKY_RESOURCE_UNMAP],
+            [0xc018_8016, 0x4010_801d, 0x4010_801e]
+        );
+        assert_eq!(size_of::<MemImportIn>(), size_of::<MemImportOut>());
+        assert_eq!([offset_of!(MemImportIn, phandle), offset_of!(MemImportIn, kind)], [8, 16]);
         assert_eq!(size_of::<Atom>(), 64);
         assert_eq!(
             [

@@ -1,6 +1,6 @@
 use std::ffi::c_void;
 use std::marker::PhantomData;
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{Ordering, fence};
 use std::time::Duration;
@@ -14,8 +14,8 @@ use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 use rustix::param::page_size;
 
 use crate::abi::{
-    self, Atom, CoreReq, Dependency, Event, GetGpuProps, JobSubmit, MemAlloc, MemAllocIn, SetFlags,
-    mem,
+    self, Atom, CoreReq, Dependency, Event, GetGpuProps, JobSubmit, MemAlloc, MemAllocIn, MemImport,
+    MemImportIn, SetFlags, StickyResources, mem,
 };
 use crate::fence::Fence;
 use crate::props::{GpuProps, MALI_G52_R1};
@@ -152,6 +152,48 @@ impl Kbase {
         })
     }
 
+    /// Lets the GPU read and write all of a dma-buf, until what this gives is dropped. The GPU doesn't
+    /// wait for anything else that uses it.
+    pub fn import(&self, dma_buf: BorrowedFd) -> Result<Imported<'_>> {
+        let handle: i32 = dma_buf.as_raw_fd();
+        let mut request = MemImport {
+            input: MemImportIn {
+                flags: mem::GPU_RD | mem::GPU_WR | mem::COHERENT_LOCAL,
+                phandle: ptr::from_ref(&handle) as u64,
+                kind: abi::IMPORT_DMA_BUF,
+                padding: 0,
+            },
+        };
+        unsafe { call(&self.fd, abi::MEM_IMPORT, &mut request) }.context("importing a dma-buf")?;
+        // SAFETY: the ioctl succeeded, so kbase filled in the output.
+        let imported = unsafe { request.output };
+        ensure!(imported.flags & mem::NEED_MMAP != 0, "kbase didn't give the dma-buf a cookie to map");
+        let len = usize::try_from(imported.va_pages)?
+            .checked_mul(page_size())
+            .context("the dma-buf is too big")?;
+
+        // This only picks and reserves its GPU address: the CPU can't use the mapping.
+        // SAFETY: a new mapping, at an address the kernel picks.
+        let address = unsafe {
+            let flags = MapFlags::SHARED;
+            mmap(ptr::null_mut(), len, ProtFlags::empty(), flags, &self.fd, imported.gpu_va)
+        }
+        .context("mapping a dma-buf")?;
+        let reserved = Reserved { address: NonNull::new(address).context("a dma-buf mapped at null")?, len };
+
+        // Some kernels only map a dma-buf on the GPU while something asks them to.
+        self.keep_mapped(abi::STICKY_RESOURCE_MAP, &reserved)
+            .context("keeping a dma-buf mapped on the GPU")?;
+        Ok(Imported { gpu: self, reserved })
+    }
+
+    fn keep_mapped(&self, opcode: u32, reserved: &Reserved) -> Result<()> {
+        let address = reserved.address.as_ptr() as u64;
+        let mut request = StickyResources { count: 1, addresses: ptr::from_ref(&address) as u64 };
+        unsafe { call(&self.fd, opcode, &mut request) }?;
+        Ok(())
+    }
+
     /// Queues the job chain at `chain` as atom `atom_number`.
     ///
     /// # Safety
@@ -254,6 +296,44 @@ impl<const N: usize> Code<'_, N> {
     /// Each shader's GPU address, in the order they were given.
     pub fn addresses(&self) -> [u64; N] {
         self.addresses
+    }
+}
+
+/// The address of imported memory, which kbase lets go of when it's unmapped.
+struct Reserved {
+    address: NonNull<c_void>,
+    len: usize,
+}
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        // SAFETY: the mapping is ours, and nothing can borrow from it.
+        if let Err(e) = unsafe { munmap(self.address.as_ptr(), self.len) } {
+            eprintln!("unmapping a dma-buf failed: {e}");
+        }
+    }
+}
+
+/// A dma-buf that only the GPU can use through this. As with `Memory`, its jobs must finish first.
+pub struct Imported<'a> {
+    gpu: &'a Kbase,
+    reserved: Reserved,
+}
+
+impl Imported<'_> {
+    /// The address of `len` bytes that start at `offset`.
+    pub fn gpu_address(&self, offset: usize, len: usize) -> Result<u64> {
+        let fits = offset.checked_add(len).is_some_and(|end| end <= self.reserved.len);
+        ensure!(fits, "{len} bytes at {offset} aren't in a {}-byte dma-buf", self.reserved.len);
+        Ok(self.reserved.address.as_ptr() as u64 + offset as u64)
+    }
+}
+
+impl Drop for Imported<'_> {
+    fn drop(&mut self) {
+        if let Err(e) = self.gpu.keep_mapped(abi::STICKY_RESOURCE_UNMAP, &self.reserved) {
+            eprintln!("letting go of a dma-buf failed: {e:#}");
+        }
     }
 }
 
