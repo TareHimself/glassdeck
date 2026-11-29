@@ -18,7 +18,7 @@ fn main() -> Result<()> {
     let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     let shader = Source { name: "canvas", path: &path.to_string_lossy(), text: &text };
     let scripted = canvas.join(KEYBOARD_SCRIPT).is_file();
-    let functions = pack::compile_mali(&Slang::load(Path::new(native))?, shader, scripted)?;
+    let functions = pack::compile_murrine(&Slang::load(Path::new(native))?, shader, scripted)?;
     for (n, function) in functions.into_iter().enumerate() {
         println!("{name}.{n} is {}", function.name);
         for (stage, spirv) in [("vertex", function.vertex), ("fragment", function.fragment)] {

@@ -1,12 +1,12 @@
 #!/bin/sh
-# Compiles every canvas in canvases/ for the keyboard's GPU into target/canvas-mali, to check that they
+# Compiles every canvas in canvases/ for the keyboard's GPU into target/canvas-murrine, to check that they
 # all do. Keeps going after one fails, then exits with 1. Run from the repo root (Git Bash or WSL), after
 # run.sh has built the glassdeck-shaderc image: sh native/glassdeck-shaderc/canvases.sh [--test-data]
-# --test-data also packs each for the keyboard and draws it with GL, for glassdeck-mali-test to run and
+# --test-data also packs each for the keyboard and draws it with GL, for murrine-test to run and
 # compare with. It's Windows only, and uses the native glassdeck-shaderc.
 set -eu
 spirv=target/canvas-spirv
-out=target/canvas-mali
+out=target/canvas-murrine
 native=${GLASSDECK_NATIVE:-target/native}
 export MSYS_NO_PATHCONV=1
 

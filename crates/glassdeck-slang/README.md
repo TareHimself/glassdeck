@@ -21,9 +21,9 @@ flowchart LR
 4. Generate a glue module (entry point `gd_fragment`, inputs uniform `gd_inputs`), compile to GLSL, and rewrite it as GLSL ES 3.00 for the keyboard's GLES 3 driver. Each pass gets its own glue and shader.
 5. Write the manifest with the canvas's `details`, `shader.essl`, `pass{n}.essl` and the scripts (see glassdeck-package).
 
-6. For a `Destination::Keyboard`, also compile each function for our own Mali driver: `mali` makes its SPIR-V, then `shaderc` runs `glassdeck-shaderc`, with a 10-second limit for each function, and checks that the driver can run the result. The code goes in `mali/` in the package. If any of it can't be made, the canvas still packs with its GL shaders, and `GpuCode::Failed` says why.
+6. For a `Destination::Keyboard`, also compile each function for Murrine: `murrine` makes its SPIR-V, then `shaderc` runs `glassdeck-shaderc`, with a 10-second limit for each function, and checks that the driver can run the result. The code goes in `murrine/` in the package. If any of it can't be made, the canvas still packs with its GL shaders, and `GpuCode::Failed` says why.
 
-The app's Apply packs for the keyboard. Exports, and `glassdeck pack` without `--for-keyboard`, are for sharing, so they leave the code out: it only works on this GPU, and goes out of date. With `--for-keyboard`, `glassdeck pack` still writes the `.deck` if the code can't be made, but exits with an error. The keyboard only uses the code with `glassdeck-gpu --driver mali`. By default it draws canvases with GL, and the receiver can't choose ours yet.
+The app's Apply packs for the keyboard. Exports, and `glassdeck pack` without `--for-keyboard`, are for sharing, so they leave the code out: it only works on this GPU, and goes out of date. With `--for-keyboard`, `glassdeck pack` still writes the `.deck` if the code can't be made, but exits with an error. The keyboard only uses the code with `glassdeck-gpu --driver murrine`. By default it draws canvases with GL, and the receiver can't choose ours yet.
 
 `pack::check_widget(luau, folder)` does steps 2 and 3 for a widget's `options.luau` and `host.luau`. The desktop app runs the same steps without packing, through `compile_canvas`, `canvas_problems` and `widget_problems`.
 
@@ -49,9 +49,9 @@ On the keyboard's GPU, Mesa's code for PCG3D takes 11 instruction tuples for one
 | `essl::fragment_to_essl` | GLSL 450 to GLSL ES 3.00, fragment shaders only |
 | `pack::{pack_canvas, check_widget, is_canvas_folder}` | The pack steps |
 | `pack::{compile_canvas, canvas_problems, widget_problems, CompiledCanvas, ScriptCheck}` | Compiling and checking without packing, for the desktop app |
-| `pack::{Destination, GpuCode, PackedCanvas}` | Who a canvas is packed for, and what came of its code for our own driver |
+| `pack::{Destination, GpuCode, PackedCanvas}` | Who a canvas is packed for, and what came of its code for Murrine |
 | `shaderc::Shaderc` | Runs `glassdeck-shaderc` on one function |
-| `pack::compile_mali`, `mali::Function` | Each function as SPIR-V for our own Mali driver, with its own glue. `examples/canvas_spirv.rs` also uses it, for [`canvases.sh`](../../native/glassdeck-shaderc/README.md#canvases) |
+| `pack::compile_murrine`, `murrine::Function` | Each function as SPIR-V for Murrine, with its own glue. `examples/canvas_spirv.rs` also uses it, for [`canvases.sh`](../../native/glassdeck-shaderc/README.md#canvases) |
 | `pack::write_slang_api` | Brings a folder's `glassdeck.slang` up to date, for slangd. The desktop app keeps one for every package, in `%LOCALAPPDATA%\Glassdeck\slang` |
 | `pack::write_message_types` | Writes each half's bridge types into `.glassdeck/` (`TYPES_FOLDER`) from unsaved `bridge.luau` text, for the language servers |
 

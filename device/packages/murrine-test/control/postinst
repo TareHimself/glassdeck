@@ -1,0 +1,42 @@
+#!/bin/sh
+# Runs murrine-test as nobody, in group video (gid 28) for /dev/mali0, and writes its report.
+# Always exits 0 so opkg never records a failed install. Never reads debugfs job_fault: that blocks
+# until a fault, and while it's open kbase holds back the jobs of any context that faults.
+REPORT=/home/root/murrine-test.txt
+TEST=/usr/lib/murrine-test/murrine-test
+# Where ARM's driver leaves its pictures, for the checks to compare with. /run is in memory.
+PICTURES=/run/murrine-test
+# BusyBox's setpriv can't change the user. Any step that fails raises, so the test never starts.
+UNPRIVILEGED='
+import os, sys
+os.setgroups([])
+os.setresgid(28, 28, 28)
+os.setresuid(65534, 65534, 65534)
+os.execvp("setpriv", ["setpriv", "--nnp", "--", *sys.argv[1:]])
+'
+
+{
+    echo "===== murrine-test --arm"
+    rm -rf "$PICTURES"
+    if mkdir -m 700 "$PICTURES" && chown 65534:28 "$PICTURES"; then
+        timeout -k 5 30 python3 -I -c "$UNPRIVILEGED" "$TEST" --arm </dev/null
+        echo "exit status: $?"
+    else
+        echo "couldn't make $PICTURES"
+    fi
+    echo
+    echo "===== murrine-test"
+    timeout -k 5 30 python3 -I -c "$UNPRIVILEGED" "$TEST" </dev/null
+    echo "exit status: $?"
+    rm -rf "$PICTURES"
+    echo
+    echo "===== murrine-test --takeover"
+    timeout -k 5 30 python3 -I -c "$UNPRIVILEGED" "$TEST" --takeover </dev/null
+    echo "exit status: $?"
+    echo
+    echo "===== dmesg"
+    dmesg | tail -50
+} > "$REPORT.tmp" 2>&1
+mv -f "$REPORT.tmp" "$REPORT"
+sync
+exit 0

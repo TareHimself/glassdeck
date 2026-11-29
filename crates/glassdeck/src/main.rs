@@ -73,7 +73,7 @@ enum Command {
         /// Canvases: pack again whenever a file in the folder changes, refreshing its .glassdeck types
         #[arg(long)]
         watch: bool,
-        /// Canvases: add code for our own driver on the keyboard's GPU, or fail. Leave it out to share the .deck
+        /// Canvases: add code for Murrine on the keyboard's GPU, or fail. Leave it out to share the .deck
         #[arg(long)]
         for_keyboard: bool,
     },

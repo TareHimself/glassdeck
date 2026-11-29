@@ -1,4 +1,4 @@
-//! What our own driver draws widgets' scenes from, worked out without a GPU: the shapes and their data,
+//! What Murrine draws widgets' scenes from, worked out without a GPU: the shapes and their data,
 //! the texture table, what to upload, and a pass for each group layer and then each part of the
 //! picture that's redrawn.
 
@@ -292,7 +292,7 @@ impl Planning<'_> {
     }
 }
 
-/// `drawn_in` cut to the target, as GL does with scissors but our driver doesn't; `None` if none is left
+/// `drawn_in` cut to the target, as GL does with scissors but Murrine doesn't; `None` if none is left
 fn inside([x, y, w, h]: [i32; 4], (width, height): (u32, u32)) -> Option<Rect> {
     let (left, top) = (x.max(0), y.max(0));
     let (right, bottom) = ((x + w).min(width as i32), (y + h).min(height as i32));

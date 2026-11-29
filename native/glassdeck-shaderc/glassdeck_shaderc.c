@@ -899,7 +899,7 @@ split_pilot(struct shader *fragment, struct shader *pilot)
    return true;
 }
 
-/* What --aligned-pointers promises. crates/glassdeck-mali's Frame places everything at this alignment. */
+/* What --aligned-pointers promises. crates/murrine's Frame places everything at this alignment. */
 #define POINTER_ALIGN 64
 
 /* Mesa can only sink load_global, not load_global_constant, so loads stayed before any early return.

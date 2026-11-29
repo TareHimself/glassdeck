@@ -2082,7 +2082,6 @@ dependencies = [
  "drm",
  "etagere",
  "glassdeck-luau",
- "glassdeck-mali",
  "glassdeck-messages",
  "glassdeck-package",
  "glassdeck-proto",
@@ -2092,6 +2091,7 @@ dependencies = [
  "khronos-egl",
  "libloading 0.8.9",
  "mlua",
+ "murrine",
  "rmpv",
  "rustix",
  "serde_json",
@@ -2143,34 +2143,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libloading 0.8.9",
-]
-
-[[package]]
-name = "glassdeck-mali"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "rustix",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "glassdeck-mali-test"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "drm-fourcc",
- "glassdeck-gpu",
- "glassdeck-mali",
- "glassdeck-package",
- "glassdeck-proto",
- "glassdeck-widget",
- "glow",
- "rmpv",
- "rustix",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2259,10 +2231,10 @@ dependencies = [
  "anyhow",
  "glassdeck-luau",
  "glassdeck-luau-check",
- "glassdeck-mali",
  "glassdeck-messages",
  "glassdeck-package",
  "libloading 0.8.9",
+ "murrine",
  "serde",
  "serde_json",
 ]
@@ -3512,6 +3484,34 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "murrine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "murrine-test"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "drm-fourcc",
+ "glassdeck-gpu",
+ "glassdeck-package",
+ "glassdeck-proto",
+ "glassdeck-widget",
+ "glow",
+ "murrine",
+ "rmpv",
+ "rustix",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

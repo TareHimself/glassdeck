@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use glassdeck_gpu::gpu::{Gpu, Target};
-use glassdeck_gpu::widgets::mali_display::MaliDisplay;
+use glassdeck_gpu::widgets::murrine_display::MurrineDisplay;
 use glassdeck_gpu::widgets::plan::Scene;
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
@@ -79,7 +79,7 @@ impl GlDisplay {
 
 enum Driver {
     Gl(GlDisplay),
-    Ours(&'static mut MaliDisplay),
+    Murrine(&'static mut MurrineDisplay),
 }
 
 pub struct WidgetPainter {
@@ -87,7 +87,7 @@ pub struct WidgetPainter {
     buffers: [(OwnedFd, BufferLayout); 2],
     /// `None` only while it draws, or once no driver can
     driver: Option<Driver>,
-    /// What it started with, to report if it's ours and fails
+    /// What it started with, to report if it's Murrine and fails
     started_with: InUse,
     screen: Screen,
     /// The receiver's CPU time when the GPU times were last reported, to report its share of a core
@@ -101,17 +101,17 @@ pub struct WidgetPainter {
 impl WidgetPainter {
     /// Draws into the two key layer `buffers` at `rect`; `turned`: the panel is mounted upside down, so
     /// the widgets are drawn turned a half turn (`rect` is already where that puts them). ARM's driver
-    /// takes over if `started_with` is ours and it can't start, or fails later.
+    /// takes over if `started_with` is Murrine and it can't start, or fails later.
     pub fn new(buffers: [(OwnedFd, BufferLayout); 2], rect: Rect, turned: bool, started_with: InUse) -> Result<Self> {
         let ours = match started_with.driver() {
             GpuDriver::Arms => None,
-            GpuDriver::Ours => {
-                let opened = MaliDisplay::open(buffers.each_ref().map(|(dma_buf, layout)| (dma_buf.as_fd(), *layout)), rect);
+            GpuDriver::Murrine => {
+                let opened = MurrineDisplay::open(buffers.each_ref().map(|(dma_buf, layout)| (dma_buf.as_fd(), *layout)), rect);
                 opened.inspect_err(|e| started_with.failed(&format!("it can't start drawing the widgets: {e:#}"))).ok()
             }
         };
         let driver = match ours {
-            Some(ours) => Driver::Ours(ours),
+            Some(ours) => Driver::Murrine(ours),
             None => Driver::Gl(GlDisplay::open(&buffers)?),
         };
         let screen = Screen::new((rect.w, rect.h));
@@ -121,7 +121,7 @@ impl WidgetPainter {
     pub fn driver(&self) -> &'static str {
         match &self.driver {
             Some(Driver::Gl(_)) => "ARM's driver",
-            Some(Driver::Ours(_)) => "our own driver",
+            Some(Driver::Murrine(_)) => "Murrine",
             None => "no driver",
         }
     }
@@ -147,9 +147,9 @@ impl WidgetPainter {
         }
         let unused = self.screen.take_unused();
         let (done, drawn) = match self.driver.take().context("no driver can draw the widgets")? {
-            Driver::Ours(ours) => match redraw_ours(ours, index, &self.screen.scenes(), &stale, &unused, self.turned, fenced) {
+            Driver::Murrine(ours) => match redraw_murrine(ours, index, &self.screen.scenes(), &stale, &unused, self.turned, fenced) {
                 Ok((ours, done)) => {
-                    self.driver = Some(Driver::Ours(ours));
+                    self.driver = Some(Driver::Murrine(ours));
                     (done, started.elapsed())
                 }
                 Err(e) => {
@@ -217,16 +217,16 @@ impl WidgetPainter {
     }
 }
 
-/// Gives our driver back only if it worked.
-fn redraw_ours(
-    ours: &'static mut MaliDisplay,
+/// Gives Murrine back only if it worked.
+fn redraw_murrine(
+    ours: &'static mut MurrineDisplay,
     index: usize,
     scenes: &[Scene],
     stale: &[Rect],
     unused: &[u64],
     turned: bool,
     fenced: bool,
-) -> Result<(&'static mut MaliDisplay, Done)> {
+) -> Result<(&'static mut MurrineDisplay, Done)> {
     let (ours, fence) = ours.redraw(index, scenes, stale, unused, turned)?;
     if fenced {
         return Ok((ours, Done::After(fence.into())));

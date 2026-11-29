@@ -1,6 +1,6 @@
 # glassdeck-shaderc
 
-Compiles our own fixed shaders to Mali-G52 r1 (Bifrost v7) machine code for `glassdeck-mali`, with Mesa 26.3.1's compiler. Developer-only: Mesa runs in Docker, and the output is committed. **`triangle`, `textured` and `widgets` all draw correctly on the keyboard.**
+Compiles our own fixed shaders to Mali-G52 r1 (Bifrost v7) machine code for `murrine`, with Mesa 26.3.1's compiler. Developer-only: Mesa runs in Docker, and the output is committed. **`triangle`, `textured` and `widgets` all draw correctly on the keyboard.**
 
 ```sh
 sh native/glassdeck-shaderc/run.sh          # shaders/*.slang -> compiled/
@@ -34,7 +34,7 @@ The compiler gets `arch = 7` and the model `pan_get_model()` finds for the raw G
 
 ## The Windows build
 
-`silo build glassdeck-shaderc`, run in `native/`, makes a Windows program that only needs DLLs Windows 10 and 11 include. It's the same Mesa, options and tool as the Docker build, plus one patch. `crates/glassdeck-slang` runs it to pack canvases for the keyboard, without Docker. `glassdeck-gpu --driver mali` uses that code.
+`silo build glassdeck-shaderc`, run in `native/`, makes a Windows program that only needs DLLs Windows 10 and 11 include. It's the same Mesa, options and tool as the Docker build, plus one patch. `crates/glassdeck-slang` runs it to pack canvases for the keyboard, without Docker. `glassdeck-gpu --driver murrine` uses that code.
 
 It's built with `llvm-mingw`'s Clang, and needs `-mno-ms-bitfields`. Mesa relies on GCC's struct packing, and Clang can't use that when it targets MSVC. Don't turn off the size checks that fail there: the GPU code could be wrong.
 
@@ -74,7 +74,7 @@ Neither of these is meant to change what's calculated:
 
 They can't catch every hang. After changing Mesa or a patch, also check that each shader in `compiled/` has as many jumps to earlier clauses as before. Comparing two builds with the same patch won't show a bug they share.
 
-With the fix, `glassdeck-mali-test --widgets` passed all 47 checks on the keyboard, including the path scene that hung, with no new GPU faults. None of the canvases' functions has a jump back, so none has a loop.
+With the fix, `murrine-test --widgets` passed all 47 checks on the keyboard, including the path scene that hung, with no new GPU faults. None of the canvases' functions has a jump back, so none has a loop.
 
 With both patches, the full test passes and fails the same checks as before, and all 120 of its canvas comparison lines are exactly the same. The benchmark's medians, from one run with each compiler, in ms:
 
@@ -111,7 +111,7 @@ The widget samples are rough. Chrome-silk's median frame went from 30.9 ms to 29
 
 Mesa works out `sqrt(x)` as `1 / (1 / sqrt(x))`, which takes two special instructions. We tried `x * (1 / sqrt(x))`, with `FMA_RSCALE.left` for the multiply. For the 128,585 normal numbers in report 44, the totals were exactly the same as ARM's: 91,743 exact, 36,827 one float out and 15 further, and the same three worst results. Zero, infinity, negative numbers and NaN were right too. **But negative subnormals gave infinity.** All 506 positive ones were more than one float out too. The report doesn't show them, but the same maths would give infinity. `FRSQ` seems to treat a subnormal as 0, and the multiply doesn't. Mesa's way gives 0 for both, and ARM's gives the right answer for positive ones.
 
-So we don't use it. It took the probe of 32 square roots from 5.08 to 3.14 million core cycles, but chrome-silk and rain-on-glass didn't get faster, and warp-field only by about 3%. ARM may scale `x` first, with `FREXPM` and `FREXPE`. We haven't tried that. `glassdeck-mali-test --exact` checks square roots.
+So we don't use it. It took the probe of 32 square roots from 5.08 to 3.14 million core cycles, but chrome-silk and rain-on-glass didn't get faster, and warp-field only by about 3%. ARM may scale `x` first, with `FREXPM` and `FREXPE`. We haven't tried that. `murrine-test --exact` checks square roots.
 
 #### Code that's too long runs slower
 
@@ -169,25 +169,25 @@ The disassembly is written first, then checked for a jump to its own clause. The
 ## Canvases
 
 ```sh
-sh native/glassdeck-shaderc/canvases.sh                # canvases/ -> target/canvas-mali, and each function's stack
-sh native/glassdeck-shaderc/canvases.sh --test-data    # also packs them for the keyboard and draws them with GL, for glassdeck-mali-test
+sh native/glassdeck-shaderc/canvases.sh                # canvases/ -> target/canvas-murrine, and each function's stack
+sh native/glassdeck-shaderc/canvases.sh --test-data    # also packs them for the keyboard and draws them with GL, for murrine-test
 ```
 
-It needs the image `run.sh` builds. `glassdeck_slang::mali` writes each function's glue and compiles it to SPIR-V. All 18 functions in the repo's 12 canvases (each pass, and each canvas's last function) compile, with no changes to the canvases.
+It needs the image `run.sh` builds. `glassdeck_slang::murrine` writes each function's glue and compiles it to SPIR-V. All 18 functions in the repo's 12 canvases (each pass, and each canvas's last function) compile, with no changes to the canvases.
 
 - **Root:** 40 bytes for every function: a pointer to the inputs, `time`, `delta`, `index`, then the width and height of the image it draws into, the panel's width and height, and `turned`. If that's 1, the glue turns the picture a half turn for an upside-down panel, so it doesn't need a pass of its own. `ddx` and `ddy` then have the opposite sign, unlike with GL, which turns the finished picture. `frame` is a static variable the glue fills in from it.
 - **Inputs:** 32-bit words in order with no gaps, as `InputKind::words` counts them. The glue declares them as single words and arrays of words, so Slang's layout can't add gaps. It converts them, so `half` inputs never come from memory.
-- **Changing the root or inputs:** also change `MALI_VERSION`, so packages made before then use GL.
+- **Changing the root or inputs:** also change `MURRINE_VERSION`, so packages made before then use GL.
 - **Targets:** each one's place in the texture table is its place in the shader, even if a function only reads a later one.
 - **Input arrays:** Slang copies the whole inputs for each function they're passed to. Mesa keeps a copy that's indexed in a loop on the stack, so every pixel writes it all there before it does anything else, even if it then returns early. `read_copies_in_place` reads the original instead, with the index limited to the array's length:
   - It only does this if each element is written once, all in one block, from the same element of one array in memory, and that block comes before every read.
   - That's safe because shaders can't write memory, and the tool refuses any that do.
   - Mesa's own `nir_opt_find_array_copies` doesn't work through pointers.
   - It doesn't work for `half` input arrays, as they're converted, so **use `float` arrays in `[Inputs]`**.
-- **Stack:** with that, none of the 18 functions needs one. Before, tesseract's `draw` needed 192 bytes and audio-spectrum's `spectrum` 96, the sizes of their input arrays. `glassdeck-mali` gives each thread a power of two, at least what it needs, up to 4096 bytes. With a stack, both matched GL on a PC to within 2 levels on the keyboard, and nothing wrote to the guard pages. Without one, all 12 canvases' comparisons with the PC's and ARM's pictures are exactly the same as before, off-screen on the keyboard. It hasn't run on the live display yet.
+- **Stack:** with that, none of the 18 functions needs one. Before, tesseract's `draw` needed 192 bytes and audio-spectrum's `spectrum` 96, the sizes of their input arrays. `murrine` gives each thread a power of two, at least what it needs, up to 4096 bytes. With a stack, both matched GL on a PC to within 2 levels on the keyboard, and nothing wrote to the guard pages. Without one, all 12 canvases' comparisons with the PC's and ARM's pictures are exactly the same as before, off-screen on the keyboard. It hasn't run on the live display yet.
 - **Speed:** on the live display, the code before that change drew lava-lamp at 30 fps (12 ms a frame), aurora at 26 to 27 fps (33 ms) and **tesseract at 3.4 to 4 fps (about 265 ms)**. With that change, tesseract got 6.5 to 8 fps (about 137 ms).
 
-**On the keyboard**, all 12 run off-screen with our driver, at 960x540 with the same inputs as GL. The test needs every channel to be within 4 levels of GL's on a PC (an NVIDIA card). **10 pass, all within 2 levels, and 2 fail.** In those 10, ARM's GL driver, given the same inputs on the same GPU, is also within 2 of both. ARM's driver would fail the same 2.
+**On the keyboard**, all 12 run off-screen with Murrine, at 960x540 with the same inputs as GL. The test needs every channel to be within 4 levels of GL's on a PC (an NVIDIA card). **10 pass, all within 2 levels, and 2 fail.** In those 10, ARM's GL driver, given the same inputs on the same GPU, is also within 2 of both. ARM's driver would fail the same 2.
 
 These are pixels more than 4 levels out. An odd one out differs from two pictures that agree; unclear pixels have none.
 
@@ -205,10 +205,10 @@ These are pixels more than 4 levels out. An odd one out differs from two picture
 - **If it would read a texture, there's no pilot**, as a pilot isn't given any. Mesa can move a read there when its position is the same for the whole draw. Its info doesn't count textures from SPIR-V, so `split_pilot` looks for the reads itself. `cargo test -p glassdeck-slang -- --ignored` checks this with the compiler in `target/native`.
 - It becomes a compute shader, `.pilot.bin`, with no stack, textures or barriers. Its push uniforms are the root, then a pointer to where its results go. It's the only shader that can write memory.
 - Its results go in the draw's push uniforms, after the root and viewport, so the fragment shader reads them as uniforms. All three share 512 bytes.
-- `glassdeck-mali` runs it as one thread, in an atom of its own that the drawing jobs wait for. The JSON's `pilot` describes it, and a program is refused if its layout isn't the one the fragment shader reads.
+- `murrine` runs it as one thread, in an atom of its own that the drawing jobs wait for. The JSON's `pilot` describes it, and a program is refused if its layout isn't the one the fragment shader reads.
 - Without `--pilot`, the output is exactly the same, so our own shaders don't change.
 
-**Reading inputs:** `--aligned-pointers`, which only canvases use, promises that every pointer in the root is aligned to 64 bytes. `glassdeck-mali`'s `Frame` has always done that, and `mali_canvas.rs` checks it. **Don't lower `Frame`'s alignment.** Two things change, after the pilot has been split off:
+**Reading inputs:** `--aligned-pointers`, which only canvases use, promises that every pointer in the root is aligned to 64 bytes. `murrine`'s `Frame` has always done that, and `murrine_canvas.rs` checks it. **Don't lower `Frame`'s alignment.** Two things change, after the pilot has been split off:
 
 - **Loads can move later.** Slang copies a canvas's inputs when its function starts, and Mesa's `nir_opt_sink` can move `load_global` but not `load_global_constant`. So the 22 words of tesseract's that don't fit in push uniforms were read before its early return, by every pixel. They're now `load_global`, marked as memory that doesn't change.
 - **Loads can be wider.** Each load works out its own 64-bit address, which takes 3 more instructions. Bifrost's loads must be aligned to their width, and Mesa only knew about 4 bytes. Now it can read up to 4 words at once.
@@ -225,7 +225,7 @@ Flow's and gradient's core cycles barely changed. Gradient's median frame went f
 
 To check it on the PC, a script followed every route through the 14 stages that changed. It split each load into the words it reads, and checked each address's carries and alignment. Each route calculates the same things as before, and only reads words that were read before. It caught 5,567 of 5,600 operands we broke on purpose, and the other 33 only changed half of a pair that isn't used. Without the option, the output is exactly the same.
 
-**Speed against ARM's driver:** `glassdeck-mali-test --bench` takes turns drawing the same frames with both, off-screen, upright, at each canvas's own size. These are the medians of 9 frames, one run before pilots and one after, with a still image on the live display and our driver drawing the widgets. The times include the canvas's script. Differences of about 1 ms or less could be noise.
+**Speed against ARM's driver:** `murrine-test --bench` takes turns drawing the same frames with both, off-screen, upright, at each canvas's own size. These are the medians of 9 frames, one run before pilots and one after, with a still image on the live display and Murrine drawing the widgets. The times include the canvas's script. Differences of about 1 ms or less could be noise.
 
 | Canvas | Ours before | Ours with pilots | ARM's, in the run with pilots |
 |---|---|---|---|
@@ -254,7 +254,7 @@ In sky-now, 76 pixels only differed in ours. Mesa had turned a multiply and an a
 
 ## The widget shader
 
-On the keyboard, `widgets` draws all 8 of `glassdeck-gpu`'s widget scenes, with no channel more than 2 levels from the pictures the GL painter drew on a PC. With `MaliPainter`, it also draws the real widgets and groups in `glassdeck-gpu`'s captures that closely. On the live display, the parts that stay the same in screenshots of ours and the GL painter's, both on the keyboard, are also within 2 levels. How fast it runs on the GPU hasn't been measured.
+On the keyboard, `widgets` draws all 8 of `glassdeck-gpu`'s widget scenes, with no channel more than 2 levels from the pictures the GL painter drew on a PC. With `MurrinePainter`, it also draws the real widgets and groups in `glassdeck-gpu`'s captures that closely. On the live display, the parts that stay the same in screenshots of ours and the GL painter's, both on the keyboard, are also within 2 levels. How fast it runs on the GPU hasn't been measured.
 
 On the PC, `glassdeck-gpu`'s tests run its maths, `widget_shading.slang`, in desktop GL, and compare it with the GL painter. They don't run `widgets.slang` itself, so they don't check its pointers, texture table, flat varying or anything Mesa does.
 
@@ -348,7 +348,7 @@ How sure we are of each part:
 - **[ours]**: our choice, made by this tool.
 - **[inferred]**: not shown by any of those.
 
-`glassdeck-mali` follows this to draw `triangle`, `textured` and `widgets` on the keyboard, with every pixel checked. That doesn't test anything those three don't use.
+`murrine` follows this to draw `triangle`, `textured` and `widgets` on the keyboard, with every pixel checked. That doesn't test anything those three don't use.
 
 ### Push uniforms
 
@@ -445,7 +445,7 @@ On the keyboard, 960 neighbouring quads in one draw each picked one of three tex
 
 Both are from the keyboard:
 
-- **Coherency:** `glassdeck-mali` allocates memory with `BASE_MEM_COHERENT_LOCAL`. Without it, the same draw had no faults and wrote the right positions, but the tiler dropped its triangle.
+- **Coherency:** `murrine` allocates memory with `BASE_MEM_COHERENT_LOCAL`. Without it, the same draw had no faults and wrote the right positions, but the tiler dropped its triangle.
 - **Tiler heap:** its end, `top`, must be a valid GPU address too. Our GPU has 35-bit addresses, and a heap ending at 2^35 faulted with `DATA_INVALID_FAULT`.
 
 Code is in memory allocated with `BASE_MEM_PROT_GPU_EX`, which the GPU can't write. We haven't tried it without that flag.

@@ -249,7 +249,7 @@ fn serve(
             },
             ToCompositor::DriverFailed { why } => match driver {
                 Some(driver) => driver.failed(&format!("{label}: {why}")),
-                None => bail!("{label} said our own GPU driver failed, but it can't use it"),
+                None => bail!("{label} said Murrine failed, but it can't use it"),
             },
         }
     }

@@ -274,7 +274,7 @@ pub fn check_canvas(root: &Path, id: &str, native: &Path) -> Result<CanvasCheck,
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExportFor {
     Sharing,
-    /// With code for our own driver, if it's a canvas
+    /// With code for Murrine, if it's a canvas
     Keyboard,
 }
 

@@ -251,7 +251,7 @@ impl Director {
 }
 
 /// Whether a canvas or image that stopped by itself should start again, with ARM's driver. If it
-/// crashed with ours, this records that. An error of its own, such as its script's, would only repeat.
+/// crashed with Murrine, this records that. An error of its own, such as its script's, would only repeat.
 fn should_start_again(report: &Stopped) -> bool {
     if let Some(Crashed(how)) = report.error.downcast_ref() {
         report.drawn_with.failed(how);
@@ -298,18 +298,18 @@ mod tests {
         let _ = fs::remove_dir_all(&folder);
         let choose = |name: &str| {
             let files = Files { record: folder.join(name), log: folder.join("log"), diagnostics: String::new };
-            DriverChoice::ours_unless_it_failed("a".into(), files).unwrap()
+            DriverChoice::murrine_unless_it_failed("a".into(), files).unwrap()
         };
 
         let choice = choose("script");
         assert!(!should_start_again(&stopped(&choice, anyhow!("its script failed"))));
-        assert_eq!(choice.now(), GpuDriver::Ours, "a canvas's own error isn't our driver's failure");
+        assert_eq!(choice.now(), GpuDriver::Murrine, "a canvas's own error isn't Murrine's failure");
 
         let choice = choose("crash");
         let (crashed, other) = (stopped(&choice, crash()), stopped(&choice, anyhow!("ARM's driver couldn't take over")));
         assert!(should_start_again(&crashed));
         assert_eq!(choice.now(), GpuDriver::Arms);
-        assert!(should_start_again(&other), "our driver had failed while it was using it");
+        assert!(should_start_again(&other), "Murrine had failed while it was using it");
         assert!(!should_start_again(&stopped(&choice, crash())), "there's nothing after ARM's");
         assert!(!should_start_again(&stopped(&DriverChoice::arms(), crash())));
         fs::remove_dir_all(&folder).unwrap();

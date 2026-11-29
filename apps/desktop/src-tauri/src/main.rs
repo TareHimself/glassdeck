@@ -222,7 +222,7 @@ fn outbox() -> Result<PathBuf, LibraryError> {
 #[derive(Clone, Debug, Serialize, Type)]
 struct Applied {
     theme: ThemeApplied,
-    /// Why the keyboard can only draw the background with GL, if it's a canvas our own driver can't
+    /// Why the keyboard can only draw the background with GL, if it's a canvas Murrine can't
     gl_only: Option<String>,
 }
 

@@ -26,7 +26,7 @@ fn rotation_arg(registrar: &Registrar) -> String {
 fn driver_arg(driver: &InUse) -> String {
     let driver = match driver.driver() {
         GpuDriver::Arms => "gl",
-        GpuDriver::Ours => "mali",
+        GpuDriver::Murrine => "murrine",
     };
     format!("--driver={driver}")
 }

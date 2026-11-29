@@ -46,20 +46,20 @@ pub fn exit_now(status: i32) -> ! {
     unsafe { _exit(status) }
 }
 
-pub const DEFAULT_GPU_DRIVER: GpuDriver = GpuDriver::Ours;
+pub const DEFAULT_GPU_DRIVER: GpuDriver = GpuDriver::Murrine;
 
-/// Restarting the keyboard clears /run, so it uses our driver again.
+/// Restarting the keyboard clears /run, so it uses Murrine again.
 const DRIVER_RECORD: &str = "/run/glassdeck-gpu-driver.json";
 /// Where the launcher adds crashes too. It isn't an option, as a launcher from before an update stays
 /// running until the keyboard restarts.
 const DRIVER_LOG: &str = "/home/root/glassdeck/gpu-driver.log";
 const KERNEL_LINES: usize = 40;
 
-/// `wanted`, unless it's ours and it has failed since the keyboard started. Must come before our driver is used.
+/// `wanted`, unless it's Murrine and it has failed since the keyboard started. Must come before Murrine is used.
 pub fn gpu_driver(wanted: GpuDriver) -> Result<Arc<DriverChoice>> {
     Ok(match wanted {
         GpuDriver::Arms => DriverChoice::arms(),
-        GpuDriver::Ours => our_driver().unwrap_or_else(|e| {
+        GpuDriver::Murrine => murrine().unwrap_or_else(|e| {
             // Without a record, a crash could repeat each time the receiver restarts.
             eprintln!("error: using ARM's GPU driver, as we can't keep track of whether our own fails: {e:#}");
             DriverChoice::arms()
@@ -67,9 +67,9 @@ pub fn gpu_driver(wanted: GpuDriver) -> Result<Arc<DriverChoice>> {
     })
 }
 
-fn our_driver() -> Result<Arc<DriverChoice>> {
+fn murrine() -> Result<Arc<DriverChoice>> {
     let files = Files { record: DRIVER_RECORD.into(), log: DRIVER_LOG.into(), diagnostics };
-    DriverChoice::ours_unless_it_failed(update::running_build()?, files)
+    DriverChoice::murrine_unless_it_failed(update::running_build()?, files)
 }
 
 fn diagnostics() -> String {

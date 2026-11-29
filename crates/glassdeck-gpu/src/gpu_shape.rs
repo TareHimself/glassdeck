@@ -1,4 +1,4 @@
-//! What the widget painter gives the widget shader on our own driver. It's laid out as in
+//! What the widget painter gives the widget shader on Murrine. It's laid out as in
 //! `native/glassdeck-shaderc/shaders/shared/widget_shape.slang`, which also says what each field is.
 
 #[repr(u32)]

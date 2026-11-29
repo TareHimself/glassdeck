@@ -1,4 +1,4 @@
-//! Scenes for checking our own driver against this painter: what its shader is given, and the picture
+//! Scenes for checking Murrine against this painter: what its shader is given, and the picture
 //! this painter draws. `testdata/widgets` holds them, in the format README.md describes. Here they're
 //! also drawn with the same shader maths, as desktop GL.
 
@@ -276,7 +276,7 @@ fn export(scene: &Scene) -> Files {
     files(&plan, scene.atlas, &reference)
 }
 
-/// Draws a scene from its files, with the same maths as our own driver's shader, in desktop GL.
+/// Draws a scene from its files, with the same maths as Murrine's shader, in desktop GL.
 pub(super) fn drawn_by_the_slang_shader(files: &Files) -> Vec<u8> {
     let area = files.area();
     let offscreen = Offscreen::new(area).unwrap();

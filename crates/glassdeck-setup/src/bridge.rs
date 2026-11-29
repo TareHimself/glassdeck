@@ -42,7 +42,7 @@ const GET_FREE_SPACE: u8 = 104;
 
 const HOME: &str = "/home/root";
 pub const PROBE_REPORT: &str = "glassdeck-probe.txt";
-pub const MALI_TEST_REPORT: &str = "glassdeck-mali-test.txt";
+pub const MURRINE_TEST_REPORT: &str = "murrine-test.txt";
 /// What glassdeck-receiver's `screenshot::PICTURE` is called
 pub const SCREENSHOT: &str = "glassdeck-screenshot.png";
 const BACKUP_DIR: &str = "/home/root/glassdeck-backup";
@@ -410,7 +410,7 @@ pub fn install(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> Result<
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Report {
     Probe,
-    MaliTest,
+    MurrineTest,
     /// The receiver's picture of its widgets and key labels
     Screenshot,
 }
@@ -419,7 +419,7 @@ impl Report {
     fn file(self) -> &'static str {
         match self {
             Self::Probe => PROBE_REPORT,
-            Self::MaliTest => MALI_TEST_REPORT,
+            Self::MurrineTest => MURRINE_TEST_REPORT,
             Self::Screenshot => SCREENSHOT,
         }
     }
@@ -822,13 +822,13 @@ pub mod tests {
 
     #[test]
     fn a_package_whose_upload_would_stall_the_bridge_is_never_sent() {
-        let path = "/home/root/glassdeck-mali-test.ipk\0".len();
+        let path = "/home/root/murrine-test.ipk\0".len();
         assert!(stalls_upload(path + 245_176));
         assert!(!stalls_upload(path + 245_706));
 
         let mut bytes = ipk();
         bytes.resize(245_176, 0);
-        let package = Package::new("glassdeck-mali-test.ipk".into(), bytes).unwrap();
+        let package = Package::new("murrine-test.ipk".into(), bytes).unwrap();
         let mut bridge = FakeBridge::default();
         assert!(install(&mut bridge, &package, &mut |_| {}).is_err());
         assert!(bridge.sent.is_empty());

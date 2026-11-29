@@ -29,7 +29,7 @@ Each pass draws into its target, then the canvas draws the screen, reading the t
 
 ```sh
 glassdeck-gpu --compositor-fd <fd> [--canvas bg.deck | --image bg.deck]   # keyboard, as the receiver starts it
-# On the keyboard, --driver mali draws a canvas or image with our own driver
+# On the keyboard, --driver murrine draws a canvas or image with Murrine
 glassdeck-gpu --bench <frames> [--canvas bg.deck]                        # keyboard, no receiver: frame costs
 glassdeck-gpu --snapshot out.rgba [--canvas bg.deck | --image bg.deck]   # one frame at 10 s as raw RGBA
 ```
@@ -40,19 +40,19 @@ On Windows only `--snapshot` works, through the same shaders and script, so host
 
 - `CanvasState` has a canvas's script, clock and inputs, and works out which frames need drawing. It reads each GL shader's text for uses of the clock. If it isn't sure, it counts as using it, so a frame that changed is never skipped.
 - `GlCanvas` draws with GL: ARM's driver on the keyboard, or WGL on the PC. `CanvasProgram` is a `CanvasState` and a `GlCanvas`.
-- `MaliCanvas` draws with our own driver, from the package's `mali/` code. Each frame's passes are one submission, turned as they're drawn, and it waits for them to finish.
-- `LiveCanvas`, which `glassdeck-gpu` uses on the keyboard, draws with ARM's driver unless `--driver mali` asks for ours. ARM's also draws if the package has no code, or ours can't use it or start. If ours fails, ARM's draws that frame and every later one, with the same script, clock and inputs. A canvas with feedback starts its history again. If the whole process crashes, the receiver starts the canvas again with ARM's driver.
-- `live::draw_image` draws an image background once, with ours if `--driver mali` asks for it, and ARM's if not or if ours fails. Ours turns it in the same pass, so it doesn't need a second one as GL does. It frees its GPU memory once the GPU has finished. After an error, the GPU may still be using that memory, so it's kept until the process exits.
+- `MurrineCanvas` draws with Murrine, from the package's `murrine/` code. Each frame's passes are one submission, turned as they're drawn, and it waits for them to finish.
+- `LiveCanvas`, which `glassdeck-gpu` uses on the keyboard, draws with ARM's driver unless `--driver murrine` is given. ARM's also draws if the package has no code, or Murrine can't use it or start. If ours fails, ARM's draws that frame and every later one, with the same script, clock and inputs. A canvas with feedback starts its history again. If the whole process crashes, the receiver starts the canvas again with ARM's driver.
+- `live::draw_image` draws an image background once, with Murrine if `--driver murrine` is given, and ARM's if not or if Murrine fails. Murrine turns it in the same pass, so it doesn't need a second one as GL does. It frees its GPU memory once the GPU has finished. After an error, the GPU may still be using that memory, so it's kept until the process exits.
 
 `glassdeck-gpu` always opens GL, for its display buffers and so ARM's driver can take over.
 
-`glassdeck-mali-test` checks these off-screen on the keyboard:
+`murrine-test` checks these off-screen on the keyboard:
 
-- **Pictures:** `MaliCanvas` draws all 12 canvases from their packages. Each comparison with the PC's and ARM's pictures is the same as before. Turned, each one's last frame is exactly the same picture. As before, chrome-silk and liquid-metal are over the limit.
-- **Taking over:** `--takeover` makes our driver fail without a GPU fault, for gradient, tesseract and rain-on-glass, both ways up. From then on, every pixel is the same as if ARM's driver had drawn from the start. ARM's also draws a package with no GPU code. These checks made the live video skip frames, as they share the GPU.
+- **Pictures:** `MurrineCanvas` draws all 12 canvases from their packages. Each comparison with the PC's and ARM's pictures is the same as before. Turned, each one's last frame is exactly the same picture. As before, chrome-silk and liquid-metal are over the limit.
+- **Taking over:** `--takeover` makes Murrine fail without a GPU fault, for gradient, tesseract and rain-on-glass, both ways up. From then on, every pixel is the same as if ARM's driver had drawn from the start. ARM's also draws a package with no GPU code. These checks made the live video skip frames, as they share the GPU.
 - **Images:** `--images` draws two generated pictures, one with rows that need padding, both ways up. Ours, ARM's and the picture itself must all be within 1 level, and every pixel was exactly the same. It hasn't run on the live display yet, and ARM's taking over an image from ours hasn't been tested.
 
-On the keyboard, the receiver uses our driver by default, until it fails: see `gpu_driver` in [its README](../glassdeck-receiver/README.md#what-it-does). An image background has been drawn that way on the live display. In earlier one-time trials, it drew lava-lamp, aurora and tesseract with no errors. Tesseract only got 3.4 to 4 fps: see [glassdeck-shaderc's README](../../native/glassdeck-shaderc/README.md#canvases).
+On the keyboard, the receiver uses Murrine by default, until it fails: see `gpu_driver` in [its README](../glassdeck-receiver/README.md#what-it-does). An image background has been drawn that way on the live display. In earlier one-time trials, it drew lava-lamp, aurora and tesseract with no errors. Tesseract only got 3.4 to 4 fps: see [glassdeck-shaderc's README](../../native/glassdeck-shaderc/README.md#canvases).
 
 ## Platform
 
@@ -68,11 +68,11 @@ On the keyboard, the receiver uses our driver by default, until it fails: see `g
 glassdeck pack canvases/gradient --for-keyboard --out crates/glassdeck-gpu/builtin/gradient.deck
 ```
 
-The test doesn't notice a new `glassdeck-shaderc` or `MALI_VERSION`, so repack after changing either.
+The test doesn't notice a new `glassdeck-shaderc` or `MURRINE_VERSION`, so repack after changing either.
 
 ### Widget scenes
 
-`testdata/widgets` holds scenes for checking our own driver: what its shader (`native/glassdeck-shaderc/shaders/widgets.slang`) is given, and the picture the GL painter draws. Between them they cover every kind of shape. On Windows, the tests:
+`testdata/widgets` holds scenes for checking Murrine: what its shader (`native/glassdeck-shaderc/shaders/widgets.slang`) is given, and the picture the GL painter draws. Between them they cover every kind of shape. On Windows, the tests:
 
 - check the files are up to date, except each reference's pixels, which can differ a little between GPUs
 - draw each scene from its files with the Slang shader's maths in desktop GL, and allow 1 level of difference in each channel
@@ -109,7 +109,7 @@ Passes blend premultiplied colours: `source + destination * (1 - source alpha)`.
 
 ### Captured widgets
 
-`testdata/captures` holds shapes to draw with both painters, and the GL painter's picture of them. Six are what the widgets in `modules/` drew with made-up data. `groups` and `turned` have group layers, and `wide` has a picture too big for the atlas. On Windows, the tests draw them with the GL painter, and with `Planner` and the Slang shader's maths in desktop GL. `glassdeck-mali-test` draws them on the keyboard with `MaliPainter`.
+`testdata/captures` holds shapes to draw with both painters, and the GL painter's picture of them. Six are what the widgets in `modules/` drew with made-up data. `groups` and `turned` have group layers, and `wide` has a picture too big for the atlas. On Windows, the tests draw them with the GL painter, and with `Planner` and the Slang shader's maths in desktop GL. `murrine-test` draws them on the keyboard with `MurrinePainter`.
 
 To capture them again on Windows:
 
@@ -129,13 +129,13 @@ cargo test -p glassdeck-gpu --lib write_the_stack -- --ignored
 
 ### Redrawing what changes
 
-`Screen` keeps each widget on its own layer, and they can overlap. It also keeps which parts of each display buffer are out of date. Both painters redraw just those, and `ShapePainter::redraw` does it with GL. For our own driver, `Planner` plans a pass for each of those parts. The pass clears it, then draws every widget that touches it, from the bottom layer to the top. The GPU doesn't write anything outside a pass's area, so the old pixels there never have to be loaded.
+`Screen` keeps each widget on its own layer, and they can overlap. It also keeps which parts of each display buffer are out of date. Both painters redraw just those, and `ShapePainter::redraw` does it with GL. For Murrine, `Planner` plans a pass for each of those parts. The pass clears it, then draws every widget that touches it, from the bottom layer to the top. The GPU doesn't write anything outside a pass's area, so the old pixels there never have to be loaded.
 
 - On the PC, the tests make random changes with overlapping widgets, and check that each buffer matches a full redraw after every update, even when it missed some.
-- On the keyboard, `glassdeck-mali-test` does the same with changes to the captures, and the pixels have to match exactly.
+- On the keyboard, `murrine-test` does the same with changes to the captures, and the pixels have to match exactly.
 
 ### Drawing for the display
 
-`MaliDisplay` draws into the receiver's two key layer buffers with our own driver. It imports them as dma-bufs, and draws the widget area in part of each, in the display's byte order. `redraw` checks that every job of the last one worked before it starts, and only gives the display back if nothing failed. Its memory is never freed, since the GPU could still be using it.
+`MurrineDisplay` draws into the receiver's two key layer buffers with Murrine. It imports them as dma-bufs, and draws the widget area in part of each, in the display's byte order. `redraw` checks that every job of the last one worked before it starts, and only gives the display back if nothing failed. Its memory is never freed, since the GPU could still be using it.
 
-On the keyboard, `glassdeck-mali-test` draws with it into two 1920x1080 dma-bufs of its own. It makes 60 partial redraws, then undoes the changes, and compares both with the GL painter's picture. It never uses the display's buffers, and says it was skipped if it can't allocate any. Failing after it has started hasn't been tested, as that takes a GPU fault.
+On the keyboard, `murrine-test` draws with it into two 1920x1080 dma-bufs of its own. It makes 60 partial redraws, then undoes the changes, and compares both with the GL painter's picture. It never uses the display's buffers, and says it was skipped if it can't allocate any. Failing after it has started hasn't been tested, as that takes a GPU fault.

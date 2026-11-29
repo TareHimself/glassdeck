@@ -140,7 +140,7 @@ mod tests {
         u32::from_le_bytes([*r, *g, *b, *a])
     }
 
-    /// Replaces `rects` as our driver does. A pixel depends on everything below it, and on the order.
+    /// Replaces `rects` as Murrine does. A pixel depends on everything below it, and on the order.
     fn draw(screen: &Screen, rects: &[Rect], picture: &mut [u32]) {
         for rect in rects {
             let mut fill = |area: Rect, colour: &dyn Fn(u32) -> u32| {

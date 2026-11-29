@@ -28,7 +28,7 @@ A canvas `.deck` holds what `glassdeck pack` produced, so the keyboard runs it w
 
 - `details` (`Canvas`): `api`, `scale`, `frame_rate`, the `[Inputs]` fields (`InputField`, `InputKind`), `targets` (`RenderTarget`: name, scale, `TargetFormat`, feedback) and `passes` (`Pass`: the target it writes). At most `MAX_PASSES` and `MAX_TARGETS`, 4 each.
 - `shader.essl`, one `pass{n}.essl` per pass (`pass_shader(n)`), plus optional `keyboard.luau`, `options.luau`, `host.luau`, `bridge.luau`.
-- `mali/` (`MaliCode`), only in a package made for the keyboard: code for our own Mali driver. `info.json` has its version (`MALI_VERSION`) and how many functions there are. Each has `{n}.json`, `{n}.vert.bin` and `{n}.frag.bin`, and `{n}.pilot.bin` if its JSON has a `pilot`, passes first. It's kept out of the manifest, as receivers refuse canvas details they don't know, but ignore extra entries. `MaliCode::read` refuses another version or missing parts. `Program::parse` in glassdeck-mali checks the GPU. `glassdeck-gpu --driver mali` reads it.
+- `murrine/` (`MurrineCode`), only in a package made for the keyboard: code for Murrine. `info.json` has its version (`MURRINE_VERSION`) and how many functions there are. Each has `{n}.json`, `{n}.vert.bin` and `{n}.frag.bin`, and `{n}.pilot.bin` if its JSON has a `pilot`, passes first. It's kept out of the manifest, as receivers refuse canvas details they don't know, but ignore extra entries. `MurrineCode::read` refuses another version or missing parts. `Program::parse` in murrine checks the GPU. `glassdeck-gpu --driver murrine` reads it.
 - `CanvasFiles::read`: what the keyboard renderer needs.
 - `canvas_sources` and `source_digest`: detect a stale pack.
 

@@ -10,10 +10,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use glassdeck_mali::program::Program;
-use glassdeck_package::MaliFunction;
+use murrine::program::Program;
+use glassdeck_package::MurrineFunction;
 
-use crate::mali::Function;
+use crate::murrine::Function;
 
 /// The slowest canvas in the repo takes about 50 ms in all.
 const TIME_LIMIT: Duration = Duration::from_secs(10);
@@ -35,7 +35,7 @@ impl Shaderc {
     }
 
     /// Also checks that the driver can run the result.
-    pub fn compile(&self, function: &Function) -> Result<MaliFunction> {
+    pub fn compile(&self, function: &Function) -> Result<MurrineFunction> {
         ensure!(self.program.is_file(), "{} isn't there; build the native modules", self.program.display());
         let scratch = Scratch::new()?;
         let file = |name: &str| scratch.0.join(name);
@@ -59,7 +59,7 @@ impl Shaderc {
             Err(e) => return Err(e).context("reading its pilot"),
         };
         Program::parse_with_pilot(&json, &vertex, &fragment, pilot.as_deref()).context("the driver can't run it")?;
-        Ok(MaliFunction { json, vertex, fragment, pilot })
+        Ok(MurrineFunction { json, vertex, fragment, pilot })
     }
 }
 
@@ -146,7 +146,7 @@ mod tests {
                 }}"
             );
             let shader = crate::Source { name: "canvas", path: "canvas.slang", text: &text };
-            let functions = crate::pack::compile_mali(&slang, shader, false).unwrap();
+            let functions = crate::pack::compile_murrine(&slang, shader, false).unwrap();
             functions.iter().map(|function| shaderc.compile(function).unwrap().pilot.is_some()).collect::<Vec<_>>()
         };
         assert_eq!(pilots("frame.time"), [false, true], "there's enough for a pilot");

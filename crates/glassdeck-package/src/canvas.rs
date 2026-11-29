@@ -78,7 +78,7 @@ pub enum InputKind {
 }
 
 impl InputKind {
-    /// How many 32-bit words it takes, for our own Mali driver, which packs the inputs in order.
+    /// How many 32-bit words it takes, for Murrine, which packs the inputs in order.
     pub fn words(self) -> u32 {
         match self {
             Self::Float { components } => components.into(),

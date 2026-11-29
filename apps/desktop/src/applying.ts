@@ -45,7 +45,7 @@ export function useApplyTheme() {
     if (result.status === "ok") {
       noteApplied(theme.background.package);
       const reason = result.data.gl_only;
-      setProblem(reason === null ? null : `Applied with GL only. It couldn't be compiled for our own driver: ${reason}`);
+      setProblem(reason === null ? null : `Applied with GL only. It couldn't be compiled for Murrine: ${reason}`);
       return true;
     }
     const error = result.error;

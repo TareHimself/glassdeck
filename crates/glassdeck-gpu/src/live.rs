@@ -1,16 +1,16 @@
-//! A canvas or image on the keyboard, drawn with our own driver if it's wanted and can be used, or else with
-//! ARM's, which also takes over if ours fails.
+//! A canvas or image on the keyboard, drawn with Murrine if it's wanted and can be used, or else with
+//! ARM's, which also takes over if Murrine fails.
 
 use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use glassdeck_package::{CanvasFiles, MaliCode, Package};
+use glassdeck_package::{CanvasFiles, MurrineCode, Package};
 
 use crate::gpu::{Gpu, Target};
 use crate::image::{ImageProgram, Picture};
-use crate::mali_canvas::MaliCanvas;
-use crate::mali_image;
+use crate::murrine_canvas::MurrineCanvas;
+use crate::murrine_image;
 use crate::program::GlCanvas;
 use crate::state::CanvasState;
 use crate::turn::Turn;
@@ -18,15 +18,15 @@ use crate::turn::Turn;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wanted {
     Arms,
-    Ours,
+    Murrine,
 }
 
-pub const OURS: &str = "our own driver";
+pub const MURRINE: &str = "Murrine";
 pub const ARMS: &str = "ARM's driver";
 
 enum Driver {
     Arms { canvas: GlCanvas, turn: Option<Turn> },
-    Ours(&'static mut MaliCanvas),
+    Murrine(&'static mut MurrineCanvas),
 }
 
 impl Driver {
@@ -45,7 +45,7 @@ pub struct LiveCanvas {
     turned: bool,
     /// `None` only while it draws, or once no driver can
     driver: Option<Driver>,
-    /// For tests: our driver's next draw fails before it starts.
+    /// For tests: Murrine's next draw fails before it starts.
     failing: bool,
 }
 
@@ -56,12 +56,12 @@ impl LiveCanvas {
         let state = CanvasState::new(&files, None)?;
         let ours = match wanted {
             Wanted::Arms => None,
-            Wanted::Ours => open_ours(package, &files, &targets, turned)
-                .inspect_err(|e| eprintln!("error: our own GPU driver can't draw this canvas, so ARM's does: {e:#}"))
+            Wanted::Murrine => open_murrine(package, &files, &targets, turned)
+                .inspect_err(|e| eprintln!("error: Murrine can't draw this canvas, so ARM's does: {e:#}"))
                 .ok(),
         };
         let driver = match ours {
-            Some(ours) => Driver::Ours(ours),
+            Some(ours) => Driver::Murrine(ours),
             None => Driver::arms(gpu, &files, size, turned)?,
         };
         Ok(Self { state, files, targets, size, turned, driver: Some(driver), failing: false })
@@ -79,27 +79,27 @@ impl LiveCanvas {
     pub fn driver(&self) -> &'static str {
         match &self.driver {
             Some(Driver::Arms { .. }) => ARMS,
-            Some(Driver::Ours(_)) => OURS,
+            Some(Driver::Murrine(_)) => MURRINE,
             None => "no driver",
         }
     }
 
     /// Draws a frame into target `index` if anything changed, and waits for the GPU, so the time returned
-    /// is the frame's real cost. If our driver fails, `failed` runs before ARM's takes over.
+    /// is the frame's real cost. If Murrine fails, `failed` runs before ARM's takes over.
     pub fn draw(&mut self, gpu: &Gpu, index: usize, seconds: f32, failed: impl FnOnce(&anyhow::Error)) -> Result<Option<Duration>> {
         let started = Instant::now();
         let Some(step) = self.state.step(seconds)? else { return Ok(None) };
         let values = self.state.inputs();
         let mut driver = self.driver.take().context("no driver can draw this canvas")?;
-        if let Driver::Ours(ours) = driver {
+        if let Driver::Murrine(ours) = driver {
             let drawn = if self.failing { fail() } else { ours.draw(index, step.clock, values) };
             match drawn {
                 Ok(ours) => {
-                    self.driver = Some(Driver::Ours(ours));
+                    self.driver = Some(Driver::Murrine(ours));
                     return Ok(Some(started.elapsed()));
                 }
                 Err(e) => {
-                    eprintln!("error: our own GPU driver failed, so ARM's draws the canvas from now on: {e:#}");
+                    eprintln!("error: Murrine failed, so ARM's draws the canvas from now on: {e:#}");
                     failed(&e);
                     driver = Driver::arms(gpu, &self.files, self.size, self.turned)?;
                 }
@@ -119,7 +119,7 @@ impl LiveCanvas {
 }
 
 /// Draws `picture` over all of `target`, waits for the GPU, and says which driver drew it. `turned`: the
-/// panel is mounted upside down. If our driver fails, `failed` runs before ARM's takes over.
+/// panel is mounted upside down. If Murrine fails, `failed` runs before ARM's takes over.
 pub fn draw_image(
     gpu: &Gpu,
     picture: &Picture,
@@ -128,11 +128,11 @@ pub fn draw_image(
     wanted: Wanted,
     failed: impl FnOnce(&anyhow::Error),
 ) -> Result<&'static str> {
-    if wanted == Wanted::Ours {
-        match mali_image::draw(picture, (target.dma_buf.as_fd(), target.layout), turned) {
-            Ok(()) => return Ok(OURS),
+    if wanted == Wanted::Murrine {
+        match murrine_image::draw(picture, (target.dma_buf.as_fd(), target.layout), turned) {
+            Ok(()) => return Ok(MURRINE),
             Err(e) => {
-                eprintln!("error: our own GPU driver can't draw this image, so ARM's does: {e:#}");
+                eprintln!("error: Murrine can't draw this image, so ARM's does: {e:#}");
                 failed(&e);
             }
         }
@@ -149,12 +149,12 @@ pub fn draw_image(
     Ok(ARMS)
 }
 
-fn fail() -> Result<&'static mut MaliCanvas> {
+fn fail() -> Result<&'static mut MurrineCanvas> {
     bail!("a test made it fail")
 }
 
-fn open_ours(package: &Package, files: &CanvasFiles, targets: &[Target], turned: bool) -> Result<&'static mut MaliCanvas> {
-    let code = MaliCode::read(package, &files.canvas)?.context("its package has no code for our driver")?;
+fn open_murrine(package: &Package, files: &CanvasFiles, targets: &[Target], turned: bool) -> Result<&'static mut MurrineCanvas> {
+    let code = MurrineCode::read(package, &files.canvas)?.context("its package has no code for Murrine")?;
     let buffers: Vec<_> = targets.iter().map(|target| (target.dma_buf.as_fd(), target.layout)).collect();
-    MaliCanvas::open(&files.canvas, files.script.is_some(), &code, &buffers, turned)
+    MurrineCanvas::open(&files.canvas, files.script.is_some(), &code, &buffers, turned)
 }

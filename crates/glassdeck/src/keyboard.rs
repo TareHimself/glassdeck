@@ -7,13 +7,13 @@ use anyhow::Result;
 use clap::Subcommand;
 use glassdeck_setup::Note;
 use glassdeck_setup::bridge::{
-    self, Bridge, MALI_TEST_REPORT, OnKeyboard, PROBE_REPORT, Package, Report, SCREENSHOT,
+    self, Bridge, MURRINE_TEST_REPORT, OnKeyboard, PROBE_REPORT, Package, Report, SCREENSHOT,
 };
 
 use crate::printer::Printer;
 
 pub const PROBE_PACKAGE: &str = "target/packages/glassdeck-probe.ipk";
-const MALI_TEST_PACKAGE: &str = "target/packages/glassdeck-mali-test.ipk";
+const MURRINE_TEST_PACKAGE: &str = "target/packages/murrine-test.ipk";
 const SCREENSHOT_PACKAGE: &str = "target/packages/glassdeck-screenshot.ipk";
 pub const BACKUP_PACKAGE: &str = "target/packages/glassdeck-backup.ipk";
 
@@ -37,12 +37,12 @@ pub enum KeyboardCommand {
         #[arg(long, default_value = PROBE_REPORT)]
         out: PathBuf,
     },
-    /// Install glassdeck-mali-test, which runs our GPU driver's checks off-screen, and save its report
-    MaliTest {
-        #[arg(long, default_value = MALI_TEST_PACKAGE)]
+    /// Install murrine-test, which runs Murrine's checks off-screen, and save its report
+    MurrineTest {
+        #[arg(long, default_value = MURRINE_TEST_PACKAGE)]
         package: PathBuf,
         /// Must not exist yet
-        #[arg(long, default_value = MALI_TEST_REPORT)]
+        #[arg(long, default_value = MURRINE_TEST_REPORT)]
         out: PathBuf,
     },
     /// Save the widgets and key labels on screen as a PNG. The background isn't in it: it's transparent
@@ -93,9 +93,9 @@ pub fn run(command: KeyboardCommand) -> Result<()> {
             let package = Package::read(&package)?;
             bridge::report(&mut Bridge::open()?, &package, Report::Probe, &out, notes)?;
         }
-        KeyboardCommand::MaliTest { package, out } => {
+        KeyboardCommand::MurrineTest { package, out } => {
             let package = Package::read(&package)?;
-            bridge::report(&mut Bridge::open()?, &package, Report::MaliTest, &out, notes)?;
+            bridge::report(&mut Bridge::open()?, &package, Report::MurrineTest, &out, notes)?;
         }
         KeyboardCommand::Screenshot { package, out } => {
             let package = Package::read(&package)?;

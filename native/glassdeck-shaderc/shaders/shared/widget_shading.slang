@@ -32,7 +32,7 @@ float2 localCorner(float4 local, uint corner)
     return local.xy + local.zw * far;
 }
 
-// A y of -1 is the first row in memory in both: the top in our driver, and the bottom in GL. The GL
+// A y of -1 is the first row in memory in both: the top in Murrine, and the bottom in GL. The GL
 // painter treats its first row as the top too, so neither needs a flip.
 float4 clipPosition(float2 p, float2 origin, float4 axes, float2 area, uint turned)
 {

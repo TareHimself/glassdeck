@@ -55,7 +55,7 @@ pub enum ToCompositor {
     Present(BufferId),
     /// A `HostEvent` the canvas's script sent its host half.
     ScriptMessage { message: u16, payload: Vec<u8> },
-    /// Our own GPU driver failed. It's sent before ARM's takes over, in case that fails too.
+    /// Murrine failed. It's sent before ARM's takes over, in case that fails too.
     DriverFailed { why: String },
 }
 

@@ -1,7 +1,7 @@
-//! Chooses between our own GPU driver and ARM's. Each time the keyboard starts, ours is used until it
+//! Chooses Murrine or ARM's GPU driver. Each time the keyboard starts, Murrine is used until it
 //! fails once. ARM's is used from then until the keyboard next starts, even if the receiver restarts. A
-//! different receiver tries ours again too (or this one once its file is touched, as the
-//! glassdeck-retry-mali package does).
+//! different receiver tries Murrine again too (or this one once its file is touched, as the
+//! glassdeck-retry-murrine package does).
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -11,22 +11,22 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-const STOPPED: &str = "the receiver stopped by itself while it could use our driver";
+const STOPPED: &str = "the receiver stopped by itself while it could use Murrine";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum GpuDriver {
     Arms,
-    /// Our own, or ARM's once ours has failed
-    Ours,
+    /// Murrine, or ARM's once it has failed
+    Murrine,
 }
 
-/// What's happened with our driver since the keyboard started. `build` tells one installed receiver from another.
+/// What's happened with Murrine since the keyboard started. `build` tells one installed receiver from another.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 enum Record {
-    /// Using our driver
+    /// Using Murrine
     Running { build: String },
-    /// Our driver failed, so this build uses ARM's.
+    /// Murrine failed, so this build uses ARM's.
     Failed { build: String, why: String },
 }
 
@@ -40,7 +40,7 @@ impl Record {
 
 #[derive(Clone, Debug)]
 enum Event {
-    /// The receiver started, and would use our driver.
+    /// The receiver started, and would use Murrine.
     Started { build: String },
     Failed(String),
 }
@@ -91,10 +91,10 @@ impl Files {
     }
 
     fn log(&self, build: &str, why: &str) -> Result<()> {
-        eprintln!("error: our own GPU driver failed, so ARM's is used until the keyboard restarts: {why}");
+        eprintln!("error: Murrine failed, so ARM's is used until the keyboard restarts: {why}");
         let path = &self.log;
         let entry = format!(
-            "===== Our own GPU driver failed, so ARM's is used until the keyboard restarts\n\
+            "===== Murrine failed, so ARM's is used until the keyboard restarts\n\
              why: {why}\nreceiver: {build}\n{}\n\n",
             (self.diagnostics)()
         );
@@ -105,10 +105,10 @@ impl Files {
 
 enum Choice {
     Arms,
-    Ours { record: Record, files: Files },
+    Murrine { record: Record, files: Files },
 }
 
-/// Which driver to use now. It can only change from ours to ARM's.
+/// Which driver to use now. It can only change from Murrine to ARM's.
 pub struct DriverChoice(Mutex<Choice>);
 
 impl DriverChoice {
@@ -116,10 +116,10 @@ impl DriverChoice {
         Arc::new(Self(Mutex::new(Choice::Arms)))
     }
 
-    /// Our driver, unless it failed with this `build` since the keyboard started. Must come before our
+    /// Murrine, unless it failed with this `build` since the keyboard started. Must come before our
     /// driver is used. If the record can't be read or saved, this is an error, as without one a crash
     /// could repeat each time the receiver restarts.
-    pub fn ours_unless_it_failed(build: String, files: Files) -> Result<Arc<Self>> {
+    pub fn murrine_unless_it_failed(build: String, files: Files) -> Result<Arc<Self>> {
         let before = files.read()?;
         let record = step(before.clone(), Event::Started { build })?;
         if before.as_ref() != Some(&record) {
@@ -135,8 +135,8 @@ impl DriverChoice {
                 Choice::Arms
             }
             Record::Running { .. } => {
-                println!("Using our own GPU driver, or ARM's if it fails");
-                Choice::Ours { record, files }
+                println!("Using Murrine, or ARM's if it fails");
+                Choice::Murrine { record, files }
             }
         };
         Ok(Arc::new(Self(Mutex::new(choice))))
@@ -145,7 +145,7 @@ impl DriverChoice {
     pub fn now(&self) -> GpuDriver {
         match &*self.lock() {
             Choice::Arms => GpuDriver::Arms,
-            Choice::Ours { .. } => GpuDriver::Ours,
+            Choice::Murrine { .. } => GpuDriver::Murrine,
         }
     }
 
@@ -157,8 +157,8 @@ impl DriverChoice {
     /// ARM's is used from now on even if this can't be saved. Only the first failure is recorded.
     fn failed(&self, why: &str) {
         let mut choice = self.lock();
-        let Choice::Ours { record, files } = std::mem::replace(&mut *choice, Choice::Arms) else {
-            eprintln!("error: our own GPU driver failed somewhere else too, so ARM's takes over there: {why}");
+        let Choice::Murrine { record, files } = std::mem::replace(&mut *choice, Choice::Arms) else {
+            eprintln!("error: Murrine failed somewhere else too, so ARM's takes over there: {why}");
             return;
         };
         let build = record.build().to_owned();
@@ -184,16 +184,16 @@ impl InUse {
         self.driver
     }
 
-    /// Records that our driver failed. ARM's failures aren't recorded, as there's nothing left to use.
+    /// Records that Murrine failed. ARM's failures aren't recorded, as there's nothing left to use.
     pub fn failed(&self, why: &str) {
-        if self.driver == GpuDriver::Ours {
+        if self.driver == GpuDriver::Murrine {
             self.choice.failed(why);
         }
     }
 
-    /// Whether what used it should start again: it had our driver, which has since failed.
+    /// Whether what used it should start again: it had Murrine, which has since failed.
     pub fn is_out_of_date(&self) -> bool {
-        self.driver == GpuDriver::Ours && self.choice.now() == GpuDriver::Arms
+        self.driver == GpuDriver::Murrine && self.choice.now() == GpuDriver::Arms
     }
 }
 
@@ -226,7 +226,7 @@ pub fn is_crash(code: Option<i32>, signal: Option<i32>) -> bool {
 
 fn report(result: Result<()>) {
     if let Err(e) = result {
-        eprintln!("error: recording that our own GPU driver failed: {e:#}");
+        eprintln!("error: recording that Murrine failed: {e:#}");
     }
 }
 
@@ -277,7 +277,7 @@ mod tests {
         }
 
         fn start(&self, build: &str) -> Arc<DriverChoice> {
-            DriverChoice::ours_unless_it_failed(build.into(), self.files()).unwrap()
+            DriverChoice::murrine_unless_it_failed(build.into(), self.files()).unwrap()
         }
 
         fn restart_the_keyboard(&self) {
@@ -299,7 +299,7 @@ mod tests {
     fn restarting_the_keyboard_is_never_a_failure() {
         let keyboard = Keyboard::new("restarted");
         for _ in 0..4 {
-            assert_eq!(keyboard.start("a").now(), GpuDriver::Ours);
+            assert_eq!(keyboard.start("a").now(), GpuDriver::Murrine);
             keyboard.restart_the_keyboard();
         }
         assert_eq!(keyboard.log(), "");
@@ -324,18 +324,18 @@ mod tests {
             assert_eq!(log.matches("=====").count(), failures, "{log}");
             keyboard.restart_the_keyboard();
         }
-        assert_eq!(keyboard.start("a").now(), GpuDriver::Ours);
+        assert_eq!(keyboard.start("a").now(), GpuDriver::Murrine);
         assert_eq!(keyboard.log().matches("=====").count(), 2, "the log is kept");
     }
 
     #[test]
     fn a_receiver_that_stops_by_itself_is_a_failure_until_the_keyboard_restarts() {
         let keyboard = Keyboard::new("stopped");
-        assert_eq!(keyboard.start("a").now(), GpuDriver::Ours);
+        assert_eq!(keyboard.start("a").now(), GpuDriver::Murrine);
         assert_eq!(keyboard.start("a").now(), GpuDriver::Arms);
         assert!(keyboard.log().contains(STOPPED));
         keyboard.restart_the_keyboard();
-        assert_eq!(keyboard.start("a").now(), GpuDriver::Ours);
+        assert_eq!(keyboard.start("a").now(), GpuDriver::Murrine);
     }
 
     #[test]
@@ -354,7 +354,7 @@ mod tests {
         let keyboard = Keyboard::new("installed");
         keyboard.start("a").in_use().failed("broke");
         assert_eq!(keyboard.start("a").now(), GpuDriver::Arms);
-        assert_eq!(keyboard.start("b").now(), GpuDriver::Ours);
+        assert_eq!(keyboard.start("b").now(), GpuDriver::Murrine);
     }
 
     #[test]
@@ -375,11 +375,11 @@ mod tests {
         keyboard.start("a");
         for bad in ["", "{}", r#"{"state":"failed","build":"a"}"#] {
             fs::write(keyboard.files().record, bad).unwrap();
-            assert!(DriverChoice::ours_unless_it_failed("a".into(), keyboard.files()).is_err(), "{bad:?}");
+            assert!(DriverChoice::murrine_unless_it_failed("a".into(), keyboard.files()).is_err(), "{bad:?}");
         }
         let blocked = Keyboard::new("blocked");
         fs::write(blocked.0.join("run"), "a file, not a folder").unwrap();
-        assert!(DriverChoice::ours_unless_it_failed("a".into(), blocked.files()).is_err());
+        assert!(DriverChoice::murrine_unless_it_failed("a".into(), blocked.files()).is_err());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Draws a canvas with GL on the PC, and writes what another driver needs to draw the same frames:
 //! `canvas_frames DECK OUT` writes `OUT.canvas.json`, every frame in order as `OUT.rgb`, each top row
 //! first, and `OUT.replay.luau`, a script that writes the same inputs.
-//! glassdeck-mali-test's `canvases` reads them.
+//! murrine-test's `canvases` reads them.
 
 #[cfg(windows)]
 fn main() -> anyhow::Result<()> {

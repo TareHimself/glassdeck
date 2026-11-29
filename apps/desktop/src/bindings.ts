@@ -174,7 +174,7 @@ export type ApiError = {
 /**  What Apply did. */
 export type Applied = {
 	theme: ThemeApplied,
-	/**  Why the keyboard can only draw the background with GL, if it's a canvas our own driver can't */
+	/**  Why the keyboard can only draw the background with GL, if it's a canvas Murrine can't */
 	gl_only: string | null,
 };
 

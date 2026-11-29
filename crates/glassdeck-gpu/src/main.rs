@@ -38,8 +38,8 @@ struct Cli {
 enum Driver {
     /// ARM's
     Gl,
-    /// Our own, or ARM's if ours can't or fails
-    Mali,
+    /// Murrine, or ARM's if it can't or fails
+    Murrine,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -112,7 +112,7 @@ mod linux {
         let gpu = Gpu::open()?;
         let wanted = match cli.driver {
             Driver::Gl => Wanted::Arms,
-            Driver::Mali => Wanted::Ours,
+            Driver::Murrine => Wanted::Murrine,
         };
         if let Some(path) = &cli.image {
             let fd = cli.compositor_fd.context("an image background needs --compositor-fd (from the receiver)")?;

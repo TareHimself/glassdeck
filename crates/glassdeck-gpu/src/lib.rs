@@ -7,9 +7,9 @@ pub mod gpu;
 #[cfg(target_os = "linux")]
 pub mod live;
 #[cfg(target_os = "linux")]
-pub mod mali_canvas;
+pub mod murrine_canvas;
 #[cfg(target_os = "linux")]
-mod mali_image;
+mod murrine_image;
 pub mod gpu_shape;
 pub mod image;
 #[cfg(windows)]
