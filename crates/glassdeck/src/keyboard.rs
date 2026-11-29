@@ -24,9 +24,9 @@ pub enum KeyboardCommand {
     Versions,
     /// Install an .ipk: it goes to /home/root, where the keyboard installs it as root
     Install { ipk: PathBuf },
-    /// The end of Glassdeck's logs on the keyboard: the bootstrap's install, the launcher, the receiver
+    /// The end of Glassdeck's logs on the keyboard: the bootstrap's install, the launcher, the receiver, GPU driver failures
     Logs {
-        /// How many lines from the end of each log
+        /// How many lines from the end of each log (at least 160 for GPU driver failures)
         #[arg(long, default_value_t = 40)]
         lines: usize,
     },
