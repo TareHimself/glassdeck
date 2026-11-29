@@ -1,0 +1,91 @@
+Shift and do a bitwise operation in one instruction.
+
+Bifrost's bitwise instructions also shift their first source. Mesa only uses that for kraid, its
+newer compiler, so `v ^= v >> 16` took two instructions.
+
+--- a/src/panfrost/compiler/bifrost/bifrost_compile.c
++++ b/src/panfrost/compiler/bifrost/bifrost_compile.c
+@@ -2553,6 +2553,61 @@
+    return true;
+ }
+ 
++/* Bitwise instructions shift their first source for free, so a constant shift that nothing else uses
++ * doesn't need an instruction of its own. */
++static bool
++bi_emit_shifted_bitwise(bi_builder *b, nir_alu_instr *instr, bi_index dst)
++{
++   if (b->shader->arch >= 9 || instr->def.bit_size != 32 || instr->def.num_components != 1)
++      return false;
++
++   for (unsigned i = 0; i < 2; i++) {
++      nir_alu_instr *shift = nir_src_as_alu(instr->src[i].src);
++      if (!shift || shift->def.num_components != 1 || !list_is_singular(&shift->def.uses))
++         continue;
++
++      bool left = false;
++      unsigned amount;
++      if (shift->op == nir_op_extract_u16 && nir_src_bit_size(shift->src[0].src) == 32 &&
++          nir_alu_src_as_uint(shift->src[1]) == 1) {
++         amount = 16;
++      } else if ((shift->op == nir_op_ushr || shift->op == nir_op_ishl) &&
++                 nir_src_is_const(shift->src[1].src)) {
++         amount = nir_alu_src_as_uint(shift->src[1]) & 31;
++         left = shift->op == nir_op_ishl;
++      } else {
++         continue;
++      }
++
++      bi_index value = bi_alu_src_index(b, shift->src[0], 1);
++      bi_index other = bi_alu_src_index(b, instr->src[1 - i], 1);
++      bi_index by = bi_imm_u8(amount);
++      switch (instr->op) {
++      case nir_op_iand:
++         if (left)
++            bi_lshift_and_to(b, 32, dst, value, other, by);
++         else
++            bi_rshift_and_to(b, 32, dst, value, other, by, false);
++         return true;
++      case nir_op_ior:
++         if (left)
++            bi_lshift_or_to(b, 32, dst, value, other, by);
++         else
++            bi_rshift_or_to(b, 32, dst, value, other, by, false);
++         return true;
++      case nir_op_ixor:
++         if (left)
++            bi_lshift_xor_to(b, 32, dst, value, other, by);
++         else
++            bi_rshift_xor_to(b, 32, dst, value, other, by, false);
++         return true;
++      default:
++         UNREACHABLE("not a bitwise operation");
++      }
++   }
++   return false;
++}
++
+ static void
+ bi_emit_alu(bi_builder *b, nir_alu_instr *instr)
+ {
+@@ -3309,15 +3364,18 @@
+       break;
+ 
+    case nir_op_iand:
+-      bi_lshift_and_to(b, sz, dst, s0, s1, bi_imm_u8(0));
++      if (!bi_emit_shifted_bitwise(b, instr, dst))
++         bi_lshift_and_to(b, sz, dst, s0, s1, bi_imm_u8(0));
+       break;
+ 
+    case nir_op_ior:
+-      bi_lshift_or_to(b, sz, dst, s0, s1, bi_imm_u8(0));
++      if (!bi_emit_shifted_bitwise(b, instr, dst))
++         bi_lshift_or_to(b, sz, dst, s0, s1, bi_imm_u8(0));
+       break;
+ 
+    case nir_op_ixor:
+-      bi_lshift_xor_to(b, sz, dst, s0, s1, bi_imm_u8(0));
++      if (!bi_emit_shifted_bitwise(b, instr, dst))
++         bi_lshift_xor_to(b, sz, dst, s0, s1, bi_imm_u8(0));
+       break;
+ 
+    case nir_op_inot:

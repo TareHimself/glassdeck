@@ -6,10 +6,10 @@ ds(0) nbb ncph next_load dwb(0)
     +U16_TO_U32 t1, r61
     *IMUL.i32 t0, t1, 0x00000018 /* 0.000000 */
     +NOP t1
-    *U16_TO_U32 t0, t0.h1
-    +U16_TO_U32 t1, r61.h1
-    *IMUL.i32 t0, t1, 0x00000018 /* 0.000000 */
-    +IADD.s32 t1, t, t0
+    *U16_TO_U32 t0, r61.h1
+    +U16_TO_U32 t1, t0.h1
+    *IMUL.i32 t0, t0, 0x00000018 /* 0.000000 */
+    +IADD.s32 t1, t, t1
     *NOP t0
     +U16_TO_U32 r0:t1, t1.h1
 }
@@ -21,14 +21,14 @@ ds(0) nbb load ncph next_load dwb(0)
     +IADD.s32 t1, 0x00000000 /* 0.000000 */, r0
     *IMUL.i32 t0, t0, 0x00000018 /* 0.000000 */
     +IADD.s32 r0:t1, t1, t
-    *IMUL.i32 t0, r61, 0x00000018 /* 0.000000 */
+    *IMUL.i32 r1:t0, r61, 0x00000018 /* 0.000000 */
     +NOP t1
-    *NOP t0
-    +IADD.s32 r1:t1, u0.w0, t0
     *NOP t0
     +IADD.s32 r0:t1, u0.w1, r0
     *NOP t0
-    +ICMP.u32.gt t1, u0.w0, r1
+    +IADD.s32 r1:t1, u0.w0, r1
+    *NOP t0
+    +ICMP.u32.gt t1, u0.w0, t1
     *NOP t0
     +IADD.s32 r0:t1, t1, r0
     *NOP t0
@@ -60,11 +60,11 @@ ds(0) eos store
     *FMA.f32 r0:t0, r0, u3.w1, t1
     +NOP t1
     *NOP t0
-    +MOV.i32 r2:t1, 0x3f800000 /* 1.000000 */
+    +MOV.i32 r5:t1, u5.w1
     *MOV.i32 r3:t0, r1
-    +MOV.i32 r4:t1, r0
-    *MOV.i32 r5:t0, u5.w1
-    +MOV.i32 r6:t1, r2
+    +MOV.i32 t1, 0x3f800000 /* 1.000000 */
+    *MOV.i32 r4:t0, r0
+    +MOV.i32 r6:t1, t1
     *NOP t0
     +ST_CVT.v4 t1, r58, r59, 0x0105e000 /* 0.000000 */, @r3
 }
@@ -78,10 +78,10 @@ ds(0) nbb ncph next_load dwb(0)
     +U16_TO_U32 t1, r61
     *IMUL.i32 t0, t1, 0x00000018 /* 0.000000 */
     +NOP t1
-    *U16_TO_U32 t0, t0.h1
-    +U16_TO_U32 t1, r61.h1
-    *IMUL.i32 t0, t1, 0x00000018 /* 0.000000 */
-    +IADD.s32 t1, t, t0
+    *U16_TO_U32 t0, r61.h1
+    +U16_TO_U32 t1, t0.h1
+    *IMUL.i32 t0, t0, 0x00000018 /* 0.000000 */
+    +IADD.s32 t1, t, t1
     *NOP t0
     +U16_TO_U32 t1, t1.h1
     *ARSHIFT.i32 t0, r61, #0, 0x0000001f /* 0.000000 */
@@ -96,11 +96,11 @@ clause_7:
 ds(0) nbb load ncph next_load dwb(0) 
 {
     *NOP t0
-    +IADD.s32 r1:t1, u0.w0, r1
-    *NOP t0
     +IADD.s32 r0:t1, u0.w1, r0
     *NOP t0
-    +ICMP.u32.gt t1, u0.w0, r1
+    +IADD.s32 r1:t1, u0.w0, r1
+    *NOP t0
+    +ICMP.u32.gt t1, u0.w0, t1
     *NOP t0
     +IADD.s32 r0:t1, t1, r0
     *NOP t0
@@ -163,11 +163,11 @@ clause_26:
 ds(0) eos store 
 {
     *NOP t0
-    +MOV.i32 r1:t1, r3
-    *MOV.i32 r2:t0, r4
-    +MOV.i32 r3:t1, r5
-    *NOP t0
+    +MOV.i32 r2:t1, r4
+    *MOV.i32 r1:t0, r3
     +MOV.i32 r4:t1, r0
+    *NOP t0
+    +MOV.i32 r3:t1, r5
     *NOP t0
     +ST_CVT.v4 t1, r6, r7, r8, @r1
 }

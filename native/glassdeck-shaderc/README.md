@@ -20,7 +20,8 @@ Run it from the repo root, after building the [native modules](../README.md#buil
 | `glassdeck_shaderc.c` | `glassdeck-shaderc --vertex FILE.spv:ENTRY --fragment FILE.spv:ENTRY --out PREFIX` |
 | `run.sh` | Runs `slangc`, then the container. Entry points are `vertexMain` and `fragmentMain` |
 | `build-shaders.sh` | Runs `glassdeck-shaderc` on each SPIR-V pair, in the container |
-| `pin-bifrost-textures.patch` | Our one compiler change, below |
+| `pin-bifrost-textures.patch` | Keeps a texture read where it's safe, [below](#the-mesa-patches) |
+| `fuse-bifrost-shifts.patch`, `schedule-bifrost-long-chains.patch` | Make faster code, also below |
 | `unused-unix-headers.patch` | Removes two unused includes that Windows doesn't have |
 | `silopkg.py` | Builds the tool for Windows, [below](#the-windows-build) |
 | `LICENSE.mesa` | Mesa's MIT notice |
@@ -44,7 +45,9 @@ It's built with `llvm-mingw`'s Clang, and needs `-mno-ms-bitfields`. Mesa relies
 
 We haven't traced why. C doesn't say which of a call's arguments is worked out first, so each compiler could have Mesa make instructions in a different order. It isn't the C library's sort: with a stable one, the same files differed. `compiled/` and the other keyboard results here come from the GCC build. **Clang's code passes the same keyboard tests.** With it for our 3 shaders and all 12 canvases, the same 68 checks passed, and the same 2 canvases failed, whose code is the same in both. All 140 comparison lines we checked (the widgets' and canvases') match the GCC run's. That covers the tests' scenes and frames, not every input. The report doesn't say which code ran, but the package held only Clang's.
 
-## The Mesa patch
+## The Mesa patches
+
+### Texture reads
 
 Mesa's lowering assumes v7 texture instructions need the same texture and sampler index in every thread. We haven't tested that on the GPU. For `NonUniformResourceIndex()`, Mesa makes a loop that samples one index at a time. Unpatched 26.3.1 then moves the sample back out of the loop, where threads have different indices again:
 
@@ -54,6 +57,52 @@ Mesa's lowering assumes v7 texture instructions need the same texture and sample
 The patch pins those two. In `compiled/textured.asm`, the `TEXC` is in the loop's `clause_12`, before its jump out; unpatched, it came after the loop. Check this again when changing Mesa's version. `--check` only shows that the output changed, not that it's right.
 
 GCM doesn't check implicit-derivative samples once they're lowered either, and Mesa's earlier `nir_opt_sink` can move them into an `if`. We haven't changed or tested that. `SampleLevel` doesn't use derivatives.
+
+### Faster code
+
+Neither patch is meant to change what's calculated:
+
+- **`fuse-bifrost-shifts.patch`:** Bifrost's bitwise instructions also shift their first source, but Mesa only uses that for kraid, its newer compiler. So `v ^= v >> 16`, which `random` does three times, took two instructions each time. Now an `and`, `or` or `xor` includes a constant 32-bit shift that nothing else uses.
+- **`schedule-bifrost-long-chains.patch`:** each tuple has two slots, which Mesa filled by a few rules and then by position. Now the longest chain of instructions still to be scheduled counts too. Mesa's checks on what can go together are the same.
+
+**The first version of the scheduling patch hung the GPU.** Mesa only fills in the offset of a block's last instruction, and a block can have instructions after its `JUMP` that don't depend on it. Mesa only kept the `JUMP` last by giving it a better score, and long chains outweighed that. In the `widgets` shader's path loop, it ended up mid-block with an offset of 0, so it jumped to its own clause forever. Now nothing goes before an instruction that must be last. There are also two checks, and each catches that bug without the other:
+
+- The scheduling patch stops Mesa if a branch isn't last in its block.
+- `glassdeck-shaderc` refuses code with a jump to its own clause, before it writes any. That includes a real loop that fits in one clause, which none of our shaders or canvases has.
+
+They can't catch every hang. After changing Mesa or a patch, also check that each shader in `compiled/` has as many jumps to earlier clauses as before. Comparing two builds with the same patch won't show a bug they share.
+
+With the fix, `glassdeck-mali-test --widgets` passed all 47 checks on the keyboard, including the path scene that hung, with no new GPU faults. None of the canvases' functions has a jump back, so none has a loop.
+
+With both patches, the full test passes and fails the same checks as before, and all 120 of its canvas comparison lines are exactly the same. The benchmark's medians, from one run with each compiler, in ms:
+
+| Canvas | Ours before | Ours with both | ARM's, in the second run |
+|---|---|---|---|
+| aurora | 30.6 | 26.5 | 21.0 |
+| rain-on-glass | 27.4 | 24.7 | 23.5 |
+| chrome-silk | 30.9 | 30.7 | 24.8 |
+| tesseract | 27.1 | 27.4 | 23.2 |
+| gradient | 4.1 | 5.4 | 5.1 |
+
+The other 7 changed by 0.8 ms or less, which could be noise. Gradient's main function only went from 62 tuples to 61, and ARM's time also rose, from 4.1 ms, so its change is probably noise too. ARM's is still clearly faster on aurora, chrome-silk and tesseract. Chrome-silk works out 33 sines for each pixel, and ours took 15.4 ms for 32 of them where ARM's took 12.6 ms. That was right after a GPU hang, so it's rough. We haven't looked into why, or found why aurora and tesseract are slower.
+
+These are each pixel's tuples, with pilots, before and after both:
+
+| Function | Before | After |
+|---|---|---|
+| sky-now, first pass | 200 | 165 |
+| flow, first pass | 155 | 136 |
+| lava-lamp | 97 | 87 |
+| aurora, first pass | 391 | 351 |
+| rain-on-glass | 409 | 380 |
+| `widgets` | 732 | 711 |
+
+No canvas function needs more. Those are counts, not times, and from the Clang build of Mesa.
+
+We also tried:
+
+- **64 random orders for each function:** it saved little more, such as 348 tuples instead of 351 for aurora's first pass.
+- **`nir_opt_reassociate` before making pilots, as Asahi does:** it took aurora's first pass to 343, but made lava-lamp and chrome-silk slightly worse. It can also change how floats round, so we don't use it.
 
 ## What it accepts
 
@@ -72,7 +121,7 @@ It also refuses a fragment shader that reads a varying the vertex shader doesn't
 
 **Keep `half` values out of memory.** Slang doesn't declare the 16-bit storage they need, so reading them through a pointer isn't refused, and we haven't tested it. Store floats, and convert them.
 
-Files are only written after both stages have compiled. Anything these checks miss that Mesa can't compile stops the tool on a Mesa assertion (exit code 134).
+The disassembly is written first, then checked for a jump to its own clause. The other files are only written if there isn't one. Anything these checks miss that Mesa can't compile stops the tool on a Mesa assertion (exit code 134).
 
 ## Canvases
 
@@ -161,7 +210,7 @@ On the PC, `glassdeck-gpu`'s tests run its maths, `widget_shading.slang`, in des
 
 | | Vertex | Fragment |
 |---|---|---|
-| Code | 1,472 bytes | 10,608 bytes |
+| Code | 1,424 bytes | 10,288 bytes |
 | Work registers | 32 | 32 |
 | Thread-local stack | 0 | 0 |
 | Push uniforms, in 64-bit slots | 6 | 3 |

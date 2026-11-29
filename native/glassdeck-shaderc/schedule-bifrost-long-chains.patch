@@ -1,0 +1,85 @@
+Schedule the longest chains of instructions first.
+
+Mesa filled each slot by a few rules and then position, without looking at what else waited for
+each instruction. So long chains were left until last, with nothing to pair them with.
+
+This also stops the compiler if a branch isn't last in its block, as that could hang the GPU.
+
+--- a/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
++++ b/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
+@@ -15,6 +15,9 @@
+ 
+    /* Instructions in the block */
+    bi_instr **instructions;
++
++   /* The longest chain of instructions that can only be scheduled after each */
++   unsigned *depths;
+ 
+    /* Bitset of instructions in the block ready for scheduling */
+    BITSET_WORD *worklist;
+@@ -492,6 +495,16 @@
+    bi_create_dependency_graph(st, inorder, is_blend);
+    st.worklist = BITSET_CALLOC(st.count);
+ 
++   /* Dependents are earlier in the block, as we schedule backwards. */
++   st.depths = calloc(st.count, sizeof(st.depths[0]));
++   for (unsigned i = 0; i < st.count; ++i) {
++      unsigned dependent;
++      BITSET_FOREACH_SET(dependent, st.dependents[i], st.count) {
++         assert(dependent < i);
++         st.depths[i] = MAX2(st.depths[i], st.depths[dependent] + 1);
++      }
++   }
++
+    for (unsigned i = 0; i < st.count; ++i) {
+       if (st.dep_counts[i] == 0)
+          BITSET_SET(st.worklist, i);
+@@ -503,6 +516,7 @@
+ static void
+ bi_free_worklist(struct bi_worklist st)
+ {
++   free(st.depths);
+    free(st.dep_counts);
+    free(st.dependents);
+    free(st.instructions);
+@@ -1237,6 +1251,9 @@
+    return cost;
+ }
+ 
++/* How long a chain must be to outweigh 1 of bi_instr_cost */
++#define BI_DEPTH_PER_COST 8
++
+ static unsigned
+ bi_choose_index(bi_context *ctx, struct bi_worklist st,
+                 struct bi_clause_state *clause, struct bi_tuple_state *tuple,
+@@ -1251,7 +1268,12 @@
+       if (!bi_instr_schedulable(ctx, instr, clause, tuple, live_after_temp, fma))
+          continue;
+ 
+-      signed cost = bi_instr_cost(instr, tuple);
++      /* Longer chains go first, or they'd leave slots empty at the end. But nothing goes before an
++       * instruction that must be last: a block can have instructions after its JUMP that don't
++       * depend on it, so only being picked first keeps the JUMP at the end. */
++      signed cost = bi_instr_cost(instr, tuple) * BI_DEPTH_PER_COST - (signed)st.depths[i];
++      if (bi_get_opcode_props(instr)->last)
++         cost = INT_MIN / 2 + bi_instr_cost(instr, tuple);
+ 
+       /* Tie break in favour of later instructions, under the
+        * assumption this promotes temporary usage (reducing pressure
+@@ -2037,6 +2059,16 @@
+       }
+    }
+ 
++   /* Only the block's last instruction gets its branch offset filled in. Any other branch would jump
++    * to its own clause forever. */
++   bi_foreach_instr_in_block(block, ins) {
++      if ((ins->branch_target || ins->op == BI_OPCODE_JUMP) &&
++          ins->link.next != &block->instructions) {
++         fprintf(stderr, "a branch isn't the last instruction in its block\n");
++         abort();
++      }
++   }
++
+    block->scheduled = true;
+ 
+ #ifndef NDEBUG

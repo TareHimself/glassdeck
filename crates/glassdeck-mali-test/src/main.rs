@@ -1,6 +1,7 @@
 //! Runs glassdeck-mali's checks on the keyboard, off-screen, and prints what happened. With `--arm`,
 //! draws the canvases with ARM's driver instead, for the checks to compare with. With `--takeover`,
 //! checks that ARM's driver takes over from ours. With `--bench`, times the canvases with both drivers.
+//! With `--widgets`, only runs the checks up to the widgets, for a shader compiler change.
 
 #[cfg(target_os = "linux")]
 mod arm;
@@ -40,7 +41,8 @@ fn main() -> anyhow::Result<()> {
         [mode] if mode == "--arm" => arm::run(),
         [mode] if mode == "--takeover" => takeover::run(),
         [mode] if mode == "--bench" => bench::run(),
-        _ => anyhow::bail!("usage: glassdeck-mali-test [--arm | --takeover | --bench]"),
+        [mode] if mode == "--widgets" => checks::run_widgets().map(drop),
+        _ => anyhow::bail!("usage: glassdeck-mali-test [--arm | --takeover | --bench | --widgets]"),
     }
 }
 
@@ -91,7 +93,8 @@ mod checks {
         Ok(())
     }
 
-    pub fn run() -> Result<()> {
+    /// Stops at the first GPU error, or at the first group of checks with a wrong picture.
+    pub fn run_widgets() -> Result<Kbase> {
         let gpu = Kbase::open().context("step 1, handshake")?;
         print_handshake(&gpu);
         ensure!(gpu.props().cores() == 1, "step 1, handshake: expected 1 core");
@@ -104,6 +107,11 @@ mod checks {
         textures::run(&gpu).context("drawing textures")?;
         widgets::run(&gpu).context("drawing widgets")?;
         real_widgets::run(&gpu).context("drawing real widgets")?;
+        Ok(gpu)
+    }
+
+    pub fn run() -> Result<()> {
+        let gpu = run_widgets()?;
         partial::run(&gpu).context("replacing parts of an image")?;
         half_floats::run(&gpu).context("using RGBA16F images")?;
         match imported::open_heap()? {

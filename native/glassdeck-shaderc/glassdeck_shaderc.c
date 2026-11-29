@@ -981,6 +981,30 @@ disassemble(FILE *file, const struct shader *shader, const char *title, unsigned
    fputc('\n', file);
 }
 
+/* What Mesa's disassembler says about a jump to its own clause */
+#define INFINITE_LOOP "likely an infinite loop"
+
+/* Such a jump would hang the GPU, so nothing else is written. */
+static void
+refuse_infinite_loops(const char *name, const char *path)
+{
+   FILE *file = fopen(path, "rb");
+   if (!file)
+      fail(path, "can't read it back");
+   char line[1024];
+   bool found = false;
+   while (fgets(line, sizeof(line), file))
+      found |= strstr(line, INFINITE_LOOP) != NULL;
+   bool failed = ferror(file);
+   fclose(file);
+   if (failed)
+      fail(path, "can't read it back");
+   if (found) {
+      remove(path);
+      fail(name, "its code jumps to its own clause, which would hang the GPU");
+   }
+}
+
 static void
 write_disassembly(const struct shader *vertex, const struct shader *fragment, const struct shader *pilot,
                   const char *prefix)
@@ -997,7 +1021,12 @@ write_disassembly(const struct shader *vertex, const struct shader *fragment, co
    disassemble(file, fragment, "fragment", 0, fragment->code.size);
    if (pilot)
       disassemble(file, pilot, "pilot", 0, pilot->code.size);
+   char *written = strdup(path);
+   if (!written)
+      fail(prefix, "out of memory");
    finish_file(file, path);
+   refuse_infinite_loops(fragment->name, written);
+   free(written);
 }
 
 static const char *
@@ -1251,11 +1280,11 @@ main(int argc, char **argv)
    if (pilot)
       compile(pilot, NULL, 0);
 
+   write_disassembly(&vertex, &fragment, pilot, prefix);
    write_code(&vertex, prefix, ".vert.bin");
    write_code(&fragment, prefix, ".frag.bin");
    if (pilot)
       write_code(pilot, prefix, ".pilot.bin");
-   write_disassembly(&vertex, &fragment, pilot, prefix);
    write_info(&vertex, &fragment, pilot, root_size, prefix);
 
    glsl_type_singleton_decref();

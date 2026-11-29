@@ -5,58 +5,60 @@ ds(0) nbb ncph
     *NOP t0
     +U16_TO_U32 r0:t1, r61
     *IMUL.i32 t0, t1, 0x0000aaab /* 0.000000 */
-    +U16_TO_U32 r2:t1, r61.h1
-    *IMUL.i32 t0, t1, 0x0000aaab /* 0.000000 */
+    +NOP t1
+    *U16_TO_U32 r2:t0, r61.h1
     +U16_TO_U32 t1, t0.h1
-    *IMUL.i32 t0, r0, 0x0000aaaa /* 0.000000 */
-    +IADD.s32 r1:t1, t0, t1
-    *U16_TO_U32 t0, t1
-    +IADD.s32 r0:t1, t0, t
+    *IMUL.i32 t0, t0, 0x0000aaab /* 0.000000 */
+    +IADD.s32 r1:t1, t, t1
+    *NOP t0
+    +U16_TO_U32 r3:t1, t1
+    *NOP t0
+    +U16_TO_U32 r1:t1, r1.h1
 }
 
-clause_4:
+clause_5:
 ds(0) nbb ncph next_load dwb(0) 
 {
-    *NOP t0
-    +U16_TO_U32 t1, r0.h1
-    *U16_TO_U32 t0, r1.h1
-    +IADD.s32 t1, t1, t
+    *IMUL.i32 t0, r0, 0x0000aaaa /* 0.000000 */
+    +IADD.s32 t1, t, r3
+    *U16_TO_U32 t0, t1.h1
+    +IADD.s32 t1, t, r1
     *IMUL.i32 t0, r2, 0x0000aaaa /* 0.000000 */
     +IADD.s32 t1, t, t1
     *RSHIFT_OR.i32 r0:t0, t1, #0, 0x00000002 /* 0.000000 */
     +U16_TO_U32 t1, t
     *IMUL.i32 t0, t1, 0x00000028 /* 0.000000 */
     +NOP t1
-    *U16_TO_U32 t0, t0.h1
-    +U16_TO_U32 t1, r0.h1
-    *IMUL.i32 t0, t1, 0x00000028 /* 0.000000 */
-    +IADD.s32 t1, t, t0
+    *U16_TO_U32 t0, r0.h1
+    +U16_TO_U32 t1, t0.h1
+    *IMUL.i32 t0, t0, 0x00000028 /* 0.000000 */
+    +IADD.s32 t1, t, t1
     *NOP t0
     +U16_TO_U32 r1:t1, t1.h1
 }
 
-clause_11:
+clause_12:
 ds(0) nbb load ncph next_load dwb(0) 
 {
     *ARSHIFT.i32 t0, r0, #0, 0x0000001f /* 0.000000 */
     +IADD.s32 t1, 0x00000000 /* 0.000000 */, r1
     *IMUL.i32 t0, t0, 0x00000028 /* 0.000000 */
     +IADD.s32 r1:t1, t1, t
-    *IMUL.i32 t0, r0, 0x00000028 /* 0.000000 */
+    *IMUL.i32 r2:t0, r0, 0x00000028 /* 0.000000 */
     +NOP t1
-    *NOP t0
-    +IADD.s32 r2:t1, u0.w0, t0
     *NOP t0
     +IADD.s32 r1:t1, u0.w1, r1
     *NOP t0
-    +ICMP.u32.gt t1, u0.w0, r2
+    +IADD.s32 r2:t1, u0.w0, r2
+    *NOP t0
+    +ICMP.u32.gt t1, u0.w0, t1
     *NOP t0
     +IADD.s32 r1:t1, t1, r1
     *NOP t0
     +LOAD.i32 t1, r2, t1, @r3
 }
 
-clause_18:
+clause_19:
 ds(0) nbb load ncph next_load dwb(0) 
 {
     *NOP t0
@@ -69,7 +71,7 @@ ds(0) nbb load ncph next_load dwb(0)
     +LOAD.i32 t1, r4, t1, @r4
 }
 
-clause_22:
+clause_23:
 ds(0) nbb load ncph next_load dwb(0) 
 {
     *NOP t0
@@ -82,31 +84,33 @@ ds(0) nbb load ncph next_load dwb(0)
     +LOAD.i32 t1, r5, t1, @r5
 }
 
-clause_26:
+clause_27:
 ds(0) nbb load ncph dwb(0) 
 {
+    *IMUL.i32 t0, r0, 0x00000006 /* 0.000000 */
+    +ISUB.s32 r0:t1, r61, t
+    *NOP t0
+    +ICMP.i32.m1.eq r7:t1, t1, 0x00000004 /* 0.000000 */
     *NOP t0
     +IADD.s32 r6:t1, 0x0000000c /* 0.000000 */, r2
     *NOP t0
     +ICMP.u32.gt t1, r2, t1
     *NOP t0
     +IADD.s32 r1:t1, t1, r1
-    *IMUL.i32 t0, r0, 0x00000006 /* 0.000000 */
-    +ISUB.s32 r0:t1, r61, t
     *NOP t0
-    +ICMP.i32.m1.eq r2:t1, t1, 0x00000001 /* 0.000000 */
+    +ICMP.i32.m1.eq r2:t1, r0, 0x00000001 /* 0.000000 */
     *NOP t0
     +LOAD.i32 t1, r6, r1, @r1
 }
 
-clause_32:
+clause_33:
 ds(0) nbb ncph next_store dwb(0) 
 {
     *NOP t0
     +ICMP.i32.m1.eq r6:t1, r0, 0x00000002 /* 0.000000 */
-    *CSEL.i32.eq t0, r2, #0, t1, r2
-    +ICMP.i32.m1.eq r7:t1, r0, 0x00000004 /* 0.000000 */
-    *CSEL.i32.eq r2:t0, t0, #0, t1, t0
+    *NOP t0
+    +MUX.i32 t1, t1, r2, r2
+    *CSEL.i32.eq r2:t0, t1, #0, r7, t1
     +ICMP.i32.m1.eq t1, r0, 0x00000005 /* 0.000000 */
     *CSEL.i32.eq t0, r6, #0, r7, r6
     +MUX.i32 r0:t1, t1, t, t
@@ -120,7 +124,7 @@ ds(0) nbb ncph next_store dwb(0)
     +NOP t1
 }
 
-clause_39:
+clause_40:
 ds(0) eos store 
 {
     *NOP t0
@@ -132,11 +136,11 @@ ds(0) eos store
     *FMA.f32 r0:t0, r0, u3.w1, t1
     +NOP t1
     *NOP t0
-    +MOV.i32 r2:t1, 0x3f800000 /* 1.000000 */
+    +MOV.i32 r5:t1, u5.w1
     *MOV.i32 r3:t0, r1
-    +MOV.i32 r4:t1, r0
-    *MOV.i32 r5:t0, u5.w1
-    +MOV.i32 r6:t1, r2
+    +MOV.i32 t1, 0x3f800000 /* 1.000000 */
+    *MOV.i32 r4:t0, r0
+    +MOV.i32 r6:t1, t1
     *NOP t0
     +ST_CVT.v4 t1, r58, r59, 0x0105e000 /* 0.000000 */, @r3
 }
@@ -148,40 +152,33 @@ ds(0) nbb ncph
 {
     *NOP t0
     +U16_TO_U32 r0:t1, r61
-}
-
-clause_1:
-ds(0) nbb ncph 
-{
-    *IMUL.i32 t0, r0, 0x0000aaab /* 0.000000 */
-    +NOP t1
-    *U16_TO_U32 t0, t0.h1
-    +U16_TO_U32 r2:t1, r61.h1
     *IMUL.i32 t0, t1, 0x0000aaab /* 0.000000 */
-    +IADD.s32 r1:t1, t, t0
-    *NOP t0
-    +U16_TO_U32 t1, t1
-    *IMUL.i32 t0, r0, 0x0000aaaa /* 0.000000 */
+    +NOP t1
+    *U16_TO_U32 r2:t0, r61.h1
+    +U16_TO_U32 t1, t0.h1
+    *IMUL.i32 t0, t0, 0x0000aaab /* 0.000000 */
     +IADD.s32 t1, t, t1
-    *NOP t0
-    +U16_TO_U32 t1, t1.h1
-    *U16_TO_U32 t0, r1.h1
-    +IADD.s32 t1, t1, t
+    *U16_TO_U32 t0, t1
+    +U16_TO_U32 r1:t1, t1.h1
+    *IMUL.i32 t0, r0, 0x0000aaaa /* 0.000000 */
+    +IADD.s32 t1, t, t0
+    *U16_TO_U32 t0, t1.h1
+    +IADD.s32 t1, t, r1
     *IMUL.i32 t0, r2, 0x0000aaaa /* 0.000000 */
     +IADD.s32 r0:t1, t, t1
 }
 
-clause_7:
+clause_6:
 ds(0) nbb ncph next_load dwb(0) 
 {
     *RSHIFT_OR.i32 r0:t0, r0, #0, 0x00000002 /* 0.000000 */
     +U16_TO_U32 t1, t
     *IMUL.i32 t0, t1, 0x00000028 /* 0.000000 */
     +NOP t1
-    *U16_TO_U32 t0, t0.h1
-    +U16_TO_U32 t1, r0.h1
-    *IMUL.i32 t0, t1, 0x00000028 /* 0.000000 */
-    +IADD.s32 t1, t, t0
+    *U16_TO_U32 t0, r0.h1
+    +U16_TO_U32 t1, t0.h1
+    *IMUL.i32 t0, t0, 0x00000028 /* 0.000000 */
+    +IADD.s32 t1, t, t1
     *NOP t0
     +U16_TO_U32 t1, t1.h1
     *ARSHIFT.i32 t0, r0, #0, 0x0000001f /* 0.000000 */
@@ -192,15 +189,15 @@ ds(0) nbb ncph next_load dwb(0)
     +NOP t1
 }
 
-clause_14:
+clause_13:
 ds(0) nbb load ncph next_load dwb(0) 
 {
     *NOP t0
-    +IADD.s32 r2:t1, u0.w0, r2
-    *NOP t0
     +IADD.s32 r1:t1, u0.w1, r1
     *NOP t0
-    +ICMP.u32.gt t1, u0.w0, r2
+    +IADD.s32 r2:t1, u0.w0, r2
+    *NOP t0
+    +ICMP.u32.gt t1, u0.w0, t1
     *NOP t0
     +IADD.s32 r1:t1, t1, r1
     *NOP t0
@@ -213,7 +210,7 @@ ds(0) nbb load ncph next_load dwb(0)
     +LOAD.i32 t1, r3, t1, @r5
 }
 
-clause_20:
+clause_19:
 ds(0) nbb load ncph next_load dwb(0) 
 {
     *NOP t0
@@ -226,7 +223,7 @@ ds(0) nbb load ncph next_load dwb(0)
     +LOAD.i32 t1, r6, t1, @r6
 }
 
-clause_24:
+clause_23:
 ds(0) nbb load ncph next_load dwb(0) 
 {
     *NOP t0
@@ -239,7 +236,7 @@ ds(0) nbb load ncph next_load dwb(0)
     +LOAD.i32 t1, r7, t1, @r7
 }
 
-clause_28:
+clause_27:
 ds(0) nbb load ncph next_load dwb(0) 
 {
     *NOP t0
@@ -252,7 +249,7 @@ ds(0) nbb load ncph next_load dwb(0)
     +LOAD.i32 t1, r8, t1, @r3
 }
 
-clause_32:
+clause_31:
 ds(0) nbb load ncph next_load dwb(0) 
 {
     *NOP t0
@@ -265,31 +262,33 @@ ds(0) nbb load ncph next_load dwb(0)
     +LOAD.i32 t1, r4, t1, @r4
 }
 
-clause_36:
+clause_35:
 ds(0) nbb load ncph next_attr dwb(0) 
 {
+    *IMUL.i32 t0, r0, 0x00000006 /* 0.000000 */
+    +ISUB.s32 r0:t1, r61, t
+    *NOP t0
+    +ICMP.i32.m1.eq r9:t1, t1, 0x00000004 /* 0.000000 */
     *NOP t0
     +IADD.s32 r8:t1, r2, 0x00000024 /* 0.000000 */
     *NOP t0
     +ICMP.u32.gt t1, r2, t1
     *NOP t0
-    +IADD.s32 r1:t1, t1, r1
-    *IMUL.i32 t0, r0, 0x00000006 /* 0.000000 */
-    +ISUB.s32 r0:t1, r61, t
+    +IADD.s32 t1, t1, r1
     *NOP t0
-    +LOAD.i32 t1, r8, r1, @r1
+    +LOAD.i32 t1, r8, t1, @r1
 }
 
-clause_40:
+clause_41:
 ds(0) nbb attr ncph next_store dwb(0) 
 {
     *NOP t0
     +ICMP.i32.m1.eq r2:t1, r0, 0x00000001 /* 0.000000 */
     *NOP t0
     +ICMP.i32.m1.eq r8:t1, r0, 0x00000002 /* 0.000000 */
-    *CSEL.i32.eq t0, r2, #0, t1, r2
-    +ICMP.i32.m1.eq r9:t1, r0, 0x00000004 /* 0.000000 */
-    *CSEL.i32.eq r2:t0, t0, #0, t1, t0
+    *NOP t0
+    +MUX.i32 t1, t1, r2, r2
+    *CSEL.i32.eq r2:t0, t1, #0, r9, t1
     +ICMP.i32.m1.eq t1, r0, 0x00000005 /* 0.000000 */
     *CSEL.i32.eq t0, r8, #0, r9, r8
     +MUX.i32 r0:t1, t1, t, t
@@ -301,7 +300,7 @@ ds(0) nbb attr ncph next_store dwb(0)
     +LEA_ATTR_IMM.f32 t1, r61, r62, attribute_index:1, @r5
 }
 
-clause_47:
+clause_48:
 ds(0) nbb store ncph next_attr 
 {
     *NOP t0
@@ -310,28 +309,28 @@ ds(0) nbb store ncph next_attr
     +ST_CVT.v2 t1, r5, r6, r7, @r2
 }
 
-clause_49:
+clause_50:
 ds(0) nbb attr ncph next_store dwb(0) 
 {
     *NOP t0
     +LEA_ATTR_IMM.u32 t1, r61, r62, attribute_index:2, @r5
 }
 
-clause_50:
+clause_51:
 ds(0) osrb nbb store ncph next_attr 
 {
     *NOP t0
     +ST_CVT t1, r5, r6, r7, @r4
 }
 
-clause_51:
+clause_52:
 ds(0) nbb attr ncph next_store dwb(0) 
 {
     *NOP t0
     +LEA_ATTR_IMM.u32 t1, r61, r62, attribute_index:3, @r2
 }
 
-clause_52:
+clause_53:
 ds(0) eos store 
 {
     *NOP t0
