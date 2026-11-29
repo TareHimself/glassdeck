@@ -109,8 +109,10 @@ pub fn run(heap: &OwnedFd) -> Result<()> {
 
 pub fn run_before(heap: &OwnedFd) -> Result<()> {
     let folder = Path::new(FOLDER);
+    let olders: Vec<_> = BEFORE.into_iter().filter(|(older, _)| folder.join(older).is_dir()).collect();
+    ensure!(!olders.is_empty(), "there are no older packages to compare with in {}", folder.display());
     let mut failed = Vec::new();
-    for (older, limit) in BEFORE {
+    for (older, limit) in olders {
         for deck in decks(&folder.join(older))? {
             let name = deck.file_stem().context("a canvas has no name")?.to_string_lossy().into_owned();
             let after = Replay::read(folder, &name)?;
