@@ -69,9 +69,26 @@ It needs the image `run.sh` builds. `glassdeck_slang::mali` writes each function
 - **Root:** 40 bytes for every function: a pointer to the inputs, `time`, `delta`, `index`, then the width and height of the image it draws into, the panel's width and height, and 4 bytes of padding. `frame` is a static variable the glue fills in from it.
 - **Inputs:** 32-bit words in order with no gaps, as `InputKind::words` counts them. The glue converts them, so `half` inputs never come from memory.
 - **Targets:** each one's place in the texture table is its place in the shader, even if a function only reads a later one.
-- **Stack:** tesseract's `draw` needs 192 bytes and audio-spectrum's `spectrum` 96, the sizes of their input arrays. `glassdeck-mali` gives each thread a power of two, at least that size, up to 4096 bytes. Neither has run on the keyboard yet.
+- **Stack:** tesseract's `draw` needs 192 bytes and audio-spectrum's `spectrum` 96, the sizes of their input arrays. `glassdeck-mali` gives each thread a power of two, at least that size, up to 4096 bytes. Both match GL on a PC to within 2 levels on the keyboard, and nothing wrote to the guard pages.
 
-**lava-lamp and liquid-metal draw correctly off-screen on the keyboard**, with an earlier trial glue. At 960x540, no channel of their first frame at 10 s is more than 2 levels from GL's on a PC. Liquid-metal's second pass reads an RGBA16F target, but its feedback history was still empty. This glue, inputs, feedback from an earlier frame and the other canvases haven't been drawn yet.
+**On the keyboard**, all 12 run off-screen with our driver, at 960x540 with the same inputs as GL. The test needs every channel to be within 4 levels of GL's on a PC (an NVIDIA card). 7 canvases pass and 5 fail. ARM's GL driver, given the same inputs on the same GPU, would also fail 5.
+
+These are pixels more than 4 levels out. An odd one out differs from two pictures that agree; unclear pixels have none.
+
+| Canvas | Ours and PC | ARM's and PC | Only ours | Only ARM's | Only PC's | Unclear |
+|---|---|---|---|---|---|---|
+| aurora | 0 | 4776 | 0 | 4750 | 0 | 26 |
+| chrome-silk | 16 | 39 | 0 | 0 | 14 | 27 |
+| liquid-metal (10 frames) | 18 | 6 | 5 | 0 | 4 | 14 |
+| rain-on-glass | 373 | 1085 | 225 | 783 | 117 | 626 |
+| sky-now | 76 | 0 | 76 | 0 | 0 | 0 |
+| warp-field | 248 | 5685 | 244 | 5592 | 0 | 189 |
+
+The other six, including flow over 10 frames, have none.
+
+- **sky-now:** Mesa turns a multiply and an add in `hash()` into one fused step, which rounds once instead of twice. `hash()` keeps only the fraction of a number in the thousands, so that can turn almost 0 into almost 1. Worked out on a PC, this is what adds the star at the worst pixel. It would change 22 stars, or up to 127 pixels without clouds. That fits the 76, but doesn't prove it's the cause of them all.
+- **aurora, warp-field and rain-on-glass** use the same `hash()`. We haven't traced their pixels.
+- **chrome-silk and liquid-metal** aren't explained. Ours and ARM's chrome-silk are within 4 of each other everywhere.
 
 ## The widget shader
 
