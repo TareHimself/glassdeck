@@ -1,7 +1,7 @@
 use anyhow::Result;
 
 use crate::abi::CoreReq;
-use crate::draw::{self, DrawJob, POSITION_STRIDE, Triangles};
+use crate::draw::{self, DrawJob, Link, POSITION_STRIDE, Triangles};
 use crate::frame::Frame;
 use crate::framebuffer::{self, Area, Image};
 use crate::job::{self, Job};
@@ -21,7 +21,8 @@ pub struct Pass<'a> {
     pub image: Image,
     pub area: Area,
     pub background: [u8; 4],
-    pub draw: Option<Draw<'a>>,
+    /// In order, so later ones go on top
+    pub draws: &'a [Draw<'a>],
 }
 
 pub struct Draw<'a> {
@@ -36,7 +37,7 @@ pub struct Draw<'a> {
 
 /// A pass's jobs. The fragments need the geometry, if there is any, to have finished.
 pub struct Recorded {
-    /// Vertex shading and tiling
+    /// Vertex shading and tiling: the first of a chain with a job for each draw
     pub geometry: Option<GpuPtr<DrawJob>>,
     pub fragments: GpuPtr<Job>,
 }
@@ -76,13 +77,18 @@ impl<'a> Recorder<'a> {
 
     pub fn record(&self, frame: &mut Frame, pass: &Pass) -> Result<Recorded> {
         let image = &pass.image;
-        let (geometry, tiler) = match &pass.draw {
-            Some(draw) => {
-                let (job, tiler) = self.geometry(frame, image, draw)?;
-                (Some(job), Some(tiler))
-            }
-            None => (None, None),
+        let tiler = match pass.draws {
+            [] => None,
+            _ => Some(self.tiler(frame, image)?),
         };
+        let mut geometry = None;
+        if let Some(tiler) = tiler {
+            // Backwards, as each job needs the next one's address
+            for (position, draw) in pass.draws.iter().enumerate().rev() {
+                let link = Link { position: u16::try_from(position)?, next: geometry };
+                geometry = Some(self.draw(frame, image, draw, tiler, link)?);
+            }
+        }
         let samples = frame.push(&framebuffer::sample_locations())?;
         let framebuffer = framebuffer::clear(image, pass.area, pass.background, samples, tiler)?;
         let framebuffer = frame.push(&framebuffer)?;
@@ -90,21 +96,26 @@ impl<'a> Recorder<'a> {
         Ok(Recorded { geometry, fragments })
     }
 
-    fn geometry(
-        &self,
-        frame: &mut Frame,
-        image: &Image,
-        draw: &Draw,
-    ) -> Result<(GpuPtr<DrawJob>, GpuPtr<tiler::Context>)> {
-        let Self { gpu, program, .. } = self;
-        let vertices = draw.vertices;
-        let push_uniforms = program.push_uniforms(draw.root, image.width(), image.height())?;
-
+    fn tiler(&self, frame: &mut Frame, image: &Image) -> Result<GpuPtr<tiler::Context>> {
+        let gpu = self.gpu;
         let heap_bytes = (HEAP_PAGES * 4096) as u32;
         let heap = tiler::heap(self.heap.gpu_address(0), heap_bytes, gpu.props().va_bits)?;
         let heap = frame.push(&heap)?;
         let levels = gpu.props().tiler_max_active_levels;
-        let tiler = frame.push(&tiler::context(image, heap, levels)?)?;
+        frame.push(&tiler::context(image, heap, levels)?)
+    }
+
+    fn draw(
+        &self,
+        frame: &mut Frame,
+        image: &Image,
+        draw: &Draw,
+        tiler: GpuPtr<tiler::Context>,
+        link: Link,
+    ) -> Result<GpuPtr<DrawJob>> {
+        let program = &self.program;
+        let vertices = draw.vertices;
+        let push_uniforms = program.push_uniforms(draw.root, image.width(), image.height())?;
 
         let [vertex_code, fragment_code] = self.code.addresses();
         let general = frame.reserve(program.info.varying_stride * vertices)?;
@@ -129,6 +140,6 @@ impl<'a> Recorder<'a> {
             tiler,
             tables,
         };
-        Ok((frame.push(&draw::job(program, &triangles)?)?, tiler))
+        frame.push(&draw::job(program, &triangles, link)?)
     }
 }

@@ -104,13 +104,13 @@ impl<'a> Painter<'a> {
             image,
             area: Area::all(&image),
             background: BACKGROUND,
-            draw: Some(Draw {
+            draws: &[Draw {
                 scissor: Area::all(&image),
                 blending: self.blending,
                 tables: self.tables,
                 root: &[data as u32, (data >> 32) as u32, a, b, c, d],
                 vertices: scene.vertices,
-            }),
+            }],
         };
         self.recorder.record(&mut self.frame, &pass)
     }

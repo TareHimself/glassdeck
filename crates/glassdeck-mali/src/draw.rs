@@ -39,13 +39,23 @@ pub struct Triangles {
     pub tables: Option<Tables>,
 }
 
-/// A one-job chain that shades and bins `triangles`.
-pub fn job(program: &Program, triangles: &Triangles) -> Result<DrawJob> {
-    const FIRST_INDEX: u32 = 1;
+/// Where a job is in its chain, which the GPU runs in order: the tiler needs that.
+#[derive(Clone, Copy, Debug)]
+pub struct Link {
+    /// From 0
+    pub position: u16,
+    pub next: Option<GpuPtr<DrawJob>>,
+}
+
+/// A job that shades and bins `triangles`, after the one before it in its chain.
+pub fn job(program: &Program, triangles: &Triangles, link: Link) -> Result<DrawJob> {
     const TASK_SPLIT: u32 = 6;
     /// What ARM's driver sets without instancing, as Mesa does too.
     const NO_INSTANCES_SHIFT: u32 = 32;
 
+    // Jobs are numbered from 1, as 0 means no dependency.
+    let before = u32::from(link.position);
+    ensure!(link.position < u16::MAX, "a chain can't have more than {} jobs", u16::MAX);
     let vertices = triangles.vertices;
     ensure!(
         vertices > 0 && vertices.is_multiple_of(3),
@@ -60,7 +70,9 @@ pub fn job(program: &Program, triangles: &Triangles) -> Result<DrawJob> {
     let job = IndexedVertexJob {
         header: JobHeader {
             r#type: JobType::IndexedVertex,
-            index: FIRST_INDEX,
+            index: before + 1,
+            dependency_2: before,
+            next: link.next.map_or(0, GpuPtr::address),
             ..JobHeader::default()
         },
         invocation: Invocation {
@@ -141,6 +153,8 @@ mod tests {
     use super::*;
     use crate::program::tests::triangle;
 
+    const ALONE: Link = Link { position: 0, next: None };
+
     fn triangles(vertices: u32) -> Triangles {
         Triangles {
             vertices,
@@ -160,7 +174,7 @@ mod tests {
 
     #[test]
     fn a_draw_points_each_stage_at_its_own_descriptors() {
-        let job = job(&triangle(), &triangles(3)).unwrap();
+        let job = job(&triangle(), &triangles(3), ALONE).unwrap();
         assert_eq!(job[4], 1 | 10 << 1 | 1 << 16);
         assert_eq!(job[8..10], [2, 32 << 22 | 2 << 28]);
         assert_eq!(job[10], 8 | 0b1111 << 15 | 6 << 26);
@@ -178,9 +192,24 @@ mod tests {
     }
 
     #[test]
+    fn each_job_in_a_chain_waits_for_the_one_before() {
+        let header = |position, next| {
+            let job = job(&triangle(), &triangles(3), Link { position, next }).unwrap();
+            [job[4] >> 16, job[5] & 0xffff, job[5] >> 16, job[6], job[7]]
+        };
+        let next = Some(GpuPtr::new(0x7_0000_1000));
+        assert_eq!(header(0, next), [1, 0, 0, 0x1000, 7]);
+        assert_eq!(header(1, next), [2, 0, 1, 0x1000, 7]);
+        assert_eq!(header(2, None), [3, 0, 2, 0, 0]);
+
+        let full = Link { position: u16::MAX, next: None };
+        assert!(job(&triangle(), &triangles(3), full).is_err());
+    }
+
+    #[test]
     fn part_triangles_are_refused() {
-        assert!(job(&triangle(), &triangles(0)).is_err());
-        assert!(job(&triangle(), &triangles(4)).is_err());
+        assert!(job(&triangle(), &triangles(0), ALONE).is_err());
+        assert!(job(&triangle(), &triangles(4), ALONE).is_err());
     }
 
     #[test]

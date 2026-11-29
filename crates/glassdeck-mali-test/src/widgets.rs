@@ -153,13 +153,13 @@ fn draw(
                 image: target.image,
                 area: Area::all(&target.image),
                 background: TRANSPARENT,
-                draw: Some(Draw {
+                draws: &[Draw {
                     scissor: Area::new(&target.image, [x, y], [x + width - 1, y + height - 1])?,
                     blending: Blending::Premultiplied,
                     tables: Some(tables),
                     root: &root,
                     vertices: pass.shapes as u32 * 6,
-                }),
+                }],
             },
         )?;
         work.extend(recorded.work(first));
