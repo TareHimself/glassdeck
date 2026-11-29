@@ -27,6 +27,8 @@ use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, RegistryKey, Value, VmStat
 
 /// Any single call into a script must return within this, or it is stopped with an error.
 pub const CALL_LIMIT: Duration = Duration::from_millis(100);
+/// Each script's memory. Our widgets use under 1 MB. Going over it is an error in that script.
+pub const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 
 /// One module instance's VM. Hosts install their API, then `seal` it before loading the script.
 pub struct Vm {
@@ -46,6 +48,7 @@ struct Timer {
 impl Vm {
     pub fn new() -> Result<Self> {
         let lua = Lua::new();
+        lua.set_memory_limit(MEMORY_LIMIT).lua_context("limiting the script's memory")?;
         let deadline = Rc::new(Cell::new(None::<Instant>));
         let watched = Rc::clone(&deadline);
         lua.set_interrupt(move |_| match watched.get() {

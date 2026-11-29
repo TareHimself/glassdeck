@@ -5,7 +5,7 @@ use std::f32::consts::PI;
 use std::sync::Arc;
 use std::time::Instant;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use fontdue::{Font, FontSettings, Metrics};
 use glassdeck_package::Resource;
 use glassdeck_luau::ResourceRef;
@@ -31,6 +31,18 @@ const ARC_STEP_DEGREES: f32 = 3.0;
 const PATH_TOLERANCE: f64 = 0.1;
 /// Glyphs kept per module before the cache starts over; text fitted to a width can ask for many sizes.
 const MAX_CACHED_GLYPHS: usize = 2048;
+/// The biggest text, in pixels. The whole panel is 1080 high.
+pub const MAX_TEXT_PX: f32 = 512.0;
+/// The most pixels a text line or an image can be drawn as: 8 panels of them, or 64 MB.
+const MAX_PICTURE_PIXELS: u64 = 8 * 1920 * 1080;
+/// A cache of pixels starts over once it would hold more than this.
+const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
+
+/// A widget picks its size, and running out of memory would stop every widget.
+fn new_picture(w: u32, h: u32) -> Result<Pixmap> {
+    ensure!(u64::from(w) * u64::from(h) <= MAX_PICTURE_PIXELS, "{w}x{h} is too big to draw");
+    Pixmap::new(w, h).context("there's nothing to draw")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -46,7 +58,7 @@ impl Color {
 
     /// `#rrggbb` or `#rrggbbaa`.
     pub fn parse(text: &str) -> Result<Self> {
-        let hex = text.strip_prefix('#').filter(|h| h.len() == 6 || h.len() == 8);
+        let hex = text.strip_prefix('#').filter(|h| h.is_ascii() && (h.len() == 6 || h.len() == 8));
         let hex = hex.with_context(|| format!("color {text:?} is not #rrggbb or #rrggbbaa"))?;
         let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).with_context(|| format!("color {text:?} is not hex"));
         let a = if hex.len() == 8 { byte(6)? } else { 255 };
@@ -426,15 +438,22 @@ impl ResourceCache {
 #[derive(Default)]
 struct GlyphCache {
     glyphs: HashMap<(Option<Resource>, char, u32), (Metrics, Vec<u8>)>,
+    bytes: usize,
 }
 
 impl GlyphCache {
     fn glyph(&mut self, font: &Font, which: Option<&Resource>, c: char, px: f32) -> &(Metrics, Vec<u8>) {
         let key = (which.cloned(), c, px.to_bits());
-        if !self.glyphs.contains_key(&key) && self.glyphs.len() >= MAX_CACHED_GLYPHS {
-            self.glyphs.clear();
+        if !self.glyphs.contains_key(&key) {
+            let glyph = font.rasterize(c, px);
+            if self.glyphs.len() >= MAX_CACHED_GLYPHS || self.bytes + glyph.1.len() > MAX_CACHED_BYTES {
+                self.glyphs.clear();
+                self.bytes = 0;
+            }
+            self.bytes += glyph.1.len();
+            self.glyphs.insert(key.clone(), glyph);
         }
-        self.glyphs.entry(key).or_insert_with(|| font.rasterize(c, px))
+        &self.glyphs[&key]
     }
 }
 
@@ -468,7 +487,10 @@ pub fn render(
                 }
             }
             Command::Rect { area, fill, stroke, radius, shadow } => {
-                if let Some(shadow) = shadow {
+                if let Some(shadow) = shadow
+                    && area.w > 0.0
+                    && area.h > 0.0
+                {
                     draw_shadow(&mut pixmap, shadow, *area, radius.clamp(0.0, area.w.min(area.h) / 2.0));
                 }
                 if let Some(path) = rounded_rect(*area, *radius) {

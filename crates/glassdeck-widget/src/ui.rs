@@ -6,17 +6,21 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use glassdeck_luau::{ResourceRef, resource_of};
 use glassdeck_package::Resource;
 use mlua::{AnyUserData, FromLua, Function, MultiValue, Table, UserData, UserDataFields, UserDataMethods, Value};
 use taffy::prelude::{AvailableSpace, Size};
 
-use crate::draw::{Align, Area, Color, Command, Effect, Measure, Paint, Shadow, VectorPath};
+use crate::draw::{Align, Area, Color, Command, Effect, MAX_TEXT_PX, Measure, Paint, Shadow, VectorPath};
 use crate::layout::{self, Arrange, Inset, Kind, Length, Node, Placement, Rect};
 use crate::path::LuaPath;
 use crate::text::{self, Fit, Overflow};
 
+/// How deep `ui:box`es, and the containers in each, can go. Each level uses more of the stack, which
+/// would stop every widget if it ran out.
+const MAX_BOXES_DEEP: usize = 8;
+const MAX_CONTAINERS_DEEP: usize = 32;
 /// A bar's thickness when nothing sizes it.
 const BAR_HEIGHT: f32 = 8.0;
 /// A graph's height when nothing sizes it.
@@ -37,6 +41,13 @@ struct UiState {
     scopes: Option<Vec<Scope>>,
     redraw: bool,
     frames: Vec<Function>,
+}
+
+/// Where drawing goes in the widget, and how many boxes it's in.
+#[derive(Clone, Copy)]
+struct Nesting {
+    at: (f32, f32),
+    boxes: usize,
 }
 
 /// Where calls land: a widget or a box, with the containers open in it.
@@ -181,15 +192,15 @@ impl Ui {
     /// its box.
     pub fn finish_draw(&self, measure: &mut dyn Measure, call: CallBox) -> Result<Vec<Command>> {
         let items = self.scopes_mut(|scopes| scopes.first_mut().map(|scope| std::mem::take(&mut scope.items)))?.unwrap_or_default();
-        self.expand(items, (0.0, 0.0), measure, call)
+        self.expand(items, Nesting { at: (0.0, 0.0), boxes: 0 }, measure, call)
     }
 
     pub fn end_draw(&self) {
         self.0.borrow_mut().scopes = None;
     }
 
-    /// `at` moves it all, for a box's own drawing.
-    fn expand(&self, items: Vec<Item>, at: (f32, f32), measure: &mut dyn Measure, call: CallBox) -> Result<Vec<Command>> {
+    fn expand(&self, items: Vec<Item>, nesting: Nesting, measure: &mut dyn Measure, call: CallBox) -> Result<Vec<Command>> {
+        let Nesting { at, boxes } = nesting;
         let mut out = Vec::new();
         for item in items {
             match item {
@@ -205,9 +216,9 @@ impl Ui {
                     if let Some(e) = failed.into_inner() {
                         return Err(e.context("measuring the layout"));
                     }
-                    let origin = (at.0 + origin.0, at.1 + origin.1);
+                    let nesting = Nesting { at: (at.0 + origin.0, at.1 + origin.1), boxes };
                     let mut rects = rects.into_iter();
-                    self.emit(&root, &mut rects, origin, measure, call, &mut out)?;
+                    self.emit(&root, &mut rects, nesting, measure, call, &mut out)?;
                 }
             }
         }
@@ -218,13 +229,14 @@ impl Ui {
         &self,
         node: &UiNode,
         rects: &mut impl Iterator<Item = Rect>,
-        origin: (f32, f32),
+        nesting: Nesting,
         measure: &mut dyn Measure,
         call: CallBox,
         out: &mut Vec<Command>,
     ) -> Result<()> {
         let laid = rects.next().context("the layout has fewer boxes than the tree")?;
-        let r = Rect { x: laid.x + origin.0, y: laid.y + origin.1, ..laid };
+        let Nesting { at, boxes } = nesting;
+        let r = Rect { x: laid.x + at.0, y: laid.y + at.1, ..laid };
         let area = Area { x: r.x, y: r.y, w: r.w, h: r.h };
         match node {
             Node::Container { decor: shell, children, .. } => {
@@ -233,7 +245,7 @@ impl Ui {
                     inside.push(Command::Rect { area, fill: decor.fill.clone(), stroke: decor.stroke, radius: decor.radius, shadow: decor.shadow });
                 }
                 for child in children {
-                    self.emit(child, rects, origin, measure, call, &mut inside)?;
+                    self.emit(child, rects, nesting, measure, call, &mut inside)?;
                 }
                 match shell.effect {
                     Some(effect) => out.push(Command::Group { area, effect, commands: inside }),
@@ -250,8 +262,9 @@ impl Ui {
                 Leaf::Rect(decor) => out.push(Command::Rect { area, fill: decor.fill.clone(), stroke: decor.stroke, radius: decor.radius, shadow: decor.shadow }),
                 Leaf::Path { path, fill, stroke } => out.push(Command::Path { path: Arc::clone(path), area, fill: fill.clone(), stroke: *stroke }),
                 Leaf::Box(draw) => {
+                    ensure!(boxes < MAX_BOXES_DEEP, "boxes can only be {MAX_BOXES_DEEP} deep");
                     let items = self.in_box(draw, (r.w, r.h), call).context("in ui:box")?;
-                    out.extend(self.expand(items, (r.x, r.y), measure, call)?);
+                    out.extend(self.expand(items, Nesting { at: (r.x, r.y), boxes: boxes + 1 }, measure, call)?);
                 }
             },
         }
@@ -297,6 +310,10 @@ impl Ui {
     /// Runs a container's callback with the container open, then files it with its parent.
     fn container(&self, method: &'static str, kind: Kind, opts: Option<Table>, build: Function) -> mlua::Result<()> {
         let context = self.place(method)?;
+        let deep = self.scopes_mut(|scopes| scopes.last().map_or(0, |scope| scope.open.len())).map_err(|_| outside(method))?;
+        if deep >= MAX_CONTAINERS_DEEP {
+            return Err(mlua::Error::runtime(format!("ui:{method}: rows, columns, stacks and groups can only be {MAX_CONTAINERS_DEEP} deep")));
+        }
         let group = method == "group";
         let mut allowed = container_options(&context);
         if group {
@@ -406,7 +423,7 @@ fn text_in(text: &FlowText, r: Rect, measure: &mut dyn Measure) -> Result<Comman
             let width = measure.text_width(font, &text.text, FILL_PROBE_PX)?;
             let by_height = if line > 0.0 { r.h * FILL_PROBE_PX / line } else { r.h };
             let by_width = if width > 0.0 { r.w * FILL_PROBE_PX / width } else { by_height };
-            by_height.min(by_width).max(1.0)
+            by_height.min(by_width).clamp(1.0, MAX_TEXT_PX)
         }
     };
     let (y, overflow) = match text.overflow {
@@ -441,7 +458,7 @@ impl UserData for Ui {
                     text,
                     x: o.number("x", 0.0)?,
                     y: o.number("y", 0.0)?,
-                    size: o.number("size", 16.0).map_err(|_| o.error("size \"fill\" only works inside a row, column or stack".into()))?,
+                    size: o.top_text_size()?,
                     color: o.color("color")?.unwrap_or(Color::WHITE),
                     align: o.align()?,
                     fit: o.fit()?,
@@ -454,7 +471,7 @@ impl UserData for Ui {
                 let size = match o.get::<Value>("size")? {
                     Some(Value::String(s)) if s.to_str()?.as_ref() == "fill" => TextSize::Fill,
                     Some(Value::String(s)) => return Err(o.error(format!("size {:?} is not a number or \"fill\"", s.to_str()?.as_ref()))),
-                    Some(_) => TextSize::Px(o.number("size", 16.0)?),
+                    Some(_) => TextSize::Px(o.text_size("size")?.unwrap_or(16.0)),
                     None => TextSize::Px(16.0),
                 };
                 let mut placement = o.placement()?;
@@ -477,7 +494,10 @@ impl UserData for Ui {
             Where::Top { .. } => {
                 let mut args = args.into_iter();
                 let mut number = |name: &str| -> mlua::Result<f32> {
-                    f32::from_lua(args.next().unwrap_or(Value::Nil), lua).map_err(|_| mlua::Error::runtime(format!("ui:rect: {name} must be a number")))
+                    f32::from_lua(args.next().unwrap_or(Value::Nil), lua)
+                        .ok()
+                        .filter(|number| number.is_finite())
+                        .ok_or_else(|| mlua::Error::runtime(format!("ui:rect: {name} must be a number")))
                 };
                 let (x, y, w, h) = (number("x")?, number("y")?, number("w")?, number("h")?);
                 let opts = Option::<Table>::from_lua(args.next().unwrap_or(Value::Nil), lua)?;
@@ -644,7 +664,24 @@ impl Opts {
     }
 
     fn optional_number(&self, key: &str) -> mlua::Result<Option<f32>> {
-        self.get::<f32>(key)
+        match self.get::<f32>(key)? {
+            Some(number) if !number.is_finite() => Err(self.error(format!("{key}: {number} isn't a number it can use"))),
+            number => Ok(number),
+        }
+    }
+
+    fn text_size(&self, key: &str) -> mlua::Result<Option<f32>> {
+        match self.optional_number(key)? {
+            Some(px) if px > MAX_TEXT_PX => Err(self.error(format!("{key}: {px} is more than {MAX_TEXT_PX}"))),
+            px => Ok(px),
+        }
+    }
+
+    fn top_text_size(&self) -> mlua::Result<f32> {
+        if let Some(Value::String(_)) = self.get::<Value>("size")? {
+            return Err(self.error("size \"fill\" only works inside a row, column or stack".into()));
+        }
+        Ok(self.text_size("size")?.unwrap_or(16.0))
     }
 
     fn number(&self, key: &str, default: f32) -> mlua::Result<f32> {
@@ -697,7 +734,7 @@ impl Opts {
     fn overflow(&self, name: &str, height: Option<f32>) -> mlua::Result<Overflow> {
         Ok(match name {
             "ellipsis" => Overflow::Ellipsis,
-            "shrink" => Overflow::Shrink { min_size: self.optional_number("min_size")? },
+            "shrink" => Overflow::Shrink { min_size: self.text_size("min_size")? },
             "wrap" => Overflow::Wrap { lines: self.get::<u32>("lines")?, line_height: self.number("line_height", 1.2)?, height },
             "scroll" => Overflow::Scroll { speed: self.number("speed", 30.0)?, pause: self.number("pause", 1.5)? },
             "clip" => Overflow::Clip,

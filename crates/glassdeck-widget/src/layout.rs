@@ -22,7 +22,7 @@ impl Length {
             return Ok(Self::Fit);
         }
         let percent = text.strip_suffix('%').ok_or_else(|| anyhow!("{text:?} is not a number, \"fit\" or a percentage like \"50%\""))?;
-        let value: f32 = percent.trim().parse().map_err(|_| anyhow!("{text:?} is not a percentage like \"50%\""))?;
+        let value: f32 = percent.trim().parse().ok().filter(|v: &f32| v.is_finite()).ok_or_else(|| anyhow!("{text:?} is not a percentage like \"50%\""))?;
         Ok(Self::Percent(value / 100.0))
     }
 

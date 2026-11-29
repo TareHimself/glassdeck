@@ -9,14 +9,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use fontdue::Font;
 use glassdeck_luau::ResourceRef;
-use resvg::tiny_skia::{Pixmap, Transform};
+use resvg::tiny_skia::Transform;
 
 use kurbo::{BezPath, Cap, CubicBez, Join, PathEl, Point, StrokeOpts};
 
-use super::{Area, Color, Command, Effect, Face, Image, PATH_TOLERANCE, Paint, ReadResource, ResourceCache, SHADOW_OFFSET, draw_line, graph_points};
+use super::{Area, Color, Command, Effect, Face, Image, MAX_CACHED_BYTES, PATH_TOLERANCE, Paint, ReadResource, ResourceCache, SHADOW_OFFSET, draw_line, graph_points, new_picture};
 use crate::text::{self, Scrolls};
 
 /// Text bitmaps kept per module before the cache starts over.
@@ -177,13 +177,13 @@ fn text_bitmap(
         return Ok(Some((Arc::clone(bitmap), whole_x + left as f32, whole_y + top as f32)));
     }
     let (w, h) = ((right - left) as u32, (bottom - top) as u32);
-    let mut pixmap = Pixmap::new(w, h).context("a text line can't be empty")?;
+    let mut pixmap = new_picture(w, h)?;
     draw_line(&mut pixmap, face, line, (fraction.0 - left as f32, fraction.1 - top as f32), px, color, None);
     if cache.len() >= MAX_CACHED_TEXT {
         cache.clear();
     }
     let bitmap = Arc::new(Bitmap { key, width: w, height: h, rgba: pixmap.take() });
-    cache.insert(key, Arc::clone(&bitmap));
+    keep(cache, key, &bitmap);
     Ok(Some((bitmap, whole_x + left as f32, whole_y + top as f32)))
 }
 
@@ -229,7 +229,7 @@ fn image_bitmap(
     let pixmap = match image {
         Image::Raster(pixmap) => pixmap.clone(),
         Image::Vector(tree) => {
-            let mut pixmap = Pixmap::new(size.0, size.1).context("an image can't be empty")?;
+            let mut pixmap = new_picture(size.0, size.1)?;
             let natural = tree.size();
             let scale = Transform::from_scale(size.0 as f32 / natural.width(), size.1 as f32 / natural.height());
             resvg::render(tree, scale, &mut pixmap.as_mut());
@@ -240,8 +240,17 @@ fn image_bitmap(
     static DECODED: AtomicU64 = AtomicU64::new(0);
     let key = key_of(("image", DECODED.fetch_add(1, Ordering::Relaxed)));
     let bitmap = Arc::new(Bitmap { key, width: pixmap.width(), height: pixmap.height(), rgba: pixmap.take() });
-    cache.insert(cache_key, Arc::clone(&bitmap));
+    keep(cache, cache_key, &bitmap);
     Ok(Some(bitmap))
+}
+
+/// Adds `bitmap` to `cache`, which starts over if it would hold too much.
+fn keep<K: Eq + Hash>(cache: &mut HashMap<K, Arc<Bitmap>>, key: K, bitmap: &Arc<Bitmap>) {
+    let held: usize = cache.values().map(|held| held.rgba.len()).sum();
+    if held + bitmap.rgba.len() > MAX_CACHED_BYTES {
+        cache.clear();
+    }
+    cache.insert(key, Arc::clone(bitmap));
 }
 
 /// `path` as a filled outline of quadratic curves; `None` when it has none.

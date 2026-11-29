@@ -4,10 +4,11 @@
 use glassdeck_luau::messages::{ScriptMessages, Sent, read_messages};
 use glassdeck_messages::Half;
 use std::cell::RefCell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use fontdue::Font;
 use glassdeck_luau::placement::{Placement, PlacedWidget};
 use glassdeck_luau::{LiveName, LuaResultExt, PackageResources, Print, ResourceRef, Vm, decode, encode, system_api};
@@ -84,6 +85,15 @@ pub struct Instance {
     times: DrawTimes,
 }
 
+/// Turns a panic into an error, so one widget's doesn't stop the rest. After one, the widget's script
+/// must never run again. It can't catch a full stack or running out of memory.
+fn contained<T>(act: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(act)).unwrap_or_else(|panic| {
+        let text = panic.downcast_ref::<String>().map(String::as_str).or_else(|| panic.downcast_ref::<&str>().copied());
+        Err(anyhow!("Glassdeck crashed running this widget: {}", text.unwrap_or("it didn't say why")))
+    })
+}
+
 enum Run {
     Running(Live),
     Failed(String),
@@ -134,7 +144,7 @@ impl Instance {
     /// the script prints, instead of the process's own output.
     pub fn start(index: usize, widget: &PlacedWidget, installed: Installed, saved: Option<Vec<u8>>, print: Option<Print>) -> Self {
         let label = format!("widget {index} ({})", widget.package);
-        let run = match Live::start(&installed.package, widget, saved, print) {
+        let run = match contained(|| Live::start(&installed.package, widget, saved, print)) {
             Ok(live) => Run::Running(live),
             Err(e) => failed(&label, e),
         };
@@ -230,12 +240,12 @@ impl Instance {
     /// What `unload` handed back, encoded for the next VM's `init`.
     pub fn unload(self) -> Option<Vec<u8>> {
         let Run::Running(live) = self.run else { return None };
-        let result = (|| -> Result<Option<Vec<u8>>> {
+        let result = contained(|| -> Result<Option<Vec<u8>>> {
             let on_unload = live.callbacks.borrow().on_unload.clone();
             let Some(on_unload) = on_unload else { return Ok(None) };
             let saved: Value = live.vm.call(&on_unload, ()).context("in script.on_unload")?;
             if saved.is_nil() { Ok(None) } else { encode(saved).map(Some) }
-        })();
+        });
         result.unwrap_or_else(|e| {
             eprintln!("error: {}: unload: {e:#}", self.label);
             None
@@ -289,12 +299,10 @@ impl Instance {
                 ResourceRef::Packaged(packaged) => package.resource(packaged).map(Some),
                 ResourceRef::Live(name) => Ok(resources.get(name)),
             };
-            let commands = if rerun {
-                live.draw(&mut Measurer { font, images: &mut self.images, read: &read })
-            } else {
-                Ok(std::mem::take(&mut self.drawn))
-            };
-            let result = commands.map(|commands| self.drawn = commands).and_then(|()| {
+            let result = contained(|| {
+                if rerun {
+                    self.drawn = live.draw(&mut Measurer { font, images: &mut self.images, read: &read })?;
+                }
                 let listed = started.elapsed();
                 let drawn = match drawing {
                     Drawing::Cpu => Drawn::Pixels(draw::to_argb(&draw::render(&self.drawn, size, font, &mut self.images, &read, &mut self.scrolls, now)?)),
@@ -337,7 +345,7 @@ impl Instance {
 
     fn with_live(&mut self, act: impl FnOnce(&mut Live) -> Result<()>) {
         if let Run::Running(live) = &mut self.run
-            && let Err(e) = act(live)
+            && let Err(e) = contained(|| act(live))
         {
             self.run = failed(&self.label, e);
             self.error_unshown = true;
@@ -664,6 +672,76 @@ mod tests {
         assert!(pixels(&tile).iter().any(|p| *p != 0));
         assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none());
         assert!(matches!(instance.run, Run::Failed(ref m) if m.contains("took longer than")));
+    }
+
+    /// The error a script stops with, as drawn by the CPU and for the GPU.
+    fn errors(name: &str, script: &str) -> [String; 2] {
+        [Drawing::Cpu, Drawing::Gpu].map(|drawing| {
+            let (_scratch, installed) = module(&format!("{name}-{drawing:?}"), script);
+            let mut instance = Instance::start(0, &widget(), installed, None, None);
+            assert!(instance.draw(&font(), &LiveCache::default(), drawing).is_some(), "{name} draws its error or itself");
+            instance.error().unwrap_or("none").to_owned()
+        })
+    }
+
+    #[test]
+    fn a_script_cant_use_up_the_stack_or_the_memory() {
+        let boxes = "script.on_draw(function(ui) local function d() ui:row(nil, function() ui:box(nil, d) end) end d() end)";
+        assert!(errors("boxes", boxes).iter().all(|e| e.contains("boxes can only be 8 deep")));
+        // As deep as both limits allow together.
+        let deepest = "script.on_draw(function(ui)
+            local function nest(rows, boxes)
+                ui:row(nil, function()
+                    if rows > 1 then nest(rows - 1, boxes) elseif boxes > 0 then ui:box(nil, function() nest(32, boxes - 1) end) end
+                end)
+            end
+            nest(32, 8)
+        end)";
+        assert_eq!(errors("deepest", deepest), ["none", "none"]);
+        let rows = "script.on_draw(function(ui) local function d() ui:row(nil, d) end d() end)";
+        assert!(errors("rows", rows).iter().all(|e| e.contains("can only be 32 deep")));
+        let table = "local t = {} script.on_draw(function() for i = 1, 1e9 do t[i] = string.rep('x', 1e6) .. i end end)";
+        for error in errors("table", table) {
+            assert!(error.contains("memory"), "{error}");
+        }
+        let text = "script.on_draw(function(ui) ui:text('0', { size = 200000 }) end)";
+        assert!(errors("text", text).iter().all(|e| e.contains("200000 is more than 512")));
+        let least = "script.on_draw(function(ui) ui:text('00000', { w = 1, overflow = 'shrink', min_size = 200000 }) end)";
+        assert!(errors("least", least).iter().all(|e| e.contains("200000 is more than 512")));
+        let fill = "script.on_draw(function(ui) ui:row({ w = 1e6, h = 1e6 }, function() ui:text('0', { size = 'fill' }) end) end)";
+        assert_eq!(errors("fill", fill), ["none", "none"]);
+        let line = "script.on_draw(function(ui) ui:text(string.rep('M', 1000), { size = 512 }) end)";
+        assert!(errors("line", line)[1].contains("is too big to draw"));
+    }
+
+    #[test]
+    fn values_that_arent_numbers_or_colours_are_errors() {
+        for (name, draw) in [
+            ("accent", "ui:rect(0, 0, 4, 4, { fill = '#1\u{e9}234' })"),
+            ("nan-width", "ui:text('scrolls along', { w = 0/0, overflow = 'scroll' })"),
+            ("infinite", "ui:text('x', { x = math.huge })"),
+            ("nan-rect", "ui:rect(0, 0, 0/0, 4, {})"),
+            ("nan-share", "ui:row({ w = 'NaN%' }, function() end)"),
+        ] {
+            for error in errors(name, &format!("script.on_draw(function(ui) {draw} end)")) {
+                assert!(error != "none" && !error.contains("crashed"), "{name}: {error}");
+            }
+        }
+        let negative = "script.on_draw(function(ui) ui:rect(0, 0, -1, 10, { fill = '#ffffff', shadow = {} }) end)";
+        assert_eq!(errors("negative", negative), ["none", "none"]);
+    }
+
+    #[test]
+    fn a_panic_stops_only_its_own_widget() {
+        assert!(contained(|| -> Result<()> { panic!("as {}", "text") }).unwrap_err().to_string().contains("as text"));
+        assert!(contained(|| -> Result<()> { panic!("plain") }).unwrap_err().to_string().contains("plain"));
+        let (_scratch, installed) = module("panics", "script.on_draw(function() end)");
+        let mut broken = Instance::start(0, &widget(), installed, None, None);
+        broken.with_live(|_| panic!("inside the widget"));
+        assert!(broken.error().unwrap().contains("inside the widget"));
+        assert!(broken.draw(&font(), &LiveCache::default(), Drawing::Gpu).is_some(), "its error tile");
+        broken.tick(Instant::now(), None);
+        assert_eq!(broken.unload(), None);
     }
 
     /// Set GLASSDECK_WIDGET_SHOTS to a folder to get a PNG of each.
