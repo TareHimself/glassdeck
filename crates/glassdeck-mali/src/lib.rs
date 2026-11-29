@@ -5,6 +5,7 @@ pub mod framebuffer;
 pub mod job;
 pub mod props;
 mod ptr;
+pub mod v7;
 
 #[cfg(target_os = "linux")]
 mod fence;

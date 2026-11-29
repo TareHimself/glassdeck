@@ -122,7 +122,7 @@ To update the keyboard later, run the last three commands again and restart it.
 | [glassdeck-messages](crates/glassdeck-messages) | both | Reads `bridge.luau`, packs its messages for the wire, and writes each half's Luau types. |
 | [glassdeck-layout](crates/glassdeck-layout) | both | Key and widget area geometry on the 1920x1080 panel. |
 | [glassdeck-gpu](crates/glassdeck-gpu) | keyboard | The canvas and image renderer process, and its core shared with the host previews. |
-| [glassdeck-mali](crates/glassdeck-mali) | keyboard | Our own driver for the Mali-G52, through kbase. [glassdeck-mali-test](crates/glassdeck-mali-test) checks it on the keyboard. |
+| [glassdeck-mali](crates/glassdeck-mali) | keyboard | Our own driver for the Mali-G52, through kbase. `genxml/generate.py` generates its descriptors (`src/v7.rs`) from Mesa's XML. [glassdeck-mali-test](crates/glassdeck-mali-test) checks it on the keyboard. |
 | [glassdeck-widget](crates/glassdeck-widget) | keyboard, host | A widget's keyboard half: `keyboard.luau` in its own VM, drawn on the CPU. The receiver runs it on the keyboard; the desktop app runs it for the editor's preview. |
 | [glassdeck-host](crates/glassdeck-host) | host | A widget's or background's host half: `options.luau` and `host.luau` with the host-only `net`, `audio`, `media`, `live`, `image` and `system` APIs. glassdeckd runs it for the active theme; the desktop app runs it for the editor's preview. |
 | [glassdeck-receiver](crates/glassdeck-receiver) | keyboard | Decoder, Compositor and widget host. Also builds on Windows as a preview window. |
