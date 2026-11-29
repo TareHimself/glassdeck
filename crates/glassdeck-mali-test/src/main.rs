@@ -1,6 +1,9 @@
 //! Runs glassdeck-mali's checks on the keyboard, off-screen, and prints what happened.
 
 #[cfg(target_os = "linux")]
+mod triangles;
+
+#[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {
     checks::run()
 }
@@ -19,6 +22,8 @@ mod checks {
     use glassdeck_mali::framebuffer::{self, Area, Image, MAP_CELL, TILE, TileMap, Tiles};
     use glassdeck_mali::job::{self, Job};
     use glassdeck_mali::{Frame, GpuPtr, Kbase, Memory};
+
+    use crate::triangles;
 
     const EVENT_WAIT: Duration = Duration::from_secs(10);
 
@@ -56,6 +61,7 @@ mod checks {
         println!("step 2, first job: PASS");
         off_screen_clears(&gpu).context("step 3, off-screen clear")?;
         fenced_clear(&gpu).context("step 4, fence")?;
+        triangles::run(&gpu).context("milestone 3")?;
         Ok(())
     }
 
@@ -93,7 +99,7 @@ mod checks {
         // untouched until `wait` returns.
         unsafe { gpu.submit(memory.gpu_address(JOB), ATOM, CoreReq::Compute) }?;
         let event = wait(gpu);
-        print_job_status(&std::array::from_fn(|i| memory.read_u32(JOB + i * 4)));
+        print_job_status(&std::array::from_fn::<_, 16, _>(|i| memory.read_u32(JOB + i * 4)));
         println!("target: {:#018x}, expected {VALUE:#018x}", memory.read_u64(TARGET));
 
         check_done(&event, ATOM)?;
@@ -104,7 +110,7 @@ mod checks {
         Ok(())
     }
 
-    fn wait(gpu: &Kbase) -> Event {
+    pub fn wait(gpu: &Kbase) -> Event {
         let event = or_exit(gpu.next_event(EVENT_WAIT));
         println!("event: {:?}, atom {}", event.code, event.atom_number);
         event
@@ -119,13 +125,13 @@ mod checks {
         })
     }
 
-    fn check_done(event: &Event, atom: u8) -> Result<()> {
+    pub fn check_done(event: &Event, atom: u8) -> Result<()> {
         ensure!(event.atom_number == atom, "the event is for atom {}", event.atom_number);
         ensure!(event.code == EventCode::DONE, "the job ended as {:?}", event.code);
         Ok(())
     }
 
-    fn print_job_status(job: &Job) {
+    pub fn print_job_status(job: &[u32]) {
         let [low, high] = job::FAULT_POINTER_WORDS.map(|word| job[word]);
         println!(
             "job header: status {:#x}, fault address {:#x}",
@@ -134,13 +140,13 @@ mod checks {
         );
     }
 
-    const WIDTH: u32 = 200;
-    const HEIGHT: u32 = 120;
+    pub const WIDTH: u32 = 200;
+    pub const HEIGHT: u32 = 120;
     /// Wider than the image, so writes past a row's end show up.
-    const STRIDE: u32 = 1024;
+    pub const STRIDE: u32 = 1024;
     /// Whole tiles, and a tile more, so writes past the last row show up.
-    const ROWS: u32 = HEIGHT.next_multiple_of(TILE) + TILE;
-    const UNTOUCHED: u32 = 0x5555_5555;
+    pub const ROWS: u32 = HEIGHT.next_multiple_of(TILE) + TILE;
+    pub const UNTOUCHED: u32 = 0x5555_5555;
 
     /// Each clear's colour has four different bytes, so a swapped channel shows up.
     fn off_screen_clears(gpu: &Kbase) -> Result<()> {
@@ -261,7 +267,7 @@ mod checks {
 
     fn record(frame: &mut Frame, image: &Image, colour: [u8; 4], pass: Pass) -> Result<GpuPtr<Job>> {
         let samples = frame.push(&framebuffer::sample_locations())?;
-        let framebuffer = frame.push(&framebuffer::clear(image, pass.area, colour, samples)?)?;
+        let framebuffer = frame.push(&framebuffer::clear(image, pass.area, colour, samples, None)?)?;
         let map = pass.map.map(|map| frame.push_slice(map)).transpose()?;
         frame.push(&job::fragment(framebuffer, pass.tiles, map)?)
     }

@@ -54,6 +54,10 @@ pub mod mem {
     pub const CPU_WR: u64 = 1 << 1;
     pub const GPU_RD: u64 = 1 << 2;
     pub const GPU_WR: u64 = 1 << 3;
+    pub const GPU_EX: u64 = 1 << 4;
+    /// Inner shareable. Without it, the tiler drops triangles whose positions a shader wrote earlier
+    /// in the same job.
+    pub const COHERENT_LOCAL: u64 = 1 << 11;
     pub const SAME_VA: u64 = 1 << 13;
 }
 
@@ -78,6 +82,8 @@ pub struct Dependency {
 pub enum CoreReq {
     Fragment = 1 << 0,
     Compute = 1 << 1,
+    /// Vertex shading and tiling
+    Geometry = 1 << 1 | 1 << 2,
 }
 
 /// A kernel-side atom that makes a fence, and signals it once the atoms it depends on are done.

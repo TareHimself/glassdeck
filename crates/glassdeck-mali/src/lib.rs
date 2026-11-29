@@ -1,10 +1,14 @@
 //! Our own driver for the keyboard's Mali-G52, through ARM's kernel driver (kbase).
 
 pub mod abi;
+pub mod draw;
 pub mod framebuffer;
 pub mod job;
+pub mod pipeline;
+pub mod program;
 pub mod props;
 mod ptr;
+pub mod tiler;
 pub mod v7;
 
 #[cfg(target_os = "linux")]
@@ -19,5 +23,5 @@ pub use fence::{Fence, FenceState};
 #[cfg(target_os = "linux")]
 pub use frame::Frame;
 #[cfg(target_os = "linux")]
-pub use kbase::{Kbase, Memory};
+pub use kbase::{Code, Kbase, Memory};
 pub use ptr::GpuPtr;

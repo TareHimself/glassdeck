@@ -1,8 +1,9 @@
-//! v7 framebuffer descriptors, filled in as Mesa's `pan_emit_fbd` does for a pass that draws nothing.
+//! v7 framebuffer descriptors, filled in as Mesa's `pan_emit_fbd` does.
 
 use anyhow::{Result, ensure};
 
 use crate::ptr::GpuPtr;
+use crate::tiler;
 use crate::v7::{
     self, BlockFormat, Channel, ColorBufferInternalFormat, ColorFormat, FramebufferParameters,
     FramebufferPointer, RenderTarget, RgbRenderTarget, RtBuffer, RtClear, TieBreakRule,
@@ -38,6 +39,14 @@ impl Image {
         ensure!(stride >= width * 4, "a stride of {stride} is too short for {width} pixels");
         Ok(Self { base, width, height, stride })
     }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
 }
 
 /// Where each sample is in its pixel, in 256ths, with the origin at index 32. Only the first sample
@@ -50,12 +59,14 @@ pub fn sample_locations() -> [u32; 64] {
     table
 }
 
-/// Clears what's in both `area` and its fragment job's tiles to `colour`, as RGBA bytes.
+/// Clears what's in both `area` and its fragment job's tiles to `colour`, as RGBA bytes, then draws
+/// what `tiler` has binned.
 pub fn clear(
     image: &Image,
     area: Area,
     colour: [u8; 4],
     sample_locations: GpuPtr<[u32; 64]>,
+    tiler: Option<GpuPtr<tiler::Context>>,
 ) -> Result<Framebuffer> {
     const TILE_PIXELS: u32 = TILE * TILE;
     let parameters = FramebufferParameters {
@@ -71,6 +82,7 @@ pub fn clear(
         render_target_count: RENDER_TARGETS,
         color_buffer_allocation: TILE_PIXELS * 4,
         z_internal_format: ZInternalFormat::D24,
+        tiler: tiler.map_or(0, GpuPtr::address),
         ..FramebufferParameters::default()
     };
     let colour = u32::from_le_bytes(colour);
@@ -127,6 +139,14 @@ impl Area {
         Ok(Self { min, max })
     }
 
+    pub fn min(self) -> [u32; 2] {
+        self.min
+    }
+
+    pub fn max(self) -> [u32; 2] {
+        self.max
+    }
+
     pub fn tiles(self) -> Tiles {
         Tiles { min: self.min.map(|p| p / TILE), max: self.max.map(|p| p / TILE) }
     }
@@ -169,7 +189,7 @@ mod tests {
         let image = Image::rgba8(0x7_1234_5000, 200, 120, 1024).unwrap();
         let area = Area::new(&image, [37, 21], [90, 50]).unwrap();
         let colour = [0x11, 0x22, 0x33, 0x44];
-        let words = clear(&image, area, colour, GpuPtr::new(0x7_0000_0100)).unwrap();
+        let words = clear(&image, area, colour, GpuPtr::new(0x7_0000_0100), None).unwrap();
         let mut expected = [0; 48];
         expected[4] = 0x0000_0100;
         expected[5] = 7;

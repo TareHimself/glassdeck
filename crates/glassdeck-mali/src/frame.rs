@@ -6,7 +6,7 @@ use crate::ptr::GpuPtr;
 /// Every descriptor's alignment, and a cache line.
 const ALIGN: usize = 64;
 
-/// What one frame's jobs read, packed into one allocation and reused once they've finished.
+/// What one frame's jobs use, packed into one allocation and reused once they've finished.
 pub struct Frame<'a> {
     memory: Memory<'a>,
     used: usize,
@@ -25,8 +25,13 @@ impl<'a> Frame<'a> {
         Ok(GpuPtr::new(self.place(words)?))
     }
 
+    /// Zeroed space for the GPU to write.
+    pub fn reserve(&mut self, bytes: u32) -> Result<GpuPtr<[u32]>> {
+        self.push_slice(&vec![0; bytes.div_ceil(4) as usize])
+    }
+
     /// # Safety
-    /// Every job that reads this frame must have finished.
+    /// Every job that uses this frame must have finished.
     pub unsafe fn reset(&mut self) {
         self.used = 0;
     }

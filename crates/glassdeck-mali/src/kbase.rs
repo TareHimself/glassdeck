@@ -21,6 +21,8 @@ use crate::fence::Fence;
 use crate::props::{GpuProps, MALI_G52_R1};
 
 const DEVICE: &str = "/dev/mali0";
+/// What PanVK aligns shaders to.
+const CODE_ALIGN: usize = 128;
 
 struct Call<'a, T> {
     opcode: u32,
@@ -85,12 +87,33 @@ impl Kbase {
 
     /// Memory the CPU and the GPU can both read and write, at the same address for both.
     pub fn alloc(&self, pages: usize) -> Result<Memory<'_>> {
+        self.alloc_for_gpu(pages, mem::GPU_RD | mem::GPU_WR)
+    }
+
+    /// Memory holding `shaders`, each at its own address, which the GPU can run but not write.
+    pub fn load_code<const N: usize>(&self, shaders: [&[u32]; N]) -> Result<Code<'_, N>> {
+        let mut end = 0;
+        let offsets = shaders.map(|shader| {
+            let start = end;
+            end = (start + size_of_val(shader)).next_multiple_of(CODE_ALIGN);
+            start
+        });
+        let pages = end.div_ceil(page_size());
+        let mut memory = self.alloc_for_gpu(pages, mem::GPU_RD | mem::GPU_EX)?;
+        for (offset, shader) in offsets.into_iter().zip(shaders) {
+            memory.write_u32s(offset, shader);
+        }
+        let addresses = offsets.map(|offset| memory.gpu_address(offset));
+        Ok(Code { addresses, _memory: memory })
+    }
+
+    fn alloc_for_gpu(&self, pages: usize, gpu_access: u64) -> Result<Memory<'_>> {
         let mut request = MemAlloc {
             input: MemAllocIn {
                 va_pages: pages as u64,
                 commit_pages: pages as u64,
                 extension: 0,
-                flags: mem::CPU_RD | mem::CPU_WR | mem::GPU_RD | mem::GPU_WR | mem::SAME_VA,
+                flags: mem::CPU_RD | mem::CPU_WR | mem::SAME_VA | mem::COHERENT_LOCAL | gpu_access,
             },
         };
         unsafe { call(&self.fd, abi::MEM_ALLOC, &mut request) }
@@ -204,6 +227,19 @@ fn gpu_props(fd: &OwnedFd) -> Result<GpuProps> {
         unsafe { call(fd, abi::GET_GPUPROPS, &mut request) }.context("reading the GPU properties")?;
     ensure!(written == size, "kbase wrote {written} bytes of GPU properties, not {size}");
     GpuProps::parse(&bytes)
+}
+
+/// Shaders loaded by `Kbase::load_code`.
+pub struct Code<'a, const N: usize> {
+    addresses: [u64; N],
+    _memory: Memory<'a>,
+}
+
+impl<const N: usize> Code<'_, N> {
+    /// Each shader's GPU address, in the order they were given.
+    pub fn addresses(&self) -> [u64; N] {
+        self.addresses
+    }
 }
 
 /// GPU memory, which kbase frees when it's unmapped.

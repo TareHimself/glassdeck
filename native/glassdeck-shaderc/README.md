@@ -1,6 +1,6 @@
 # glassdeck-shaderc
 
-Compiles our own fixed shaders to Mali-G52 r1 (Bifrost v7) machine code for `glassdeck-mali`, with Mesa 26.3.1's compiler. Developer-only: Mesa runs in Docker, and the output is committed. **Nothing here has run on the GPU yet.**
+Compiles our own fixed shaders to Mali-G52 r1 (Bifrost v7) machine code for `glassdeck-mali`, with Mesa 26.3.1's compiler. Developer-only: Mesa runs in Docker, and the output is committed. **`triangle` draws correctly on the keyboard. `textured` hasn't run on the GPU yet.**
 
 ```sh
 sh native/glassdeck-shaderc/run.sh          # shaders/*.slang -> compiled/
@@ -104,7 +104,7 @@ How sure we are of each part:
 - **[ours]**: our choice, made by this tool.
 - **[inferred]**: not shown by any of those.
 
-None of it has been tested on the GPU.
+`glassdeck-mali` follows this to draw `triangle` on the keyboard, with every pixel checked. That doesn't test textures, or anything else `triangle` doesn't use.
 
 ### Push uniforms
 
@@ -194,11 +194,13 @@ From `pan_shader_prepare_rsd()` **[Mesa]**:
 
 ### Still unknown
 
-The keyboard still has to show that:
+The keyboard still has to show that texture indices from registers work, and so does the loop.
 
-- the code runs at all
-- push uniforms, the position address and the preloaded registers arrive as described
-- 64-bit pointer loads can read kbase `SAME_VA` memory
-- texture indices from registers work, and so does the loop
+### Memory
 
-Also, the memory holding code must be GPU-executable. `glassdeck-mali` doesn't ask for that yet **[inferred]**.
+Both are from the keyboard:
+
+- **Coherency:** `glassdeck-mali` allocates memory with `BASE_MEM_COHERENT_LOCAL`. Without it, the same draw had no faults and wrote the right positions, but the tiler dropped its triangle.
+- **Tiler heap:** its end, `top`, must be a valid GPU address too. Our GPU has 35-bit addresses, and a heap ending at 2^35 faulted with `DATA_INVALID_FAULT`.
+
+Code is in memory allocated with `BASE_MEM_PROT_GPU_EX`, which the GPU can't write. We haven't tried it without that flag.

@@ -1,0 +1,252 @@
+//! Renderer states, filled in as Mesa's `pan_shader_prepare_rsd` and PanVK do, for one opaque RGBA8
+//! target with no depth or stencil.
+
+use anyhow::{Result, bail, ensure};
+
+use crate::program::{Fragment, Message, Program, ValueType, Varying};
+use crate::v7::{
+    Attribute, Blend, BlendEquation, BlendFixedFunction, BlendFunction, BlendOperandA,
+    BlendOperandB, BlendOperandC, DepthSource, Format, FragmentPreload, Func, InternalBlend,
+    InternalConversion, LdVarPreload, MessagePreload, MessagePreloadRegisterFormat,
+    MultisampleMisc, PixelFormat, PixelKill, Preload, RegisterFileFormat, RendererProperties,
+    RendererState, RgbComponentOrder, SecondaryShaderOrMessagePreloads, Shader,
+    ShaderRegisterAllocation, StagePreload, StencilMaskMisc, VertexPreload,
+};
+
+const STATE_WORDS: usize = RendererState::SIZE / 4;
+const BLEND_WORDS: usize = Blend::SIZE / 4;
+pub type VertexState = [u32; STATE_WORDS];
+/// The renderer state, then its target's blending.
+pub type FragmentState = [u32; STATE_WORDS + BLEND_WORDS];
+
+/// The buffers varying descriptors read and write.
+pub const GENERAL_BUFFER: u32 = 0;
+pub const POSITION_BUFFER: u32 = 1;
+
+/// The vertex shaders' state, for code at GPU address `code`.
+pub fn vertex_state(program: &Program, code: u64) -> Result<VertexState> {
+    let vertex = &program.info.vertex;
+    let mut state = RendererState {
+        shader: shader(code, &vertex.varyings),
+        properties: RendererProperties {
+            shader_contains_barrier: vertex.contains_barrier,
+            shader_register_allocation: registers(vertex.work_registers),
+            ..RendererProperties::default()
+        },
+        preload: vertex_preload(&vertex.preload, vertex.push_uniforms)?,
+        ..RendererState::default()
+    };
+    if let Some(varying) = &vertex.varying_shader {
+        state.properties.secondary_shader_register_allocation = registers(varying.work_registers);
+        state.secondary_preload = vertex_preload(&varying.preload, vertex.push_uniforms)?;
+        state.secondary_shader_or_message_preloads =
+            SecondaryShaderOrMessagePreloads::SecondaryShader(code + u64::from(varying.offset));
+    }
+    Ok(state.pack()?)
+}
+
+/// The fragment shader's state, for code at GPU address `code`.
+pub fn fragment_state(program: &Program, code: u64) -> Result<FragmentState> {
+    let fragment = &program.info.fragment;
+    let early = match fragment.early_fragment_tests {
+        true => PixelKill::ForceEarly,
+        false => PixelKill::WeakEarly,
+    };
+    let [first, second] = &fragment.messages;
+    let state = RendererState {
+        shader: shader(code, &fragment.varyings),
+        properties: RendererProperties {
+            depth_source: DepthSource::FixedFunction,
+            shader_contains_barrier: fragment.contains_barrier,
+            shader_register_allocation: registers(fragment.work_registers),
+            shader_modifies_coverage: fragment.can_discard,
+            allow_forward_pixel_to_kill: fragment.can_forward_kill,
+            allow_forward_pixel_to_be_killed: true,
+            pixel_kill_operation: early,
+            zs_update_operation: early,
+            shader_wait_dependency_6: fragment.wait_6,
+            shader_wait_dependency_7: fragment.wait_7,
+            ..RendererProperties::default()
+        },
+        multisample_misc: MultisampleMisc {
+            sample_mask: 0xffff,
+            fixed_function_depth_range_fixed: true,
+            shader_depth_range_fixed: true,
+            depth_function: Func::Always,
+            fixed_function_near_discard: true,
+            fixed_function_far_discard: true,
+            ..MultisampleMisc::default()
+        },
+        stencil_mask_misc: StencilMaskMisc {
+            alpha_test_compare_function: Func::Always,
+            ..StencilMaskMisc::default()
+        },
+        preload: fragment_preload(fragment)?,
+        secondary_shader_or_message_preloads: SecondaryShaderOrMessagePreloads::MessagePreloads {
+            message_preload_1: message(first.as_ref())?,
+            message_preload_2: message(second.as_ref())?,
+        },
+        ..RendererState::default()
+    };
+
+    let mut words = [0; STATE_WORDS + BLEND_WORDS];
+    let (state_words, blend_words) = words.split_at_mut(STATE_WORDS);
+    state_words.copy_from_slice(&state.pack()?);
+    blend_words.copy_from_slice(&opaque(fragment.colour_type)?.pack()?);
+    Ok(words)
+}
+
+/// A stage's varying descriptors, in its shader's order.
+pub fn varyings(varyings: &[Option<Varying>]) -> Result<Vec<u32>> {
+    let mut words = Vec::new();
+    for varying in varyings {
+        let (buffer_index, offset, format) = match varying {
+            Some(Varying::Position) => (POSITION_BUFFER, 0, Format::Snap4),
+            Some(Varying::General { offset, r#type: ValueType::F32, components: 4, .. }) => {
+                (GENERAL_BUFFER, i32::try_from(*offset)?, Format::Rgba32F)
+            }
+            other => bail!("varyings like {other:?} aren't supported yet"),
+        };
+        let descriptor = Attribute {
+            buffer_index,
+            offset,
+            offset_enable: false,
+            ..Attribute::new(rgba(format))
+        };
+        words.extend(descriptor.pack()?);
+    }
+    Ok(words)
+}
+
+fn shader(code: u64, varyings: &[Option<Varying>]) -> Shader {
+    Shader { shader: code, varying_count: varyings.len() as u32, ..Shader::default() }
+}
+
+fn registers(used: u32) -> ShaderRegisterAllocation {
+    match used {
+        0..=32 => ShaderRegisterAllocation::_32PerThread,
+        _ => ShaderRegisterAllocation::_64PerThread,
+    }
+}
+
+fn rgba(format: Format) -> PixelFormat {
+    PixelFormat { format, order: RgbComponentOrder::Rgba, srgb: false }
+}
+
+fn vertex_preload(registers: &[u32], uniform_count: u32) -> Result<Preload> {
+    let mut preload = VertexPreload::default();
+    for register in registers {
+        match register {
+            58 => preload.position_result_address_lo = true,
+            59 => preload.position_result_address_hi = true,
+            61 => preload.vertex_id = true,
+            62 => preload.instance_id = true,
+            other => bail!("a vertex shader can't start with r{other}"),
+        }
+    }
+    Ok(Preload { stage: StagePreload::Vertex(preload), uniform_count })
+}
+
+fn fragment_preload(fragment: &Fragment) -> Result<Preload> {
+    let mut preload = FragmentPreload { coverage: true, ..FragmentPreload::default() };
+    for register in &fragment.preload {
+        match register {
+            // The messages fill these.
+            0..=7 => {}
+            58 => preload.primitive_flags = true,
+            59 => preload.fragment_position = true,
+            60 => {}
+            61 => preload.sample_mask_id = true,
+            other => bail!("a fragment shader can't start with r{other}"),
+        }
+    }
+    Ok(Preload { stage: StagePreload::Fragment(preload), uniform_count: fragment.push_uniforms })
+}
+
+fn message(message: Option<&Message>) -> Result<MessagePreload> {
+    Ok(match message {
+        None => MessagePreload::Disabled,
+        Some(&Message::LdVar { varying, r#type, components }) => {
+            MessagePreload::LdVar(LdVarPreload {
+                varying_index: varying,
+                register_format: match r#type {
+                    ValueType::F32 => MessagePreloadRegisterFormat::F32,
+                    ValueType::F16 => MessagePreloadRegisterFormat::F16,
+                    other => bail!("a varying can't be preloaded as {other:?}"),
+                },
+                num_components: components,
+            })
+        }
+        Some(Message::VarTex { .. }) => bail!("programs can't use textures yet"),
+    })
+}
+
+fn opaque(colour: ValueType) -> Result<Blend> {
+    ensure!(colour == ValueType::F32, "shaders that output {colour:?} aren't supported yet");
+    let replace = BlendFunction {
+        a: Some(BlendOperandA::Src),
+        b: BlendOperandB::Src,
+        c: Some(BlendOperandC::Zero),
+        ..BlendFunction::default()
+    };
+    let conversion = InternalConversion {
+        register_format: RegisterFileFormat::F32,
+        ..InternalConversion::new(rgba(Format::Rgba8Tb))
+    };
+    Ok(Blend {
+        round_to_fb_precision: true,
+        equation: BlendEquation { rgb: replace, alpha: replace, color_mask: 0b1111 },
+        ..Blend::new(InternalBlend::Opaque(BlendFixedFunction {
+            num_comps: 4,
+            ..BlendFixedFunction::new(conversion)
+        }))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::program::tests::triangle;
+
+    #[test]
+    fn the_triangles_vertex_state_has_both_its_shaders() {
+        let state = vertex_state(&triangle(), 0x7_0000_1000).unwrap();
+        assert_eq!(state[..4], [0x1000, 7, 0, 2 << 16]);
+        assert_eq!(state[4], 2 << 12 | 2 << 14);
+        assert_eq!(state[12] >> 15 & 0x7f, 6);
+        assert_eq!(state[13] >> 15 & 0x7f, 6);
+        assert_eq!(state[14..], [0x1000 + 368, 7]);
+    }
+
+    #[test]
+    fn the_triangles_fragment_state_is_followed_by_opaque_blending() {
+        let state = fragment_state(&triangle(), 0x7_0000_2000).unwrap();
+        assert_eq!(state[..4], [0x2000, 7, 0, 1 << 16]);
+        let weak_early = 2;
+        let properties =
+            2 << 8 | 2 << 12 | 1 << 19 | 1 << 20 | weak_early << 21 | weak_early << 23 | 1 << 30;
+        assert_eq!(state[4], properties);
+        assert_eq!(state[12] >> 15 & 0x7f, 3);
+
+        let (tile_buffer_rgba8, f32_registers) = (237 << 12, 1 << 24);
+        assert_eq!(state[16], 1 << 9 | 1 << 11);
+        assert_eq!(state[17] >> 28, 0b1111);
+        assert_eq!(state[18], 1 | 3 << 3);
+        assert_eq!(state[19], tile_buffer_rgba8 | f32_registers);
+    }
+
+    #[test]
+    fn each_stage_has_its_own_varyings() {
+        let info = triangle().info;
+        let (snap_4, rgba32f) = (94 << 22, 191 << 22);
+        assert_eq!(
+            varyings(&info.vertex.varyings).unwrap(),
+            [POSITION_BUFFER | snap_4, 0, GENERAL_BUFFER | rgba32f, 0]
+        );
+        assert_eq!(
+            varyings(&info.fragment.varyings).unwrap(),
+            [GENERAL_BUFFER | rgba32f, 0]
+        );
+        assert!(varyings(&[None]).is_err());
+    }
+}

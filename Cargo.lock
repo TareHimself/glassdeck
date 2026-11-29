@@ -2149,6 +2149,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "rustix",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
