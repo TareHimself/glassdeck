@@ -1,4 +1,5 @@
-//! Draws whole canvases as GL does, and compares each one's last frame with what GL drew on the PC.
+//! Draws whole canvases as GL does, and compares every frame with what GL drew on the PC. Only the last
+//! one decides whether a canvas passes.
 //! `native/glassdeck-shaderc/canvases.sh --test-data` makes the files.
 
 use std::fs;
@@ -157,6 +158,7 @@ fn draw(gpu: &Kbase, folder: &Path, name: &str) -> Result<bool> {
     let screen = Picture::new(gpu, Format::Rgba8, canvas.screen)?;
     let mut frame = Frame::new(gpu, FRAME_PAGES)?;
 
+    let mut pictures = Vec::new();
     let (show, passes) = stages.split_last().context("a canvas has at least one function")?;
     for inputs in &canvas.frames {
         for (recorder, &target) in passes.iter().zip(&canvas.passes) {
@@ -166,12 +168,13 @@ fn draw(gpu: &Kbase, folder: &Path, name: &str) -> Result<bool> {
             surfaces[target].shown = drawing;
         }
         stage(gpu, show, &mut frame, inputs, &surfaces, &screen.image)?;
+        pictures.push(screen.rgb());
     }
     for (stage, recorder) in stages.iter().enumerate() {
         recorder.check_stack_guards().with_context(|| format!("stage {stage}"))?;
     }
     println!("canvas {name}: {} frames of {} stages drawn, nothing wrote beside a stack", canvas.frames.len(), stages.len());
-    compare(name, screen.image.width(), &screen.rgb(), &read(".rgb")?)
+    compare(name, screen.image.width(), &pictures, &read(".rgb")?)
 }
 
 fn stage(
@@ -226,19 +229,39 @@ fn stage(
     checks::take_events(gpu, ATOM, fence_atom)
 }
 
-/// Whether every pixel is close enough to the PC's. ARM's picture only helps explain the differences.
-fn compare(name: &str, width: u32, ours: &[u8], pc: &[u8]) -> Result<bool> {
-    let from_pc = Differences::between(ours, pc)?;
-    println!("canvas {name}, ours and the PC's: {from_pc}, at {:?}", from_pc.at(width));
+/// Whether every pixel of the last frame is close enough to the PC's. The other frames, and ARM's
+/// pictures, only help explain the differences.
+fn compare(name: &str, width: u32, ours: &[Vec<u8>], pc: &[u8]) -> Result<bool> {
+    let last = ours.last().context("there are no frames")?;
+    let split = |pictures: &[u8]| -> Result<Vec<Vec<u8>>> {
+        let expected = last.len() * ours.len();
+        ensure!(pictures.len() == expected, "{} bytes isn't {} frames", pictures.len(), ours.len());
+        Ok(pictures.chunks(last.len()).map(<[u8]>::to_vec).collect())
+    };
+    let pc = split(pc)?;
     let path = Path::new(PICTURES).join(format!("{name}.rgb"));
-    match fs::read(&path) {
-        Ok(arm) => {
-            println!("canvas {name}, ours and ARM's: {}", Differences::between(ours, &arm)?);
-            println!("canvas {name}, ARM's and the PC's: {}", Differences::between(&arm, pc)?);
-            println!("canvas {name}, {}", OddOneOut::among(ours, &arm, pc)?);
+    let arm = match fs::read(&path) {
+        Ok(arm) => Some(split(&arm).with_context(|| format!("reading {}", path.display()))?),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            println!("canvas {name}: ARM's driver didn't draw it");
+            None
         }
-        Err(e) if e.kind() == ErrorKind::NotFound => println!("canvas {name}: ARM's driver didn't draw it"),
         Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+
+    let mut passed = false;
+    for (index, (ours, pc)) in ours.iter().zip(&pc).enumerate() {
+        let from_pc = Differences::between(ours, pc)?;
+        let at = from_pc.at(width);
+        println!("canvas {name} frame {index}, ours and the PC's: {from_pc}, at {at:?}");
+        if let Some(arm) = arm.as_ref().map(|arm| &arm[index]) {
+            let from_arm = Differences::between(ours, arm)?;
+            println!("canvas {name} frame {index}, ours and ARM's: {from_arm}, at {:?}", from_arm.at(width));
+            let between = Differences::between(arm, pc)?;
+            println!("canvas {name} frame {index}, ARM's and the PC's: {between}, at {:?}", between.at(width));
+            println!("canvas {name} frame {index}, {}", OddOneOut::among(ours, arm, pc)?);
+        }
+        passed = from_pc.largest <= TOLERANCE;
     }
-    Ok(from_pc.largest <= TOLERANCE)
+    Ok(passed)
 }

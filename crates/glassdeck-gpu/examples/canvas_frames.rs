@@ -1,6 +1,6 @@
 //! Draws a canvas with GL on the PC, and writes what another driver needs to draw the same frames:
-//! `canvas_frames DECK OUT` writes `OUT.canvas.json`, the last frame as `OUT.rgb`, top row first, and
-//! `OUT.replay.luau`, a script that writes the same inputs.
+//! `canvas_frames DECK OUT` writes `OUT.canvas.json`, every frame in order as `OUT.rgb`, each top row
+//! first, and `OUT.replay.luau`, a script that writes the same inputs.
 //! glassdeck-mali-test's `canvases` reads them.
 
 #[cfg(windows)]
@@ -84,7 +84,7 @@ mod windows {
         let mut program = CanvasProgram::new(&offscreen.gl, files, None)?;
         let feedback = canvas.targets.iter().any(|target| target.feedback);
         let count = if feedback { FEEDBACK_FRAMES } else { 1 };
-        let (mut frames, mut replayed, mut last) = (Vec::new(), Vec::new(), None);
+        let (mut frames, mut replayed, mut rgb, mut last) = (Vec::new(), Vec::new(), Vec::new(), None);
         for index in 0..count {
             let time = START + index as f32 / canvas.frame_rate as f32;
             let delta = last.map_or(0.0, |last| time - last);
@@ -94,8 +94,8 @@ mod windows {
             let inputs = input_words(canvas, program.inputs())?;
             frames.push(json!({ "time": time.to_bits(), "delta": delta.to_bits(), "index": index, "inputs": inputs }));
             replayed.push(program.inputs().clone());
+            rgb.extend(offscreen.read_rgb().iter().flat_map(|pixel| [(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]));
         }
-        let rgb = offscreen.read_rgb().iter().flat_map(|pixel| [(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]).collect();
         Ok(Drawn { frames, replayed, values: program.inputs().clone(), rgb })
     }
 

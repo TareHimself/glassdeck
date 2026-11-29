@@ -28,6 +28,7 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
+/// Every frame's picture, in order.
 fn draw(gl: &glow::Context, folder: &Path, name: &str) -> Result<Vec<u8>> {
     let frames = Canvas::read(folder, name)?;
     let files = CanvasFiles::read(&Package::open(&folder.join(format!("{name}.deck")))?)?;
@@ -39,14 +40,18 @@ fn draw(gl: &glow::Context, folder: &Path, name: &str) -> Result<Vec<u8>> {
     let files = CanvasFiles { script: Some(script), messages: None, ..files };
     let mut program = CanvasProgram::new(gl, files, None)?;
     let framebuffer = target(gl, size)?;
+    let mut pictures = Vec::new();
     for frame in &frames.frames {
         let drawn = program.draw(gl, framebuffer, size, f32::from_bits(frame.time))?;
         ensure!(drawn.is_some(), "frame {} wasn't drawn", frame.index);
         let inputs = input_words(&canvas, program.inputs())?;
         ensure!(inputs == frame.inputs, "frame {}'s inputs aren't the same bits", frame.index);
+        pictures.extend(read_rgb(gl, framebuffer, size)?);
     }
+    Ok(pictures)
+}
 
-    let (width, height) = size;
+fn read_rgb(gl: &glow::Context, framebuffer: glow::Framebuffer, (width, height): (u32, u32)) -> Result<Vec<u8>> {
     let mut rgba = vec![0; (width * height * 4) as usize];
     // SAFETY: the context is current, and the framebuffer is live and this size.
     unsafe {
