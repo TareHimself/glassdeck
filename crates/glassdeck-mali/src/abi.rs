@@ -72,7 +72,13 @@ pub struct Dependency {
     pub kind: u8,
 }
 
-pub const CORE_REQ_CS: u32 = 1 << 1;
+/// What an atom's jobs need, which decides the job slot they run in.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoreReq {
+    Fragment = 1 << 0,
+    Compute = 1 << 1,
+}
 
 /// `base_jd_atom`, which keeps `renderpass_id`: 11.46 removed it only from `base_jd_atom_v2`.
 #[repr(C)]

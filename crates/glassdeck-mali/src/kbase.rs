@@ -13,7 +13,7 @@ use rustix::ioctl::{Ioctl, IoctlOutput, Opcode, ioctl};
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 use rustix::param::page_size;
 
-use crate::abi::{self, Atom, Event, GetGpuProps, JobSubmit, MemAlloc, MemAllocIn, SetFlags, mem};
+use crate::abi::{self, Atom, CoreReq, Event,GetGpuProps, JobSubmit, MemAlloc, MemAllocIn, SetFlags, mem};
 use crate::props::{GpuProps, MALI_G52_R1};
 
 const DEVICE: &str = "/dev/mali0";
@@ -121,8 +121,8 @@ impl Kbase {
     /// # Safety
     /// `chain` must be a valid chain. It and everything it points to must stay mapped and untouched
     /// until the atom's event arrives.
-    pub unsafe fn submit(&self, chain: u64, atom_number: u8) -> Result<()> {
-        let mut atom = Atom { jc: chain, atom_number, core_req: abi::CORE_REQ_CS, ..Atom::default() };
+    pub unsafe fn submit(&self, chain: u64, atom_number: u8, needs: CoreReq) -> Result<()> {
+        let mut atom = Atom { jc: chain, atom_number, core_req: needs as u32, ..Atom::default() };
         let mut request = JobSubmit {
             addr: ptr::from_mut(&mut atom) as u64,
             nr_atoms: 1,
@@ -173,6 +173,10 @@ pub struct Memory<'a> {
 }
 
 impl Memory<'_> {
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
     pub fn gpu_address(&self, offset: usize) -> u64 {
         self.at::<u8>(offset) as u64
     }

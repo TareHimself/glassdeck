@@ -15,8 +15,10 @@ mod checks {
     use std::time::Duration;
 
     use anyhow::{Context, Result, ensure};
-    use glassdeck_mali::abi::{EventCode, VERSION};
-    use glassdeck_mali::{Kbase, Memory, job};
+    use glassdeck_mali::abi::{CoreReq, Event, EventCode, VERSION};
+    use glassdeck_mali::framebuffer::{self, Area, Image, MAP_CELL, TILE, TileMap, Tiles};
+    use glassdeck_mali::job::{self, Job};
+    use glassdeck_mali::{Frame, Kbase, Memory};
 
     const EVENT_WAIT: Duration = Duration::from_secs(10);
 
@@ -52,6 +54,7 @@ mod checks {
         println!("step 1, handshake: PASS");
         first_job(&gpu).context("step 2, first job")?;
         println!("step 2, first job: PASS");
+        off_screen_clears(&gpu).context("step 3, off-screen clear")?;
         Ok(())
     }
 
@@ -86,21 +89,13 @@ mod checks {
         println!("job at {:#x}, target at {target:#x}", memory.gpu_address(JOB));
 
         // SAFETY: the job only writes TARGET and its own header, in `memory`, which stays mapped and
-        // untouched until the event. Without one it's never unmapped: kbase stops the job at exit.
-        unsafe { gpu.submit(memory.gpu_address(JOB), ATOM) }?;
-        let event = match gpu.next_event(EVENT_WAIT) {
-            Ok(event) => event,
-            Err(e) => {
-                std::mem::forget(memory);
-                return Err(e);
-            }
-        };
-        println!("event: {:?}, atom {}", event.code, event.atom_number);
-        print_job_status(&memory, JOB);
+        // untouched until `wait` returns.
+        unsafe { gpu.submit(memory.gpu_address(JOB), ATOM, CoreReq::Compute) }?;
+        let event = wait(gpu);
+        print_job_status(&std::array::from_fn(|i| memory.read_u32(JOB + i * 4)));
         println!("target: {:#018x}, expected {VALUE:#018x}", memory.read_u64(TARGET));
 
-        ensure!(event.atom_number == ATOM, "the event is for atom {}", event.atom_number);
-        ensure!(event.code == EventCode::DONE, "the job ended as {:?}", event.code);
+        check_done(&event, ATOM)?;
         ensure!(memory.read_u64(TARGET) == VALUE, "the job didn't write the value");
         for offset in NEIGHBOURS {
             ensure!(memory.read_u64(offset) == BEFORE, "the job also wrote at offset {offset}");
@@ -108,13 +103,153 @@ mod checks {
         Ok(())
     }
 
-    fn print_job_status(memory: &Memory, job: usize) {
-        let word = |index: usize| memory.read_u32(job + index * 4);
-        let [low, high] = job::FAULT_POINTER_WORDS.map(word);
+    /// The next event. Without one the job may still be running, so this exits without unmapping
+    /// anything, and kbase stops the job.
+    fn wait(gpu: &Kbase) -> Event {
+        match gpu.next_event(EVENT_WAIT) {
+            Ok(event) => {
+                println!("event: {:?}, atom {}", event.code, event.atom_number);
+                event
+            }
+            Err(e) => {
+                eprintln!("Error: {e:#}");
+                std::process::exit(1)
+            }
+        }
+    }
+
+    fn check_done(event: &Event, atom: u8) -> Result<()> {
+        ensure!(event.atom_number == atom, "the event is for atom {}", event.atom_number);
+        ensure!(event.code == EventCode::DONE, "the job ended as {:?}", event.code);
+        Ok(())
+    }
+
+    fn print_job_status(job: &Job) {
+        let [low, high] = job::FAULT_POINTER_WORDS.map(|word| job[word]);
         println!(
             "job header: status {:#x}, fault address {:#x}",
-            word(job::EXCEPTION_STATUS_WORD),
+            job[job::EXCEPTION_STATUS_WORD],
             u64::from(high) << 32 | u64::from(low)
         );
+    }
+
+    const WIDTH: u32 = 200;
+    const HEIGHT: u32 = 120;
+    /// Wider than the image, so writes past a row's end show up.
+    const STRIDE: u32 = 1024;
+    /// Whole tiles, and a tile more, so writes past the last row show up.
+    const ROWS: u32 = HEIGHT.next_multiple_of(TILE) + TILE;
+    const UNTOUCHED: u32 = 0x5555_5555;
+
+    /// Each clear's colour has four different bytes, so a swapped channel shows up.
+    fn off_screen_clears(gpu: &Kbase) -> Result<()> {
+        let bytes = (STRIDE * ROWS) as usize;
+        let mut pixels = gpu.alloc(bytes.div_ceil(4096))?;
+        for offset in (0..bytes).step_by(4) {
+            pixels.write_u32s(offset, &[UNTOUCHED]);
+        }
+        let image = Image::rgba8(pixels.gpu_address(0), WIDTH, HEIGHT, STRIDE)?;
+        let mut frame = Frame::new(gpu, 1)?;
+        let mut expected = vec![UNTOUCHED; bytes / 4];
+
+        let all = Area::all(&image);
+        let colour = [0x11, 0x22, 0x33, 0x44];
+        let pass = Pass { area: all, tiles: all.tiles(), map: None };
+        clear(gpu, &mut frame, &image, colour, pass, 1)?;
+        check_pixels(&pixels, &mut expected, colour, |_, _| true)
+            .context("clearing the whole image")?;
+        println!("step 3, clear: PASS");
+
+        let colour = [0x55, 0x66, 0x77, 0x88];
+        let pass = Pass { area: all, tiles: Tiles { min: [2, 1], max: [4, 2] }, map: None };
+        clear(gpu, &mut frame, &image, colour, pass, 2)?;
+        check_pixels(&pixels, &mut expected, colour, |x, y| {
+            (1..=2).contains(&(x / 32)) && y / 32 <= 1
+        })
+        .context("clearing the 32x32 squares that job bounds widen to")?;
+        println!("step 3, clear by job bounds: PASS");
+
+        let colour = [0xdd, 0xee, 0xff, 0x21];
+        let (min, max) = ([101, 35], [167, 98]);
+        let area = Area::new(&image, min, max)?;
+        let pass = Pass { area, tiles: area.tiles(), map: None };
+        clear(gpu, &mut frame, &image, colour, pass, 3)?;
+        check_pixels(&pixels, &mut expected, colour, |x, y| {
+            (min[0]..=max[0]).contains(&x) && (min[1]..=max[1]).contains(&y)
+        })
+        .context("clearing exact pixels")?;
+        println!("step 3, clear an exact area: PASS");
+
+        let colour = [0x99, 0xaa, 0xbb, 0xcc];
+        let checkered = |x: u32, y: u32| (x + y).is_multiple_of(2);
+        let map = TileMap::pack(&image, checkered)?;
+        let pass = Pass { area: all, tiles: all.tiles(), map: Some(&map) };
+        clear(gpu, &mut frame, &image, colour, pass, 4)?;
+        check_pixels(&pixels, &mut expected, colour, |x, y| {
+            checkered(x / MAP_CELL, y / MAP_CELL)
+        })
+        .context("clearing every other cell by tile map")?;
+        println!("step 3, clear by tile map: PASS");
+        Ok(())
+    }
+
+    struct Pass<'a> {
+        area: Area,
+        tiles: Tiles,
+        map: Option<&'a [u32]>,
+    }
+
+    fn clear(
+        gpu: &Kbase,
+        frame: &mut Frame,
+        image: &Image,
+        colour: [u8; 4],
+        pass: Pass,
+        atom: u8,
+    ) -> Result<()> {
+        // SAFETY: each clear waits for its job, so none is running.
+        unsafe { frame.reset() };
+        let samples = frame.push(&framebuffer::sample_locations())?;
+        let framebuffer = frame.push(&framebuffer::clear(image, pass.area, colour, samples))?;
+        let map = pass.map.map(|map| frame.push_slice(map)).transpose()?;
+        let job = frame.push(&job::fragment(framebuffer, pass.tiles, map))?;
+
+        // SAFETY: the job only reads `frame` and writes its own header and the image, all of which
+        // stay mapped and untouched until `wait` returns.
+        unsafe { gpu.submit(job.address(), atom, CoreReq::Fragment) }?;
+        let event = wait(gpu);
+        print_job_status(&frame.read(job));
+        check_done(&event, atom)
+    }
+
+    /// Checks every pixel, and the memory around the image, now that `cleared` pixels are `colour`.
+    fn check_pixels(
+        pixels: &Memory,
+        expected: &mut [u32],
+        colour: [u8; 4],
+        cleared: impl Fn(u32, u32) -> bool,
+    ) -> Result<()> {
+        let colour = u32::from_le_bytes(colour);
+        let row = STRIDE / 4;
+        for y in 0..HEIGHT {
+            for x in (0..WIDTH).filter(|&x| cleared(x, y)) {
+                expected[(y * row + x) as usize] = colour;
+            }
+        }
+        let wrong: Vec<(u32, u32, u32)> = (0..)
+            .zip(expected.iter())
+            .map(|(i, &want)| (i, want, pixels.read_u32(i as usize * 4)))
+            .filter(|(_, want, got)| want != got)
+            .collect();
+        let inside = wrong.iter().filter(|(i, ..)| i % row < WIDTH && i / row < HEIGHT).count();
+        for (i, want, got) in wrong.iter().take(8) {
+            println!("({}, {}): {got:#010x}, expected {want:#010x}", i % row, i / row);
+        }
+        ensure!(
+            wrong.is_empty(),
+            "{inside} wrong pixels in the image, and {} outside it",
+            wrong.len() - inside
+        );
+        Ok(())
     }
 }
