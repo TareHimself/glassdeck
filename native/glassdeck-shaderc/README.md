@@ -13,6 +13,7 @@ Run it from the repo root, after building the [native modules](../README.md#buil
 |---|---|
 | `shaders/triangle.slang` | Reads vertices through a pointer in the root |
 | `shaders/textured.slang` | Picks textures and samplers from the shared table, per draw and per quad |
+| `shaders/shared/widget_shape.slang` | What the widget painter gives its shader. `layout.py` writes its offsets, as compiled, to `compiled/layout.txt`, and `glassdeck-gpu`'s tests check its Rust structs against that |
 | `glassdeck_shaderc.c` | `glassdeck-shaderc --vertex FILE.spv:ENTRY --fragment FILE.spv:ENTRY --out PREFIX` |
 | `run.sh` | Runs `slangc`, then the container. Entry points are `vertexMain` and `fragmentMain` |
 | `build-shaders.sh` | Runs `glassdeck-shaderc` on each SPIR-V pair, in the container |

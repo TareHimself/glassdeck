@@ -4,6 +4,7 @@
 
 #[cfg(target_os = "linux")]
 pub mod gpu;
+pub mod gpu_shape;
 pub mod image;
 #[cfg(windows)]
 pub mod offscreen;
