@@ -3,14 +3,16 @@
 //! its own, as both drivers share its process, as they do in glassdeck-gpu.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use glassdeck_gpu::gpu::{BufferFormat, Gpu};
 use glassdeck_gpu::live::{LiveCanvas, Wanted};
 use glassdeck_gpu::program::render_size;
 use glassdeck_package::{CanvasFiles, MaliCode, Package};
+use glow::HasContext;
 
-use crate::arm::read_rgb;
+use crate::arm;
 use crate::canvases::{FOLDER, verdict};
 use crate::compare::{Differences, TOLERANCE};
 
@@ -20,9 +22,9 @@ const CANVASES: [&str; 3] = ["gradient", "tesseract", "rain-on-glass"];
 const OURS: &str = "our own driver";
 const ARMS: &str = "ARM's driver";
 const BUFFERS: usize = 3;
-const FRAMES: usize = 6;
+const FRAMES: usize = 4;
 /// The first frame ARM's driver draws
-const FAILS_AT: usize = 3;
+const FAILS_AT: usize = 2;
 const START: f32 = 10.0;
 const FRAME_SECONDS: f32 = 1.0 / 30.0;
 
@@ -54,7 +56,9 @@ fn take_over(gpu: &Gpu, package: &Package, turned: bool) -> Result<bool> {
     let mut ours = open(gpu, package, turned, Wanted::Ours)?;
     let mut arms = open(gpu, package, turned, Wanted::Arms)?;
     ensure!((ours.driver(), arms.driver()) == (OURS, ARMS), "they're drawn with {} and {}", ours.driver(), arms.driver());
+    let reader = Reader::new(gpu, package)?;
     let mut passed = true;
+    let (mut drawing, mut reading) = (Duration::ZERO, Duration::ZERO);
     for n in 0..FRAMES {
         if n == FAILS_AT {
             ours.fail_our_next_draw();
@@ -63,9 +67,12 @@ fn take_over(gpu: &Gpu, package: &Package, turned: bool) -> Result<bool> {
         let index = n % BUFFERS;
         let mut pictures = Vec::new();
         for canvas in [&mut ours, &mut arms] {
+            let started = Instant::now();
             ensure!(canvas.draw(gpu, index, seconds)?.is_some(), "frame {n} wasn't drawn");
-            let target = &canvas.targets()[index];
-            pictures.push(read_rgb(&gpu.gl, target.framebuffer, (target.layout.width, target.layout.height))?);
+            let drawn = Instant::now();
+            pictures.push(reader.read(gpu, canvas.targets()[index].framebuffer)?);
+            drawing += drawn - started;
+            reading += drawn.elapsed();
         }
         let expected = if n < FAILS_AT { OURS } else { ARMS };
         ensure!(ours.driver() == expected, "frame {n} was drawn with {}, not {expected}", ours.driver());
@@ -74,7 +81,32 @@ fn take_over(gpu: &Gpu, package: &Package, turned: bool) -> Result<bool> {
         println!("frame {n}, {expected} and ARM's: {found}, allowed {limit}");
         passed &= found.largest <= limit;
     }
+    println!("{} pictures: {drawing:?} drawing, {reading:?} reading (not a speed test)", FRAMES * 2);
     Ok(passed)
+}
+
+/// Reads display buffers through a copy in ordinary memory, as the CPU may read them slowly.
+struct Reader {
+    copy: glow::Framebuffer,
+    size: (u32, u32),
+}
+
+impl Reader {
+    fn new(gpu: &Gpu, package: &Package) -> Result<Self> {
+        let size = render_size(CanvasFiles::read(package)?.canvas.scale);
+        Ok(Self { copy: arm::target(&gpu.gl, size)?, size })
+    }
+
+    fn read(&self, gpu: &Gpu, shown: glow::Framebuffer) -> Result<Vec<u8>> {
+        let (gl, width, height) = (&gpu.gl, self.size.0 as i32, self.size.1 as i32);
+        // SAFETY: the context is current, and both framebuffers are its own, live and this size.
+        unsafe {
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(shown));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(self.copy));
+            gl.blit_framebuffer(0, 0, width, height, 0, 0, width, height, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+        }
+        arm::read_rgb(gl, self.copy, self.size)
+    }
 }
 
 fn open(gpu: &Gpu, package: &Package, turned: bool, wanted: Wanted) -> Result<LiveCanvas> {

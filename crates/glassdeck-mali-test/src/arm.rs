@@ -58,7 +58,7 @@ pub fn read_rgb(gl: &glow::Context, framebuffer: glow::Framebuffer, (width, heig
     Ok(rgba.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect())
 }
 
-fn target(gl: &glow::Context, (width, height): (u32, u32)) -> Result<glow::Framebuffer> {
+pub fn target(gl: &glow::Context, (width, height): (u32, u32)) -> Result<glow::Framebuffer> {
     // SAFETY: the context is current, and completeness is checked.
     unsafe {
         let colour = gl.create_renderbuffer().map_err(|e| anyhow!("creating a renderbuffer: {e}"))?;
