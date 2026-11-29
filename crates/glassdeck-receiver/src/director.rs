@@ -282,7 +282,7 @@ mod tests {
     use anyhow::anyhow;
 
     use super::*;
-    use crate::gpu_driver::{Files, GpuDriver, Run};
+    use crate::gpu_driver::{Files, GpuDriver};
 
     fn stopped(choice: &Arc<DriverChoice>, error: anyhow::Error) -> Stopped {
         Stopped { runner: Runner::Background, generation: 1, drawn_with: choice.in_use(), error }
@@ -298,7 +298,7 @@ mod tests {
         let _ = fs::remove_dir_all(&folder);
         let choose = |name: &str| {
             let files = Files { record: folder.join(name), log: folder.join("log"), diagnostics: String::new };
-            DriverChoice::ours_unless_it_failed(Run { build: "a".into(), boot: "1".into() }, files).unwrap()
+            DriverChoice::ours_unless_it_failed("a".into(), files).unwrap()
         };
 
         let choice = choose("script");

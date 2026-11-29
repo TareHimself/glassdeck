@@ -26,7 +26,7 @@ pub fn exit_now(status: i32) -> ! {
 pub const DEFAULT_GPU_DRIVER: GpuDriver = GpuDriver::Arms;
 
 /// The preview draws with the PC's own driver, which stands in for ARM's.
-pub fn gpu_driver(wanted: GpuDriver, _state: &std::path::Path) -> anyhow::Result<std::sync::Arc<DriverChoice>> {
+pub fn gpu_driver(wanted: GpuDriver) -> anyhow::Result<std::sync::Arc<DriverChoice>> {
     anyhow::ensure!(wanted == GpuDriver::Arms, "our own GPU driver only works on the keyboard");
     Ok(DriverChoice::arms())
 }

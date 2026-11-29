@@ -139,7 +139,7 @@ fn run() -> Result<()> {
     let font = load_font(cli.font.as_deref())?;
     let variant = Variant::from(cli.layout);
     let labels = (!cli.no_labels).then(|| Labels { font: font.clone(), variant, keymap: keymap(cli.keymap.as_deref(), variant) });
-    let gpu_driver = platform::gpu_driver(cli.gpu_driver, &cli.state)?;
+    let gpu_driver = platform::gpu_driver(cli.gpu_driver)?;
     let compositor = Compositor::open(labels.clone(), cli.panel_rotation, gpu_driver.in_use())?;
     if cli.panel_rotation == PanelRotation::Turned180 {
         platform::turn_decoded_video()?;

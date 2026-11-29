@@ -1,6 +1,6 @@
 #!/bin/sh
-# Has the receiver use our own GPU driver again after a failure. It remembers failures by its file's
-# time and size, so a new time makes this count as another receiver.
+# Has the receiver use our own GPU driver again after a failure, without restarting the keyboard. Until
+# then, it remembers failures by its file's time and size, so a new time makes this count as another receiver.
 # Always exits 0 so opkg never records a failed install.
 RECEIVER=/usr/lib/glassdeck/glassdeck-receiver
 LOG=/home/root/glassdeck/launch.log
@@ -9,7 +9,7 @@ log() {
 }
 
 # An older receiver would only restart.
-if ! grep -q "gpu-driver.json" "$RECEIVER"; then
+if ! grep -q "glassdeck-gpu-driver.json" "$RECEIVER"; then
     log "the installed receiver doesn't remember failures; nothing was changed"
 elif touch "$RECEIVER"; then
     # A running receiver sees that its file changed, and exits so the launcher starts it again.

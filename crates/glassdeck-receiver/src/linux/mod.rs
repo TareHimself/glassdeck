@@ -10,14 +10,12 @@ mod usb_link;
 mod web;
 mod widget_painter;
 
-use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
-use std::thread;
 
 use anyhow::{Context, Result};
 
-use crate::gpu_driver::{DriverChoice, Files, GpuDriver, Run, STARTING_FOR};
+use crate::gpu_driver::{DriverChoice, Files, GpuDriver};
 use crate::update;
 
 pub use compositor::{Compositor, Registrar};
@@ -50,39 +48,28 @@ pub fn exit_now(status: i32) -> ! {
 
 pub const DEFAULT_GPU_DRIVER: GpuDriver = GpuDriver::Ours;
 
-const RECORD_FILE: &str = "gpu-driver.json";
+/// Restarting the keyboard clears /run, so it uses our driver again.
+const DRIVER_RECORD: &str = "/run/glassdeck-gpu-driver.json";
 /// Where the launcher adds crashes too. It isn't an option, as a launcher from before an update stays
 /// running until the keyboard restarts.
 const DRIVER_LOG: &str = "/home/root/glassdeck/gpu-driver.log";
-/// Different each time the keyboard starts
-const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 const KERNEL_LINES: usize = 40;
 
-/// `wanted`, unless it's ours and it failed before. Must come before our driver is used.
-pub fn gpu_driver(wanted: GpuDriver, state: &Path) -> Result<Arc<DriverChoice>> {
+/// `wanted`, unless it's ours and it has failed since the keyboard started. Must come before our driver is used.
+pub fn gpu_driver(wanted: GpuDriver) -> Result<Arc<DriverChoice>> {
     Ok(match wanted {
         GpuDriver::Arms => DriverChoice::arms(),
-        GpuDriver::Ours => our_driver(state).unwrap_or_else(|e| {
-            // Without a record, it could fail again at every start.
+        GpuDriver::Ours => our_driver().unwrap_or_else(|e| {
+            // Without a record, a crash could repeat each time the receiver restarts.
             eprintln!("error: using ARM's GPU driver, as we can't keep track of whether our own fails: {e:#}");
             DriverChoice::arms()
         }),
     })
 }
 
-fn our_driver(state: &Path) -> Result<Arc<DriverChoice>> {
-    let boot = std::fs::read_to_string(BOOT_ID).with_context(|| format!("reading {BOOT_ID}"))?;
-    let run = Run { build: update::running_build()?, boot: boot.trim().into() };
-    let files = Files { record: state.join(RECORD_FILE), log: DRIVER_LOG.into(), diagnostics };
-    let choice = DriverChoice::ours_unless_it_failed(run, files)?;
-    let started = Arc::clone(&choice);
-    thread::Builder::new().name("gpu driver".into()).spawn(move || {
-        thread::sleep(STARTING_FOR);
-        if let Err(e) = started.stayed_up() {
-            eprintln!("error: recording that our own GPU driver is still running: {e:#}");
-        }
-    })?;
-    Ok(choice)
+fn our_driver() -> Result<Arc<DriverChoice>> {
+    let files = Files { record: DRIVER_RECORD.into(), log: DRIVER_LOG.into(), diagnostics };
+    DriverChoice::ours_unless_it_failed(update::running_build()?, files)
 }
 
 fn diagnostics() -> String {

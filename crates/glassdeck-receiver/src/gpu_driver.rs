@@ -1,21 +1,17 @@
-//! Chooses between our own GPU driver and ARM's. Ours is used until it fails once. That's recorded, so
-//! ARM's is still used after a restart, until a different receiver is installed (or this one's file is
-//! touched, as the glassdeck-retry-mali package does).
+//! Chooses between our own GPU driver and ARM's. Each time the keyboard starts, ours is used until it
+//! fails once. ARM's is used from then until the keyboard next starts, even if the receiver restarts. A
+//! different receiver tries ours again too (or this one once its file is touched, as the
+//! glassdeck-retry-mali package does).
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-/// If the keyboard stops sooner than this after starting with our driver, that could be why.
-pub const STARTING_FOR: Duration = Duration::from_secs(15);
-
 const STOPPED: &str = "the receiver stopped by itself while it could use our driver";
-const CUT_OFF: &str = "the keyboard stopped within seconds of starting with our driver: it froze, restarted or lost power";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum GpuDriver {
@@ -24,31 +20,20 @@ pub enum GpuDriver {
     Ours,
 }
 
-/// One run of the receiver.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Run {
-    /// Tells one installed receiver from another
-    pub build: String,
-    /// Tells one start of the keyboard from another
-    pub boot: String,
-}
-
+/// What's happened with our driver since the keyboard started. `build` tells one installed receiver from another.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 enum Record {
-    /// Using our driver, for less than `STARTING_FOR`
-    Starting { run: Run },
-    Running { run: Run },
-    /// Our driver failed with this build, so it uses ARM's.
+    /// Using our driver
+    Running { build: String },
+    /// Our driver failed, so this build uses ARM's.
     Failed { build: String, why: String },
 }
 
 impl Record {
     fn build(&self) -> &str {
         match self {
-            Self::Starting { run } | Self::Running { run } => &run.build,
-            Self::Failed { build, .. } => build,
+            Self::Running { build } | Self::Failed { build, .. } => build,
         }
     }
 }
@@ -56,39 +41,33 @@ impl Record {
 #[derive(Clone, Debug)]
 enum Event {
     /// The receiver started, and would use our driver.
-    Started(Run),
-    /// It has now run for `STARTING_FOR`.
-    StayedUp,
+    Started { build: String },
     Failed(String),
 }
 
-/// | Record           | Started, same boot | Started, another boot | StayedUp | Failed   |
-/// |------------------|--------------------|-----------------------|----------|----------|
-/// | none, or another build's | Starting   | Starting              | refused  | refused  |
-/// | Starting         | Failed             | Failed                | Running  | Failed   |
-/// | Running          | Failed             | Starting              | refused  | Failed   |
-/// | Failed           | Failed             | Failed                | refused  | refused  |
+/// | Record                   | Started | Failed  |
+/// |--------------------------|---------|---------|
+/// | none                     | Running | refused |
+/// | another build's          | Running | -       |
+/// | Running                  | Failed  | Failed  |
+/// | Failed                   | Failed  | refused |
 fn step(record: Option<Record>, event: Event) -> Result<Record> {
     let record = match (record, event) {
-        (None, Event::Started(run)) => Record::Starting { run },
-        (Some(record), Event::Started(run)) if record.build() != run.build => Record::Starting { run },
-        (Some(failed @ Record::Failed { .. }), Event::Started(_)) => failed,
-        (Some(Record::Starting { run: last } | Record::Running { run: last }), Event::Started(run)) if last.boot == run.boot => {
-            Record::Failed { build: run.build, why: STOPPED.into() }
-        }
-        (Some(Record::Starting { .. }), Event::Started(run)) => Record::Failed { build: run.build, why: CUT_OFF.into() },
-        (Some(Record::Running { .. }), Event::Started(run)) => Record::Starting { run },
-        (Some(Record::Starting { run }), Event::StayedUp) => Record::Running { run },
-        (Some(Record::Starting { run } | Record::Running { run }), Event::Failed(why)) => Record::Failed { build: run.build, why },
+        (None, Event::Started { build }) => Record::Running { build },
+        (Some(record), Event::Started { build }) if record.build() != build => Record::Running { build },
+        (Some(Record::Running { build }), Event::Started { .. }) => Record::Failed { build, why: STOPPED.into() },
+        (Some(failed @ Record::Failed { .. }), Event::Started { .. }) => failed,
+        (Some(Record::Running { build }), Event::Failed(why)) => Record::Failed { build, why },
         (record, event) => bail!("{event:?} can't follow {record:?}"),
     };
     Ok(record)
 }
 
-/// Where the record and log are, both of which a restart must keep.
+/// Where the record and log are.
 pub struct Files {
+    /// Must be somewhere that's cleared when the keyboard starts, but not when the receiver does.
     pub record: PathBuf,
-    /// Each failure is added here, with what `diagnostics` says.
+    /// Each failure is added here, with what `diagnostics` says. Must be somewhere a restart keeps.
     pub log: PathBuf,
     /// What else to log, such as the time and the kernel's last messages
     pub diagnostics: fn() -> String,
@@ -103,26 +82,19 @@ impl Files {
         }
     }
 
-    /// Survives the power going straight after.
     fn write(&self, record: &Record) -> Result<()> {
         let folder = self.record.parent().context("the GPU driver's record has no folder")?;
         fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
         let staging = self.record.with_extension("tmp");
-        let mut file = File::create(&staging).with_context(|| format!("creating {}", staging.display()))?;
-        file.write_all(&serde_json::to_vec(record)?).and_then(|()| file.sync_all()).with_context(|| format!("writing {}", staging.display()))?;
-        drop(file);
-        fs::rename(&staging, &self.record).with_context(|| format!("moving {} into place", self.record.display()))?;
-        // Windows can't sync a folder, and only tests write one there.
-        #[cfg(unix)]
-        File::open(folder).and_then(|folder| folder.sync_all()).with_context(|| format!("saving {}", folder.display()))?;
-        Ok(())
+        fs::write(&staging, serde_json::to_vec(record)?).with_context(|| format!("writing {}", staging.display()))?;
+        fs::rename(&staging, &self.record).with_context(|| format!("moving {} into place", self.record.display()))
     }
 
     fn log(&self, build: &str, why: &str) -> Result<()> {
-        eprintln!("error: our own GPU driver failed, so ARM's is used from now on, even after a restart: {why}");
+        eprintln!("error: our own GPU driver failed, so ARM's is used until the keyboard restarts: {why}");
         let path = &self.log;
         let entry = format!(
-            "===== Our own GPU driver failed, so ARM's is used until another receiver is installed\n\
+            "===== Our own GPU driver failed, so ARM's is used until the keyboard restarts\n\
              why: {why}\nreceiver: {build}\n{}\n\n",
             (self.diagnostics)()
         );
@@ -144,24 +116,25 @@ impl DriverChoice {
         Arc::new(Self(Mutex::new(Choice::Arms)))
     }
 
-    /// Our driver, unless it failed with this build. Must come before our driver is used. If the record
-    /// can't be read or saved, this is an error, as without one a failure could repeat at every start.
-    pub fn ours_unless_it_failed(run: Run, files: Files) -> Result<Arc<Self>> {
+    /// Our driver, unless it failed with this `build` since the keyboard started. Must come before our
+    /// driver is used. If the record can't be read or saved, this is an error, as without one a crash
+    /// could repeat each time the receiver restarts.
+    pub fn ours_unless_it_failed(build: String, files: Files) -> Result<Arc<Self>> {
         let before = files.read()?;
-        let record = step(before.clone(), Event::Started(run))?;
+        let record = step(before.clone(), Event::Started { build })?;
         if before.as_ref() != Some(&record) {
             files.write(&record)?;
         }
         let choice = match &record {
             Record::Failed { why, .. } if before.as_ref() == Some(&record) => {
-                eprintln!("error: using ARM's GPU driver, as our own failed before: {why}");
+                eprintln!("error: using ARM's GPU driver, until the keyboard restarts, as our own failed: {why}");
                 Choice::Arms
             }
             Record::Failed { build, why } => {
                 report(files.log(build, why));
                 Choice::Arms
             }
-            Record::Starting { .. } | Record::Running { .. } => {
+            Record::Running { .. } => {
                 println!("Using our own GPU driver, or ARM's if it fails");
                 Choice::Ours { record, files }
             }
@@ -179,16 +152,6 @@ impl DriverChoice {
     /// The driver to use now, for whatever uses it to report failures of.
     pub fn in_use(self: &Arc<Self>) -> InUse {
         InUse { driver: self.now(), choice: Arc::clone(self) }
-    }
-
-    /// To call once the receiver has run for `STARTING_FOR`.
-    pub fn stayed_up(&self) -> Result<()> {
-        if let Choice::Ours { record, files } = &mut *self.lock() {
-            let next = step(Some(record.clone()), Event::StayedUp)?;
-            files.write(&next)?;
-            *record = next;
-        }
-        Ok(())
     }
 
     /// ARM's is used from now on even if this can't be saved. Only the first failure is recorded.
@@ -271,8 +234,8 @@ fn report(result: Result<()>) {
 mod tests {
     use super::*;
 
-    fn run(build: &str, boot: &str) -> Run {
-        Run { build: build.into(), boot: boot.into() }
+    fn running(build: &str) -> Record {
+        Record::Running { build: build.into() }
     }
 
     fn failed(build: &str, why: &str) -> Record {
@@ -281,35 +244,17 @@ mod tests {
 
     #[test]
     fn every_move_is_in_the_table() {
-        let starting = || Record::Starting { run: run("a", "1") };
-        let running = || Record::Running { run: run("a", "1") };
-        let broken = || failed("a", "broke");
-        let same_boot = || Event::Started(run("a", "1"));
-        let next_boot = || Event::Started(run("a", "2"));
-        let another_build = || Event::Started(run("b", "1"));
-        let next_boot_starting = || Record::Starting { run: run("a", "2") };
-        let another_build_starting = || Record::Starting { run: run("b", "1") };
+        let started = |build: &str| Event::Started { build: build.into() };
         let breaks = || Event::Failed("broke".into());
-
         let moves = [
-            (None, same_boot(), Some(starting())),
-            (None, Event::StayedUp, None),
+            (None, started("a"), Some(running("a"))),
             (None, breaks(), None),
-            (Some(starting()), same_boot(), Some(failed("a", STOPPED))),
-            (Some(starting()), next_boot(), Some(failed("a", CUT_OFF))),
-            (Some(starting()), another_build(), Some(another_build_starting())),
-            (Some(starting()), Event::StayedUp, Some(running())),
-            (Some(starting()), breaks(), Some(broken())),
-            (Some(running()), same_boot(), Some(failed("a", STOPPED))),
-            (Some(running()), next_boot(), Some(next_boot_starting())),
-            (Some(running()), another_build(), Some(another_build_starting())),
-            (Some(running()), Event::StayedUp, None),
-            (Some(running()), breaks(), Some(broken())),
-            (Some(broken()), same_boot(), Some(broken())),
-            (Some(broken()), next_boot(), Some(broken())),
-            (Some(broken()), another_build(), Some(another_build_starting())),
-            (Some(broken()), Event::StayedUp, None),
-            (Some(broken()), breaks(), None),
+            (Some(running("a")), started("a"), Some(failed("a", STOPPED))),
+            (Some(running("a")), started("b"), Some(running("b"))),
+            (Some(running("a")), breaks(), Some(failed("a", "broke"))),
+            (Some(failed("a", "before")), started("a"), Some(failed("a", "before"))),
+            (Some(failed("a", "before")), started("b"), Some(running("b"))),
+            (Some(failed("a", "before")), breaks(), None),
         ];
         for (record, event, expected) in moves {
             let name = format!("{record:?} then {event:?}");
@@ -328,11 +273,15 @@ mod tests {
         }
 
         fn files(&self) -> Files {
-            Files { record: self.0.join("state/gpu-driver.json"), log: self.0.join("gpu-driver.log"), diagnostics: || "the kernel said so".into() }
+            Files { record: self.0.join("run/gpu-driver.json"), log: self.0.join("gpu-driver.log"), diagnostics: || "the kernel said so".into() }
         }
 
-        fn start(&self, build: &str, boot: &str) -> Arc<DriverChoice> {
-            DriverChoice::ours_unless_it_failed(run(build, boot), self.files()).unwrap()
+        fn start(&self, build: &str) -> Arc<DriverChoice> {
+            DriverChoice::ours_unless_it_failed(build.into(), self.files()).unwrap()
+        }
+
+        fn restart_the_keyboard(&self) {
+            fs::remove_dir_all(self.0.join("run")).unwrap();
         }
 
         fn log(&self) -> String {
@@ -347,104 +296,98 @@ mod tests {
     }
 
     #[test]
-    fn unplugging_a_keyboard_that_stayed_up_is_not_a_failure() {
-        let keyboard = Keyboard::new("unplugged");
-        for boot in ["1", "2", "3", "4"] {
-            let choice = keyboard.start("a", boot);
-            assert_eq!(choice.now(), GpuDriver::Ours);
-            choice.stayed_up().unwrap();
+    fn restarting_the_keyboard_is_never_a_failure() {
+        let keyboard = Keyboard::new("restarted");
+        for _ in 0..4 {
+            assert_eq!(keyboard.start("a").now(), GpuDriver::Ours);
+            keyboard.restart_the_keyboard();
         }
         assert_eq!(keyboard.log(), "");
     }
 
     #[test]
-    fn a_failure_switches_now_and_after_every_restart() {
+    fn a_failure_lasts_until_the_keyboard_restarts() {
         let keyboard = Keyboard::new("failure");
-        let choice = keyboard.start("a", "1");
-        choice.stayed_up().unwrap();
-        let (widgets, canvas) = (choice.in_use(), choice.in_use());
-        assert!(!canvas.is_out_of_date());
-        widgets.failed("a job faulted");
-        assert_eq!(choice.now(), GpuDriver::Arms);
-        assert!(canvas.is_out_of_date());
-        assert!(!choice.in_use().is_out_of_date());
-        for boot in ["1", "1", "2", "3"] {
-            assert_eq!(keyboard.start("a", boot).now(), GpuDriver::Arms);
+        for failures in 1..=2 {
+            let choice = keyboard.start("a");
+            let (widgets, canvas) = (choice.in_use(), choice.in_use());
+            assert!(!canvas.is_out_of_date());
+            widgets.failed("a job faulted");
+            assert_eq!(choice.now(), GpuDriver::Arms);
+            assert!(canvas.is_out_of_date());
+            assert!(!choice.in_use().is_out_of_date());
+            for _ in 0..3 {
+                assert_eq!(keyboard.start("a").now(), GpuDriver::Arms, "only the receiver restarted");
+            }
+            let log = keyboard.log();
+            assert!(log.contains("why: a job faulted\nreceiver: a\nthe kernel said so"), "{log}");
+            assert_eq!(log.matches("=====").count(), failures, "{log}");
+            keyboard.restart_the_keyboard();
         }
-        let log = keyboard.log();
-        assert!(log.contains("why: a job faulted\nreceiver: a\nthe kernel said so"), "{log}");
-        assert_eq!(log.matches("=====").count(), 1, "{log}");
+        assert_eq!(keyboard.start("a").now(), GpuDriver::Ours);
+        assert_eq!(keyboard.log().matches("=====").count(), 2, "the log is kept");
+    }
+
+    #[test]
+    fn a_receiver_that_stops_by_itself_is_a_failure_until_the_keyboard_restarts() {
+        let keyboard = Keyboard::new("stopped");
+        assert_eq!(keyboard.start("a").now(), GpuDriver::Ours);
+        assert_eq!(keyboard.start("a").now(), GpuDriver::Arms);
+        assert!(keyboard.log().contains(STOPPED));
+        keyboard.restart_the_keyboard();
+        assert_eq!(keyboard.start("a").now(), GpuDriver::Ours);
     }
 
     #[test]
     fn only_the_first_failure_is_kept() {
         let keyboard = Keyboard::new("first");
-        let choice = keyboard.start("a", "1");
+        let choice = keyboard.start("a");
         let (first, second) = (choice.in_use(), choice.in_use());
         first.failed("first");
         second.failed("second");
-        choice.stayed_up().unwrap();
         assert_eq!(keyboard.files().read().unwrap(), Some(failed("a", "first")));
         assert!(!keyboard.log().contains("second"));
     }
 
     #[test]
-    fn a_receiver_that_stops_by_itself_is_a_failure() {
-        let keyboard = Keyboard::new("stopped");
-        keyboard.start("a", "1").stayed_up().unwrap();
-        assert_eq!(keyboard.start("a", "1").now(), GpuDriver::Arms);
-        assert!(keyboard.log().contains(STOPPED));
-    }
-
-    #[test]
-    fn freezing_while_starting_is_a_failure_at_the_next_boot() {
-        let keyboard = Keyboard::new("froze");
-        assert_eq!(keyboard.start("a", "1").now(), GpuDriver::Ours);
-        assert_eq!(keyboard.start("a", "2").now(), GpuDriver::Arms);
-        assert_eq!(keyboard.start("a", "3").now(), GpuDriver::Arms);
-        assert!(keyboard.log().contains(CUT_OFF));
-    }
-
-    #[test]
     fn another_receiver_tries_our_driver_again() {
         let keyboard = Keyboard::new("installed");
-        keyboard.start("a", "1").in_use().failed("broke");
-        assert_eq!(keyboard.start("a", "1").now(), GpuDriver::Arms);
-        assert_eq!(keyboard.start("b", "1").now(), GpuDriver::Ours);
+        keyboard.start("a").in_use().failed("broke");
+        assert_eq!(keyboard.start("a").now(), GpuDriver::Arms);
+        assert_eq!(keyboard.start("b").now(), GpuDriver::Ours);
     }
 
     #[test]
     fn arms_driver_failing_is_not_recorded() {
         let keyboard = Keyboard::new("arms");
-        let choice = keyboard.start("a", "1");
+        let choice = keyboard.start("a");
         choice.in_use().failed("broke");
         choice.in_use().failed("ARM's broke too");
         assert!(!keyboard.log().contains("too"));
         let arms = DriverChoice::arms();
         arms.in_use().failed("broke");
-        arms.stayed_up().unwrap();
         assert!(!arms.in_use().is_out_of_date());
     }
 
     #[test]
     fn a_record_that_cant_be_read_or_saved_is_an_error() {
         let keyboard = Keyboard::new("unreadable");
-        keyboard.start("a", "1");
+        keyboard.start("a");
         for bad in ["", "{}", r#"{"state":"failed","build":"a"}"#] {
             fs::write(keyboard.files().record, bad).unwrap();
-            assert!(DriverChoice::ours_unless_it_failed(run("a", "1"), keyboard.files()).is_err(), "{bad:?}");
+            assert!(DriverChoice::ours_unless_it_failed("a".into(), keyboard.files()).is_err(), "{bad:?}");
         }
         let blocked = Keyboard::new("blocked");
-        fs::write(blocked.0.join("state"), "a file, not a folder").unwrap();
-        assert!(DriverChoice::ours_unless_it_failed(run("a", "1"), blocked.files()).is_err());
+        fs::write(blocked.0.join("run"), "a file, not a folder").unwrap();
+        assert!(DriverChoice::ours_unless_it_failed("a".into(), blocked.files()).is_err());
     }
 
     #[test]
     fn a_failure_that_cant_be_saved_still_switches() {
         let keyboard = Keyboard::new("unsaved");
-        let choice = keyboard.start("a", "1");
-        fs::remove_dir_all(keyboard.0.join("state")).unwrap();
-        fs::write(keyboard.0.join("state"), "a file, not a folder").unwrap();
+        let choice = keyboard.start("a");
+        fs::remove_dir_all(keyboard.0.join("run")).unwrap();
+        fs::write(keyboard.0.join("run"), "a file, not a folder").unwrap();
         choice.in_use().failed("broke");
         assert_eq!(choice.now(), GpuDriver::Arms);
         assert!(keyboard.log().contains("broke"));
