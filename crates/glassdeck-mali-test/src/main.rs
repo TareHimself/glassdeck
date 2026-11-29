@@ -1,9 +1,11 @@
 //! Runs glassdeck-mali's checks on the keyboard, off-screen, and prints what happened. With `--arm`,
 //! draws the canvases with ARM's driver instead, for the checks to compare with. With `--takeover`,
-//! checks that ARM's driver takes over from ours.
+//! checks that ARM's driver takes over from ours. With `--bench`, times the canvases with both drivers.
 
 #[cfg(target_os = "linux")]
 mod arm;
+#[cfg(target_os = "linux")]
+mod bench;
 #[cfg(target_os = "linux")]
 mod canvases;
 #[cfg(any(target_os = "linux", test))]
@@ -37,7 +39,8 @@ fn main() -> anyhow::Result<()> {
         [] => checks::run(),
         [mode] if mode == "--arm" => arm::run(),
         [mode] if mode == "--takeover" => takeover::run(),
-        _ => anyhow::bail!("usage: glassdeck-mali-test [--arm | --takeover]"),
+        [mode] if mode == "--bench" => bench::run(),
+        _ => anyhow::bail!("usage: glassdeck-mali-test [--arm | --takeover | --bench]"),
     }
 }
 

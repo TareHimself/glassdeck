@@ -19,14 +19,14 @@ use crate::compare::{Differences, TOLERANCE};
 /// Their scripts give the same inputs every time, and none has feedback, which starts again in a takeover.
 /// Tesseract has the most inputs, a pass and a stack.
 const CANVASES: [&str; 3] = ["gradient", "tesseract", "rain-on-glass"];
-const OURS: &str = "our own driver";
-const ARMS: &str = "ARM's driver";
-const BUFFERS: usize = 3;
+pub const OURS: &str = "our own driver";
+pub const ARMS: &str = "ARM's driver";
+pub const BUFFERS: usize = 3;
 const FRAMES: usize = 4;
 /// The first frame ARM's driver draws
 const FAILS_AT: usize = 2;
-const START: f32 = 10.0;
-const FRAME_SECONDS: f32 = 1.0 / 30.0;
+pub const START: f32 = 10.0;
+pub const FRAME_SECONDS: f32 = 1.0 / 30.0;
 
 pub fn run() -> Result<()> {
     let folder = Path::new(FOLDER);
@@ -109,7 +109,7 @@ impl Reader {
     }
 }
 
-fn open(gpu: &Gpu, package: &Package, turned: bool, wanted: Wanted) -> Result<LiveCanvas> {
+pub fn open(gpu: &Gpu, package: &Package, turned: bool, wanted: Wanted) -> Result<LiveCanvas> {
     let size = render_size(CanvasFiles::read(package)?.canvas.scale);
     let targets = (0..BUFFERS).map(|_| gpu.target(size.0, size.1, BufferFormat::Xrgb8888)).collect::<Result<Vec<_>>>()?;
     LiveCanvas::new(gpu, package, targets, size, turned, wanted)
