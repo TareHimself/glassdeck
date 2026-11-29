@@ -23,6 +23,14 @@ flowchart LR
 
 `pack::check_widget(luau, folder)` does steps 2 and 3 for a widget's `options.luau` and `host.luau`. The desktop app runs the same steps without packing, through `compile_canvas`, `canvas_problems` and `widget_problems`.
 
+## Random values in canvases
+
+`import glassdeck;` has `random3(int2 cell, uint seed = 0)`, which gives three values from 0 up to but not including 1, and `random`, which gives the first. Use `random3` when you need more than one, and a different `seed` for each use.
+
+They use [PCG3D](https://github.com/markjarzynski/PCG3D) from [Jarzynski and Olano, JCGT 2020](https://www.jcgt.org/published/0009/03/02/). It's MIT, so its licence (`slang/LICENSE.pcg3d`) must go wherever `glassdeck.slang` does. A link to it isn't enough. `write_slang_api` writes both. It only uses whole numbers, so every GPU gives a cell the same values. GPUs can still disagree about which cell a pixel on an edge is in. Float hashes, such as `frac` of a big product, can differ between GPUs and compilers: one rounding step can turn almost 0 into almost 1.
+
+On the keyboard's GPU, Mesa's code for PCG3D takes 11 instruction tuples for one value and 21 for three. The float hash the canvases used before took 9 and 29. These are counts, not timings.
+
 ## API
 
 | Item | Role |

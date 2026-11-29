@@ -12,18 +12,11 @@ Sampler2D<half4> curtains;
 
 static const int LAYERS = 3;
 
-// Dave Hoskins' hash: no sin, which is slow on this GPU.
-float hash(float2 q) {
-    float3 p3 = frac(float3(q.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return frac((p3.x + p3.y) * p3.z);
-}
-
 float noise(float2 q) {
-    float2 cell = floor(q);
+    int2 cell = int2(floor(q));
     float2 f = frac(q);
     float2 u = f * f * (3.0 - 2.0 * f);
-    float a = hash(cell), b = hash(cell + float2(1, 0)), c = hash(cell + float2(0, 1)), d = hash(cell + float2(1, 1));
+    float a = random(cell), b = random(cell + int2(1, 0)), c = random(cell + int2(0, 1)), d = random(cell + int2(1, 1));
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 

@@ -97,7 +97,7 @@ struct Pixel_0
 };
 
 
-#line 70
+#line 96
 mediump vec3 dither_0(mediump vec3 c_0, Pixel_0 p_1)
 {
 

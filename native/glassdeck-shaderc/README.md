@@ -71,6 +71,8 @@ It needs the image `run.sh` builds. `glassdeck_slang::mali` writes each function
 - **Targets:** each one's place in the texture table is its place in the shader, even if a function only reads a later one.
 - **Stack:** tesseract's `draw` needs 192 bytes and audio-spectrum's `spectrum` 96, the sizes of their input arrays. `glassdeck-mali` gives each thread a power of two, at least that size, up to 4096 bytes. Both match GL on a PC to within 2 levels on the keyboard, and nothing wrote to the guard pages.
 
+**These results are from before aurora, flow, rain-on-glass, sky-now and warp-field changed to `random` and `random3`. They haven't been run on the keyboard since.**
+
 **On the keyboard**, all 12 run off-screen with our driver, at 960x540 with the same inputs as GL. The test needs every channel to be within 4 levels of GL's on a PC (an NVIDIA card). 7 canvases pass and 5 fail. ARM's GL driver, given the same inputs on the same GPU, would also fail 5.
 
 These are pixels more than 4 levels out. An odd one out differs from two pictures that agree; unclear pixels have none.

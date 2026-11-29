@@ -18,6 +18,8 @@ use crate::{Slang, Source, Target, essl, mali};
 pub const CANVAS_SOURCE: &str = "canvas.slang";
 const API_MODULE: &str = include_str!("../slang/glassdeck.slang");
 const API_FILE: &str = "glassdeck.slang";
+/// What's written with the API: it, and the licence its `pcg3d` must come with
+const API_FILES: [(&str, &str); 2] = [(API_FILE, API_MODULE), ("LICENSE.pcg3d", include_str!("../slang/LICENSE.pcg3d"))];
 /// Where packing writes a canvas's Luau type definitions, inside its folder
 pub const TYPES_FOLDER: &str = ".glassdeck";
 /// Slang's GLSL target closest to what `essl` rewrites from.
@@ -262,12 +264,14 @@ fn write_types(folder: &Path, types: &Types) -> Result<()> {
 /// Brings `folder`'s copy of the Slang API up to date, for slangd to find `import glassdeck;` in. Every
 /// package shares it: compiling uses the one built in, and never reads this.
 pub fn write_slang_api(folder: &Path) -> Result<()> {
-    let path = folder.join(API_FILE);
-    if fs::read(&path).is_ok_and(|current| current == API_MODULE.as_bytes()) {
-        return Ok(());
-    }
     fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-    fs::write(&path, API_MODULE).with_context(|| format!("writing {}", path.display()))
+    for (name, text) in API_FILES {
+        let path = folder.join(name);
+        if !fs::read(&path).is_ok_and(|current| current == text.as_bytes()) {
+            fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// Luau's strict type check of each script there is, against its own API.
@@ -375,6 +379,16 @@ mod tests {
         let written = fs::metadata(&file).unwrap().modified().unwrap();
         write_slang_api(&folder).unwrap();
         assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), written, "it's only written when it changes");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_slang_api_comes_with_its_licence() {
+        let folder = std::env::temp_dir().join(format!("glassdeck-slang-licence-{}", std::process::id()));
+        write_slang_api(&folder).unwrap();
+        let licence = fs::read_to_string(folder.join("LICENSE.pcg3d")).unwrap();
+        assert!(licence.contains("Copyright 2020 Mark Jarzynski & Marc Olano") && licence.contains("Permission is hereby granted"));
+        assert!(API_MODULE.contains("LICENSE.pcg3d"));
         fs::remove_dir_all(folder).unwrap();
     }
 }

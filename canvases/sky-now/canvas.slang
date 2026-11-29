@@ -12,18 +12,11 @@ Sampler2D<half4> clouds;
 
 static const int OCTAVES = 3;
 
-// Dave Hoskins' hash: no sin, which is slow on this GPU.
-float hash(float2 q) {
-    float3 p3 = frac(float3(q.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return frac((p3.x + p3.y) * p3.z);
-}
-
 float noise(float2 q) {
-    float2 cell = floor(q);
+    int2 cell = int2(floor(q));
     float2 f = frac(q);
     float2 u = f * f * (3.0 - 2.0 * f);
-    float a = hash(cell), b = hash(cell + float2(1, 0)), c = hash(cell + float2(0, 1)), d = hash(cell + float2(1, 1));
+    float a = random(cell), b = random(cell + int2(1, 0)), c = random(cell + int2(0, 1)), d = random(cell + int2(1, 1));
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 
@@ -73,8 +66,8 @@ half4 sky(Pixel p, Inputs i) {
     half thick = clouds.Sample(p.uv).r;
 
     // Stars come out as the sky darkens, where no cloud covers them.
-    float2 cell = floor(q * 120.0);
-    float twinkle = step(0.985, hash(cell)) * smoothstep(0.35, 0.0, length(frac(q * 120.0) - 0.5));
+    int2 cell = int2(floor(q * 120.0));
+    float twinkle = step(0.985, random(cell)) * smoothstep(0.35, 0.0, length(frac(q * 120.0) - 0.5));
     c += half3(0.9h) * half(twinkle * toNight * (1.0 - y * 0.6)) * (1.0h - thick);
 
     // Clouds lit by the sky around them, greyer and darker in the rain.

@@ -66,6 +66,32 @@ public half bump(float2 p, float2 centre, float radius) {
     return x * x * (3.0h - 2.0h * x);
 }
 
+// Copyright 2020 Mark Jarzynski & Marc Olano, MIT: see LICENSE.pcg3d (github.com/markjarzynski/PCG3D).
+// All whole numbers, so every GPU agrees.
+uint3 pcg3d(uint3 v) {
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return v;
+}
+
+// Three random values for a cell, from 0 up to but not including 1. Another seed gives others. Cheaper
+// than calling random three times.
+public float3 random3(int2 cell, uint seed = 0) {
+    // 24 bits, which a float holds exactly
+    return float3(pcg3d(uint3(uint2(cell), seed)) >> 8u) * (1.0 / 16777216.0);
+}
+
+// The first of random3's values.
+public float random(int2 cell, uint seed = 0) {
+    return random3(cell, seed).x;
+}
+
 // Interleaved gradient noise added at 8-bit scale, which breaks up banding in slow gradients.
 public half3 dither(half3 c, Pixel p) {
     float2 at = p.uv * frame.resolution;
