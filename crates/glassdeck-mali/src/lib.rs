@@ -23,5 +23,5 @@ pub use fence::{Fence, FenceState};
 #[cfg(target_os = "linux")]
 pub use frame::Frame;
 #[cfg(target_os = "linux")]
-pub use kbase::{Code, Kbase, Memory};
+pub use kbase::{Code, Kbase, Memory, Work};
 pub use ptr::GpuPtr;

@@ -1,12 +1,15 @@
 //! Draws triangles off-screen and checks every pixel. Their corners are on whole pixels, so which
 //! pixel centres they cover can be worked out exactly.
 
+use std::time::Instant;
+
 use anyhow::{Context, Result, ensure};
 use glassdeck_mali::abi::CoreReq;
-use glassdeck_mali::draw::{self, POSITION_STRIDE, Triangles};
+use glassdeck_mali::draw::{self, DrawJob, POSITION_STRIDE, Triangles};
 use glassdeck_mali::framebuffer::{self, Area, Image};
 use glassdeck_mali::program::Program;
-use glassdeck_mali::{Code, Frame, Kbase, Memory, job, pipeline, tiler};
+use glassdeck_mali::job::{self, Job};
+use glassdeck_mali::{Code, Frame, GpuPtr, Kbase, Memory, Work, pipeline, tiler};
 
 use crate::checks::{self, HEIGHT, ROWS, STRIDE, UNTOUCHED, WIDTH};
 
@@ -15,6 +18,8 @@ const HEAP_PAGES: usize = 256;
 /// Keeps the end of the heap below the top of GPU memory, where `tiler::heap` refuses it.
 const GAP_PAGES: usize = 1;
 const FRAME_PAGES: usize = 4;
+const LINKED_FRAMES: u8 = 40;
+const FIRST_LINKED_ATOM: u8 = 20;
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
@@ -109,6 +114,27 @@ pub fn run(gpu: &Kbase) -> Result<()> {
         })
         .context("drawing two triangles as a rectangle")?;
     println!("milestone 3, two triangles with no gap: PASS");
+
+    let started = Instant::now();
+    let mirrored = corners.map(|[x, y]| [WIDTH as i32 - x, y]);
+    for frame in 0..LINKED_FRAMES {
+        let corners = if frame % 2 == 0 { corners } else { mirrored };
+        let atom = FIRST_LINKED_ATOM + frame * 3;
+        painter
+            .draw_linked(
+                &corners.map(|at| Corner { at, colour: half_green }),
+                tint,
+                atom,
+                |centre| match weights(corners, centre) {
+                    Some(weights) if weights.contains(&0.0) => Expected::Either,
+                    Some(_) => flat,
+                    None => Expected::Background,
+                },
+            )
+            .with_context(|| format!("drawing linked frame {frame}"))?;
+    }
+    println!("{LINKED_FRAMES} linked frames, with their checks, took {:?}", started.elapsed());
+    println!("milestone 4, linked jobs: PASS");
     Ok(())
 }
 
@@ -121,10 +147,61 @@ struct Painter<'a> {
     pixels: Memory<'a>,
 }
 
+/// A recorded draw's jobs: vertex shading and tiling, then the fragments.
+struct Recorded {
+    geometry: GpuPtr<DrawJob>,
+    fragments: GpuPtr<Job>,
+}
+
 impl Painter<'_> {
     /// Draws on a cleared image: first vertex shading and tiling as `atom`, then, only if that
     /// worked, the fragments as the next atom.
     fn draw(&mut self, corners: &[Corner], tint: [f32; 4], atom: u8) -> Result<()> {
+        let Recorded { geometry, fragments } = self.record(corners, tint)?;
+        let Self { gpu, frame, .. } = self;
+
+        // SAFETY: the jobs only use `frame`, `code`, `heap` and `pixels`, which all stay mapped and
+        // untouched until each job's `wait` returns.
+        unsafe { gpu.submit(geometry.address(), atom, CoreReq::Geometry) }?;
+        let event = checks::wait(gpu);
+        checks::print_job_status(&frame.read(geometry));
+        checks::check_done(&event, atom).context("vertex shading and tiling")?;
+
+        // SAFETY: as above.
+        unsafe { gpu.submit(fragments.address(), atom + 1, CoreReq::Fragment) }?;
+        let event = checks::wait(gpu);
+        checks::print_job_status(&frame.read(fragments));
+        checks::check_done(&event, atom + 1).context("fragments")
+    }
+
+    /// Draws as `draw` does, but submits both jobs and a fence together, as `atom` and the next two,
+    /// and checks every pixel once the fence signals, before taking kbase's events.
+    fn draw_linked(
+        &mut self,
+        corners: &[Corner],
+        tint: [f32; 4],
+        atom: u8,
+        expected: impl Fn([f32; 2]) -> Expected,
+    ) -> Result<()> {
+        let Recorded { geometry, fragments } = self.record(corners, tint)?;
+        let work = [
+            Work { chain: geometry.address(), atom_number: atom, needs: CoreReq::Geometry },
+            Work { chain: fragments.address(), atom_number: atom + 1, needs: CoreReq::Fragment },
+        ];
+        // SAFETY: as in `draw`, until all three events below. Any error before then exits.
+        let fence = checks::or_exit(unsafe { self.gpu.submit_linked(&work, atom + 2) });
+        checks::or_exit(fence.wait(checks::EVENT_WAIT));
+        let checked = self.check(expected);
+
+        let mut events = [(); 3].map(|()| checks::or_exit(self.gpu.next_event(checks::EVENT_WAIT)));
+        events.sort_by_key(|event| event.atom_number);
+        for (event, atom) in events.iter().zip(atom..) {
+            checks::check_done(event, atom)?;
+        }
+        checked
+    }
+
+    fn record(&mut self, corners: &[Corner], tint: [f32; 4]) -> Result<Recorded> {
         // SAFETY: each draw waits for its jobs, so none is running.
         unsafe { self.frame.reset() };
         for offset in (0..(STRIDE * ROWS) as usize).step_by(4) {
@@ -172,19 +249,7 @@ impl Painter<'_> {
         let framebuffer = framebuffer::clear(&image, all, BACKGROUND, samples, Some(tiler))?;
         let framebuffer = frame.push(&framebuffer)?;
         let fragments = frame.push(&job::fragment(framebuffer, all.tiles(), None)?)?;
-
-        // SAFETY: the jobs only use `frame`, `code`, `heap` and `pixels`, which all stay mapped and
-        // untouched until each job's `wait` returns.
-        unsafe { gpu.submit(geometry.address(), atom, CoreReq::Geometry) }?;
-        let event = checks::wait(gpu);
-        checks::print_job_status(&frame.read(geometry));
-        checks::check_done(&event, atom).context("vertex shading and tiling")?;
-
-        // SAFETY: as above.
-        unsafe { gpu.submit(fragments.address(), atom + 1, CoreReq::Fragment) }?;
-        let event = checks::wait(gpu);
-        checks::print_job_status(&frame.read(fragments));
-        checks::check_done(&event, atom + 1).context("fragments")
+        Ok(Recorded { geometry, fragments })
     }
 
     /// Checks every pixel against what's `expected` at its centre, and the memory around the image.

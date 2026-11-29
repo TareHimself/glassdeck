@@ -53,6 +53,15 @@ pub(crate) unsafe fn call<T>(fd: &OwnedFd, opcode: u32, arg: &mut T) -> rustix::
     unsafe { ioctl(fd, Call { opcode, arg }) }
 }
 
+/// A job chain for `Kbase::submit_linked`. Atom 0 can't be waited for: to kbase it means no
+/// dependency.
+#[derive(Clone, Copy, Debug)]
+pub struct Work {
+    pub chain: u64,
+    pub atom_number: u8,
+    pub needs: CoreReq,
+}
+
 /// A kbase context on the keyboard's Mali-G52 r1.
 pub struct Kbase {
     fd: OwnedFd,
@@ -153,35 +162,41 @@ impl Kbase {
         unsafe { self.submit_atoms(&[atom]) }
     }
 
-    /// Queues the job chain at `chain` as atom `atom_number`, and as atom `fence_atom` the fence it
-    /// returns, which signals once the chain has ended. Both atoms send an event.
+    /// Queues `work` in order, each waiting for the one before it, and then, as atom `fence_atom`, the
+    /// fence it returns, which signals once they've all ended. Every atom sends an event. If one
+    /// fails, so do those after it, and the fence says so.
     ///
     /// # Safety
-    /// As for `submit`. After an error the chain may still run, so the same holds until exit.
-    pub unsafe fn submit_with_fence(
-        &self,
-        chain: u64,
-        atom_number: u8,
-        needs: CoreReq,
-        fence_atom: u8,
-    ) -> Result<Fence> {
+    /// As for `submit`, for all of `work`. After an error any of it may still run, so the same holds
+    /// until exit.
+    pub unsafe fn submit_linked(&self, work: &[Work], fence_atom: u8) -> Result<Fence> {
         const NO_FD: i32 = -1;
         let mut made = abi::Fence { fd: NO_FD, stream_fd: NO_FD };
-        let work = Atom { jc: chain, atom_number, core_req: needs as u32, ..Atom::default() };
-        let signal = Atom {
+        let mut atoms: Vec<Atom> = work
+            .iter()
+            .map(|work| Atom {
+                jc: work.chain,
+                atom_number: work.atom_number,
+                core_req: work.needs as u32,
+                ..Atom::default()
+            })
+            .collect();
+        ensure!(!atoms.is_empty(), "there's no work to make a fence for");
+        ensure!(work.iter().all(|work| work.atom_number != 0), "atom 0 can't be waited for");
+        atoms.push(Atom {
             jc: ptr::from_mut(&mut made) as u64,
             atom_number: fence_atom,
             core_req: abi::CORE_REQ_FENCE_TRIGGER,
-            pre_dep: [
-                Dependency { atom_id: atom_number, kind: abi::DEPENDENCY_DATA },
-                Dependency::default(),
-            ],
             ..Atom::default()
-        };
-        unsafe { self.submit_atoms(&[work, signal]) }?;
+        });
+        for i in 1..atoms.len() {
+            let before = atoms[i - 1].atom_number;
+            atoms[i].pre_dep[0] = Dependency { atom_id: before, kind: abi::DEPENDENCY_DATA };
+        }
+        unsafe { self.submit_atoms(&atoms) }?;
         // SAFETY: kbase wrote `fd` during the ioctl, which the compiler can't see.
         let fd = unsafe { ptr::from_ref(&made.fd).read_volatile() };
-        ensure!(fd != NO_FD, "kbase didn't make a fence for atom {atom_number}");
+        ensure!(fd != NO_FD, "kbase didn't make a fence as atom {fence_atom}");
         // SAFETY: kbase opened this descriptor for us, and nothing else owns it.
         Ok(Fence::new(unsafe { OwnedFd::from_raw_fd(fd) }))
     }

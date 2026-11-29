@@ -21,11 +21,11 @@ mod checks {
     use glassdeck_mali::abi::{CoreReq, Event, EventCode, VERSION};
     use glassdeck_mali::framebuffer::{self, Area, Image, MAP_CELL, TILE, TileMap, Tiles};
     use glassdeck_mali::job::{self, Job};
-    use glassdeck_mali::{Frame, GpuPtr, Kbase, Memory};
+    use glassdeck_mali::{Frame, GpuPtr, Kbase, Memory, Work};
 
     use crate::triangles;
 
-    const EVENT_WAIT: Duration = Duration::from_secs(10);
+    pub const EVENT_WAIT: Duration = Duration::from_secs(10);
 
     /// What the postinst gives us in /proc/self/status: user nobody, only group video, no
     /// capabilities and no way to regain any.
@@ -118,7 +118,7 @@ mod checks {
 
     /// For errors while a job may still be running: exits without unmapping anything, and kbase
     /// stops the job.
-    fn or_exit<T>(result: Result<T>) -> T {
+    pub fn or_exit<T>(result: Result<T>) -> T {
         result.unwrap_or_else(|e| {
             eprintln!("Error: {e:#}");
             std::process::exit(1)
@@ -221,9 +221,12 @@ mod checks {
 
         let started = Instant::now();
         // SAFETY: as in `clear`, until both events below. Any error before then exits.
-        let fence = or_exit(unsafe {
-            gpu.submit_with_fence(job.address(), CLEAR_ATOM, CoreReq::Fragment, FENCE_ATOM)
-        });
+        let work = Work {
+            chain: job.address(),
+            atom_number: CLEAR_ATOM,
+            needs: CoreReq::Fragment,
+        };
+        let fence = or_exit(unsafe { gpu.submit_linked(&[work], FENCE_ATOM) });
         println!("fence right after submitting: {:?}", or_exit(fence.state()));
         or_exit(fence.wait(EVENT_WAIT));
         println!("fence signalled {:?} after submitting", started.elapsed());
