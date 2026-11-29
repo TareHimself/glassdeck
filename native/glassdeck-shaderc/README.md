@@ -84,10 +84,16 @@ sh native/glassdeck-shaderc/canvases.sh --test-data    # also packs them for the
 It needs the image `run.sh` builds. `glassdeck_slang::mali` writes each function's glue and compiles it to SPIR-V. All 18 functions in the repo's 12 canvases (each pass, and each canvas's last function) compile, with no changes to the canvases.
 
 - **Root:** 40 bytes for every function: a pointer to the inputs, `time`, `delta`, `index`, then the width and height of the image it draws into, the panel's width and height, and `turned`. If that's 1, the glue turns the picture a half turn for an upside-down panel, so it doesn't need a pass of its own. `ddx` and `ddy` then have the opposite sign, unlike with GL, which turns the finished picture. `frame` is a static variable the glue fills in from it.
-- **Inputs:** 32-bit words in order with no gaps, as `InputKind::words` counts them. The glue converts them, so `half` inputs never come from memory.
+- **Inputs:** 32-bit words in order with no gaps, as `InputKind::words` counts them. The glue declares them as single words and arrays of words, so Slang's layout can't add gaps. It converts them, so `half` inputs never come from memory.
 - **Changing the root or inputs:** also change `MALI_VERSION`, so packages made before then use GL.
 - **Targets:** each one's place in the texture table is its place in the shader, even if a function only reads a later one.
-- **Stack:** tesseract's `draw` needs 192 bytes and audio-spectrum's `spectrum` 96, the sizes of their input arrays. `glassdeck-mali` gives each thread a power of two, at least that size, up to 4096 bytes. Both match GL on a PC to within 2 levels on the keyboard, and nothing wrote to the guard pages.
+- **Input arrays:** Slang copies the whole inputs for each function they're passed to. Mesa keeps a copy that's indexed in a loop on the stack, so every pixel writes it all there before it does anything else, even if it then returns early. `read_copies_in_place` reads the original instead, with the index limited to the array's length:
+  - It only does this if each element is written once, all in one block, from the same element of one array in memory, and that block comes before every read.
+  - That's safe because shaders can't write memory, and the tool refuses any that do.
+  - Mesa's own `nir_opt_find_array_copies` doesn't work through pointers.
+  - It doesn't work for `half` input arrays, as they're converted, so **use `float` arrays in `[Inputs]`**.
+- **Stack:** with that, none of the 18 functions needs one. Before, tesseract's `draw` needed 192 bytes and audio-spectrum's `spectrum` 96, the sizes of their input arrays. `glassdeck-mali` gives each thread a power of two, at least what it needs, up to 4096 bytes. With a stack, both matched GL on a PC to within 2 levels on the keyboard, and nothing wrote to the guard pages. **The code without one hasn't run on the keyboard yet.**
+- **Speed:** on the live display, the code before that change drew lava-lamp at 30 fps (12 ms a frame), aurora at 26 to 27 fps (33 ms) and **tesseract at 3.4 to 4 fps (about 265 ms)**. ARM's driver hasn't been timed on the same canvases.
 
 **On the keyboard**, all 12 run off-screen with our driver, at 960x540 with the same inputs as GL. The test needs every channel to be within 4 levels of GL's on a PC (an NVIDIA card). **10 pass, all within 2 levels, and 2 fail.** In those 10, ARM's GL driver, given the same inputs on the same GPU, is also within 2 of both. ARM's driver would fail the same 2.
 

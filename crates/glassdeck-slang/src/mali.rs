@@ -20,7 +20,7 @@ const FRAME_UNIFORM: &str = "public uniform Frame frame;";
 const FRAME_STATIC: &str = "public static Frame frame = {};";
 
 const ROOT: &str = "struct GdRoot {
-    uint* inputs;
+    GdInputs* inputs;
     float time;
     float delta;
     uint index;
@@ -74,7 +74,12 @@ fn api_module(api: &str) -> Result<String> {
 }
 
 fn glue(shape: &CanvasShape, function: &str, module: &str, scripted: bool) -> String {
-    let mut out = format!("import glassdeck;\nimport {module};\n\n{ROOT}\n");
+    let stored: String = match &shape.inputs {
+        Some(inputs) => inputs.fields.iter().map(|slot| format!("    {};\n", stored(slot))).collect(),
+        // Mesa can't read a pointer to nothing.
+        None => "    uint unused;\n".into(),
+    };
+    let mut out = format!("import glassdeck;\nimport {module};\n\nstruct GdInputs {{\n{stored}}};\n\n{ROOT}\n");
     let call = match &shape.inputs {
         None => format!("{function}(p)"),
         Some(inputs) => {
@@ -105,26 +110,37 @@ float4 {FRAGMENT_ENTRY}(float4 at : SV_Position) : SV_Target {{
     out
 }
 
-/// Reads each field's words, and converts them to its own type.
+/// One field's words. Only single words and arrays of them, which every layout packs with no gaps.
+fn stored(InputSlot { field, .. }: &InputSlot) -> String {
+    let name = &field.name;
+    match field.kind {
+        InputKind::Float { components: 1 } => format!("float {name}"),
+        InputKind::Float { components } => format!("float {name}[{components}]"),
+        InputKind::Uint => format!("uint {name}"),
+        InputKind::FloatArray { len } => format!("float {name}[{len}]"),
+    }
+}
+
+/// Converts each field to its own type. `float` arrays aren't converted, so `glassdeck-shaderc` can
+/// read them in place. It can't for `half` ones, which are copied onto the stack.
 fn load(fields: &[InputSlot]) -> String {
     let mut out = String::new();
-    let mut at = 0;
     for InputSlot { field, slang_type, .. } in fields {
         let name = &field.name;
+        let from = format!("gd_root.inputs.{name}");
         let line = match field.kind {
+            InputKind::Float { components: 1 } => format!("i.{name} = {slang_type}({from});"),
             InputKind::Float { components } => {
-                let words: Vec<String> = (at..at + u32::from(components)).map(|word| format!("asfloat(gd_root.inputs[{word}])")).collect();
-                let floats = if components == 1 { words.concat() } else { format!("float{components}({})", words.join(", ")) };
-                format!("i.{name} = {slang_type}({floats});")
+                let words: Vec<String> = (0..components).map(|word| format!("{from}[{word}]")).collect();
+                format!("i.{name} = {slang_type}(float{components}({}));", words.join(", "))
             }
-            InputKind::Uint => format!("i.{name} = gd_root.inputs[{at}];"),
-            InputKind::FloatArray { len } => {
-                let element = slang_type.split('[').next().expect("split always yields one part");
-                format!("for (int k = 0; k < {len}; k++) i.{name}[k] = {element}(asfloat(gd_root.inputs[{at} + k]));")
-            }
+            InputKind::Uint => format!("i.{name} = {from};"),
+            InputKind::FloatArray { len } => match slang_type.split('[').next().expect("split always yields one part") {
+                "float" => format!("i.{name} = {from};"),
+                element => format!("for (int k = 0; k < {len}; k++) i.{name}[k] = {element}({from}[k]);"),
+            },
         };
         let _ = writeln!(out, "    {line}");
-        at += field.kind.words();
     }
     out
 }
@@ -150,6 +166,7 @@ mod tests {
             slot("tint", "half3", InputKind::Float { components: 3 }),
             slot("bands", "half[8]", InputKind::FloatArray { len: 8 }),
             slot("count", "uint", InputKind::Uint),
+            slot("levels", "float[24]", InputKind::FloatArray { len: 24 }),
         ];
         Some(Inputs { name: "Inputs".into(), fields })
     }
@@ -158,10 +175,11 @@ mod tests {
     fn inputs_are_words_in_order_converted_to_the_users_types() {
         let glue = glue(&shape(inputs()), "show", "canvas", true);
         for line in [
-            "    Inputs i;\n    i.level = float(asfloat(gd_root.inputs[0]));\n",
-            "    i.tint = half3(float3(asfloat(gd_root.inputs[1]), asfloat(gd_root.inputs[2]), asfloat(gd_root.inputs[3])));\n",
-            "    for (int k = 0; k < 8; k++) i.bands[k] = half(asfloat(gd_root.inputs[4 + k]));\n",
-            "    i.count = gd_root.inputs[12];\n    return i;\n",
+            "struct GdInputs {\n    float level;\n    float tint[3];\n    float bands[8];\n    uint count;\n    float levels[24];\n};\n",
+            "    Inputs i;\n    i.level = float(gd_root.inputs.level);\n",
+            "    i.tint = half3(float3(gd_root.inputs.tint[0], gd_root.inputs.tint[1], gd_root.inputs.tint[2]));\n",
+            "    for (int k = 0; k < 8; k++) i.bands[k] = half(gd_root.inputs.bands[k]);\n",
+            "    i.count = gd_root.inputs.count;\n    i.levels = gd_root.inputs.levels;\n    return i;\n",
             "return float4(show(p, gd_load()));",
         ] {
             assert!(glue.contains(line), "no {line:?} in {glue}");
@@ -177,6 +195,7 @@ mod tests {
     #[test]
     fn a_canvas_without_inputs_has_the_same_root() {
         let glue = glue(&shape(None), "show", "canvas", true);
+        assert!(glue.contains("struct GdInputs {\n    uint unused;\n};\n"), "{glue}");
         assert!(glue.contains(ROOT) && glue.contains("return float4(show(p));") && !glue.contains("gd_load"), "{glue}");
     }
 

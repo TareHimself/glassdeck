@@ -48,7 +48,7 @@ On Windows only `--snapshot` works, through the same shaders and script, so host
 - **Pictures:** `MaliCanvas` draws all 12 canvases from their packages. Each comparison with the PC's and ARM's pictures is the same as before. Turned, each one's last frame is exactly the same picture. As before, chrome-silk and liquid-metal are over the limit.
 - **Taking over:** `--takeover` makes our driver fail without a GPU fault, for gradient, tesseract and rain-on-glass, both ways up. From then on, every pixel is the same as if ARM's driver had drawn from the start. ARM's also draws a package with no GPU code. These checks made the live video skip frames, as they share the GPU.
 
-**It hasn't drawn a canvas on the live display yet.**
+On the live display, in a one-time trial, it has drawn lava-lamp, aurora and tesseract with no errors. Tesseract only got 3.4 to 4 fps: see [glassdeck-shaderc's README](../../native/glassdeck-shaderc/README.md#canvases).
 
 ## Platform
 

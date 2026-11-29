@@ -184,6 +184,47 @@ check_buffer(nir_builder *b, nir_intrinsic_instr *intr, void *data)
    return false;
 }
 
+/* Nothing writes memory while a shader runs. Mesa only reads an array straight from memory, not from
+ * a copy on the stack, if it knows that. */
+static bool
+make_pointers_constant(nir_builder *b, nir_instr *instr, void *data)
+{
+   const struct shader *shader = data;
+
+   if (instr->type == nir_instr_type_deref) {
+      nir_deref_instr *deref = nir_instr_as_deref(instr);
+      if (!nir_deref_mode_may_be(deref, nir_var_mem_global))
+         return false;
+      if (!nir_deref_mode_must_be(deref, nir_var_mem_global))
+         fail(shader->name, "a pointer could be to memory or to a variable");
+      deref->modes = nir_var_mem_constant;
+      /* Slang says how every load is aligned. When that's only its type's own alignment, it just
+       * hides which array the load is from. */
+      if (deref->deref_type == nir_deref_type_cast && nir_src_as_deref(deref->parent) &&
+          glsl_type_is_vector_or_scalar(deref->type) &&
+          deref->cast.align_mul == glsl_get_bit_size(deref->type) / 8 && !deref->cast.align_offset)
+         deref->cast.align_mul = 0;
+      return true;
+   }
+
+   if (instr->type != nir_instr_type_intrinsic)
+      return false;
+   nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+   switch (intr->intrinsic) {
+   case nir_intrinsic_store_deref:
+   case nir_intrinsic_copy_deref:
+   case nir_intrinsic_memcpy_deref:
+   case nir_intrinsic_deref_atomic:
+   case nir_intrinsic_deref_atomic_swap:
+      if (nir_deref_mode_may_be(nir_src_as_deref(intr->src[0]),
+                                nir_var_mem_global | nir_var_mem_constant))
+         fail(shader->name, "shaders can't write memory");
+      return false;
+   default:
+      return false;
+   }
+}
+
 static struct shader
 load_shader(const char *path, const char *entry, mesa_shader_stage stage)
 {
@@ -236,7 +277,153 @@ load_shader(const char *path, const char *entry, mesa_shader_stage stage)
 
    check_resources(&shader);
    nir_shader_intrinsics_pass(nir, check_buffer, nir_metadata_all, &shader);
+   NIR_PASS(_, nir, nir_shader_instructions_pass, make_pointers_constant, nir_metadata_all, &shader);
    return shader;
+}
+
+#define MAX_COPIED_ELEMENTS 256
+
+/* A local array that only ever holds a copy of one in memory */
+struct array_copy {
+   nir_deref_instr *source;
+   nir_block *block;
+   unsigned last_store;
+   unsigned stored;
+   BITSET_DECLARE(elements, MAX_COPIED_ELEMENTS);
+};
+
+static bool
+add_copied_element(struct array_copy *copy, nir_intrinsic_instr *store, const struct glsl_type *type)
+{
+   nir_deref_instr *to = nir_src_as_deref(store->src[0]);
+   nir_intrinsic_instr *load = nir_src_as_intrinsic(store->src[1]);
+   if (!load || load->intrinsic != nir_intrinsic_load_deref ||
+       ((nir_intrinsic_access(load) | nir_intrinsic_access(store)) & ACCESS_VOLATILE))
+      return false;
+
+   nir_deref_instr *from = nir_src_as_deref(load->src[0]);
+   if (!nir_deref_mode_must_be(from, nir_var_mem_constant) ||
+       from->deref_type != nir_deref_type_array || !nir_src_is_const(from->arr.index) ||
+       !nir_src_is_const(to->arr.index))
+      return false;
+
+   nir_deref_instr *source = nir_deref_instr_parent(from);
+   uint64_t element = nir_src_as_uint(to->arr.index);
+   if (element != nir_src_as_uint(from->arr.index) || element >= glsl_get_length(type) ||
+       BITSET_TEST(copy->elements, element) || !glsl_type_is_array(source->type) ||
+       glsl_get_length(source->type) != glsl_get_length(type) ||
+       glsl_get_bare_type(from->type) != glsl_get_bare_type(to->type))
+      return false;
+
+   if (copy->stored && (copy->source != source || copy->block != store->instr.block))
+      return false;
+   copy->source = source;
+   copy->block = store->instr.block;
+   copy->last_store = MAX2(copy->last_store, store->instr.index);
+   copy->stored++;
+   BITSET_SET(copy->elements, element);
+   return true;
+}
+
+/* The source is worked out before the stores on every path to them, and the stores come before
+ * every load on every path to it. So at each load, the source is still the one that was copied. */
+static bool
+loads_after_copy(const struct array_copy *copy, const nir_intrinsic_instr *load)
+{
+   nir_block *block = load->instr.block;
+   return block == copy->block ? load->instr.index > copy->last_store
+                               : nir_block_dominates(copy->block, block);
+}
+
+static bool
+read_copy_in_place(nir_builder *b, nir_variable *var)
+{
+   if (!glsl_type_is_array(var->type) || !glsl_type_is_scalar(glsl_get_array_element(var->type)) ||
+       glsl_get_length(var->type) > MAX_COPIED_ELEMENTS)
+      return false;
+
+   struct array_copy copy = {0};
+   struct util_dynarray loads, stores;
+   util_dynarray_init(&loads, NULL);
+   util_dynarray_init(&stores, NULL);
+   bool only_copied = true;
+
+   nir_foreach_block(block, b->impl) {
+      nir_foreach_instr(instr, block) {
+         if (instr->type != nir_instr_type_deref)
+            continue;
+         nir_deref_instr *base = nir_instr_as_deref(instr);
+         if (base->deref_type != nir_deref_type_var || base->var != var)
+            continue;
+
+         nir_foreach_use_including_if(use, &base->def) {
+            nir_deref_instr *element = NULL;
+            if (!nir_src_is_if(use) && nir_src_use_instr(use)->type == nir_instr_type_deref)
+               element = nir_instr_as_deref(nir_src_use_instr(use));
+            if (!element || element->deref_type != nir_deref_type_array) {
+               only_copied = false;
+               continue;
+            }
+
+            nir_foreach_use_including_if(access, &element->def) {
+               nir_intrinsic_instr *intr = NULL;
+               if (!nir_src_is_if(access) &&
+                   nir_src_use_instr(access)->type == nir_instr_type_intrinsic)
+                  intr = nir_instr_as_intrinsic(nir_src_use_instr(access));
+
+               if (intr && intr->intrinsic == nir_intrinsic_load_deref) {
+                  util_dynarray_append(&loads, intr);
+               } else if (intr && intr->intrinsic == nir_intrinsic_store_deref &&
+                          access == &intr->src[0] && add_copied_element(&copy, intr, var->type)) {
+                  util_dynarray_append(&stores, intr);
+               } else {
+                  only_copied = false;
+               }
+            }
+         }
+      }
+   }
+
+   unsigned length = glsl_get_length(var->type);
+   only_copied &= copy.stored == length;
+   util_dynarray_foreach(&loads, nir_intrinsic_instr *, load)
+      only_copied = only_copied && loads_after_copy(&copy, *load);
+
+   if (only_copied) {
+      util_dynarray_foreach(&loads, nir_intrinsic_instr *, load) {
+         nir_deref_instr *element = nir_src_as_deref((*load)->src[0]);
+         b->cursor = nir_before_instr(&(*load)->instr);
+         /* Memory past the end might not be there, and reading that would be a GPU fault. */
+         nir_def *index = nir_umin(b, element->arr.index.ssa,
+                                   nir_imm_intN_t(b, length - 1, element->arr.index.ssa->bit_size));
+         index = nir_u2uN(b, index, copy.source->def.bit_size);
+         nir_def_replace(&(*load)->def, nir_load_deref(b, nir_build_deref_array(b, copy.source, index)));
+      }
+      util_dynarray_foreach(&stores, nir_intrinsic_instr *, store)
+         nir_instr_remove(&(*store)->instr);
+   }
+
+   util_dynarray_fini(&loads);
+   util_dynarray_fini(&stores);
+   return only_copied;
+}
+
+/* Reads arrays straight from memory, not from copies of them. A shader that indexes its inputs in a
+ * loop would otherwise copy them all onto every pixel's stack first. nir_opt_find_array_copies
+ * does this for variables, but not for pointers. */
+static bool
+read_copies_in_place(nir_shader *nir)
+{
+   bool progress = false;
+   nir_foreach_function_impl(impl, nir) {
+      nir_metadata_require(impl, nir_metadata_control_flow | nir_metadata_instr_index);
+      nir_builder b = nir_builder_create(impl);
+      bool changed = false;
+      nir_foreach_function_temp_variable(var, impl)
+         changed |= read_copy_in_place(&b, var);
+      progress |= nir_progress(changed, impl, nir_metadata_control_flow);
+   }
+   return progress;
 }
 
 static void
@@ -252,6 +439,8 @@ preprocess(nir_shader *nir)
    NIR_PASS(_, nir, nir_lower_system_values);
    if (nir->info.stage == MESA_SHADER_FRAGMENT)
       NIR_PASS(_, nir, nir_lower_wpos_center);
+   NIR_PASS(_, nir, nir_opt_deref);
+   NIR_PASS(_, nir, read_copies_in_place);
    pan_preprocess_nir(nir, ARCH);
 }
 
@@ -351,7 +540,7 @@ lower_resources(struct shader *shader)
    NIR_PASS(_, nir, nir_lower_var_copies);
    NIR_PASS(_, nir, nir_lower_memcpy);
    NIR_PASS(_, nir, nir_lower_explicit_io, nir_var_mem_push_const, nir_address_format_32bit_offset);
-   NIR_PASS(_, nir, nir_lower_explicit_io, nir_var_mem_global, nir_address_format_64bit_global);
+   NIR_PASS(_, nir, nir_lower_explicit_io, nir_var_mem_constant, nir_address_format_64bit_global);
 
    nir_divergence_analysis(nir);
    nir_shader_tex_pass(nir, check_table_index, nir_metadata_all, shader);
