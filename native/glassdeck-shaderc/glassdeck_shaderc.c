@@ -38,6 +38,7 @@ static const struct spirv_capabilities capabilities = {
    .DemoteToHelperInvocation = true,
    .DerivativeControl = true,
    .DrawParameters = true,
+   .Float16 = true,
    .Int64 = true,
    .Matrix = true,
    .PhysicalStorageBufferAddresses = true,
@@ -107,9 +108,19 @@ read_words(const char *path, size_t *count)
    return words;
 }
 
+/* A Sampler2D: its binding picks its texture, and they all share sampler 0. */
+static bool
+is_combined(const nir_variable *var)
+{
+   const struct glsl_type *type = glsl_without_array(var->type);
+   return glsl_type_is_sampler(type) && !glsl_type_is_bare_sampler(type);
+}
+
 static void
 check_resources(const struct shader *shader)
 {
+   bool combined = false, separate = false;
+
    nir_foreach_variable_in_shader(var, shader->nir) {
       const char *name = var->name ? var->name : "(unnamed)";
 
@@ -126,6 +137,16 @@ check_resources(const struct shader *shader)
          break;
 
       case nir_var_uniform: {
+         if (is_combined(var)) {
+            if (glsl_type_is_array(var->type))
+               fail(shader->name, "'%s' is an array of combined textures and samplers", name);
+            if (var->data.descriptor_set != TABLE_SET)
+               fail(shader->name, "'%s' is in set %u, not %u", name, var->data.descriptor_set, TABLE_SET);
+            combined = true;
+            break;
+         }
+         separate = true;
+
          const struct glsl_type *type = glsl_without_array(var->type);
          bool texture = glsl_type_is_texture(type);
          unsigned binding = texture ? TEXTURE_BINDING : SAMPLER_BINDING;
@@ -147,6 +168,10 @@ check_resources(const struct shader *shader)
          fail(shader->name, "'%s' is an unsupported kind of variable: use the root or a pointer", name);
       }
    }
+
+   /* Both kinds pick from the same texture table. */
+   if (combined && separate)
+      fail(shader->name, "combined textures and samplers can't be used with separate ones");
 }
 
 static bool
@@ -252,6 +277,8 @@ lower_table_index(nir_builder *b, struct shader *shader, nir_tex_instr *tex,
    }
    if (!deref || deref->deref_type != nir_deref_type_var)
       fail(shader->name, "textures and samplers must be used straight from their table");
+   if (is_combined(deref->var) && deref_type == nir_tex_src_texture_deref)
+      index = deref->var->data.binding;
 
    use->count = MAX2(use->count, index + 1);
    return index;

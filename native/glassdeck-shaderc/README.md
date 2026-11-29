@@ -46,12 +46,20 @@ GCM doesn't check implicit-derivative samples once they're lowered either, and M
 | Vertex shader: `SV_Position` and user varyings | Other built-in outputs, such as point size and layer; reading the draw index |
 | Fragment shader: one colour at location 0, discard | Depth, stencil, coverage or a second colour; reading the framebuffer; per-sample shading; reading the primitive ID, point coordinate or layer |
 | 2D textures: `Sample`, `SampleBias`, `SampleLevel`, `Load` | Every other texture type or operation, including size queries |
+| Combined ones (`Sampler2D`): the binding is the place in the texture table, and all use sampler 0 | Arrays of them, or using them with separate textures or samplers |
+| `half` calculations | |
 | Uniform table indices, or others marked `NonUniformResourceIndex()` | Other indices that can differ between threads |
 | Constant offsets into the root | Indexing the root dynamically. Put the array behind a pointer |
 
 It also refuses a fragment shader that reads a varying the vertex shader doesn't write, stages with different-sized roots, and more than 512 bytes of push uniforms. Any SPIR-V capability that isn't on its list, and any other SPIR-V warning, is an error.
 
+**Keep `half` values out of memory.** Slang doesn't declare the 16-bit storage they need, so reading them through a pointer isn't refused, and we haven't tested it. Store floats, and convert them.
+
 Files are only written after both stages have compiled. Anything these checks miss that Mesa can't compile stops the tool on a Mesa assertion (exit code 134).
+
+## Canvases
+
+All 18 functions in the repo's 12 canvases (each pass, and each canvas's last function) compile with a trial wrapper, with no changes to the canvases. It isn't in the repo. Its root has the frame and a pointer to the inputs, and `frame` is a static variable it fills in. It reads the inputs as they're declared, so gradient's and tesseract's `half` ones come from memory. The real wrapper must store floats and convert them, as the GL one does. **lava-lamp and liquid-metal draw correctly off-screen on the keyboard.** At 960x540, no channel of their first frame at 10 s is more than 2 levels from GL's on a PC. Liquid-metal's second pass reads an RGBA16F target, but its feedback history was still empty. Inputs, feedback from an earlier frame and the other canvases haven't been drawn yet. Two need a stack, which `glassdeck-mali` refuses: tesseract's `draw` (896 bytes) and audio-spectrum's `spectrum` (96).
 
 ## The widget shader
 
