@@ -6,7 +6,6 @@ mod readers;
 use std::collections::{HashMap, HashSet};
 use std::{env, fs};
 
-use glassdeck_mali::job;
 use glassdeck_mali::v7::*;
 
 pub struct Raw<'a> {
@@ -139,26 +138,6 @@ fn a_bigger_set_also_matches_mesa() {
     assert!(!golden.cases.is_empty());
     check_cases(&golden.cases);
     println!("{} cases match", golden.cases.len());
-}
-
-#[test]
-fn the_write_value_job_matches_the_one_that_ran_on_the_keyboard() {
-    let (target, value) = (0x0000_007f_1234_5800, 0x0123_4567_89ab_cdef);
-    let words = WriteValueJob {
-        header: JobHeader { r#type: JobType::WriteValue, index: 1, ..JobHeader::default() },
-        payload: WriteValueJobPayload {
-            address: target,
-            immediate_value: value,
-            ..WriteValueJobPayload::new(WriteValueType::Immediate64)
-        },
-    }
-    .pack()
-    .unwrap();
-
-    let ran = job::write_value(target, value);
-    let (job, padding) = ran.split_at(words.len());
-    assert_eq!(words, job);
-    assert_eq!(padding, [0, 0]);
 }
 
 #[test]

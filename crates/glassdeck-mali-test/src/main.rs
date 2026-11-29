@@ -86,7 +86,7 @@ mod checks {
             memory.write_u64(offset, BEFORE);
         }
         let target = memory.gpu_address(TARGET);
-        memory.write_u32s(JOB, &job::write_value(target, VALUE));
+        memory.write_u32s(JOB, &job::write_value(target, VALUE)?);
         println!("job at {:#x}, target at {target:#x}", memory.gpu_address(JOB));
 
         // SAFETY: the job only writes TARGET and its own header, in `memory`, which stays mapped and
@@ -261,9 +261,9 @@ mod checks {
 
     fn record(frame: &mut Frame, image: &Image, colour: [u8; 4], pass: Pass) -> Result<GpuPtr<Job>> {
         let samples = frame.push(&framebuffer::sample_locations())?;
-        let framebuffer = frame.push(&framebuffer::clear(image, pass.area, colour, samples))?;
+        let framebuffer = frame.push(&framebuffer::clear(image, pass.area, colour, samples)?)?;
         let map = pass.map.map(|map| frame.push_slice(map)).transpose()?;
-        frame.push(&job::fragment(framebuffer, pass.tiles, map))
+        frame.push(&job::fragment(framebuffer, pass.tiles, map)?)
     }
 
     /// Checks every pixel, and the memory around the image, now that `cleared` pixels are `colour`.

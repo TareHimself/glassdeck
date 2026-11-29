@@ -3,18 +3,22 @@
 use anyhow::{Result, ensure};
 
 use crate::ptr::GpuPtr;
+use crate::v7::{
+    self, BlockFormat, Channel, ColorBufferInternalFormat, ColorFormat, FramebufferParameters,
+    FramebufferPointer, RenderTarget, RgbRenderTarget, RtBuffer, RtClear, TieBreakRule,
+    ZInternalFormat,
+};
 
 pub const TILE: u32 = 16;
 /// A tile-enable map has one bit for each square of this many pixels.
 pub const MAP_CELL: u32 = 32;
 const ROW_ALIGN: u32 = 64;
 
-const PARAMETER_WORDS: usize = 32;
-const RENDER_TARGET_WORDS: usize = 16;
+const RENDER_TARGETS: u32 = 1;
+const FRAMEBUFFER_WORDS: usize = v7::Framebuffer::SIZE / 4;
+const RENDER_TARGET_WORDS: usize = RenderTarget::SIZE / 4;
 /// The framebuffer, then its one render target.
-pub type Framebuffer = [u32; PARAMETER_WORDS + RENDER_TARGET_WORDS];
-
-const FRAMEBUFFER_TAG: u64 = 1;
+pub type Framebuffer = [u32; FRAMEBUFFER_WORDS + RENDER_TARGET_WORDS];
 
 /// A linear RGBA8 image.
 #[derive(Clone, Copy, Debug)]
@@ -52,39 +56,52 @@ pub fn clear(
     area: Area,
     colour: [u8; 4],
     sample_locations: GpuPtr<[u32; 64]>,
-) -> Framebuffer {
-    const TIE_BREAK_MINUS_180_IN_0_OUT: u32 = 2;
-    const LOG2_TILE_PIXELS: u32 = (TILE * TILE).ilog2();
-    const COLOUR_BUFFER_KB: u32 = TILE * TILE * 4 / 1024;
-    const DEPTH_D24: u32 = 1;
-    const INTERNAL_RGBA8: u32 = 1;
-    const WRITEBACK_RGBA8: u32 = 19;
-    const LINEAR: u32 = 2;
-    const RGBA: u32 = 1 << 3 | 2 << 6 | 3 << 9;
-    const WRITE: u32 = 1;
-    /// Tiles nothing was drawn in are only written back with this set.
-    const CLEAN_TILE_WRITE: u32 = 1 << 31;
+) -> Result<Framebuffer> {
+    const TILE_PIXELS: u32 = TILE * TILE;
+    let parameters = FramebufferParameters {
+        sample_locations: sample_locations.address(),
+        width: image.width,
+        height: image.height,
+        bound_min_x: area.min[0],
+        bound_min_y: area.min[1],
+        bound_max_x: area.max[0],
+        bound_max_y: area.max[1],
+        tie_break_rule: TieBreakRule::Minus180In0Out,
+        effective_tile_size: TILE_PIXELS,
+        render_target_count: RENDER_TARGETS,
+        color_buffer_allocation: TILE_PIXELS * 4,
+        z_internal_format: ZInternalFormat::D24,
+        ..FramebufferParameters::default()
+    };
+    let colour = u32::from_le_bytes(colour);
+    let target = RenderTarget::Rgb(RgbRenderTarget {
+        internal_format: ColorBufferInternalFormat::R8G8B8A8,
+        write_enable: true,
+        writeback_format: ColorFormat::R8G8B8A8,
+        writeback_block_format: BlockFormat::Linear,
+        // Without this, tiles nothing was drawn in aren't written back.
+        clean_tile_write_enable: true,
+        writeback_buffer: RtBuffer { base: image.base, row_stride: image.stride, surface_stride: 0 },
+        clear: RtClear { color_0: colour, color_1: colour, color_2: colour, color_3: colour },
+        ..RgbRenderTarget::new([Channel::R, Channel::G, Channel::B, Channel::A])
+    });
 
-    let mut words = [0; PARAMETER_WORDS + RENDER_TARGET_WORDS];
-    [words[4], words[5]] = halves(sample_locations.address());
-    words[8] = (image.height - 1) << 16 | (image.width - 1);
-    words[9] = area.min[1] << 16 | area.min[0];
-    words[10] = area.max[1] << 16 | area.max[0];
-    words[11] = TIE_BREAK_MINUS_180_IN_0_OUT << 6 | LOG2_TILE_PIXELS << 9 | COLOUR_BUFFER_KB << 24;
-    words[12] = DEPTH_D24 << 16;
-
-    let target = &mut words[PARAMETER_WORDS..];
-    target[0] = INTERNAL_RGBA8 << 26;
-    target[1] = WRITE | WRITEBACK_RGBA8 << 3 | LINEAR << 8 | RGBA << 16 | CLEAN_TILE_WRITE;
-    [target[8], target[9]] = halves(image.base);
-    target[10] = image.stride;
-    target[12..16].fill(u32::from_le_bytes(colour));
-    words
+    let mut words = [0; FRAMEBUFFER_WORDS + RENDER_TARGET_WORDS];
+    let (framebuffer, targets) = words.split_at_mut(FRAMEBUFFER_WORDS);
+    framebuffer.copy_from_slice(&v7::Framebuffer { parameters }.pack()?);
+    targets.copy_from_slice(&target.pack()?);
+    Ok(words)
 }
 
 /// How a fragment job points at a framebuffer with one render target.
-pub fn tagged(framebuffer: GpuPtr<Framebuffer>) -> u64 {
-    framebuffer.address() | FRAMEBUFFER_TAG
+pub fn tagged(framebuffer: GpuPtr<Framebuffer>) -> Result<u64> {
+    let pointer = FramebufferPointer {
+        render_target_count: RENDER_TARGETS,
+        pointer: framebuffer.address(),
+        ..FramebufferPointer::default()
+    };
+    let [low, high] = pointer.pack()?;
+    Ok(u64::from(high) << 32 | u64::from(low))
 }
 
 /// Pixels of an image, both ends included. The GPU cuts a pass off at exactly these.
@@ -143,10 +160,6 @@ impl TileMap {
     }
 }
 
-pub(crate) fn halves(value: u64) -> [u32; 2] {
-    [value as u32, (value >> 32) as u32]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,7 +168,8 @@ mod tests {
     fn a_clear_packs_as_mesa_packs_it() {
         let image = Image::rgba8(0x7_1234_5000, 200, 120, 1024).unwrap();
         let area = Area::new(&image, [37, 21], [90, 50]).unwrap();
-        let words = clear(&image, area, [0x11, 0x22, 0x33, 0x44], GpuPtr::new(0x7_0000_0100));
+        let colour = [0x11, 0x22, 0x33, 0x44];
+        let words = clear(&image, area, colour, GpuPtr::new(0x7_0000_0100)).unwrap();
         let mut expected = [0; 48];
         expected[4] = 0x0000_0100;
         expected[5] = 7;
