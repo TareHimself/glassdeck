@@ -129,6 +129,32 @@ mod tests {
         assert!(error.contains("no-such-folder") && error.contains("glassdeck-shaderc"), "{error}");
     }
 
+    #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
+    fn a_pilot_never_reads_a_texture() {
+        let native = std::env::var_os("GLASSDECK_NATIVE").map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/native"), Into::into);
+        let (slang, shaderc) = (crate::Slang::load(&native).unwrap(), Shaderc::in_folder(&native));
+        let pilots = |s: &str| {
+            let text = format!(
+                "import glassdeck;
+                [Target] [Feedback] [Scale(0.25)] [FormatRGBA16F] Sampler2D<float4> state;
+                [Pass(0)] [Writes(\"state\")] float4 keep(Pixel p) {{ return float4(frame.time, p.uv, 1.0); }}
+                [Canvas] float4 show(Pixel p) {{
+                    float s = {s};
+                    float k = sin(s * 3.0) + cos(s * 5.0) + sin(s * 7.0 + 1.0) + cos(s * 11.0 + 2.0);
+                    return float4(k * p.uv, k, 1.0);
+                }}"
+            );
+            let shader = crate::Source { name: "canvas", path: "canvas.slang", text: &text };
+            let functions = crate::pack::compile_mali(&slang, shader, false).unwrap();
+            functions.iter().map(|function| shaderc.compile(function).unwrap().pilot.is_some()).collect::<Vec<_>>()
+        };
+        assert_eq!(pilots("frame.time"), [false, true], "there's enough for a pilot");
+        for read in ["state.SampleLevel(float2(0.5), 0).r", "state.Sample(float2(0.5)).r", "state.Load(int3(0)).r"] {
+            assert_eq!(pilots(read), [false, false], "{read}");
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_program_that_takes_too_long_is_stopped() {

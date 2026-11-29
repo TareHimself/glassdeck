@@ -820,7 +820,8 @@ lower_result_store(nir_builder *b, nir_intrinsic_instr *intr, void *data)
 }
 
 /* Moves what's the same for a whole draw out of `fragment` and into a compute shader that runs once
- * before it, as ARM's compiler does. False if there's too little to be worth it. */
+ * before it, as ARM's compiler does. False if there's too little to be worth it, or it would read a
+ * texture: a pilot isn't given any, and Mesa doesn't count SPIR-V's textures in its info. */
 static bool
 split_pilot(struct shader *fragment, struct shader *pilot)
 {
@@ -840,14 +841,17 @@ split_pilot(struct shader *fragment, struct shader *pilot)
    nir_opt_preamble(split, &options, sizes);
 
    unsigned instrs = 0;
+   bool reads_texture = false;
    nir_function *preamble = nir_shader_get_entrypoint(split)->preamble;
    if (preamble) {
       nir_foreach_block(block, preamble->impl) {
-         nir_foreach_instr(instr, block)
+         nir_foreach_instr(instr, block) {
             instrs += instr->type != nir_instr_type_load_const;
+            reads_texture |= instr->type == nir_instr_type_tex;
+         }
       }
    }
-   if (instrs < MIN_PILOT_INSTRS) {
+   if (instrs < MIN_PILOT_INSTRS || reads_texture) {
       ralloc_free(split);
       return false;
    }
@@ -968,8 +972,8 @@ compile(struct shader *shader, const struct pan_varying_layout *layout, uint32_t
       fail(shader->name, "it needs attributes, uniform buffers or images");
    if (info->writes_global != is_pilot || info->wls_size)
       fail(shader->name, is_pilot ? "its pilot must only write its results" : "it writes memory");
-   if (is_pilot && (info->tls_size || info->contains_barrier || info->texture_count || info->sampler_count))
-      fail(shader->name, "its pilot needs a stack, a barrier, textures or samplers");
+   if (is_pilot && (info->tls_size || info->contains_barrier))
+      fail(shader->name, "its pilot needs a stack or a barrier");
    if (shader->stage == MESA_SHADER_VERTEX && !info->vs.idvs)
       fail(shader->name, "it can't run as an indexed vertex job");
 }

@@ -202,6 +202,7 @@ These are pixels more than 4 levels out. An odd one out differs from two picture
 **Pilot shaders:** `--pilot`, which only canvases use, moves what's the same for a whole draw out of the fragment shader, as ARM's compiler does. Otherwise every pixel repeats it: lava-lamp did 14 sines that only depend on the time, and gradient read its 18 input words.
 
 - `nir_opt_preamble` picks what to move. With fewer than 16 instructions, the shader is left as it is.
+- **If it would read a texture, there's no pilot**, as a pilot isn't given any. Mesa can move a read there when its position is the same for the whole draw. Its info doesn't count textures from SPIR-V, so `split_pilot` looks for the reads itself. `cargo test -p glassdeck-slang -- --ignored` checks this with the compiler in `target/native`.
 - It becomes a compute shader, `.pilot.bin`, with no stack, textures or barriers. Its push uniforms are the root, then a pointer to where its results go. It's the only shader that can write memory.
 - Its results go in the draw's push uniforms, after the root and viewport, so the fragment shader reads them as uniforms. All three share 512 bytes.
 - `glassdeck-mali` runs it as one thread, in an atom of its own that the drawing jobs wait for. The JSON's `pilot` describes it, and a program is refused if its layout isn't the one the fragment shader reads.
