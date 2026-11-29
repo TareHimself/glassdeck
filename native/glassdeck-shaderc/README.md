@@ -42,7 +42,7 @@ It's built with `llvm-mingw`'s Clang, and needs `-mno-ms-bitfields`. Mesa relies
 | This one (Clang 23) and one in Docker with Debian 13's Clang | The same for all 21 |
 | Either of those and the normal Docker build (GCC) | Differs for 5: `widgets`, and the fragment shaders of plasma-grid, rain-on-glass, sky-now (its clouds) and warp-field |
 
-We haven't traced why. C doesn't say which of a call's arguments is worked out first, so each compiler could have Mesa make instructions in a different order. It isn't the C library's sort: with a stable one, the same files differed. **`compiled/` and every keyboard result here come from the GCC build. Clang's 5 haven't run on the keyboard**, so test them there before using this build's output.
+We haven't traced why. C doesn't say which of a call's arguments is worked out first, so each compiler could have Mesa make instructions in a different order. It isn't the C library's sort: with a stable one, the same files differed. `compiled/` and the other keyboard results here come from the GCC build. **Clang's code passes the same keyboard tests.** With it for our 3 shaders and all 12 canvases, the same 68 checks passed, and the same 2 canvases failed, whose code is the same in both. All 140 comparison lines we checked (the widgets' and canvases') match the GCC run's. That covers the tests' scenes and frames, not every input. The report doesn't say which code ran, but the package held only Clang's.
 
 ## The Mesa patch
 
