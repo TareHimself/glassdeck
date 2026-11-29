@@ -3,7 +3,7 @@
 //! this offers exactly the day-one steps built on that: install a package, run the probe, take
 //! the backup. There's deliberately no general upload, download or delete.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
@@ -520,8 +520,14 @@ pub fn backup(
             .with_context(|| format!("writing {name}"))?;
         said(notes, format!("downloaded {name} ({size} bytes)"));
     }
-    let checked = check_backup(dir)?;
-    system_files_saved(dir)?;
+    // It's all here now, so the next backup must copy the keyboard again, as must another try at this one.
+    delete_if_present(
+        bridge,
+        BACKUP_DIR,
+        BACKUP_DONE,
+        "clear this backup's DONE, so it isn't reused",
+    )?;
+    let checked = check_saved(dir)?;
     let results = fs::read_to_string(dir.join(BACKUP_RESULTS)).context("reading RESULTS")?;
     fs::write(dir.join("VERIFIED"), checked.join("\n") + "\n").context("writing VERIFIED")?;
     said(notes, "every partition matches its SHA-256");
@@ -583,12 +589,42 @@ fn poll_backup(bridge: &mut Bridge, last_log: &mut String, notes: Notes) -> Resu
     Ok(None)
 }
 
-/// A downloaded Linux backup that's whole: every partition matches its SHA-256, and the system
-/// files and the root filesystem's path list are there. Returns a line per partition checked.
+/// A downloaded Linux backup that's whole: no partition is missing, each matches its SHA-256, and the
+/// system files and the root filesystem's path list are there. Returns a line per partition checked.
 pub fn check_saved(dir: &Path) -> Result<Vec<String>> {
+    let read = |name: &str| fs::read_to_string(dir.join(name)).with_context(|| format!("reading {name}"));
+    none_missing(&read(BACKUP_RESULTS)?, &read("SHA256SUMS")?)?;
     let checked = check_backup(dir)?;
     system_files_saved(dir)?;
     Ok(checked)
+}
+
+/// What glassdeck-backup says when it skips the partition with the backup folder on it, the only one
+/// it may skip. Its system files are saved instead.
+const HOLDS_BACKUP: &str = "holds-the-backup-folder";
+
+/// Checks that the partitions in RESULTS were all copied, and are the ones SHA256SUMS lists.
+fn none_missing(results: &str, sums: &str) -> Result<()> {
+    let mut copied = BTreeSet::new();
+    for line in results.lines().filter(|l| !l.trim().is_empty()) {
+        let mut words = line.split(' ');
+        match (words.next(), words.next(), words.next()) {
+            (Some(partition), Some("ok"), Some(_)) => {
+                copied.insert(format!("{partition}.img"));
+            }
+            (Some(_), Some("skipped"), Some(HOLDS_BACKUP)) => {}
+            (Some(partition), Some("skipped"), Some(why)) => bail!("{partition} is missing from the backup ({why})"),
+            _ => bail!("an unreadable RESULTS line: {line}"),
+        }
+    }
+    let listed: BTreeSet<String> = sums.lines().filter_map(|l| Some(l.split_once("  ")?.1.to_owned())).collect();
+    if copied.is_empty() {
+        bail!("the backup has no partitions");
+    }
+    if copied != listed {
+        bail!("the backup copied {copied:?}, but SHA256SUMS lists {listed:?}");
+    }
+    Ok(())
 }
 
 /// Joins each partition's pieces, unpacks them and checks the result against SHA256SUMS.
@@ -665,7 +701,29 @@ pub mod tests {
         fs::write(dir.join("SHA256SUMS"), format!("{sum}  mmcblk0p1.img\n")).unwrap();
         fs::write(dir.join(SYSTEM_FILES), gz(b"the system files")).unwrap();
         fs::write(dir.join(ROOTFS_PATHS), "/\n/etc\n").unwrap();
+        fs::write(dir.join(BACKUP_RESULTS), "mmcblk0p1 ok uboot 11 1 31\nmmcblk0p6 skipped holds-the-backup-folder\n").unwrap();
         fs::write(dir.join("VERIFIED"), "mmcblk0p1.img\n").unwrap();
+    }
+
+    #[test]
+    fn a_backup_with_a_partition_missing_is_refused() {
+        let sums = "aa  p1.img\nbb  p2.img\n";
+        let whole = "p1 ok uboot 1 1 1\np2 ok misc 1 1 1\np6 skipped holds-the-backup-folder\n";
+        assert!(none_missing(whole, sums).is_ok());
+        for why in ["no-space", "too-big", "bad-gzip", "changed-while-copying"] {
+            let results = format!("{whole}p3 skipped {why}\n");
+            let refused = none_missing(&results, sums).unwrap_err().to_string();
+            assert!(refused.contains("p3") && refused.contains(why), "{refused}");
+        }
+        for (results, sums) in [
+            ("", ""),
+            ("p6 skipped holds-the-backup-folder\n", ""),
+            (whole, "aa  p1.img\n"),
+            (whole, "aa  p1.img\nbb  p2.img\ncc  p3.img\n"),
+            ("p1 half\n", "aa  p1.img\n"),
+        ] {
+            assert!(none_missing(results, sums).is_err(), "{results:?} {sums:?}");
+        }
     }
 
     #[test]

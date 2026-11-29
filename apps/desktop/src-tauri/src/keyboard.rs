@@ -239,7 +239,7 @@ pub struct BackupSummary {
 impl From<Saved> for BackupSummary {
     fn from(Saved { file, contents }: Saved) -> Self {
         Self {
-            serial: contents.serial,
+            serial: contents.serial.into(),
             created: contents.created,
             firmware: contents.scanner_firmware,
             display: contents.linux.map(|l| l.display),

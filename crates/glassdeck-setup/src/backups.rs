@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::archive::{self, Contents};
 use crate::scanner::Backup;
+use crate::serial::Serial;
 use crate::setup::{self, Ended, Event, Packages, Step};
 use crate::{Note, scanner};
 
@@ -80,8 +81,7 @@ fn save(folder: &Path, store: &Path, created: u64) -> Result<Saved> {
 
 /// Adds a checked folder to `store` as one zip.
 fn add(folder: &Path, contents: Contents, store: &Path) -> Result<Saved> {
-    let file = store.join(archive::file_name(&contents.serial, contents.created));
-    archive::write(folder, &contents, &file)?;
+    let file = archive::save(folder, &contents, store)?;
     Ok(Saved { file, contents })
 }
 
@@ -122,9 +122,9 @@ pub fn import(store: &Path, picked: &Path, keyboard_serial: Option<&str>) -> Res
 }
 
 /// Any backup when no keyboard is plugged in, otherwise only one from this keyboard.
-fn belongs(backup_serial: &str, keyboard_serial: Option<&str>) -> Result<()> {
+fn belongs(backup_serial: &Serial, keyboard_serial: Option<&str>) -> Result<()> {
     match keyboard_serial {
-        Some(keyboard) if keyboard != backup_serial => {
+        Some(keyboard) if keyboard != backup_serial.as_str() => {
             bail!("this backup is of keyboard {backup_serial}, not the one plugged in ({keyboard})")
         }
         _ => Ok(()),
@@ -146,12 +146,12 @@ fn with_checked<T>(picked: &Path, then: impl FnOnce(&Path, Contents) -> Result<T
 }
 
 /// The key scanner's part of a backup, checked. `picked` is anything [`check`] takes, or a folder
-/// from `glassdeck scanner backup`. The Linux side isn't checked, so a damaged one can't stop the
-/// calibration being recovered.
+/// from `glassdeck scanner backup`. The Linux side isn't even unpacked, so a damaged one can't stop
+/// the calibration being recovered.
 pub fn scanner_part(picked: &Path) -> Result<Backup> {
     if is_zip(picked) {
         let scratch = Scratch::new()?;
-        archive::extract(picked, &scratch.0)?;
+        archive::extract(picked, &scratch.0, |name| scanner::FILES.contains(&name))?;
         return Backup::load(&scanner_folder(&scratch.0).with_context(|| format!("looking in {}", picked.display()))?);
     }
     Backup::load(&scanner_folder(picked)?)
@@ -259,8 +259,8 @@ mod tests {
         assert_eq!(Contents { created: first.contents.created, ..third.contents }, first.contents);
 
         for picked in [&folder, &by_hand, &first.file, &second.file, &third.file] {
-            assert_eq!(check(picked).unwrap().serial, SERIAL);
-            assert_eq!(scanner_part(picked).unwrap().usb_serial(), Some(SERIAL));
+            assert_eq!(check(picked).unwrap().serial.as_str(), SERIAL);
+            assert_eq!(scanner_part(picked).unwrap().usb_serial().map(Serial::as_str), Some(SERIAL));
         }
         assert_eq!(list(&scratch.0.join("a")).unwrap().saved, [first]);
     }
@@ -271,8 +271,53 @@ mod tests {
         let store = scratch.0.join("store");
         assert!(import(&store, &whole_backup(&scratch), Some("F123")).is_err());
         assert!(list(&store).unwrap().saved.is_empty());
-        assert!(belongs("E464", Some("E464")).is_ok());
-        assert!(belongs("E464", None).is_ok());
+        let serial = Serial::parse(SERIAL).unwrap();
+        assert!(belongs(&serial, Some(SERIAL)).is_ok());
+        assert!(belongs(&serial, None).is_ok());
+    }
+
+    #[test]
+    fn a_backup_never_replaces_another() {
+        let scratch = Scratch::new().unwrap();
+        let folder = whole_backup(&scratch);
+        let store = scratch.0.join("store");
+        fs::create_dir(&store).unwrap();
+        let first = save(&folder, &store, 100).unwrap();
+        let before = fs::read(&first.file).unwrap();
+        // Left behind by a save that was stopped.
+        let leftover = first.file.with_file_name(format!("{SERIAL} 1970-01-01 00.01 (2).zip.partial"));
+        fs::write(&leftover, "half").unwrap();
+        let second = save(&folder, &store, 110).unwrap();
+        assert_eq!(second.file.file_name().unwrap().to_str().unwrap(), format!("{SERIAL} 1970-01-01 00.01 (3).zip"));
+        assert_eq!(fs::read(&first.file).unwrap(), before);
+        assert_eq!(fs::read(&leftover).unwrap(), b"half");
+        assert_eq!(list(&store).unwrap().saved.len(), 2);
+    }
+
+    #[test]
+    fn a_damaged_linux_file_in_a_zip_does_not_stop_the_scanner_part() {
+        let scratch = Scratch::new().unwrap();
+        let store = scratch.0.join("store");
+        let saved = import(&store, &whole_backup(&scratch), None).unwrap();
+        let mut zip = fs::read(&saved.file).unwrap();
+        let stored = fs::read(scratch.0.join(SERIAL).join("linux").join("mmcblk0p1.img.gz.000")).unwrap();
+        let at = zip.windows(stored.len()).position(|w| w == stored).unwrap();
+        zip[at + stored.len() / 2] ^= 1;
+        fs::write(&saved.file, zip).unwrap();
+        assert!(check(&saved.file).is_err());
+        assert!(scanner_part(&saved.file).is_ok());
+    }
+
+    #[test]
+    fn a_serial_that_is_a_path_is_refused() {
+        let scratch = Scratch::new().unwrap();
+        let folder = whole_backup(&scratch);
+        let manifest = folder.join("scanner").join("manifest.txt");
+        let text = fs::read_to_string(&manifest).unwrap();
+        fs::write(&manifest, text.replace(SERIAL, "..\\..\\elsewhere")).unwrap();
+        let store = scratch.0.join("store");
+        assert!(import(&store, &folder, None).is_err());
+        assert!(!store.exists());
     }
 
     #[test]

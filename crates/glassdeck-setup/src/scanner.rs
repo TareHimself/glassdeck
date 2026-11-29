@@ -26,6 +26,7 @@ use crate::flash_image::{
     PARTITION_OFFSET,
 };
 use crate::picoboot::{self, BootRom, FLASH_SIZE, Port, SECTOR};
+use crate::serial::Serial;
 use crate::uf2::FirmwareImage;
 use crate::usb_command::{self, Pipe};
 use crate::{Note, Notes, said};
@@ -201,7 +202,7 @@ pub fn identify() -> Result<Identity> {
 #[derive(Debug, PartialEq, Eq)]
 struct Manifest {
     firmware: String,
-    usb_serial: Option<String>,
+    usb_serial: Option<Serial>,
     flash_fingerprint: u64,
     calibration_version: u32,
 }
@@ -211,7 +212,7 @@ impl Manifest {
         format!(
             "firmware {}\nusb_serial {}\nflash_fnv1a64 {:016x}\ncalibration_version {}\n",
             self.firmware,
-            self.usb_serial.as_deref().unwrap_or("none"),
+            self.usb_serial.as_ref().map_or("none", Serial::as_str),
             self.flash_fingerprint,
             self.calibration_version
         )
@@ -227,7 +228,9 @@ impl Manifest {
             firmware: field("firmware")?.to_owned(),
             usb_serial: Some(field("usb_serial")?)
                 .filter(|s| *s != "none")
-                .map(str::to_owned),
+                .map(Serial::parse)
+                .transpose()
+                .context("the manifest's usb_serial")?,
             flash_fingerprint: u64::from_str_radix(field("flash_fnv1a64")?, 16)
                 .context("the manifest's flash_fnv1a64")?,
             calibration_version: field("calibration_version")?
@@ -240,7 +243,7 @@ impl Manifest {
         format!(
             "firmware {}, USB serial {}, calibration version {}",
             self.firmware,
-            self.usb_serial.as_deref().unwrap_or("none"),
+            self.usb_serial.as_ref().map_or("none", Serial::as_str),
             self.calibration_version
         )
     }
@@ -261,8 +264,8 @@ impl Backup {
     }
 
     /// Which keyboard it came from, by its key scanner's USB serial.
-    pub fn usb_serial(&self) -> Option<&str> {
-        self.manifest.usb_serial.as_deref()
+    pub fn usb_serial(&self) -> Option<&Serial> {
+        self.manifest.usb_serial.as_ref()
     }
 
     pub fn calibration_version(&self) -> u32 {
@@ -310,6 +313,9 @@ impl Backup {
         self.manifest.describe()
     }
 }
+
+/// The files [`Backup::load`] reads.
+pub(crate) const FILES: [&str; 4] = [MANIFEST, FLASH_DUMP, CALIBRATION_INFO, CALIBRATION_FACTORS];
 
 /// Whether `dir` is a finished key scanner backup, though it may not check out.
 pub(crate) fn is_backup(dir: &Path) -> bool {
@@ -447,7 +453,7 @@ pub fn backup(dir: &Path, notes: Notes) -> Result<String> {
         );
     }
     let firmware = firmware_version(&mut pipe)?;
-    let usb_serial = pipe.serial.clone();
+    let usb_serial = pipe.serial.as_deref().map(Serial::parse).transpose()?;
     fs::create_dir(dir)
         .with_context(|| format!("creating {} (it must not exist yet)", dir.display()))?;
     let mut summary = save_settings(
@@ -611,7 +617,7 @@ fn into_boot_rom(backup: &Backup, allow_boot_rom: bool, notes: Notes) -> Result<
         (1, []) => {
             let pipe = UsbPipe::open()?;
             if let (Some(now), Some(then)) = (&pipe.serial, &backup.manifest.usb_serial)
-                && now != then
+                && now != then.as_str()
             {
                 bail!(
                     "this keyboard's USB serial is {now}, the backup's is {then}; back up this keyboard first"
@@ -829,7 +835,8 @@ pub fn restore_calibration(
 ) -> Result<()> {
     let serial = backup
         .usb_serial()
-        .context("the backup doesn't say which keyboard it's from; nothing was written")?;
+        .context("the backup doesn't say which keyboard it's from; nothing was written")?
+        .as_str();
     if save_current.exists() {
         bail!("{} already exists; nothing was written", save_current.display());
     }
@@ -1029,7 +1036,7 @@ pub mod tests {
         fs::write(dir.join(CALIBRATION_FACTORS), &factors).unwrap();
         let manifest = Manifest {
             firmware: "openflux-firmware 1.0.1".into(),
-            usb_serial: Some(SERIAL.into()),
+            usb_serial: Some(Serial::parse(SERIAL).unwrap()),
             flash_fingerprint: fingerprint(&flash),
             calibration_version: 1,
         };
@@ -1080,7 +1087,7 @@ pub mod tests {
     #[test]
     fn recovery_needs_the_same_serial() {
         assert!(check_serial(Some(SERIAL), SERIAL).is_ok());
-        assert!(check_serial(Some("E4645852431F3223"), SERIAL).is_err());
+        assert!(check_serial(Some("0123456789ABCDEF"), SERIAL).is_err());
         assert!(check_serial(None, SERIAL).is_err());
     }
 
@@ -1100,7 +1107,7 @@ pub mod tests {
         let dir = backup_folder("complete");
         let backup = Backup::load(&dir).unwrap();
         assert_eq!(
-            backup.manifest.usb_serial.as_deref(),
+            backup.usb_serial().map(Serial::as_str),
             Some(SERIAL)
         );
         fs::remove_dir_all(dir).unwrap();

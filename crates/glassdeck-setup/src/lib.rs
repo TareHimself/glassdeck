@@ -9,6 +9,7 @@ pub mod bridge;
 mod flash_image;
 mod picoboot;
 pub mod scanner;
+pub mod serial;
 pub mod setup;
 mod uf2;
 mod usb_command;

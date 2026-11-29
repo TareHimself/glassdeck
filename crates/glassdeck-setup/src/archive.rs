@@ -13,6 +13,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::backups::seconds;
+use crate::serial::Serial;
 use crate::{bridge, scanner};
 
 pub const FORMAT: u32 = 1;
@@ -27,7 +28,7 @@ const PARTS: [&str; 4] = [SCANNER, LINUX, PROBE, VERSIONS];
 pub struct Contents {
     pub format: u32,
     /// The key scanner's USB serial, which names the keyboard.
-    pub serial: String,
+    pub serial: Serial,
     /// Seconds since 1970 when it was archived.
     pub created: u64,
     pub scanner_firmware: String,
@@ -49,7 +50,7 @@ pub struct LinuxVersions {
 /// chips' backups must be there and check out.
 pub fn verify(folder: &Path, created: u64) -> Result<Contents> {
     let scanner = scanner::Backup::load(&folder.join(SCANNER)).context("the key scanner's backup")?;
-    let serial = scanner.usb_serial().context("the key scanner's backup doesn't say which keyboard it's from")?.to_owned();
+    let serial = scanner.usb_serial().context("the key scanner's backup doesn't say which keyboard it's from")?.clone();
     bridge::check_saved(&folder.join(LINUX)).context("the Linux side's backup")?;
     let linux = fs::read_to_string(folder.join(VERSIONS)).ok().and_then(|text| parse_versions(&text));
     let mut holds = vec![SCANNER.to_owned(), LINUX.to_owned()];
@@ -78,11 +79,39 @@ fn method(name: &str) -> CompressionMethod {
     if name.ends_with(".gz") || name.contains(".gz.") { CompressionMethod::Stored } else { CompressionMethod::Deflated }
 }
 
-/// Writes the checked folder as one zip at `into`, through a `.partial` file so a zip that's
-/// there is always whole.
-pub fn write(folder: &Path, contents: &Contents, into: &Path) -> Result<()> {
-    let partial = into.with_extension("zip.partial");
-    let file = File::create(&partial).with_context(|| format!("creating {}", partial.display()))?;
+/// Adds the checked folder to `store` as one new zip, and says where. No file is ever replaced.
+pub fn save(folder: &Path, contents: &Contents, store: &Path) -> Result<PathBuf> {
+    for copy in 1.. {
+        let into = store.join(file_name(&contents.serial, contents.created, copy));
+        let partial = into.with_extension("zip.partial");
+        // Whoever creates the partial file has the name. A leftover one only uses up its name.
+        let file = match File::create_new(&partial) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("creating {}", partial.display())),
+        };
+        let written = match into.try_exists() {
+            Ok(true) => Ok(false),
+            Ok(false) => write(folder, contents, file)
+                .and_then(|()| fs::rename(&partial, &into).with_context(|| format!("saving {}", into.display())))
+                .map(|()| true),
+            Err(e) => Err(e).with_context(|| format!("looking for {}", into.display())),
+        };
+        match written {
+            Ok(true) => return Ok(into),
+            Ok(false) => fs::remove_file(&partial).with_context(|| format!("removing {}", partial.display()))?,
+            Err(e) => {
+                if let Err(left) = fs::remove_file(&partial) {
+                    return Err(e.context(format!("{} is left behind: {left}", partial.display())));
+                }
+                return Err(e);
+            }
+        }
+    }
+    unreachable!("there are more names than files")
+}
+
+fn write(folder: &Path, contents: &Contents, file: File) -> Result<()> {
     let mut zip = ZipWriter::new(file);
     let options = |name: &str| SimpleFileOptions::default().compression_method(method(name)).large_file(false);
     zip.start_file(CONTENTS, options(CONTENTS))?;
@@ -95,8 +124,7 @@ pub fn write(folder: &Path, contents: &Contents, into: &Path) -> Result<()> {
             add_dir(&mut zip, &path, part, &options)?;
         }
     }
-    zip.finish().context("finishing the zip")?;
-    fs::rename(&partial, into).with_context(|| format!("saving {}", into.display()))
+    zip.finish().context("finishing the zip")?.sync_all().context("saving the zip")
 }
 
 fn add_dir(zip: &mut ZipWriter<File>, dir: &Path, name: &str, options: &impl Fn(&str) -> SimpleFileOptions) -> Result<()> {
@@ -135,13 +163,13 @@ pub fn read_contents(zip: &Path) -> Result<Contents> {
 pub fn unpack(zip: &Path, into: &Path) -> Result<(PathBuf, Contents)> {
     if !describes_itself(zip)? {
         let archived = fs::metadata(zip)?.modified().context("finding when the zip was made")?;
-        extract(zip, into)?;
+        extract(zip, into, |_| true)?;
         let folder = setup_folder(into)?;
         let contents = verify(&folder, seconds(archived))?;
         return Ok((folder, contents));
     }
     let said = read_contents(zip)?;
-    extract(zip, into)?;
+    extract(zip, into, |_| true)?;
     let found = verify(into, said.created)?;
     if found.serial != said.serial || found.scanner_firmware != said.scanner_firmware {
         bail!("backup.json says keyboard {} ({}), but the backup inside is {} ({})", said.serial, said.scanner_firmware, found.serial, found.scanner_firmware);
@@ -154,12 +182,17 @@ fn describes_itself(zip: &Path) -> Result<bool> {
     Ok(archive.index_for_name(CONTENTS).is_some())
 }
 
-/// Unpacks every file into the folder `into`, unchecked.
-pub(crate) fn extract(zip: &Path, into: &Path) -> Result<()> {
+/// Unpacks the files whose names are `wanted` into the folder `into`, unchecked. The others aren't
+/// read at all.
+pub(crate) fn extract(zip: &Path, into: &Path, wanted: impl Fn(&str) -> bool) -> Result<()> {
     let mut archive = ZipArchive::new(File::open(zip).with_context(|| format!("opening {}", zip.display()))?)?;
-    for index in 0..archive.len() {
-        let mut entry = archive.by_index(index)?;
-        let name = entry.enclosed_name().with_context(|| format!("entry {index} has an unsafe path"))?;
+    let names = archive.file_names().map(|n| Ok(n?.into_owned())).collect::<Result<Vec<String>>>()?;
+    for entry_name in names {
+        if !wanted(entry_name.rsplit(['/', '\\']).next().unwrap_or_default()) {
+            continue;
+        }
+        let mut entry = archive.by_name(&entry_name)?;
+        let name = entry.enclosed_name().with_context(|| format!("{entry_name:?} is an unsafe path"))?;
         let path = into.join(name);
         if entry.is_dir() {
             fs::create_dir_all(&path)?;
@@ -173,11 +206,12 @@ pub(crate) fn extract(zip: &Path, into: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `<serial> <YYYY-MM-DD HH.MM>.zip`, in UTC.
-pub fn file_name(serial: &str, created: u64) -> String {
+/// `<serial> <YYYY-MM-DD HH.MM>.zip`, in UTC, with ` (2)` and so on for each `copy` after the first.
+fn file_name(serial: &Serial, created: u64, copy: u32) -> String {
     let (days, seconds) = (created / 86_400, created % 86_400);
     let (year, month, day) = civil_from_days(days as i64);
-    format!("{serial} {year:04}-{month:02}-{day:02} {:02}.{:02}.zip", seconds / 3600, seconds % 3600 / 60)
+    let copy = if copy == 1 { String::new() } else { format!(" ({copy})") };
+    format!("{serial} {year:04}-{month:02}-{day:02} {:02}.{:02}{copy}.zip", seconds / 3600, seconds % 3600 / 60)
 }
 
 /// Days since 1970-01-01 to a calendar date (Howard Hinnant's algorithm).
@@ -218,9 +252,10 @@ mod tests {
 
     #[test]
     fn names_say_the_keyboard_and_when() {
-        assert_eq!(file_name("E4645852431F3223", 1_795_827_600), "E4645852431F3223 2026-11-28 01.00.zip");
-        assert_eq!(file_name("X", 0), "X 1970-01-01 00.00.zip");
-        assert_eq!(file_name("X", 951_782_400), "X 2000-02-29 00.00.zip");
+        let serial = Serial::parse("E6614103E7452D2F").unwrap();
+        assert_eq!(file_name(&serial, 1_795_827_600, 1), "E6614103E7452D2F 2026-11-28 01.00.zip");
+        assert_eq!(file_name(&serial, 0, 2), "E6614103E7452D2F 1970-01-01 00.00 (2).zip");
+        assert_eq!(file_name(&serial, 951_782_400, 1), "E6614103E7452D2F 2000-02-29 00.00.zip");
     }
 
     #[test]
@@ -267,15 +302,14 @@ mod tests {
         fs::write(folder.join("unrelated.txt"), "not a part").unwrap();
         let contents = Contents {
             format: FORMAT,
-            serial: "E464".into(),
+            serial: Serial::parse("E6614103E7452D2F").unwrap(),
             created: 1,
             scanner_firmware: "1.4.9.D".into(),
             calibration_version: 2,
             linux: None,
             holds: vec!["scanner".into(), "linux".into()],
         };
-        let zip = root.join("E464.zip");
-        write(&folder, &contents, &zip).unwrap();
+        let zip = save(&folder, &contents, &root).unwrap();
         assert!(!zip.with_extension("zip.partial").exists());
         assert_eq!(read_contents(&zip).unwrap(), contents);
         let archive = ZipArchive::new(File::open(&zip).unwrap()).unwrap();

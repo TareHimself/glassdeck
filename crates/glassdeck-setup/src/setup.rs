@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 
 use crate::bridge::{self, Bridge, OnKeyboard, Package, Report};
 use crate::scanner::{self, Driver};
+use crate::serial::Serial;
 use crate::{Note, Notes, said};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,6 +258,7 @@ fn find_scanner(root: &Path, folder: &mut Option<PathBuf>, notes: Notes) -> Resu
     let serial = identity.usb_serial.context(
         "the key scanner reports no USB serial, so setup can't name this keyboard's folder",
     )?;
+    let serial = Serial::parse(&serial)?;
     let named = root.join(&serial);
     fs::create_dir_all(&named).with_context(|| format!("creating {}", named.display()))?;
     said(
