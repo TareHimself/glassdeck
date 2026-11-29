@@ -1,0 +1,7 @@
+Package: glassdeck-mali-test
+Version: 0.1.0
+Architecture: aarch64
+Maintainer: Glassdeck
+Description: Runs the Glassdeck GPU driver's checks off-screen and unprivileged, and writes a report to /home/root/glassdeck-mali-test.txt
+Section: utils
+Priority: optional

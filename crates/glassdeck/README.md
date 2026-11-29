@@ -29,9 +29,10 @@ These don't go through glassdeckd. They're for getting onto a stock keyboard and
 | `keyboard logs` | The end of Glassdeck's own logs on the keyboard: the bootstrap's install, the launcher, the receiver |
 | `keyboard install <file.ipk>` | Uploads one `.ipk` to `/home/root`, where the stock system installs it as root, and waits for it to be picked up |
 | `keyboard probe` | Installs `target/packages/glassdeck-probe.ipk` and saves its report as `glassdeck-probe.txt` |
+| `keyboard mali-test` | Installs `target/packages/glassdeck-mali-test.ipk`, which checks our GPU driver off-screen, and saves its report as `glassdeck-mali-test.txt` |
 | `keyboard backup <dir>` | Installs `glassdeck-backup.ipk`, waits for it, downloads every piece into a new folder and checks each partition against its SHA-256 |
 
-`keyboard` only uploads checked `.ipk` files, reads only its own reports and logs, and deletes only the last probe report and the backup's `DONE` marker.
+`keyboard` only uploads checked `.ipk` files, reads only its own reports and logs, and deletes only the last probe and GPU test reports and the backup's `DONE` marker.
 
 ## Native libraries
 

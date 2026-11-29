@@ -43,9 +43,9 @@ def tar_gz(folder: Path | None, mtime: int) -> bytes:
             info.uid = info.gid = 0
             info.uname = info.gname = "root"
             info.mtime = mtime
-            # Windows checkouts carry no executable bit; scripts and anything under a bin folder need one.
+            # Windows has no Unix modes: it would make folders (even /usr) 0777 and no file executable.
             script = path.is_file() and is_script(path)
-            if path.is_file() and (script or is_elf(path) or path.parent.name in {"bin", "init.d"}):
+            if path.is_dir() or script or is_elf(path) or path.parent.name in {"bin", "init.d"}:
                 info.mode = 0o755
             if path.is_file():
                 data = path.read_bytes().replace(b"\r\n", b"\n") if script else path.read_bytes()

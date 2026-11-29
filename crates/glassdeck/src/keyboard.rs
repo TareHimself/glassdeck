@@ -6,12 +6,15 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use clap::Subcommand;
 use glassdeck_setup::Note;
-use glassdeck_setup::bridge::{self, Bridge, OnKeyboard, PROBE_REPORT, Package};
+use glassdeck_setup::bridge::{
+    self, Bridge, MALI_TEST_REPORT, OnKeyboard, PROBE_REPORT, Package, Report,
+};
 use glassdeck_setup::setup::{self, Ended, Packages};
 
 use crate::printer::Printer;
 
 const PROBE_PACKAGE: &str = "target/packages/glassdeck-probe.ipk";
+const MALI_TEST_PACKAGE: &str = "target/packages/glassdeck-mali-test.ipk";
 const BACKUP_PACKAGE: &str = "target/packages/glassdeck-backup.ipk";
 
 #[derive(Subcommand)]
@@ -32,6 +35,14 @@ pub enum KeyboardCommand {
         package: PathBuf,
         /// Must not exist yet
         #[arg(long, default_value = PROBE_REPORT)]
+        out: PathBuf,
+    },
+    /// Install glassdeck-mali-test, which runs our GPU driver's checks off-screen, and save its report
+    MaliTest {
+        #[arg(long, default_value = MALI_TEST_PACKAGE)]
+        package: PathBuf,
+        /// Must not exist yet
+        #[arg(long, default_value = MALI_TEST_REPORT)]
         out: PathBuf,
     },
     /// Install glassdeck-backup, wait for it, then download every piece into a new folder and
@@ -80,7 +91,11 @@ pub fn run(command: KeyboardCommand) -> Result<()> {
         }
         KeyboardCommand::Probe { package, out } => {
             let package = Package::read(&package)?;
-            bridge::probe(&mut Bridge::open()?, &package, &out, notes)?;
+            bridge::report(&mut Bridge::open()?, &package, Report::Probe, &out, notes)?;
+        }
+        KeyboardCommand::MaliTest { package, out } => {
+            let package = Package::read(&package)?;
+            bridge::report(&mut Bridge::open()?, &package, Report::MaliTest, &out, notes)?;
         }
         KeyboardCommand::Backup { dir, package } => {
             let package = Package::read(&package)?;

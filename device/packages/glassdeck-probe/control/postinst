@@ -71,6 +71,14 @@ probe() {
     run 'cat /sys/class/devfreq/*gpu*/governor /sys/class/devfreq/*gpu*/max_freq /sys/class/devfreq/*gpu*/available_frequencies 2>/dev/null'
     run 'dmesg | grep -i -E "mali|panfrost|bifrost" | head -20'
 
+    section "gpu driver"
+    run 'ls -l /dev/mali* 2>/dev/null; dmesg | grep -i -E "ddk|mali.*(gpu_id|product|r[0-9]p[0-9])" | head'
+    run 'd=$(readlink -f /sys/class/misc/mali0/device); echo "$d"; for f in gpuinfo core_mask power_policy js_scheduling_period scheduling idle_hysteresis_time; do [ -f "$d/$f" ] && echo "$f: $(cat "$d/$f" 2>&1 | head -3)"; done; ls "$d"'
+    run 'ls /sys/module | grep -i -E "mali|kbase"; cat /sys/module/*mali*/version /sys/module/*kbase*/version 2>/dev/null'
+    run 'zcat /proc/config.gz 2>/dev/null | grep -E "SYNC_FILE|SW_SYNC|DMA_SHARED_BUFFER|MALI|DEBUG_FS=|DMABUF_HEAPS"'
+    run 'ls /sys/kernel/debug 2>/dev/null | head -40; ls /sys/kernel/debug/mali0 2>/dev/null'
+    run 'cat /sys/kernel/debug/mali0/gpu_memory 2>/dev/null | head -20'
+
     section "display"
     run 'ls -l /dev/dri /dev/fb* 2>/dev/null; cat /sys/class/drm/*/modes 2>/dev/null; ls /sys/class/drm'
     run 'ls /sys/kernel/debug/dri/0 2>/dev/null && cat /sys/kernel/debug/dri/0/state'

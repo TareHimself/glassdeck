@@ -1,0 +1,179 @@
+//! kbase's Job Manager interface at 11.47, from Rockchip kernel commit d1b62d2e45b4
+//! (`include/uapi/gpu/arm/bifrost`).
+
+use std::fmt;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Version {
+    pub major: u16,
+    pub minor: u16,
+}
+
+pub const VERSION: Version = Version { major: 11, minor: 47 };
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SetFlags {
+    pub create_flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GetGpuProps {
+    pub buffer: u64,
+    pub size: u32,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MemAllocIn {
+    pub va_pages: u64,
+    pub commit_pages: u64,
+    pub extension: u64,
+    pub flags: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MemAllocOut {
+    pub flags: u64,
+    pub gpu_va: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union MemAlloc {
+    pub input: MemAllocIn,
+    pub output: MemAllocOut,
+}
+
+pub mod mem {
+    pub const CPU_RD: u64 = 1 << 0;
+    pub const CPU_WR: u64 = 1 << 1;
+    pub const GPU_RD: u64 = 1 << 2;
+    pub const GPU_WR: u64 = 1 << 3;
+    pub const SAME_VA: u64 = 1 << 13;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct JobSubmit {
+    pub addr: u64,
+    pub nr_atoms: u32,
+    pub stride: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Dependency {
+    pub atom_id: u8,
+    pub kind: u8,
+}
+
+pub const CORE_REQ_CS: u32 = 1 << 1;
+
+/// `base_jd_atom`, which keeps `renderpass_id`: 11.46 removed it only from `base_jd_atom_v2`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Atom {
+    pub seq_nr: u64,
+    pub jc: u64,
+    pub udata: [u64; 2],
+    pub extres_list: u64,
+    pub nr_extres: u16,
+    pub jit_id: [u8; 2],
+    pub pre_dep: [Dependency; 2],
+    pub atom_number: u8,
+    pub prio: u8,
+    pub device_nr: u8,
+    pub jobslot: u8,
+    pub core_req: u32,
+    pub renderpass_id: u8,
+    pub padding: [u8; 7],
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct EventCode(pub u32);
+
+impl EventCode {
+    pub const DONE: Self = Self(0x01);
+}
+
+impl fmt::Debug for EventCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self.0 {
+            0x01 => "DONE",
+            0x04 => "TERMINATED",
+            0x40 => "JOB_CONFIG_FAULT",
+            0x41 => "JOB_POWER_FAULT",
+            0x42 => "JOB_READ_FAULT",
+            0x43 => "JOB_WRITE_FAULT",
+            0x44 => "JOB_AFFINITY_FAULT",
+            0x48 => "JOB_BUS_FAULT",
+            0x58 => "DATA_INVALID_FAULT",
+            0x5a => "STATE_FAULT",
+            0x60 => "OUT_OF_MEMORY",
+            0x4002 => "JOB_CANCELLED",
+            0x4003 => "JOB_INVALID",
+            _ => "unnamed",
+        };
+        write!(f, "{name} ({:#x})", self.0)
+    }
+}
+
+/// `base_jd_event_v2`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Event {
+    pub code: EventCode,
+    pub atom_number: u8,
+    pub padding: [u8; 3],
+    pub udata: [u64; 2],
+}
+
+const WRITE: u32 = 1;
+const READ_WRITE: u32 = 3;
+
+const fn opcode<T>(direction: u32, number: u32) -> u32 {
+    direction << 30 | (size_of::<T>() as u32) << 16 | 0x80 << 8 | number
+}
+
+pub const VERSION_CHECK: u32 = opcode::<Version>(READ_WRITE, 0);
+pub const SET_FLAGS: u32 = opcode::<SetFlags>(WRITE, 1);
+pub const JOB_SUBMIT: u32 = opcode::<JobSubmit>(WRITE, 2);
+pub const GET_GPUPROPS: u32 = opcode::<GetGpuProps>(WRITE, 3);
+pub const MEM_ALLOC: u32 = opcode::<MemAlloc>(READ_WRITE, 5);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::offset_of;
+
+    #[test]
+    fn layouts_and_ioctls_match_the_kernel_headers() {
+        assert_eq!(
+            [VERSION_CHECK, SET_FLAGS, JOB_SUBMIT, GET_GPUPROPS, MEM_ALLOC],
+            [0xc004_8000, 0x4004_8001, 0x4010_8002, 0x4010_8003, 0xc020_8005]
+        );
+        assert_eq!(size_of::<Atom>(), 64);
+        assert_eq!(
+            [
+                offset_of!(Atom, jc),
+                offset_of!(Atom, udata),
+                offset_of!(Atom, extres_list),
+                offset_of!(Atom, nr_extres),
+                offset_of!(Atom, pre_dep),
+                offset_of!(Atom, atom_number),
+                offset_of!(Atom, jobslot),
+                offset_of!(Atom, core_req),
+                offset_of!(Atom, renderpass_id),
+            ],
+            [8, 16, 32, 40, 44, 48, 51, 52, 56]
+        );
+        assert_eq!(size_of::<Event>(), 24);
+        assert_eq!([offset_of!(Event, atom_number), offset_of!(Event, udata)], [4, 8]);
+    }
+}

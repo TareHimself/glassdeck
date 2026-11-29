@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::bridge::{self, Bridge, OnKeyboard, Package};
+use crate::bridge::{self, Bridge, OnKeyboard, Package, Report};
 use crate::scanner::{self, Driver};
 use crate::{Note, Notes, said};
 
@@ -208,7 +208,13 @@ fn run_step(
         }
         Step::Probe => {
             let partial = start_partial(folder, PROBE)?;
-            bridge::probe(&mut Bridge::open()?, &packages.probe, &partial, notes)?;
+            bridge::report(
+                &mut Bridge::open()?,
+                &packages.probe,
+                Report::Probe,
+                &partial,
+                notes,
+            )?;
             finish_partial(&partial, folder, PROBE)?;
             Ok(Outcome::Finished)
         }

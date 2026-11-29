@@ -42,6 +42,7 @@ const GET_FREE_SPACE: u8 = 104;
 
 const HOME: &str = "/home/root";
 pub const PROBE_REPORT: &str = "glassdeck-probe.txt";
+pub const MALI_TEST_REPORT: &str = "glassdeck-mali-test.txt";
 const BACKUP_DIR: &str = "/home/root/glassdeck-backup";
 const BACKUP_DONE: &str = "DONE";
 const BACKUP_RESULTS: &str = "RESULTS";
@@ -55,7 +56,7 @@ const LOGS: [&str; 3] = [
 ];
 /// How long the stock installer may take to pick a package up.
 const INSTALL_WAIT: Duration = Duration::from_secs(60);
-const PROBE_WAIT: Duration = Duration::from_secs(120);
+const REPORT_WAIT: Duration = Duration::from_secs(120);
 const BACKUP_WAIT: Duration = Duration::from_secs(3 * 60 * 60);
 const POLL: Duration = Duration::from_secs(2);
 const REAPPEAR_WAIT: Duration = Duration::from_secs(30);
@@ -386,26 +387,49 @@ pub fn install(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> Result<
     Ok(())
 }
 
-/// Installs the probe, waits for its report and saves it as the new file `out`.
-pub fn probe(bridge: &mut Bridge, package: &Package, out: &Path, notes: Notes) -> Result<()> {
+/// The reports our packages write in /home/root, the only ones `report` fetches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Report {
+    Probe,
+    MaliTest,
+}
+
+impl Report {
+    fn file(self) -> &'static str {
+        match self {
+            Self::Probe => PROBE_REPORT,
+            Self::MaliTest => MALI_TEST_REPORT,
+        }
+    }
+}
+
+/// Installs the `package` that writes `report`, waits for it and saves it as the new file `out`.
+pub fn report(
+    bridge: &mut Bridge,
+    package: &Package,
+    report: Report,
+    out: &Path,
+    notes: Notes,
+) -> Result<()> {
     if out.exists() {
         bail!("{} already exists", out.display());
     }
-    let report = format!("{HOME}/{PROBE_REPORT}");
-    delete_if_present(bridge, HOME, PROBE_REPORT, "clear the last probe report")?;
+    let file = report.file();
+    delete_if_present(bridge, HOME, file, &format!("clear the last {file}"))?;
     install(bridge, package, notes)?;
-    // The probe writes its report under another name and renames it, so a listed report is whole.
-    wait_for("the probe report", PROBE_WAIT, || {
-        Ok(list(bridge, HOME)?.contains_key(PROBE_REPORT).then_some(()))
+    // Packages write a report under another name and rename it, so a listed report is whole.
+    wait_for(file, REPORT_WAIT, || {
+        Ok(list(bridge, HOME)?.contains_key(file).then_some(()))
     })?;
-    let data = acked(bridge, GET_FILE, &c_path(&report), "send the probe report")?;
+    let path = c_path(&format!("{HOME}/{file}"));
+    let data = acked(bridge, GET_FILE, &path, &format!("send {file}"))?;
     fs::File::create_new(out)
         .and_then(|mut f| f.write_all(&data))
         .with_context(|| format!("writing {}", out.display()))?;
     said(
         notes,
         format!(
-            "saved the probe report to {} ({} bytes)",
+            "saved {file} to {} ({} bytes)",
             out.display(),
             data.len()
         ),

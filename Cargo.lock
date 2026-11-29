@@ -2144,6 +2144,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "glassdeck-mali"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rustix",
+]
+
+[[package]]
+name = "glassdeck-mali-test"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glassdeck-mali",
+]
+
+[[package]]
 name = "glassdeck-messages"
 version = "0.1.0"
 dependencies = [
