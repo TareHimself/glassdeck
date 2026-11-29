@@ -6,11 +6,12 @@ use crate::framebuffer::Area;
 use crate::pipeline::{FragmentState, GENERAL_BUFFER, POSITION_BUFFER, VertexState};
 use crate::program::Program;
 use crate::ptr::GpuPtr;
+use crate::stack::ThreadStorage;
 use crate::texture::Tables;
 use crate::tiler;
 use crate::v7::{
     AttributeBuffer, Draw, DrawMode, IndexedVertexJob, Invocation, JobHeader, JobType,
-    LocalStorage, Primitive, PrimitiveSize, TilerPointer, Viewport,
+    Primitive, PrimitiveSize, TilerPointer, Viewport,
 };
 
 pub type DrawJob = [u32; IndexedVertexJob::SIZE / 4];
@@ -33,7 +34,7 @@ pub struct Triangles {
     /// `POSITION_STRIDE` bytes for each vertex
     pub positions: GpuPtr<[u32]>,
     pub viewport: GpuPtr<[u32; Viewport::SIZE / 4]>,
-    pub thread_storage: GpuPtr<[u32; LocalStorage::SIZE / 4]>,
+    pub thread_storage: GpuPtr<ThreadStorage>,
     pub tiler: GpuPtr<tiler::Context>,
     /// The ones `fragment_state` was made for
     pub tables: Option<Tables>,
@@ -142,10 +143,6 @@ pub fn viewport(area: Area) -> Result<[u32; Viewport::SIZE / 4]> {
         ..Viewport::default()
     };
     Ok(viewport.pack()?)
-}
-
-pub fn no_thread_storage() -> Result<[u32; LocalStorage::SIZE / 4]> {
-    Ok(LocalStorage::default().pack()?)
 }
 
 #[cfg(test)]

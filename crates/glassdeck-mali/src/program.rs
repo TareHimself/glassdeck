@@ -4,6 +4,8 @@
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
+use crate::stack::StackSize;
+
 /// The GPU_ID register the shaders must be compiled for.
 const GPU_ID: u32 = 0x7402_1000;
 const VIEWPORT_BYTES: u32 = 24;
@@ -12,6 +14,8 @@ pub struct Program {
     pub info: Info,
     pub vertex_code: Vec<u32>,
     pub fragment_code: Vec<u32>,
+    /// What both stages' threads get
+    pub stack: Option<StackSize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -122,11 +126,9 @@ impl Program {
         for table in [&info.vertex.textures, &info.vertex.samplers] {
             ensure!(*table == no_table, "vertex shaders can't use textures yet");
         }
-        ensure!(
-            info.vertex.tls_bytes == 0 && info.fragment.tls_bytes == 0,
-            "programs can't use a stack yet"
-        );
+        let stack = StackSize::for_threads(info.vertex.tls_bytes.max(info.fragment.tls_bytes))?;
         Ok(Self {
+            stack,
             vertex_code: code(vertex_code, info.vertex.code_bytes).context("vertex code")?,
             fragment_code: code(fragment_code, info.fragment.code_bytes).context("fragment code")?,
             info,
@@ -187,12 +189,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn both_stages_share_the_bigger_stack() {
+        assert_eq!(triangle().stack, None);
+        let json = JSON.replacen("\"tls_bytes\": 0", "\"tls_bytes\": 192", 1);
+        let json = json.replacen("\"tls_bytes\": 0", "\"tls_bytes\": 96", 1);
+        let program = Program::parse(&json, VERTEX, FRAGMENT).unwrap();
+        assert_eq!(program.stack, StackSize::for_threads(192).unwrap());
+    }
+
+    #[test]
     fn programs_we_cant_run_are_refused() {
         assert!(Program::parse(JSON, &VERTEX[4..], FRAGMENT).is_err());
         let changes = [
             ("\"gpu_id\": 1946292224", "\"gpu_id\": 1"),
             ("\"viewport_offset\": 24", "\"viewport_offset\": 32"),
-            ("\"tls_bytes\": 0", "\"tls_bytes\": 16"),
+            ("\"tls_bytes\": 0", "\"tls_bytes\": 5000"),
             ("\"textures\": {\"count\": 0", "\"textures\": {\"count\": 1"),
             ("\"root_bytes\"", "\"unknown\": 1, \"root_bytes\""),
         ];

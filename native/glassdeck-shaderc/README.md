@@ -68,7 +68,7 @@ It needs the image `run.sh` builds. `glassdeck_slang::mali` writes each function
 - **Root:** 40 bytes for every function: a pointer to the inputs, `time`, `delta`, `index`, then the width and height of the image it draws into, the panel's width and height, and 4 bytes of padding. `frame` is a static variable the glue fills in from it.
 - **Inputs:** 32-bit words in order with no gaps, as `InputKind::words` counts them. The glue converts them, so `half` inputs never come from memory.
 - **Targets:** each one's place in the texture table is its place in the shader, even if a function only reads a later one.
-- **Stack:** tesseract's `draw` needs 192 bytes and audio-spectrum's `spectrum` 96, the sizes of their input arrays. `glassdeck-mali` refuses both.
+- **Stack:** tesseract's `draw` needs 192 bytes and audio-spectrum's `spectrum` 96, the sizes of their input arrays. `glassdeck-mali` gives each thread a power of two, at least that size, up to 4096 bytes. Neither has run on the keyboard yet.
 
 **lava-lamp and liquid-metal draw correctly off-screen on the keyboard**, with an earlier trial glue. At 960x540, no channel of their first frame at 10 s is more than 2 levels from GL's on a PC. Liquid-metal's second pass reads an RGBA16F target, but its feedback history was still empty. This glue, inputs, feedback from an earlier frame and the other canvases haven't been drawn yet.
 

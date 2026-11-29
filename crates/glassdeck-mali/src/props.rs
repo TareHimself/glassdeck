@@ -10,6 +10,7 @@ mod key {
     pub const RAW_MMU_FEATURES: u32 = 32;
     pub const RAW_TILER_FEATURES: u32 = 51;
     pub const RAW_GPU_ID: u32 = 55;
+    pub const TLS_ALLOC: u32 = 84;
 }
 
 /// The GPU_ID register.
@@ -44,11 +45,18 @@ pub struct GpuProps {
     pub tiler_features: u32,
     pub tiler_bin_bytes: u32,
     pub tiler_max_active_levels: u32,
+    /// How many threads can have a stack at once. If the GPU doesn't say, kbase gives its most threads.
+    pub stacks_per_core: u32,
 }
 
 impl GpuProps {
     pub fn cores(&self) -> u32 {
         self.shader_present.count_ones()
+    }
+
+    /// One more than the highest core's number, counting any missing ones.
+    pub fn core_numbers(&self) -> u32 {
+        u64::BITS - self.shader_present.leading_zeros()
     }
 
     /// Reads GET_GPUPROPS' packed pairs: a u32 of `key << 2 | log2(value size)`, then the value.
@@ -73,6 +81,7 @@ impl GpuProps {
             tiler_features: get_u32(key::RAW_TILER_FEATURES)?,
             tiler_bin_bytes: get_u32(key::TILER_BIN_SIZE_BYTES)?,
             tiler_max_active_levels: get_u32(key::TILER_MAX_ACTIVE_LEVELS)?,
+            stacks_per_core: get_u32(key::TLS_ALLOC)?,
         })
     }
 }
@@ -97,7 +106,7 @@ fn values(mut bytes: &[u8]) -> Result<BTreeMap<u32, u64>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn pair(key: u32, log2_size: u32, value: u64) -> Vec<u8> {
@@ -115,9 +124,14 @@ mod tests {
             pair(key::RAW_MMU_FEATURES, 2, 0x2830),
             pair(key::RAW_TILER_FEATURES, 2, 0x809),
             pair(key::RAW_GPU_ID, 3, 0x7402_1000),
+            pair(key::TLS_ALLOC, 2, 768),
             pair(999, 1, 7),
         ]
         .concat()
+    }
+
+    pub fn props() -> GpuProps {
+        GpuProps::parse(&report()).unwrap()
     }
 
     #[test]
@@ -127,6 +141,7 @@ mod tests {
         assert_eq!((props.va_bits, props.pa_bits), (48, 40));
         assert_eq!((props.l2_line_bytes, props.tiler_bin_bytes), (64, 512));
         assert_eq!(props.gpu_id.0, 0x7402_1000);
+        assert_eq!((props.core_numbers(), props.stacks_per_core), (1, 768));
     }
 
     #[test]

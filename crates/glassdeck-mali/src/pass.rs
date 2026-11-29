@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Result, ensure};
 
 use crate::abi::CoreReq;
 use crate::draw::{self, DrawJob, Link, POSITION_STRIDE, Triangles};
@@ -9,12 +9,16 @@ use crate::kbase::{Code, Kbase, Memory, Work};
 use crate::pipeline::{self, Blending};
 use crate::program::Program;
 use crate::ptr::GpuPtr;
+use crate::stack::{self, StackSize, ThreadStorage};
 use crate::texture::Tables;
 use crate::tiler;
 
 const HEAP_PAGES: usize = 1024;
 /// Keeps the end of the heap below the top of GPU memory, where `tiler::heap` refuses it.
 const GAP_PAGES: usize = 1;
+const PAGE: usize = 4096;
+/// What fills the page on each side of a stack, which nothing should write.
+const GUARD: u32 = 0x5afe_57ac;
 
 /// Clears an area to `background`, which is RGBA with 255 as 1, then draws into it. Nothing outside
 /// the area changes.
@@ -59,18 +63,55 @@ impl Recorded {
     }
 }
 
-/// A program, and the tiler heap its passes share, so each must wait for the one before.
+/// A program's stack, for all its threads, with a guard page on each side.
+struct Stack<'a> {
+    size: StackSize,
+    memory: Memory<'a>,
+}
+
+impl<'a> Stack<'a> {
+    fn new(gpu: &'a Kbase, size: StackSize) -> Result<Self> {
+        let pages = size.total_bytes(gpu.props())?.div_ceil(PAGE);
+        let mut memory = gpu.alloc(pages + 2)?;
+        for guard in [0, memory.len() - PAGE] {
+            memory.write_u32s(guard, &[GUARD; PAGE / 4]);
+        }
+        Ok(Self { size, memory })
+    }
+
+    fn storage(&self) -> Result<ThreadStorage> {
+        self.size.storage(self.memory.gpu_address(PAGE))
+    }
+
+    fn check_guards(&self) -> Result<()> {
+        for (side, guard) in [("before", 0), ("after", self.memory.len() - PAGE)] {
+            let written = (guard..guard + PAGE).step_by(4).find(|&at| self.memory.read_u32(at) != GUARD);
+            ensure!(written.is_none(), "something wrote {side} the stack");
+        }
+        Ok(())
+    }
+}
+
+/// A program, and the tiler heap and stack its passes share, so each must wait for the one before.
 pub struct Recorder<'a> {
     gpu: &'a Kbase,
     program: Program,
     code: Code<'a, 2>,
     heap: Memory<'a>,
+    stack: Option<Stack<'a>>,
 }
 
 impl<'a> Recorder<'a> {
     pub fn new(gpu: &'a Kbase, program: Program) -> Result<Self> {
         let code = gpu.load_code([&program.vertex_code, &program.fragment_code])?;
-        Ok(Self { gpu, program, code, heap: gpu.alloc(HEAP_PAGES + GAP_PAGES)? })
+        let stack = program.stack.map(|size| Stack::new(gpu, size)).transpose()?;
+        Ok(Self { gpu, program, code, heap: gpu.alloc(HEAP_PAGES + GAP_PAGES)?, stack })
+    }
+
+    /// Checks that nothing wrote just outside the stack, if there is one. For tests, once every pass
+    /// has finished.
+    pub fn check_stack_guards(&self) -> Result<()> {
+        self.stack.as_ref().map_or(Ok(()), Stack::check_guards)
     }
 
     /// Bytes of a frame that a vertex's outputs take.
@@ -131,6 +172,7 @@ impl<'a> Recorder<'a> {
         let tables = draw.tables;
         let fragment_state =
             pipeline::fragment_state(program, target, draw.blending, tables.as_ref(), fragment_code)?;
+        let thread_storage = self.stack.as_ref().map_or_else(stack::no_storage, Stack::storage)?;
         let triangles = Triangles {
             vertices,
             vertex_state: frame.push(&pipeline::vertex_state(program, vertex_code)?)?,
@@ -141,7 +183,7 @@ impl<'a> Recorder<'a> {
             varying_buffers: frame.push(&varying_buffers)?,
             positions,
             viewport: frame.push(&draw::viewport(draw.scissor)?)?,
-            thread_storage: frame.push(&draw::no_thread_storage()?)?,
+            thread_storage: frame.push(&thread_storage)?,
             tiler,
             tables,
         };
