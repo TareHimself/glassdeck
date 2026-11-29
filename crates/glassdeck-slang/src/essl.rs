@@ -6,9 +6,13 @@ use anyhow::{Result, bail};
 const HEADER: &str = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
 
 /// Lines Slang writes that GLES 3.0 has no use for.
-const DROPPED_LINES: [&str; 4] = [
+const DROPPED_LINES: [&str; 7] = [
     "#extension GL_EXT_shader_16bit_storage : require",
     "#extension GL_EXT_shader_explicit_arithmetic_types : require",
+    // Only our own compiler can be told whether to unroll a loop.
+    "#extension GL_EXT_control_flow_attributes : require",
+    "[[unroll]]",
+    "[[dont_unroll]]",
     "layout(column_major) buffer;",
     "layout(column_major) uniform;",
 ];
@@ -166,6 +170,14 @@ mod tests {
         let essl = fragment_to_essl(glsl).unwrap();
         assert!(!essl.contains("binding") && !essl.contains("#extension") && !essl.contains("buffer"));
         assert!(essl.ends_with("void main() {}\n"));
+    }
+
+    #[test]
+    fn loops_lose_their_attributes() {
+        for attribute in ["unroll", "dont_unroll"] {
+            let glsl = format!("#version 450\n#extension GL_EXT_control_flow_attributes : require\nvoid main() {{\n    [[{attribute}]]\n    for(;;)\n    {{ break; }}\n}}\n");
+            assert!(fragment_to_essl(&glsl).unwrap().ends_with("void main() {\n    for(;;)\n    { break; }\n}\n"));
+        }
     }
 
     #[test]
