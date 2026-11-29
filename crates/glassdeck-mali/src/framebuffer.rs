@@ -40,6 +40,14 @@ impl Image {
         Ok(Self { base, width, height, stride })
     }
 
+    pub(crate) fn base(&self) -> u64 {
+        self.base
+    }
+
+    pub(crate) fn stride(&self) -> u32 {
+        self.stride
+    }
+
     pub fn width(&self) -> u32 {
         self.width
     }

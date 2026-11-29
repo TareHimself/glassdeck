@@ -4,6 +4,7 @@
 use anyhow::{Result, bail, ensure};
 
 use crate::program::{Fragment, Message, Program, ValueType, Varying};
+use crate::texture::Tables;
 use crate::v7::{
     Attribute, Blend, BlendEquation, BlendFixedFunction, BlendFunction, BlendOperandA,
     BlendOperandB, BlendOperandC, DepthSource, Format, FragmentPreload, Func, InternalBlend,
@@ -60,8 +61,14 @@ impl Blending {
     }
 }
 
-/// The fragment shader's state, for code at GPU address `code`.
-pub fn fragment_state(program: &Program, blending: Blending, code: u64) -> Result<FragmentState> {
+/// The fragment shader's state, for code at GPU address `code` and a draw with the same `tables`.
+pub fn fragment_state(
+    program: &Program,
+    blending: Blending,
+    tables: Option<&Tables>,
+    code: u64,
+) -> Result<FragmentState> {
+    Tables::check(tables, program)?;
     let fragment = &program.info.fragment;
     let early = match fragment.early_fragment_tests {
         true => PixelKill::ForceEarly,
@@ -69,7 +76,11 @@ pub fn fragment_state(program: &Program, blending: Blending, code: u64) -> Resul
     };
     let [first, second] = &fragment.messages;
     let state = RendererState {
-        shader: shader(code, &fragment.varyings),
+        shader: Shader {
+            texture_count: tables.map_or(0, |tables| tables.texture_count),
+            sampler_count: tables.map_or(0, |tables| tables.sampler_count),
+            ..shader(code, &fragment.varyings)
+        },
         properties: RendererProperties {
             depth_source: DepthSource::FixedFunction,
             shader_contains_barrier: fragment.contains_barrier,
@@ -115,19 +126,21 @@ pub fn fragment_state(program: &Program, blending: Blending, code: u64) -> Resul
 pub fn varyings(varyings: &[Option<Varying>]) -> Result<Vec<u32>> {
     let mut words = Vec::new();
     for varying in varyings {
-        let (buffer_index, offset, format) = match varying {
-            Some(Varying::Position) => (POSITION_BUFFER, 0, Format::Snap4),
-            Some(Varying::General { offset, r#type: ValueType::F32, components: 4, .. }) => {
-                (GENERAL_BUFFER, i32::try_from(*offset)?, Format::Rgba32F)
+        let (buffer_index, offset, format) = match *varying {
+            Some(Varying::Position) => (POSITION_BUFFER, 0, rgba(Format::Snap4)),
+            Some(Varying::General { offset, r#type, components, .. }) => {
+                let format = match (r#type, components) {
+                    (ValueType::F32, 4) => rgba(Format::Rgba32F),
+                    (ValueType::F32, 2) => missing_channels(Format::Rg32F),
+                    (ValueType::U32, 1) => missing_channels(Format::R32Ui),
+                    _ => bail!("varyings of {components} x {type:?} aren't supported yet"),
+                };
+                (GENERAL_BUFFER, i32::try_from(offset)?, format)
             }
-            other => bail!("varyings like {other:?} aren't supported yet"),
+            None => bail!("unused varyings aren't supported yet"),
         };
-        let descriptor = Attribute {
-            buffer_index,
-            offset,
-            offset_enable: false,
-            ..Attribute::new(rgba(format))
-        };
+        let descriptor =
+            Attribute { buffer_index, offset, offset_enable: false, ..Attribute::new(format) };
         words.extend(descriptor.pack()?);
     }
     Ok(words)
@@ -146,6 +159,11 @@ fn registers(used: u32) -> ShaderRegisterAllocation {
 
 fn rgba(format: Format) -> PixelFormat {
     PixelFormat { format, order: RgbComponentOrder::Rgba, srgb: false }
+}
+
+/// For formats without all four channels: Mesa reads missing colours as 0, and a missing alpha as 1.
+fn missing_channels(format: Format) -> PixelFormat {
+    PixelFormat { order: RgbComponentOrder::Rgb1, ..rgba(format) }
 }
 
 fn vertex_preload(registers: &[u32], uniform_count: u32) -> Result<Preload> {
@@ -246,7 +264,7 @@ mod tests {
 
     #[test]
     fn the_triangles_fragment_state_is_followed_by_opaque_blending() {
-        let state = fragment_state(&triangle(), Blending::Opaque, 0x7_0000_2000).unwrap();
+        let state = fragment_state(&triangle(), Blending::Opaque, None, 0x7_0000_2000).unwrap();
         assert_eq!(state[..4], [0x2000, 7, 0, 1 << 16]);
         let weak_early = 2;
         let properties =
@@ -263,7 +281,8 @@ mod tests {
 
     #[test]
     fn premultiplied_blending_reads_the_target_and_never_hides_whats_behind() {
-        let state = fragment_state(&triangle(), Blending::Premultiplied, 0x7_0000_2000).unwrap();
+        let state = fragment_state(&triangle(), Blending::Premultiplied, None, 0x7_0000_2000)
+            .unwrap();
         let allow_forward_pixel_to_kill = 1 << 19;
         assert_eq!(state[4] & allow_forward_pixel_to_kill, 0);
 

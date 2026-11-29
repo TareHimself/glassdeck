@@ -1,6 +1,10 @@
 //! Runs glassdeck-mali's checks on the keyboard, off-screen, and prints what happened.
 
 #[cfg(target_os = "linux")]
+mod painter;
+#[cfg(target_os = "linux")]
+mod textures;
+#[cfg(target_os = "linux")]
 mod triangles;
 
 #[cfg(target_os = "linux")]
@@ -23,7 +27,7 @@ mod checks {
     use glassdeck_mali::job::{self, Job};
     use glassdeck_mali::{Frame, GpuPtr, Kbase, Memory, Work};
 
-    use crate::triangles;
+    use crate::{textures, triangles};
 
     pub const EVENT_WAIT: Duration = Duration::from_secs(10);
 
@@ -61,7 +65,8 @@ mod checks {
         println!("step 2, first job: PASS");
         off_screen_clears(&gpu).context("step 3, off-screen clear")?;
         fenced_clear(&gpu).context("step 4, fence")?;
-        triangles::run(&gpu).context("milestone 3")?;
+        triangles::run(&gpu).context("drawing triangles")?;
+        textures::run(&gpu).context("drawing textures")?;
         Ok(())
     }
 

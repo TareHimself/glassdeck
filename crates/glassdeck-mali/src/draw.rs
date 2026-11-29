@@ -6,6 +6,7 @@ use crate::framebuffer::Area;
 use crate::pipeline::{FragmentState, GENERAL_BUFFER, POSITION_BUFFER, VertexState};
 use crate::program::Program;
 use crate::ptr::GpuPtr;
+use crate::texture::Tables;
 use crate::tiler;
 use crate::v7::{
     AttributeBuffer, Draw, DrawMode, IndexedVertexJob, Invocation, JobHeader, JobType,
@@ -34,6 +35,8 @@ pub struct Triangles {
     pub viewport: GpuPtr<[u32; Viewport::SIZE / 4]>,
     pub thread_storage: GpuPtr<[u32; LocalStorage::SIZE / 4]>,
     pub tiler: GpuPtr<tiler::Context>,
+    /// The ones `fragment_state` was made for
+    pub tables: Option<Tables>,
 }
 
 /// A one-job chain that shades and bins `triangles`.
@@ -80,6 +83,8 @@ pub fn job(program: &Program, triangles: &Triangles) -> Result<DrawJob> {
             varyings: triangles.fragment_varyings.address(),
             position: triangles.positions.address(),
             viewport: triangles.viewport.address(),
+            textures: triangles.tables.map_or(0, |tables| tables.textures.address()),
+            samplers: triangles.tables.map_or(0, |tables| tables.samplers.address()),
             ..shared
         },
         vertex_draw: Draw {
@@ -149,6 +154,7 @@ mod tests {
             viewport: GpuPtr::new(0x8000),
             thread_storage: GpuPtr::new(0x9000),
             tiler: GpuPtr::new(0xa000),
+            tables: None,
         }
     }
 

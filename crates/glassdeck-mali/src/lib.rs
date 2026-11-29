@@ -8,6 +8,7 @@ pub mod pipeline;
 pub mod program;
 pub mod props;
 mod ptr;
+pub mod texture;
 pub mod tiler;
 pub mod v7;
 

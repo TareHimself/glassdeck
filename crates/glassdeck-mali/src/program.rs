@@ -55,8 +55,8 @@ pub struct Fragment {
     pub work_registers: u32,
     pub preload: Vec<u32>,
     pub push_uniforms: u32,
-    textures: TableUse,
-    samplers: TableUse,
+    pub textures: TableUse,
+    pub samplers: TableUse,
     tls_bytes: u32,
     pub contains_barrier: bool,
     pub varyings: Vec<Option<Varying>>,
@@ -64,7 +64,8 @@ pub struct Fragment {
     pub can_discard: bool,
     pub can_forward_kill: bool,
     pub early_fragment_tests: bool,
-    flat_shading: bool,
+    /// It reads flat varyings, which come from each triangle's first vertex.
+    pub flat_shading: bool,
     pub wait_6: bool,
     pub wait_7: bool,
     pub messages: [Option<Message>; 2],
@@ -72,9 +73,11 @@ pub struct Fragment {
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct TableUse {
-    count: u32,
-    dynamic: bool,
+pub struct TableUse {
+    /// Entries its constant indices need
+    pub count: u32,
+    /// It also picks entries only known as it runs.
+    pub dynamic: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -116,19 +119,13 @@ impl Program {
             "a program's viewport isn't right after its root"
         );
         let no_table = TableUse { count: 0, dynamic: false };
-        for table in [
-            &info.vertex.textures,
-            &info.vertex.samplers,
-            &info.fragment.textures,
-            &info.fragment.samplers,
-        ] {
-            ensure!(*table == no_table, "programs can't use textures yet");
+        for table in [&info.vertex.textures, &info.vertex.samplers] {
+            ensure!(*table == no_table, "vertex shaders can't use textures yet");
         }
         ensure!(
             info.vertex.tls_bytes == 0 && info.fragment.tls_bytes == 0,
             "programs can't use a stack yet"
         );
-        ensure!(!info.fragment.flat_shading, "programs can't read flat varyings yet");
         Ok(Self {
             vertex_code: code(vertex_code, info.vertex.code_bytes).context("vertex code")?,
             fragment_code: code(fragment_code, info.fragment.code_bytes).context("fragment code")?,
@@ -195,7 +192,6 @@ pub(crate) mod tests {
             ("\"gpu_id\": 1946292224", "\"gpu_id\": 1"),
             ("\"viewport_offset\": 24", "\"viewport_offset\": 32"),
             ("\"tls_bytes\": 0", "\"tls_bytes\": 16"),
-            ("\"flat_shading\": false", "\"flat_shading\": true"),
             ("\"textures\": {\"count\": 0", "\"textures\": {\"count\": 1"),
             ("\"root_bytes\"", "\"unknown\": 1, \"root_bytes\""),
         ];

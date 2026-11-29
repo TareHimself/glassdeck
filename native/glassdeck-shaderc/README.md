@@ -1,6 +1,6 @@
 # glassdeck-shaderc
 
-Compiles our own fixed shaders to Mali-G52 r1 (Bifrost v7) machine code for `glassdeck-mali`, with Mesa 26.3.1's compiler. Developer-only: Mesa runs in Docker, and the output is committed. **`triangle` draws correctly on the keyboard. `textured` hasn't run on the GPU yet.**
+Compiles our own fixed shaders to Mali-G52 r1 (Bifrost v7) machine code for `glassdeck-mali`, with Mesa 26.3.1's compiler. Developer-only: Mesa runs in Docker, and the output is committed. **`triangle` and `textured` both draw correctly on the keyboard.**
 
 ```sh
 sh native/glassdeck-shaderc/run.sh          # shaders/*.slang -> compiled/
@@ -105,7 +105,7 @@ How sure we are of each part:
 - **[ours]**: our choice, made by this tool.
 - **[inferred]**: not shown by any of those.
 
-`glassdeck-mali` follows this to draw `triangle` on the keyboard, with every pixel checked. That doesn't test textures, or anything else `triangle` doesn't use.
+`glassdeck-mali` follows this to draw `triangle` and `textured` on the keyboard, with every pixel checked. That doesn't test anything those two don't use.
 
 ### Push uniforms
 
@@ -193,9 +193,9 @@ From `pan_shader_prepare_rsd()` **[Mesa]**:
 - PanVK also sets `Sample mask` from the pipeline (all ones means no mask) and `Shader depth range fixed` to true.
 - The fragment RSD is followed directly by one `Blend` descriptor per render target. Our shaders use the first, as `blend_descriptor_0` **[asm]**. Use fixed-function or opaque blending, with 4 components and `colour_type` as the register format. Blend shaders aren't supported: they'd need a return address, which the JSON doesn't have.
 
-### Still unknown
+### Texture indices
 
-The keyboard still has to show that texture indices from registers work, and so does the loop.
+On the keyboard, 960 neighbouring quads in one draw each picked one of three textures, with an index only known as the shader runs, and every pixel was right. They all used sampler 0, so picking different samplers hasn't been tested. Neither has leaving out the loop or the Mesa patch, so this doesn't show that the GPU needs them.
 
 ### Memory
 
