@@ -107,35 +107,6 @@ sh device/update-keyboard.sh
 
 It waits until the new build has been up for a minute, and says if the keyboard needs a restart too. If the update doesn't work, `cargo run -p glassdeck -- keyboard rollback` goes back to the last build that did. The first update from a build without an ID needs `--no-rollback`, so keep its `.ipk` and go back with `keyboard install`.
 
-## Crates
-
-| Crate | Side | What it is |
-|---|---|---|
-| [glassdeckd](crates/glassdeckd) | host | The host daemon. It owns the Link, runs sources and the host halves of the theme's background and widgets, and serves the local HTTP API and WebRTC stream previews. |
-| [glassdeck](crates/glassdeck) | host | The CLI. |
-| [glassdeck-api](crates/glassdeck-api) | host | The local API's shared request and response types. They derive `specta::Type` for the app's TypeScript bindings. |
-| [glassdeck-desktop](apps/desktop) | host | The desktop app (Tauri, React, CSS Modules). Owns the library, edits and previews packages, and pushes the active theme to glassdeckd. |
-| [glassdeck-capture](crates/glassdeck-capture) | host | Sources and Encoders: monitors, web pages, files, backgrounds. |
-| [glassdeck-convert](crates/glassdeck-convert) | host | Turns a video file or web page folder into a background `.deck`. |
-| [glassdeck-wallpaper-engine](crates/glassdeck-wallpaper-engine) | host | Imports Wallpaper Engine items from the local Steam workshop folder, and reads which wallpaper Wallpaper Engine shows. |
-| [glassdeck-stream](crates/glassdeck-stream) | host | Stream protocol v1: how another program attaches a named stream to glassdeckd. |
-| [glassdeck-wallpaper-engine-stream](crates/glassdeck-wallpaper-engine-stream) | host | Attaches `wallpaper-engine`: the wallpaper Wallpaper Engine shows, rendered by Wallpaper Engine and captured. |
-| [glassdeck-slang](crates/glassdeck-slang) | host | Slang compiler bindings and `glassdeck pack` for canvases. |
-| [glassdeck-luau-check](crates/glassdeck-luau-check) | host | Luau type checker bindings, for checking scripts when packing and in the app. |
-| [glassdeck-proto](crates/glassdeck-proto) | both | The Link wire protocol and the keyboard's compositor socket protocol. |
-| [glassdeck-package](crates/glassdeck-package) | both | The package formats: `.deck` to share, `.board` for the keyboard. |
-| [glassdeck-luau](crates/glassdeck-luau) | both | Shared Luau VM core: `bridge`, callbacks that wait, `json`, options, widget placement and resource handles. |
-| [glassdeck-messages](crates/glassdeck-messages) | both | Reads `bridge.luau`, packs its messages for the wire, and writes each half's Luau types. |
-| [glassdeck-layout](crates/glassdeck-layout) | both | Key and widget area geometry on the 1920x1080 panel. |
-| [glassdeck-gpu](crates/glassdeck-gpu) | keyboard | The canvas and image renderer process, and its core shared with the host previews. |
-| [murrine](crates/murrine) | keyboard | Murrine, our own driver for the Mali-G52, through kbase. `genxml/generate.py` generates its descriptors (`src/v7.rs`) from Mesa's XML. [murrine-test](crates/murrine-test) checks it on the keyboard. |
-| [glassdeck-widget](crates/glassdeck-widget) | keyboard, host | A widget's keyboard half: `keyboard.luau` in its own VM, drawn on the CPU. The receiver runs it on the keyboard; the desktop app runs it for the editor's preview. |
-| [glassdeck-host](crates/glassdeck-host) | host | A widget's or background's host half: `options.luau` and `host.luau` with the host-only `net`, `audio`, `media`, `live`, `image` and `system` APIs. glassdeckd runs it for the active theme; the desktop app runs it for the editor's preview. |
-| [glassdeck-receiver](crates/glassdeck-receiver) | keyboard | Decoder, Compositor and widget host. Also builds on Windows as a preview window. |
-| [glassdeck-scanner-proto](crates/glassdeck-scanner-proto) | key scanner, keyboard | `no_std`: the key scanner's serial-link framing and messages, as the stock firmware sends them. |
-| [glassdeck-scanner-dsp](crates/glassdeck-scanner-dsp) | key scanner | `no_std`: the key scanner's signal processing, from sensor readings to key decisions. |
-| [firmware](firmware) | key scanner | The key scanner's firmware (RP2040, its own Cargo workspace). See [firmware/README.md](firmware/README.md). |
-
 ## Build
 
 ### Host (Windows)
@@ -188,10 +159,11 @@ cargo test --workspace -- --ignored
 
 | Path | Contents |
 |---|---|
-| `crates/` | Rust crates, one workspace |
+| `crates/` | Rust crates, one workspace. Most have their own README |
 | `apps/desktop/` | The desktop app: `src-tauri/` is in the workspace, `src/` is its React frontend |
 | `native/` | C++ wrappers over Slang and Luau's Analysis library, and their silo recipes |
 | `device/` | Keyboard build scripts, `.ipk` packaging, and glassdeck-local-web |
+| `firmware/` | The key scanner's firmware, its own Cargo workspace |
 | `canvases/` | Canvas sources, each with a `manifest.json`. `gradient` is the built-in canvas |
 | `modules/` | Example widget sources, each with a `manifest.json` |
 

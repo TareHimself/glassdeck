@@ -34,6 +34,8 @@ const RESCAN: Duration = Duration::from_secs(1);
 pub enum HostCommand {
     /// A new active theme
     Theme(ActiveTheme),
+    /// The active theme's background was selected on the keyboard again
+    BackgroundSelected,
     /// What a keyboard script sent its host half
     Message(ScriptTarget, Sent),
     /// A `net` answer arrived for some host side
@@ -151,8 +153,9 @@ impl Host {
             match commands.recv_timeout(wake.saturating_duration_since(Instant::now())) {
                 Ok(HostCommand::Theme(theme)) => {
                     self.theme = theme;
-                    self.sync(Instant::now());
+                    self.background_selected(Instant::now());
                 }
+                Ok(HostCommand::BackgroundSelected) => self.background_selected(Instant::now()),
                 Ok(HostCommand::Message(from, sent)) => self.deliver(from, &sent),
                 Ok(HostCommand::Keyboard(connected)) => {
                     self.keyboard = connected;
@@ -244,6 +247,12 @@ impl Host {
         self.sync(Instant::now());
     }
 
+    /// Syncs first, so an updated background isn't sent what its old host side said.
+    fn background_selected(&mut self, now: Instant) {
+        self.sync(now);
+        self.uplink.resend_background();
+    }
+
     /// Brings the running host sides in line with the theme and the installed packages. Reports
     /// whether it could read the packages; if not, nothing changes.
     fn sync(&mut self, now: Instant) -> bool {
@@ -272,7 +281,7 @@ impl Host {
         let running_background = self.background.as_ref().map(|r| &r.entry);
         if let Some(change) = side_change(running_background, background.as_ref().map(|(e, _)| e)) {
             if matches!(change, Change::Start | Change::Stop) {
-                self.uplink.forget_background_messages();
+                self.uplink.forget_background();
             }
             let old = self.background.take();
             self.background = self.changed(ScriptTarget::Background, old, change, background, now);
@@ -444,6 +453,27 @@ mod tests {
             host.start_failed_again(now);
             assert_eq!(running(&host), [0, 1], "it starts again");
         }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn selecting_the_background_again_resends_what_its_host_side_sent_but_not_an_old_ones() {
+        let (mut host, folder) = host("selected", &[("works", WORKS)]);
+        let now = Instant::now();
+        assert!(host.sync(now));
+        let sent = Sent { message: 3, kind: glassdeck_proto::Kind::KeyboardState, payload: vec![2] };
+        host.uplink.put_background_data(vec![1]);
+        host.uplink.put_script_message(ScriptTarget::Background, sent);
+        assert_eq!(host.uplink.take_unsent_background(), (Some(vec![1]), vec![3]));
+        assert_eq!(host.uplink.take_unsent_background(), (None, vec![]), "it was all sent");
+
+        host.background_selected(now);
+        assert_eq!(host.uplink.take_unsent_background(), (Some(vec![1]), vec![3]));
+
+        host.background = host.widgets.remove(&0);
+        host.background_selected(now);
+        assert!(host.background.is_none(), "the theme's background has no host side");
+        assert_eq!(host.uplink.take_unsent_background(), (None, vec![]), "the old one's aren't sent again");
         fs::remove_dir_all(folder).unwrap();
     }
 

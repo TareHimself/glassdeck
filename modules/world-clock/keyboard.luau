@@ -10,10 +10,14 @@ bridge.on.cities(function(message)
 end)
 
 -- Redraws as each minute turns, not every second.
-local function redrawEachMinute()
-    script.redraw()
-    script.every(60 - os.time() % 60, redrawEachMinute)
-end
+local minute = os.time() // 60
+script.every(1, function()
+    local now = os.time() // 60
+    if now ~= minute then
+        minute = now
+        script.redraw()
+    end
+end)
 
 local function clock(offset: number?): string
     if offset == nil then
@@ -52,5 +56,3 @@ script.on.draw(function(ui: Ui)
         end
     end)
 end)
-
-redrawEachMinute()

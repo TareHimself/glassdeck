@@ -218,6 +218,9 @@ impl Api {
         if let Err(e) = self.sync_keyboard(active, &held) {
             eprintln!("error: bringing the keyboard up to date: {e:#}");
         }
+        if self.module_host.send(HostCommand::BackgroundSelected).is_err() {
+            eprintln!("error: the module host has stopped");
+        }
     }
 
     /// Uploads what the keyboard lacks for `active`, switches it over, then removes what it no longer
@@ -564,5 +567,7 @@ mod tests {
         assert_eq!(api.status().theme_problem, None);
         assert_eq!((api.last_theme(), theme::load(&api.theme_file).unwrap()), (starting(), starting()));
         assert!(matches!(commands.try_recv(), Ok(HostCommand::Theme(active)) if active == ActiveTheme::starting()));
+        api.keyboard_reported();
+        assert!(matches!(commands.try_recv(), Ok(HostCommand::BackgroundSelected)));
     }
 }

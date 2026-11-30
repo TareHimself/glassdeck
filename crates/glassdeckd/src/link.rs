@@ -141,6 +141,12 @@ impl Queues {
         self.unsent_script_states.retain(|(owner, _)| *owner != to);
         self.script_events.retain(|(owner, _, _)| *owner != to);
     }
+
+    fn forget_background(&mut self) {
+        self.background_data = None;
+        self.background_data_unsent = false;
+        self.forget_script(ScriptTarget::Background);
+    }
 }
 
 enum Outgoing {
@@ -248,9 +254,7 @@ impl Uplink {
             queues.control.push_back(Message::SelectBackground { name: name.clone() });
         }
         if queues.selected.as_ref() != Some(&name) {
-            queues.background_data = None;
-            queues.background_data_unsent = false;
-            queues.forget_script(ScriptTarget::Background);
+            queues.forget_background();
         }
         queues.selected = Some(name);
         self.changed.notify_all();
@@ -318,8 +322,27 @@ impl Uplink {
     }
 
     /// For a background whose host side stopped or restarted.
-    pub fn forget_background_messages(&self) {
-        self.lock().forget_script(ScriptTarget::Background);
+    pub fn forget_background(&self) {
+        self.lock().forget_background();
+    }
+
+    /// The keyboard forgets its background's data and states each time one is selected, even the same one.
+    pub fn resend_background(&self) {
+        let mut queues = self.lock();
+        queues.background_data_unsent = queues.background_data.is_some();
+        let states: Vec<_> = queues.script_states.keys().filter(|(to, _)| *to == ScriptTarget::Background).copied().collect();
+        queues.unsent_script_states.extend(states);
+        self.changed.notify_all();
+    }
+
+    /// Takes the background's unsent data, and the numbers of its unsent states.
+    #[cfg(test)]
+    pub fn take_unsent_background(&self) -> (Option<Vec<u8>>, Vec<u16>) {
+        let mut queues = self.lock();
+        let data = std::mem::take(&mut queues.background_data_unsent).then(|| queues.background_data.clone()).flatten();
+        let states = queues.unsent_script_states.iter().filter(|(to, _)| *to == ScriptTarget::Background).map(|(_, message)| *message).collect();
+        queues.unsent_script_states.retain(|(to, _)| *to != ScriptTarget::Background);
+        (data, states)
     }
 
     /// Queues one message of the running stream, waiting while the queue is full.

@@ -13,7 +13,7 @@ flowchart LR
 |---|---|
 | `Vm` | One instance's VM: `new`, `install_print`, `seal` (read-only globals), `load`, `call`, `run_due_timers`, `next_timer`, `used_memory` |
 | `standard` | The one list of Luau's own functions that scripts get, and types made from it. The rest are removed, and tests fail if Luau adds any. Long `string.find`, `string.split` and `table.sort` calls are replaced, because Luau's can't be stopped in time |
-| `Vm::every_function` | The `every(seconds, fn)` timer, for each host to expose |
+| `Vm::every_function` | The `every(seconds, fn)` timer, for each host to expose. A script can have up to 64, and each repeats until the script stops |
 | `CALL_LIMIT` | Any call into a script must return within 100 ms, or it is stopped. **A built-in or API call can't be stopped while it runs**, so each must be quick whatever it's given |
 | `encode` / `decode` | Plain Luau data to and from MessagePack, which the implicit host forwards options in. They, `json` and messages refuse a value over 4 MB, counting a table each time it's used |
 | `messages` | `bridge`: `ScriptMessages::install` gives a half `bridge.on.<msg>` and `<other half>.bridge.<msg>`, checks each value against its shape and packs it; `take_sent`, `deliver` |

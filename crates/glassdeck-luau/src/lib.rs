@@ -58,6 +58,9 @@ pub struct Vm {
     waiting: Option<Rc<waiting::Waiting>>,
 }
 
+/// Each script's, as timers never stop by themselves.
+const MAX_TIMERS: usize = 64;
+
 struct Timer {
     every: Duration,
     due: Instant,
@@ -114,9 +117,16 @@ impl Vm {
             if !(seconds.is_finite() && seconds > 0.0) {
                 return Err(mlua::Error::runtime(format!("every: interval must be a positive number of seconds, got {seconds}")));
             }
-            let every = Duration::from_secs_f64(seconds);
-            let callback = lua.create_registry_value(callback)?;
-            timers.borrow_mut().push(Timer { every, due: Instant::now() + every, callback });
+            let too_long = || mlua::Error::runtime(format!("every: {seconds} seconds is too long"));
+            let every = Duration::try_from_secs_f64(seconds).map_err(|_| too_long())?;
+            let due = Instant::now().checked_add(every).ok_or_else(too_long)?;
+            let mut timers = timers.borrow_mut();
+            if timers.len() >= MAX_TIMERS {
+                return Err(mlua::Error::runtime(format!(
+                    "every: a script can have up to {MAX_TIMERS} timers. Each one repeats until the script stops, so start it once"
+                )));
+            }
+            timers.push(Timer { every, due, callback: lua.create_registry_value(callback)? });
             Ok(())
         });
         every.lua_context("creating every")
@@ -359,6 +369,31 @@ mod tests {
         vm.run_due_timers(start + Duration::from_secs(1)).unwrap();
         assert_eq!(vm.call::<f64>(&count, ()).unwrap(), 1.0);
         assert!(vm.next_timer().unwrap() >= start + Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_script_can_only_have_so_many_timers() {
+        let vm = sealed();
+        vm.load::<()>(&format!("for _ = 1, {MAX_TIMERS} do every(1, function() end) end"), "t").unwrap();
+        let error = vm.load::<()>("every(1, function() end)", "t").unwrap_err();
+        assert!(format!("{error:#}").contains("up to 64 timers"), "{error:#}");
+    }
+
+    #[test]
+    fn a_timer_that_starts_itself_again_is_stopped() {
+        let vm = sealed();
+        vm.load::<()>("local function again() every(1, again) end; again()", "t").unwrap();
+        let start = Instant::now();
+        let failed = (1..20).find_map(|n| vm.run_due_timers(start + Duration::from_secs(n * 5)).err());
+        assert!(format!("{:#}", failed.unwrap()).contains("up to 64 timers"));
+    }
+
+    #[test]
+    fn a_timers_interval_has_to_fit() {
+        let vm = sealed();
+        for seconds in ["1e30", "0", "-1", "0/0", "math.huge"] {
+            assert!(vm.load::<()>(&format!("every({seconds}, function() end)"), "t").is_err(), "{seconds}");
+        }
     }
 
     #[test]
