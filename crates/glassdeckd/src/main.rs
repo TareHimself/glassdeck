@@ -4,6 +4,7 @@
 
 mod active;
 mod attached;
+mod blocked;
 mod api;
 mod config;
 mod error;
@@ -27,6 +28,8 @@ use std::thread;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
+use blocked::BlockedPackages;
+use glassdeck_package::Blocked;
 use active::ActivePackages;
 use api::Api;
 use config::{KeyboardAddress, Paths};
@@ -146,6 +149,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let (module_host, module_host_inbox) = mpsc::channel();
     let heard = module_host.clone();
     let keyboard_news = module_host.clone();
+    let keyboard_blocked = module_host.clone();
     let uplink = Arc::new(Uplink::new(
         move |connection| {
             if connection == KeyboardLink::Connected {
@@ -160,7 +164,16 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
         move |from, sent| {
             let _ = heard.send(module_host::HostCommand::Message(from, sent));
         },
+        move |packages| {
+            let _ = keyboard_blocked.send(module_host::HostCommand::Blocked(packages));
+        },
     ));
+    let (tell_keyboard, tell_clients) = (Arc::clone(&uplink), published.clone());
+    let blocked = Arc::new(BlockedPackages::open(paths.blocked.clone(), move |all| {
+        tell_keyboard.set_blocked(all.iter().map(Blocked::to_wire).collect());
+        let _ = tell_clients.send(Event::Blocked { packages: all.iter().map(blocked::to_api).collect() });
+    }));
+    uplink.set_blocked(blocked.all().iter().map(Blocked::to_wire).collect());
     let stream_changed = published.clone();
     let status = Arc::new(StatusBoard::new(move |status| {
         let _ = stream_changed.send(Event::Stream { status: status.clone() });
@@ -185,7 +198,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let held = ActivePackages::open(paths.active.clone())?;
     let current = theme::Current::restored(theme::load(&paths.theme)?, &theme::packages(&paths.active)?, &held);
     let running = current.active().cloned().unwrap_or_else(theme::ActiveTheme::starting);
-    module_host::start(paths.active.clone(), running, Arc::clone(&uplink), glassdeck_host::start_media()?, module_host.clone(), module_host_inbox)?;
+    module_host::start(paths.active.clone(), running, Arc::clone(&uplink), Arc::clone(&blocked), glassdeck_host::start_media()?, module_host.clone(), module_host_inbox)?;
     let api = Arc::new(Api {
         token,
         runner,
@@ -197,6 +210,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
         theme_problem: Mutex::new(current.problem().map(str::to_owned)),
         theme: Mutex::new(current),
         module_host,
+        blocked,
         events: published,
         feeds,
         whep: Arc::default(),

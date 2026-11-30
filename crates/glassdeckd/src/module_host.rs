@@ -4,7 +4,7 @@
 //! options but no `host.luau` gets an implicit one that forwards them as they are. Picks up new themes
 //! and package installs while running, and restarts only what changed, and what failed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -17,12 +17,14 @@ use anyhow::Result;
 use glassdeck_luau::messages::Sent;
 use glassdeck_luau::options::read_values;
 use glassdeck_luau::PackageResources;
-use glassdeck_package::{Deck, QualifiedId};
+use glassdeck_luau::is_crash;
+use glassdeck_package::{API, Blocked, Deck, QualifiedId, Unpromised};
 use glassdeck_api::KeyboardLink;
-use glassdeck_proto::ScriptTarget;
+use glassdeck_proto::{BlockedPackage, ScriptTarget};
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 
 use glassdeck_host::{HostSide, Services, SharedNowPlaying, Sources, Wake};
+use crate::blocked::BlockedPackages;
 use crate::link::Uplink;
 use crate::restarts::Restarts;
 use crate::theme::{self, ActiveTheme, Chosen};
@@ -38,6 +40,8 @@ pub enum HostCommand {
     BackgroundSelected,
     /// What a keyboard script sent its host half
     Message(ScriptTarget, Sent),
+    /// What the keyboard has blocked
+    Blocked(Vec<BlockedPackage>),
     /// A `net` answer arrived for some host side
     Answered,
     /// The keyboard came or went, for every host side's `script.on.keyboard`
@@ -54,6 +58,7 @@ pub fn start(
     packages: PathBuf,
     theme: ActiveTheme,
     uplink: Arc<Uplink>,
+    blocked: Arc<BlockedPackages>,
     now_playing: SharedNowPlaying,
     commands: Sender<HostCommand>,
     inbox: Receiver<HostCommand>,
@@ -61,7 +66,7 @@ pub fn start(
     let wake: Wake = Arc::new(move || drop(commands.send(HostCommand::Answered)));
     thread::Builder::new()
         .name("module host".into())
-        .spawn(move || Host::new(packages, theme, uplink, now_playing, wake).run(&inbox))?;
+        .spawn(move || Host::new(packages, theme, uplink, blocked, now_playing, wake).run(&inbox))?;
     Ok(())
 }
 
@@ -69,6 +74,9 @@ struct Host {
     packages: PathBuf,
     theme: ActiveTheme,
     uplink: Arc<Uplink>,
+    blocked: Arc<BlockedPackages>,
+    /// Something was blocked since the last sync, so every copy of it has to stop.
+    newly_blocked: bool,
     services: Services,
     wake: Wake,
     background: Option<Running>,
@@ -84,6 +92,15 @@ struct Host {
 struct Running {
     entry: SideEntry,
     side: HostSide,
+    /// Set if a crash blocks its package
+    unpromised: Option<Unpromised>,
+}
+
+/// What's wanted in one place in the theme.
+struct Wanted {
+    entry: SideEntry,
+    package: Rc<Deck>,
+    unpromised: Option<Unpromised>,
 }
 
 /// What a host side runs from: its package as installed, and the user's chosen options.
@@ -132,9 +149,9 @@ fn widget_changes(running: &BTreeMap<u16, SideEntry>, wanted: &BTreeMap<u16, Sid
 
 
 impl Host {
-    fn new(packages: PathBuf, theme: ActiveTheme, uplink: Arc<Uplink>, now_playing: SharedNowPlaying, wake: Wake) -> Self {
+    fn new(packages: PathBuf, theme: ActiveTheme, uplink: Arc<Uplink>, blocked: Arc<BlockedPackages>, now_playing: SharedNowPlaying, wake: Wake) -> Self {
         let services = Services::new(now_playing);
-        Self { packages, theme, uplink, services, wake, background: None, widgets: BTreeMap::new(), keyboard: false, restarts: Restarts::default(), seen: None }
+        Self { packages, theme, uplink, blocked, newly_blocked: false, services, wake, background: None, widgets: BTreeMap::new(), keyboard: false, restarts: Restarts::default(), seen: None }
     }
 
     fn run(mut self, commands: &Receiver<HostCommand>) {
@@ -147,9 +164,12 @@ impl Host {
             }
             self.start_failed_again(now);
             self.run_each(now, |side| side.run_timers(now));
+            if std::mem::take(&mut self.newly_blocked) {
+                self.sync(now);
+            }
             self.flush();
             let sides = self.widgets.values().chain(&self.background).map(|r| &r.side);
-            let wake = sides.filter_map(HostSide::next_timer).chain(self.restarts.next_due()).min().map_or(next_scan, |at| at.min(next_scan));
+            let wake = sides.filter_map(HostSide::next_timer).chain(self.restarts.next_due()).chain(self.newly_blocked.then_some(now)).min().map_or(next_scan, |at| at.min(next_scan));
             match commands.recv_timeout(wake.saturating_duration_since(Instant::now())) {
                 Ok(HostCommand::Theme(theme)) => {
                     self.theme = theme;
@@ -157,6 +177,7 @@ impl Host {
                 }
                 Ok(HostCommand::BackgroundSelected) => self.background_selected(Instant::now()),
                 Ok(HostCommand::Message(from, sent)) => self.deliver(from, &sent),
+                Ok(HostCommand::Blocked(packages)) => self.blocked_on_keyboard(&packages),
                 Ok(HostCommand::Keyboard(connected)) => {
                     self.keyboard = connected;
                     self.run_each(Instant::now(), |side| side.set_keyboard(connected));
@@ -168,20 +189,58 @@ impl Host {
         }
     }
 
-    /// Runs `step` on every host side. One that fails is reported and stops, to start again later, and
-    /// the others keep running.
+    /// Runs `step` on every host side. One that fails stops, and the others keep running.
     fn run_each(&mut self, now: Instant, step: impl Fn(&HostSide) -> Result<()>) {
-        let restarts = &mut self.restarts;
-        let mut keeps_running = |target, side: &HostSide| match step(side) {
+        let mut failures = Vec::new();
+        let mut keeps_running = |target, running: &Running| match step(&running.side) {
             Ok(()) => true,
             Err(e) => {
-                eprintln!("error: {}: {e:#}; it stops and starts again soon, and the others keep running", side.label);
-                restarts.failed(target, now);
+                failures.push((target, running.side.label.clone(), running.unpromised.clone(), e));
                 false
             }
         };
-        self.widgets.retain(|&number, widget| keeps_running(ScriptTarget::Widget(number), &widget.side));
-        self.background.take_if(|background| !keeps_running(ScriptTarget::Background, &background.side));
+        self.widgets.retain(|&number, widget| keeps_running(ScriptTarget::Widget(number), widget));
+        self.background.take_if(|background| !keeps_running(ScriptTarget::Background, background));
+        for (target, label, unpromised, error) in failures {
+            self.failed(target, &label, unpromised.as_ref(), &error, now);
+        }
+    }
+
+    /// Something stopped, or couldn't start. It starts again later, unless that blocks it.
+    fn failed(&mut self, target: ScriptTarget, label: &str, unpromised: Option<&Unpromised>, error: &anyhow::Error, now: Instant) {
+        if self.block(unpromised, error) {
+            eprintln!("error: {label}: {error:#}; it isn't run any more");
+            self.restarts.forget(target);
+        } else {
+            eprintln!("error: {label}: {error:#}; it'll start again soon, and the others keep running");
+            self.restarts.failed(target, now);
+        }
+    }
+
+    /// Returns whether that error means its package is blocked.
+    fn block(&mut self, unpromised: Option<&Unpromised>, error: &anyhow::Error) -> bool {
+        let Some(package) = unpromised.filter(|_| is_crash(error)) else { return false };
+        self.newly_blocked |= self.blocked.crashed(package, &format!("{error:#}"));
+        true
+    }
+
+    /// Only counts for the exact packages held here, as the keyboard may remember older ones.
+    fn blocked_on_keyboard(&mut self, packages: &[BlockedPackage]) {
+        let held = match theme::installed(&self.packages) {
+            Ok(held) => held,
+            Err(e) => return eprintln!("error: what the keyboard has blocked: {e:#}"),
+        };
+        for wire in packages {
+            let matching = Blocked::from_wire(wire).and_then(|blocked| {
+                let held = held.get(&blocked.package).map(|held| held.package.unpromised()).transpose()?.flatten();
+                Ok(held.filter(|held| held.deck == blocked.deck && blocked.crashed_on == API))
+            });
+            match matching {
+                Ok(Some(package)) => self.newly_blocked |= self.blocked.crashed(&package, &wire.error),
+                Ok(None) => {}
+                Err(e) => eprintln!("error: {}, which the keyboard has blocked: {e:#}", wire.package),
+            }
+        }
     }
 
     /// Starts the failed host sides that are due.
@@ -201,15 +260,18 @@ impl Host {
         }
     }
 
-    /// A message from a keyboard script, to its host half; one that fails is reported, and the side keeps running.
-    fn deliver(&self, from: ScriptTarget, sent: &Sent) {
+    /// A message from a keyboard script, to its host half. If it fails, the side keeps running, unless
+    /// that blocks it.
+    fn deliver(&mut self, from: ScriptTarget, sent: &Sent) {
         let running = match from {
             ScriptTarget::Background => self.background.as_ref(),
             ScriptTarget::Widget(number) => self.widgets.get(&number),
         };
-        let Some(Running { side, .. }) = running else { return };
+        let Some(Running { side, unpromised, .. }) = running else { return };
         if let Err(e) = side.deliver_message(sent.message, &sent.payload) {
             eprintln!("error: {}: {e:#}", side.label);
+            let unpromised = unpromised.clone();
+            self.block(unpromised.as_ref(), &e);
         }
     }
 
@@ -256,30 +318,34 @@ impl Host {
     /// Brings the running host sides in line with the theme and the installed packages. Reports
     /// whether it could read the packages; if not, nothing changes.
     fn sync(&mut self, now: Instant) -> bool {
-        let mut installed = match theme::installed(&self.packages) {
-            Ok(installed) => installed,
+        let installed: HashMap<QualifiedId, (Rc<Deck>, SystemTime)> = match theme::installed(&self.packages) {
+            Ok(installed) => installed.into_iter().map(|(id, found)| (id, (Rc::new(found.package), found.modified))).collect(),
             Err(e) => {
                 eprintln!("error: module host: {e:#}");
                 return false;
             }
         };
-        let mut entry_of = |entry: &theme::Entry| -> Option<(SideEntry, Rc<Deck>)> {
-            let found = installed.get(&entry.package).filter(|i| i.package.runs_on_host())?;
-            let side = SideEntry { package: entry.package.clone(), modified: found.modified, options: entry.options.clone() };
-            let package = installed.remove(&entry.package).map(|i| Rc::new(i.package))?;
-            Some((side, package))
+        let blocked = Arc::clone(&self.blocked);
+        let wanted_for = |entry: &theme::Entry| -> Option<Wanted> {
+            let (package, modified) = installed.get(&entry.package).filter(|(package, _)| package.runs_on_host())?;
+            let unpromised = package.unpromised().inspect_err(|e| eprintln!("error: {}: {e:#}", entry.package)).ok()?;
+            if unpromised.as_ref().is_some_and(|package| blocked.is_blocked(package)) {
+                return None;
+            }
+            let side = SideEntry { package: entry.package.clone(), modified: *modified, options: entry.options.clone() };
+            Some(Wanted { entry: side, package: Rc::clone(package), unpromised })
         };
-        let background = entry_of(&self.theme.background);
-        let mut wanted: BTreeMap<u16, (SideEntry, Rc<Deck>)> = BTreeMap::new();
+        let background = wanted_for(&self.theme.background);
+        let mut wanted: BTreeMap<u16, Wanted> = BTreeMap::new();
         for (index, (_, entry)) in self.theme.widgets.iter().enumerate() {
             let number = u16::try_from(index).expect("themes hold at most u16::MAX widgets");
-            if let Some(found) = entry_of(entry) {
+            if let Some(found) = wanted_for(entry) {
                 wanted.insert(number, found);
             }
         }
 
         let running_background = self.background.as_ref().map(|r| &r.entry);
-        if let Some(change) = side_change(running_background, background.as_ref().map(|(e, _)| e)) {
+        if let Some(change) = side_change(running_background, background.as_ref().map(|wanted| &wanted.entry)) {
             if matches!(change, Change::Start | Change::Stop) {
                 self.uplink.forget_background();
             }
@@ -287,7 +353,7 @@ impl Host {
             self.background = self.changed(ScriptTarget::Background, old, change, background, now);
         }
         let running: BTreeMap<u16, SideEntry> = self.widgets.iter().map(|(&n, r)| (n, r.entry.clone())).collect();
-        let entries: BTreeMap<u16, SideEntry> = wanted.iter().map(|(&n, (e, _))| (n, e.clone())).collect();
+        let entries: BTreeMap<u16, SideEntry> = wanted.iter().map(|(&n, wanted)| (n, wanted.entry.clone())).collect();
         for (number, change) in widget_changes(&running, &entries) {
             let old = self.widgets.remove(&number);
             if matches!(change, Change::Start | Change::Stop) {
@@ -301,7 +367,7 @@ impl Host {
     }
 
     /// Carries out one change, and returns what then runs in that place.
-    fn changed(&mut self, target: ScriptTarget, old: Option<Running>, change: Change, wanted: Option<(SideEntry, Rc<Deck>)>, now: Instant) -> Option<Running> {
+    fn changed(&mut self, target: ScriptTarget, old: Option<Running>, change: Change, wanted: Option<Wanted>, now: Instant) -> Option<Running> {
         match change {
             Change::Stop => {
                 self.restarts.forget(target);
@@ -313,31 +379,32 @@ impl Host {
                     self.restarts.forget(target);
                 }
                 drop(old);
-                let (entry, package) = wanted.expect("a start has what it starts");
-                self.start_side(target, entry, &package, now)
+                self.start_side(target, wanted.expect("a start has what it starts"), now)
             }
             Change::Reapply(changed) => {
                 let mut running = old.expect("only running host sides are reapplied");
-                running.entry = wanted.expect("a reapply has its new options").0;
+                running.entry = wanted.expect("a reapply has its new options").entry;
                 let label = &running.side.label;
                 let chosen = read_values(label, running.side.first(), running.entry.options.iter());
                 if let Err(e) = running.side.apply_options(&chosen, Some(&changed)) {
                     eprintln!("error: {label}'s options: {e:#}");
+                    self.block(running.unpromised.as_ref(), &e);
                 }
                 Some(running)
             }
         }
     }
 
-    fn start_side(&mut self, target: ScriptTarget, entry: SideEntry, package: &Rc<Deck>, now: Instant) -> Option<Running> {
+    fn start_side(&mut self, target: ScriptTarget, wanted: Wanted, now: Instant) -> Option<Running> {
+        let Wanted { entry, package, unpromised } = wanted;
         let label = match target {
             ScriptTarget::Background => format!("background ({})", entry.package),
             ScriptTarget::Widget(number) => format!("widget {number} ({})", entry.package),
         };
         let started = (|| -> Result<Option<HostSide>> {
             let (resources, message_limit) = match target {
-                ScriptTarget::Background => (Some(PackageResources::of(package)), Some(MAX_SCRIPT_PAYLOAD_LEN)),
-                ScriptTarget::Widget(_) => (Some(PackageResources::of(package)), None),
+                ScriptTarget::Background => (Some(PackageResources::of(&package)), Some(MAX_SCRIPT_PAYLOAD_LEN)),
+                ScriptTarget::Widget(_) => (Some(PackageResources::of(&package)), None),
             };
             let sources = Sources {
                 label: label.clone(),
@@ -358,11 +425,10 @@ impl Host {
             Ok(side) => {
                 println!("Module host: started {label}");
                 self.restarts.started(target, now);
-                side.map(|side| Running { entry, side })
+                side.map(|side| Running { entry, side, unpromised })
             }
             Err(e) => {
-                eprintln!("error: {label}: {e:#}; it'll try to start again soon");
-                self.restarts.failed(target, now);
+                self.failed(target, &label, unpromised.as_ref(), &e, now);
                 None
             }
         }
@@ -404,6 +470,10 @@ mod tests {
 
     /// A host whose theme has widgets with these `host.luau`s, numbered as they are here
     fn host(name: &str, scripts: &[(&str, &str)]) -> (Host, PathBuf) {
+        host_for("0.2.0", name, scripts)
+    }
+
+    fn host_for(api: &str, name: &str, scripts: &[(&str, &str)]) -> (Host, PathBuf) {
         let folder = std::env::temp_dir().join(format!("glassdeckd-host-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         let packages = folder.join("packages");
@@ -411,7 +481,7 @@ mod tests {
         let widget = |&(id, script): &(&str, &str)| {
             let source = folder.join(id);
             fs::create_dir_all(&source).unwrap();
-            let deck = format!(r#"{{ "format": 1, "api": "0.2.0", "id": "local.user.{id}", "title": "Test", "version": "1.0.0", "type": "widget", "details": {{ "format": 1, "size": {{ "w": 64, "h": 32 }} }} }}"#);
+            let deck = format!(r#"{{ "format": 1, "api": "{api}", "id": "local.user.{id}", "title": "Test", "version": "1.0.0", "type": "widget", "details": {{ "format": 1, "size": {{ "w": 64, "h": 32 }} }} }}"#);
             fs::write(source.join("manifest.json"), deck).unwrap();
             fs::write(source.join("keyboard.luau"), "script.on.draw(function(ui) end)").unwrap();
             fs::write(source.join("host.luau"), script).unwrap();
@@ -424,8 +494,9 @@ mod tests {
             stream: None,
             widgets: scripts.iter().map(widget).collect(),
         };
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {});
-        (Host::new(packages, theme, Arc::new(uplink), SharedNowPlaying::default(), Arc::new(|| {})), folder)
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
+        let blocked = BlockedPackages::open(folder.join("blocked.json"), |_| {});
+        (Host::new(packages, theme, Arc::new(uplink), Arc::new(blocked), SharedNowPlaying::default(), Arc::new(|| {})), folder)
     }
 
     fn running(host: &Host) -> Vec<u16> {
@@ -474,6 +545,65 @@ mod tests {
         host.background_selected(now);
         assert!(host.background.is_none(), "the theme's background has no host side");
         assert_eq!(host.uplink.take_unsent_background(), (None, vec![]), "the old one's aren't sent again");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Both at the widget's place in the theme, and after it
+    fn with_a_copy(host: &mut Host) {
+        host.theme.widgets.push(host.theme.widgets[0].clone());
+    }
+
+    #[test]
+    fn every_copy_of_a_widget_has_a_host_side() {
+        let (mut host, folder) = host("copies", &[("works", WORKS)]);
+        with_a_copy(&mut host);
+        assert!(host.sync(Instant::now()));
+        assert_eq!(running(&host), [0, 1]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_older_package_runs_until_it_crashes_and_then_none_of_its_copies_do() {
+        let (mut host, folder) = host_for("0.1.0", "older", &[("fails", FAILS_LATER), ("works", WORKS)]);
+        with_a_copy(&mut host);
+        let now = Instant::now();
+        assert!(host.sync(now));
+        assert_eq!(running(&host), [0, 1, 2], "they're tried");
+        let first_only = host.widgets[&0].side.label.clone();
+        let later = now + Duration::from_secs(5);
+        host.run_each(later, |side| if side.label == first_only { side.run_timers(later) } else { Ok(()) });
+        assert_eq!((running(&host), host.newly_blocked), (vec![1, 2], true));
+        assert!(host.sync(later));
+        assert_eq!(running(&host), [1], "its copy stops, and the other package keeps running");
+        assert_eq!(host.restarts.next_due(), None, "it doesn't start again");
+        assert!(host.blocked.all()[0].error.contains("too slow"), "{:?}", host.blocked.all());
+
+        let reopened = BlockedPackages::open(folder.join("blocked.json"), |_| {});
+        assert_eq!(reopened.all(), host.blocked.all(), "it's still blocked after a restart");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_older_package_that_takes_too_long_isnt_blocked() {
+        let (mut host, folder) = host_for("0.1.0", "slow", &[("slow", "while true do end")]);
+        assert!(host.sync(Instant::now()));
+        assert!(host.blocked.all().is_empty() && host.restarts.next_due().is_some(), "it's tried again later");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_crash_on_the_keyboard_only_blocks_the_package_held_here() {
+        let (mut host, folder) = host_for("0.1.0", "keyboard", &[("works", WORKS)]);
+        assert!(host.sync(Instant::now()));
+        let crashed = host.widgets[&0].unpromised.clone().unwrap().crashed("keyboard.luau broke").to_wire();
+        let edited = BlockedPackage { deck: "another".into(), ..crashed.clone() };
+        let other_api = BlockedPackage { crashed_on: "0.1.9".into(), ..crashed.clone() };
+        host.blocked_on_keyboard(&[edited, other_api]);
+        assert!(host.blocked.all().is_empty() && !host.newly_blocked);
+        host.blocked_on_keyboard(&[crashed]);
+        assert_eq!((host.blocked.all()[0].error.as_str(), host.newly_blocked), ("keyboard.luau broke", true));
+        assert!(host.sync(Instant::now()));
+        assert!(running(&host).is_empty());
         fs::remove_dir_all(folder).unwrap();
     }
 

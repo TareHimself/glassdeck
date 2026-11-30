@@ -274,6 +274,9 @@ fn status() -> Result<()> {
     };
     println!("Keyboard {}: {connection}", status.link.keyboard);
     theme::show_background()?;
+    for blocked in &status.blocked {
+        println!("Blocked: {}, made for API {}, crashed on {}: {}", blocked.package, blocked.made_for, blocked.crashed_on, blocked.error);
+    }
     if let Some(problem) = &status.theme_problem {
         println!("Not shown: its saved packages can't be used. Apply it again from the app. {problem}");
     }

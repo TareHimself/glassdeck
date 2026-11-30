@@ -603,7 +603,7 @@ mod tests {
         let frame = |seq, keyframe| Message::Frame(glassdeck_proto::Frame { stream_id: 1, seq, time_us: 0, keyframe, payload: vec![] });
         let (done, finished) = std::sync::mpsc::channel();
         thread::spawn(move || {
-            let uplink = Uplink::new(|_| {}, || {}, |_, _| {});
+            let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
             uplink.connect_for_test();
             let mut link = LinkFeed { uplink: &uplink, pace: Pace::KeepingUp };
             for seq in 0..100 {

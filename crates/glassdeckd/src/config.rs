@@ -55,6 +55,8 @@ pub struct Paths {
     pub theme: PathBuf,
     /// Copies of the active theme's packages; the app keeps the library
     pub active: PathBuf,
+    /// The packages that aren't run any more
+    pub blocked: PathBuf,
     pub api: PathBuf,
     pub log: PathBuf,
 }
@@ -67,6 +69,7 @@ impl Paths {
             config: roaming.join("config.json"),
             theme: roaming.join("theme.json"),
             active: glassdeck_api::active_packages()?,
+            blocked: glassdeck_api::active_packages()?.with_file_name("blocked.json"),
             api: glassdeck_api::api_file()?,
             log: local.join("logs").join("glassdeckd.log"),
         })

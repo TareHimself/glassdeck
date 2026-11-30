@@ -17,7 +17,7 @@ use anyhow::{Context, Result, anyhow};
 use glassdeck_api::KeyboardLink;
 use glassdeck_capture::link::{IncompatibleReceiver, Link};
 use glassdeck_luau::messages::Sent;
-use glassdeck_proto::{FileTarget, Kind, Message, Mode, PutFile, ScriptTarget, StreamInfo, VERSION, WidgetSlot};
+use glassdeck_proto::{BlockedPackage, FileTarget, Kind, Message, Mode, PutFile, ScriptTarget, StreamInfo, VERSION, WidgetSlot};
 
 /// Realistic USB 2.0 bulk throughput, what the TCP stand-in is throttled to by default.
 pub const USB2_PRACTICAL_BYTES_PER_SEC: u64 = 35_000_000;
@@ -102,6 +102,8 @@ pub struct Uplink {
     on_inventory: Box<dyn Fn() + Send + Sync>,
     /// Told of each message a keyboard script sent its host half
     on_script_message: Box<dyn Fn(ScriptTarget, Sent) + Send + Sync>,
+    /// Told what the keyboard has blocked, on connect and when that changes
+    on_blocked: Box<dyn Fn(Vec<BlockedPackage>) + Send + Sync>,
 }
 
 #[derive(Default)]
@@ -115,6 +117,8 @@ struct Queues {
     /// Each widget's latest live resources by name, kept like `latest` for a reconnect. Empty means removed.
     resources: BTreeMap<(u16, String), Vec<u8>>,
     unsent_resources: BTreeSet<(u16, String)>,
+    /// The blocked packages, kept like `selected` for a reconnect
+    blocked: Vec<BlockedPackage>,
     selected: Option<String>,
     /// The widget layout, kept like `selected` for a reconnect
     widgets: Option<Vec<WidgetSlot>>,
@@ -206,6 +210,7 @@ impl Uplink {
         on_change: impl Fn(KeyboardLink) + Send + Sync + 'static,
         on_inventory: impl Fn() + Send + Sync + 'static,
         on_script_message: impl Fn(ScriptTarget, Sent) + Send + Sync + 'static,
+        on_blocked: impl Fn(Vec<BlockedPackage>) + Send + Sync + 'static,
     ) -> Self {
         Self {
             queues: Mutex::new(Queues::default()),
@@ -213,6 +218,7 @@ impl Uplink {
             on_change: Box::new(on_change),
             on_inventory: Box::new(on_inventory),
             on_script_message: Box::new(on_script_message),
+            on_blocked: Box::new(on_blocked),
         }
     }
 
@@ -256,6 +262,17 @@ impl Uplink {
         drop(queues);
         (self.on_change)(link);
         true
+    }
+
+    /// The packages the keyboard doesn't run; sent now if connected, and on every reconnect before
+    /// anything that could run one.
+    pub fn set_blocked(&self, packages: Vec<BlockedPackage>) {
+        let mut queues = self.lock();
+        if queues.connected() {
+            queues.control.push_back(Message::Blocked { packages: packages.clone() });
+        }
+        queues.blocked = packages;
+        self.changed.notify_all();
     }
 
     pub fn select_background(&self, name: String) {
@@ -435,6 +452,9 @@ impl Uplink {
             (self.on_inventory)();
             return;
         }
+        if let Message::Blocked { packages } = message {
+            return (self.on_blocked)(packages);
+        }
         if let Message::ScriptMessage { to, kind, message, payload } = message {
             return match kind {
                 Kind::HostEvent => (self.on_script_message)(to, Sent { message, kind, payload }),
@@ -528,6 +548,10 @@ impl Uplink {
                 queues.unsent_script_states = queues.script_states.keys().copied().collect();
                 queues.background_data_unsent = queues.background_data.is_some();
                 queues.control.push_back(host_time_now());
+                if !queues.blocked.is_empty() {
+                    let packages = queues.blocked.clone();
+                    queues.control.push_back(Message::Blocked { packages });
+                }
                 if let Some(name) = queues.selected.clone() {
                     queues.control.push_back(Message::SelectBackground { name });
                 }
@@ -686,7 +710,7 @@ mod tests {
 
     #[test]
     fn widgets_wait_behind_the_stream_and_control_goes_first() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         uplink.apply(Resend);
         uplink.put_module_data(0, vec![1]);
         uplink.push_stream(Message::StreamEnd { stream_id: 7 }).unwrap();
@@ -701,7 +725,7 @@ mod tests {
     fn files_go_after_widgets_and_fail_when_the_link_drops() {
         let path = std::env::temp_dir().join(format!("glassdeckd-upload-{}", std::process::id()));
         std::fs::write(&path, [7u8; 10]).unwrap();
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         assert!(uplink.put_file(FileTarget::Package("a.b.board".into()), &path).is_err());
         reconnect(&uplink);
         let first = uplink.put_file(FileTarget::Package("a.b.board".into()), &path).unwrap();
@@ -721,7 +745,7 @@ mod tests {
 
     #[test]
     fn resources_go_after_widget_data_latest_wins_and_come_back_after_a_reconnect() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         reconnect(&uplink);
         uplink.put_module_resource(2, "cover".into(), vec![1]);
         uplink.put_module_resource(2, "cover".into(), vec![2]);
@@ -748,7 +772,7 @@ mod tests {
 
     #[test]
     fn script_states_keep_their_latest_and_come_back_but_events_go_once() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         let state = |payload| Sent { message: 0, kind: Kind::KeyboardState, payload };
         let event = |payload| Sent { message: 1, kind: Kind::KeyboardEvent, payload };
         uplink.put_script_message(ScriptTarget::Widget(1), event(vec![9]));
@@ -773,15 +797,31 @@ mod tests {
     #[test]
     fn what_the_keyboard_scripts_send_goes_to_the_module_host() {
         let (heard, hear) = mpsc::channel();
-        let uplink = Uplink::new(|_| {}, || {}, move |from, sent| heard.send((from, sent)).unwrap());
+        let uplink = Uplink::new(|_| {}, || {}, move |from, sent| heard.send((from, sent)).unwrap(), |_| {});
         uplink.answered(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: Kind::HostEvent, message: 4, payload: vec![7] });
         uplink.answered(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: Kind::KeyboardEvent, message: 5, payload: vec![] });
         assert_eq!(hear.try_iter().collect::<Vec<_>>(), vec![(ScriptTarget::Widget(2), Sent { message: 4, kind: Kind::HostEvent, payload: vec![7] })]);
     }
 
     #[test]
+    fn the_keyboard_hears_whats_blocked_before_anything_that_could_run_it() {
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
+        let text = String::new;
+        let blocked = vec![BlockedPackage { package: "widget.a.b.c".into(), deck: text(), made_for: text(), crashed_on: text(), error: text() }];
+        uplink.select_background("a.b".into());
+        uplink.set_widgets(Vec::new());
+        uplink.set_blocked(blocked.clone());
+        reconnect(&uplink);
+        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::Blocked { packages }) if packages == blocked));
+        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::SelectBackground { .. })));
+        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::SetWidgets { .. })));
+        uplink.set_blocked(Vec::new());
+        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::Blocked { .. })));
+    }
+
+    #[test]
     fn a_widgets_newest_value_replaces_its_unsent_one() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         uplink.apply(Resend);
         uplink.put_module_data(3, vec![1]);
         uplink.put_module_data(3, vec![2]);
@@ -791,7 +831,7 @@ mod tests {
 
     #[test]
     fn reconnecting_resends_every_widget_and_the_selection() {
-        let uplink = Uplink::new(|_| {}, || {}, |_, _| {});
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         uplink.select_background("a.b".into());
         uplink.put_module_data(1, vec![9]);
         uplink.apply(Resend);

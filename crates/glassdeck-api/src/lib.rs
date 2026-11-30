@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use specta::Type;
 
-pub const API_FORMAT_VERSION: u32 = 6;
+pub const API_FORMAT_VERSION: u32 = 7;
 pub const THEME_FORMAT_VERSION: u32 = 1;
 
 fn local_folder() -> Result<PathBuf> {
@@ -100,6 +100,19 @@ pub struct Status {
     pub stream: StreamStatus,
     /// Why the theme kept from last time can't be shown. Until one is pushed, the keyboard is left as it is.
     pub theme_problem: Option<String>,
+    pub blocked: Vec<BlockedPackage>,
+}
+
+/// A package that isn't run any more. It was made for an older API, with no promise that it would work
+/// on this one, and crashed. A change to it, or to the API, means it's tried again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct BlockedPackage {
+    pub package: String,
+    /// The digest of the `.deck` that crashed
+    pub deck: String,
+    pub made_for: String,
+    pub crashed_on: String,
+    pub error: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -353,6 +366,8 @@ pub enum Event {
     Theme { theme: Theme },
     /// A program attached or detached a stream
     Streams { streams: Streams },
+    /// Every blocked package, whenever another one is
+    Blocked { packages: Vec<BlockedPackage> },
 }
 
 #[cfg(test)]

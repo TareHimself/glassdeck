@@ -26,6 +26,7 @@ use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::active::ActivePackages;
+use crate::blocked::{self, BlockedPackages};
 use crate::error::{Failure, answer, conflict};
 use crate::link::Uplink;
 use crate::module_host::HostCommand;
@@ -63,6 +64,7 @@ pub struct Api {
     /// `theme`'s problem, for the status, which can't wait for a theme to be applied
     pub theme_problem: Mutex<Option<String>>,
     pub module_host: Sender<HostCommand>,
+    pub blocked: Arc<BlockedPackages>,
     pub events: broadcast::Sender<Event>,
     pub feeds: Arc<crate::feeds::Feeds>,
     pub whep: Arc<crate::whep::Sessions>,
@@ -130,6 +132,7 @@ impl Api {
             link: LinkStatus { keyboard: self.keyboard.to_string(), connection: self.uplink.link() },
             stream: self.runner.status(),
             theme_problem: self.theme_problem.lock().expect("theme problem poisoned").clone(),
+            blocked: self.blocked.all().iter().map(blocked::to_api).collect(),
         }
     }
 
@@ -541,7 +544,7 @@ mod tests {
         let active = ActivePackages::open(folder.join("active")).unwrap();
         let current = Current::restored(theme::load(&theme_file).unwrap(), &theme::packages(active.folder()).unwrap(), &active);
 
-        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}));
+        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}));
         let (events, inbox) = mpsc::channel();
         let (feeds, attachments) = (Feeds::new(String::new()), Attachments::new(String::new(), mpsc::channel().0));
         let status = Arc::new(StatusBoard::new(|_| {}));
@@ -558,6 +561,7 @@ mod tests {
             theme_problem: Mutex::new(current.problem().map(str::to_owned)),
             theme: Mutex::new(current),
             module_host,
+            blocked: Arc::new(BlockedPackages::open(folder.join("blocked.json"), |_| {})),
             events: broadcast::channel(EVENT_BACKLOG).0,
             feeds,
             whep: Arc::default(),
