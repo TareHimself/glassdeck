@@ -582,9 +582,15 @@ mod tests {
             let items = completion["result"]["items"].as_array().or_else(|| completion["result"].as_array()).cloned().unwrap_or_default();
             items.iter().filter_map(|i| i["label"].as_str().map(str::to_owned)).collect::<Vec<_>>()
         };
-        for (id, line, expected) in [(2, "script.", ["on", "every"].as_slice()), (3, "script.on.", &["draw", "resize", "unload", "options"])] {
+        for (id, line, expected) in [
+            (2, "script.", ["on", "every"].as_slice()),
+            (3, "script.on.", &["draw", "resize", "unload", "options"]),
+            (4, "string.", &["format", "split"]),
+            (5, "table.", &["insert", "sort"]),
+        ] {
             let labels = complete(id, id, line);
             assert!(expected.iter().all(|name| labels.iter().any(|label| label == name)), "after {line}: {labels:?}");
+            assert!(!labels.iter().any(|label| ["packsize", "foreach"].contains(&label.as_str())), "after {line}: {labels:?}");
         }
         sessions.stop(session).unwrap();
         assert_no_files(&temporary);

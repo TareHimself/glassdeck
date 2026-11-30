@@ -1,11 +1,16 @@
 //! What each of a package's scripts is typed by. The checks and the app's language servers share it.
 
 use std::path::Path;
+use std::sync::LazyLock;
 
 use anyhow::Result;
+use glassdeck_luau::standard::Standard;
 use glassdeck_luau_check::{LuauFile, definitions};
 use glassdeck_messages::{Half, Problem};
 use glassdeck_package::{BRIDGE_SCRIPT, HOST_SCRIPT, OPTIONS_SCRIPT, PackageType, ResourceKind, ResourceTree, folder_resources, read_script, resource_definitions};
+
+static STANDARD: LazyLock<String> = LazyLock::new(|| Standard::All.definitions());
+static REPEATABLE: LazyLock<String> = LazyLock::new(|| Standard::Repeatable.definitions());
 
 /// A background's: it has no files of its own.
 const NO_RESOURCES: &str = "export type KeyboardResources = {}\nexport type HostResources = {}\n";
@@ -98,9 +103,11 @@ impl ScriptTypes {
     /// In the order they have to load, as later ones use types from earlier ones.
     pub fn definitions(&self, script: Script) -> Vec<LuauFile<'_>> {
         let file = |name, text| LuauFile { name, text };
+        let standard = file("standard.d.luau", &STANDARD);
         let options = file("options.d.luau", self.options.as_str());
         match (script, &self.keyboard) {
             (Script::Keyboard, Keyboard::Widget) => vec![
+                standard,
                 options,
                 file("forwarded-options.d.luau", self.halves.forwarded_options),
                 file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
@@ -109,6 +116,7 @@ impl ScriptTypes {
                 file("keyboard.d.luau", definitions::KEYBOARD),
             ],
             (Script::Keyboard, Keyboard::Canvas { inputs }) => vec![
+                standard,
                 options,
                 file("forwarded-options.d.luau", self.halves.forwarded_options),
                 file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
@@ -116,13 +124,19 @@ impl ScriptTypes {
                 file("inputs.d.luau", inputs),
             ],
             (Script::Host, _) => vec![
+                standard,
                 options,
                 file("host-bridge.d.luau", &self.halves.host_messages),
                 file("common.d.luau", definitions::COMMON),
                 file("resources.d.luau", &self.resources),
                 file("host.d.luau", definitions::HOST),
             ],
-            (Script::Options, _) => vec![file("options-api.d.luau", definitions::OPTIONS_API), options, file("current.d.luau", definitions::CURRENT)],
+            (Script::Options, _) => vec![
+                file("standard.d.luau", &REPEATABLE),
+                file("options-api.d.luau", definitions::OPTIONS_API),
+                options,
+                file("current.d.luau", definitions::CURRENT),
+            ],
             (Script::Bridge, _) => vec![file("bridge-api.d.luau", glassdeck_messages::wrapper_definitions())],
         }
     }
@@ -197,6 +211,51 @@ mod tests {
         assert_eq!(problems(HalfTypes::of(None, options, None), "script.on.draw(function(ui) ui:text('hi') end)")[0], 0);
         assert_eq!(problems(HalfTypes::of(None, None, host), "script.on.frame(function(frame) local t: number = frame.time end)")[1], 0);
         assert!(problems(HalfTypes::of(None, options, None), "script.on.draw(function(ui) ui:nothing() end)")[0] > 0);
+    }
+
+    #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
+    fn scripts_are_typed_with_the_luau_they_get() {
+        let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
+        let types = ScriptTypes::untyped(PackageType::Widget, Path::new("no-such-folder")).unwrap();
+        let problems = |script: Script, line: &str| {
+            let text = format!("--!strict\n{line}\n");
+            luau.check(&types.definitions(script), LuauFile { name: "script.luau", text: &text }).unwrap()
+        };
+        let wrong = [
+            "coroutine.wrap(print)",
+            "local t = setmetatable({}, {})",
+            "buffer.create(4)",
+            "print(debug.traceback())",
+            "require('./x')",
+            "loadstring('')",
+            "print(string.pack('b', 1))",
+            "table.foreach({}, print)",
+            "print(os.difftime(1, 2))",
+            // Luau's own special checks
+            "print(string.format('%d', 'x'))",
+            "local a: string, b: string, c: string = string.match('a1', '(a)(%d)')",
+            "print(table.clone({ a = 1 }).b)",
+            "local list: { number } = {} table.insert(list, 'x')",
+        ];
+        let right = [
+            "local list: { number } = { 2, 1 } table.sort(list) table.clear(list) print(#list, table.concat({ 'a' }, ','))",
+            "local n: number = math.clamp(bit32.band(3, 1), 0, 1) + vector.magnitude(vector.one) print(n, utf8.len('a'))",
+            "local parts: { string } = ('a,b'):split(',') print(parts, string.find('ab', 'b', 1, true))",
+            "for key, value in pairs({ a = 1 }) do print(key, value, pcall(tostring, value)) end",
+        ];
+        for script in [Script::Keyboard, Script::Host, Script::Options] {
+            for line in wrong {
+                assert!(!problems(script, line).is_empty(), "{script:?}: {line}");
+            }
+            for line in right {
+                assert_eq!(problems(script, line), [""; 0], "{script:?}: {line}");
+            }
+        }
+        for line in ["print(os.time())", "print(math.random())"] {
+            assert_eq!(problems(Script::Host, line), [""; 0], "{line}");
+            assert!(!problems(Script::Options, line).is_empty(), "{line}");
+        }
     }
 
     #[test]

@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use glassdeck_messages::{Half, Kind, Messages, Shape, Value as Carried, decode, encode};
 use mlua::{Function, Lua, Table, Value, Vector};
 
-use crate::{LuaResultExt, Vm, strict};
+use crate::{CopyBudget, LuaResultExt, Vm, strict};
 
 /// A message on its way to the other half: its number in `bridge.luau`, how it travels, and its packed values.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,7 +91,7 @@ impl ScriptMessages {
             let name = message.name.clone();
             let sender = lua
                 .create_function(move |_, value: Value| {
-                    let carried = carried(&message.shape, &value, &message.name).map_err(mlua::Error::runtime)?;
+                    let carried = carried(&message.shape, &value, &message.name, &mut CopyBudget::new()).map_err(mlua::Error::runtime)?;
                     let payload = encode(&message.shape, &carried);
                     if let Some(limit) = limit
                         && payload.len() > limit
@@ -137,12 +137,13 @@ impl ScriptMessages {
 }
 
 /// `value` as `shape` describes, or what's wrong with it, at its place (`nowPlaying.title`).
-fn carried(shape: &Shape, value: &Value, at: &str) -> Result<Carried, String> {
+fn carried(shape: &Shape, value: &Value, at: &str, budget: &mut CopyBudget) -> Result<Carried, String> {
+    budget.spend(value).map_err(|e| format!("{at}: {e}"))?;
     let wrong = |expected: &str| format!("{at}: expected {expected}, got {}", value.type_name());
     match shape {
         Shape::Optional(inner) => match value {
             Value::Nil => Ok(Carried::Absent),
-            present => carried(inner, present, at),
+            present => carried(inner, present, at, budget),
         },
         Shape::Number => match value {
             Value::Number(n) => Ok(Carried::Number(*n)),
@@ -167,7 +168,7 @@ fn carried(shape: &Shape, value: &Value, at: &str) -> Result<Carried, String> {
             if items.len() != table.pairs::<Value, Value>().count() {
                 return Err(format!("{at}: a list has only numbered items, 1 up"));
             }
-            items.iter().enumerate().map(|(i, v)| carried(item, v, &format!("{at}[{}]", i + 1))).collect::<Result<_, _>>().map(Carried::List)
+            items.iter().enumerate().map(|(i, v)| carried(item, v, &format!("{at}[{}]", i + 1), budget)).collect::<Result<_, _>>().map(Carried::List)
         }
         Shape::Record(fields) => {
             let Value::Table(table) = value else { return Err(wrong("a table")) };
@@ -185,7 +186,7 @@ fn carried(shape: &Shape, value: &Value, at: &str) -> Result<Carried, String> {
                     if v == Value::Nil && !matches!(field, Shape::Optional(_)) {
                         return Err(format!("{at}.{name}: missing"));
                     }
-                    carried(field, &v, &format!("{at}.{name}"))
+                    carried(field, &v, &format!("{at}.{name}"), budget)
                 })
                 .collect::<Result<_, _>>()
                 .map(Carried::Record)

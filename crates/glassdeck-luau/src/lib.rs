@@ -8,6 +8,7 @@ pub mod json;
 pub mod messages;
 pub mod options;
 pub mod placement;
+pub mod standard;
 mod system;
 mod resource;
 pub mod waiting;
@@ -24,6 +25,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use standard::Standard;
 use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, RegistryKey, Value, VmState};
 
 /// Any single call into a script must return within this, or it is stopped with an error.
@@ -50,6 +52,8 @@ pub struct Vm {
     lua: Lua,
     deadline: Rc<Cell<Option<Instant>>>,
     timers: Rc<RefCell<Vec<Timer>>>,
+    /// Luau's `coroutine.yield`, for `allow_waiting`: scripts don't get it.
+    yield_function: Function,
     /// Set by `allow_waiting`: callbacks then run as coroutines that may wait.
     waiting: Option<Rc<waiting::Waiting>>,
 }
@@ -62,7 +66,13 @@ struct Timer {
 
 impl Vm {
     pub fn new() -> Result<Self> {
+        Self::with(Standard::All)
+    }
+
+    pub fn with(standard: Standard) -> Result<Self> {
         let lua = Lua::new();
+        let coroutine: mlua::Table = lua.globals().get("coroutine").lua_context("finding coroutine")?;
+        let yield_function = coroutine.get("yield").lua_context("finding coroutine.yield")?;
         lua.set_memory_limit(MEMORY_LIMIT).lua_context("limiting the script's memory")?;
         let deadline = Rc::new(Cell::new(None::<Instant>));
         let watched = Rc::clone(&deadline);
@@ -73,7 +83,9 @@ impl Vm {
             _ => Ok(VmState::Continue),
         });
         host_time::install(&lua).lua_context("putting os.time and os.date on the host's time")?;
-        Ok(Self { lua, deadline, timers: Rc::new(RefCell::new(Vec::new())), waiting: None })
+        standard::replace_slow(&lua)?;
+        standard.keep_only(&lua)?;
+        Ok(Self { yield_function, lua, deadline, timers: Rc::new(RefCell::new(Vec::new())), waiting: None })
     }
 
     pub fn lua(&self) -> &Lua {
@@ -171,11 +183,31 @@ impl<T> LuaResultExt<T> for mlua::Result<T> {
 const VECTOR_EXT: i8 = 1;
 /// Deep enough for any real data, shallow enough that a table holding itself fails fast.
 pub(crate) const MAX_DEPTH: usize = 32;
+/// The most one value may be when it's copied in or out of a script, such as to JSON or a message.
+pub(crate) const MAX_COPY_BYTES: usize = 4 * 1024 * 1024;
+/// About what a value takes, besides a string's bytes
+const VALUE_BYTES: usize = 32;
+
+/// How much more one copy may take. A script's memory limit doesn't limit it, as the copy isn't in the
+/// script's memory, and a table held in many places is copied for each.
+pub(crate) struct CopyBudget(usize);
+
+impl CopyBudget {
+    pub(crate) fn new() -> Self {
+        Self(MAX_COPY_BYTES)
+    }
+
+    pub(crate) fn spend(&mut self, value: &Value) -> Result<()> {
+        let bytes = VALUE_BYTES + if let Value::String(text) = value { text.as_bytes().len() } else { 0 };
+        self.0 = self.0.checked_sub(bytes).with_context(|| format!("it's more than {} MB, counting a table every time it's used", MAX_COPY_BYTES >> 20))?;
+        Ok(())
+    }
+}
 
 /// Plain data only: tables, numbers, strings, booleans and vectors. Functions and userdata are refused.
 /// A table whose keys are exactly 1 to n goes as an array, any other as a map.
 pub fn encode(value: Value) -> Result<Vec<u8>> {
-    let data = to_msgpack(&value, 0).map_err(|e| anyhow!("only plain data can be sent: {e:#}"))?;
+    let data = to_msgpack(&value, 0, &mut CopyBudget::new()).map_err(|e| anyhow!("only plain data can be sent: {e:#}"))?;
     let mut bytes = Vec::new();
     rmpv::encode::write_value(&mut bytes, &data)?;
     Ok(bytes)
@@ -187,8 +219,9 @@ pub fn decode(lua: &Lua, mut bytes: &[u8]) -> Result<Value> {
     from_msgpack(lua, &data)
 }
 
-fn to_msgpack(value: &Value, depth: usize) -> Result<rmpv::Value> {
+fn to_msgpack(value: &Value, depth: usize, budget: &mut CopyBudget) -> Result<rmpv::Value> {
     ensure!(depth < MAX_DEPTH, "tables nest deeper than {MAX_DEPTH}");
+    budget.spend(value)?;
     Ok(match value {
         Value::Nil => rmpv::Value::Nil,
         Value::Boolean(b) => rmpv::Value::Boolean(*b),
@@ -212,12 +245,12 @@ fn to_msgpack(value: &Value, depth: usize) -> Result<rmpv::Value> {
                 let mut items = vec![rmpv::Value::Nil; length];
                 for (key, value) in &pairs {
                     let Value::Integer(i) = key else { unreachable!("checked above") };
-                    items[*i as usize - 1] = to_msgpack(value, depth + 1)?;
+                    items[*i as usize - 1] = to_msgpack(value, depth + 1, budget)?;
                 }
                 rmpv::Value::Array(items)
             } else {
                 rmpv::Value::Map(
-                    pairs.iter().map(|(k, v)| Ok((to_msgpack(k, depth + 1)?, to_msgpack(v, depth + 1)?))).collect::<Result<_>>()?,
+                    pairs.iter().map(|(k, v)| Ok((to_msgpack(k, depth + 1, budget)?, to_msgpack(v, depth + 1, budget)?))).collect::<Result<_>>()?,
                 )
             }
         }

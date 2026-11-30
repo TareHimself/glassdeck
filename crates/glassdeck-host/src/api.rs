@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use anyhow::{Context, Result, ensure};
 use glassdeck_luau::{LiveName, LuaResultExt, MAX_LIVE_RESOURCE_BYTES};
-use image::ImageFormat;
+use image::{ImageFormat, ImageReader, Limits};
 use image::imageops::FilterType;
 use mlua::{Lua, Table, Value};
 
@@ -17,6 +17,8 @@ use crate::media::SharedNowPlaying;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// Larger than any widget can be, so a script asking for more has made a mistake.
 const MAX_FIT_SIDE: u32 = 2048;
+/// The most a picture may be before it's resized: a small file can hold a huge one.
+const MAX_PICTURE_SIDE: u32 = 4096;
 
 /// One widget's live resources not yet handed to the Link; the latest per name wins.
 pub type LiveOutbox = Rc<RefCell<BTreeMap<String, Vec<u8>>>>;
@@ -107,7 +109,11 @@ pub fn media_api(lua: &Lua, now_playing: &SharedNowPlaying) -> Result<Table> {
 
 fn resize(bytes: &[u8], w: u32, h: u32, how: Resize) -> Result<Vec<u8>> {
     ensure!((1..=MAX_FIT_SIDE).contains(&w) && (1..=MAX_FIT_SIDE).contains(&h), "{w}x{h} must be within 1..={MAX_FIT_SIDE} on each side");
-    let image = image::load_from_memory(bytes).context("decoding the image (PNG or JPEG)")?;
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().context("reading the image")?;
+    let mut limits = Limits::default();
+    (limits.max_image_width, limits.max_image_height) = (Some(MAX_PICTURE_SIDE), Some(MAX_PICTURE_SIDE));
+    reader.limits(limits);
+    let image = reader.decode().with_context(|| format!("decoding the image (PNG or JPEG, up to {MAX_PICTURE_SIDE} on each side)"))?;
     let fitted = match how {
         Resize::Fit => image.resize(w, h, FilterType::Triangle),
         Resize::Fill => image.resize_to_fill(w, h, FilterType::Triangle),
@@ -129,6 +135,8 @@ mod tests {
 
     #[test]
     fn fit_keeps_the_shape_within_the_box() {
+        assert!(resize(&png(MAX_PICTURE_SIDE, 1), 100, 100, Resize::Fit).is_ok());
+        assert!(resize(&png(MAX_PICTURE_SIDE + 1, 1), 100, 100, Resize::Fit).is_err());
         let fitted = image::load_from_memory(&resize(&png(400, 200), 100, 100, Resize::Fit).unwrap()).unwrap();
         assert_eq!((fitted.width(), fitted.height()), (100, 50));
         let filled = image::load_from_memory(&resize(&png(400, 200), 100, 100, Resize::Fill).unwrap()).unwrap();

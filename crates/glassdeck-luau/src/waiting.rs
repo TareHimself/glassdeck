@@ -16,10 +16,10 @@ pub type WaitId = u64;
 
 /// `wait(ids)` in Luau: records what the running callback waits on, then yields to the scheduler.
 const WAIT_GLUE: &str = r#"
-local park = ...
+local park, yield = ...
 return function(ids)
     park(ids)
-    return coroutine.yield()
+    return yield()
 end
 "#;
 
@@ -56,7 +56,7 @@ impl Waits {
         match &*self.0.running.borrow() {
             Some(running) if running.to_pointer() == current.to_pointer() => Ok(()),
             _ => Err(mlua::Error::runtime(format!(
-                "{what} waits, so it only works inside a callback the host runs (every, bridge.on, script.on.options), not at the top of the script or in a coroutine of its own"
+                "{what} waits, so it only works inside a callback the host runs (every, bridge.on, script.on.options), not at the top of the script"
             ))),
         }
     }
@@ -82,7 +82,7 @@ impl Vm {
                 Ok(())
             })
             .lua_context("creating wait")?;
-        let wait: Function = self.lua.load(WAIT_GLUE).set_name("wait").call(park).lua_context("creating wait")?;
+        let wait: Function = self.lua.load(WAIT_GLUE).set_name("wait").call((park, &self.yield_function)).lua_context("creating wait")?;
         self.waiting = Some(Rc::clone(&waiting));
         Ok((Waits(waiting), wait))
     }
@@ -174,21 +174,15 @@ mod tests {
     }
 
     #[test]
-    fn waiting_outside_a_callback_or_in_a_coroutine_of_its_own_is_an_error() {
+    fn waiting_outside_a_callback_is_an_error() {
         let (vm, _) = waiting_vm();
         let top = format!("{:#}", vm.load::<Value>("return slow()", "t").unwrap_err());
         assert!(top.contains("only works inside a callback"), "{top}");
-        vm.load::<()>("function own() coroutine.wrap(function() slow() end)() end", "t").unwrap();
-        let own = format!("{:#}", vm.run(&vm.lua().globals().get::<Function>("own").unwrap(), ()).unwrap_err());
-        assert!(own.contains("only works inside a callback"), "{own}");
     }
 
     #[test]
-    fn a_bare_yield_is_refused_and_late_answers_are_dropped() {
+    fn late_answers_are_dropped() {
         let (vm, waits) = waiting_vm();
-        vm.load::<()>("function bare() coroutine.yield() end", "t").unwrap();
-        let bare = format!("{:#}", vm.run(&vm.lua().globals().get::<Function>("bare").unwrap(), ()).unwrap_err());
-        assert!(bare.contains("yielded without waiting"), "{bare}");
         waits.answer(99, Value::Boolean(true));
         vm.resume_answered().unwrap();
         assert!(vm.waiting.as_ref().unwrap().answers.borrow().is_empty());

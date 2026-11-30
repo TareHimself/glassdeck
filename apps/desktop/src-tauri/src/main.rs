@@ -747,8 +747,11 @@ async fn check_widget(known: State<'_, lsp::PackageTypes>, id: String) -> Result
 
 #[tauri::command]
 #[specta::specta]
-fn widget_options(source: String, values: serde_json::Map<String, serde_json::Value>) -> OptionsPanel {
-    options::options_panel(&source, &values)
+async fn widget_options(source: String, values: serde_json::Map<String, serde_json::Value>) -> OptionsPanel {
+    // It runs the package's script, which mustn't be able to hold up the window
+    tauri::async_runtime::spawn_blocking(move || options::options_panel(&source, &values))
+        .await
+        .unwrap_or_else(|e| OptionsPanel::Failed { reason: e.to_string() })
 }
 
 /// Starts the preview of a widget with the editor's unsaved scripts; frames arrive as `PreviewUpdate`s.

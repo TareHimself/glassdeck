@@ -10,6 +10,7 @@ use std::rc::Rc;
 use anyhow::{Context, Result, bail, ensure};
 use mlua::{AnyUserData, Function, Lua, MetaMethod, Table, UserData, UserDataMethods, Value, Vector};
 
+use crate::standard::Standard;
 use crate::{LuaResultExt, Vm};
 
 /// A value an option holds: what `host.luau` gets and what the desktop client stores.
@@ -533,7 +534,7 @@ struct State {
 }
 
 fn execute(source: &str, values: &Values) -> Result<Panel> {
-    let vm = Vm::new()?;
+    let vm = Vm::with(Standard::Repeatable)?;
     let state = Rc::new(RefCell::new(State {
         stack: vec![Frame { path: String::new(), label: String::new(), items: Vec::new() }],
         options: Vec::new(),
@@ -541,7 +542,6 @@ fn execute(source: &str, values: &Values) -> Result<Panel> {
     }));
     let lua = vm.lua();
     install_builders(lua)?;
-    remove_impure(lua)?;
     vm.seal()?;
     let current = guarded_table(lua, "current")?;
     lua.globals().set("current", &current).lua_context("injecting current")?;
@@ -607,17 +607,6 @@ fn guarded_table(lua: &Lua, path: &str) -> Result<Table> {
     metatable.raw_set(MetaMethod::Index.name(), missing).lua_context("creating current")?;
     table.set_metatable(Some(metatable)).lua_context("creating current")?;
     Ok(table)
-}
-
-/// A run must depend only on `current`, so the app's diffs are real: no clock, no randomness.
-fn remove_impure(lua: &Lua) -> Result<()> {
-    let globals = lua.globals();
-    globals.set("os", Value::Nil).lua_context("removing os")?;
-    let math: Table = globals.get("math").lua_context("finding math")?;
-    for name in ["random", "randomseed"] {
-        math.set(name, Value::Nil).lua_context("removing math.random")?;
-    }
-    Ok(())
 }
 
 fn install_builders(lua: &Lua) -> Result<()> {

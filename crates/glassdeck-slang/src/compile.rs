@@ -346,9 +346,13 @@ mod tests {
     /// It can't tell what a change means, or see one that isn't in the text, so it only asks.
     #[test]
     fn the_api_version_was_chosen_since_the_api_last_changed() {
+        use glassdeck_luau::standard::Standard;
         use glassdeck_luau_check::definitions;
+        let standard = [Standard::All, Standard::Repeatable].map(Standard::definitions);
         let api = [
             include_str!("../slang/glassdeck.slang"),
+            &standard[0],
+            &standard[1],
             definitions::COMMON,
             definitions::KEYBOARD,
             definitions::CANVAS,

@@ -5,20 +5,23 @@ use anyhow::{Result, anyhow, bail, ensure};
 use mlua::{Lua, Table, Value};
 use serde_json::{Map, Number};
 
-use crate::{LuaResultExt, MAX_DEPTH};
+use crate::{CopyBudget, LuaResultExt, MAX_COPY_BYTES, MAX_DEPTH};
 
 /// Installs nothing itself: the host sets the returned table as its `json` global.
 pub fn json_api(lua: &Lua) -> Result<Table> {
     let api = lua.create_table().lua_context("creating json")?;
     let decode = lua
         .create_function(|lua, text: mlua::LuaString| {
+            if text.as_bytes().len() > MAX_COPY_BYTES {
+                return Err(mlua::Error::runtime(format!("json.decode: it's more than {} MB", MAX_COPY_BYTES >> 20)));
+            }
             let parsed: serde_json::Value = serde_json::from_slice(&text.as_bytes()).map_err(|e| mlua::Error::runtime(format!("json.decode: {e}")))?;
             to_lua(lua, &parsed, 0).map_err(|e| mlua::Error::runtime(format!("json.decode: {e:#}")))
         })
         .lua_context("creating json.decode")?;
     let encode = lua
         .create_function(|_, value: Value| {
-            let json = from_lua(&value, 0).map_err(|e| mlua::Error::runtime(format!("json.encode: {e:#}")))?;
+            let json = from_lua(&value, 0, &mut CopyBudget::new()).map_err(|e| mlua::Error::runtime(format!("json.encode: {e:#}")))?;
             Ok(json.to_string())
         })
         .lua_context("creating json.encode")?;
@@ -56,8 +59,9 @@ fn to_lua(lua: &Lua, json: &serde_json::Value, depth: usize) -> Result<Value> {
 }
 
 /// An empty table encodes as `{}`.
-fn from_lua(value: &Value, depth: usize) -> Result<serde_json::Value> {
+fn from_lua(value: &Value, depth: usize, budget: &mut CopyBudget) -> Result<serde_json::Value> {
     ensure!(depth < MAX_DEPTH, "tables nest deeper than {MAX_DEPTH}, or one holds itself");
+    budget.spend(value)?;
     Ok(match value {
         Value::Nil => serde_json::Value::Null,
         Value::Boolean(b) => serde_json::Value::Bool(*b),
@@ -74,17 +78,18 @@ fn from_lua(value: &Value, depth: usize) -> Result<serde_json::Value> {
                 let mut items = vec![serde_json::Value::Null; length];
                 for (key, value) in &pairs {
                     let Value::Integer(i) = key else { unreachable!("checked above") };
-                    items[*i as usize - 1] = from_lua(value, depth + 1)?;
+                    items[*i as usize - 1] = from_lua(value, depth + 1, budget)?;
                 }
                 serde_json::Value::Array(items)
             } else {
                 let mut fields = Map::new();
                 for (key, value) in &pairs {
+                    budget.spend(key)?;
                     let Value::String(key) = key else {
                         bail!("a table with {} keys besides 1 to n has no JSON form; object keys must be strings", key.type_name())
                     };
                     let key = key.to_str().map_err(|_| anyhow!("an object key that isn't UTF-8"))?.to_owned();
-                    fields.insert(key, from_lua(value, depth + 1)?);
+                    fields.insert(key, from_lua(value, depth + 1, budget)?);
                 }
                 serde_json::Value::Object(fields)
             }
@@ -103,6 +108,17 @@ mod tests {
         vm.lua().globals().set("json", json_api(vm.lua()).unwrap()).unwrap();
         vm.seal().unwrap();
         vm
+    }
+
+    #[test]
+    fn a_table_used_many_times_or_long_text_is_refused() {
+        let vm = vm();
+        let error = |source: &str| format!("{:#}", vm.load::<Value>(source, "test").unwrap_err());
+        assert!(error("local t = {} for i = 1, 30 do t = { t, t } end return json.encode(t)").contains("more than 4 MB"));
+        assert!(error("local t = {} for i = 1, 30 do t = { a = t, b = t } end return json.encode(t)").contains("more than 4 MB"));
+        assert!(error("return json.encode(table.create(1000, string.rep('a', 10000)))").contains("more than 4 MB"));
+        assert!(error("return json.decode(string.rep(' ', 5000000))").contains("more than 4 MB"));
+        assert_eq!(vm.load::<usize>("return #json.encode(string.rep('a', 4000000))", "test").unwrap(), 4_000_002);
     }
 
     #[test]
