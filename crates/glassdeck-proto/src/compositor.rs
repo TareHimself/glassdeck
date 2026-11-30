@@ -22,6 +22,7 @@ const KIND_RELEASED: u8 = 5;
 const KIND_DATA: u8 = 6;
 const KIND_SCRIPT_MESSAGE: u8 = 7;
 const KIND_DRIVER_FAILED: u8 = 8;
+const KIND_SCRIPT_CRASHED: u8 = 9;
 const REGISTER_LEN: usize = 28;
 const ID_LEN: usize = 4;
 /// kind, message number; `ToCompositor`'s has no kind, since a canvas only sends `HostEvent`s
@@ -57,6 +58,8 @@ pub enum ToCompositor {
     ScriptMessage { message: u16, payload: Vec<u8> },
     /// Murrine failed. It's sent before ARM's takes over, in case that fails too.
     DriverFailed { why: String },
+    /// The canvas's script crashed, so the renderer is about to stop. It's not sent for anything else.
+    ScriptCrashed { error: String },
 }
 
 /// Receiver to renderer.
@@ -132,6 +135,7 @@ impl ToCompositor {
             }
             Self::Present(id) => with_header(KIND_PRESENT, &id.to_le_bytes()),
             Self::ScriptMessage { message, payload } => with_header(KIND_SCRIPT_MESSAGE, &[&message.to_le_bytes(), payload.as_slice()].concat()),
+            Self::ScriptCrashed { error } => with_header(KIND_SCRIPT_CRASHED, truncate_utf8(error, MAX_REASON_LEN).as_bytes()),
             Self::DriverFailed { why } => with_header(KIND_DRIVER_FAILED, truncate_utf8(why, MAX_REASON_LEN).as_bytes()),
         }
     }
@@ -153,6 +157,10 @@ impl ToCompositor {
             KIND_DRIVER_FAILED => {
                 let why = std::str::from_utf8(body).map_err(|_| CompositorProtoError::ReasonNotUtf8)?;
                 Ok(Self::DriverFailed { why: why.to_owned() })
+            }
+            KIND_SCRIPT_CRASHED => {
+                let error = std::str::from_utf8(body).map_err(|_| CompositorProtoError::ReasonNotUtf8)?;
+                Ok(Self::ScriptCrashed { error: error.to_owned() })
             }
             KIND_REGISTER | KIND_PRESENT | KIND_SCRIPT_MESSAGE => Err(bad_length()),
             other => Err(CompositorProtoError::UnknownKind(other)),
@@ -258,6 +266,7 @@ mod tests {
             ToCompositor::Present(7),
             ToCompositor::ScriptMessage { message: 3, payload: vec![1, 2] },
             ToCompositor::DriverFailed { why: "a job faulted".into() },
+            ToCompositor::ScriptCrashed { error: "keyboard.luau:3: no".into() },
         ] {
             assert_eq!(ToCompositor::decode(&message.encode()), Ok(message.clone()));
         }
@@ -299,7 +308,7 @@ mod tests {
     fn refuses_bad_messages() {
         assert_eq!(ToCompositor::decode(&[1, 2]), Err(CompositorProtoError::TooShort(2)));
         assert_eq!(ToCompositor::decode(&[2, 2, 0, 0, 1, 0, 0, 0]), Err(CompositorProtoError::UnsupportedVersion(2)));
-        assert_eq!(ToCompositor::decode(&[1, 9, 0, 0]), Err(CompositorProtoError::UnknownKind(9)));
+        assert_eq!(ToCompositor::decode(&[1, 99, 0, 0]), Err(CompositorProtoError::UnknownKind(99)));
         assert_eq!(ToCompositor::decode(&[1, 2, 0, 0, 1]), Err(CompositorProtoError::BadLength { kind: KIND_PRESENT, len: 1 }));
         assert_eq!(ToCompositor::decode(&FromCompositor::Released(1).encode()), Err(CompositorProtoError::UnknownKind(5)));
         assert_eq!(FromCompositor::decode(&[1, 4, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));

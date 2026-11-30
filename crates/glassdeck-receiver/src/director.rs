@@ -9,8 +9,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use anyhow::{Context, Result, bail, ensure};
+use glassdeck_gpu::state::ScriptCrashed;
+use glassdeck_package::Board;
 use glassdeck_proto::Kind;
 
+use crate::blocked::BlockedPackages;
 use crate::gpu_driver::{Crashed, DriverChoice, InUse};
 use crate::local::LocalBackground;
 use crate::mailbox::Mailbox;
@@ -37,9 +40,15 @@ struct Stopped {
     error: anyhow::Error,
 }
 
+/// A background playing here, and the board it was started from, which may have been replaced since.
+struct Running {
+    background: LocalBackground,
+    board: Board,
+}
+
 pub struct Director {
     screen: Screen,
-    running: Option<LocalBackground>,
+    running: Option<Running>,
     /// The built-in canvas. `None` while the screen shows it means its renderer died; that's logged,
     /// and the screen stays black until something else owns it.
     fallback: Option<FallbackCanvas>,
@@ -52,6 +61,7 @@ pub struct Director {
     packages: PathBuf,
     /// Where the keyboard keeps its own state: the chosen background, here
     state: PathBuf,
+    blocked: Arc<BlockedPackages>,
     /// What every canvas and image starts with, the built-in canvas too
     gpu_driver: Arc<DriverChoice>,
     registrar: Registrar,
@@ -64,6 +74,7 @@ impl Director {
     pub fn start(
         packages: PathBuf,
         state: PathBuf,
+        blocked: Arc<BlockedPackages>,
         gpu_driver: Arc<DriverChoice>,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
@@ -86,6 +97,7 @@ impl Director {
             generation: 0,
             packages,
             state,
+            blocked,
             gpu_driver,
             registrar,
             mailbox,
@@ -129,7 +141,7 @@ impl Director {
     /// What the selected canvas's host half sent: kept, and handed to the canvas if it's running.
     pub fn background_data(&mut self, payload: Vec<u8>) -> Result<()> {
         if let Some(running) = &self.running {
-            running.deliver(&payload)?;
+            running.background.deliver(&payload)?;
         }
         self.background_data = Some(payload);
         Ok(())
@@ -139,7 +151,7 @@ impl Director {
     /// state kept for whenever it starts again.
     pub fn script_message(&mut self, kind: Kind, message: u16, payload: Vec<u8>) -> Result<()> {
         if let Some(running) = &self.running {
-            running.deliver_message(message, &payload)?;
+            running.background.deliver_message(message, &payload)?;
         }
         if kind == Kind::KeyboardState {
             self.background_states.insert(message, payload);
@@ -152,14 +164,26 @@ impl Director {
         self.handle(if started { Event::InstallStarted } else { Event::InstallEnded })
     }
 
+    /// Stops the background if its package is blocked now. The built-in canvas shows instead.
+    pub fn stop_blocked(&mut self) -> Result<()> {
+        let blocked = self.running.as_ref().and_then(|running| self.blocked.error(&running.board));
+        let Some((error, running)) = blocked.and_then(|error| Some((error, self.running.take()?))) else { return Ok(()) };
+        eprintln!("error: {} is stopped, because it crashed: {error}", running.board.id());
+        running.background.stop();
+        self.handle(Event::BackgroundStopped)
+    }
+
     fn stopped_by_itself(&mut self, report: Stopped) -> Result<()> {
         if report.generation != self.generation {
             return Ok(());
         }
         match report.runner {
             Runner::Background => {
-                let Some(background) = self.running.take() else { return Ok(()) };
+                let Some(Running { background, board }) = self.running.take() else { return Ok(()) };
                 eprintln!("error: the local background stopped: {:#}", report.error);
+                if let (Some(ScriptCrashed(error)), Some(package)) = (report.error.downcast_ref(), board.unpromised()) {
+                    self.blocked.crashed(&package, error);
+                }
                 let start_again = background.uses_gpu_driver() && should_start_again(&report);
                 background.stop();
                 match &self.screen {
@@ -188,40 +212,42 @@ impl Director {
         move |error| drop(stopped.send(Stopped { runner, generation, drawn_with, error }))
     }
 
+    fn play(&mut self, file: &str) -> Result<()> {
+        let path = self.packages.join(file);
+        let board = Board::open(&path)?;
+        if let Some(error) = self.blocked.error(&board) {
+            bail!("it isn't run, because it crashed before: {error}");
+        }
+        let driver = self.gpu_driver.in_use();
+        let report = self.report_for(Runner::Background, driver.clone());
+        let background =
+            LocalBackground::start(&path, driver, self.registrar.clone(), Arc::clone(&self.mailbox), Arc::clone(&self.upstream), report)?;
+        if let Some(payload) = &self.background_data
+            && let Err(e) = background.deliver(payload)
+        {
+            eprintln!("error: handing {} its data: {e:#}", board.id());
+        }
+        for (message, payload) in &self.background_states {
+            if let Err(e) = background.deliver_message(*message, payload) {
+                eprintln!("error: handing {} message {message}: {e:#}", board.id());
+            }
+        }
+        self.running = Some(Running { background, board });
+        Ok(())
+    }
+
     fn apply(&mut self, effects: Vec<Effect>) -> Result<()> {
         let mut failed_start = None;
         for effect in effects {
             match effect {
                 Effect::Stop => match self.running.take() {
-                    Some(background) => background.stop(),
+                    Some(running) => running.background.stop(),
                     None => bail!("asked to stop a background while none was running"),
                 },
                 Effect::Remember(selection) => write_recent(&self.state, &selection)?,
                 Effect::Start(background) => {
-                    let driver = self.gpu_driver.in_use();
-                    let report = self.report_for(Runner::Background, driver.clone());
-                    match LocalBackground::start(
-                        &self.packages.join(background.file_name()),
-                        driver,
-                        self.registrar.clone(),
-                        Arc::clone(&self.mailbox),
-                        Arc::clone(&self.upstream),
-                        report,
-                    ) {
-                        Ok(running) => {
-                            if let Some(payload) = &self.background_data
-                                && let Err(e) = running.deliver(payload)
-                            {
-                                eprintln!("error: handing {background} its data: {e:#}");
-                            }
-                            for (message, payload) in &self.background_states {
-                                if let Err(e) = running.deliver_message(*message, payload) {
-                                    eprintln!("error: handing {background} message {message}: {e:#}");
-                                }
-                            }
-                            self.running = Some(running);
-                        }
-                        Err(e) => failed_start = Some(e.context(format!("starting {background}"))),
+                    if let Err(e) = self.play(&background.file_name()) {
+                        failed_start = Some(e.context(format!("starting {background}")));
                     }
                 }
                 Effect::ShowFallback => {

@@ -73,6 +73,14 @@ impl Compositor {
         }
     }
 
+    /// Says that the canvas's script crashed, just before this process stops.
+    pub fn script_crashed(&self, error: &str) {
+        let message = ToCompositor::ScriptCrashed { error: error.to_owned() };
+        if let Err(e) = rustix::net::send(&self.socket, &message.encode(), SendFlags::NOSIGNAL) {
+            eprintln!("error: telling the receiver that the script crashed: {e}");
+        }
+    }
+
     pub fn receive(&self, wait: bool) -> Result<Received> {
         if let Some(message) = self.pending.borrow_mut().pop_front() {
             return Ok(Received::Message(message));

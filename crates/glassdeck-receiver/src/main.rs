@@ -1,3 +1,4 @@
+mod blocked;
 mod director;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod gpu_driver;
@@ -40,6 +41,7 @@ use glassdeck_luau::placement::{Placement, PlacedWidget};
 use glassdeck_package::QualifiedId;
 use glassdeck_proto::{Action, Message, Mode, PACED_PLAYOUT_DELAY_US, PutFile, ScriptTarget, SessionState, StreamInfo, WidgetSlot, step, unix_micros};
 
+use blocked::BlockedPackages;
 use director::{Director, SharedDirector, lock};
 use gpu_driver::GpuDriver;
 use glassdeck_layout::{PANEL_HEIGHT, PANEL_WIDTH, Variant};
@@ -156,8 +158,15 @@ fn run() -> Result<()> {
         })?;
     }
     let folders = Folders { packages: cli.packages.clone() };
-    let config = widgets::Config { packages: cli.packages.clone(), state: cli.state.clone(), font, drawing: compositor.widget_drawing() };
     let upstream = Arc::new(Upstream::default());
+    let blocked = Arc::new(BlockedPackages::open(&cli.state, Arc::clone(&upstream)));
+    let config = widgets::Config {
+        packages: cli.packages.clone(),
+        state: cli.state.clone(),
+        font,
+        drawing: compositor.widget_drawing(),
+        blocked: Arc::clone(&blocked),
+    };
     let widgets = widgets::start(config, Arc::clone(&changes), Arc::clone(&upstream))?;
     let listener = TcpListener::bind(cli.listen).with_context(|| format!("listening on {}", cli.listen))?;
     println!("Waiting for streams on {}", cli.listen);
@@ -166,9 +175,9 @@ fn run() -> Result<()> {
     }
 
     let mailbox = Arc::new(Mailbox::new(compositor.doorbell()));
-    let director = Director::start(cli.packages, cli.state, gpu_driver, compositor.registrar(), Arc::clone(&mailbox), Arc::clone(&upstream))?;
+    let director = Director::start(cli.packages, cli.state, Arc::clone(&blocked), gpu_driver, compositor.registrar(), Arc::clone(&mailbox), Arc::clone(&upstream))?;
     let producer = Arc::clone(&mailbox);
-    thread::Builder::new().name("receive".into()).spawn(move || accept_loop(listener, &producer, &director, &widgets, &folders, &upstream))?;
+    thread::Builder::new().name("receive".into()).spawn(move || accept_loop(listener, &producer, &director, &widgets, &folders, &upstream, &blocked))?;
     compose_loop(&mailbox, &changes, compositor)
 }
 
@@ -191,7 +200,15 @@ fn keymap(path: Option<&std::path::Path>, variant: Variant) -> Keymap {
 }
 
 /// The receiver is a server: one sender at a time, and a broken connection is reported, not fatal.
-fn accept_loop(listener: TcpListener, mailbox: &Mailbox, director: &SharedDirector, widgets: &Sender<Input>, folders: &Folders, upstream: &Upstream) {
+fn accept_loop(
+    listener: TcpListener,
+    mailbox: &Mailbox,
+    director: &SharedDirector,
+    widgets: &Sender<Input>,
+    folders: &Folders,
+    upstream: &Upstream,
+    blocked: &BlockedPackages,
+) {
     if let Err(e) = platform::init_decoder_thread() {
         eprintln!("error: starting the decoder: {e:#}");
         platform::exit_now(1);
@@ -208,7 +225,8 @@ fn accept_loop(listener: TcpListener, mailbox: &Mailbox, director: &SharedDirect
                     .spawn_scoped(scope, || put::write_files(folders, arriving, upstream, widgets, director))?;
                 let inventory = Message::Inventory { packages: digests.inventory(folders)? };
                 upstream.send(&inventory).context("telling the host what's installed")?;
-                let served = serve(socket, mailbox, director, widgets, &pieces, upstream, folders, &mut state);
+                upstream.send(&blocked.message()).context("telling the host what's blocked")?;
+                let served = serve(socket, mailbox, director, widgets, &pieces, upstream, folders, blocked, &mut state);
                 drop(pieces);
                 served
             })
@@ -262,6 +280,7 @@ fn serve(
     pieces: &SyncSender<PutFile>,
     upstream: &Upstream,
     folders: &Folders,
+    blocked: &BlockedPackages,
     state: &mut SessionState,
 ) -> Result<()> {
     socket.set_nodelay(true)?;
@@ -303,6 +322,12 @@ fn serve(
                 lock(director).handle(Event::StreamEnded)?;
             }
             Action::SelectBackground(name) => report(lock(director).select(name)),
+            Action::Blocked(packages) => {
+                if blocked.heard(packages) {
+                    report(lock(director).stop_blocked());
+                    widgets.send(Input::BlockedChanged).context("the widget thread has stopped")?;
+                }
+            }
             Action::RemovePackages(names) => report(put::remove_packages(folders, names)),
             Action::SetWidgets(slots) => match placed_widgets(slots) {
                 Ok(layout) => widgets.send(Input::SetWidgets(layout)).context("the widget thread has stopped")?,

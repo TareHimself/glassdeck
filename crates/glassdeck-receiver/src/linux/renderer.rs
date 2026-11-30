@@ -13,6 +13,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use glassdeck_gpu::state::ScriptCrashed;
 use glassdeck_proto::compositor::{BufferId, FromCompositor, MAX_MESSAGE_LEN, ToCompositor};
 use glassdeck_proto::{Kind, ScriptTarget};
 use rustix::io::Errno;
@@ -138,6 +139,7 @@ impl RendererProcess {
                     return;
                 }
                 let error = match (served, status) {
+                    (Err(e), _) if e.is::<ScriptCrashed>() => e,
                     (_, Ok(status)) if is_crash(status.code(), status.signal()) => Crashed(format!("{label} crashed ({status})")).into(),
                     (Err(e), _) => e,
                     (Ok(()), Ok(status)) => anyhow!("{label} exited ({status})"),
@@ -247,6 +249,7 @@ fn serve(
                 Some(upstream) => upstream.script_message(ScriptTarget::Background, message, payload),
                 None => bail!("{label} sent a script message, which only a canvas background can"),
             },
+            ToCompositor::ScriptCrashed { error } => return Err(ScriptCrashed(error).into()),
             ToCompositor::DriverFailed { why } => match driver {
                 Some(driver) => driver.failed(&format!("{label}: {why}")),
                 None => bail!("{label} said Murrine failed, but it can't use it"),

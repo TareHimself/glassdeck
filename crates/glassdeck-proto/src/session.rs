@@ -24,6 +24,8 @@ pub enum Action<'a> {
     SelectBackground(&'a str),
     /// Run these widgets, in order, and remember them.
     SetWidgets(&'a [crate::WidgetSlot]),
+    /// Don't run these packages any more.
+    Blocked(&'a [crate::BlockedPackage]),
     /// Delete these packages from the keyboard.
     RemovePackages(&'a [String]),
     /// Hand a widget instance what its host half sent; widgets run whether or not a stream is open.
@@ -93,6 +95,7 @@ pub fn step<'a>(state: SessionState, message: &'a Message) -> Result<(SessionSta
         }
         (_, Message::SelectBackground { name }) => Ok((state, Action::SelectBackground(name))),
         (_, Message::SetWidgets { widgets }) => Ok((state, Action::SetWidgets(widgets))),
+        (_, Message::Blocked { packages }) => Ok((state, Action::Blocked(packages))),
         (_, Message::RemovePackages { names }) => Ok((state, Action::RemovePackages(names))),
         (_, Message::ModuleData { instance, payload }) => Ok((state, Action::ModuleData { instance: *instance, payload })),
         (_, Message::HostTime { unix_ms, utc_offset_s }) => Ok((state, Action::HostTime { unix_ms: *unix_ms, utc_offset_s: *utc_offset_s })),
@@ -145,6 +148,7 @@ mod tests {
             Ok((next, Action::AnswerProbe { .. })) => Expect::Moves(next, "answer probe"),
             Ok((next, Action::SelectBackground(_))) => Expect::Moves(next, "select background"),
             Ok((next, Action::SetWidgets(_))) => Expect::Moves(next, "set widgets"),
+            Ok((next, Action::Blocked(_))) => Expect::Moves(next, "blocked"),
             Ok((next, Action::RemovePackages(_))) => Expect::Moves(next, "remove packages"),
             Ok((next, Action::ModuleData { .. })) => Expect::Moves(next, "module data"),
             Ok((next, Action::PutFile(_))) => Expect::Moves(next, "put file"),
@@ -172,7 +176,10 @@ mod tests {
         let script = Message::ScriptMessage { to: ScriptTarget::Widget(0), kind: Kind::KeyboardEvent, message: 1, payload: vec![2] };
         let for_host = Message::ScriptMessage { to: ScriptTarget::Background, kind: Kind::HostEvent, message: 1, payload: vec![2] };
         let time = Message::HostTime { unix_ms: 1, utc_offset_s: 3600 };
+        let blocked = Message::Blocked { packages: vec![] };
         let table = [
+            (Idle, blocked.clone(), Expect::Moves(Idle, "blocked")),
+            (Streaming(a), blocked, Expect::Moves(Streaming(a), "blocked")),
             (Idle, time.clone(), Expect::Moves(Idle, "host time")),
             (Streaming(a), time, Expect::Moves(Streaming(a), "host time")),
             (Idle, script.clone(), Expect::Moves(Idle, "script message")),

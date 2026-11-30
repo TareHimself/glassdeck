@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use fontdue::Font;
 use glassdeck_luau::placement::{Placement, PlacedWidget};
-use glassdeck_luau::{LiveName, LuaResultExt, PackageResources, Print, ResourceRef, Vm, decode, encode, system_api};
+use glassdeck_luau::{LiveName, LuaResultExt, PackageResources, Print, ResourceRef, Vm, decode, encode, is_crash, system_api};
 use glassdeck_package::{Board, ResourceKind};
 use mlua::{Function, Table, Value};
 
@@ -96,7 +96,8 @@ fn contained<T>(act: impl FnOnce() -> Result<T>) -> Result<T> {
 
 enum Run {
     Running(Live),
-    Failed(String),
+    /// `crashed`: the package is broken, rather than a call took too long.
+    Failed { error: String, crashed: bool },
 }
 
 /// `script.on`'s.
@@ -152,8 +153,19 @@ impl Instance {
             Ok(live) => Run::Running(live),
             Err(e) => failed(&label, e),
         };
+        Self::with(run, label, widget, installed)
+    }
+
+    /// One that isn't run, because its package is blocked. It shows why in its own rectangle.
+    pub fn blocked(index: usize, widget: &PlacedWidget, installed: Installed, error: &str) -> Self {
+        let label = format!("widget {index} ({})", widget.package);
+        println!("{label}: not run, because it crashed before: {error}");
+        Self::with(Run::Failed { error: error.to_owned(), crashed: true }, label, widget, installed)
+    }
+
+    fn with(run: Run, label: String, widget: &PlacedWidget, installed: Installed) -> Self {
         Self {
-            error_unshown: matches!(run, Run::Failed(_)),
+            error_unshown: matches!(run, Run::Failed { .. }),
             label,
             package: widget.package.to_string(),
             placement: widget.placement,
@@ -170,6 +182,12 @@ impl Instance {
         }
     }
 
+    /// Stops it, because its package is blocked now. It shows why, like one that crashed itself.
+    pub fn block(&mut self, error: &str) {
+        self.run = Run::Failed { error: error.to_owned(), crashed: true };
+        self.error_unshown = true;
+    }
+
     /// The options from the implicit host (a blank `host.luau`), to `script.on.options`; the widget redraws after.
     pub fn deliver_options(&mut self, payload: &[u8]) {
         self.with_live(|live| {
@@ -184,7 +202,7 @@ impl Instance {
     pub fn take_messages(&mut self) -> Vec<Sent> {
         match &self.run {
             Run::Running(live) => live.messages.take_sent(),
-            Run::Failed(_) => Vec::new(),
+            Run::Failed { .. } => Vec::new(),
         }
     }
 
@@ -270,15 +288,23 @@ impl Instance {
     pub fn next_timer(&self) -> Option<Instant> {
         match &self.run {
             Run::Running(live) => live.vm.next_timer(),
-            Run::Failed(_) => None,
+            Run::Failed { .. } => None,
         }
     }
 
     /// The error that stopped the script, if one did.
     pub fn error(&self) -> Option<&str> {
         match &self.run {
-            Run::Failed(message) => Some(message),
+            Run::Failed { error, .. } => Some(error),
             Run::Running(_) => None,
+        }
+    }
+
+    /// The error, if the package is broken. It isn't one for a call that took too long.
+    pub fn crash(&self) -> Option<&str> {
+        match &self.run {
+            Run::Failed { error, crashed: true } => Some(error),
+            Run::Failed { crashed: false, .. } | Run::Running(_) => None,
         }
     }
 
@@ -340,7 +366,7 @@ impl Instance {
             }
         }
         match &self.run {
-            Run::Failed(message) if std::mem::take(&mut self.error_unshown) => Some(error_tile(&self.package, message, size, font)),
+            Run::Failed { error, .. } if std::mem::take(&mut self.error_unshown) => Some(error_tile(&self.package, error, size, font)),
             _ => None,
         }
     }
@@ -420,7 +446,7 @@ fn widget_api(vm: &Vm, ui: &Ui, events: &Events, saved: Value) -> Result<Table> 
 
 fn failed(label: &str, error: anyhow::Error) -> Run {
     eprintln!("error: {label}: {error:#}");
-    Run::Failed(format!("{error:#}"))
+    Run::Failed { crashed: is_crash(&error), error: format!("{error:#}") }
 }
 
 fn error_tile(module: &str, message: &str, (w, h): (u32, u32), font: &Font) -> Drawn {
@@ -560,12 +586,13 @@ mod tests {
 
         let (_scratch, installed) = module("no-draw", "script.on.resize(function() end)");
         let instance = Instance::start(0, &widget(), installed, None, None);
-        assert!(matches!(instance.run, Run::Failed(ref m) if m.contains("script.on.draw")));
+        assert!(matches!(instance.run, Run::Failed { error: ref m, .. } if m.contains("script.on.draw")));
 
         let twice = "script.on.draw(function() end)\nscript.on.draw(function() end)";
         let (_scratch, installed) = module("twice", twice);
         let instance = Instance::start(0, &widget(), installed, None, None);
-        assert!(matches!(instance.run, Run::Failed(ref m) if m.contains("already called")));
+        assert!(matches!(instance.run, Run::Failed { error: ref m, .. } if m.contains("already called")));
+        assert_eq!(instance.crash(), instance.error());
 
         let timers = "script.on.draw(function() end)\nscript.every(1, function() script.redraw() end)";
         let (_scratch, installed) = module("timer", timers);
@@ -612,10 +639,10 @@ mod tests {
         let mut instance = Instance::start(0, &widget(), installed, None, None);
         instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
         assert!(
-            matches!(instance.run, Run::Failed(ref m) if m.contains("as a font")),
+            matches!(instance.run, Run::Failed { error: ref m, .. } if m.contains("as a font")),
             "{:?}",
             match &instance.run {
-                Run::Failed(m) => m.as_str(),
+                Run::Failed { error: m, .. } => m.as_str(),
                 Run::Running(_) => "running",
             }
         );
@@ -654,7 +681,8 @@ mod tests {
         let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
         assert!(pixels(&tile).iter().any(|p| *p != 0));
         assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none());
-        assert!(matches!(instance.run, Run::Failed(ref m) if m.contains("took longer than")));
+        assert!(matches!(instance.run, Run::Failed { error: ref m, .. } if m.contains("took longer than")));
+        assert_eq!(instance.crash(), None, "it may only mean the machine was busy");
     }
 
     /// The error a script stops with, as drawn by the CPU and for the GPU.
@@ -891,7 +919,7 @@ mod tests {
         let mut instance = Instance::start(0, &widget(), installed, None, None);
         instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
         instance.deliver_options(&rmpv_map_n(1));
-        assert!(matches!(instance.run, Run::Failed(ref m) if m.contains("only works inside script.on.draw")));
+        assert!(matches!(instance.run, Run::Failed { error: ref m, .. } if m.contains("only works inside script.on.draw")));
     }
 
     #[test]
@@ -900,7 +928,7 @@ mod tests {
         let (_scratch, installed) = module("typo", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
         instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
-        assert!(matches!(instance.run, Run::Failed(ref m) if m.contains("unknown option colour")));
+        assert!(matches!(instance.run, Run::Failed { error: ref m, .. } if m.contains("unknown option colour")));
     }
 
     #[test]

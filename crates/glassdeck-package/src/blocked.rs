@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use glassdeck_proto::BlockedPackage;
 use serde::{Deserialize, Serialize};
 
 use crate::{API, ApiVersion, QualifiedId};
@@ -41,6 +42,30 @@ pub struct Blocked {
     pub made_for: ApiVersion,
     pub crashed_on: ApiVersion,
     pub error: String,
+}
+
+impl Blocked {
+    /// As the Link carries it.
+    pub fn to_wire(&self) -> BlockedPackage {
+        let Self { package, deck, made_for, crashed_on, error } = self;
+        BlockedPackage {
+            package: package.to_string(),
+            deck: deck.clone(),
+            made_for: made_for.to_string(),
+            crashed_on: crashed_on.to_string(),
+            error: error.clone(),
+        }
+    }
+
+    pub fn from_wire(wire: &BlockedPackage) -> Result<Self> {
+        Ok(Self {
+            package: QualifiedId::parse(&wire.package)?,
+            deck: wire.deck.clone(),
+            made_for: ApiVersion::parse(&wire.made_for)?,
+            crashed_on: ApiVersion::parse(&wire.crashed_on)?,
+            error: wire.error.clone(),
+        })
+    }
 }
 
 /// The blocked packages, kept across restarts. Each has one entry, for its latest crash.
@@ -118,6 +143,7 @@ mod tests {
         let mut list = BlockList::open(&file).unwrap();
         let id = clock("a").package;
         assert_eq!(list.find(&id, "a"), Some(&clock("a").crashed("it broke")));
+        assert_eq!(Blocked::from_wire(&list.all()[0].to_wire()).unwrap(), list.all()[0]);
         assert_eq!(list.find(&id, "b"), None, "it was edited");
 
         assert!(list.add(clock("b").crashed("still broken")));

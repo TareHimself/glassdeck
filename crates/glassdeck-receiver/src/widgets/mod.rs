@@ -25,6 +25,7 @@ use glassdeck_widget::{Drawing, Drawn, Installed, Installing, Instance, LiveCach
 
 use glassdeck_proto::ScriptTarget;
 
+use crate::blocked::BlockedPackages;
 use crate::platform::Doorbell;
 use crate::upstream::Upstream;
 
@@ -131,6 +132,8 @@ pub enum Input {
     InstallEnded,
     /// The host's new layout: run these, in order, and remember them.
     SetWidgets(Vec<PlacedWidget>),
+    /// More packages are blocked
+    BlockedChanged,
 }
 
 pub struct Config {
@@ -140,6 +143,7 @@ pub struct Config {
     pub font: Font,
     /// Whether widgets go to the compositor as pixels or as scenes for its GPU
     pub drawing: Drawing,
+    pub blocked: Arc<BlockedPackages>,
 }
 
 pub fn start(config: Config, changes: Arc<Changes>, upstream: Arc<Upstream>) -> Result<Sender<Input>> {
@@ -220,7 +224,42 @@ impl Host {
                 self.last_publish = Some(now);
                 self.draw_due = false;
             }
+            self.block_crashed();
             self.send_messages();
+        }
+    }
+
+    /// Blocks packages that crashed on an API that doesn't promise to run them.
+    fn block_crashed(&mut self) {
+        let mut added = false;
+        for instance in &self.instances {
+            if let Some(error) = instance.crash()
+                && let Some(package) = instance.installed.package.unpromised()
+                && self.config.blocked.error(&instance.installed.package).is_none()
+            {
+                added |= self.config.blocked.crashed(&package, error);
+            }
+        }
+        if added {
+            self.stop_blocked();
+        }
+    }
+
+    /// Stops every widget whose package is blocked, such as another copy of one that crashed.
+    fn stop_blocked(&mut self) {
+        for instance in &mut self.instances {
+            if instance.error().is_none()
+                && let Some(error) = self.config.blocked.error(&instance.installed.package)
+            {
+                instance.block(&error);
+            }
+        }
+    }
+
+    fn start_instance(&self, index: usize, widget: &PlacedWidget, installed: Installed, saved: Option<Vec<u8>>) -> Instance {
+        match self.config.blocked.error(&installed.package) {
+            Some(error) => Instance::blocked(index, widget, installed, &error),
+            None => Instance::start(index, widget, installed, saved, None),
         }
     }
 
@@ -251,6 +290,7 @@ impl Host {
             },
             Input::InstallEnded => self.end_install(),
             Input::SetWidgets(layout) => self.set_layout(layout),
+            Input::BlockedChanged => self.stop_blocked(),
         }
     }
 
@@ -428,9 +468,9 @@ impl Host {
                     self.take_down(index);
                     let same_module = replaced.package == widget.package.as_str();
                     let saved = replaced.unload();
-                    Instance::start(index, widget, installed, if same_module { saved } else { None }, None)
+                    self.start_instance(index, widget, installed, if same_module { saved } else { None })
                 }
-                None => Instance::start(index, widget, installed, None, None),
+                None => self.start_instance(index, widget, installed, None),
             };
             self.instances.push(instance);
         }
@@ -482,4 +522,113 @@ fn write_layout(state: &Path, layout: &[PlacedWidget]) -> Result<()> {
     let staging = state.join(format!("{LAYOUT_FILE}.tmp"));
     fs::write(&staging, serde_json::to_vec(&saved)?).with_context(|| format!("writing {}", staging.display()))?;
     fs::rename(&staging, &path).with_context(|| format!("moving {} into place", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FAILS_ON_A_TIMER: &str = "script.on.draw(function(ui) end) script.every(1, function() error('gone') end)";
+    const WORKS: &str = "script.on.draw(function(ui) end)";
+    const NEVER_ENDS: &str = "script.on.draw(function(ui) while true do end end)";
+
+    struct Keyboard {
+        folder: PathBuf,
+        blocked: Arc<BlockedPackages>,
+        host: Host,
+    }
+
+    impl Drop for Keyboard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    fn install(folder: &Path, api: &str, script: &str) {
+        let source = folder.join("source");
+        fs::create_dir_all(&source).unwrap();
+        let manifest = r#"{ "format": 1, "api": "API", "id": "local.user.old", "title": "Old", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#;
+        fs::write(source.join("manifest.json"), manifest.replace("API", api)).unwrap();
+        fs::write(source.join("keyboard.luau"), script).unwrap();
+        let deck = glassdeck_package::pack_folder(&source, &folder.join("old.deck"), None).unwrap();
+        fs::create_dir_all(folder.join("packages")).unwrap();
+        deck.write_board(&folder.join("packages").join(Board::file_name(deck.id())), |_| unreachable!()).unwrap();
+    }
+
+    fn start(folder: &Path) -> (Arc<BlockedPackages>, Host) {
+        let blocked = Arc::new(BlockedPackages::open(&folder.join("state"), Arc::default()));
+        let config = Config {
+            packages: folder.join("packages"),
+            state: folder.join("state"),
+            font: glassdeck_widget::load_font(None).unwrap(),
+            drawing: Drawing::Cpu,
+            blocked: Arc::clone(&blocked),
+        };
+        let changes = Arc::new(Changes::new(Arc::new(Doorbell::new().unwrap())));
+        (blocked, Host::new(config, changes, Arc::default()))
+    }
+
+    /// With two copies of a widget made for `api`
+    fn keyboard(name: &str, api: &str, script: &str) -> Keyboard {
+        let folder = std::env::temp_dir().join(format!("glassdeck-receiver-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        install(&folder, api, script);
+        let (blocked, mut host) = start(&folder);
+        let at = |x| PlacedWidget { package: QualifiedId::parse("widget.local.user.old").unwrap(), placement: Placement { x, y: 0, w: 64, h: 32 } };
+        host.set_layout(vec![at(0), at(100)]);
+        Keyboard { folder, blocked, host }
+    }
+
+    fn errors(host: &Host) -> Vec<bool> {
+        host.instances.iter().map(|instance| instance.error().is_some()).collect()
+    }
+
+    #[test]
+    fn an_older_widget_runs_until_it_crashes_then_every_copy_stops_until_its_edited() {
+        let Keyboard { folder, blocked, host } = &mut keyboard("crash", "0.1.0", FAILS_ON_A_TIMER);
+        assert_eq!(errors(host), [false, false], "it's tried");
+        host.instances[0].tick(Instant::now() + Duration::from_secs(5), None);
+        assert_eq!(errors(host), [true, false]);
+        host.block_crashed();
+        assert_eq!(errors(host), [true, true]);
+        let glassdeck_proto::Message::Blocked { packages } = blocked.message() else { panic!("not what's blocked") };
+        assert_eq!((packages.len(), packages[0].made_for.as_str()), (1, "0.1.0"));
+        assert!(packages[0].error.contains("gone"), "{packages:?}");
+
+        let (_, mut restarted) = start(folder);
+        restarted.rescan();
+        assert_eq!(errors(&restarted), [true, true], "it's still blocked after a restart");
+
+        install(folder, "0.1.0", WORKS);
+        restarted.seen = None;
+        restarted.rescan();
+        assert_eq!(errors(&restarted), [false, false], "it was edited, so it's tried again");
+    }
+
+    #[test]
+    fn a_crash_doesnt_block_a_package_thats_promised_to_work_or_one_that_took_too_long() {
+        let mut promised = keyboard("promised", "0.2.0", FAILS_ON_A_TIMER);
+        promised.host.instances[0].tick(Instant::now() + Duration::from_secs(5), None);
+        let mut slow = keyboard("slow", "0.1.0", NEVER_ENDS);
+        slow.host.instances[0].draw(&glassdeck_widget::load_font(None).unwrap(), &LiveCache::default(), Drawing::Cpu);
+        for keyboard in [&mut promised, &mut slow] {
+            keyboard.host.block_crashed();
+            assert_eq!(errors(&keyboard.host), [true, false]);
+            assert_eq!(keyboard.blocked.message(), glassdeck_proto::Message::Blocked { packages: vec![] });
+        }
+    }
+
+    #[test]
+    fn what_the_host_has_blocked_stops() {
+        let mut keyboard = keyboard("heard", "0.1.0", WORKS);
+        let package = keyboard.host.instances[0].installed.package.unpromised().unwrap();
+        let wire = package.crashed("host.luau broke").to_wire();
+        let edited = glassdeck_proto::BlockedPackage { deck: "another".into(), ..wire.clone() };
+        assert!(keyboard.blocked.heard(&[edited]));
+        keyboard.host.handle(Input::BlockedChanged);
+        assert_eq!(errors(&keyboard.host), [false, false], "another version was blocked");
+        assert!(keyboard.blocked.heard(std::slice::from_ref(&wire)) && !keyboard.blocked.heard(&[wire]));
+        keyboard.host.handle(Input::BlockedChanged);
+        assert_eq!(errors(&keyboard.host), [true, true]);
+    }
 }

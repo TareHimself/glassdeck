@@ -12,7 +12,7 @@ pub use glassdeck_messages::Kind;
 
 pub use session::{Action, SessionError, SessionState, step};
 
-pub const VERSION: u8 = 16;
+pub const VERSION: u8 = 17;
 pub const HEADER_LEN: usize = 8;
 pub const MAX_BODY_LEN: u32 = 8 * 1024 * 1024;
 /// The built-in canvas's package id: the default background, always on the keyboard and never a file.
@@ -44,6 +44,7 @@ const KIND_INVENTORY: u8 = 14;
 const KIND_REMOVE_PACKAGES: u8 = 15;
 const KIND_SCRIPT_MESSAGE: u8 = 16;
 const KIND_HOST_TIME: u8 = 17;
+const KIND_BLOCKED: u8 = 18;
 const STREAM_START_LEN: usize = 20;
 const FRAME_FIXED_LEN: usize = 20;
 const STREAM_END_LEN: usize = 4;
@@ -124,6 +125,23 @@ pub struct HeldPackage {
     pub digest: u64,
 }
 
+/// A package that isn't run any more, because it was made for an older API and crashed on this one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockedPackage {
+    pub package: String,
+    /// The digest of the `.deck` that crashed, or that its board was made from
+    pub deck: String,
+    pub made_for: String,
+    pub crashed_on: String,
+    pub error: String,
+}
+
+impl BlockedPackage {
+    fn texts(&self) -> [&str; 5] {
+        [&self.package, &self.deck, &self.made_for, &self.crashed_on, &self.error]
+    }
+}
+
 /// One widget in a `SetWidgets` layout: its package id, and where it sits in the widget area.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WidgetSlot {
@@ -189,6 +207,10 @@ pub enum Message {
     /// Keyboard to host, on every connect: the packages it holds, so the host uploads only what's missing.
     Inventory {
         packages: Vec<HeldPackage>,
+    },
+    /// Either way, on connect and when another is blocked: every package that side knows is blocked.
+    Blocked {
+        packages: Vec<BlockedPackage>,
     },
     /// Host to keyboard: delete these packages, which the active theme no longer uses.
     RemovePackages {
@@ -449,6 +471,14 @@ impl Message {
                 }
                 KIND_INVENTORY
             }
+            Self::Blocked { packages } => {
+                write_count(out, packages.len());
+                for text in packages.iter().flat_map(BlockedPackage::texts) {
+                    out.extend_from_slice(&u16::try_from(text.len()).expect("a blocked package's texts are short").to_le_bytes());
+                    out.extend_from_slice(text.as_bytes());
+                }
+                KIND_BLOCKED
+            }
             Self::RemovePackages { names } => {
                 write_count(out, names.len());
                 for name in names {
@@ -549,6 +579,7 @@ impl Message {
             }
             KIND_SET_WIDGETS if body.len() >= SET_WIDGETS_FIXED_LEN => decode_widgets(&body).map(|widgets| Self::SetWidgets { widgets }),
             KIND_INVENTORY if body.len() >= LIST_FIXED_LEN => decode_inventory(&body).map(|packages| Self::Inventory { packages }),
+            KIND_BLOCKED if body.len() >= LIST_FIXED_LEN => decode_blocked(&body).map(|packages| Self::Blocked { packages }),
             KIND_REMOVE_PACKAGES if body.len() >= LIST_FIXED_LEN => decode_names(&body).map(|names| Self::RemovePackages { names }),
             KIND_PUT_FILE if body.len() >= PUT_FILE_FIXED_LEN => {
                 let (target, name_end) = decode_target(&body, PUT_FILE_FIXED_LEN)?;
@@ -634,6 +665,25 @@ fn decode_inventory(body: &[u8]) -> Result<Vec<HeldPackage>, ProtoError> {
         at = next;
     }
     if at != body.len() {
+        return Err(ProtoError::BadList);
+    }
+    Ok(packages)
+}
+
+fn decode_blocked(body: &[u8]) -> Result<Vec<BlockedPackage>, ProtoError> {
+    let count = u16::from_le_bytes([body[0], body[1]]);
+    let mut rest = &body[LIST_FIXED_LEN..];
+    let mut text = || {
+        let (len, after) = rest.split_first_chunk().ok_or(ProtoError::BadList)?;
+        let (text, after) = after.split_at_checked(usize::from(u16::from_le_bytes(*len))).ok_or(ProtoError::BadList)?;
+        rest = after;
+        String::from_utf8(text.to_vec()).map_err(|_| ProtoError::TextNotUtf8)
+    };
+    let mut packages = Vec::new();
+    for _ in 0..count {
+        packages.push(BlockedPackage { package: text()?, deck: text()?, made_for: text()?, crashed_on: text()?, error: text()? });
+    }
+    if !rest.is_empty() {
         return Err(ProtoError::BadList);
     }
     Ok(packages)
@@ -739,6 +789,15 @@ mod tests {
         });
         round_trip(Message::Inventory { packages: vec![] });
         round_trip(Message::RemovePackages { names: vec!["a.b.board".into(), "c.d.board".into()] });
+        let blocked = |package: &str, error: &str| BlockedPackage {
+            package: package.into(),
+            deck: "0123456789abcdef".into(),
+            made_for: "0.1.0".into(),
+            crashed_on: "0.2.0".into(),
+            error: error.into(),
+        };
+        round_trip(Message::Blocked { packages: vec![blocked("widget.local.user.clock", &"long ".repeat(200)), blocked("background.a.b.c", "")] });
+        round_trip(Message::Blocked { packages: vec![] });
         round_trip(Message::ModuleData { instance: 3, payload: vec![0x81, 0xa3, b'c', b'p', b'u', 0x2a] });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: Kind::KeyboardEvent, message: 7, payload: vec![1, 6] });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Background, kind: Kind::HostEvent, message: 0, payload: Vec::new() });

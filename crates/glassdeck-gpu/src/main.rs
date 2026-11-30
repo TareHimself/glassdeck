@@ -103,6 +103,7 @@ mod linux {
     use glassdeck_gpu::gpu::{BufferFormat, Gpu, Target};
     use glassdeck_gpu::image::Picture;
     use glassdeck_gpu::live::{self, LiveCanvas, Wanted};
+    use glassdeck_gpu::state::ScriptCrashed;
 
     /// One on screen, one waiting for the flip, one being drawn.
     const BUFFERS: usize = 3;
@@ -120,6 +121,16 @@ mod linux {
             let compositor = unsafe { Compositor::from_fd(fd) };
             return show_image(&gpu, &compositor, path, cli.panel_rotation, wanted);
         }
+        // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
+        let compositor = cli.compositor_fd.map(|fd| unsafe { Compositor::from_fd(fd) });
+        draw_canvas(&cli, &gpu, wanted, compositor.as_ref()).inspect_err(|e| {
+            if let (Some(compositor), Some(ScriptCrashed(error))) = (&compositor, e.downcast_ref()) {
+                compositor.script_crashed(error);
+            }
+        })
+    }
+
+    fn draw_canvas(cli: &Cli, gpu: &Gpu, wanted: Wanted, compositor: Option<&Compositor>) -> Result<()> {
         let package = match &cli.canvas {
             Some(path) => Board::open(path).with_context(|| format!("opening the canvas {}", path.display()))?,
             None => glassdeck_gpu::built_in_package()?,
@@ -130,19 +141,15 @@ mod linux {
         let targets = (0..BUFFERS).map(|_| gpu.target(size.0, size.1, BufferFormat::Xrgb8888)).collect::<Result<Vec<_>>>()?;
         let modifier = targets[0].layout.modifier;
         // Only a canvas on the display is turned.
-        let turned = cli.compositor_fd.is_some() && cli.panel_rotation == PanelRotation::Turned180;
-        let mut canvas = LiveCanvas::new(&gpu, &package, targets, size, turned, wanted)?;
+        let turned = compositor.is_some() && cli.panel_rotation == PanelRotation::Turned180;
+        let mut canvas = LiveCanvas::new(gpu, &package, targets, size, turned, wanted)?;
         println!("glassdeck-gpu: {} at {}x{}, modifier {modifier:#x}, drawn with {}", gpu.renderer_name(), size.0, size.1, canvas.driver());
         if let Some(path) = &cli.snapshot {
-            return snapshot(&gpu, &mut canvas, path);
+            return snapshot(gpu, &mut canvas, path);
         }
-        match (cli.compositor_fd, cli.bench) {
-            (Some(fd), None) => {
-                // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
-                let compositor = unsafe { Compositor::from_fd(fd) };
-                present(&gpu, &mut canvas, &compositor, fps)
-            }
-            (None, Some(frames)) => bench(&gpu, &mut canvas, frames),
+        match (compositor, cli.bench) {
+            (Some(compositor), None) => present(gpu, &mut canvas, compositor, fps),
+            (None, Some(frames)) => bench(gpu, &mut canvas, frames),
             _ => bail!("give either --compositor-fd (from the receiver) or --bench"),
         }
     }

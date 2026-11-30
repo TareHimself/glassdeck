@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, anyhow, bail};
 use glassdeck_luau::Print;
 use glassdeck_luau::messages::Sent;
 use glassdeck_package::{Canvas, CanvasFiles};
@@ -39,6 +39,23 @@ pub struct CanvasState {
     begun: bool,
 }
 
+/// A canvas's script is broken, rather than the GPU, the display or a call that took too long.
+#[derive(Debug)]
+pub struct ScriptCrashed(pub String);
+
+impl std::fmt::Display for ScriptCrashed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ScriptCrashed {}
+
+/// Marks an error from a canvas's script.
+fn in_script(error: anyhow::Error) -> anyhow::Error {
+    if glassdeck_luau::is_crash(&error) { ScriptCrashed(format!("{error:#}")).into() } else { error }
+}
+
 impl CanvasState {
     /// `print`: where `keyboard.luau`'s `print` goes, instead of the process's own output.
     pub fn new(files: &CanvasFiles, print: Option<Print>) -> Result<Self> {
@@ -46,7 +63,7 @@ impl CanvasState {
         let feedback = canvas.targets.iter().any(|target| target.feedback);
         let animated = feedback || files.passes.iter().chain([&files.fragment]).any(|essl| may_read_clock(essl));
         let script = match &files.script {
-            Some(source) => Some(CanvasScript::load(source, files.messages.as_deref(), &canvas.inputs, print)?),
+            Some(source) => Some(CanvasScript::load(source, files.messages.as_deref(), &canvas.inputs, print).map_err(in_script)?),
             None => None,
         };
         Ok(Self { canvas, animated, script, values: BTreeMap::new(), last: None, index: 0, begun: false })
@@ -59,10 +76,10 @@ impl CanvasState {
         self.last = Some(seconds);
         let changes = match &self.script {
             Some(script) => {
-                script.frame(seconds, delta, self.index)?;
-                if !self.begun {
-                    let unwritten = script.unwritten();
-                    ensure!(unwritten.is_empty(), "keyboard.luau never wrote these inputs: {}", unwritten.join(", "));
+                script.frame(seconds, delta, self.index).map_err(in_script)?;
+                let unwritten = if self.begun { Vec::new() } else { script.unwritten() };
+                if !unwritten.is_empty() {
+                    return Err(in_script(anyhow!("keyboard.luau never wrote these inputs: {}", unwritten.join(", "))));
                 }
                 script.take_changes()
             }
@@ -86,7 +103,7 @@ impl CanvasState {
     /// The options from the implicit host; a canvas without a script has nothing to give them to.
     pub fn deliver_options(&self, payload: &[u8]) -> Result<()> {
         match &self.script {
-            Some(script) => script.deliver_options(payload),
+            Some(script) => script.deliver_options(payload).map_err(in_script),
             None => Ok(()),
         }
     }
@@ -99,7 +116,7 @@ impl CanvasState {
     /// A message from the host half; a canvas without a script has no `bridge.luau` to send it one.
     pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
         match &self.script {
-            Some(script) => script.deliver_message(message, payload),
+            Some(script) => script.deliver_message(message, payload).map_err(in_script),
             None => bail!("message {message} for a canvas with no keyboard.luau"),
         }
     }
