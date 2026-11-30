@@ -23,6 +23,8 @@ use glassdeck_proto::{FileTarget, Kind, Message, Mode, PutFile, ScriptTarget, St
 pub const USB2_PRACTICAL_BYTES_PER_SEC: u64 = 35_000_000;
 /// Stream messages waiting for the Link before the source is made to wait.
 const QUEUED_STREAM_MESSAGES: usize = 4;
+/// For a monitor's stream, which skips frames instead of waiting. Enough for the clock check as it starts.
+const QUEUED_MONITOR_MESSAGES: usize = 16;
 /// Small enough that a piece never holds up the next video frame for long.
 const PIECE_BYTES: u64 = 256 * 1024;
 const FIRST_BACKOFF: Duration = Duration::from_secs(1);
@@ -157,6 +159,14 @@ enum Outgoing {
     BackgroundData(Vec<u8>),
     ScriptMessage { to: ScriptTarget, sent: Sent },
     Put(Upload),
+}
+
+/// The room in the Link's queue for a monitor's stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Room {
+    Empty,
+    Some,
+    Full,
 }
 
 /// Whoever asked for an upload, waiting for how it went.
@@ -359,6 +369,38 @@ impl Uplink {
             }
             queues = self.changed.wait(queues).expect("uplink poisoned");
         }
+    }
+
+    /// How far behind the Link is, for a stream that skips frames instead of waiting.
+    pub fn stream_room(&self) -> Result<Room, LinkDown> {
+        let queues = self.lock();
+        match queues.stream.len() {
+            _ if !queues.connected() => Err(LinkDown),
+            0 => Ok(Room::Empty),
+            QUEUED_MONITOR_MESSAGES.. => Ok(Room::Full),
+            _ => Ok(Room::Some),
+        }
+    }
+
+    /// Queues one message of the running stream without waiting, however full the queue is.
+    pub fn push_stream_now(&self, message: Message) -> Result<(), LinkDown> {
+        let mut queues = self.lock();
+        if !queues.connected() {
+            return Err(LinkDown);
+        }
+        queues.stream.push_back(message);
+        self.changed.notify_all();
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn connect_for_test(&self) {
+        self.apply(LinkEffect::Resend);
+    }
+
+    #[cfg(test)]
+    pub fn take_stream_for_test(&self) -> Vec<Message> {
+        self.lock().stream.drain(..).collect()
     }
 
     /// Queues `path` for the keyboard to install as `target`; the receiver gets the keyboard's answer.

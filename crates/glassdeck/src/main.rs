@@ -35,10 +35,10 @@ enum Command {
     Status,
     /// Streams glassdeckd can show, such as monitor-q27g4zd
     Streams,
-    /// Show or set the active theme's background: gradient (built in), a package id, a .deck, or stream:<name>
+    /// Show or set the active theme's background, or its stream, which covers the background while it's available
     #[command(alias = "bg")]
     Background {
-        /// gradient, a package id, a .deck file (uploaded if it's a file here), or stream:<name>
+        /// gradient, a package id, a .deck file (uploaded if it's a file here), stream:<name>, or stream:none to turn it off
         choice: Option<String>,
     },
     /// Show the active theme as JSON, or push a theme file, with its packages from a library folder

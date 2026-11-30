@@ -32,9 +32,9 @@ impl StreamName {
         &self.0
     }
 
-    /// Built-in streams' names, which programs can't attach as.
+    /// Names programs can't attach as.
     pub fn is_reserved(&self) -> bool {
-        self.0.starts_with(MONITOR_PREFIX)
+        self.0 == glassdeck_api::NO_STREAM || self.0.starts_with(MONITOR_PREFIX)
     }
 }
 

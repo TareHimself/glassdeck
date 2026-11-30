@@ -8,7 +8,7 @@ The CLI. Most of what reaches the keyboard goes through [glassdeckd](../glassdec
 |---|---|
 | `status` | The Link, the stream and the active theme's background |
 | `streams` | The streams glassdeckd can show, such as `monitor-q27g4zd` |
-| `background [choice]` (alias `bg`) | Shows or sets the active theme's background: `gradient`, a package id glassdeckd already holds, a `.deck` file (pushed with the theme, and the `.board` made from it), or `stream:<name>`. It edits the theme and pushes it |
+| `background [choice]` (alias `bg`) | Shows or sets the active theme's background: `gradient`, a package id glassdeckd already holds, a `.deck` file (pushed with the theme, and the `.board` made from it). `stream:<name>` sets its stream, which covers the background while it's available, and `stream:none` turns it off. Setting one leaves the other as it is. It edits the theme and pushes it |
 | `theme [file] [--library dir]` | Shows the active theme as JSON, or pushes a theme file with the packages it names from a library folder (`<qualified id>.deck`, default the current folder), making each one's `.board` |
 | `options [--widget N] [path value \| path --reset]` | Shows or sets the theme's background options, or a widget's. It runs the package's `options.luau` here and pushes the theme. Values are typed as you'd say them: `on`, `0.5`, `#ff8000`, `ember` |
 | `pack <folder> [--out] [--preview image] [--watch]` | Packs a source folder (with its `manifest.json`) into a `.deck`. Scripts and shaders are checked first, and `--watch` repacks a canvas on every change. A canvas's `.deck` has its Slang source and no compiled code. `--preview` includes a picture, made smaller and without its hidden details |

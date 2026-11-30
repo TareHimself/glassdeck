@@ -24,6 +24,6 @@ while let Some(control) = controls.recv()? {
 | program → glassdeckd | `Frame` | seq, capture time (host Unix µs), keyframe flag, Annex B |
 | program → glassdeckd | `StreamEnd` | |
 
-Every message has an 8-byte header: version (1), kind, two zero bytes, the body length (`u32`, little-endian). Names are `a-z 0-9 . -`, up to 64 bytes; `monitor-*` is taken by built-in streams. glassdeckd refuses video that starts without a keyframe, goes backwards, or is larger than 2560x1440, and cuts its watchers off.
+Every message has an 8-byte header: version (1), kind, two zero bytes, the body length (`u32`, little-endian). Names are `a-z 0-9 . -`, up to 64 bytes; `monitor-*` is taken by built-in streams, and `none` means no stream. glassdeckd refuses video that starts without a keyframe, goes backwards, or is larger than 2560x1440, and cuts its watchers off.
 
 Only the app can preview an HEVC stream from another program if it can play HEVC, so prefer H.264.

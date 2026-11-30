@@ -102,6 +102,32 @@ fn follow_utc_offset(uplink: &Uplink) {
     }
 }
 
+const MONITOR_CHECK: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Starts the theme's monitor stream again when it can. Checked rather than heard from Windows, as a
+/// quick unplug can end the stream without the list of monitors looking any different.
+fn follow_monitors(api: &api::Api) {
+    let mut before = None;
+    let mut failing = false;
+    loop {
+        match glassdeck_capture::monitors::enumerate() {
+            Ok(monitors) => {
+                let now = streams::monitor_streams(&monitors);
+                api.monitors_checked(before.as_deref().unwrap_or(&now), &now);
+                before = Some(now);
+                failing = false;
+            }
+            Err(e) => {
+                if !failing {
+                    eprintln!("error: listing monitors, which is tried again every {} s: {e:#}", MONITOR_CHECK.as_secs());
+                }
+                failing = true;
+            }
+        }
+        thread::sleep(MONITOR_CHECK);
+    }
+}
+
 fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let paths = Paths::for_user()?;
     let _instance = system::single_instance(&paths.api)?;
@@ -186,6 +212,8 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
             watching.streams_changed(&change);
         }
     })?;
+    let monitored = Arc::clone(&api);
+    thread::Builder::new().name("monitors".into()).spawn(move || follow_monitors(&monitored))?;
     let syncing = Arc::clone(&api);
     thread::Builder::new().name("keyboard sync".into()).spawn(move || {
         for () in keyboard_reports {

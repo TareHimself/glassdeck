@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use axum::extract::{FromRequest, Request, State};
@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use glassdeck_api::{
-    API_FORMAT_VERSION, ApiFile, ErrorCode, Event, LinkStatus, ShowState, Status, StreamEntry, StreamMode, StreamState, Streams, Theme,
+    API_FORMAT_VERSION, ApiFile, ErrorCode, Event, LinkStatus, ShowState, Status, StreamEntry, StreamMode, Streams, Theme,
     ThemeApplied, ThemePush,
 };
 use glassdeck_capture::monitors;
@@ -29,9 +29,9 @@ use crate::active::ActivePackages;
 use crate::error::{Failure, answer, conflict};
 use crate::link::Uplink;
 use crate::module_host::HostCommand;
-use crate::runner::{Runner, RunnerEvent};
+use crate::runner::{Choice, Reached, Runner};
 use crate::attached::{Attachments, Change};
-use crate::streams::{self, Playing, Stream, StreamName, monitor_streams};
+use crate::streams::{self, MonitorStream, Playing, Stream, StreamName, monitor_streams};
 use crate::theme::{self, ActiveTheme, Current};
 
 /// How long starting a source may take before the client is told it's still starting (CEF is the slow one).
@@ -57,8 +57,8 @@ pub struct Api {
     pub large_uploads: Mutex<usize>,
     /// Where the active theme is kept across restarts
     pub theme_file: PathBuf,
-    /// Held while a theme is applied, so two never interleave. That can take a while, so nothing on an
-    /// async thread may lock it.
+    /// Held while a theme is applied, so two never interleave, but not while its stream starts or stops.
+    /// An upload can still take a while, so nothing on an async thread may lock it.
     pub theme: Mutex<Current>,
     /// `theme`'s problem, for the status, which can't wait for a theme to be applied
     pub theme_problem: Mutex<Option<String>>,
@@ -81,7 +81,7 @@ impl Drop for UploadPause<'_> {
         let mut running = self.api.large_uploads.lock().expect("upload count poisoned");
         *running -= 1;
         if *running == 0
-            && let Err(e) = self.api.runner.send(RunnerEvent::ResumeAfterUpload)
+            && let Err(e) = self.api.runner.resume_after_upload()
         {
             eprintln!("error: resuming the source after an upload: {e:#}");
         }
@@ -169,7 +169,9 @@ impl Api {
         };
         if let Some(name) = &active.stream {
             match self.find_stream(name)? {
-                Some(stream) => self.runner.send(RunnerEvent::Start(stream.playing()))?,
+                Some(stream) => {
+                    self.runner.play(stream.playing())?;
+                }
                 None => println!("Theme: {name} isn't there now"),
             }
         }
@@ -189,13 +191,8 @@ impl Api {
         let active = ActiveTheme::check(&theme, &theme::installed(held.folder())?)?;
         let stream_before = guard.active().and_then(|before| before.stream.clone());
         self.sync_keyboard(&active, &held)?;
-        let stream = match &active.stream {
-            Some(name) if stream_before.as_ref() != Some(name) || self.runner.status().worker.is_none() => Some(self.show(name)?),
-            Some(_) => Some(ShowState::Shown),
-            None if stream_before.is_some() => {
-                self.stop_stream()?;
-                None
-            }
+        let found = match &active.stream {
+            Some(name) => self.find_stream(name)?,
             None => None,
         };
         theme::save(&self.theme_file, &theme)?;
@@ -203,11 +200,13 @@ impl Api {
             eprintln!("error: the module host has stopped");
         }
         held.keep_only(&active.package_ids())?;
+        let chosen = active.stream.clone();
         *guard = Current::Shown { theme: theme.clone(), active };
         *self.theme_problem.lock().expect("theme problem poisoned") = None;
+        let change = self.change_stream(stream_before.as_ref(), chosen, found)?;
         drop((held, guard));
         self.publish(Event::Theme { theme });
-        Ok(ThemeApplied { stream })
+        Ok(ThemeApplied { stream: self.wait_for_stream(change)? })
     }
 
     /// Run when the keyboard says what it holds: brings it up to the active theme, if there is one.
@@ -267,7 +266,7 @@ impl Api {
     fn pause_for_upload(&self) -> Result<UploadPause<'_>> {
         let mut running = self.large_uploads.lock().expect("upload count poisoned");
         if *running == 0 {
-            self.runner.send(RunnerEvent::PauseForUpload)?;
+            self.runner.pause_for_upload()?;
         }
         *running += 1;
         Ok(UploadPause { api: self })
@@ -313,62 +312,98 @@ impl Api {
     /// keyboard plays its own background until then.
     pub fn streams_changed(&self, change: &Change) {
         if let Change::Attached(name) = change {
-            if self.chosen_stream().as_ref() == Some(name) && self.runner.status().state == StreamState::Idle {
-                println!("Theme: {name} is here; showing it");
-                if let Err(e) = self.runner.send(RunnerEvent::Start(Playing::Attached(name.clone()))) {
-                    eprintln!("error: showing {name}: {e:#}");
-                }
+            let guard = self.theme.lock().expect("theme poisoned");
+            if guard.active().and_then(|active| active.stream.as_ref()) == Some(name) && self.runner.idle() {
+                self.play_arrived(name, Playing::Attached(name.clone()));
             }
         }
+        self.publish_streams();
+    }
+
+    /// Run with the monitors that were there and the ones there now. A monitor's stream ends when it
+    /// goes, and starts again if the theme still shows it. One that failed waits for its monitor to come back.
+    pub fn monitors_checked(&self, before: &[MonitorStream], now: &[MonitorStream]) {
+        {
+            let guard = self.theme.lock().expect("theme poisoned");
+            if let Some(name) = guard.active().and_then(|active| active.stream.as_ref())
+                && let Some(monitor) = now.iter().find(|monitor| monitor.name == *name)
+                && self.runner.idle()
+                && (!self.runner.failed() || before.iter().all(|monitor| monitor.name != *name))
+            {
+                self.play_arrived(name, Playing::Source(monitor.request()));
+            }
+        }
+        if !before.iter().map(|m| &m.name).eq(now.iter().map(|m| &m.name)) {
+            self.publish_streams();
+        }
+    }
+
+    /// Only with `theme` locked, so this can't start a stream the theme no longer shows.
+    fn play_arrived(&self, name: &StreamName, playing: Playing) {
+        println!("Theme: {name} is here; showing it");
+        if let Err(e) = self.runner.play(playing) {
+            eprintln!("error: showing {name}: {e:#}");
+        }
+    }
+
+    fn publish_streams(&self) {
         match self.streams() {
             Ok(streams) => self.publish(Event::Streams { streams }),
             Err(e) => eprintln!("error: listing streams: {e:#}"),
         }
     }
 
-    fn stop_stream(&self) -> Result<()> {
-        self.runner.send(RunnerEvent::Stop)?;
-        let deadline = Instant::now() + STOP_WAIT;
-        match self.runner.status.wait_for(deadline, |now| (now.state == StreamState::Idle).then_some(())) {
-            Some(()) => Ok(()),
-            None => Err(conflict("the stream is still stopping")),
+    /// Starts or stops the stream as the theme needs, without waiting for it. Only with `theme` locked.
+    fn change_stream(&self, before: Option<&StreamName>, now: Option<StreamName>, found: Option<Stream>) -> Result<StreamChange> {
+        let same = before == now.as_ref();
+        match (now, found) {
+            (None, _) if before.is_none() => Ok(StreamChange::None),
+            (None, _) => Ok(StreamChange::Stopping(self.runner.stop()?)),
+            (Some(name), None) => {
+                println!("Theme: {name} isn't there now");
+                if !same && before.is_some() {
+                    self.runner.stop()?;
+                }
+                Ok(StreamChange::Unavailable)
+            }
+            (Some(name), Some(stream)) => {
+                let playing = stream.playing();
+                let choice = match self.runner.current().filter(|_| same) {
+                    Some(current) => current,
+                    None => self.runner.play(playing.clone())?,
+                };
+                Ok(StreamChange::Starting { name, playing, choice })
+            }
         }
     }
 
-    /// Starts the stream and waits until it shows, fails, or is still starting after `START_WAIT`.
-    fn show(&self, name: &StreamName) -> Result<ShowState> {
-        let Some(stream) = self.find_stream(name)? else {
-            println!("Theme: {name} isn't there now");
-            return Ok(ShowState::Unavailable);
-        };
-        let before = self.runner.status();
-        self.runner.send(RunnerEvent::Start(stream.playing()))?;
-        let reached = self.runner.status.wait_for(Instant::now() + START_WAIT, |now| {
-            if *now == before {
-                return None;
-            }
-            let new_worker = now.worker.is_some() && now.worker != before.worker;
-            if new_worker && now.streaming {
-                return Some(Ok(ShowState::Shown));
-            }
-            if let Some(ended) = &now.last_ended
-                && now.last_ended != before.last_ended
-                && Some(ended.worker) != before.worker
-            {
-                return Some(Err(ended.said.clone()));
-            }
-            match now.state {
-                StreamState::WaitingForKeyboard => Some(Ok(ShowState::WaitingForKeyboard)),
-                StreamState::PausedForUpload => Some(Ok(ShowState::AfterUpload)),
-                StreamState::Idle | StreamState::Running => None,
-            }
-        });
-        match reached {
-            Some(Ok(state)) => Ok(state),
-            Some(Err(said)) => bail!("stream:{name} {said}"),
-            None => Ok(ShowState::Starting),
+    /// Waits until the stream shows, fails, or is still starting after `START_WAIT`. Only with nothing locked.
+    fn wait_for_stream(&self, change: StreamChange) -> Result<Option<ShowState>> {
+        match change {
+            StreamChange::None => Ok(None),
+            StreamChange::Unavailable => Ok(Some(ShowState::Unavailable)),
+            StreamChange::Stopping(choice) => match self.runner.wait_until_stopped(choice, STOP_WAIT) {
+                true => Ok(None),
+                false => Err(conflict("the theme is applied, but its old stream is still stopping")),
+            },
+            StreamChange::Starting { name, playing, choice } => match self.runner.wait_until_reached(choice, &playing, START_WAIT) {
+                None => Ok(Some(ShowState::Starting)),
+                Some(Reached::Streaming) => Ok(Some(ShowState::Shown)),
+                Some(Reached::WaitingForKeyboard) => Ok(Some(ShowState::WaitingForKeyboard)),
+                Some(Reached::PausedForUpload) => Ok(Some(ShowState::AfterUpload)),
+                Some(Reached::Ended(said)) => bail!("the theme is applied, but stream:{name} {said}"),
+                Some(Reached::Replaced) => Err(conflict(format!("another theme replaced this one before stream:{name} was shown"))),
+            },
         }
     }
+}
+
+/// What a new theme did to the stream, for `PUT /theme` to wait for.
+enum StreamChange {
+    None,
+    Unavailable,
+    Stopping(Choice),
+    Starting { name: StreamName, playing: Playing, choice: Choice },
 }
 
 fn router(api: Arc<Api>) -> Router {
@@ -545,6 +580,110 @@ mod tests {
         let asked = Arc::clone(&api);
         std::thread::spawn(move || answered.send(asked.status()));
         assert!(answer.recv_timeout(Duration::from_secs(5)).is_ok());
+    }
+
+    /// Attaches a stream that never sends a picture.
+    fn attach(api: &Api, name: &str) -> (glassdeck_stream::Controls, glassdeck_stream::Sender) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let serving = Arc::clone(&api.attachments);
+        std::thread::spawn(move || serving.serve(listener));
+        glassdeck_stream::attach(address, "", name, glassdeck_stream::Mode::Live, glassdeck_stream::Codec::H264).unwrap()
+    }
+
+    #[test]
+    fn a_stream_thats_starting_doesnt_hold_up_other_themes() {
+        let (_scratch, api, _commands) = api("slow", &starting());
+        let (mut controls, _sender) = attach(&api, "slow");
+        let api = Arc::new(api);
+        let push = |theme: Theme| {
+            let (answered, answer) = mpsc::channel();
+            let api = Arc::clone(&api);
+            std::thread::spawn(move || answered.send(api.apply_theme(ThemePush { theme, packages: BTreeMap::new() })));
+            answer
+        };
+        let streaming = Theme { stream: Some("slow".into()), ..starting() };
+        let first = push(streaming.clone());
+        assert_eq!(controls.recv().unwrap(), Some(glassdeck_stream::Control::Activate));
+
+        let (read, reads) = mpsc::channel();
+        let reading = Arc::clone(&api);
+        std::thread::spawn(move || read.send(reading.last_theme()));
+        assert_eq!(reads.recv_timeout(Duration::from_secs(5)).expect("reading the theme waited for the stream"), streaming);
+        assert_eq!(push(starting()).recv_timeout(Duration::from_secs(5)).expect("another theme waited for the stream").unwrap().stream, None);
+        assert!(first.recv_timeout(Duration::from_secs(5)).expect("it's still waiting for a replaced stream").is_err());
+        assert_eq!(api.last_theme(), starting());
+    }
+
+    #[test]
+    fn the_same_stream_isnt_started_again_while_its_starting() {
+        let (_scratch, api, _commands) = api("same", &starting());
+        let (mut controls, sender) = attach(&api, "same");
+        let api = Arc::new(api);
+        let push = || {
+            let (answered, answer) = mpsc::channel();
+            let api = Arc::clone(&api);
+            let theme = Theme { stream: Some("same".into()), ..starting() };
+            std::thread::spawn(move || answered.send(api.apply_theme(ThemePush { theme, packages: BTreeMap::new() })));
+            answer
+        };
+        let first = push();
+        assert_eq!(controls.recv().unwrap(), Some(glassdeck_stream::Control::Activate));
+        let second = push();
+        api.streams_changed(&Change::Attached(StreamName::parse("same").unwrap()));
+        assert!(second.recv_timeout(Duration::from_millis(300)).is_err(), "it waits for the same start");
+        assert_eq!(api.runner.status().worker, Some(1));
+        drop((controls, sender));
+        for answer in [first, second] {
+            let error = answer.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err().to_string();
+            assert!(error.contains("the theme is applied") && error.contains("detached"), "{error}");
+        }
+        assert_eq!(api.last_theme().stream.as_deref(), Some("same"));
+    }
+
+    #[test]
+    fn switching_to_a_stream_that_isnt_there_stops_the_old_one() {
+        let (_scratch, api, _commands) = api("gone", &starting());
+        let (mut controls, _sender) = attach(&api, "old");
+        let (told, hear) = mpsc::channel();
+        std::thread::spawn(move || while let Ok(Some(control)) = controls.recv() && told.send(control).is_ok() {});
+        let heard = || hear.recv_timeout(Duration::from_secs(5));
+        let api = Arc::new(api);
+        let first = Arc::clone(&api);
+        let old = Theme { stream: Some("old".into()), ..starting() };
+        std::thread::spawn(move || first.apply_theme(ThemePush { theme: old, packages: BTreeMap::new() }));
+        assert_eq!(heard(), Ok(glassdeck_stream::Control::Activate));
+        let gone = Theme { stream: Some("gone".into()), ..starting() };
+        let applied = api.apply_theme(ThemePush { theme: gone, packages: BTreeMap::new() }).unwrap();
+        assert_eq!(applied.stream, Some(ShowState::Unavailable));
+        assert_eq!(heard(), Ok(glassdeck_stream::Control::Deactivate), "the old stream is still playing");
+    }
+
+    #[test]
+    fn a_monitors_stream_starts_when_its_back_but_a_failed_one_isnt_tried_over_and_over() {
+        let kept = Theme { stream: Some("monitor-not-real".into()), ..starting() };
+        let (_scratch, api, _commands) = api("monitor", &kept);
+        let info = monitors::MonitorInfo { index: 99, name: "Not real".into(), width: 1920, height: 1080, refresh_hz: 60 };
+        let there = monitor_streams(&[info]);
+        // The test's own program isn't a source worker, so each one fails.
+        let wait_for_failure = || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !api.runner.idle() {
+                assert!(std::time::Instant::now() < deadline, "it's still running");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(api.runner.failed());
+        };
+        api.monitors_checked(&[], &[]);
+        assert!(api.runner.idle(), "it isn't there yet");
+        api.monitors_checked(&there, &there);
+        assert!(!api.runner.idle(), "it's there, and hasn't failed");
+        wait_for_failure();
+        api.monitors_checked(&there, &there);
+        assert!(api.runner.idle(), "it failed, and its monitor has been there since");
+        api.monitors_checked(&[], &there);
+        assert!(!api.runner.idle(), "its monitor came back");
+        wait_for_failure();
     }
 
     #[test]

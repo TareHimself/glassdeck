@@ -199,6 +199,9 @@ pub struct ThemeApplied {
     pub stream: Option<ShowState>,
 }
 
+/// What the CLI takes for no stream, so no program can attach one with this name.
+pub const NO_STREAM: &str = "none";
+
 /// Where a theme's stream got to by the time `PUT /theme` answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]

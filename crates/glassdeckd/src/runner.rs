@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use glassdeck_api::{Ended, StreamState, StreamStatus};
@@ -18,7 +18,7 @@ use glassdeck_proto::Message;
 use crate::attached::{Attachments, Tapped};
 use crate::feeds::Feeds;
 use crate::streams::{Playing, StreamName};
-use crate::link::Uplink;
+use crate::link::{LinkDown, Room, Uplink};
 use crate::worker::WorkerProcess;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,41 +92,92 @@ pub fn step(state: RunnerState, event: RunnerEvent, next_worker: u64) -> (Runner
     }
 }
 
+/// Numbers each start and stop, in the order they're sent.
+pub type Choice = u64;
+
+/// Where a started stream got to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reached {
+    Streaming,
+    WaitingForKeyboard,
+    PausedForUpload,
+    Ended(String),
+    /// Something else was started since, or everything was stopped
+    Replaced,
+}
+
+#[derive(Default)]
+struct Board {
+    status: StreamStatus,
+    /// The last start or stop the runner acted on
+    choice: Choice,
+    /// What that started, or `None` for a stop
+    chosen: Option<Playing>,
+    /// Whether it ended by failing
+    failed: bool,
+}
+
+impl Board {
+    /// `None` while it's still starting. Starting the same thing again doesn't replace it.
+    fn reached(&self, choice: Choice, playing: &Playing) -> Option<Reached> {
+        if self.choice < choice {
+            return None;
+        }
+        if self.choice > choice && self.chosen.as_ref() != Some(playing) {
+            return Some(Reached::Replaced);
+        }
+        match self.status.state {
+            StreamState::Running => self.status.streaming.then_some(Reached::Streaming),
+            StreamState::WaitingForKeyboard => Some(Reached::WaitingForKeyboard),
+            StreamState::PausedForUpload => Some(Reached::PausedForUpload),
+            StreamState::Idle => {
+                let ended = self.status.last_ended.as_ref().expect("what was started is only idle once it has ended");
+                Some(Reached::Ended(ended.said.clone()))
+            }
+        }
+    }
+
+    fn stopped(&self, choice: Choice) -> bool {
+        self.choice > choice || (self.choice == choice && self.status.state == StreamState::Idle)
+    }
+}
+
 /// The runner's status, which waiters block on and every change of is published.
 pub struct StatusBoard {
-    status: Mutex<StreamStatus>,
+    board: Mutex<Board>,
     changed: Condvar,
     publish: Box<dyn Fn(&StreamStatus) + Send + Sync>,
 }
 
 impl StatusBoard {
     pub fn new(publish: impl Fn(&StreamStatus) + Send + Sync + 'static) -> Self {
-        Self { status: Mutex::new(StreamStatus::default()), changed: Condvar::new(), publish: Box::new(publish) }
+        Self { board: Mutex::default(), changed: Condvar::new(), publish: Box::new(publish) }
     }
 
-    pub fn get(&self) -> StreamStatus {
-        self.status.lock().expect("status poisoned").clone()
+    fn lock(&self) -> MutexGuard<'_, Board> {
+        self.board.lock().expect("status poisoned")
     }
 
-    fn update(&self, change: impl FnOnce(&mut StreamStatus)) {
-        let mut status = self.status.lock().expect("status poisoned");
-        let before = status.clone();
-        change(&mut status);
-        if *status != before {
-            self.changed.notify_all();
-            (self.publish)(&status);
+    fn update(&self, change: impl FnOnce(&mut Board)) {
+        let mut board = self.lock();
+        let before = board.status.clone();
+        change(&mut board);
+        self.changed.notify_all();
+        if board.status != before {
+            (self.publish)(&board.status);
         }
     }
 
-    /// Waits until `check` finds what it looks for in the status, or `deadline` passes.
-    pub fn wait_for<T>(&self, deadline: Instant, mut check: impl FnMut(&StreamStatus) -> Option<T>) -> Option<T> {
-        let mut status = self.status.lock().expect("status poisoned");
+    /// Waits until `check` finds what it looks for, or `limit` passes.
+    fn wait_for<T>(&self, limit: Duration, check: impl Fn(&Board) -> Option<T>) -> Option<T> {
+        let deadline = Instant::now() + limit;
+        let mut board = self.lock();
         loop {
-            if let Some(found) = check(&status) {
+            if let Some(found) = check(&board) {
                 return Some(found);
             }
             let left = deadline.checked_duration_since(Instant::now())?;
-            status = self.changed.wait_timeout(status, left).expect("status poisoned").0;
+            board = self.changed.wait_timeout(board, left).expect("status poisoned").0;
         }
     }
 }
@@ -134,7 +185,15 @@ impl StatusBoard {
 #[derive(Clone)]
 pub struct Runner {
     events: Sender<RunnerEvent>,
-    pub status: Arc<StatusBoard>,
+    status: Arc<StatusBoard>,
+    sent: Arc<Mutex<Sent>>,
+}
+
+/// The last start or stop sent, which the runner may not have acted on yet.
+#[derive(Default)]
+struct Sent {
+    choice: Choice,
+    starts: bool,
 }
 
 impl Runner {
@@ -148,7 +207,7 @@ impl Runner {
         feeds: Arc<Feeds>,
         attachments: Arc<Attachments>,
     ) -> Result<Self> {
-        let runner = Self { events: events.clone(), status: Arc::clone(&status) };
+        let runner = Self { events: events.clone(), status: Arc::clone(&status), sent: Arc::default() };
         let looped = events.clone();
         thread::Builder::new()
             .name("sources".into())
@@ -156,12 +215,63 @@ impl Runner {
         Ok(runner)
     }
 
-    pub fn send(&self, event: RunnerEvent) -> Result<()> {
+    pub fn play(&self, playing: Playing) -> Result<Choice> {
+        self.choose(RunnerEvent::Start(playing), true)
+    }
+
+    pub fn stop(&self) -> Result<Choice> {
+        self.choose(RunnerEvent::Stop, false)
+    }
+
+    pub fn pause_for_upload(&self) -> Result<()> {
+        self.send(RunnerEvent::PauseForUpload)
+    }
+
+    pub fn resume_after_upload(&self) -> Result<()> {
+        self.send(RunnerEvent::ResumeAfterUpload)
+    }
+
+    fn choose(&self, event: RunnerEvent, starts: bool) -> Result<Choice> {
+        let mut sent = self.sent.lock().expect("runner poisoned");
+        self.send(event)?;
+        *sent = Sent { choice: sent.choice + 1, starts };
+        Ok(sent.choice)
+    }
+
+    fn send(&self, event: RunnerEvent) -> Result<()> {
         self.events.send(event).context("the source runner has stopped")
     }
 
     pub fn status(&self) -> StreamStatus {
-        self.status.get()
+        self.status.lock().status.clone()
+    }
+
+    /// The last start, if it's still starting or running.
+    pub fn current(&self) -> Option<Choice> {
+        let sent = self.sent.lock().expect("runner poisoned");
+        let board = self.status.lock();
+        (sent.starts && (board.choice < sent.choice || board.status.worker.is_some())).then_some(sent.choice)
+    }
+
+    /// Whether nothing is playing or waiting to, once it has acted on everything sent.
+    pub fn idle(&self) -> bool {
+        let sent = self.sent.lock().expect("runner poisoned");
+        let board = self.status.lock();
+        if board.choice < sent.choice { !sent.starts } else { board.status.state == StreamState::Idle }
+    }
+
+    pub fn failed(&self) -> bool {
+        self.status.lock().failed
+    }
+
+    /// Waits for a start to get somewhere; `None` if it's still starting after `limit`.
+    pub fn wait_until_reached(&self, choice: Choice, playing: &Playing, limit: Duration) -> Option<Reached> {
+        self.status.wait_for(limit, |board| board.reached(choice, playing))
+    }
+
+    /// Waits for a stop, or for what replaced it; false if it's still stopping after `limit`.
+    pub fn wait_until_stopped(&self, choice: Choice, limit: Duration) -> bool {
+        self.status.wait_for(limit, |board| board.stopped(choice).then_some(())).is_some()
     }
 }
 
@@ -208,6 +318,11 @@ impl Loop {
             {
                 self.feeds.keyboard_ended(&process);
             }
+            let choice = match &event {
+                RunnerEvent::Start(playing) => Some(Some(playing.clone())),
+                RunnerEvent::Stop => Some(None),
+                _ => None,
+            };
             let (next, effects) = step(state, event, next_worker);
             state = next;
             for effect in effects {
@@ -228,28 +343,37 @@ impl Loop {
                         }
                     }
                     RunnerEffect::Ended { worker, outcome } => {
+                        let failed = matches!(outcome, Outcome::Failed(_));
                         let said = match outcome {
                             Outcome::Finished => "finished".to_owned(),
                             Outcome::Failed(why) => format!("failed: {why}"),
                             Outcome::LinkLost => "cut off: the keyboard disconnected; it starts again when it's back".to_owned(),
                         };
                         println!("Source {worker} {said}");
-                        self.status.update(|status| status.last_ended = Some(Ended { worker, said }));
+                        self.status.update(|board| {
+                            board.status.last_ended = Some(Ended { worker, said });
+                            board.failed = failed;
+                        });
                     }
                 }
             }
-            self.show(&state);
+            self.show(&state, choice);
         }
     }
 
-    fn show(&self, state: &RunnerState) {
+    /// `choice` is what a start or stop chose, when that's what led here.
+    fn show(&self, state: &RunnerState, choice: Option<Option<Playing>>) {
         let (state, playing, worker) = match state {
             RunnerState::Idle => (StreamState::Idle, None, None),
             RunnerState::Running { playing, worker } => (StreamState::Running, Some(playing.to_string()), Some(*worker)),
             RunnerState::WaitingForLink { playing } => (StreamState::WaitingForKeyboard, Some(playing.to_string()), None),
             RunnerState::PausedForUpload { playing } => (StreamState::PausedForUpload, Some(playing.to_string()), None),
         };
-        self.status.update(|status| {
+        self.status.update(|board| {
+            if let Some(chosen) = choice {
+                (board.choice, board.chosen, board.failed) = (board.choice + 1, chosen, false);
+            }
+            let status = &mut board.status;
             if status.worker != worker {
                 status.streaming = false;
             }
@@ -310,9 +434,9 @@ fn forward_attached(
             return Outcome::LinkLost;
         }
         if starts {
-            status.update(|status| {
-                if status.worker == Some(id) {
-                    status.streaming = true;
+            status.update(|board| {
+                if board.status.worker == Some(id) {
+                    board.status.streaming = true;
                 }
             });
         }
@@ -356,10 +480,66 @@ fn forward(
     }
 }
 
+/// How the Link is keeping up with a monitor's frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pace {
+    KeepingUp,
+    /// Skipping frames, as the next one it can use is a keyframe
+    Behind,
+    /// Caught up, and waiting for the keyframe it asked for
+    KeyframeAsked,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Take {
+    Send,
+    Skip,
+    SkipAndAskKeyframe,
+}
+
+/// What happens to each frame; the test walks the table.
+fn step_pace(pace: Pace, keyframe: bool, room: Room) -> (Pace, Take) {
+    use Pace::{Behind, KeepingUp, KeyframeAsked};
+    match (pace, keyframe, room) {
+        (KeepingUp, _, Room::Full) | (_, true, Room::Full) => (Behind, Take::Skip),
+        (KeepingUp, _, _) | (_, true, _) => (KeepingUp, Take::Send),
+        (Behind, false, Room::Empty) => (KeyframeAsked, Take::SkipAndAskKeyframe),
+        (Behind | KeyframeAsked, false, _) => (pace, Take::Skip),
+    }
+}
+
+/// The Link's side of a monitor's stream. It never waits for the Link, as viewers share the frames.
+struct LinkFeed<'a> {
+    uplink: &'a Uplink,
+    pace: Pace,
+}
+
+impl LinkFeed<'_> {
+    fn offer(&mut self, message: Message, ask_keyframe: impl FnOnce()) -> Result<(), LinkDown> {
+        let take = match &message {
+            Message::Frame(frame) => {
+                let (next, take) = step_pace(self.pace, frame.keyframe, self.uplink.stream_room()?);
+                self.pace = next;
+                take
+            }
+            _ => Take::Send,
+        };
+        match take {
+            Take::Send => self.uplink.push_stream_now(message),
+            Take::Skip => Ok(()),
+            Take::SkipAndAskKeyframe => {
+                ask_keyframe();
+                Ok(())
+            }
+        }
+    }
+}
+
 /// Hands the worker's messages to the Link and its viewers until the worker ends. Returns whether the
 /// Link dropped mid-stream; then the worker is asked to stop and the rest only goes to viewers.
 fn relay(id: u64, mut socket: TcpStream, process: &Arc<WorkerProcess>, uplink: &Uplink, status: &StatusBoard, feeds: &Feeds) -> bool {
     let mut link_lost = false;
+    let mut link = LinkFeed { uplink, pace: Pace::KeepingUp };
     loop {
         let message = match Message::read_from(&mut socket) {
             Ok(Some(message)) => message,
@@ -374,15 +554,15 @@ fn relay(id: u64, mut socket: TcpStream, process: &Arc<WorkerProcess>, uplink: &
             continue;
         }
         let starts = matches!(message, Message::StreamStart(_));
-        if uplink.push_stream(message).is_err() {
+        if link.offer(message, || process.ask_keyframe()).is_err() {
             link_lost = true;
             process.ask_stop();
             continue;
         }
         if starts {
-            status.update(|status| {
-                if status.worker == Some(id) {
-                    status.streaming = true;
+            status.update(|board| {
+                if board.status.worker == Some(id) {
+                    board.status.streaming = true;
                 }
             });
         }
@@ -395,6 +575,75 @@ mod tests {
     use super::RunnerState::{Idle, PausedForUpload, Running, WaitingForLink};
     use super::*;
     use glassdeck_capture::sources::{Play, SourceRequest};
+
+    #[test]
+    fn walks_the_whole_pace_table() {
+        use Pace::{Behind, KeepingUp, KeyframeAsked};
+        use Take::{Send, Skip, SkipAndAskKeyframe};
+        let on_keyframe = [(KeepingUp, Send), (KeepingUp, Send), (Behind, Skip)];
+        let table = [
+            (KeepingUp, [(KeepingUp, Send), (KeepingUp, Send), (Behind, Skip)]),
+            (Behind, [(KeyframeAsked, SkipAndAskKeyframe), (Behind, Skip), (Behind, Skip)]),
+            (KeyframeAsked, [(KeyframeAsked, Skip), (KeyframeAsked, Skip), (KeyframeAsked, Skip)]),
+        ];
+        for (from, otherwise) in table {
+            for (at, room) in [Room::Empty, Room::Some, Room::Full].into_iter().enumerate() {
+                assert_eq!(step_pace(from, false, room), otherwise[at], "{from:?}, {room:?}");
+                assert_eq!(step_pace(from, true, room), on_keyframe[at], "{from:?} on a keyframe, {room:?}");
+            }
+        }
+    }
+
+    fn frame_numbers(messages: &[Message]) -> Vec<u32> {
+        messages.iter().filter_map(|m| if let Message::Frame(frame) = m { Some(frame.seq) } else { None }).collect()
+    }
+
+    #[test]
+    fn a_link_that_isnt_sending_never_holds_up_a_monitors_frames() {
+        let frame = |seq, keyframe| Message::Frame(glassdeck_proto::Frame { stream_id: 1, seq, time_us: 0, keyframe, payload: vec![] });
+        let (done, finished) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let uplink = Uplink::new(|_| {}, || {}, |_, _| {});
+            uplink.connect_for_test();
+            let mut link = LinkFeed { uplink: &uplink, pace: Pace::KeepingUp };
+            for seq in 0..100 {
+                link.offer(frame(seq, seq % 10 == 0), || panic!("a keyframe wouldn't fit")).unwrap();
+            }
+            link.offer(Message::StreamEnd { stream_id: 1 }, || {}).unwrap();
+            let stalled = uplink.take_stream_for_test();
+            assert!(matches!(stalled.last(), Some(Message::StreamEnd { .. })), "the end is never skipped");
+            let mut asked = 0;
+            for (seq, keyframe) in [(101, false), (102, false), (103, true), (104, false)] {
+                link.offer(frame(seq, keyframe), || asked += 1).unwrap();
+            }
+            done.send((frame_numbers(&stalled), asked, frame_numbers(&uplink.take_stream_for_test()))).unwrap();
+        });
+        let (stalled, asked, after) = finished.recv_timeout(Duration::from_secs(5)).expect("it waited for the Link");
+        assert_eq!(stalled, (0..16).collect::<Vec<u32>>());
+        assert_eq!((asked, after), (1, vec![103, 104]), "it asks once, and goes on from the keyframe");
+    }
+
+    #[test]
+    fn each_start_only_hears_about_itself() {
+        let (a, b) = (request("a"), request("b"));
+        let board = |choice, chosen: &Playing, state, streaming| Board {
+            status: StreamStatus { state, streaming, last_ended: Some(glassdeck_api::Ended { worker: 1, said: "finished".into() }), ..StreamStatus::default() },
+            choice,
+            chosen: Some(chosen.clone()),
+            failed: false,
+        };
+        assert_eq!(board(1, &a, StreamState::Running, true).reached(2, &b), None, "an earlier stream isn't this one");
+        assert_eq!(board(1, &a, StreamState::Idle, false).reached(2, &a), None);
+        assert_eq!(board(2, &b, StreamState::Running, false).reached(2, &b), None);
+        assert_eq!(board(2, &b, StreamState::Running, true).reached(2, &b), Some(Reached::Streaming));
+        assert_eq!(board(2, &b, StreamState::WaitingForKeyboard, false).reached(2, &b), Some(Reached::WaitingForKeyboard));
+        assert_eq!(board(2, &b, StreamState::PausedForUpload, false).reached(2, &b), Some(Reached::PausedForUpload));
+        assert_eq!(board(2, &b, StreamState::Idle, false).reached(2, &b), Some(Reached::Ended("finished".into())));
+        assert_eq!(board(3, &a, StreamState::Running, true).reached(2, &b), Some(Reached::Replaced));
+        assert_eq!(board(3, &b, StreamState::Running, true).reached(2, &b), Some(Reached::Streaming), "the same one, started again");
+        assert!(!board(1, &a, StreamState::Idle, false).stopped(2) && !board(2, &a, StreamState::Running, false).stopped(2));
+        assert!(board(2, &a, StreamState::Idle, false).stopped(2) && board(3, &a, StreamState::Running, true).stopped(2));
+    }
 
     fn request(name: &str) -> Playing {
         Playing::Source(SourceRequest { play: Play::File { path: name.into(), looping: false }, seconds: None })

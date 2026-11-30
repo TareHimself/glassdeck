@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
 
-use glassdeck_api::{PushedPackage, ShowState, Theme, ThemeApplied, ThemePush};
+use glassdeck_api::{NO_STREAM, PushedPackage, ShowState, Theme, ThemeApplied, ThemePush};
 use glassdeck_luau::options::{Item, Kind, OptionValue, OptionsScript, Panel, Values, read_values};
 use glassdeck_package::{Board, Deck, QualifiedId};
 use serde_json::{Map, Value, json};
@@ -27,36 +27,55 @@ pub fn show_background() -> Result<()> {
     Ok(())
 }
 
-/// `gradient`, a package id glassdeckd already holds, a `.deck` file here (pushed with the theme), or `stream:<name>`.
+/// What `glassdeck bg <choice>` changes. The background and the stream are separate, so setting one
+/// leaves the other as it is.
+#[derive(Debug, PartialEq, Eq)]
+enum Choice<'a> {
+    Stream(&'a str),
+    NoStream,
+    /// `gradient`, a package id glassdeckd already holds, or a `.deck` file here (pushed with the theme)
+    Background(&'a str),
+}
+
+impl<'a> Choice<'a> {
+    fn parse(choice: &'a str) -> Self {
+        match choice.strip_prefix(STREAM_PREFIX) {
+            Some(NO_STREAM) => Self::NoStream,
+            Some(stream) => Self::Stream(stream),
+            None => Self::Background(choice),
+        }
+    }
+}
+
 pub fn set_background(choice: &str) -> Result<()> {
     let mut theme: Theme = client::get("/theme")?;
     let mut boards = Boards::new()?;
-    if let Some(stream) = choice.strip_prefix(STREAM_PREFIX) {
-        theme.stream = Some(stream.to_owned());
-    } else {
-        let local = Path::new(choice);
-        let package = if Deck::is_file(local) {
-            boards.build(local)?
-        } else if choice == BUILT_IN_NAME {
-            QualifiedId::parse(glassdeck_proto::BUILT_IN_BACKGROUND)?
-        } else {
-            QualifiedId::parse(choice)?
-        };
-        theme.background = glassdeck_api::ThemeBackground { package: package.to_string(), options: Map::new() };
-        theme.stream = None;
+    match Choice::parse(choice) {
+        Choice::Stream(stream) => theme.stream = Some(stream.to_owned()),
+        Choice::NoStream => theme.stream = None,
+        Choice::Background(background) => {
+            let local = Path::new(background);
+            let package = if Deck::is_file(local) {
+                boards.build(local)?
+            } else if background == BUILT_IN_NAME {
+                QualifiedId::parse(glassdeck_proto::BUILT_IN_BACKGROUND)?
+            } else {
+                QualifiedId::parse(background)?
+            };
+            theme.background = glassdeck_api::ThemeBackground { package: package.to_string(), options: Map::new() };
+        }
     }
     let applied: ThemeApplied = client::put("/theme", &ThemePush { theme: theme.clone(), packages: boards.packages.clone() })?;
     let state = match applied.stream {
-        None | Some(ShowState::Shown) => "",
+        None => "",
+        Some(ShowState::Shown) => " (covering the background)",
         Some(ShowState::WaitingForKeyboard) => " (waiting for the keyboard)",
         Some(ShowState::AfterUpload) => " (after the upload)",
         Some(ShowState::Starting) => " (starting)",
         Some(ShowState::Unavailable) => " (not there now; it shows when it is)",
     };
-    match &theme.stream {
-        Some(stream) => println!("Stream: {stream}{state}"),
-        None => println!("Background: {}", theme.background.package),
-    }
+    println!("Background: {}", theme.background.package);
+    println!("Stream: {}{state}", theme.stream.as_deref().unwrap_or(NO_STREAM));
     Ok(())
 }
 
@@ -231,4 +250,17 @@ pub fn push_theme_file(file: &Path, library: &Path) -> Result<()> {
 
 fn absolute(path: &Path) -> Result<String> {
     Ok(std::path::absolute(path).with_context(|| format!("finding {}", path.display()))?.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_choice_is_a_stream_no_stream_or_a_background() {
+        assert_eq!(Choice::parse("stream:monitor-q27g4zd"), Choice::Stream("monitor-q27g4zd"));
+        assert_eq!(Choice::parse("stream:none"), Choice::NoStream);
+        assert_eq!(Choice::parse("gradient"), Choice::Background("gradient"));
+        assert_eq!(Choice::parse("none"), Choice::Background("none"));
+    }
 }

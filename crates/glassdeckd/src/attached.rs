@@ -74,7 +74,7 @@ pub fn check_hello(hello: &Hello, token: &str, attached: &[&StreamName]) -> Resu
     }
     let name = StreamName::parse(&hello.name).map_err(|e| format!("{e:#}"))?;
     if name.is_reserved() {
-        return Err(format!("{name}: names starting {} are for built-in streams", crate::streams::MONITOR_PREFIX));
+        return Err(format!("{name} is taken: {} means no stream, and names starting {} are for built-in streams", glassdeck_api::NO_STREAM, crate::streams::MONITOR_PREFIX));
     }
     if attached.contains(&&name) {
         return Err(format!("{name} is already attached"));
@@ -516,6 +516,7 @@ mod tests {
         assert!(check_hello(&hello("wallpaper-engine"), "other", &[]).unwrap_err().contains("token"));
         assert!(check_hello(&hello("taken"), "t", &[&taken]).unwrap_err().contains("already attached"));
         assert!(check_hello(&hello("monitor-q27"), "t", &[]).unwrap_err().contains("built-in"));
+        assert!(check_hello(&hello("none"), "t", &[]).unwrap_err().contains("no stream"));
         assert!(check_hello(&hello("Bad Name"), "t", &[]).is_err());
         let paced = Hello { mode: WireMode::Paced, ..hello("x") };
         assert!(check_hello(&paced, "t", &[]).unwrap_err().contains("paced"));
