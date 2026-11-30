@@ -157,7 +157,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let timed = Arc::clone(&uplink);
     thread::Builder::new().name("host time".into()).spawn(move || follow_utc_offset(&timed))?;
     let held = ActivePackages::open(paths.active.clone())?;
-    let current = theme::Current::restored(theme::load(&paths.theme)?, &theme::packages(&paths.active)?);
+    let current = theme::Current::restored(theme::load(&paths.theme)?, &theme::packages(&paths.active)?, &held);
     let running = current.active().cloned().unwrap_or_else(theme::ActiveTheme::starting);
     module_host::start(paths.active.clone(), running, Arc::clone(&uplink), glassdeck_host::start_media()?, module_host.clone(), module_host_inbox)?;
     let api = Arc::new(Api {

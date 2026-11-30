@@ -501,7 +501,7 @@ mod tests {
         let theme_file = folder.join("theme.json");
         theme::save(&theme_file, kept).unwrap();
         let active = ActivePackages::open(folder.join("active")).unwrap();
-        let current = Current::restored(theme::load(&theme_file).unwrap(), &theme::packages(active.folder()).unwrap());
+        let current = Current::restored(theme::load(&theme_file).unwrap(), &theme::packages(active.folder()).unwrap(), &active);
 
         let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}));
         let (events, inbox) = mpsc::channel();

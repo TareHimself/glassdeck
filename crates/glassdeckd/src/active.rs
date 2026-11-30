@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use glassdeck_api::PushedPackage;
 use glassdeck_package::{Board, Deck, QualifiedId, file_digest};
 use serde::{Deserialize, Serialize};
@@ -66,32 +66,36 @@ impl ActivePackages {
         Some((self.places(id).1, held.board_digest))
     }
 
-    /// Copies `pushed`'s files in as `id`, unless the same ones are already held.
+    /// Whether the keyboard can be given `id`: its board is recorded, and opens.
+    pub fn check_board(&self, id: &QualifiedId) -> Result<()> {
+        let (path, _) = self.board(id).context("glassdeckd holds no board for it")?;
+        let board = Board::open(&path)?;
+        ensure!(*board.id() == *id, "its board holds {}", board.id());
+        Ok(())
+    }
+
+    /// Copies `pushed`'s files in as `id`, unless the same ones are already held. The copies are what's
+    /// checked, as the files can change at any time.
     pub fn take_in(&mut self, id: &str, pushed: &PushedPackage) -> Result<()> {
         let (deck_path, board_path) = (Path::new(&pushed.deck), Path::new(&pushed.board));
         let refused = |e: anyhow::Error| bad_request(format!("{e:#}"));
-        let deck = Deck::open(deck_path).map_err(refused)?;
-        let board = Board::open(board_path).map_err(refused)?;
         let id = QualifiedId::parse(id).map_err(refused)?;
-        for (path, holds) in [(deck_path, deck.id()), (board_path, board.id())] {
-            if *holds != id {
-                return Err(bad_request(format!("{} holds {holds}, not {id}", path.display())));
-            }
-        }
-        if !board.was_made_from(&deck)? {
-            return Err(bad_request(format!("{} wasn't made from {}", board_path.display(), deck_path.display())));
-        }
-        drop((deck, board));
-
+        let (deck, board) = (source_of(deck_path).map_err(refused)?, source_of(board_path).map_err(refused)?);
         let (held_deck, held_board) = self.places(&id);
-        let (deck, board) = (source_of(deck_path)?, source_of(board_path)?);
         let same = self.held.get(id.as_str()).is_some_and(|held| held.deck == deck && held.board == board);
-        if same && held_deck.is_file() && held_board.is_file() {
+        if same && held_deck.is_file() && self.check_board(&id).is_ok() {
             return Ok(());
         }
-        copy_into_place(deck_path, &held_deck)?;
-        copy_into_place(board_path, &held_board)?;
-        let board_digest = file_digest(&held_board)?;
+
+        let (new_deck, new_board) = (Staged::copy(deck_path, &held_deck)?, Staged::copy(board_path, &held_board)?);
+        check_pair(&id, (deck_path, &new_deck.0), (board_path, &new_board.0))?;
+        let board_digest = file_digest(&new_board.0)?;
+        // Without a record, a pair that's only half moved is never used
+        if self.held.remove(id.as_str()).is_some() {
+            self.save()?;
+        }
+        new_board.move_to(&held_board)?;
+        new_deck.move_to(&held_deck)?;
         println!("Active: took in {id} from {}", deck_path.display());
         self.held.insert(id.to_string(), Held { deck, board, board_digest });
         self.save()
@@ -130,21 +134,55 @@ fn source_of(path: &Path) -> Result<Source> {
     Ok(Source { path, len: meta.len(), modified_ms })
 }
 
-fn copy_into_place(from: &Path, to: &Path) -> Result<()> {
-    if fs::canonicalize(from).ok() == fs::canonicalize(to).ok() && to.exists() {
-        return Ok(());
+/// Checks that copies of a pushed deck and board are both `id`'s, and that the board was made from the
+/// deck. Each comes after the path it was copied from, for errors.
+fn check_pair(id: &QualifiedId, (deck_path, deck): (&Path, &Path), (board_path, board): (&Path, &Path)) -> Result<()> {
+    let refused = |path: &Path, e: anyhow::Error| bad_request(format!("{}: {e:#}", path.display()));
+    let deck = Deck::open(deck).map_err(|e| refused(deck_path, e))?;
+    let board = Board::open(board).map_err(|e| refused(board_path, e))?;
+    for (path, holds) in [(deck_path, deck.id()), (board_path, board.id())] {
+        if holds != id {
+            return Err(bad_request(format!("{} holds {holds}, not {id}", path.display())));
+        }
     }
-    let staging = to.with_extension("tmp");
-    fs::copy(from, &staging).with_context(|| format!("copying {} to {}", from.display(), staging.display()))?;
-    fs::rename(&staging, to).with_context(|| format!("moving {} into place", to.display()))
+    if !board.was_made_from(&deck)? {
+        return Err(bad_request(format!("{} wasn't made from {}", board_path.display(), deck_path.display())));
+    }
+    Ok(())
+}
+
+/// A copy that isn't in place yet, deleted when dropped unless it's moved there.
+struct Staged(PathBuf);
+
+impl Staged {
+    /// Copies `from` beside `to`, where it will go.
+    fn copy(from: &Path, to: &Path) -> Result<Self> {
+        let staged = Self(to.with_extension("tmp"));
+        fs::copy(from, &staged.0).with_context(|| format!("copying {} to {}", from.display(), staged.0.display()))?;
+        Ok(staged)
+    }
+
+    fn move_to(self, to: &Path) -> Result<()> {
+        fs::rename(&self.0, to).with_context(|| format!("moving {} into place", to.display()))
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if let Err(e) = fs::remove_file(&self.0)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("error: removing {}: {e}", self.0.display());
+        }
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A widget's deck and the board made from it.
-    fn widget(folder: &Path, name: &str, script: &str) -> PushedPackage {
+    pub(crate) fn widget(folder: &Path, name: &str, script: &str) -> PushedPackage {
         let source = folder.join(name);
         fs::create_dir_all(&source).unwrap();
         let deck = r#"{ "format": 1, "api": "0.2.0", "id": "local.user.clock", "title": "Clock", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#;
@@ -175,6 +213,8 @@ mod tests {
             let error = format!("{:#}", active.take_in(id, &pushed).unwrap_err());
             assert!(error.contains(why), "{error}");
             assert!(active.board(&parsed).is_none());
+            assert_eq!(files(&folder.join("active")), ["keyboard"], "nothing is left behind");
+            assert!(files(&folder.join("active").join(BOARDS)).is_empty());
         }
 
         active.take_in(id, &first).unwrap();
@@ -183,10 +223,49 @@ mod tests {
         active.take_in(id, &second).unwrap();
         assert_ne!(active.board(&parsed).unwrap().1, digest);
 
+        let mixed = PushedPackage { deck: first.deck.clone(), board: second.board.clone() };
+        assert!(active.take_in(id, &mixed).is_err());
+        assert_eq!(fs::read(&board).unwrap(), fs::read(&second.board).unwrap(), "a refused pair changes nothing");
+        active.check_board(&parsed).unwrap();
+
+        fs::write(&board, "cut off").unwrap();
+        assert!(active.check_board(&parsed).is_err());
+        active.take_in(id, &second).unwrap();
+        active.check_board(&parsed).unwrap();
+
         let mut reopened = ActivePackages::open(folder.join("active")).unwrap();
         assert_eq!(reopened.board(&parsed), active.board(&parsed));
         reopened.keep_only(&BTreeSet::new()).unwrap();
         assert!(reopened.board(&parsed).is_none() && !board.exists() && !folder.join("active").join(Deck::file_name(&parsed)).exists());
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_pair_thats_only_half_moved_isnt_used() {
+        let folder = std::env::temp_dir().join(format!("glassdeckd-half-moved-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let (first, second) = (widget(&folder, "first", "return 1"), widget(&folder, "second", "return 2"));
+        let mut active = ActivePackages::open(folder.join("active")).unwrap();
+        let id = "widget.local.user.clock";
+        let parsed = QualifiedId::parse(id).unwrap();
+        active.take_in(id, &first).unwrap();
+
+        // A folder in the deck's place can't be replaced by a file, so the deck's move fails.
+        let deck = folder.join("active").join(Deck::file_name(&parsed));
+        fs::remove_file(&deck).unwrap();
+        fs::create_dir(&deck).unwrap();
+        fs::write(deck.join("in the way"), "").unwrap();
+        assert!(active.take_in(id, &second).is_err());
+        assert!(active.check_board(&parsed).is_err());
+        assert!(ActivePackages::open(folder.join("active")).unwrap().check_board(&parsed).is_err());
+
+        fs::remove_dir_all(&deck).unwrap();
+        active.take_in(id, &first).unwrap();
+        active.check_board(&parsed).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    fn files(folder: &Path) -> Vec<String> {
+        fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect()
     }
 }

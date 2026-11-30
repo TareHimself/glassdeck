@@ -14,6 +14,7 @@ use glassdeck_package::{Deck, PackageType, QualifiedId};
 use glassdeck_proto::{BUILT_IN_BACKGROUND, WidgetSlot};
 use serde_json::{Map, Value as Json};
 
+use crate::active::ActivePackages;
 use crate::error::bad_request;
 use crate::streams::StreamName;
 
@@ -152,9 +153,12 @@ pub enum Current {
 
 impl Current {
     /// The theme kept from last time, whether or not it can be shown: it's the user's only copy.
-    pub fn restored(theme: Theme, packages: &Packages) -> Self {
+    pub fn restored(theme: Theme, packages: &Packages, held: &ActivePackages) -> Self {
         match ActiveTheme::check(&theme, &packages.installed) {
-            Ok(active) => Self::Shown { theme, active },
+            Ok(active) => match boards_problem(&active, held) {
+                None => Self::Shown { theme, active },
+                Some(problem) => Self::Unusable { theme, problem },
+            },
             Err(e) => {
                 let problem = unreadable_in(&theme, packages).unwrap_or_else(|| format!("{e:#}"));
                 Self::Unusable { theme, problem }
@@ -183,14 +187,25 @@ impl Current {
     }
 }
 
-/// Each reason the theme's packages don't open, after the packages it's for. None if they all open.
+/// Why the theme's packages don't open. None if they all do.
 fn unreadable_in(theme: &Theme, packages: &Packages) -> Option<String> {
     let used: BTreeSet<&str> = std::iter::once(theme.background.package.as_str()).chain(theme.widgets.iter().map(|w| w.package.as_str())).collect();
-    let mut reasons: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-    for id in used {
-        if let Some(e) = packages.unreadable.get(id) {
-            reasons.entry(e.root_cause().to_string()).or_default().push(id);
-        }
+    by_reason(used.into_iter().filter_map(|id| Some((id.to_owned(), packages.unreadable.get(id)?.root_cause().to_string()))))
+}
+
+/// Why the keyboard can't be given the theme's packages. None if it can.
+fn boards_problem(active: &ActiveTheme, held: &ActivePackages) -> Option<String> {
+    by_reason(active.package_ids().into_iter().filter_map(|id| {
+        let problem = QualifiedId::parse(&id).and_then(|parsed| held.check_board(&parsed)).err()?;
+        Some((id, problem.root_cause().to_string()))
+    }))
+}
+
+/// Each reason, after the packages it's for. None if there are none.
+fn by_reason(problems: impl Iterator<Item = (String, String)>) -> Option<String> {
+    let mut reasons: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (id, reason) in problems {
+        reasons.entry(reason).or_default().push(id);
     }
     let problems: Vec<String> = reasons.into_iter().map(|(reason, ids)| format!("{}: {reason}", ids.join(", "))).collect();
     (!problems.is_empty()).then(|| problems.join("; "))
@@ -249,7 +264,8 @@ mod tests {
         let widget = |package: &str, x| ThemeWidget { package: package.into(), x, y: 0, w: 64, h: 32, options: Map::new() };
         let theme = Theme { widgets: vec![widget(weather, 0), widget(clock, 64)], ..Theme::starting(BUILT_IN_BACKGROUND) };
 
-        let missing = Current::restored(theme.clone(), &Packages::default());
+        let held = none_held("kept");
+        let missing = Current::restored(theme.clone(), &Packages::default(), &held.1);
         assert_eq!((missing.theme(), missing.active()), (&theme, None));
         assert!(missing.problem().unwrap().contains("no widget"), "{:?}", missing.problem());
 
@@ -261,16 +277,59 @@ mod tests {
         let packages = packages(&folder).unwrap();
         fs::remove_dir_all(&folder).unwrap();
         assert_eq!(packages.unreadable.len(), 3);
-        let unreadable = Current::restored(theme.clone(), &packages);
+        let unreadable = Current::restored(theme.clone(), &packages, &held.1);
         assert_eq!((unreadable.theme(), unreadable.active()), (&theme, None));
         let problem = unreadable.problem().unwrap();
         let reason = problem.strip_prefix(&format!("{clock}, {weather}: ")).expect(problem);
         assert!(!reason.contains("widget.") && !reason.contains("; "), "{problem}");
     }
 
+    struct Scratch(std::path::PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn none_held(name: &str) -> (Scratch, ActivePackages) {
+        let folder = std::env::temp_dir().join(format!("glassdeckd-held-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        (Scratch(folder.clone()), ActivePackages::open(folder.join("active")).unwrap())
+    }
+
+    #[test]
+    fn a_theme_whose_board_cant_be_used_is_kept_with_the_reason() {
+        let (scratch, mut held) = none_held("boards");
+        let clock = "widget.local.user.clock";
+        let pushed = crate::active::tests::widget(&scratch.0, "clock", "return 1");
+        held.take_in(clock, &pushed).unwrap();
+        let widget = ThemeWidget { package: clock.into(), x: 0, y: 0, w: 64, h: 32, options: Map::new() };
+        let theme = Theme { widgets: vec![widget], ..Theme::starting(BUILT_IN_BACKGROUND) };
+        let restored = |held: &ActivePackages| Current::restored(theme.clone(), &packages(held.folder()).unwrap(), held);
+        assert!(restored(&held).active().is_some());
+
+        let (board, _) = held.board(&QualifiedId::parse(clock).unwrap()).unwrap();
+        for damaged in [Some("not a package"), None] {
+            match damaged {
+                Some(text) => fs::write(&board, text).unwrap(),
+                None => fs::remove_file(&board).unwrap(),
+            }
+            let current = restored(&held);
+            assert_eq!((current.theme(), current.active()), (&theme, None));
+            assert!(current.problem().unwrap().starts_with(&format!("{clock}: ")), "{:?}", current.problem());
+        }
+
+        held.take_in(clock, &pushed).unwrap();
+        assert!(restored(&held).active().is_some());
+        fs::remove_file(held.folder().join("packages.json")).unwrap();
+        let unrecorded = restored(&ActivePackages::open(held.folder().to_owned()).unwrap());
+        assert!(unrecorded.problem().unwrap().contains("holds no board"), "{:?}", unrecorded.problem());
+    }
+
     #[test]
     fn a_theme_that_can_be_shown_is() {
-        let shown = Current::restored(Theme::starting(BUILT_IN_BACKGROUND), &Packages::default());
+        let shown = Current::restored(Theme::starting(BUILT_IN_BACKGROUND), &Packages::default(), &none_held("shown").1);
         assert_eq!((shown.active(), shown.problem()), (Some(&ActiveTheme::starting()), None));
     }
 
