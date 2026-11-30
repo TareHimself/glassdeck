@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { BackgroundSummary, Value, WidgetSummary } from "../bindings";
-import { pngUrl, useLivePackageCanvas, useStill, useStreamSnapshot, useStreamVideo, useVideoSource, useWidgetPreview, type LiveStatus } from "../previews";
+import { pngUrl, useLivePackageCanvas, useStill, useStreamSnapshot, useStreamVideo, useVideoSource, useWidgetPreview, type LiveStatus, type Thumbnail } from "../previews";
 import { classes } from "./classes";
+import { CanvasIcon, ImageIcon, VideoIcon } from "../screens/backgroundKinds";
 import { PreviewBadge, PreviewProblem } from "./PreviewBadge";
 import styles from "./Thumbs.module.css";
 
@@ -20,35 +21,94 @@ function LiveIndicator({ badge, status }: { badge: boolean; status: LiveStatus }
 const PLAYING: LiveStatus = { state: "playing" };
 const STARTING: LiveStatus = { state: "starting" };
 
-/** The canvas drawn live in WebGL, in place of its still from its first frame. */
-function LiveCanvasLayer({ id, still, values, badge }: { id: string; still: string | null; values?: Values; badge: boolean }) {
-  const { ref, status, drawing } = useLivePackageCanvas(id, values);
+export function Ring() {
   return (
-    <>
-      {still && !drawing && <img className={styles.fill} alt="" src={still} />}
-      <canvas ref={ref} className={classes(styles.fill, styles.live)} data-hidden={!drawing || undefined} />
-      <LiveIndicator badge={badge} status={status} />
-    </>
+    <span className={styles.loading} role="status" aria-label="Loading the thumbnail">
+      <svg className={styles.ring} viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="#8dbcff" strokeWidth="1.8">
+        <circle cx="11" cy="11" r="9" opacity="0.18" />
+        <path d="M11 2a9 9 0 0 1 9 9" strokeLinecap="round" />
+      </svg>
+    </span>
   );
+}
+
+const KIND_ICONS = { canvas: CanvasIcon, video: VideoIcon, image: ImageIcon };
+
+/** A background's kind, where there's no picture of it. */
+export function KindIcon({ kind }: { kind: BackgroundSummary["kind"] }) {
+  const Icon = KIND_ICONS[kind];
+  return (
+    <span className={styles.kind}>
+      <Icon />
+    </span>
+  );
+}
+
+export function ThumbnailProblem({ reason, badge }: { reason: string; badge: boolean }) {
+  return <PreviewProblem reason={reason} label="No thumbnail" className={badge ? undefined : styles.problem} />;
+}
+
+/** Whether a thumbnail that was still loading when this was mounted should fade in, which it does once. */
+function useFadeIn(thumbnail: Thumbnail) {
+  const [fade, setFade] = useState(thumbnail.state !== "ready");
+  return { "data-fade": fade || undefined, onAnimationEnd: () => setFade(false) };
 }
 
 type FrameProps = { background: Pick<BackgroundSummary, "id" | "preview">; live: boolean; badge: boolean };
 
+/**
+ * A background's still, or what there is instead: a ring while it loads, or its kind's icon if it
+ * can't be drawn, with a warning unless the live view shows its own.
+ */
+function StillLayer({ kind, thumbnail, live, badge, covered }: { kind: BackgroundSummary["kind"]; thumbnail: Thumbnail; live: boolean; badge: boolean; covered: boolean }) {
+  const fadeIn = useFadeIn(thumbnail);
+  if (covered) return null;
+  switch (thumbnail.state) {
+    case "loading":
+      return <Ring />;
+    case "ready":
+      return <img className={styles.fill} alt="" src={thumbnail.src} {...fadeIn} />;
+    case "failed":
+      return (
+        <>
+          <KindIcon kind={kind} />
+          {!live && <ThumbnailProblem reason={thumbnail.reason} badge={badge} />}
+        </>
+      );
+  }
+}
+
+/** The thumbnail's ring already says it's loading, so a live view that's starting doesn't add another. */
+function showsLive(thumbnail: Thumbnail, status: LiveStatus): boolean {
+  return !(thumbnail.state === "loading" && status.state === "starting");
+}
+
+/** The canvas drawn live in WebGL, in place of its still from its first frame. */
+function LiveCanvasLayer({ id, thumbnail, values, badge }: { id: string; thumbnail: Thumbnail; values?: Values; badge: boolean }) {
+  const { ref, status, drawing } = useLivePackageCanvas(id, values);
+  return (
+    <>
+      <StillLayer kind="canvas" thumbnail={thumbnail} live badge={badge} covered={drawing} />
+      <canvas ref={ref} className={classes(styles.fill, styles.live)} data-hidden={!drawing || undefined} />
+      {showsLive(thumbnail, status) && <LiveIndicator badge={badge} status={status} />}
+    </>
+  );
+}
+
 function CanvasFrame({ background, live, values, badge }: FrameProps & { values?: Values }) {
-  const still = useStill(background.id, background.preview);
-  if (live) return <LiveCanvasLayer id={background.id} still={still} values={values} badge={badge} />;
-  return still && <img className={styles.fill} alt="" src={still} />;
+  const thumbnail = useStill(background.id, background.preview);
+  if (live) return <LiveCanvasLayer id={background.id} thumbnail={thumbnail} values={values} badge={badge} />;
+  return <StillLayer kind="canvas" thumbnail={thumbnail} live={false} badge={badge} covered={false} />;
 }
 
 /** A picture doesn't move, so its still is all there is to show. */
-function ImageFrame({ background }: Pick<FrameProps, "background">) {
-  const still = useStill(background.id, background.preview);
-  return still && <img className={styles.fill} alt="" src={still} />;
+function ImageFrame({ background, badge }: Pick<FrameProps, "background" | "badge">) {
+  return <StillLayer kind="image" thumbnail={useStill(background.id, background.preview)} live={false} badge={badge} covered={false} />;
 }
 
 function VideoFrame({ background, live, badge }: FrameProps) {
   const source = useVideoSource(background.id);
-  const still = useStill(background.id, background.preview);
+  const thumbnail = useStill(background.id, background.preview);
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   useEffect(() => {
@@ -64,9 +124,10 @@ function VideoFrame({ background, live, badge }: FrameProps) {
       setPlaying(false);
     }
   }, [live, source]);
+  const status: LiveStatus = playing ? PLAYING : !source && thumbnail.state === "failed" ? { state: "broken", reason: thumbnail.reason } : STARTING;
   return (
     <>
-      {still && !(live && playing) && <img className={styles.fill} alt="" src={still} />}
+      <StillLayer kind="video" thumbnail={thumbnail} live={live} badge={badge} covered={live && playing} />
       {source && (
         <video
           ref={video}
@@ -80,13 +141,13 @@ function VideoFrame({ background, live, badge }: FrameProps) {
           onPlaying={() => setPlaying(true)}
         />
       )}
-      {live && <LiveIndicator badge={badge} status={playing ? PLAYING : STARTING} />}
+      {live && showsLive(thumbnail, status) && <LiveIndicator badge={badge} status={status} />}
     </>
   );
 }
 
 /**
- * A background as its still, playing in its place while `live`; its kind's pattern until it has a still.
+ * A background as its still (see `StillLayer`), playing in its place while `live`.
  * `badge`: a card shows the previewing badge while it plays, rather than a spinner.
  */
 export function BackgroundThumb({
@@ -105,10 +166,10 @@ export function BackgroundThumb({
   children?: ReactNode;
 }) {
   return (
-    <div className={classes(styles.background, className)} data-kind={background.kind}>
-      {background.kind === "canvas" && <CanvasFrame background={background} live={live} values={values} badge={badge} />}
-      {background.kind === "video" && <VideoFrame background={background} live={live} badge={badge} />}
-      {background.kind === "image" && <ImageFrame background={background} />}
+    <div className={classes(styles.background, className)}>
+      {background.kind === "canvas" && <CanvasFrame key={background.id} background={background} live={live} values={values} badge={badge} />}
+      {background.kind === "video" && <VideoFrame key={background.id} background={background} live={live} badge={badge} />}
+      {background.kind === "image" && <ImageFrame key={background.id} background={background} badge={badge} />}
       {children}
     </div>
   );
@@ -126,7 +187,10 @@ export function StreamLayer({ name, className }: { name: string; className?: str
   );
 }
 
-/** A widget at its size on a sample background, as its still, or running in its place while `live` (see `BackgroundThumb` for `badge`). */
+/**
+ * A widget at its size on a sample background, as its still, or running in its place while `live` (see
+ * `BackgroundThumb` for `badge`). Until it has either, its shape loads, or has a warning, with nothing behind it.
+ */
 export function WidgetThumb({
   widget,
   live = false,
@@ -140,17 +204,25 @@ export function WidgetThumb({
 }) {
   const { w, h } = widget.sizing.size;
   const preview = useWidgetPreview(live ? widget.id : null, widget.sizing.size);
-  const still = useStill(widget.id, widget.preview);
-  const liveSrc = preview.state === "playing" ? pngUrl(preview.png) : null;
+  const thumbnail = useStill(widget.id, widget.preview);
+  const fadeIn = useFadeIn(thumbnail);
+  const liveSrc = live && preview.state === "playing" ? pngUrl(preview.png) : null;
   const status: LiveStatus = preview.state === "playing" ? PLAYING : preview;
+  const drawn = liveSrc !== null || thumbnail.state === "ready";
   return (
     <div className={classes(styles.stage, className)}>
-      <div className={styles.footprint} data-empty={!still || undefined} style={{ "--w": w, "--h": h } as CSSProperties}>
-        {still && !(live && liveSrc) && <img className={styles.fill} alt={widget.title} src={still} />}
-        {live && liveSrc && <img className={classes(styles.fill, styles.live)} alt={widget.title} src={liveSrc} />}
-        {live && !badge && <LiveIndicator badge={false} status={status} />}
+      {drawn && <div className={styles.backdrop} {...fadeIn} />}
+      <div className={styles.footprint} data-empty={!drawn || undefined} style={{ "--w": w, "--h": h } as CSSProperties}>
+        {liveSrc ? (
+          <img className={classes(styles.fill, styles.live)} alt={widget.title} src={liveSrc} />
+        ) : (
+          thumbnail.state === "ready" && <img className={styles.fill} alt={widget.title} src={thumbnail.src} {...fadeIn} />
+        )}
+        {!liveSrc && thumbnail.state === "loading" && <Ring />}
+        {live && !badge && showsLive(thumbnail, status) && <LiveIndicator badge={false} status={status} />}
       </div>
-      {live && badge && <PreviewBadge status={status} />}
+      {!live && thumbnail.state === "failed" && <ThumbnailProblem reason={thumbnail.reason} badge={badge} />}
+      {live && badge && showsLive(thumbnail, status) && <PreviewBadge status={status} />}
     </div>
   );
 }

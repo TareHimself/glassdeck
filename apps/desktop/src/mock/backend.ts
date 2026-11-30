@@ -17,9 +17,11 @@ import type {
   OptionsPanel,
   PlacedSource,
   SourceFile,
+  StillUpdate,
   Half,
   ResourceList,
   Theme,
+  VideoUpdate,
   WidgetSummary,
 } from "../bindings";
 import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, STATUS, STREAMS, THEME, WIDGETS } from "./fixtures";
@@ -512,7 +514,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   preview_options: () => undefined,
   stop_preview: () => undefined,
   request_still: ({ id }) => {
-    window.setTimeout(() => drawStill(id as string), 50);
+    if (!stillsHeld()) window.setTimeout(() => drawStill(id as string), 50);
     return undefined;
   },
   built_in_still: () => null,
@@ -596,6 +598,12 @@ function unreadable(type: "widget" | "background") {
 
 const exported: { id: string; preview: number | null }[] = [];
 
+/** `?hold-stills` draws none until a test asks. */
+const stillsHeld = () => new URLSearchParams(window.location.search).has("hold-stills");
+
+const sendStill = (update: StillUpdate) => void emit("still-update", update);
+const sendVideo = (update: VideoUpdate) => void emit("video-update", update);
+
 /** A still the way the real worker draws one: a widget's first tile, or a canvas at time 0. Videos have none until converted. */
 function drawStill(id: string) {
   const found = state.widgets.find((w) => w.id === id);
@@ -607,8 +615,8 @@ function drawStill(id: string) {
       : kind === "image"
         ? `data:image/jpeg;base64,${pictureFrame()}`
         : null;
-  const update = path ? { state: "ready", id, still: { path, stamp: Date.now() } } : { state: "failed", id, reason: "a video's still comes from converting it" };
-  void emit("still-update", update);
+  const update: StillUpdate = path ? { state: "ready", id, still: { path, stamp: Date.now() } } : { state: "failed", id, reason: "a video's still comes from converting it" };
+  sendStill(update);
 }
 
 /** What the real parser says about a message kind that isn't one: enough for the editor's tests. */
@@ -633,7 +641,7 @@ function setKeyboard(connection: KeyboardLink) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setKeyboard: typeof setKeyboard; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported };
+    glassdeckMock?: { setKeyboard: typeof setKeyboard; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo };
   }
 }
 
@@ -653,5 +661,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setKeyboard, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported };
+  window.glassdeckMock = { setKeyboard, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo };
 }

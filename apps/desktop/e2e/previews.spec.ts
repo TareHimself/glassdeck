@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { ConversionState } from "../src/bindings";
 import { HOVER_PLAY_DELAY_MS } from "../src/components/hoverPlay";
 
 test("a late shader from the previous preview never shows on the next", async ({ page }) => {
@@ -37,6 +38,64 @@ test("cards ask for a missing still and show it", async ({ page }) => {
   for (const title of ["Clock", "Now playing", "Pomodoro"]) {
     await expect(page.getByRole("img", { name: title })).toBeVisible();
   }
+});
+
+const LOADING = { name: "Loading the thumbnail" };
+
+for (const { route, name, id } of [
+  { route: "/backgrounds", name: /Aurora/, id: "background.local.user.aurora" },
+  { route: "/widgets", name: /Clock/, id: "widget.local.user.clock" },
+]) {
+  test(`${route}: a thumbnail loads until it's drawn or can't be`, async ({ page }) => {
+    await page.goto(`${route}?hold-stills`);
+    const card = page.getByRole("link", { name });
+    const ring = card.getByRole("status", LOADING);
+    const problem = card.getByRole("img", { name: "No thumbnail" });
+    await expect(ring).toBeVisible();
+    await expect(problem).toHaveCount(0);
+
+    await page.evaluate((id) => window.glassdeckMock?.sendStill({ state: "failed", id, reason: "out of ink" }), id);
+    await expect(problem).toHaveAttribute("title", "out of ink");
+    await expect(ring).toHaveCount(0);
+
+    await page.evaluate((id) => window.glassdeckMock?.drawStill(id), id);
+    await expect(card.locator("img")).toHaveCount(1);
+    await expect(problem).toHaveCount(0);
+    await expect(ring).toHaveCount(0);
+  });
+}
+
+test("a hovered card that's still loading shows one ring", async ({ page }) => {
+  await page.goto("/backgrounds?hold-stills");
+  const card = page.getByRole("link", { name: /Rain on glass/ });
+  await card.hover();
+  await page.waitForTimeout(HOVER_PLAY_DELAY_MS + 300);
+  await expect(card.getByRole("status")).toHaveCount(1);
+  await expect(card.getByRole("status", LOADING)).toBeVisible();
+});
+
+test("a video's thumbnail loads while it converts, and fails with the conversion", async ({ page }) => {
+  const id = "background.local.user.rain";
+  const convert = (state: ConversionState | null) => page.evaluate(([id, state]) => window.glassdeckMock?.sendVideo({ id, state }), [id, state] as const);
+  const failStill = () => page.evaluate((id) => window.glassdeckMock?.sendStill({ state: "failed", id, reason: "not converted" }), id);
+  await page.goto("/backgrounds?hold-stills");
+  const card = page.getByRole("link", { name: /Rain on glass/ });
+  const ring = card.getByRole("status", LOADING);
+  const problem = card.getByRole("img", { name: "No thumbnail" });
+
+  await expect(ring).toBeVisible();
+  await failStill();
+  await expect(problem).toHaveAttribute("title", "not converted");
+  await convert({ state: "converting", fraction: 0.1 });
+  await expect(ring).toBeVisible();
+  await failStill();
+  await expect(ring).toBeVisible();
+  await expect(problem).toHaveCount(0);
+
+  await convert({ state: "failed", reason: "no video track" });
+  await expect(problem).toHaveAttribute("title", "no video track");
+  await convert(null);
+  await expect(ring).toBeVisible();
 });
 
 test("library cards play once hovered for a moment, and stop when left", async ({ page }) => {

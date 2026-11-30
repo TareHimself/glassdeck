@@ -8,17 +8,31 @@ import { describeLibraryError } from "./library";
 
 type Values = { [key: string]: Value };
 
-/** Fresh stills by package id, from `StillUpdate`s, newer than what the summaries carried. */
-const useFreshStills = create<{ [id: string]: Still }>(() => ({}));
+/** What's been heard about a package's still, which is newer than its summary. */
+type StillNews = { state: "ready"; still: Still } | { state: "converting" } | { state: "failed"; reason: string };
+
+const useStillNews = create<{ [id: string]: StillNews | undefined }>(() => ({}));
 const requested = new Set<string>();
 let listeningForStills = false;
 
 function listenForStills() {
   if (listeningForStills) return;
   listeningForStills = true;
+  const news = (id: string) => useStillNews.getState()[id];
   void events.stillUpdate.listen(({ payload }) => {
-    if (payload.state === "ready") useFreshStills.setState({ [payload.id]: payload.still });
-    else console.warn(`no still for ${payload.id}: ${payload.reason}`);
+    // A video has no still until it's converted, which isn't a failure.
+    if (payload.state === "failed" && news(payload.id)?.state === "converting") return;
+    useStillNews.setState({ [payload.id]: payload });
+  });
+  void events.videoUpdate.listen(({ payload: { id, state } }) => {
+    if (state === null) {
+      useStillNews.setState({ [id]: undefined });
+      void commands.requestStill(id);
+    } else if (state.state === "failed") {
+      useStillNews.setState({ [id]: state });
+    } else if (news(id)?.state !== "converting") {
+      useStillNews.setState({ [id]: { state: "converting" } });
+    }
   });
 }
 
@@ -28,17 +42,20 @@ export function stillSrc(still: Still): string {
   return `${convertFileSrc(still.path)}?v=${still.stamp}`;
 }
 
-/** The package's still as an image URL: the freshest one known, asked for once when there's none yet. */
-export function useStill(id: string, fromSummary: Still | null | undefined): string | null {
+export type Thumbnail = { state: "loading" } | { state: "ready"; src: string } | { state: "failed"; reason: string };
+
+/** The package's still: the freshest one known, asked for once when there's none yet. */
+export function useStill(id: string, fromSummary: Still | null | undefined): Thumbnail {
   listenForStills();
-  const fresh = useFreshStills((s) => s[id]);
-  const still = fresh ?? fromSummary ?? null;
+  const news = useStillNews((s) => s[id]);
+  const still = news?.state === "ready" ? news.still : (fromSummary ?? null);
   useEffect(() => {
     if (still || requested.has(id)) return;
     requested.add(id);
     void commands.requestStill(id);
   }, [id, still]);
-  return still ? stillSrc(still) : null;
+  if (still) return { state: "ready", src: stillSrc(still) };
+  return news?.state === "failed" ? news : { state: "loading" };
 }
 
 export const jpegUrl = (base64: string) => `data:image/jpeg;base64,${base64}`;
