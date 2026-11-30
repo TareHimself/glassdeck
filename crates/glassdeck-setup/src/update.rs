@@ -250,17 +250,19 @@ impl Keyboard for UsbKeyboard {
     }
 }
 
-/// How long to wait for a build to be confirmed, and how often to look.
+/// How long to wait for a build to be confirmed, how long USB can be gone before that's a problem, and
+/// how often to look.
 #[derive(Clone, Copy)]
 pub struct Waits {
     pub confirm: Duration,
+    pub usb: Duration,
     pub poll: Duration,
 }
 
 impl Default for Waits {
     /// The install, the receiver's restart and its 60 s, with time for the bridge to be slow.
     fn default() -> Self {
-        Self { confirm: Duration::from_secs(6 * 60), poll: Duration::from_secs(3) }
+        Self { confirm: Duration::from_secs(6 * 60), usb: Duration::from_secs(60), poll: Duration::from_secs(3) }
     }
 }
 
@@ -359,11 +361,20 @@ fn install(
 ) -> Result<()> {
     store.set_history(&history)?;
     keyboard.upload(&update.package, notes).context("the upload didn't finish, so the build may or may not be installed")?;
-    let running = confirm(keyboard, &update.build, before, waits, notes)?;
+    said(notes, "This usually takes about 2 minutes. Leave the keyboard plugged in, and leave this running.");
+    said(notes, "If this stops early, the keyboard can still finish installing. `glassdeck keyboard versions` says which build it has.");
+    let running = confirm(keyboard, &update.build, before, waits, notes).with_context(|| {
+        let back = if history.worked.is_empty() {
+            "There's nothing for `rollback` to go back to. To go back, use `glassdeck keyboard install` with the package you kept"
+        } else {
+            "To go back, use `glassdeck keyboard rollback`, with the same --folder if you used one"
+        };
+        format!("Couldn't confirm build {}. Check the screen and `glassdeck keyboard logs` first. {back}", update.build)
+    })?;
     store.set_history(&history.confirm(&update.build.id))?;
-    said(notes, format!("build {} is running, and has been up for a minute", update.build));
+    said(notes, format!("Done: build {} is running, and has been up for a minute.", update.build));
     if running.started_with != update.build.startup {
-        said(notes, "its startup scripts are different: unplug the keyboard and plug it back in to use them");
+        said(notes, "One more step: its startup scripts are new, so unplug the keyboard and plug it back in to use them.");
     }
     Ok(())
 }
@@ -378,11 +389,11 @@ enum Progress {
 fn progress(wanted: &Build, before: Option<&Running>, now: &Reported) -> Progress {
     let waiting = |text: String| Progress::Waiting(text);
     match now {
-        Reported::Nothing => waiting("waiting for the new receiver to start".into()),
-        Reported::Unreadable(why) => waiting(format!("can't read what the receiver says: {why}")),
-        Reported::Running(now) if before.is_some_and(|before| before.run == now.run) => waiting("waiting for the new receiver to start".into()),
-        Reported::Running(now) if now.build != *wanted => waiting(format!("build {} started instead", now.build)),
-        Reported::Running(Running { state: RunState::Starting, .. }) => waiting("it started; waiting for it to stay up for a minute".into()),
+        Reported::Nothing => waiting("Waiting for the new build to start...".into()),
+        Reported::Unreadable(why) => waiting(format!("Can't read which build the keyboard is running: {why}")),
+        Reported::Running(now) if before.is_some_and(|before| before.run == now.run) => waiting("Waiting for the new build to start...".into()),
+        Reported::Running(now) if now.build != *wanted => waiting(format!("Build {} started instead of the new one. Still waiting...", now.build)),
+        Reported::Running(Running { state: RunState::Starting, .. }) => waiting("The new build has started. Checking that it stays up for a minute...".into()),
         Reported::Running(Running { state: RunState::Up, .. }) => Progress::Up,
     }
 }
@@ -390,24 +401,35 @@ fn progress(wanted: &Build, before: Option<&Running>, now: &Reported) -> Progres
 fn confirm(keyboard: &mut impl Keyboard, wanted: &Build, before: Option<&Running>, waits: Waits, notes: Notes) -> Result<Running> {
     let start = Instant::now();
     let mut last = String::new();
+    let mut usb_gone = None;
     loop {
-        let now = match keyboard.running() {
-            Ok(now) => match (progress(wanted, before, &now), now) {
-                (Progress::Up, Reported::Running(running)) => return Ok(running),
-                (Progress::Up, _) => unreachable!("only a running build is up"),
-                (Progress::Waiting(text), _) => text,
-            },
-            Err(e) => format!("can't reach the keyboard, which can happen while it restarts: {e:#}"),
+        // What to say, and why it isn't confirmed if this is the last look
+        let (now, why) = match keyboard.running() {
+            Ok(now) => {
+                usb_gone = None;
+                match (progress(wanted, before, &now), now) {
+                    (Progress::Up, Reported::Running(running)) => return Ok(running),
+                    (Progress::Up, _) => unreachable!("only a running build is up"),
+                    (Progress::Waiting(text), _) => (text.clone(), text),
+                }
+            }
+            Err(e) => {
+                let why = format!("Can't reach the keyboard: {e:#}");
+                let gone_for = usb_gone.get_or_insert_with(Instant::now).elapsed();
+                let now = if gone_for < waits.usb {
+                    "USB has disconnected, which is normal while Glassdeck restarts on the keyboard. Still waiting...".into()
+                } else {
+                    format!("USB still isn't back. {why}. Still trying...")
+                };
+                (now, why)
+            }
         };
         if now != last {
             said(notes, now.clone());
             last = now;
         }
         if start.elapsed() >= waits.confirm {
-            bail!(
-                "build {wanted} isn't confirmed after {:?} ({last}). Look at `glassdeck keyboard logs`. To go back, use `glassdeck keyboard rollback`",
-                waits.confirm
-            );
+            bail!("it wasn't confirmed within {} minutes. The last check said: {why}", waits.confirm.as_secs() / 60);
         }
         sleep(waits.poll);
     }
@@ -422,7 +444,7 @@ mod tests {
     use flate2::Compression;
     use flate2::write::GzEncoder;
 
-    const NOW: Waits = Waits { confirm: Duration::from_millis(50), poll: Duration::from_millis(1) };
+    const NOW: Waits = Waits { confirm: Duration::from_millis(50), usb: Duration::from_secs(60), poll: Duration::from_millis(1) };
 
     fn tar(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut tar = Vec::new();
@@ -606,7 +628,8 @@ mod tests {
         ]);
         let mut lines = Vec::new();
         update(&mut keyboard, &store, &new, Allow::default(), Waits { confirm: Duration::from_secs(5), ..NOW }, &mut |note| lines.push(format!("{note:?}"))).unwrap();
-        assert!(lines.iter().any(|l| l.contains("USB has gone")) && lines.last().unwrap().contains("up for a minute"), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("which is normal")) && lines.last().unwrap().contains("Done: build"), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("Can't reach") || l.contains("USB has gone")), "a short restart isn't a problem: {lines:?}");
         assert_eq!(store.history().unwrap(), History { worked: vec![old.build.id.clone(), new.build.id.clone()], trying: None });
 
         let mut lines = Vec::new();
@@ -627,13 +650,26 @@ mod tests {
         let before = report(&old, "1", RunState::Up);
         let mut crashes = Fake::saying([says(&before)]);
         let error = format!("{:#}", update(&mut crashes, &store, &new, Allow::default(), NOW, &mut |_| {}).unwrap_err());
-        assert!(error.contains("isn't confirmed") && error.contains("rollback"), "{error}");
+        assert!(error.contains("Couldn't confirm") && error.contains("use `glassdeck keyboard rollback`"), "{error}");
 
         let mut cut_off = Fake { upload_fails: true, ..Fake::saying([says(&before)]) };
         assert!(rollback(&mut cut_off, &store, Allow::default(), NOW, &mut |_| {}).is_err());
         let mut works = Fake::saying([says(&before), says(&report(&old, "2", RunState::Up))]);
         rollback(&mut works, &store, Allow::default(), NOW, &mut |_| {}).unwrap();
         assert_eq!((works.uploads.len(), store.history().unwrap().worked), (1, vec![old.build.id.clone()]));
+    }
+
+    #[test]
+    fn usb_staying_away_is_a_problem_and_the_first_update_doesnt_suggest_a_rollback() {
+        let scratch = Scratch::new("usb");
+        let mut keyboard = Fake::saying([Some(Reported::Nothing), None]);
+        let mut lines = Vec::new();
+        let waits = Waits { usb: Duration::from_millis(10), ..NOW };
+        let allow = Allow { no_rollback: true, ..Allow::default() };
+        let error = format!("{:#}", update(&mut keyboard, &scratch.store(), &built("new"), allow, waits, &mut |note| lines.push(format!("{note:?}"))).unwrap_err());
+        let said = |text: &str| lines.iter().position(|l| l.contains(text)).unwrap_or_else(|| panic!("{text}: {lines:?}"));
+        assert!(said("which is normal") < said("USB still isn't back. Can't reach the keyboard: USB has gone"));
+        assert!(error.contains("nothing for `rollback`") && error.contains("keyboard install") && error.contains("USB has gone"), "{error}");
     }
 
     #[test]
