@@ -124,6 +124,11 @@ GBytes* background_bytes(const struct background* d, struct background_entry ent
   return g_bytes_new_static(d->map + entry.offset + start, end - start);
 }
 
+static gboolean has_format(JsonObject* object, gint64 ours) {
+  JsonNode* format = object ? json_object_get_member(object, "format") : NULL;
+  return format && JSON_NODE_HOLDS_VALUE(format) && json_node_get_value_type(format) == G_TYPE_INT64 && json_node_get_int(format) == ours;
+}
+
 gboolean background_web_content(const struct background* d, struct background_web* web, GError** error) {
   struct background_entry manifest;
   if (!background_find(d, MANIFEST, &manifest)) return fail(error, "background", "no " MANIFEST);
@@ -131,14 +136,14 @@ gboolean background_web_content(const struct background* d, struct background_we
   if (!json_parser_load_from_data(parser, (const char*)d->map + manifest.offset, (gssize)manifest.len, error)) return FALSE;
   JsonNode* root = json_parser_get_root(parser);
   JsonObject* top = JSON_NODE_HOLDS_OBJECT(root) ? json_node_get_object(root) : NULL;
-  JsonNode* format = top ? json_object_get_member(top, "format") : NULL;
-  if (!format || json_node_get_value_type(format) != G_TYPE_STRING || g_strcmp0(json_node_get_string(format), BOARD_FORMAT) != 0)
-    return fail(error, MANIFEST, "the format isn't \"%s\"", BOARD_FORMAT);
+  if (!top || !json_object_has_member(top, "deck")) return fail(error, MANIFEST, "this isn't a .board");
+  if (!has_format(top, BOARD_FORMAT)) return fail(error, MANIFEST, "the format isn't %d", BOARD_FORMAT);
   const char* type = json_object_get_string_member_with_default(top, "type", NULL);
   if (g_strcmp0(type, "background") != 0) return fail(error, MANIFEST, "a \"%s\" package, not a background", type ? type : "missing");
   JsonObject* content = json_object_get_object_member(top, "details");
   const char* kind = content ? json_object_get_string_member_with_default(content, "content", NULL) : NULL;
   if (g_strcmp0(kind, "web") != 0) return fail(error, MANIFEST, "content is \"%s\", not a web page", kind ? kind : "missing");
+  if (!has_format(content, WEB_DETAILS_FORMAT)) return fail(error, MANIFEST, "the web page's details aren't format %d", WEB_DETAILS_FORMAT);
   const char* entry = json_object_get_string_member_with_default(content, "entry", NULL);
   JsonNode* properties = json_object_get_member(content, "properties");
   if (!entry || !properties || !JSON_NODE_HOLDS_OBJECT(properties)) return fail(error, MANIFEST, "web content needs an entry and properties");

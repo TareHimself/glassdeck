@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Glassdeck package (deck.json)",
+  "title": "Glassdeck package (manifest.json)",
   "description": "What a package says about itself, in its source folder and its .deck",
   "type": "object",
   "additionalProperties": false,
-  "required": ["format", "api", "id", "title", "version", "type", "details"],
+  "required": ["format", "id", "title", "version", "type", "details"],
   "properties": {
     "$schema": { "type": "string" },
-    "format": { "description": "The package format", "const": "deck 5" },
-    "api": { "description": "The canvas, widget and script API it's made for", "const": 1 },
+    "format": { "description": "How this file is laid out", "const": 1 },
+    "api": { "description": "The lowest API version it works with, major.minor.patch. Needed with a script or shader", "type": "string", "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$" },
     "id": {
       "description": "{tld}.{entity}.{name} in lowercase, like local.user.clock. Unique within its type; Glassdeck keys packages by {type}.{id}",
       "type": "string",
@@ -24,18 +24,25 @@
     "preview_at": { "description": "Seconds into a canvas at which its still is drawn; 0 when left out", "type": "number", "minimum": 0 }
   },
   "if": { "properties": { "type": { "const": "widget" } } },
-  "then": { "properties": { "details": { "$ref": "#/$defs/widget" } } },
+  "then": { "required": ["api"], "properties": { "details": { "$ref": "#/$defs/widget" } } },
   "else": { "properties": { "details": { "$ref": "#/$defs/background" } } },
+  "allOf": [
+    {
+      "if": { "properties": { "details": { "properties": { "content": { "const": "canvas" } }, "required": ["content"] } } },
+      "then": { "required": ["api"] }
+    }
+  ],
   "$defs": {
     "background": {
       "type": "object",
-      "required": ["content"],
+      "required": ["format", "content"],
       "oneOf": [
-        { "additionalProperties": false, "properties": { "content": { "const": "canvas" } } },
+        { "additionalProperties": false, "properties": { "format": { "const": 1 }, "content": { "const": "canvas" } } },
         {
           "additionalProperties": false,
           "required": ["file", "codec", "width", "height", "frame_rate"],
           "properties": {
+            "format": { "const": 1 },
             "content": { "const": "video" },
             "file": { "type": "string" },
             "codec": { "enum": ["h264", "hevc"] },
@@ -52,12 +59,13 @@
         {
           "additionalProperties": false,
           "required": ["file"],
-          "properties": { "content": { "const": "image" }, "file": { "description": "A JPEG at 1920x1080", "type": "string" } }
+          "properties": { "format": { "const": 1 }, "content": { "const": "image" }, "file": { "description": "A JPEG at 1920x1080", "type": "string" } }
         },
         {
           "additionalProperties": false,
           "required": ["entry", "properties"],
           "properties": {
+            "format": { "const": 1 },
             "content": { "const": "web" },
             "entry": { "description": "The page to load, like web/index.html", "type": "string" },
             "properties": { "description": "Wallpaper Engine's user properties, with their defaults", "type": "object" }
@@ -68,8 +76,9 @@
     "widget": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["size"],
+      "required": ["format", "size"],
       "properties": {
+        "format": { "const": 1 },
         "size": { "$ref": "#/$defs/size", "description": "Default size in panel pixels" },
         "min": { "$ref": "#/$defs/size", "description": "Smallest size; give min and max together, or neither for a fixed size" },
         "max": { "$ref": "#/$defs/size", "description": "Largest size; give min and max together, or neither for a fixed size" }

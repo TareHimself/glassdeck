@@ -1,12 +1,13 @@
 {
-  "$schema": "../../crates/glassdeck-package/schemas/deck.schema.json",
-  "format": "deck 5",
-  "api": 1,
+  "$schema": "../../crates/glassdeck-package/schemas/manifest.schema.json",
+  "format": 1,
+  "api": "0.1.0",
   "id": "local.user.cpu-meter",
   "title": "System",
   "version": "1.0.0",
   "type": "widget",
   "details": {
+    "format": 1,
     "size": { "w": 360, "h": 222 },
     "min": { "w": 220, "h": 140 },
     "max": { "w": 640, "h": 400 }

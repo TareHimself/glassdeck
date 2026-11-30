@@ -77,3 +77,14 @@ test("Export shows the preview first, and it can be left out", async ({ page }) 
   await expect(dialog).toHaveCount(0);
   expect(await exported(), "cancelling exports nothing").toEqual([]);
 });
+
+test("a package that can't be read says why and doesn't hide the others", async ({ page }) => {
+  for (const [path, id, title] of [
+    ["/widgets", "widget.local.user.newer", "Clock"],
+    ["/backgrounds", "background.local.user.newer", "Aurora"],
+  ]) {
+    await page.goto(`${path}?unreadable`);
+    await expect(page.getByText(`${id}: manifest format 2 needs a newer Glassdeck (this one has 1)`)).toBeVisible();
+    await expect(page.getByRole("link", { name: new RegExp(title) }).first()).toBeVisible();
+  }
+});

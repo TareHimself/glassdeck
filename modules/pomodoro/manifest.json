@@ -1,12 +1,13 @@
 {
-  "$schema": "../../crates/glassdeck-package/schemas/deck.schema.json",
-  "format": "deck 5",
-  "api": 1,
+  "$schema": "../../crates/glassdeck-package/schemas/manifest.schema.json",
+  "format": 1,
+  "api": "0.1.0",
   "id": "local.user.pomodoro",
   "title": "Pomodoro",
   "version": "1.0.0",
   "type": "widget",
   "details": {
+    "format": 1,
     "size": { "w": 160, "h": 160 },
     "min": { "w": 120, "h": 120 },
     "max": { "w": 256, "h": 256 }

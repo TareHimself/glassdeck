@@ -392,7 +392,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     glassdeckd({ state: "message", event: { type: "theme", theme: state.theme } });
     return { theme: { stream: null }, gl_only: localStorage.getItem("glassdeck.mock.gl-only") };
   },
-  list_widgets: () => state.widgets,
+  list_widgets: () => ({ widgets: state.widgets, unreadable: unreadable("widget") }),
   create_widget: ({ widget: created }) => {
     const { title, id, sizing } = created as NewWidget;
     const summary: WidgetSummary = { id: `widget.${id}`, title, version: "1.0.0", sizing, has_options: false, runs_on_host: false, preview: null };
@@ -427,7 +427,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   },
   read_image: ({ id }) => imageBackground(id as string, "mountain-dawn.jpg"),
   replace_image: ({ id, source }) => imageBackground(id as string, (source as string).split(/[\\/]/).pop() ?? ""),
-  list_backgrounds: () => state.backgrounds,
+  list_backgrounds: () => ({ backgrounds: state.backgrounds, unreadable: unreadable("background") }),
   create_background: ({ background: created }) => {
     const { title, id, content } = created as NewBackground;
     const summary: BackgroundSummary = { id: `background.${id}`, title, version: "1.0.0", kind: content.kind, preview: null };
@@ -586,6 +586,12 @@ function fakeLanguageServer(session: number, request: LspRequest) {
     default:
       if (request.id !== undefined) reply({ id: request.id, result: null });
   }
+}
+
+/** `?unreadable` adds a package of each type that can't be read. */
+function unreadable(type: "widget" | "background") {
+  if (!new URLSearchParams(window.location.search).has("unreadable")) return [];
+  return [{ id: `${type}.local.user.newer`, reason: "manifest format 2 needs a newer Glassdeck (this one has 1)" }];
 }
 
 const exported: { id: string; preview: number | null }[] = [];

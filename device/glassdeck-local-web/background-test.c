@@ -50,26 +50,36 @@ static void refuses_a_compressed_entry_by_name(void) {
   g_unlink(path);
 }
 
-static void refuses_a_deck(void) {
+/* Opens the fixture with `from` changed to `to`, which must be as long, and returns why it's refused. */
+static char* refused_with(const char* from, const char* to) {
   gsize len;
   g_autofree char* bytes = NULL;
   g_assert_true(g_file_get_contents(fixture, &bytes, &len, NULL));
-  char* format = memmem(bytes, len, "\"board 1\"", 9);
-  g_assert_nonnull(format);
-  g_autofree char* path = g_build_filename(g_get_tmp_dir(), "glassdeck-deck.board", NULL);
-  const char* others[] = {"\"deck 5\" ", "4        "};
-  for (gsize i = 0; i < G_N_ELEMENTS(others); i++) {
-    memcpy(format, others[i], 9);
-    g_assert_true(g_file_set_contents(path, bytes, (gssize)len, NULL));
-    g_autoptr(GError) error = NULL;
-    struct background* d = background_open(path, &error);
-    g_assert_no_error(error);
-    struct background_web web = {0};
-    g_assert_false(background_web_content(d, &web, &error));
-    g_assert_nonnull(strstr(error->message, "board 1"));
-    background_free(d);
-  }
+  g_assert_cmpuint(strlen(from), ==, strlen(to));
+  char* found = memmem(bytes, len, from, strlen(from));
+  g_assert_nonnull(found);
+  memcpy(found, to, strlen(to));
+  g_autofree char* path = g_build_filename(g_get_tmp_dir(), "glassdeck-changed.board", NULL);
+  g_assert_true(g_file_set_contents(path, bytes, (gssize)len, NULL));
+  g_autoptr(GError) error = NULL;
+  struct background* d = background_open(path, &error);
+  g_assert_no_error(error);
+  struct background_web web = {0};
+  g_assert_false(background_web_content(d, &web, &error));
+  background_free(d);
   g_unlink(path);
+  return g_strdup(error->message);
+}
+
+static void refuses_decks_and_other_formats(void) {
+  g_autofree char* deck = refused_with("\"deck\":", "\"none\":");
+  g_assert_nonnull(strstr(deck, "isn't a .board"));
+  g_autofree char* manifest = refused_with("{\n  \"format\": 1", "{\n  \"format\": 2");
+  g_assert_nonnull(strstr(manifest, "the format isn't 1"));
+  g_autofree char* text = refused_with("{\n  \"format\": 1,", "{\n  \"format\":\"\",");
+  g_assert_nonnull(strstr(text, "the format isn't 1"));
+  g_autofree char* details = refused_with("\n    \"format\": 1", "\n    \"format\": 2");
+  g_assert_nonnull(strstr(details, "details aren't format 1"));
 }
 
 int main(int argc, char** argv) {
@@ -77,6 +87,6 @@ int main(int argc, char** argv) {
   fixture = g_test_build_filename(G_TEST_DIST, "tests", "web.board", NULL);
   g_test_add_func("/background/reads", reads_the_converters_web_background);
   g_test_add_func("/background/refuses-compressed", refuses_a_compressed_entry_by_name);
-  g_test_add_func("/background/refuses-decks", refuses_a_deck);
+  g_test_add_func("/background/refuses-decks-and-other-formats", refuses_decks_and_other_formats);
   return g_test_run();
 }

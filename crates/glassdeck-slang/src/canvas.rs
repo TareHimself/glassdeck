@@ -89,7 +89,6 @@ impl CanvasShape {
         let targets = read_targets(declarations)?;
         let passes = read_passes(declarations, inputs.as_ref())?;
         let canvas = glassdeck_package::Canvas {
-            api: glassdeck_package::CANVAS_API,
             scale,
             frame_rate,
             inputs: Vec::new(),

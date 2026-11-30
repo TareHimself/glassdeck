@@ -7,7 +7,7 @@ pub mod web_media;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
-use glassdeck_package::{Content, Deck, DeckFormat, PackageId, PackageType, PackageWriter, Preview, SourceCanvas, Version, VideoFormat, WEB_ROOT, new_deck_json};
+use glassdeck_package::{Content, Deck, DeckFormat, Kind, PackageId, PackageType, PackageWriter, Preview, SourceCanvas, Version, VideoFormat, WEB_ROOT, new_manifest, write_details};
 use image::codecs::jpeg::JpegEncoder;
 use serde_json::{Map, Value};
 
@@ -74,7 +74,7 @@ pub fn video(source: &Path, out: &Path, details: Details, settings: EncodeSettin
     }
     let background = spec_video(source, &converted, settings, video::Cut::WHOLE, &|_| {}).and_then(|format| {
         println!("The background's video is {:?}, {}x{}", format.codec, format.width, format.height);
-        write_background(details, &Content::Video { file: VIDEO_ENTRY.into(), format }, out, |w| w.add_file(VIDEO_ENTRY, &converted))
+        write_background(details, Content::Video { file: VIDEO_ENTRY.into(), format }, out, |w| w.add_file(VIDEO_ENTRY, &converted))
     });
     if converted.exists() {
         std::fs::remove_file(&converted).with_context(|| format!("removing {}", converted.display()))?;
@@ -91,7 +91,7 @@ pub fn web(folder: &Path, entry: &str, properties: Map<String, Value>, out: &Pat
     let converted_dir = out.with_extension("media");
     let sources = web_sources(folder, &files, &converted_dir)?;
     println!("Packing {} files from {}", files.len(), folder.display());
-    let background = write_background(details, &content, out, |w| {
+    let background = write_background(details, content, out, |w| {
         for (relative, source) in files.iter().zip(&sources) {
             w.add_file(&format!("{WEB_ROOT}/{relative}"), source)?;
         }
@@ -131,10 +131,11 @@ fn web_sources(folder: &Path, files: &[String], converted_dir: &Path) -> Result<
 /// Converted backgrounds start at this version; converting again replaces them whole.
 const CONVERTED_VERSION: &str = "1.0.0";
 
-fn write_background(details: Details, content: &Content<SourceCanvas>, out: &Path, add_content: impl FnOnce(&mut PackageWriter<DeckFormat>) -> Result<()>) -> Result<Deck> {
+fn write_background(details: Details, content: Content<SourceCanvas>, out: &Path, add_content: impl FnOnce(&mut PackageWriter<DeckFormat>) -> Result<()>) -> Result<Deck> {
     let version = Version::parse(CONVERTED_VERSION)?;
-    let deck = new_deck_json(&details.id, &details.title, &version, PackageType::Background, Some(serde_json::to_value(content)?));
-    let mut writer = PackageWriter::create(out, &serde_json::to_vec_pretty(&deck)?)?;
+    let content = write_details::<DeckFormat>(&Kind::Background(content))?;
+    let manifest = new_manifest(&details.id, &details.title, &version, None, PackageType::Background, Some(content));
+    let mut writer = PackageWriter::create(out, &serde_json::to_vec_pretty(&manifest)?)?;
     if let Some(preview) = &details.preview {
         writer.add_preview(preview)?;
     }

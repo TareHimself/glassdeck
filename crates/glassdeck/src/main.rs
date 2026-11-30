@@ -62,7 +62,7 @@ enum Command {
         #[arg(long, conflicts_with = "value")]
         reset: bool,
     },
-    /// Pack a source folder into a .deck: its deck.json, scripts, assets or canvas.slang, and LICENSE if
+    /// Pack a source folder into a .deck: its manifest.json, scripts, assets or canvas.slang, and LICENSE if
     /// it has one. Its scripts and shader are checked first
     Pack {
         folder: PathBuf,

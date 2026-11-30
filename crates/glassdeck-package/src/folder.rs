@@ -1,4 +1,4 @@
-//! A package's source folder, which packs as it is into a `.deck` and unpacks from one. `deck.json` says
+//! A package's source folder, which packs as it is into a `.deck` and unpacks from one. `manifest.json` says
 //! what the package is. Files that aren't part of a `.deck`, such as where a video came from, stay out.
 
 use std::fs;
@@ -7,32 +7,24 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
-use serde::de::IgnoredAny;
 use serde_json::{Map, Value, json};
 
 use crate::resource::{Resource, ResourceKind, ResourceName, ResourceTree, literal_resources};
 use crate::{
-    ASSETS_FOLDER, BRIDGE_SCRIPT, Deck, DeckFormat, EntryReader, Format, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, Manifest, OPTIONS_SCRIPT, PackageId, PackageType,
-    PackageWriter, SourceCanvas, Version, WEB_ROOT, format,
+    ASSETS_FOLDER, ApiVersion, BRIDGE_SCRIPT, Deck, DeckFormat, EntryReader, Format, HOST_SCRIPT, KEYBOARD_SCRIPT, MANIFEST, Manifest, OPTIONS_SCRIPT, PackageId,
+    PackageType, PackageWriter, SourceCanvas, Version, WEB_ROOT, format,
 };
+use crate::manifest::read_details;
 
-/// What a source folder and its `.deck` say about themselves.
-pub const DECK_SOURCE: &str = "deck.json";
-/// The canvas, widget and script API this build has, which `deck.json`'s `api` must be.
-pub const DECK_API: u32 = 1;
 pub(crate) const PREVIEWS: [&str; 2] = ["preview.jpg", "preview.png"];
 
-/// `deck.json`.
+/// The `manifest.json` of a source folder and its `.deck`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DeckSource {
-    /// Lets editors find the schema; not used otherwise
-    #[serde(rename = "$schema", default)]
-    _schema: Option<String>,
-    #[serde(rename = "format")]
-    _format: IgnoredAny,
-    #[serde(rename = "api")]
-    _api: IgnoredAny,
+pub struct DeckManifest {
+    /// The API it's made for, which it needs if it has a script or shader. It's checked when it's
+    /// packed or opened, so a folder for another version can still be edited
+    #[serde(default)]
+    pub api: Option<ApiVersion>,
     pub id: PackageId,
     pub title: String,
     pub version: Version,
@@ -53,17 +45,14 @@ pub struct DeckSource {
     pub preview_at: Option<f32>,
 }
 
-impl DeckSource {
+impl DeckManifest {
     pub fn parse(text: &[u8]) -> Result<Self> {
-        let source = format::parse_manifest(text, DeckFormat::TAG)?;
-        let api = source.get("api").unwrap_or(&Value::Null);
-        ensure!(*api == DECK_API, "it's made for API {api}, and this Glassdeck has API {DECK_API}");
-        Ok(serde_json::from_value(source)?)
+        Ok(serde_json::from_value(format::parse_manifest::<DeckFormat>(text)?)?)
     }
 
-    /// The folder's `deck.json`, and its text.
+    /// The folder's `manifest.json`, and its text.
     pub fn read(folder: &Path) -> Result<(Self, Vec<u8>)> {
-        let path = folder.join(DECK_SOURCE);
+        let path = folder.join(MANIFEST);
         let text = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
         let source = Self::parse(&text).with_context(|| format!("parsing {}", path.display()))?;
         Ok((source, text))
@@ -72,24 +61,27 @@ impl DeckSource {
     /// What it says with its details checked, as a `.deck` needs.
     pub fn manifest(&self) -> Result<Manifest<SourceCanvas>> {
         let details = self.details.as_ref().context("it has no details")?;
-        let kind: Kind<SourceCanvas> = serde_json::from_value(json!({ "type": self.kind, "details": details })).context("reading its details")?;
+        let kind = read_details::<DeckFormat>(self.kind, details)?;
         Ok(Manifest { id: self.id.clone(), title: self.title.clone(), version: self.version.clone(), kind })
     }
 }
 
-/// A new package's `deck.json`. `details` can wait until it's packed.
-pub fn new_deck_json(id: &PackageId, title: &str, version: &Version, kind: PackageType, details: Option<Value>) -> Map<String, Value> {
-    let mut deck = Map::new();
-    deck.insert("format".into(), json!(DeckFormat::TAG));
-    deck.insert("api".into(), json!(DECK_API));
-    deck.insert("id".into(), json!(id));
-    deck.insert("title".into(), json!(title));
-    deck.insert("version".into(), json!(version));
-    deck.insert("type".into(), json!(kind));
-    if let Some(details) = details {
-        deck.insert("details".into(), details);
+/// A new package's `manifest.json`. `api` is for one with a script or shader, and `details`, as
+/// `write_details` gives them, can wait until it's packed.
+pub fn new_manifest(id: &PackageId, title: &str, version: &Version, api: Option<ApiVersion>, kind: PackageType, details: Option<Value>) -> Map<String, Value> {
+    let mut manifest = Map::new();
+    manifest.insert("format".into(), json!(DeckFormat::FORMAT));
+    if let Some(api) = api {
+        manifest.insert("api".into(), json!(api));
     }
-    deck
+    manifest.insert("id".into(), json!(id));
+    manifest.insert("title".into(), json!(title));
+    manifest.insert("version".into(), json!(version));
+    manifest.insert("type".into(), json!(kind));
+    if let Some(details) = details {
+        manifest.insert("details".into(), details);
+    }
+    manifest
 }
 
 /// An image of a package for a `.deck`, made from pixels so it has no hidden details.
@@ -139,13 +131,13 @@ pub fn is_blank_script(source: &str) -> bool {
     rest.is_empty()
 }
 
-/// Packs a source folder: its `deck.json` and the files its kind can have, as they are. Blank scripts,
+/// Packs a source folder: its `manifest.json` and the files its kind can have, as they are. Blank scripts,
 /// anything else in the folder and any preview already there are left out. A widget's resources are
 /// checked, and every one a script names as a literal must be there, on a side that script can use.
 /// Canvases need `glassdeck_slang::pack` instead, which checks their shader and scripts first.
 pub fn pack_folder(folder: &Path, out: &Path, preview: Option<&Preview>) -> Result<Deck> {
-    let (source, text) = DeckSource::read(folder)?;
-    let manifest = source.manifest().with_context(|| format!("parsing {}", folder.join(DECK_SOURCE).display()))?;
+    let (source, text) = DeckManifest::read(folder)?;
+    let manifest = source.manifest().with_context(|| format!("parsing {}", folder.join(MANIFEST).display()))?;
     if source.kind == PackageType::Widget {
         check_resources(folder)?;
     }
@@ -157,7 +149,7 @@ pub fn pack_folder(folder: &Path, out: &Path, preview: Option<&Preview>) -> Resu
     for (name, path) in package_files(folder)? {
         let part = needed.contains(&name) || format::may_hold::<DeckFormat>(&manifest.kind, &name);
         let blank_script = DeckFormat::SCRIPTS.contains(&name.as_str()) && read_script(folder, &name)?.is_none();
-        if part && !blank_script && name != DECK_SOURCE && !PREVIEWS.contains(&name.as_str()) {
+        if part && !blank_script && name != MANIFEST && !PREVIEWS.contains(&name.as_str()) {
             writer.add_file(&name, &path)?;
         }
     }
@@ -286,17 +278,17 @@ mod tests {
 
     use super::*;
     use crate::tests::Scratch;
-    use crate::{Board, BoardFormat, CANVAS_SOURCE, LICENSE};
+    use crate::{Board, CANVAS_SOURCE, LICENSE};
     use crate::zip;
 
     const CLOCK: &str = r#"{
-        "format": "deck 5",
-        "api": 1,
+        "format": 1,
+        "api": "0.1.0",
         "id": "local.user.clock",
         "title": "Clock",
         "version": "1.0.0",
         "type": "widget",
-        "details": { "size": { "w": 240, "h": 120 }, "min": { "w": 160, "h": 80 }, "max": { "w": 480, "h": 240 } }
+        "details": { "format": 1, "size": { "w": 240, "h": 120 }, "min": { "w": 160, "h": 80 }, "max": { "w": 480, "h": 240 } }
     }"#;
 
     fn resource(kind: ResourceKind, name: &str) -> Resource {
@@ -307,7 +299,7 @@ mod tests {
     fn clock_folder(scratch: &Scratch, script: &str, files: &[(&str, &str)]) -> PathBuf {
         let folder = scratch.0.join("clock");
         fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join(DECK_SOURCE), CLOCK).unwrap();
+        fs::write(folder.join(MANIFEST), CLOCK).unwrap();
         fs::write(folder.join(KEYBOARD_SCRIPT), script).unwrap();
         for (path, contents) in files {
             let path = folder.join(ASSETS_FOLDER).join(path);
@@ -362,7 +354,7 @@ mod tests {
         let scratch = Scratch::new("widget-no-script");
         let folder = scratch.0.join("cpu");
         fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join(DECK_SOURCE), CLOCK).unwrap();
+        fs::write(folder.join(MANIFEST), CLOCK).unwrap();
         assert!(pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck"), None).is_err());
     }
 
@@ -381,7 +373,7 @@ mod tests {
         let entries = zip::read_directory(&mut File::open(copy.path().unwrap()).unwrap()).unwrap();
         let mut names: Vec<&str> = entries.keys().map(String::as_str).collect();
         names.sort();
-        assert_eq!(names, ["assets/keyboard/face.svg", "keyboard.luau", BoardFormat::MANIFEST]);
+        assert_eq!(names, ["assets/keyboard/face.svg", "keyboard.luau", MANIFEST]);
     }
 
     /// A folder's files by name, with their contents.
@@ -397,18 +389,18 @@ mod tests {
         }
     }
 
-    const VIDEO: &str = r#"{ "content": "video", "file": "video.mp4", "codec": "hevc", "width": 1920, "height": 1080, "frame_rate": { "numerator": 30, "denominator": 1 } }"#;
+    const VIDEO: &str = r#"{ "format": 1, "content": "video", "file": "video.mp4", "codec": "hevc", "width": 1920, "height": 1080, "frame_rate": { "numerator": 30, "denominator": 1 } }"#;
 
     #[test]
     fn every_kind_unpacks_as_the_folder_it_was_packed_from() {
-        let widget = r#"{ "size": { "w": 64, "h": 32 } }"#;
+        let widget = r#"{ "format": 1, "size": { "w": 64, "h": 32 } }"#;
         type Files = &'static [(&'static str, &'static str)];
         let kinds: [(&str, &str, Files); 5] = [
             ("widget", widget, &[("keyboard.luau", "return 1"), ("host.luau", "return 2"), ("assets/keyboard/a/b.svg", "<svg/>"), ("assets/host/c.json", "{}")]),
-            ("background", r#"{ "content": "canvas" }"#, &[(CANVAS_SOURCE, "slang"), ("options.luau", "return 1"), ("bridge.luau", "type a = 1")]),
+            ("background", r#"{ "format": 1, "content": "canvas" }"#, &[(CANVAS_SOURCE, "slang"), ("options.luau", "return 1"), ("bridge.luau", "type a = 1")]),
             ("background", VIDEO, &[("video.mp4", "video")]),
-            ("background", r#"{ "content": "image", "file": "image.jpg" }"#, &[("image.jpg", "jpeg")]),
-            ("background", r#"{ "content": "web", "entry": "web/index.html", "properties": {} }"#, &[("web/index.html", "<html>"), ("web/js/app.js", "1")]),
+            ("background", r#"{ "format": 1, "content": "image", "file": "image.jpg" }"#, &[("image.jpg", "jpeg")]),
+            ("background", r#"{ "format": 1, "content": "web", "entry": "web/index.html", "properties": {} }"#, &[("web/index.html", "<html>"), ("web/js/app.js", "1")]),
         ];
         for (n, (kind, details, files)) in kinds.into_iter().enumerate() {
             let scratch = Scratch::new(&format!("same-folder-{n}"));
@@ -416,10 +408,10 @@ mod tests {
             // Its own spacing and order, with every field
             let deck = format!(
                 "{{\r\n\"preview_at\": 2.5,  \"license\": \"MIT\", \"author\": \"Someone\", \"description\": \"What it does\",\n\"type\": \"{kind}\",
-                \"details\": {details}, \"version\": \"1.2.3\", \"title\": \"T\", \"id\": \"local.user.same\", \"api\": 1, \"format\": \"deck 5\", \"$schema\": \"x\"}}"
+                \"details\": {details}, \"version\": \"1.2.3\", \"title\": \"T\", \"id\": \"local.user.same\", \"api\": \"0.1.0\", \"new field\": [1], \"format\": 1, \"$schema\": \"x\"}}"
             );
             write(&folder, files);
-            write(&folder, &[(DECK_SOURCE, &deck), (LICENSE, "MIT License")]);
+            write(&folder, &[(MANIFEST, &deck), (LICENSE, "MIT License")]);
             let kept = contents(&folder);
 
             // None of these are part of a deck.
@@ -430,7 +422,7 @@ mod tests {
             assert_eq!(packed.bytes("preview.png").unwrap(), b"png");
             assert_eq!(packed.entry("preview.jpg"), None);
             assert_eq!(packed.about().author.as_deref(), Some("Someone"));
-            assert_eq!(packed.bytes(DECK_SOURCE).unwrap(), deck.as_bytes());
+            assert_eq!(packed.bytes(MANIFEST).unwrap(), deck.as_bytes());
 
             let unpacked = scratch.0.join("unpacked");
             packed.unpack(&unpacked).unwrap();
@@ -451,47 +443,86 @@ mod tests {
         assert!(!package.runs_on_host());
         let mut names: Vec<&str> = package.entry_names().collect();
         names.sort();
-        assert_eq!(names, [DECK_SOURCE, KEYBOARD_SCRIPT]);
+        assert_eq!(names, [KEYBOARD_SCRIPT, MANIFEST]);
     }
 
     #[test]
-    fn deck_json_says_what_is_wrong_with_it() {
+    fn a_manifest_says_what_is_wrong_with_it() {
         let error = |from: &str, to: &str| {
             assert!(CLOCK.contains(from), "{from}");
-            let source = DeckSource::parse(CLOCK.replace(from, to).as_bytes()).and_then(|source| source.manifest());
+            let source = DeckManifest::parse(CLOCK.replacen(from, to, 1).as_bytes()).and_then(|source| source.manifest());
             format!("{:#}", source.unwrap_err())
         };
-        assert!(error(r#""deck 5""#, r#""deck 99""#).contains(r#"format is "deck 99", not "deck 5""#));
-        assert!(error(r#""format": "deck 5","#, "").contains("format is null"));
-        assert!(error(r#""api": 1"#, r#""api": 2"#).contains("made for API 2, and this Glassdeck has API 1"));
-        assert!(error(r#""api": 1,"#, "").contains("made for API null"));
-        assert!(error(r#""title""#, r#""network": [], "title""#).contains("unknown field `network`"));
-        assert!(error(r#""details""#, r#""preview_at": 1, "details": null, "x""#).contains("unknown field `x`"));
+        assert!(error(r#""format": 1"#, r#""format": 4"#).contains("manifest format 4 needs a newer Glassdeck"));
+        assert!(error(r#""format": 1"#, r#""format": 0"#).contains("manifest format 0 is too old"));
+        assert!(error(r#""format": 1"#, r#""format": "deck 5""#).contains("a format number is missing from the manifest"));
+        assert!(error(r#""format": 1"#, r#""deck": "a44f8ba5ba5d7a5d", "format": 1"#).contains("this is a .board, not a .deck"));
+        assert!(error(r#""api": "0.1.0""#, r#""api": 1"#).contains("invalid type"));
+        assert!(error(r#""api": "0.1.0""#, r#""api": "1.0""#).contains("isn't major.minor.patch, like 0.1.0"));
+        assert!(error(r#""details": { "format": 1,"#, r#""details": {"#).contains("a format number is missing from the details"));
         assert!(error(r#""size": { "w": 240"#, r#""size": { "w": 1240"#).contains("outside min and max"));
-        assert!(error(r#""type": "widget""#, r#""type": "background""#).contains("reading its details"));
+        assert!(error(r#""type": "widget""#, r#""type": "background""#).contains("a background's content is"));
+    }
+
+    #[test]
+    fn new_optional_fields_are_ignored() {
+        let newer = CLOCK.replacen(r#""id""#, r#""new field": { "a": 1 }, "id""#, 1);
+        assert_eq!(DeckManifest::parse(newer.as_bytes()).unwrap().title, "Clock");
+    }
+
+    #[test]
+    fn only_scripts_and_shaders_need_an_api() {
+        let scratch = Scratch::new("needs-api");
+        let pack = |name: &str, manifest: &str, files: &[(&str, &str)]| {
+            let folder = scratch.0.join(name);
+            write(&folder, files);
+            write(&folder, &[(MANIFEST, manifest)]);
+            pack_folder(&folder, &scratch.0.join(format!("{name}.deck")), None).map_err(|e| format!("{e:#}"))
+        };
+        let of = |api: &str, details: &str| format!(r#"{{ "format": 1, {api} "id": "a.b.c", "title": "T", "version": "1.0.0", "type": "background", "details": {details} }}"#);
+        let canvas = r#"{ "format": 1, "content": "canvas" }"#;
+
+        let future = r#""api": "99.0.0","#;
+        for (n, api) in ["", future].into_iter().enumerate() {
+            let film = pack(&format!("film-{n}"), &of(api, VIDEO), &[("video.mp4", "video")]).expect("a video doesn't use the API");
+            film.write_board(&scratch.0.join("film.board"), |_| panic!("it's a video")).expect("nor does its board");
+        }
+        let error = pack("film-host", &of("", VIDEO), &[("video.mp4", "video"), ("host.luau", "return 1")]).err().unwrap();
+        assert!(error.contains("a.b.c can't be used here") && error.contains(r#""api": "0.1.0""#), "{error}");
+        for (name, files) in [("shader", &[(CANVAS_SOURCE, "slang")][..]), ("scripted", &[(CANVAS_SOURCE, "slang"), ("keyboard.luau", "return 1")])] {
+            assert!(pack(name, &of("", canvas), files).err().unwrap().contains("needs the API version"));
+            let error = pack(name, &of(future, canvas), files).err().unwrap();
+            assert!(error.contains("it needs a newer Glassdeck, with API 99.0.0 (this one has 0.1.0)"), "{error}");
+            let error = pack(name, &of(r#""api": "0.0.9","#, canvas), files).err().unwrap();
+            assert!(error.contains("it's made for an older API, 0.0.9 (this Glassdeck has 0.1.0)"), "{error}");
+        }
+
+        // A folder for another version can still be read, so it can be fixed.
+        let newer = DeckManifest::read(&scratch.0.join("scripted")).unwrap().0;
+        assert_eq!(newer.api, Some(ApiVersion::parse("0.0.9").unwrap()));
     }
 
     #[test]
     fn a_folder_can_wait_for_its_details_but_a_deck_cant() {
         let scratch = Scratch::new("no-details");
         let id = PackageId::parse("local.user.film").unwrap();
-        let deck = new_deck_json(&id, "Film", &Version::parse("1.0.0").unwrap(), PackageType::Background, None);
-        fs::write(scratch.0.join(DECK_SOURCE), serde_json::to_vec(&deck).unwrap()).unwrap();
+        let deck = new_manifest(&id, "Film", &Version::parse("1.0.0").unwrap(), None, PackageType::Background, None);
+        fs::write(scratch.0.join(MANIFEST), serde_json::to_vec(&deck).unwrap()).unwrap();
         fs::write(scratch.0.join("video.mp4"), "video").unwrap();
-        assert_eq!(DeckSource::read(&scratch.0).unwrap().0.id, id);
+        assert_eq!(DeckManifest::read(&scratch.0).unwrap().0.id, id);
         let error = format!("{:#}", pack_folder(&scratch.0, &scratch.0.join("film.deck"), None).err().unwrap());
         assert!(error.contains("no details"), "{error}");
     }
 
     #[test]
     fn a_folders_details_cant_name_files_outside_it() {
-        for (n, file) in ["../secret.mp4", "/secret.mp4", "sub/video.mp4", "deck.json"].into_iter().enumerate() {
+        for (n, file) in ["../secret.mp4", "/secret.mp4", "sub/video.mp4", "manifest.json"].into_iter().enumerate() {
             let scratch = Scratch::new(&format!("outside-{n}"));
             let folder = scratch.0.join("source");
             let id = PackageId::parse("local.user.film").unwrap();
             let details = serde_json::from_str(&VIDEO.replace("video.mp4", file)).unwrap();
-            let deck = new_deck_json(&id, "Film", &Version::parse("1.0.0").unwrap(), PackageType::Background, Some(details));
-            write(&folder, &[(DECK_SOURCE, &serde_json::to_string(&deck).unwrap()), ("sub/video.mp4", "video")]);
+            let deck = new_manifest(&id, "Film", &Version::parse("1.0.0").unwrap(), None, PackageType::Background, Some(details));
+            write(&folder, &[(MANIFEST, &serde_json::to_string(&deck).unwrap()), ("sub/video.mp4", "video")]);
             fs::write(scratch.0.join("secret.mp4"), "secret").unwrap();
             assert!(pack_folder(&folder, &scratch.0.join("film.deck"), None).is_err(), "{file}");
         }
@@ -509,9 +540,9 @@ mod tests {
 
         let scratch = Scratch::new("bad-unpack");
         let folder = scratch.0.join("source");
-        write(&folder, &[(DECK_SOURCE, r#"{ "format": "deck 5", "api": 1, "id": "a.b.c", "title": "T", "version": "1.0.0", "type": "background",
-            "details": { "content": "web", "entry": "web/index.html", "properties": {} } }"#), ("web/index.html", "<html>")]);
-        let text = fs::read(folder.join(DECK_SOURCE)).unwrap();
+        write(&folder, &[(MANIFEST, r#"{ "format": 1, "id": "a.b.c", "title": "T", "version": "1.0.0", "type": "background",
+            "details": { "format": 1, "content": "web", "entry": "web/index.html", "properties": {} } }"#), ("web/index.html", "<html>")]);
+        let text = fs::read(folder.join(MANIFEST)).unwrap();
         for (n, extra) in ["web/a:b", "web/INDEX.html"].into_iter().enumerate() {
             let mut writer = PackageWriter::<DeckFormat>::create(&scratch.0.join("page.deck"), &text).unwrap();
             writer.add_bytes("web/index.html", b"<html>").unwrap();

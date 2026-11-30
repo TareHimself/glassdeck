@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { commands, type LibraryError, type WidgetSummary } from "../bindings";
+import { commands, type LibraryError, type UnreadablePackage, type WidgetSummary } from "../bindings";
 import { Button } from "../components/Button";
 import { LibraryCard, type CardActions, type CardUse } from "../components/LibraryCard";
 import { PageHeader } from "../components/PageHeader";
@@ -17,7 +17,7 @@ import { ExportDialog } from "./ExportDialog";
 import { NewWidgetDialog } from "./NewWidgetDialog";
 import styles from "./Widgets.module.css";
 
-type Library = { state: "loading" } | { state: "ready"; widgets: WidgetSummary[] } | { state: "failed"; error: LibraryError };
+type Library = { state: "loading" } | { state: "ready"; widgets: WidgetSummary[]; unreadable: UnreadablePackage[] } | { state: "failed"; error: LibraryError };
 type Answer<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
 type Filter = "all" | "in-use" | "host";
 
@@ -66,7 +66,7 @@ function useWidgets() {
   const [library, setLibrary] = useState<Library>({ state: "loading" });
   const reload = async () => {
     const result = await commands.listWidgets();
-    setLibrary(result.status === "ok" ? { state: "ready", widgets: result.data } : { state: "failed", error: result.error });
+    setLibrary(result.status === "ok" ? { state: "ready", ...result.data } : { state: "failed", error: result.error });
   };
   useEffect(() => {
     void reload();
@@ -146,6 +146,12 @@ export function Widgets() {
 
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
+      {library.state === "ready" &&
+        library.unreadable.map(({ id, reason }) => (
+          <Problem key={id}>
+            {id}: {reason}
+          </Problem>
+        ))}
 
       <div className={styles.grid}>
         {shown.map((widget) => (

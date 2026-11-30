@@ -111,11 +111,11 @@ impl MurrineCode {
 mod tests {
     use super::*;
     use crate::tests::{Scratch, board_json, manifest};
-    use crate::{CANVAS_API, CanvasFiles, Content, Kind, Pass, RenderTarget, SHADER, TargetFormat, pass_shader};
+    use crate::{CanvasFiles, Content, Kind, Pass, RenderTarget, SHADER, TargetFormat, pass_shader};
 
     fn canvas() -> Canvas {
         let target = RenderTarget { name: "glow".into(), scale: 0.5, format: TargetFormat::Rgba16f, feedback: false };
-        Canvas { api: CANVAS_API, scale: 0.5, frame_rate: 30, inputs: vec![], targets: vec![target], passes: vec![Pass { writes: "glow".into() }] }
+        Canvas { scale: 0.5, frame_rate: 30, inputs: vec![], targets: vec![target], passes: vec![Pass { writes: "glow".into() }] }
     }
 
     fn function(n: u8) -> MurrineFunction {

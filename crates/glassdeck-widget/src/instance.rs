@@ -514,8 +514,8 @@ mod tests {
             fs::write(path, contents).unwrap();
         }
         fs::write(
-            dir.join("src/deck.json"),
-            r#"{ "format": "deck 5", "api": 1, "id": "local.user.test", "title": "Test", "version": "1.0.0", "type": "widget", "details": { "size": { "w": 64, "h": 32 } } }"#,
+            dir.join("src/manifest.json"),
+            r#"{ "format": 1, "api": "0.1.0", "id": "local.user.test", "title": "Test", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#,
         )
         .unwrap();
         fs::write(dir.join("src/keyboard.luau"), script).unwrap();

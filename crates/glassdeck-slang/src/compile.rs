@@ -34,7 +34,7 @@ pub struct ArmCompiler<'a> {
 impl CanvasCompiler for ArmCompiler<'_> {
     type Code = ArmCode;
     const NAME: &'static str = "arm";
-    const CODE_VERSION: u32 = 1;
+    const CODE_VERSION: u32 = 2;
 
     fn compile(&self, source: &CanvasSource) -> Result<ArmCode> {
         compile_arm(self.slang, source, CANVAS_SOURCE)
@@ -335,11 +335,33 @@ mod tests {
     /// Changing it can change every canvas's code, and the built-in gradient's.
     #[test]
     fn the_slang_api_was_checked_since_it_last_changed() {
-        let api = include_str!("../slang/glassdeck.slang").replace("\r\n", "\n");
+        let module = include_str!("../slang/glassdeck.slang").replace("\r\n", "\n");
         assert_eq!(
-            format!("api {}", hash(api.as_bytes())),
-            recorded("api"),
+            format!("slang-api {}", hash(module.as_bytes())),
+            recorded("slang-api"),
             "run cargo test -p glassdeck-slang -- --ignored, do what it says, then put the new line in testdata/code-versions.txt"
+        );
+    }
+
+    /// It can't tell what a change means, or see one that isn't in the text, so it only asks.
+    #[test]
+    fn the_api_version_was_chosen_since_the_api_last_changed() {
+        use glassdeck_luau_check::definitions;
+        let api = [
+            include_str!("../slang/glassdeck.slang"),
+            definitions::COMMON,
+            definitions::KEYBOARD,
+            definitions::CANVAS,
+            definitions::HOST,
+            definitions::OPTIONS_API,
+            definitions::CURRENT,
+            glassdeck_messages::wrapper_definitions(),
+        ];
+        let now = format!("{} {}", glassdeck_package::API, hash(api.join("\0").replace("\r\n", "\n").as_bytes()));
+        assert_eq!(
+            now,
+            include_str!("../testdata/api-version.txt").trim_end(),
+            "the API or its version changed. Choose its version as the README says (API in glassdeck-package), then put this line in testdata/api-version.txt"
         );
     }
 

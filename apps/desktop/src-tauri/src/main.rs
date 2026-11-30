@@ -278,13 +278,13 @@ async fn in_library<T: Send + 'static>(call: impl FnOnce(&Path) -> Result<T, Lib
 
 #[tauri::command]
 #[specta::specta]
-async fn list_widgets() -> Result<Vec<WidgetSummary>, LibraryError> {
+async fn list_widgets() -> Result<library::WidgetList, LibraryError> {
     in_library(library::list_widgets).await
 }
 
 #[tauri::command]
 #[specta::specta]
-async fn list_backgrounds() -> Result<Vec<BackgroundSummary>, LibraryError> {
+async fn list_backgrounds() -> Result<backgrounds::BackgroundList, LibraryError> {
     in_library(backgrounds::list_backgrounds).await
 }
 

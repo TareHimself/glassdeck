@@ -1,12 +1,13 @@
 {
-  "$schema": "../../crates/glassdeck-package/schemas/deck.schema.json",
-  "format": "deck 5",
-  "api": 1,
+  "$schema": "../../crates/glassdeck-package/schemas/manifest.schema.json",
+  "format": 1,
+  "api": "0.1.0",
   "id": "local.user.weather",
   "title": "Weather",
   "version": "1.0.0",
   "type": "widget",
   "details": {
+    "format": 1,
     "size": { "w": 400, "h": 222 },
     "min": { "w": 280, "h": 160 },
     "max": { "w": 640, "h": 400 }

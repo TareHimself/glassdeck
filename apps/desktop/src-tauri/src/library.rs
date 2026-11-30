@@ -2,7 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use glassdeck_package::{
-    DECK_SOURCE, Deck, DeckSource, HOST_SCRIPT, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, PackageId, PackageType, Preview, QualifiedId, Version, new_deck_json, read_script,
+    API, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, PackageId, PackageType, Preview, QualifiedId, Resize, Size, Version,
+    WidgetSize, new_manifest, read_script, write_details,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -94,25 +95,25 @@ pub fn widget_area() -> Dims {
 
 const ANY_MIN: Dims = Dims { w: SMALLEST_WIDGET, h: SMALLEST_WIDGET };
 
-fn sizing_of(details: &serde_json::Value) -> Result<Sizing, String> {
-    let dims = |key: &str| -> Result<Option<Dims>, String> {
-        details.get(key).map(|v| serde_json::from_value(v.clone()).map_err(|e| format!("details.{key}: {e}"))).transpose()
-    };
-    let size = dims("size")?.ok_or("details has no size")?;
-    Ok(match (dims("min")?, dims("max")?) {
-        (None, None) => Sizing::Fixed { size },
-        (Some(min), Some(max)) if min == ANY_MIN && max == widget_area() => Sizing::Any { size },
-        (Some(min), Some(max)) => Sizing::Range { size, min, max },
-        _ => return Err("details gives only one of min and max".into()),
-    })
+fn sizing_of(widget: &WidgetSize) -> Sizing {
+    let dims = |size: Size| Dims { w: size.w, h: size.h };
+    let size = dims(widget.size);
+    match widget.resize {
+        Resize::Fixed => Sizing::Fixed { size },
+        Resize::Between { min, max } if dims(min) == ANY_MIN && dims(max) == widget_area() => Sizing::Any { size },
+        Resize::Between { min, max } => Sizing::Range { size, min: dims(min), max: dims(max) },
+    }
 }
 
-fn details_of(sizing: Sizing) -> serde_json::Value {
-    match sizing {
-        Sizing::Fixed { size } => json!({ "size": size }),
-        Sizing::Range { size, min, max } => json!({ "size": size, "min": min, "max": max }),
-        Sizing::Any { size } => json!({ "size": size, "min": ANY_MIN, "max": widget_area() }),
-    }
+fn widget_size(sizing: Sizing) -> WidgetSize {
+    let size_of = |dims: Dims| Size { w: dims.w, h: dims.h };
+    let between = |min, max| Resize::Between { min: size_of(min), max: size_of(max) };
+    let (size, resize) = match sizing {
+        Sizing::Fixed { size } => (size, Resize::Fixed),
+        Sizing::Range { size, min, max } => (size, between(min, max)),
+        Sizing::Any { size } => (size, between(ANY_MIN, widget_area())),
+    };
+    WidgetSize { size: size_of(size), resize }
 }
 
 fn check_sizing(sizing: Sizing) -> Result<(), String> {
@@ -165,9 +166,10 @@ pub(crate) fn luau_string(text: &str) -> String {
 /// The files a new widget starts with, by name: a `keyboard.luau` that draws its title, and an empty
 /// `options.luau` and `host.luau`, which mean no options and no host half until something is written there.
 fn starting_files(new: &ValidNewWidget) -> Vec<(&'static str, String)> {
-    let deck = new_deck_json(&new.id, &new.title, &first_version(), PackageType::Widget, Some(details_of(new.sizing)));
+    let details = write_details::<DeckFormat>(&Kind::Widget(widget_size(new.sizing))).expect("a widget's details serialize");
+    let deck = new_manifest(&new.id, &new.title, &first_version(), Some(API), PackageType::Widget, Some(details));
     let mut files = vec![
-        (DECK_SOURCE, deck_text(&deck)),
+        (MANIFEST, manifest_text(&deck)),
         (KEYBOARD_SCRIPT, keyboard_script(new)),
     ];
     files.push((OPTIONS_SCRIPT, String::new()));
@@ -184,15 +186,15 @@ fn keyboard_script(new: &ValidNewWidget) -> String {
 
 fn summarize(folder: &Path) -> Result<Option<WidgetSummary>, LibraryError> {
     let unreadable = |reason: String| LibraryError::Unreadable { folder: folder.display().to_string(), reason };
-    if !folder.join(DECK_SOURCE).is_file() {
+    if !folder.join(MANIFEST).is_file() {
         return Ok(None);
     }
-    let (deck, _) = DeckSource::read(folder).map_err(|e| unreadable(format!("{e:#}")))?;
+    let (deck, _) = DeckManifest::read(folder).map_err(|e| unreadable(format!("{e:#}")))?;
     if deck.kind != PackageType::Widget {
         return Ok(None);
     }
-    let details = deck.details.as_ref().ok_or_else(|| unreadable("a widget's deck.json needs details".into()))?;
-    let sizing = sizing_of(details).map_err(unreadable)?;
+    let checked = deck.manifest().map_err(|e| unreadable(format!("{e:#}")))?;
+    let sizing = sizing_of(checked.widget().expect("its type is widget"));
     Ok(Some(WidgetSummary {
         id: QualifiedId::new(deck.kind, &deck.id).to_string(),
         title: deck.title.clone(),
@@ -210,23 +212,54 @@ pub(crate) fn has_script(folder: &Path, name: &str) -> Result<bool, LibraryError
     Ok(read_script(folder, name).map_err(unreadable)?.is_some())
 }
 
-pub fn list_widgets(root: &Path) -> Result<Vec<WidgetSummary>, LibraryError> {
+/// A library folder that can't be read. The rest still list.
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct UnreadablePackage {
+    /// Its folder's name, which is its id
+    pub id: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct WidgetList {
+    pub widgets: Vec<WidgetSummary>,
+    pub unreadable: Vec<UnreadablePackage>,
+}
+
+pub fn list_widgets(root: &Path) -> Result<WidgetList, LibraryError> {
+    let (mut widgets, unreadable) = list_packages(root, PackageType::Widget, summarize)?;
+    widgets.sort_by_key(|w| w.title.to_lowercase());
+    Ok(WidgetList { widgets, unreadable })
+}
+
+/// What `summarize` makes of each folder, and the ones it can't read. Those only list with the type
+/// their folder is named for, or with both if it isn't named for one.
+pub(crate) fn list_packages<T>(
+    root: &Path,
+    kind: PackageType,
+    summarize: impl Fn(&Path) -> Result<Option<T>, LibraryError>,
+) -> Result<(Vec<T>, Vec<UnreadablePackage>), LibraryError> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), Vec::new())),
         Err(e) => return Err(io(format!("reading {}", root.display()))(e)),
     };
-    let mut widgets = Vec::new();
+    let (mut packages, mut unreadable) = (Vec::new(), Vec::new());
     for entry in entries {
         let entry = entry.map_err(io(format!("reading {}", root.display())))?;
-        if entry.path().is_dir()
-            && let Some(widget) = summarize(&entry.path())?
-        {
-            widgets.push(widget);
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let id = entry.file_name().to_string_lossy().into_owned();
+        match summarize(&entry.path()) {
+            Ok(package) => packages.extend(package),
+            Err(_) if QualifiedId::parse(&id).is_ok_and(|id| id.package_type() != kind) => {}
+            Err(LibraryError::Unreadable { reason, .. } | LibraryError::Io { reason }) => unreadable.push(UnreadablePackage { id, reason }),
+            Err(other) => return Err(other),
         }
     }
-    widgets.sort_by_key(|w| w.title.to_lowercase());
-    Ok(widgets)
+    unreadable.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok((packages, unreadable))
 }
 
 pub fn create_widget(root: &Path, new: NewWidget) -> Result<WidgetSummary, LibraryError> {
@@ -249,7 +282,7 @@ pub fn create_widget(root: &Path, new: NewWidget) -> Result<WidgetSummary, Libra
 pub fn package_folder(root: &Path, id: &str) -> Result<(QualifiedId, PathBuf), LibraryError> {
     let id = QualifiedId::parse(id).map_err(|e| LibraryError::InvalidId { reason: format!("{e:#}") })?;
     let folder = root.join(id.as_str());
-    if !folder.join(DECK_SOURCE).is_file() {
+    if !folder.join(MANIFEST).is_file() {
         return Err(LibraryError::NotFound { id: id.to_string() });
     }
     Ok((id, folder))
@@ -273,18 +306,18 @@ pub fn widget_folder(root: &Path, id: &str) -> Result<PathBuf, LibraryError> {
     typed_folder(root, id, PackageType::Widget)
 }
 
-pub(crate) fn read_deck_json(folder: &Path) -> Result<serde_json::Map<String, serde_json::Value>, LibraryError> {
-    let path = folder.join(DECK_SOURCE);
+pub(crate) fn read_manifest(folder: &Path) -> Result<serde_json::Map<String, serde_json::Value>, LibraryError> {
+    let path = folder.join(MANIFEST);
     let text = fs::read_to_string(&path).map_err(io(format!("reading {}", path.display())))?;
     serde_json::from_str(&text).map_err(|e| LibraryError::Unreadable { folder: folder.display().to_string(), reason: e.to_string() })
 }
 
-pub(crate) fn write_deck_json(folder: &Path, deck: &serde_json::Map<String, serde_json::Value>) -> Result<(), LibraryError> {
-    let path = folder.join(DECK_SOURCE);
-    fs::write(&path, deck_text(deck)).map_err(io(format!("writing {}", path.display())))
+pub(crate) fn write_manifest(folder: &Path, deck: &serde_json::Map<String, serde_json::Value>) -> Result<(), LibraryError> {
+    let path = folder.join(MANIFEST);
+    fs::write(&path, manifest_text(deck)).map_err(io(format!("writing {}", path.display())))
 }
 
-pub(crate) fn deck_text(deck: &serde_json::Map<String, serde_json::Value>) -> String {
+pub(crate) fn manifest_text(deck: &serde_json::Map<String, serde_json::Value>) -> String {
     format!("{}\n", serde_json::to_string_pretty(deck).expect("a JSON map serializes"))
 }
 
@@ -318,11 +351,11 @@ pub fn duplicate_package(root: &Path, id: &str) -> Result<QualifiedId, LibraryEr
     let copy = free_copy_id(root, &original);
     let staging = root.join(format!(".new-{copy}"));
     copy_folder(&from, &staging)?;
-    let mut deck = read_deck_json(&staging)?;
+    let mut deck = read_manifest(&staging)?;
     let title = deck.get("title").and_then(|t| t.as_str()).unwrap_or(id).to_owned();
     deck.insert("id".into(), json!(copy.id().as_str()));
     deck.insert("title".into(), json!(format!("{title} copy")));
-    write_deck_json(&staging, &deck)?;
+    write_manifest(&staging, &deck)?;
     let folder = root.join(copy.as_str());
     fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
     Ok(copy)
@@ -334,9 +367,9 @@ pub fn rename_package(root: &Path, id: &str, title: &str) -> Result<(), LibraryE
         return Err(LibraryError::InvalidTitle { reason: "Give it a title".into() });
     }
     let (_, folder) = package_folder(root, id)?;
-    let mut deck = read_deck_json(&folder)?;
+    let mut deck = read_manifest(&folder)?;
     deck.insert("title".into(), json!(title));
-    write_deck_json(&folder, &deck)
+    write_manifest(&folder, &deck)
 }
 
 /// Moves the package's folder to the Recycle Bin, so a mistaken delete can be undone there.
@@ -387,7 +420,7 @@ pub struct WidgetSource {
     pub files: Vec<SourceFile>,
 }
 
-/// What an editor saves: its scripts, and the title and version for `deck.json`.
+/// What an editor saves: its scripts, and the title and version for `manifest.json`.
 #[derive(Clone, Debug, Deserialize, Type)]
 pub struct SourceEdit {
     pub title: String,
@@ -406,7 +439,7 @@ pub(crate) fn read_sources(folder: &Path, names: &[&str]) -> Result<Vec<SourceFi
     Ok(files)
 }
 
-/// Writes an editor's files, which must be among `names`, and the title and version into `deck.json`.
+/// Writes an editor's files, which must be among `names`, and the title and version into `manifest.json`.
 pub(crate) fn write_sources(folder: &Path, edit: SourceEdit, names: &[&str]) -> Result<(), LibraryError> {
     let title = edit.title.trim();
     if title.is_empty() {
@@ -420,10 +453,10 @@ pub(crate) fn write_sources(folder: &Path, edit: SourceEdit, names: &[&str]) -> 
         let path = folder.join(&file.name);
         fs::write(&path, &file.text).map_err(io(format!("writing {}", path.display())))?;
     }
-    let mut deck = read_deck_json(folder)?;
+    let mut deck = read_manifest(folder)?;
     deck.insert("title".into(), json!(title));
     deck.insert("version".into(), json!(version.to_string()));
-    write_deck_json(folder, &deck)
+    write_manifest(folder, &deck)
 }
 
 pub fn read_widget(root: &Path, id: &str) -> Result<WidgetSource, LibraryError> {
@@ -449,13 +482,13 @@ mod tests {
     const SIZE: Dims = Dims { w: 320, h: 160 };
 
     #[test]
-    fn every_sizing_round_trips_through_deck_json() {
+    fn every_sizing_round_trips_through_its_manifest() {
         for sizing in [
             Sizing::Fixed { size: SIZE },
             Sizing::Range { size: SIZE, min: Dims { w: 160, h: 80 }, max: Dims { w: 640, h: 240 } },
             Sizing::Any { size: SIZE },
         ] {
-            assert_eq!(sizing_of(&details_of(sizing)), Ok(sizing));
+            assert_eq!(sizing_of(&widget_size(sizing)), sizing);
         }
     }
 
@@ -479,12 +512,13 @@ mod tests {
     }
 
     #[test]
-    fn a_new_widget_has_every_script_and_its_deck_json_reads_back() {
+    fn a_new_widget_has_every_script_and_its_manifest_reads_back() {
         let files = starting_files(&parse_new(new(Sizing::Any { size: SIZE })).unwrap());
         let names: Vec<&str> = files.iter().map(|(n, _)| *n).collect();
-        assert_eq!(names, [DECK_SOURCE, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT]);
-        let deck: serde_json::Value = serde_json::from_str(&files[0].1).unwrap();
-        assert_eq!(sizing_of(&deck["details"]), Ok(Sizing::Any { size: SIZE }));
+        assert_eq!(names, [MANIFEST, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT]);
+        let deck = DeckManifest::parse(files[0].1.as_bytes()).unwrap();
+        assert_eq!(deck.api, Some(API));
+        assert_eq!(sizing_of(deck.manifest().unwrap().widget().unwrap()), Sizing::Any { size: SIZE });
         assert!(files[1].1.contains("\"Weather \\\"now\\\"\""));
     }
 
@@ -495,7 +529,7 @@ mod tests {
         let made = create_widget(&root, new(Sizing::Fixed { size: SIZE })).unwrap();
         assert_eq!(made.id, "widget.local.user.weather");
         assert!(!made.has_options && !made.runs_on_host, "empty scripts are no options and no host half");
-        assert_eq!(list_widgets(&root).unwrap().len(), 1);
+        assert_eq!(list_widgets(&root).unwrap().widgets.len(), 1);
         glassdeck_package::pack_folder(&root.join("widget.local.user.weather"), &root.join("packed.deck"), None).expect("a new widget packs as it is");
         assert!(matches!(create_widget(&root, new(Sizing::Fixed { size: SIZE })), Err(LibraryError::AlreadyExists { .. })));
         fs::remove_dir_all(&root).unwrap();
@@ -509,14 +543,14 @@ mod tests {
         assert_eq!(duplicate_package(&root, "widget.local.user.weather").unwrap().as_str(), "widget.local.user.weather-copy");
         assert_eq!(duplicate_package(&root, "widget.local.user.weather").unwrap().as_str(), "widget.local.user.weather-copy-2");
         rename_package(&root, "widget.local.user.weather-copy", "Sky").unwrap();
-        assert!(list_widgets(&root).unwrap().iter().any(|w| w.title == "Sky" && w.id == "widget.local.user.weather-copy"));
+        assert!(list_widgets(&root).unwrap().widgets.iter().any(|w| w.title == "Sky" && w.id == "widget.local.user.weather-copy"));
         assert!(matches!(rename_package(&root, "widget.local.user.weather-copy", " "), Err(LibraryError::InvalidTitle { .. })));
         let deck = root.join("out.deck");
         let folder = root.join("widget.local.user.weather");
-        let mut source = read_deck_json(&folder).unwrap();
+        let mut source = read_manifest(&folder).unwrap();
         source.insert("author".into(), json!("Someone"));
         source.insert("preview_at".into(), json!(1.5));
-        write_deck_json(&folder, &source).unwrap();
+        write_manifest(&folder, &source).unwrap();
         fs::write(folder.join("LICENSE"), "MIT License").unwrap();
         let preview = Preview::Png(b"png".to_vec());
         let exported = export_widget(&root, "widget.local.user.weather", &deck, Some(&preview)).unwrap();
@@ -526,7 +560,7 @@ mod tests {
         let imported = import_widget(&elsewhere, &deck).unwrap();
         assert_eq!(imported.sizing, Sizing::Any { size: SIZE });
         let copy = elsewhere.join("widget.local.user.weather");
-        for name in [DECK_SOURCE, KEYBOARD_SCRIPT, "LICENSE"] {
+        for name in [MANIFEST, KEYBOARD_SCRIPT, "LICENSE"] {
             assert_eq!(fs::read(copy.join(name)).unwrap(), fs::read(folder.join(name)).unwrap(), "{name}");
         }
         assert_eq!(fs::read_dir(&copy).unwrap().count(), 3);

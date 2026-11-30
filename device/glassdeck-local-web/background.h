@@ -4,7 +4,8 @@
 #include <glib.h>
 #include <stdint.h>
 
-#define BOARD_FORMAT "board 1"
+#define BOARD_FORMAT 1
+#define WEB_DETAILS_FORMAT 1
 
 struct background_entry {
   uint64_t offset;

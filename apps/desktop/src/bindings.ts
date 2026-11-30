@@ -19,14 +19,14 @@ export const commands = {
 	 *  then makes it the active theme.
 	 */
 	applyTheme: (theme: Theme, options?: InvokeOptions) => typedError<Applied, ApplyError>(__TAURI_INVOKE("apply_theme", { theme }, options)),
-	listWidgets: (options?: InvokeOptions) => typedError<WidgetSummary[], LibraryError>(__TAURI_INVOKE("list_widgets", undefined, options)),
+	listWidgets: (options?: InvokeOptions) => typedError<WidgetList, LibraryError>(__TAURI_INVOKE("list_widgets", undefined, options)),
 	createWidget: (widget: NewWidget, options?: InvokeOptions) => typedError<WidgetSummary, LibraryError>(__TAURI_INVOKE("create_widget", { widget }, options)),
 	/**  Copies a widget or background; the copy's qualified id. */
 	duplicatePackage: (id: string, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("duplicate_package", { id }, options)),
 	renamePackage: (id: string, title: string, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("rename_package", { id, title }, options)),
 	deletePackage: (id: string, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("delete_package", { id }, options)),
 	revealPackage: (id: string, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("reveal_package", { id }, options)),
-	listBackgrounds: (options?: InvokeOptions) => typedError<BackgroundSummary[], LibraryError>(__TAURI_INVOKE("list_backgrounds", undefined, options)),
+	listBackgrounds: (options?: InvokeOptions) => typedError<BackgroundList, LibraryError>(__TAURI_INVOKE("list_backgrounds", undefined, options)),
 	createBackground: (background: NewBackground, options?: InvokeOptions) => typedError<BackgroundSummary, LibraryError>(__TAURI_INVOKE("create_background", { background }, options)),
 	canvasTemplate: (options?: InvokeOptions) => __TAURI_INVOKE<SourceFile[]>("canvas_template", undefined, options),
 	/**  Runs every widget of the Overview's layout; their tiles arrive as `LayoutUpdate`s. */
@@ -187,6 +187,11 @@ export type ApplyError =
 { kind: "library"; error: LibraryError } | { kind: "glassdeckd"; error: GlassdeckdError };
 
 export type BackgroundKind = "canvas" | "video" | "image";
+
+export type BackgroundList = {
+	backgrounds: BackgroundSummary[],
+	unreadable: UnreadablePackage[],
+};
 
 export type BackgroundSummary = {
 	id: string,
@@ -637,7 +642,7 @@ export type Software =
 /**  The key scanner answers but the keyboard's computer doesn't, so what it starts can't be told. */
 "unknown";
 
-/**  What an editor saves: its scripts, and the title and version for `deck.json`. */
+/**  What an editor saves: its scripts, and the title and version for `manifest.json`. */
 export type SourceEdit = {
 	title: string,
 	version: string,
@@ -729,6 +734,13 @@ export type ThemeWidget = {
 	options?: { [key in string]: Value },
 };
 
+/**  A library folder that can't be read. The rest still list. */
+export type UnreadablePackage = {
+	/**  Its folder's name, which is its id */
+	id: string,
+	reason: string,
+};
+
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
 
 /**  A video background as its page shows it. */
@@ -785,6 +797,11 @@ export type Watching = {
 export type WidgetCheck = {
 	problems: string[],
 	checked: number,
+};
+
+export type WidgetList = {
+	widgets: WidgetSummary[],
+	unreadable: UnreadablePackage[],
 };
 
 /**  A widget as the editor opens it: its summary and every script, a missing one as empty. */

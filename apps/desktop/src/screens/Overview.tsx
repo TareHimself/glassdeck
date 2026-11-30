@@ -109,8 +109,8 @@ function useLibrary() {
   const [widgets, setWidgets] = useState<WidgetSummary[]>([]);
   const builtIn = useBuiltInBackground();
   useEffect(() => {
-    void commands.listBackgrounds().then((r) => r.status === "ok" && setBackgrounds(r.data));
-    void commands.listWidgets().then((r) => r.status === "ok" && setWidgets(r.data));
+    void commands.listBackgrounds().then((r) => r.status === "ok" && setBackgrounds(r.data.backgrounds));
+    void commands.listWidgets().then((r) => r.status === "ok" && setWidgets(r.data.widgets));
   }, []);
   return { backgrounds: [builtIn, ...backgrounds], widgets };
 }

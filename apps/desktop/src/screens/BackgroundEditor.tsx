@@ -21,7 +21,7 @@ export function BackgroundEditor() {
   useEffect(() => {
     void commands.listBackgrounds().then((result) => {
       if (result.status === "error") return setLoaded({ state: "failed", error: result.error });
-      const background = result.data.find((b) => b.id === id);
+      const background = result.data.backgrounds.find((b) => b.id === id);
       setLoaded(background ? { state: "ready", background } : { state: "failed", error: { kind: "not_found", id } });
     });
   }, [id]);

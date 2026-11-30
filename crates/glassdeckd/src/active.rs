@@ -147,8 +147,8 @@ mod tests {
     fn widget(folder: &Path, name: &str, script: &str) -> PushedPackage {
         let source = folder.join(name);
         fs::create_dir_all(&source).unwrap();
-        let deck = r#"{ "format": "deck 5", "api": 1, "id": "local.user.clock", "title": "Clock", "version": "1.0.0", "type": "widget", "details": { "size": { "w": 64, "h": 32 } } }"#;
-        fs::write(source.join("deck.json"), deck).unwrap();
+        let deck = r#"{ "format": 1, "api": "0.1.0", "id": "local.user.clock", "title": "Clock", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#;
+        fs::write(source.join("manifest.json"), deck).unwrap();
         fs::write(source.join("keyboard.luau"), script).unwrap();
         let (deck, board) = (folder.join(format!("{name}.deck")), folder.join(format!("{name}.board")));
         glassdeck_package::pack_folder(&source, &deck, None).unwrap().write_board(&board, |_| unreachable!("it's a widget")).unwrap();
@@ -167,8 +167,8 @@ mod tests {
 
         let refused = [
             (id, PushedPackage { deck: first.deck.clone(), board: second.board.clone() }, "wasn't made from"),
-            (id, PushedPackage { deck: first.board.clone(), board: first.board.clone() }, "isn't a .deck"),
-            (id, PushedPackage { deck: first.deck.clone(), board: first.deck.clone() }, "isn't a .board"),
+            (id, PushedPackage { deck: first.board.clone(), board: first.board.clone() }, "this is a .board"),
+            (id, PushedPackage { deck: first.deck.clone(), board: first.deck.clone() }, "this is a .deck"),
             ("widget.local.user.other", first.clone(), "not widget.local.user.other"),
         ];
         for (id, pushed, why) in refused {

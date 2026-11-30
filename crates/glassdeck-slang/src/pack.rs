@@ -1,4 +1,4 @@
-//! `glassdeck pack` for a canvas folder: `deck.json`, `canvas.slang`, and its optional scripts, checked
+//! `glassdeck pack` for a canvas folder: `manifest.json`, `canvas.slang`, and its optional scripts, checked
 //! and packed as they are into a background `.deck`.
 
 use std::fs;
@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use glassdeck_luau::options::{OptionsScript, Panel};
 use glassdeck_luau_check::{LuauChecker, LuauFile};
 use glassdeck_package::{
-    ArmCode, BRIDGE_SCRIPT, CANVAS_API, Canvas, CanvasSource, Content, Deck, DeckSource, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, Pass, Preview, pack_folder,
+    ArmCode, BRIDGE_SCRIPT, Canvas, CanvasSource, Content, Deck, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, Pass, Preview, check_api, pack_folder,
 };
 
 use crate::canvas::{CanvasShape, FRAGMENT_ENTRY};
@@ -93,7 +93,6 @@ pub(crate) fn compile_arm(slang: &Slang, source: &CanvasSource, path: &str) -> R
         .collect::<Result<Vec<_>>>()?;
     let fragment = passes.pop().expect("the canvas function comes last");
     let canvas = Canvas {
-        api: CANVAS_API,
         scale: shape.scale,
         frame_rate: shape.frame_rate,
         inputs: shape.written_inputs(source.scripted),
@@ -111,9 +110,10 @@ pub fn compile_murrine(slang: &Slang, shader: Source, scripted: bool) -> Result<
 
 /// Its shader has to compile for ARM's driver. Whether it compiles for Murrine only matters in a `.board`.
 pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out: &Path, preview: Option<&Preview>) -> Result<Deck> {
-    let manifest = DeckSource::read(folder)?.0.manifest()?;
-    if !matches!(manifest.kind, Kind::Background(Content::Canvas(_))) {
-        bail!("a canvas's deck.json says \"type\": \"background\" and \"details\": {{ \"content\": \"canvas\" }}");
+    let manifest = DeckManifest::read(folder)?.0;
+    check_api(manifest.api)?;
+    if !matches!(manifest.manifest()?.kind, Kind::Background(Content::Canvas(_))) {
+        bail!("a canvas's manifest.json says \"type\": \"background\" and \"details\": {{ \"content\": \"canvas\" }}");
     }
     let source_path = folder.join(CANVAS_SOURCE);
     let shader = fs::read_to_string(&source_path).with_context(|| format!("reading {}", source_path.display()))?;

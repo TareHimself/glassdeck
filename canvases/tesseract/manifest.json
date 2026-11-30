@@ -1,0 +1,10 @@
+{
+  "$schema": "../../crates/glassdeck-package/schemas/manifest.schema.json",
+  "format": 1,
+  "api": "0.1.0",
+  "id": "local.user.tesseract",
+  "title": "Tesseract",
+  "version": "1.0.0",
+  "type": "background",
+  "details": { "format": 1, "content": "canvas" }
+}

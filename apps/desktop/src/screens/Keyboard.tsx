@@ -264,7 +264,7 @@ function Installed({ keyboard }: { keyboard: KeyboardInfo }) {
   const theme = useGlassdeckd((s) => s.theme);
   const [backgrounds, setBackgrounds] = useState<BackgroundSummary[]>([BUILT_IN]);
   useEffect(() => {
-    void commands.listBackgrounds().then((r) => r.status === "ok" && setBackgrounds([BUILT_IN, ...r.data]));
+    void commands.listBackgrounds().then((r) => r.status === "ok" && setBackgrounds([BUILT_IN, ...r.data.backgrounds]));
   }, []);
   const [confirming, setConfirming] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);

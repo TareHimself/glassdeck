@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { commands, type BackgroundKind, type BackgroundSummary, type LibraryError } from "../bindings";
+import { commands, type BackgroundKind, type BackgroundSummary, type LibraryError, type UnreadablePackage } from "../bindings";
 import { Button } from "../components/Button";
 import { LibraryCard, type CardActions, type CardUse } from "../components/LibraryCard";
 import { BackgroundThumb } from "../components/Thumbs";
@@ -19,7 +19,7 @@ import { ExportDialog } from "./ExportDialog";
 import { NewBackgroundDialog } from "./NewBackgroundDialog";
 import styles from "./Backgrounds.module.css";
 
-type Library = { state: "loading" } | { state: "ready"; backgrounds: BackgroundSummary[] } | { state: "failed"; error: LibraryError };
+type Library = { state: "loading" } | { state: "ready"; backgrounds: BackgroundSummary[]; unreadable: UnreadablePackage[] } | { state: "failed"; error: LibraryError };
 type Answer<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
 type Filter = "all" | BackgroundKind;
 /** The New background dialog; `opened` starts it afresh when another file is dropped while it's open. */
@@ -59,7 +59,7 @@ function useBackgrounds() {
   const [library, setLibrary] = useState<Library>({ state: "loading" });
   const reload = async () => {
     const result = await commands.listBackgrounds();
-    setLibrary(result.status === "ok" ? { state: "ready", backgrounds: result.data } : { state: "failed", error: result.error });
+    setLibrary(result.status === "ok" ? { state: "ready", ...result.data } : { state: "failed", error: result.error });
   };
   useEffect(() => {
     void reload();
@@ -118,6 +118,12 @@ export function Backgrounds() {
 
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
+      {library.state === "ready" &&
+        library.unreadable.map(({ id, reason }) => (
+          <Problem key={id}>
+            {id}: {reason}
+          </Problem>
+        ))}
 
       <div className={styles.grid}>
         {shown.map((background) => (

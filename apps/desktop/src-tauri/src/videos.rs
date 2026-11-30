@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result};
 use base64::Engine;
 use glassdeck_convert::video::{self, Cut, EncodeSettings};
-use glassdeck_package::{Content, ProbedCodec, QualifiedId, SourceCanvas};
+use glassdeck_package::{Content, DeckFormat, Kind, ProbedCodec, QualifiedId, write_details};
 use image::RgbImage;
 use image::codecs::jpeg::JpegEncoder;
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ use tauri::AppHandle;
 use tauri_specta::Event as _;
 
 use crate::backgrounds::{BackgroundSummary, VIDEO_RECORD, background_summary, typed_background};
-use crate::library::{LibraryError, io, read_deck_json};
+use crate::library::{LibraryError, io, read_manifest};
 
 pub const VIDEO_FILE: &str = "video.mp4";
 /// The re-encode bitrate, as `glassdeck convert` uses by default.
@@ -257,7 +257,7 @@ pub fn read_video(root: &Path, id: &str, conversions: &Conversions) -> Result<Vi
     Ok(VideoBackground { background, record, video, conversion })
 }
 
-/// Makes the converted video's frame at `seconds` its still, keeping the time in `deck.json`; the new image.
+/// Makes the converted video's frame at `seconds` its still, keeping the time in `manifest.json`; the new image.
 pub fn set_preview(root: &Path, id: &str, seconds: f64) -> Result<String, LibraryError> {
     if !seconds.is_finite() || seconds < 0.0 {
         return Err(LibraryError::InvalidTime { reason: format!("{seconds} isn't a time from 0 seconds on") });
@@ -265,9 +265,9 @@ pub fn set_preview(root: &Path, id: &str, seconds: f64) -> Result<String, Librar
     let folder = typed_background(root, id, crate::backgrounds::BackgroundKind::Video)?;
     let bad = |e: anyhow::Error| LibraryError::BadVideo { reason: format!("{e:#}") };
     video::start_media_foundation().map_err(bad)?;
-    let mut deck = read_deck_json(&folder)?;
+    let mut deck = read_manifest(&folder)?;
     deck.insert("preview_at".into(), serde_json::json!(seconds));
-    crate::library::write_deck_json(&folder, &deck)?;
+    crate::library::write_manifest(&folder, &deck)?;
     let still = crate::stills::draw_video(&folder).map_err(bad)?;
     let bytes = fs::read(&still.path).map_err(io("reading the video's still".into()))?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
@@ -283,7 +283,7 @@ pub fn replace(root: &Path, id: &str, source: &Path, cut: VideoCut) -> Result<Co
     Ok(conversion)
 }
 
-/// Puts the converted video's format in `deck.json`, which its `.deck` needs. It's read from the video
+/// Puts the converted video's format in `manifest.json`, which its `.deck` needs. It's read from the video
 /// itself, so it's right however the last conversion ended.
 pub fn save_details(folder: &Path) -> Result<(), LibraryError> {
     let file = folder.join(VIDEO_FILE);
@@ -291,14 +291,14 @@ pub fn save_details(folder: &Path) -> Result<(), LibraryError> {
         return Err(LibraryError::BadVideo { reason: "Wait for the video to finish converting".into() });
     }
     let format = glassdeck_convert::video_format(&file).map_err(|e| LibraryError::BadVideo { reason: format!("{e:#}") })?;
-    let content = Content::<SourceCanvas>::Video { file: VIDEO_FILE.into(), format };
-    let details = serde_json::to_value(content).expect("a video's details serialize");
-    let mut deck = read_deck_json(folder)?;
+    let content = Content::Video { file: VIDEO_FILE.into(), format };
+    let details = write_details::<DeckFormat>(&Kind::Background(content)).expect("a video's details serialize");
+    let mut deck = read_manifest(folder)?;
     if deck.get("details") == Some(&details) {
         return Ok(());
     }
     deck.insert("details".into(), details);
-    crate::library::write_deck_json(folder, &deck)
+    crate::library::write_manifest(folder, &deck)
 }
 
 #[cfg(test)]
@@ -310,21 +310,21 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("glassdeck-video-details-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let id = glassdeck_package::PackageId::parse("local.user.film").unwrap();
-        let deck = glassdeck_package::new_deck_json(&id, "Film", &crate::library::first_version(), glassdeck_package::PackageType::Background, None);
-        crate::library::write_deck_json(&folder, &deck).unwrap();
+        let deck = glassdeck_package::new_manifest(&id, "Film", &crate::library::first_version(), None, glassdeck_package::PackageType::Background, None);
+        crate::library::write_manifest(&folder, &deck).unwrap();
         fs::write(folder.join(VIDEO_RECORD), r#"{ "from": "me at home.mp4" }"#).unwrap();
         assert!(matches!(save_details(&folder), Err(LibraryError::BadVideo { .. })), "it isn't converted yet");
 
         let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../crates/glassdeck-convert/testdata/hidden-details.mp4");
         glassdeck_convert::spec_video(&original, &folder.join(VIDEO_FILE), EncodeSettings { bitrate: BITRATE }, Cut::WHOLE, &|_| {}).unwrap();
         save_details(&folder).unwrap();
-        let saved = read_deck_json(&folder).unwrap();
+        let saved = read_manifest(&folder).unwrap();
         assert_eq!((&saved["details"]["codec"], &saved["details"]["frame_rate"]["numerator"]), (&"h264".into(), &30.into()));
         let out = folder.with_extension("deck");
         let deck = glassdeck_package::pack_folder(&folder, &out, None).unwrap();
         let mut names: Vec<&str> = deck.entry_names().collect();
         names.sort();
-        assert_eq!(names, [glassdeck_package::DECK_SOURCE, VIDEO_FILE], "where it came from stays private");
+        assert_eq!(names, [glassdeck_package::MANIFEST, VIDEO_FILE], "where it came from stays private");
         drop(deck);
         fs::remove_file(out).unwrap();
         fs::remove_dir_all(folder).unwrap();

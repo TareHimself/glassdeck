@@ -5,14 +5,14 @@ The two package formats, for backgrounds (video, web, canvas or image) and widge
 | | `.deck` (`Deck`) | `.board` (`Board`) |
 |---|---|---|
 | For | Sharing and editing | The keyboard |
-| Manifest | `deck.json`, the same as in its source folder | `manifest.json`, with the digest of the `.deck` it was made from |
+| `manifest.json` | The same as in its source folder | Made from the `.deck`'s, with its digest as `deck`, which only a board has |
 | A canvas's shaders | `canvas.slang` only | Compiled code only, for each GPU driver |
 | Scripts | All four | `keyboard.luau` and `bridge.luau` |
 | Resources | Both halves' | `assets/keyboard/` |
 | Optional | `LICENSE`, and `preview.jpg` or `preview.png` | |
 | Made by | `pack_folder`, `glassdeck_slang::pack` and glassdeck-convert | `Deck::write_board`, when a theme is applied or pushed |
 
-**Nothing imports a `.board`, so its code always comes from this PC's compilers.** Each format has a list of what it can hold (`Format`), and a package with anything else doesn't open. So a `.deck` can't have compiled code. Its manifest says which format a file is, whatever its name.
+**Nothing imports a `.board`, so its code always comes from this PC's compilers.** Each format has a list of what it can hold (`Format`), and a package with anything else doesn't open. So a `.deck` can't have compiled code. Whether its manifest has `deck` says which a file is, whatever its name.
 
 Both are a ZIP of stored entries only, each aligned to 4 KB (`ALIGNMENT`), no ZIP64. Entries are read in place, never extracted.
 
@@ -25,7 +25,7 @@ Both are a ZIP of stored entries only, each aligned to 4 KB (`ALIGNMENT`), no ZI
 | `Board::was_made_from(deck)` | Whether it was made from that exact `.deck`, including the files the keyboard doesn't get. `Deck::digest` is what it compares |
 | `PackageWriter<F>` | `create(path, manifest)` (kept as it is, once it parses), `add_preview`, `add_bytes`, `add_file`, `finish` |
 | `EntryReader` | `Read` over one entry |
-| `Manifest` | What both formats say: `id` (`PackageId`), `title`, `version`, and `type` with its `details` (`Kind`). `about()` has what only one says: a deck's `DeckSource`, or a board's `MadeFrom` |
+| `Manifest` | What both formats say: `id` (`PackageId`), `title`, `version`, and `type` with its `details` (`Kind`). `about()` has what only one says: a deck's `DeckManifest`, or a board's `MadeFrom` |
 | `Kind` | `Background(Content)` or `Widget(WidgetSize)` |
 | `Content` | `Video` (`file` and its `VideoFormat`: H.264 or HEVC at 1920x1080), `Web` (`entry` plus `properties`), `Canvas` (`SourceCanvas`, with nothing more to say, in a `.deck`, and `Canvas` in a `.board`), `Image` (`file`, a JPEG at the panel's size) |
 | `WidgetSize` | `size`, plus optional `min` and `max` (`Resize`) |
@@ -39,7 +39,7 @@ Scripts are found by file name: `keyboard.luau`, `options.luau`, `host.luau`, `b
 
 A canvas's `.deck` holds `canvas.slang` and its scripts. Its `.board` holds what they compile to, so the keyboard runs it without Slang:
 
-- `details` (`Canvas`): `api`, `scale`, `frame_rate`, the `[Inputs]` fields (`InputField`, `InputKind`), `targets` (`RenderTarget`: name, scale, `TargetFormat`, feedback) and `passes` (`Pass`: the target it writes). At most `MAX_PASSES` and `MAX_TARGETS`, 4 each.
+- `details` (`Canvas`): `scale`, `frame_rate`, the `[Inputs]` fields (`InputField`, `InputKind`), `targets` (`RenderTarget`: name, scale, `TargetFormat`, feedback) and `passes` (`Pass`: the target it writes). At most `MAX_PASSES` and `MAX_TARGETS`, 4 each.
 - `shader.essl`, one `pass{n}.essl` per pass (`pass_shader(n)`): GL shaders for ARM's driver (`ArmCode`).
 - `murrine/` (`MurrineCode`), if it could be compiled: code for Murrine. `info.json` has its version (`MURRINE_VERSION`) and how many functions there are. Each has `{n}.json`, `{n}.vert.bin` and `{n}.frag.bin`, and `{n}.pilot.bin` if its JSON has a `pilot`, passes first. `MurrineCode::read` refuses another version, missing parts, or files over 1 MB. `Program::parse` in murrine checks the GPU. `glassdeck-gpu --driver murrine` reads it.
 - `CanvasFiles::read`: what the keyboard renderer needs.
@@ -48,24 +48,42 @@ A canvas's `.deck` holds `canvas.slang` and its scripts. Its `.board` holds what
 
 | Item | Role |
 |---|---|
-| `DeckSource` | `deck.json` (`DECK_SOURCE`), which must be `Deck::FORMAT` and for `DECK_API`. A folder can leave out `details` until it's packed, as they aren't known while a video converts |
-| `new_deck_json` | A new package's `deck.json` |
-| `pack_folder(folder, out, preview)` | Pack any folder: `deck.json` and the files its kind can have, unchanged. It leaves out blank scripts, links, any preview already there, and everything else, such as `video.json`. Canvases use `glassdeck_slang::pack` to be checked first |
+| `DeckManifest` | A folder's and its `.deck`'s `manifest.json` (`MANIFEST`). A folder can leave out `details` until it's packed, as they aren't known while a video converts. `api` is only checked when it's packed or opened, so a folder for another version can still be edited |
+| `write_details` | A kind's `details`, with their `format` |
+| `new_manifest` | A new package's `manifest.json` |
+| `pack_folder(folder, out, preview)` | Pack any folder: `manifest.json` and the files its kind can have, unchanged. It leaves out blank scripts, links, any preview already there, and everything else, such as `video.json`. Canvases use `glassdeck_slang::pack` to be checked first |
 | `Deck::unpack(folder)` | The opposite, into a new folder. It leaves out the preview, and refuses names that aren't plain files on Windows, such as `a:b` and `CON` |
 | `Preview` | A JPEG or PNG for a `.deck`, which must be drawn from pixels so it has no hidden details |
 | `read_script`, `is_blank_script` | A script from a source folder; a blank one (only whitespace and comments) is the same as a missing one |
 
-**A `.deck` is its source folder, packed.** Importing one only checks and unpacks it, so nothing is lost. `deck.json` has:
+**A `.deck` is its source folder, packed.** Importing one only checks and unpacks it, so nothing is lost. `manifest.json` has:
 
 | Field | |
 |---|---|
-| `format`, `api` | `deck 5`, and the canvas, widget and script API it's made for (1) |
+| `format` | How the manifest is laid out (1) |
+| `api` | The lowest API version it works with, such as `0.1.0`. Only needed with a script or shader |
 | `id`, `title`, `version` | |
 | `author`, `description`, `license` | Optional. `license` is a name, such as `MIT`, and `LICENSE` can have the full text |
-| `type`, `details` | A widget's sizes, or a background's `content`: `canvas`, `video`, `image` or `web`, with its fields |
+| `type`, `details` | A widget's sizes, or a background's `content`: `canvas`, `video`, `image` or `web`, with its fields. Each kind's `details` have their own `format` (all 1), and a canvas's is separate in a `.board` |
 | `preview_at` | Optional: seconds into a canvas or video for the app's still |
 
-Its JSON schema is `schemas/deck.schema.json`. Nothing in a `.deck` says what file or folder it was made from.
+### Changing a `format`
+
+**Only raise a `format` for a change that older manifests would have to be migrated for**, such as a new required field. Glassdeck ignores fields it doesn't know, so adding an optional one doesn't need it, as long as an older Glassdeck can safely ignore it. The manifest's and each kind's `details` go up separately. The JSON schema is stricter, so editors still point out typos. Change its numbers too.
+
+### API versions
+
+`api` covers the `glassdeck` Slang module and the APIs of all four scripts. `API` is this build's, and `check_api` follows Cargo's rule. The keyboard checks it too, but only for a board with a script, as its shaders are already compiled.
+
+| Change to any part of the API | Before 1.0 | From 1.0 |
+|---|---|---|
+| Could break a package | `0.1.0` to `0.2.0` | `1.2.0` to `2.0.0` |
+| Adds something | `0.1.0` to `0.1.1` | `1.2.0` to `1.3.0` |
+| Only fixes a bug | `0.1.0` to `0.1.1` | `1.2.0` to `1.2.1` |
+
+A test in glassdeck-slang fails when the Slang module or the Luau API types change, until `testdata/api-version.txt` is updated. **It can't tell what a change means, or notice one that isn't in those files**, such as a function that starts working differently, so choose the version yourself. When it goes up, check the repo's packages. If it could break them, update their `api`, and build the gradient again.
+
+Its JSON schema is `schemas/manifest.schema.json`. Nothing in a `.deck` says what file or folder it was made from.
 
 ## Resources
 

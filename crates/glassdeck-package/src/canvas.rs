@@ -7,16 +7,11 @@ use serde::{Deserialize, Serialize};
 use crate::{Board, Content, KEYBOARD_SCRIPT, Kind, MurrineCode, PackageWriter, SHADER, pass_shader};
 use crate::format::BoardFormat;
 
-/// The `glassdeck` Slang API version this build runs.
-pub const CANVAS_API: u32 = 1;
-/// The GLES 3.0 minimums, which the keyboard's GPU meets and no more is promised.
 pub const MAX_PASSES: usize = 4;
 pub const MAX_TARGETS: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Canvas {
-    pub api: u32,
     /// Render size as a fraction of the panel
     pub scale: f32,
     pub frame_rate: u32,
@@ -91,7 +86,6 @@ impl InputKind {
 
 impl Canvas {
     pub fn validate(&self) -> Result<()> {
-        ensure!(self.api == CANVAS_API, "the canvas uses glassdeck API {}, not the {CANVAS_API} this build runs", self.api);
         ensure!(self.scale > 0.0 && self.scale <= 1.0, "scale {} is outside 0 to 1", self.scale);
         ensure!((1..=60).contains(&self.frame_rate), "frame rate {} is outside 1 to 60", self.frame_rate);
         ensure!(self.targets.len() <= MAX_TARGETS, "{} targets is more than the {MAX_TARGETS} a canvas may have", self.targets.len());
@@ -192,7 +186,6 @@ mod tests {
 
     fn canvas() -> Canvas {
         Canvas {
-            api: CANVAS_API,
             scale: 0.5,
             frame_rate: 30,
             inputs: vec![
@@ -217,7 +210,6 @@ mod tests {
         let mut twice = canvas();
         twice.inputs.push(twice.inputs[0].clone());
         assert!(twice.validate().is_err());
-        assert!(Canvas { api: 2, ..canvas() }.validate().is_err());
         assert!(Canvas { scale: 1.5, ..canvas() }.validate().is_err());
         assert!(Canvas { passes: Vec::new(), ..canvas() }.validate().is_err(), "a target nothing writes");
         assert!(Canvas { passes: vec![Pass { writes: "smoke".into() }], ..canvas() }.validate().is_err());

@@ -1,23 +1,60 @@
-//! What every package says about itself, in a `.deck`'s `deck.json` or a `.board`'s `manifest.json`,
-//! with its type's own fields under `details`.
+//! What every package says about itself in its `manifest.json`, with its type's own fields under
+//! `details`. The manifest and each kind's `details` have their own `format`. A `format` only goes up
+//! when older ones would have to be migrated, such as for a new required field. Fields a build doesn't
+//! know are ignored, so new optional ones don't need a new `format`.
 
 use std::fmt;
 
 use anyhow::{Context, Result, bail, ensure};
 use glassdeck_proto::Codec;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
-use crate::PANEL;
+use crate::{Format, PANEL};
 
 /// What both formats say. `C` is what they say about a canvas, which is how they differ.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Manifest<C> {
     pub id: PackageId,
     pub title: String,
     pub version: Version,
-    #[serde(flatten)]
     pub kind: Kind<C>,
+}
+
+/// Checks a `format` against this build's.
+pub(crate) fn check_format(what: &str, found: Option<&Value>, ours: u32) -> Result<()> {
+    match found.and_then(Value::as_u64) {
+        Some(found) if found == u64::from(ours) => Ok(()),
+        Some(found) if found > u64::from(ours) => bail!("{what} format {found} needs a newer Glassdeck (this one has {ours})"),
+        Some(found) => bail!("{what} format {found} is too old (this Glassdeck has {ours})"),
+        None => bail!("a format number is missing from the {what}, like \"format\": {ours}"),
+    }
+}
+
+/// The `format` of a kind's `details`.
+fn details_format<F: Format>(kind: PackageType, content: Option<&str>) -> Result<u32> {
+    Ok(match (kind, content) {
+        (PackageType::Widget, _) => 1,
+        (PackageType::Background, Some("canvas")) => F::CANVAS_DETAILS,
+        (PackageType::Background, Some("video")) => 1,
+        (PackageType::Background, Some("image")) => 1,
+        (PackageType::Background, Some("web")) => 1,
+        (PackageType::Background, other) => bail!("a background's content is canvas, video, image or web, not {other:?}"),
+    })
+}
+
+pub(crate) fn read_details<F: Format>(kind: PackageType, details: &Value) -> Result<Kind<F::Canvas>> {
+    let ours = details_format::<F>(kind, details.get("content").and_then(Value::as_str))?;
+    check_format("details", details.get("format"), ours)?;
+    serde_json::from_value(json!({ "type": kind, "details": details })).context("reading its details")
+}
+
+/// A kind's `details`, with their `format`.
+pub fn write_details<F: Format>(kind: &Kind<F::Canvas>) -> Result<Value> {
+    let mut details = serde_json::to_value(kind)?["details"].take();
+    let format = details_format::<F>(kind.package_type(), details.get("content").and_then(Value::as_str))?;
+    details.as_object_mut().context("details are an object")?.insert("format".into(), format.into());
+    Ok(details)
 }
 
 impl<C> Manifest<C> {
@@ -243,7 +280,6 @@ impl fmt::Display for Version {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Size {
     pub w: u32,
     pub h: u32,
@@ -273,7 +309,6 @@ pub struct WidgetSize {
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RawWidgetSize {
     size: Size,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -404,7 +439,7 @@ mod codec_name {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Board, Deck, SourceCanvas};
+    use crate::{Board, BoardFormat, Deck, DeckFormat, SourceCanvas};
 
     const SIXTY: FrameRate = FrameRate { numerator: 60, denominator: 1 };
 
@@ -426,28 +461,62 @@ mod tests {
     }
 
     #[test]
-    fn the_type_is_written_once_and_details_follow_it() {
-        let text = r#"{"id":"com.wallpaperengine.1","title":"t","version":"1.0.0",
-            "type":"background","details":{"content":"video","file":"video.mp4","codec":"hevc","width":1920,"height":1080,
-            "frame_rate":{"numerator":24,"denominator":1}}}"#;
-        let manifest: Manifest<SourceCanvas> = serde_json::from_str(text).unwrap();
-        let Kind::Background(Content::Video { file, format }) = &manifest.kind else { panic!("not video") };
+    fn details_follow_the_type_and_keep_their_format() {
+        let video = json!({ "format": 1, "content": "video", "file": "video.mp4", "codec": "hevc", "width": 1920, "height": 1080,
+            "frame_rate": { "numerator": 24, "denominator": 1 } });
+        let kind = read_details::<DeckFormat>(PackageType::Background, &video).unwrap();
+        let Kind::Background(Content::Video { file, format }) = &kind else { panic!("not video") };
         assert_eq!((file.as_str(), format.codec, format.frame_rate.numerator), ("video.mp4", Codec::Hevc, 24));
-        assert_eq!(serde_json::from_str::<Manifest<SourceCanvas>>(&serde_json::to_string(&manifest).unwrap()).unwrap(), manifest);
+        assert_eq!(write_details::<DeckFormat>(&kind).unwrap(), video);
+        assert!(read_details::<DeckFormat>(PackageType::Widget, &video).is_err());
+    }
 
-        let widget_with_video = text.replace(r#""type":"background""#, r#""type":"widget""#);
-        assert!(serde_json::from_str::<Manifest<SourceCanvas>>(&widget_with_video).is_err());
+    #[test]
+    fn each_kinds_details_say_what_is_wrong_with_their_format() {
+        let kinds = [
+            (PackageType::Widget, json!({ "size": { "w": 8, "h": 8 } })),
+            (PackageType::Background, json!({ "content": "canvas" })),
+            (PackageType::Background, json!({ "content": "image", "file": "image.jpg" })),
+            (PackageType::Background, json!({ "content": "web", "entry": "web/index.html", "properties": {} })),
+        ];
+        for (kind, details) in kinds {
+            let read = |format: Value| {
+                let mut details = details.clone();
+                details["format"] = format;
+                read_details::<DeckFormat>(kind, &details).map_err(|e| format!("{e:#}"))
+            };
+            let written = write_details::<DeckFormat>(&read(json!(1)).unwrap()).unwrap();
+            assert_eq!((&written["format"], &written["content"]), (&json!(1), &details["content"]));
+            assert!(read(json!(2)).unwrap_err().contains("details format 2 needs a newer Glassdeck"));
+            assert!(read(json!(0)).unwrap_err().contains("details format 0 is too old"));
+            for bad in [json!("1"), json!(null), json!(1.5), json!(-1)] {
+                assert!(read(bad).unwrap_err().contains("a format number is missing from the details"));
+            }
+        }
+        let error = format!("{:#}", read_details::<DeckFormat>(PackageType::Background, &json!({ "format": 1, "content": "song" })).unwrap_err());
+        assert!(error.contains("canvas, video, image or web"), "{error}");
+    }
+
+    #[test]
+    fn details_can_have_new_optional_fields() {
+        let widget = json!({ "format": 1, "size": { "w": 8, "h": 8, "new": 1 }, "new": { "a": 1 } });
+        assert!(read_details::<DeckFormat>(PackageType::Widget, &widget).is_ok());
+        let canvas = json!({ "format": 1, "content": "canvas", "new": true });
+        assert_eq!(read_details::<DeckFormat>(PackageType::Background, &canvas).unwrap(), Kind::Background(Content::Canvas(SourceCanvas {})));
+        let compiled = json!({ "format": 1, "content": "canvas", "scale": 1.0, "frame_rate": 60, "inputs": [], "new": true });
+        assert!(read_details::<BoardFormat>(PackageType::Background, &compiled).is_ok());
     }
 
     #[test]
     fn widget_sizes_are_checked_when_read() {
         let widget = |details: &str| {
-            serde_json::from_str::<Manifest<SourceCanvas>>(&format!(
-                r#"{{"id":"local.user.clock","title":"Clock","version":"1.0.0","type":"widget","details":{details}}}"#
-            ))
+            let mut details: Value = serde_json::from_str(details).unwrap();
+            details["format"] = json!(1);
+            read_details::<DeckFormat>(PackageType::Widget, &details)
         };
         let read = widget(r#"{"size":{"w":240,"h":120},"min":{"w":160,"h":80},"max":{"w":480,"h":240}}"#).unwrap();
-        assert_eq!(read.widget().unwrap().resize, Resize::Between { min: Size { w: 160, h: 80 }, max: Size { w: 480, h: 240 } });
+        let Kind::Widget(size) = read else { panic!("not a widget") };
+        assert_eq!(size.resize, Resize::Between { min: Size { w: 160, h: 80 }, max: Size { w: 480, h: 240 } });
         assert!(widget(r#"{"size":{"w":8,"h":8},"min":{"w":8,"h":8}}"#).is_err());
         assert!(widget(r#"{"size":{"w":8,"h":8},"min":{"w":0,"h":8},"max":{"w":8,"h":8}}"#).is_err());
         assert!(widget(r#"{"size":{"w":8,"h":8},"min":{"w":8,"h":0},"max":{"w":8,"h":8}}"#).is_err());

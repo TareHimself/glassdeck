@@ -186,5 +186,5 @@ cargo test --workspace -- --ignored
 | `apps/desktop/` | The desktop app: `src-tauri/` is in the workspace, `src/` is its React frontend |
 | `native/` | C++ wrappers over Slang and Luau's Analysis library, and their silo recipes |
 | `device/` | Keyboard build scripts, `.ipk` packaging, and glassdeck-local-web |
-| `canvases/` | Canvas sources, each with a `deck.json`. `gradient` is the built-in canvas |
-| `modules/` | Example widget sources, each with a `deck.json` |
+| `canvases/` | Canvas sources, each with a `manifest.json`. `gradient` is the built-in canvas |
+| `modules/` | Example widget sources, each with a `manifest.json` |

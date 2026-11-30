@@ -4,16 +4,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use glassdeck_package::{DECK_SOURCE, Deck, DeckSource, HOST_SCRIPT, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, PackageId, PackageType, Preview, QualifiedId, new_deck_json, pack_folder};
+use glassdeck_package::{
+    API, Content, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, PackageId, PackageType, Preview, QualifiedId, SourceCanvas,
+    new_manifest, pack_folder, write_details,
+};
 use glassdeck_slang::pack::CANVAS_SOURCE;
 use glassdeck_slang::compile::Compilers;
 use glassdeck_slang::pack::pack_canvas;
 use glassdeck_slang::types::ScriptTypes;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use specta::Type;
 
-use crate::library::{LibraryError, deck_text, first_version, SourceEdit, SourceFile, io, read_sources, typed_folder, write_sources};
+use crate::library::{LibraryError, UnreadablePackage, list_packages, manifest_text, first_version, SourceEdit, SourceFile, io, read_sources, typed_folder, write_sources};
 use crate::videos::{self, Conversion, VideoCut, VideoRecord};
 
 /// What marks a folder as a video background: where its video came from and how it was cut.
@@ -92,14 +94,15 @@ fn parse_new(root: &Path, new: NewBackground) -> Result<ValidNewBackground, Libr
 
 /// The files a new background starts with, by name.
 fn starting_files(new: &ValidNewBackground) -> Vec<(&'static str, String)> {
-    let details = match &new.content {
-        ValidContent::Canvas => Some(json!({ "content": "canvas" })),
-        ValidContent::Image(_) => Some(json!({ "content": "image", "file": crate::images::IMAGE_FILE })),
+    let (api, content) = match &new.content {
+        ValidContent::Canvas => (Some(API), Some(Content::Canvas(SourceCanvas {}))),
+        ValidContent::Image(_) => (None, Some(Content::Image { file: crate::images::IMAGE_FILE.into() })),
         // Known once it's converted
-        ValidContent::Video { .. } => None,
+        ValidContent::Video { .. } => (None, None),
     };
-    let deck = new_deck_json(&new.id, &new.title, &first_version(), PackageType::Background, details);
-    let mut files = vec![(DECK_SOURCE, deck_text(&deck))];
+    let details = content.map(|content| write_details::<DeckFormat>(&Kind::Background(content)).expect("a background's details serialize"));
+    let deck = new_manifest(&new.id, &new.title, &first_version(), api, PackageType::Background, details);
+    let mut files = vec![(MANIFEST, manifest_text(&deck))];
     match &new.content {
         ValidContent::Canvas => files.extend([
             (CANVAS_SOURCE, CANVAS_TEMPLATE.to_owned()),
@@ -127,11 +130,11 @@ pub(crate) fn kind_of(folder: &Path) -> Option<BackgroundKind> {
 }
 
 fn summarize(folder: &Path) -> Result<Option<BackgroundSummary>, LibraryError> {
-    if !folder.join(DECK_SOURCE).is_file() {
+    if !folder.join(MANIFEST).is_file() {
         return Ok(None);
     }
     let unreadable = |reason: String| LibraryError::Unreadable { folder: folder.display().to_string(), reason };
-    let (deck, _) = DeckSource::read(folder).map_err(|e| unreadable(format!("{e:#}")))?;
+    let (deck, _) = DeckManifest::read(folder).map_err(|e| unreadable(format!("{e:#}")))?;
     if deck.kind != PackageType::Background {
         return Ok(None);
     }
@@ -145,23 +148,16 @@ fn summarize(folder: &Path) -> Result<Option<BackgroundSummary>, LibraryError> {
     }))
 }
 
-pub fn list_backgrounds(root: &Path) -> Result<Vec<BackgroundSummary>, LibraryError> {
-    let entries = match fs::read_dir(root) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(io(format!("reading {}", root.display()))(e)),
-    };
-    let mut backgrounds = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(io(format!("reading {}", root.display())))?;
-        if entry.path().is_dir()
-            && let Some(background) = summarize(&entry.path())?
-        {
-            backgrounds.push(background);
-        }
-    }
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct BackgroundList {
+    pub backgrounds: Vec<BackgroundSummary>,
+    pub unreadable: Vec<UnreadablePackage>,
+}
+
+pub fn list_backgrounds(root: &Path) -> Result<BackgroundList, LibraryError> {
+    let (mut backgrounds, unreadable) = list_packages(root, PackageType::Background, summarize)?;
     backgrounds.sort_by_key(|b| b.title.to_lowercase());
-    Ok(backgrounds)
+    Ok(BackgroundList { backgrounds, unreadable })
 }
 
 /// Makes the background's folder; a video's conversion is returned for the caller to start.
@@ -225,15 +221,15 @@ pub fn save_canvas(root: &Path, id: &str, edit: SourceEdit) -> Result<Background
     summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_owned() })
 }
 
-/// Makes `at` seconds the moment the canvas's still is drawn from, in its `deck.json`.
+/// Makes `at` seconds the moment the canvas's still is drawn from, in its `manifest.json`.
 pub fn set_preview_time(root: &Path, id: &str, at: f32) -> Result<BackgroundSummary, LibraryError> {
     if !at.is_finite() || at < 0.0 {
         return Err(LibraryError::InvalidTime { reason: format!("{at} isn't a time from 0 seconds on") });
     }
     let folder = canvas_folder(root, id)?;
-    let mut deck = crate::library::read_deck_json(&folder)?;
+    let mut deck = crate::library::read_manifest(&folder)?;
     deck.insert("preview_at".into(), serde_json::json!(at));
-    crate::library::write_deck_json(&folder, &deck)?;
+    crate::library::write_manifest(&folder, &deck)?;
     summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_owned() })
 }
 
@@ -319,7 +315,7 @@ mod tests {
         let root = scratch("preview-time");
         create_background(&root, new("Aurora", "local.user.aurora", NewContent::Canvas)).unwrap();
         set_preview_time(&root, "background.local.user.aurora", 2.5).unwrap();
-        let (deck, _) = DeckSource::read(&root.join("background.local.user.aurora")).unwrap();
+        let (deck, _) = DeckManifest::read(&root.join("background.local.user.aurora")).unwrap();
         assert_eq!(deck.preview_at, Some(2.5));
         assert!(matches!(set_preview_time(&root, "background.local.user.aurora", -1.0), Err(LibraryError::InvalidTime { .. })));
         assert!(matches!(set_preview_time(&root, "background.local.user.aurora", f32::NAN), Err(LibraryError::InvalidTime { .. })));
@@ -337,7 +333,38 @@ mod tests {
             assert!(folder.join(name).is_file(), "{name}");
         }
         assert!(matches!(create_background(&root, new("Aurora", "local.user.aurora", NewContent::Canvas)), Err(LibraryError::AlreadyExists { .. })));
-        assert!(list_widgets(&root).unwrap().is_empty(), "a background isn't a widget");
+        assert!(list_widgets(&root).unwrap().widgets.is_empty(), "a background isn't a widget");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn one_bad_package_doesnt_hide_the_others() {
+        let root = scratch("one-bad");
+        create_background(&root, new("Aurora", "local.user.aurora", NewContent::Canvas)).unwrap();
+        let widget = |id: &str| crate::library::NewWidget { title: id.into(), id: id.into(), sizing: crate::library::Sizing::Fixed { size: crate::library::Dims { w: 64, h: 32 } } };
+        crate::library::create_widget(&root, widget("local.user.clock")).unwrap();
+        crate::library::create_widget(&root, widget("local.user.newer")).unwrap();
+
+        let bad = |name: &str, manifest: &str| {
+            fs::create_dir_all(root.join(name)).unwrap();
+            fs::write(root.join(name).join(MANIFEST), manifest).unwrap();
+        };
+        bad("widget.local.user.broken", "{");
+        bad("widget.local.user.future", r#"{ "format": 2 }"#);
+        bad("background.local.user.empty", r#"{ "format": 1, "id": "local.user.empty", "title": "Empty", "version": "1.0.0", "type": "background" }"#);
+        bad("odd name", "[]");
+        // One for a newer API still lists, so it can be edited.
+        let newer = root.join("widget.local.user.newer").join(MANIFEST);
+        fs::write(&newer, fs::read_to_string(&newer).unwrap().replace("0.1.0", "99.0.0")).unwrap();
+
+        let widgets = list_widgets(&root).unwrap();
+        let names = |unreadable: &[UnreadablePackage]| unreadable.iter().map(|u| u.id.clone()).collect::<Vec<_>>();
+        assert_eq!(widgets.widgets.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), ["local.user.clock", "local.user.newer"]);
+        assert_eq!(names(&widgets.unreadable), ["odd name", "widget.local.user.broken", "widget.local.user.future"]);
+        assert!(widgets.unreadable[2].reason.contains("manifest format 2 needs a newer Glassdeck"), "{:?}", widgets.unreadable[2]);
+        let backgrounds = list_backgrounds(&root).unwrap();
+        assert_eq!(backgrounds.backgrounds.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(), ["Aurora"]);
+        assert_eq!(names(&backgrounds.unreadable), ["background.local.user.empty", "odd name"]);
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -366,7 +393,7 @@ mod tests {
         let edit = SourceEdit { title: "Dawn".into(), version: "1.1.0".into(), files: vec![SourceFile { name: HOST_SCRIPT.into(), text: "-- later\n".into() }] };
         let saved = save_canvas(&root, "background.local.user.aurora", edit).unwrap();
         assert_eq!((saved.title.as_str(), saved.version.as_str()), ("Dawn", "1.1.0"));
-        let stray = SourceEdit { title: "Dawn".into(), version: "1.1.0".into(), files: vec![SourceFile { name: "deck.json".into(), text: String::new() }] };
+        let stray = SourceEdit { title: "Dawn".into(), version: "1.1.0".into(), files: vec![SourceFile { name: "manifest.json".into(), text: String::new() }] };
         assert!(save_canvas(&root, "background.local.user.aurora", stray).is_err());
         fs::remove_dir_all(&root).unwrap();
     }
@@ -378,7 +405,7 @@ mod tests {
         let copy = duplicate_package(&root, "background.local.user.aurora").unwrap();
         assert_eq!(copy.as_str(), "background.local.user.aurora-copy");
         rename_package(&root, copy.as_str(), "Dawn").unwrap();
-        let titles: Vec<String> = list_backgrounds(&root).unwrap().into_iter().map(|b| b.title).collect();
+        let titles: Vec<String> = list_backgrounds(&root).unwrap().backgrounds.into_iter().map(|b| b.title).collect();
         assert_eq!(titles, ["Aurora", "Dawn"]);
         assert!(matches!(parse_new(&root, new(" ", "local.user.x", NewContent::Canvas)), Err(LibraryError::InvalidTitle { .. })));
         assert!(matches!(parse_new(&root, new("X", "aurora", NewContent::Canvas)), Err(LibraryError::InvalidId { .. })));

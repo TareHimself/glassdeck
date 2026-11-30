@@ -159,7 +159,7 @@ pub fn draw_image(folder: &Path) -> Result<Still> {
 /// Draws a video background's still from its converted video, at its `preview_at`.
 pub fn draw_video(folder: &Path) -> Result<Still> {
     let (root, id) = placed(folder).context("a package folder in the library")?;
-    let at = library::read_deck_json(folder).map_err(|e| anyhow::anyhow!("{e:?}"))?.get("preview_at").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let at = library::read_manifest(folder).map_err(|e| anyhow::anyhow!("{e:?}"))?.get("preview_at").and_then(|v| v.as_f64()).unwrap_or(0.0);
     store(root, &id, Some(folder), OPAQUE_STILL, &crate::videos::frame_jpeg(folder, at)?)
 }
 
@@ -220,7 +220,7 @@ fn render(id: &str, native: Option<&Path>, slang: &mut Option<Slang>) -> Result<
         PackageType::Background => match backgrounds::kind_of(&folder) {
             Some(BackgroundKind::Canvas) => {
                 let files = backgrounds::read_canvas(&root, id).map_err(|e| anyhow::anyhow!("{e:?}"))?.files;
-                let at = glassdeck_package::DeckSource::read(&folder)?.0.preview_at.unwrap_or(0.0);
+                let at = glassdeck_package::DeckManifest::read(&folder)?.0.preview_at.unwrap_or(0.0);
                 store(&root, id, Some(&folder), OPAQUE_STILL, &crate::canvas_preview::render_still(loaded(slang, native)?, &files, at)?)
             }
             Some(BackgroundKind::Video) => draw_video(&folder),
