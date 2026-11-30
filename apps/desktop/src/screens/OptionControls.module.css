@@ -14,19 +14,20 @@
 }
 
 .row > input[type="checkbox"] {
+  appearance: none;
+  flex: none;
   width: 20px;
   height: 20px;
   margin: 0;
-  accent-color: var(--accent);
+  border-radius: 50%;
+  border: 2px solid #7d8796;
+  background: var(--sunken);
+  cursor: pointer;
 }
 
-.row > input[type="color"] {
-  width: 44px;
-  height: 32px;
-  padding: 0;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-small);
-  background: var(--sunken);
+.row > input[type="checkbox"]:checked {
+  border-color: var(--accent);
+  background: radial-gradient(circle, var(--accent) 4.5px, var(--sunken) 5.5px);
 }
 
 .row > input[type="number"],

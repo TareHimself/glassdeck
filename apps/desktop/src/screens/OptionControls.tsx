@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { OptionView, PanelItem, Value } from "../bindings";
+import { parseColor } from "../color";
+import { ColorField } from "../components/ColorField";
 import { Select } from "../components/Select";
 import styles from "./OptionControls.module.css";
 
@@ -105,12 +107,15 @@ function Control({ option, changed, onChange }: { option: OptionView; changed: b
         </div>
       );
     case "color": {
-      const rgba = typeof option.value === "string" ? option.value : kind.default;
+      // As everywhere else, a saved value that isn't a colour is left for the default
+      const value = (typeof option.value === "string" ? parseColor(option.value) : null) ?? kind.default;
       return (
-        <label className={styles.row}>
-          <Label option={option} changed={changed} />
-          <input id={id} type="color" value={rgba.slice(0, 7)} onChange={(e) => onChange(`${e.target.value}${rgba.slice(7, 9) || "ff"}`)} />
-        </label>
+        <div className={styles.row}>
+          <label htmlFor={id}>
+            <Label option={option} changed={changed} />
+          </label>
+          <ColorField id={id} value={value} alpha={kind.alpha} onChange={onChange} />
+        </div>
       );
     }
   }

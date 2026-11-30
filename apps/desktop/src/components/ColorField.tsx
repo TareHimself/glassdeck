@@ -1,0 +1,138 @@
+import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { Popover, Slider } from "radix-ui";
+import { fromHsva, parseColor, toHsva, type Hsva } from "../color";
+import styles from "./ColorField.module.css";
+
+const clamp = (value: number) => Math.min(1, Math.max(0, value));
+const percentOf = (alpha: number) => Math.round(alpha * 100);
+
+/** `#rgb` or `#rrggbb`, with or without its #, as `#rrggbb`; opacity has its own box. */
+function parseOpaque(text: string): string | null {
+  const digits = text.trim().replace(/^#/, "");
+  return digits.length === 8 ? null : (parseColor(`#${digits}`)?.slice(0, 7) ?? null);
+}
+
+/** 0 to 100, with or without its %. */
+function parsePercent(text: string): number | null {
+  const percent = /^\s*(\d{1,3})\s*%?\s*$/.exec(text)?.[1];
+  return percent !== undefined && Number(percent) <= 100 ? Number(percent) : null;
+}
+
+/** A text box that changes the value whenever what's typed is one, and goes back to the value when left. */
+function TypedValue<T>({ label, shown, parse, onChange, className }: { label: string; shown: string; parse: (text: string) => T | null; onChange: (value: T) => void; className?: string }) {
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <input
+      type="text"
+      aria-label={label}
+      className={className}
+      spellCheck={false}
+      value={typed ?? shown}
+      onChange={(e) => {
+        setTyped(e.target.value);
+        const value = parse(e.target.value);
+        if (value !== null) onChange(value);
+      }}
+      onBlur={() => setTyped(null)}
+    />
+  );
+}
+
+/** Saturation across and brightness up, by dragging or the arrow keys (Shift for bigger steps). */
+function Shades({ color, onChange }: { color: Hsva; onChange: (color: Hsva) => void }) {
+  const pick = (e: PointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    onChange({ ...color, s: clamp((e.clientX - box.left) / box.width), v: clamp(1 - (e.clientY - box.top) / box.height) });
+  };
+  const step = (e: KeyboardEvent) => {
+    const by = e.shiftKey ? 0.1 : 0.01;
+    const moves: Record<string, [number, number]> = { ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowDown: [0, -by], ArrowUp: [0, by] };
+    const move = moves[e.key];
+    if (!move) return;
+    e.preventDefault();
+    onChange({ ...color, s: clamp(color.s + move[0]), v: clamp(color.v + move[1]) });
+  };
+  return (
+    <div
+      role="slider"
+      tabIndex={0}
+      aria-label="Saturation and brightness"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percentOf(color.s)}
+      aria-valuetext={`${percentOf(color.s)}% saturation, ${percentOf(color.v)}% brightness`}
+      className={styles.shades}
+      onKeyDown={step}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        pick(e);
+      }}
+      onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && pick(e)}
+    >
+      <span className={styles.knob} style={{ left: `${color.s * 100}%`, top: `${(1 - color.v) * 100}%` }} />
+    </div>
+  );
+}
+
+function Track({ label, className, value, max, unit, onChange }: { label: string; className?: string; value: number; max: number; unit: string; onChange: (value: number) => void }) {
+  return (
+    <Slider.Root className={styles.slider} min={0} max={max} step={1} value={[value]} onValueChange={([next]) => next !== undefined && onChange(next)}>
+      <Slider.Track className={styles.track}>
+        <span className={className} />
+      </Slider.Track>
+      <Slider.Thumb className={styles.thumb} aria-label={label} aria-valuetext={`${value}${unit}`} data-track={label} />
+    </Slider.Root>
+  );
+}
+
+/**
+ * A colour, and the picker it opens. `value` is `#rrggbbaa`. Without `alpha` there's no opacity to
+ * pick, and a colour keeps what it has.
+ */
+export function ColorField({ id, value, alpha, onChange }: { id: string; value: string; alpha: boolean; onChange: (value: string) => void }) {
+  // The hue and saturation aren't in the value of a grey, so what was picked is used while it still makes the value
+  const [picked, setPicked] = useState(() => toHsva(value));
+  const color = fromHsva(picked) === value ? picked : toHsva(value);
+  const content = useRef<HTMLDivElement>(null);
+  const opaque = value.slice(0, 7);
+  const percent = percentOf(color.a);
+  const pick = (next: Hsva) => {
+    setPicked(next);
+    onChange(fromHsva(next));
+  };
+  return (
+    <Popover.Root>
+      <Popover.Trigger id={id} className={styles.field}>
+        <span className={styles.chip}>
+          <span style={{ background: value }} />
+        </span>
+        <span className={styles.code}>{opaque}</span>
+        {percent < 100 && <span className={styles.percent}>{percent}%</span>}
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          ref={content}
+          className={styles.picker}
+          align="end"
+          sideOffset={6}
+          collisionPadding={8}
+          aria-label="Colour"
+          tabIndex={-1}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            content.current?.focus();
+          }}
+          style={{ "--hue": `hsl(${color.h} 100% 50%)`, "--opaque": opaque } as CSSProperties}
+        >
+          <Shades color={color} onChange={pick} />
+          <Track label="Hue" className={styles.hues} value={Math.round(color.h)} max={359} unit="°" onChange={(h) => pick({ ...color, h })} />
+          {alpha && <Track label="Opacity" className={styles.opacities} value={percent} max={100} unit="%" onChange={(p) => pick({ ...color, a: p / 100 })} />}
+          <div className={styles.typed}>
+            <TypedValue label="Hex" shown={opaque} parse={parseOpaque} onChange={(hex) => onChange(`${hex}${value.slice(7)}`)} />
+            {alpha && <TypedValue label="Opacity percent" className={styles.typedPercent} shown={`${percent}%`} parse={parsePercent} onChange={(p) => pick({ ...color, a: p / 100 })} />}
+          </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}

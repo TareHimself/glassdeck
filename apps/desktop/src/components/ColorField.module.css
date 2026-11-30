@@ -1,0 +1,135 @@
+.field,
+.typed > input {
+  min-width: 0;
+  padding: 0 10px;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--line-strong);
+  background: var(--sunken);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.field {
+  flex: none;
+  width: 160px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chip,
+.track {
+  overflow: hidden;
+  background: repeating-conic-gradient(#5b6270 0 25%, #2b313c 0 50%) 0 0 / 8px 8px;
+}
+
+.chip {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+
+.chip > span,
+.track > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.code {
+  flex: 1;
+}
+
+.percent {
+  color: var(--muted);
+}
+
+.picker {
+  z-index: 30;
+  width: 260px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #1b2029;
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  outline: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.shades {
+  position: relative;
+  height: 110px;
+  border-radius: 8px;
+  background:
+    linear-gradient(0deg, #000, transparent),
+    linear-gradient(90deg, #fff, transparent),
+    var(--hue);
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.knob,
+.thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  background: var(--opaque);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+.knob {
+  position: absolute;
+  margin: -8px;
+  pointer-events: none;
+}
+
+.thumb[data-track="Hue"] {
+  background: var(--hue);
+}
+
+.slider {
+  position: relative;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.track {
+  flex: 1;
+  height: 12px;
+  border-radius: 6px;
+}
+
+.hues {
+  background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+
+.opacities {
+  background: linear-gradient(90deg, transparent, var(--opaque));
+}
+
+.typed {
+  display: flex;
+  gap: 8px;
+}
+
+.typed > input {
+  flex: 1;
+  height: 36px;
+}
+
+.typed > input.typedPercent {
+  flex: none;
+  width: 64px;
+}
