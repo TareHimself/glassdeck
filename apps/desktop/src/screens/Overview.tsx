@@ -297,6 +297,26 @@ export function Overview() {
           ) : (
             <>
           <section className={styles.card}>
+            <div className={styles.cardHead}>
+              <h2 className={styles.cardTitle}>Stream</h2>
+              <span className={styles.live} data-live={live || undefined} data-hidden={!draft.stream || undefined} aria-hidden={!draft.stream || undefined}>
+                Live
+              </span>
+            </div>
+            <Select
+              label="Stream"
+              mono
+              value={draft.stream ?? ""}
+              onChange={(stream) => setDraft((d) => ({ ...d, stream: stream || null }))}
+              options={[
+                { value: "", label: "None" },
+                ...(knownStream ? [] : [{ value: draft.stream ?? "", label: draft.stream }]),
+                ...streams.map((s) => ({ value: s.name, label: s.name })),
+              ]}
+            />
+          </section>
+
+          <section className={styles.card}>
             <h2 className={styles.cardTitle}>Background</h2>
             <div className={styles.current}>
               <BackgroundThumb className={styles.thumb} background={background} />
@@ -319,26 +339,6 @@ export function Overview() {
                 Options
               </Button>
             </div>
-          </section>
-
-          <section className={styles.card}>
-            <div className={styles.cardHead}>
-              <h2 className={styles.cardTitle}>Stream</h2>
-              <span className={styles.live} data-live={live || undefined} data-hidden={!draft.stream || undefined} aria-hidden={!draft.stream || undefined}>
-                Live
-              </span>
-            </div>
-            <Select
-              label="Stream"
-              mono
-              value={draft.stream ?? ""}
-              onChange={(stream) => setDraft((d) => ({ ...d, stream: stream || null }))}
-              options={[
-                { value: "", label: "None" },
-                ...(knownStream ? [] : [{ value: draft.stream ?? "", label: draft.stream }]),
-                ...streams.map((s) => ({ value: s.name, label: s.name })),
-              ]}
-            />
           </section>
 
           <section className={styles.card}>

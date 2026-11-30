@@ -194,3 +194,7 @@ test("a background without options has its Options button turned off", async ({ 
   await expect(backgroundCard(page).getByText("Gradient")).toBeVisible();
   await expect(backgroundCard(page).getByRole("button", { name: "Options" })).toBeDisabled();
 });
+
+test("the stream, which covers the background, comes before it", async ({ page }) => {
+  await expect(page.locator("aside").getByRole("heading", { name: /^(Stream|Background|Widgets)$/ })).toHaveText(["Stream", "Background", "Widgets"]);
+});
