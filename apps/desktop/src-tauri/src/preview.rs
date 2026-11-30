@@ -341,7 +341,6 @@ pub(crate) fn show(
         message_limit: None,
         print: Some(cx.printer(LogSource::Host)),
         messages: package.bridge_script()?,
-        network: package.manifest().network.clone(),
         wake: cx.wake.clone(),
     };
     // A preview has no keyboard to lose: keyboard.connected() stays true and script.on_keyboard never fires.

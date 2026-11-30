@@ -178,7 +178,7 @@ export function CanvasEditor({ id }: { id: string }) {
         started.current = true;
         setRunStatus(RUNNING);
         runLog.startRun(filesKey === JSON.stringify(saved.files));
-        live.show(id, listOf(files), chosen);
+        live.show(listOf(files), chosen);
       },
       started.current ? EDIT_SETTLE_MS : 0,
     );

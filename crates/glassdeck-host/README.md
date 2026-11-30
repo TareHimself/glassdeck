@@ -6,7 +6,7 @@ A widget's or background's host half. `HostSide::start(sources, services)` runs 
 
 | Item | What it is |
 |---|---|
-| `Sources` | What a host side is made from: the two scripts, `bridge.luau`, the resource reader, the `network` hosts from `deck.json`, the message limit, `print` and the `net` wake callback |
+| `Sources` | What a host side is made from: the two scripts, `bridge.luau`, the resource reader, the message limit, `print` and the `net` wake callback |
 | `Services` | What every host side on a thread shares: now playing and the audio tap |
 | `apply_options(chosen, changed)` | `script.on_options`, or the implicit host's forward |
 | `set_keyboard(connected)` | The keyboard came or went: `keyboard.connected()` follows it and `script.on_keyboard` hears each change |
@@ -28,6 +28,6 @@ A widget's or background's host half. `HostSide::start(sources, services)` runs 
 | `live`, `image` | `api` | Live resources for the keyboard half; image fitting so the keyboard only decodes small PNGs |
 | `media` | `media` | Now playing, from Windows' media controls |
 | `audio` | `audio` | `audio.bands(n)`: loudness per band of what the speakers play (WASAPI loopback, FFT). Capture starts on first use |
-| `net` | `net` | `get`, `request`, `all`: HTTPS (plain HTTP to localhost only) to the hosts the package lists under `"network"`. The calling callback waits for the answer |
+| `net` | `net` | `get`, `request`, `all`: HTTP and HTTPS to anywhere. It follows up to 10 redirects. To another site, they don't take headers that could be a password or key, or resend a body. The calling callback waits for the answer |
 
 Types: `crates/glassdeck-luau/types/host.d.luau`.

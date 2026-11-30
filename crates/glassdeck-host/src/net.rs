@@ -1,4 +1,4 @@
-//! `net`: HTTP for `host.luau`, to the hosts its package lists under `"network"`. A request runs on a
+//! `net`: HTTP for `host.luau`. A request runs on a
 //! thread of its own; the callback that made it waits (see `glassdeck_luau::waiting`) until the answer
 //! is handed back on the script's thread by `Net::deliver`.
 
@@ -8,14 +8,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use glassdeck_luau::{LuaResultExt, Print};
 use glassdeck_luau::waiting::{WaitId, Waits};
-use glassdeck_package::NetworkHost;
 use mlua::{Function, Lua, Table, Value};
-use ureq::http::Uri;
+use url::Url;
 
 /// Tells whoever runs the host side that an answer is waiting for `HostSide::run_answers`.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -25,8 +24,9 @@ const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_TIMEOUT: Duration = Duration::from_secs(30);
-/// Plain HTTP only reaches these, for trying a local service; everything else must be HTTPS.
-const LOOPBACK: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
+const MAX_REDIRECTS: usize = 10;
+/// The only headers a redirect takes to another site. Any other could be a password or an API key.
+const PLAIN_HEADERS: [&str; 4] = ["accept", "accept-language", "content-type", "user-agent"];
 
 /// `net.get`, `net.request` and `net.all`, on `start` (Rust) and `wait` (the scheduler's).
 const NET_GLUE: &str = r#"
@@ -44,11 +44,11 @@ end
 return net
 "#;
 
-/// A request as checked at the call: everything about it is allowed.
-#[derive(Debug)]
+/// A request as checked at the call.
+#[derive(Clone, Debug, PartialEq)]
 struct Request {
     method: &'static str,
-    url: String,
+    url: Url,
     headers: Vec<(String, String)>,
     body: Option<Vec<u8>>,
     timeout: Duration,
@@ -61,9 +61,8 @@ enum Answer {
     Failed(String),
 }
 
-/// One host side's network: its allowed hosts, and the answers on their way back.
+/// One host side's requests, and the answers on their way back.
 pub struct Net {
-    allowed: Vec<NetworkHost>,
     in_flight: Cell<usize>,
     answers: Sender<(WaitId, Answer)>,
     arrived: Receiver<(WaitId, Answer)>,
@@ -75,9 +74,9 @@ pub struct Net {
 }
 
 impl Net {
-    pub fn new(allowed: Vec<NetworkHost>, wake: Option<Wake>, trace: Option<Print>) -> Rc<Self> {
+    pub fn new(wake: Option<Wake>, trace: Option<Print>) -> Rc<Self> {
         let (answers, arrived) = mpsc::channel();
-        Rc::new(Self { allowed, in_flight: Cell::new(0), answers, arrived, wake, trace, waiting: RefCell::default() })
+        Rc::new(Self { in_flight: Cell::new(0), answers, arrived, wake, trace, waiting: RefCell::default() })
     }
 
     /// Hands each answer that arrived to the callback waiting on it; the VM resumes them after.
@@ -98,11 +97,11 @@ impl Net {
 
     fn start(&self, request: Request, id: WaitId) {
         self.in_flight.set(self.in_flight.get() + 1);
-        let host = request.url.parse::<Uri>().ok().and_then(|uri| uri.host().map(str::to_owned)).unwrap_or_default();
+        let host = request.url.host_str().unwrap_or_default();
         self.waiting.borrow_mut().insert(id, format!("{} {host}", request.method));
         let (answers, wake) = (self.answers.clone(), self.wake.clone());
         let spawned = thread::Builder::new().name("net".into()).spawn(move || {
-            let answer = send(&request).unwrap_or_else(|e| Answer::Failed(format!("{e:#}")));
+            let answer = send(request).unwrap_or_else(|e| Answer::Failed(format!("{e:#}")));
             // The host side may have stopped meanwhile; then nobody wants the answer.
             if answers.send((id, answer)).is_ok()
                 && let Some(wake) = wake
@@ -118,34 +117,24 @@ impl Net {
     /// Checks a request from Luau: a URL string (a GET) or a request table.
     fn parse(&self, value: Value) -> Result<Request> {
         let request = match value {
-            Value::String(url) => Request { method: "GET", url: url.to_str().lua_context("reading the URL")?.to_owned(), headers: Vec::new(), body: None, timeout: DEFAULT_TIMEOUT },
+            Value::String(url) => Request { method: "GET", url: parse_url(&url.to_str().lua_context("reading the URL")?)?, headers: Vec::new(), body: None, timeout: DEFAULT_TIMEOUT },
             Value::Table(table) => request_from_table(&table)?,
             other => bail!("a request is a URL or a table with url, not a {}", other.type_name()),
         };
-        self.check(&request)?;
+        ensure!(self.in_flight.get() < MAX_IN_FLIGHT, "{MAX_IN_FLIGHT} requests are already waiting; wait for one first");
         Ok(request)
     }
+}
 
-    fn check(&self, request: &Request) -> Result<()> {
-        let uri: Uri = request.url.parse().map_err(|e| anyhow!("{} isn't a URL: {e}", request.url))?;
-        let host = uri.host().ok_or_else(|| anyhow!("{} names no host", request.url))?.to_ascii_lowercase();
-        match uri.scheme_str() {
-            Some("https") => {}
-            Some("http") if LOOPBACK.contains(&host.as_str()) => {}
-            Some("http") => bail!("{} isn't HTTPS; plain HTTP only reaches localhost", request.url),
-            _ => bail!("{} isn't an http(s) URL", request.url),
-        }
-        if !self.allowed.iter().any(|allowed| allowed.matches(&host)) {
-            let listed = self.allowed.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
-            bail!("{host} isn't in deck.json's \"network\" (it lists: {})", if listed.is_empty() { "nothing" } else { &listed });
-        }
-        ensure!(self.in_flight.get() < MAX_IN_FLIGHT, "{MAX_IN_FLIGHT} requests are already waiting; wait for one first");
-        Ok(())
-    }
+fn parse_url(text: &str) -> Result<Url> {
+    let url = Url::parse(text).map_err(|e| anyhow!("{text} isn't a URL: {e}"))?;
+    ensure!(matches!(url.scheme(), "http" | "https"), "{text} isn't an http(s) URL");
+    Ok(url)
 }
 
 fn request_from_table(table: &Table) -> Result<Request> {
     let url: String = table.get::<Option<String>>("url").lua_context("reading url")?.ok_or_else(|| anyhow!("the request has no url"))?;
+    let url = parse_url(&url)?;
     let method = match table.get::<Option<String>>("method").lua_context("reading method")?.as_deref() {
         None | Some("GET") => "GET",
         Some("POST") => "POST",
@@ -171,23 +160,72 @@ fn request_from_table(table: &Table) -> Result<Request> {
     Ok(Request { method, url, headers, body, timeout })
 }
 
-/// Runs on the request's own thread. Redirects aren't followed: the 3xx comes back as it is.
-fn send(request: &Request) -> Result<Answer> {
+/// Whether `to` can be trusted with what was sent to `from`: the same scheme, host and port, or its HTTPS version.
+fn same_site(from: &Url, to: &Url) -> bool {
+    let upgraded = from.scheme() == "http" && to.scheme() == "https" && from.port().is_none() && to.port().is_none();
+    from.host() == to.host() && (upgraded || (from.scheme() == to.scheme() && from.port_or_known_default() == to.port_or_known_default()))
+}
+
+/// The request a redirect asks for. `None` if the response is the answer: it isn't a redirect, or
+/// following it would send the body to another site.
+fn redirected(request: &Request, status: u16, location: Option<&str>) -> Result<Option<Request>> {
+    let (301 | 302 | 303 | 307 | 308, Some(location)) = (status, location) else { return Ok(None) };
+    let url = request.url.join(location).map_err(|e| anyhow!("redirected to {location}, which isn't a URL: {e}"))?;
+    let url = parse_url(url.as_str()).context("redirected")?;
+    let same_site = same_site(&request.url, &url);
+    // As browsers do, which is what servers expect
+    let becomes_get = status == 303 || (matches!(status, 301 | 302) && request.method == "POST");
+    if request.body.is_some() && !becomes_get && !same_site {
+        return Ok(None);
+    }
+    let keeps = |name: &str| {
+        let name = name.to_ascii_lowercase();
+        (same_site || PLAIN_HEADERS.contains(&name.as_str())) && !(becomes_get && name.starts_with("content-"))
+    };
+    Ok(Some(Request {
+        method: if becomes_get { "GET" } else { request.method },
+        url,
+        headers: request.headers.iter().filter(|(name, _)| keeps(name)).cloned().collect(),
+        body: request.body.clone().filter(|_| !becomes_get),
+        timeout: request.timeout,
+    }))
+}
+
+/// Runs on the request's own thread. ureq's own redirects would take API keys to other sites.
+fn send(mut request: Request) -> Result<Answer> {
+    let deadline = Instant::now() + request.timeout;
+    for _ in 0..=MAX_REDIRECTS {
+        let response = send_once(&request, deadline)?;
+        let location = response.headers().get("location").and_then(|l| l.to_str().ok());
+        match redirected(&request, response.status().as_u16(), location)? {
+            Some(next) => request = next,
+            None => return read_answer(response),
+        }
+    }
+    bail!("redirected more than {MAX_REDIRECTS} times")
+}
+
+fn send_once(request: &Request, deadline: Instant) -> Result<ureq::http::Response<ureq::Body>> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    ensure!(!left.is_zero(), "timed out");
     let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(request.timeout))
+        .timeout_global(Some(left))
         .http_status_as_error(false)
         .max_redirects(0)
         .build()
         .new_agent();
-    let mut builder = ureq::http::Request::builder().method(request.method).uri(&request.url);
+    let mut builder = ureq::http::Request::builder().method(request.method).uri(request.url.as_str());
     for (name, value) in &request.headers {
         builder = builder.header(name, value);
     }
-    let mut response = match &request.body {
+    match &request.body {
         Some(body) => agent.run(builder.body(body.clone())?),
         None => agent.run(builder.body(())?),
     }
-    .map_err(|e| anyhow!("{e}"))?;
+    .map_err(|e| anyhow!("{e}"))
+}
+
+fn read_answer(mut response: ureq::http::Response<ureq::Body>) -> Result<Answer> {
     let status = response.status().as_u16();
     let mut headers = BTreeMap::new();
     for (name, value) in response.headers() {
@@ -245,13 +283,13 @@ pub fn net_api(lua: &Lua, net: &Rc<Net>, waits: &Waits, wait: Function) -> Resul
 mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
-    use std::time::Instant;
 
     use glassdeck_luau::Vm;
 
     use super::*;
 
-    /// Answers each connection with `200 OK`, echoing the method, path and body as JSON.
+    /// Answers each connection with `200 OK`, echoing the method, path, body and `x-api-key` as JSON.
+    /// `/go/<status>/<location>` redirects.
     fn echo_server() -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -264,6 +302,7 @@ mod tests {
                     let mut parts = line.split_whitespace();
                     let (method, path) = (parts.next().unwrap().to_owned(), parts.next().unwrap().to_owned());
                     let mut length = 0;
+                    let mut key = String::new();
                     loop {
                         let mut header = String::new();
                         reader.read_line(&mut header).unwrap();
@@ -273,27 +312,34 @@ mod tests {
                         if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
                             length = value.trim().parse().unwrap();
                         }
+                        if let Some(value) = header.strip_prefix("x-api-key:") {
+                            key = value.trim().to_owned();
+                        }
                     }
                     let mut body = vec![0; length];
                     reader.read_exact(&mut body).unwrap();
-                    let status = if path == "/missing" { "404 Not Found" } else { "200 OK" };
-                    let reply = serde_json_like(&method, &path, &String::from_utf8(body).unwrap());
+                    let (status, location) = match path.strip_prefix("/go/").and_then(|go| go.split_once('/')) {
+                        Some((status, location)) => (format!("{status} Redirect"), format!("location: {location}\r\n")),
+                        None if path == "/missing" => ("404 Not Found".into(), String::new()),
+                        None => ("200 OK".into(), String::new()),
+                    };
+                    let reply = serde_json_like(&method, &path, &String::from_utf8(body).unwrap(), &key);
                     let mut stream = stream;
-                    write!(stream, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\nx-test: yes\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+                    write!(stream, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\nx-test: yes\r\n{location}content-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).unwrap();
                 });
             }
         });
         port
     }
 
-    fn serde_json_like(method: &str, path: &str, body: &str) -> String {
-        format!(r#"{{"method":"{method}","path":"{path}","body":"{}"}}"#, body.replace('"', "\\\""))
+    fn serde_json_like(method: &str, path: &str, body: &str, key: &str) -> String {
+        format!(r#"{{"method":"{method}","path":"{path}","key":"{key}","body":"{}"}}"#, body.replace('"', "\\\""))
     }
 
-    fn host(allowed: &[&str]) -> (Vm, Waits, Rc<Net>) {
+    fn host() -> (Vm, Waits, Rc<Net>) {
         let mut vm = Vm::new().unwrap();
         let (waits, wait) = vm.allow_waiting().unwrap();
-        let net = Net::new(allowed.iter().map(|h| NetworkHost::parse(h).unwrap()).collect(), None, None);
+        let net = Net::new(None, None);
         let lua = vm.lua();
         lua.globals().set("net", net_api(lua, &net, &waits, wait).unwrap()).unwrap();
         lua.globals().set("json", glassdeck_luau::json::json_api(lua).unwrap()).unwrap();
@@ -320,7 +366,7 @@ mod tests {
     #[test]
     fn a_callback_waits_for_its_response_and_all_runs_requests_together() {
         let port = echo_server();
-        let (vm, waits, net) = host(&["127.0.0.1"]);
+        let (vm, waits, net) = host();
         let base = format!("http://127.0.0.1:{port}");
         run(&vm, &format!(
             r#"local r = net.get("{base}/one")
@@ -338,14 +384,14 @@ mod tests {
     }
 
     #[test]
-    fn unlisted_hosts_plain_http_and_bad_requests_fail_at_the_call() {
-        let (vm, _, _) = host(&["api.example.com"]);
+    fn bad_requests_fail_at_the_call() {
+        let (vm, _, _) = host();
         let error = |source: &str| {
             vm.load::<()>(&format!("function go() {source} end"), "t").unwrap();
             format!("{:#}", vm.run(&vm.lua().globals().get::<Function>("go").unwrap(), ()).unwrap_err())
         };
-        assert!(error(r#"net.get("https://evil.example.org/")"#).contains("isn't in deck.json's \"network\" (it lists: api.example.com)"));
-        assert!(error(r#"net.get("http://api.example.com/")"#).contains("isn't HTTPS"));
+        assert!(error(r#"net.get("api.example.com")"#).contains("isn't a URL"));
+        assert!(error(r#"net.get("file:///C:/secret.txt")"#).contains("isn't an http(s) URL"));
         assert!(error(r#"net.request({ url = "https://api.example.com/", body = "x" })"#).contains("a GET has no body"));
         assert!(error(r#"net.request({ method = "TRACE", url = "https://api.example.com/" })"#).contains("isn't one of"));
         let top = format!("{:#}", vm.load::<Value>(r#"return net.get("https://api.example.com/")"#, "t").unwrap_err());
@@ -353,9 +399,77 @@ mod tests {
     }
 
     #[test]
+    fn redirects_are_followed_without_taking_keys_to_other_sites() {
+        let (here, there) = (format!("http://127.0.0.1:{}", echo_server()), format!("http://127.0.0.1:{}", echo_server()));
+        let (vm, waits, net) = host();
+        run(&vm, &format!(
+            r#"local function go(method, url, body)
+                local r = net.request({{ method = method, url = url, body = body, headers = {{ ["x-api-key"] = "secret" }} }})
+                if not r.ok then return r.status .. " " .. (r.error or "") end
+                local got = json.decode(r.body)
+                return got.method .. " " .. got.path .. " [" .. got.key .. "] [" .. got.body .. "]"
+            end
+            same = go("GET", "{here}/go/302//end")
+            other = go("GET", "{here}/go/302/{there}/end")
+            back = go("GET", "{here}/go/302/{there}/go/302/{here}/end")
+            posted = go("POST", "{here}/go/303//end", "data")
+            kept = go("POST", "{here}/go/307//end", "data")
+            stopped = go("POST", "{here}/go/307/{there}/end", "data")
+            file = go("GET", "{here}/go/302/file:///C:/secret.txt")
+            loop = go("GET", "{here}/go/302/")"#
+        ));
+        settle(&vm, &waits, &net);
+        let read = |name: &str| vm.lua().globals().get::<String>(name).unwrap();
+        assert_eq!(read("same"), "GET /end [secret] []");
+        assert_eq!(read("other"), "GET /end [] []");
+        assert_eq!(read("back"), "GET /end [] []", "a key doesn't come back once it's dropped");
+        assert_eq!(read("posted"), "GET /end [secret] []");
+        assert_eq!(read("kept"), "POST /end [secret] [data]");
+        assert_eq!(read("stopped").trim(), "307");
+        assert!(read("file").contains("isn't an http(s) URL"), "{}", read("file"));
+        assert!(read("loop").contains("more than 10 times"), "{}", read("loop"));
+    }
+
+    #[test]
+    fn a_site_is_its_scheme_host_and_port_or_its_https_version() {
+        let same = |from: &str, to: &str| same_site(&Url::parse(from).unwrap(), &Url::parse(to).unwrap());
+        assert!(same("https://a.example/x", "https://A.example:443/y"));
+        assert!(same("http://a.example/", "https://a.example/"));
+        for (from, to) in [
+            ("https://a.example/", "http://a.example/"),
+            ("https://a.example/", "https://b.example/"),
+            ("https://a.example/", "https://sub.a.example/"),
+            ("https://a.example/", "https://a.example:8443/"),
+            ("http://a.example:8080/", "https://a.example/"),
+            ("http://a.example/", "https://a.example:8443/"),
+        ] {
+            assert!(!same(from, to), "{from} and {to}");
+        }
+    }
+
+    #[test]
+    fn other_sites_only_get_plain_headers() {
+        let headers = ["Accept", "Content-Type", "Authorization", "Cookie", "X-Api-Key", "Host"].map(|name| (name.to_owned(), "v".to_owned()));
+        let request = |method, body| Request { method, url: Url::parse("https://a.example/x").unwrap(), headers: headers.to_vec(), body, timeout: DEFAULT_TIMEOUT };
+        let names = |r: Request| r.headers.into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        let follow = |r: &Request, status, to| redirected(r, status, Some(to)).unwrap();
+
+        assert_eq!(names(follow(&request("GET", None), 302, "https://b.example/").unwrap()), ["Accept", "Content-Type"]);
+        assert_eq!(names(follow(&request("GET", None), 302, "http://a.example/").unwrap()), ["Accept", "Content-Type"]);
+        let post = request("POST", Some(b"data".to_vec()));
+        let got = follow(&post, 303, "https://b.example/").unwrap();
+        assert_eq!((got.method, &got.body), ("GET", &None));
+        assert_eq!(names(got), ["Accept"]);
+        assert_eq!(follow(&post, 308, "https://b.example/"), None);
+        assert_eq!(follow(&post, 308, "/y").unwrap(), Request { url: Url::parse("https://a.example/y").unwrap(), ..post.clone() });
+        assert_eq!(redirected(&post, 302, None).unwrap(), None);
+        assert_eq!(follow(&post, 304, "/y"), None);
+    }
+
+    #[test]
     fn no_answer_comes_back_as_a_failed_response() {
         let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let (vm, waits, net) = host(&["127.0.0.1"]);
+        let (vm, waits, net) = host();
         run(&vm, &format!(r#"local r = net.get("http://127.0.0.1:{closed}/") failed = tostring(r.ok) .. " " .. r.status .. " " .. tostring(r.error ~= nil)"#));
         settle(&vm, &waits, &net);
         assert_eq!(vm.lua().globals().get::<String>("failed").unwrap(), "false 0 true");

@@ -2110,6 +2110,7 @@ dependencies = [
  "mlua",
  "rustfft",
  "ureq",
+ "url",
  "windows",
 ]
 

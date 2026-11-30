@@ -33,11 +33,7 @@ pub struct DeckSource {
     /// Seconds into a canvas or video at which the app draws its still; 0 when left out
     #[serde(default)]
     pub preview_at: Option<f32>,
-    /// The hosts `host.luau` may reach with `net`
-    #[serde(default)]
-    pub network: Vec<crate::NetworkHost>,
 }
-
 
 impl DeckSource {
     /// The folder's `deck.json`, and its text for the source digest.
@@ -57,7 +53,6 @@ impl DeckSource {
             version: self.version.clone(),
             origin,
             preview: None,
-            network: self.network.clone(),
             kind,
         }
     }

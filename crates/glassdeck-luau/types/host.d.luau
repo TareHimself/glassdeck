@@ -95,7 +95,9 @@ export type Response = {
     error: string?,
 }
 
--- HTTP to the hosts deck.json lists under "network". Each call waits, so use it inside every,
+-- HTTP and HTTPS. HTTP isn't encrypted, so others on the network can read it. Up to 10 redirects are
+-- followed; to another site, they leave out every header that could be a password or key, and never
+-- resend a body: that response comes back as it is. Each call waits, so use it inside every,
 -- bridge.on and script.on_options; other callbacks keep running meanwhile.
 declare net: {
     get: (url: string) -> Response,

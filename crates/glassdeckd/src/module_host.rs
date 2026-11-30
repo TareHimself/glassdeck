@@ -338,7 +338,6 @@ impl Host {
                 message_limit,
                 print: None,
                 messages: package.bridge_script()?,
-                network: package.manifest().network.clone(),
                 wake: Some(Arc::clone(&self.wake)),
             };
             let Some(side) = HostSide::start(sources, &self.services)? else { return Ok(None) };

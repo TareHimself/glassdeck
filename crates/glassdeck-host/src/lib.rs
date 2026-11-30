@@ -22,7 +22,7 @@ use glassdeck_luau::options::{OptionsScript, Panel, Values, any_function, change
 use glassdeck_luau::messages::{ScriptMessages, Sent, read_messages};
 use glassdeck_luau::{LuaResultExt, PackageResources, Print, Vm, encode, system_api};
 use glassdeck_messages::Half;
-use glassdeck_package::{NetworkHost, ResourceKind};
+use glassdeck_package::ResourceKind;
 use mlua::{Function, Lua, Table, Value};
 
 use api::{LiveOutbox, image_api, live_api, media_api};
@@ -93,8 +93,6 @@ pub struct Sources {
     pub print: Option<Print>,
     /// `bridge.luau`: what `host.luau` and the keyboard half send each other
     pub messages: Option<String>,
-    /// The hosts `net` may reach, from `deck.json`
-    pub network: Vec<NetworkHost>,
     /// Called from another thread when a `net` answer is ready for `run_answers`
     pub wake: Option<Wake>,
 }
@@ -104,7 +102,7 @@ static NO_OPTIONS: Panel = Panel { items: Vec::new() };
 impl HostSide {
     /// `None` when there's nothing to run: no options and no `host.luau`.
     pub fn start(sources: Sources, services: &Services) -> Result<Option<Self>> {
-        let Sources { label, options, host, resources, message_limit, print, messages, network, wake } = sources;
+        let Sources { label, options, host, resources, message_limit, print, messages, wake } = sources;
         if options.is_none() && host.is_none() {
             return Ok(None);
         }
@@ -117,7 +115,7 @@ impl HostSide {
             None => None,
         };
         let run = match host {
-            Some(script) => Run::Script(HostVm::start(&script, messages.as_deref(), Net::new(network, wake, print.clone()), resources, message_limit, print, services)?),
+            Some(script) => Run::Script(HostVm::start(&script, messages.as_deref(), Net::new(wake, print.clone()), resources, message_limit, print, services)?),
             None => Run::Forward { vm: Vm::new()?, slot: Rc::default() },
         };
         Ok(Some(Self { label, options, run }))
@@ -338,7 +336,6 @@ mod tests {
             message_limit: None,
             print: None,
             messages: None,
-            network: Vec::new(),
             wake: None,
         };
         HostSide::start(sources, &Services::new(Arc::default())).unwrap().unwrap()

@@ -442,19 +442,16 @@ async fn check_canvas(known: State<'_, lsp::PackageTypes>, id: String) -> Result
     Ok(check)
 }
 
-/// Compiles canvas `id`'s unsaved files (`None` for one not in the library yet) and starts drawing them;
-/// frames arrive as `CanvasUpdate`s.
+/// Compiles a canvas's unsaved files and starts drawing them; frames arrive as `CanvasUpdate`s.
 #[tauri::command]
 #[specta::specta]
 fn preview_canvas(
     preview: State<'_, CanvasPreview>,
-    id: Option<String>,
     files: Vec<SourceFile>,
     values: serde_json::Map<String, serde_json::Value>,
     run: preview::PreviewRun,
 ) {
-    let folder = id.and_then(|id| library::root().ok().map(|root| root.join(id)));
-    preview.send(canvas_preview::Command::Show { run, folder, files, values });
+    preview.send(canvas_preview::Command::Show { run, files, values });
 }
 
 #[tauri::command]

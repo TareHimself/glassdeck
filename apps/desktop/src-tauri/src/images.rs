@@ -130,7 +130,6 @@ pub fn export(folder: &Path, out: &Path) -> Result<Deck, LibraryError> {
         version,
         origin: Origin::Converted { from: record.from },
         preview: None,
-        network: Vec::new(),
         kind: Kind::Background(Content::Image { file: IMAGE_FILE.into() }),
     };
     let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };

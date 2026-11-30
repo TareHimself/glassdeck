@@ -8,7 +8,6 @@ mod folder;
 mod format;
 mod murrine;
 mod manifest;
-mod network;
 mod resource;
 mod zip;
 
@@ -26,7 +25,6 @@ pub use canvas::{
 pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, SourceCanvas, WEB_ROOT};
 pub use folder::{DECK_SOURCE, DeckSource, folder_resources, is_blank_script, pack_folder, read_script};
 pub use murrine::{MURRINE_VERSION, MurrineCode, MurrineFunction};
-pub use network::NetworkHost;
 pub use manifest::{
     Content, FrameRate, Kind, Manifest, Origin, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
     WidgetSize, check,
@@ -251,7 +249,7 @@ impl Deck {
             .collect();
         names.sort();
         let Manifest { id, title, version, origin, .. } = self.manifest.clone();
-        let manifest = Manifest { format: Board::FORMAT.into(), id, title, version, origin, preview: None, network: Vec::new(), kind };
+        let manifest = Manifest { format: Board::FORMAT.into(), id, title, version, origin, preview: None, kind };
         let mut writer = PackageWriter::create(out, manifest)?;
         for name in names {
             writer.add_entry(name, self, self.entries[name]).with_context(|| format!("copying {name}"))?;
@@ -418,7 +416,6 @@ pub(crate) mod tests {
             version: Version::parse("1.0.0").unwrap(),
             origin: Origin::WallpaperEngine { workshop_id: "1".into() },
             preview: None,
-            network: Vec::new(),
             kind,
         }
     }

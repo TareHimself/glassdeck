@@ -19,7 +19,7 @@ use glassdeck_host::{HostSide, Services, SharedNowPlaying, Sources, Wake};
 use glassdeck_luau::Print;
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 use glassdeck_luau::options::read_values;
-use glassdeck_package::{CanvasFiles, DeckSource, HOST_SCRIPT, InputField, KEYBOARD_SCRIPT, NetworkHost, OPTIONS_SCRIPT, Origin, TargetFormat, is_blank_script};
+use glassdeck_package::{CanvasFiles, HOST_SCRIPT, InputField, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, Origin, TargetFormat, is_blank_script};
 use glassdeck_slang::Slang;
 use glassdeck_slang::pack::{CANVAS_SOURCE, CanvasSources, compile_canvas};
 use image::RgbImage;
@@ -125,8 +125,7 @@ pub enum CanvasChange {
 }
 
 pub enum Command {
-    /// `folder`: the canvas's library folder, whose `deck.json` says which hosts `net` may reach
-    Show { run: PreviewRun, folder: Option<PathBuf>, files: Vec<SourceFile>, values: serde_json::Map<String, serde_json::Value> },
+    Show { run: PreviewRun, files: Vec<SourceFile>, values: serde_json::Map<String, serde_json::Value> },
     Options(serde_json::Map<String, serde_json::Value>),
     Play(bool),
     Restart,
@@ -232,13 +231,9 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
     loop {
         let wait = if hidden { crate::preview::HIDDEN_WAIT } else { running.as_ref().map_or(IDLE, |r| wait_for(r, playing, Instant::now())) };
         match rx.recv_timeout(wait) {
-            Ok(Command::Show { run, folder, files, values }) => {
+            Ok(Command::Show { run, files, values }) => {
                 current.set(run);
-                let network = folder.map_or_else(|| Ok(Vec::new()), |folder| DeckSource::read(&folder).map(|(deck, _)| deck.network)).unwrap_or_else(|e| {
-                    cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}; net reaches no hosts"));
-                    Vec::new()
-                });
-                match show(&mut cx, &files, &values, network) {
+                match show(&mut cx, &files, &values) {
                     Ok(mut started) => {
                         if let Some(r) = running.take() {
                             started.clock = r.clock;
@@ -465,7 +460,6 @@ pub fn render_still(slang: &Slang, files: &[SourceFile], at: f32) -> Result<Vec<
         message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN),
         print: None,
         messages,
-        network: Vec::new(),
         wake: None,
     };
     let nothing_playing: SharedNowPlaying = Arc::new(Mutex::new(None));
@@ -519,7 +513,7 @@ fn program_change(files: &CanvasFiles) -> CanvasChange {
 }
 
 /// Compiles the editor's files and starts the canvas and its host half.
-fn show(cx: &mut Session, files: &[SourceFile], values: &serde_json::Map<String, serde_json::Value>, network: Vec<NetworkHost>) -> Result<Running> {
+fn show(cx: &mut Session, files: &[SourceFile], values: &serde_json::Map<String, serde_json::Value>) -> Result<Running> {
     let compiled = compile(cx.slang()?, files)?;
     let sources = (compiled.options, compiled.host);
     let files = compiled.files;
@@ -533,7 +527,6 @@ fn show(cx: &mut Session, files: &[SourceFile], values: &serde_json::Map<String,
         message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN),
         print: Some(cx.printer(LogSource::Host)),
         messages: files.messages.clone(),
-        network,
         wake: Some(Arc::clone(&cx.wake)),
     };
     // A preview has no keyboard to lose: keyboard.connected() stays true and script.on_keyboard never fires.
@@ -632,7 +625,7 @@ mod tests {
             services: Services::new(Arc::new(Mutex::new(None))),
             wake: Arc::new(|| {}),
         };
-        let mut running = show(&mut cx, &crate::backgrounds::canvas_template(), &serde_json::Map::new(), Vec::new()).unwrap();
+        let mut running = show(&mut cx, &crate::backgrounds::canvas_template(), &serde_json::Map::new()).unwrap();
         step(&cx, &mut running, true).unwrap();
         let seen = seen.borrow();
         let program = seen.iter().position(|u| matches!(u, CanvasChange::Program { fragment, .. } if fragment.starts_with("#version 300 es")));

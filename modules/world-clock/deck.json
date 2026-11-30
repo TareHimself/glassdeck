@@ -8,6 +8,5 @@
     "size": { "w": 310, "h": 222 },
     "min": { "w": 200, "h": 120 },
     "max": { "w": 640, "h": 400 }
-  },
-  "network": ["api.open-meteo.com", "geocoding-api.open-meteo.com"]
+  }
 }

@@ -3,6 +3,5 @@
   "id": "local.user.rain-on-glass",
   "title": "Rain on glass",
   "version": "1.0.0",
-  "type": "background",
-  "network": ["api.open-meteo.com", "geocoding-api.open-meteo.com"]
+  "type": "background"
 }

@@ -22,7 +22,7 @@ Both are a ZIP of stored entries only, each aligned to 4 KB (`ALIGNMENT`), no ZI
 | `Deck::write_board(out, compile)` | Writes the keyboard's `.board`. `compile` turns a `CanvasSource` into `CanvasCode`, and is only called for a canvas |
 | `PackageWriter<F>` | `create(path, manifest)`, `add_bytes`, `add_file`, `finish` |
 | `EntryReader` | `Read` over one entry |
-| `Manifest` | `manifest.json`: `format` (`Deck::FORMAT` or `Board::FORMAT`), `id` (`PackageId`), `title`, `version`, `Origin`, optional `preview` (packed folders carry none: the app keeps stills itself), `network` (the hosts `host.luau` may reach, as `NetworkHost`), and `type` with its `details` (`Kind`) |
+| `Manifest` | `manifest.json`: `format` (`Deck::FORMAT` or `Board::FORMAT`), `id` (`PackageId`), `title`, `version`, `Origin`, optional `preview` (packed folders carry none: the app keeps stills itself), and `type` with its `details` (`Kind`) |
 | `Kind` | `Background(Content)` or `Widget(WidgetSize)` |
 | `Content` | `Video` (`file` and its `VideoFormat`: H.264 or HEVC at 1920x1080), `Web` (`entry` plus `properties`), `Canvas` (`SourceCanvas`, with nothing more to say, in a `.deck`, and `Canvas` in a `.board`), `Image` (`file`, a JPEG at the panel's size) |
 | `WidgetSize` | `size`, plus optional `min` and `max` (`Resize`) |
@@ -47,7 +47,7 @@ A canvas's `.deck` holds `canvas.slang` and its scripts. Its `.board` holds what
 
 | Item | Role |
 |---|---|
-| `DeckSource` | The hand-written `deck.json` (`DECK_SOURCE`): `id`, `title`, `version`, `type`, a widget's `details`, `preview_at` (seconds in, for the app's still) and `network` |
+| `DeckSource` | The hand-written `deck.json` (`DECK_SOURCE`): `id`, `title`, `version`, `type`, a widget's `details` and `preview_at` (seconds in, for the app's still) |
 | `pack_folder` | Pack a widget folder |
 | `read_script`, `is_blank_script` | A script from a source folder; a blank one (only whitespace and comments) is the same as a missing one |
 
