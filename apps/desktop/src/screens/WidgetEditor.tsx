@@ -6,6 +6,7 @@ import { Button } from "../components/Button";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
 import { RunNote } from "../components/RunNote";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
+import { IncompatibleNote } from "../components/Incompatible";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { formatScripts } from "../formatting";
@@ -251,6 +252,7 @@ export function WidgetEditor() {
         }
       />
 
+      <IncompatibleNote pkg={widget} />
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
       {exporting && <ExportDialog id={id} onClose={() => setExporting(false)} />}
 

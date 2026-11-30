@@ -61,7 +61,7 @@ A canvas's `.deck` holds `canvas.slang` and its scripts. Its `.board` holds what
 | Field | |
 |---|---|
 | `format` | How the manifest is laid out (1) |
-| `api` | The lowest API version it works with, such as `0.1.0`. Only needed with a script or shader |
+| `api` | The API version it's made for, such as `0.1.0`. Only needed with a script or shader. Saving a package that works in its editor sets this to the app's version |
 | `id`, `title`, `version` | |
 | `author`, `description`, `license` | Optional. `license` is a name, such as `MIT`, and `LICENSE` can have the full text |
 | `type`, `details` | A widget's sizes, or a background's `content`: `canvas`, `video`, `image` or `web`, with its fields. Each kind's `details` have their own `format` (all 1), and a canvas's is separate in a `.board` |
@@ -73,7 +73,15 @@ A canvas's `.deck` holds `canvas.slang` and its scripts. Its `.board` holds what
 
 ### API versions
 
-`api` covers the `glassdeck` Slang module and the APIs of all four scripts. `API` is this build's, and `check_api` follows Cargo's rule. The keyboard checks it too, but only for a board with a script, as its shaders are already compiled.
+`api` covers the `glassdeck` Slang module and the APIs of all four scripts. `API` is this build's, and Cargo's rule says what it promises to run:
+
+| A package's `api` | What happens |
+|---|---|
+| Promised, such as `0.2.0` on `0.2.3` | It runs |
+| Older, such as `0.2.0` on `0.7.0` | It's tried. If it crashes, that exact version is blocked (`Unpromised`, `BlockList`), until it's edited or the API changes. A call that takes too long isn't a crash (`glassdeck_luau::is_crash`) |
+| Newer | It doesn't open (`check_api`) |
+
+A board without scripts doesn't use the API, as its shaders are already compiled. It can still be blocked if its `host.luau` crashes.
 
 | Change to any part of the API | Before 1.0 | From 1.0 |
 |---|---|---|

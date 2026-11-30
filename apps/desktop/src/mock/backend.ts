@@ -3,6 +3,8 @@ import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks"
 import { BUILT_IN_BACKGROUND } from "../bindings";
 import type {
   BackgroundSummary,
+  BlockedPackage,
+  OlderApi,
   BackupSummary,
   Keyboard,
   SetupStep,
@@ -398,7 +400,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   list_widgets: () => ({ widgets: state.widgets, unreadable: unreadable("widget") }),
   create_widget: ({ widget: created }) => {
     const { title, id, sizing } = created as NewWidget;
-    const summary: WidgetSummary = { id: `widget.${id}`, title, version: "1.0.0", sizing, has_options: false, runs_on_host: false, preview: null };
+    const summary: WidgetSummary = { id: `widget.${id}`, title, version: "1.0.0", sizing, has_options: false, runs_on_host: false, preview: null, older_api: null };
     state.widgets.push(summary);
     return summary;
   },
@@ -433,7 +435,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   list_backgrounds: () => ({ backgrounds: state.backgrounds, unreadable: unreadable("background") }),
   create_background: ({ background: created }) => {
     const { title, id, content } = created as NewBackground;
-    const summary: BackgroundSummary = { id: `background.${id}`, title, version: "1.0.0", kind: content.kind, preview: null };
+    const summary: BackgroundSummary = { id: `background.${id}`, title, version: "1.0.0", kind: content.kind, preview: null, older_api: null };
     state.backgrounds.push(summary);
     return summary;
   },
@@ -646,9 +648,20 @@ function setThemeProblem(theme_problem: string) {
   glassdeckd({ state: "message", event: { type: "status", status: state.status } });
 }
 
+/** As when another package crashes on the keyboard or in glassdeckd. */
+function setBlocked(packages: BlockedPackage[]) {
+  state.status = { ...state.status, blocked: packages };
+  glassdeckd({ state: "message", event: { type: "blocked", packages } });
+}
+
+/** As when the app has tried a package. */
+function sendTried(id: string, older_api: OlderApi | null) {
+  void emit("package-tried", { id, older_api });
+}
+
 declare global {
   interface Window {
-    glassdeckMock?: { setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo };
+    glassdeckMock?: { setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo };
   }
 }
 
@@ -668,5 +681,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo };
+  window.glassdeckMock = { setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo };
 }

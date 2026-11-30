@@ -44,7 +44,7 @@ impl ApiVersion {
 }
 
 /// `needed`, if semver doesn't promise that what's written for it works on this build.
-pub(crate) fn unpromised(needed: Option<ApiVersion>) -> Option<ApiVersion> {
+pub fn unpromised(needed: Option<ApiVersion>) -> Option<ApiVersion> {
     needed.filter(|needed| !API.promises(*needed))
 }
 

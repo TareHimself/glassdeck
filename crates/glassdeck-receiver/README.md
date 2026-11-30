@@ -49,7 +49,7 @@ sh device/keyboard-build.sh glassdeck-receiver
 `--listen`, `--font`, `--no-labels`, `--layout ansi|iso`, `--packages`, `--state`.
 
 - `--packages` (default `/var/lib/glassdeck/packages/`): every installed `.board`, backgrounds and widgets.
-- `--state` (default `/var/lib/glassdeck/state/`): `background` (the chosen background) and `widgets.json` (the layout). Written only when they change, and restored at boot.
+- `--state` (default `/var/lib/glassdeck/state/`): `background` (the chosen background), `widgets.json` (the layout) and `blocked.json` (packages made for an older API that crashed, so they aren't run). Written only when they change, and restored at boot.
 
 ## Running on a board
 

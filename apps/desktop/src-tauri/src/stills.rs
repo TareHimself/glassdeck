@@ -3,7 +3,7 @@
 //! named for what it was drawn from (the package's files as they are, and this app's version), so an
 //! edit or an upgrade makes it missing, and the app draws it again in the background.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -24,6 +24,7 @@ use tauri_specta::Event as _;
 use crate::backgrounds::{self, BackgroundKind};
 use crate::library::{self, Dims, Sizing};
 use crate::preview::{self, Drawn, Session};
+use crate::trial;
 
 const THUMBNAILS: &str = "thumbnails";
 /// Stills drawn by another version of the app are drawn again.
@@ -170,7 +171,14 @@ pub enum StillUpdate {
     Failed { id: String, reason: String },
 }
 
-pub struct Stills(Mutex<Sender<String>>);
+struct Request {
+    id: String,
+    /// It was just saved, so its `api` is updated if it works.
+    saved: bool,
+}
+
+/// Draws stills, and tries packages that may need it, as both run them as they're saved.
+pub struct Stills(Mutex<Sender<Request>>);
 
 impl Stills {
     pub fn start(app: AppHandle, native: Option<PathBuf>) -> Self {
@@ -181,17 +189,33 @@ impl Stills {
 
     /// Draws `id`'s still again, soon; asking twice before it's drawn draws it once.
     pub fn request(&self, id: String) {
-        if self.0.lock().expect("the stills sender isn't poisoned").send(id).is_err() {
+        self.send(Request { id, saved: false });
+    }
+
+    /// Like `request`, for a package that was just saved in its editor.
+    pub fn saved(&self, id: String) {
+        self.send(Request { id, saved: true });
+    }
+
+    fn send(&self, request: Request) {
+        if self.0.lock().expect("the stills sender isn't poisoned").send(request).is_err() {
             eprintln!("the stills thread has stopped");
         }
     }
 }
 
-fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<String>) {
+fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Request>) {
     let mut slang: Option<Slang> = None;
     while let Ok(first) = rx.recv() {
-        let wanted: BTreeSet<String> = std::iter::once(first).chain(rx.try_iter()).collect();
-        for id in wanted {
+        let mut wanted: BTreeMap<String, bool> = BTreeMap::new();
+        for Request { id, saved } in std::iter::once(first).chain(rx.try_iter()) {
+            *wanted.entry(id).or_default() |= saved;
+        }
+        for (id, saved) in wanted {
+            // First, as it can change the manifest, which makes the still out of date.
+            if id != glassdeck_proto::BUILT_IN_BACKGROUND {
+                try_package(&app, &id, saved, native.as_deref(), &mut slang);
+            }
             let update = match render(&id, native.as_deref(), &mut slang) {
                 Ok(still) => StillUpdate::Ready { id, still },
                 Err(e) => StillUpdate::Failed { id, reason: format!("{e:#}") },
@@ -200,6 +224,23 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<String>) {
                 eprintln!("emitting a still: {e}");
             }
         }
+    }
+}
+
+fn try_package(app: &AppHandle, id: &str, saved: bool, native: Option<&Path>, slang: &mut Option<Slang>) {
+    let result = library::root().map_err(|e| anyhow::anyhow!("{e:?}")).and_then(|root| {
+        let checks = || trial::passes_checks(&root, id, native.context("the native libraries' folder isn't known")?);
+        let tried = trial::try_package(&root, id, saved, || loaded(slang, native), checks)?;
+        Ok((tried, trial::older_api(&library::package_folder(&root, id).map_err(|e| anyhow::anyhow!("{e:?}"))?.1)))
+    });
+    match result {
+        Ok((tried, older_api)) if tried || saved => {
+            if let Err(e) = (trial::PackageTried { id: id.to_owned(), older_api }).emit(app) {
+                eprintln!("emitting what trying {id} found: {e}");
+            }
+        }
+        Ok(_) => {}
+        Err(e) => eprintln!("error: trying {id}: {e:#}"),
     }
 }
 

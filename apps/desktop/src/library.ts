@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { BUILT_IN_BACKGROUND, commands, type BackgroundSummary, type LibraryError, type Sizing } from "./bindings";
 
 /** The built-in gradient, offered beside the library's backgrounds; it has no folder, so no summary of its own. */
-export const BUILT_IN: BackgroundSummary = { id: BUILT_IN_BACKGROUND, title: "Gradient", version: "", kind: "canvas", preview: null };
+export const BUILT_IN: BackgroundSummary = { id: BUILT_IN_BACKGROUND, title: "Gradient", version: "", kind: "canvas", preview: null, older_api: null };
 
 /** The built-in gradient, with its still once it's drawn. */
 export function useBuiltInBackground(): BackgroundSummary {

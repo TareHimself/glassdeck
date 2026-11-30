@@ -54,13 +54,13 @@ function useFadeIn(thumbnail: Thumbnail) {
   return { "data-fade": fade || undefined, onAnimationEnd: () => setFade(false) };
 }
 
-type FrameProps = { background: Pick<BackgroundSummary, "id" | "preview">; live: boolean; badge: boolean };
+type FrameProps = { background: Pick<BackgroundSummary, "id" | "preview">; live: boolean; badge: boolean; quiet: boolean };
 
 /**
  * A background's still, or what there is instead: a ring while it loads, or its kind's icon if it
- * can't be drawn, with a warning unless the live view shows its own.
+ * can't be drawn, with a warning unless the live view shows its own, or it's `quiet`.
  */
-function StillLayer({ kind, thumbnail, live, badge, covered }: { kind: BackgroundSummary["kind"]; thumbnail: Thumbnail; live: boolean; badge: boolean; covered: boolean }) {
+function StillLayer({ kind, thumbnail, live, badge, quiet, covered }: { kind: BackgroundSummary["kind"]; thumbnail: Thumbnail; live: boolean; badge: boolean; quiet: boolean; covered: boolean }) {
   const fadeIn = useFadeIn(thumbnail);
   if (covered) return null;
   switch (thumbnail.state) {
@@ -72,7 +72,7 @@ function StillLayer({ kind, thumbnail, live, badge, covered }: { kind: Backgroun
       return (
         <>
           <KindIcon kind={kind} />
-          {!live && <ThumbnailProblem reason={thumbnail.reason} badge={badge} />}
+          {!live && !quiet && <ThumbnailProblem reason={thumbnail.reason} badge={badge} />}
         </>
       );
   }
@@ -88,25 +88,25 @@ function LiveCanvasLayer({ id, thumbnail, values, badge }: { id: string; thumbna
   const { ref, status, drawing } = useLivePackageCanvas(id, values);
   return (
     <>
-      <StillLayer kind="canvas" thumbnail={thumbnail} live badge={badge} covered={drawing} />
+      <StillLayer kind="canvas" thumbnail={thumbnail} live badge={badge} quiet={false} covered={drawing} />
       <canvas ref={ref} className={classes(styles.fill, styles.live)} data-hidden={!drawing || undefined} />
       {showsLive(thumbnail, status) && <LiveIndicator badge={badge} status={status} />}
     </>
   );
 }
 
-function CanvasFrame({ background, live, values, badge }: FrameProps & { values?: Values }) {
+function CanvasFrame({ background, live, values, badge, quiet }: FrameProps & { values?: Values }) {
   const thumbnail = useStill(background.id, background.preview);
   if (live) return <LiveCanvasLayer id={background.id} thumbnail={thumbnail} values={values} badge={badge} />;
-  return <StillLayer kind="canvas" thumbnail={thumbnail} live={false} badge={badge} covered={false} />;
+  return <StillLayer kind="canvas" thumbnail={thumbnail} live={false} badge={badge} quiet={quiet} covered={false} />;
 }
 
 /** A picture doesn't move, so its still is all there is to show. */
-function ImageFrame({ background, badge }: Pick<FrameProps, "background" | "badge">) {
-  return <StillLayer kind="image" thumbnail={useStill(background.id, background.preview)} live={false} badge={badge} covered={false} />;
+function ImageFrame({ background, badge, quiet }: Pick<FrameProps, "background" | "badge" | "quiet">) {
+  return <StillLayer kind="image" thumbnail={useStill(background.id, background.preview)} live={false} badge={badge} quiet={quiet} covered={false} />;
 }
 
-function VideoFrame({ background, live, badge }: FrameProps) {
+function VideoFrame({ background, live, badge, quiet }: FrameProps) {
   const source = useVideoSource(background.id);
   const thumbnail = useStill(background.id, background.preview);
   const video = useRef<HTMLVideoElement>(null);
@@ -127,7 +127,7 @@ function VideoFrame({ background, live, badge }: FrameProps) {
   const status: LiveStatus = playing ? PLAYING : !source && thumbnail.state === "failed" ? { state: "broken", reason: thumbnail.reason } : STARTING;
   return (
     <>
-      <StillLayer kind="video" thumbnail={thumbnail} live={live} badge={badge} covered={live && playing} />
+      <StillLayer kind="video" thumbnail={thumbnail} live={live} badge={badge} quiet={quiet} covered={live && playing} />
       {source && (
         <video
           ref={video}
@@ -148,12 +148,14 @@ function VideoFrame({ background, live, badge }: FrameProps) {
 
 /**
  * A background as its still (see `StillLayer`), playing in its place while `live`.
- * `badge`: a card shows the previewing badge while it plays, rather than a spinner.
+ * `badge`: a card shows the previewing badge while it plays, rather than a spinner. `quiet`: something
+ * else already says what's wrong, so its still has no warning.
  */
 export function BackgroundThumb({
   background,
   live = false,
   badge = false,
+  quiet = false,
   values,
   className,
   children,
@@ -161,15 +163,16 @@ export function BackgroundThumb({
   background: Pick<BackgroundSummary, "id" | "kind" | "preview">;
   live?: boolean;
   badge?: boolean;
+  quiet?: boolean;
   values?: Values;
   className?: string;
   children?: ReactNode;
 }) {
   return (
     <div className={classes(styles.background, className)}>
-      {background.kind === "canvas" && <CanvasFrame key={background.id} background={background} live={live} values={values} badge={badge} />}
-      {background.kind === "video" && <VideoFrame key={background.id} background={background} live={live} badge={badge} />}
-      {background.kind === "image" && <ImageFrame key={background.id} background={background} badge={badge} />}
+      {background.kind === "canvas" && <CanvasFrame key={background.id} background={background} live={live} values={values} badge={badge} quiet={quiet} />}
+      {background.kind === "video" && <VideoFrame key={background.id} background={background} live={live} badge={badge} quiet={quiet} />}
+      {background.kind === "image" && <ImageFrame key={background.id} background={background} badge={badge} quiet={quiet} />}
       {children}
     </div>
   );
@@ -189,18 +192,22 @@ export function StreamLayer({ name, className }: { name: string; className?: str
 
 /**
  * A widget at its size on a sample background, as its still, or running in its place while `live` (see
- * `BackgroundThumb` for `badge`). Until it has either, its shape loads, or has a warning, with nothing behind it.
+ * `BackgroundThumb` for `badge` and `quiet`). Until it has either, its shape loads, or has a warning, with nothing behind it.
  */
 export function WidgetThumb({
   widget,
   live = false,
   badge = false,
+  quiet = false,
   className,
+  children,
 }: {
   widget: Pick<WidgetSummary, "id" | "title" | "sizing" | "preview">;
   live?: boolean;
   badge?: boolean;
+  quiet?: boolean;
   className?: string;
+  children?: ReactNode;
 }) {
   const { w, h } = widget.sizing.size;
   const preview = useWidgetPreview(live ? widget.id : null, widget.sizing.size);
@@ -221,8 +228,9 @@ export function WidgetThumb({
         {!liveSrc && thumbnail.state === "loading" && <Ring />}
         {live && !badge && showsLive(thumbnail, status) && <LiveIndicator badge={false} status={status} />}
       </div>
-      {!live && thumbnail.state === "failed" && <ThumbnailProblem reason={thumbnail.reason} badge={badge} />}
+      {!live && !quiet && thumbnail.state === "failed" && <ThumbnailProblem reason={thumbnail.reason} badge={badge} />}
       {live && badge && showsLive(thumbnail, status) && <PreviewBadge status={status} />}
+      {children}
     </div>
   );
 }

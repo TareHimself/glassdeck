@@ -16,6 +16,7 @@ mod resources;
 mod script_errors;
 mod stills;
 mod tray;
+mod trial;
 
 use backgrounds::{BackgroundSummary, CanvasCheck, CanvasSource, NewBackground};
 use canvas_preview::{CanvasPreview, CanvasUpdate};
@@ -423,7 +424,7 @@ async fn read_canvas(id: String) -> Result<CanvasSource, LibraryError> {
 #[specta::specta]
 async fn save_canvas(stills: State<'_, stills::Stills>, id: String, edit: SourceEdit) -> Result<BackgroundSummary, LibraryError> {
     let saved = in_library(move |root| backgrounds::save_canvas(root, &id, edit)).await?;
-    stills.request(saved.id.clone());
+    stills.saved(saved.id.clone());
     Ok(saved)
 }
 
@@ -673,7 +674,7 @@ fn joined(parent: &str, name: &str) -> String {
 #[specta::specta]
 async fn save_widget(stills: State<'_, stills::Stills>, id: String, edit: SourceEdit) -> Result<WidgetSummary, LibraryError> {
     let saved = in_library(move |root| library::save_widget(root, &id, edit)).await?;
-    stills.request(saved.id.clone());
+    stills.saved(saved.id.clone());
     Ok(saved)
 }
 
@@ -942,7 +943,7 @@ fn bindings() -> Builder<tauri::Wry> {
             export_backup,
             reveal_backup,
         ])
-        .events(collect_events![GlassdeckdUpdate, PreviewUpdate, CanvasUpdate, VideoUpdate, LayoutUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, keyboard::SetupUpdate])
+        .events(collect_events![GlassdeckdUpdate, PreviewUpdate, CanvasUpdate, VideoUpdate, LayoutUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, keyboard::SetupUpdate])
         .constant("WIDGET_AREA", library::widget_area())
         .constant("SMALLEST_WIDGET", library::SMALLEST_WIDGET)
         .constant("BUILT_IN_BACKGROUND", glassdeck_proto::BUILT_IN_BACKGROUND)

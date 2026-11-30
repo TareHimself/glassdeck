@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use glassdeck_luau::options::{OptionsScript, Panel};
 use glassdeck_luau_check::{LuauChecker, LuauFile};
 use glassdeck_package::{
-    ArmCode, BRIDGE_SCRIPT, Canvas, CanvasSource, Content, Deck, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, Pass, Preview, check_api, pack_folder,
+    ArmCode, BRIDGE_SCRIPT, Canvas, CanvasSource, Content, Deck, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, ApiVersion, Pass, Preview, check_api, pack_folder, unpromised,
 };
 
 use crate::canvas::{CanvasShape, FRAGMENT_ENTRY};
@@ -134,9 +134,7 @@ pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out
     let types = canvas_types(&compilers.slang, &sources)?;
     compilers.arm(&sources.source())?;
     let ScriptCheck { problems, .. } = canvas_problems(luau, &types, &sources)?;
-    if !problems.is_empty() {
-        bail!("the canvas's scripts don't type-check:\n  {}", problems.join("\n  "));
-    }
+    refuse_problems("canvas", manifest.api, &problems)?;
 
     pack_folder(folder, out, preview)
 }
@@ -171,13 +169,21 @@ fn check_scripts(luau: &LuauChecker, types: &ScriptTypes, bridge: Option<&str>, 
     Ok(ScriptCheck { problems, checked })
 }
 
-/// Fails with every problem `widget_problems` finds.
+/// The types are this API's, so something made for an older one can have problems and still work.
+fn refuse_problems(what: &str, api: Option<ApiVersion>, problems: &[String]) -> Result<()> {
+    if problems.is_empty() {
+        return Ok(());
+    }
+    let found = format!("the {what}'s scripts don't type-check:\n  {}", problems.join("\n  "));
+    let Some(made_for) = unpromised(api) else { bail!(found) };
+    eprintln!("It's made for API {made_for}, so it's packed anyway: {found}");
+    Ok(())
+}
+
+/// Fails with every problem `widget_problems` finds, unless the widget is made for an older API.
 pub fn check_widget(luau: &LuauChecker, folder: &Path) -> Result<()> {
     let CheckedWidget { check: ScriptCheck { problems, .. }, .. } = widget_problems(luau, folder)?;
-    if !problems.is_empty() {
-        bail!("the widget's scripts don't type-check:\n  {}", problems.join("\n  "));
-    }
-    Ok(())
+    refuse_problems("widget", DeckManifest::read(folder)?.0.api, &problems)
 }
 
 /// What type-checking scripts found, as "name:line:column: message", and the scripts it checked.
@@ -215,6 +221,15 @@ pub fn widget_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedWidge
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn type_problems_only_stop_a_package_thats_promised_to_work() {
+        let problems = ["keyboard.luau:1:1: no".to_owned()];
+        let older = ApiVersion::parse("0.1.0").unwrap();
+        assert!(refuse_problems("canvas", Some(glassdeck_package::API), &problems).is_err());
+        assert!(refuse_problems("canvas", Some(older), &problems).is_ok());
+        assert!(refuse_problems("canvas", Some(glassdeck_package::API), &[]).is_ok());
+    }
 
     #[test]
     fn the_slang_api_comes_with_its_licence() {

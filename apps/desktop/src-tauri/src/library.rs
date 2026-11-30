@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use glassdeck_package::{
     API, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, PackageId, PackageType, Preview, QualifiedId, Resize, Size, Version,
@@ -42,6 +43,8 @@ pub struct WidgetSummary {
     pub runs_on_host: bool,
     /// Its still, once drawn
     pub preview: Option<crate::stills::Still>,
+    /// Set if semver doesn't promise that it works on this API
+    pub older_api: Option<crate::trial::OlderApi>,
 }
 
 #[derive(Clone, Debug, Deserialize, Type)]
@@ -203,6 +206,7 @@ fn summarize(folder: &Path) -> Result<Option<WidgetSummary>, LibraryError> {
         has_options: has_script(folder, OPTIONS_SCRIPT)?,
         runs_on_host: has_script(folder, HOST_SCRIPT)?,
         preview: crate::stills::still_of(folder),
+        older_api: crate::trial::older_api(folder),
     }))
 }
 
@@ -306,6 +310,13 @@ pub fn widget_folder(root: &Path, id: &str) -> Result<PathBuf, LibraryError> {
     typed_folder(root, id, PackageType::Widget)
 }
 
+static EDITING: Mutex<()> = Mutex::new(());
+
+/// Held while a package's files change, so saving it and updating its `api` can't mix.
+pub(crate) fn editing() -> MutexGuard<'static, ()> {
+    EDITING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub(crate) fn read_manifest(folder: &Path) -> Result<serde_json::Map<String, serde_json::Value>, LibraryError> {
     let path = folder.join(MANIFEST);
     let text = fs::read_to_string(&path).map_err(io(format!("reading {}", path.display())))?;
@@ -367,6 +378,7 @@ pub fn rename_package(root: &Path, id: &str, title: &str) -> Result<(), LibraryE
         return Err(LibraryError::InvalidTitle { reason: "Give it a title".into() });
     }
     let (_, folder) = package_folder(root, id)?;
+    let _editing = editing();
     let mut deck = read_manifest(&folder)?;
     deck.insert("title".into(), json!(title));
     write_manifest(&folder, &deck)
@@ -449,6 +461,7 @@ pub(crate) fn write_sources(folder: &Path, edit: SourceEdit, names: &[&str]) -> 
     if let Some(stray) = edit.files.iter().find(|f| !names.contains(&f.name.as_str())) {
         return Err(LibraryError::Io { reason: format!("{} isn't a file the editor writes", stray.name) });
     }
+    let _editing = editing();
     for file in &edit.files {
         let path = folder.join(&file.name);
         fs::write(&path, &file.text).map_err(io(format!("writing {}", path.display())))?;

@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 
-pub use api::{API, ApiVersion, check_api};
+pub use api::{API, ApiVersion, check_api, unpromised};
 pub use blocked::{BlockList, Blocked, Unpromised};
 pub use canvas::{
     ArmCode, Canvas, CanvasCode, CanvasFiles, CanvasSource, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat,
@@ -177,7 +177,7 @@ impl<F: Format> Package<F> {
     /// The API it's made for, if it uses it and semver doesn't promise that it works on this build's.
     fn unpromised_api(&self) -> Option<ApiVersion> {
         let uses_api = format::USES_API.iter().any(|name| self.entries.contains_key(*name));
-        api::unpromised(F::api(&self.about).filter(|_| uses_api))
+        unpromised(F::api(&self.about).filter(|_| uses_api))
     }
 
     pub fn read_range(&self, entry: Entry, at: u64, buf: &mut [u8]) -> Result<usize> {

@@ -149,6 +149,7 @@ export const events = {
 	layoutUpdate: makeEvent<LayoutUpdate, LayoutUpdate>("layout-update"),
 	lspExited: makeEvent<LspExited, LspExited>("lsp-exited"),
 	lspMessage: makeEvent<LspMessage, LspMessage>("lsp-message"),
+	packageTried: makeEvent<PackageTried, PackageTried>("package-tried"),
 	previewUpdate: makeEvent<PreviewUpdate, PreviewUpdate>("preview-update"),
 	setupUpdate: makeEvent<SetupUpdate, SetupUpdate>("setup-update"),
 	stillUpdate: makeEvent<StillUpdate, StillUpdate>("still-update"),
@@ -199,6 +200,8 @@ export type BackgroundSummary = {
 	kind: BackgroundKind,
 	/**  Its still, once drawn */
 	preview: Still | null,
+	/**  Set if semver doesn't promise that it works on this API */
+	older_api: OlderApi | null,
 };
 
 /**  One saved backup: a zip in the backups folder. */
@@ -211,6 +214,19 @@ export type BackupSummary = {
 	/**  The display software on the keyboard's computer when it was backed up. */
 	display: string | null,
 	bytes: number,
+};
+
+/**
+ *  A package that isn't run any more. It was made for an older API, with no promise that it would work
+ *  on this one, and crashed. A change to it, or to the API, means it's tried again.
+ */
+export type BlockedPackage = {
+	package: string,
+	/**  The digest of the `.deck` that crashed */
+	deck: string,
+	made_for: string,
+	crashed_on: string,
+	error: string,
 };
 
 export type CanvasChange = 
@@ -307,7 +323,9 @@ export type Event =
 /**  A new active theme, which can always be shown */
 { type: "theme"; theme: Theme } | 
 /**  A program attached or detached a stream */
-{ type: "streams"; streams: Streams };
+{ type: "streams"; streams: Streams } | 
+/**  Every blocked package, whenever another one is */
+{ type: "blocked"; packages: BlockedPackage[] };
 
 export type FormatError = 
 /**  The script doesn't parse, so it can't be formatted */
@@ -485,6 +503,14 @@ export type NewWidget = {
 	sizing: Sizing,
 };
 
+/**  A package that semver doesn't promise works on this API. */
+export type OlderApi = {
+	/**  The digest of the `.deck` it makes as it's saved, as glassdeckd knows it */
+	deck: string,
+	/**  Set if it crashed in the app. glassdeckd knows about any other crashes */
+	blocked: BlockedPackage | null,
+};
+
 export type OptionKind = { type: "color"; default: string; alpha: boolean } | { type: "range"; default: number | null; min: number | null; max: number | null; step: number | null; unit: string | null } | { type: "number"; default: number | null; min: number | null; max: number | null; step: number | null; unit: string | null } | { type: "toggle"; default: boolean } | { type: "text"; default: string; placeholder: string | null; max_length: number | null } | { type: "choice"; default: string; values: string[] };
 
 export type OptionView = {
@@ -502,6 +528,12 @@ export type OptionView = {
 export type OptionsPanel = { state: "ready"; items: PanelItem[] } | 
 /**  `options.luau` didn't run; the message says why, for showing as it is */
 { state: "failed"; reason: string };
+
+/**  What's known now about a package that's just been tried, which is newer than its summary. */
+export type PackageTried = {
+	id: string,
+	older_api: OlderApi | null,
+};
 
 export type PanelItem = ({ item: "section"; path: string; label: string; items: PanelItem[] }) & { text?: never } | ({ item: "heading"; text: string }) & { items?: never; label?: never; path?: never } | {
 	item: "option",
@@ -658,6 +690,7 @@ export type Status = {
 	stream: StreamStatus,
 	/**  Why the theme kept from last time can't be shown. Until one is pushed, the keyboard is left as it is. */
 	theme_problem: string | null,
+	blocked: BlockedPackage[],
 };
 
 /**  A still on disk, with a stamp that changes whenever it's redrawn, so the webview doesn't show a stale copy. */
@@ -820,6 +853,8 @@ export type WidgetSummary = {
 	runs_on_host: boolean,
 	/**  Its still, once drawn */
 	preview: Still | null,
+	/**  Set if semver doesn't promise that it works on this API */
+	older_api: OlderApi | null,
 };
 
 /* Tauri Specta runtime */

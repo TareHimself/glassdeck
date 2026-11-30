@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { commands, type LibraryError, type UnreadablePackage, type WidgetSummary } from "../bindings";
 import { Button } from "../components/Button";
+import { IncompatibleSign } from "../components/Incompatible";
 import { LibraryCard, type CardActions, type CardUse } from "../components/LibraryCard";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
@@ -11,6 +12,7 @@ import { Tag } from "../components/Tag";
 import { WidgetThumb } from "../components/Thumbs";
 import { placeWidget, useSeededDraft } from "../draft";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
+import { useIncompatible } from "../incompatible";
 import { describeLibraryError, sizeLabel } from "../library";
 import { matchesQuery } from "../search";
 import { ExportDialog } from "./ExportDialog";
@@ -40,6 +42,7 @@ function HostIcon() {
 }
 
 function WidgetCard({ widget, inUse, use }: { widget: WidgetSummary; inUse: string | null; use: CardUse }) {
+  const incompatible = useIncompatible(widget) !== null;
   return (
     <LibraryCard
       id={widget.id}
@@ -47,7 +50,11 @@ function WidgetCard({ widget, inUse, use }: { widget: WidgetSummary; inUse: stri
       version={widget.version}
       inUse={inUse}
       use={use}
-      preview={(live) => <WidgetThumb className={styles.preview} widget={widget} live={live} badge />}
+      preview={(live) => (
+        <WidgetThumb className={styles.preview} widget={widget} live={live && !incompatible} quiet={incompatible} badge>
+          <IncompatibleSign pkg={widget} badge />
+        </WidgetThumb>
+      )}
       tags={
         <>
           <Tag>{widget.sizing.kind === "any" ? "Any size" : sizeLabel(widget.sizing)}</Tag>

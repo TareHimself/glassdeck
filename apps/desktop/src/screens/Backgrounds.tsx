@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { commands, type BackgroundKind, type BackgroundSummary, type LibraryError, type UnreadablePackage } from "../bindings";
 import { Button } from "../components/Button";
+import { IncompatibleSign } from "../components/Incompatible";
 import { LibraryCard, type CardActions, type CardUse } from "../components/LibraryCard";
 import { BackgroundThumb } from "../components/Thumbs";
 import { DropOverlay } from "../components/DropOverlay";
@@ -12,6 +13,7 @@ import { SearchRow } from "../components/SearchRow";
 import { Segments } from "../components/Segments";
 import { setDraft, useSeededDraft } from "../draft";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
+import { useIncompatible } from "../incompatible";
 import { describeLibraryError, useBuiltInBackground } from "../library";
 import { matchesQuery } from "../search";
 import { KIND_NAMES } from "./backgroundKinds";
@@ -33,6 +35,7 @@ const FILTERS: { value: Filter; name: string }[] = [
 ];
 
 function BackgroundCard({ background, inUse, use }: { background: BackgroundSummary; inUse: string | null; use: CardUse }) {
+  const incompatible = useIncompatible(background) !== null;
   return (
     <LibraryCard
       id={background.id}
@@ -42,13 +45,14 @@ function BackgroundCard({ background, inUse, use }: { background: BackgroundSumm
       inUseTag="preview"
       use={use}
       preview={(live) => (
-        <BackgroundThumb className={styles.thumb} background={background} live={live} badge>
+        <BackgroundThumb className={styles.thumb} background={background} live={live && !incompatible} quiet={incompatible} badge>
           <div className={styles.badges}>
             <span className={styles.kind} data-kind={background.kind}>
               {KIND_NAMES[background.kind]}
             </span>
             {inUse && <span className={styles.inUse}>{inUse}</span>}
           </div>
+          <IncompatibleSign pkg={background} badge />
         </BackgroundThumb>
       )}
     />

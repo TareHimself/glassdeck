@@ -33,6 +33,8 @@ function applyEvent(current: Connection, event: Event): Connection {
       return { state: "connected", status: { ...status, stream: event.status } };
     case "theme":
       return { state: "connected", status: { ...status, theme_problem: null } };
+    case "blocked":
+      return { state: "connected", status: { ...status, blocked: event.packages } };
     case "streams":
       return current;
   }

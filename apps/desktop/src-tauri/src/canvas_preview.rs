@@ -15,11 +15,12 @@ use anyhow::{Context, Result, ensure};
 use glassdeck_gpu::offscreen::Offscreen;
 use glassdeck_gpu::program::{CanvasProgram, render_size};
 use glassdeck_gpu::script::{CanvasScript, InputValue};
+use glassdeck_gpu::state::ScriptCrashed;
 use glassdeck_host::{HostSide, Services, SharedNowPlaying, Sources, Wake};
 use glassdeck_luau::Print;
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 use glassdeck_luau::options::read_values;
-use glassdeck_package::{CanvasFiles, HOST_SCRIPT, InputField, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, TargetFormat, is_blank_script};
+use glassdeck_package::{CanvasFiles, Deck, HOST_SCRIPT, InputField, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, TargetFormat, is_blank_script};
 use glassdeck_slang::Slang;
 use glassdeck_slang::pack::{CANVAS_SOURCE, CanvasSources, compile_canvas};
 use image::RgbImage;
@@ -31,6 +32,7 @@ use tauri_specta::Event as _;
 
 use crate::library::SourceFile;
 use crate::preview::{LogLevel, LogSource, PreviewRun};
+use crate::trial::{self, Trial};
 
 /// The fastest the preview draws, whatever the canvas asks for.
 const MAX_FPS: u32 = 30;
@@ -475,6 +477,60 @@ pub fn render_still(slang: &Slang, files: &[SourceFile], at: f32) -> Result<Vec<
         program.draw(&offscreen.gl, offscreen.framebuffer(), size, seconds)?;
     }
     jpeg_bytes(&offscreen.read_rgb(), size, STILL_WIDTH)
+}
+
+/// Runs the canvas with both halves until it has drawn its first frames. Makes its own GL context. The
+/// outer error means it couldn't be tried.
+pub fn try_canvas(slang: &Slang, files: &[SourceFile], deck: &Rc<Deck>) -> Result<Trial> {
+    let compiled = match compile(slang, files) {
+        Ok(compiled) => compiled,
+        Err(e) => return Ok(Trial::failed(&e)),
+    };
+    let offscreen = Offscreen::new(render_size(compiled.files.canvas.scale))?;
+    let host = match trial::start_host(deck, Some(MAX_SCRIPT_PAYLOAD_LEN)) {
+        Ok(host) => host,
+        Err(e) => return Ok(Trial::failed(&e)),
+    };
+    let period = 1.0 / compiled.files.canvas.frame_rate as f32;
+    let mut program = match CanvasProgram::new(&offscreen.gl, compiled.files, Some(trial::quiet())) {
+        Ok(program) => program,
+        Err(e) => return Ok(canvas_failed(&e)),
+    };
+    for frame in 0..TRIAL_FRAMES {
+        if let Some(host) = &host {
+            if let Err(e) = host.run_timers(Instant::now()).and_then(|()| host.run_answers()) {
+                return Ok(Trial::failed(&e));
+            }
+            let delivered = host
+                .take_options()
+                .map_or(Ok(()), |payload| program.state.deliver_options(&payload))
+                .and_then(|()| host.take_messages().iter().try_for_each(|sent| program.state.deliver_message(sent.message, &sent.payload)));
+            if let Err(e) = delivered {
+                return Ok(canvas_failed(&e));
+            }
+        }
+        if let Err(e) = program.draw(&offscreen.gl, offscreen.framebuffer(), offscreen.size(), frame as f32 * period) {
+            return Ok(canvas_failed(&e));
+        }
+        for sent in program.state.take_messages() {
+            if let Some(host) = &host
+                && let Err(e) = host.deliver_message(sent.message, &sent.payload)
+            {
+                return Ok(Trial::failed(&e));
+            }
+        }
+    }
+    Ok(Trial::Works)
+}
+
+const TRIAL_FRAMES: u32 = 3;
+
+/// Only the script can be at fault here, as the PC's GPU isn't the keyboard's.
+fn canvas_failed(error: &anyhow::Error) -> Trial {
+    match error.downcast_ref() {
+        Some(ScriptCrashed(why)) => Trial::Crashed(why.clone()),
+        None => Trial::Unknown(format!("{error:#}")),
+    }
 }
 
 /// How much history a still with feedback is drawn from: enough for trails to settle.

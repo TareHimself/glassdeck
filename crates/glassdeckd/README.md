@@ -30,6 +30,7 @@ flowchart LR
 | `module_host` | Runs the host side of the theme's background and of each widget through [glassdeck-host](../glassdeck-host). Restarts only what changed. One that fails, such as by taking too long while the PC is busy, starts again after 1 s, and waits longer each time it keeps failing, up to 60 s |
 | `theme` | The active theme: checked against the installed packages, kept in `theme.json`, and turned into the keyboard's widget layout |
 | `active` | glassdeckd's copies of the active theme's packages: each one's `.deck`, and the `.board` made from it for the keyboard, so it runs host sides and restores at login without the app |
+| `blocked` | The packages that aren't run any more: made for an older API, and crashed here or on the keyboard. The keyboard and the API's clients are told when another one is |
 | `feeds` | Who watches which source: the keyboard's own encoder feeds viewers of what it plays; any other watched source gets a preview worker until its last viewer leaves |
 | `whep` | WebRTC previews (WHEP, over str0m): each session sends one source's encoded frames as RTP, with no re-encode |
 | `api` | The axum server. Its routes and types live in [glassdeck-api](../glassdeck-api) |
@@ -46,6 +47,7 @@ flowchart LR
 | `%APPDATA%\Glassdeck\config.json` | Optional: the keyboard's address (`usb` when there's no file) and the Link's rate |
 | `%APPDATA%\Glassdeck\theme.json` | The active theme, as the app last pushed it |
 | `%LOCALAPPDATA%\Glassdeck\active\` | The active theme's `.deck`s only, with their `.board`s in `keyboard\`, and digests in `packages.json` |
+| `%LOCALAPPDATA%\Glassdeck\blocked.json` | The blocked packages, each with the digest of its `.deck` and the error |
 | `%LOCALAPPDATA%\Glassdeck\api.json` | The API's port, the stream port and the token |
 
 ## Run

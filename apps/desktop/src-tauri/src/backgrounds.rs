@@ -41,6 +41,8 @@ pub struct BackgroundSummary {
     pub kind: BackgroundKind,
     /// Its still, once drawn
     pub preview: Option<crate::stills::Still>,
+    /// Set if semver doesn't promise that it works on this API
+    pub older_api: Option<crate::trial::OlderApi>,
 }
 
 #[derive(Clone, Debug, Deserialize, Type)]
@@ -145,6 +147,7 @@ fn summarize(folder: &Path) -> Result<Option<BackgroundSummary>, LibraryError> {
         version: deck.version.to_string(),
         kind,
         preview: crate::stills::still_of(folder),
+        older_api: crate::trial::older_api(folder),
     }))
 }
 
@@ -227,9 +230,11 @@ pub fn set_preview_time(root: &Path, id: &str, at: f32) -> Result<BackgroundSumm
         return Err(LibraryError::InvalidTime { reason: format!("{at} isn't a time from 0 seconds on") });
     }
     let folder = canvas_folder(root, id)?;
+    let editing = crate::library::editing();
     let mut deck = crate::library::read_manifest(&folder)?;
     deck.insert("preview_at".into(), serde_json::json!(at));
     crate::library::write_manifest(&folder, &deck)?;
+    drop(editing);
     summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_owned() })
 }
 

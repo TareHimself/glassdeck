@@ -4,6 +4,7 @@ import { BUILT_IN_BACKGROUND, commands, events, SMALLEST_WIDGET, WIDGET_AREA, ty
 import { Button } from "../components/Button";
 import { BACK_TO_OVERVIEW, PageHeader } from "../components/PageHeader";
 import { Select } from "../components/Select";
+import { IncompatibleSign } from "../components/Incompatible";
 import { BackgroundThumb, StreamLayer } from "../components/Thumbs";
 import { Problem } from "../components/Problem";
 import { useApplyTheme } from "../applying";
@@ -323,6 +324,7 @@ export function Overview() {
               <div className={styles.currentText}>
                 <div className={styles.currentTitle}>{background.title}</div>
               </div>
+              <IncompatibleSign pkg={background} size={18} />
             </div>
             <div className={styles.twoButtons} data-count={3}>
               <Link className={styles.linkButton} to="/choose/background">
@@ -353,7 +355,10 @@ export function Overview() {
             <div className={styles.widgetList}>
               {placedWidgets.map((widget, i) => (
                 <button key={i} type="button" className={styles.widgetRow} aria-pressed={selected === i} onClick={() => setSelected(i)}>
-                  <span className={styles.widgetTitle}>{titleOf(widget.package)}</span>
+                  <span className={styles.widgetName}>
+                    <span className={styles.widgetTitle}>{titleOf(widget.package)}</span>
+                    <IncompatibleSign pkg={library.widgets.find((w) => w.id === widget.package)} />
+                  </span>
                   <span className={styles.geometry}>
                     {widget.x}, {widget.y} {widget.w}×{widget.h}
                   </span>

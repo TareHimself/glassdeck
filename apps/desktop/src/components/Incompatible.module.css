@@ -1,0 +1,26 @@
+.sign {
+  display: inline-flex;
+  flex: none;
+  color: var(--warn);
+  --mark: var(--surface);
+}
+
+.note {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #2b2414;
+  color: var(--warn);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.why {
+  font-weight: 600;
+}
+
+.error {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
