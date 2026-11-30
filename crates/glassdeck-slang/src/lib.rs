@@ -5,6 +5,7 @@ pub mod compile;
 pub mod essl;
 pub mod murrine;
 pub mod shaderc;
+pub mod types;
 mod native;
 pub mod pack;
 pub mod canvas;

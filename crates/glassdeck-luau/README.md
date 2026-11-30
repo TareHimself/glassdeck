@@ -20,7 +20,7 @@ flowchart LR
 | `json` | `json.decode`, `json.encode` |
 | `color` | `color.hex`, `color.rgb`, `color.hsv` |
 | `options` | `options.luau`: `OptionsScript` (`first_pass`, `run`), `Panel`, `Item`, `OptionItem`, `Kind`, `OptionValue`, `Values`, `Resolved` |
-| `Panel::definitions` | Generates the `options.d.luau` that types `current` and `on_options` for the checker |
+| `Panel::definitions` | Makes the definitions that type `current` and `on_options` for the checker |
 | `placement` | Where widgets sit: `WidgetArea`, `Placement`, `PlacedWidget`, `GRID`, and `check_widgets` for the rules a layout must keep. An instance's number is its place in the list, on both sides |
 | Resource handles | `script.resources.<path>`, `script.resource(name)`, `keyboard.resources` (on the host) and `live.resource(name)` give an opaque handle: `PackageResources`, `ResourceRef`, `LiveName`, `resource_of`, `MAX_LIVE_RESOURCE_BYTES` |
 | `system` | `system.cpu_percent()`, `memory_percent()` and `temperature()` for the machine the script runs on, in both halves: `system_api` |

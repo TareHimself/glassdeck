@@ -12,8 +12,9 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use glassdeck_package::PackageType;
-use glassdeck_slang::pack::TYPES_FOLDER;
+use glassdeck_package::QualifiedId;
+use glassdeck_slang::pack::API_FILES;
+use glassdeck_slang::types::{MessageTypes, Script, ScriptTypes};
 
 use crate::library::LibraryError;
 
@@ -30,15 +31,33 @@ pub enum LspServer {
     Slang,
 }
 
-impl LspServer {
-    fn script_kind(self) -> &'static str {
-        match self {
-            Self::LuauKeyboard => "keyboard",
-            Self::LuauHost => "host",
-            Self::LuauOptions => "options",
-            Self::LuauBridge => "bridge",
-            Self::Slang => "slang",
+/// The last types each package's scripts had when they worked, so a broken script or shader doesn't turn
+/// its language support off.
+#[derive(Default)]
+pub struct PackageTypes(Mutex<HashMap<QualifiedId, ScriptTypes>>);
+
+impl PackageTypes {
+    pub fn set(&self, id: QualifiedId, types: ScriptTypes) {
+        self.lock().insert(id, types);
+    }
+
+    pub fn set_messages(&self, id: QualifiedId, folder: &Path, messages: MessageTypes) -> anyhow::Result<()> {
+        let types = self.current(&id, folder)?.with_messages(messages);
+        self.set(id, types);
+        Ok(())
+    }
+
+    /// With its files as they are now.
+    pub fn current(&self, id: &QualifiedId, folder: &Path) -> anyhow::Result<ScriptTypes> {
+        let known = self.lock().get(id).cloned();
+        match known {
+            Some(types) => Ok(types.with_resources(folder)),
+            None => ScriptTypes::untyped(id.package_type(), folder),
         }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<QualifiedId, ScriptTypes>> {
+        self.0.lock().expect("the package types aren't poisoned")
     }
 }
 
@@ -53,17 +72,6 @@ pub struct LspStarted {
     pub session: LspSession,
     pub root: String,
     pub settings: serde_json::Map<String, serde_json::Value>,
-}
-
-/// What `server` asks the editor for: slangd finds the `glassdeck` module only in `slang_api`, so
-/// never in an out-of-date copy that's in the package.
-pub fn settings(server: LspServer, slang_api: &Path) -> serde_json::Map<String, serde_json::Value> {
-    let mut settings = serde_json::Map::new();
-    if server == LspServer::Slang {
-        settings.insert("slang.additionalSearchPaths".into(), serde_json::json!([slang_api.to_string_lossy()]));
-        settings.insert("slang.searchInAllWorkspaceDirectories".into(), serde_json::json!(false));
-    }
-    settings
 }
 
 /// `path` as a `file://` URI, the form LSP names documents and folders by.
@@ -115,69 +123,113 @@ pub enum Output {
     Exited(LspExited),
 }
 
-/// How to run a server: its program, arguments, and the folder it works in.
-#[derive(Clone, Debug)]
+/// Where the servers' temporary files go.
+pub fn temporary_root() -> PathBuf {
+    std::env::temp_dir().join("glassdeck-lsp")
+}
+
+/// Deletes what a crash left behind. Only for when no servers are running.
+pub fn clear_temporary(root: &Path) -> io::Result<()> {
+    match std::fs::remove_dir_all(root) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// A server's own folder, for what it can only read from disk. Deleted when dropped.
+#[derive(Debug)]
+struct TemporaryFolder(PathBuf);
+
+impl TemporaryFolder {
+    fn create(root: &Path) -> io::Result<Self> {
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        std::fs::create_dir_all(root)?;
+        loop {
+            let folder = root.join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            match std::fs::create_dir(&folder) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                created => return created.map(|()| Self(folder)),
+            }
+        }
+    }
+
+    fn write(&self, name: &str, text: &str) -> io::Result<PathBuf> {
+        let path = self.0.join(name);
+        std::fs::write(&path, text)?;
+        Ok(path)
+    }
+}
+
+impl Drop for TemporaryFolder {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_dir_all(&self.0) {
+            eprintln!("deleting {}: {e}", self.0.display());
+        }
+    }
+}
+
+/// How to run a server: its program, arguments, the folder it works in, and the settings to answer its
+/// `workspace/configuration` requests with, by section.
+#[derive(Debug)]
 pub struct Launch {
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub folder: PathBuf,
+    pub settings: serde_json::Map<String, serde_json::Value>,
+    files: Option<TemporaryFolder>,
 }
 
-/// The `.glassdeck/` definition files a Luau script kind is typed by, the same ones its save-time check uses.
-pub fn definitions(server: LspServer, package: PackageType) -> &'static [&'static str] {
-    match (server, package) {
-        (LspServer::LuauKeyboard, PackageType::Widget) => &["options.d.luau", "keyboard-bridge.d.luau", "common.d.luau", "resources.d.luau", "keyboard.d.luau"],
-        (LspServer::LuauKeyboard, PackageType::Background) => &["options.d.luau", "keyboard-bridge.d.luau", "canvas.d.luau", "inputs.d.luau"],
-        (LspServer::LuauHost, _) => &["options.d.luau", "host-bridge.d.luau", "common.d.luau", "resources.d.luau", "host.d.luau"],
-        (LspServer::LuauOptions, _) => &["options-api.d.luau", "options.d.luau", "current.d.luau"],
-        (LspServer::LuauBridge, _) => &["bridge-api.d.luau"],
-        (LspServer::Slang, _) => &[],
-    }
-}
-
-/// The program for `server`, from the native libraries folder, working in the package's `folder`.
-/// For Luau, `.glassdeck/` must already be written there, which checking the package does.
-pub fn launch(server: LspServer, package: PackageType, folder: &Path, native: &Path) -> Result<Launch, LspError> {
-    let name = match server {
-        LspServer::Slang => "slangd",
-        _ => "luau-lsp",
+/// The program for `server`, from the native libraries folder, working in the package's `folder`. What it
+/// can only read from disk goes in a folder of its own in `temporary`.
+pub fn launch(server: LspServer, types: &ScriptTypes, folder: &Path, native: &Path, temporary: &Path) -> Result<Launch, LspError> {
+    let (name, script) = match server {
+        LspServer::LuauKeyboard => ("luau-lsp", Some(Script::Keyboard)),
+        LspServer::LuauHost => ("luau-lsp", Some(Script::Host)),
+        LspServer::LuauOptions => ("luau-lsp", Some(Script::Options)),
+        LspServer::LuauBridge => ("luau-lsp", Some(Script::Bridge)),
+        LspServer::Slang => ("slangd", None),
     };
     let program = native.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     if !program.is_file() {
         return Err(LspError::Unavailable { reason: format!("{name} isn't installed in {}", native.display()) });
     }
+    let io = |e: io::Error| LspError::Io { reason: format!("writing {name}'s temporary files: {e}") };
+    let files = TemporaryFolder::create(temporary).map_err(io)?;
     let mut args: Vec<OsString> = Vec::new();
-    if server != LspServer::Slang {
-        args.extend(["lsp", "--stdio"].map(OsString::from));
-        let mut arg = OsString::from("--definitions:@glassdeck=");
-        arg.push(combined_definitions(server, package, folder)?);
-        args.push(arg);
-    }
-    Ok(Launch { program, args, folder: folder.to_path_buf() })
-}
-
-/// The script kind's definition files joined in order into one, because luau-lsp loads separate files
-/// in an order of its own, and a file that uses a type from one not loaded yet (`Resource`) fails whole.
-fn combined_definitions(server: LspServer, package: PackageType, folder: &Path) -> Result<PathBuf, LspError> {
-    let types = folder.join(TYPES_FOLDER);
-    let io = |what: String| move |e: io::Error| LspError::Io { reason: format!("{what}: {e}") };
-    let mut joined = String::new();
-    let mut declared: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for file in definitions(server, package) {
-        let path = types.join(file);
-        let text = std::fs::read_to_string(&path).map_err(io(format!("reading {}", path.display())))?;
-        // Files that each declare the same alias (`export type Color = vector`) can't share one file twice.
-        for line in text.lines() {
-            if line.starts_with("export type ") && !declared.insert(line.to_string()) {
-                continue;
+    let mut settings = serde_json::Map::new();
+    match script {
+        Some(script) => {
+            let mut definitions = OsString::from("--definitions:@glassdeck=");
+            definitions.push(files.write("types.d.luau", &joined_definitions(types, script)).map_err(io)?);
+            args.extend(["lsp".into(), "--stdio".into(), definitions]);
+        }
+        None => {
+            for (name, text) in API_FILES {
+                files.write(name, text).map_err(io)?;
             }
-            joined.push_str(line);
-            joined.push('\n');
+            // So it never uses an out-of-date glassdeck.slang that's in the package
+            settings.insert("slang.additionalSearchPaths".into(), serde_json::json!([files.0.to_string_lossy()]));
+            settings.insert("slang.searchInAllWorkspaceDirectories".into(), serde_json::json!(false));
         }
     }
-    let path = types.join(format!("{}.lsp.d.luau", server.script_kind()));
-    std::fs::write(&path, joined).map_err(io(format!("writing {}", path.display())))?;
-    Ok(path)
+    Ok(Launch { program, args, folder: folder.to_path_buf(), settings, files: Some(files) })
+}
+
+/// The script's definitions in one file, because luau-lsp loads separate files in an order of its own, and
+/// a file that uses a type from one not loaded yet (`Resource`) fails whole.
+fn joined_definitions(types: &ScriptTypes, script: Script) -> String {
+    let mut joined = String::new();
+    let mut declared = std::collections::HashSet::new();
+    let definitions = types.definitions(script);
+    // Files that each declare the same alias (`export type Color = vector`) can't share one file twice.
+    for line in definitions.iter().flat_map(|file| file.text.lines()) {
+        if line.starts_with("export type ") && !declared.insert(line) {
+            continue;
+        }
+        joined.push_str(line);
+        joined.push('\n');
+    }
+    joined
 }
 
 /// LSP's base protocol: each message is `Content-Length: N`, a blank line, then N bytes of JSON.
@@ -223,6 +275,8 @@ pub mod frame {
 struct Running {
     child: Child,
     stdin: ChildStdin,
+    /// Deleted once `drop` has ended the server
+    _files: Option<TemporaryFolder>,
 }
 
 impl Drop for Running {
@@ -245,7 +299,7 @@ impl Sessions {
     }
 
     /// Starts the server; its messages arrive as `Output::Message` until `Output::Exited`.
-    pub fn start(&self, launch: &Launch) -> Result<LspSession, LspError> {
+    pub fn start(&self, launch: Launch) -> Result<LspSession, LspError> {
         let mut command = Command::new(&launch.program);
         command.args(&launch.args).current_dir(&launch.folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         hide_console(&mut command);
@@ -254,7 +308,7 @@ impl Sessions {
             unreachable!("all three pipes were asked for");
         };
         let session = LspSession(self.next.fetch_add(1, Ordering::Relaxed));
-        self.lock().insert(session, Running { child, stdin });
+        self.lock().insert(session, Running { child, stdin, _files: launch.files });
         let name = launch.program.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let (running, out) = (Arc::clone(&self.running), Arc::clone(&self.out));
         let spawned = std::thread::Builder::new().name(format!("lsp {name} {}", session.0)).spawn(move || relay(session, stdout, &running, &*out));
@@ -281,6 +335,11 @@ impl Sessions {
         let stopped = self.lock().remove(&session).ok_or(LspError::NoSession { session })?;
         drop(stopped);
         Ok(())
+    }
+
+    /// For when the app quits, as it doesn't drop what it manages.
+    pub fn stop_all(&self) {
+        self.lock().clear();
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<LspSession, Running>> {
@@ -324,7 +383,55 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
+    use glassdeck_package::PackageType;
+
     use super::*;
+
+    /// Each server gets its own files, which go when it stops.
+    fn assert_no_files(temporary: &Path) {
+        assert_eq!(std::fs::read_dir(temporary).unwrap().count(), 0, "{} still has files", temporary.display());
+    }
+
+    #[test]
+    fn a_servers_files_go_when_it_ends() {
+        let root = std::env::temp_dir().join(format!("glassdeck-lsp-files-{}", std::process::id()));
+        let with_files = || {
+            let files = TemporaryFolder::create(&root).unwrap();
+            files.write("types.d.luau", "").unwrap();
+            Launch { files: Some(files), ..fake_server() }
+        };
+        let (sessions, rx) = sessions();
+        let first = sessions.start(with_files()).unwrap();
+        sessions.start(with_files()).unwrap();
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
+        sessions.stop(first).unwrap();
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        sessions.stop_all();
+        assert_no_files(&root);
+        drop((sessions, rx));
+
+        let no_program = Launch { program: "glassdeck-no-such-server".into(), ..with_files() };
+        assert!(self::sessions().0.start(no_program).is_err());
+        assert_no_files(&root);
+
+        std::fs::create_dir(root.join("left-by-a-crash")).unwrap();
+        clear_temporary(&root).unwrap();
+        assert!(!root.exists());
+        clear_temporary(&root).unwrap();
+    }
+
+    #[test]
+    fn a_package_keeps_its_last_types() {
+        let folder = std::env::temp_dir().join(format!("glassdeck-lsp-types-{}", std::process::id()));
+        let id = QualifiedId::parse("widget.local.user.clock").unwrap();
+        let known = PackageTypes::default();
+        let untyped = known.current(&id, &folder).unwrap();
+        let messages = MessageTypes::of(Some("export type city = HostEvent<string>"), false);
+        known.set_messages(id.clone(), &folder, messages.clone()).unwrap();
+        let changed = known.current(&id, &folder).unwrap();
+        assert_ne!(changed, untyped);
+        assert_eq!(changed, untyped.with_messages(messages));
+    }
 
     #[test]
     fn frames_round_trip_and_tolerate_other_headers() {
@@ -354,7 +461,7 @@ mod tests {
             .map(|folder| folder.join("examples").join(&name))
             .find(|candidate| candidate.is_file())
             .unwrap_or_else(|| panic!("no examples/{name} above {}; cargo test builds it", test_binary.display()));
-        Launch { program, args: Vec::new(), folder: std::env::temp_dir() }
+        Launch { program, args: Vec::new(), folder: std::env::temp_dir(), settings: serde_json::Map::new(), files: None }
     }
 
     fn sessions() -> (Sessions, mpsc::Receiver<Output>) {
@@ -371,7 +478,7 @@ mod tests {
     #[test]
     fn two_sessions_get_their_own_answers() {
         let (sessions, rx) = sessions();
-        let (a, b) = (sessions.start(&fake_server()).unwrap(), sessions.start(&fake_server()).unwrap());
+        let (a, b) = (sessions.start(fake_server()).unwrap(), sessions.start(fake_server()).unwrap());
         sessions.send(a, r#"{"to":"a"}"#).unwrap();
         sessions.send(b, r#"{"to":"b"}"#).unwrap();
         let mut answers: Vec<(LspSession, String)> = (0..2)
@@ -387,7 +494,7 @@ mod tests {
     #[test]
     fn a_server_that_exits_is_reported_and_forgotten() {
         let (sessions, rx) = sessions();
-        let session = sessions.start(&fake_server()).unwrap();
+        let session = sessions.start(fake_server()).unwrap();
         sessions.send(session, r#"{"method":"exit"}"#).unwrap();
         match next(&rx) {
             Output::Exited(exited) => {
@@ -402,7 +509,7 @@ mod tests {
     #[test]
     fn stopping_a_server_ends_it() {
         let (sessions, rx) = sessions();
-        let session = sessions.start(&fake_server()).unwrap();
+        let session = sessions.start(fake_server()).unwrap();
         sessions.stop(session).unwrap();
         match next(&rx) {
             Output::Exited(exited) => assert_eq!((exited.session, exited.reason.as_str()), (session, "stopped")),
@@ -435,19 +542,15 @@ mod tests {
     fn luau_lsp_reports_errors_and_completes_from_our_definitions() {
         let native = native();
         let folder = std::env::temp_dir().join(format!("glassdeck-lsp-test-{}", std::process::id()));
-        std::fs::create_dir_all(folder.join(TYPES_FOLDER)).unwrap();
-        let no_messages = glassdeck_messages::definitions(&glassdeck_messages::Messages::default(), glassdeck_messages::Half::Keyboard, false);
-        std::fs::write(folder.join(TYPES_FOLDER).join("keyboard-bridge.d.luau"), no_messages).unwrap();
-        std::fs::write(folder.join(TYPES_FOLDER).join("options.d.luau"), glassdeck_luau::options::Panel { items: Vec::new() }.definitions()).unwrap();
-        std::fs::write(folder.join(TYPES_FOLDER).join("common.d.luau"), glassdeck_luau_check::definitions::COMMON).unwrap();
-        glassdeck_slang::pack::write_resource_types(&folder).unwrap();
-        std::fs::write(folder.join(TYPES_FOLDER).join("keyboard.d.luau"), glassdeck_luau_check::definitions::KEYBOARD).unwrap();
-        let Ok(launch) = launch(LspServer::LuauKeyboard, PackageType::Widget, &folder, &native) else {
+        std::fs::create_dir_all(&folder).unwrap();
+        let temporary = folder.join("temporary");
+        let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();
+        let Ok(launch) = launch(LspServer::LuauKeyboard, &types, &folder, &native, &temporary) else {
             eprintln!("skipped: luau-lsp isn't built in {} (run native/build.py)", native.display());
             return;
         };
         let (sessions, rx) = sessions();
-        let session = sessions.start(&launch).unwrap();
+        let session = sessions.start(launch).unwrap();
         let root = file_uri(&folder);
         let script = format!("{root}/keyboard.luau");
         let send = |value: serde_json::Value| sessions.send(session, &value.to_string()).unwrap();
@@ -475,6 +578,7 @@ mod tests {
         let labels: Vec<&str> = items.iter().filter_map(|i| i["label"].as_str()).collect();
         assert!(labels.contains(&"on_draw") && labels.contains(&"every"), "the widget API from keyboard.d.luau: {labels:?}");
         sessions.stop(session).unwrap();
+        assert_no_files(&temporary);
         let _ = std::fs::remove_dir_all(folder);
     }
 
@@ -482,19 +586,15 @@ mod tests {
     fn host_luau_knows_its_api_although_it_uses_types_from_common() {
         let native = native();
         let folder = std::env::temp_dir().join(format!("glassdeck-lsp-host-test-{}", std::process::id()));
-        std::fs::create_dir_all(folder.join(TYPES_FOLDER)).unwrap();
-        let no_messages = glassdeck_messages::definitions(&glassdeck_messages::Messages::default(), glassdeck_messages::Half::Host, false);
-        std::fs::write(folder.join(TYPES_FOLDER).join("host-bridge.d.luau"), no_messages).unwrap();
-        std::fs::write(folder.join(TYPES_FOLDER).join("options.d.luau"), glassdeck_luau::options::Panel { items: Vec::new() }.definitions()).unwrap();
-        std::fs::write(folder.join(TYPES_FOLDER).join("common.d.luau"), glassdeck_luau_check::definitions::COMMON).unwrap();
-        glassdeck_slang::pack::write_resource_types(&folder).unwrap();
-        std::fs::write(folder.join(TYPES_FOLDER).join("host.d.luau"), glassdeck_luau_check::definitions::HOST).unwrap();
-        let Ok(launch) = launch(LspServer::LuauHost, PackageType::Widget, &folder, &native) else {
+        std::fs::create_dir_all(&folder).unwrap();
+        let temporary = folder.join("temporary");
+        let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();
+        let Ok(launch) = launch(LspServer::LuauHost, &types, &folder, &native, &temporary) else {
             eprintln!("skipped: luau-lsp isn't built in {} (run native/build.py)", native.display());
             return;
         };
         let (sessions, rx) = sessions();
-        let session = sessions.start(&launch).unwrap();
+        let session = sessions.start(launch).unwrap();
         let root = file_uri(&folder);
         let send = |value: serde_json::Value| sessions.send(session, &value.to_string()).unwrap();
         send(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
@@ -512,6 +612,7 @@ mod tests {
         assert!(messages.iter().any(|m| m.contains("string") && m.contains("number")), "the planted type error is found: {messages:?}");
         assert!(!messages.iter().any(|m| m.contains("Unknown global")), "every and system come from host.d.luau: {messages:?}");
         sessions.stop(session).unwrap();
+        assert_no_files(&temporary);
         let _ = std::fs::remove_dir_all(folder);
     }
 
@@ -519,17 +620,17 @@ mod tests {
     fn slangd_uses_the_shared_glassdeck_module_not_an_old_one_in_the_package() {
         let native = native();
         let scratch = std::env::temp_dir().join(format!("glassdeck-slangd-test-{}", std::process::id()));
-        let (folder, api) = (scratch.join("package"), scratch.join("api"));
-        glassdeck_slang::pack::write_slang_api(&api).unwrap();
-        std::fs::create_dir_all(folder.join(TYPES_FOLDER)).unwrap();
-        std::fs::write(folder.join(TYPES_FOLDER).join("glassdeck.slang"), "public struct OutOfDate { public float x; };\n").unwrap();
-        let Ok(launch) = launch(LspServer::Slang, PackageType::Background, &folder, &native) else {
+        let (folder, temporary) = (scratch.join("package"), scratch.join("temporary"));
+        std::fs::create_dir_all(folder.join("old")).unwrap();
+        std::fs::write(folder.join("old/glassdeck.slang"), "public struct OutOfDate { public float x; };\n").unwrap();
+        let types = ScriptTypes::untyped(PackageType::Background, &folder).unwrap();
+        let Ok(launch) = launch(LspServer::Slang, &types, &folder, &native, &temporary) else {
             eprintln!("skipped: slangd isn't built in {} (run native/build.py)", native.display());
             return;
         };
-        let settings = settings(LspServer::Slang, &api);
+        let settings = launch.settings.clone();
         let (sessions, rx) = sessions();
-        let session = sessions.start(&launch).unwrap();
+        let session = sessions.start(launch).unwrap();
         let root = file_uri(&folder);
         let canvas = format!("{root}/canvas.slang");
         let send = |value: serde_json::Value| sessions.send(session, &value.to_string()).unwrap();
@@ -567,7 +668,7 @@ mod tests {
             let completion = answer_until(&|v| v["id"] == id);
             let items = completion["result"]["items"].as_array().or_else(|| completion["result"].as_array()).cloned().unwrap_or_default();
             labels = items.iter().filter_map(|i| i["label"].as_str().map(str::to_owned)).collect();
-            if labels.iter().any(|l| l == "Frame" || l == "OutOfDate") {
+            if labels.iter().any(|l| l == "Frame") && !labels.iter().any(|l| l == "OutOfDate") {
                 break;
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -577,6 +678,7 @@ mod tests {
         }
         assert!(!labels.iter().any(|l| l == "OutOfDate"), "the package's old module was used: {labels:?}");
         sessions.stop(session).unwrap();
+        assert_no_files(&temporary);
         let _ = std::fs::remove_dir_all(scratch);
     }
 
@@ -589,6 +691,9 @@ mod tests {
     #[test]
     fn a_missing_server_is_unavailable() {
         let missing = std::env::temp_dir().join("glassdeck-no-servers-here");
-        assert!(matches!(launch(LspServer::Slang, PackageType::Background, Path::new("."), &missing), Err(LspError::Unavailable { .. })));
+        let types = ScriptTypes::untyped(PackageType::Background, &missing).unwrap();
+        let temporary = missing.join("temporary");
+        assert!(matches!(launch(LspServer::Slang, &types, Path::new("."), &missing, &temporary), Err(LspError::Unavailable { .. })));
+        assert!(!temporary.exists());
     }
 }

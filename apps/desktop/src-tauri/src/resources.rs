@@ -1,19 +1,17 @@
 //! A widget's resources as the gallery edits them: the files under `assets/keyboard/` and `assets/host/`,
-//! in folders. Every change rewrites the folder's `resources.d.luau`, so the editor types the new tree.
+//! in folders.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use glassdeck_package::{ASSETS_FOLDER, ResourceKind, ResourceName, resource_key};
-use glassdeck_slang::pack::{TYPES_FOLDER, write_resource_types};
+use glassdeck_slang::types::resource_problems;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::library::{LibraryError, io};
 
-/// Where deleted resources wait for an undo, until the editor next opens the widget.
-const DELETED_FOLDER: &str = "deleted";
 /// Thumbnails read the file whole, so anything bigger shows its kind instead.
 const MAX_READ_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -119,8 +117,7 @@ pub fn list(folder: &Path) -> Result<ResourceList, LibraryError> {
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     folders.sort_by(|a, b| a.path.cmp(&b.path));
-    let problems = write_resource_types(folder).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })?;
-    Ok(ResourceList { files, folders, problems })
+    Ok(ResourceList { files, folders, problems: resource_problems(folder) })
 }
 
 fn walk(dir: &Path, prefix: &str, half: Half, files: &mut Vec<ResourceFile>, folders: &mut Vec<ResourceFolder>) -> Result<(), LibraryError> {
@@ -203,15 +200,15 @@ pub fn move_to(folder: &Path, from_half: Half, from: &str, to_half: Half, to: &s
     list(folder)
 }
 
-/// Moves a file or folder aside, where `restore` finds it by the token, until the editor next opens.
-pub fn delete(folder: &Path, half: Half, path: &str) -> Result<DeletedResource, LibraryError> {
+/// Moves a file or folder into `deleted`, where `restore` finds it by the token, until the editor next opens.
+pub fn delete(folder: &Path, deleted: &Path, half: Half, path: &str) -> Result<DeletedResource, LibraryError> {
     let source = half_folder(folder, half).join(checked_path(path)?);
     if !source.exists() {
         return Err(invalid(format!("{path} isn't there")));
     }
     let millis = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default();
     let token = format!("{millis}");
-    let aside = deleted_folder(folder).join(&token).join(half.kind().folder()).join(path);
+    let aside = deleted.join(&token).join(half.kind().folder()).join(path);
     if let Some(parent) = aside.parent() {
         fs::create_dir_all(parent).map_err(io(format!("creating {}", parent.display())))?;
     }
@@ -219,11 +216,11 @@ pub fn delete(folder: &Path, half: Half, path: &str) -> Result<DeletedResource, 
     Ok(DeletedResource { token, list: list(folder)? })
 }
 
-pub fn restore(folder: &Path, token: &str) -> Result<ResourceList, LibraryError> {
+pub fn restore(folder: &Path, deleted: &Path, token: &str) -> Result<ResourceList, LibraryError> {
     if token.is_empty() || !token.bytes().all(|b| b.is_ascii_digit()) {
         return Err(invalid(format!("{token:?} isn't a deleted resource")));
     }
-    let aside = deleted_folder(folder).join(token);
+    let aside = deleted.join(token);
     for half in Half::ALL {
         let from = aside.join(half.kind().folder());
         if from.is_dir() {
@@ -250,15 +247,10 @@ fn put_back(from: &Path, to: &Path) -> Result<(), LibraryError> {
     Ok(())
 }
 
-fn deleted_folder(folder: &Path) -> PathBuf {
-    folder.join(TYPES_FOLDER).join(DELETED_FOLDER)
-}
-
 /// Drops what earlier deletes kept for undo.
-pub fn forget_deleted(folder: &Path) -> Result<(), LibraryError> {
-    let deleted = deleted_folder(folder);
+pub fn forget_deleted(deleted: &Path) -> Result<(), LibraryError> {
     if deleted.exists() {
-        fs::remove_dir_all(&deleted).map_err(io(format!("removing {}", deleted.display())))?;
+        fs::remove_dir_all(deleted).map_err(io(format!("removing {}", deleted.display())))?;
     }
     Ok(())
 }
@@ -290,14 +282,12 @@ mod tests {
     }
 
     #[test]
-    fn lists_files_with_their_keys_and_writes_their_types() {
+    fn lists_files_with_their_keys() {
         let scratch = Scratch::new("list");
         fs::write(scratch.0.join("assets/keyboard/icons/partly-cloudy.svg"), "<svg/>").unwrap();
         let list = list(&scratch.0).unwrap();
         assert_eq!(paths(&list), [(Half::Keyboard, "icons/partly-cloudy.svg", "icons.partly_cloudy"), (Half::Keyboard, "icons/rain.svg", "icons.rain")]);
         assert_eq!(list.folders.len(), 1);
-        let types = fs::read_to_string(scratch.0.join(".glassdeck/resources.d.luau")).unwrap();
-        assert!(types.contains("partly_cloudy: Resource"), "{types}");
     }
 
     #[test]
@@ -315,11 +305,23 @@ mod tests {
     #[test]
     fn a_delete_comes_back_with_its_token() {
         let scratch = Scratch::new("delete");
-        let deleted = delete(&scratch.0, Half::Keyboard, "icons").unwrap();
+        let library = scratch.0.join("library");
+        let widget = library.join("widget.local.user.clock");
+        fs::create_dir_all(&library).unwrap();
+        fs::create_dir_all(&widget).unwrap();
+        fs::rename(scratch.0.join("assets"), widget.join("assets")).unwrap();
+        let aside = crate::library::deleted_folder(&library, "widget.local.user.clock");
+        assert!(!aside.starts_with(&library), "a widget's folder is only its own files");
+
+        let deleted = delete(&widget, &aside, Half::Keyboard, "icons").unwrap();
         assert!(deleted.list.files.is_empty());
-        let list = restore(&scratch.0, &deleted.token).unwrap();
+        let list = restore(&widget, &aside, &deleted.token).unwrap();
         assert_eq!(paths(&list), [(Half::Keyboard, "icons/rain.svg", "icons.rain")]);
-        assert!(restore(&scratch.0, "../x").is_err());
+        assert!(restore(&widget, &aside, "../x").is_err());
+
+        delete(&widget, &aside, Half::Keyboard, "icons").unwrap();
+        forget_deleted(&aside).unwrap();
+        assert!(!aside.exists());
     }
 
     #[test]

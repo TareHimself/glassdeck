@@ -94,9 +94,9 @@ export const commands = {
 	/**  A Luau script formatted the repo's way, for the editors to save. */
 	formatLuau: (text: string, options?: InvokeOptions) => typedError<string, FormatError>(__TAURI_INVOKE("format_luau", { text }, options)),
 	/**
-	 *  Writes the package's message types from `messages` as the editor has it, so its language servers type
-	 *  the scripts' messages before a save; its problems. `host_blank`: the editor's `host.luau` is blank, so
-	 *  the keyboard half hears the built-in `options`.
+	 *  Types the package's messages from `messages` as the editor has it, so its language servers know them
+	 *  before a save; its problems. `host_blank`: the editor's `host.luau` is blank, so the keyboard half
+	 *  hears the built-in `options`.
 	 */
 	refreshMessageTypes: (id: string, messages: string, hostBlank: boolean, options?: InvokeOptions) => typedError<MessageProblem[], LibraryError>(__TAURI_INVOKE("refresh_message_types", { id, messages, hostBlank }, options)),
 	widgetOptions: (source: string, values: { [key in string]: Value }, options?: InvokeOptions) => __TAURI_INVOKE<OptionsPanel>("widget_options", { source, values }, options),

@@ -256,6 +256,12 @@ pub fn package_folder(root: &Path, id: &str) -> Result<(QualifiedId, PathBuf), L
     Ok((id, folder))
 }
 
+/// Where a widget's deleted resources wait for an undo: beside the library, so they're on its drive but
+/// never in the widget. `id` is an existing package's.
+pub fn deleted_folder(root: &Path, id: &str) -> PathBuf {
+    root.with_file_name("deleted").join(id)
+}
+
 /// The folder of an existing package of one type, by qualified id.
 pub fn typed_folder(root: &Path, id: &str, package_type: PackageType) -> Result<PathBuf, LibraryError> {
     match package_folder(root, id)? {

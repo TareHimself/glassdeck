@@ -9,6 +9,7 @@ use glassdeck_slang::pack::CANVAS_SOURCE;
 use glassdeck_package::Deck;
 use glassdeck_slang::compile::Compilers;
 use glassdeck_slang::pack::pack_canvas;
+use glassdeck_slang::types::ScriptTypes;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use specta::Type;
@@ -247,7 +248,8 @@ pub struct CanvasCheck {
     pub checked: u32,
 }
 
-pub fn check_canvas(root: &Path, id: &str, native: &Path) -> Result<CanvasCheck, LibraryError> {
+/// The types are `None` when the shader or options don't work.
+pub fn check_canvas(root: &Path, id: &str, native: &Path) -> Result<(CanvasCheck, Option<ScriptTypes>), LibraryError> {
     let folder = canvas_folder(root, id)?;
     let unavailable = |e: anyhow::Error| LibraryError::CheckerUnavailable { reason: format!("{e:#}") };
     let slang = glassdeck_slang::Slang::load(native).map_err(unavailable)?;
@@ -265,10 +267,10 @@ pub fn check_canvas(root: &Path, id: &str, native: &Path) -> Result<CanvasCheck,
     };
     let compiled = match glassdeck_slang::pack::compile_canvas(&slang, &sources) {
         Ok(compiled) => compiled,
-        Err(e) => return Ok(CanvasCheck { shader_error: Some(format!("{e:#}")), problems: Vec::new(), checked: 0 }),
+        Err(e) => return Ok((CanvasCheck { shader_error: Some(format!("{e:#}")), problems: Vec::new(), checked: 0 }, None)),
     };
-    let check = glassdeck_slang::pack::canvas_problems(&luau, &folder, &compiled, &sources).map_err(unavailable)?;
-    Ok(CanvasCheck { shader_error: None, problems: check.problems, checked: check.checked.len() as u32 })
+    let check = glassdeck_slang::pack::canvas_problems(&luau, &compiled.types, &sources).map_err(unavailable)?;
+    Ok((CanvasCheck { shader_error: None, problems: check.problems, checked: check.checked.len() as u32 }, Some(compiled.types)))
 }
 
 /// Packs a canvas, a converted video, or a picture, to `out`. `native`: where Slang and the Luau checker

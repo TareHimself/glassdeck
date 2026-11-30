@@ -4,10 +4,10 @@ import type { LspServer } from "../bindings";
 import { LanguageClient, serverFor } from "./client";
 import { registerLanguageProviders, serve } from "./monaco";
 
-/** What a source panel needs to run language servers: whose files, and when `.glassdeck/` is written. */
+/** What a source panel needs to run language servers: whose files, and when their types change. */
 export type LanguageSupport = {
   packageId: string;
-  /** Changes each time a check finishes, which rewrites the definitions; null until the first one does */
+  /** Changes each time a check finishes, which updates the definitions; null until the first one does */
   definitions: object | null;
 };
 
@@ -15,7 +15,7 @@ type Running = { clients: Map<LspServer, Promise<LanguageClient>>; served: Map<s
 
 /**
  * Runs the server for each tab the first time it's shown, and restarts them all whenever the definitions
- * are rewritten. Returns why language support is off, when it is.
+ * change. Returns why language support is off, when it is.
  */
 export function useLanguageServers(support: LanguageSupport | undefined, tab: string, editorMounted: boolean): string | null {
   const running = useRef<Running | null>(null);

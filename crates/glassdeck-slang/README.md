@@ -16,8 +16,8 @@ flowchart LR
 ```
 
 1. Reflect the shader (with `slang/glassdeck.slang`, the glassdeck Slang API) into a `CanvasShape`: the `[Canvas]` function, its `[Inputs]` struct, scale and frame rate, its `[Target]` textures (one format, `[FormatRGBA8]` or `[FormatRGBA16F]`, and optionally `[Feedback]` and `[Scale]`) and its `[Pass(n)] [Writes("name")]` functions (`PassShape`), at most 4 of each.
-2. Write `.glassdeck/` beside the sources: the API definitions plus generated `inputs.d.luau`, `options.d.luau` and the bridge types (`keyboard-bridge.d.luau`, `host-bridge.d.luau`), for editors and the checks.
-3. Type-check each script with glassdeck-luau-check.
+2. Make the scripts' types in memory (`ScriptTypes`): the inputs, options and `bridge.luau`'s messages. **Nothing is written to the canvas's folder.**
+3. Type-check each script with glassdeck-luau-check, using those types and the API's, which are built in.
 4. Generate a glue module (entry point `gd_fragment`, inputs uniform `gd_inputs`), compile to GLSL, and rewrite it as GLSL ES 3.00 for the keyboard's GLES 3 driver. Each pass gets its own glue and shader. This has to work, even to pack the `.deck`.
 5. Write the `.deck`, with `canvas.slang` and the scripts (see glassdeck-package).
 
@@ -48,7 +48,7 @@ It fails if the code changed but the version didn't, or if a new version isn't r
 
 `import glassdeck;` has `random3(int2 cell, uint seed = 0)`, which gives three values from 0 up to but not including 1, and `random`, which gives the first. Use `random3` when you need more than one, and a different `seed` for each use.
 
-They use [PCG3D](https://github.com/markjarzynski/PCG3D) from [Jarzynski and Olano, JCGT 2020](https://www.jcgt.org/published/0009/03/02/). It's MIT, so its licence (`slang/LICENSE.pcg3d`) must go wherever `glassdeck.slang` does. A link to it isn't enough. `write_slang_api` writes both. It only uses whole numbers, so every GPU gives a cell the same values. GPUs can still disagree about which cell a pixel on an edge is in. Float hashes, such as `frac` of a big product, can differ between GPUs and compilers: one rounding step can turn almost 0 into almost 1.
+They use [PCG3D](https://github.com/markjarzynski/PCG3D) from [Jarzynski and Olano, JCGT 2020](https://www.jcgt.org/published/0009/03/02/). It's MIT, so its licence (`slang/LICENSE.pcg3d`) must go wherever `glassdeck.slang` does. A link to it isn't enough. `API_FILES` has both. It only uses whole numbers, so every GPU gives a cell the same values. GPUs can still disagree about which cell a pixel on an edge is in. Float hashes, such as `frac` of a big product, can differ between GPUs and compilers: one rounding step can turn almost 0 into almost 1.
 
 On the keyboard's GPU, Mesa's code for PCG3D takes 11 instruction tuples for one value and 21 for three. The float hash the canvases used before took 9 and 29. These are counts, not timings.
 
@@ -70,8 +70,9 @@ On the keyboard's GPU, Mesa's code for PCG3D takes 11 instruction tuples for one
 | `compile::{CanvasCompiler, ArmCompiler, MurrineCompiler}` | One compiler for each GPU driver |
 | `shaderc::Shaderc` | Runs `glassdeck-shaderc` on one function |
 | `pack::compile_murrine`, `murrine::Function` | Each function as SPIR-V for Murrine, with its own glue. `examples/canvas_spirv.rs` also uses it, for [`canvases.sh`](../../native/glassdeck-shaderc/README.md#canvases) |
-| `pack::write_slang_api` | Brings a folder's `glassdeck.slang` up to date, for slangd. The desktop app keeps one for every package, in `%LOCALAPPDATA%\Glassdeck\slang` |
-| `pack::write_message_types` | Writes each half's bridge types into `.glassdeck/` (`TYPES_FOLDER`) from unsaved `bridge.luau` text, for the language servers |
+| `pack::API_FILES` | `glassdeck.slang` and its licence. The desktop app gives each slangd a temporary copy |
+| `types::ScriptTypes` | The types made from one package. `definitions(Script)` lists what a script is typed by, for both the checks and the desktop app's language servers. `untyped` is for a package that hasn't worked yet: its inputs and options can be anything |
+| `types::{MessageTypes, message_problems, resource_problems}` | `bridge.luau`'s types, from unsaved text too, and the problems in it and in a widget's `assets/` |
 
 ## Platform
 

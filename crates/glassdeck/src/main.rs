@@ -69,7 +69,7 @@ enum Command {
         /// Defaults to <folder>.deck
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Canvases: pack again whenever a file in the folder changes, refreshing its .glassdeck types
+        /// Canvases: pack again whenever a file in the folder changes
         #[arg(long)]
         watch: bool,
     },
@@ -198,7 +198,7 @@ fn run(command: Command) -> Result<()> {
 /// How often `pack --watch` looks for changes.
 const WATCH_EVERY: Duration = Duration::from_millis(500);
 
-/// Every file in a canvas folder with when it last changed, leaving out the types packing writes there.
+/// Every file in a canvas folder with when it last changed.
 fn canvas_files(folder: &Path) -> Result<std::collections::BTreeMap<PathBuf, std::time::SystemTime>> {
     let mut files = std::collections::BTreeMap::new();
     let mut pending = vec![folder.to_path_buf()];
@@ -206,9 +206,6 @@ fn canvas_files(folder: &Path) -> Result<std::collections::BTreeMap<PathBuf, std
         for entry in std::fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))? {
             let entry = entry?;
             let path = entry.path();
-            if entry.file_name() == glassdeck_slang::pack::TYPES_FOLDER {
-                continue;
-            }
             let meta = entry.metadata()?;
             if meta.is_dir() {
                 pending.push(path);

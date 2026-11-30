@@ -1,7 +1,7 @@
 -- keyboard.luau in a canvas: holds the canvas's state and writes the shader's inputs. What the user can
 -- set lives in options.luau; the host half sends what the canvas needs over bridge.
 -- Callbacks are registered with a call, script.on_frame(function(frame) ... end), so their parameters are typed.
--- `glassdeck pack` writes this beside inputs.d.luau, which declares `inputs` from the shader's [Inputs].
+-- `inputs` comes from the shader's [Inputs].
 -- Vectors come from Luau's own vector.create(x, y, z?, w?).
 
 -- sRGB from 0 to 1, as r, g, b, a in a vector

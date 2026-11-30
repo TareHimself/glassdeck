@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { commands, type MessageProblem } from "./bindings";
 
 export const BRIDGE_SCRIPT = "bridge.luau";
-/** How long after the last keystroke in `bridge.luau` the types are written again */
+/** How long after the last keystroke in `bridge.luau` the types are updated */
 const SETTLE_MS = 400;
 
 /** Only whitespace and comments, as packing treats a script that does nothing. */
@@ -12,8 +12,8 @@ export function isBlankScript(text: string): boolean {
 
 /**
  * Keeps the package's message types in step with the editor's `bridge.luau` as it's edited, before a
- * save, so the language servers type the scripts' messages. `version` goes up each time they're
- * rewritten; `problems` are `bridge.luau`'s, each at its place.
+ * save, so the language servers type the scripts' messages. `version` goes up each time they
+ * change; `problems` are `bridge.luau`'s, each at its place.
  */
 export function useMessageTypes(id: string, files: Record<string, string>, loaded: boolean) {
   const [types, setTypes] = useState<{ version: number; problems: MessageProblem[] }>({ version: 0, problems: [] });
@@ -32,7 +32,7 @@ export function useMessageTypes(id: string, files: Record<string, string>, loade
       written.current = { messages, hostBlank };
       void commands.refreshMessageTypes(id, messages, hostBlank).then((result) => {
         if (result.status === "ok") setTypes((t) => ({ version: t.version + 1, problems: result.data }));
-        else console.error("writing the message types:", result.error);
+        else console.error("updating the message types:", result.error);
       });
     }, SETTLE_MS);
     return () => window.clearTimeout(timer);

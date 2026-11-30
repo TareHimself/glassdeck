@@ -198,10 +198,10 @@ impl ResourceTree {
     }
 }
 
-/// The generated `resources.d.luau`: each half's tree as `KeyboardResources` and `HostResources`.
+/// The types of a widget's files: each half's tree as `KeyboardResources` and `HostResources`.
 pub fn resource_definitions(keyboard: &ResourceTree, host: &ResourceTree) -> String {
     format!(
-        "-- Generated from assets/ on every check; rewritten each time, so don't edit it.\n{}{}",
+        "{}{}",
         keyboard.definition("KeyboardResources"),
         host.definition("HostResources")
     )

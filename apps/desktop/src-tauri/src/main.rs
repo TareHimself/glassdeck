@@ -23,6 +23,7 @@ use layout_preview::{LayoutPreview, LayoutUpdate, PlacedSource};
 use videos::{Conversions, VideoBackground, VideoCut, VideoFacts, VideoUpdate};
 use glassdeck_api::{PushedPackage, Status, Streams, Theme, ThemeApplied, ThemePush};
 use glassdeck_slang::compile::{Compilers, MurrineBuild, build_board};
+use glassdeck_slang::types::{MessageTypes, message_problems};
 use glassdeck_package::{Board, Deck, PackageType};
 use glassdeckd::{Glassdeckd, GlassdeckdError, GlassdeckdUpdate};
 use library::{Dims, LibraryError, NewWidget, SourceFile, SourceEdit, WidgetSource, WidgetSummary};
@@ -429,8 +430,16 @@ async fn save_canvas(stills: State<'_, stills::Stills>, id: String, edit: Source
 /// Compiles the canvas as saved and type-checks its scripts.
 #[tauri::command]
 #[specta::specta]
-async fn check_canvas(id: String) -> Result<CanvasCheck, LibraryError> {
-    in_library(move |root| backgrounds::check_canvas(root, &id, &native_libraries()?)).await
+async fn check_canvas(known: State<'_, lsp::PackageTypes>, id: String) -> Result<CanvasCheck, LibraryError> {
+    let (id, check, types) = in_library(move |root| {
+        let (check, types) = backgrounds::check_canvas(root, &id, &native_libraries()?)?;
+        Ok((library::package_folder(root, &id)?.0, check, types))
+    })
+    .await?;
+    if let Some(types) = types {
+        known.set(id, types);
+    }
+    Ok(check)
 }
 
 /// Compiles canvas `id`'s unsaved files (`None` for one not in the library yet) and starts drawing them;
@@ -506,17 +515,14 @@ fn panel_layout() -> PanelLayout {
 /// Starts the language server an editor tab needs, working in the package's library folder.
 #[tauri::command]
 #[specta::specta]
-async fn lsp_start(sessions: State<'_, lsp::Sessions>, server: lsp::LspServer, id: String) -> Result<lsp::LspStarted, lsp::LspError> {
+async fn lsp_start(sessions: State<'_, lsp::Sessions>, types: State<'_, lsp::PackageTypes>, server: lsp::LspServer, id: String) -> Result<lsp::LspStarted, lsp::LspError> {
     let (id, folder) = in_library(move |root| library::package_folder(root, &id)).await.map_err(|error| lsp::LspError::Library { error })?;
     let native = native_libraries().map_err(|error| lsp::LspError::Library { error })?;
-    // One for every package
-    let slang_api = local_data().map(|data| data.join("slang")).map_err(|error| lsp::LspError::Library { error })?;
-    if server == lsp::LspServer::Slang {
-        // Before slangd starts, whether or not the shader compiles, as an old API can be why it doesn't
-        glassdeck_slang::pack::write_slang_api(&slang_api).map_err(|e| lsp::LspError::Io { reason: format!("{e:#}") })?;
-    }
-    let session = sessions.start(&lsp::launch(server, id.package_type(), &folder, &native)?)?;
-    Ok(lsp::LspStarted { session, root: lsp::file_uri(&folder), settings: lsp::settings(server, &slang_api) })
+    let types = types.current(&id, &folder).map_err(|e| lsp::LspError::Io { reason: format!("{e:#}") })?;
+    let launch = lsp::launch(server, &types, &folder, &native, &lsp::temporary_root())?;
+    let settings = launch.settings.clone();
+    let session = sessions.start(launch)?;
+    Ok(lsp::LspStarted { session, root: lsp::file_uri(&folder), settings })
 }
 
 /// Sends one JSON-RPC message to a running language server.
@@ -577,7 +583,8 @@ async fn reveal_package(id: String) -> Result<(), LibraryError> {
 #[specta::specta]
 async fn read_widget(id: String) -> Result<WidgetSource, LibraryError> {
     in_library(move |root| {
-        resources::forget_deleted(&library::widget_folder(root, &id)?)?;
+        library::widget_folder(root, &id)?;
+        resources::forget_deleted(&library::deleted_folder(root, &id))?;
         library::read_widget(root, &id)
     })
     .await
@@ -651,14 +658,14 @@ async fn move_resource(id: String, from_half: resources::Half, from: String, to_
 #[tauri::command]
 #[specta::specta]
 async fn delete_resource(id: String, half: resources::Half, path: String) -> Result<resources::DeletedResource, LibraryError> {
-    in_widget(id, move |folder| resources::delete(folder, half, &path)).await
+    in_library(move |root| resources::delete(&library::widget_folder(root, &id)?, &library::deleted_folder(root, &id), half, &path)).await
 }
 
 /// Undoes a delete.
 #[tauri::command]
 #[specta::specta]
 async fn restore_resource(id: String, token: String) -> Result<resources::ResourceList, LibraryError> {
-    in_widget(id, move |folder| resources::restore(folder, &token)).await
+    in_library(move |root| resources::restore(&library::widget_folder(root, &id)?, &library::deleted_folder(root, &id), &token)).await
 }
 
 fn joined(parent: &str, name: &str) -> String {
@@ -701,19 +708,16 @@ pub struct MessageProblem {
     pub message: String,
 }
 
-/// Writes the package's message types from `messages` as the editor has it, so its language servers type
-/// the scripts' messages before a save; its problems. `host_blank`: the editor's `host.luau` is blank, so
-/// the keyboard half hears the built-in `options`.
+/// Types the package's messages from `messages` as the editor has it, so its language servers know them
+/// before a save; its problems. `host_blank`: the editor's `host.luau` is blank, so the keyboard half
+/// hears the built-in `options`.
 #[tauri::command]
 #[specta::specta]
-async fn refresh_message_types(id: String, messages: String, host_blank: bool) -> Result<Vec<MessageProblem>, LibraryError> {
-    in_library(move |root| {
-        let (_, folder) = library::package_folder(root, &id)?;
-        let source = Some(messages.as_str()).filter(|s| !glassdeck_package::is_blank_script(s));
-        let problems = glassdeck_slang::pack::write_message_types(&folder, source, host_blank).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })?;
-        Ok(problems.into_iter().map(|p| MessageProblem { line: p.line, column: p.column, message: p.message }).collect())
-    })
-    .await
+async fn refresh_message_types(known: State<'_, lsp::PackageTypes>, id: String, messages: String, host_blank: bool) -> Result<Vec<MessageProblem>, LibraryError> {
+    let (id, folder) = in_library(move |root| library::package_folder(root, &id)).await?;
+    let source = Some(messages.as_str()).filter(|s| !glassdeck_package::is_blank_script(s));
+    known.set_messages(id, &folder, MessageTypes::of(source, host_blank)).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })?;
+    Ok(message_problems(source).into_iter().map(|p| MessageProblem { line: p.line, column: p.column, message: p.message }).collect())
 }
 
 /// A Luau script formatted the repo's way, for the editors to save.
@@ -726,15 +730,17 @@ fn format_luau(text: String) -> Result<String, format::FormatError> {
 /// Type-checks the widget's `options.luau` and `host.luau` as saved, skipping blank ones.
 #[tauri::command]
 #[specta::specta]
-async fn check_widget(id: String) -> Result<WidgetCheck, LibraryError> {
-    in_library(move |root| {
+async fn check_widget(known: State<'_, lsp::PackageTypes>, id: String) -> Result<WidgetCheck, LibraryError> {
+    let (id, checked) = in_library(move |root| {
         let folder = library::widget_folder(root, &id)?;
         let unavailable = |reason: String| LibraryError::CheckerUnavailable { reason };
         let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?).map_err(|e| unavailable(format!("{e:#}")))?;
-        let check = glassdeck_slang::pack::widget_problems(&luau, &folder).map_err(|e| unavailable(format!("{e:#}")))?;
-        Ok(WidgetCheck { problems: check.problems, checked: check.checked.len() as u32 })
+        let checked = glassdeck_slang::pack::widget_problems(&luau, &folder).map_err(|e| unavailable(format!("{e:#}")))?;
+        Ok((library::package_folder(root, &id)?.0, checked))
     })
-    .await
+    .await?;
+    known.set(id, checked.types);
+    Ok(WidgetCheck { problems: checked.check.problems, checked: checked.check.checked.len() as u32 })
 }
 
 #[tauri::command]
@@ -974,6 +980,10 @@ fn main() {
                     }
                 }
             }
+            if let Err(e) = lsp::clear_temporary(&lsp::temporary_root()) {
+                eprintln!("deleting the language servers' old files: {e}");
+            }
+            app.manage(lsp::PackageTypes::default());
             let lsp_events = app.handle().clone();
             app.manage(lsp::Sessions::new(move |output| {
                 let emitted = match output {
@@ -990,8 +1000,13 @@ fn main() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("running the Glassdeck app");
+        .build(tauri::generate_context!())
+        .expect("running the Glassdeck app")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<lsp::Sessions>().stop_all();
+            }
+        });
 }
 
 #[cfg(test)]
