@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use glassdeck_package::{PackageType, Preview};
+use glassdeck_paths::DataFolder;
 use glassdeck_slang::Slang;
 use serde::Serialize;
 use specta::Type;
@@ -57,9 +58,9 @@ pub fn still_at(path: &Path) -> Option<Still> {
     Some(Still { path: path.to_string_lossy().into_owned(), stamp })
 }
 
-/// The cache folder, beside the library; the app allows the webview to read it.
+/// Where stills are cached; the app allows the webview to read it.
 pub fn thumbnails(root: &Path) -> PathBuf {
-    root.parent().unwrap_or(root).join(THUMBNAILS)
+    DataFolder::around(root).cache().join(THUMBNAILS)
 }
 
 /// A library folder's root and package id: packages live at `<root>/<id>`.
@@ -336,7 +337,7 @@ mod tests {
         assert_eq!(&png[1..4], b"PNG");
         let first = store(&root, id, Some(&folder), WIDGET_STILL, &png).unwrap();
         assert_eq!(still_of(&folder), Some(first.clone()));
-        assert!(Path::new(&first.path).starts_with(base.join(THUMBNAILS)), "kept beside the library, not in the package");
+        assert!(Path::new(&first.path).starts_with(base.join("cache").join(THUMBNAILS)), "kept in the cache, not in the package");
 
         assert_eq!(shown(&folder, first.stamp).unwrap(), Preview::Png(png.clone()));
         assert!(shown(&folder, first.stamp + 1).is_err(), "only the one that was shown");

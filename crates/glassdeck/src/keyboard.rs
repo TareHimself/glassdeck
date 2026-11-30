@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::Subcommand;
-use glassdeck_setup::Note;
+use glassdeck_setup::{Note, Notes};
 use glassdeck_setup::bridge::{
     self, Bridge, MURRINE_TEST_REPORT, OnKeyboard, PROBE_REPORT, Package, Pickup, Report, Reported, SCREENSHOT,
 };
@@ -24,7 +24,7 @@ pub enum KeyboardCommand {
     /// The bridge, display and OS versions, and free space, from the stock bridge, whether the keyboard has its own backup, and Glassdeck's build
     Versions,
     /// Update Glassdeck, and wait until the new build has been up for a minute. Both builds are saved,
-    /// so `rollback` can go back
+    /// so `rollback` can go back, and older ones are deleted
     Update {
         #[arg(long, default_value = BOOTSTRAP_PACKAGE)]
         package: PathBuf,
@@ -40,12 +40,7 @@ pub enum KeyboardCommand {
         installing: Installing,
     },
     /// Save a glassdeck-bootstrap package, such as one built on another PC, so it's there to go back to
-    Save {
-        package: PathBuf,
-        /// Where packages are saved, instead of .glassdeck-keyboard-packages in your home folder
-        #[arg(long)]
-        folder: Option<PathBuf>,
-    },
+    Save { package: PathBuf },
     /// Install an .ipk: it goes to /home/root, where the keyboard installs it as root
     Install { ipk: PathBuf },
     /// The end of Glassdeck's logs on the keyboard: the bootstrap's install, the launcher, the receiver, GPU driver failures
@@ -94,14 +89,14 @@ pub struct Installing {
     /// Install even if the Link, formats or API are different. It lists what else has to change first
     #[arg(long)]
     version_changes: bool,
-    /// Where packages are saved, instead of .glassdeck-keyboard-packages in your home folder. Use the same
-    /// one each time
-    #[arg(long)]
-    folder: Option<PathBuf>,
 }
 
-fn store(folder: Option<PathBuf>) -> Result<Store> {
-    Ok(Store::new(folder.map_or_else(Store::default_folder, Ok)?))
+/// An update's notes already say what each stage is doing.
+fn only_notes(notes: Notes) -> impl FnMut(update::Event) {
+    |event| match event {
+        update::Event::Stage(_) => {}
+        update::Event::Note(note) => notes(note),
+    }
 }
 
 pub fn run(command: KeyboardCommand) -> Result<()> {
@@ -122,15 +117,17 @@ pub fn run(command: KeyboardCommand) -> Result<()> {
         KeyboardCommand::Update { package, no_rollback, installing } => {
             let package = Update::read(&package)?;
             let allow = Allow { no_rollback, version_changes: installing.version_changes };
-            update::update(&mut UsbKeyboard::default(), &store(installing.folder)?, &package, allow, Waits::default(), notes)?;
+            let updated = update::update(&mut UsbKeyboard::default(), &Store::shared()?, &package, allow, Waits::default(), &mut only_notes(notes));
+            updated.map_err(|failure| failure.why)?;
         }
         KeyboardCommand::Rollback { installing } => {
             let allow = Allow { no_rollback: false, version_changes: installing.version_changes };
-            update::rollback(&mut UsbKeyboard::default(), &store(installing.folder)?, allow, Waits::default(), notes)?;
+            let went_back = update::rollback(&mut UsbKeyboard::default(), &Store::shared()?, allow, Waits::default(), &mut only_notes(notes));
+            went_back.map_err(|failure| failure.why)?;
         }
-        KeyboardCommand::Save { package, folder } => {
+        KeyboardCommand::Save { package } => {
             let package = Update::read(&package)?;
-            println!("build {} is saved as {}", package.build(), store(folder)?.save(&package)?.display());
+            println!("build {} is saved as {}", package.build(), Store::shared()?.save(&package)?.display());
         }
         KeyboardCommand::Logs { lines } => {
             for log in bridge::logs(&mut Bridge::open()?, lines)? {

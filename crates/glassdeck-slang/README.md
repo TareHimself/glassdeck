@@ -30,7 +30,7 @@ Each compiler is a `CanvasCompiler`, with a `NAME` and a `CODE_VERSION`:
 - **`ArmCompiler`** does step 4.
 - **`MurrineCompiler`** makes each function's SPIR-V (`murrine`). Then `shaderc` runs `glassdeck-shaderc`, with a 10-second limit for each function, and checks that the driver can run the result.
 
-`Compilers` keeps the last 256 pieces of code in `%LOCALAPPDATA%\Glassdeck\code`, named by compiler, code version, and the SHA-256 of the shader and whether there's a `keyboard.luau`. If all of those match, the code isn't compiled again. Each file starts with its own hash, so a damaged one is compiled again, and failures aren't kept. It's safe to delete the folder.
+`Compilers` keeps the last 256 pieces of code in `%APPDATA%\Glassdeck\cache\code`, named by compiler, code version, and the SHA-256 of the shader and whether there's a `keyboard.luau`. If all of those match, the code isn't compiled again. Each file starts with its own hash, so a damaged one is compiled again, and failures aren't kept. It's safe to delete the folder.
 
 **Raise a compiler's `CODE_VERSION` whenever its code changes**, such as after changing Slang, `glassdeck.slang`, the glue, `essl`, or for Murrine, `glassdeck-shaderc` or its options. Otherwise canvases keep their old code. `testdata/code-versions.txt` has each version and a hash of what it makes from two test canvases. After such a change, run this, as the normal tests don't have the native libraries:
 

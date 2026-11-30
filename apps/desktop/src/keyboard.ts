@@ -71,7 +71,9 @@ export function describeKeyboardError(error: KeyboardError | string): string {
   if (typeof error === "string") return error;
   switch (error.kind) {
     case "busy":
-      return "A backup is already running";
+      return "The keyboard is already being backed up or updated";
+    case "in_use":
+      return "Another Glassdeck command is using the keyboard";
     case "unavailable":
     case "failed":
       return error.reason;
@@ -79,13 +81,6 @@ export function describeKeyboardError(error: KeyboardError | string): string {
 }
 
 const FOLDER_KEY = "glassdeck.backupsFolder";
-/** Backups used to default to Documents; that default now moves to the app's own data. */
-const OLD_DEFAULT = /\\Documents\\Glassdeck\\Keyboard backups\\?$/i;
-
-/** The folder the user chose, unless it's only the old default. */
-export function chosenFolder(saved: string | null): string | null {
-  return saved && !OLD_DEFAULT.test(saved) ? saved : null;
-}
 
 type Store = {
   /** null until the first look. */
@@ -132,8 +127,7 @@ export async function followKeyboard(): Promise<() => void> {
       void refreshKeyboard();
     }
   });
-  const saved = chosenFolder(localStorage.getItem(FOLDER_KEY));
-  if (saved === null) localStorage.removeItem(FOLDER_KEY);
+  const saved = localStorage.getItem(FOLDER_KEY);
   const folder = saved ?? (await commands.defaultBackupsFolder().then((r) => (r.status === "ok" ? r.data : null)));
   useKeyboard.setState({ folder });
   void refreshBackups();

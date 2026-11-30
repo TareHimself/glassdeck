@@ -1,14 +1,12 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { commands, type BackgroundSummary, type BackupSummary, type Keyboard as KeyboardInfo } from "../bindings";
+import { useState, type ReactNode } from "react";
+import { commands, type BackupSummary, type Keyboard as KeyboardInfo, type UpdateChange } from "../bindings";
 import { Button } from "../components/Button";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { keyboardLabel, shownTheme, useGlassdeckd } from "../glassdeckd";
-import { BACKUP_ROWS, backedUp, describeKeyboardError, importBackup, mine, rowState, setFolder, transfer, useKeyboard, type Row, type RowState, type Run } from "../keyboard";
-import { BUILT_IN } from "../library";
+import { BACKUP_ROWS, backedUp, describeKeyboardError, importBackup, mine, rowState, setFolder, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
+import { checkAgain, sameChange, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardUpdate, useUpdating } from "../keyboardUpdate";
 import styles from "./Keyboard.module.css";
 
-const INSTALL_ROWS = ["Glassdeck on the key scanner", "Glassdeck on the keyboard's computer", "Restart the keyboard"];
 const ZADIG_URL = "https://zadig.akeo.ie";
 
 function StepIcon({ state }: { state: RowState }) {
@@ -44,16 +42,16 @@ function StepIcon({ state }: { state: RowState }) {
   }
 }
 
-function StepLine({ title, state, detail, amount, percent, children }: { title: string; state: RowState; detail: string; amount?: string; percent?: number; children?: ReactNode }) {
+function Step({ title, state, detail, amount, percent, children }: { title: string; state: RowState; detail: string; amount?: string; percent?: number; children?: ReactNode }) {
   return (
-    <li className={styles.step} data-active={state === "pending" ? undefined : true}>
+    <div className={styles.step}>
       <div className={styles.stepLine}>
         <span className={styles.icon} aria-hidden="true">
           <StepIcon state={state} />
         </span>
-        <div className={styles.stepText}>
-          <div className={styles.stepTitle}>{title}</div>
-          {detail && <div className={styles.stepDetail}>{detail}</div>}
+        <div className={styles.grow}>
+          <div className={styles.name}>{title}</div>
+          {detail && <div className={styles.detail}>{detail}</div>}
         </div>
         {amount && <span className={styles.amount}>{amount}</span>}
       </div>
@@ -63,11 +61,40 @@ function StepLine({ title, state, detail, amount, percent, children }: { title: 
         </div>
       )}
       {children}
-    </li>
+    </div>
   );
 }
 
-function rowDetail(row: Row, state: RowState, run: Run, keyboard: KeyboardInfo): string {
+/** A labelled group of rows. */
+function Group({ name, children, after }: { name: string; children: ReactNode; after?: ReactNode }) {
+  return (
+    <section aria-label={name} className={styles.section}>
+      <h2 className={styles.label}>{name}</h2>
+      <div className={styles.group}>{children}</div>
+      {after}
+    </section>
+  );
+}
+
+function Row({ name, detail, problem, light, children }: { name: string; detail?: ReactNode; problem?: boolean; light?: boolean; children?: ReactNode }) {
+  return (
+    <div className={styles.row}>
+      <div className={styles.grow}>
+        <div className={styles.name} data-light={light || undefined}>
+          {name}
+        </div>
+        {detail && (
+          <div role="status" className={styles.detail} data-problem={problem || undefined}>
+            {detail}
+          </div>
+        )}
+      </div>
+      {children && <div className={styles.actions}>{children}</div>}
+    </div>
+  );
+}
+
+function rowDetail(row: BackupStep, state: RowState, run: Run, keyboard: KeyboardInfo): string {
   switch (state) {
     case "done":
       return row.steps[0] === "scanner_found" ? `Flux firmware ${keyboard.firmware ?? ""}`.trim() : row.done;
@@ -82,14 +109,17 @@ function rowDetail(row: Row, state: RowState, run: Run, keyboard: KeyboardInfo):
   }
 }
 
-function BackupRow({ row, run, keyboard }: { row: Row; run: Run; keyboard: KeyboardInfo }) {
+/** What the backup is doing, or what stopped it. */
+function CurrentBackupStep({ run, keyboard }: { run: Run; keyboard: KeyboardInfo }) {
+  const row = BACKUP_ROWS.find((r) => ["running", "waiting", "failed"].includes(rowState(r, run)));
+  if (!row) return null;
   const state = rowState(row, run);
   const moving = state === "running" ? transfer(run.progress) : null;
   return (
-    <StepLine title={row.title} state={state} detail={rowDetail(row, state, run, keyboard)} amount={moving?.amount} percent={moving?.percent}>
+    <Step title={row.title} state={state} detail={rowDetail(row, state, run, keyboard)} amount={moving?.amount} percent={moving?.percent}>
       {state === "waiting" && (
         <div className={styles.needsYou}>
-          <div className={styles.needsYouTitle}>Windows needs a driver to read the key scanner's memory</div>
+          <div className={styles.name}>Windows needs a driver to read the key scanner's memory</div>
           <ol className={styles.todo}>
             <li>Open Zadig and turn on Options › List All Devices</li>
             <li>
@@ -97,7 +127,7 @@ function BackupRow({ row, run, keyboard }: { row: Row; run: Run; keyboard: Keybo
             </li>
             <li>Come back here</li>
           </ol>
-          <div className={styles.needsYouActions}>
+          <div className={styles.actions}>
             <button type="button" className={styles.retry} onClick={() => void startBackup()}>
               Try again
             </button>
@@ -107,7 +137,7 @@ function BackupRow({ row, run, keyboard }: { row: Row; run: Run; keyboard: Keybo
           </div>
         </div>
       )}
-    </StepLine>
+    </Step>
   );
 }
 
@@ -116,6 +146,91 @@ async function startBackup() {
   if (!folder) return;
   const started = await commands.backUpKeyboard(folder);
   if (started.status === "error") useKeyboard.setState(({ run }) => ({ run: { ...run, failed: describeKeyboardError(started.error) } }));
+}
+
+const GIB = 1024 ** 3;
+const MB = 1000 ** 2;
+
+function backupDate(backup: BackupSummary): string {
+  return new Date(backup.created * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+function backupTime(backup: BackupSummary): string {
+  return new Date(backup.created * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+function Details({ keyboard }: { keyboard: KeyboardInfo }) {
+  const { serial, firmware, computer } = keyboard;
+  const facts: [string, string][] = [];
+  if (serial) facts.push(["Serial", serial]);
+  facts.push(["Key scanner firmware", firmware ?? "Not answering"]);
+  if (computer) facts.push(["System", `Flux OS ${computer.os}`], ["Free space", `${(computer.free_bytes / GIB).toFixed(1)} GB`]);
+  return (
+    <Group name="Details">
+      <dl className={styles.facts}>
+        {facts.map(([name, value]) => (
+          <div key={name} className={styles.fact}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </Group>
+  );
+}
+
+/** This keyboard's backups: one row each, to show or export, and importing one made elsewhere. */
+function Backups({ children }: { children?: ReactNode }) {
+  const store = useKeyboard();
+  const backups = mine(store);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const bring = async (folder: boolean) => {
+    setImporting(true);
+    setProblem(await importBackup(folder));
+    setImporting(false);
+  };
+  const act = async (done: Promise<{ status: "ok" } | { status: "error"; error: Parameters<typeof describeKeyboardError>[0] }>) => {
+    const result = await done;
+    setProblem(result.status === "error" ? describeKeyboardError(result.error) : null);
+  };
+  return (
+    <Group
+      name="Backups"
+      after={
+        <>
+          {backups.length > 0 && <div className={styles.hint}>Keep a copy off this PC. The factory calibration can't be made again.</div>}
+          {store.backupsError && <Problem>{store.backupsError}</Problem>}
+          {problem && <Problem>{problem}</Problem>}
+        </>
+      }
+    >
+      {children}
+      {backups.map((b) => (
+        <Row
+          key={b.file}
+          light
+          name={`${backupDate(b)}, ${backupTime(b)}`}
+          detail={[`Flux firmware ${b.firmware}`, b.display && `display ${b.display}`, `${Math.round(b.bytes / MB)} MB`].filter(Boolean).join(", ")}
+        >
+          <Button className={styles.small} onClick={() => void act(commands.revealBackup(b.file))}>
+            Show in folder
+          </Button>
+          <Button className={styles.small} onClick={() => void act(commands.exportBackup(b.file))}>
+            Export
+          </Button>
+        </Row>
+      ))}
+      <Row light name="Import a backup">
+        <Button className={styles.small} disabled={importing} onClick={() => void bring(false)}>
+          Import zip
+        </Button>
+        <Button className={styles.small} disabled={importing} onClick={() => void bring(true)}>
+          Import folder
+        </Button>
+      </Row>
+    </Group>
+  );
 }
 
 function SetUp({ keyboard }: { keyboard: KeyboardInfo }) {
@@ -133,199 +248,134 @@ function SetUp({ keyboard }: { keyboard: KeyboardInfo }) {
   };
   return (
     <>
-      <section aria-label="Where backups go" className={styles.folder}>
-        <label htmlFor="backups-folder" className={styles.folderLabel}>
-          Save backups to
-        </label>
-        <input id="backups-folder" className={styles.folderPath} type="text" value={folder ?? ""} readOnly />
-        <Button className={styles.small} onClick={() => void change()} disabled={run.running}>
-          Change
-        </Button>
-      </section>
-
-      <section aria-label="Back up" className={styles.section}>
-        <div className={styles.sectionHead}>
-          <h2 className={styles.sectionTitle}>Back up</h2>
-          <Button variant={done ? "secondary" : "primary"} disabled={run.running || done || !folder} onClick={() => void startBackup()}>
-            {run.running ? "Backing up…" : done ? "Backed up" : "Back up"}
-          </Button>
-        </div>
-        <ol className={styles.steps}>
-          {BACKUP_ROWS.map((row) => (
-            <BackupRow key={row.title} row={row} run={run} keyboard={keyboard} />
-          ))}
-        </ol>
-        {run.failed && !run.current && <Problem>{run.failed}</Problem>}
-        <Backups />
-      </section>
-
-      <section aria-label="Install" className={styles.section} data-locked={done ? undefined : true}>
-        <div className={styles.sectionHead}>
-          <h2 className={styles.sectionTitle}>Install</h2>
-          <Button variant="primary" disabled={!done || run.running} onClick={() => void install()}>
+      <Group name="Software" after={installProblem && <Problem>{installProblem}</Problem>}>
+        <Row name="Glassdeck" detail={done ? "Ready to install" : "Back up first"}>
+          <Button variant="primary" className={styles.action} disabled={!done || run.running} onClick={() => void install()}>
             Install Glassdeck
           </Button>
-        </div>
-        {!done && <div className={styles.hint}>Back up first</div>}
-        <ol className={styles.steps}>
-          {INSTALL_ROWS.map((title) => (
-            <StepLine key={title} title={title} state="pending" detail="" />
-          ))}
-        </ol>
-        {installProblem && <Problem>{installProblem}</Problem>}
-      </section>
+        </Row>
+      </Group>
+      <Details keyboard={keyboard} />
+      <Backups>
+        <Row name="Back up this keyboard" detail={run.running || run.needsYou ? "Backing up…" : done ? "Backed up" : "None yet"}>
+          {!run.running && !run.needsYou && !done && (
+            <Button variant="primary" className={styles.action} disabled={!folder} onClick={() => void startBackup()}>
+              Back up
+            </Button>
+          )}
+        </Row>
+        {!done && <CurrentBackupStep run={run} keyboard={keyboard} />}
+        {run.failed && !run.current && <Problem>{run.failed}</Problem>}
+        <Row light name="Save backups to" detail={<span className={styles.path}>{folder}</span>}>
+          <Button className={styles.small} onClick={() => void change()} disabled={run.running}>
+            Change
+          </Button>
+        </Row>
+      </Backups>
     </>
   );
 }
 
-function Facts({ title, facts }: { title: string; facts: [string, string][] }) {
+/** Glassdeck on the keyboard, and updating it. */
+function Software({ keyboard }: { keyboard: KeyboardInfo }) {
+  const run = useKeyboardUpdate((s) => s.run);
+  const view = softwareView(keyboard.glassdeck, run);
+  const [confirming, setConfirming] = useState<UpdateChange | null>(null);
+  const change = view.action?.kind === "update" ? view.action.change : null;
+  const warnings = change ? updateWarnings(change) : [];
+  const asking = change !== null && confirming !== null && sameChange(change, confirming);
+  const start = (accepted: UpdateChange) => {
+    setConfirming(null);
+    void startUpdate(accepted);
+  };
   return (
-    <section aria-label={title} className={styles.card}>
-      <h2 className={styles.cardTitle}>{title}</h2>
-      <div className={styles.facts}>
-        {facts.map(([name, value]) => (
-          <div key={name} style={{ display: "contents" }}>
-            <span className={styles.factName}>{name}</span>
-            <span className={styles.factValue}>{value}</span>
-          </div>
-        ))}
-      </div>
-    </section>
+    <Group name="Software">
+      <Row name="Glassdeck" detail={view.status} problem={view.problem}>
+        {change && asking && (
+          <>
+            <Button className={styles.action} onClick={() => setConfirming(null)}>
+              Cancel
+            </Button>
+            <Button variant="primary" className={styles.action} onClick={() => start(change)}>
+              Update now
+            </Button>
+          </>
+        )}
+        {change && !asking && (
+          <Button variant="primary" className={styles.action} onClick={() => (warnings.length > 0 ? setConfirming(change) : start(change))}>
+            Update
+          </Button>
+        )}
+        {view.action?.kind === "update_off" && (
+          <Button className={styles.action} disabled>
+            Update
+          </Button>
+        )}
+        {view.action?.kind === "try_again" && (
+          <Button variant="primary" className={styles.action} onClick={() => void tryAgain()}>
+            Try again
+          </Button>
+        )}
+        {view.action?.kind === "check_again" && (
+          <Button variant="primary" className={styles.action} onClick={() => void checkAgain()}>
+            Check again
+          </Button>
+        )}
+      </Row>
+      {asking && (
+        <div className={styles.warnings}>
+          {warnings.map((warning) => (
+            <div key={warning}>{warning}</div>
+          ))}
+        </div>
+      )}
+      {view.step && <Step {...view.step} />}
+    </Group>
   );
 }
 
-const GIB = 1024 ** 3;
-
-function backupDate(backup: BackupSummary): string {
-  return new Date(backup.created * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-}
-
-function backupTime(backup: BackupSummary): string {
-  return new Date(backup.created * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-}
-
-const MB = 1000 ** 2;
-
-/** This keyboard's backups: one row each, to show or export, and importing one made elsewhere. */
-function Backups() {
-  const store = useKeyboard();
-  const backups = mine(store);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [importing, setImporting] = useState(false);
-  const bring = async (folder: boolean) => {
-    setImporting(true);
-    setProblem(await importBackup(folder));
-    setImporting(false);
-  };
-  const act = async (done: Promise<{ status: "ok" } | { status: "error"; error: Parameters<typeof describeKeyboardError>[0] }>) => {
-    const result = await done;
-    setProblem(result.status === "error" ? describeKeyboardError(result.error) : null);
-  };
-  return (
-    <div className={styles.backups}>
-      <div className={styles.cardHead}>
-        <h2 className={styles.cardTitle}>Backups</h2>
-        <div className={styles.backupActions}>
-          <Button className={styles.small} disabled={importing} onClick={() => void bring(false)}>
-            Import zip
-          </Button>
-          <Button className={styles.small} disabled={importing} onClick={() => void bring(true)}>
-            Import folder
-          </Button>
-        </div>
-      </div>
-      {backups.length === 0 && !store.backupsError && <div className={styles.hint}>None yet</div>}
-      {backups.map((b) => (
-        <div key={b.file} className={styles.backup}>
-          <span className={styles.backupWhen}>
-            {backupDate(b)}, {backupTime(b)}
-          </span>
-          <span className={styles.backupWhat}>{[`Flux firmware ${b.firmware}`, b.display && `display ${b.display}`, `${Math.round(b.bytes / MB)} MB`].filter(Boolean).join(", ")}</span>
-          <div className={styles.backupActions}>
-            <Button className={styles.small} onClick={() => void act(commands.revealBackup(b.file))}>
-              Show in folder
-            </Button>
-            <Button className={styles.small} onClick={() => void act(commands.exportBackup(b.file))}>
-              Export
-            </Button>
-          </div>
-        </div>
-      ))}
-      {backups.length > 0 && <div className={styles.hint}>Keep a copy off this PC. The factory calibration can't be made again.</div>}
-      {store.backupsError && <Problem>{store.backupsError}</Problem>}
-      {problem && <Problem>{problem}</Problem>}
-    </div>
-  );
-}
-
-function Installed({ keyboard }: { keyboard: KeyboardInfo }) {
-  const store = useKeyboard();
-  const connection = useGlassdeckd((s) => s.connection);
-  const theme = useGlassdeckd(shownTheme);
-  const [backgrounds, setBackgrounds] = useState<BackgroundSummary[]>([BUILT_IN]);
-  useEffect(() => {
-    void commands.listBackgrounds().then((r) => r.status === "ok" && setBackgrounds([BUILT_IN, ...r.data.backgrounds]));
-  }, []);
+function Restore() {
+  const newest = mine(useKeyboard())[0];
+  const updating = useUpdating();
   const [confirming, setConfirming] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const newest = mine(store)[0];
-  const computer = keyboard.computer;
-  const background = theme ? (backgrounds.find((b) => b.id === theme.background.package)?.title ?? null) : null;
-  const linkFacts: [string, string][] = [["Connection", connection.state === "connected" ? keyboardLabel(connection.status.link.connection) : "No glassdeckd"]];
-  if (background) linkFacts.push(["Background", background]);
-  if (theme) linkFacts.push(["Widgets", String(theme.widgets?.length ?? 0)]);
   const restore = async (backup: BackupSummary) => {
     setConfirming(false);
     const result = await commands.restoreFluxSoftware(backup.file);
     setProblem(result.status === "error" ? describeKeyboardError(result.error) : null);
   };
   return (
-    <>
-      <div className={styles.cards}>
-        <Facts title="Key scanner" facts={[["Firmware", keyboard.firmware ?? "Not answering"]]} />
-        {computer && (
-          <Facts
-            title="Keyboard's computer"
-            facts={[
-              ["System", `Flux OS ${computer.os}`],
-              ["Free space", `${(computer.free_bytes / GIB).toFixed(1)} GB`],
-            ]}
-          />
-        )}
-        <Facts title="Link" facts={linkFacts} />
-      </div>
-
-      <section aria-label="Backups" className={styles.card}>
-        <Backups />
-      </section>
-
-      <section aria-label="Restore Flux software" className={styles.card}>
-        <div className={styles.restoreHead}>
-          <div className={styles.restoreText}>
-            <h2 className={styles.restoreTitle}>Restore Flux software</h2>
-            <div className={styles.hint}>{newest ? `From the backup of ${backupDate(newest)}` : "Back up first"}</div>
-          </div>
-          {!newest ? (
-            <button type="button" className={styles.danger} disabled aria-disabled="true">
-              Restore
-            </button>
-          ) : confirming ? (
+    <section aria-label="Restore Flux software" className={styles.section}>
+      <div className={styles.group}>
+        <Row name="Restore Flux software" detail={newest ? `From the backup of ${backupDate(newest)}` : "Back up first"}>
+          {newest && confirming && !updating ? (
             <>
-              <button type="button" className={styles.cancel} onClick={() => setConfirming(false)}>
+              <Button className={styles.action} onClick={() => setConfirming(false)}>
                 Cancel
-              </button>
+              </Button>
               <button type="button" className={styles.dangerNow} onClick={() => void restore(newest)}>
                 Restore now
               </button>
             </>
           ) : (
-            <button type="button" className={styles.danger} onClick={() => setConfirming(true)}>
+            <button type="button" className={styles.danger} disabled={!newest || updating} onClick={() => setConfirming(true)}>
               Restore
             </button>
           )}
-        </div>
-        {problem && <Problem>{problem}</Problem>}
-      </section>
+        </Row>
+      </div>
+      {problem && <Problem>{problem}</Problem>}
+    </section>
+  );
+}
+
+function Installed({ keyboard }: { keyboard: KeyboardInfo }) {
+  return (
+    <>
+      <Software keyboard={keyboard} />
+      <Details keyboard={keyboard} />
+      <Backups />
+      <Restore />
     </>
   );
 }
@@ -335,7 +385,7 @@ export function Keyboard() {
   const lookError = useKeyboard((s) => s.lookError);
   return (
     <div className={styles.page}>
-      <PageHeader title="Keyboard" id={keyboard?.serial ? `Serial ${keyboard.serial}` : undefined} />
+      <PageHeader title="Keyboard" />
       {keyboard === null || keyboard.software === "absent" ? (
         <div className={styles.hint}>{keyboard === null ? (lookError ?? "Looking for the keyboard…") : "No keyboard found. Plug it into this PC."}</div>
       ) : keyboard.software === "unknown" ? (

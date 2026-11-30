@@ -16,11 +16,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use glassdeck_api::{
-    API_FORMAT_VERSION, ApiFile, ErrorCode, Event, LinkStatus, ShowState, Status, StreamEntry, StreamMode, Streams, Theme,
+    API_FORMAT_VERSION, ApiFile, ErrorCode, Event, HostVersions, LinkStatus, ShowState, Status, StreamEntry, StreamMode, Streams, Theme,
     ThemeApplied, ThemePush,
 };
 use glassdeck_capture::monitors;
 use glassdeck_proto::{FileTarget, LARGE_FILE_BYTES};
+use glassdeck_package::keyboard_build::Versions;
 use tokio::sync::broadcast;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
@@ -129,6 +130,7 @@ impl Api {
 
     fn status(&self) -> Status {
         Status {
+            versions: host_versions(),
             link: LinkStatus { keyboard: self.keyboard.to_string(), connection: self.uplink.link() },
             stream: self.runner.status(),
             theme_problem: self.theme_problem.lock().expect("theme problem poisoned").clone(),
@@ -438,6 +440,11 @@ async fn blocking<T: Send + 'static>(api: Arc<Api>, work: impl FnOnce(&Api) -> R
         Ok(result) => Ok(Json(result?)),
         Err(e) => Err(anyhow!("the request's handler panicked: {e}").into()),
     }
+}
+
+fn host_versions() -> HostVersions {
+    let Versions { link, board, canvas, murrine, api } = Versions::CURRENT;
+    HostVersions { link, board, canvas, murrine, api: api.to_string() }
 }
 
 async fn status(State(api): State<Arc<Api>>) -> Reply<Status> {

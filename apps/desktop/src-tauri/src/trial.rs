@@ -17,6 +17,7 @@ use glassdeck_luau::options::read_values;
 use glassdeck_luau::placement::{PlacedWidget, Placement};
 use glassdeck_luau::{LiveName, PackageResources, Print, is_crash};
 use glassdeck_package::{API, BlockList, Blocked, Deck, DeckManifest, PackageType, Unpromised, pack_folder, unpromised};
+use glassdeck_paths::DataFolder;
 use glassdeck_slang::Slang;
 use glassdeck_widget::{Drawing, Drawn, Installed, Instance, LiveCache};
 use serde::Serialize;
@@ -86,9 +87,9 @@ impl Drop for Scratch {
     }
 }
 
-/// The crashes the app has found, beside the library.
+/// The crashes the app has found.
 fn list_file(root: &Path) -> PathBuf {
-    root.parent().unwrap_or(root).join("blocked.json")
+    DataFolder::around(root).app().join("blocked.json")
 }
 
 /// Videos and pictures have no scripts or shaders, so there's nothing to try. They're also large to pack.

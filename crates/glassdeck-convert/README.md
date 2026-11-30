@@ -13,7 +13,7 @@ Turns a video file or a web page folder into a background `.deck`. Host only, Wi
 | `preview_image(file)` | A picture as a `Preview`, drawn again without its hidden details |
 | `video_format(file)` | A finished video's format, for `manifest.json` |
 | `EncodeSettings` | Re-encode bitrate |
-| `cache_dir()` | `%LOCALAPPDATA%\Glassdeck\cache`, where streaming a wallpaper keeps the background it builds on first use |
+| `cache_dir()` | `%APPDATA%\Glassdeck\cache\wallpapers`, where streaming a wallpaper keeps the background it builds on first use |
 | `video::{probe, copy_picture, transcode, cover}` | Media Foundation probe, copy and re-encode. `cover` crops to fill the panel |
 | `web_media::{probe, plan, convert}` | Media inside web pages |
 

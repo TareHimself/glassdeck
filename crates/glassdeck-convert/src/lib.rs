@@ -24,10 +24,9 @@ pub struct Details {
     pub preview: Option<Preview>,
 }
 
-/// Where streaming a wallpaper keeps the background it builds on first use: `%LOCALAPPDATA%\Glassdeck\cache`.
+/// Where streaming a wallpaper keeps the background it builds on first use: `cache\wallpapers` in Glassdeck's folder.
 pub fn cache_dir() -> Result<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?;
-    Ok(PathBuf::from(local).join("Glassdeck").join("cache"))
+    Ok(glassdeck_paths::DataFolder::find()?.cache().join("wallpapers"))
 }
 
 /// A picture as a package's preview. It's drawn again from its pixels, so hidden details such as where

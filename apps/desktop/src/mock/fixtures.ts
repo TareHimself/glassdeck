@@ -20,6 +20,7 @@ export const THEME: Theme = {
 };
 
 export const STATUS: Status = {
+  versions: { link: 17, board: 1, canvas: 1, murrine: 3, api: "0.2.0" },
   link: { keyboard: "10.0.0.186:7878", connection: { state: "connected" } },
   stream: { state: "idle", playing: null, worker: null, streaming: false, last_ended: null },
   theme_problem: null,

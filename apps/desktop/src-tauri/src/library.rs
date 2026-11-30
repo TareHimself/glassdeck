@@ -6,6 +6,7 @@ use glassdeck_package::{
     API, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, PackageId, PackageType, Preview, QualifiedId, Resize, Size, Version,
     WidgetSize, new_manifest, read_script, write_details,
 };
+use glassdeck_paths::DataFolder;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use specta::Type;
@@ -86,8 +87,11 @@ pub(crate) fn io(context: String) -> impl FnOnce(std::io::Error) -> LibraryError
 
 /// Where the app keeps the packages it edits, one source folder per package id.
 pub fn root() -> Result<PathBuf, LibraryError> {
-    let roaming = std::env::var_os("APPDATA").ok_or(LibraryError::Io { reason: "APPDATA isn't set".into() })?;
-    Ok(PathBuf::from(roaming).join("Glassdeck").join("library"))
+    Ok(data()?.library())
+}
+
+pub fn data() -> Result<DataFolder, LibraryError> {
+    DataFolder::find().map_err(|e| LibraryError::Io { reason: e.to_string() })
 }
 
 /// The widget area's size, the one glassdeckd and the keyboard check layouts against.

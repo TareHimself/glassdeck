@@ -12,6 +12,7 @@ import { setDraft, sameTheme, useSeededDraft } from "../draft";
 import { nextPreviewRun } from "../previews";
 import { describeError, refreshStreams, shownTheme, themeProblem, useGlassdeckd } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
+import { useUpdating } from "../keyboardUpdate";
 import { BUILT_IN, useBuiltInBackground } from "../library";
 import { overlaps, type Box } from "../widgetArea";
 import { BackgroundOptionsDrawer, useBackgroundOptionsSource } from "./BackgroundOptionsDrawer";
@@ -119,6 +120,7 @@ function useLibrary() {
 export function Overview() {
   const connection = useGlassdeckd((s) => s.connection);
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
+  const updating = useUpdating();
   const shown = useGlassdeckd(shownTheme);
   const cantShow = useGlassdeckd(themeProblem);
   const draft = useSeededDraft();
@@ -223,7 +225,7 @@ export function Overview() {
                 </Button>
               </>
             ) : (
-              <Button variant={pending ? "primary" : "quiet"} className={pending ? undefined : styles.upToDate} disabled={!pending || applying} onClick={() => void apply()}>
+              <Button variant={pending ? "primary" : "quiet"} className={pending ? undefined : styles.upToDate} disabled={!pending || applying || updating} onClick={() => void apply()}>
                 {pending ? (applying ? "Applying…" : "Apply to keyboard") : "Keyboard up to date"}
               </Button>
             )}

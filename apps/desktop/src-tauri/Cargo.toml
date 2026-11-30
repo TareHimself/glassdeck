@@ -20,6 +20,7 @@ glassdeck-luau.workspace = true
 glassdeck-luau-check.workspace = true
 glassdeck-messages.workspace = true
 glassdeck-package.workspace = true
+glassdeck-paths.workspace = true
 glassdeck-proto.workspace = true
 glassdeck-setup.workspace = true
 glassdeck-slang.workspace = true
@@ -39,4 +40,5 @@ tauri-plugin-single-instance = "2.5.5"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 tokio = { version = "1", features = ["time"] }
 trash = "5.4.0"
+windows.workspace = true
 stylua = { version = "2", default-features = false, features = ["luau"] }

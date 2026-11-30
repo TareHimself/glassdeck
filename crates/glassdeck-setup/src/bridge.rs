@@ -19,7 +19,7 @@ use nusb::transfer::{Buffer, Bulk, In, Out};
 use sha2::{Digest, Sha256};
 
 use crate::usb_command::{self, Pipe};
-use crate::{Notes, said};
+use crate::{Note, Notes, said};
 
 const BRIDGE_VID: u16 = 0x3761;
 const BRIDGE_PID: u16 = 0x0104;
@@ -154,7 +154,11 @@ impl Pipe for Bridge {
 }
 
 fn acked(pipe: &mut impl Pipe, code: u8, payload: &[u8], what: &str) -> Result<Vec<u8>> {
-    match usb_command::request(pipe, code, payload)? {
+    accepted(usb_command::request(pipe, code, payload)?, what)
+}
+
+fn accepted(answer: (Reply, Vec<u8>), what: &str) -> Result<Vec<u8>> {
+    match answer {
         (Reply::Ack, data) => Ok(data),
         (Reply::Nak, _) => bail!("the bridge refused to {what}"),
     }
@@ -397,11 +401,15 @@ fn stalls_upload(payload: usize) -> bool {
     ((1 + payload.div_ceil(PACKET)) * PACKET).is_multiple_of(16 * 1024)
 }
 
-/// Uploads `package` to /home/root, where the keyboard installs it as root.
-pub(crate) fn upload(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> Result<()> {
+fn upload_payload(package: &Package) -> Vec<u8> {
     let mut payload = c_path(&format!("{HOME}/{}", package.name));
     payload.extend_from_slice(&package.bytes);
-    if stalls_upload(payload.len()) {
+    payload
+}
+
+/// Whether `package` can be uploaded, without changing anything.
+pub(crate) fn check_upload(pipe: &mut impl Pipe, package: &Package) -> Result<()> {
+    if stalls_upload(upload_payload(package).len()) {
         bail!(
             "{} is a size whose upload stalls the keyboard's bridge; rebuild it with device/build-ipk.py, which pads it",
             package.name
@@ -415,12 +423,17 @@ pub(crate) fn upload(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> R
             package.bytes.len()
         );
     }
-    acked(
-        pipe,
-        PUT_FILE,
-        &payload,
-        &format!("upload {}", package.name),
-    )?;
+    Ok(())
+}
+
+/// Uploads `package` to /home/root, where the keyboard installs it as root.
+pub(crate) fn upload(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> Result<()> {
+    check_upload(pipe, package)?;
+    let mib = |bytes: usize| bytes as f64 / (1024.0 * 1024.0);
+    let answer = usb_command::request_with(pipe, PUT_FILE, &upload_payload(package), &mut |sent, total| {
+        notes(Note::Progress(format!("uploading: {:.1} / {:.1} MiB", mib(sent), mib(total))));
+    })?;
+    accepted(answer, &format!("upload {}", package.name))?;
     said(
         notes,
         format!(
@@ -924,6 +937,32 @@ pub mod tests {
         let mut bridge = FakeBridge::default();
         assert!(install(&mut bridge, &package, &mut |_| {}).is_err());
         assert!(bridge.sent.is_empty());
+    }
+
+    #[test]
+    fn a_long_upload_is_sent_in_pieces_that_join_into_the_same_request() {
+        let mut bytes = ipk();
+        bytes.resize(2_500_000, 7);
+        let package = Package::new("big.ipk".into(), bytes).unwrap();
+        let mut bridge = FakeBridge::default();
+        bridge.answer(Reply::Ack, b"free:99999999");
+        bridge.answer(Reply::Ack, b"");
+        let mut progress = Vec::new();
+        upload(&mut bridge, &package, &mut |note| progress.extend(match note {
+            Note::Progress(text) => Some(text),
+            Note::Said(_) => None,
+        }))
+        .unwrap();
+
+        let (free_space, upload) = bridge.sent.split_at(2);
+        assert!(free_space[1].is_empty());
+        let (end, pieces) = upload.split_last().unwrap();
+        assert!(end.is_empty() && pieces.len() == 3 && pieces.iter().all(|piece| piece.len().is_multiple_of(PACKET)), "only the end is short");
+        let whole = pieces.concat();
+        let payload = upload_payload(&package);
+        assert_eq!(whole.len(), PACKET * (1 + payload.len().div_ceil(PACKET)));
+        assert_eq!(whole[PACKET..][..payload.len()], payload);
+        assert_eq!(progress, ["uploading: 1.0 / 2.4 MiB", "uploading: 2.0 / 2.4 MiB", "uploading: 2.4 / 2.4 MiB"]);
     }
 
     #[test]

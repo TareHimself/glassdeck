@@ -1,0 +1,158 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { GlassdeckOffer, UpdateChange, UpdateProgress, UpdateStage } from "../src/bindings";
+
+const CHANGE: UpdateChange = { from: "9bae0a09583e728d", to: "b1c7ccbf88df79ac", versions_change: false, apply_again: false, can_go_back: true };
+const OLDER_APP = "If you go back later, the app may not work with the keyboard until you update it again.";
+
+const software = (page: Page) => page.getByRole("region", { name: "Software", exact: true });
+const status = (page: Page) => software(page).getByRole("status");
+const button = (page: Page, name: string) => software(page).getByRole("button", { name, exact: true });
+const update = (change: Partial<UpdateChange> = {}): GlassdeckOffer => ({ state: "update", change: { ...CHANGE, ...change } });
+
+/** Opens the Keyboard page as it is with `offer`. */
+async function open(page: Page, offer: GlassdeckOffer) {
+  await page.clock.install();
+  await page.goto("/keyboard");
+  await expect(status(page)).toHaveText("Up to date");
+  await look(page, offer);
+}
+
+/** The keyboard changes, and the app looks at it again. */
+async function look(page: Page, offer: GlassdeckOffer) {
+  await page.evaluate((o) => window.glassdeckMock!.setOffer(o), offer);
+  await page.clock.runFor(10_000);
+}
+
+const send = (page: Page, progress: UpdateProgress, offer?: GlassdeckOffer) =>
+  page.evaluate(([p, o]) => window.glassdeckMock!.sendUpdate(p, o), [progress, offer] as const);
+const stage = (page: Page, at: UpdateStage) => send(page, { state: "stage", stage: at });
+const asked = (page: Page) => page.evaluate(() => window.glassdeckMock!.askedUpdates());
+
+test("an update with nothing to accept takes one click, and shows each step", async ({ page }) => {
+  await open(page, update());
+  await expect(status(page)).toHaveText("Update available");
+  await expect(page.getByRole("img", { name: "Update available" })).toBeVisible();
+  await button(page, "Update").click();
+  expect(await asked(page)).toEqual([CHANGE]);
+  await expect(status(page)).toHaveText("Updating…");
+  await expect(software(page).getByText("Check the keyboard")).toBeVisible();
+  await expect(software(page).getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("img", { name: "Update available" })).toHaveCount(0);
+
+  await stage(page, "uploading");
+  await send(page, { state: "sent", text: "uploading: 4.3 / 9.3 MiB" });
+  await expect(software(page).getByText("4.3 / 9.3 MiB")).toBeVisible();
+  await expect(software(page).getByRole("progressbar", { name: "Upload" })).toHaveAttribute("aria-valuenow", "46");
+  await stage(page, "starting");
+  await expect(software(page).getByText("Start the new version")).toBeVisible();
+  await expect(software(page).getByRole("progressbar")).toHaveCount(0);
+  await stage(page, "staying_up");
+  await expect(software(page).getByText("This takes a minute")).toBeVisible();
+  await send(page, { state: "finished" }, { state: "up_to_date" });
+  await expect(status(page)).toHaveText("Up to date");
+});
+
+for (const [name, change, warnings] of [
+  ["a version change", { versions_change: true }, [OLDER_APP]],
+  ["a board format change", { versions_change: true, apply_again: true }, ["Apply your layout again after the update.", OLDER_APP]],
+  ["no way back", { versions_change: true, can_go_back: false }, ["You can't go back after this update, because the current version isn't saved on this PC."]],
+] as const) {
+  test(`an update with ${name} has to be accepted`, async ({ page }) => {
+    await open(page, update(change));
+    await button(page, "Update").click();
+    for (const warning of warnings) await expect(software(page).getByText(warning)).toBeVisible();
+    await expect(software(page).getByText(OLDER_APP)).toHaveCount((warnings as readonly string[]).includes(OLDER_APP) ? 1 : 0);
+    await button(page, "Cancel").click();
+    await expect(software(page).getByText(warnings[0])).toHaveCount(0);
+    expect(await asked(page)).toEqual([]);
+    await button(page, "Update").click();
+    await button(page, "Update now").click();
+    expect(await asked(page)).toEqual([{ ...CHANGE, ...change }]);
+  });
+}
+
+test("what the user is accepting can't change while they decide", async ({ page }) => {
+  await open(page, update({ versions_change: true }));
+  await button(page, "Update").click();
+  await expect(button(page, "Update now")).toBeVisible();
+  await look(page, update({ versions_change: true, can_go_back: false }));
+  await expect(button(page, "Update now")).toHaveCount(0);
+  await expect(button(page, "Update")).toBeVisible();
+  expect(await asked(page)).toEqual([]);
+});
+
+test("an update that doesn't start says nothing changed, and only tries the same one again", async ({ page }) => {
+  await open(page, update());
+  await page.evaluate(() => window.glassdeckMock!.refuseUpdate({ kind: "in_use" }));
+  await button(page, "Update").click();
+  await expect(status(page)).toHaveText("The update didn't start. Nothing changed.");
+  await expect(software(page).getByText("Another Glassdeck command is using the keyboard")).toBeVisible();
+  await button(page, "Try again").click();
+  await expect(status(page)).toHaveText("Updating…");
+  expect(await asked(page)).toEqual([CHANGE, CHANGE]);
+
+  const other = update({ from: "34a4ec6227ad5ab9", can_go_back: false });
+  await send(page, { state: "failed", stage: "checking", nothing_changed: true, reason: "the keyboard has changed" }, other);
+  await expect(software(page).getByText("the keyboard has changed")).toBeVisible();
+  await button(page, "Try again").click();
+  await expect(status(page)).toHaveText("Update available");
+  expect(await asked(page)).toHaveLength(2);
+});
+
+test("an update that can't be confirmed is checked again, not installed again", async ({ page }) => {
+  await open(page, update());
+  await button(page, "Update").click();
+  await stage(page, "uploading");
+  await send(page, { state: "failed", stage: "uploading", nothing_changed: false, reason: "cut off" }, { state: "unfinished" });
+  await expect(status(page)).toHaveText("The update couldn't be confirmed. Check the keyboard's screen.");
+  await expect(software(page).getByText("The upload didn't finish")).toBeVisible();
+  await expect(software(page).getByText("Nothing changed")).toHaveCount(0);
+  await expect(software(page).getByRole("button")).toHaveText(["Check again"]);
+  await button(page, "Check again").click();
+  expect(await asked(page)).toEqual([CHANGE, "check again"]);
+  await expect(software(page).getByText("Start the new version")).toBeVisible();
+  await send(page, { state: "failed", stage: "staying_up", nothing_changed: false, reason: "it stopped" });
+  await expect(software(page).getByText("The new version hasn't stayed up")).toBeVisible();
+
+  await look(page, { state: "up_to_date" });
+  await expect(status(page)).toHaveText("Up to date");
+});
+
+test("an update the app was closed during can be checked when it's opened again", async ({ page }) => {
+  await open(page, { state: "unfinished" });
+  await expect(status(page)).toHaveText("The update couldn't be confirmed. Check the keyboard's screen.");
+  await button(page, "Check again").click();
+  expect(await asked(page)).toEqual(["check again"]);
+});
+
+test("the page says what else has to happen", async ({ page }) => {
+  await open(page, { state: "replug" });
+  await expect(software(page).getByText("Unplug the keyboard, then plug it back in")).toBeVisible();
+  for (const [offer, text] of [
+    [{ state: "app_is_older" }, "Update the Glassdeck app to match the keyboard"],
+    [{ state: "starting" }, "Starting…"],
+    [{ state: "unknown", reason: "the keyboard's package is missing" }, "the keyboard's package is missing"],
+  ] as [GlassdeckOffer, string][]) {
+    await look(page, offer);
+    await expect(status(page)).toHaveText(text);
+    await expect(software(page).getByRole("button")).toHaveCount(0);
+  }
+  await look(page, { state: "glassdeckd_first" });
+  await expect(status(page)).toHaveText("Update glassdeckd before the keyboard");
+  await expect(button(page, "Update")).toBeDisabled();
+});
+
+test("nothing can be applied or restored during an update", async ({ page }) => {
+  await open(page, update());
+  await page.getByRole("button", { name: "Import zip" }).click();
+  const restore = page.getByRole("button", { name: "Restore", exact: true });
+  await expect(restore).toBeEnabled();
+  await button(page, "Update").click();
+  await expect(restore).toBeDisabled();
+  await page.getByRole("link", { name: "Backgrounds" }).click();
+  await page.getByRole("link", { name: /Gradient|Aurora/ }).first().click();
+  const apply = page.getByRole("button", { name: "Apply to keyboard" });
+  await expect(apply).toBeDisabled();
+  await send(page, { state: "finished" }, { state: "up_to_date" });
+  await expect(apply).toBeEnabled();
+});

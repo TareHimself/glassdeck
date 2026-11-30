@@ -3,19 +3,23 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use glassdeck_api::KeyboardLink;
+use anyhow::Context as _;
+use glassdeck_api::{KeyboardLink, Status};
 use glassdeck_setup::bridge::{self, Bridge, Package};
 use glassdeck_setup::archive::Contents;
 use glassdeck_setup::backups::{self, BackedUp, Saved};
 use glassdeck_setup::setup::{Event, Packages, Step};
+use glassdeck_setup::turn::Turn;
 use glassdeck_setup::{Note, scanner};
 use serde::Serialize;
 use specta::Type;
 use tauri::AppHandle;
 use tauri_specta::Event as _;
+
+use crate::keyboard_update::{self, GlassdeckOffer};
 
 /// What the keyboard runs, as far as the host can tell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
@@ -66,27 +70,47 @@ pub struct Keyboard {
     pub serial: Option<String>,
     pub firmware: Option<String>,
     pub computer: Option<Computer>,
+    /// `None` if Glassdeck isn't on the keyboard, or its computer didn't answer.
+    pub glassdeck: Option<GlassdeckOffer>,
 }
 
 /// Asks both chips over USB. A chip that doesn't answer is left out rather than failing the rest.
-/// `link` is glassdeckd's, or `None` when glassdeckd couldn't be asked.
-pub fn look(link: Option<KeyboardLink>) -> Keyboard {
+/// `glassdeckd` is its status, or `None` when it couldn't be asked.
+pub fn look(running: &Running, glassdeckd: Option<&Status>) -> Result<Keyboard, KeyboardError> {
+    let _looking = running.looking.lock().unwrap_or_else(PoisonError::into_inner);
+    if running.is_running() {
+        return Err(KeyboardError::Busy);
+    }
+    let _turn = take_turn()?;
+    let link = glassdeckd.map(|status| status.link.connection);
     let identity = scanner::identify().ok();
-    let asked = Bridge::open().and_then(|mut b| Ok((bridge::versions(&mut b)?, bridge::glassdeck_installed(&mut b)?))).ok();
-    let installed = asked.as_ref().map(|(_, installed)| *installed);
-    let computer = asked.map(|(v, _)| Computer {
+    let asked = Bridge::open()
+        .and_then(|mut b| {
+            let (versions, installed) = (bridge::versions(&mut b)?, bridge::glassdeck_installed(&mut b)?);
+            let offer = installed.then(|| keyboard_update::look(&mut b, glassdeckd.map(|status| &status.versions)));
+            Ok((versions, installed, offer))
+        })
+        .ok();
+    let installed = asked.as_ref().map(|(_, installed, _)| *installed);
+    let (versions, glassdeck) = asked.map_or((None, None), |(versions, _, offer)| (Some(versions), offer));
+    let computer = versions.map(|v| Computer {
         bridge: v.bridge,
         display: v.display,
         os: v.os,
         free_bytes: v.free_bytes,
     });
     let firmware = identity.as_ref().map(|i| i.firmware.clone());
-    Keyboard {
+    Ok(Keyboard {
         software: software(firmware.as_deref(), installed, link),
         serial: identity.and_then(|i| i.usb_serial),
         firmware,
         computer,
-    }
+        glassdeck,
+    })
+}
+
+fn take_turn() -> Result<Turn, KeyboardError> {
+    Turn::try_take().map_err(failed)?.ok_or(KeyboardError::InUse)
 }
 
 /// Setup's steps as the frontend names them.
@@ -146,20 +170,59 @@ impl From<Event> for SetupUpdate {
 #[derive(Clone, Debug, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum KeyboardError {
-    /// A backup or restore is already running.
+    /// This app is already backing it up or updating it.
     Busy,
+    /// Another Glassdeck program is using it.
+    InUse,
     /// Not possible yet, and why.
     Unavailable { reason: String },
     Failed { reason: String },
 }
 
-/// Whether a backup is running; only one may talk to the keyboard at a time.
+/// Whether a backup or update is running; only one may talk to the keyboard at a time.
 #[derive(Clone, Default)]
-pub struct Running(Arc<AtomicBool>);
+pub struct Running {
+    busy: Arc<AtomicBool>,
+    /// Held while this app looks at the keyboard, which uses its turn. Starting anything waits for it.
+    looking: Arc<Mutex<()>>,
+}
 
 impl Running {
-    pub fn is_running(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+    fn is_running(&self) -> bool {
+        self.busy.load(Ordering::SeqCst)
+    }
+
+    /// Takes the keyboard for a backup or update, until what it returns is dropped. Waits for a look
+    /// to finish.
+    pub fn start(&self) -> Result<Using, KeyboardError> {
+        self.start_with(take_turn)
+    }
+
+    fn start_with(&self, take_turn: impl FnOnce() -> Result<Turn, KeyboardError>) -> Result<Using, KeyboardError> {
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return Err(KeyboardError::Busy);
+        }
+        let _looking = self.looking.lock().unwrap_or_else(PoisonError::into_inner);
+        match take_turn() {
+            Ok(turn) => Ok(Using { busy: Arc::clone(&self.busy), turn: Some(turn) }),
+            Err(e) => {
+                self.busy.store(false, Ordering::SeqCst);
+                Err(e)
+            }
+        }
+    }
+}
+
+pub struct Using {
+    busy: Arc<AtomicBool>,
+    turn: Option<Turn>,
+}
+
+impl Drop for Using {
+    fn drop(&mut self) {
+        // The turn goes first, so it's free for whatever starts next.
+        self.turn = None;
+        self.busy.store(false, Ordering::SeqCst);
     }
 }
 
@@ -173,18 +236,18 @@ pub fn default_backups() -> Result<PathBuf, KeyboardError> {
 
 /// The keyboard packages setup installs: `GLASSDECK_PACKAGES`, else `packages` next to this
 /// program, or in a dev build the workspace's `target/packages`.
-fn packages_dir() -> Result<PathBuf, KeyboardError> {
+pub fn packages_dir() -> anyhow::Result<PathBuf> {
     if let Some(dir) = std::env::var_os("GLASSDECK_PACKAGES") {
         return Ok(PathBuf::from(dir));
     }
-    let exe = std::env::current_exe().map_err(|e| KeyboardError::Failed { reason: format!("finding this program: {e}") })?;
-    let beside = exe.parent().ok_or(KeyboardError::Failed { reason: "this program has no folder".into() })?;
+    let exe = std::env::current_exe().context("finding this program")?;
+    let beside = exe.parent().context("this program has no folder")?;
     let dev = beside.join("..").join("packages");
     Ok(if dev.is_dir() { dev } else { beside.join("packages") })
 }
 
 fn read_packages() -> Result<Packages, KeyboardError> {
-    let dir = packages_dir()?;
+    let dir = packages_dir().map_err(failed)?;
     let read = |name: &str| {
         Package::read(&dir.join(name)).map_err(|e| KeyboardError::Unavailable { reason: format!("{name} isn't in {}: {e:#}", dir.display()) })
     };
@@ -195,15 +258,12 @@ fn read_packages() -> Result<Packages, KeyboardError> {
 /// [`SetupUpdate::Ended`].
 pub fn start_backup(app: AppHandle, running: Running, folder: PathBuf) -> Result<(), KeyboardError> {
     let packages = read_packages()?;
-    if running.0.swap(true, Ordering::SeqCst) {
-        return Err(KeyboardError::Busy);
-    }
+    let using = running.start()?;
     let emit = move |app: &AppHandle, update: SetupUpdate| {
         if let Err(e) = update.emit(app) {
             eprintln!("emitting a setup update: {e}");
         }
     };
-    let worker = running.clone();
     std::thread::Builder::new()
         .name("keyboard backup".into())
         .spawn(move || {
@@ -213,14 +273,11 @@ pub fn start_backup(app: AppHandle, running: Running, folder: PathBuf) -> Result
                 // The frontend has already been told, as a Failed update.
                 Err(e) => eprintln!("error: backing up the keyboard: {e:#}"),
             }
-            worker.0.store(false, Ordering::SeqCst);
+            drop(using);
             emit(&app, SetupUpdate::Ended);
         })
-        .map_err(|e| {
-            running.0.store(false, Ordering::SeqCst);
-            KeyboardError::Failed { reason: format!("starting the backup: {e}") }
-        })?;
-    Ok(())
+        .map(|_| ())
+        .map_err(|e| KeyboardError::Failed { reason: format!("starting the backup: {e}") })
 }
 
 /// One saved backup: a zip in the backups folder.
@@ -270,6 +327,17 @@ pub fn check_for_restore(backup: &Path) -> Result<Contents, KeyboardError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_thing_runs_and_a_failed_start_doesnt_leave_it_busy() {
+        let running = Running::default();
+        assert!(matches!(running.start_with(|| Err(KeyboardError::InUse)), Err(KeyboardError::InUse)));
+        assert!(!running.is_running());
+        running.busy.store(true, Ordering::SeqCst);
+        assert!(matches!(running.start_with(|| panic!("it doesn't take a turn")), Err(KeyboardError::Busy)));
+        drop(Using { busy: Arc::clone(&running.busy), turn: None });
+        assert!(!running.is_running());
+    }
 
     const STOCK: Option<&str> = Some("1.4.9.D");
 

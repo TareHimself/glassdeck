@@ -16,43 +16,49 @@ const section = (page: Page, name: string) => page.getByRole("region", { name, e
 test("on Flux software, the page offers a backup and keeps Install locked", async ({ page }) => {
   await withKeyboard(page, "flux");
   await page.goto("/keyboard");
-  await expect(page.getByRole("heading", { name: "Keyboard" })).toBeVisible();
-  await expect(page.getByText("Serial E6614103E7452D2F")).toBeVisible();
-  await expect(section(page, "Back up").getByRole("button", { name: "Back up" })).toBeEnabled();
-  await expect(section(page, "Install").getByRole("button", { name: "Install Glassdeck" })).toBeDisabled();
-  await expect(section(page, "Install").getByText("Back up first")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Keyboard", exact: true })).toBeVisible();
+  await expect(section(page, "Details").getByText("E6614103E7452D2F")).toBeVisible();
+  await expect(section(page, "Backups").getByRole("button", { name: "Back up" })).toBeEnabled();
+  await expect(section(page, "Software").getByRole("button", { name: "Install Glassdeck" })).toBeDisabled();
+  await expect(section(page, "Software").getByText("Back up first")).toBeVisible();
+  const order = await page.getByRole("region").evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")));
+  expect(order).toEqual(["Software", "Details", "Backups"]);
 });
 
 test("a keyboard whose computer doesn't answer isn't offered setup", async ({ page }) => {
   await withKeyboard(page, "unknown");
   await page.goto("/keyboard");
   await expect(page.getByText("The keyboard's computer isn't answering.")).toBeVisible();
-  await expect(section(page, "Install")).toBeHidden();
+  await expect(section(page, "Software")).toBeHidden();
   await expect(page.getByRole("img", { name: "Needs setup" })).toBeHidden();
 });
 
 test("a backup stops for the driver, then finishes and unlocks Install", async ({ page }) => {
   await withKeyboard(page, "flux");
   await page.goto("/keyboard");
-  const backUp = section(page, "Back up");
-  await backUp.getByRole("button", { name: "Back up" }).click();
-  await expect(page.getByText("Windows needs a driver to read the key scanner's memory")).toBeVisible();
-  await page.getByRole("button", { name: "Try again" }).click();
-  await expect(backUp.getByText("Flux firmware 1.4.9.D, display 1.4.19, 149 MB")).toBeVisible();
-  await expect(backUp.getByText("Keep a copy off this PC. The factory calibration can't be made again.")).toBeVisible();
-  await expect(backUp.getByText("Firmware, settings and factory calibration")).toBeVisible();
-  await expect(backUp.getByRole("button", { name: "Backed up" })).toBeDisabled();
-  const install = section(page, "Install");
-  await expect(install.getByRole("button", { name: "Install Glassdeck" })).toBeEnabled();
-  await install.getByRole("button", { name: "Install Glassdeck" }).click();
-  await expect(install.getByRole("alert")).toContainText("Installing isn't ready yet");
+  const backups = section(page, "Backups");
+  await backups.getByRole("button", { name: "Back up" }).click();
+  await expect(backups.getByText("Windows needs a driver to read the key scanner's memory")).toBeVisible();
+  await backups.getByRole("button", { name: "Try again" }).click();
+  await expect(backups.getByRole("progressbar", { name: "Back up the key scanner" })).toBeVisible();
+  await expect(backups.getByText("Flux firmware 1.4.9.D, display 1.4.19, 149 MB")).toBeVisible();
+  await expect(backups.getByText("Keep a copy off this PC. The factory calibration can't be made again.")).toBeVisible();
+  await expect(backups.getByText("Backed up")).toBeVisible();
+  await expect(backups.getByRole("button", { name: "Back up" })).toHaveCount(0);
+  const software = section(page, "Software");
+  await software.getByRole("button", { name: "Install Glassdeck" }).click();
+  await expect(software.getByRole("alert")).toContainText("Installing from the app isn't ready yet");
 });
 
 test("on Glassdeck, the page shows the keyboard and asks before restoring", async ({ page }) => {
   await withKeyboard(page, "glassdeck");
   await page.goto("/keyboard");
-  await expect(section(page, "Key scanner").getByText("glassdeck-scanner 0.0.1")).toBeVisible();
-  await expect(section(page, "Keyboard's computer").getByText("Flux OS 0.0.9")).toBeVisible();
+  await expect(section(page, "Software").getByRole("status")).toHaveText("Up to date");
+  await expect(section(page, "Software").getByRole("button")).toHaveCount(0);
+  await expect(section(page, "Details").getByText("glassdeck-scanner 0.0.1")).toBeVisible();
+  await expect(section(page, "Details").getByText("Flux OS 0.0.9")).toBeVisible();
+  const order = await page.getByRole("region").evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")));
+  expect(order).toEqual(["Software", "Details", "Backups", "Restore Flux software"]);
   await expect(page.getByRole("button", { name: "Back up" })).toHaveCount(0);
   const restore = section(page, "Restore Flux software");
   await expect(restore.getByText("Back up first")).toBeVisible();
@@ -73,13 +79,13 @@ test("on Glassdeck, the page shows the keyboard and asks before restoring", asyn
 test("importing a backup made elsewhere unlocks Install", async ({ page }) => {
   await withKeyboard(page, "flux");
   await page.goto("/keyboard");
-  const backUp = section(page, "Back up");
-  await expect(backUp.getByText("None yet")).toBeVisible();
-  await backUp.getByRole("button", { name: "Import zip" }).click();
-  await expect(backUp.getByText("Flux firmware 1.4.9.D, display 1.4.19, 149 MB")).toBeVisible();
-  await expect(backUp.getByRole("button", { name: "Show in folder" })).toBeVisible();
-  await expect(backUp.getByRole("button", { name: "Export" })).toBeVisible();
-  await expect(section(page, "Install").getByRole("button", { name: "Install Glassdeck" })).toBeEnabled();
+  const backups = section(page, "Backups");
+  await expect(backups.getByText("None yet")).toBeVisible();
+  await backups.getByRole("button", { name: "Import zip" }).click();
+  await expect(backups.getByText("Flux firmware 1.4.9.D, display 1.4.19, 149 MB")).toBeVisible();
+  await expect(backups.getByRole("button", { name: "Show in folder" })).toBeVisible();
+  await expect(backups.getByRole("button", { name: "Export" })).toBeVisible();
+  await expect(section(page, "Software").getByRole("button", { name: "Install Glassdeck" })).toBeEnabled();
 });
 
 test("on Flux software, the sidebar flags the keyboard and Overview can't apply", async ({ page }) => {
@@ -90,5 +96,5 @@ test("on Flux software, the sidebar flags the keyboard and Overview can't apply"
   await expect(nav.getByText("Keyboard needs setup")).toBeVisible();
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeDisabled();
   await page.getByRole("link", { name: "Set up the keyboard to apply" }).click();
-  await expect(page.getByRole("heading", { name: "Keyboard" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Keyboard", exact: true })).toBeVisible();
 });

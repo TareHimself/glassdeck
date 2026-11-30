@@ -43,8 +43,7 @@ pub struct Listing {
 
 /// Where backups go unless the user picks another folder.
 pub fn default_folder() -> Result<PathBuf> {
-    let data = std::env::var_os("APPDATA").context("APPDATA isn't set")?;
-    Ok(PathBuf::from(data).join("Glassdeck").join("Keyboard backups"))
+    Ok(glassdeck_paths::DataFolder::find()?.backups())
 }
 
 /// Backs up both of the plugged-in keyboard's chips and saves them, checked, as one zip in

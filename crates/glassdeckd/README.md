@@ -44,18 +44,18 @@ flowchart LR
 
 | Path | What |
 |---|---|
-| `%APPDATA%\Glassdeck\config.json` | Optional: the keyboard's address (`usb` when there's no file) and the Link's rate |
+| `%APPDATA%\Glassdeck\glassdeckd\config.json` | Optional: the keyboard's address (`usb` when there's no file) and the Link's rate |
 | `%APPDATA%\Glassdeck\theme.json` | The active theme, as the app last pushed it |
-| `%LOCALAPPDATA%\Glassdeck\active\` | The active theme's `.deck`s only, with their `.board`s in `keyboard\`, and digests in `packages.json` |
-| `%LOCALAPPDATA%\Glassdeck\blocked.json` | The blocked packages, each with the digest of its `.deck` and the error |
-| `%LOCALAPPDATA%\Glassdeck\api.json` | The API's port, the stream port and the token |
+| `%APPDATA%\Glassdeck\glassdeckd\active\` | The active theme's `.deck`s only, with their `.board`s in `keyboard\`, and digests in `packages.json` |
+| `%APPDATA%\Glassdeck\glassdeckd\blocked.json` | The blocked packages, each with the digest of its `.deck` and the error |
+| `%APPDATA%\Glassdeck\glassdeckd\api.json` | The API's port, the stream port and the token |
 
 ## Run
 
 ```sh
 glassdeckd run        # the keyboard over USB
 glassdeckd run --keyboard 10.0.0.186:7878   # or over the network, as config.json's "keyboard" can also say
-glassdeckd install     # start at login (runs with --log: output goes to %LOCALAPPDATA%\Glassdeck\logs\glassdeckd.log)
+glassdeckd install     # start at login (runs with --log: output goes to %APPDATA%\Glassdeck\glassdeckd\logs\glassdeckd.log)
 glassdeckd uninstall
 ```
 

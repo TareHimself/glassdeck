@@ -1998,6 +1998,7 @@ name = "glassdeck-api"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "glassdeck-paths",
  "serde",
  "serde_json",
  "specta",
@@ -2028,6 +2029,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "glassdeck-package",
+ "glassdeck-paths",
  "glassdeck-proto",
  "image",
  "serde",
@@ -2052,6 +2054,7 @@ dependencies = [
  "glassdeck-luau-check",
  "glassdeck-messages",
  "glassdeck-package",
+ "glassdeck-paths",
  "glassdeck-proto",
  "glassdeck-setup",
  "glassdeck-slang",
@@ -2072,6 +2075,7 @@ dependencies = [
  "tauri-specta",
  "tokio",
  "trash",
+ "windows",
 ]
 
 [[package]]
@@ -2166,6 +2170,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "glassdeck-paths"
+version = "0.1.0"
+
+[[package]]
 name = "glassdeck-proto"
 version = "0.1.0"
 dependencies = [
@@ -2219,6 +2227,7 @@ dependencies = [
  "cc",
  "flate2",
  "glassdeck-package",
+ "glassdeck-paths",
  "glassdeck-scanner-dsp",
  "glassdeck-scanner-proto",
  "nusb",
@@ -2237,6 +2246,7 @@ dependencies = [
  "glassdeck-luau-check",
  "glassdeck-messages",
  "glassdeck-package",
+ "glassdeck-paths",
  "libloading 0.8.9",
  "murrine",
  "serde",
@@ -2248,6 +2258,7 @@ dependencies = [
 name = "glassdeck-stream"
 version = "0.1.0"
 dependencies = [
+ "glassdeck-paths",
  "serde",
  "serde_json",
 ]
@@ -2313,6 +2324,7 @@ dependencies = [
  "glassdeck-host",
  "glassdeck-luau",
  "glassdeck-package",
+ "glassdeck-paths",
  "glassdeck-proto",
  "glassdeck-stream",
  "image",

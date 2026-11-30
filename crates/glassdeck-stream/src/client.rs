@@ -1,6 +1,5 @@
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
@@ -80,13 +79,9 @@ struct ApiFile {
 
 /// Attaches `name` to this user's glassdeckd, found through its `api.json`.
 pub fn attach_local(name: &str, mode: Mode, codec: Codec) -> Result<(Controls, Sender), Error> {
-    let path = api_file()?;
+    let path = glassdeck_paths::DataFolder::find()?.api();
     let text = std::fs::read(&path).map_err(|e| io::Error::new(e.kind(), format!("reading {}: {e}; is glassdeckd running?", path.display())))?;
     let api: ApiFile = serde_json::from_slice(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("reading {}: {e}", path.display())))?;
     attach(SocketAddr::from((Ipv4Addr::LOCALHOST, api.stream_port)), &api.token, name, mode, codec)
 }
 
-fn api_file() -> io::Result<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is not set"))?;
-    Ok(PathBuf::from(local).join("Glassdeck").join("api.json"))
-}

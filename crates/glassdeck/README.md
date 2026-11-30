@@ -25,12 +25,12 @@ These don't go through glassdeckd. They're for getting onto a stock keyboard and
 
 | Command | What it does |
 |---|---|
-| `backup create \| list \| check \| import` | Whole-keyboard backups. The app uses the same code (`glassdeck_setup::backups`), so both make the same checked zips and keep them in `%APPDATA%\Glassdeck\Keyboard backups` by default. If you picked another folder in the app, pass it with `--folder`. `check` and `import` take one of those zips, a zip of a backup folder made by hand, or the folder |
+| `backup create \| list \| check \| import` | Whole-keyboard backups. The app uses the same code (`glassdeck_setup::backups`), so both make the same checked zips and keep them in `%APPDATA%\Glassdeck\backups` by default. If you picked another folder in the app, pass it with `--folder`. `check` and `import` take one of those zips, a zip of a backup folder made by hand, or the folder |
 | `scanner version \| backup \| check-backup \| bootloader \| reboot \| flash \| restore \| restore-calibration` | The key scanner (RP2040). `--backup` takes any of those, or a folder from `scanner backup`, and only the key scanner's part is checked; see [firmware/README.md](../../firmware/README.md) |
 | `keyboard versions` | The stock bridge's bridge, display and OS versions, free space, whether the keyboard has its own backup, and Glassdeck's build |
-| `keyboard update` | Installs `target/packages/glassdeck-bootstrap.ipk`, then waits until that build has started and been up for a minute. It stops before uploading if the keyboard's current build isn't saved, or if its versions (Link, `.board`, canvas, Murrine code or API) are different, and says what else has to change. `--no-rollback` and `--version-changes` go ahead anyway |
+| `keyboard update` | As the app's Keyboard page does, it installs `target/packages/glassdeck-bootstrap.ipk`, then waits until that build has started and been up for a minute. It stops before uploading if the keyboard's current build isn't saved, or if its versions (Link, `.board`, canvas, Murrine code or API) are different, and says what else has to change. `--no-rollback` and `--version-changes` go ahead anyway |
 | `keyboard rollback` | Installs the last build that worked before this one, and waits for it the same way. It's never automatic, as glassdeckd, the app or the library may have to go back too |
-| `keyboard save <file.ipk>` | Saves a package to go back to. `update` already saves the ones it installs. They're in `.glassdeck-keyboard-packages` in your home folder, or in `--folder` |
+| `keyboard save <file.ipk>` | Saves a package to go back to. `update` already saves the ones it installs, in `%APPDATA%\Glassdeck\keyboard-updates`, which the app uses too. Once an update works, only its build and the one before it are kept |
 | `keyboard logs` | The end of Glassdeck's own logs on the keyboard: the bootstrap's install, the launcher, the receiver, GPU driver failures (at least the last 160 lines) |
 | `keyboard install <file.ipk>` | Uploads one `.ipk` to `/home/root`, where the stock system installs it as root, and waits for it to be picked up. It fails if it can't tell whether it was. Use `keyboard update` for Glassdeck itself |
 | `keyboard probe` | Installs `target/packages/glassdeck-probe.ipk` and saves its report as `glassdeck-probe.txt` |
@@ -40,7 +40,7 @@ These don't go through glassdeckd. They're for getting onto a stock keyboard and
 
 `keyboard` only uploads checked `.ipk` files, reads only its own reports, logs and build, and deletes only the last probe and GPU test reports and the backup's `DONE` marker.
 
-`keyboard` and `scanner` commands, `backup create` and the part of `backup import` that uses the keyboard take turns: each waits for the one before it to finish. The desktop app doesn't wait, so don't use its keyboard setup at the same time.
+`keyboard` and `scanner` commands, `backup create` and the part of `backup import` that uses the keyboard take turns with each other and the app (`glassdeck_setup::turn`). They wait for their turn. The app doesn't: it says something else is using the keyboard.
 
 ## Native libraries
 

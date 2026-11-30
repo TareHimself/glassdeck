@@ -124,6 +124,13 @@ export const commands = {
 	/**  Starts backing up the keyboard into `folder`; progress arrives as `SetupUpdate`s. */
 	backUpKeyboard: (folder: string, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("back_up_keyboard", { folder }, options)),
 	installGlassdeck: (options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("install_glassdeck", undefined, options)),
+	/**
+	 *  Updates Glassdeck on the keyboard if `change` is still what's offered; progress arrives as
+	 *  `UpdateProgress`es.
+	 */
+	updateGlassdeck: (change: UpdateChange, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("update_glassdeck", { change }, options)),
+	/**  Carries on confirming the last update; progress arrives as `UpdateProgress`es. */
+	checkUpdateAgain: (options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("check_update_again", undefined, options)),
 	/**  Checks the backup a restore would use in full; restoring itself isn't built yet. */
 	restoreFluxSoftware: (backup: string, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("restore_flux_software", { backup }, options)),
 	/**
@@ -153,6 +160,7 @@ export const events = {
 	previewUpdate: makeEvent<PreviewUpdate, PreviewUpdate>("preview-update"),
 	setupUpdate: makeEvent<SetupUpdate, SetupUpdate>("setup-update"),
 	stillUpdate: makeEvent<StillUpdate, StillUpdate>("still-update"),
+	updateProgress: makeEvent<UpdateProgress, UpdateProgress>("update-progress"),
 	videoUpdate: makeEvent<VideoUpdate, VideoUpdate>("video-update"),
 };
 
@@ -331,6 +339,11 @@ export type FormatError =
 /**  The script doesn't parse, so it can't be formatted */
 { kind: "unparsed"; reason: string };
 
+/**  What the app can do about Glassdeck on the keyboard, as glassdeck-setup's [`Offer`]. */
+export type GlassdeckOffer = { state: "unfinished" } | { state: "up_to_date" } | { state: "replug" } | { state: "starting" } | { state: "app_is_older" } | { state: "glassdeckd_first" } | { state: "update"; change: UpdateChange } | 
+/**  Why it can't tell, such as when the app has no package. */
+{ state: "unknown"; reason: string };
+
 /**  Why a call to glassdeckd didn't get an answer. */
 export type GlassdeckdError = 
 /**  No readable `api.json`, so glassdeckd isn't running (or never started) */
@@ -346,6 +359,15 @@ export type GlassdeckdError =
 export type GlassdeckdUpdate = { state: "connected" } | { state: "message"; event: Event } | { state: "lost"; error: GlassdeckdError };
 
 export type Half = "keyboard" | "host";
+
+/**  What has to match between glassdeckd and the keyboard. */
+export type HostVersions = {
+	link: number,
+	board: number,
+	canvas: number,
+	murrine: number,
+	api: string,
+};
 
 /**  An image background as its page shows it. */
 export type ImageBackground = {
@@ -385,11 +407,15 @@ export type Keyboard = {
 	serial: string | null,
 	firmware: string | null,
 	computer: Computer | null,
+	/**  `None` if Glassdeck isn't on the keyboard, or its computer didn't answer. */
+	glassdeck: GlassdeckOffer | null,
 };
 
 export type KeyboardError = 
-/**  A backup or restore is already running. */
+/**  This app is already backing it up or updating it. */
 { kind: "busy" } | 
+/**  Another Glassdeck program is using it. */
+{ kind: "in_use" } | 
 /**  Not possible yet, and why. */
 { kind: "unavailable"; reason: string } | { kind: "failed"; reason: string };
 
@@ -686,6 +712,8 @@ export type SourceFile = {
 };
 
 export type Status = {
+	/**  The running glassdeckd's */
+	versions: HostVersions,
 	link: LinkStatus,
 	stream: StreamStatus,
 	/**  Why the theme kept from last time can't be shown. Until one is pushed, the keyboard is left as it is. */
@@ -774,6 +802,21 @@ export type UnreadablePackage = {
 	id: string,
 	reason: string,
 };
+
+/**  The update the user is shown, which they send back to accept it. */
+export type UpdateChange = {
+	from: string | null,
+	to: string,
+	versions_change: boolean,
+	apply_again: boolean,
+	can_go_back: boolean,
+};
+
+export type UpdateProgress = { state: "stage"; stage: UpdateStage } | 
+/**  How far the upload has got. */
+{ state: "sent"; text: string } | { state: "finished" } | { state: "failed"; stage: UpdateStage; nothing_changed: boolean; reason: string };
+
+export type UpdateStage = "checking" | "uploading" | "starting" | "staying_up";
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
 

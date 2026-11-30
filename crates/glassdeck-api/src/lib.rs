@@ -19,28 +19,24 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
+use glassdeck_paths::DataFolder;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use specta::Type;
 
-pub const API_FORMAT_VERSION: u32 = 7;
+pub const API_FORMAT_VERSION: u32 = 8;
 pub const THEME_FORMAT_VERSION: u32 = 1;
-
-fn local_folder() -> Result<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA isn't set")?;
-    Ok(PathBuf::from(local).join("Glassdeck"))
-}
 
 /// Where glassdeckd writes [`ApiFile`] when it starts.
 pub fn api_file() -> Result<PathBuf> {
-    Ok(local_folder()?.join("api.json"))
+    Ok(DataFolder::find()?.api())
 }
 
 /// Where glassdeckd keeps its copies of the active theme's packages, as `<id>.deck`. Clients may
 /// read them, such as to run a package's `options.luau`; only glassdeckd writes here.
 pub fn active_packages() -> Result<PathBuf> {
-    Ok(local_folder()?.join("active"))
+    Ok(DataFolder::find()?.active())
 }
 
 /// How to reach the running glassdeckd: `http://127.0.0.1:<port>` with the bearer token.
@@ -96,11 +92,23 @@ pub struct ApiError {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct Status {
+    /// The running glassdeckd's
+    pub versions: HostVersions,
     pub link: LinkStatus,
     pub stream: StreamStatus,
     /// Why the theme kept from last time can't be shown. Until one is pushed, the keyboard is left as it is.
     pub theme_problem: Option<String>,
     pub blocked: Vec<BlockedPackage>,
+}
+
+/// What has to match between glassdeckd and the keyboard.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct HostVersions {
+    pub link: u8,
+    pub board: u32,
+    pub canvas: u32,
+    pub murrine: u32,
+    pub api: String,
 }
 
 /// A package that isn't run any more. It was made for an older API, with no promise that it would work

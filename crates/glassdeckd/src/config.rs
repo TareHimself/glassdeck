@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use anyhow::{Context, Result, ensure};
+use glassdeck_paths::DataFolder;
 use serde::Deserialize;
 
 use crate::link::USB2_PRACTICAL_BYTES_PER_SEC;
@@ -63,15 +64,15 @@ pub struct Paths {
 
 impl Paths {
     pub fn for_user() -> Result<Self> {
-        let roaming = PathBuf::from(std::env::var_os("APPDATA").context("APPDATA isn't set")?).join("Glassdeck");
-        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA isn't set")?).join("Glassdeck");
+        let data = DataFolder::find()?;
+        let own = data.glassdeckd();
         Ok(Self {
-            config: roaming.join("config.json"),
-            theme: roaming.join("theme.json"),
-            active: glassdeck_api::active_packages()?,
-            blocked: glassdeck_api::active_packages()?.with_file_name("blocked.json"),
-            api: glassdeck_api::api_file()?,
-            log: local.join("logs").join("glassdeckd.log"),
+            config: own.join("config.json"),
+            theme: data.theme(),
+            active: data.active(),
+            blocked: own.join("blocked.json"),
+            api: data.api(),
+            log: own.join("logs").join("glassdeckd.log"),
         })
     }
 }

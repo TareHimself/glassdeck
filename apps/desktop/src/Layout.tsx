@@ -2,6 +2,7 @@ import { useState } from "react";
 import { NavLink, Outlet } from "react-router";
 import { describeError, keyboardLabel, useGlassdeckd, type Connection } from "./glassdeckd";
 import { useKeyboard } from "./keyboard";
+import { useUpdating } from "./keyboardUpdate";
 import styles from "./Layout.module.css";
 
 /** The line under the link state: the keyboard's address, hidden until asked for, or a reason. */
@@ -59,6 +60,8 @@ export function Layout() {
   const connection = useGlassdeckd((s) => s.connection);
   const link = linkSummary(connection);
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
+  const updating = useUpdating();
+  const canUpdate = useKeyboard((s) => s.keyboard?.glassdeck?.state === "update") && !updating;
   return (
     <div className={styles.shell}>
       <nav aria-label="Main" className={styles.sidebar}>
@@ -77,8 +80,8 @@ export function Layout() {
         </NavLink>
         <NavLink className={styles.item} to="/keyboard">
           <span className={styles.itemName}>Keyboard</span>
-          {needsSetup && (
-            <span role="img" aria-label="Needs setup" className={styles.badge}>
+          {(needsSetup || canUpdate) && (
+            <span role="img" aria-label={needsSetup ? "Needs setup" : "Update available"} className={styles.badge}>
               !
             </span>
           )}

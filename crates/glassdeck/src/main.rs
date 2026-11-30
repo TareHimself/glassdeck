@@ -8,7 +8,6 @@ mod keyboard;
 mod printer;
 mod scanner;
 mod theme;
-mod turn;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -16,6 +15,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use glassdeck_setup::turn::Turn;
 use glassdeck_capture::monitors::{self, MonitorQuery};
 use glassdeck_capture::record::{self, RecordOptions};
 use glassdeck_convert::{Details, EncodeSettings};
@@ -133,16 +133,20 @@ fn main() -> ExitCode {
     }
 }
 
+fn wait_for_turn() -> Result<Turn> {
+    Turn::wait(|| println!("another Glassdeck program is using the keyboard; waiting for it to finish"))
+}
+
 fn run(command: Command) -> Result<()> {
     match command {
         Command::Status => status(),
         Command::Backup(command) => backup::run(command),
         Command::Scanner(command) => {
-            let _turn = turn::Turn::wait()?;
+            let _turn = wait_for_turn()?;
             scanner::run(command)
         }
         Command::Keyboard(command) => {
-            let _turn = turn::Turn::wait()?;
+            let _turn = wait_for_turn()?;
             keyboard::run(command)
         }
         Command::Streams => streams(),

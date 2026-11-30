@@ -13,7 +13,7 @@ use glassdeck_setup::setup::Packages;
 
 use crate::keyboard::{BACKUP_PACKAGE, PROBE_PACKAGE};
 use crate::printer::Printer;
-use crate::turn::Turn;
+use crate::wait_for_turn;
 
 #[derive(Subcommand)]
 pub enum BackupCommand {
@@ -58,7 +58,7 @@ pub fn run(command: BackupCommand) -> Result<()> {
                 backup: Package::read(&package)?,
             };
             let store = store(folder)?;
-            let _turn = Turn::wait()?;
+            let _turn = wait_for_turn()?;
             let mut printer = Printer::default();
             match backups::back_up(&store, &packages, &mut |event| printer.event(event))? {
                 BackedUp::Saved(saved) => println!(
@@ -88,7 +88,7 @@ pub fn run(command: BackupCommand) -> Result<()> {
         BackupCommand::Import { backup, folder } => {
             let store = store(folder)?;
             let keyboard = {
-                let _turn = Turn::wait()?;
+                let _turn = wait_for_turn()?;
                 scanner::identify().ok().and_then(|identity| identity.usb_serial)
             };
             let saved = backups::import(&store, &backup, keyboard.as_deref())?;

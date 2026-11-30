@@ -1,5 +1,6 @@
 //! Updates Glassdeck on the keyboard, checks that the new build works, and goes back to the last one
 //! that did. Going back is never automatic, as glassdeckd, the app or the library may need to as well.
+//! Only the builds going back needs are kept.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::bridge::{self, Bridge, Package, Reported};
-use crate::{Notes, said};
+use crate::offer::{Change, Offer, offer};
+use crate::{Note, Notes};
 
 /// Its name on the keyboard, whatever it's saved as.
 const PACKAGE_NAME: &str = "glassdeck-bootstrap.ipk";
@@ -24,8 +26,83 @@ const AR_START: &[u8] = b"!<arch>\n";
 const AR_HEADER: usize = 60;
 const TAR_BLOCK: usize = 512;
 const MAX_UNPACKED: u64 = 512 * 1024 * 1024;
-const SAVED: &str = ".glassdeck-keyboard-packages";
+const PACKAGE_EXTENSION: &str = "ipk";
 const HISTORY: &str = "history.json";
+/// The build that's running, and the one before it.
+const KEPT: usize = 2;
+
+/// What an update is doing. Nothing has changed until it's uploading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Checking,
+    Uploading,
+    Starting,
+    StayingUp,
+}
+
+impl Stage {
+    const MOVES: [(Self, Self); 4] = [
+        (Self::Checking, Self::Uploading),
+        (Self::Uploading, Self::Starting),
+        (Self::Starting, Self::StayingUp),
+        // Another build started, or this one's report has gone
+        (Self::StayingUp, Self::Starting),
+    ];
+
+    fn can_become(self, next: Self) -> bool {
+        Self::MOVES.contains(&(self, next))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Stage(Stage),
+    Note(Note),
+}
+
+pub type Events<'a> = &'a mut dyn FnMut(Event);
+
+/// Why an update stopped, and what it was doing.
+#[derive(Debug)]
+pub struct Failure {
+    pub at: Stage,
+    pub why: anyhow::Error,
+}
+
+impl Failure {
+    pub fn nothing_changed(&self) -> bool {
+        self.at == Stage::Checking
+    }
+}
+
+struct Run<'a> {
+    stage: Stage,
+    on_event: Events<'a>,
+}
+
+impl<'a> Run<'a> {
+    fn start(stage: Stage, on_event: Events<'a>) -> Self {
+        on_event(Event::Stage(stage));
+        Self { stage, on_event }
+    }
+
+    fn enter(&mut self, next: Stage) {
+        if next == self.stage {
+            return;
+        }
+        assert!(self.stage.can_become(next), "an update can't go from {:?} to {next:?}", self.stage);
+        self.stage = next;
+        (self.on_event)(Event::Stage(next));
+    }
+
+    fn said(&mut self, text: impl Into<String>) {
+        (self.on_event)(Event::Note(Note::Said(text.into())));
+    }
+
+    fn ended(self, result: Result<()>) -> Result<(), Failure> {
+        result.map_err(|why| Failure { at: self.stage, why })
+    }
+}
 
 /// A glassdeck-bootstrap package whose contents match its build's ID.
 pub struct Update {
@@ -111,47 +188,68 @@ fn digest(files: &BTreeMap<String, Vec<u8>>) -> Result<BuildId> {
     BuildId::parse(&hex[..BuildId::LEN])
 }
 
-/// Which builds have worked, and the one that was installed but hasn't been confirmed.
+/// A build that was installed but hasn't been confirmed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Trying {
+    pub build: BuildId,
+    /// The run the keyboard last reported before the install. It doesn't count, even if it's this build.
+    run_before: Option<String>,
+}
+
+impl Trying {
+    fn is_up(&self, running: &Running) -> bool {
+        running.state == RunState::Up && running.build.id == self.build && Some(&running.run) != self.run_before.as_ref()
+    }
+}
+
+/// The last builds that worked, and the one that hasn't been confirmed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct History {
-    /// The latest is last.
-    worked: Vec<BuildId>,
-    trying: Option<BuildId>,
+pub(crate) struct History {
+    /// At most [`KEPT`]. The latest is last.
+    pub worked: Vec<BuildId>,
+    pub trying: Option<Trying>,
 }
 
 impl History {
     /// Before installing `id` over `running`, which worked if it's up. While another build is being
     /// tried, what's running may be one we were going back from.
-    fn try_build(self, id: &BuildId, running: Option<&Running>) -> Self {
-        let current = running.filter(|r| r.state == RunState::Up).map(|r| &r.build.id);
+    pub fn try_build(self, id: &BuildId, running: Option<&Running>) -> Self {
+        let current = running.filter(|r| r.state == RunState::Up);
         let before = match current {
-            Some(current) if self.trying.as_ref().is_none_or(|trying| trying == current) => self.confirm(current),
+            Some(current) if self.trying.as_ref().is_none_or(|trying| trying.is_up(current)) => self.confirm(&current.build.id),
             _ => self,
         };
-        Self { trying: Some(id.clone()), ..before }
+        Self { trying: Some(Trying { build: id.clone(), run_before: running.map(|r| r.run.clone()) }), ..before }
     }
 
     fn confirm(mut self, id: &BuildId) -> Self {
         self.worked.retain(|worked| worked != id);
         self.worked.push(id.clone());
+        self.worked.drain(..self.worked.len().saturating_sub(KEPT));
         Self { worked: self.worked, trying: None }
+    }
+
+    fn needs(&self, id: &BuildId) -> bool {
+        self.worked.contains(id) || self.trying.as_ref().is_some_and(|trying| trying.build == *id)
     }
 
     /// The build to go back to, and the history to save before installing it. If nothing is being tried,
     /// that's the one before what's running. Otherwise it's the last that worked, even after a try at
     /// going back was interrupted.
-    fn go_back(mut self, running: Option<&BuildId>) -> Result<(BuildId, Self)> {
-        let leaving_last = self.trying.is_none() && running.is_none_or(|running| self.worked.last() == Some(running));
+    fn go_back(mut self, running: Option<&Running>) -> Result<(BuildId, Self)> {
+        let leaving_last = self.trying.is_none() && running.is_none_or(|running| self.worked.last() == Some(&running.build.id));
         if leaving_last {
             self.worked.pop();
         }
         let target = self.worked.last().cloned().context("there's no earlier build that worked to go back to")?;
-        Ok((target.clone(), Self { worked: self.worked, trying: Some(target) }))
+        let trying = Trying { build: target.clone(), run_before: running.map(|r| r.run.clone()) };
+        Ok((target, Self { worked: self.worked, trying: Some(trying) }))
     }
 }
 
-/// Saved packages, named by build, and the [`History`] of what was installed from this PC.
+/// The packages going back needs, named by build, and the [`History`] of what was installed from this PC.
 pub struct Store(PathBuf);
 
 impl Store {
@@ -159,13 +257,13 @@ impl Store {
         Self(folder)
     }
 
-    /// Not in AppData: Windows gives programs started by packaged apps a copy of their own.
-    pub fn default_folder() -> Result<PathBuf> {
-        Ok(std::env::home_dir().context("this user has no home folder")?.join(SAVED))
+    /// The one store every Glassdeck program on this PC shares.
+    pub fn shared() -> Result<Self> {
+        Ok(Self::new(glassdeck_paths::DataFolder::find()?.keyboard_updates()))
     }
 
     fn path(&self, id: &BuildId) -> PathBuf {
-        self.0.join(format!("{id}.ipk"))
+        self.0.join(format!("{id}.{PACKAGE_EXTENSION}"))
     }
 
     /// Saves `update`'s package unless this build already is, and says where.
@@ -178,10 +276,16 @@ impl Store {
         Ok(path)
     }
 
-    /// The saved package for `id`, checked. `None` if it isn't saved.
-    fn load(&self, id: &BuildId) -> Result<Option<Update>> {
+    /// Whether there's a package for `id`. It's only checked when it's loaded.
+    pub(crate) fn has(&self, id: &BuildId) -> Result<bool> {
         let path = self.path(id);
-        if !path.try_exists().with_context(|| format!("looking for {}", path.display()))? {
+        path.try_exists().with_context(|| format!("looking for {}", path.display()))
+    }
+
+    /// The saved package for `id`, checked. `None` if it isn't saved.
+    pub(crate) fn load(&self, id: &BuildId) -> Result<Option<Update>> {
+        let path = self.path(id);
+        if !self.has(id)? {
             return Ok(None);
         }
         let update = Update::read(&path)?;
@@ -189,7 +293,7 @@ impl Store {
         Ok(Some(update))
     }
 
-    fn history(&self) -> Result<History> {
+    pub(crate) fn history(&self) -> Result<History> {
         let path = self.0.join(HISTORY);
         match fs::read(&path) {
             Ok(json) => serde_json::from_slice(&json).with_context(|| format!("reading {}", path.display())),
@@ -200,6 +304,19 @@ impl Store {
 
     fn set_history(&self, history: &History) -> Result<()> {
         self.write(&self.0.join(HISTORY), &serde_json::to_vec_pretty(history)?)
+    }
+
+    /// Deletes the packages `history` doesn't need. Anything that isn't named like one is left alone.
+    fn delete_unneeded(&self, history: &History) -> Result<()> {
+        for entry in fs::read_dir(&self.0).with_context(|| format!("listing {}", self.0.display()))? {
+            let path = entry?.path();
+            let named = path.extension().is_some_and(|e| e == PACKAGE_EXTENSION).then(|| path.file_stem()?.to_str()).flatten();
+            let Some(id) = named.and_then(|name| BuildId::parse(name).ok()) else { continue };
+            if !history.needs(&id) {
+                fs::remove_file(&path).with_context(|| format!("deleting {}", path.display()))?;
+            }
+        }
+        Ok(())
     }
 
     fn write(&self, path: &Path, bytes: &[u8]) -> Result<()> {
@@ -214,6 +331,8 @@ impl Store {
 pub trait Keyboard {
     fn has_backup(&mut self) -> Result<bool>;
     fn running(&mut self) -> Result<Reported>;
+    /// Whether `package` can be uploaded, without changing anything.
+    fn check_upload(&mut self, package: &Package) -> Result<()>;
     fn upload(&mut self, package: &Package, notes: Notes) -> Result<()>;
 }
 
@@ -243,6 +362,10 @@ impl Keyboard for UsbKeyboard {
 
     fn running(&mut self) -> Result<Reported> {
         self.with(bridge::running)
+    }
+
+    fn check_upload(&mut self, package: &Package) -> Result<()> {
+        self.with(|bridge| bridge::check_upload(bridge, package))
     }
 
     fn upload(&mut self, package: &Package, notes: Notes) -> Result<()> {
@@ -276,7 +399,13 @@ pub struct Allow {
 }
 
 /// Installs `new` and confirms it's running.
-pub fn update(keyboard: &mut impl Keyboard, store: &Store, new: &Update, allow: Allow, waits: Waits, notes: Notes) -> Result<()> {
+pub fn update(keyboard: &mut impl Keyboard, store: &Store, new: &Update, allow: Allow, waits: Waits, on_event: Events) -> Result<(), Failure> {
+    let mut run = Run::start(Stage::Checking, on_event);
+    let result = try_update(keyboard, store, new, allow, waits, &mut run);
+    run.ended(result)
+}
+
+fn try_update(keyboard: &mut impl Keyboard, store: &Store, new: &Update, allow: Allow, waits: Waits, run: &mut Run) -> Result<()> {
     ensure!(
         new.build.versions == Versions::CURRENT,
         "this program is for {:?}, but the package is for {:?}; use ones built together",
@@ -287,11 +416,11 @@ pub fn update(keyboard: &mut impl Keyboard, store: &Store, new: &Update, allow: 
     let running = match keyboard.running()? {
         Reported::Running(running) => Some(running),
         Reported::Nothing => {
-            said(notes, "the keyboard doesn't say which build it's running");
+            run.said("the keyboard doesn't say which build it's running");
             None
         }
         Reported::Unreadable(why) => {
-            said(notes, format!("can't read which build the keyboard is running: {why}"));
+            run.said(format!("can't read which build the keyboard is running: {why}"));
             None
         }
     };
@@ -307,29 +436,82 @@ pub fn update(keyboard: &mut impl Keyboard, store: &Store, new: &Update, allow: 
     }
     match &running {
         Some(running) => check_changes(&running.build.versions, &new.build.versions, "update", allow)?,
-        None => said(notes, "its versions aren't known either, so check whether glassdeckd, the app or the library need updating too"),
+        None => run.said("its versions aren't known either, so check whether glassdeckd, the app or the library need updating too"),
     }
     if new.build.commit.ends_with("-changed") {
-        said(notes, format!("{} has changes that weren't committed", new.build));
+        run.said(format!("{} has changes that weren't committed", new.build));
     }
     let path = store.save(new)?;
-    said(notes, format!("build {} is saved as {}", new.build, path.display()));
+    run.said(format!("build {} is saved as {}", new.build, path.display()));
     let history = store.history()?.try_build(&new.build.id, running.as_ref());
-    install(keyboard, store, new, history, running.as_ref(), waits, notes)
+    install(keyboard, store, new, history, waits, run)
+}
+
+/// Makes the update the user `accepted`, unless it's not what's offered any more.
+pub fn update_accepted(
+    keyboard: &mut impl Keyboard,
+    store: &Store,
+    new: &Update,
+    accepted: &Change,
+    glassdeckd: Option<&Versions>,
+    waits: Waits,
+    on_event: Events,
+) -> Result<(), Failure> {
+    let mut run = Run::start(Stage::Checking, on_event);
+    let still_offered = keyboard.running().and_then(|reported| {
+        let now = offer(store, &new.build, &reported, glassdeckd)?;
+        ensure!(now == Offer::Update(accepted.clone()), "the keyboard or its update has changed since you chose to update");
+        Ok(())
+    });
+    let result = still_offered.and_then(|()| try_update(keyboard, store, new, accepted.allows(), waits, &mut run));
+    run.ended(result)
 }
 
 /// Installs the last build that worked before this one, and confirms it's running.
-pub fn rollback(keyboard: &mut impl Keyboard, store: &Store, allow: Allow, waits: Waits, notes: Notes) -> Result<()> {
+pub fn rollback(keyboard: &mut impl Keyboard, store: &Store, allow: Allow, waits: Waits, on_event: Events) -> Result<(), Failure> {
+    let mut run = Run::start(Stage::Checking, on_event);
+    let result = try_rollback(keyboard, store, allow, waits, &mut run);
+    run.ended(result)
+}
+
+fn try_rollback(keyboard: &mut impl Keyboard, store: &Store, allow: Allow, waits: Waits, run: &mut Run) -> Result<()> {
     check_backup(keyboard)?;
     let running = match keyboard.running()? {
         Reported::Running(running) => Some(running),
         Reported::Nothing | Reported::Unreadable(_) => None,
     };
-    let (target, history) = store.history()?.go_back(running.as_ref().map(|r| &r.build.id))?;
+    let (target, history) = store.history()?.go_back(running.as_ref())?;
     let earlier = store.load(&target)?.with_context(|| format!("build {target} isn't saved any more"))?;
     check_changes(&Versions::CURRENT, &earlier.build.versions, "go back", allow)?;
-    said(notes, format!("going back to build {}", earlier.build));
-    install(keyboard, store, &earlier, history, running.as_ref(), waits, notes)
+    run.said(format!("going back to build {}", earlier.build));
+    install(keyboard, store, &earlier, history, waits, run)
+}
+
+/// Carries on confirming the build being tried, without installing it again.
+pub fn check_again(keyboard: &mut impl Keyboard, store: &Store, waits: Waits, on_event: Events) -> Result<(), Failure> {
+    let mut run = Run::start(Stage::Starting, on_event);
+    let result = try_check_again(keyboard, store, waits, &mut run);
+    run.ended(result)
+}
+
+fn try_check_again(keyboard: &mut impl Keyboard, store: &Store, waits: Waits, run: &mut Run) -> Result<()> {
+    let history = store.history()?;
+    let trying = history.trying.as_ref().context("there's no update to check")?;
+    let update = store.load(&trying.build)?.with_context(|| format!("build {} isn't saved any more", trying.build))?;
+    finish(keyboard, store, &update.build, history, waits, run)
+}
+
+/// Records the build being tried as working, if the keyboard says it's up.
+pub fn settle(store: &Store, reported: &Reported) -> Result<()> {
+    let history = store.history()?;
+    match (&history.trying, reported) {
+        (Some(trying), Reported::Running(running)) if trying.is_up(running) => {
+            let history = history.confirm(&running.build.id);
+            store.set_history(&history)?;
+            store.delete_unneeded(&history)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The package refuses to install without one too, but only says so in a log.
@@ -355,50 +537,64 @@ fn install(
     store: &Store,
     update: &Update,
     history: History,
-    before: Option<&Running>,
     waits: Waits,
-    notes: Notes,
+    run: &mut Run,
 ) -> Result<()> {
+    keyboard.check_upload(&update.package)?;
     store.set_history(&history)?;
-    keyboard.upload(&update.package, notes).context("the upload didn't finish, so the build may or may not be installed")?;
-    said(notes, "This usually takes about 2 minutes. Leave the keyboard plugged in, and leave this running.");
-    said(notes, "If this stops early, the keyboard can still finish installing. `glassdeck keyboard versions` says which build it has.");
-    let running = confirm(keyboard, &update.build, before, waits, notes).with_context(|| {
+    run.enter(Stage::Uploading);
+    let uploaded = keyboard.upload(&update.package, &mut |note| (run.on_event)(Event::Note(note)));
+    uploaded.context("the upload didn't finish, so the build may or may not be installed")?;
+    run.enter(Stage::Starting);
+    finish(keyboard, store, &update.build, history, waits, run)
+}
+
+fn finish(keyboard: &mut impl Keyboard, store: &Store, build: &Build, history: History, waits: Waits, run: &mut Run) -> Result<()> {
+    run.said("This usually takes about 2 minutes. Leave the keyboard plugged in, and leave this running.");
+    run.said("If this stops early, the keyboard can still finish installing. `glassdeck keyboard versions` says which build it has.");
+    let run_before = history.trying.as_ref().and_then(|trying| trying.run_before.as_deref());
+    let running = confirm(keyboard, build, run_before, waits, run).with_context(|| {
         let back = if history.worked.is_empty() {
             "There's nothing for `rollback` to go back to. To go back, use `glassdeck keyboard install` with the package you kept"
         } else {
-            "To go back, use `glassdeck keyboard rollback`, with the same --folder if you used one"
+            "To go back, use `glassdeck keyboard rollback`"
         };
-        format!("Couldn't confirm build {}. Check the screen and `glassdeck keyboard logs` first. {back}", update.build)
+        format!("Couldn't confirm build {}. Check the screen and `glassdeck keyboard logs` first. {back}", build)
     })?;
-    store.set_history(&history.confirm(&update.build.id))?;
-    said(notes, format!("Done: build {} is running, and has been up for a minute.", update.build));
-    if running.started_with != update.build.startup {
-        said(notes, "One more step: its startup scripts are new, so unplug the keyboard and plug it back in to use them.");
+    let history = history.confirm(&build.id);
+    store.set_history(&history)?;
+    if let Err(e) = store.delete_unneeded(&history) {
+        run.said(format!("Couldn't delete the builds that aren't needed any more: {e:#}"));
+    }
+    run.said(format!("Done: build {build} is running, and has been up for a minute."));
+    if running.started_with != build.startup {
+        run.said("One more step: its startup scripts are new, so unplug the keyboard and plug it back in to use them.");
     }
     Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Progress {
-    Waiting(String),
+    Waiting(Stage, String),
     Up,
 }
 
 /// How far `wanted` has got. A report from before the install doesn't count, even for the same build.
-fn progress(wanted: &Build, before: Option<&Running>, now: &Reported) -> Progress {
-    let waiting = |text: String| Progress::Waiting(text);
+fn progress(wanted: &Build, run_before: Option<&str>, now: &Reported) -> Progress {
+    let waiting = |text: String| Progress::Waiting(Stage::Starting, text);
     match now {
         Reported::Nothing => waiting("Waiting for the new build to start...".into()),
         Reported::Unreadable(why) => waiting(format!("Can't read which build the keyboard is running: {why}")),
-        Reported::Running(now) if before.is_some_and(|before| before.run == now.run) => waiting("Waiting for the new build to start...".into()),
+        Reported::Running(now) if run_before == Some(&now.run) => waiting("Waiting for the new build to start...".into()),
         Reported::Running(now) if now.build != *wanted => waiting(format!("Build {} started instead of the new one. Still waiting...", now.build)),
-        Reported::Running(Running { state: RunState::Starting, .. }) => waiting("The new build has started. Checking that it stays up for a minute...".into()),
+        Reported::Running(Running { state: RunState::Starting, .. }) => {
+            Progress::Waiting(Stage::StayingUp, "The new build has started. Checking that it stays up for a minute...".into())
+        },
         Reported::Running(Running { state: RunState::Up, .. }) => Progress::Up,
     }
 }
 
-fn confirm(keyboard: &mut impl Keyboard, wanted: &Build, before: Option<&Running>, waits: Waits, notes: Notes) -> Result<Running> {
+fn confirm(keyboard: &mut impl Keyboard, wanted: &Build, run_before: Option<&str>, waits: Waits, run: &mut Run) -> Result<Running> {
     let start = Instant::now();
     let mut last = String::new();
     let mut usb_gone = None;
@@ -407,10 +603,16 @@ fn confirm(keyboard: &mut impl Keyboard, wanted: &Build, before: Option<&Running
         let (now, why) = match keyboard.running() {
             Ok(now) => {
                 usb_gone = None;
-                match (progress(wanted, before, &now), now) {
-                    (Progress::Up, Reported::Running(running)) => return Ok(running),
+                match (progress(wanted, run_before, &now), now) {
+                    (Progress::Up, Reported::Running(running)) => {
+                        run.enter(Stage::StayingUp);
+                        return Ok(running);
+                    }
                     (Progress::Up, _) => unreachable!("only a running build is up"),
-                    (Progress::Waiting(text), _) => (text.clone(), text),
+                    (Progress::Waiting(stage, text), _) => {
+                        run.enter(stage);
+                        (text.clone(), text)
+                    }
                 }
             }
             Err(e) => {
@@ -425,7 +627,7 @@ fn confirm(keyboard: &mut impl Keyboard, wanted: &Build, before: Option<&Running
             }
         };
         if now != last {
-            said(notes, now.clone());
+            run.said(now.clone());
             last = now;
         }
         if start.elapsed() >= waits.confirm {
@@ -506,11 +708,12 @@ mod tests {
         says: VecDeque<Option<Reported>>,
         uploads: Vec<usize>,
         upload_fails: bool,
+        full: bool,
     }
 
     impl Fake {
         fn saying(says: impl IntoIterator<Item = Option<Reported>>) -> Self {
-            Self { backup: true, says: says.into_iter().collect(), uploads: Vec::new(), upload_fails: false }
+            Self { backup: true, says: says.into_iter().collect(), uploads: Vec::new(), upload_fails: false, full: false }
         }
     }
 
@@ -522,6 +725,11 @@ mod tests {
         fn running(&mut self) -> Result<Reported> {
             let said = if self.says.len() > 1 { self.says.pop_front() } else { self.says.front().cloned() };
             said.flatten().context("USB has gone")
+        }
+
+        fn check_upload(&mut self, _: &Package) -> Result<()> {
+            ensure!(!self.full, "no room");
+            Ok(())
         }
 
         fn upload(&mut self, package: &Package, _: Notes) -> Result<()> {
@@ -551,6 +759,14 @@ mod tests {
         }
     }
 
+    fn text(why: &Failure) -> String {
+        format!("{:#}", why.why)
+    }
+
+    fn trying(id: &BuildId, run_before: Option<&str>) -> Option<Trying> {
+        Some(Trying { build: id.clone(), run_before: run_before.map(str::to_owned) })
+    }
+
     fn says(running: &Running) -> Option<Reported> {
         Some(Reported::Running(running.clone()))
     }
@@ -572,27 +788,30 @@ mod tests {
     fn history_remembers_what_to_go_back_to() {
         let [a, b, c] = ["a", "b", "c"].map(id);
         let worked = |ids: &[&BuildId]| ids.iter().map(|id| (*id).clone()).collect::<Vec<_>>();
-        let history = |ids: &[&BuildId], trying: Option<&BuildId>| History { worked: worked(ids), trying: trying.cloned() };
+        let history = |ids: &[&BuildId], build: Option<&BuildId>| History { worked: worked(ids), trying: build.and_then(|id| trying(id, None)) };
+        let after_run = |ids: &[&BuildId], build: &BuildId| History { worked: worked(ids), trying: trying(build, Some("1")) };
         let up = |id: &BuildId| Running { build: Build { id: id.clone(), ..built("x").build }, ..report(&built("x"), "1", RunState::Up) };
 
-        assert_eq!(History::default().try_build(&b, Some(&up(&a))), history(&[&a], Some(&b)));
+        assert_eq!(History::default().try_build(&b, Some(&up(&a))), after_run(&[&a], &b));
         assert_eq!(History::default().try_build(&b, None), history(&[], Some(&b)));
         let starting = Running { state: RunState::Starting, ..up(&a) };
-        assert_eq!(History::default().try_build(&b, Some(&starting)), history(&[], Some(&b)));
+        assert_eq!(History::default().try_build(&b, Some(&starting)), after_run(&[], &b));
         assert_eq!(history(&[&a], Some(&b)).confirm(&b), history(&[&a, &b], None));
         assert_eq!(history(&[&a, &b], Some(&a)).confirm(&a), history(&[&b, &a], None));
-        assert_eq!(history(&[&a], Some(&b)).try_build(&c, Some(&up(&b))), history(&[&a, &b], Some(&c)), "it was up after all");
-        assert_eq!(history(&[&a], Some(&a)).try_build(&c, Some(&up(&b))), history(&[&a], Some(&c)), "b was being left");
+        assert_eq!(history(&[&a], Some(&b)).try_build(&c, Some(&up(&b))), after_run(&[&a, &b], &c), "it was up after all");
+        assert_eq!(after_run(&[&a], &b).try_build(&c, Some(&up(&b))), after_run(&[&a], &c), "that run was before b was tried");
+        assert_eq!(history(&[&a, &b], Some(&c)).confirm(&c), history(&[&b, &c], None), "only what going back needs");
+        assert_eq!(history(&[&a], Some(&a)).try_build(&c, Some(&up(&b))), after_run(&[&a], &c), "b was being left");
 
-        let back = |from: History, running: Option<&BuildId>| from.go_back(running).unwrap();
-        let tried = (a.clone(), history(&[&a], Some(&a)));
+        let back = |from: History, running: Option<&BuildId>| from.go_back(running.map(up).as_ref()).unwrap();
+        let tried = (a.clone(), after_run(&[&a], &a));
         assert_eq!(back(history(&[&a], Some(&b)), Some(&a)), tried, "b crashed before it could say so");
         assert_eq!(back(history(&[&a], Some(&b)), Some(&b)), tried, "b never stayed up");
         assert_eq!(back(history(&[&a, &b], None), Some(&b)), tried, "b worked, but has a bug");
-        assert_eq!(back(history(&[&a, &b], None), None), tried);
+        assert_eq!(back(history(&[&a, &b], None), None), (a.clone(), history(&[&a], Some(&a))));
         assert_eq!(back(history(&[&a], Some(&a)), Some(&b)), tried, "going back was interrupted");
         assert_eq!(back(history(&[&a], None), Some(&c)), tried, "c was installed some other way");
-        assert!(history(&[&a], None).go_back(Some(&a)).is_err());
+        assert!(history(&[&a], None).go_back(Some(&up(&a))).is_err());
         assert!(History::default().go_back(None).is_err());
     }
 
@@ -600,13 +819,13 @@ mod tests {
     fn only_a_new_run_of_the_right_build_thats_up_counts() {
         let (old, new) = (built("old"), built("new"));
         let before = report(&new, "1", RunState::Up);
-        let now = |running: Running| progress(&new.build, Some(&before), &Reported::Running(running));
-        assert!(matches!(now(before.clone()), Progress::Waiting(_)), "the same build, from before");
-        assert!(matches!(now(report(&old, "2", RunState::Up)), Progress::Waiting(text) if text.contains("started instead")));
-        assert!(matches!(now(report(&new, "2", RunState::Starting)), Progress::Waiting(_)));
+        let now = |running: Running| progress(&new.build, Some(&before.run), &Reported::Running(running));
+        assert!(matches!(now(before.clone()), Progress::Waiting(Stage::Starting, _)), "the same build, from before");
+        assert!(matches!(now(report(&old, "2", RunState::Up)), Progress::Waiting(Stage::Starting, text) if text.contains("started instead")));
+        assert!(matches!(now(report(&new, "2", RunState::Starting)), Progress::Waiting(Stage::StayingUp, _)));
         assert_eq!(now(report(&new, "2", RunState::Up)), Progress::Up);
         for nothing in [Reported::Nothing, Reported::Unreadable("cut off".into())] {
-            assert!(matches!(progress(&new.build, None, &nothing), Progress::Waiting(_)));
+            assert!(matches!(progress(&new.build, None, &nothing), Progress::Waiting(Stage::Starting, _)));
         }
     }
 
@@ -626,8 +845,11 @@ mod tests {
             says(&report(&new, "3", RunState::Starting)),
             says(&report(&new, "3", RunState::Up)),
         ]);
-        let mut lines = Vec::new();
-        update(&mut keyboard, &store, &new, Allow::default(), Waits { confirm: Duration::from_secs(5), ..NOW }, &mut |note| lines.push(format!("{note:?}"))).unwrap();
+        let mut events = Vec::new();
+        update(&mut keyboard, &store, &new, Allow::default(), Waits { confirm: Duration::from_secs(5), ..NOW }, &mut |event| events.push(event)).unwrap();
+        let stages: Vec<Stage> = events.iter().filter_map(|event| if let Event::Stage(stage) = event { Some(*stage) } else { None }).collect();
+        assert_eq!(stages, [Stage::Checking, Stage::Uploading, Stage::Starting, Stage::StayingUp]);
+        let lines: Vec<String> = events.iter().map(|event| format!("{event:?}")).collect();
         assert!(lines.iter().any(|l| l.contains("which is normal")) && lines.last().unwrap().contains("Done: build"), "{lines:?}");
         assert!(!lines.iter().any(|l| l.contains("Can't reach") || l.contains("USB has gone")), "a short restart isn't a problem: {lines:?}");
         assert_eq!(store.history().unwrap(), History { worked: vec![old.build.id.clone(), new.build.id.clone()], trying: None });
@@ -635,10 +857,95 @@ mod tests {
         let mut lines = Vec::new();
         let other_scripts = Running { started_with: id("7"), ..report(&old, "4", RunState::Up) };
         let mut keyboard = Fake::saying([says(&report(&new, "3", RunState::Up)), says(&other_scripts)]);
-        rollback(&mut keyboard, &store, Allow::default(), NOW, &mut |note| lines.push(format!("{note:?}"))).unwrap();
+        rollback(&mut keyboard, &store, Allow::default(), NOW, &mut |event| lines.push(format!("{event:?}"))).unwrap();
         assert!(lines.last().unwrap().contains("plug it back in"), "{lines:?}");
         assert_eq!(keyboard.uploads, [old.bytes.len()]);
         assert_eq!(store.history().unwrap(), History { worked: vec![old.build.id.clone()], trying: None });
+        assert!(store.load(&new.build.id).unwrap().is_none(), "the one it left isn't needed");
+    }
+
+    #[test]
+    fn an_update_only_makes_the_moves_in_the_table() {
+        use Stage::{Checking, StayingUp, Starting, Uploading};
+        let stages = [Checking, Uploading, Starting, StayingUp];
+        let allowed = [(Checking, Uploading), (Uploading, Starting), (Starting, StayingUp), (StayingUp, Starting)];
+        for from in stages {
+            for to in stages {
+                assert_eq!(from.can_become(to), allowed.contains(&(from, to)), "{from:?} to {to:?}");
+            }
+            assert_eq!(Failure { at: from, why: anyhow::anyhow!("") }.nothing_changed(), from == Checking);
+        }
+    }
+
+    #[test]
+    fn only_the_builds_going_back_needs_are_kept_once_an_update_works() {
+        let scratch = Scratch::new("kept");
+        let store = scratch.store();
+        let [one, two, three] = ["one", "two", "three"].map(built);
+        for update in [&one, &two] {
+            store.save(update).unwrap();
+        }
+        fs::write(scratch.0.join("notes.ipk"), "not a build").unwrap();
+        fs::write(scratch.0.join(format!("{}.txt", one.build.id)), "not a package").unwrap();
+        store.set_history(&History { worked: vec![one.build.id.clone(), two.build.id.clone()], trying: None }).unwrap();
+
+        let before = report(&two, "2", RunState::Up);
+        update(&mut Fake::saying([says(&before)]), &store, &three, Allow::default(), NOW, &mut |_| {}).unwrap_err();
+        assert!([&one, &two, &three].iter().all(|u| store.load(&u.build.id).unwrap().is_some()), "nothing's deleted until it's confirmed");
+
+        check_again(&mut Fake::saying([says(&report(&three, "3", RunState::Up))]), &store, NOW, &mut |_| {}).unwrap();
+        let kept = [&one, &two, &three].map(|u| store.load(&u.build.id).unwrap().is_some());
+        assert_eq!(kept, [false, true, true]);
+        assert_eq!(store.history().unwrap().worked, [two.build.id.clone(), three.build.id.clone()]);
+        assert!(scratch.0.join("notes.ipk").exists() && scratch.0.join(format!("{}.txt", one.build.id)).exists());
+    }
+
+    #[test]
+    fn checking_again_doesnt_install_it_again_or_count_an_old_run() {
+        let scratch = Scratch::new("again");
+        let store = scratch.store();
+        let (old, new) = (built("old"), built("new"));
+        assert!(text(&check_again(&mut Fake::saying([None]), &store, NOW, &mut |_| {}).unwrap_err()).contains("no update"));
+        store.save(&old).unwrap();
+        store.save(&new).unwrap();
+        let stale = report(&old, "1", RunState::Up);
+        let going_back = History { worked: vec![old.build.id.clone()], trying: trying(&old.build.id, Some("1")) };
+        store.set_history(&going_back).unwrap();
+
+        let mut keyboard = Fake::saying([says(&stale)]);
+        let failure = check_again(&mut keyboard, &store, NOW, &mut |_| {}).unwrap_err();
+        assert!(failure.at == Stage::Starting && !failure.nothing_changed());
+        for says_nothing_new in [Reported::Nothing, Reported::Running(stale), Reported::Running(report(&new, "2", RunState::Up)), Reported::Running(report(&old, "2", RunState::Starting))] {
+            settle(&store, &says_nothing_new).unwrap();
+            assert_eq!(store.history().unwrap(), going_back);
+        }
+        assert!(store.load(&new.build.id).unwrap().is_some() && keyboard.uploads.is_empty());
+
+        settle(&store, &Reported::Running(report(&old, "2", RunState::Up))).unwrap();
+        assert_eq!(store.history().unwrap(), History { worked: vec![old.build.id.clone()], trying: None });
+        assert!(store.load(&new.build.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_accepted_update_only_starts_if_its_still_whats_offered() {
+        let scratch = Scratch::new("accepted");
+        let store = scratch.store();
+        let (old, other, new) = (built("old"), built("other"), built("new"));
+        store.save(&old).unwrap();
+        let before = report(&old, "1", RunState::Up);
+        let Offer::Update(accepted) = offer(&store, &new.build, &Reported::Running(before.clone()), None).unwrap() else { panic!("no update") };
+
+        let mut changed = Fake::saying([says(&report(&other, "2", RunState::Up))]);
+        let failure = update_accepted(&mut changed, &store, &new, &accepted, None, NOW, &mut |_| {}).unwrap_err();
+        assert!(failure.nothing_changed() && text(&failure).contains("has changed"), "{failure:?}");
+        let mut full = Fake { full: true, ..Fake::saying([says(&before)]) };
+        assert!(update_accepted(&mut full, &store, &new, &accepted, None, NOW, &mut |_| {}).unwrap_err().nothing_changed());
+        assert!(changed.uploads.is_empty() && full.uploads.is_empty() && store.history().unwrap() == History::default());
+
+        let mut cut_off = Fake { upload_fails: true, ..Fake::saying([says(&before)]) };
+        let failure = update_accepted(&mut cut_off, &store, &new, &accepted, None, NOW, &mut |_| {}).unwrap_err();
+        assert!(failure.at == Stage::Uploading && !failure.nothing_changed(), "it may still install");
+        assert_eq!(offer(&store, &new.build, &Reported::Running(before), None).unwrap(), Offer::Unfinished);
     }
 
     #[test]
@@ -649,7 +956,7 @@ mod tests {
         store.save(&old).unwrap();
         let before = report(&old, "1", RunState::Up);
         let mut crashes = Fake::saying([says(&before)]);
-        let error = format!("{:#}", update(&mut crashes, &store, &new, Allow::default(), NOW, &mut |_| {}).unwrap_err());
+        let error = text(&update(&mut crashes, &store, &new, Allow::default(), NOW, &mut |_| {}).unwrap_err());
         assert!(error.contains("Couldn't confirm") && error.contains("use `glassdeck keyboard rollback`"), "{error}");
 
         let mut cut_off = Fake { upload_fails: true, ..Fake::saying([says(&before)]) };
@@ -666,7 +973,7 @@ mod tests {
         let mut lines = Vec::new();
         let waits = Waits { usb: Duration::from_millis(10), ..NOW };
         let allow = Allow { no_rollback: true, ..Allow::default() };
-        let error = format!("{:#}", update(&mut keyboard, &scratch.store(), &built("new"), allow, waits, &mut |note| lines.push(format!("{note:?}"))).unwrap_err());
+        let error = text(&update(&mut keyboard, &scratch.store(), &built("new"), allow, waits, &mut |event| lines.push(format!("{event:?}"))).unwrap_err());
         let said = |text: &str| lines.iter().position(|l| l.contains(text)).unwrap_or_else(|| panic!("{text}: {lines:?}"));
         assert!(said("which is normal") < said("USB still isn't back. Can't reach the keyboard: USB has gone"));
         assert!(error.contains("nothing for `rollback`") && error.contains("keyboard install") && error.contains("USB has gone"), "{error}");
@@ -681,7 +988,7 @@ mod tests {
         let before = says(&report(&old, "1", RunState::Up));
         let refused = |store: &Store, says: Option<Reported>, new: &Update, backup: bool| {
             let mut keyboard = Fake { backup, ..Fake::saying([says]) };
-            let error = format!("{:#}", update(&mut keyboard, store, new, Allow::default(), NOW, &mut |_| {}).unwrap_err());
+            let error = text(&update(&mut keyboard, store, new, Allow::default(), NOW, &mut |_| {}).unwrap_err());
             assert!(keyboard.uploads.is_empty() && store.history().unwrap() == History::default(), "{error}");
             error
         };
@@ -695,8 +1002,8 @@ mod tests {
 
         let mut empty = Fake::saying([Some(Reported::Nothing)]);
         assert!(rollback(&mut empty, &store, Allow::default(), NOW, &mut |_| {}).is_err());
-        store.set_history(&History { worked: vec![older.build.id.clone()], trying: Some(new.build.id.clone()) }).unwrap();
-        let error = format!("{:#}", rollback(&mut empty, &store, Allow::default(), NOW, &mut |_| {}).unwrap_err());
+        store.set_history(&History { worked: vec![older.build.id.clone()], trying: trying(&new.build.id, None) }).unwrap();
+        let error = text(&rollback(&mut empty, &store, Allow::default(), NOW, &mut |_| {}).unwrap_err());
         assert!(error.contains("has to go back") && empty.uploads.is_empty(), "{error}");
     }
 

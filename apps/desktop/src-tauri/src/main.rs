@@ -7,6 +7,7 @@ mod videos;
 mod glassdeckd;
 mod images;
 mod keyboard;
+mod keyboard_update;
 mod layout_preview;
 mod library;
 mod lsp;
@@ -23,6 +24,7 @@ use canvas_preview::{CanvasPreview, CanvasUpdate};
 use layout_preview::{LayoutPreview, LayoutUpdate, PlacedSource};
 use videos::{Conversions, VideoBackground, VideoCut, VideoFacts, VideoUpdate};
 use glassdeck_api::{PushedPackage, Status, Streams, Theme, ThemeApplied, ThemePush};
+use glassdeck_paths::DataFolder;
 use glassdeck_slang::compile::{Compilers, MurrineBuild, build_board};
 use glassdeck_slang::types::{HalfTypes, message_problems};
 use glassdeck_package::{Board, Deck, PackageType, Preview as DeckPreview};
@@ -37,6 +39,8 @@ use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+use windows::core::{HSTRING, w};
 use tauri_specta::{Builder, ErrorHandlingMode, Event as _, collect_commands, collect_events};
 
 const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/bindings.ts");
@@ -51,13 +55,36 @@ async fn status(glassdeckd: State<'_, Glassdeckd>) -> Result<Status, GlassdeckdE
 #[tauri::command]
 #[specta::specta]
 async fn keyboard(glassdeckd: State<'_, Glassdeckd>, running: State<'_, keyboard::Running>) -> Result<keyboard::Keyboard, keyboard::KeyboardError> {
-    if running.is_running() {
-        return Err(keyboard::KeyboardError::Busy);
-    }
-    let link = glassdeckd.status().await.map(|s| s.link.connection).ok();
-    tauri::async_runtime::spawn_blocking(move || keyboard::look(link))
+    let (status, running) = (glassdeckd.status().await.ok(), running.inner().clone());
+    tauri::async_runtime::spawn_blocking(move || keyboard::look(&running, status.as_ref()))
         .await
-        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("looking at the keyboard: {e}") })
+        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("looking at the keyboard: {e}") })?
+}
+
+/// Updates Glassdeck on the keyboard if `change` is still what's offered; progress arrives as
+/// `UpdateProgress`es.
+#[tauri::command]
+#[specta::specta]
+async fn update_glassdeck(
+    app: AppHandle,
+    glassdeckd: State<'_, Glassdeckd>,
+    running: State<'_, keyboard::Running>,
+    change: keyboard_update::UpdateChange,
+) -> Result<(), keyboard::KeyboardError> {
+    let (versions, running) = (glassdeckd.status().await.ok().map(|status| status.versions), running.inner().clone());
+    tauri::async_runtime::spawn_blocking(move || keyboard_update::start(app, running, change, versions))
+        .await
+        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("starting the update: {e}") })?
+}
+
+/// Carries on confirming the last update; progress arrives as `UpdateProgress`es.
+#[tauri::command]
+#[specta::specta]
+async fn check_update_again(app: AppHandle, running: State<'_, keyboard::Running>) -> Result<(), keyboard::KeyboardError> {
+    let running = running.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || keyboard_update::check_again(app, running))
+        .await
+        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("checking the update: {e}") })?
 }
 
 #[tauri::command]
@@ -87,15 +114,18 @@ async fn keyboard_backups(folder: String) -> Result<Vec<keyboard::BackupSummary>
 /// Starts backing up the keyboard into `folder`; progress arrives as `SetupUpdate`s.
 #[tauri::command]
 #[specta::specta]
-fn back_up_keyboard(app: AppHandle, running: State<'_, keyboard::Running>, folder: String) -> Result<(), keyboard::KeyboardError> {
-    keyboard::start_backup(app, running.inner().clone(), PathBuf::from(folder))
+async fn back_up_keyboard(app: AppHandle, running: State<'_, keyboard::Running>, folder: String) -> Result<(), keyboard::KeyboardError> {
+    let running = running.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || keyboard::start_backup(app, running, PathBuf::from(folder)))
+        .await
+        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("starting the backup: {e}") })?
 }
 
 #[tauri::command]
 #[specta::specta]
 fn install_glassdeck() -> Result<(), keyboard::KeyboardError> {
     Err(keyboard::KeyboardError::Unavailable {
-        reason: "Installing isn't ready yet: the keyboard's launcher doesn't know how Flux starts its bridge".into(),
+        reason: "Installing from the app isn't ready yet".into(),
     })
 }
 
@@ -207,15 +237,9 @@ enum ApplyError {
     Glassdeckd { error: GlassdeckdError },
 }
 
-/// What Glassdeck keeps on this PC that can be made again.
-fn local_data() -> Result<PathBuf, LibraryError> {
-    let local = std::env::var_os("LOCALAPPDATA").ok_or(LibraryError::Io { reason: "LOCALAPPDATA isn't set".into() })?;
-    Ok(PathBuf::from(local).join("Glassdeck"))
-}
-
 /// Where Apply leaves each package for glassdeckd to read, overwritten on every Apply.
 fn outbox() -> Result<PathBuf, LibraryError> {
-    let folder = local_data()?.join("outbox");
+    let folder = library::data()?.cache().join("outbox");
     std::fs::create_dir_all(&folder).map_err(|e| LibraryError::Io { reason: format!("creating {}: {e}", folder.display()) })?;
     Ok(folder)
 }
@@ -937,13 +961,15 @@ fn bindings() -> Builder<tauri::Wry> {
             keyboard_backups,
             back_up_keyboard,
             install_glassdeck,
+            update_glassdeck,
+            check_update_again,
             restore_flux_software,
             pick_backup,
             import_backup,
             export_backup,
             reveal_backup,
         ])
-        .events(collect_events![GlassdeckdUpdate, PreviewUpdate, CanvasUpdate, VideoUpdate, LayoutUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, keyboard::SetupUpdate])
+        .events(collect_events![GlassdeckdUpdate, PreviewUpdate, CanvasUpdate, VideoUpdate, LayoutUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, keyboard::SetupUpdate, keyboard_update::UpdateProgress])
         .constant("WIDGET_AREA", library::widget_area())
         .constant("SMALLEST_WIDGET", library::SMALLEST_WIDGET)
         .constant("BUILT_IN_BACKGROUND", glassdeck_proto::BUILT_IN_BACKGROUND)
@@ -955,10 +981,25 @@ fn bindings() -> Builder<tauri::Wry> {
         .disable_serde_phases()
 }
 
+fn show_cant_start(why: &str) {
+    eprintln!("error: {why}");
+    let text = HSTRING::from(format!("Glassdeck can't start: {why}."));
+    // SAFETY: both strings outlive the call, and it needs no window.
+    unsafe { MessageBoxW(None, &text, w!("Glassdeck"), MB_OK | MB_ICONERROR) };
+}
+
 fn main() {
     let bindings = bindings();
     #[cfg(debug_assertions)]
     bindings.export(Typescript::default(), BINDINGS).expect("exporting TypeScript bindings");
+
+    let data = match DataFolder::find() {
+        Ok(data) => data,
+        Err(e) => {
+            show_cant_start(&e.to_string());
+            std::process::exit(1);
+        }
+    };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -1006,6 +1047,10 @@ fn main() {
             tauri::async_runtime::spawn(async move {
                 handle.state::<Glassdeckd>().relay_events(handle.clone()).await;
             });
+            // Last, as the window's commands need everything above.
+            for window in &app.config().app.windows {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), window)?.data_directory(data.app().join("browser")).build()?;
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

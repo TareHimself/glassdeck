@@ -140,8 +140,7 @@ pub struct Compilers {
 impl Compilers {
     /// `native`: the folder Slang and glassdeck-shaderc are in.
     pub fn load(native: &Path) -> Result<Self> {
-        let local = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA isn't set")?;
-        let folder = PathBuf::from(local).join("Glassdeck").join("code");
+        let folder = glassdeck_paths::DataFolder::find()?.cache().join("code");
         Ok(Self { slang: Slang::load(native)?, shaderc: Shaderc::in_folder(native), saved: SavedCode { folder } })
     }
 

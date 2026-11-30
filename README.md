@@ -67,7 +67,7 @@ In one terminal, from the repo root:
 cargo run -p glassdeckd -- run
 ```
 
-It talks to the keyboard over USB. To use a stand-in board on the network, pass `--keyboard <ip>:7878`. Leave out `--log` while setting up: with it, output goes to `%LOCALAPPDATA%\Glassdeck\logs\glassdeckd.log` and the console closes.
+It talks to the keyboard over USB. To use a stand-in board on the network, pass `--keyboard <ip>:7878`. Leave out `--log` while setting up: with it, output goes to `%APPDATA%\Glassdeck\glassdeckd\logs\glassdeckd.log` and the console closes.
 
 In another:
 
@@ -79,7 +79,7 @@ pnpm tauri dev
 
 With no keyboard or glassdeckd at all, `pnpm dev:mock` serves the frontend with a fake backend at `http://localhost:1421`.
 
-Run both from your own terminal. An app that sandboxes the programs it starts (the Claude desktop app is one) redirects their `%APPDATA%` writes into its own storage, so the library you make there doesn't show up anywhere else.
+Run both from your own terminal. Windows can give programs started by a packaged app (the Claude desktop app is one) their own copy of `%APPDATA%`, so Glassdeck won't start from one.
 
 ### 3. Put Glassdeck on the keyboard
 

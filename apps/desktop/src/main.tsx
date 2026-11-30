@@ -4,6 +4,7 @@ import { createBrowserRouter, RouterProvider } from "react-router";
 import { BareLayout, Layout } from "./Layout";
 import { followGlassdeckd } from "./glassdeckd";
 import { followKeyboard } from "./keyboard";
+import { followUpdates } from "./keyboardUpdate";
 import { BackgroundEditor } from "./screens/BackgroundEditor";
 import { Backgrounds, ChooseBackground } from "./screens/Backgrounds";
 import { Keyboard } from "./screens/Keyboard";
@@ -47,6 +48,10 @@ followGlassdeckd().catch((error: unknown) => {
 
 followKeyboard().catch((error: unknown) => {
   console.error("following the keyboard", error);
+});
+
+followUpdates().catch((error: unknown) => {
+  console.error("following keyboard updates", error);
 });
 
 const root = document.getElementById("root");
