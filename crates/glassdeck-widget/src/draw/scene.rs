@@ -9,14 +9,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use fontdue::Font;
 use glassdeck_luau::ResourceRef;
 use resvg::tiny_skia::Transform;
 
 use kurbo::{BezPath, Cap, CubicBez, Join, PathEl, Point, StrokeOpts};
 
-use super::{Area, Color, Command, Effect, Face, Image, MAX_CACHED_BYTES, PATH_TOLERANCE, Paint, ReadResource, ResourceCache, SHADOW_OFFSET, draw_line, graph_points, new_picture};
+use super::{Area, Color, Command, Effect, Face, Image, MAX_CACHED_BYTES, PATH_TOLERANCE, Paint, ReadResource, ResourceCache, SHADOW_OFFSET, check_picture_size, draw_line, graph_points, new_picture};
 use crate::text::{self, Scrolls};
 
 /// Text bitmaps kept per module before the cache starts over.
@@ -61,6 +61,9 @@ pub enum Shape {
 pub struct SceneCache {
     text: HashMap<u64, Arc<Bitmap>>,
     images: HashMap<(ResourceRef, u32, u32), Arc<Bitmap>>,
+    /// The bytes of new bitmaps in the scene being made. Its shapes hold them even once the cache starts
+    /// over, so a limit on the cache isn't enough.
+    made: usize,
 }
 
 impl SceneCache {
@@ -70,8 +73,30 @@ impl SceneCache {
     }
 }
 
+/// Counts a new `w` by `h` bitmap, before it's made.
+fn count_made(made: &mut usize, w: u32, h: u32) -> Result<()> {
+    check_picture_size(w, h)?;
+    let bytes = w as usize * h as usize * 4;
+    ensure!(*made + bytes <= MAX_CACHED_BYTES, "its text and images have too many pixels to draw at once");
+    *made += bytes;
+    Ok(())
+}
+
 /// `commands` as shapes, placed for `now` as `render` would place them.
 pub fn scene(
+    commands: &[Command],
+    font: &Font,
+    images: &mut ResourceCache,
+    cache: &mut SceneCache,
+    read_resource: ReadResource,
+    scrolls: &mut Scrolls,
+    now: Instant,
+) -> Result<Vec<Shape>> {
+    cache.made = 0;
+    shapes_of(commands, font, images, cache, read_resource, scrolls, now)
+}
+
+fn shapes_of(
     commands: &[Command],
     font: &Font,
     images: &mut ResourceCache,
@@ -92,7 +117,7 @@ pub fn scene(
                 let mut face = Face { font: face_font, which: chosen.as_ref(), glyphs };
                 for line in &laid.lines {
                     let at = (x + line.x - pan, y + line.y);
-                    if let Some((bitmap, left, top)) = text_bitmap(&mut cache.text, &mut face, &line.text, at, laid.px, *color)? {
+                    if let Some((bitmap, left, top)) = text_bitmap(cache, &mut face, &line.text, at, laid.px, *color)? {
                         let area = Area { x: left, y: top, w: bitmap.width as f32, h: bitmap.height as f32 };
                         shapes.push(Shape::Bitmap { bitmap, area, radius: 0.0, smooth: false, clip });
                     }
@@ -123,7 +148,7 @@ pub fn scene(
                 }
             }
             Command::Image { resource, area, radius } => {
-                if let Some(bitmap) = image_bitmap(&mut cache.images, images, resource, *area, read_resource)? {
+                if let Some(bitmap) = image_bitmap(cache, images, resource, *area, read_resource)? {
                     shapes.push(Shape::Bitmap { bitmap, area: *area, radius: *radius, smooth: true, clip: None });
                 }
             }
@@ -131,7 +156,7 @@ pub fn scene(
                 shapes.push(Shape::Arc { cx: *cx, cy: *cy, r: *r, from: *from, to: *to, width: *width, color: *color });
             }
             Command::Group { area, effect, commands } => {
-                let shapes_in = scene(commands, font, images, cache, read_resource, scrolls, now)?;
+                let shapes_in = shapes_of(commands, font, images, cache, read_resource, scrolls, now)?;
                 shapes.push(Shape::Group { area: *area, effect: *effect, shapes: shapes_in });
             }
             Command::Path { path, area, fill, stroke } => {
@@ -159,7 +184,7 @@ fn key_of(parts: impl Hash) -> u64 {
 /// One line of text with its shadow, as `draw_line` would draw it at `at`, cut to the pixels it
 /// covers; with where its top-left goes. `None` when it covers nothing, such as a blank line.
 fn text_bitmap(
-    cache: &mut HashMap<u64, Arc<Bitmap>>,
+    cache: &mut SceneCache,
     face: &mut Face,
     line: &str,
     at: (f32, f32),
@@ -173,17 +198,18 @@ fn text_bitmap(
     let key = key_of((line, px.to_bits(), (color.r, color.g, color.b, color.a), face.which, fraction.0.to_bits(), fraction.1.to_bits()));
     let bounds = line_bounds(face, line, fraction, px);
     let Some((left, top, right, bottom)) = bounds else { return Ok(None) };
-    if let Some(bitmap) = cache.get(&key) {
+    if let Some(bitmap) = cache.text.get(&key) {
         return Ok(Some((Arc::clone(bitmap), whole_x + left as f32, whole_y + top as f32)));
     }
     let (w, h) = ((right - left) as u32, (bottom - top) as u32);
+    count_made(&mut cache.made, w, h)?;
     let mut pixmap = new_picture(w, h)?;
     draw_line(&mut pixmap, face, line, (fraction.0 - left as f32, fraction.1 - top as f32), px, color, None);
-    if cache.len() >= MAX_CACHED_TEXT {
-        cache.clear();
+    if cache.text.len() >= MAX_CACHED_TEXT {
+        cache.text.clear();
     }
     let bitmap = Arc::new(Bitmap { key, width: w, height: h, rgba: pixmap.take() });
-    keep(cache, key, &bitmap);
+    keep(&mut cache.text, key, &bitmap);
     Ok(Some((bitmap, whole_x + left as f32, whole_y + top as f32)))
 }
 
@@ -210,7 +236,7 @@ fn line_bounds(face: &mut Face, line: &str, at: (f32, f32), px: f32) -> Option<(
 
 /// An image at the size it's drawn: a PNG as decoded (the GPU scales it), an SVG drawn at that size.
 fn image_bitmap(
-    cache: &mut HashMap<(ResourceRef, u32, u32), Arc<Bitmap>>,
+    cache: &mut SceneCache,
     images: &mut ResourceCache,
     resource: &ResourceRef,
     area: Area,
@@ -223,16 +249,20 @@ fn image_bitmap(
         Image::Raster(_) => (resource.clone(), 0, 0),
         Image::Vector(_) => (resource.clone(), size.0, size.1),
     };
-    if let Some(bitmap) = cache.get(&cache_key) {
+    if let Some(bitmap) = cache.images.get(&cache_key) {
         return Ok(Some(Arc::clone(bitmap)));
     }
     let pixmap = match image {
-        Image::Raster(pixmap) => pixmap.clone(),
-        Image::Vector(tree) => {
+        Image::Raster(pixmap) => {
+            count_made(&mut cache.made, pixmap.width(), pixmap.height())?;
+            pixmap.clone()
+        }
+        Image::Vector(svg) => {
+            count_made(&mut cache.made, size.0, size.1)?;
             let mut pixmap = new_picture(size.0, size.1)?;
-            let natural = tree.size();
-            let scale = Transform::from_scale(size.0 as f32 / natural.width(), size.1 as f32 / natural.height());
-            resvg::render(tree, scale, &mut pixmap.as_mut());
+            let (width, height) = svg.size();
+            let scale = Transform::from_scale(size.0 as f32 / width, size.1 as f32 / height);
+            svg.draw(scale, &mut pixmap).with_context(|| format!("drawing {resource}"))?;
             pixmap
         }
     };
@@ -240,7 +270,7 @@ fn image_bitmap(
     static DECODED: AtomicU64 = AtomicU64::new(0);
     let key = key_of(("image", DECODED.fetch_add(1, Ordering::Relaxed)));
     let bitmap = Arc::new(Bitmap { key, width: pixmap.width(), height: pixmap.height(), rgba: pixmap.take() });
-    keep(cache, cache_key, &bitmap);
+    keep(&mut cache.images, cache_key, &bitmap);
     Ok(Some(bitmap))
 }
 

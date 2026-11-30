@@ -14,9 +14,9 @@ use resvg::tiny_skia::{
     self, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint as SkiaPaint, Path, PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient,
     SpreadMode, Stroke, Transform,
 };
-use resvg::usvg;
 
 use crate::path::{MAX_REACH, is_within_reach, without_extra_turns};
+use crate::svg::Svg;
 use crate::text::{self, Fit, Scrolls};
 
 mod scene;
@@ -376,14 +376,14 @@ impl Measure for Measurer<'_, '_> {
     fn image_size(&mut self, resource: &ResourceRef) -> Result<Option<(f32, f32)>> {
         Ok(self.images.get(resource, self.read)?.map(|image| match image {
             Image::Raster(pixmap) => (pixmap.width() as f32, pixmap.height() as f32),
-            Image::Vector(tree) => (tree.size().width(), tree.size().height()),
+            Image::Vector(svg) => svg.size(),
         }))
     }
 }
 
 enum Image {
     Raster(Pixmap),
-    Vector(Box<usvg::Tree>),
+    Vector(Box<Svg>),
 }
 
 impl Image {
@@ -438,9 +438,7 @@ impl ResourceCache {
                 ResourceRef::Packaged(packaged) => {
                     match packaged.name.as_str().rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).as_deref() {
                         Some("png") => raster(&bytes, resource)?,
-                        Some("svg") => Image::Vector(Box::new(
-                            usvg::Tree::from_data(&bytes, &usvg::Options::default()).with_context(|| format!("parsing {resource}"))?,
-                        )),
+                        Some("svg") => Image::Vector(Box::new(Svg::read(&bytes).with_context(|| format!("reading {resource}"))?)),
                         _ => bail!("{resource} is not a .png or .svg"),
                     }
                 }
@@ -556,14 +554,14 @@ pub fn render(
                         let paint = PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..PixmapPaint::default() };
                         pixmap.draw_pixmap(0, 0, image.as_ref(), &paint, scale, corners.as_ref());
                     }
-                    Some(Image::Vector(tree)) => {
-                        let natural = tree.size();
-                        let scale = Transform::from_row(area.w / natural.width(), 0.0, 0.0, area.h / natural.height(), area.x, area.y);
+                    Some(Image::Vector(svg)) => {
+                        let (width, height) = svg.size();
+                        let scale = Transform::from_row(area.w / width, 0.0, 0.0, area.h / height, area.x, area.y);
                         match &corners {
-                            None => resvg::render(tree, scale, &mut pixmap.as_mut()),
+                            None => svg.draw(scale, &mut pixmap).with_context(|| format!("drawing {resource}"))?,
                             Some(corners) => {
                                 let mut layer = Pixmap::new(pixmap.width(), pixmap.height()).context("allocating an image layer")?;
-                                resvg::render(tree, scale, &mut layer.as_mut());
+                                svg.draw(scale, &mut layer).with_context(|| format!("drawing {resource}"))?;
                                 pixmap.draw_pixmap(0, 0, layer.as_ref(), &PixmapPaint::default(), Transform::identity(), Some(corners));
                             }
                         }

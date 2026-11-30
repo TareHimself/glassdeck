@@ -746,6 +746,75 @@ mod tests {
     }
 
     #[test]
+    fn paths_count_towards_their_scripts_memory() {
+        let (font, live) = (font(), LiveCache::default());
+        for (name, each_draw, body) in [
+            ("grows", 50, "path.new():move(0, 0)\n local function add() p:line(1, 1) p:arc(0, 0, 1e6, 0, 720) end"),
+            ("many", 50, "{}\n local function add() p[#p + 1] = path.circle(0, 0, 1e6) end"),
+            ("svgs", 1, "{}\n local data = 'M0 0' .. string.rep('a9 9 0 0 1 9 9', 4000)\n local function add() p[#p + 1] = path.svg(data) end"),
+        ] {
+            let script = format!("local p = {body}\nscript.on.draw(function(ui) for i = 1, {each_draw} do add() end script.redraw() end)");
+            let (_scratch, installed) = module(&format!("memory-{name}"), &script);
+            let mut instance = Instance::start(0, &widget(), installed, None, None);
+            for _ in 0..20_000 {
+                instance.draw(&font, &live, Drawing::Gpu);
+                if instance.error().is_some() {
+                    break;
+                }
+            }
+            assert!(instance.error().is_some_and(|e| e.contains("memory")), "{name}: {:?}", instance.error());
+        }
+    }
+
+    #[test]
+    fn a_widget_can_make_new_paths_for_every_draw() {
+        let script = "script.on.draw(function(ui)
+            for i = 1, 20 do
+                local p = path.new():move(0, 0)
+                for j = 1, 100 do p:line(j, i) end
+                ui:path(p:close(), { fill = '#ffffff' })
+            end
+            script.redraw()
+        end)";
+        let (_scratch, installed) = module("new-paths", script);
+        let mut instance = Instance::start(0, &widget(), installed, None, None);
+        let (font, live) = (font(), LiveCache::default());
+        for _ in 0..1_000 {
+            instance.draw(&font, &live, Drawing::Gpu);
+            assert_eq!(instance.error(), None);
+        }
+    }
+
+    #[test]
+    fn one_draw_can_only_record_so_much() {
+        let path = "local p = path.new():move(0, 0) for i = 1, 1000 do p:line(i, i) end";
+        let values = "local values = table.create(1000, 1)";
+        for (name, before, call) in [
+            ("rects", "", "ui:rect(0, 0, 1, 1, {})"),
+            ("text", "local text = string.rep('x', 10000)", "ui:text(text)"),
+            ("graphs", values, "ui:graph(values, {})"),
+            ("paths", path, "ui:path(p, { fill = '#ffffff' })"),
+            ("rows", "", "ui:row({}, function() end)"),
+            ("leaves", path, "ui:row({}, function() ui:path(p, { fill = '#ffffff' }) end)"),
+            ("boxes", path, "ui:row({}, function() ui:box({}, function() ui:path(p, { fill = '#ffffff' }) end) end)"),
+        ] {
+            let script = format!("{before} script.on.draw(function(ui) for i = 1, 20000 do {call} end end)");
+            for error in errors(name, &script) {
+                assert!(error.contains("too much to draw at once"), "{name}: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn one_draw_can_only_make_so_many_pixels() {
+        let script = "script.on.draw(function(ui) for i = 1, 60 do ui:text(i .. string.rep('M', 30), { size = 512 }) end end)";
+        let (_scratch, installed) = module("pixels", script);
+        let mut instance = Instance::start(0, &widget(), installed, None, None);
+        instance.draw(&font(), &LiveCache::default(), Drawing::Gpu);
+        assert!(instance.error().unwrap().contains("too many pixels"), "{:?}", instance.error());
+    }
+
+    #[test]
     fn a_png_too_big_to_draw_is_never_decoded() {
         let mut png = resvg::tiny_skia::Pixmap::new(1, 1).unwrap().encode_png().unwrap();
         png[16..24].copy_from_slice(&[0, 0, 0x4e, 0x20, 0, 0, 0x4e, 0x20]);

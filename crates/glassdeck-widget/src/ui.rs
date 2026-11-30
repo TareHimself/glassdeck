@@ -21,6 +21,14 @@ use crate::text::{self, Fit, Overflow};
 /// would stop every widget if it ran out.
 const MAX_BOXES_DEEP: usize = 8;
 const MAX_CONTAINERS_DEEP: usize = 32;
+/// The most one draw can record, counted roughly as the memory it takes to lay out and draw. The 100 ms
+/// limit alone would let a script record far more than that.
+const MAX_DRAW_COST: usize = 8 * 1024 * 1024;
+const CALL_COST: usize = 1024;
+const TEXT_BYTE_COST: usize = 4;
+const GRAPH_VALUE_COST: usize = 16;
+/// Each can become many curves, and more for a stroke.
+const PATH_ELEMENT_COST: usize = 512;
 /// A bar's thickness when nothing sizes it.
 const BAR_HEIGHT: f32 = 8.0;
 /// A graph's height when nothing sizes it.
@@ -39,6 +47,8 @@ struct UiState {
     /// Open while `draw` runs: the widget's scope, then one per `ui:box` being drawn. Drawing at any
     /// other time is an error.
     scopes: Option<Vec<Scope>>,
+    /// What this draw has recorded so far, out of `MAX_DRAW_COST`
+    cost: usize,
     redraw: bool,
     frames: Vec<Function>,
 }
@@ -152,7 +162,7 @@ enum Where {
 
 impl Ui {
     pub fn new(width: u32, height: u32) -> Self {
-        Self(Rc::new(RefCell::new(UiState { width, height, scopes: None, redraw: true, frames: Vec::new() })))
+        Self(Rc::new(RefCell::new(UiState { width, height, scopes: None, cost: 0, redraw: true, frames: Vec::new() })))
     }
 
     /// Runs `callback` once at the next screen refresh, then redraws.
@@ -186,6 +196,7 @@ impl Ui {
         let mut state = self.0.borrow_mut();
         let size = (state.width as f32, state.height as f32);
         state.scopes = Some(vec![Scope { size, items: Vec::new(), open: Vec::new() }]);
+        state.cost = 0;
     }
 
     /// Lays out what `on_draw` drew and turns it into drawing, calling each `ui:box`'s callback with
@@ -292,18 +303,31 @@ impl Ui {
         Ok(if scope.open.is_empty() { Where::Top { size: scope.size } } else { Where::Flow })
     }
 
+    /// Adds a call's cost, `more` on top of the least any call costs. Call before recording it.
+    fn spend(&self, method: &str, more: usize) -> mlua::Result<()> {
+        let mut state = self.0.borrow_mut();
+        let cost = state.cost.saturating_add(CALL_COST).saturating_add(more);
+        if cost > MAX_DRAW_COST {
+            return Err(mlua::Error::runtime(format!("ui:{method}: that's too much to draw at once")));
+        }
+        state.cost = cost;
+        Ok(())
+    }
+
     fn record(&self, method: &str, command: Command) -> mlua::Result<()> {
+        self.spend(method, command_cost(&command))?;
         let mut state = self.0.borrow_mut();
         let scope = state.scopes.as_mut().and_then(|scopes| scopes.last_mut()).ok_or_else(|| outside(method))?;
         scope.items.push(Item::Draw(command));
         Ok(())
     }
 
-    fn add_leaf(&self, method: &str, node: UiNode) -> mlua::Result<()> {
+    fn add_leaf(&self, method: &str, placement: Placement, leaf: Leaf) -> mlua::Result<()> {
+        self.spend(method, leaf_cost(&leaf))?;
         let mut state = self.0.borrow_mut();
         let scope = state.scopes.as_mut().and_then(|scopes| scopes.last_mut()).ok_or_else(|| outside(method))?;
         let open = scope.open.last_mut().ok_or_else(|| mlua::Error::runtime(format!("ui:{method}: only inside a row, column or stack")))?;
-        open.children.push(node);
+        open.children.push(Node::Leaf { placement, leaf });
         Ok(())
     }
 
@@ -338,6 +362,7 @@ impl Ui {
             justify: o.string("justify")?.map(|j| layout::Justify::parse(&j)).transpose().map_err(o.wrap())?,
         };
         let shell = Shell { decor: o.decor(false)?, effect };
+        self.spend(method, shell.decor.as_ref().map_or(0, decor_cost))?;
         self.scopes_mut(|scopes| {
             let scope = scopes.last_mut().expect("context found a scope");
             scope.open.push(Open { placement, arrange, shell, children: Vec::new(), origin });
@@ -364,6 +389,42 @@ impl Ui {
             .as_ref()
             .and_then(|scopes| scopes.last())
             .map_or((state.width as f32, state.height as f32), |scope| scope.size)
+    }
+}
+
+fn paint_cost(paint: &Option<Paint>) -> usize {
+    match paint {
+        Some(Paint::Linear { colors, .. } | Paint::Radial { colors }) => colors.len() * size_of::<Color>(),
+        Some(Paint::Solid(_)) | None => 0,
+    }
+}
+
+fn decor_cost(decor: &Decor) -> usize {
+    paint_cost(&decor.fill)
+}
+
+fn path_cost(path: &VectorPath, fill: &Option<Paint>) -> usize {
+    path.path.elements().len() * PATH_ELEMENT_COST + paint_cost(fill)
+}
+
+fn command_cost(command: &Command) -> usize {
+    match command {
+        Command::Text { text, .. } => text.len() * TEXT_BYTE_COST,
+        Command::Graph { values, .. } => values.len() * GRAPH_VALUE_COST,
+        Command::Rect { fill, .. } => paint_cost(fill),
+        Command::Path { path, fill, .. } => path_cost(path, fill),
+        // A group's contents were counted as they were recorded
+        Command::Bar { .. } | Command::Image { .. } | Command::Arc { .. } | Command::Group { .. } => 0,
+    }
+}
+
+fn leaf_cost(leaf: &Leaf) -> usize {
+    match leaf {
+        Leaf::Text(text) => text.text.len() * TEXT_BYTE_COST,
+        Leaf::Graph { values, .. } => values.len() * GRAPH_VALUE_COST,
+        Leaf::Rect(decor) => decor_cost(decor),
+        Leaf::Path { path, fill, .. } => path_cost(path, fill),
+        Leaf::Image { .. } | Leaf::Bar { .. } | Leaf::Box(_) => 0,
     }
 }
 
@@ -487,7 +548,7 @@ impl UserData for Ui {
                     overflow: o.flow_overflow(size)?,
                     font: o.font()?,
                 };
-                ui.add_leaf("text", Node::Leaf { placement, leaf: Leaf::Text(leaf) })
+                ui.add_leaf("text", placement, Leaf::Text(leaf))
             }
         });
         methods.add_method("rect", |lua, ui, args: MultiValue| match ui.place("rect")? {
@@ -511,7 +572,7 @@ impl UserData for Ui {
                     .map_err(|_| mlua::Error::runtime("ui:rect: inside a row, column or stack it takes only an options table"))?;
                 let o = Opts::new("rect", opts, &with_placement(RECT_OPTIONS))?;
                 let decor = o.decor(true)?.expect("a rect always has a look");
-                ui.add_leaf("rect", Node::Leaf { placement: o.placement()?, leaf: Leaf::Rect(decor) })
+                ui.add_leaf("rect", o.placement()?, Leaf::Rect(decor))
             }
         });
         methods.add_method("bar", |_, ui, (fraction, opts): (f32, Option<Table>)| match ui.place("bar")? {
@@ -522,7 +583,7 @@ impl UserData for Ui {
             Where::Flow => {
                 let o = Opts::new("bar", opts, &with_placement(&["color"]))?;
                 let leaf = Leaf::Bar { fraction, color: o.color("color")?.unwrap_or(Color::WHITE) };
-                ui.add_leaf("bar", Node::Leaf { placement: o.placement()?, leaf })
+                ui.add_leaf("bar", o.placement()?, leaf)
             }
         });
         methods.add_method("graph", |_, ui, (values, opts): (Vec<f32>, Option<Table>)| match ui.place("graph")? {
@@ -547,7 +608,7 @@ impl UserData for Ui {
                     min: o.optional_number("min")?,
                     max: o.optional_number("max")?,
                 };
-                ui.add_leaf("graph", Node::Leaf { placement: o.placement()?, leaf })
+                ui.add_leaf("graph", o.placement()?, leaf)
             }
         });
         methods.add_method("image", |_, ui, (handle, opts): (AnyUserData, Option<Table>)| match ui.place("image")? {
@@ -558,7 +619,7 @@ impl UserData for Ui {
             Where::Flow => {
                 let o = Opts::new("image", opts, &with_placement(&["radius"]))?;
                 let leaf = Leaf::Image { resource: resource_of(&handle)?, radius: o.number("radius", 0.0)? };
-                ui.add_leaf("image", Node::Leaf { placement: o.placement()?, leaf })
+                ui.add_leaf("image", o.placement()?, leaf)
             }
         });
         methods.add_method("path", |_, ui, (shape, opts): (Value, Option<Table>)| {
@@ -571,7 +632,7 @@ impl UserData for Ui {
             };
             let not_a_path = || o.error("give it a path from path.new, path.circle, path.rect, path.polygon or path.svg".into());
             let shape = shape.as_userdata().ok_or_else(not_a_path)?.borrow::<LuaPath>().map_err(|_| not_a_path())?;
-            let path = Arc::new(VectorPath::new(Arc::clone(&shape.0), o.viewbox()?).map_err(o.wrap())?);
+            let path = Arc::new(VectorPath::new(Arc::clone(&shape.path), o.viewbox()?).map_err(o.wrap())?);
             drop(shape);
             let fill = o.paint("fill")?;
             let stroke = o.color("stroke")?.map(|color| o.number("stroke_width", 1.0).map(|width| (color, width))).transpose()?;
@@ -585,7 +646,7 @@ impl UserData for Ui {
             }
             match ui.place("path")? {
                 Where::Top { size } => ui.record("path", Command::Path { path, area: o.area(size)?, fill, stroke }),
-                Where::Flow => ui.add_leaf("path", Node::Leaf { placement: o.placement()?, leaf: Leaf::Path { path, fill, stroke } }),
+                Where::Flow => ui.add_leaf("path", o.placement()?, Leaf::Path { path, fill, stroke }),
             }
         });
         methods.add_method("arc", |_, ui, (cx, cy, r, from, to, opts): (f32, f32, f32, f32, f32, Option<Table>)| match ui.place("arc")? {
@@ -608,7 +669,7 @@ impl UserData for Ui {
             Where::Top { .. } => Err(mlua::Error::runtime("ui:box only works inside a row, column or stack; at the top level draw where you like")),
             Where::Flow => {
                 let o = Opts::new("box", opts, PLACEMENT_OPTIONS)?;
-                ui.add_leaf("box", Node::Leaf { placement: o.placement()?, leaf: Leaf::Box(draw) })
+                ui.add_leaf("box", o.placement()?, Leaf::Box(draw))
             }
         });
     }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use glassdeck_luau::LuaResultExt;
 use kurbo::{Arc as ArcSegment, BezPath, Circle, PathEl, Point, Rect, RoundedRect, Shape, Vec2};
-use mlua::{AnyUserData, FromLua, Lua, Table, UserData, UserDataMethods, Value};
+use mlua::{AnyUserData, Buffer, FromLua, Lua, Table, UserData, UserDataMethods, Value};
 
 /// How closely an arc's curves follow the circle, in the path's own units.
 const ARC_TOLERANCE: f64 = 0.01;
@@ -16,6 +16,8 @@ pub const MAX_REACH: f64 = 1e6;
 /// The biggest number in SVG path data. A flag can run into the number after it, so this has room for
 /// that. What the data draws still has to be within `MAX_REACH`.
 const MAX_SVG_NUMBER: f64 = 1e12;
+/// The longest SVG path data: a few characters can make many curves.
+const MAX_SVG_DATA: usize = 64 * 1024;
 
 /// A number from a script that's within `MAX_REACH` of 0.
 struct Reach(f64);
@@ -49,7 +51,7 @@ pub fn without_extra_turns(degrees: f64) -> f64 {
 }
 
 /// Whether every number in SVG path data is small enough to read it: an arc's curves are made as it's read.
-fn svg_numbers_fit(data: &str) -> bool {
+pub fn svg_numbers_fit(data: &str) -> bool {
     let bytes = data.as_bytes();
     let digits = |mut at: usize| {
         while bytes.get(at).is_some_and(u8::is_ascii_digit) {
@@ -80,17 +82,37 @@ fn svg_numbers_fit(data: &str) -> bool {
 }
 
 /// A path as `keyboard.luau` holds it. Drawing shares it; changing it after copies it first.
-#[derive(Clone, Debug, Default)]
-pub struct LuaPath(pub Arc<BezPath>);
+#[derive(Default)]
+pub struct LuaPath {
+    pub path: Arc<BezPath>,
+    /// As big as the path, which is outside Luau's memory, so the path counts towards its script's limit.
+    counted: Option<Buffer>,
+}
 
 impl LuaPath {
+    fn new(lua: &Lua, path: BezPath) -> mlua::Result<Self> {
+        let mut made = Self { path: Arc::new(path), counted: None };
+        made.count(lua, 0)?;
+        Ok(made)
+    }
+
+    /// Counts the path with `more` elements, before they're added. An error if the script has no memory
+    /// left for them.
+    fn count(&mut self, lua: &Lua, more: usize) -> mlua::Result<()> {
+        let needed = (self.path.elements().len() + more) * size_of::<PathEl>();
+        if needed > self.counted.as_ref().map_or(0, Buffer::len) {
+            self.counted = Some(lua.create_buffer_with_capacity(needed.next_power_of_two())?);
+        }
+        Ok(())
+    }
+
     fn edit(&mut self) -> &mut BezPath {
-        Arc::make_mut(&mut self.0)
+        Arc::make_mut(&mut self.path)
     }
 
     /// Where the pen is: the last point drawn to, or `None` on an empty path or after `close`.
     fn pen(&self) -> Option<Point> {
-        match self.0.elements().last()? {
+        match self.path.elements().last()? {
             PathEl::ClosePath => None,
             element => element.end_point(),
         }
@@ -120,48 +142,59 @@ fn on_circle(centre: Point, r: f64, degrees: f64) -> Point {
 
 impl UserData for LuaPath {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_function("move", |_, (this, Reach(x), Reach(y)): (AnyUserData, Reach, Reach)| {
-            this.borrow_mut::<Self>()?.edit().move_to((x, y));
+        methods.add_function("move", |lua, (this, Reach(x), Reach(y)): (AnyUserData, Reach, Reach)| {
+            let mut path = this.borrow_mut::<Self>()?;
+            path.count(lua, 1)?;
+            path.edit().move_to((x, y));
+            drop(path);
             Ok(this)
         });
-        methods.add_function("line", |_, (this, Reach(x), Reach(y)): (AnyUserData, Reach, Reach)| {
+        methods.add_function("line", |lua, (this, Reach(x), Reach(y)): (AnyUserData, Reach, Reach)| {
             let mut path = this.borrow_mut::<Self>()?;
             path.needs_pen("line")?;
+            path.count(lua, 1)?;
             path.edit().line_to((x, y));
             drop(path);
             Ok(this)
         });
-        methods.add_function("quad", |_, (this, Reach(cx), Reach(cy), Reach(x), Reach(y)): (AnyUserData, Reach, Reach, Reach, Reach)| {
+        methods.add_function("quad", |lua, (this, Reach(cx), Reach(cy), Reach(x), Reach(y)): (AnyUserData, Reach, Reach, Reach, Reach)| {
             let mut path = this.borrow_mut::<Self>()?;
             path.needs_pen("quad")?;
+            path.count(lua, 1)?;
             path.edit().quad_to((cx, cy), (x, y));
             drop(path);
             Ok(this)
         });
-        methods.add_function("cubic", |_, (this, Reach(ax), Reach(ay), Reach(bx), Reach(by), Reach(x), Reach(y)): (AnyUserData, Reach, Reach, Reach, Reach, Reach, Reach)| {
+        methods.add_function("cubic", |lua, (this, Reach(ax), Reach(ay), Reach(bx), Reach(by), Reach(x), Reach(y)): (AnyUserData, Reach, Reach, Reach, Reach, Reach, Reach)| {
             let mut path = this.borrow_mut::<Self>()?;
             path.needs_pen("cubic")?;
+            path.count(lua, 1)?;
             path.edit().curve_to((ax, ay), (bx, by), (x, y));
             drop(path);
             Ok(this)
         });
-        methods.add_function("arc", |_, (this, Reach(cx), Reach(cy), Reach(r), Reach(from), Reach(to)): (AnyUserData, Reach, Reach, Reach, Reach, Reach)| {
+        methods.add_function("arc", |lua, (this, Reach(cx), Reach(cy), Reach(r), Reach(from), Reach(to)): (AnyUserData, Reach, Reach, Reach, Reach, Reach)| {
             if r <= 0.0 {
                 return Err(mlua::Error::runtime(format!("path:arc: radius {r} isn't above 0")));
             }
-            let mut path = this.borrow_mut::<Self>()?;
             let centre = Point::new(cx, cy);
-            path.reach(on_circle(centre, r, from));
             // kurbo measures from 3 o'clock, turning clockwise on a screen whose y runs down
             let sweep = without_extra_turns(to - from);
             let arc = ArcSegment::new(centre, Vec2::new(r, r), (from - 90.0).to_radians(), sweep.to_radians(), 0.0);
-            let edit = path.edit();
-            arc.to_cubic_beziers(ARC_TOLERANCE, |a, b, end| edit.curve_to(a, b, end));
+            let mut curves = Vec::new();
+            arc.to_cubic_beziers(ARC_TOLERANCE, |a, b, end| curves.push(PathEl::CurveTo(a, b, end)));
+            let mut path = this.borrow_mut::<Self>()?;
+            path.count(lua, 1 + curves.len())?;
+            path.reach(on_circle(centre, r, from));
+            path.edit().extend(curves);
             drop(path);
             Ok(this)
         });
-        methods.add_function("close", |_, this: AnyUserData| {
-            this.borrow_mut::<Self>()?.edit().close_path();
+        methods.add_function("close", |lua, this: AnyUserData| {
+            let mut path = this.borrow_mut::<Self>()?;
+            path.count(lua, 1)?;
+            path.edit().close_path();
+            drop(path);
             Ok(this)
         });
     }
@@ -173,50 +206,55 @@ pub fn path_api(lua: &Lua) -> Result<Table> {
     let make = |f: mlua::Function, name: &str| api.set(name, f).lua_context(&format!("installing path.{name}"));
     make(lua.create_function(|_, ()| Ok(LuaPath::default())).lua_context("creating path.new")?, "new")?;
     make(
-        lua.create_function(|_, (Reach(cx), Reach(cy), Reach(r)): (Reach, Reach, Reach)| {
+        lua.create_function(|lua, (Reach(cx), Reach(cy), Reach(r)): (Reach, Reach, Reach)| {
             if r <= 0.0 {
                 return Err(mlua::Error::runtime(format!("path.circle: radius {r} isn't above 0")));
             }
-            Ok(LuaPath(Arc::new(Circle::new((cx, cy), r).to_path(ARC_TOLERANCE))))
+            LuaPath::new(lua, Circle::new((cx, cy), r).to_path(ARC_TOLERANCE))
         })
         .lua_context("creating path.circle")?,
         "circle",
     )?;
     make(
-        lua.create_function(|_, (Reach(x), Reach(y), Reach(w), Reach(h), radius): (Reach, Reach, Reach, Reach, Option<Reach>)| {
+        lua.create_function(|lua, (Reach(x), Reach(y), Reach(w), Reach(h), radius): (Reach, Reach, Reach, Reach, Option<Reach>)| {
             if w <= 0.0 || h <= 0.0 {
                 return Err(mlua::Error::runtime(format!("path.rect: {w} by {h} isn't above 0 both ways")));
             }
             let radius = radius.map_or(0.0, |Reach(radius)| radius).clamp(0.0, w.min(h) / 2.0);
-            Ok(LuaPath(Arc::new(RoundedRect::from_rect(Rect::new(x, y, x + w, y + h), radius).to_path(ARC_TOLERANCE))))
+            LuaPath::new(lua, RoundedRect::from_rect(Rect::new(x, y, x + w, y + h), radius).to_path(ARC_TOLERANCE))
         })
         .lua_context("creating path.rect")?,
         "rect",
     )?;
     make(
-        lua.create_function(|_, points: Vec<Reach>| {
+        lua.create_function(|lua, points: Vec<Reach>| {
             if points.len() < 6 || points.len() % 2 != 0 {
                 return Err(mlua::Error::runtime("path.polygon: give it x, y pairs for three points or more, as { x1, y1, x2, y2, x3, y3 }"));
             }
-            let mut path = BezPath::new();
+            let mut made = LuaPath::default();
+            made.count(lua, points.len() / 2 + 1)?;
+            let path = made.edit();
             for (i, xy) in points.chunks_exact(2).enumerate() {
                 let point = (xy[0].0, xy[1].0);
                 if i == 0 { path.move_to(point) } else { path.line_to(point) }
             }
             path.close_path();
-            Ok(LuaPath(Arc::new(path)))
+            Ok(made)
         })
         .lua_context("creating path.polygon")?,
         "polygon",
     )?;
     make(
-        lua.create_function(|_, data: String| {
+        lua.create_function(|lua, data: String| {
+            if data.len() > MAX_SVG_DATA {
+                return Err(mlua::Error::runtime(format!("path.svg: path data can be up to {MAX_SVG_DATA} characters, not {}", data.len())));
+            }
             let too_big = || mlua::Error::runtime(format!("path.svg: the path goes past {MAX_REACH}"));
             if !svg_numbers_fit(&data) {
                 return Err(too_big());
             }
             let path = BezPath::from_svg(&data).map_err(|e| mlua::Error::runtime(format!("path.svg: that isn't SVG path data: {e}")))?;
-            if is_within_reach(&path) { Ok(LuaPath(Arc::new(path))) } else { Err(too_big()) }
+            if is_within_reach(&path) { LuaPath::new(lua, path) } else { Err(too_big()) }
         })
         .lua_context("creating path.svg")?,
         "svg",

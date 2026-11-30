@@ -8,6 +8,7 @@ mod instance;
 mod layout;
 mod live;
 mod path;
+mod svg;
 mod text;
 mod ui;
 
