@@ -188,3 +188,19 @@ cargo test --workspace -- --ignored
 | `device/` | Keyboard build scripts, `.ipk` packaging, and glassdeck-local-web |
 | `canvases/` | Canvas sources, each with a `manifest.json`. `gradient` is the built-in canvas |
 | `modules/` | Example widget sources, each with a `manifest.json` |
+
+## License
+
+Glassdeck is under the [MIT License](LICENSE). Code and files from other projects keep their own licenses:
+
+| From | License |
+|---|---|
+| Keyglass: the key layout and the key scanner's code | `LICENSE.keyglass` in [glassdeck-layout](crates/glassdeck-layout/LICENSE.keyglass), [glassdeck-scanner-proto](crates/glassdeck-scanner-proto/LICENSE.keyglass), [glassdeck-scanner-dsp](crates/glassdeck-scanner-dsp/LICENSE.keyglass) and [firmware](firmware/LICENSE.keyglass) |
+| Mesa: parts of Murrine and its shader compiler | `LICENSE.mesa` in [murrine](crates/murrine/LICENSE.mesa) and [glassdeck-shaderc](native/glassdeck-shaderc/LICENSE.mesa), and [v7.xml's license](crates/murrine/genxml/mesa-26.3.1/LICENSE) |
+| Arm's libGPUCounters: Murrine's counter table | [LICENSE.libgpucounters](crates/murrine/LICENSE.libgpucounters) |
+| Linux and Arm kernel headers: definitions in Murrine and the receiver | In the comments beside them |
+| PCG3D: the canvases' random values | [LICENSE.pcg3d](crates/glassdeck-slang/slang/LICENSE.pcg3d) |
+| littlefs: the key scanner's file system | [LICENSE.md](firmware/littlefs/LICENSE.md) |
+| Noto Sans JP: the widgets' built-in font | [OFL.txt](crates/glassdeck-widget/fonts/OFL.txt) |
+
+Libraries downloaded by the builds have their own licenses too.
