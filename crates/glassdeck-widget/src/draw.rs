@@ -16,6 +16,7 @@ use resvg::tiny_skia::{
 };
 use resvg::usvg;
 
+use crate::path::{MAX_REACH, is_within_reach, without_extra_turns};
 use crate::text::{self, Fit, Scrolls};
 
 mod scene;
@@ -33,14 +34,19 @@ const PATH_TOLERANCE: f64 = 0.1;
 const MAX_CACHED_GLYPHS: usize = 2048;
 /// The biggest text, in pixels. The whole panel is 1080 high.
 pub const MAX_TEXT_PX: f32 = 512.0;
-/// The most pixels a text line or an image can be drawn as: 8 panels of them, or 64 MB.
+/// The most pixels a text line or an image can have: 8 panels of them, or 64 MB.
 const MAX_PICTURE_PIXELS: u64 = 8 * 1920 * 1080;
 /// A cache of pixels starts over once it would hold more than this.
 const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
 
-/// A widget picks its size, and running out of memory would stop every widget.
-fn new_picture(w: u32, h: u32) -> Result<Pixmap> {
+/// A widget picks its pictures' sizes, and running out of memory would stop every widget.
+fn check_picture_size(w: u32, h: u32) -> Result<()> {
     ensure!(u64::from(w) * u64::from(h) <= MAX_PICTURE_PIXELS, "{w}x{h} is too big to draw");
+    Ok(())
+}
+
+fn new_picture(w: u32, h: u32) -> Result<Pixmap> {
+    check_picture_size(w, h)?;
     Pixmap::new(w, h).context("there's nothing to draw")
 }
 
@@ -287,8 +293,8 @@ impl VectorPath {
         }
     }
 
-    /// The path in the widget's pixels, fitted over `area`.
-    pub fn placed(&self, area: Area) -> BezPath {
+    /// The path in the widget's pixels, fitted over `area`. An error if that makes it reach too far.
+    pub fn placed(&self, area: Area) -> Result<BezPath> {
         let to_area = match self.viewbox {
             Some([x, y, w, h]) => {
                 let (sx, sy) = (f64::from(area.w) / w, f64::from(area.h) / h);
@@ -296,7 +302,9 @@ impl VectorPath {
             }
             None => Affine::translate((f64::from(area.x), f64::from(area.y))),
         };
-        to_area * &*self.path
+        let placed = to_area * &*self.path;
+        ensure!(is_within_reach(&placed), "a path drawn at {}x{} goes past {MAX_REACH} pixels", area.w, area.h);
+        Ok(placed)
     }
 }
 
@@ -378,6 +386,15 @@ enum Image {
     Vector(Box<usvg::Tree>),
 }
 
+impl Image {
+    fn pixel_bytes(&self) -> usize {
+        match self {
+            Self::Raster(pixmap) => pixmap.data().len(),
+            Self::Vector(_) => 0,
+        }
+    }
+}
+
 /// Reads a resource's bytes; `None` for a live resource the host half hasn't sent yet.
 pub type ReadResource<'a> = &'a dyn Fn(&ResourceRef) -> Result<Option<Vec<u8>>>;
 
@@ -428,6 +445,10 @@ impl ResourceCache {
                     }
                 }
             };
+            let held: usize = self.decoded.values().map(Image::pixel_bytes).sum();
+            if held + image.pixel_bytes() > MAX_CACHED_BYTES {
+                self.decoded.clear();
+            }
             self.decoded.insert(resource.clone(), image);
         }
         Ok(self.decoded.get(resource))
@@ -458,6 +479,9 @@ impl GlyphCache {
 }
 
 fn raster(bytes: &[u8], resource: &ResourceRef) -> Result<Image> {
+    let mut header = png::Decoder::new(std::io::Cursor::new(bytes));
+    let (w, h) = header.read_header_info().with_context(|| format!("reading {resource}"))?.size();
+    check_picture_size(w, h).with_context(|| format!("decoding {resource}"))?;
     Ok(Image::Raster(Pixmap::decode_png(bytes).map_err(|e| anyhow!("decoding {resource}: {e}"))?))
 }
 
@@ -562,7 +586,7 @@ pub fn render(
                 pixmap.draw_pixmap(0, 0, layer.as_ref(), &paint, effect.skia_transform(*area), None);
             }
             Command::Path { path, area, fill, stroke } => {
-                if let Some(placed) = skia_path(&path.placed(*area)) {
+                if let Some(placed) = skia_path(&path.placed(*area)?) {
                     if let Some(fill) = fill {
                         pixmap.fill_path(&placed, &fill.skia(*area), FillRule::Winding, Transform::identity(), None);
                     }
@@ -767,7 +791,8 @@ fn graph_area_path(values: &[f32], area: Area, min: Option<f32>, max: Option<f32
 }
 
 fn arc_path(cx: f32, cy: f32, r: f32, from: f32, to: f32) -> Option<Path> {
-    let steps = ((to - from).abs() / ARC_STEP_DEGREES).ceil().max(1.0) as usize;
+    let sweep = without_extra_turns(f64::from(to) - f64::from(from)) as f32;
+    let steps = (sweep.abs() / ARC_STEP_DEGREES).ceil().max(1.0) as usize;
     let point = |degrees: f32| {
         let radians = degrees * PI / 180.0;
         (cx + r * radians.sin(), cy - r * radians.cos())
@@ -776,7 +801,7 @@ fn arc_path(cx: f32, cy: f32, r: f32, from: f32, to: f32) -> Option<Path> {
     let (x, y) = point(from);
     path.move_to(x, y);
     for i in 1..=steps {
-        let (x, y) = point(from + (to - from) * i as f32 / steps as f32);
+        let (x, y) = point(from + sweep * i as f32 / steps as f32);
         path.line_to(x, y);
     }
     path.finish()

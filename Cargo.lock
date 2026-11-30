@@ -2292,6 +2292,7 @@ dependencies = [
  "glassdeck-package",
  "kurbo",
  "mlua",
+ "png",
  "resvg",
  "serde",
  "taffy",

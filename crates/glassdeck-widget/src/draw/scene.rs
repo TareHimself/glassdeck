@@ -135,7 +135,7 @@ pub fn scene(
                 shapes.push(Shape::Group { area: *area, effect: *effect, shapes: shapes_in });
             }
             Command::Path { path, area, fill, stroke } => {
-                let placed = path.placed(*area);
+                let placed = path.placed(*area)?;
                 if let Some(fill) = fill {
                     shapes.extend(path_shape(&placed, *area, fill.clone()));
                 }

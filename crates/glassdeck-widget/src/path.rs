@@ -7,10 +7,77 @@ use std::sync::Arc;
 use anyhow::Result;
 use glassdeck_luau::LuaResultExt;
 use kurbo::{Arc as ArcSegment, BezPath, Circle, PathEl, Point, Rect, RoundedRect, Shape, Vec2};
-use mlua::{AnyUserData, Lua, Table, UserData, UserDataMethods};
+use mlua::{AnyUserData, FromLua, Lua, Table, UserData, UserDataMethods, Value};
 
 /// How closely an arc's curves follow the circle, in the path's own units.
 const ARC_TOLERANCE: f64 = 0.01;
+/// The furthest a path can reach from 0. Curves are split into more pieces the bigger they are.
+pub const MAX_REACH: f64 = 1e6;
+/// The biggest number in SVG path data. A flag can run into the number after it, so this has room for
+/// that. What the data draws still has to be within `MAX_REACH`.
+const MAX_SVG_NUMBER: f64 = 1e12;
+
+/// A number from a script that's within `MAX_REACH` of 0.
+struct Reach(f64);
+
+impl FromLua for Reach {
+    fn from_lua(value: Value, lua: &Lua) -> mlua::Result<Self> {
+        let number = f64::from_lua(value, lua)?;
+        if within_reach(number) { Ok(Self(number)) } else { Err(mlua::Error::runtime(format!("{number} isn't between -{MAX_REACH} and {MAX_REACH}"))) }
+    }
+}
+
+/// False for NaN too.
+fn within_reach(number: f64) -> bool {
+    number.abs() <= MAX_REACH
+}
+
+/// Whether every point of `path` is within `MAX_REACH`.
+pub fn is_within_reach(path: &BezPath) -> bool {
+    let near = |p: &Point| within_reach(p.x) && within_reach(p.y);
+    path.elements().iter().all(|element| match element {
+        PathEl::MoveTo(p) | PathEl::LineTo(p) => near(p),
+        PathEl::QuadTo(a, p) => near(a) && near(p),
+        PathEl::CurveTo(a, b, p) => near(a) && near(b) && near(p),
+        PathEl::ClosePath => true,
+    })
+}
+
+/// The same arc with at most two turns: it covers the same circle and ends at the same place.
+pub fn without_extra_turns(degrees: f64) -> f64 {
+    if degrees.abs() <= 720.0 { degrees } else { 360f64.copysign(degrees) + degrees % 360.0 }
+}
+
+/// Whether every number in SVG path data is small enough to read it: an arc's curves are made as it's read.
+fn svg_numbers_fit(data: &str) -> bool {
+    let bytes = data.as_bytes();
+    let digits = |mut at: usize| {
+        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+            at += 1;
+        }
+        at
+    };
+    let mut at = 0;
+    while at < bytes.len() {
+        if !bytes[at].is_ascii_digit() && bytes[at] != b'.' {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        at = digits(at);
+        if bytes.get(at) == Some(&b'.') {
+            at = digits(at + 1);
+        }
+        if matches!(bytes.get(at), Some(b'e' | b'E')) {
+            let sign = usize::from(matches!(bytes.get(at + 1), Some(b'+' | b'-')));
+            at = digits(at + 1 + sign);
+        }
+        if data[start..at].parse::<f64>().is_ok_and(|number| number > MAX_SVG_NUMBER) {
+            return false;
+        }
+    }
+    true
+}
 
 /// A path as `keyboard.luau` holds it. Drawing shares it; changing it after copies it first.
 #[derive(Clone, Debug, Default)]
@@ -53,32 +120,32 @@ fn on_circle(centre: Point, r: f64, degrees: f64) -> Point {
 
 impl UserData for LuaPath {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_function("move", |_, (this, x, y): (AnyUserData, f64, f64)| {
+        methods.add_function("move", |_, (this, Reach(x), Reach(y)): (AnyUserData, Reach, Reach)| {
             this.borrow_mut::<Self>()?.edit().move_to((x, y));
             Ok(this)
         });
-        methods.add_function("line", |_, (this, x, y): (AnyUserData, f64, f64)| {
+        methods.add_function("line", |_, (this, Reach(x), Reach(y)): (AnyUserData, Reach, Reach)| {
             let mut path = this.borrow_mut::<Self>()?;
             path.needs_pen("line")?;
             path.edit().line_to((x, y));
             drop(path);
             Ok(this)
         });
-        methods.add_function("quad", |_, (this, cx, cy, x, y): (AnyUserData, f64, f64, f64, f64)| {
+        methods.add_function("quad", |_, (this, Reach(cx), Reach(cy), Reach(x), Reach(y)): (AnyUserData, Reach, Reach, Reach, Reach)| {
             let mut path = this.borrow_mut::<Self>()?;
             path.needs_pen("quad")?;
             path.edit().quad_to((cx, cy), (x, y));
             drop(path);
             Ok(this)
         });
-        methods.add_function("cubic", |_, (this, ax, ay, bx, by, x, y): (AnyUserData, f64, f64, f64, f64, f64, f64)| {
+        methods.add_function("cubic", |_, (this, Reach(ax), Reach(ay), Reach(bx), Reach(by), Reach(x), Reach(y)): (AnyUserData, Reach, Reach, Reach, Reach, Reach, Reach)| {
             let mut path = this.borrow_mut::<Self>()?;
             path.needs_pen("cubic")?;
             path.edit().curve_to((ax, ay), (bx, by), (x, y));
             drop(path);
             Ok(this)
         });
-        methods.add_function("arc", |_, (this, cx, cy, r, from, to): (AnyUserData, f64, f64, f64, f64, f64)| {
+        methods.add_function("arc", |_, (this, Reach(cx), Reach(cy), Reach(r), Reach(from), Reach(to)): (AnyUserData, Reach, Reach, Reach, Reach, Reach)| {
             if r <= 0.0 {
                 return Err(mlua::Error::runtime(format!("path:arc: radius {r} isn't above 0")));
             }
@@ -86,7 +153,8 @@ impl UserData for LuaPath {
             let centre = Point::new(cx, cy);
             path.reach(on_circle(centre, r, from));
             // kurbo measures from 3 o'clock, turning clockwise on a screen whose y runs down
-            let arc = ArcSegment::new(centre, Vec2::new(r, r), (from - 90.0).to_radians(), (to - from).to_radians(), 0.0);
+            let sweep = without_extra_turns(to - from);
+            let arc = ArcSegment::new(centre, Vec2::new(r, r), (from - 90.0).to_radians(), sweep.to_radians(), 0.0);
             let edit = path.edit();
             arc.to_cubic_beziers(ARC_TOLERANCE, |a, b, end| edit.curve_to(a, b, end));
             drop(path);
@@ -105,7 +173,7 @@ pub fn path_api(lua: &Lua) -> Result<Table> {
     let make = |f: mlua::Function, name: &str| api.set(name, f).lua_context(&format!("installing path.{name}"));
     make(lua.create_function(|_, ()| Ok(LuaPath::default())).lua_context("creating path.new")?, "new")?;
     make(
-        lua.create_function(|_, (cx, cy, r): (f64, f64, f64)| {
+        lua.create_function(|_, (Reach(cx), Reach(cy), Reach(r)): (Reach, Reach, Reach)| {
             if r <= 0.0 {
                 return Err(mlua::Error::runtime(format!("path.circle: radius {r} isn't above 0")));
             }
@@ -115,24 +183,24 @@ pub fn path_api(lua: &Lua) -> Result<Table> {
         "circle",
     )?;
     make(
-        lua.create_function(|_, (x, y, w, h, radius): (f64, f64, f64, f64, Option<f64>)| {
+        lua.create_function(|_, (Reach(x), Reach(y), Reach(w), Reach(h), radius): (Reach, Reach, Reach, Reach, Option<Reach>)| {
             if w <= 0.0 || h <= 0.0 {
                 return Err(mlua::Error::runtime(format!("path.rect: {w} by {h} isn't above 0 both ways")));
             }
-            let radius = radius.unwrap_or(0.0).clamp(0.0, w.min(h) / 2.0);
+            let radius = radius.map_or(0.0, |Reach(radius)| radius).clamp(0.0, w.min(h) / 2.0);
             Ok(LuaPath(Arc::new(RoundedRect::from_rect(Rect::new(x, y, x + w, y + h), radius).to_path(ARC_TOLERANCE))))
         })
         .lua_context("creating path.rect")?,
         "rect",
     )?;
     make(
-        lua.create_function(|_, points: Vec<f64>| {
+        lua.create_function(|_, points: Vec<Reach>| {
             if points.len() < 6 || points.len() % 2 != 0 {
                 return Err(mlua::Error::runtime("path.polygon: give it x, y pairs for three points or more, as { x1, y1, x2, y2, x3, y3 }"));
             }
             let mut path = BezPath::new();
             for (i, xy) in points.chunks_exact(2).enumerate() {
-                let point = (xy[0], xy[1]);
+                let point = (xy[0].0, xy[1].0);
                 if i == 0 { path.move_to(point) } else { path.line_to(point) }
             }
             path.close_path();
@@ -143,10 +211,37 @@ pub fn path_api(lua: &Lua) -> Result<Table> {
     )?;
     make(
         lua.create_function(|_, data: String| {
-            BezPath::from_svg(&data).map(|path| LuaPath(Arc::new(path))).map_err(|e| mlua::Error::runtime(format!("path.svg: that isn't SVG path data: {e}")))
+            let too_big = || mlua::Error::runtime(format!("path.svg: the path goes past {MAX_REACH}"));
+            if !svg_numbers_fit(&data) {
+                return Err(too_big());
+            }
+            let path = BezPath::from_svg(&data).map_err(|e| mlua::Error::runtime(format!("path.svg: that isn't SVG path data: {e}")))?;
+            if is_within_reach(&path) { Ok(LuaPath(Arc::new(path))) } else { Err(too_big()) }
         })
         .lua_context("creating path.svg")?,
         "svg",
     )?;
     Ok(api)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extra_turns_are_dropped_and_the_end_stays() {
+        for (degrees, kept) in [(0.0, 0.0), (270.0, 270.0), (-720.0, -720.0), (721.0, 361.0), (-1170.0, -450.0), (1e6, 640.0)] {
+            assert_eq!(without_extra_turns(degrees), kept, "{degrees}");
+        }
+    }
+
+    #[test]
+    fn svg_numbers_are_checked_however_they_are_written() {
+        for fits in ["M0 0L10-20.5.5e3z", "a25,25 0 01500000,3", "M-1e-300 .5", "M 1e", ""] {
+            assert!(svg_numbers_fit(fits), "{fits}");
+        }
+        for too_big in ["M0 0A1e300 1 0 0 1 5 5", "M0,0a1 1E+20 0 0 1 5 5", "M-99999999999999 0", "M1.5.5-3e13", "M1e999 0"] {
+            assert!(!svg_numbers_fit(too_big), "{too_big}");
+        }
+    }
 }

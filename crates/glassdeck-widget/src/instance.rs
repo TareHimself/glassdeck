@@ -715,6 +715,56 @@ mod tests {
     }
 
     #[test]
+    fn shapes_that_would_need_endless_curves_are_errors() {
+        let cubic = "path.new():move(0, 0):cubic(1e300, 0, 0, 1e300, 9, 9)";
+        for (name, shape) in [
+            ("arc-radius", "path.new():arc(0, 0, 1e300, 0, 90)"),
+            ("arc-angle", "path.new():arc(0, 0, 10, 0, 1e12)"),
+            ("arc-nan", "path.new():arc(0, 0, 0/0, 0, 90)"),
+            ("circle", "path.circle(0, 0, 1e300)"),
+            ("round-rect", "path.rect(0, 0, 1e300, 1e300, 1e299)"),
+            ("cubic", cubic),
+            ("polygon", "path.polygon({ 0, 0, 1e300, 0, 5, 5 })"),
+            ("svg-arc", "path.svg('M0 0A1e300 1e300 0 0 1 5 5')"),
+            ("svg-steps", "path.svg('m0 0' .. string.rep('l900000 0', 2))"),
+        ] {
+            for error in errors(name, &format!("script.on.draw(function(ui) ui:path({shape}, {{ fill = '#ffffff' }}) end)")) {
+                assert!(error.contains("1000000"), "{name}: {error}");
+            }
+        }
+        let curve = "path.new():move(0, 0):cubic(1, 0, 0, 1, 9, 9)";
+        for (name, options) in [("scaled", "w = 1e30, h = 1e30, viewbox = { 0, 0, 10, 10 }, fill = '#ffffff'"), ("stroke", "stroke = '#ffffff', stroke_width = 1e30")] {
+            for error in errors(name, &format!("script.on.draw(function(ui) ui:path({curve}, {{ {options} }}) end)")) {
+                assert!(error.contains("1000000"), "{name}: {error}");
+            }
+        }
+        for (name, angle) in [("ui-arc-infinite", "math.huge"), ("ui-arc-nan", "0/0")] {
+            assert!(errors(name, &format!("script.on.draw(function(ui) ui:arc(10, 10, 5, 0, {angle}) end)")).iter().all(|e| e.contains("ui:arc")), "{name}");
+        }
+        let turns = "script.on.draw(function(ui) ui:arc(10, 10, 5, 0, 1e12) ui:path(path.new():arc(0, 0, 10, 0, 1e6), { fill = '#ffffff' }) end)";
+        assert_eq!(errors("turns", turns), ["none", "none"]);
+    }
+
+    #[test]
+    fn a_png_too_big_to_draw_is_never_decoded() {
+        let mut png = resvg::tiny_skia::Pixmap::new(1, 1).unwrap().encode_png().unwrap();
+        png[16..24].copy_from_slice(&[0, 0, 0x4e, 0x20, 0, 0, 0x4e, 0x20]);
+        let crc = png_crc(&png[12..29]);
+        png[29..33].copy_from_slice(&crc.to_be_bytes());
+        let script = "script.on.draw(function(ui) ui:image(script.resource('big.png'), { x = 0, y = 0, w = 16, h = 16 }) end)";
+        for drawing in [Drawing::Cpu, Drawing::Gpu] {
+            let (_scratch, installed) = module_with(&format!("big-{drawing:?}"), script, &[("keyboard/big.png", &png)]);
+            let mut instance = Instance::start(0, &widget(), installed, None, None);
+            assert!(instance.draw(&font(), &LiveCache::default(), drawing).is_some());
+            assert!(instance.error().unwrap().contains("20000x20000 is too big to draw"), "{:?}", instance.error());
+        }
+    }
+
+    fn png_crc(bytes: &[u8]) -> u32 {
+        !bytes.iter().fold(u32::MAX, |crc, byte| (0..8).fold(crc ^ u32::from(*byte), |crc, _| (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg())))
+    }
+
+    #[test]
     fn a_panic_stops_only_its_own_widget() {
         assert!(contained(|| -> Result<()> { panic!("as {}", "text") }).unwrap_err().to_string().contains("as text"));
         assert!(contained(|| -> Result<()> { panic!("plain") }).unwrap_err().to_string().contains("plain"));

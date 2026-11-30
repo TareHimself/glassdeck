@@ -14,7 +14,7 @@ use taffy::prelude::{AvailableSpace, Size};
 
 use crate::draw::{Align, Area, Color, Command, Effect, MAX_TEXT_PX, Measure, Paint, Shadow, VectorPath};
 use crate::layout::{self, Arrange, Inset, Kind, Length, Node, Placement, Rect};
-use crate::path::LuaPath;
+use crate::path::{LuaPath, MAX_REACH};
 use crate::text::{self, Fit, Overflow};
 
 /// How deep `ui:box`es, and the containers in each, can go. Each level uses more of the stack, which
@@ -575,6 +575,11 @@ impl UserData for Ui {
             drop(shape);
             let fill = o.paint("fill")?;
             let stroke = o.color("stroke")?.map(|color| o.number("stroke_width", 1.0).map(|width| (color, width))).transpose()?;
+            if let Some((_, width)) = stroke
+                && f64::from(width) > MAX_REACH
+            {
+                return Err(o.error(format!("stroke_width: {width} is more than {MAX_REACH}")));
+            }
             if fill.is_none() && stroke.is_none() {
                 return Err(o.error("give it a fill, a stroke or both".into()));
             }
@@ -585,6 +590,9 @@ impl UserData for Ui {
         });
         methods.add_method("arc", |_, ui, (cx, cy, r, from, to, opts): (f32, f32, f32, f32, f32, Option<Table>)| match ui.place("arc")? {
             Where::Top { .. } => {
+                if let Some(number) = [cx, cy, r, from, to].into_iter().find(|number| !number.is_finite()) {
+                    return Err(mlua::Error::runtime(format!("ui:arc: {number} isn't a number it can use")));
+                }
                 let o = Opts::new("arc", opts, &["width", "color"])?;
                 let command =
                     Command::Arc { cx, cy, r, from, to, width: o.number("width", 6.0)?, color: o.color("color")?.unwrap_or(Color::WHITE) };
@@ -1032,7 +1040,7 @@ mod tests {
         let [Command::Path { path, area, stroke, .. }] = &commands[..] else { panic!("one path: {commands:?}") };
         assert_eq!(*area, Area { x: 10.0, y: 5.0, w: 48.0, h: 24.0 });
         assert_eq!(*stroke, Some((Color::WHITE, 1.0)));
-        let ends: Vec<(f64, f64)> = path.placed(*area).elements().iter().filter_map(|e| e.end_point()).map(|p| (p.x, p.y)).collect();
+        let ends: Vec<(f64, f64)> = path.placed(*area).unwrap().elements().iter().filter_map(|e| e.end_point()).map(|p| (p.x, p.y)).collect();
         assert_eq!(ends, [(10.0, 5.0), (58.0, 29.0)], "the viewbox's corners land on the box's");
     }
 
