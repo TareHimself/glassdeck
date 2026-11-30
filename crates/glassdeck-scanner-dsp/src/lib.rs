@@ -4,7 +4,7 @@
     reason = "indexes mirror the C so the port can be checked line by line"
 )]
 //! The key scanner's signal processing, ported from Keyglass's C firmware (`keyboard/firmware`,
-//! MIT OR Apache-2.0) to give the same output for the same input, down to every integer.
+//! MIT OR Apache-2.0, see LICENSE.keyglass) to give the same output for the same input, down to every integer.
 //! All signal quantities are calibrated flux counts.
 //!
 //! [`scanner::Runtime`] is the whole scan pass the firmware calls each sweep: frame detection

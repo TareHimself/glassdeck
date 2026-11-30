@@ -1,7 +1,7 @@
 //! Where every key and the widget area sit on the Flux keyboard's 1920x1080 panel.
 //!
 //! Geometry adapted from Keyglass (github.com/keyglass-dev/keyglass, keyboard/display/src/layout.rs),
-//! Copyright (c) 2026 The OpenFlux Contributors, MIT OR Apache-2.0.
+//! Copyright (c) 2026 The OpenFlux Contributors, MIT OR Apache-2.0: see LICENSE.keyglass.
 
 pub mod keymap;
 

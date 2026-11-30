@@ -37,7 +37,8 @@ unsafe extern "C" {
     fn dlerror() -> *const c_char;
 }
 
-/// `struct dma_heap_allocation_data`
+/// `struct dma_heap_allocation_data`, from Linux's `dma-heap.h`: Copyright (C) 2011 Google, Inc. and
+/// (C) 2019 Linaro Ltd., GPL-2.0 WITH Linux-syscall-note.
 #[repr(C)]
 struct HeapAllocation {
     len: u64,

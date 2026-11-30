@@ -2,7 +2,7 @@
 
 Where every key and the widget area sit on the Flux keyboard's 1920x1080 panel, in panel pixels. Used on both sides.
 
-Geometry adapted from Keyglass (see `NOTICE`).
+Geometry adapted from Keyglass (see `LICENSE.keyglass`).
 
 ## API
 

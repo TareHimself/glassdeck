@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, bail};
 
+/// `KBASE_GPUPROP_*` in `mali_kbase_ioctl.h`, from the same commit as `abi` and under the same licence,
+/// (C) COPYRIGHT 2017-2024 ARM Limited.
 mod key {
     pub const L2_LOG2_LINE_SIZE: u32 = 13;
     pub const TILER_BIN_SIZE_BYTES: u32 = 16;

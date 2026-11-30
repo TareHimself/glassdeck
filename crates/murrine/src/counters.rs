@@ -44,7 +44,8 @@ const fn counter(name: &'static str, block: Block, index: usize) -> Counter {
     Counter { name, block, index }
 }
 
-/// Where the Mali-G52 keeps these, from `Mali-G52.xml` in ARM's libGPUCounters (MIT).
+/// Where the Mali-G52 keeps these, from `Mali-G52.xml` in ARM's libGPUCounters: see
+/// LICENSE.libgpucounters.
 pub const G52: [Counter; 29] = [
     counter("GPU_ACTIVE", Block::FrontEnd, 6),
     counter("JS0_JOBS", Block::FrontEnd, 8),
