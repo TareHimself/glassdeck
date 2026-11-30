@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 /// This build's. Raise it whenever any part of the API changes, as glassdeck-slang's README says.
-pub const API: ApiVersion = ApiVersion { major: 0, minor: 1, patch: 0 };
+pub const API: ApiVersion = ApiVersion { major: 0, minor: 2, patch: 0 };
 
 /// A semver version, `major.minor.patch`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

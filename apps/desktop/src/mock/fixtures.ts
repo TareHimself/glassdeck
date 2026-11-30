@@ -32,11 +32,11 @@ export const STREAMS: StreamEntry[] = [
 export const CLOCK_KEYBOARD = `--[[ Draws the time ]]
 local seconds: boolean = false
 
-bridge.on.options(function(options: Options)
+script.on.options(function(options: Options)
     seconds = options.seconds
 end)
 
-script.on_draw(function(ui: Ui)
+script.on.draw(function(ui: Ui)
     local label = \`{if seconds then "%H:%M:%S" else "%H:%M"}\`
     ui:text(os.date(label), { size = ui.height * 0.5 })
 end)
@@ -47,7 +47,7 @@ export const NOW_PLAYING_KEYBOARD = `local icons = {
     pause = script.resources.icons.pause,
 }
 
-script.on_draw(function(ui: Ui)
+script.on.draw(function(ui: Ui)
     ui:image(icons.play, { w = 48, h = 48 })
     ui:image(script.resource("icons/pause.svg"), { w = 48, h = 48 })
 end)
@@ -66,7 +66,7 @@ export const NOW_PLAYING_RESOURCES: { half: "keyboard" | "host"; path: string; t
 ];
 
 /** Pomodoro is broken in the mock: it fails as soon as it draws. */
-export const POMODORO_KEYBOARD = `script.on_draw(function(ui: Ui)
+export const POMODORO_KEYBOARD = `script.on.draw(function(ui: Ui)
     ui:text(nil.label)
 end)
 `;

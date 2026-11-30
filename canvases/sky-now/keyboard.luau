@@ -50,7 +50,7 @@ local function sun(now: number): (number, number)
     return guessed(now)
 end
 
-script.on_frame(function(frame)
+script.on.frame(function(frame)
     local rate = math.min(1, frame.delta * 0.2)
     cloud += (cloudGoal - cloud) * rate
     wet += (wetGoal - wet) * rate

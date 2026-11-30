@@ -1,6 +1,6 @@
 //! A package's host half: its options (from `options.luau`) and its `host.luau`, which talks to the
 //! keyboard half over `bridge`. A package with options but no `host.luau` gets an implicit one that
-//! forwards them as they are, to the keyboard's `bridge.on.options`. glassdeckd runs these for the active setup and sends what they make over
+//! forwards them as they are, to the keyboard's `script.on.options`. glassdeckd runs these for the active setup and sends what they make over
 //! the Link; the desktop app runs one in the widget editor's preview.
 
 mod api;
@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use glassdeck_luau::color::color_api;
+use glassdeck_luau::events::{Event, install_events};
 use glassdeck_luau::json::json_api;
 use glassdeck_luau::waiting::Waits;
 use glassdeck_luau::options::{OptionsScript, Panel, Values, any_function, changed_table, options_table};
@@ -53,10 +54,10 @@ struct HostVm {
     waits: Waits,
     vm: Vm,
     live: LiveOutbox,
-    on_options: Rc<RefCell<Option<Function>>>,
+    on_options: Event,
     /// What `keyboard.connected()` answers; every script starts as if the keyboard were there.
     keyboard: Rc<Cell<bool>>,
-    on_keyboard: Rc<RefCell<Option<Function>>>,
+    on_keyboard: Event,
 }
 
 /// A package's host side: what it declares the user can set, and who turns that into data.
@@ -121,21 +122,21 @@ impl HostSide {
         Ok(Some(Self { label, options, run }))
     }
 
-    /// The keyboard came or went: `keyboard.connected()` follows it, and `script.on_keyboard` hears
+    /// The keyboard came or went: `keyboard.connected()` follows it, and `script.on.keyboard` hears
     /// each change. A host side without `host.luau` has nobody to tell.
     pub fn set_keyboard(&self, connected: bool) -> Result<()> {
         let Run::Script(host) = &self.run else { return Ok(()) };
         let Some(connected) = keyboard_change(host.keyboard.get(), connected) else { return Ok(()) };
         host.keyboard.set(connected);
-        let Some(on_keyboard) = host.on_keyboard.borrow().clone() else { return Ok(()) };
-        host.vm.run(&on_keyboard, connected).context("in script.on_keyboard")
+        let Some(on_keyboard) = host.on_keyboard.callback() else { return Ok(()) };
+        host.vm.run(&on_keyboard, connected).context("in script.on.keyboard")
     }
 
     pub fn first(&self) -> &Panel {
         self.options.as_ref().map_or(&NO_OPTIONS, |o| &o.first)
     }
 
-    /// `script.on_options(options, changed)`, or the options sent as they are.
+    /// `script.on.options(options, changed)`, or the options sent as they are.
     pub fn apply_options(&self, chosen: &Values, changed: Option<&BTreeSet<String>>) -> Result<()> {
         let first = self.first();
         let resolved = first.resolve(chosen);
@@ -147,10 +148,10 @@ impl HostSide {
         }
         match &self.run {
             Run::Script(host) => {
-                let Some(on_options) = host.on_options.borrow().clone() else { return Ok(()) };
+                let Some(on_options) = host.on_options.callback() else { return Ok(()) };
                 let lua = host.vm.lua();
                 let args = (options_table(lua, first, &resolved.values)?, changed_table(lua, first, changed)?);
-                host.vm.run(&on_options, args).context("in script.on_options")
+                host.vm.run(&on_options, args).context("in script.on.options")
             }
             Run::Forward { vm, slot } => {
                 if self.options.is_none() {
@@ -245,10 +246,8 @@ impl HostVm {
         if let Some(resources) = &resources {
             vm.install_resources(&global_table(lua, "script")?, ResourceKind::Host, &[ResourceKind::Keyboard], resources)?;
         }
-        let on_options = Rc::new(RefCell::new(None));
-        install_callback(lua, "on_options", &on_options)?;
-        let on_keyboard = Rc::new(RefCell::new(None));
-        install_callback(lua, "on_keyboard", &on_keyboard)?;
+        let (on_options, on_keyboard) = (Event::new("options"), Event::new("keyboard"));
+        install_events(lua, &global_table(lua, "script")?, &[&on_options, &on_keyboard])?;
         let messages = ScriptMessages::install(lua, read_messages(messages)?, Half::Host, message_limit)?;
         let keyboard = Rc::new(Cell::new(true));
         install_connected(lua, &keyboard)?;
@@ -262,23 +261,6 @@ fn globals_set_net(lua: &Lua, net: &Rc<Net>, waits: &Waits, wait: Function) -> R
     let globals = lua.globals();
     globals.set("net", net_api(lua, net, waits, wait)?).lua_context("installing net")?;
     globals.set("json", json_api(lua)?).lua_context("installing json")
-}
-
-/// `script.<name>(fn)`, which registers what this script does when that happens; once only.
-fn install_callback(lua: &Lua, name: &'static str, slot: &Rc<RefCell<Option<Function>>>) -> Result<()> {
-    let script = global_table(lua, "script")?;
-    let registered = Rc::clone(slot);
-    let register = lua
-        .create_function(move |_, callback: Function| {
-            let mut slot = registered.borrow_mut();
-            if slot.is_some() {
-                return Err(mlua::Error::runtime(format!("script.{name} was already called; register one function")));
-            }
-            *slot = Some(callback);
-            Ok(())
-        })
-        .lua_context(&format!("creating script.{name}"))?;
-    script.set(name, register).lua_context(&format!("installing script.{name}"))
 }
 
 /// `keyboard.connected()`: whether the keyboard is there now.
@@ -349,7 +331,7 @@ mod tests {
     #[test]
     fn on_keyboard_follows_the_keyboard_and_connected_answers_now() {
         let side = host(
-            "heard = {}\nscript.on_keyboard(function(connected) table.insert(heard, connected); seen = keyboard.connected() end)\nat_start = keyboard.connected()",
+            "heard = {}\nscript.on.keyboard(function(connected) table.insert(heard, connected); seen = keyboard.connected() end)\nat_start = keyboard.connected()",
         );
         for connected in [true, false, false, true] {
             side.set_keyboard(connected).unwrap();
@@ -362,8 +344,8 @@ mod tests {
 
     #[test]
     fn a_failing_on_keyboard_is_reported() {
-        let side = host("script.on_keyboard(function() error('boom') end)");
+        let side = host("script.on.keyboard(function() error('boom') end)");
         let error = side.set_keyboard(false).unwrap_err();
-        assert!(format!("{error:#}").contains("script.on_keyboard"), "{error:#}");
+        assert!(format!("{error:#}").contains("script.on.keyboard"), "{error:#}");
     }
 }

@@ -25,7 +25,7 @@ local function ease(current: number, goal: number, dt: number, rise: number, fal
     return current + (goal - current) * math.min(1, dt * rate)
 end
 
-script.on_frame(function(frame)
+script.on.frame(function(frame)
     local dt = frame.delta
     local nowBass = average(1, 6)
 

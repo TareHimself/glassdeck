@@ -98,6 +98,7 @@ impl LuauChecker {
 pub mod definitions {
     pub const COMMON: &str = include_str!("../../glassdeck-luau/types/common.d.luau");
     pub const HOST: &str = include_str!("../../glassdeck-luau/types/host.d.luau");
+    pub const FORWARDED_OPTIONS: &str = include_str!("../../glassdeck-luau/types/forwarded-options.d.luau");
     pub const OPTIONS_API: &str = include_str!("../../glassdeck-luau/types/options-api.d.luau");
     pub const CANVAS: &str = include_str!("../../glassdeck-luau/types/canvas.d.luau");
     /// A widget's `keyboard.luau`: the `script` table and the drawing API

@@ -23,7 +23,7 @@ use layout_preview::{LayoutPreview, LayoutUpdate, PlacedSource};
 use videos::{Conversions, VideoBackground, VideoCut, VideoFacts, VideoUpdate};
 use glassdeck_api::{PushedPackage, Status, Streams, Theme, ThemeApplied, ThemePush};
 use glassdeck_slang::compile::{Compilers, MurrineBuild, build_board};
-use glassdeck_slang::types::{MessageTypes, message_problems};
+use glassdeck_slang::types::{HalfTypes, message_problems};
 use glassdeck_package::{Board, Deck, PackageType, Preview as DeckPreview};
 use glassdeckd::{Glassdeckd, GlassdeckdError, GlassdeckdUpdate};
 use library::{Dims, LibraryError, NewWidget, SourceFile, SourceEdit, WidgetSource, WidgetSummary};
@@ -705,16 +705,21 @@ pub struct MessageProblem {
     pub message: String,
 }
 
-/// Types the package's messages from `messages` as the editor has it, so its language servers know them
-/// before a save; its problems. `host_blank`: the editor's `host.luau` is blank, so the keyboard half
-/// hears the built-in `options`.
+/// Types what the package's halves hear from each other, from these scripts as the editor has them, so its
+/// language servers know before a save; `bridge.luau`'s problems.
 #[tauri::command]
 #[specta::specta]
-async fn refresh_message_types(known: State<'_, lsp::PackageTypes>, id: String, messages: String, host_blank: bool) -> Result<Vec<MessageProblem>, LibraryError> {
+async fn refresh_half_types(
+    known: State<'_, lsp::PackageTypes>,
+    id: String,
+    bridge: String,
+    options: String,
+    host: String,
+) -> Result<Vec<MessageProblem>, LibraryError> {
     let (id, folder) = in_library(move |root| library::package_folder(root, &id)).await?;
-    let source = Some(messages.as_str()).filter(|s| !glassdeck_package::is_blank_script(s));
-    known.set_messages(id, &folder, MessageTypes::of(source, host_blank)).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })?;
-    Ok(message_problems(source).into_iter().map(|p| MessageProblem { line: p.line, column: p.column, message: p.message }).collect())
+    let [bridge, options, host] = [&bridge, &options, &host].map(|s| Some(s.as_str()).filter(|s| !glassdeck_package::is_blank_script(s)));
+    known.set_halves(id, &folder, HalfTypes::of(bridge, options, host)).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })?;
+    Ok(message_problems(bridge).into_iter().map(|p| MessageProblem { line: p.line, column: p.column, message: p.message }).collect())
 }
 
 /// A Luau script formatted the repo's way, for the editors to save.
@@ -910,7 +915,7 @@ fn bindings() -> Builder<tauri::Wry> {
             restore_resource,
             check_widget,
             format_luau,
-            refresh_message_types,
+            refresh_half_types,
             widget_options,
             preview_widget,
             preview_resize,

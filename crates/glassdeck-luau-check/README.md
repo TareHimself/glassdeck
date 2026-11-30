@@ -9,7 +9,7 @@ It loads `glassdeck_luau_check` at run time with `libloading`. That library is t
 - `LuauChecker::load(dir)`: loads `glassdeck_luau_check.dll` (or `.so`) from `dir`.
 - `LuauChecker::check(definitions, script)`: one problem per line, as `name:line:column: message`. Empty when the script checks clean. glassdeck-slang's `ScriptTypes` lists each script's definitions.
 - `LuauFile { name, text }`: a definition file or the script to check.
-- `definitions::{COMMON, HOST, OPTIONS_API, CANVAS, KEYBOARD, CURRENT}`: the script APIs, included from `crates/glassdeck-luau/types/`.
+- `definitions::{COMMON, HOST, OPTIONS_API, CANVAS, KEYBOARD, FORWARDED_OPTIONS, CURRENT}`: the script APIs, included from `crates/glassdeck-luau/types/`.
 
 The status codes mirror `GdLuauStatus` in `glassdeck_luau_check.h`.
 

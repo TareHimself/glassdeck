@@ -8,12 +8,13 @@ use std::rc::Rc;
 
 use anyhow::{Context, Result, bail, ensure};
 use glassdeck_luau::color::color_api;
+use glassdeck_luau::events::{Event, deliver_options, install_events};
 use glassdeck_luau::messages::{ScriptMessages, Sent, read_messages};
 use glassdeck_luau::{LuaResultExt, Print, Vm};
 use glassdeck_messages::Half;
 use glassdeck_package::{InputField, InputKind};
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
-use mlua::{Function, Lua, Table, Value, Vector};
+use mlua::{Lua, Table, Value, Vector};
 
 /// A value the script wrote to one input, ready to upload.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,14 +28,9 @@ pub struct CanvasScript {
     messages: ScriptMessages,
     vm: Vm,
     frame: Table,
-    callbacks: Rc<RefCell<Callbacks>>,
+    on_frame: Event,
+    on_options: Event,
     inputs: Rc<RefCell<Inputs>>,
-}
-
-/// What the script registered with `script.on_frame(...)`.
-#[derive(Default)]
-struct Callbacks {
-    on_frame: Option<Function>,
 }
 
 struct Inputs {
@@ -60,31 +56,20 @@ impl CanvasScript {
             written: BTreeSet::new(),
             changed: BTreeMap::new(),
         }));
-        let callbacks = Rc::new(RefCell::new(Callbacks::default()));
-        let registered = Rc::clone(&callbacks);
-        let on_frame = lua
-            .create_function(move |_, callback: Function| {
-                let mut callbacks = registered.borrow_mut();
-                if callbacks.on_frame.is_some() {
-                    return Err(mlua::Error::runtime("script.on_frame was already called; register one function"));
-                }
-                callbacks.on_frame = Some(callback);
-                Ok(())
-            })
-            .lua_context("creating script")?;
-        canvas.raw_set("on_frame", on_frame).lua_context("creating script")?;
+        let (on_frame, on_options) = (Event::new("frame"), Event::new("options"));
+        install_events(lua, &canvas, &[&on_frame, &on_options])?;
         let globals = lua.globals();
         globals.set("script", &canvas).lua_context("injecting script")?;
         globals.set("inputs", inputs_table(lua, Rc::clone(&state))?).lua_context("injecting inputs")?;
         let messages = ScriptMessages::install(lua, read_messages(messages)?, Half::Keyboard, Some(MAX_SCRIPT_PAYLOAD_LEN))?;
         vm.load::<()>(source, "keyboard.luau")?;
         let frame = lua.create_table().lua_context("creating frame")?;
-        Ok(Self { messages, vm, frame, callbacks, inputs: state })
+        Ok(Self { messages, vm, frame, on_frame, on_options, inputs: state })
     }
 
-    /// The options from the implicit host (a blank `host.luau`), to `bridge.on.options` if it registered one.
+    /// The options from the implicit host (a blank `host.luau`), to `script.on.options` if it registered one.
     pub fn deliver_options(&self, payload: &[u8]) -> Result<()> {
-        self.messages.deliver_options(&self.vm, payload).map(drop)
+        deliver_options(&self.vm, &self.on_options, payload).map(drop)
     }
 
     /// What the script sent its host half since the last call.
@@ -98,12 +83,11 @@ impl CanvasScript {
     }
 
     pub fn frame(&self, time: f32, delta: f32, index: u32) -> Result<()> {
-        let on_frame = self.callbacks.borrow().on_frame.clone();
-        let Some(on_frame) = on_frame else { return Ok(()) };
+        let Some(on_frame) = self.on_frame.callback() else { return Ok(()) };
         for (key, value) in [("time", f64::from(time)), ("delta", f64::from(delta)), ("index", f64::from(index))] {
             self.frame.raw_set(key, value).lua_context("filling frame")?;
         }
-        self.vm.call::<()>(&on_frame, &self.frame).context("in script.on_frame")
+        self.vm.call::<()>(&on_frame, &self.frame).context("in script.on.frame")
     }
 
     /// The inputs written since the last call, each with its latest value.
@@ -220,8 +204,8 @@ mod tests {
     const CANVAS: &str = r##"
         inputs.night = color.hex("#ff8000")
         local speed = 0.5
-        bridge.on.options(function(options) speed = options.speed end)
-        script.on_frame(function(frame)
+        script.on.options(function(options) speed = options.speed end)
+        script.on.frame(function(frame)
             inputs.roseAt = drift(frame.time * speed, vector.create(0.5, 0.3), vector.create(0.1, 0.1), vector.create(1, 1))
         end)
     "##;
@@ -250,11 +234,11 @@ mod tests {
 
     #[test]
     fn wrong_names_and_types_are_errors_naming_the_input() {
-        let script = CanvasScript::load("script.on_frame(function() inputs.nite = vector.create(1, 2, 3) end)", None, &fields(), None).unwrap();
+        let script = CanvasScript::load("script.on.frame(function() inputs.nite = vector.create(1, 2, 3) end)", None, &fields(), None).unwrap();
         assert!(format!("{:#}", script.frame(0.0, 0.0, 0).unwrap_err()).contains("the shader has no input nite"));
-        let script = CanvasScript::load("script.on_frame(function() inputs.night = 3 end)", None, &fields(), None).unwrap();
+        let script = CanvasScript::load("script.on.frame(function() inputs.night = 3 end)", None, &fields(), None).unwrap();
         assert!(format!("{:#}", script.frame(0.0, 0.0, 0).unwrap_err()).contains("input night takes a vector"));
-        let script = CanvasScript::load("script.on_frame(function() inputs.bands = { 1 } end)", None, &fields(), None).unwrap();
+        let script = CanvasScript::load("script.on.frame(function() inputs.bands = { 1 } end)", None, &fields(), None).unwrap();
         assert!(format!("{:#}", script.frame(0.0, 0.0, 0).unwrap_err()).contains("takes 2 numbers, not 1"));
     }
 
@@ -277,9 +261,9 @@ mod tests {
 
     #[test]
     fn callbacks_are_registered_once_with_a_function() {
-        assert!(CanvasScript::load("script.on_frame(3)", None, &fields(), None).is_err());
-        let twice = CanvasScript::load("script.on_frame(function() end) script.on_frame(function() end)", None, &fields(), None);
-        assert!(format!("{:#}", twice.err().unwrap()).contains("script.on_frame was already called"));
+        assert!(CanvasScript::load("script.on.frame(3)", None, &fields(), None).is_err());
+        let twice = CanvasScript::load("script.on.frame(function() end) script.on.frame(function() end)", None, &fields(), None);
+        assert!(format!("{:#}", twice.err().unwrap()).contains("script.on.frame was already called"));
     }
 
     #[test]

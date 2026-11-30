@@ -353,6 +353,7 @@ mod tests {
             definitions::KEYBOARD,
             definitions::CANVAS,
             definitions::HOST,
+            definitions::FORWARDED_OPTIONS,
             definitions::OPTIONS_API,
             definitions::CURRENT,
             glassdeck_messages::wrapper_definitions(),

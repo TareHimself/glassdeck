@@ -31,7 +31,7 @@ fn messages_luau_is_ordinary_luau_with_the_wrapper_kinds() {
 fn each_halfs_generated_types_check_as_scripts_use_them() {
     let Some(checker) = checker() else { return };
     let messages = parse(MESSAGES).unwrap();
-    let keyboard = definitions(&messages, Half::Keyboard, false);
+    let keyboard = definitions(&messages, Half::Keyboard);
     let script = "--!strict\nlocal heard: MessagesHeard = (nil :: any)\nheard.nowPlaying(function(track) local t: string = track.title end)\nlocal sent: MessagesSent = (nil :: any)\nsent.tapped({ key = 3 })\n";
     let problems = checker.check(&[LuauFile { name: "messages.d.luau", text: &keyboard }], LuauFile { name: "keyboard.luau", text: script }).unwrap();
     assert!(problems.is_empty(), "{problems:#?}");
@@ -45,7 +45,7 @@ fn host_luau_is_checked_against_its_messages_through_the_real_host_api() {
     use glassdeck_luau_check::definitions::{COMMON, HOST};
     let Some(checker) = checker() else { return };
     let messages = parse(MESSAGES).unwrap();
-    let host_messages = definitions(&messages, Half::Host, false);
+    let host_messages = definitions(&messages, Half::Host);
     let files = [
         LuauFile { name: "host-bridge.d.luau", text: &host_messages },
         LuauFile { name: "options.d.luau", text: "export type Options = {}\nexport type Changed = {}\n" },

@@ -1,6 +1,6 @@
 # glassdeck-host
 
-A widget's or background's host half. `HostSide::start(sources, services)` runs `options.luau`, then `host.luau` in its own VM. With options but no `host.luau`, an implicit host forwards the options as they are, to the keyboard's `bridge.on.options`. glassdeckd runs one per package of the active theme; the desktop app runs one for the editor's preview.
+A widget's or background's host half. `HostSide::start(sources, services)` runs `options.luau`, then `host.luau` in its own VM. With options but no `host.luau`, an implicit host forwards the options as they are, to the keyboard's `script.on.options`. glassdeckd runs one per package of the active theme; the desktop app runs one for the editor's preview.
 
 ## API
 
@@ -8,8 +8,8 @@ A widget's or background's host half. `HostSide::start(sources, services)` runs 
 |---|---|
 | `Sources` | What a host side is made from: the two scripts, `bridge.luau`, the resource reader, the message limit, `print` and the `net` wake callback |
 | `Services` | What every host side on a thread shares: now playing and the audio tap |
-| `apply_options(chosen, changed)` | `script.on_options`, or the implicit host's forward |
-| `set_keyboard(connected)` | The keyboard came or went: `keyboard.connected()` follows it and `script.on_keyboard` hears each change |
+| `apply_options(chosen, changed)` | `script.on.options`, or the implicit host's forward |
+| `set_keyboard(connected)` | The keyboard came or went: `keyboard.connected()` follows it and `script.on.keyboard` hears each change |
 | `take_options()` | The implicit host's options since the last call, latest only |
 | `take_messages()`, `deliver_message(message, payload)` | `bridge` messages to and from the keyboard half |
 | `take_live()` | Live resources made since the last call |
@@ -18,12 +18,12 @@ A widget's or background's host half. `HostSide::start(sources, services)` runs 
 
 ## Luau APIs
 
-`host.luau` gets the shared ones from glassdeck-luau (`script.on_options`, `bridge.on.<msg>`, `color`, `json`, `every`, `any`, `system`) and these host-only ones:
+`host.luau` gets the shared ones from glassdeck-luau (`script.on.options`, `bridge.on.<msg>`, `color`, `json`, `every`, `any`, `system`) and these host-only ones:
 
 | Global | Module | What it does |
 |---|---|---|
 | `keyboard` | | `keyboard.bridge.<msg>(value)` sends to the keyboard half; `keyboard.resources.<path>` and `keyboard.resource(name)`, its files; `keyboard.connected()` |
-| `script` | | `script.on_keyboard(fn(connected))`: the keyboard came or went. Not called at start; a script starts as if it's there |
+| `script` | | `script.on.keyboard(fn(connected))`: the keyboard came or went. Not called at start; a script starts as if it's there |
 | `script` | | `script.resources.<path>` and `script.resource(name)`: this half's files, which stay on the host |
 | `live`, `image` | `api` | Live resources for the keyboard half; image fitting so the keyboard only decodes small PNGs |
 | `media` | `media` | Now playing, from Windows' media controls |

@@ -2,6 +2,7 @@
 //! package's halves, and the plain-data encoding the implicit host forwards options in.
 
 pub mod color;
+pub mod events;
 mod host_time;
 pub mod json;
 pub mod messages;
@@ -29,6 +30,20 @@ use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, RegistryKey, Value, VmStat
 pub const CALL_LIMIT: Duration = Duration::from_millis(100);
 /// Each script's memory. Our widgets use under 1 MB. Going over it is an error in that script.
 pub const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
+
+/// Makes the table's missing keys errors, so a misspelt name fails loudly. `unknown` says what's wrong
+/// from the key and the names there are.
+fn strict(lua: &Lua, table: &mlua::Table, names: Vec<String>, unknown: fn(&str, &str) -> String) -> Result<()> {
+    let meta = lua.create_table().lua_context("creating a table of names")?;
+    let index = lua
+        .create_function(move |_, (_, key): (Value, String)| -> mlua::Result<Value> {
+            let known = if names.is_empty() { "none".to_owned() } else { names.join(", ") };
+            Err(mlua::Error::runtime(unknown(&key, &known)))
+        })
+        .lua_context("creating a table of names")?;
+    meta.set("__index", index).lua_context("creating a table of names")?;
+    table.set_metatable(Some(meta)).lua_context("creating a table of names")
+}
 
 /// One module instance's VM. Hosts install their API, then `seal` it before loading the script.
 pub struct Vm {

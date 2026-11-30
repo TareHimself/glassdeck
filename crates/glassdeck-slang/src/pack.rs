@@ -13,7 +13,7 @@ use glassdeck_package::{
 
 use crate::canvas::{CanvasShape, FRAGMENT_ENTRY};
 use crate::compile::Compilers;
-use crate::types::{MessageTypes, Script, ScriptTypes, message_problems, resource_problems};
+use crate::types::{HalfTypes, Script, ScriptTypes, message_problems, resource_problems};
 use crate::{Slang, Source, Target, essl, murrine};
 
 pub use glassdeck_package::CANVAS_SOURCE;
@@ -74,8 +74,8 @@ fn canvas_types(slang: &Slang, sources: &CanvasSources) -> Result<ScriptTypes> {
         Some(options) => OptionsScript::new(options).first_pass()?,
         None => Panel { items: Vec::new() },
     };
-    let messages = MessageTypes::of(sources.messages, sources.host.is_none());
-    Ok(ScriptTypes::canvas(shape.inputs_definitions(), panel.definitions(), messages))
+    let halves = HalfTypes::of(sources.messages, sources.options, sources.host);
+    Ok(ScriptTypes::canvas(shape.inputs_definitions(), panel.definitions(), halves))
 }
 
 /// `path` is what Slang's messages call the shader.
@@ -201,7 +201,7 @@ pub fn widget_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedWidge
         Some(options) => OptionsScript::new(options).first_pass()?,
         None => Panel { items: Vec::new() },
     };
-    let types = ScriptTypes::widget(panel.definitions(), MessageTypes::of(bridge.as_deref(), host.is_none()), folder);
+    let types = ScriptTypes::widget(panel.definitions(), HalfTypes::of(bridge.as_deref(), options.as_deref(), host.as_deref()), folder);
     let mut check = check_scripts(
         luau,
         &types,

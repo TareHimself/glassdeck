@@ -24,7 +24,7 @@ test("errors show as you type, before saving", async ({ page }) => {
 test("typing a member access offers the server's completions", async ({ page }) => {
   await typeAtEnd(page, "script.");
   const suggestions = page.locator(".monaco-editor .suggest-widget");
-  await expect(suggestions.getByText("on_draw")).toBeVisible();
+  await expect(suggestions.getByText("redraw")).toBeVisible();
   await expect(suggestions.getByText("every")).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page.locator(".view-lines")).toContainText("script.every");
@@ -38,7 +38,7 @@ test("an edit that doesn't parse holds the last working preview and stays out of
 });
 
 test("an error while typing is marked at its line, and logged once on save", async ({ page }) => {
-  await typeAtEnd(page, "local x = nil.on_draw");
+  await typeAtEnd(page, "local x = nil.draw");
   await expect(page.getByText(/Stopped at line \d+/)).toBeVisible();
   await expect(page.locator(".monaco-editor .squiggly-error").first()).toBeVisible();
   await page.keyboard.type(" -- still broken", { delay: 40 });

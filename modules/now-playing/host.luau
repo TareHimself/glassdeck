@@ -5,7 +5,7 @@ local BANDS = 20
 
 local sent_track: number? = nil
 
-script.on_options(function(options)
+script.on.options(function(options)
     keyboard.bridge.animation({ smooth = options.smooth })
 end)
 local playing = false

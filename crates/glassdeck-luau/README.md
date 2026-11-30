@@ -15,17 +15,18 @@ flowchart LR
 | `Vm::every_function` | The `every(seconds, fn)` timer, for each host to expose |
 | `CALL_LIMIT` | Any call into a script must return within 100 ms, or it is stopped |
 | `encode` / `decode` | Plain Luau data to and from MessagePack, which the implicit host forwards options in |
-| `messages` | `bridge`: `ScriptMessages::install` gives a half `bridge.on.<msg>` and `<other half>.bridge.<msg>`, checks each value against its shape and packs it; `take_sent`, `deliver`, `deliver_options` |
+| `messages` | `bridge`: `ScriptMessages::install` gives a half `bridge.on.<msg>` and `<other half>.bridge.<msg>`, checks each value against its shape and packs it; `take_sent`, `deliver` |
+| `events` | `script.on.<event>`, the same for every kind of script: `Event`, `install_events`, and `deliver_options` for the keyboard half's `script.on.options` |
 | `waiting` | Callbacks that can wait, as coroutines: `Vm::allow_waiting`, `Vm::run`, `Vm::resume_answered`, `Waits` (used by `net`) |
 | `json` | `json.decode`, `json.encode` |
 | `color` | `color.hex`, `color.rgb`, `color.hsv` |
 | `options` | `options.luau`: `OptionsScript` (`first_pass`, `run`), `Panel`, `Item`, `OptionItem`, `Kind`, `OptionValue`, `Values`, `Resolved` |
-| `Panel::definitions` | Makes the definitions that type `current` and `on_options` for the checker |
+| `Panel::definitions` | Makes the definitions that type `current` and `script.on.options` for the checker |
 | `placement` | Where widgets sit: `WidgetArea`, `Placement`, `PlacedWidget`, `GRID`, and `check_widgets` for the rules a layout must keep. An instance's number is its place in the list, on both sides |
 | Resource handles | `script.resources.<path>`, `script.resource(name)`, `keyboard.resources` (on the host) and `live.resource(name)` give an opaque handle: `PackageResources`, `ResourceRef`, `LiveName`, `resource_of`, `MAX_LIVE_RESOURCE_BYTES` |
 | `system` | `system.cpu_percent()`, `memory_percent()` and `temperature()` for the machine the script runs on, in both halves: `system_api` |
 
-`types/` holds the Luau type definitions for the script APIs (`common`, `host`, `keyboard`, `canvas`, `options-api`). glassdeck-luau-check includes them.
+`types/` holds the Luau type definitions for the script APIs (`common`, `host`, `keyboard`, `canvas`, `forwarded-options`, `options-api`). glassdeck-luau-check includes them.
 
 ## Platform
 

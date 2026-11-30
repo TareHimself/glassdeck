@@ -34,7 +34,7 @@ bridge.on.weather(function(weather)
     goal = intensity(weather.code)
 end)
 
-script.on_frame(function(frame)
+script.on.frame(function(frame)
     -- The glass gets wetter or dries over half a minute or so, not at once.
     rain += (goal - rain) * math.min(1, frame.delta * 0.1)
     inputs.rain = rain

@@ -421,7 +421,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   },
   import_widget: () => null,
   pick_video: () => null,
-  refresh_message_types: ({ messages }) => messageProblems(messages as string),
+  refresh_half_types: ({ bridge }) => messageProblems(bridge as string),
   pick_image: () => "C:\\Pictures\\mountain-dawn.jpg",
   preview_image: async () => {
     await new Promise((done) => window.setTimeout(done, PICTURE_LOAD_MS));
@@ -579,7 +579,7 @@ function fakeLanguageServer(session: number, request: LspRequest) {
       return reply({
         id: request.id,
         result: [
-          { label: "on_draw", kind: 2, detail: "(self, (ui: Ui) -> ()) -> ()" },
+          { label: "redraw", kind: 3, detail: "() -> ()" },
           { label: "every", kind: 2, detail: "(self, seconds: number, () -> ()) -> ()" },
         ],
       });

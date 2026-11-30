@@ -98,7 +98,7 @@ local function elapsed(): number?
     return if duration then math.min(duration, position + moved) else position + moved
 end
 
-script.on_draw(function(ui: Ui)
+script.on.draw(function(ui: Ui)
     local s = math.min(ui.width / DESIGN_W, ui.height / DESIGN_H)
     local card = { padding = 16 * s, gap = 16 * s, align = "stretch", fill = "#0604146b", stroke = "#ffffff1f", stroke_width = 1, radius = 14 * s }
     ui:row(card, function()

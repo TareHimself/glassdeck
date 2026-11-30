@@ -1,9 +1,9 @@
 //! One placed widget: its own Luau VM running `keyboard.luau`, or the error that stopped it.
 //! The script registers its callbacks on the injected `widget` table and keeps its state in its own locals.
 
+use glassdeck_luau::events::{Event, deliver_options, install_events};
 use glassdeck_luau::messages::{ScriptMessages, Sent, read_messages};
 use glassdeck_messages::Half;
-use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -99,19 +99,23 @@ enum Run {
     Failed(String),
 }
 
-/// What the script registered with `script.on_draw(...)` and the rest.
-#[derive(Default)]
-struct Callbacks {
-    on_draw: Option<Function>,
-    on_resize: Option<Function>,
-    on_unload: Option<Function>,
+/// `script.on`'s.
+struct Events {
+    draw: Event,
+    resize: Event,
+    unload: Event,
+    options: Event,
 }
 
-const CALLBACKS: [&str; 3] = ["on_draw", "on_resize", "on_unload"];
+impl Events {
+    fn new() -> Self {
+        Self { draw: Event::new("draw"), resize: Event::new("resize"), unload: Event::new("unload"), options: Event::new("options") }
+    }
+}
 
 /// Field order matters: the Lua values drop before the VM that owns them.
 struct Live {
-    callbacks: Rc<RefCell<Callbacks>>,
+    events: Events,
     messages: ScriptMessages,
     ui: Ui,
     vm: Vm,
@@ -166,10 +170,10 @@ impl Instance {
         }
     }
 
-    /// The options from the implicit host (a blank `host.luau`), to `bridge.on.options`; the widget redraws after.
+    /// The options from the implicit host (a blank `host.luau`), to `script.on.options`; the widget redraws after.
     pub fn deliver_options(&mut self, payload: &[u8]) {
         self.with_live(|live| {
-            if live.messages.deliver_options(&live.vm, payload)? {
+            if deliver_options(&live.vm, &live.events.options, payload)? {
                 live.ui.request_redraw();
             }
             Ok(())
@@ -211,9 +215,8 @@ impl Instance {
         self.with_live(|live| {
             live.ui.resize(placement.w, placement.h);
             live.ui.request_redraw();
-            let on_resize = live.callbacks.borrow().on_resize.clone();
-            match on_resize {
-                Some(on_resize) => live.vm.call::<()>(&on_resize, (placement.w, placement.h)).context("in script.on_resize"),
+            match live.events.resize.callback() {
+                Some(on_resize) => live.vm.call::<()>(&on_resize, (placement.w, placement.h)).context("in script.on.resize"),
                 None => Ok(()),
             }
         });
@@ -241,9 +244,8 @@ impl Instance {
     pub fn unload(self) -> Option<Vec<u8>> {
         let Run::Running(live) = self.run else { return None };
         let result = contained(|| -> Result<Option<Vec<u8>>> {
-            let on_unload = live.callbacks.borrow().on_unload.clone();
-            let Some(on_unload) = on_unload else { return Ok(None) };
-            let saved: Value = live.vm.call(&on_unload, ()).context("in script.on_unload")?;
+            let Some(on_unload) = live.events.unload.callback() else { return Ok(None) };
+            let saved: Value = live.vm.call(&on_unload, ()).context("in script.on.unload")?;
             if saved.is_nil() { Ok(None) } else { encode(saved).map(Some) }
         });
         result.unwrap_or_else(|e| {
@@ -367,22 +369,22 @@ impl Live {
         vm.lua().globals().set("color", glassdeck_luau::color::color_api(vm.lua())?).lua_context("installing color")?;
         vm.lua().globals().set("path", crate::path::path_api(vm.lua())?).lua_context("installing path")?;
         let saved = saved.map(|bytes| decode(vm.lua(), &bytes)).transpose()?.unwrap_or(Value::Nil);
-        let callbacks = Rc::new(RefCell::new(Callbacks::default()));
-        let api = widget_api(&vm, &ui, &callbacks, saved)?;
+        let events = Events::new();
+        let api = widget_api(&vm, &ui, &events, saved)?;
         vm.install_resources(&api, ResourceKind::Keyboard, &[], &PackageResources::of(package))?;
         vm.lua().globals().set("script", api).lua_context("injecting script")?;
         let messages = ScriptMessages::install(vm.lua(), read_messages(package.bridge_script()?.as_deref())?, Half::Keyboard, None)?;
         vm.load::<()>(&source, "keyboard.luau")?;
-        if callbacks.borrow().on_draw.is_none() {
-            bail!("keyboard.luau must register a draw function with script.on_draw");
+        if events.draw.callback().is_none() {
+            bail!("keyboard.luau must register a draw function with script.on.draw");
         }
-        Ok(Self { callbacks, messages, ui, vm })
+        Ok(Self { events, messages, ui, vm })
     }
 
     fn draw(&self, measure: &mut dyn Measure) -> Result<Vec<Command>> {
-        let on_draw = self.callbacks.borrow().on_draw.clone().context("script.on_draw was never called")?;
+        let on_draw = self.events.draw.callback().context("script.on.draw was never called")?;
         self.ui.begin_draw();
-        let commands = self.vm.call::<()>(&on_draw, self.ui.clone()).context("in script.on_draw").and_then(|()| {
+        let commands = self.vm.call::<()>(&on_draw, self.ui.clone()).context("in script.on.draw").and_then(|()| {
             self.ui.finish_draw(measure, &|draw, size| self.vm.call::<()>(draw, size))
         });
         self.ui.end_draw();
@@ -390,30 +392,11 @@ impl Live {
     }
 }
 
-/// The `widget` table `keyboard.luau` sees: one-time registration of each callback, `saved`, and the
-/// redraw triggers.
-fn widget_api(vm: &Vm, ui: &Ui, callbacks: &Rc<RefCell<Callbacks>>, saved: Value) -> Result<Table> {
+/// The `script` table `keyboard.luau` sees: its events, `saved`, and the redraw triggers.
+fn widget_api(vm: &Vm, ui: &Ui, events: &Events, saved: Value) -> Result<Table> {
     let lua = vm.lua();
     let api = lua.create_table().lua_context("creating widget")?;
-    for name in CALLBACKS {
-        let registered = Rc::clone(callbacks);
-        let register = lua
-            .create_function(move |_, callback: Function| {
-                let mut callbacks = registered.borrow_mut();
-                let slot = match name {
-                    "on_draw" => &mut callbacks.on_draw,
-                    "on_resize" => &mut callbacks.on_resize,
-                    _ => &mut callbacks.on_unload,
-                };
-                if slot.is_some() {
-                    return Err(mlua::Error::runtime(format!("script.{name} was already called; register one function")));
-                }
-                *slot = Some(callback);
-                Ok(())
-            })
-            .lua_context("creating widget")?;
-        api.raw_set(name, register).lua_context("creating widget")?;
-    }
+    install_events(lua, &api, &[&events.draw, &events.resize, &events.unload, &events.options])?;
     api.raw_set("every", vm.every_function()?).lua_context("creating script.every")?;
     let redrawn = ui.clone();
     let redraw = lua
@@ -515,7 +498,7 @@ mod tests {
         }
         fs::write(
             dir.join("src/manifest.json"),
-            r#"{ "format": 1, "api": "0.1.0", "id": "local.user.test", "title": "Test", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#,
+            r#"{ "format": 1, "api": "0.2.0", "id": "local.user.test", "title": "Test", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#,
         )
         .unwrap();
         fs::write(dir.join("src/keyboard.luau"), script).unwrap();
@@ -548,8 +531,8 @@ mod tests {
     fn draws_once_then_only_when_asked() {
         let script = r##"
             local n = 3
-            bridge.on.options(function(options) n = options.n end)
-            script.on_draw(function(ui) ui:rect(0, 0, ui.width / 2, ui.height, { fill = "#ff0000" }) end)
+            script.on.options(function(options) n = options.n end)
+            script.on.draw(function(ui) ui:rect(0, 0, ui.width / 2, ui.height, { fill = "#ff0000" }) end)
         "##;
         let (_scratch, installed) = module("draws", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
@@ -565,8 +548,8 @@ mod tests {
     fn saved_state_survives_a_reload_and_misuse_fails_loudly() {
         let script = r##"
             local count = (script.saved or 0) + 1
-            script.on_unload(function() return count end)
-            script.on_draw(function(ui) ui:rect(0, 0, count, 1, { fill = "#ffffff" }) end)
+            script.on.unload(function() return count end)
+            script.on.draw(function(ui) ui:rect(0, 0, count, 1, { fill = "#ffffff" }) end)
         "##;
         let (_scratch, installed) = module("saved", script);
         let first = Instance::start(0, &widget(), installed.clone(), None, None);
@@ -575,16 +558,16 @@ mod tests {
         let tile = second.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
         assert_eq!(opaque_pixels(&tile), 2, "count was 1, then 2 after the reload");
 
-        let (_scratch, installed) = module("no-draw", "script.on_resize(function() end)");
+        let (_scratch, installed) = module("no-draw", "script.on.resize(function() end)");
         let instance = Instance::start(0, &widget(), installed, None, None);
-        assert!(matches!(instance.run, Run::Failed(ref m) if m.contains("script.on_draw")));
+        assert!(matches!(instance.run, Run::Failed(ref m) if m.contains("script.on.draw")));
 
-        let twice = "script.on_draw(function() end)\nscript.on_draw(function() end)";
+        let twice = "script.on.draw(function() end)\nscript.on.draw(function() end)";
         let (_scratch, installed) = module("twice", twice);
         let instance = Instance::start(0, &widget(), installed, None, None);
         assert!(matches!(instance.run, Run::Failed(ref m) if m.contains("already called")));
 
-        let timers = "script.on_draw(function() end)\nscript.every(1, function() script.redraw() end)";
+        let timers = "script.on.draw(function() end)\nscript.every(1, function() script.redraw() end)";
         let (_scratch, installed) = module("timer", timers);
         let instance = Instance::start(0, &widget(), installed, None, None);
         assert!(matches!(instance.run, Run::Running(_)));
@@ -596,7 +579,7 @@ mod tests {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#00ff00"/></svg>"##;
         let script = r##"
             local dot = script.resource("icons/dot.svg")
-            script.on_draw(function(ui) ui:image(dot, { x = 0, y = 0, w = 16, h = 16 }) end)
+            script.on.draw(function(ui) ui:image(dot, { x = 0, y = 0, w = 16, h = 16 }) end)
         "##;
         let (_scratch, installed) = module_with("image", script, &[("keyboard/icons/dot.svg", svg.as_bytes())]);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
@@ -609,7 +592,7 @@ mod tests {
     fn draws_text_in_a_font_the_module_bundles() {
         let script = r##"
             local noto = script.resource("fonts/noto.otf")
-            script.on_draw(function(ui) ui:text("漢A", { size = 24, font = noto }) end)
+            script.on.draw(function(ui) ui:text("漢A", { size = 24, font = noto }) end)
         "##;
         let noto = include_bytes!("../fonts/NotoSansJP-Bold.otf");
         let (_scratch, installed) = module_with("font", script, &[("keyboard/fonts/noto.otf", noto)]);
@@ -623,7 +606,7 @@ mod tests {
     fn a_font_that_isnt_one_becomes_an_error_tile() {
         let script = r##"
             local bad = script.resource("fonts/bad.ttf")
-            script.on_draw(function(ui) ui:text("A", { font = bad }) end)
+            script.on.draw(function(ui) ui:text("A", { font = bad }) end)
         "##;
         let (_scratch, installed) = module_with("bad-font", script, &[("keyboard/fonts/bad.ttf", b"not a font")]);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
@@ -642,7 +625,7 @@ mod tests {
     fn draws_a_live_resource_once_it_arrives() {
         let script = r##"
             local cover = live.resource("cover")
-            script.on_draw(function(ui) ui:image(cover, { x = 0, y = 0, w = 16, h = 16 }) end)
+            script.on.draw(function(ui) ui:image(cover, { x = 0, y = 0, w = 16, h = 16 }) end)
         "##;
         let (_scratch, installed) = module("live", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
@@ -665,7 +648,7 @@ mod tests {
 
     #[test]
     fn an_endless_draw_becomes_an_error_tile() {
-        let script = "script.on_draw(function() while true do end end)";
+        let script = "script.on.draw(function() while true do end end)";
         let (_scratch, installed) = module("endless", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
         let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
@@ -686,10 +669,10 @@ mod tests {
 
     #[test]
     fn a_script_cant_use_up_the_stack_or_the_memory() {
-        let boxes = "script.on_draw(function(ui) local function d() ui:row(nil, function() ui:box(nil, d) end) end d() end)";
+        let boxes = "script.on.draw(function(ui) local function d() ui:row(nil, function() ui:box(nil, d) end) end d() end)";
         assert!(errors("boxes", boxes).iter().all(|e| e.contains("boxes can only be 8 deep")));
         // As deep as both limits allow together.
-        let deepest = "script.on_draw(function(ui)
+        let deepest = "script.on.draw(function(ui)
             local function nest(rows, boxes)
                 ui:row(nil, function()
                     if rows > 1 then nest(rows - 1, boxes) elseif boxes > 0 then ui:box(nil, function() nest(32, boxes - 1) end) end
@@ -698,19 +681,19 @@ mod tests {
             nest(32, 8)
         end)";
         assert_eq!(errors("deepest", deepest), ["none", "none"]);
-        let rows = "script.on_draw(function(ui) local function d() ui:row(nil, d) end d() end)";
+        let rows = "script.on.draw(function(ui) local function d() ui:row(nil, d) end d() end)";
         assert!(errors("rows", rows).iter().all(|e| e.contains("can only be 32 deep")));
-        let table = "local t = {} script.on_draw(function() for i = 1, 1e9 do t[i] = string.rep('x', 1e6) .. i end end)";
+        let table = "local t = {} script.on.draw(function() for i = 1, 1e9 do t[i] = string.rep('x', 1e6) .. i end end)";
         for error in errors("table", table) {
             assert!(error.contains("memory"), "{error}");
         }
-        let text = "script.on_draw(function(ui) ui:text('0', { size = 200000 }) end)";
+        let text = "script.on.draw(function(ui) ui:text('0', { size = 200000 }) end)";
         assert!(errors("text", text).iter().all(|e| e.contains("200000 is more than 512")));
-        let least = "script.on_draw(function(ui) ui:text('00000', { w = 1, overflow = 'shrink', min_size = 200000 }) end)";
+        let least = "script.on.draw(function(ui) ui:text('00000', { w = 1, overflow = 'shrink', min_size = 200000 }) end)";
         assert!(errors("least", least).iter().all(|e| e.contains("200000 is more than 512")));
-        let fill = "script.on_draw(function(ui) ui:row({ w = 1e6, h = 1e6 }, function() ui:text('0', { size = 'fill' }) end) end)";
+        let fill = "script.on.draw(function(ui) ui:row({ w = 1e6, h = 1e6 }, function() ui:text('0', { size = 'fill' }) end) end)";
         assert_eq!(errors("fill", fill), ["none", "none"]);
-        let line = "script.on_draw(function(ui) ui:text(string.rep('M', 1000), { size = 512 }) end)";
+        let line = "script.on.draw(function(ui) ui:text(string.rep('M', 1000), { size = 512 }) end)";
         assert!(errors("line", line)[1].contains("is too big to draw"));
     }
 
@@ -723,11 +706,11 @@ mod tests {
             ("nan-rect", "ui:rect(0, 0, 0/0, 4, {})"),
             ("nan-share", "ui:row({ w = 'NaN%' }, function() end)"),
         ] {
-            for error in errors(name, &format!("script.on_draw(function(ui) {draw} end)")) {
+            for error in errors(name, &format!("script.on.draw(function(ui) {draw} end)")) {
                 assert!(error != "none" && !error.contains("crashed"), "{name}: {error}");
             }
         }
-        let negative = "script.on_draw(function(ui) ui:rect(0, 0, -1, 10, { fill = '#ffffff', shadow = {} }) end)";
+        let negative = "script.on.draw(function(ui) ui:rect(0, 0, -1, 10, { fill = '#ffffff', shadow = {} }) end)";
         assert_eq!(errors("negative", negative), ["none", "none"]);
     }
 
@@ -735,7 +718,7 @@ mod tests {
     fn a_panic_stops_only_its_own_widget() {
         assert!(contained(|| -> Result<()> { panic!("as {}", "text") }).unwrap_err().to_string().contains("as text"));
         assert!(contained(|| -> Result<()> { panic!("plain") }).unwrap_err().to_string().contains("plain"));
-        let (_scratch, installed) = module("panics", "script.on_draw(function() end)");
+        let (_scratch, installed) = module("panics", "script.on.draw(function() end)");
         let mut broken = Instance::start(0, &widget(), installed, None, None);
         broken.with_live(|_| panic!("inside the widget"));
         assert!(broken.error().unwrap().contains("inside the widget"));
@@ -782,19 +765,19 @@ mod tests {
     fn drawing_outside_on_draw_is_an_error() {
         let script = r#"
             local kept
-            script.on_draw(function(ui) kept = ui end)
-            bridge.on.options(function() kept:text("hi") end)
+            script.on.draw(function(ui) kept = ui end)
+            script.on.options(function() kept:text("hi") end)
         "#;
         let (_scratch, installed) = module("outside", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
         instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
         instance.deliver_options(&rmpv_map_n(1));
-        assert!(matches!(instance.run, Run::Failed(ref m) if m.contains("only works inside script.on_draw")));
+        assert!(matches!(instance.run, Run::Failed(ref m) if m.contains("only works inside script.on.draw")));
     }
 
     #[test]
     fn unknown_options_are_refused() {
-        let script = "script.on_draw(function(ui) ui:text('hi', { colour = '#fff' }) end)";
+        let script = "script.on.draw(function(ui) ui:text('hi', { colour = '#fff' }) end)";
         let (_scratch, installed) = module("typo", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
         instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
@@ -810,7 +793,7 @@ mod tests {
                 if frames < 2 then script.request_frame(step) end
             end
             script.request_frame(step)
-            script.on_draw(function(ui) end)
+            script.on.draw(function(ui) end)
         "#;
         let (_scratch, installed) = module("frames", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
@@ -826,7 +809,7 @@ mod tests {
     #[test]
     fn scrolling_text_keeps_asking_for_frames_and_short_text_does_not() {
         for (title, scrolls) in [("a title far too long for a sixty four pixel tile", true), ("hi", false)] {
-            let script = format!("script.on_draw(function(ui) ui:text({title:?}, {{ w = 64, overflow = 'scroll' }}) end)");
+            let script = format!("script.on.draw(function(ui) ui:text({title:?}, {{ w = 64, overflow = 'scroll' }}) end)");
             let (_scratch, installed) = module("scroll", &script);
             let mut instance = Instance::start(0, &widget(), installed, None, None);
             assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_some());
@@ -842,7 +825,7 @@ mod tests {
             ("{ w = 40, overflow = 'scroll', min_size = 8 }", "min_size only works with overflow = \"shrink\""),
             ("{ w = 40, overflow = 'fade' }", "is not ellipsis, shrink, wrap, scroll or clip"),
         ] {
-            let script = format!("script.on_draw(function(ui) ui:text('x', {options}) end)");
+            let script = format!("script.on.draw(function(ui) ui:text('x', {options}) end)");
             let (_scratch, installed) = module("text-options", &script);
             let mut instance = Instance::start(0, &widget(), installed, None, None);
             instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
@@ -852,11 +835,11 @@ mod tests {
 
     #[test]
     fn print_goes_where_it_is_sent_and_errors_can_be_read() {
-        let printed = Rc::new(RefCell::new(Vec::new()));
+        let printed = Rc::new(std::cell::RefCell::new(Vec::new()));
         let sink = Rc::clone(&printed);
         let print: Print = Rc::new(move |line| sink.borrow_mut().push(line));
         let script = "print('hello', 2, true)
-script.on_draw(function() error('boom') end)";
+script.on.draw(function() error('boom') end)";
         let (_scratch, installed) = module("print", script);
         let mut instance = Instance::start(0, &widget(), installed, None, Some(print));
         assert_eq!(*printed.borrow(), ["hello	2	true"]);

@@ -1,5 +1,5 @@
 -- keyboard.luau: runs on the keyboard, draws in the widget's own rectangle.
--- Callbacks are registered on the injected `script` table, script.on_draw(function(ui) ... end), and the
+-- Callbacks are registered on the injected `script` table, script.on.draw(function(ui) ... end), and the
 -- script keeps its state in its own locals.
 -- Colors are "#rrggbb" or "#rrggbbaa". Coordinates are local: (0, 0) is the widget's top-left.
 -- At the top level every call draws where its x and y say. Inside ui:row, ui:column or ui:stack the
@@ -141,7 +141,7 @@ declare extern type Ui with
     width: number
     height: number
 
-    -- Drawing, only inside script.on_draw
+    -- Drawing, only inside script.on.draw
     function text(self, text: string, options: TextOptions?): ()
     -- ui:rect(x, y, w, h, options) at the top level, ui:rect(options) in a container
     function rect(self, x: number | RectOptions?, y: number?, w: number?, h: number?, options: RectOptions?): ()
@@ -167,17 +167,19 @@ end
 
 -- Each callback is registered once; a second call is an error.
 export type Widget = {
-    -- Draws the widget, with the only Ui there is; required
-    on_draw: (callback: (ui: Ui) -> ()) -> (),
-    -- The widget was resized; it redraws after
-    on_resize: (callback: (w: number, h: number) -> ()) -> (),
-    -- Before a hot reload; what it returns is script.saved in the next run
-    on_unload: (callback: () -> any) -> (),
-    -- What on_unload returned before a hot reload; nil on a fresh start
+    on: OptionsEvent & {
+        -- Draws the widget, with the only Ui there is; required
+        draw: (callback: (ui: Ui) -> ()) -> (),
+        -- The widget was resized; it redraws after
+        resize: (callback: (w: number, h: number) -> ()) -> (),
+        -- Before a hot reload; what it returns is script.saved in the next run
+        unload: (callback: () -> any) -> (),
+    },
+    -- What script.on.unload's returned before a hot reload; nil on a fresh start
     saved: any,
     every: (seconds: number, callback: () -> ()) -> (),
     redraw: () -> (),
-    -- runs once at the next screen refresh, then on_draw runs; ask again to keep animating
+    -- runs once at the next screen refresh, then script.on.draw's runs; ask again to keep animating
     request_frame: (callback: (dt: number) -> ()) -> (),
     -- assets/keyboard/ as tables: script.resources.icons.rain is icons/rain.svg (see resources.d.luau)
     resources: KeyboardResources,

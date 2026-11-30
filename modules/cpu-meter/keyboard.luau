@@ -20,7 +20,7 @@ bridge.on.usage(function(usage)
     record(meters[2], usage.memory)
 end)
 
-script.on_draw(function(ui: Ui)
+script.on.draw(function(ui: Ui)
     local s = math.min(ui.width / DESIGN_W, ui.height / DESIGN_H)
     local padding = { top = 16 * s, bottom = 16 * s, left = 18 * s, right = 18 * s }
     local card = { padding = padding, gap = 10 * s, align = "stretch", fill = "#0604146b", stroke = "#ffffff1f", stroke_width = 1, radius = 14 * s }

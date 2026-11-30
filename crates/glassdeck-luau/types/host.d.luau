@@ -8,12 +8,14 @@ declare script: {
     resources: HostResources,
     -- a file in assets/host/ by a path built while running
     resource: (name: string) -> Resource,
-    -- Called when the package starts and whenever the user changes an option. Options and Changed
-    -- come from options.luau (empty when the package has none); see options.d.luau.
-    on_options: (callback: (options: Options, changed: Changed) -> ()) -> (),
-    -- Called when the keyboard comes or goes: unplugged, back, or glassdeckd restarted. Not called
-    -- at start; a script starts as if the keyboard were there and hears false at once if it isn't.
-    on_keyboard: (callback: (connected: boolean) -> ()) -> (),
+    on: {
+        -- Called when the package starts and whenever the user changes an option. Options and Changed
+        -- come from options.luau (empty when the package has none); see options.d.luau.
+        options: (callback: (options: Options, changed: Changed) -> ()) -> (),
+        -- Called when the keyboard comes or goes: unplugged, back, or glassdeckd restarted. Not called
+        -- at start; a script starts as if the keyboard were there and hears false at once if it isn't.
+        keyboard: (callback: (connected: boolean) -> ()) -> (),
+    },
 }
 
 -- Messages from the keyboard half (bridge.luau): bridge.on.<message>(callback)
@@ -98,7 +100,7 @@ export type Response = {
 -- HTTP and HTTPS. HTTP isn't encrypted, so others on the network can read it. Up to 10 redirects are
 -- followed; to another site, they leave out every header that could be a password or key, and never
 -- resend a body: that response comes back as it is. Each call waits, so use it inside every,
--- bridge.on and script.on_options; other callbacks keep running meanwhile.
+-- bridge.on and script.on.options; other callbacks keep running meanwhile.
 declare net: {
     get: (url: string) -> Response,
     request: (request: Request) -> Response,

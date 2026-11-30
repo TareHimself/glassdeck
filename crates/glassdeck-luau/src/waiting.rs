@@ -56,7 +56,7 @@ impl Waits {
         match &*self.0.running.borrow() {
             Some(running) if running.to_pointer() == current.to_pointer() => Ok(()),
             _ => Err(mlua::Error::runtime(format!(
-                "{what} waits, so it only works inside a callback the host runs (every, bridge.on, script.on_options), not at the top of the script or in a coroutine of its own"
+                "{what} waits, so it only works inside a callback the host runs (every, bridge.on, script.on.options), not at the top of the script or in a coroutine of its own"
             ))),
         }
     }

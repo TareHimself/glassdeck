@@ -1,6 +1,6 @@
 -- keyboard.luau in a canvas: holds the canvas's state and writes the shader's inputs. What the user can
 -- set lives in options.luau; the host half sends what the canvas needs over bridge.
--- Callbacks are registered with a call, script.on_frame(function(frame) ... end), so their parameters are typed.
+-- Callbacks are registered with a call, script.on.frame(function(frame) ... end), so their parameters are typed.
 -- `inputs` comes from the shader's [Inputs].
 -- Vectors come from Luau's own vector.create(x, y, z?, w?).
 
@@ -28,8 +28,10 @@ declare color: {
 declare function drift(t: number, centre: vector, amount: vector, speed: vector, phase: vector?): vector
 
 export type Canvas = {
-    -- Called every frame; a canvas that never registers one does nothing per frame
-    on_frame: (callback: (frame: Frame) -> ()) -> (),
+    on: OptionsEvent & {
+        -- Called every frame; a canvas that never registers one does nothing per frame
+        frame: (callback: (frame: Frame) -> ()) -> (),
+    },
 }
 
 -- This script: its callbacks

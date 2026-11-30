@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use glassdeck_messages::{Half, Kind, Messages, Shape, Value as Carried, decode, encode};
 use mlua::{Function, Lua, Table, Value, Vector};
 
-use crate::{LuaResultExt, Vm};
+use crate::{LuaResultExt, Vm, strict};
 
 /// A message on its way to the other half: its number in `bridge.luau`, how it travels, and its packed values.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,8 +30,6 @@ struct Outbox {
 pub struct ScriptMessages {
     messages: Rc<Messages>,
     heard: Rc<RefCell<HashMap<u16, Function>>>,
-    /// `bridge.on.options`, on the keyboard half
-    options: Rc<RefCell<Option<Function>>>,
     outbox: Rc<RefCell<Outbox>>,
 }
 
@@ -57,19 +55,6 @@ fn global_table(lua: &Lua, name: &str) -> Result<Table> {
     }
 }
 
-/// A table whose missing keys are errors naming what's there, so a misspelt message fails loudly.
-fn strict(lua: &Lua, table: &Table, what: &'static str, names: Vec<String>) -> Result<()> {
-    let meta = lua.create_table().lua_context("creating a message table")?;
-    let index = lua
-        .create_function(move |_, (_, key): (Value, String)| -> mlua::Result<Value> {
-            let known = if names.is_empty() { "none".to_owned() } else { names.join(", ") };
-            Err(mlua::Error::runtime(format!("{key} isn't a message {what} (bridge.luau has: {known})")))
-        })
-        .lua_context("creating a message table")?;
-    meta.set("__index", index).lua_context("creating a message table")?;
-    table.set_metatable(Some(meta)).lua_context("creating a message table")
-}
-
 impl ScriptMessages {
     /// Installs `bridge.on` and the other half's `bridge` for `half`. Call after the API has made its
     /// own `script` table, and before `seal`. `limit`: the most one message's packed values may be.
@@ -79,21 +64,6 @@ impl ScriptMessages {
         let (here, there): (Vec<_>, Vec<_>) = messages.0.iter().enumerate().partition(|(_, m)| m.kind.to() == half);
 
         let on = lua.create_table().lua_context("creating bridge.on")?;
-        let options = Rc::new(RefCell::new(None));
-        let mut heard_names: Vec<String> = here.iter().map(|(_, m)| m.name.clone()).collect();
-        if half == Half::Keyboard {
-            let registered = Rc::clone(&options);
-            let register = lua
-                .create_function(move |_, callback: Function| {
-                    if registered.borrow_mut().replace(callback).is_some() {
-                        return Err(mlua::Error::runtime("bridge.on.options was already called; register one function"));
-                    }
-                    Ok(())
-                })
-                .lua_context("creating bridge.on.options")?;
-            on.raw_set(glassdeck_messages::OPTIONS, register).lua_context("creating bridge.on")?;
-            heard_names.push(glassdeck_messages::OPTIONS.to_owned());
-        }
         for (number, message) in &here {
             let (number, name, registered) = (*number as u16, message.name.clone(), Rc::clone(&heard));
             let register = lua
@@ -106,7 +76,9 @@ impl ScriptMessages {
                 .lua_context("creating bridge.on")?;
             on.raw_set(message.name.as_str(), register).lua_context("creating bridge.on")?;
         }
-        strict(lua, &on, "this half hears", heard_names)?;
+        strict(lua, &on, here.iter().map(|(_, m)| m.name.clone()).collect(), |name, known| {
+            format!("{name} isn't a message this half hears (bridge.luau has: {known})")
+        })?;
         global_table(lua, "bridge")?.raw_set("on", on).lua_context("installing bridge.on")?;
 
         let (other, other_name) = match half {
@@ -139,9 +111,11 @@ impl ScriptMessages {
                 .lua_context(&format!("creating {other_name}.{name}"))?;
             send.raw_set(name.as_str(), sender).lua_context("creating the other half's script")?;
         }
-        strict(lua, &send, "this half sends", there.iter().map(|(_, m)| m.name.clone()).collect())?;
+        strict(lua, &send, there.iter().map(|(_, m)| m.name.clone()).collect(), |name, known| {
+            format!("{name} isn't a message this half sends (bridge.luau has: {known})")
+        })?;
         global_table(lua, other)?.raw_set("bridge", send).lua_context(&format!("installing {other_name}"))?;
-        Ok(Self { messages, heard, options, outbox })
+        Ok(Self { messages, heard, outbox })
     }
 
     /// Everything sent since the last call: events in the order they were sent, then each state's latest value.
@@ -150,15 +124,6 @@ impl ScriptMessages {
         let mut sent: Vec<Sent> = outbox.events.drain(..).collect();
         sent.extend(std::mem::take(&mut outbox.states).into_iter().map(|(message, payload)| Sent { message, kind: Kind::KeyboardState, payload }));
         sent
-    }
-
-    /// The options from the implicit host (MessagePack, as `send` packs them), to `bridge.on.options`;
-    /// whether the script registered one to take them.
-    pub fn deliver_options(&self, vm: &Vm, payload: &[u8]) -> Result<bool> {
-        let Some(callback) = self.options.borrow().clone() else { return Ok(false) };
-        let options = crate::decode(vm.lua(), payload)?;
-        vm.run(&callback, options).context("in bridge.on.options")?;
-        Ok(true)
     }
 
     /// A message from the other half, to its `bridge.on` callback; nothing if the script didn't register one.

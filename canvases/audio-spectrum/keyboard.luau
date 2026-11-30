@@ -9,7 +9,7 @@ bridge.on.bands(function(bands)
 end)
 
 -- Bars jump up to a beat and fall back slowly, like a meter.
-script.on_frame(function(frame)
+script.on.frame(function(frame)
     local rise = math.min(1, frame.delta * 30)
     local fall = math.min(1, frame.delta * 3)
     for i = 1, BANDS do

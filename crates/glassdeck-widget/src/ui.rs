@@ -1,4 +1,4 @@
-//! The `ui` object `script.on_draw` gets: drawing calls, which only work while it runs. At the top
+//! The `ui` object `script.on.draw` gets: drawing calls, which only work while it runs. At the top
 //! level every call draws where its x and y say; `ui:row`, `ui:column` and `ui:stack` lay their
 //! children out instead, and `ui:box` gives a laid out box back to draw in by hand.
 
@@ -368,7 +368,7 @@ impl Ui {
 }
 
 fn outside(method: &str) -> mlua::Error {
-    mlua::Error::runtime(format!("ui:{method} only works inside script.on_draw"))
+    mlua::Error::runtime(format!("ui:{method} only works inside script.on.draw"))
 }
 
 /// A leaf's own size, for the layout: `known` sides are already decided by the container.

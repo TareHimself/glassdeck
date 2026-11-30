@@ -14,7 +14,7 @@ use specta::Type;
 
 use glassdeck_package::QualifiedId;
 use glassdeck_slang::pack::API_FILES;
-use glassdeck_slang::types::{MessageTypes, Script, ScriptTypes};
+use glassdeck_slang::types::{HalfTypes, Script, ScriptTypes};
 
 use crate::library::LibraryError;
 
@@ -41,8 +41,8 @@ impl PackageTypes {
         self.lock().insert(id, types);
     }
 
-    pub fn set_messages(&self, id: QualifiedId, folder: &Path, messages: MessageTypes) -> anyhow::Result<()> {
-        let types = self.current(&id, folder)?.with_messages(messages);
+    pub fn set_halves(&self, id: QualifiedId, folder: &Path, halves: HalfTypes) -> anyhow::Result<()> {
+        let types = self.current(&id, folder)?.with_halves(halves);
         self.set(id, types);
         Ok(())
     }
@@ -426,11 +426,11 @@ mod tests {
         let id = QualifiedId::parse("widget.local.user.clock").unwrap();
         let known = PackageTypes::default();
         let untyped = known.current(&id, &folder).unwrap();
-        let messages = MessageTypes::of(Some("export type city = HostEvent<string>"), false);
-        known.set_messages(id.clone(), &folder, messages.clone()).unwrap();
+        let halves = HalfTypes::of(Some("export type city = HostEvent<string>"), None, None);
+        known.set_halves(id.clone(), &folder, halves.clone()).unwrap();
         let changed = known.current(&id, &folder).unwrap();
         assert_ne!(changed, untyped);
-        assert_eq!(changed, untyped.with_messages(messages));
+        assert_eq!(changed, untyped.with_halves(halves));
     }
 
     #[test]
@@ -543,6 +543,7 @@ mod tests {
         let native = native();
         let folder = std::env::temp_dir().join(format!("glassdeck-lsp-test-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("options.luau"), "option('seconds', toggle(true))").unwrap();
         let temporary = folder.join("temporary");
         let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();
         let Ok(launch) = launch(LspServer::LuauKeyboard, &types, &folder, &native, &temporary) else {
@@ -569,14 +570,22 @@ mod tests {
         let messages: Vec<&str> = published["params"]["diagnostics"].as_array().unwrap().iter().filter_map(|d| d["message"].as_str()).collect();
         assert!(messages.iter().any(|m| m.contains("string") && m.contains("number")), "a type error for the string: {messages:?}");
 
-        send(serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "textDocument/completion", "params": {
-            "textDocument": { "uri": script }, "position": { "line": 2, "character": 7 },
-            "context": { "triggerKind": 2, "triggerCharacter": "." }
-        }}));
-        let completion = wait_for(&rx, |v| v["id"] == 2);
-        let items = completion["result"]["items"].as_array().or_else(|| completion["result"].as_array()).cloned().unwrap_or_default();
-        let labels: Vec<&str> = items.iter().filter_map(|i| i["label"].as_str()).collect();
-        assert!(labels.contains(&"on_draw") && labels.contains(&"every"), "the widget API from keyboard.d.luau: {labels:?}");
+        let complete = |id: u32, version: u32, line: &str| {
+            send(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+                "textDocument": { "uri": script, "version": version }, "contentChanges": [{ "text": format!("--!strict\n{line}\n") }]
+            }}));
+            send(serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": "textDocument/completion", "params": {
+                "textDocument": { "uri": script }, "position": { "line": 1, "character": line.len() },
+                "context": { "triggerKind": 2, "triggerCharacter": "." }
+            }}));
+            let completion = wait_for(&rx, |v| v["id"] == id);
+            let items = completion["result"]["items"].as_array().or_else(|| completion["result"].as_array()).cloned().unwrap_or_default();
+            items.iter().filter_map(|i| i["label"].as_str().map(str::to_owned)).collect::<Vec<_>>()
+        };
+        for (id, line, expected) in [(2, "script.", ["on", "every"].as_slice()), (3, "script.on.", &["draw", "resize", "unload", "options"])] {
+            let labels = complete(id, id, line);
+            assert!(expected.iter().all(|name| labels.iter().any(|label| label == name)), "after {line}: {labels:?}");
+        }
         sessions.stop(session).unwrap();
         assert_no_files(&temporary);
         let _ = std::fs::remove_dir_all(folder);

@@ -14,15 +14,15 @@ end)
 
 -- options.luau's options, forwarded as they are (no host.luau). New lengths apply from the next
 -- phase; the one running keeps its end.
-bridge.on.options(function(options)
+script.on.options(function(options)
     timer.work, timer.rest = options.work_minutes * 60, options.break_minutes * 60
 end)
 
-script.on_unload(function()
+script.on.unload(function()
     return timer
 end)
 
-script.on_draw(function(ui: Ui)
+script.on.draw(function(ui: Ui)
     local now = os.time()
     if now >= timer.ends then
         timer.phase = if timer.phase == "work" then "break" else "work"

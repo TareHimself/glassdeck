@@ -38,7 +38,7 @@ pub enum HostCommand {
     Message(ScriptTarget, Sent),
     /// A `net` answer arrived for some host side
     Answered,
-    /// The keyboard came or went, for every host side's `script.on_keyboard`
+    /// The keyboard came or went, for every host side's `script.on.keyboard`
     Keyboard(bool),
 }
 
@@ -402,9 +402,9 @@ mod tests {
         let widget = |&(id, script): &(&str, &str)| {
             let source = folder.join(id);
             fs::create_dir_all(&source).unwrap();
-            let deck = format!(r#"{{ "format": 1, "api": "0.1.0", "id": "local.user.{id}", "title": "Test", "version": "1.0.0", "type": "widget", "details": {{ "format": 1, "size": {{ "w": 64, "h": 32 }} }} }}"#);
+            let deck = format!(r#"{{ "format": 1, "api": "0.2.0", "id": "local.user.{id}", "title": "Test", "version": "1.0.0", "type": "widget", "details": {{ "format": 1, "size": {{ "w": 64, "h": 32 }} }} }}"#);
             fs::write(source.join("manifest.json"), deck).unwrap();
-            fs::write(source.join("keyboard.luau"), "script.on_draw(function(ui) end)").unwrap();
+            fs::write(source.join("keyboard.luau"), "script.on.draw(function(ui) end)").unwrap();
             fs::write(source.join("host.luau"), script).unwrap();
             let package = glassdeck_package::pack_folder(&source, &packages.join(format!("widget.local.user.{id}.deck")), None).unwrap();
             let placement = glassdeck_luau::placement::Placement { x: 0, y: 0, w: 64, h: 32 };

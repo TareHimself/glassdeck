@@ -5,10 +5,11 @@ use std::path::Path;
 use anyhow::Result;
 use glassdeck_luau_check::{LuauFile, definitions};
 use glassdeck_messages::{Half, Problem};
-use glassdeck_package::{BRIDGE_SCRIPT, HOST_SCRIPT, PackageType, ResourceKind, ResourceTree, folder_resources, read_script, resource_definitions};
+use glassdeck_package::{BRIDGE_SCRIPT, HOST_SCRIPT, OPTIONS_SCRIPT, PackageType, ResourceKind, ResourceTree, folder_resources, read_script, resource_definitions};
 
 /// A background's: it has no files of its own.
 const NO_RESOURCES: &str = "export type KeyboardResources = {}\nexport type HostResources = {}\n";
+const NO_FORWARDED_OPTIONS: &str = "export type OptionsEvent = {}\n";
 const ANY_INPUTS: &str = "declare inputs: any\n";
 const ANY_OPTIONS: &str = "export type Color = vector\n\nexport type Options = any\n\nexport type Changed = any\n";
 
@@ -26,20 +27,26 @@ enum Keyboard {
     Canvas { inputs: String },
 }
 
-/// What `bridge.luau` gives each half's script.
+/// What each half's script hears from the other: `bridge.luau`'s messages, and on the keyboard the
+/// options, if they're forwarded.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MessageTypes {
-    keyboard: String,
-    host: String,
+pub struct HalfTypes {
+    keyboard_messages: String,
+    host_messages: String,
+    forwarded_options: &'static str,
 }
 
-impl MessageTypes {
-    /// None without a `bridge.luau`, or if it has problems. `implicit_options`: `host.luau` is blank, so
-    /// the keyboard half hears the built-in `options`.
-    pub fn of(bridge: Option<&str>, implicit_options: bool) -> Self {
+impl HalfTypes {
+    /// There are no messages without a `bridge.luau`, or if it has problems. Every script is None if it's
+    /// missing or blank. The options are only forwarded without a `host.luau` to take them.
+    pub fn of(bridge: Option<&str>, options: Option<&str>, host: Option<&str>) -> Self {
         let messages = bridge.and_then(|source| glassdeck_messages::parse(source).ok()).unwrap_or_default();
-        let half = |half| glassdeck_messages::definitions(&messages, half, implicit_options);
-        Self { keyboard: half(Half::Keyboard), host: half(Half::Host) }
+        let forwarded = options.is_some() && host.is_none();
+        Self {
+            keyboard_messages: glassdeck_messages::definitions(&messages, Half::Keyboard),
+            host_messages: glassdeck_messages::definitions(&messages, Half::Host),
+            forwarded_options: if forwarded { definitions::FORWARDED_OPTIONS } else { NO_FORWARDED_OPTIONS },
+        }
     }
 }
 
@@ -52,31 +59,32 @@ pub fn message_problems(bridge: Option<&str>) -> Vec<Problem> {
 pub struct ScriptTypes {
     keyboard: Keyboard,
     options: String,
-    messages: MessageTypes,
+    halves: HalfTypes,
     resources: String,
 }
 
 impl ScriptTypes {
-    pub(crate) fn canvas(inputs: String, options: String, messages: MessageTypes) -> Self {
-        Self { keyboard: Keyboard::Canvas { inputs }, options, messages, resources: NO_RESOURCES.into() }
+    pub(crate) fn canvas(inputs: String, options: String, halves: HalfTypes) -> Self {
+        Self { keyboard: Keyboard::Canvas { inputs }, options, halves, resources: NO_RESOURCES.into() }
     }
 
-    pub(crate) fn widget(options: String, messages: MessageTypes, folder: &Path) -> Self {
-        Self { keyboard: Keyboard::Widget, options, messages, resources: widget_resources(folder).0 }
+    pub(crate) fn widget(options: String, halves: HalfTypes, folder: &Path) -> Self {
+        Self { keyboard: Keyboard::Widget, options, halves, resources: widget_resources(folder).0 }
     }
 
     /// For a package that hasn't worked yet: its inputs and options can be anything, so using them
     /// isn't an error.
     pub fn untyped(package: PackageType, folder: &Path) -> Result<Self> {
-        let messages = MessageTypes::of(read_script(folder, BRIDGE_SCRIPT)?.as_deref(), read_script(folder, HOST_SCRIPT)?.is_none());
+        let read = |name| read_script(folder, name);
+        let halves = HalfTypes::of(read(BRIDGE_SCRIPT)?.as_deref(), read(OPTIONS_SCRIPT)?.as_deref(), read(HOST_SCRIPT)?.as_deref());
         Ok(match package {
-            PackageType::Widget => Self::widget(ANY_OPTIONS.into(), messages, folder),
-            PackageType::Background => Self::canvas(ANY_INPUTS.into(), ANY_OPTIONS.into(), messages),
+            PackageType::Widget => Self::widget(ANY_OPTIONS.into(), halves, folder),
+            PackageType::Background => Self::canvas(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves),
         })
     }
 
-    pub fn with_messages(self, messages: MessageTypes) -> Self {
-        Self { messages, ..self }
+    pub fn with_halves(self, halves: HalfTypes) -> Self {
+        Self { halves, ..self }
     }
 
     /// With the widget's `assets/` as they are now.
@@ -94,20 +102,22 @@ impl ScriptTypes {
         match (script, &self.keyboard) {
             (Script::Keyboard, Keyboard::Widget) => vec![
                 options,
-                file("keyboard-bridge.d.luau", &self.messages.keyboard),
+                file("forwarded-options.d.luau", self.halves.forwarded_options),
+                file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
                 file("common.d.luau", definitions::COMMON),
                 file("resources.d.luau", &self.resources),
                 file("keyboard.d.luau", definitions::KEYBOARD),
             ],
             (Script::Keyboard, Keyboard::Canvas { inputs }) => vec![
                 options,
-                file("keyboard-bridge.d.luau", &self.messages.keyboard),
+                file("forwarded-options.d.luau", self.halves.forwarded_options),
+                file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
                 file("canvas.d.luau", definitions::CANVAS),
                 file("inputs.d.luau", inputs),
             ],
             (Script::Host, _) => vec![
                 options,
-                file("host-bridge.d.luau", &self.messages.host),
+                file("host-bridge.d.luau", &self.halves.host_messages),
                 file("common.d.luau", definitions::COMMON),
                 file("resources.d.luau", &self.resources),
                 file("host.d.luau", definitions::HOST),
@@ -165,6 +175,32 @@ mod tests {
 
     #[test]
     #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
+    fn the_keyboard_half_only_has_on_options_if_theyre_forwarded() {
+        let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
+        let (options, host) = (Some("option('speed', range(1, 0, 2))"), Some("print('host')"));
+        let typed = "export type Color = vector\nexport type Options = { speed: number }\nexport type Changed = { speed: boolean }\n";
+        let folder = Path::new("no-such-folder");
+        let problems = |halves: HalfTypes, line: &str| {
+            let widget = ScriptTypes::widget(typed.into(), halves.clone(), folder);
+            let canvas = ScriptTypes::canvas(ANY_INPUTS.into(), typed.into(), halves);
+            let text = format!("--!strict\n{line}\n");
+            [widget, canvas].map(|types| luau.check(&types.definitions(Script::Keyboard), LuauFile { name: "keyboard.luau", text: &text }).unwrap().len())
+        };
+        let right = "script.on.options(function(options) local speed: number = options.speed end)";
+        assert_eq!(problems(HalfTypes::of(None, options, None), right), [0, 0]);
+        for halves in [HalfTypes::of(None, None, None), HalfTypes::of(None, options, host), HalfTypes::of(None, None, host)] {
+            assert!(problems(halves, right).iter().all(|&count| count > 0));
+        }
+        for wrong in ["script.on.options(function(options) print(options.sped) end)", "script.on.option(function() end)", "script.on_options(function() end)"] {
+            assert!(problems(HalfTypes::of(None, options, None), wrong).iter().all(|&count| count > 0), "{wrong}");
+        }
+        assert_eq!(problems(HalfTypes::of(None, options, None), "script.on.draw(function(ui) ui:text('hi') end)")[0], 0);
+        assert_eq!(problems(HalfTypes::of(None, None, host), "script.on.frame(function(frame) local t: number = frame.time end)")[1], 0);
+        assert!(problems(HalfTypes::of(None, options, None), "script.on.draw(function(ui) ui:nothing() end)")[0] > 0);
+    }
+
+    #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
     fn untyped_definitions_load_and_allow_anything() {
         let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
         let folder = std::env::temp_dir().join(format!("glassdeck-untyped-{}", std::process::id()));
@@ -173,7 +209,7 @@ mod tests {
             for script in SCRIPTS {
                 let text = match (script, package) {
                     (Script::Keyboard, PackageType::Background) => "--!strict\ninputs.speed = 2\n",
-                    (Script::Host, _) => "--!strict\nscript.on_options(function(options, changed) print(options.city.name, changed.city) end)\n",
+                    (Script::Host, _) => "--!strict\nscript.on.options(function(options, changed) print(options.city.name, changed.city) end)\n",
                     (Script::Options, _) => "--!strict\nprint(current.city.name)\n",
                     _ => "--!strict\n",
                 };
