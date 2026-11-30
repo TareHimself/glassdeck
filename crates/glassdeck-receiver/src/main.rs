@@ -136,6 +136,7 @@ fn main() {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     update::exit_when_replaced()?;
+    platform::report_running_build();
     let font = load_font(cli.font.as_deref())?;
     let variant = Variant::from(cli.layout);
     let labels = (!cli.no_labels).then(|| Labels { font: font.clone(), variant, keymap: keymap(cli.keymap.as_deref(), variant) });

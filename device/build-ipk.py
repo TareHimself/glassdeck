@@ -1,19 +1,28 @@
 """Builds an opkg .ipk: an ar archive of debian-binary, control.tar.gz and data.tar.gz, owned by root.
 
-python device/build-ipk.py <package folder> -o <out.ipk>
+python device/build-ipk.py <package folder> -o <out.ipk> [--commit <commit>]
 The folder holds control/ (control, plus preinst/postinst/prerm/postrm) and, optionally, data/ (the
 files to install, laid out from /).
+
+--commit is for glassdeck-bootstrap. It adds build.json: the build's ID, the commit, a digest of the
+startup scripts, and the folder's versions.json. glassdeck_package::keyboard_build reads it.
 """
 
 import argparse
 import gzip
+import hashlib
 import io
+import json
 import tarfile
 import time
 from pathlib import Path
 
 SCRIPTS = {"preinst", "postinst", "prerm", "postrm"}
 USB_PACKET = 512
+GLASSDECK = "data/usr/lib/glassdeck"
+BUILD_FILE = f"{GLASSDECK}/build.json"
+STARTUP = [f"{GLASSDECK}/{name}" for name in ("S04glassdeck-guard", "flux-weston-autolaunch.sh", "glassdeck-launch.sh")]
+ID_LENGTH = 16
 
 
 def is_script(path: Path) -> bool:
@@ -27,6 +36,35 @@ def is_script(path: Path) -> bool:
 def is_elf(path: Path) -> bool:
     with path.open("rb") as f:
         return f.read(4) == b"ELF"
+
+
+def contents(path: Path) -> bytes:
+    data = path.read_bytes()
+    return data.replace(b"\r\n", b"\n") if is_script(path) else data
+
+
+def digest(package: Path, names: list[str]) -> str:
+    """glassdeck_setup::update makes the same one from a package, to check its ID."""
+    sha = hashlib.sha256()
+    for name in sorted(names):
+        data = contents(package / name)
+        sha.update(f"{name}\0{len(data)}\0".encode())
+        sha.update(data)
+    return sha.hexdigest()[:ID_LENGTH]
+
+
+def add_build(package: Path, commit: str) -> None:
+    build = package / BUILD_FILE
+    build.unlink(missing_ok=True)
+    files = [p for folder in ("control", "data") for p in (package / folder).rglob("*") if p.is_file()]
+    info = {
+        "id": digest(package, [p.relative_to(package).as_posix() for p in files]),
+        "commit": commit,
+        "startup": digest(package, STARTUP),
+        "versions": json.loads((package / "versions.json").read_text(encoding="utf-8")),
+    }
+    build.write_text(json.dumps(info) + "\n", encoding="utf-8", newline="\n")
+    print(f"Build {info['id']} ({commit})")
 
 
 def ar_member(name: str, payload: bytes, mtime: int) -> bytes:
@@ -60,7 +98,7 @@ def tar_gz(folder: Path | None, mtime: int, name: str = "") -> bytes:
             if path.is_dir() or script or is_elf(path) or path.parent.name in {"bin", "init.d"}:
                 info.mode = 0o755
             if path.is_file():
-                data = path.read_bytes().replace(b"\r\n", b"\n") if script else path.read_bytes()
+                data = contents(path)
                 info.size = len(data)
                 tar.addfile(info, io.BytesIO(data))
             else:
@@ -72,10 +110,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Build an opkg .ipk package")
     parser.add_argument("package", type=Path, help="folder with control/ and optionally data/")
     parser.add_argument("-o", "--output", type=Path, required=True)
+    parser.add_argument("--commit", help="add build.json, with this as the commit it's from")
     args = parser.parse_args()
     control = args.package / "control"
     if not (control / "control").is_file():
         raise SystemExit(f"{control / 'control'} is missing")
+    if args.commit:
+        add_build(args.package, args.commit)
     mtime = int(time.time())
     start = b"!<arch>\n" + ar_member("debian-binary", b"2.0\n", mtime)
     data = ar_member("data.tar.gz", tar_gz(args.package / "data", mtime), mtime)

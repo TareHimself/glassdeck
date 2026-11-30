@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use flate2::read::MultiGzDecoder;
+use glassdeck_package::keyboard_build::{RUNNING_FILE, RUNNING_FOLDER, Running};
 use glassdeck_scanner_proto::usb::Reply;
 use nusb::MaybeFuture;
 use nusb::transfer::{Buffer, Bulk, In, Out};
@@ -46,7 +47,10 @@ pub const MURRINE_TEST_REPORT: &str = "murrine-test.txt";
 /// What glassdeck-receiver's `screenshot::PICTURE` is called
 pub const SCREENSHOT: &str = "glassdeck-screenshot.png";
 const BACKUP_DIR: &str = "/home/root/glassdeck-backup";
+/// There from when a backup finishes until it has all been downloaded.
 const BACKUP_DONE: &str = "DONE";
+/// There from when a backup finishes until the next one starts.
+const BACKUP_FINISHED: &str = "FINISHED";
 const BACKUP_RESULTS: &str = "RESULTS";
 const SYSTEM_FILES: &str = "files.tar.gz";
 const ROOTFS_PATHS: &str = "rootfs-paths.txt";
@@ -248,6 +252,35 @@ pub fn glassdeck_installed(bridge: &mut Bridge) -> Result<bool> {
     is_present(bridge, ARMED_DIR, ARMED)
 }
 
+/// What the receiver on the keyboard says about itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reported {
+    /// None has, such as before builds had IDs
+    Nothing,
+    /// This program can't read it, such as from another version
+    Unreadable(String),
+    /// The last one that started, which may have stopped since
+    Running(Running),
+}
+
+pub fn running(pipe: &mut impl Pipe) -> Result<Reported> {
+    if !is_present(pipe, RUNNING_FOLDER, RUNNING_FILE)? {
+        return Ok(Reported::Nothing);
+    }
+    let path = format!("{RUNNING_FOLDER}/{RUNNING_FILE}");
+    let json = acked(pipe, GET_FILE, &c_path(&path), &format!("send {path}"))?;
+    Ok(match serde_json::from_slice(&json) {
+        Ok(running) => Reported::Running(running),
+        Err(e) => Reported::Unreadable(e.to_string()),
+    })
+}
+
+/// Whether the keyboard has its own finished backup, which glassdeck-bootstrap needs to install.
+pub fn has_backup(pipe: &mut impl Pipe) -> Result<bool> {
+    let files = list_if_there(pipe, BACKUP_DIR)?.unwrap_or_default();
+    Ok([BACKUP_FINISHED, BACKUP_DONE].iter().any(|marker| files.contains_key(*marker)))
+}
+
 pub fn versions(bridge: &mut Bridge) -> Result<Versions> {
     let mut version = |code: u8, name: &str| -> Result<String> {
         Ok(text(&acked(
@@ -316,7 +349,7 @@ impl Package {
         )
     }
 
-    fn new(name: String, bytes: Vec<u8>) -> Result<Self> {
+    pub(crate) fn new(name: String, bytes: Vec<u8>) -> Result<Self> {
         let plain = name.strip_suffix(".ipk").is_some_and(|stem| {
             !stem.is_empty()
                 && stem
@@ -333,6 +366,11 @@ impl Package {
             bail!("{name} isn't an .ipk (an ar archive starting with debian-binary)");
         }
         Ok(Self { name, bytes })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.bytes.len()
     }
 }
 
@@ -360,7 +398,7 @@ fn stalls_upload(payload: usize) -> bool {
 }
 
 /// Uploads `package` to /home/root, where the keyboard installs it as root.
-pub fn install(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> Result<()> {
+pub(crate) fn upload(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> Result<()> {
     let mut payload = c_path(&format!("{HOME}/{}", package.name));
     payload.extend_from_slice(&package.bytes);
     if stalls_upload(payload.len()) {
@@ -390,20 +428,35 @@ pub fn install(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> Result<
             package.name
         ),
     );
+    Ok(())
+}
+
+/// Whether the stock installer took a package. It may have refused to install it even so.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum Pickup {
+    Taken,
+    /// It may still have been, as the bridge stops answering while USB restarts.
+    Unknown(String),
+}
+
+/// Uploads `package`, and waits for the keyboard's installer to take it.
+pub fn install(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> Result<Pickup> {
+    upload(pipe, package, notes)?;
     // The stock installer takes the package out of /home/root once it has run it.
-    match wait_for("the install", INSTALL_WAIT, || {
+    Ok(match wait_for("the install", INSTALL_WAIT, || {
         Ok((!list(pipe, HOME)?.contains_key(&package.name)).then_some(()))
     }) {
-        Ok(()) => said(notes, format!("installed {}", package.name)),
-        Err(_) => said(
-            notes,
-            format!(
-                "{} is still in {HOME} after {INSTALL_WAIT:?}; the keyboard may not have installed it",
-                package.name
-            ),
-        ),
-    }
-    Ok(())
+        Ok(()) => {
+            said(notes, format!("the keyboard's installer took {}", package.name));
+            Pickup::Taken
+        }
+        Err(e) => {
+            let why = format!("can't tell whether the keyboard installed {}: {e:#}", package.name);
+            said(notes, why.clone());
+            Pickup::Unknown(why)
+        }
+    })
 }
 
 /// The reports our packages write in /home/root, the only ones `report` fetches.
@@ -438,7 +491,8 @@ pub fn report(
     }
     let file = report.file();
     delete_if_present(bridge, HOME, file, &format!("clear the last {file}"))?;
-    install(bridge, package, notes)?;
+    // The report says whether it was installed.
+    let _ = install(bridge, package, notes)?;
     // Packages write a report under another name and rename it, so a listed report is whole.
     wait_for(file, REPORT_WAIT, || {
         Ok(list(bridge, HOME)?.contains_key(file).then_some(()))
@@ -500,7 +554,8 @@ pub fn backup(
             BACKUP_DONE,
             "clear the last backup's DONE",
         )?;
-        install(bridge, package, notes)?;
+        // Its DONE says whether it was installed.
+        let _ = install(bridge, package, notes)?;
         wait_for_backup(bridge, notes)?;
     }
 
@@ -809,7 +864,7 @@ pub mod tests {
         bridge.answer(Reply::Ack, &[]);
         bridge.answer(Reply::Ack, b"200:glassdeck-probe.ipk\0");
         bridge.answer(Reply::Ack, b"12:other.txt\0");
-        install(&mut bridge, &package, &mut |_| {}).unwrap();
+        assert_eq!(install(&mut bridge, &package, &mut |_| {}).unwrap(), Pickup::Taken);
         let put = &bridge.sent[2];
         assert_eq!(put[0], PUT_FILE);
         let path = b"/home/root/glassdeck-probe.ipk\0";
@@ -818,6 +873,43 @@ pub mod tests {
             &put[PACKET + path.len()..PACKET + path.len() + 8],
             b"!<arch>\n"
         );
+    }
+
+    #[test]
+    fn an_install_isnt_called_done_or_failed_when_usb_goes() {
+        let package = Package::new("glassdeck-probe.ipk".into(), ipk()).unwrap();
+        let mut bridge = FakeBridge::default();
+        bridge.answer(Reply::Ack, b"free:900000000,total:1000000000\0");
+        bridge.answer(Reply::Ack, &[]);
+        let Pickup::Unknown(why) = install(&mut bridge, &package, &mut |_| {}).unwrap() else { panic!("USB had gone") };
+        assert!(why.contains("can't tell") && why.contains("no answer queued"), "{why}");
+    }
+
+    #[test]
+    fn a_backup_still_counts_once_its_downloaded() {
+        for (files, has) in [("1:FINISHED\0", true), ("1:DONE\0", true), ("1:RESULTS\0", false)] {
+            let mut bridge = FakeBridge::default();
+            bridge.answer(Reply::Ack, files.as_bytes());
+            assert_eq!(has_backup(&mut bridge).unwrap(), has, "{files:?}");
+        }
+        let preinst = include_str!("../../../device/packages/glassdeck-bootstrap/control/preinst");
+        assert!(preinst.contains(&format!("[ -f \"$BACKUP/{BACKUP_FINISHED}\" ] || [ -f \"$BACKUP/{BACKUP_DONE}\" ]")));
+    }
+
+    #[test]
+    fn what_the_receiver_says_is_read_or_said_to_be_unreadable() {
+        let mut none = FakeBridge::default();
+        none.answer(Reply::Nak, &[]);
+        assert_eq!(running(&mut none).unwrap(), Reported::Nothing);
+        let mut other = FakeBridge::default();
+        other.answer(Reply::Ack, b"2:running.json\0");
+        other.answer(Reply::Ack, b"{}");
+        assert!(matches!(running(&mut other).unwrap(), Reported::Unreadable(_)));
+        let said = br#"{"build":{"id":"0123456789abcdef","commit":"abc","startup":"0123456789abcdef","versions":{"link":16,"board":1,"canvas":1,"murrine":3,"api":"0.2.0"}},"run":"r","state":"up","started_with":"0123456789abcdef"}"#;
+        let mut up = FakeBridge::default();
+        up.answer(Reply::Ack, b"200:running.json\0");
+        up.answer(Reply::Ack, said);
+        assert!(matches!(running(&mut up).unwrap(), Reported::Running(running) if running.run == "r"));
     }
 
     #[test]

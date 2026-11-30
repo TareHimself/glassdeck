@@ -3,12 +3,13 @@
 
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use clap::Subcommand;
 use glassdeck_setup::Note;
 use glassdeck_setup::bridge::{
-    self, Bridge, MURRINE_TEST_REPORT, OnKeyboard, PROBE_REPORT, Package, Report, SCREENSHOT,
+    self, Bridge, MURRINE_TEST_REPORT, OnKeyboard, PROBE_REPORT, Package, Pickup, Report, Reported, SCREENSHOT,
 };
+use glassdeck_setup::update::{self, Allow, Store, Update, UsbKeyboard, Waits};
 
 use crate::printer::Printer;
 
@@ -16,11 +17,35 @@ pub const PROBE_PACKAGE: &str = "target/packages/glassdeck-probe.ipk";
 const MURRINE_TEST_PACKAGE: &str = "target/packages/murrine-test.ipk";
 const SCREENSHOT_PACKAGE: &str = "target/packages/glassdeck-screenshot.ipk";
 pub const BACKUP_PACKAGE: &str = "target/packages/glassdeck-backup.ipk";
+const BOOTSTRAP_PACKAGE: &str = "target/packages/glassdeck-bootstrap.ipk";
 
 #[derive(Subcommand)]
 pub enum KeyboardCommand {
-    /// The bridge, display and OS versions, and free space, from the stock bridge
+    /// The bridge, display and OS versions, and free space, from the stock bridge, whether the keyboard has its own backup, and Glassdeck's build
     Versions,
+    /// Update Glassdeck, and wait until the new build has been up for a minute. Both builds are saved,
+    /// so `rollback` can go back
+    Update {
+        #[arg(long, default_value = BOOTSTRAP_PACKAGE)]
+        package: PathBuf,
+        /// Update even if the build on the keyboard isn't known or saved, so `rollback` can't go back to it
+        #[arg(long)]
+        no_rollback: bool,
+        #[command(flatten)]
+        installing: Installing,
+    },
+    /// Go back to the last build that worked, and wait until it's been up for a minute
+    Rollback {
+        #[command(flatten)]
+        installing: Installing,
+    },
+    /// Save a glassdeck-bootstrap package, such as one built on another PC, so it's there to go back to
+    Save {
+        package: PathBuf,
+        /// Where packages are saved, instead of .glassdeck-keyboard-packages in your home folder
+        #[arg(long)]
+        folder: Option<PathBuf>,
+    },
     /// Install an .ipk: it goes to /home/root, where the keyboard installs it as root
     Install { ipk: PathBuf },
     /// The end of Glassdeck's logs on the keyboard: the bootstrap's install, the launcher, the receiver, GPU driver failures
@@ -64,13 +89,48 @@ pub enum KeyboardCommand {
     },
 }
 
+#[derive(clap::Args)]
+pub struct Installing {
+    /// Install even if the Link, formats or API are different. It lists what else has to change first
+    #[arg(long)]
+    version_changes: bool,
+    /// Where packages are saved, instead of .glassdeck-keyboard-packages in your home folder. Use the same
+    /// one each time
+    #[arg(long)]
+    folder: Option<PathBuf>,
+}
+
+fn store(folder: Option<PathBuf>) -> Result<Store> {
+    Ok(Store::new(folder.map_or_else(Store::default_folder, Ok)?))
+}
+
 pub fn run(command: KeyboardCommand) -> Result<()> {
     let mut printer = Printer::default();
     let notes = &mut |note: Note| printer.note(note);
     // Packages are checked before anything touches the keyboard.
     match command {
         KeyboardCommand::Versions => {
-            print!("{}", bridge::versions(&mut Bridge::open()?)?.describe())
+            let mut bridge = Bridge::open()?;
+            print!("{}", bridge::versions(&mut bridge)?.describe());
+            println!("own backup: {}", if bridge::has_backup(&mut bridge)? { "finished" } else { "not there, so glassdeck-bootstrap won't install" });
+            match bridge::running(&mut bridge)? {
+                Reported::Nothing => println!("glassdeck: it doesn't say"),
+                Reported::Unreadable(why) => println!("glassdeck: unreadable ({why})"),
+                Reported::Running(running) => println!("glassdeck: build {} ({:?} when it last said)", running.build, running.state),
+            }
+        }
+        KeyboardCommand::Update { package, no_rollback, installing } => {
+            let package = Update::read(&package)?;
+            let allow = Allow { no_rollback, version_changes: installing.version_changes };
+            update::update(&mut UsbKeyboard::default(), &store(installing.folder)?, &package, allow, Waits::default(), notes)?;
+        }
+        KeyboardCommand::Rollback { installing } => {
+            let allow = Allow { no_rollback: false, version_changes: installing.version_changes };
+            update::rollback(&mut UsbKeyboard::default(), &store(installing.folder)?, allow, Waits::default(), notes)?;
+        }
+        KeyboardCommand::Save { package, folder } => {
+            let package = Update::read(&package)?;
+            println!("build {} is saved as {}", package.build(), store(folder)?.save(&package)?.display());
         }
         KeyboardCommand::Logs { lines } => {
             for log in bridge::logs(&mut Bridge::open()?, lines)? {
@@ -87,7 +147,9 @@ pub fn run(command: KeyboardCommand) -> Result<()> {
         }
         KeyboardCommand::Install { ipk } => {
             let package = Package::read(&ipk)?;
-            bridge::install(&mut Bridge::open()?, &package, notes)?;
+            if let Pickup::Unknown(_) = bridge::install(&mut Bridge::open()?, &package, notes)? {
+                bail!("the install isn't confirmed; look at `glassdeck keyboard logs`");
+            }
         }
         KeyboardCommand::Probe { package, out } => {
             let package = Package::read(&package)?;

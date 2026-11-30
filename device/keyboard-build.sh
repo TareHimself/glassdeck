@@ -35,9 +35,14 @@ for crate in "$@"; do
   copies="$copies /target/aarch64-unknown-linux-gnu/release/$crate"
 done
 mkdir -p target/keyboard
+for crate in "$@"; do rm -f "target/keyboard/$crate.commit"; done
+commit=$(sh device/commit.sh)
 docker run --rm \
   -v "$repo:/src" -v "$repo/$sysroot:/sysroot:ro" \
   -v glassdeck-keyboard-cargo:/usr/local/cargo/registry -v glassdeck-keyboard-target:/target \
   -w /src "$image" \
   sh -c "cargo build --release --target aarch64-unknown-linux-gnu $packages && cp $copies /src/target/keyboard/"
-for crate in "$@"; do echo "target/keyboard/$crate"; done
+for crate in "$@"; do
+  echo "$commit" > "target/keyboard/$crate.commit"
+  echo "target/keyboard/$crate"
+done

@@ -28,12 +28,13 @@ else
   echo "Skipped murrine-test.ipk; run sh device/keyboard-build.sh murrine-test to include it"
 fi
 
+commit=$(sh device/commit.sh)
 for bin in glassdeck-receiver glassdeck-gpu; do
-  [ -f "target/keyboard/$bin" ] || { echo "target/keyboard/$bin is missing; run sh device/keyboard-build.sh glassdeck-receiver glassdeck-gpu" >&2; exit 1; }
+  [ -f "target/keyboard/$bin" ] && [ "$(cat "target/keyboard/$bin.commit" 2>/dev/null)" = "$commit" ] || { echo "target/keyboard/$bin isn't there, or isn't from $commit; run sh device/keyboard-build.sh glassdeck-receiver glassdeck-gpu" >&2; exit 1; }
 done
 stage=$out/stage/glassdeck-bootstrap
 rm -rf "$stage"
 mkdir -p "$stage"
 cp -r device/packages/glassdeck-bootstrap/. "$stage/"
 cp target/keyboard/glassdeck-receiver target/keyboard/glassdeck-gpu "$stage/data/usr/lib/glassdeck/"
-"$python" device/build-ipk.py "$stage" -o "$out/glassdeck-bootstrap.ipk"
+"$python" device/build-ipk.py "$stage" -o "$out/glassdeck-bootstrap.ipk" --commit "$commit"

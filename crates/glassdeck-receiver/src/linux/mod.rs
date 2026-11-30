@@ -3,6 +3,7 @@ mod doorbell;
 mod mpp;
 mod renderer;
 mod rga;
+mod running;
 mod scanner_uart;
 mod scanout;
 mod canvas;
@@ -45,6 +46,8 @@ pub fn exit_now(status: i32) -> ! {
     // SAFETY: `_exit` has no preconditions, and runs nothing else in this process.
     unsafe { _exit(status) }
 }
+
+pub use running::report as report_running_build;
 
 pub const DEFAULT_GPU_DRIVER: GpuDriver = GpuDriver::Murrine;
 

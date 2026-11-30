@@ -7,6 +7,7 @@ mod canvas;
 mod folder;
 mod format;
 mod murrine;
+pub mod keyboard_build;
 mod manifest;
 mod resource;
 mod zip;

@@ -22,6 +22,9 @@ pub fn exit_now(status: i32) -> ! {
     std::process::exit(status)
 }
 
+/// Only the keyboard's comes from a package.
+pub fn report_running_build() {}
+
 /// Only the keyboard has another one.
 pub const DEFAULT_GPU_DRIVER: GpuDriver = GpuDriver::Arms;
 

@@ -4,7 +4,8 @@
 # a tarball of the system files the bootstrap touches and Flux's settings, and a list of every
 # path on the root filesystem. Reads the
 # eMMC and writes only that folder. The copy runs detached, so the package installs at once;
-# DONE appears when it's finished. Pull the folder back with the bridge's GET_FILE.
+# FINISHED and DONE appear when it's finished. Pull the folder back with the bridge's GET_FILE. The PC
+# deletes DONE once it has it all, and FINISHED stays until the next backup starts.
 OUT=${GLASSDECK_BACKUP_DIR:-/home/root/glassdeck-backup}
 # Space left for the stock system after the backup.
 RESERVE_KB=${GLASSDECK_BACKUP_RESERVE_KB:-262144}
@@ -27,7 +28,7 @@ if [ "${1:-}" != "--worker" ]; then
 fi
 
 mkdir -p "$OUT"
-rm -f "$OUT/DONE"
+rm -f "$OUT/DONE" "$OUT/FINISHED"
 LOG="$OUT/log.txt"
 log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"
@@ -130,6 +131,8 @@ partitions_by_size | while read -r sectors n; do
 done
 sync
 log "backup finished"
+date > "$OUT/FINISHED"
+sync
 date > "$OUT/DONE"
 sync
 exit 0

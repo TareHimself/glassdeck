@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 flate2 = "1"
+glassdeck-package.workspace = true
 glassdeck-scanner-dsp.workspace = true
 glassdeck-scanner-proto.workspace = true
 nusb = "0.2.9"

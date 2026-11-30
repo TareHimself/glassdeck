@@ -99,7 +99,13 @@ cargo run -p glassdeck -- keyboard install target/packages/glassdeck-bootstrap.i
 
 Restart the keyboard: the install takes effect at the next boot, and the keyboard goes back to Flux's software by itself after two boots where Glassdeck doesn't come up. `cargo run -p glassdeck -- keyboard logs` shows the install, launcher and receiver logs. The app's Install Glassdeck button isn't ready yet, so install with the CLI.
 
-To update the keyboard later, run the last three commands again and restart it.
+To build and update Glassdeck later:
+
+```sh
+sh device/update-keyboard.sh
+```
+
+It waits until the new build has been up for a minute, and says if the keyboard needs a restart too. If the update doesn't work, `cargo run -p glassdeck -- keyboard rollback` goes back to the last build that did. The first update from a build without an ID needs `--no-rollback`, so keep its `.ipk` and go back with `keyboard install`.
 
 ## Crates
 

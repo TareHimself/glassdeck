@@ -12,6 +12,7 @@ pub mod scanner;
 pub mod serial;
 pub mod setup;
 mod uf2;
+pub mod update;
 mod usb_command;
 
 /// What a long-running call has to say while it works.

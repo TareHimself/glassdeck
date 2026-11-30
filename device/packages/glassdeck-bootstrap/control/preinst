@@ -8,7 +8,8 @@ fail() {
     exit 1
 }
 
-[ -f "$BACKUP/DONE" ] || fail "no finished backup in $BACKUP; install glassdeck-backup first"
+# The PC deletes DONE once it has the backup. Backups from before FINISHED only have DONE.
+[ -f "$BACKUP/FINISHED" ] || [ -f "$BACKUP/DONE" ] || fail "no finished backup in $BACKUP; install glassdeck-backup first"
 grep -q " ok " "$BACKUP/RESULTS" 2>/dev/null || fail "the backup holds no partition"
 [ -s "$BACKUP/files.tar.gz" ] || fail "the backup holds no system files"
 [ -x /usr/bin/flux-weston-autolaunch.sh ] || fail "no stock launcher at /usr/bin/flux-weston-autolaunch.sh"

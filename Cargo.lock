@@ -2218,6 +2218,7 @@ dependencies = [
  "anyhow",
  "cc",
  "flate2",
+ "glassdeck-package",
  "glassdeck-scanner-dsp",
  "glassdeck-scanner-proto",
  "nusb",
