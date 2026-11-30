@@ -7,13 +7,12 @@ pub mod web_media;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use glassdeck_package::{Content, FORMAT_VERSION, Kind, Manifest, Origin, PANEL, Package, PackageId, PackageWriter, Version, VideoFormat};
+use glassdeck_package::{Content, Deck, DeckFormat, Kind, Manifest, Origin, PANEL, PackageId, PackageWriter, SourceCanvas, Version, VideoFormat, WEB_ROOT};
 use glassdeck_proto::Codec;
 use serde_json::{Map, Value};
 
 pub use video::EncodeSettings;
 
-pub const WEB_ROOT: &str = "web";
 const VIDEO_ENTRY: &str = "video.mp4";
 
 /// What a background says about itself.
@@ -49,7 +48,7 @@ pub fn spec_video(source: &Path, out: &Path, settings: EncodeSettings, cut: vide
 }
 
 /// A video goes in as it is when it meets the background spec, and is re-encoded otherwise.
-pub fn video(source: &Path, out: &Path, details: Details, settings: EncodeSettings) -> Result<Package> {
+pub fn video(source: &Path, out: &Path, details: Details, settings: EncodeSettings) -> Result<Deck> {
     video::start_media_foundation()?;
     let content = |format| Content::Video { file: VIDEO_ENTRY.into(), format };
     let name = source.file_name().map_or_else(|| source.display().to_string(), |n| n.to_string_lossy().into_owned());
@@ -76,7 +75,7 @@ pub fn video(source: &Path, out: &Path, details: Details, settings: EncodeSettin
 /// The whole folder goes under `web/`, so its relative URLs keep working from `background://`.
 /// `entry` is the page to open, relative to the folder. Media goes through `web_media` first: VP9
 /// where needed, and no sound.
-pub fn web(folder: &Path, entry: &str, properties: Map<String, Value>, out: &Path, details: Details) -> Result<Package> {
+pub fn web(folder: &Path, entry: &str, properties: Map<String, Value>, out: &Path, details: Details) -> Result<Deck> {
     let files = folder_files(folder)?;
     let content = Content::Web { entry: format!("{WEB_ROOT}/{}", entry.replace('\\', "/")), properties };
     let converted_dir = out.with_extension("media");
@@ -122,11 +121,11 @@ fn web_sources(folder: &Path, files: &[String], converted_dir: &Path) -> Result<
 /// Converted backgrounds start at this version; converting again replaces them whole.
 const CONVERTED_VERSION: &str = "1.0.0";
 
-fn write_background(details: Details, content: Content, out: &Path, add_content: impl FnOnce(&mut PackageWriter) -> Result<()>) -> Result<Package> {
+fn write_background(details: Details, content: Content<SourceCanvas>, out: &Path, add_content: impl FnOnce(&mut PackageWriter<DeckFormat>) -> Result<()>) -> Result<Deck> {
     let preview = details.preview.filter(|p| p.is_file());
     let preview_name = preview.as_deref().map(glassdeck_package::preview_name);
     let manifest = Manifest {
-        format: FORMAT_VERSION,
+        format: Deck::FORMAT.into(),
         id: details.id,
         title: details.title,
         version: Version::parse(CONVERTED_VERSION)?,

@@ -14,7 +14,7 @@ use drm_fourcc::{DrmFourcc, DrmModifier};
 use glassdeck_gpu::murrine_canvas::MurrineCanvas;
 use glassdeck_gpu::program::{input_words, render_size};
 use glassdeck_gpu::state::CanvasState;
-use glassdeck_package::{CanvasFiles, MurrineCode, Package};
+use glassdeck_package::{CanvasFiles, MurrineCode, Board};
 use glassdeck_proto::compositor::BufferLayout;
 use serde::Deserialize;
 
@@ -62,14 +62,14 @@ pub struct Inputs {
 
 /// A canvas's package, with a script that writes the same inputs the PC used.
 pub struct Replay {
-    pub package: Package,
+    pub package: Board,
     pub files: CanvasFiles,
     pub frames: Canvas,
 }
 
 impl Replay {
     pub fn read(folder: &Path, name: &str) -> Result<Self> {
-        let package = Package::open(&folder.join(format!("{name}.deck")))?;
+        let package = Board::open(&folder.join(format!("{name}.board")))?;
         let path = folder.join(format!("{name}.replay.luau"));
         let script = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
         let files = CanvasFiles { script: Some(script), messages: None, ..CanvasFiles::read(&package)? };
@@ -116,7 +116,7 @@ pub fn run_before(heap: &OwnedFd) -> Result<()> {
         for deck in decks(&folder.join(older))? {
             let name = deck.file_stem().context("a canvas has no name")?.to_string_lossy().into_owned();
             let after = Replay::read(folder, &name)?;
-            let before = Replay { package: Package::open(&deck)?, ..Replay::read(folder, &name)? };
+            let before = Replay { package: Board::open(&deck)?, ..Replay::read(folder, &name)? };
             let code = |replay: &Replay| MurrineCode::read(&replay.package, &replay.files.canvas);
             ensure!(code(&before)? != code(&after)?, "{name}'s code is the same as in {older}, so this wouldn't compare anything");
             for turned in [false, true] {

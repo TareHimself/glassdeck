@@ -40,7 +40,7 @@ static void refuses_a_compressed_entry_by_name(void) {
   for (char* p = bytes; (p = memmem(p, len - (gsize)(p - bytes), central, 4)); p++) last = p;
   g_assert_nonnull(last);
   last[10] = 8;
-  g_autofree char* path = g_build_filename(g_get_tmp_dir(), "glassdeck-deflated.deck", NULL);
+  g_autofree char* path = g_build_filename(g_get_tmp_dir(), "glassdeck-deflated.board", NULL);
   g_assert_true(g_file_set_contents(path, bytes, (gssize)len, NULL));
 
   g_autoptr(GError) error = NULL;
@@ -50,10 +50,33 @@ static void refuses_a_compressed_entry_by_name(void) {
   g_unlink(path);
 }
 
+static void refuses_a_deck(void) {
+  gsize len;
+  g_autofree char* bytes = NULL;
+  g_assert_true(g_file_get_contents(fixture, &bytes, &len, NULL));
+  char* format = memmem(bytes, len, "\"board 1\"", 9);
+  g_assert_nonnull(format);
+  g_autofree char* path = g_build_filename(g_get_tmp_dir(), "glassdeck-deck.board", NULL);
+  const char* others[] = {"\"deck 5\" ", "4        "};
+  for (gsize i = 0; i < G_N_ELEMENTS(others); i++) {
+    memcpy(format, others[i], 9);
+    g_assert_true(g_file_set_contents(path, bytes, (gssize)len, NULL));
+    g_autoptr(GError) error = NULL;
+    struct background* d = background_open(path, &error);
+    g_assert_no_error(error);
+    struct background_web web = {0};
+    g_assert_false(background_web_content(d, &web, &error));
+    g_assert_nonnull(strstr(error->message, "board 1"));
+    background_free(d);
+  }
+  g_unlink(path);
+}
+
 int main(int argc, char** argv) {
   g_test_init(&argc, &argv, NULL);
-  fixture = g_test_build_filename(G_TEST_DIST, "tests", "web.deck", NULL);
+  fixture = g_test_build_filename(G_TEST_DIST, "tests", "web.board", NULL);
   g_test_add_func("/background/reads", reads_the_converters_web_background);
   g_test_add_func("/background/refuses-compressed", refuses_a_compressed_entry_by_name);
+  g_test_add_func("/background/refuses-decks", refuses_a_deck);
   return g_test_run();
 }

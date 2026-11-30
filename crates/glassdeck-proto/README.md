@@ -18,7 +18,7 @@ Every message is an 8-byte header (`VERSION`, kind, length) and a body of at mos
   - Widgets: `SetWidgets { widgets: Vec<WidgetSlot> }` (the layout; an instance's number is its place in it), then per instance `ModuleData` (the implicit host's options) and `ModuleResource` (a live resource).
   - Scripts: `ScriptMessage { to: ScriptTarget, kind: Kind, message, payload }`, a `bridge.luau` message either way. `ScriptTarget` is `Background` or `Widget(instance)`; `kind` and the payload's packing come from glassdeck-messages.
   - Packages: the keyboard sends `Inventory { packages }` (file name and digest) on every connect; the host uploads what it lacks with `PutFile` and deletes what the active theme no longer uses with `RemovePackages { names }`.
-  - Files: `PutFile` pieces to a `FileTarget` (one variant, `Package(file name)`, a `<qualified id>.deck`), answered by `PutDone` or `PutRefused`.
+  - Files: `PutFile` pieces to a `FileTarget` (one variant, `Package(file name)`, a `<qualified id>.board`), answered by `PutDone` or `PutRefused`.
 - `StreamInfo`: `Codec` (H.264 or HEVC), `Mode` (`Live` with a clock offset, or `Paced`), size.
 - `SessionState` and `step(state, message)`: the receiver's state machine, returning the `Action` to take.
 - Constants: `BUILT_IN_BACKGROUND` (`background.core.glassdeck.gradient`), `LARGE_FILE_BYTES`, `PACED_SEND_AHEAD_US`, `PACED_PLAYOUT_DELAY_US`.

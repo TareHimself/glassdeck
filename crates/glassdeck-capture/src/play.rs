@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
-use glassdeck_package::{Package, Entry};
+use glassdeck_package::{Deck, Entry};
 use glassdeck_proto::Codec;
 use windows::Win32::Media::MediaFoundation::{
     IMFMediaType, IMFSourceReader, MF_E_ATTRIBUTENOTFOUND, MF_MT_FRAME_SIZE, MF_MT_MINIMUM_DISPLAY_APERTURE,
@@ -41,7 +41,7 @@ struct Sample {
 /// Where an MP4 comes from: a file of its own, or an entry read in place from a background.
 pub enum Media {
     File(PathBuf),
-    BackgroundEntry { background: Arc<Package>, entry: Entry },
+    BackgroundEntry { background: Arc<Deck>, entry: Entry },
 }
 
 impl fmt::Display for Media {

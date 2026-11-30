@@ -17,7 +17,7 @@ flowchart LR
 - Decodes `Live` frames on arrival (dropping stale ones) and `Paced` frames at their time (`playout`, `PACED_PLAYOUT_DELAY_US` behind).
 - `screen`: which source owns the screen. A host stream first, then the chosen local background, then the built-in canvas. `Screen`, `Event` and `Effect` form one table, and `director::Director` carries out the effects.
 - `local`: backgrounds played with no host. Video through its own decoder (`mp4` parses the MP4), web through glassdeck-local-web, canvases and images through glassdeck-gpu.
-- `put`: installs the `.deck` packages the host sends through `<name>.tmp` and a rename. An upload must open as the package its file name says before it replaces anything.
+- `put`: installs the `.board`s the host sends through `<name>.tmp` and a rename. It refuses `.deck`s. An upload must open as the board its file name says before it replaces anything.
 - `widgets`: runs each placed widget's `keyboard.luau` through glassdeck-widget (its own VM) and sends its looks to the compositor as scenes for the GPU, or as pixels without one. Each widget has its own layer, later ones in the layout go on top, and they can overlap. Install progress takes them all down while it shows.
 - `gpu_driver`: each time the keyboard starts, [Murrine](../murrine), our own GPU driver, draws the widgets, canvases and images. **The first time it fails, ARM's takes over until the keyboard restarts**, which always goes back to ours. Whatever failed switches straight away, and so does any canvas or image that starts later. Anything already drawing with ours keeps it until it fails or the receiver restarts, as a receiver that restarts uses ARM's for everything. These count as failures:
   - It fails to start or draw the widgets, or to draw a canvas or image. glassdeck-gpu says so before ARM's takes over. A canvas Murrine can't use, such as one with no GPU code for it, isn't a failure.
@@ -48,7 +48,7 @@ sh device/keyboard-build.sh glassdeck-receiver
 
 `--listen`, `--font`, `--no-labels`, `--layout ansi|iso`, `--packages`, `--state`.
 
-- `--packages` (default `/var/lib/glassdeck/packages/`): every installed `.deck`, backgrounds and widgets.
+- `--packages` (default `/var/lib/glassdeck/packages/`): every installed `.board`, backgrounds and widgets.
 - `--state` (default `/var/lib/glassdeck/state/`): `background` (the chosen background) and `widgets.json` (the layout). Written only when they change, and restored at boot.
 
 ## Running on a board

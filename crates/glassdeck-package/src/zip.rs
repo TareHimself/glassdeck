@@ -35,6 +35,7 @@ pub struct Entry {
 /// Reads the central directory once and finds where each entry's data starts.
 pub fn read_directory(file: &mut (impl Read + Seek)) -> Result<HashMap<String, Entry>> {
     let file_len = file.seek(SeekFrom::End(0))?;
+    ensure!(file_len >= END_RECORD_LEN as u64, "not a zip file (it's only {file_len} bytes)");
     let tail_len = file_len.min((END_RECORD_LEN + MAX_COMMENT_LEN) as u64);
     let mut tail = vec![0; tail_len as usize];
     file.seek(SeekFrom::Start(file_len - tail_len))?;

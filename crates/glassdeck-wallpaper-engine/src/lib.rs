@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use glassdeck_convert::{Details, EncodeSettings};
-use glassdeck_package::{Origin, Package, PackageId, PackageType, QualifiedId};
+use glassdeck_package::{Origin, Deck, PackageId, PackageType, QualifiedId};
 use serde_json::{Map, Value};
 
 pub use library::{Item, find, subscribed};
@@ -34,11 +34,11 @@ pub fn package_id(item: &Item) -> Result<PackageId> {
 }
 
 pub fn package_path(packages_dir: &Path, item: &Item) -> Result<PathBuf> {
-    Ok(packages_dir.join(QualifiedId::new(PackageType::Background, &package_id(item)?).file_name()))
+    Ok(packages_dir.join(Deck::file_name(&QualifiedId::new(PackageType::Background, &package_id(item)?))))
 }
 
 /// Converts a video or web item into a background at `out`; other kinds are refused.
-pub fn convert(item: &Item, project: &Project, out: &Path, settings: EncodeSettings) -> Result<Package> {
+pub fn convert(item: &Item, project: &Project, out: &Path, settings: EncodeSettings) -> Result<Deck> {
     let details = Details {
         id: package_id(item)?,
         title: project.title.clone(),

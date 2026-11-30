@@ -1,17 +1,17 @@
 //! The CLI's edits to the active theme: read it from glassdeckd, change one thing, and put it back.
 //! Options run the package's own `options.luau` here, as the app does.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
 
-use glassdeck_api::{ShowState, Theme, ThemeApplied, ThemePush};
+use glassdeck_api::{PushedPackage, ShowState, Theme, ThemeApplied, ThemePush};
 use glassdeck_luau::options::{Item, Kind, OptionValue, OptionsScript, Panel, Values, read_values};
-use glassdeck_package::{Package, QualifiedId};
+use glassdeck_package::{Board, Deck, QualifiedId};
 use serde_json::{Map, Value, json};
 
-use crate::client;
+use crate::{board, client};
 
 /// What `glassdeck bg gradient` means.
 const BUILT_IN_NAME: &str = "gradient";
@@ -30,15 +30,13 @@ pub fn show_background() -> Result<()> {
 /// `gradient`, a package id glassdeckd already holds, a `.deck` file here (pushed with the theme), or `stream:<name>`.
 pub fn set_background(choice: &str) -> Result<()> {
     let mut theme: Theme = client::get("/theme")?;
-    let mut packages = BTreeMap::new();
+    let mut boards = Boards::new()?;
     if let Some(stream) = choice.strip_prefix(STREAM_PREFIX) {
         theme.stream = Some(stream.to_owned());
     } else {
         let local = Path::new(choice);
-        let package = if glassdeck_package::is_package(local) {
-            let id = Package::open(local)?.id().clone();
-            packages.insert(id.to_string(), absolute(local)?);
-            id
+        let package = if Deck::is_file(local) {
+            boards.build(local)?
         } else if choice == BUILT_IN_NAME {
             QualifiedId::parse(glassdeck_proto::BUILT_IN_BACKGROUND)?
         } else {
@@ -47,7 +45,7 @@ pub fn set_background(choice: &str) -> Result<()> {
         theme.background = glassdeck_api::ThemeBackground { package: package.to_string(), options: Map::new() };
         theme.stream = None;
     }
-    let applied: ThemeApplied = client::put("/theme", &ThemePush { theme: theme.clone(), packages })?;
+    let applied: ThemeApplied = client::put("/theme", &ThemePush { theme: theme.clone(), packages: boards.packages.clone() })?;
     let state = match applied.stream {
         None | Some(ShowState::Shown) => "",
         Some(ShowState::WaitingForKeyboard) => " (waiting for the keyboard)",
@@ -60,6 +58,40 @@ pub fn set_background(choice: &str) -> Result<()> {
         None => println!("Background: {}", theme.background.package),
     }
     Ok(())
+}
+
+/// Decks to push, and the boards made from them. The boards are deleted once it's dropped.
+struct Boards {
+    folder: PathBuf,
+    packages: BTreeMap<String, PushedPackage>,
+}
+
+impl Boards {
+    fn new() -> Result<Self> {
+        let folder = std::env::temp_dir().join(format!("glassdeck-boards-{}", std::process::id()));
+        std::fs::create_dir(&folder).with_context(|| format!("creating {}", folder.display()))?;
+        Ok(Self { folder, packages: BTreeMap::new() })
+    }
+
+    /// Makes `deck`'s board, and gives its id.
+    fn build(&mut self, deck: &Path) -> Result<QualifiedId> {
+        let opened = Deck::open(deck)?;
+        let id = opened.id().clone();
+        let path = self.folder.join(Board::file_name(&id));
+        if let Some(reason) = board::build(&opened, &path)? {
+            eprintln!("ARM's driver will draw {id}, as it couldn't be compiled for Murrine: {reason}");
+        }
+        self.packages.insert(id.to_string(), PushedPackage { deck: absolute(deck)?, board: absolute(&path)? });
+        Ok(id)
+    }
+}
+
+impl Drop for Boards {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_dir_all(&self.folder) {
+            eprintln!("error: couldn't remove {}: {e}", self.folder.display());
+        }
+    }
 }
 
 /// One theme entry's options: whose they are, the package's script, its first pass, and the stored values.
@@ -82,8 +114,8 @@ fn owner(theme: &Theme, widget: Option<usize>) -> Result<Owner> {
     if id.as_str() == glassdeck_proto::BUILT_IN_BACKGROUND {
         bail!("{label} is the built-in gradient, which has no options");
     }
-    let path = glassdeck_api::active_packages()?.join(id.file_name());
-    let package = Package::open(&path).with_context(|| format!("{label}'s package"))?;
+    let path = glassdeck_api::active_packages()?.join(Deck::file_name(&id));
+    let package = Deck::open(&path).with_context(|| format!("{label}'s package"))?;
     let source = package.options_script()?.with_context(|| format!("{label} has no options"))?;
     let script = OptionsScript::new(&source);
     let first = script.first_pass()?;
@@ -183,14 +215,16 @@ pub fn push_theme_file(file: &Path, library: &Path) -> Result<()> {
     let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let theme: Theme = serde_json::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
     let ids = std::iter::once(&theme.background.package).chain(theme.widgets.iter().map(|w| &w.package));
-    let mut packages = BTreeMap::new();
+    let mut boards = Boards::new()?;
     for id in ids {
-        let path = library.join(QualifiedId::parse(id)?.file_name());
+        let id = QualifiedId::parse(id)?;
+        let path = library.join(Deck::file_name(&id));
         if path.is_file() {
-            packages.insert(id.clone(), absolute(&path)?);
+            let holds = boards.build(&path)?;
+            anyhow::ensure!(holds == id, "{} holds {holds}, not {id}", path.display());
         }
     }
-    let applied: ThemeApplied = client::put("/theme", &ThemePush { theme, packages })?;
+    let applied: ThemeApplied = client::put("/theme", &ThemePush { theme, packages: boards.packages.clone() })?;
     println!("Pushed {}{}", file.display(), if applied.stream.is_some() { ", with its stream" } else { "" });
     Ok(())
 }

@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
-use glassdeck_package::{CanvasFiles, Package};
+use glassdeck_package::{CanvasFiles, Board};
 use glassdeck_proto::unix_micros;
 use glassdeck_gpu::offscreen::Offscreen;
 use glassdeck_gpu::program::{CanvasProgram, render_size};
@@ -39,7 +39,7 @@ impl FallbackCanvas {
     }
 }
 
-/// A canvas background (a background `.deck` with canvas content).
+/// A canvas background (a background `.board` with canvas content).
 pub struct CanvasBackground(PreviewCanvas);
 
 impl CanvasBackground {
@@ -52,7 +52,7 @@ impl CanvasBackground {
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         println!("Local background {}: canvas, drawn on this PC", background.display());
-        let files = CanvasFiles::read(&Package::open(background)?)?;
+        let files = CanvasFiles::read(&Board::open(background)?)?;
         PreviewCanvas::start("canvas background", files, mailbox, Some(upstream), stopped).map(Self)
     }
 
@@ -166,7 +166,7 @@ impl ImageBackground {
         _stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         println!("Local background {}: image", background.display());
-        let picture = glassdeck_gpu::image::Picture::read(&Package::open(background)?)?;
+        let picture = glassdeck_gpu::image::Picture::read(&Board::open(background)?)?;
         let pixels = picture.rgb.as_chunks::<3>().0.iter().map(|p| u32::from_be_bytes([0, p[0], p[1], p[2]])).collect();
         let picture = Picture { pixels, width: picture.width as usize, height: picture.height as usize, time_us: unix_micros() };
         mailbox.put(ShownFrame { picture, timing: Timing::Paced { late_us: 0 } });

@@ -440,9 +440,9 @@ fn compile<'a>(slang: &Slang, files: &'a [SourceFile]) -> Result<Compiled<'a>> {
     let compiled = compile_canvas(slang, &sources)?;
     let canvas_files = CanvasFiles {
         origin: Origin::Packed { from: "preview".into(), sources: String::new() },
-        canvas: compiled.canvas,
-        fragment: compiled.fragment,
-        passes: compiled.passes,
+        canvas: compiled.code.canvas,
+        fragment: compiled.code.fragment,
+        passes: compiled.code.passes,
         script: sources.keyboard.map(str::to_owned),
         messages: sources.messages.map(str::to_owned),
     };
@@ -657,10 +657,10 @@ mod tests {
     /// e2e/canvas.spec.ts draws this fixture in WebGL2; it must stay the shader the gradient packs.
     #[test]
     fn the_webgl_fixture_is_the_packed_gradient_shader() {
-        let deck = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../crates/glassdeck-gpu/builtin/gradient.deck");
-        let packed = glassdeck_package::Package::open(&deck).unwrap().bytes("shader.essl").unwrap();
+        let deck = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../crates/glassdeck-gpu/builtin/gradient.board");
+        let packed = glassdeck_package::Board::open(&deck).unwrap().bytes("shader.essl").unwrap();
         let fixture = include_bytes!("../../e2e/fixtures/gradient.essl");
-        assert!(packed == fixture, "copy shader.essl out of builtin/gradient.deck into apps/desktop/e2e/fixtures/gradient.essl");
+        assert!(packed == fixture, "copy shader.essl out of builtin/gradient.board into apps/desktop/e2e/fixtures/gradient.essl");
     }
 
     #[test]

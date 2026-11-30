@@ -99,7 +99,8 @@ fn run(module: &Module) -> Vec<Shape> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules").join(module.name);
     let scratch = std::env::temp_dir().join(format!("glassdeck-capture-{}-{}", module.name, std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
-    let package = pack_folder(&folder, &scratch.join("widget.deck")).unwrap().write_keyboard_copy(&scratch.join("keyboard.deck")).unwrap();
+    let package = pack_folder(&folder, &scratch.join("widget.deck")).unwrap();
+    let package = package.write_board(&scratch.join("widget.board"), |_| unreachable!("it's a widget")).unwrap();
     let messages = read_messages(package.bridge_script().unwrap().as_deref()).unwrap();
     let (w, h) = module.size;
     let widget = PlacedWidget { package: package.id().clone(), placement: Placement { x: 0, y: 0, w, h } };

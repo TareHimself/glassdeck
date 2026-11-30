@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use glassdeck_api::{THEME_FORMAT_VERSION, Theme};
 use glassdeck_luau::placement::{Placement, PlacedWidget, WidgetArea, check_widgets};
-use glassdeck_package::{Package, PackageType, QualifiedId, is_package};
+use glassdeck_package::{Deck, PackageType, QualifiedId};
 use glassdeck_proto::{BUILT_IN_BACKGROUND, WidgetSlot};
 use serde_json::{Map, Value as Json};
 
@@ -22,7 +22,7 @@ pub type Chosen = Map<String, Json>;
 
 /// An installed package, and when its file was written, so a rewrite counts as a new version.
 pub struct Installed {
-    pub package: Package,
+    pub package: Deck,
     pub modified: SystemTime,
 }
 
@@ -36,13 +36,13 @@ pub fn installed(folder: &Path) -> Result<HashMap<QualifiedId, Installed>> {
     };
     for entry in entries {
         let path = entry?.path();
-        if !is_package(&path) {
+        if !Deck::is_file(&path) {
             continue;
         }
         let opened = fs::metadata(&path)
             .and_then(|m| m.modified())
             .map_err(anyhow::Error::from)
-            .and_then(|modified| Package::open(&path).map(|package| Installed { package, modified }));
+            .and_then(|modified| Deck::open(&path).map(|package| Installed { package, modified }));
         match opened {
             Ok(installed) => {
                 packages.insert(installed.package.id().clone(), installed);

@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use glassdeck_package::Package;
+use glassdeck_package::Deck;
 use glassdeck_convert::EncodeSettings;
 use glassdeck_wallpaper_engine::{self as we, Item, Project};
 
@@ -15,11 +15,11 @@ pub fn source(item: &str, rebuild: bool, mbps: u32, fps: u32, duration: Option<D
     let project = item.project()?;
     println!("{} ({}, {})", project.title, item.id, project.kind);
     let path = we::package_path(&glassdeck_convert::cache_dir()?, &item)?;
-    let background = if glassdeck_package::is_package(&path) && !rebuild { Package::open(&path)? } else { convert(&item, &project, &path, mbps)? };
+    let background = if glassdeck_package::Deck::is_file(&path) && !rebuild { Deck::open(&path)? } else { convert(&item, &project, &path, mbps)? };
     background_source::open(background, true, WebEncoding { fps, bitrate: mbps * 1_000_000, duration })
 }
 
-fn convert(item: &Item, project: &Project, out: &Path, mbps: u32) -> Result<Package> {
+fn convert(item: &Item, project: &Project, out: &Path, mbps: u32) -> Result<Deck> {
     if let Some(why) = we::why_unsupported(&project.kind) {
         bail!("{}: {why}", item.id);
     }

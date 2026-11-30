@@ -3,7 +3,7 @@
 use std::fmt;
 
 use anyhow::Result;
-use glassdeck_package::{PackageType, QualifiedId};
+use glassdeck_package::{Board, PackageType, QualifiedId};
 use glassdeck_proto::BUILT_IN_BACKGROUND;
 
 /// A background package's id, checked so its file in the packages folder can't be anywhere else.
@@ -23,7 +23,7 @@ impl BackgroundName {
 
     /// Its file in the packages folder.
     pub fn file_name(&self) -> String {
-        self.0.file_name()
+        Board::file_name(&self.0)
     }
 }
 
@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn background_names_are_package_ids() {
         assert!(BackgroundName::parse("background.local.converted.late-night-2").is_ok());
-        assert_eq!(BackgroundName::parse("background.local.a.b").unwrap().file_name(), "background.local.a.b.deck");
+        assert_eq!(BackgroundName::parse("background.local.a.b").unwrap().file_name(), "background.local.a.b.board");
         for bad in ["", "late", "local.a.b", "widget.local.a.b", "../background.x.y.z", "background.a/b.c.d", ".hidden.x", "x.deck\0", "background.Late.Night.x"] {
             assert!(BackgroundName::parse(bad).is_err(), "{bad:?} should be refused");
         }

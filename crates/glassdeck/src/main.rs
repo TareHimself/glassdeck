@@ -2,6 +2,7 @@
 //! the rest (monitors, recording, converting, packing modules) runs here.
 
 mod backup;
+mod board;
 mod client;
 mod keyboard;
 mod printer;
@@ -19,9 +20,7 @@ use glassdeck_capture::monitors::{self, MonitorQuery};
 use glassdeck_capture::record::{self, RecordOptions};
 use glassdeck_convert::{Details, EncodeSettings};
 use glassdeck_api::{KeyboardLink, Status, Streams};
-use glassdeck_package::{Origin, PackageId, PackageType, QualifiedId};
-use glassdeck_slang::pack::{Destination, GpuCode, PackedCanvas, pack_canvas};
-use glassdeck_slang::shaderc::Shaderc;
+use glassdeck_package::{Deck, Origin, PackageId, PackageType, QualifiedId};
 
 #[derive(Parser)]
 #[command(about = "Glassdeck: choose what the keyboard shows, and put files on it")]
@@ -73,9 +72,17 @@ enum Command {
         /// Canvases: pack again whenever a file in the folder changes, refreshing its .glassdeck types
         #[arg(long)]
         watch: bool,
-        /// Canvases: add code for Murrine on the keyboard's GPU, or fail. Leave it out to share the .deck
+    },
+    /// Make the keyboard's .board from a .deck or its source folder, for what's built into programs and
+    /// for tests. `background` and `theme` make their own, and nothing imports one
+    Board {
+        /// A .deck, or a folder to pack first
+        from: PathBuf,
         #[arg(long)]
-        for_keyboard: bool,
+        out: PathBuf,
+        /// Canvases: leave out the code for Murrine, so ARM's driver draws it
+        #[arg(long)]
+        arm_only: bool,
     },
     /// Turn a video file, or a web page (a folder with index.html, or an .html file), into a background .deck
     Convert {
@@ -146,27 +153,18 @@ fn run(command: Command) -> Result<()> {
         },
         Command::Theme { file: None, .. } => theme::show_theme(),
         Command::Theme { file: Some(file), library } => theme::push_theme_file(&file, library.as_deref().unwrap_or(Path::new("."))),
-        Command::Pack { folder, out, watch, for_keyboard } if glassdeck_slang::pack::is_canvas_folder(&folder) => {
-            let out = out.unwrap_or_else(|| folder.with_extension(glassdeck_package::EXTENSION));
-            let native = native_libraries()?;
-            let slang = glassdeck_slang::Slang::load(&native).with_context(|| native_missing(&native))?;
-            let luau = glassdeck_luau_check::LuauChecker::load(&native).with_context(|| native_missing(&native))?;
-            let shaderc = Shaderc::in_folder(&native);
-            let destination = if for_keyboard { Destination::Keyboard(&shaderc) } else { Destination::Sharing };
+        Command::Pack { folder, out, watch } => {
+            let out = out.unwrap_or_else(|| folder.with_extension(Deck::EXTENSION));
             let pack = || -> Result<()> {
-                let PackedCanvas { package, gpu_code } = pack_canvas(&slang, &luau, &folder, &out, destination)?;
-                println!("Packed the canvas {} into {}", package.manifest().title, out.display());
-                match gpu_code {
-                    GpuCode::Unwanted => Ok(()),
-                    GpuCode::Packed => {
-                        println!("It has code for the keyboard's GPU");
-                        Ok(())
-                    }
-                    GpuCode::Failed(reason) => bail!("it only has its GL shaders, as its code for the keyboard's GPU couldn't be made: {reason}"),
-                }
+                let deck = board::pack(&folder, &out)?;
+                println!("Packed {} into {}", deck.id(), out.display());
+                Ok(())
             };
             if !watch {
                 return pack();
+            }
+            if !glassdeck_slang::pack::is_canvas_folder(&folder) {
+                bail!("--watch is for canvas folders (with canvas.slang)");
             }
             println!("Watching {}; Ctrl+C stops", folder.display());
             let mut seen = None;
@@ -181,19 +179,7 @@ fn run(command: Command) -> Result<()> {
                 std::thread::sleep(WATCH_EVERY);
             }
         }
-        Command::Pack { for_keyboard: true, .. } => bail!("--for-keyboard is for canvas folders (with canvas.slang)"),
-        Command::Pack { watch: true, .. } => bail!("--watch is for canvas folders (with canvas.slang)"),
-        Command::Pack { folder, out, .. } => {
-            let out = out.unwrap_or_else(|| folder.with_extension(glassdeck_package::EXTENSION));
-            if [glassdeck_package::OPTIONS_SCRIPT, glassdeck_package::HOST_SCRIPT].iter().any(|script| folder.join(script).is_file()) {
-                let native = native_libraries()?;
-                let luau = glassdeck_luau_check::LuauChecker::load(&native).with_context(|| native_missing(&native))?;
-                glassdeck_slang::pack::check_widget(&luau, &folder)?;
-            }
-            let package = glassdeck_package::pack_folder(&folder, &out)?;
-            println!("Packed {} into {}", package.manifest().id, out.display());
-            Ok(())
-        }
+        Command::Board { from, out, arm_only } => board::run(&from, &out, arm_only),
         Command::Convert { input, out, mbps } => convert(&input, out, mbps),
         Command::Monitors => {
             for info in monitors::enumerate()? {
@@ -255,7 +241,7 @@ fn convert(input: &Path, out: Option<PathBuf>, mbps: u32) -> Result<()> {
     let id = PackageId::from_name("local.converted", &title)?;
     let out = match out {
         Some(out) => out,
-        None => PathBuf::from(QualifiedId::new(PackageType::Background, &id).file_name()),
+        None => PathBuf::from(Deck::file_name(&QualifiedId::new(PackageType::Background, &id))),
     };
     let details = Details { id, title, origin: Origin::Converted { from: file_name(input)? }, preview: None };
     let is_html = input.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));

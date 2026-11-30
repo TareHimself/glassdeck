@@ -89,7 +89,7 @@ struct Cli {
     /// The keyboard's physical layout, which places the key labels
     #[arg(long, value_enum, default_value_t = KeyboardLayout::Ansi)]
     layout: KeyboardLayout,
-    /// Installed packages (.deck files): backgrounds and widgets
+    /// Installed packages (.board files): backgrounds and widgets
     #[arg(long, default_value = platform::DEFAULT_PACKAGES)]
     packages: PathBuf,
     /// Where the keyboard keeps its own state: the chosen background and the widget layout

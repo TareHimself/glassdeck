@@ -284,7 +284,7 @@ pub fn replace(root: &Path, id: &str, source: &Path, cut: VideoCut) -> Result<Co
 }
 
 /// Packs the converted video into a `.deck` at `out`.
-pub fn export(folder: &Path, out: &Path) -> Result<(), LibraryError> {
+pub fn export(folder: &Path, out: &Path) -> Result<glassdeck_package::Deck, LibraryError> {
     let file = folder.join(VIDEO_FILE);
     if !file.is_file() {
         return Err(LibraryError::BadVideo { reason: "Wait for the video to finish converting".into() });
@@ -294,7 +294,7 @@ pub fn export(folder: &Path, out: &Path) -> Result<(), LibraryError> {
     let id = glassdeck_package::PackageId::parse(&text("id")).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
     let record = read_record(folder)?;
     let details = glassdeck_convert::Details { id, title: text("title"), origin: Origin::Converted { from: record.from }, preview: None };
-    glassdeck_convert::video(&file, out, details, EncodeSettings { bitrate: BITRATE }).map(drop).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
+    glassdeck_convert::video(&file, out, details, EncodeSettings { bitrate: BITRATE }).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
 }
 
 #[cfg(test)]

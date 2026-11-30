@@ -127,7 +127,7 @@ pub fn run(folder: &std::path::Path) -> Result<()> {
     use glassdeck_gpu::gpu::Gpu;
     use glassdeck_gpu::live::{ARMS, MURRINE, Wanted};
     use glassdeck_gpu::program::render_size;
-    use glassdeck_package::{CanvasFiles, Package};
+    use glassdeck_package::{CanvasFiles, Board};
 
     use crate::bench::decks;
     use crate::takeover::{Reader, START, open};
@@ -135,7 +135,7 @@ pub fn run(folder: &std::path::Path) -> Result<()> {
     let gpu = Gpu::open()?;
     for deck in decks(folder)? {
         let name = deck.file_stem().context("a canvas has no name")?.to_string_lossy().into_owned();
-        let package = Package::open(&deck)?;
+        let package = Board::open(&deck)?;
         let size = render_size(CanvasFiles::read(&package)?.canvas.scale);
         let reader = Reader::new(&gpu, size)?;
         for (wanted, expected) in [(Wanted::Murrine, MURRINE), (Wanted::Arms, ARMS)] {

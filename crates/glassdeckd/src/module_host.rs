@@ -17,7 +17,7 @@ use anyhow::Result;
 use glassdeck_luau::messages::Sent;
 use glassdeck_luau::options::read_values;
 use glassdeck_luau::PackageResources;
-use glassdeck_package::{Package, QualifiedId, is_package};
+use glassdeck_package::{Deck, QualifiedId};
 use glassdeck_api::KeyboardLink;
 use glassdeck_proto::ScriptTarget;
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
@@ -254,14 +254,14 @@ impl Host {
                 return false;
             }
         };
-        let mut entry_of = |entry: &theme::Entry| -> Option<(SideEntry, Rc<Package>)> {
+        let mut entry_of = |entry: &theme::Entry| -> Option<(SideEntry, Rc<Deck>)> {
             let found = installed.get(&entry.package).filter(|i| i.package.runs_on_host())?;
             let side = SideEntry { package: entry.package.clone(), modified: found.modified, options: entry.options.clone() };
             let package = installed.remove(&entry.package).map(|i| Rc::new(i.package))?;
             Some((side, package))
         };
         let background = entry_of(&self.theme.background);
-        let mut wanted: BTreeMap<u16, (SideEntry, Rc<Package>)> = BTreeMap::new();
+        let mut wanted: BTreeMap<u16, (SideEntry, Rc<Deck>)> = BTreeMap::new();
         for (index, (_, entry)) in self.theme.widgets.iter().enumerate() {
             let number = u16::try_from(index).expect("themes hold at most u16::MAX widgets");
             if let Some(found) = entry_of(entry) {
@@ -292,7 +292,7 @@ impl Host {
     }
 
     /// Carries out one change, and returns what then runs in that place.
-    fn changed(&mut self, target: ScriptTarget, old: Option<Running>, change: Change, wanted: Option<(SideEntry, Rc<Package>)>, now: Instant) -> Option<Running> {
+    fn changed(&mut self, target: ScriptTarget, old: Option<Running>, change: Change, wanted: Option<(SideEntry, Rc<Deck>)>, now: Instant) -> Option<Running> {
         match change {
             Change::Stop => {
                 self.restarts.forget(target);
@@ -320,7 +320,7 @@ impl Host {
         }
     }
 
-    fn start_side(&mut self, target: ScriptTarget, entry: SideEntry, package: &Rc<Package>, now: Instant) -> Option<Running> {
+    fn start_side(&mut self, target: ScriptTarget, entry: SideEntry, package: &Rc<Deck>, now: Instant) -> Option<Running> {
         let label = match target {
             ScriptTarget::Background => format!("background ({})", entry.package),
             ScriptTarget::Widget(number) => format!("widget {number} ({})", entry.package),
@@ -368,7 +368,7 @@ fn snapshot(packages: &Path) -> Vec<(PathBuf, SystemTime)> {
         .flatten()
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| is_package(path))
+        .filter(|path| Deck::is_file(path))
         .filter_map(|path| modified(&path).map(|at| (path, at)))
         .collect();
     found.sort();

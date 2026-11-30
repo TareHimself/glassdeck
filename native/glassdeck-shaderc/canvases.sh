@@ -2,7 +2,7 @@
 # Compiles every canvas in canvases/ for the keyboard's GPU into target/canvas-murrine, to check that they
 # all do. Keeps going after one fails, then exits with 1. Run from the repo root (Git Bash or WSL), after
 # run.sh has built the glassdeck-shaderc image: sh native/glassdeck-shaderc/canvases.sh [--test-data]
-# --test-data also packs each for the keyboard and draws it with GL, for murrine-test to run and
+# --test-data also makes each one's board and draws it with GL, for murrine-test to run and
 # compare with. It's Windows only, and uses the native glassdeck-shaderc.
 set -eu
 spirv=target/canvas-spirv
@@ -40,16 +40,16 @@ docker run --rm --network none --cpus 4 -v "$repo/$spirv:/spirv:ro" -v "$repo/$o
   exit $failed'
 
 if [ "$mode" = --test-data ]; then
-  decks=target/canvas-decks
-  rm -rf "$decks"
-  mkdir -p "$decks"
+  boards=target/canvas-boards
+  rm -rf "$boards"
+  mkdir -p "$boards"
   for source in canvases/*/canvas.slang; do
     name=$(basename "$(dirname "$source")")
     # Packing writes its types beside the sources, so it packs a copy.
-    cp -r "canvases/$name" "$decks/$name"
-    GLASSDECK_NATIVE=$native cargo run -q --locked -p glassdeck -- pack "$decks/$name" --for-keyboard --out "$decks/$name.deck" >/dev/null
-    cargo run -q --locked -p glassdeck-gpu --example canvas_frames -- "$decks/$name.deck" "$out/$name"
+    cp -r "canvases/$name" "$boards/$name"
+    GLASSDECK_NATIVE=$native cargo run -q --locked -p glassdeck -- board "$boards/$name" --out "$boards/$name.board" >/dev/null
+    cargo run -q --locked -p glassdeck-gpu --example canvas_frames -- "$boards/$name.board" "$out/$name"
   done
   # With no GPU code, so ARM's driver must draw it
-  GLASSDECK_NATIVE=$native cargo run -q --locked -p glassdeck -- pack "$decks/gradient" --out "$decks/gradient.shared" >/dev/null
+  GLASSDECK_NATIVE=$native cargo run -q --locked -p glassdeck -- board "$boards/gradient" --arm-only --out "$boards/gradient.arm" >/dev/null
 fi

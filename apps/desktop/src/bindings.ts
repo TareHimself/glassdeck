@@ -14,7 +14,10 @@ export const commands = {
 	/**  Starts a WebRTC session for the page to watch a stream live; see `Glassdeckd::watch_stream`. */
 	watchStream: (name: string, offer: string, options?: InvokeOptions) => typedError<Watching, GlassdeckdError>(__TAURI_INVOKE("watch_stream", { name, offer }, options)),
 	stopWatching: (stream: string, session: number, options?: InvokeOptions) => typedError<null, GlassdeckdError>(__TAURI_INVOKE("stop_watching", { stream, session }, options)),
-	/**  Packs every package `theme` uses from the library, the built-in background aside, then makes it the active theme. */
+	/**
+	 *  Packs every package `theme` uses from the library, the built-in background aside, makes their boards,
+	 *  then makes it the active theme.
+	 */
 	applyTheme: (theme: Theme, options?: InvokeOptions) => typedError<Applied, ApplyError>(__TAURI_INVOKE("apply_theme", { theme }, options)),
 	listWidgets: (options?: InvokeOptions) => typedError<WidgetSummary[], LibraryError>(__TAURI_INVOKE("list_widgets", undefined, options)),
 	createWidget: (widget: NewWidget, options?: InvokeOptions) => typedError<WidgetSummary, LibraryError>(__TAURI_INVOKE("create_widget", { widget }, options)),

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use glassdeck_package::{DECK_SOURCE, DeckSource, HOST_SCRIPT, read_script, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, Package, PackageId, PackageType, QualifiedId, Version, check_name};
+use glassdeck_package::{DECK_SOURCE, DeckSource, HOST_SCRIPT, read_script, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, Deck, PackageId, PackageType, QualifiedId, Version, check_name};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use specta::Type;
@@ -337,15 +337,15 @@ pub fn delete_package(root: &Path, id: &str) -> Result<(), LibraryError> {
     trash::delete(&folder).map_err(|e| LibraryError::Io { reason: format!("moving {} to the Recycle Bin: {e}", folder.display()) })
 }
 
-pub fn export_widget(root: &Path, id: &str, out: &Path) -> Result<(), LibraryError> {
+pub fn export_widget(root: &Path, id: &str, out: &Path) -> Result<Deck, LibraryError> {
     let folder = widget_folder(root, id)?;
-    glassdeck_package::pack_folder(&folder, out).map(|_| ()).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
+    glassdeck_package::pack_folder(&folder, out).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
 }
 
 /// Unpacks a widget `.deck` into a source folder: its entries as they are, and a `deck.json` from its manifest.
 pub fn import_widget(root: &Path, deck: &Path) -> Result<WidgetSummary, LibraryError> {
     let not_a_widget = |reason: String| LibraryError::NotAWidget { reason };
-    let package = Package::open(deck).map_err(|e| not_a_widget(format!("{e:#}")))?;
+    let package = Deck::open(deck).map_err(|e| not_a_widget(format!("{e:#}")))?;
     let manifest = package.manifest();
     let Kind::Widget(size) = &manifest.kind else {
         return Err(not_a_widget(format!("{} is a background, not a widget", manifest.id)));

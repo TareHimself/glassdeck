@@ -1,6 +1,7 @@
 //! Slang's compilation API, through `glassdeck_slang`, the small C++ wrapper in
 //! `native/glassdeck-slang-native` that silo builds.
 
+pub mod compile;
 pub mod essl;
 pub mod murrine;
 pub mod shaderc;
@@ -99,4 +100,10 @@ impl Slang {
         let profile = CString::new(profile).expect("checked above");
         self.native.compile(&sources, &entry, target, &profile)
     }
+}
+
+/// Where the tests that need the native libraries find them.
+#[cfg(test)]
+fn test_native() -> std::path::PathBuf {
+    std::env::var_os("GLASSDECK_NATIVE").map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/native"), Into::into)
 }

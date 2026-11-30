@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result};
 use fontdue::Font;
 use glassdeck_luau::placement::{Placement, PlacedWidget, WidgetArea, check_widgets};
-use glassdeck_package::{Package, QualifiedId, is_package};
+use glassdeck_package::{Board, QualifiedId};
 use serde::{Deserialize, Serialize};
 
 use glassdeck_gpu::widgets::rect::Rect;
@@ -372,7 +372,7 @@ impl Host {
             .flatten()
             .flatten()
             .map(|entry| entry.path())
-            .filter(|path| is_package(path))
+            .filter(|path| Board::is_file(path))
             .filter_map(|path| modified(&path).map(|at| (path, at)))
             .collect();
         packages.sort();
@@ -386,13 +386,13 @@ impl Host {
         let entries = fs::read_dir(folder).with_context(|| format!("reading the packages folder {}", folder.display()))?;
         for entry in entries {
             let path = entry?.path();
-            if !is_package(&path) {
+            if !Board::is_file(&path) {
                 continue;
             }
             let opened = fs::metadata(&path)
                 .and_then(|m| m.modified())
                 .map_err(anyhow::Error::from)
-                .and_then(|modified| Package::open(&path).map(|package| Installed { package: Rc::new(package), modified }));
+                .and_then(|modified| Board::open(&path).map(|package| Installed { package: Rc::new(package), modified }));
             match opened {
                 Ok(installed) if installed.package.manifest().widget().is_some() => {
                     packages.insert(installed.package.id().clone(), installed);

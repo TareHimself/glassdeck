@@ -1,5 +1,5 @@
-//! `glassdeck pack` for a canvas folder: `deck.json`, `canvas.slang`, and optional `keyboard.luau`,
-//! `options.luau` and `host.luau`, into a background `.deck`.
+//! `glassdeck pack` for a canvas folder: `deck.json`, `canvas.slang`, and its optional scripts, checked
+//! and packed as they are into a background `.deck`.
 
 use std::fs;
 use std::path::Path;
@@ -8,15 +8,15 @@ use anyhow::{Context, Result, bail};
 use glassdeck_luau::options::{OptionsScript, Panel};
 use glassdeck_luau_check::{LuauChecker, LuauFile, definitions};
 use glassdeck_package::{
-    MurrineCode, CANVAS_API, Canvas, CanvasScripts, Content, DeckSource, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, BRIDGE_SCRIPT, OPTIONS_SCRIPT, Origin, Package, PackageWriter,
-    SHADER, PackageType, Pass, ResourceKind, ResourceTree, canvas_sources, folder_resources, pass_shader, resource_definitions,
+    ArmCode, BRIDGE_SCRIPT, CANVAS_API, Canvas, CanvasScripts, CanvasSource, Content, Deck, DeckSource, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, Origin,
+    PackageType, PackageWriter, Pass, ResourceKind, ResourceTree, SourceCanvas, canvas_sources, folder_resources, resource_definitions,
 };
 
 use crate::canvas::{CanvasShape, FRAGMENT_ENTRY};
-use crate::shaderc::Shaderc;
+use crate::compile::Compilers;
 use crate::{Slang, Source, Target, essl, murrine};
 
-pub const CANVAS_SOURCE: &str = "canvas.slang";
+pub use glassdeck_package::CANVAS_SOURCE;
 const API_MODULE: &str = include_str!("../slang/glassdeck.slang");
 const API_FILE: &str = "glassdeck.slang";
 /// What's written with the API: it, and the licence its `pcg3d` must come with
@@ -41,54 +41,73 @@ pub struct CanvasSources<'a> {
 }
 
 impl CanvasSources<'_> {
+    fn source(&self) -> CanvasSource {
+        CanvasSource { shader: self.shader.to_owned(), scripted: self.keyboard.is_some() }
+    }
+
     fn scripts(&self) -> CanvasScripts<'_> {
         CanvasScripts { keyboard: self.keyboard, options: self.options, host: self.host, messages: self.messages }
     }
 }
 
-/// A compiled canvas: its manifest details, its GLSL ES fragment shaders, and the types its scripts are checked against.
+/// A compiled canvas: its code for ARM's driver, and the types its scripts are checked against.
 pub struct CompiledCanvas {
-    pub canvas: Canvas,
-    pub fragment: String,
-    /// Each pass's fragment shader, in drawing order
-    pub passes: Vec<String>,
+    pub code: ArmCode,
     types: Types,
 }
 
-/// Reflects and compiles `canvas.slang` for the keyboard. The scripts aren't type-checked here; see `canvas_problems`.
+/// Compiles `canvas.slang` for ARM's driver, for editors. The scripts aren't type-checked here; see `canvas_problems`.
 pub fn compile_canvas(slang: &Slang, sources: &CanvasSources) -> Result<CompiledCanvas> {
-    let api = Source { name: "glassdeck", path: "glassdeck.slang", text: API_MODULE };
-    let shader = Source { name: "canvas", path: sources.path, text: sources.shader };
-    let shape = CanvasShape::read(&slang.reflect(&[api, shader])?)?;
+    Ok(CompiledCanvas { types: canvas_types(slang, sources)?, code: compile_arm(slang, &sources.source(), sources.path)? })
+}
+
+fn api() -> Source<'static> {
+    Source { name: "glassdeck", path: API_FILE, text: API_MODULE }
+}
+
+/// `path` is what Slang's messages call the shader.
+fn read_shape(slang: &Slang, shader: Source, scripted: bool) -> Result<CanvasShape> {
+    let shape = CanvasShape::read(&slang.reflect(&[api(), shader])?)?;
+    if !scripted {
+        shape.check_without_script()?;
+    }
+    Ok(shape)
+}
+
+fn canvas_types(slang: &Slang, sources: &CanvasSources) -> Result<Types> {
+    let shape = read_shape(slang, Source { name: "canvas", path: sources.path, text: sources.shader }, sources.keyboard.is_some())?;
     let panel = match sources.options {
         Some(options) => OptionsScript::new(options).first_pass()?,
         None => Panel { items: Vec::new() },
     };
-    if sources.keyboard.is_none() {
-        shape.check_without_script()?;
-    }
-    let mut fragments = shape
+    let messages = message_types(sources.messages, sources.host.is_none());
+    Ok(Types { inputs: shape.inputs_definitions(), options: panel.definitions(), messages })
+}
+
+/// `path` is what Slang's messages call the shader.
+pub(crate) fn compile_arm(slang: &Slang, source: &CanvasSource, path: &str) -> Result<ArmCode> {
+    let shader = Source { name: "canvas", path, text: &source.shader };
+    let shape = read_shape(slang, shader, source.scripted)?;
+    let mut passes = shape
         .functions()
         .map(|function| {
-            let glue = shape.glue(function, "canvas", sources.keyboard.is_some());
+            let glue = shape.glue(function, "canvas", source.scripted);
             let glue_module = Source { name: "gd_glue", path: "glue.slang", text: &glue };
-            let glsl = slang.compile(&[api, shader, glue_module], FRAGMENT_ENTRY, Target::Glsl, GLSL_PROFILE)?;
+            let glsl = slang.compile(&[api(), shader, glue_module], FRAGMENT_ENTRY, Target::Glsl, GLSL_PROFILE)?;
             essl::fragment_to_essl(&String::from_utf8(glsl).context("Slang's GLSL isn't UTF-8")?).with_context(|| format!("compiling {function}"))
         })
         .collect::<Result<Vec<_>>>()?;
-    let fragment = fragments.pop().expect("the canvas function comes last");
+    let fragment = passes.pop().expect("the canvas function comes last");
     let canvas = Canvas {
         api: CANVAS_API,
         scale: shape.scale,
         frame_rate: shape.frame_rate,
-        inputs: shape.written_inputs(sources.keyboard.is_some()),
+        inputs: shape.written_inputs(source.scripted),
         targets: shape.targets.clone(),
         passes: shape.passes.iter().map(|p| Pass { writes: p.writes.clone() }).collect(),
     };
     canvas.validate()?;
-    let messages = message_types(sources.messages, sources.host.is_none());
-    let types = Types { inputs: shape.inputs_definitions(), options: panel.definitions(), messages };
-    Ok(CompiledCanvas { canvas, fragment, passes: fragments, types })
+    Ok(ArmCode { canvas, fragment, passes })
 }
 
 /// The canvas `shader` as SPIR-V for Murrine.
@@ -98,39 +117,19 @@ pub fn compile_murrine(slang: &Slang, shader: Source, scripted: bool) -> Result<
 
 /// Writes `.glassdeck/` into `folder` and type-checks each script there is against its own API.
 pub fn canvas_problems(luau: &LuauChecker, folder: &Path, compiled: &CompiledCanvas, sources: &CanvasSources) -> Result<ScriptCheck> {
-    write_types(folder, &compiled.types)?;
-    check_scripts(luau, &compiled.types, sources)
+    type_problems(luau, folder, &compiled.types, sources)
 }
 
-/// Who a packed canvas is for.
-#[derive(Clone, Copy)]
-pub enum Destination<'a> {
-    /// Anyone, so it only has what any keyboard can use
-    Sharing,
-    /// This keyboard, so it also has code for Murrine
-    Keyboard(&'a Shaderc),
+fn type_problems(luau: &LuauChecker, folder: &Path, types: &Types, sources: &CanvasSources) -> Result<ScriptCheck> {
+    write_types(folder, types)?;
+    check_scripts(luau, types, sources)
 }
 
-/// Whether a packed canvas has code for Murrine. Every canvas has its GL shaders.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum GpuCode {
-    /// It's for sharing
-    Unwanted,
-    Packed,
-    /// It couldn't be made, so the keyboard draws the canvas with GL; this says why
-    Failed(String),
-}
-
-pub struct PackedCanvas {
-    pub package: Package,
-    pub gpu_code: GpuCode,
-}
-
-/// Only the GL shaders and scripts must be right: without GPU code, the canvas still packs.
-pub fn pack_canvas(slang: &Slang, luau: &LuauChecker, folder: &Path, out: &Path, destination: Destination) -> Result<PackedCanvas> {
+/// Its shader has to compile for ARM's driver. Whether it compiles for Murrine only matters in a `.board`.
+pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out: &Path) -> Result<Deck> {
     let (deck, deck_text) = DeckSource::read(folder)?;
     if deck.kind != PackageType::Background || deck.details.is_some() {
-        bail!("a canvas's deck.json says \"type\": \"background\" and no details; packing works them out from {CANVAS_SOURCE}");
+        bail!("a canvas's deck.json says \"type\": \"background\" and no details; they come from {CANVAS_SOURCE}");
     }
     let source_path = folder.join(CANVAS_SOURCE);
     let shader = fs::read_to_string(&source_path).with_context(|| format!("reading {}", source_path.display()))?;
@@ -148,45 +147,23 @@ pub fn pack_canvas(slang: &Slang, luau: &LuauChecker, folder: &Path, out: &Path,
         messages: messages.as_deref(),
     };
 
-    let compiled = compile_canvas(slang, &sources)?;
-    let ScriptCheck { problems, .. } = canvas_problems(luau, folder, &compiled, &sources)?;
+    let types = canvas_types(&compilers.slang, &sources)?;
+    compilers.arm(&sources.source())?;
+    let ScriptCheck { problems, .. } = type_problems(luau, folder, &types, &sources)?;
     if !problems.is_empty() {
         bail!("the canvas's scripts don't type-check:\n  {}", problems.join("\n  "));
     }
 
-    let (code, gpu_code) = match destination {
-        Destination::Sharing => (None, GpuCode::Unwanted),
-        Destination::Keyboard(shaderc) => match murrine_code(slang, shaderc, &sources, &compiled.canvas) {
-            Ok(code) => (Some(code), GpuCode::Packed),
-            Err(e) => (None, GpuCode::Failed(format!("{e:#}"))),
-        },
-    };
-
     let from = folder.file_name().and_then(|n| n.to_str()).unwrap_or("canvas").to_owned();
     let origin = Origin::Packed { from, sources: canvas_sources(&deck_text, API_MODULE, &shader, sources.scripts()) };
-    let mut writer = PackageWriter::create(out, deck.manifest(origin, Kind::Background(Content::Canvas(compiled.canvas))))?;
-    writer.add_bytes(SHADER, compiled.fragment.as_bytes())?;
-    for (n, pass) in compiled.passes.iter().enumerate() {
-        writer.add_bytes(&pass_shader(n), pass.as_bytes())?;
-    }
+    let mut writer = PackageWriter::create(out, deck.manifest(origin, Kind::Background(Content::Canvas(SourceCanvas {}))))?;
+    writer.add_bytes(CANVAS_SOURCE, shader.as_bytes())?;
     for (entry, text) in [(KEYBOARD_SCRIPT, &keyboard), (OPTIONS_SCRIPT, &options), (HOST_SCRIPT, &host), (BRIDGE_SCRIPT, &messages)] {
         if let Some(text) = text {
             writer.add_bytes(entry, text.as_bytes())?;
         }
     }
-    if let Some(code) = code {
-        code.write(&mut writer)?;
-    }
-    Ok(PackedCanvas { package: writer.finish()?, gpu_code })
-}
-
-fn murrine_code(slang: &Slang, shaderc: &Shaderc, sources: &CanvasSources, canvas: &Canvas) -> Result<MurrineCode> {
-    let shader = Source { name: "canvas", path: sources.path, text: sources.shader };
-    let functions = compile_murrine(slang, shader, sources.keyboard.is_some())?
-        .iter()
-        .map(|function| shaderc.compile(function).with_context(|| format!("compiling {} for the keyboard's GPU", function.name)))
-        .collect::<Result<_>>()?;
-    MurrineCode::new(canvas, functions)
+    writer.finish()
 }
 
 fn read_optional(folder: &Path, name: &str) -> Result<Option<String>> {

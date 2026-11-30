@@ -12,7 +12,7 @@ pub use glassdeck_messages::Kind;
 
 pub use session::{Action, SessionError, SessionState, step};
 
-pub const VERSION: u8 = 15;
+pub const VERSION: u8 = 16;
 pub const HEADER_LEN: usize = 8;
 pub const MAX_BODY_LEN: u32 = 8 * 1024 * 1024;
 /// The built-in canvas's package id: the default background, always on the keyboard and never a file.
@@ -105,7 +105,7 @@ pub struct Frame {
 /// Where a file sent to the keyboard goes. The keyboard checks the names before writing anything.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileTarget {
-    /// A `.deck` for the packages folder, by its file name `<id>.deck`
+    /// A `.board` for the packages folder, by its file name `<id>.board`
     Package(String),
 }
 
@@ -733,25 +733,25 @@ mod tests {
         round_trip(Message::SetWidgets { widgets: vec![] });
         round_trip(Message::Inventory {
             packages: vec![
-                HeldPackage { name: "widget.local.user.clock.deck".into(), digest: 0x0123_4567_89ab_cdef },
-                HeldPackage { name: "background.local.converted.late-night.deck".into(), digest: 7 },
+                HeldPackage { name: "widget.local.user.clock.board".into(), digest: 0x0123_4567_89ab_cdef },
+                HeldPackage { name: "background.local.converted.late-night.board".into(), digest: 7 },
             ],
         });
         round_trip(Message::Inventory { packages: vec![] });
-        round_trip(Message::RemovePackages { names: vec!["a.b.deck".into(), "c.d.deck".into()] });
+        round_trip(Message::RemovePackages { names: vec!["a.b.board".into(), "c.d.board".into()] });
         round_trip(Message::ModuleData { instance: 3, payload: vec![0x81, 0xa3, b'c', b'p', b'u', 0x2a] });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: Kind::KeyboardEvent, message: 7, payload: vec![1, 6] });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Background, kind: Kind::HostEvent, message: 0, payload: Vec::new() });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(u16::MAX), kind: Kind::KeyboardState, message: 3, payload: vec![9] });
         round_trip(Message::PutFile(PutFile {
-            target: FileTarget::Package("background.local.converted.late-night.deck".into()),
+            target: FileTarget::Package("background.local.converted.late-night.board".into()),
             offset: 262_144,
             total: 300_000,
             data: vec![1, 2, 3],
         }));
-        round_trip(Message::PutFile(PutFile { target: FileTarget::Package("a.b.deck".into()), offset: 0, total: 0, data: vec![] }));
-        round_trip(Message::PutDone { target: FileTarget::Package("dev.glassdeck.cpu-meter.deck".into()) });
-        round_trip(Message::PutRefused { target: FileTarget::Package("a.b.deck".into()), reason: "no space left".into() });
+        round_trip(Message::PutFile(PutFile { target: FileTarget::Package("a.b.board".into()), offset: 0, total: 0, data: vec![] }));
+        round_trip(Message::PutDone { target: FileTarget::Package("dev.glassdeck.cpu-meter.board".into()) });
+        round_trip(Message::PutRefused { target: FileTarget::Package("a.b.board".into()), reason: "no space left".into() });
         round_trip(Message::ModuleResource { instance: 4, name: "cover".into(), data: vec![0x89, b'P', b'N', b'G'] });
         round_trip(Message::ModuleResource { instance: 4, name: "cover".into(), data: vec![] });
         round_trip(Message::BackgroundData { payload: vec![0x81, 0xa1, b'a', 1] });
@@ -794,7 +794,7 @@ mod tests {
 
     #[test]
     fn refuses_malformed_file_targets() {
-        let mut unknown_target = Message::PutDone { target: FileTarget::Package("a.b.deck".into()) }.encode();
+        let mut unknown_target = Message::PutDone { target: FileTarget::Package("a.b.board".into()) }.encode();
         unknown_target[HEADER_LEN] = 9;
         assert!(matches!(Message::read_from(&mut unknown_target.as_slice()), Err(ProtoError::BadFileTarget)));
         let mut short_widgets = Message::SetWidgets { widgets: vec![WidgetSlot { package: "a.b".into(), x: 0, y: 0, w: 8, h: 8 }] }.encode();
@@ -802,7 +802,7 @@ mod tests {
         short_widgets[4] -= 1;
         assert!(matches!(Message::read_from(&mut short_widgets.as_slice()), Err(ProtoError::BadWidgetList)));
 
-        let mut long_name = Message::PutDone { target: FileTarget::Package("a.b.deck".into()) }.encode();
+        let mut long_name = Message::PutDone { target: FileTarget::Package("a.b.board".into()) }.encode();
         long_name[HEADER_LEN + 1] = 200;
         assert!(matches!(Message::read_from(&mut long_name.as_slice()), Err(ProtoError::BadFileTarget)));
     }

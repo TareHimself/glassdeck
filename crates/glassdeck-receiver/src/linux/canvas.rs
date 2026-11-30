@@ -50,7 +50,7 @@ impl FallbackCanvas {
     }
 }
 
-/// A canvas background (a background `.deck` with canvas content), drawn by glassdeck-gpu from its shader and script.
+/// A canvas background (a background `.board` with canvas content), drawn by glassdeck-gpu from its shader and script.
 pub struct CanvasBackground(RendererProcess);
 
 impl CanvasBackground {

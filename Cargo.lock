@@ -2237,6 +2237,7 @@ dependencies = [
  "murrine",
  "serde",
  "serde_json",
+ "sha2 0.11.2",
 ]
 
 [[package]]

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use glassdeck_package::Package;
+use glassdeck_package::Deck;
 use serde::{Deserialize, Serialize};
 
 use crate::background_source::{self, WebEncoding};
@@ -97,7 +97,7 @@ pub fn build(request: SourceRequest) -> Result<Source> {
         }
         Play::Background { path, looping, mbps, fps } => {
             let web = WebEncoding { fps, bitrate: mbps * 1_000_000, duration };
-            background_source::open(Package::open(&path)?, looping, web)?
+            background_source::open(Deck::open(&path)?, looping, web)?
         }
         Play::Wallpaper { item, rebuild, mbps, fps } => wallpaper::source(&item, rebuild, mbps, fps, duration)?,
     })

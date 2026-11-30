@@ -2,7 +2,7 @@
 
 The keyboard's GPU renderer. A binary that runs on the keyboard, plus a library shared with the receiver's Windows preview and the desktop app's canvas preview.
 
-On the keyboard, glassdeck-receiver starts it whenever a canvas or an image owns the screen: the built-in gradient (shown when nothing else does), a canvas `.deck` or an image `.deck`. It draws into GBM scanout buffers and presents them over the compositor socket.
+On the keyboard, glassdeck-receiver starts it whenever a canvas or an image owns the screen: the built-in gradient (shown when nothing else does), a canvas's or an image's `.board`. It draws into GBM scanout buffers and presents them over the compositor socket.
 
 ```mermaid
 flowchart LR
@@ -21,17 +21,17 @@ flowchart LR
 | `script::InputValue` | A written input value |
 | `image::Picture`, `image::ImageProgram` | An image background: decoded once, drawn once |
 | `offscreen::Offscreen` | Windows only: a hidden WGL context (GL 4.3 core, which takes GLSL ES 3.00) and a framebuffer to read back, fragment row 0 first |
-| `BUILT_IN`, `built_in()` | `canvases/gradient`, packed as `builtin/gradient.deck` (id `core.glassdeck.gradient`), and the same opened as `CanvasFiles` |
+| `BUILT_IN`, `built_in()` | `canvases/gradient`, as the board `builtin/gradient.board` (id `core.glassdeck.gradient`), and the same opened as `CanvasFiles` |
 
 Each pass draws into its target, then the canvas draws the screen, reading the targets as textures. A `[Feedback]` target swaps between two textures, so a pass reads its last frame. Only inputs written since the last draw are uploaded, and a frame where nothing changed and nothing reads the clock or keeps a history isn't drawn.
 
 ## Binary
 
 ```sh
-glassdeck-gpu --compositor-fd <fd> [--canvas bg.deck | --image bg.deck]   # keyboard, as the receiver starts it
+glassdeck-gpu --compositor-fd <fd> [--canvas bg.board | --image bg.board]   # keyboard, as the receiver starts it
 # On the keyboard, --driver murrine draws a canvas or image with Murrine
-glassdeck-gpu --bench <frames> [--canvas bg.deck]                        # keyboard, no receiver: frame costs
-glassdeck-gpu --snapshot out.rgba [--canvas bg.deck | --image bg.deck]   # one frame at 10 s as raw RGBA
+glassdeck-gpu --bench <frames> [--canvas bg.board]                        # keyboard, no receiver: frame costs
+glassdeck-gpu --snapshot out.rgba [--canvas bg.board | --image bg.board]   # one frame at 10 s as raw RGBA
 ```
 
 On Windows only `--snapshot` works, through the same shaders and script, so host and keyboard output compare directly.
@@ -65,7 +65,7 @@ On the keyboard, the receiver uses Murrine by default, until it fails: see `gpu_
 `the_built_in_gradient_matches_its_sources` fails when `canvases/gradient` or `glassdeck.slang` changed without repacking. Repack with:
 
 ```sh
-glassdeck pack canvases/gradient --for-keyboard --out crates/glassdeck-gpu/builtin/gradient.deck
+glassdeck board canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board
 ```
 
 The test doesn't notice a new `glassdeck-shaderc` or `MURRINE_VERSION`, so repack after changing either.

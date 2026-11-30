@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use glassdeck_gpu::gpu::Gpu;
 use glassdeck_gpu::live::{ARMS, MURRINE, Wanted};
-use glassdeck_package::Package;
+use glassdeck_package::Board;
 
 use crate::takeover::{BUFFERS, FRAME_SECONDS, START, open};
 
@@ -38,7 +38,7 @@ pub fn middle<T: Ord + Copy>(mut values: Vec<T>) -> Option<T> {
 }
 
 fn bench(gpu: &Gpu, deck: &Path) -> Result<()> {
-    let package = Package::open(deck)?;
+    let package = Board::open(deck)?;
     let mut ours = open(gpu, &package, false, Wanted::Murrine)?;
     let mut arms = open(gpu, &package, false, Wanted::Arms)?;
     let (mut our_times, mut arms_times) = (Vec::new(), Vec::new());

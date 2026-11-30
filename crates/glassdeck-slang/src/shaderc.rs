@@ -132,7 +132,7 @@ mod tests {
     #[test]
     #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
     fn a_pilot_never_reads_a_texture() {
-        let native = std::env::var_os("GLASSDECK_NATIVE").map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/native"), Into::into);
+        let native = crate::test_native();
         let (slang, shaderc) = (crate::Slang::load(&native).unwrap(), Shaderc::in_folder(&native));
         let pilots = |s: &str| {
             let text = format!(

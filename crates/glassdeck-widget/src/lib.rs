@@ -17,7 +17,7 @@ use std::time::SystemTime;
 
 use anyhow::{Context, Result, anyhow};
 use fontdue::{Font, FontSettings};
-use glassdeck_package::Package;
+use glassdeck_package::Board;
 
 pub use installing::Installing;
 pub use draw::{Align, Area, Bitmap, Color, Command, Effect, Paint, RAMP_SAMPLES, Shadow, Shape, Spread, VectorPath, rasterised_and_scene};
@@ -39,7 +39,7 @@ pub fn load_font(path: Option<&Path>) -> Result<Font> {
 /// A widget package, and when the file was written, so a rewrite counts as a new version.
 #[derive(Clone)]
 pub struct Installed {
-    pub package: Rc<Package>,
+    pub package: Rc<Board>,
     pub modified: SystemTime,
 }
 

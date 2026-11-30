@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use glassdeck_gpu::gpu::{BufferFormat, Gpu};
 use glassdeck_gpu::live::{ARMS, LiveCanvas, MURRINE, Wanted};
 use glassdeck_gpu::program::render_size;
-use glassdeck_package::{CanvasFiles, MurrineCode, Package};
+use glassdeck_package::{CanvasFiles, MurrineCode, Board};
 use glow::HasContext;
 
 use crate::arm;
@@ -35,7 +35,7 @@ pub fn run() -> Result<()> {
     let gpu = Gpu::open()?;
     let mut failed = Vec::new();
     for name in CANVASES {
-        let package = Package::open(&folder.join(format!("{name}.deck")))?;
+        let package = Board::open(&folder.join(format!("{name}.board")))?;
         for turned in [false, true] {
             let passed = take_over(&gpu, &package, turned).with_context(|| format!("{name}, turned: {turned}"))?;
             println!("milestone 5, ARM's driver takes over {name}, turned {turned}: {}", verdict(passed));
@@ -50,7 +50,7 @@ pub fn run() -> Result<()> {
 }
 
 /// Before the failure, our pictures must be close to ARM's. After it, they must be exactly the same.
-fn take_over(gpu: &Gpu, package: &Package, turned: bool) -> Result<bool> {
+fn take_over(gpu: &Gpu, package: &Board, turned: bool) -> Result<bool> {
     let mut ours = open(gpu, package, turned, Wanted::Murrine)?;
     let mut arms = open(gpu, package, turned, Wanted::Arms)?;
     ensure!((ours.driver(), arms.driver()) == (MURRINE, ARMS), "they're drawn with {} and {}", ours.driver(), arms.driver());
@@ -108,17 +108,17 @@ impl Reader {
     }
 }
 
-pub fn open(gpu: &Gpu, package: &Package, turned: bool, wanted: Wanted) -> Result<LiveCanvas> {
+pub fn open(gpu: &Gpu, package: &Board, turned: bool, wanted: Wanted) -> Result<LiveCanvas> {
     let size = render_size(CanvasFiles::read(package)?.canvas.scale);
     let targets = (0..BUFFERS).map(|_| gpu.target(size.0, size.1, BufferFormat::Xrgb8888)).collect::<Result<Vec<_>>>()?;
     LiveCanvas::new(gpu, package, targets, size, turned, wanted)
 }
 
-/// A shared package has no GPU code, so ARM's driver must draw it from the start.
+/// This board has no code for Murrine, so ARM's driver must draw it from the start.
 fn start_without_code(gpu: &Gpu) -> Result<()> {
-    let package = Package::open(&Path::new(FOLDER).join("gradient.shared"))?;
+    let package = Board::open(&Path::new(FOLDER).join("gradient.arm"))?;
     let canvas = CanvasFiles::read(&package)?.canvas;
-    ensure!(MurrineCode::read(&package, &canvas)?.is_none(), "the shared package has GPU code");
+    ensure!(MurrineCode::read(&package, &canvas)?.is_none(), "the board has code for Murrine");
     let mut live = open(gpu, &package, true, Wanted::Murrine)?;
     ensure!(live.driver() == ARMS, "it's drawn with {}", live.driver());
     ensure!(live.draw(gpu, 0, START, |_| ())?.is_some(), "it wasn't drawn");

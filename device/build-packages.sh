@@ -21,7 +21,7 @@ if [ -f target/keyboard/murrine-test ]; then
   # From native/glassdeck-shaderc/canvases.sh --test-data
   if ls target/canvas-murrine/*.canvas.json >/dev/null 2>&1; then
     mkdir "$stage/data/usr/lib/murrine-test/canvases"
-    cp target/canvas-murrine/*.canvas.json target/canvas-murrine/*.rgb target/canvas-murrine/*.luau target/canvas-decks/*.deck target/canvas-decks/gradient.shared "$stage/data/usr/lib/murrine-test/canvases/"
+    cp target/canvas-murrine/*.canvas.json target/canvas-murrine/*.rgb target/canvas-murrine/*.luau target/canvas-boards/*.board target/canvas-boards/gradient.arm "$stage/data/usr/lib/murrine-test/canvases/"
   fi
   "$python" device/build-ipk.py "$stage" -o "$out/murrine-test.ipk"
 else

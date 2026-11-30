@@ -12,8 +12,8 @@ Pre-release. Package formats and the protocol are versioned, and a build refuses
 | host | The Windows PC that runs glassdeckd and streams to the keyboard |
 | keyboard | The RK3566 board, running Linux |
 | stream | A named feed, such as `monitor-q27g4zd` |
-| package | A `.deck`: a background (video, web, canvas or image) or a widget. Its id is `{tld}.{entity}.{name}`, such as `local.user.clock`, unique within its type; Glassdeck keys it by its qualified id, `{type}.{id}`, such as `widget.local.user.clock` |
-| canvas | A Slang `[Canvas]` shader, with optional passes into render targets (feedback included), plus optional `keyboard.luau`, `options.luau`, `host.luau` and `bridge.luau`, packed as a background `.deck` |
+| package | A `.deck` to share, or the `.board` made from it for the keyboard: a background (video, web, canvas or image) or a widget. Its id is `{tld}.{entity}.{name}`, such as `local.user.clock`, unique within its type; Glassdeck keys it by its qualified id, `{type}.{id}`, such as `widget.local.user.clock` |
+| canvas | A Slang `[Canvas]` shader, with optional passes into render targets (feedback included), plus optional `keyboard.luau`, `options.luau`, `host.luau` and `bridge.luau`, packed as a background `.deck` with its source. Only its `.board` has compiled code |
 | widget | A widget package with a keyboard half and an optional host half |
 | bridge | The messages between a package's two halves, declared in `bridge.luau`: `bridge.on.<msg>` hears one, `host.bridge.<msg>` or `keyboard.bridge.<msg>` sends one |
 | theme | The background, an optional stream, and the placed widgets, each with its options. The desktop app owns themes and pushes the active one |
@@ -117,7 +117,7 @@ To update the keyboard later, run the last three commands again and restart it.
 | [glassdeck-slang](crates/glassdeck-slang) | host | Slang compiler bindings and `glassdeck pack` for canvases. |
 | [glassdeck-luau-check](crates/glassdeck-luau-check) | host | Luau type checker bindings, for checking scripts when packing and in the app. |
 | [glassdeck-proto](crates/glassdeck-proto) | both | The Link wire protocol and the keyboard's compositor socket protocol. |
-| [glassdeck-package](crates/glassdeck-package) | both | The `.deck` package format. |
+| [glassdeck-package](crates/glassdeck-package) | both | The package formats: `.deck` to share, `.board` for the keyboard. |
 | [glassdeck-luau](crates/glassdeck-luau) | both | Shared Luau VM core: `bridge`, callbacks that wait, `json`, options, widget placement and resource handles. |
 | [glassdeck-messages](crates/glassdeck-messages) | both | Reads `bridge.luau`, packs its messages for the wire, and writes each half's Luau types. |
 | [glassdeck-layout](crates/glassdeck-layout) | both | Key and widget area geometry on the 1920x1080 panel. |

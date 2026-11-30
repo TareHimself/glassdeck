@@ -17,13 +17,13 @@ mod script_errors;
 mod stills;
 mod tray;
 
-use backgrounds::{BackgroundSummary, CanvasCheck, CanvasSource, ExportFor, NewBackground};
+use backgrounds::{BackgroundSummary, CanvasCheck, CanvasSource, NewBackground};
 use canvas_preview::{CanvasPreview, CanvasUpdate};
 use layout_preview::{LayoutPreview, LayoutUpdate, PlacedSource};
 use videos::{Conversions, VideoBackground, VideoCut, VideoFacts, VideoUpdate};
-use glassdeck_api::{Status, Streams, Theme, ThemeApplied, ThemePush};
-use glassdeck_slang::pack::GpuCode;
-use glassdeck_package::PackageType;
+use glassdeck_api::{PushedPackage, Status, Streams, Theme, ThemeApplied, ThemePush};
+use glassdeck_slang::compile::{Compilers, MurrineBuild, build_board};
+use glassdeck_package::{Board, Deck, PackageType};
 use glassdeckd::{Glassdeckd, GlassdeckdError, GlassdeckdUpdate};
 use library::{Dims, LibraryError, NewWidget, SourceFile, SourceEdit, WidgetSource, WidgetSummary};
 use options::OptionsPanel;
@@ -226,7 +226,8 @@ struct Applied {
     gl_only: Option<String>,
 }
 
-/// Packs every package `theme` uses from the library, the built-in background aside, then makes it the active theme.
+/// Packs every package `theme` uses from the library, the built-in background aside, makes their boards,
+/// then makes it the active theme.
 #[tauri::command]
 #[specta::specta]
 async fn apply_theme(glassdeckd: State<'_, Glassdeckd>, theme: Theme) -> Result<Applied, ApplyError> {
@@ -241,16 +242,14 @@ async fn apply_theme(glassdeckd: State<'_, Glassdeckd>, theme: Theme) -> Result<
         let mut gl_only = None;
         for id in used {
             let (qualified, _) = library::package_folder(root, &id)?;
-            let out = outbox.join(qualified.file_name());
-            match qualified.package_type() {
-                PackageType::Widget => library::export_widget(root, &id, &out)?,
-                PackageType::Background => {
-                    if let GpuCode::Failed(reason) = backgrounds::export_background(root, &id, &out, &native, ExportFor::Keyboard)? {
-                        gl_only = Some(reason);
-                    }
-                }
+            let deck = export(root, &id, &outbox.join(Deck::file_name(&qualified)), &native)?;
+            let board = outbox.join(Board::file_name(&qualified));
+            let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
+            if let MurrineBuild::Failed(reason) = build_board(&deck, &board, || Compilers::load(&native)).map_err(failed)?.murrine {
+                gl_only = Some(reason);
             }
-            paths.insert(id, out.display().to_string());
+            let deck = deck.path().expect("it was just packed").display().to_string();
+            paths.insert(id, PushedPackage { deck, board: board.display().to_string() });
         }
         Ok((paths, gl_only))
     })
@@ -258,6 +257,15 @@ async fn apply_theme(glassdeckd: State<'_, Glassdeckd>, theme: Theme) -> Result<
     .map_err(|error| ApplyError::Library { error })?;
     let theme = glassdeckd.put_theme(&ThemePush { theme, packages }).await.map_err(|error| ApplyError::Glassdeckd { error })?;
     Ok(Applied { theme, gl_only })
+}
+
+/// Packs the widget or background into a `.deck` at `out`.
+fn export(root: &Path, id: &str, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
+    let (qualified, _) = library::package_folder(root, id)?;
+    match qualified.package_type() {
+        PackageType::Widget => library::export_widget(root, id, out),
+        PackageType::Background => backgrounds::export_background(root, id, out, native),
+    }
 }
 
 /// Runs a library call off the async runtime, with the library's folder.
@@ -778,16 +786,13 @@ async fn export_package(app: AppHandle, id: String) -> Result<Option<String>, Li
         let picked = app
             .dialog()
             .file()
-            .add_filter("Glassdeck package", &[glassdeck_package::EXTENSION])
-            .set_file_name(qualified.file_name())
+            .add_filter("Glassdeck package", &[Deck::EXTENSION])
+            .set_file_name(Deck::file_name(&qualified))
             .blocking_save_file();
         let Some(out) = picked.and_then(|p| p.into_path().ok()) else {
             return Ok(None);
         };
-        match qualified.package_type() {
-            PackageType::Widget => library::export_widget(root, &id, &out)?,
-            PackageType::Background => drop(backgrounds::export_background(root, &id, &out, &native_libraries()?, ExportFor::Sharing)?),
-        }
+        export(root, &id, &out, &native_libraries()?)?;
         Ok(Some(out.display().to_string()))
     })
     .await
@@ -836,7 +841,7 @@ const VIDEO_EXTENSIONS: [&str; 6] = ["mp4", "m4v", "mov", "mkv", "webm", "wmv"];
 #[specta::specta]
 async fn import_widget(app: AppHandle) -> Result<Option<WidgetSummary>, LibraryError> {
     in_library(move |root| {
-        let picked = app.dialog().file().add_filter("Glassdeck package", &[glassdeck_package::EXTENSION]).blocking_pick_file();
+        let picked = app.dialog().file().add_filter("Glassdeck package", &[Deck::EXTENSION]).blocking_pick_file();
         let Some(deck) = picked.and_then(|p| p.into_path().ok()) else {
             return Ok(None);
         };

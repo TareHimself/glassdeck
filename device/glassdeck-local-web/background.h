@@ -1,10 +1,10 @@
-// A .deck read in place: the slice of ZIP glassdeck-package writes (stored entries, no ZIP64), mapped once.
+// A .board read in place: the slice of ZIP glassdeck-package writes (stored entries, no ZIP64), mapped once.
 #pragma once
 
 #include <glib.h>
 #include <stdint.h>
 
-#define PACKAGE_FORMAT_VERSION 4
+#define BOARD_FORMAT "board 1"
 
 struct background_entry {
   uint64_t offset;

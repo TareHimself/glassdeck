@@ -6,7 +6,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
-use glassdeck_package::{Content, Kind, Manifest, Origin, PackageId, PackageWriter, Version};
+use glassdeck_package::{Content, Deck, Kind, Manifest, Origin, PackageId, PackageWriter, Version};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use serde::{Deserialize, Serialize};
@@ -117,14 +117,14 @@ pub fn replace(root: &Path, id: &str, source: &Path) -> Result<ImageBackground, 
 }
 
 /// Packs the picture into a `.deck` at `out`.
-pub fn export(folder: &Path, out: &Path) -> Result<(), LibraryError> {
+pub fn export(folder: &Path, out: &Path) -> Result<Deck, LibraryError> {
     let deck = read_deck_json(folder)?;
     let text = |key: &str| deck.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_owned();
     let id = PackageId::parse(&text("id")).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
     let version = Version::parse(&text("version")).map_err(|e| LibraryError::InvalidVersion { reason: e.to_string() })?;
     let record = read_record(folder)?;
     let manifest = Manifest {
-        format: glassdeck_package::FORMAT_VERSION,
+        format: Deck::FORMAT.into(),
         id,
         title: text("title"),
         version,
@@ -136,7 +136,7 @@ pub fn export(folder: &Path, out: &Path) -> Result<(), LibraryError> {
     let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
     let mut writer = PackageWriter::create(out, manifest).map_err(failed)?;
     writer.add_file(IMAGE_FILE, &folder.join(IMAGE_FILE)).map_err(failed)?;
-    writer.finish().map(drop).map_err(failed)
+    writer.finish().map_err(failed)
 }
 
 #[cfg(test)]

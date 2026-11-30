@@ -7,13 +7,14 @@ use glassdeck_proto::Codec;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::canvas::Canvas;
-use crate::{FORMAT_VERSION, KEYBOARD_SCRIPT, PANEL, SHADER, check_name};
+use crate::PANEL;
 
 /// serde can't refuse unknown fields beside a flattened enum, so a misspelt optional field is ignored.
+/// `C` is what it says about a canvas, which is how a `.deck`'s and a `.board`'s differ.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Manifest {
-    pub format: u32,
+pub struct Manifest<C> {
+    /// Its format's `TAG`
+    pub format: String,
     pub id: PackageId,
     pub title: String,
     pub version: Version,
@@ -25,10 +26,10 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub network: Vec<crate::NetworkHost>,
     #[serde(flatten)]
-    pub kind: Kind,
+    pub kind: Kind<C>,
 }
 
-impl Manifest {
+impl<C> Manifest<C> {
     /// What Glassdeck keys the package by: its type and its id.
     pub fn qualified_id(&self) -> QualifiedId {
         QualifiedId::new(self.kind.package_type(), &self.id)
@@ -38,14 +39,27 @@ impl Manifest {
 /// What the package is, which decides the layer it draws on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "details", rename_all = "snake_case")]
-pub enum Kind {
+pub enum Kind<C> {
     /// Fills the panel behind everything
-    Background(Content),
+    Background(Content<C>),
     /// Sits in the widget area
     Widget(WidgetSize),
 }
 
-impl Kind {
+impl<C> Kind<C> {
+    /// The same kind, with what `canvas` makes of a canvas.
+    pub(crate) fn with_canvas<D>(&self, canvas: impl FnOnce(&C) -> Result<D>) -> Result<Kind<D>> {
+        Ok(match self {
+            Kind::Widget(size) => Kind::Widget(*size),
+            Kind::Background(content) => Kind::Background(match content {
+                Content::Video { file, format } => Content::Video { file: file.clone(), format: *format },
+                Content::Web { entry, properties } => Content::Web { entry: entry.clone(), properties: properties.clone() },
+                Content::Canvas(details) => Content::Canvas(canvas(details)?),
+                Content::Image { file } => Content::Image { file: file.clone() },
+            }),
+        })
+    }
+
     pub fn package_type(&self) -> PackageType {
         match self {
             Kind::Background(_) => PackageType::Background,
@@ -82,7 +96,7 @@ impl fmt::Display for PackageType {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "content", rename_all = "snake_case")]
-pub enum Content {
+pub enum Content<C> {
     Video {
         file: String,
         #[serde(flatten)]
@@ -94,8 +108,8 @@ pub enum Content {
         /// Wallpaper Engine's user properties with their defaults, as `applyUserProperties` receives them
         properties: Map<String, Value>,
     },
-    /// Drawn on the keyboard's GPU by glassdeck-gpu, from `shader.essl` and an optional `keyboard.luau`
-    Canvas(Canvas),
+    /// Drawn on the keyboard's GPU by glassdeck-gpu. A `.deck` has its Slang, and a `.board` what that compiles to.
+    Canvas(C),
     /// One still picture, a JPEG at the panel's size, shown by glassdeck-gpu
     Image { file: String },
 }
@@ -182,11 +196,6 @@ impl QualifiedId {
 
     pub fn as_str(&self) -> &str {
         &self.0
-    }
-
-    /// Where the package lives in a packages folder.
-    pub fn file_name(&self) -> String {
-        format!("{}.{}", self.0, crate::EXTENSION)
     }
 }
 
@@ -319,32 +328,7 @@ impl From<WidgetSize> for RawWidgetSize {
     }
 }
 
-impl Manifest {
-    /// Checks the format, the type's own rules, and that every entry the package needs is there.
-    pub fn validate(&self, has_entry: impl Fn(&str) -> bool) -> Result<()> {
-        ensure!(self.format == FORMAT_VERSION, "package format {} is not the {FORMAT_VERSION} this build reads", self.format);
-        let needed: Vec<&str> = match &self.kind {
-            Kind::Background(Content::Video { file, format }) => {
-                if (format.width, format.height) != PANEL {
-                    bail!("{}", SpecMismatch::Size { width: format.width, height: format.height });
-                }
-                vec![file]
-            }
-            Kind::Background(Content::Web { entry, .. }) => vec![entry],
-            Kind::Background(Content::Image { file }) => vec![file],
-            Kind::Background(Content::Canvas(canvas)) => {
-                canvas.validate()?;
-                vec![SHADER]
-            }
-            Kind::Widget(_) => vec![KEYBOARD_SCRIPT],
-        };
-        for name in needed.into_iter().chain(self.preview.as_deref()) {
-            check_name(name)?;
-            ensure!(has_entry(name), "{} needs {name:?}, which it does not hold", self.id);
-        }
-        Ok(())
-    }
-
+impl<C> Manifest<C> {
     pub fn widget(&self) -> Option<&WidgetSize> {
         match &self.kind {
             Kind::Widget(size) => Some(size),
@@ -439,6 +423,7 @@ mod codec_name {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Board, Deck, SourceCanvas};
 
     const SIXTY: FrameRate = FrameRate { numerator: 60, denominator: 1 };
 
@@ -461,24 +446,24 @@ mod tests {
 
     #[test]
     fn the_type_is_written_once_and_details_follow_it() {
-        let text = r#"{"format":4,"id":"com.wallpaperengine.1","title":"t","version":"1.0.0",
+        let text = r#"{"format":"deck 5","id":"com.wallpaperengine.1","title":"t","version":"1.0.0",
             "origin":{"kind":"wallpaper_engine","workshop_id":"1"},
             "type":"background","details":{"content":"video","file":"video.mp4","codec":"hevc","width":1920,"height":1080,
             "frame_rate":{"numerator":24,"denominator":1}}}"#;
-        let manifest: Manifest = serde_json::from_str(text).unwrap();
+        let manifest: Manifest<SourceCanvas> = serde_json::from_str(text).unwrap();
         let Kind::Background(Content::Video { file, format }) = &manifest.kind else { panic!("not video") };
         assert_eq!((file.as_str(), format.codec, format.frame_rate.numerator), ("video.mp4", Codec::Hevc, 24));
-        assert_eq!(serde_json::from_str::<Manifest>(&serde_json::to_string(&manifest).unwrap()).unwrap(), manifest);
+        assert_eq!(serde_json::from_str::<Manifest<SourceCanvas>>(&serde_json::to_string(&manifest).unwrap()).unwrap(), manifest);
 
         let widget_with_video = text.replace(r#""type":"background""#, r#""type":"widget""#);
-        assert!(serde_json::from_str::<Manifest>(&widget_with_video).is_err());
+        assert!(serde_json::from_str::<Manifest<SourceCanvas>>(&widget_with_video).is_err());
     }
 
     #[test]
     fn widget_sizes_are_checked_when_read() {
         let widget = |details: &str| {
-            serde_json::from_str::<Manifest>(&format!(
-                r#"{{"format":4,"id":"local.user.clock","title":"Clock","version":"1.0.0",
+            serde_json::from_str::<Manifest<SourceCanvas>>(&format!(
+                r#"{{"format":"deck 5","id":"local.user.clock","title":"Clock","version":"1.0.0",
                 "origin":{{"kind":"packed","from":"clock","sources":"x"}},"type":"widget","details":{details}}}"#
             ))
         };
@@ -509,7 +494,8 @@ mod tests {
         let id = QualifiedId::parse("widget.local.user.clock").unwrap();
         assert_eq!(id.package_type(), PackageType::Widget);
         assert_eq!(id.id().as_str(), "local.user.clock");
-        assert_eq!(id.file_name(), "widget.local.user.clock.deck");
+        assert_eq!(Deck::file_name(&id), "widget.local.user.clock.deck");
+        assert_eq!(Board::file_name(&id), "widget.local.user.clock.board");
         let gradient = PackageId::parse("local.user.gradient").unwrap();
         assert_eq!(QualifiedId::new(PackageType::Background, &gradient).as_str(), "background.local.user.gradient");
         for bad in ["local.user.clock", "canvas.local.user.clock", "widget.me.clock", "widget"] {

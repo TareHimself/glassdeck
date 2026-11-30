@@ -23,7 +23,7 @@ mod windows {
     use glassdeck_gpu::offscreen::Offscreen;
     use glassdeck_gpu::program::{CanvasProgram, input_words, render_size};
     use glassdeck_gpu::script::InputValue;
-    use glassdeck_package::{Canvas, CanvasFiles, Package};
+    use glassdeck_package::{Canvas, CanvasFiles, Board};
     use serde_json::{Value, json};
 
     const START: f32 = 10.0;
@@ -43,7 +43,7 @@ mod windows {
     pub fn main() -> Result<()> {
         let args: Vec<String> = std::env::args().skip(1).collect();
         let [deck, out] = args.as_slice() else { bail!("usage: canvas_frames DECK OUT") };
-        let read = || CanvasFiles::read(&Package::open(Path::new(deck))?);
+        let read = || CanvasFiles::read(&Board::open(Path::new(deck))?);
         let files = read()?;
         let canvas = files.canvas.clone();
         let mut drawn = draw(&canvas, files)?;

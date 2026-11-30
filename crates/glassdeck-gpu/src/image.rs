@@ -2,7 +2,7 @@
 //! after that, so there's no frame loop.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use glassdeck_package::{Content, Kind, Package};
+use glassdeck_package::{Content, Kind, Board};
 use glow::HasContext;
 
 use crate::program::compile;
@@ -28,7 +28,7 @@ pub struct Picture {
 
 impl Picture {
     /// The image background's picture, decoded.
-    pub fn read(background: &Package) -> Result<Self> {
+    pub fn read(background: &Board) -> Result<Self> {
         let Kind::Background(Content::Image { file }) = &background.manifest().kind else { bail!("{} isn't an image background", background.id()) };
         let entry = background.entry(file).with_context(|| format!("{} holds no {file}", background.id()))?;
         let bytes = background.read_entry(entry).with_context(|| format!("reading {file}"))?;

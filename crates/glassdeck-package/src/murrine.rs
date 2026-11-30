@@ -1,14 +1,16 @@
-//! A canvas's code for Murrine, beside its GL shaders. Only a package made for the keyboard
-//! has it. It's kept out of the manifest, so a receiver that doesn't know about it still opens the package.
+//! A canvas's code for Murrine, beside its GL shaders in a `.board`.
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::{Canvas, Package, PackageWriter};
+use crate::format::BoardFormat;
+use crate::{Board, Canvas, PackageWriter};
 
 /// Bump when the glue's root or inputs, or the compiler's JSON, change what the driver must do.
 pub const MURRINE_VERSION: u32 = 3;
 const INFO: &str = "murrine/info.json";
+/// Each file of code. The biggest in the repo is about 8 KB.
+const MAX_CODE_LEN: u64 = 1 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,7 +20,8 @@ struct Info {
 }
 
 /// One of a canvas's functions, as `glassdeck-shaderc` writes it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MurrineFunction {
     pub json: String,
     pub vertex: Vec<u8>,
@@ -28,7 +31,8 @@ pub struct MurrineFunction {
 }
 
 /// Every function of a canvas: its passes in drawing order, then the canvas itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MurrineCode {
     functions: Vec<MurrineFunction>,
 }
@@ -37,18 +41,29 @@ fn names(n: usize) -> [String; 4] {
     ["json", "vert.bin", "frag.bin", "pilot.bin"].map(|kind| format!("murrine/{n}.{kind}"))
 }
 
+/// Whether `name` is code a board with this canvas can hold.
+pub(crate) fn may_hold(canvas: &Canvas, name: &str) -> bool {
+    name == INFO || (0..=canvas.passes.len()).any(|n| names(n).iter().any(|known| known == name))
+}
+
 impl MurrineCode {
-    pub fn new(canvas: &Canvas, functions: Vec<MurrineFunction>) -> Result<Self> {
-        let needed = canvas.passes.len() + 1;
-        ensure!(functions.len() == needed, "there's Murrine code for {} functions, but the canvas has {needed}", functions.len());
-        Ok(Self { functions })
+    pub fn new(functions: Vec<MurrineFunction>) -> Self {
+        Self { functions }
+    }
+
+    fn check(&self, canvas: &Canvas) -> Result<()> {
+        let (has, needed) = (self.functions.len(), canvas.passes.len() + 1);
+        ensure!(has == needed, "there's Murrine code for {has} functions, but the canvas has {needed}");
+        Ok(())
     }
 
     pub fn functions(&self) -> &[MurrineFunction] {
         &self.functions
     }
 
-    pub fn write(&self, writer: &mut PackageWriter) -> Result<()> {
+    /// `canvas`: the one it's for.
+    pub(crate) fn write(&self, canvas: &Canvas, writer: &mut PackageWriter<BoardFormat>) -> Result<()> {
+        self.check(canvas)?;
         let info = Info { version: MURRINE_VERSION, functions: self.functions.len() };
         writer.add_bytes(INFO, &serde_json::to_vec(&info)?)?;
         for (n, function) in self.functions.iter().enumerate() {
@@ -64,24 +79,31 @@ impl MurrineCode {
     }
 
     /// `None` if `package` has none. An error means it has some, but this build can't use it.
-    pub fn read(package: &Package, canvas: &Canvas) -> Result<Option<Self>> {
+    pub fn read(package: &Board, canvas: &Canvas) -> Result<Option<Self>> {
         let Some(info) = package.text(INFO)? else { return Ok(None) };
         let info: serde_json::Value = serde_json::from_str(&info).with_context(|| format!("reading {INFO}"))?;
         let version = info.get("version").and_then(serde_json::Value::as_u64);
         ensure!(version == Some(MURRINE_VERSION.into()), "the Murrine code is version {version:?}, not {MURRINE_VERSION}");
         let info: Info = serde_json::from_value(info).with_context(|| format!("reading {INFO}"))?;
-        let functions = (0..info.functions)
+        let needed = canvas.passes.len() + 1;
+        ensure!(info.functions == needed, "there's Murrine code for {} functions, but the canvas has {needed}", info.functions);
+        let code = |name: &str| {
+            let entry = package.entry(name).with_context(|| format!("there's no {name}"))?;
+            ensure!(entry.len <= MAX_CODE_LEN, "{name} is too large");
+            package.read_entry(entry)
+        };
+        let functions = (0..needed)
             .map(|n| {
                 let [json, vertex, fragment, pilot] = names(n);
                 Ok(MurrineFunction {
                     json: package.text(&json)?.with_context(|| format!("there's no {json}"))?,
-                    vertex: package.bytes(&vertex)?,
-                    fragment: package.bytes(&fragment)?,
-                    pilot: package.entry(&pilot).map(|_| package.bytes(&pilot)).transpose()?,
+                    vertex: code(&vertex)?,
+                    fragment: code(&fragment)?,
+                    pilot: package.entry(&pilot).map(|_| code(&pilot)).transpose()?,
                 })
             })
             .collect::<Result<_>>()?;
-        Self::new(canvas, functions).map(Some)
+        Ok(Some(Self { functions }))
     }
 }
 
@@ -101,13 +123,13 @@ mod tests {
     }
 
     fn code() -> MurrineCode {
-        MurrineCode::new(&canvas(), vec![function(0), function(1)]).unwrap()
+        MurrineCode::new(vec![function(0), function(1)])
     }
 
-    /// A package with the GL shaders, plus whatever `add` adds.
-    fn package(scratch: &Scratch, add: impl FnOnce(&mut PackageWriter)) -> Package {
-        let manifest = manifest("local.user.glow", Kind::Background(Content::Canvas(canvas())));
-        let mut writer = PackageWriter::create(&scratch.0.join("canvas.deck"), manifest).unwrap();
+    /// A board with the GL shaders, plus whatever `add` adds.
+    fn package(scratch: &Scratch, add: impl FnOnce(&mut PackageWriter<BoardFormat>)) -> Board {
+        let manifest = manifest::<BoardFormat>("local.user.glow", Kind::Background(Content::Canvas(canvas())));
+        let mut writer = PackageWriter::create(&scratch.0.join("canvas.board"), manifest).unwrap();
         writer.add_bytes(SHADER, b"gl").unwrap();
         writer.add_bytes(&pass_shader(0), b"gl pass").unwrap();
         add(&mut writer);
@@ -115,20 +137,39 @@ mod tests {
     }
 
     #[test]
-    fn it_survives_packing_and_the_keyboards_copy() {
+    fn it_survives_packing() {
         let scratch = Scratch::new("murrine-round-trip");
-        let package = package(&scratch, |writer| code().write(writer).unwrap());
-        let copy = package.write_keyboard_copy(&scratch.0.join("keyboard.deck")).unwrap();
-        for package in [&package, &copy] {
-            assert_eq!(MurrineCode::read(package, &canvas()).unwrap(), Some(code()));
-            assert_eq!(CanvasFiles::read(package).unwrap().fragment, "gl");
+        let package = package(&scratch, |writer| code().write(&canvas(), writer).unwrap());
+        assert_eq!(MurrineCode::read(&package, &canvas()).unwrap(), Some(code()));
+        assert_eq!(CanvasFiles::read(&package).unwrap().fragment, "gl");
+    }
+
+    #[test]
+    fn only_code_for_the_canvass_functions_fits() {
+        for held in [INFO, "murrine/0.json", "murrine/1.vert.bin", "murrine/1.pilot.bin"] {
+            assert!(may_hold(&canvas(), held), "{held}");
         }
+        for other in ["murrine/2.json", "murrine/0.asm", "murrine/", "mali/0.json", "murrine/../shader.essl"] {
+            assert!(!may_hold(&canvas(), other), "{other}");
+        }
+    }
+
+    #[test]
+    fn too_many_functions_or_too_much_code_is_refused_unread() {
+        let many = Scratch::new("murrine-many");
+        let many = package(&many, |writer| writer.add_bytes(INFO, b"{\"version\": 3, \"functions\": 4000000000}").unwrap());
+        assert!(MurrineCode::read(&many, &canvas()).unwrap_err().to_string().contains("4000000000 functions"));
+        let large = Scratch::new("murrine-large");
+        let mut code = code();
+        code.functions[0].vertex = vec![0; MAX_CODE_LEN as usize + 1];
+        let large = package(&large, |writer| code.write(&canvas(), writer).unwrap());
+        assert!(MurrineCode::read(&large, &canvas()).unwrap_err().to_string().contains("too large"));
     }
 
     #[test]
     fn the_manifest_is_the_same_with_or_without_it() {
         let (with, without) = (Scratch::new("murrine-with"), Scratch::new("murrine-without"));
-        let with = package(&with, |writer| code().write(writer).unwrap());
+        let with = package(&with, |writer| code().write(&canvas(), writer).unwrap());
         let without = package(&without, |_| {});
         assert_eq!(with.manifest(), without.manifest());
         assert_eq!(MurrineCode::read(&without, &canvas()).unwrap(), None);
@@ -154,7 +195,9 @@ mod tests {
 
     #[test]
     fn every_function_needs_code() {
-        assert!(MurrineCode::new(&canvas(), vec![function(0)]).is_err());
-        assert!(MurrineCode::new(&canvas(), vec![function(0), function(1), function(2)]).is_err());
+        for count in [0, 1, 3] {
+            assert!(MurrineCode::new((0..count).map(function).collect()).check(&canvas()).is_err());
+        }
+        assert!(code().check(&canvas()).is_ok());
     }
 }

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
 use anyhow::{Context, Result, anyhow};
-use glassdeck_package::{Content, Entry, Kind, Package};
+use glassdeck_package::{Content, Entry, Kind, Board};
 use glassdeck_proto::{Mode, StreamInfo};
 
 use crate::gpu_driver::InUse;
@@ -41,7 +41,7 @@ impl LocalBackground {
         upstream: Arc<Upstream>,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
-        let background = Package::open(path)?;
+        let background = Board::open(path)?;
         let entry = match &background.manifest().kind {
             Kind::Widget(_) => anyhow::bail!("{} is a widget, not a background", background.id()),
             Kind::Background(Content::Video { file, .. }) => background.entry(file).context("the background's video is missing")?,
@@ -103,7 +103,7 @@ impl LocalBackground {
 }
 
 struct BackgroundEntry<'a> {
-    background: &'a Package,
+    background: &'a Board,
     entry: Entry,
 }
 
@@ -124,7 +124,7 @@ impl ReadAt for BackgroundEntry<'_> {
 }
 
 /// Loops the video forever; presentation times keep rising across loops so the decoder and clock never rewind.
-fn play_video(background: &Package, entry: Entry, mailbox: &Mailbox, stop: &AtomicBool) -> Result<()> {
+fn play_video(background: &Board, entry: Entry, mailbox: &Mailbox, stop: &AtomicBool) -> Result<()> {
     platform::init_decoder_thread()?;
     let video = BackgroundEntry { background, entry };
     let track = VideoTrack::read(&video).context("reading the background's video")?;

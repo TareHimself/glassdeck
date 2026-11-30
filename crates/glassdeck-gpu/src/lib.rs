@@ -21,12 +21,12 @@ pub mod turn;
 mod atlas;
 pub mod widgets;
 
-/// `canvases/gradient`, packed; `the_built_in_gradient_matches_its_sources` checks it's current.
-pub const BUILT_IN: &[u8] = include_bytes!("../builtin/gradient.deck");
+/// `canvases/gradient` as a board; `the_built_in_gradient_matches_its_sources` checks it's current.
+pub const BUILT_IN: &[u8] = include_bytes!("../builtin/gradient.board");
 
 /// The built-in gradient's package.
-pub fn built_in_package() -> anyhow::Result<glassdeck_package::Package> {
-    glassdeck_package::Package::built_in(BUILT_IN)
+pub fn built_in_package() -> anyhow::Result<glassdeck_package::Board> {
+    glassdeck_package::Board::built_in(BUILT_IN)
 }
 
 /// The built-in gradient, ready to run.
@@ -52,7 +52,7 @@ mod tests {
         );
         assert_eq!(
             sources, current,
-            "canvases/gradient or the glassdeck API changed; repack: glassdeck pack canvases/gradient --for-keyboard --out crates/glassdeck-gpu/builtin/gradient.deck"
+            "canvases/gradient or the glassdeck API changed; build it again: glassdeck board canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board"
         );
     }
 }

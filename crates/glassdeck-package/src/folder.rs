@@ -9,8 +9,8 @@ use serde::Deserialize;
 
 use crate::resource::{Resource, ResourceKind, ResourceName, ResourceTree, literal_resources};
 use crate::{
-    ASSETS_FOLDER, FORMAT_VERSION, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, BRIDGE_SCRIPT, Manifest, OPTIONS_SCRIPT, Origin, Package, PackageId, PackageType, PackageWriter,
-    Version, WidgetSize, source_digest,
+    ASSETS_FOLDER, BRIDGE_SCRIPT, Deck, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, Manifest, OPTIONS_SCRIPT, Origin, PackageId, PackageType, PackageWriter, SourceCanvas, Version,
+    WidgetSize, source_digest,
 };
 
 pub const DECK_SOURCE: &str = "deck.json";
@@ -49,9 +49,9 @@ impl DeckSource {
     }
 
     /// The manifest. Packed folders carry no `preview`: the app draws stills itself and keeps them apart.
-    pub fn manifest(&self, origin: Origin, kind: Kind) -> Manifest {
+    pub fn manifest(&self, origin: Origin, kind: Kind<SourceCanvas>) -> Manifest<SourceCanvas> {
         Manifest {
-            format: FORMAT_VERSION,
+            format: Deck::FORMAT.into(),
             id: self.id.clone(),
             title: self.title.clone(),
             version: self.version.clone(),
@@ -96,7 +96,7 @@ pub fn is_blank_script(source: &str) -> bool {
 
 /// Packs a widget folder: `deck.json`, `keyboard.luau`, `options.luau` and `host.luau` if present, and
 /// the assets. Every resource a script names as a literal must be in the folder, on a side that script can use.
-pub fn pack_folder(folder: &Path, out: &Path) -> Result<Package> {
+pub fn pack_folder(folder: &Path, out: &Path) -> Result<Deck> {
     let (deck, deck_text) = DeckSource::read(folder)?;
     ensure!(deck.kind == PackageType::Widget, "{} is a {:?} folder; only widget folders pack this way", folder.display(), deck.kind);
     let details = deck.details.clone().context("a widget's deck.json gives its sizes in details")?;
@@ -175,7 +175,7 @@ mod tests {
 
     use super::*;
     use crate::MANIFEST;
-    use crate::tests::{Scratch, web_manifest};
+    use crate::tests::Scratch;
     use crate::zip;
 
     const CLOCK: &str = r#"{
@@ -254,18 +254,17 @@ mod tests {
     }
 
     #[test]
-    fn the_keyboard_copy_leaves_host_files_behind() {
+    fn a_board_leaves_host_files_behind() {
         let scratch = Scratch::new("widget-keyboard-copy");
         let folder = clock_folder(&scratch, "return {}", &[("keyboard/face.svg", "<svg/>"), ("host/zones.json", "{}")]);
         fs::write(folder.join(HOST_SCRIPT), "every(1, function() end)").unwrap();
         fs::write(folder.join(OPTIONS_SCRIPT), r#"option("seconds", toggle(true))"#).unwrap();
         let package = pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck")).unwrap();
         assert!(package.runs_on_host());
-        let copy = package.write_keyboard_copy(&scratch.0.join("keyboard.deck")).unwrap();
+        let copy = package.write_board(&scratch.0.join("clock.board"), |_| panic!("it's a widget")).unwrap();
 
         assert_eq!(copy.keyboard_script().unwrap().as_deref(), Some("return {}"));
         assert_eq!(copy.resource(&resource(ResourceKind::Keyboard, "face.svg")).unwrap(), b"<svg/>");
-        assert!(!copy.runs_on_host());
         let entries = zip::read_directory(&mut File::open(copy.path().unwrap()).unwrap()).unwrap();
         let mut names: Vec<&str> = entries.keys().map(String::as_str).collect();
         names.sort();
@@ -279,6 +278,5 @@ mod tests {
         let background = CLOCK.replace(r#""type": "widget""#, r#""type": "background""#);
         fs::write(folder.join(DECK_SOURCE), background).unwrap();
         assert!(format!("{:#}", pack_folder(&folder, &scratch.0.join("x.y.deck")).err().unwrap()).contains("only widget folders"));
-        let _ = web_manifest();
     }
 }

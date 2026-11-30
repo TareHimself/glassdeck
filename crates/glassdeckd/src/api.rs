@@ -169,8 +169,8 @@ impl Api {
         let ThemePush { theme, packages } = push;
         let mut guard = self.theme.lock().expect("theme poisoned");
         let mut held = self.active.lock().expect("active packages poisoned");
-        for (id, path) in &packages {
-            held.take_in(id, Path::new(path))?;
+        for (id, pushed) in &packages {
+            held.take_in(id, pushed)?;
         }
         let active = ActiveTheme::check(&theme, &theme::installed(held.folder())?)?;
         let before = guard.1.clone();
@@ -211,10 +211,10 @@ impl Api {
         if let Some(inventory) = self.uplink.inventory() {
             for id in &needed {
                 let id = glassdeck_package::QualifiedId::parse(id)?;
-                let (copy, digest) = held.keyboard_copy(&id).with_context(|| format!("glassdeckd holds no copy of {id}"))?;
-                let name = id.file_name();
+                let (board, digest) = held.board(&id).with_context(|| format!("glassdeckd holds no copy of {id}"))?;
+                let name = glassdeck_package::Board::file_name(&id);
                 if inventory.get(&name) != Some(&digest) {
-                    self.upload(&name, &copy)?;
+                    self.upload(&name, &board)?;
                     self.uplink.record_installed(name, digest);
                 }
             }
@@ -223,7 +223,7 @@ impl Api {
         self.uplink.set_widgets(active.slots());
         if let Some(inventory) = self.uplink.inventory() {
             let wanted: std::collections::BTreeSet<String> =
-                needed.iter().map(|id| format!("{id}.{}", glassdeck_package::EXTENSION)).collect();
+                needed.iter().map(|id| format!("{id}.{}", glassdeck_package::Board::EXTENSION)).collect();
             let unused: Vec<String> = inventory.into_keys().filter(|name| !wanted.contains(name)).collect();
             if !unused.is_empty() {
                 println!("Keyboard: removing {}", unused.join(", "));
@@ -233,12 +233,12 @@ impl Api {
         Ok(())
     }
 
-    /// Sends one keyboard copy, and waits for the keyboard to have it in place.
-    fn upload(&self, name: &str, copy: &Path) -> Result<()> {
+    /// Sends one board, and waits for the keyboard to have it in place.
+    fn upload(&self, name: &str, board: &Path) -> Result<()> {
         let target = FileTarget::Package(name.to_owned());
-        let size = std::fs::metadata(copy).with_context(|| format!("reading {}", copy.display()))?.len();
+        let size = std::fs::metadata(board).with_context(|| format!("reading {}", board.display()))?.len();
         let _pause = (size >= LARGE_FILE_BYTES).then(|| self.pause_for_upload()).transpose()?;
-        let answered = self.uplink.put_file(target.clone(), copy)?;
+        let answered = self.uplink.put_file(target.clone(), board)?;
         answered.recv().context("the Link stopped before the keyboard answered")??;
         println!("Keyboard: installed {target}");
         Ok(())

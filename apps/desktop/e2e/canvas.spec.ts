@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 /**
  * The built-in gradient's real shader (e2e/fixtures/gradient.essl, Slang's output as packed in
- * builtin/gradient.deck) drawn by the app's WebGL renderer in Chromium, the engine WebView2 runs.
+ * builtin/gradient.board) drawn by the app's WebGL renderer in Chromium, the engine WebView2 runs.
  */
 test("the gradient's real Slang shader draws in WebGL2 with its inputs", async ({ page }) => {
   await page.goto("/");

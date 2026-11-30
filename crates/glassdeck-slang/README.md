@@ -1,29 +1,46 @@
 # glassdeck-slang
 
-Slang's compilation API, and `glassdeck pack` for canvases. Host only: canvases are compiled when packing (by the CLI or the desktop app), so the keyboard never runs Slang.
+Slang's compilation API, packing canvases, and making `.board`s. Host only: the CLI and desktop app compile canvases, so the keyboard never runs Slang.
 
-It loads `glassdeck_slang` at run time with `libloading`. That library is the C++ wrapper in [`native/glassdeck-slang-native`](../../native).
+It loads `glassdeck_slang` at run time with `libloading`. That library is the C++ wrapper in [`native/glassdeck-slang-native`](../../native). It gives Slang no files, only the sources it's passed. **So a canvas can't read files on this PC with `#include`, `import` or `__include`.** The ignored tests check this.
 
 ## Packing a canvas
 
-A canvas folder holds `deck.json`, `canvas.slang` and optionally `keyboard.luau`, `options.luau`, `host.luau` and `bridge.luau`. `pack::pack_canvas(slang, luau, folder, out)` turns it into a background `.deck`:
+A canvas folder holds `deck.json`, `canvas.slang` and optionally `keyboard.luau`, `options.luau`, `host.luau` and `bridge.luau`. `pack::pack_canvas(compilers, luau, folder, out)` checks it and packs its sources as they are into a background `.deck`. `compile::build_board(deck, out, compilers)` makes the keyboard's `.board` from any `.deck`:
 
 ```mermaid
 flowchart LR
-  s[canvas.slang] --> r[reflect] --> shape[CanvasShape]
-  shape --> glue[glue module per pass and canvas] --> c[compile to GLSL 450] --> e[essl::fragment_to_essl] --> deck[.deck]
-  shape --> t[".glassdeck/ types"] --> chk[type-check scripts] --> deck
+  f[folder] --> chk[type-check scripts, compile for ARM] --> deck[.deck]
+  deck --> arm["ArmCompiler: GLSL 450 to GLSL ES 3.00"] --> board[.board]
+  deck --> m["MurrineCompiler: SPIR-V, then glassdeck-shaderc"] --> board
 ```
 
 1. Reflect the shader (with `slang/glassdeck.slang`, the glassdeck Slang API) into a `CanvasShape`: the `[Canvas]` function, its `[Inputs]` struct, scale and frame rate, its `[Target]` textures (one format, `[FormatRGBA8]` or `[FormatRGBA16F]`, and optionally `[Feedback]` and `[Scale]`) and its `[Pass(n)] [Writes("name")]` functions (`PassShape`), at most 4 of each.
 2. Write `.glassdeck/` beside the sources: the API definitions plus generated `inputs.d.luau`, `options.d.luau` and the bridge types (`keyboard-bridge.d.luau`, `host-bridge.d.luau`), for editors and the checks.
 3. Type-check each script with glassdeck-luau-check.
-4. Generate a glue module (entry point `gd_fragment`, inputs uniform `gd_inputs`), compile to GLSL, and rewrite it as GLSL ES 3.00 for the keyboard's GLES 3 driver. Each pass gets its own glue and shader.
-5. Write the manifest with the canvas's `details`, `shader.essl`, `pass{n}.essl` and the scripts (see glassdeck-package).
+4. Generate a glue module (entry point `gd_fragment`, inputs uniform `gd_inputs`), compile to GLSL, and rewrite it as GLSL ES 3.00 for the keyboard's GLES 3 driver. Each pass gets its own glue and shader. This has to work, even to pack the `.deck`.
+5. Write the `.deck`, with `canvas.slang` and the scripts (see glassdeck-package).
 
-6. For a `Destination::Keyboard`, also compile each function for Murrine: `murrine` makes its SPIR-V, then `shaderc` runs `glassdeck-shaderc`, with a 10-second limit for each function, and checks that the driver can run the result. The code goes in `murrine/` in the package. If any of it can't be made, the canvas still packs with its GL shaders, and `GpuCode::Failed` says why.
+## Making a board
 
-The app's Apply packs for the keyboard. Exports, and `glassdeck pack` without `--for-keyboard`, are for sharing, so they leave the code out: it only works on this GPU, and goes out of date. With `--for-keyboard`, `glassdeck pack` still writes the `.deck` if the code can't be made, but exits with an error. The keyboard only uses the code with `glassdeck-gpu --driver murrine`. By default it draws canvases with GL, and the receiver can't choose ours yet.
+`build_board` copies what the keyboard needs. For a canvas, it adds the code from both compilers. If it can't be compiled for Murrine, the board only has its GL shaders, `MurrineBuild::Failed` says why, and ARM's driver draws it. The app's Apply and the CLI's `background` and `theme` make boards for what they push. `glassdeck board` makes one for tests, or to build into a program.
+
+Each compiler is a `CanvasCompiler`, with a `NAME` and a `CODE_VERSION`:
+
+- **`ArmCompiler`** does step 4.
+- **`MurrineCompiler`** makes each function's SPIR-V (`murrine`). Then `shaderc` runs `glassdeck-shaderc`, with a 10-second limit for each function, and checks that the driver can run the result.
+
+`Compilers` keeps the last 256 pieces of code in `%LOCALAPPDATA%\Glassdeck\code`, named by compiler, code version, and the SHA-256 of the shader and whether there's a `keyboard.luau`. If all of those match, the code isn't compiled again. Each file starts with its own hash, so a damaged one is compiled again, and failures aren't kept. It's safe to delete the folder.
+
+**Raise a compiler's `CODE_VERSION` whenever its code changes**, such as after changing Slang, `glassdeck.slang`, the glue, `essl`, or for Murrine, `glassdeck-shaderc` or its options. Otherwise canvases keep their old code. `testdata/code-versions.txt` has each version and a hash of what it makes from two test canvases. After such a change, run this, as the normal tests don't have the native libraries:
+
+```sh
+cargo test -p glassdeck-slang -- --ignored
+```
+
+It fails if the code changed but the version didn't, or if a new version isn't recorded. It can't notice a change that only affects other canvases. The keyboard never sees these versions: `MURRINE_VERSION` says whether it can load the code.
+
+## Checking without packing
 
 `pack::check_widget(luau, folder)` does steps 2 and 3 for a widget's `options.luau` and `host.luau`. The desktop app runs the same steps without packing, through `compile_canvas`, `canvas_problems` and `widget_problems`.
 
@@ -49,7 +66,8 @@ On the keyboard's GPU, Mesa's code for PCG3D takes 11 instruction tuples for one
 | `essl::fragment_to_essl` | GLSL 450 to GLSL ES 3.00, fragment shaders only |
 | `pack::{pack_canvas, check_widget, is_canvas_folder}` | The pack steps |
 | `pack::{compile_canvas, canvas_problems, widget_problems, CompiledCanvas, ScriptCheck}` | Compiling and checking without packing, for the desktop app |
-| `pack::{Destination, GpuCode, PackedCanvas}` | Who a canvas is packed for, and what came of its code for Murrine |
+| `compile::{Compilers, build_board, Built, MurrineBuild}` | Both compilers with their saved code, and making a board |
+| `compile::{CanvasCompiler, ArmCompiler, MurrineCompiler}` | One compiler for each GPU driver |
 | `shaderc::Shaderc` | Runs `glassdeck-shaderc` on one function |
 | `pack::compile_murrine`, `murrine::Function` | Each function as SPIR-V for Murrine, with its own glue. `examples/canvas_spirv.rs` also uses it, for [`canvases.sh`](../../native/glassdeck-shaderc/README.md#canvases) |
 | `pack::write_slang_api` | Brings a folder's `glassdeck.slang` up to date, for slangd. The desktop app keeps one for every package, in `%LOCALAPPDATA%\Glassdeck\slang` |
@@ -57,4 +75,4 @@ On the keyboard's GPU, Mesa's code for PCG3D takes 11 instruction tuples for one
 
 ## Platform
 
-Needs `glassdeck_slang` and Slang's own libraries from `native/build.py`; see [native/README.md](../../native/README.md). The tests cover `canvas` and `essl` and need no native library.
+Needs `glassdeck_slang` and Slang's own libraries from `native/build.py`; see [native/README.md](../../native/README.md). The tests need no native library, except the ignored ones.

@@ -5,7 +5,7 @@ use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use glassdeck_package::{CanvasFiles, MurrineCode, Package};
+use glassdeck_package::{CanvasFiles, MurrineCode, Board};
 
 use crate::gpu::{Gpu, Target};
 use crate::image::{ImageProgram, Picture};
@@ -51,7 +51,7 @@ pub struct LiveCanvas {
 
 impl LiveCanvas {
     /// Draws `package`'s canvas into `targets`, which are all `size`. `turned`: the panel is mounted upside down.
-    pub fn new(gpu: &Gpu, package: &Package, targets: Vec<Target>, size: (u32, u32), turned: bool, wanted: Wanted) -> Result<Self> {
+    pub fn new(gpu: &Gpu, package: &Board, targets: Vec<Target>, size: (u32, u32), turned: bool, wanted: Wanted) -> Result<Self> {
         let files = CanvasFiles::read(package)?;
         let state = CanvasState::new(&files, None)?;
         let ours = match wanted {
@@ -153,7 +153,7 @@ fn fail() -> Result<&'static mut MurrineCanvas> {
     bail!("a test made it fail")
 }
 
-fn open_murrine(package: &Package, files: &CanvasFiles, targets: &[Target], turned: bool) -> Result<&'static mut MurrineCanvas> {
+fn open_murrine(package: &Board, files: &CanvasFiles, targets: &[Target], turned: bool) -> Result<&'static mut MurrineCanvas> {
     let code = MurrineCode::read(package, &files.canvas)?.context("its package has no code for Murrine")?;
     let buffers: Vec<_> = targets.iter().map(|target| (target.dma_buf.as_fd(), target.layout)).collect();
     MurrineCanvas::open(&files.canvas, files.script.is_some(), &code, &buffers, turned)

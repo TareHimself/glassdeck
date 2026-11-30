@@ -18,7 +18,7 @@ use glassdeck_host::{HostSide, Services, SharedNowPlaying, Sources, Wake};
 use glassdeck_luau::options::read_values;
 use glassdeck_luau::placement::{PlacedWidget, Placement};
 use glassdeck_luau::{LiveName, PackageResources, Print};
-use glassdeck_package::{Package, QualifiedId, pack_folder};
+use glassdeck_package::{QualifiedId, pack_folder};
 use glassdeck_widget::{Drawing, Installed, Instance, LiveCache};
 use serde::Serialize;
 use specta::Type;
@@ -329,9 +329,9 @@ pub(crate) fn show(
     for file in files {
         fs::write(source.join(&file.name), &file.text).with_context(|| format!("writing {}", file.name))?;
     }
-    let deck = cx.scratch.join(slot).join("preview.deck");
-    pack_folder(&source, &deck)?;
-    let package = Rc::new(Package::open(&deck)?);
+    let scratch = cx.scratch.join(slot);
+    let package = Rc::new(pack_folder(&source, &scratch.join("preview.deck"))?);
+    let board = package.write_board(&scratch.join("preview.board"), |_| unreachable!("it's a widget"))?;
     let id: QualifiedId = package.id().clone();
     let sources = Sources {
         label: "host.luau".into(),
@@ -352,7 +352,7 @@ pub(crate) fn show(
             None
         }
     };
-    let installed = Installed { package, modified: SystemTime::now() };
+    let installed = Installed { package: Rc::new(board), modified: SystemTime::now() };
     let widget = PlacedWidget { package: id, placement: Placement { x: 0, y: 0, w: size.w, h: size.h } };
     let instance = Instance::start(0, &widget, installed, None, Some(cx.printer(LogSource::Keyboard)));
     let mut running = Running { instance, host, live: LiveCache::default(), reported: None, last_frame: None };

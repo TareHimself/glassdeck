@@ -1,10 +1,11 @@
-//! A canvas background's details: what `glassdeck pack` worked out from the Slang, for the keyboard's
+//! A canvas: its source in a `.deck`, and what that compiles to in a `.board`, for the keyboard's
 //! renderer to run it without Slang.
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::{Content, KEYBOARD_SCRIPT, Kind, Origin, Package, SHADER, pass_shader};
+use crate::{Board, Content, KEYBOARD_SCRIPT, Kind, MurrineCode, Origin, PackageWriter, SHADER, pass_shader};
+use crate::format::BoardFormat;
 
 /// The `glassdeck` Slang API version this build runs.
 pub const CANVAS_API: u32 = 1;
@@ -116,6 +117,45 @@ impl Canvas {
     }
 }
 
+/// What decides a canvas's compiled code, along with the compiler.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanvasSource {
+    pub shader: String,
+    /// It has a `keyboard.luau`, which writes its inputs.
+    pub scripted: bool,
+}
+
+/// What ARM's driver draws a canvas with, and what any driver needs to know about it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArmCode {
+    pub canvas: Canvas,
+    pub fragment: String,
+    /// Each pass's fragment shader, in `canvas.passes` order
+    pub passes: Vec<String>,
+}
+
+/// Everything a canvas is compiled to for its `.board`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasCode {
+    pub arm: ArmCode,
+    /// Without it, ARM's driver draws the canvas.
+    pub murrine: Option<MurrineCode>,
+}
+
+impl CanvasCode {
+    pub(crate) fn write(&self, writer: &mut PackageWriter<BoardFormat>) -> Result<()> {
+        writer.add_bytes(SHADER, self.arm.fragment.as_bytes())?;
+        for (n, pass) in self.arm.passes.iter().enumerate() {
+            writer.add_bytes(&pass_shader(n), pass.as_bytes())?;
+        }
+        match &self.murrine {
+            Some(code) => code.write(&self.arm.canvas, writer),
+            None => Ok(()),
+        }
+    }
+}
+
 /// What the keyboard needs to run a canvas.
 #[derive(Clone)]
 pub struct CanvasFiles {
@@ -130,7 +170,7 @@ pub struct CanvasFiles {
 }
 
 impl CanvasFiles {
-    pub fn read(package: &Package) -> Result<Self> {
+    pub fn read(package: &Board) -> Result<Self> {
         let manifest = package.manifest();
         let Kind::Background(Content::Canvas(canvas)) = &manifest.kind else { bail!("{} isn't a canvas", manifest.id) };
         let fragment = package.text(SHADER)?.with_context(|| format!("{} has no {SHADER}", manifest.id))?;

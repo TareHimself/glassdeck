@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use glassdeck_package::{Content, Kind, Package, PANEL};
+use glassdeck_package::{Content, Kind, Deck, PANEL};
 use glassdeck_proto::Codec;
 
 use crate::pipeline::{EncoderSettings, Source};
@@ -20,7 +20,7 @@ pub struct WebEncoding {
 }
 
 /// A video background streams its MP4 entry in place; a web background renders through CEF from `background://`.
-pub fn open(background: Package, looping: bool, web: WebEncoding) -> Result<Source> {
+pub fn open(background: Deck, looping: bool, web: WebEncoding) -> Result<Source> {
     let background = Arc::new(background);
     println!("{} ({})", background.manifest().title, background.id());
     match background.manifest().kind.clone() {

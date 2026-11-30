@@ -7,7 +7,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use anyhow::{Context, Result, ensure};
-use glassdeck_package::{Package, Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry};
+use glassdeck_package::{Format, Package, Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry};
 use mlua::{AnyUserData, Lua, MetaMethod, Table, UserData, UserDataMethods, Value};
 
 use crate::{LuaResultExt, Vm};
@@ -27,7 +27,7 @@ pub struct PackageResources {
 }
 
 impl PackageResources {
-    pub fn of(package: &Rc<Package>) -> Self {
+    pub fn of<F: Format>(package: &Rc<Package<F>>) -> Self {
         let files = ResourceKind::ALL.into_iter().flat_map(|kind| package.resources(kind).into_iter().map(move |name| Resource { kind, name })).collect();
         let readable = Rc::clone(package);
         Self { files, reader: Rc::new(move |resource| readable.resource(resource)) }

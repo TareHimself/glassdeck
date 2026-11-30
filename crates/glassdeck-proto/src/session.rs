@@ -165,10 +165,10 @@ mod tests {
         let reply = Message::ClockReply { probe_sent_us: 5, received_us: 6 };
         let select = Message::SelectBackground { name: "a.b".into() };
         let data = Message::ModuleData { instance: 0, payload: vec![0xc0] };
-        let put = Message::PutFile(PutFile { target: FileTarget::Package("a.b.deck".into()), offset: 0, total: 1, data: vec![b'{'] });
-        let done = Message::PutDone { target: FileTarget::Package("a.b.deck".into()) };
+        let put = Message::PutFile(PutFile { target: FileTarget::Package("a.b.board".into()), offset: 0, total: 1, data: vec![b'{'] });
+        let done = Message::PutDone { target: FileTarget::Package("a.b.board".into()) };
         let resource = Message::ModuleResource { instance: 0, name: "cover".into(), data: vec![1] };
-        let refused = Message::PutRefused { target: FileTarget::Package("a.b.deck".into()), reason: "full".into() };
+        let refused = Message::PutRefused { target: FileTarget::Package("a.b.board".into()), reason: "full".into() };
         let script = Message::ScriptMessage { to: ScriptTarget::Widget(0), kind: Kind::KeyboardEvent, message: 1, payload: vec![2] };
         let for_host = Message::ScriptMessage { to: ScriptTarget::Background, kind: Kind::HostEvent, message: 1, payload: vec![2] };
         let time = Message::HostTime { unix_ms: 1, utc_offset_s: 3600 };

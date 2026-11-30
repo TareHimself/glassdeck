@@ -12,7 +12,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use fontdue::Font;
 use glassdeck_luau::placement::{Placement, PlacedWidget};
 use glassdeck_luau::{LiveName, LuaResultExt, PackageResources, Print, ResourceRef, Vm, decode, encode, system_api};
-use glassdeck_package::{Package, ResourceKind};
+use glassdeck_package::{Board, ResourceKind};
 use mlua::{Function, Table, Value};
 
 use crate::Installed;
@@ -354,7 +354,7 @@ impl Instance {
 }
 
 impl Live {
-    fn start(package: &Rc<Package>, widget: &PlacedWidget, saved: Option<Vec<u8>>, print: Option<Print>) -> Result<Self> {
+    fn start(package: &Rc<Board>, widget: &PlacedWidget, saved: Option<Vec<u8>>, print: Option<Print>) -> Result<Self> {
         let source = package.keyboard_script()?.with_context(|| format!("{} has no keyboard.luau", package.id()))?;
         let vm = Vm::new()?;
         if let Some(print) = print {
@@ -520,7 +520,7 @@ mod tests {
         .unwrap();
         fs::write(dir.join("src/keyboard.luau"), script).unwrap();
         let package = pack_folder(&dir.join("src"), &dir.join("widget.deck")).unwrap();
-        let package = package.write_keyboard_copy(&dir.join("keyboard.deck")).unwrap();
+        let package = package.write_board(&dir.join("widget.board"), |_| unreachable!("it's a widget")).unwrap();
         let modified = fs::metadata(package.path().unwrap()).unwrap().modified().unwrap();
         (Scratch(dir), Installed { package: Rc::new(package), modified })
     }
@@ -753,7 +753,7 @@ mod tests {
             fs::create_dir_all(&dir).unwrap();
             let _scratch = Scratch(dir.clone());
             let package = pack_folder(&modules.join(name), &dir.join("widget.deck")).unwrap();
-            let package = Rc::new(package.write_keyboard_copy(&dir.join("keyboard.deck")).unwrap());
+            let package = Rc::new(package.write_board(&dir.join("widget.board"), |_| unreachable!("it's a widget")).unwrap());
             let modified = fs::metadata(package.path().unwrap()).unwrap().modified().unwrap();
             for (w, h) in [(120, 60), (240, 100), (480, 120)] {
                 let installed = Installed { package: Rc::clone(&package), modified };
@@ -875,14 +875,16 @@ script.on_draw(function() error('boom') end)";
                 continue;
             }
             let out = std::env::temp_dir().join(format!("glassdeck-example-{}-{}.deck", seen, std::process::id()));
-            let package = pack_folder(&folder, &out).unwrap();
+            let package = pack_folder(&folder, &out).unwrap().write_board(&out.with_extension("board"), |_| unreachable!("it's a widget")).unwrap();
             let id = package.id().clone();
             let modified = fs::metadata(&out).unwrap().modified().unwrap();
             let placed = PlacedWidget { package: id, placement: Placement { x: 0, y: 0, w: 320, h: 160 } };
             let mut instance = Instance::start(0, &placed, Installed { package: Rc::new(package), modified }, None, None);
             instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
             assert!(matches!(instance.run, Run::Running(_)), "{} doesn't run", folder.display());
+            drop(instance);
             fs::remove_file(&out).unwrap();
+            fs::remove_file(out.with_extension("board")).unwrap();
             seen += 1;
         }
         assert_eq!(seen, 6);

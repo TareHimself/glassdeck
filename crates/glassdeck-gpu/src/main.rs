@@ -13,10 +13,10 @@ struct Cli {
     /// The receiver's compositor socket, which it passes when it starts us
     #[arg(long)]
     compositor_fd: Option<i32>,
-    /// Draw this canvas background (.deck) instead of the built-in gradient
+    /// Draw this canvas background (.board) instead of the built-in gradient
     #[arg(long, conflicts_with = "image")]
     canvas: Option<std::path::PathBuf>,
-    /// Show this image background (.deck): drawn once, then left on screen
+    /// Show this image background (.board): drawn once, then left on screen
     #[arg(long)]
     image: Option<std::path::PathBuf>,
     /// Draw this many frames with no receiver, then print what they cost
@@ -54,7 +54,7 @@ enum PanelRotation {
 #[cfg(windows)]
 fn main() -> anyhow::Result<()> {
     use anyhow::Context;
-    use glassdeck_package::{CanvasFiles, Package};
+    use glassdeck_package::{CanvasFiles, Board};
     use glassdeck_gpu::offscreen::Offscreen;
     use glassdeck_gpu::program::CanvasProgram;
 
@@ -62,7 +62,7 @@ fn main() -> anyhow::Result<()> {
     let path = cli.snapshot.context("on the PC, glassdeck-gpu only takes --snapshot")?;
     if let Some(image) = &cli.image {
         use glassdeck_gpu::image::{ImageProgram, Picture};
-        let picture = Picture::read(&Package::open(image)?)?;
+        let picture = Picture::read(&Board::open(image)?)?;
         let size = (picture.width, picture.height);
         let offscreen = Offscreen::new(size)?;
         ImageProgram::new(&offscreen.gl, &picture)?.draw(&offscreen.gl, offscreen.framebuffer(), size);
@@ -70,7 +70,7 @@ fn main() -> anyhow::Result<()> {
         return std::fs::write(&path, rgba).with_context(|| format!("writing {}", path.display()));
     }
     let files = match &cli.canvas {
-        Some(canvas) => CanvasFiles::read(&Package::open(canvas)?)?,
+        Some(canvas) => CanvasFiles::read(&Board::open(canvas)?)?,
         None => glassdeck_gpu::built_in()?,
     };
     let size = glassdeck_gpu::program::render_size(files.canvas.scale);
@@ -95,7 +95,7 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use anyhow::{Context, Result, bail};
-    use glassdeck_package::{Content, Kind, Package};
+    use glassdeck_package::{Content, Kind, Board};
     use glassdeck_proto::compositor::FromCompositor;
 
     use super::{Cli, Driver, PanelRotation};
@@ -121,7 +121,7 @@ mod linux {
             return show_image(&gpu, &compositor, path, cli.panel_rotation, wanted);
         }
         let package = match &cli.canvas {
-            Some(path) => Package::open(path).with_context(|| format!("opening the canvas {}", path.display()))?,
+            Some(path) => Board::open(path).with_context(|| format!("opening the canvas {}", path.display()))?,
             None => glassdeck_gpu::built_in_package()?,
         };
         let Kind::Background(Content::Canvas(details)) = &package.manifest().kind else { bail!("{} isn't a canvas", package.id()) };
@@ -206,7 +206,7 @@ mod linux {
     /// Draws the picture once into one buffer and presents it; the compositor keeps showing it, so all
     /// that's left is to answer until the receiver closes the socket.
     fn show_image(gpu: &Gpu, compositor: &Compositor, path: &std::path::Path, rotation: PanelRotation, wanted: Wanted) -> Result<()> {
-        let picture = Picture::read(&Package::open(path)?).with_context(|| format!("opening the image {}", path.display()))?;
+        let picture = Picture::read(&Board::open(path)?).with_context(|| format!("opening the image {}", path.display()))?;
         let target = gpu.target(picture.width, picture.height, BufferFormat::Xrgb8888)?;
         let driver = live::draw_image(gpu, &picture, &target, rotation == PanelRotation::Turned180, wanted, |e| compositor.driver_failed(e))?;
         let id = compositor.register(target.dma_buf.as_fd(), target.layout)?;

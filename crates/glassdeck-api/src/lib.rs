@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use specta::Type;
 
-pub const API_FORMAT_VERSION: u32 = 5;
+pub const API_FORMAT_VERSION: u32 = 6;
 pub const THEME_FORMAT_VERSION: u32 = 1;
 
 fn local_folder() -> Result<PathBuf> {
@@ -175,9 +175,19 @@ impl Theme {
 #[serde(deny_unknown_fields)]
 pub struct ThemePush {
     pub theme: Theme,
-    /// Package id to the path of its `.deck`, readable by glassdeckd
+    /// Package id to its files
     #[serde(default)]
-    pub packages: std::collections::BTreeMap<String, String>,
+    pub packages: std::collections::BTreeMap<String, PushedPackage>,
+}
+
+/// The paths of one package's files, readable by glassdeckd. The client makes the `.board` from the `.deck`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct PushedPackage {
+    /// glassdeckd runs its host side.
+    pub deck: String,
+    /// The keyboard gets this.
+    pub board: String,
 }
 
 /// What `PUT /theme` did.
