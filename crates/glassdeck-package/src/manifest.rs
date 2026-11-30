@@ -1,4 +1,5 @@
-//! `manifest.json`: what every package says about itself, with its type's own fields under `details`.
+//! What every package says about itself, in a `.deck`'s `deck.json` or a `.board`'s `manifest.json`,
+//! with its type's own fields under `details`.
 
 use std::fmt;
 
@@ -9,19 +10,12 @@ use serde_json::{Map, Value};
 
 use crate::PANEL;
 
-/// serde can't refuse unknown fields beside a flattened enum, so a misspelt optional field is ignored.
-/// `C` is what it says about a canvas, which is how a `.deck`'s and a `.board`'s differ.
+/// What both formats say. `C` is what they say about a canvas, which is how they differ.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Manifest<C> {
-    /// Its format's `TAG`
-    pub format: String,
     pub id: PackageId,
     pub title: String,
     pub version: Version,
-    pub origin: Origin,
-    /// Entry name, such as `preview.jpg`
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preview: Option<String>,
     #[serde(flatten)]
     pub kind: Kind<C>,
 }
@@ -248,16 +242,6 @@ impl fmt::Display for Version {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Origin {
-    WallpaperEngine { workshop_id: String },
-    /// Made by `glassdeck convert` from the file or folder of this name
-    Converted { from: String },
-    /// Made by `glassdeck pack` from the folder of this name; `sources` is `source_digest` of what it read
-    Packed { from: String, sources: String },
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Size {
@@ -443,8 +427,7 @@ mod tests {
 
     #[test]
     fn the_type_is_written_once_and_details_follow_it() {
-        let text = r#"{"format":"deck 5","id":"com.wallpaperengine.1","title":"t","version":"1.0.0",
-            "origin":{"kind":"wallpaper_engine","workshop_id":"1"},
+        let text = r#"{"id":"com.wallpaperengine.1","title":"t","version":"1.0.0",
             "type":"background","details":{"content":"video","file":"video.mp4","codec":"hevc","width":1920,"height":1080,
             "frame_rate":{"numerator":24,"denominator":1}}}"#;
         let manifest: Manifest<SourceCanvas> = serde_json::from_str(text).unwrap();
@@ -460,8 +443,7 @@ mod tests {
     fn widget_sizes_are_checked_when_read() {
         let widget = |details: &str| {
             serde_json::from_str::<Manifest<SourceCanvas>>(&format!(
-                r#"{{"format":"deck 5","id":"local.user.clock","title":"Clock","version":"1.0.0",
-                "origin":{{"kind":"packed","from":"clock","sources":"x"}},"type":"widget","details":{details}}}"#
+                r#"{{"id":"local.user.clock","title":"Clock","version":"1.0.0","type":"widget","details":{details}}}"#
             ))
         };
         let read = widget(r#"{"size":{"w":240,"h":120},"min":{"w":160,"h":80},"max":{"w":480,"h":240}}"#).unwrap();

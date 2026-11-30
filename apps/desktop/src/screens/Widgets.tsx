@@ -13,6 +13,7 @@ import { placeWidget, useSeededDraft } from "../draft";
 import { useGlassdeckd } from "../glassdeckd";
 import { describeLibraryError, sizeLabel } from "../library";
 import { matchesQuery } from "../search";
+import { ExportDialog } from "./ExportDialog";
 import { NewWidgetDialog } from "./NewWidgetDialog";
 import styles from "./Widgets.module.css";
 
@@ -100,6 +101,7 @@ export function Widgets() {
   const { library, reload } = useWidgets();
   const [problem, setProblem] = useState<LibraryError | null>(null);
   const [creating, setCreating] = useState(false);
+  const [exporting, setExporting] = useState<string | null>(null);
   const active = useMemo(() => new Set((theme?.widgets ?? []).map((w) => w.package)), [theme]);
   const { shown, search, noMatch } = useShown(library.state === "ready" ? library.widgets : [], active, "Active");
 
@@ -117,7 +119,7 @@ export function Widgets() {
   const actions: CardActions = {
     duplicate: (id) => void run(commands.duplicatePackage(id)),
     rename: (id, title) => void run(commands.renamePackage(id, title)),
-    export: (id) => void run(commands.exportPackage(id)),
+    export: setExporting,
     reveal: (id) => void run(commands.revealPackage(id)),
     remove: (id) => void run(commands.deletePackage(id)),
   };
@@ -157,6 +159,7 @@ export function Widgets() {
         </button>
       </div>
       {noMatch}
+      {exporting && <ExportDialog id={exporting} onClose={() => setExporting(null)} />}
       {creating && <NewWidgetDialog onClose={() => setCreating(false)} />}
     </div>
   );

@@ -37,22 +37,15 @@ pub fn built_in() -> anyhow::Result<glassdeck_package::CanvasFiles> {
 
 #[cfg(test)]
 mod tests {
-    use glassdeck_package::{CanvasScripts, Origin, canvas_sources};
-
+    /// glassdeck-slang's ignored tests also check its compiled code.
     #[test]
     fn the_built_in_gradient_matches_its_sources() {
-        let read = |path: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap();
-        let built_in = super::built_in().unwrap();
-        let Origin::Packed { sources, .. } = built_in.origin else { panic!("the built-in gradient wasn't made by glassdeck pack") };
-        let current = canvas_sources(
-            &read("../../canvases/gradient/deck.json"),
-            &read("../glassdeck-slang/slang/glassdeck.slang"),
-            &read("../../canvases/gradient/canvas.slang"),
-            CanvasScripts { keyboard: Some(&read("../../canvases/gradient/keyboard.luau")), options: None, host: None, messages: None },
-        );
-        assert_eq!(
-            sources, current,
-            "canvases/gradient or the glassdeck API changed; build it again: glassdeck board canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board"
-        );
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../canvases/gradient");
+        let out = std::env::temp_dir().join(format!("glassdeck-gradient-{}.deck", std::process::id()));
+        let deck = glassdeck_package::pack_folder(&folder, &out, None).unwrap();
+        let current = super::built_in_package().unwrap().was_made_from(&deck).unwrap();
+        drop(deck);
+        std::fs::remove_file(&out).unwrap();
+        assert!(current, "canvases/gradient changed; build it again: glassdeck board canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board");
     }
 }

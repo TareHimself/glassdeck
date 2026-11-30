@@ -19,7 +19,7 @@ use glassdeck_host::{HostSide, Services, SharedNowPlaying, Sources, Wake};
 use glassdeck_luau::Print;
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 use glassdeck_luau::options::read_values;
-use glassdeck_package::{CanvasFiles, HOST_SCRIPT, InputField, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, Origin, TargetFormat, is_blank_script};
+use glassdeck_package::{CanvasFiles, HOST_SCRIPT, InputField, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, TargetFormat, is_blank_script};
 use glassdeck_slang::Slang;
 use glassdeck_slang::pack::{CANVAS_SOURCE, CanvasSources, compile_canvas};
 use image::RgbImage;
@@ -434,7 +434,6 @@ fn compile<'a>(slang: &Slang, files: &'a [SourceFile]) -> Result<Compiled<'a>> {
     };
     let compiled = compile_canvas(slang, &sources)?;
     let canvas_files = CanvasFiles {
-        origin: Origin::Packed { from: "preview".into(), sources: String::new() },
         canvas: compiled.code.canvas,
         fragment: compiled.code.fragment,
         passes: compiled.code.passes,

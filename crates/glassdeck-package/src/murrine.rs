@@ -110,7 +110,7 @@ impl MurrineCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{Scratch, manifest};
+    use crate::tests::{Scratch, board_json, manifest};
     use crate::{CANVAS_API, CanvasFiles, Content, Kind, Pass, RenderTarget, SHADER, TargetFormat, pass_shader};
 
     fn canvas() -> Canvas {
@@ -128,8 +128,8 @@ mod tests {
 
     /// A board with the GL shaders, plus whatever `add` adds.
     fn package(scratch: &Scratch, add: impl FnOnce(&mut PackageWriter<BoardFormat>)) -> Board {
-        let manifest = manifest::<BoardFormat>("local.user.glow", Kind::Background(Content::Canvas(canvas())));
-        let mut writer = PackageWriter::create(&scratch.0.join("canvas.board"), manifest).unwrap();
+        let manifest = manifest("local.user.glow", Kind::Background(Content::Canvas(canvas())));
+        let mut writer = PackageWriter::create(&scratch.0.join("canvas.board"), &board_json(manifest)).unwrap();
         writer.add_bytes(SHADER, b"gl").unwrap();
         writer.add_bytes(&pass_shader(0), b"gl pass").unwrap();
         add(&mut writer);

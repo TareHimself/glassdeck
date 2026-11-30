@@ -328,10 +328,39 @@ mod tests {
 
     const RECORDED: &str = include_str!("../testdata/code-versions.txt");
 
+    fn recorded(name: &str) -> &'static str {
+        RECORDED.lines().find(|line| line.starts_with(&format!("{name} "))).unwrap_or("nothing")
+    }
+
+    /// Changing it can change every canvas's code, and the built-in gradient's.
+    #[test]
+    fn the_slang_api_was_checked_since_it_last_changed() {
+        let api = include_str!("../slang/glassdeck.slang").replace("\r\n", "\n");
+        assert_eq!(
+            format!("api {}", hash(api.as_bytes())),
+            recorded("api"),
+            "run cargo test -p glassdeck-slang -- --ignored, do what it says, then put the new line in testdata/code-versions.txt"
+        );
+    }
+
+    #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
+    fn the_built_in_gradient_is_up_to_date() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../canvases/gradient");
+        let native = crate::test_native();
+        let scratch = Scratch::new("gradient");
+        let deck = glassdeck_package::pack_folder(&folder, &scratch.0.join("gradient.deck"), None).unwrap();
+        let built = build_board(&deck, &scratch.0.join("gradient.board"), || Compilers::load(&native)).unwrap();
+        assert_eq!(built.murrine, MurrineBuild::Built);
+        let now = fs::read(built.board.path().unwrap()).unwrap();
+        let before = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../glassdeck-gpu/builtin/gradient.board")).unwrap();
+        assert!(now == before, "build it again: glassdeck board canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board");
+    }
+
     fn check_version<C: CanvasCompiler>(compiler: &C) {
         let codes: Vec<_> = CANVASES.iter().map(|&(shader, scripted)| compiler.compile(&source(shader, scripted)).unwrap()).collect();
         let now = format!("{} {} {}", C::NAME, C::CODE_VERSION, hash(&serde_json::to_vec(&codes).unwrap()));
-        let before = RECORDED.lines().find(|line| line.starts_with(&format!("{} ", C::NAME))).unwrap_or("nothing");
+        let before = recorded(C::NAME);
         assert_eq!(
             now, before,
             "if only the code changed, raise {}'s CODE_VERSION. Once it's raised, put the new line in testdata/code-versions.txt",

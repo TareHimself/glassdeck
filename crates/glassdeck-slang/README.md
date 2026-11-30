@@ -6,7 +6,7 @@ It loads `glassdeck_slang` at run time with `libloading`. That library is the C+
 
 ## Packing a canvas
 
-A canvas folder holds `deck.json`, `canvas.slang` and optionally `keyboard.luau`, `options.luau`, `host.luau` and `bridge.luau`. `pack::pack_canvas(compilers, luau, folder, out)` checks it and packs its sources as they are into a background `.deck`. `compile::build_board(deck, out, compilers)` makes the keyboard's `.board` from any `.deck`:
+A canvas folder holds `deck.json`, `canvas.slang` and optionally `keyboard.luau`, `options.luau`, `host.luau` and `bridge.luau`. `pack::pack_canvas(compilers, luau, folder, out, preview)` checks it and packs its sources as they are into a background `.deck`. `compile::build_board(deck, out, compilers)` makes the keyboard's `.board` from any `.deck`:
 
 ```mermaid
 flowchart LR
@@ -38,7 +38,7 @@ Each compiler is a `CanvasCompiler`, with a `NAME` and a `CODE_VERSION`:
 cargo test -p glassdeck-slang -- --ignored
 ```
 
-It fails if the code changed but the version didn't, or if a new version isn't recorded. It can't notice a change that only affects other canvases. The keyboard never sees these versions: `MURRINE_VERSION` says whether it can load the code.
+It fails if the code changed but the version didn't, if a new version isn't recorded, or if the built-in gradient would come out differently. **A normal test fails after any change to `glassdeck.slang`, so this can't be forgotten**: do what the ignored tests say, then record its new hash. It can't notice a change that only affects other canvases. The keyboard never sees these versions: `MURRINE_VERSION` says whether it can load the code.
 
 ## Checking without packing
 

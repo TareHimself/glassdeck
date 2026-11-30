@@ -61,8 +61,11 @@ export const commands = {
 	stopCanvas: (options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_canvas", undefined, options),
 	/**  Where the keys and the widget area sit on the panel, for the canvas preview's overlays. */
 	panelLayout: (options?: InvokeOptions) => __TAURI_INVOKE<PanelLayout>("panel_layout", undefined, options),
-	/**  Asks where to save, then packs the widget or background there. `None` when the dialog is cancelled. */
-	exportPackage: (id: string, options?: InvokeOptions) => typedError<string | null, LibraryError>(__TAURI_INVOKE("export_package", { id }, options)),
+	/**
+	 *  Asks where to save, then packs the widget or background there. `None` when the dialog is cancelled.
+	 *  `preview`: the stamp of the still to include, as it was shown.
+	 */
+	exportPackage: (id: string, preview: number | null, options?: InvokeOptions) => typedError<string | null, LibraryError>(__TAURI_INVOKE("export_package", { id, preview }, options)),
 	/**  Asks for a video file to make a background from. `None` when the dialog is cancelled. */
 	pickVideo: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_video", undefined, options),
 	/**  Asks for a `.deck`, then unpacks it into the library. `None` when the dialog is cancelled. */

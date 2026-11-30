@@ -1,7 +1,10 @@
 {
   "$schema": "../../crates/glassdeck-package/schemas/deck.schema.json",
+  "format": "deck 5",
+  "api": 1,
   "id": "local.user.warp-field",
   "title": "Warp field",
   "version": "1.0.0",
-  "type": "background"
+  "type": "background",
+  "details": { "content": "canvas" }
 }

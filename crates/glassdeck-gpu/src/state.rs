@@ -126,7 +126,7 @@ fn may_read_clock(essl: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use glassdeck_package::{CANVAS_API, InputField, InputKind, Origin};
+    use glassdeck_package::{CANVAS_API, InputField, InputKind};
 
     use super::*;
 
@@ -135,7 +135,6 @@ mod tests {
     fn files(fragment: &str, script: Option<&str>) -> CanvasFiles {
         let inputs = script.map(|_| InputField { name: "level".into(), kind: InputKind::Float { components: 1 } }).into_iter().collect();
         CanvasFiles {
-            origin: Origin::Converted { from: "test".into() },
             canvas: Canvas { api: CANVAS_API, scale: 0.5, frame_rate: 30, inputs, targets: vec![], passes: vec![] },
             fragment: format!("{DECLARED}{fragment}"),
             passes: vec![],

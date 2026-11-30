@@ -47,3 +47,33 @@ test("an image background is made from a picture, and the Image filter finds it"
   await expect(page.getByText("1920 × 1080")).toBeVisible();
   await expect(page.getByText("mountain-dawn.jpg")).toBeVisible();
 });
+
+test("Export shows the preview first, and it can be left out", async ({ page }) => {
+  const exported = () => page.evaluate(() => window.glassdeckMock.exported());
+  const open = async (title: string) => {
+    await page.getByRole("button", { name: `More actions for ${title}` }).click();
+    await page.getByRole("menuitem", { name: "Export .deck" }).click();
+    return page.getByRole("dialog", { name: "Export .deck" });
+  };
+  await page.goto("/widgets");
+  let dialog = await open("Clock");
+  await expect(dialog.getByRole("img", { name: "Preview" })).toBeVisible();
+  expect(await exported(), "nothing is exported until it's been shown").toEqual([]);
+  await dialog.getByRole("button", { name: "Export" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await exported()).at(-1)).toEqual({ id: "widget.local.user.clock", preview: expect.any(Number) });
+
+  dialog = await open("Clock");
+  await dialog.getByLabel("Include preview").uncheck();
+  await dialog.getByRole("button", { name: "Export" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await exported()).at(-1)).toEqual({ id: "widget.local.user.clock", preview: null });
+
+  await page.goto("/backgrounds");
+  dialog = await open("Rain on glass");
+  await expect(dialog.getByText("No preview")).toBeVisible();
+  await expect(dialog.getByLabel("Include preview")).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await exported(), "cancelling exports nothing").toEqual([]);
+});

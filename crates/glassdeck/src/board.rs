@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use glassdeck_luau_check::LuauChecker;
-use glassdeck_package::{CanvasCode, Deck, pack_folder};
+use glassdeck_package::{CanvasCode, Deck, Preview, pack_folder};
 use glassdeck_slang::compile::{Compilers, MurrineBuild, build_board};
 use glassdeck_slang::pack::{is_canvas_folder, pack_canvas};
 
@@ -16,18 +16,18 @@ pub fn compilers() -> Result<Compilers> {
 }
 
 /// Packs a source folder, checking its scripts first.
-pub fn pack(folder: &Path, out: &Path) -> Result<Deck> {
+pub fn pack(folder: &Path, out: &Path, preview: Option<&Preview>) -> Result<Deck> {
     let checker = || -> Result<LuauChecker> {
         let native = native_libraries()?;
         LuauChecker::load(&native).with_context(|| native_missing(&native))
     };
     if is_canvas_folder(folder) {
-        return pack_canvas(&compilers()?, &checker()?, folder, out);
+        return pack_canvas(&compilers()?, &checker()?, folder, out, preview);
     }
     if [glassdeck_package::OPTIONS_SCRIPT, glassdeck_package::HOST_SCRIPT].iter().any(|script| folder.join(script).is_file()) {
         glassdeck_slang::pack::check_widget(&checker()?, folder)?;
     }
-    pack_folder(folder, out)
+    pack_folder(folder, out, preview)
 }
 
 /// Makes `deck`'s board. If it's a canvas that couldn't be compiled for Murrine, says why.
@@ -42,7 +42,7 @@ pub fn build(deck: &Deck, out: &Path) -> Result<Option<String>> {
 /// `arm_only` leaves out a canvas's code for Murrine.
 pub fn run(from: &Path, out: &Path, arm_only: bool) -> Result<()> {
     let packed = out.with_extension("packing.deck");
-    let deck = if from.is_dir() { pack(from, &packed)? } else { Deck::open(from)? };
+    let deck = if from.is_dir() { pack(from, &packed, None)? } else { Deck::open(from)? };
     let made = if arm_only {
         let arm = |source: &_| Ok(CanvasCode { arm: compilers()?.arm(source)?, murrine: None });
         deck.write_board(out, arm).map(|_| None)

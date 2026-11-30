@@ -12,6 +12,7 @@ import { Problem } from "../components/Problem";
 import { formatScripts } from "../formatting";
 import { SourcePanel, useDebugLog, useSaveShortcut, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
+import { ExportDialog } from "./ExportDialog";
 import { OptionControls, type Chosen } from "./OptionControls";
 import styles from "./CanvasEditor.module.css";
 
@@ -114,6 +115,7 @@ export function CanvasEditor({ id }: { id: string }) {
   const [chosen, setChosen] = useState<Chosen>({});
   const [panel, setPanel] = useState<OptionsPanel | null>(null);
   const [problem, setProblem] = useState<LibraryError | null>(null);
+  const [exporting, setExporting] = useState(false);
   const log = useDebugLog();
   const runLog = useSavedRunErrors(log.add);
   const started = useRef(false);
@@ -223,8 +225,7 @@ export function CanvasEditor({ id }: { id: string }) {
 
   const pack = async () => {
     if (dirty && !(await save())) return;
-    const result = await commands.exportPackage(id);
-    if (result.status === "error") setProblem(result.error);
+    setExporting(true);
   };
 
   const togglePlay = () => {
@@ -268,6 +269,7 @@ export function CanvasEditor({ id }: { id: string }) {
       />
 
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
+      {exporting && <ExportDialog id={id} onClose={() => setExporting(false)} />}
       {applying.problem && <Problem>{applying.problem}</Problem>}
 
       <div className={styles.columns}>

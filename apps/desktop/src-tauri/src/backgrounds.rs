@@ -4,9 +4,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use glassdeck_package::{DECK_SOURCE, DeckSource, HOST_SCRIPT, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, PackageId, PackageType, QualifiedId};
+use glassdeck_package::{DECK_SOURCE, Deck, DeckSource, HOST_SCRIPT, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, PackageId, PackageType, Preview, QualifiedId, new_deck_json, pack_folder};
 use glassdeck_slang::pack::CANVAS_SOURCE;
-use glassdeck_package::Deck;
 use glassdeck_slang::compile::Compilers;
 use glassdeck_slang::pack::pack_canvas;
 use glassdeck_slang::types::ScriptTypes;
@@ -14,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use specta::Type;
 
-use crate::library::{FIRST_VERSION, LibraryError, SourceEdit, SourceFile, io, read_sources, typed_folder, write_sources};
+use crate::library::{LibraryError, deck_text, first_version, SourceEdit, SourceFile, io, read_sources, typed_folder, write_sources};
 use crate::videos::{self, Conversion, VideoCut, VideoRecord};
 
 /// What marks a folder as a video background: where its video came from and how it was cut.
@@ -93,8 +92,14 @@ fn parse_new(root: &Path, new: NewBackground) -> Result<ValidNewBackground, Libr
 
 /// The files a new background starts with, by name.
 fn starting_files(new: &ValidNewBackground) -> Vec<(&'static str, String)> {
-    let deck = json!({ "id": new.id.as_str(), "title": new.title, "version": FIRST_VERSION, "type": "background" });
-    let mut files = vec![(DECK_SOURCE, format!("{}\n", serde_json::to_string_pretty(&deck).expect("a JSON value serializes")))];
+    let details = match &new.content {
+        ValidContent::Canvas => Some(json!({ "content": "canvas" })),
+        ValidContent::Image(_) => Some(json!({ "content": "image", "file": crate::images::IMAGE_FILE })),
+        // Known once it's converted
+        ValidContent::Video { .. } => None,
+    };
+    let deck = new_deck_json(&new.id, &new.title, &first_version(), PackageType::Background, details);
+    let mut files = vec![(DECK_SOURCE, deck_text(&deck))];
     match &new.content {
         ValidContent::Canvas => files.extend([
             (CANVAS_SOURCE, CANVAS_TEMPLATE.to_owned()),
@@ -275,7 +280,7 @@ pub fn check_canvas(root: &Path, id: &str, native: &Path) -> Result<(CanvasCheck
 
 /// Packs a canvas, a converted video, or a picture, to `out`. `native`: where Slang and the Luau checker
 /// are, which check a canvas.
-pub fn export_background(root: &Path, id: &str, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
+pub fn export_background(root: &Path, id: &str, out: &Path, native: &Path, preview: Option<&Preview>) -> Result<Deck, LibraryError> {
     let folder = typed_folder(root, id, PackageType::Background)?;
     let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
     match kind_of(&folder) {
@@ -283,10 +288,13 @@ pub fn export_background(root: &Path, id: &str, out: &Path, native: &Path) -> Re
             let unavailable = |e: anyhow::Error| LibraryError::CheckerUnavailable { reason: format!("{e:#}") };
             let compilers = Compilers::load(native).map_err(unavailable)?;
             let luau = glassdeck_luau_check::LuauChecker::load(native).map_err(unavailable)?;
-            pack_canvas(&compilers, &luau, &folder, out).map_err(failed)
+            pack_canvas(&compilers, &luau, &folder, out, preview).map_err(failed)
         }
-        Some(BackgroundKind::Video) => videos::export(&folder, out),
-        Some(BackgroundKind::Image) => crate::images::export(&folder, out),
+        Some(BackgroundKind::Video) => {
+            videos::save_details(&folder)?;
+            pack_folder(&folder, out, preview).map_err(failed)
+        }
+        Some(BackgroundKind::Image) => pack_folder(&folder, out, preview).map_err(failed),
         None => Err(LibraryError::NotFound { id: id.to_owned() }),
     }
 }

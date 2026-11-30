@@ -413,7 +413,10 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return null;
   },
   reveal_package: () => null,
-  export_package: () => null,
+  export_package: ({ id, preview }) => {
+    exported.push({ id: id as string, preview: preview as number | null });
+    return `C:\\Decks\\${id as string}.deck`;
+  },
   import_widget: () => null,
   pick_video: () => null,
   refresh_message_types: ({ messages }) => messageProblems(messages as string),
@@ -585,6 +588,8 @@ function fakeLanguageServer(session: number, request: LspRequest) {
   }
 }
 
+const exported: { id: string; preview: number | null }[] = [];
+
 /** A still the way the real worker draws one: a widget's first tile, or a canvas at time 0. Videos have none until converted. */
 function drawStill(id: string) {
   const found = state.widgets.find((w) => w.id === id);
@@ -622,7 +627,7 @@ function setKeyboard(connection: KeyboardLink) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setKeyboard: typeof setKeyboard; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles };
+    glassdeckMock?: { setKeyboard: typeof setKeyboard; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported };
   }
 }
 
@@ -642,5 +647,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setKeyboard, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles };
+  window.glassdeckMock = { setKeyboard, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported };
 }

@@ -1,7 +1,7 @@
 //! A package is a `.deck` to share or a `.board` for the keyboard (see `format`). Both are one ZIP
-//! file of stored entries, each aligned to 4 KB and read in place, never extracted.
-//! `manifest.json` says what the package is; scripts and resources are found by name. Packages are
-//! replaced whole.
+//! file of stored entries, each aligned to 4 KB and read in place. Its first is the manifest, which says
+//! what the package is: `deck.json` in a `.deck`, `manifest.json` in a `.board`. Scripts and resources
+//! are found by name. Packages are replaced whole.
 
 mod canvas;
 mod folder;
@@ -19,20 +19,21 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 
 pub use canvas::{
-    ArmCode, CANVAS_API, Canvas, CanvasCode, CanvasFiles, CanvasScripts, CanvasSource, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat, canvas_sources,
-    source_digest,
+    ArmCode, CANVAS_API, Canvas, CanvasCode, CanvasFiles, CanvasSource, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat,
 };
-pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, SourceCanvas, WEB_ROOT};
-pub use folder::{DECK_SOURCE, DeckSource, folder_resources, is_blank_script, pack_folder, read_script};
+pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFrom, SourceCanvas, WEB_ROOT};
+pub use folder::{DECK_API, DECK_SOURCE, DeckSource, Preview, folder_resources, is_blank_script, new_deck_json, pack_folder, read_script};
+use folder::PREVIEWS;
 pub use murrine::{MURRINE_VERSION, MurrineCode, MurrineFunction};
 pub use manifest::{
-    Content, FrameRate, Kind, Manifest, Origin, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
+    Content, FrameRate, Kind, Manifest, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
     WidgetSize, check,
 };
 pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, literal_resources, resource_definitions, resource_key};
 pub use zip::{ALIGNMENT, Entry, check_name};
 
-pub const MANIFEST: &str = "manifest.json";
+use format::BoardManifest;
+
 pub const KEYBOARD_SCRIPT: &str = "keyboard.luau";
 pub const HOST_SCRIPT: &str = "host.luau";
 /// What the user can set, declared in Luau; only the host runs it, so it never reaches the keyboard.
@@ -89,6 +90,7 @@ pub type Board = Package<BoardFormat>;
 pub struct Package<F: Format> {
     source: Source,
     manifest: Manifest<F::Canvas>,
+    about: F::About,
     id: QualifiedId,
     entries: HashMap<String, Entry>,
 }
@@ -127,19 +129,15 @@ impl<F: Format> Package<F> {
     }
 
     fn from_parts(source: Source, entries: HashMap<String, Entry>) -> Result<Self> {
-        let raw = entries.get(MANIFEST).copied().with_context(|| format!("{} has no {MANIFEST}", source.describe()))?;
-        ensure!(raw.len <= MAX_MANIFEST_LEN, "{MANIFEST} is too large");
+        let name = F::MANIFEST;
+        let raw = entries.get(name).copied().with_context(|| format!("{} isn't a .{}, as it has no {name}", source.describe(), F::EXTENSION))?;
+        ensure!(raw.len <= MAX_MANIFEST_LEN, "{name} is too large");
         let mut text = vec![0; raw.len as usize];
         read_exact_at(&source, raw.offset, &mut text).with_context(|| format!("reading {}", source.describe()))?;
-        let parsing = || format!("parsing {MANIFEST} in {}", source.describe());
-        // First, so a package of another format or version says so.
-        let manifest: serde_json::Value = serde_json::from_slice(&text).with_context(parsing)?;
-        let format = manifest.get("format").unwrap_or(&serde_json::Value::Null);
-        ensure!(format == F::TAG, "{} has the format {format}, not \"{}\"", source.describe(), F::TAG);
-        let manifest: Manifest<F::Canvas> = serde_json::from_value(manifest).with_context(parsing)?;
+        let (manifest, about) = F::parse(&text).with_context(|| format!("parsing {name} in {}", source.describe()))?;
         format::check_entries::<F>(&manifest, entries.keys().map(String::as_str)).with_context(|| format!("checking {}", source.describe()))?;
         let id = manifest.qualified_id();
-        Ok(Self { source, manifest, id, entries })
+        Ok(Self { source, manifest, about, id, entries })
     }
 
     /// `None` for a built-in package.
@@ -152,6 +150,11 @@ impl<F: Format> Package<F> {
 
     pub fn manifest(&self) -> &Manifest<F::Canvas> {
         &self.manifest
+    }
+
+    /// What only this format's manifest says.
+    pub fn about(&self) -> &F::About {
+        &self.about
     }
 
     pub fn id(&self) -> &QualifiedId {
@@ -225,6 +228,17 @@ impl Deck {
         self.text(HOST_SCRIPT)
     }
 
+    /// A digest of the whole `.deck`, so its board can say which one it was made from.
+    pub fn digest(&self) -> Result<String> {
+        let mut at = 0;
+        let digest = fnv(|buf| {
+            let n = self.source.read_at(at, buf)?;
+            at += n as u64;
+            Ok(n)
+        });
+        Ok(format!("{:016x}", digest.with_context(|| format!("reading {}", self.source.describe()))?))
+    }
+
     /// Whether the host runs part of this package: it has options or a host half.
     pub fn runs_on_host(&self) -> bool {
         self.entries.contains_key(OPTIONS_SCRIPT) || self.entries.contains_key(HOST_SCRIPT)
@@ -248,9 +262,9 @@ impl Deck {
             .filter(|name| needed.contains(name) || format::may_hold::<BoardFormat>(&kind, name))
             .collect();
         names.sort();
-        let Manifest { id, title, version, origin, .. } = self.manifest.clone();
-        let manifest = Manifest { format: Board::FORMAT.into(), id, title, version, origin, preview: None, kind };
-        let mut writer = PackageWriter::create(out, manifest)?;
+        let Manifest { id, title, version, .. } = self.manifest.clone();
+        let manifest = BoardManifest { format: Board::FORMAT.into(), deck: self.digest()?, manifest: Manifest { id, title, version, kind } };
+        let mut writer = PackageWriter::<BoardFormat>::create(out, &serde_json::to_vec_pretty(&manifest)?)?;
         for name in names {
             writer.add_entry(name, self, self.entries[name]).with_context(|| format!("copying {name}"))?;
         }
@@ -258,6 +272,12 @@ impl Deck {
             code.write(&mut writer)?;
         }
         writer.finish()
+    }
+}
+
+impl Board {
+    pub fn was_made_from(&self, deck: &Deck) -> Result<bool> {
+        Ok(self.about.0 == deck.digest()?)
     }
 }
 
@@ -270,25 +290,30 @@ pub struct PackageWriter<F: Format> {
 }
 
 impl<F: Format> PackageWriter<F> {
-    pub fn create(path: &Path, manifest: Manifest<F::Canvas>) -> Result<Self> {
-        ensure!(manifest.format == F::TAG, "the manifest's format is {:?}, not {:?}", manifest.format, F::TAG);
+    /// `manifest` is kept as it is, once it parses.
+    pub fn create(path: &Path, manifest: &[u8]) -> Result<Self> {
+        let text = manifest;
+        let (manifest, _) = F::parse(text).with_context(|| format!("parsing {} for {}", F::MANIFEST, path.display()))?;
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
         }
         let staging = staging_path(path)?;
         let file = File::create(&staging).with_context(|| format!("creating {}", staging.display()))?;
         let mut zip = zip::ZipWriter::new(file);
-        zip.add(MANIFEST, &mut serde_json::to_vec_pretty(&manifest)?.as_slice())?;
+        zip.add(F::MANIFEST, &mut &text[..])?;
         Ok(Self { path: path.to_path_buf(), staging, manifest, zip })
     }
 
     pub fn add_bytes(&mut self, name: &str, data: &[u8]) -> Result<()> {
-        ensure!(name != MANIFEST, "{MANIFEST} is written from the manifest");
         self.zip.add(name, &mut &data[..])
     }
 
+    pub fn add_preview(&mut self, preview: &Preview) -> Result<()> {
+        let (name, bytes) = preview.entry();
+        self.add_bytes(name, bytes)
+    }
+
     pub fn add_file(&mut self, name: &str, source: &Path) -> Result<()> {
-        ensure!(name != MANIFEST, "{MANIFEST} is written from the manifest");
         let mut file = File::open(source).with_context(|| format!("opening {}", source.display()))?;
         self.zip.add(name, &mut file).with_context(|| format!("adding {}", source.display()))
     }
@@ -307,23 +332,20 @@ impl<F: Format> PackageWriter<F> {
     }
 }
 
-/// A preview entry name that keeps its image extension.
-pub fn preview_name(source: &Path) -> String {
-    match source.extension().and_then(|e| e.to_str()) {
-        Some(ext) => format!("preview.{}", ext.to_ascii_lowercase()),
-        None => "preview".to_owned(),
-    }
-}
-
 /// A digest of a file's bytes (FNV-1a, 64-bit), so host and keyboard can tell whether they hold the same copy.
 pub fn file_digest(path: &Path) -> Result<u64> {
+    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    fnv(|buf| file.read(buf)).with_context(|| format!("reading {}", path.display()))
+}
+
+/// FNV-1a, 64-bit, of everything `read` gives.
+fn fnv(mut read: impl FnMut(&mut [u8]) -> std::io::Result<usize>) -> std::io::Result<u64> {
     const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut hash = FNV_OFFSET;
     let mut buf = vec![0u8; 1 << 20];
     loop {
-        let n = file.read(&mut buf).with_context(|| format!("reading {}", path.display()))?;
+        let n = read(&mut buf)?;
         if n == 0 {
             return Ok(hash);
         }
@@ -408,16 +430,18 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn manifest<F: Format>(id: &str, kind: Kind<F::Canvas>) -> Manifest<F::Canvas> {
-        Manifest {
-            format: F::TAG.into(),
-            id: PackageId::parse(id).unwrap(),
-            title: "Test".into(),
-            version: Version::parse("1.0.0").unwrap(),
-            origin: Origin::WallpaperEngine { workshop_id: "1".into() },
-            preview: None,
-            kind,
-        }
+    pub(crate) fn manifest<C>(id: &str, kind: Kind<C>) -> Manifest<C> {
+        Manifest { id: PackageId::parse(id).unwrap(), title: "Test".into(), version: Version::parse("1.0.0").unwrap(), kind }
+    }
+
+    fn deck_json(manifest: &Manifest<SourceCanvas>) -> Vec<u8> {
+        let kind = serde_json::to_value(&manifest.kind).unwrap();
+        let details = Some(kind["details"].clone());
+        serde_json::to_vec(&new_deck_json(&manifest.id, &manifest.title, &manifest.version, manifest.kind.package_type(), details)).unwrap()
+    }
+
+    pub(crate) fn board_json(manifest: Manifest<Canvas>) -> Vec<u8> {
+        serde_json::to_vec(&BoardManifest { format: Board::FORMAT.into(), deck: "test".into(), manifest }).unwrap()
     }
 
     fn video_manifest() -> Manifest<SourceCanvas> {
@@ -425,7 +449,7 @@ pub(crate) mod tests {
             file: "video.mp4".into(),
             format: VideoFormat { codec: Codec::Hevc, width: 1920, height: 1080, frame_rate: SIXTY },
         };
-        Manifest { preview: Some("preview.jpg".into()), ..manifest::<DeckFormat>("com.wallpaperengine.1184945377", Kind::Background(video)) }
+        manifest("com.wallpaperengine.1184945377", Kind::Background(video))
     }
 
     fn web_manifest() -> Manifest<SourceCanvas> {
@@ -433,7 +457,7 @@ pub(crate) mod tests {
             entry: "web/index.html".into(),
             properties: json!({ "speed": { "type": "slider", "value": 3 } }).as_object().unwrap().clone(),
         };
-        manifest::<DeckFormat>("com.wallpaperengine.1129194457", Kind::Background(web))
+        manifest("com.wallpaperengine.1129194457", Kind::Background(web))
     }
 
     #[test]
@@ -441,13 +465,13 @@ pub(crate) mod tests {
         let scratch = Scratch::new("round-trip");
         let path = scratch.0.join("late.deck");
         let video: Vec<u8> = (0..10_000u32).map(|i| i as u8).collect();
-        let mut w = PackageWriter::<DeckFormat>::create(&path, video_manifest()).unwrap();
+        let mut w = PackageWriter::<DeckFormat>::create(&path, &deck_json(&video_manifest())).unwrap();
         w.add_bytes("preview.jpg", b"jpeg").unwrap();
         w.add_bytes("video.mp4", &video).unwrap();
         let package = w.finish().unwrap();
 
         assert_eq!(package.manifest(), &video_manifest());
-        for name in [MANIFEST, "preview.jpg", "video.mp4"] {
+        for name in [DECK_SOURCE, "preview.jpg", "video.mp4"] {
             assert_eq!(package.entry(name).unwrap().offset % ALIGNMENT, 0, "{name}");
         }
         assert_eq!(package.bytes("video.mp4").unwrap(), video);
@@ -461,7 +485,7 @@ pub(crate) mod tests {
     fn range_reads_stop_at_the_entry_end() {
         let scratch = Scratch::new("range");
         let path = scratch.0.join("web.deck");
-        let mut w = PackageWriter::<DeckFormat>::create(&path, web_manifest()).unwrap();
+        let mut w = PackageWriter::<DeckFormat>::create(&path, &deck_json(&web_manifest())).unwrap();
         w.add_bytes("web/index.html", b"<html>hello</html>").unwrap();
         w.add_bytes("web/next.txt", b"NEXT").unwrap();
         let package = w.finish().unwrap();
@@ -480,7 +504,7 @@ pub(crate) mod tests {
     fn a_package_missing_what_its_type_needs_is_refused_before_replacing() {
         let scratch = Scratch::new("missing");
         let path = scratch.0.join("late.deck");
-        let w = PackageWriter::<DeckFormat>::create(&path, video_manifest()).unwrap();
+        let w = PackageWriter::<DeckFormat>::create(&path, &deck_json(&video_manifest())).unwrap();
         assert!(w.finish().is_err());
         assert!(!path.exists());
     }
@@ -489,7 +513,7 @@ pub(crate) mod tests {
     fn a_deflated_entry_is_refused_by_name() {
         let scratch = Scratch::new("deflated");
         let path = scratch.0.join("web.deck");
-        let mut w = PackageWriter::<DeckFormat>::create(&path, web_manifest()).unwrap();
+        let mut w = PackageWriter::<DeckFormat>::create(&path, &deck_json(&web_manifest())).unwrap();
         w.add_bytes("web/index.html", b"<html></html>").unwrap();
         w.finish().unwrap();
 
@@ -523,12 +547,12 @@ pub(crate) mod tests {
     }
 
     fn glow() -> Manifest<SourceCanvas> {
-        manifest::<DeckFormat>("local.user.glow", Kind::Background(Content::Canvas(SourceCanvas {})))
+        manifest("local.user.glow", Kind::Background(Content::Canvas(SourceCanvas {})))
     }
 
     /// A canvas deck with its source, plus `extra`.
     fn canvas_deck(scratch: &Scratch, extra: &[&str]) -> Result<Deck> {
-        let mut writer = PackageWriter::<DeckFormat>::create(&scratch.0.join("glow.deck"), glow())?;
+        let mut writer = PackageWriter::<DeckFormat>::create(&scratch.0.join("glow.deck"), &deck_json(&glow()))?;
         writer.add_bytes(CANVAS_SOURCE, b"slang")?;
         for name in extra {
             writer.add_bytes(name, b"extra")?;
@@ -554,7 +578,7 @@ pub(crate) mod tests {
             // Not even one that another program wrote.
             let path = scratch.0.join("made-elsewhere.deck");
             let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
-            zip.add(MANIFEST, &mut serde_json::to_vec(&glow()).unwrap().as_slice()).unwrap();
+            zip.add(DECK_SOURCE, &mut deck_json(&glow()).as_slice()).unwrap();
             zip.add(CANVAS_SOURCE, &mut &b"slang"[..]).unwrap();
             zip.add(name, &mut &b"code"[..]).unwrap();
             drop(zip.finish().unwrap());
@@ -578,7 +602,7 @@ pub(crate) mod tests {
         names.sort();
         assert_eq!(
             names,
-            [BRIDGE_SCRIPT, KEYBOARD_SCRIPT, MANIFEST, "murrine/0.frag.bin", "murrine/0.json", "murrine/0.vert.bin", "murrine/info.json", SHADER]
+            [BRIDGE_SCRIPT, KEYBOARD_SCRIPT, BoardFormat::MANIFEST, "murrine/0.frag.bin", "murrine/0.json", "murrine/0.vert.bin", "murrine/info.json", SHADER]
         );
         let files = CanvasFiles::read(&board).unwrap();
         assert_eq!((files.fragment.as_str(), files.script.as_deref()), ("gl", Some("extra")));
@@ -597,9 +621,9 @@ pub(crate) mod tests {
         fs::copy(deck.path().unwrap(), &as_board).unwrap();
         fs::copy(board.path().unwrap(), &as_deck).unwrap();
         let error = Board::open(&as_board).err().unwrap().to_string();
-        assert!(error.contains(r#"the format "deck 5", not "board 1""#), "{error}");
+        assert!(error.contains("isn't a .board, as it has no manifest.json"), "{error}");
         let error = Deck::open(&as_deck).err().unwrap().to_string();
-        assert!(error.contains(r#"the format "board 1", not "deck 5""#), "{error}");
+        assert!(error.contains("isn't a .deck, as it has no deck.json"), "{error}");
     }
 
     #[test]
@@ -607,8 +631,8 @@ pub(crate) mod tests {
         let scratch = Scratch::new("web-folder");
         let deck = |entry: &str, extra: &str| {
             let web = Content::Web { entry: entry.into(), properties: Default::default() };
-            let manifest = manifest::<DeckFormat>("local.converted.page", Kind::Background(web));
-            let mut writer = PackageWriter::<DeckFormat>::create(&scratch.0.join("page.deck"), manifest)?;
+            let manifest = manifest("local.converted.page", Kind::Background(web));
+            let mut writer = PackageWriter::<DeckFormat>::create(&scratch.0.join("page.deck"), &deck_json(&manifest))?;
             writer.add_bytes(entry, b"<html>")?;
             writer.add_bytes(extra, b"extra")?;
             writer.finish()

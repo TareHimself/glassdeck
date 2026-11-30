@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::{Board, Content, KEYBOARD_SCRIPT, Kind, MurrineCode, Origin, PackageWriter, SHADER, pass_shader};
+use crate::{Board, Content, KEYBOARD_SCRIPT, Kind, MurrineCode, PackageWriter, SHADER, pass_shader};
 use crate::format::BoardFormat;
 
 /// The `glassdeck` Slang API version this build runs.
@@ -159,7 +159,6 @@ impl CanvasCode {
 /// What the keyboard needs to run a canvas.
 #[derive(Clone)]
 pub struct CanvasFiles {
-    pub origin: Origin,
     pub canvas: Canvas,
     pub fragment: String,
     /// Each pass's fragment shader, in `canvas.passes` order
@@ -178,7 +177,6 @@ impl CanvasFiles {
             .map(|n| package.text(&pass_shader(n))?.with_context(|| format!("{} has no {}", manifest.id, pass_shader(n))))
             .collect::<Result<_>>()?;
         Ok(Self {
-            origin: manifest.origin.clone(),
             canvas: canvas.clone(),
             fragment,
             passes,
@@ -186,34 +184,6 @@ impl CanvasFiles {
             messages: package.bridge_script()?,
         })
     }
-}
-
-/// A digest of the files a package was packed from, so a packed copy can be checked against its
-/// sources without the tools that packed it. Line endings are ignored, since checkouts differ.
-pub fn source_digest<'a>(files: impl IntoIterator<Item = &'a str>) -> String {
-    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    let mut hash = FNV_OFFSET;
-    for file in files {
-        for byte in file.replace("\r\n", "\n").bytes().chain([0]) {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
-        }
-    }
-    format!("{hash:016x}")
-}
-
-/// What a packed canvas depends on: its `deck.json`, the glassdeck API module, its shader and its scripts.
-pub fn canvas_sources(deck: &str, api: &str, shader: &str, scripts: CanvasScripts) -> String {
-    source_digest([deck, api, shader, scripts.keyboard.unwrap_or(""), scripts.options.unwrap_or(""), scripts.host.unwrap_or(""), scripts.messages.unwrap_or("")])
-}
-
-/// A canvas folder's optional scripts.
-#[derive(Clone, Copy, Default)]
-pub struct CanvasScripts<'a> {
-    pub keyboard: Option<&'a str>,
-    pub options: Option<&'a str>,
-    pub host: Option<&'a str>,
-    pub messages: Option<&'a str>,
 }
 
 #[cfg(test)]
@@ -240,13 +210,6 @@ mod tests {
         assert!(json.contains(r#""kind":{"type":"float","components":3}"#), "{json}");
         assert_eq!(serde_json::from_str::<Canvas>(&json).unwrap(), canvas());
         canvas().validate().unwrap();
-    }
-
-    #[test]
-    fn the_digest_ignores_line_endings_but_not_content_or_order() {
-        assert_eq!(source_digest(["a\r\nb", "c"]), source_digest(["a\nb", "c"]));
-        assert_ne!(source_digest(["a", "b"]), source_digest(["b", "a"]));
-        assert_ne!(source_digest(["ab"]), source_digest(["a", "b"]));
     }
 
     #[test]

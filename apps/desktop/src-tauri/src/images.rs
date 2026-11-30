@@ -6,14 +6,13 @@ use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
-use glassdeck_package::{Content, Deck, Kind, Manifest, Origin, PackageId, PackageWriter, Version};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::backgrounds::{BackgroundKind, BackgroundSummary, background_summary, typed_background};
-use crate::library::{LibraryError, io, read_deck_json};
+use crate::library::{LibraryError, io};
 
 pub const IMAGE_RECORD: &str = "image.json";
 pub const IMAGE_FILE: &str = "image.jpg";
@@ -114,28 +113,6 @@ pub fn replace(root: &Path, id: &str, source: &Path) -> Result<ImageBackground, 
     let folder = typed_background(root, id, BackgroundKind::Image)?;
     write(&folder, &prepare(source)?)?;
     read_image(root, id)
-}
-
-/// Packs the picture into a `.deck` at `out`.
-pub fn export(folder: &Path, out: &Path) -> Result<Deck, LibraryError> {
-    let deck = read_deck_json(folder)?;
-    let text = |key: &str| deck.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_owned();
-    let id = PackageId::parse(&text("id")).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
-    let version = Version::parse(&text("version")).map_err(|e| LibraryError::InvalidVersion { reason: e.to_string() })?;
-    let record = read_record(folder)?;
-    let manifest = Manifest {
-        format: Deck::FORMAT.into(),
-        id,
-        title: text("title"),
-        version,
-        origin: Origin::Converted { from: record.from },
-        preview: None,
-        kind: Kind::Background(Content::Image { file: IMAGE_FILE.into() }),
-    };
-    let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
-    let mut writer = PackageWriter::create(out, manifest).map_err(failed)?;
-    writer.add_file(IMAGE_FILE, &folder.join(IMAGE_FILE)).map_err(failed)?;
-    writer.finish().map_err(failed)
 }
 
 #[cfg(test)]

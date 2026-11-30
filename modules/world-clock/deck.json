@@ -1,5 +1,7 @@
 {
   "$schema": "../../crates/glassdeck-package/schemas/deck.schema.json",
+  "format": "deck 5",
+  "api": 1,
   "id": "local.user.world-clock",
   "title": "World clock",
   "version": "1.0.0",

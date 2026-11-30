@@ -15,6 +15,7 @@ import { useGlassdeckd } from "../glassdeckd";
 import { describeLibraryError, useBuiltInBackground } from "../library";
 import { matchesQuery } from "../search";
 import { KIND_NAMES } from "./backgroundKinds";
+import { ExportDialog } from "./ExportDialog";
 import { NewBackgroundDialog } from "./NewBackgroundDialog";
 import styles from "./Backgrounds.module.css";
 
@@ -84,6 +85,7 @@ export function Backgrounds() {
   const { library, reload } = useBackgrounds();
   const [problem, setProblem] = useState<LibraryError | null>(null);
   const [creating, setCreating] = useState<Creating>({ state: "closed" });
+  const [exporting, setExporting] = useState<string | null>(null);
   const drag = useFileDrop((file) => setCreating({ state: "open", file, opened: Date.now() }));
   const { shown, search } = useShown(library.state === "ready" ? library.backgrounds : []);
   const openNew = () => setCreating({ state: "open", file: undefined, opened: Date.now() });
@@ -97,7 +99,7 @@ export function Backgrounds() {
   const actions: CardActions = {
     duplicate: (id) => void run(commands.duplicatePackage(id)),
     rename: (id, title) => void run(commands.renamePackage(id, title)),
-    export: (id) => void run(commands.exportPackage(id)),
+    export: setExporting,
     reveal: (id) => void run(commands.revealPackage(id)),
     remove: (id) => void run(commands.deletePackage(id)),
   };
@@ -133,6 +135,7 @@ export function Backgrounds() {
           New background
         </button>
       </div>
+      {exporting && <ExportDialog id={exporting} onClose={() => setExporting(null)} />}
       {creating.state === "open" && <NewBackgroundDialog key={creating.opened} file={creating.file} onClose={() => setCreating({ state: "closed" })} />}
       <DropOverlay drag={drag} />
     </div>

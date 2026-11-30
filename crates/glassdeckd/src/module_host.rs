@@ -402,11 +402,11 @@ mod tests {
         let widget = |&(id, script): &(&str, &str)| {
             let source = folder.join(id);
             fs::create_dir_all(&source).unwrap();
-            let deck = format!(r#"{{ "id": "local.user.{id}", "title": "Test", "version": "1.0.0", "type": "widget", "details": {{ "size": {{ "w": 64, "h": 32 }} }} }}"#);
+            let deck = format!(r#"{{ "format": "deck 5", "api": 1, "id": "local.user.{id}", "title": "Test", "version": "1.0.0", "type": "widget", "details": {{ "size": {{ "w": 64, "h": 32 }} }} }}"#);
             fs::write(source.join("deck.json"), deck).unwrap();
             fs::write(source.join("keyboard.luau"), "script.on_draw(function(ui) end)").unwrap();
             fs::write(source.join("host.luau"), script).unwrap();
-            let package = glassdeck_package::pack_folder(&source, &packages.join(format!("widget.local.user.{id}.deck"))).unwrap();
+            let package = glassdeck_package::pack_folder(&source, &packages.join(format!("widget.local.user.{id}.deck")), None).unwrap();
             let placement = glassdeck_luau::placement::Placement { x: 0, y: 0, w: 64, h: 32 };
             (placement, theme::Entry { package: package.id().clone(), options: Chosen::default() })
         };

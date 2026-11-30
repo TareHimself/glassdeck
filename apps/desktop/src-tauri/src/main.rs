@@ -24,7 +24,7 @@ use videos::{Conversions, VideoBackground, VideoCut, VideoFacts, VideoUpdate};
 use glassdeck_api::{PushedPackage, Status, Streams, Theme, ThemeApplied, ThemePush};
 use glassdeck_slang::compile::{Compilers, MurrineBuild, build_board};
 use glassdeck_slang::types::{MessageTypes, message_problems};
-use glassdeck_package::{Board, Deck, PackageType};
+use glassdeck_package::{Board, Deck, PackageType, Preview as DeckPreview};
 use glassdeckd::{Glassdeckd, GlassdeckdError, GlassdeckdUpdate};
 use library::{Dims, LibraryError, NewWidget, SourceFile, SourceEdit, WidgetSource, WidgetSummary};
 use options::OptionsPanel;
@@ -243,7 +243,7 @@ async fn apply_theme(glassdeckd: State<'_, Glassdeckd>, theme: Theme) -> Result<
         let mut gl_only = None;
         for id in used {
             let (qualified, _) = library::package_folder(root, &id)?;
-            let deck = export(root, &id, &outbox.join(Deck::file_name(&qualified)), &native)?;
+            let deck = export(root, &id, &outbox.join(Deck::file_name(&qualified)), &native, None)?;
             let board = outbox.join(Board::file_name(&qualified));
             let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
             if let MurrineBuild::Failed(reason) = build_board(&deck, &board, || Compilers::load(&native)).map_err(failed)?.murrine {
@@ -261,11 +261,11 @@ async fn apply_theme(glassdeckd: State<'_, Glassdeckd>, theme: Theme) -> Result<
 }
 
 /// Packs the widget or background into a `.deck` at `out`.
-fn export(root: &Path, id: &str, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
+fn export(root: &Path, id: &str, out: &Path, native: &Path, preview: Option<&DeckPreview>) -> Result<Deck, LibraryError> {
     let (qualified, _) = library::package_folder(root, id)?;
     match qualified.package_type() {
-        PackageType::Widget => library::export_widget(root, id, out),
-        PackageType::Background => backgrounds::export_background(root, id, out, native),
+        PackageType::Widget => library::export_widget(root, id, out, preview),
+        PackageType::Background => backgrounds::export_background(root, id, out, native, preview),
     }
 }
 
@@ -781,11 +781,13 @@ fn stop_preview(preview: State<'_, Preview>) {
 }
 
 /// Asks where to save, then packs the widget or background there. `None` when the dialog is cancelled.
+/// `preview`: the stamp of the still to include, as it was shown.
 #[tauri::command]
 #[specta::specta]
-async fn export_package(app: AppHandle, id: String) -> Result<Option<String>, LibraryError> {
+async fn export_package(app: AppHandle, id: String, preview: Option<u64>) -> Result<Option<String>, LibraryError> {
     in_library(move |root| {
-        let (qualified, _) = library::package_folder(root, &id)?;
+        let (qualified, folder) = library::package_folder(root, &id)?;
+        let preview = preview.map(|stamp| stills::shown(&folder, stamp)).transpose().map_err(|e| LibraryError::Io { reason: format!("{e:#}") })?;
         let picked = app
             .dialog()
             .file()
@@ -795,7 +797,7 @@ async fn export_package(app: AppHandle, id: String) -> Result<Option<String>, Li
         let Some(out) = picked.and_then(|p| p.into_path().ok()) else {
             return Ok(None);
         };
-        export(root, &id, &out, &native_libraries()?)?;
+        export(root, &id, &out, &native_libraries()?, preview.as_ref())?;
         Ok(Some(out.display().to_string()))
     })
     .await

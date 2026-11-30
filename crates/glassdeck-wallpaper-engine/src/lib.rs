@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use glassdeck_convert::{Details, EncodeSettings};
-use glassdeck_package::{Origin, Deck, PackageId, PackageType, QualifiedId};
+use glassdeck_package::{Deck, PackageId, PackageType, QualifiedId};
 use serde_json::{Map, Value};
 
 pub use library::{Item, find, subscribed};
@@ -42,8 +42,7 @@ pub fn convert(item: &Item, project: &Project, out: &Path, settings: EncodeSetti
     let details = Details {
         id: package_id(item)?,
         title: project.title.clone(),
-        origin: Origin::WallpaperEngine { workshop_id: item.id.clone() },
-        preview: project.preview.as_ref().map(|name| item.dir.join(name)),
+        preview: project.preview.as_ref().map(|name| item.dir.join(name)).filter(|path| path.is_file()).map(|path| glassdeck_convert::preview_image(&path)).transpose()?,
     };
     match &project.kind {
         Kind::Video { file } => glassdeck_convert::video(&item.dir.join(file), out, details, settings),

@@ -1,12 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Glassdeck package source (deck.json)",
-  "description": "The hand-written part of a package's manifest; glassdeck pack fills in the rest",
+  "title": "Glassdeck package (deck.json)",
+  "description": "What a package says about itself, in its source folder and its .deck",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "title", "version", "type"],
+  "required": ["format", "api", "id", "title", "version", "type", "details"],
   "properties": {
     "$schema": { "type": "string" },
+    "format": { "description": "The package format", "const": "deck 5" },
+    "api": { "description": "The canvas, widget and script API it's made for", "const": 1 },
     "id": {
       "description": "{tld}.{entity}.{name} in lowercase, like local.user.clock. Unique within its type; Glassdeck keys packages by {type}.{id}",
       "type": "string",
@@ -14,14 +16,55 @@
     },
     "title": { "description": "Shown to people", "type": "string" },
     "version": { "description": "The package's own version, major.minor.patch", "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
-    "type": { "description": "background (with canvas.slang) or widget", "enum": ["background", "widget"] },
-    "details": { "$ref": "#/$defs/widget", "description": "A widget's sizes; a canvas has none, packing works them out" },
+    "author": { "description": "Who made it", "type": "string" },
+    "description": { "description": "What it does", "type": "string" },
+    "license": { "description": "Its licence's name, like MIT. A LICENSE file can have the full text", "type": "string" },
+    "type": { "enum": ["background", "widget"] },
+    "details": { "description": "A widget's sizes, or a background's content", "type": "object" },
     "preview_at": { "description": "Seconds into a canvas at which its still is drawn; 0 when left out", "type": "number", "minimum": 0 }
   },
   "if": { "properties": { "type": { "const": "widget" } } },
-  "then": { "required": ["details"] },
-  "else": { "not": { "required": ["details"] } },
+  "then": { "properties": { "details": { "$ref": "#/$defs/widget" } } },
+  "else": { "properties": { "details": { "$ref": "#/$defs/background" } } },
   "$defs": {
+    "background": {
+      "type": "object",
+      "required": ["content"],
+      "oneOf": [
+        { "additionalProperties": false, "properties": { "content": { "const": "canvas" } } },
+        {
+          "additionalProperties": false,
+          "required": ["file", "codec", "width", "height", "frame_rate"],
+          "properties": {
+            "content": { "const": "video" },
+            "file": { "type": "string" },
+            "codec": { "enum": ["h264", "hevc"] },
+            "width": { "const": 1920 },
+            "height": { "const": 1080 },
+            "frame_rate": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["numerator", "denominator"],
+              "properties": { "numerator": { "type": "integer" }, "denominator": { "type": "integer" } }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["file"],
+          "properties": { "content": { "const": "image" }, "file": { "description": "A JPEG at 1920x1080", "type": "string" } }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["entry", "properties"],
+          "properties": {
+            "content": { "const": "web" },
+            "entry": { "description": "The page to load, like web/index.html", "type": "string" },
+            "properties": { "description": "Wallpaper Engine's user properties, with their defaults", "type": "object" }
+          }
+        }
+      ]
+    },
     "widget": {
       "type": "object",
       "additionalProperties": false,

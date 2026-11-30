@@ -20,7 +20,7 @@ use glassdeck_capture::monitors::{self, MonitorQuery};
 use glassdeck_capture::record::{self, RecordOptions};
 use glassdeck_convert::{Details, EncodeSettings};
 use glassdeck_api::{KeyboardLink, Status, Streams};
-use glassdeck_package::{Deck, Origin, PackageId, PackageType, QualifiedId};
+use glassdeck_package::{Deck, PackageId, PackageType, QualifiedId};
 
 #[derive(Parser)]
 #[command(about = "Glassdeck: choose what the keyboard shows, and put files on it")]
@@ -62,13 +62,16 @@ enum Command {
         #[arg(long, conflicts_with = "value")]
         reset: bool,
     },
-    /// Pack a widget folder (deck.json, keyboard.luau, optional options.luau, host.luau and assets/), or a
-    /// canvas folder (deck.json, canvas.slang, optional scripts), into a .deck
+    /// Pack a source folder into a .deck: its deck.json, scripts, assets or canvas.slang, and LICENSE if
+    /// it has one. Its scripts and shader are checked first
     Pack {
         folder: PathBuf,
         /// Defaults to <folder>.deck
         #[arg(long)]
         out: Option<PathBuf>,
+        /// A picture to include, so people can see what it looks like. It's made smaller, without its hidden details
+        #[arg(long)]
+        preview: Option<PathBuf>,
         /// Canvases: pack again whenever a file in the folder changes
         #[arg(long)]
         watch: bool,
@@ -153,10 +156,11 @@ fn run(command: Command) -> Result<()> {
         },
         Command::Theme { file: None, .. } => theme::show_theme(),
         Command::Theme { file: Some(file), library } => theme::push_theme_file(&file, library.as_deref().unwrap_or(Path::new("."))),
-        Command::Pack { folder, out, watch } => {
+        Command::Pack { folder, out, preview, watch } => {
+            let preview = preview.as_deref().map(glassdeck_convert::preview_image).transpose()?;
             let out = out.unwrap_or_else(|| folder.with_extension(Deck::EXTENSION));
             let pack = || -> Result<()> {
-                let deck = board::pack(&folder, &out)?;
+                let deck = board::pack(&folder, &out, preview.as_ref())?;
                 println!("Packed {} into {}", deck.id(), out.display());
                 Ok(())
             };
@@ -240,7 +244,7 @@ fn convert(input: &Path, out: Option<PathBuf>, mbps: u32) -> Result<()> {
         Some(out) => out,
         None => PathBuf::from(Deck::file_name(&QualifiedId::new(PackageType::Background, &id))),
     };
-    let details = Details { id, title, origin: Origin::Converted { from: file_name(input)? }, preview: None };
+    let details = Details { id, title, preview: None };
     let is_html = input.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
     if input.is_dir() {
         if !input.join("index.html").is_file() {

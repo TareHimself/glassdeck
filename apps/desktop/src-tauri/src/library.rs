@@ -1,14 +1,19 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use glassdeck_package::{DECK_SOURCE, DeckSource, HOST_SCRIPT, read_script, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, Deck, PackageId, PackageType, QualifiedId, Version, check_name};
+use glassdeck_package::{
+    DECK_SOURCE, Deck, DeckSource, HOST_SCRIPT, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, PackageId, PackageType, Preview, QualifiedId, Version, new_deck_json, read_script,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use specta::Type;
 
 /// A widget's smallest side, when it may be any size.
 pub const SMALLEST_WIDGET: u32 = 8;
-pub(crate) const FIRST_VERSION: &str = "1.0.0";
+
+pub(crate) fn first_version() -> Version {
+    Version::parse("1.0.0").expect("it's a version")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct Dims {
@@ -160,15 +165,9 @@ pub(crate) fn luau_string(text: &str) -> String {
 /// The files a new widget starts with, by name: a `keyboard.luau` that draws its title, and an empty
 /// `options.luau` and `host.luau`, which mean no options and no host half until something is written there.
 fn starting_files(new: &ValidNewWidget) -> Vec<(&'static str, String)> {
-    let deck = json!({
-        "id": new.id.as_str(),
-        "title": new.title,
-        "version": FIRST_VERSION,
-        "type": "widget",
-        "details": details_of(new.sizing),
-    });
+    let deck = new_deck_json(&new.id, &new.title, &first_version(), PackageType::Widget, Some(details_of(new.sizing)));
     let mut files = vec![
-        (DECK_SOURCE, format!("{}\n", serde_json::to_string_pretty(&deck).expect("a JSON value serializes"))),
+        (DECK_SOURCE, deck_text(&deck)),
         (KEYBOARD_SCRIPT, keyboard_script(new)),
     ];
     files.push((OPTIONS_SCRIPT, String::new()));
@@ -282,8 +281,11 @@ pub(crate) fn read_deck_json(folder: &Path) -> Result<serde_json::Map<String, se
 
 pub(crate) fn write_deck_json(folder: &Path, deck: &serde_json::Map<String, serde_json::Value>) -> Result<(), LibraryError> {
     let path = folder.join(DECK_SOURCE);
-    let text = format!("{}\n", serde_json::to_string_pretty(deck).expect("a JSON map serializes"));
-    fs::write(&path, text).map_err(io(format!("writing {}", path.display())))
+    fs::write(&path, deck_text(deck)).map_err(io(format!("writing {}", path.display())))
+}
+
+pub(crate) fn deck_text(deck: &serde_json::Map<String, serde_json::Value>) -> String {
+    format!("{}\n", serde_json::to_string_pretty(deck).expect("a JSON map serializes"))
 }
 
 fn copy_folder(from: &Path, to: &Path) -> Result<(), LibraryError> {
@@ -343,19 +345,18 @@ pub fn delete_package(root: &Path, id: &str) -> Result<(), LibraryError> {
     trash::delete(&folder).map_err(|e| LibraryError::Io { reason: format!("moving {} to the Recycle Bin: {e}", folder.display()) })
 }
 
-pub fn export_widget(root: &Path, id: &str, out: &Path) -> Result<Deck, LibraryError> {
+pub fn export_widget(root: &Path, id: &str, out: &Path, preview: Option<&Preview>) -> Result<Deck, LibraryError> {
     let folder = widget_folder(root, id)?;
-    glassdeck_package::pack_folder(&folder, out).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
+    glassdeck_package::pack_folder(&folder, out, preview).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
 }
 
-/// Unpacks a widget `.deck` into a source folder: its entries as they are, and a `deck.json` from its manifest.
+/// Unpacks a widget `.deck` as a source folder.
 pub fn import_widget(root: &Path, deck: &Path) -> Result<WidgetSummary, LibraryError> {
     let not_a_widget = |reason: String| LibraryError::NotAWidget { reason };
     let package = Deck::open(deck).map_err(|e| not_a_widget(format!("{e:#}")))?;
-    let manifest = package.manifest();
-    let Kind::Widget(size) = &manifest.kind else {
-        return Err(not_a_widget(format!("{} is a background, not a widget", manifest.id)));
-    };
+    if package.manifest().widget().is_none() {
+        return Err(not_a_widget(format!("{} is a background, not a widget", package.manifest().id)));
+    }
     let folder = root.join(package.id().as_str());
     if folder.exists() {
         return Err(LibraryError::AlreadyExists { id: package.id().to_string() });
@@ -364,24 +365,8 @@ pub fn import_widget(root: &Path, deck: &Path) -> Result<WidgetSummary, LibraryE
     if staging.exists() {
         fs::remove_dir_all(&staging).map_err(io(format!("clearing {}", staging.display())))?;
     }
-    for name in package.entry_names().filter(|name| *name != MANIFEST) {
-        check_name(name).map_err(|e| not_a_widget(format!("{e:#}")))?;
-        let entry = package.entry(name).expect("a listed entry exists");
-        let bytes = package.read_entry(entry).map_err(|e| not_a_widget(format!("{e:#}")))?;
-        let path = staging.join(name);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(io(format!("creating {}", parent.display())))?;
-        }
-        fs::write(&path, bytes).map_err(io(format!("writing {}", path.display())))?;
-    }
-    let source = json!({
-        "id": manifest.id.as_str(),
-        "title": manifest.title,
-        "version": manifest.version.to_string(),
-        "type": "widget",
-        "details": size,
-    });
-    write_deck_json(&staging, source.as_object().expect("a JSON object"))?;
+    fs::create_dir_all(root).map_err(io(format!("creating {}", root.display())))?;
+    package.unpack(&staging).map_err(|e| not_a_widget(format!("{e:#}")))?;
     fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
     summarize(&folder)?.ok_or(LibraryError::NotFound { id: package.id().to_string() })
 }
@@ -511,7 +496,7 @@ mod tests {
         assert_eq!(made.id, "widget.local.user.weather");
         assert!(!made.has_options && !made.runs_on_host, "empty scripts are no options and no host half");
         assert_eq!(list_widgets(&root).unwrap().len(), 1);
-        glassdeck_package::pack_folder(&root.join("widget.local.user.weather"), &root.join("packed.deck")).expect("a new widget packs as it is");
+        glassdeck_package::pack_folder(&root.join("widget.local.user.weather"), &root.join("packed.deck"), None).expect("a new widget packs as it is");
         assert!(matches!(create_widget(&root, new(Sizing::Fixed { size: SIZE })), Err(LibraryError::AlreadyExists { .. })));
         fs::remove_dir_all(&root).unwrap();
     }
@@ -527,10 +512,24 @@ mod tests {
         assert!(list_widgets(&root).unwrap().iter().any(|w| w.title == "Sky" && w.id == "widget.local.user.weather-copy"));
         assert!(matches!(rename_package(&root, "widget.local.user.weather-copy", " "), Err(LibraryError::InvalidTitle { .. })));
         let deck = root.join("out.deck");
-        export_widget(&root, "widget.local.user.weather", &deck).unwrap();
+        let folder = root.join("widget.local.user.weather");
+        let mut source = read_deck_json(&folder).unwrap();
+        source.insert("author".into(), json!("Someone"));
+        source.insert("preview_at".into(), json!(1.5));
+        write_deck_json(&folder, &source).unwrap();
+        fs::write(folder.join("LICENSE"), "MIT License").unwrap();
+        let preview = Preview::Png(b"png".to_vec());
+        let exported = export_widget(&root, "widget.local.user.weather", &deck, Some(&preview)).unwrap();
+        assert_eq!(exported.bytes("preview.png").unwrap(), b"png");
         assert!(matches!(import_widget(&root, &deck), Err(LibraryError::AlreadyExists { .. })));
-        let imported = import_widget(&root.join("elsewhere"), &deck).unwrap();
+        let elsewhere = root.join("elsewhere");
+        let imported = import_widget(&elsewhere, &deck).unwrap();
         assert_eq!(imported.sizing, Sizing::Any { size: SIZE });
+        let copy = elsewhere.join("widget.local.user.weather");
+        for name in [DECK_SOURCE, KEYBOARD_SCRIPT, "LICENSE"] {
+            assert_eq!(fs::read(copy.join(name)).unwrap(), fs::read(folder.join(name)).unwrap(), "{name}");
+        }
+        assert_eq!(fs::read_dir(&copy).unwrap().count(), 3);
         assert!(matches!(widget_folder(&root, "widget.local.user.nope"), Err(LibraryError::NotFound { .. })));
         fs::remove_dir_all(&root).unwrap();
     }

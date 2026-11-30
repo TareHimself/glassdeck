@@ -10,7 +10,7 @@ use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result};
 use glassdeck_api::PushedPackage;
-use glassdeck_package::{Board, Deck, Manifest, QualifiedId, file_digest};
+use glassdeck_package::{Board, Deck, QualifiedId, file_digest};
 use serde::{Deserialize, Serialize};
 
 use crate::error::bad_request;
@@ -78,7 +78,7 @@ impl ActivePackages {
                 return Err(bad_request(format!("{} holds {holds}, not {id}", path.display())));
             }
         }
-        if made_from(deck.manifest()) != made_from(board.manifest()) {
+        if !board.was_made_from(&deck)? {
             return Err(bad_request(format!("{} wasn't made from {}", board_path.display(), deck_path.display())));
         }
         drop((deck, board));
@@ -123,11 +123,6 @@ impl ActivePackages {
     }
 }
 
-/// What a deck and the board made from it both say.
-fn made_from<C>(manifest: &Manifest<C>) -> (&glassdeck_package::Version, &glassdeck_package::Origin) {
-    (&manifest.version, &manifest.origin)
-}
-
 fn source_of(path: &Path) -> Result<Source> {
     let meta = fs::metadata(path).with_context(|| format!("reading {}", path.display()))?;
     let modified_ms = meta.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
@@ -152,11 +147,11 @@ mod tests {
     fn widget(folder: &Path, name: &str, script: &str) -> PushedPackage {
         let source = folder.join(name);
         fs::create_dir_all(&source).unwrap();
-        let deck = r#"{ "id": "local.user.clock", "title": "Clock", "version": "1.0.0", "type": "widget", "details": { "size": { "w": 64, "h": 32 } } }"#;
+        let deck = r#"{ "format": "deck 5", "api": 1, "id": "local.user.clock", "title": "Clock", "version": "1.0.0", "type": "widget", "details": { "size": { "w": 64, "h": 32 } } }"#;
         fs::write(source.join("deck.json"), deck).unwrap();
         fs::write(source.join("keyboard.luau"), script).unwrap();
         let (deck, board) = (folder.join(format!("{name}.deck")), folder.join(format!("{name}.board")));
-        glassdeck_package::pack_folder(&source, &deck).unwrap().write_board(&board, |_| unreachable!("it's a widget")).unwrap();
+        glassdeck_package::pack_folder(&source, &deck, None).unwrap().write_board(&board, |_| unreachable!("it's a widget")).unwrap();
         let path = |path: PathBuf| path.to_string_lossy().into_owned();
         PushedPackage { deck: path(deck), board: path(board) }
     }
@@ -172,8 +167,8 @@ mod tests {
 
         let refused = [
             (id, PushedPackage { deck: first.deck.clone(), board: second.board.clone() }, "wasn't made from"),
-            (id, PushedPackage { deck: first.board.clone(), board: first.board.clone() }, "the format"),
-            (id, PushedPackage { deck: first.deck.clone(), board: first.deck.clone() }, "the format"),
+            (id, PushedPackage { deck: first.board.clone(), board: first.board.clone() }, "isn't a .deck"),
+            (id, PushedPackage { deck: first.deck.clone(), board: first.deck.clone() }, "isn't a .board"),
             ("widget.local.user.other", first.clone(), "not widget.local.user.other"),
         ];
         for (id, pushed, why) in refused {

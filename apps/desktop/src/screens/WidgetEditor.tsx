@@ -11,6 +11,7 @@ import { Problem } from "../components/Problem";
 import { formatScripts } from "../formatting";
 import { SourcePanel, useDebugLog, useSaveShortcut, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
+import { ExportDialog } from "./ExportDialog";
 import { OptionControls, type Chosen } from "./OptionControls";
 import { ResourceGallery } from "./ResourceGallery";
 import styles from "./WidgetEditor.module.css";
@@ -92,6 +93,7 @@ export function WidgetEditor() {
   const runLog = useSavedRunErrors(log.add);
   const addLog = runLog.add;
   const [problem, setProblem] = useState<LibraryError | null>(null);
+  const [exporting, setExporting] = useState(false);
   const started = useRef(false);
 
   const runCheck = async () => {
@@ -210,8 +212,7 @@ export function WidgetEditor() {
 
   const pack = async () => {
     if (dirty && !(await save())) return;
-    const result = await commands.exportPackage(id);
-    if (result.status === "error") setProblem(result.error);
+    setExporting(true);
   };
 
   const choose = (path: string, value: Value) => {
@@ -251,6 +252,7 @@ export function WidgetEditor() {
       />
 
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
+      {exporting && <ExportDialog id={id} onClose={() => setExporting(false)} />}
 
       <div className={styles.columns}>
         <SourcePanel

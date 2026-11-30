@@ -8,8 +8,7 @@ use anyhow::{Context, Result, bail};
 use glassdeck_luau::options::{OptionsScript, Panel};
 use glassdeck_luau_check::{LuauChecker, LuauFile};
 use glassdeck_package::{
-    ArmCode, BRIDGE_SCRIPT, CANVAS_API, Canvas, CanvasScripts, CanvasSource, Content, Deck, DeckSource, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, Origin,
-    PackageType, PackageWriter, Pass, SourceCanvas, canvas_sources,
+    ArmCode, BRIDGE_SCRIPT, CANVAS_API, Canvas, CanvasSource, Content, Deck, DeckSource, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, Pass, Preview, pack_folder,
 };
 
 use crate::canvas::{CanvasShape, FRAGMENT_ENTRY};
@@ -42,10 +41,6 @@ pub struct CanvasSources<'a> {
 impl CanvasSources<'_> {
     fn source(&self) -> CanvasSource {
         CanvasSource { shader: self.shader.to_owned(), scripted: self.keyboard.is_some() }
-    }
-
-    fn scripts(&self) -> CanvasScripts<'_> {
-        CanvasScripts { keyboard: self.keyboard, options: self.options, host: self.host, messages: self.messages }
     }
 }
 
@@ -115,10 +110,10 @@ pub fn compile_murrine(slang: &Slang, shader: Source, scripted: bool) -> Result<
 }
 
 /// Its shader has to compile for ARM's driver. Whether it compiles for Murrine only matters in a `.board`.
-pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out: &Path) -> Result<Deck> {
-    let (deck, deck_text) = DeckSource::read(folder)?;
-    if deck.kind != PackageType::Background || deck.details.is_some() {
-        bail!("a canvas's deck.json says \"type\": \"background\" and no details; they come from {CANVAS_SOURCE}");
+pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out: &Path, preview: Option<&Preview>) -> Result<Deck> {
+    let manifest = DeckSource::read(folder)?.0.manifest()?;
+    if !matches!(manifest.kind, Kind::Background(Content::Canvas(_))) {
+        bail!("a canvas's deck.json says \"type\": \"background\" and \"details\": {{ \"content\": \"canvas\" }}");
     }
     let source_path = folder.join(CANVAS_SOURCE);
     let shader = fs::read_to_string(&source_path).with_context(|| format!("reading {}", source_path.display()))?;
@@ -143,16 +138,7 @@ pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out
         bail!("the canvas's scripts don't type-check:\n  {}", problems.join("\n  "));
     }
 
-    let from = folder.file_name().and_then(|n| n.to_str()).unwrap_or("canvas").to_owned();
-    let origin = Origin::Packed { from, sources: canvas_sources(&deck_text, API_MODULE, &shader, sources.scripts()) };
-    let mut writer = PackageWriter::create(out, deck.manifest(origin, Kind::Background(Content::Canvas(SourceCanvas {}))))?;
-    writer.add_bytes(CANVAS_SOURCE, shader.as_bytes())?;
-    for (entry, text) in [(KEYBOARD_SCRIPT, &keyboard), (OPTIONS_SCRIPT, &options), (HOST_SCRIPT, &host), (BRIDGE_SCRIPT, &messages)] {
-        if let Some(text) = text {
-            writer.add_bytes(entry, text.as_bytes())?;
-        }
-    }
-    writer.finish()
+    pack_folder(folder, out, preview)
 }
 
 fn read_optional(folder: &Path, name: &str) -> Result<Option<String>> {

@@ -236,6 +236,33 @@ pub fn transcode(src: &Path, dst: &Path, settings: EncodeSettings, cut: Cut, pro
     }
 }
 
+/// Copies `src`'s picture into the MP4 `dst` without encoding it again. Its sound, its other tracks and
+/// its details, such as where it was filmed, are left behind.
+pub fn copy_picture(src: &Path, dst: &Path) -> Result<()> {
+    unsafe {
+        let reader = open_reader(src, None)?;
+        let picture = reader.GetNativeMediaType(VIDEO, 0).context("the file has no video stream")?;
+        reader.SetCurrentMediaType(VIDEO, None, &picture)?;
+        let url = HSTRING::from(std::path::absolute(dst)?.as_os_str());
+        let writer = MFCreateSinkWriterFromURL(&url, None, None).context("creating the MP4")?;
+        let stream = writer.AddStream(&picture).context("an MP4 can't hold this video")?;
+        writer.SetInputMediaType(stream, &picture, None).context("this video can't be copied")?;
+        writer.BeginWriting()?;
+        loop {
+            let mut flags = 0;
+            let mut sample = None;
+            reader.ReadSample(VIDEO, 0, None, Some(&mut flags), None, Some(&mut sample))?;
+            if let Some(sample) = sample {
+                writer.WriteSample(stream, &sample)?;
+            }
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                break;
+            }
+        }
+        writer.Finalize().context("finishing the MP4")
+    }
+}
+
 /// The video processor MFT, cropping to `source` and scaling to `out`, in system memory.
 struct Scaler {
     transform: IMFTransform,
@@ -399,6 +426,30 @@ fn variant_u32(value: u32) -> VARIANT {
                 Anonymous: VARIANT_0_0_0 { ulVal: value },
             }),
         },
+    }
+}
+
+/// Each frame's time and encoded bytes, in the order they're stored.
+#[cfg(test)]
+pub(crate) fn picture_samples(path: &Path) -> Result<Vec<(i64, Vec<u8>)>> {
+    unsafe {
+        let reader = open_reader(path, None)?;
+        reader.SetCurrentMediaType(VIDEO, None, &reader.GetNativeMediaType(VIDEO, 0)?)?;
+        let mut samples = Vec::new();
+        loop {
+            let (mut flags, mut time, mut sample) = (0, 0, None);
+            reader.ReadSample(VIDEO, 0, None, Some(&mut flags), Some(&mut time), Some(&mut sample))?;
+            if let Some(sample) = sample {
+                let buffer = sample.ConvertToContiguousBuffer()?;
+                let (mut data, mut len) = (std::ptr::null_mut(), 0);
+                buffer.Lock(&mut data, None, Some(&mut len))?;
+                samples.push((time, std::slice::from_raw_parts(data, len as usize).to_vec()));
+                buffer.Unlock()?;
+            }
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                return Ok(samples);
+            }
+        }
     }
 }
 
