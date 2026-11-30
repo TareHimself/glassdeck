@@ -20,11 +20,38 @@ pub struct Sent {
     pub payload: Vec<u8>,
 }
 
+/// The most that can wait to go, which is outside Luau's memory limit. It's sent after each call.
+const MAX_WAITING_BYTES: usize = 8 * 1024 * 1024;
+
 /// What's waiting to go: events in order, and for each state only its latest value.
 #[derive(Default)]
 struct Outbox {
     events: VecDeque<Sent>,
     states: BTreeMap<u16, Vec<u8>>,
+    bytes: usize,
+}
+
+impl Outbox {
+    /// Adds a message, or refuses it if too much is already waiting.
+    fn add(&mut self, sent: Sent) -> Result<(), String> {
+        let cost = |payload: &Vec<u8>| payload.len() + size_of::<Sent>();
+        let replaced = match sent.kind {
+            Kind::KeyboardState => self.states.get(&sent.message).map_or(0, cost),
+            Kind::KeyboardEvent | Kind::HostEvent => 0,
+        };
+        let bytes = self.bytes - replaced + cost(&sent.payload);
+        if bytes > MAX_WAITING_BYTES {
+            return Err(format!("more than {MAX_WAITING_BYTES} bytes of messages would be waiting to be sent"));
+        }
+        self.bytes = bytes;
+        match sent.kind {
+            Kind::KeyboardState => {
+                self.states.insert(sent.message, sent.payload);
+            }
+            Kind::KeyboardEvent | Kind::HostEvent => self.events.push_back(sent),
+        }
+        Ok(())
+    }
 }
 
 pub struct ScriptMessages {
@@ -99,14 +126,8 @@ impl ScriptMessages {
                         let len = payload.len();
                         return Err(mlua::Error::runtime(format!("{}: {len} bytes is more than the {limit} one message may be", message.name)));
                     }
-                    let mut outbox = outbox.borrow_mut();
-                    match message.kind {
-                        Kind::KeyboardState => {
-                            outbox.states.insert(number, payload);
-                        }
-                        Kind::KeyboardEvent | Kind::HostEvent => outbox.events.push_back(Sent { message: number, kind: message.kind, payload }),
-                    }
-                    Ok(())
+                    let sent = Sent { message: number, kind: message.kind, payload };
+                    outbox.borrow_mut().add(sent).map_err(|e| mlua::Error::runtime(format!("{}: {e}", message.name)))
                 })
                 .lua_context(&format!("creating {other_name}.{name}"))?;
             send.raw_set(name.as_str(), sender).lua_context("creating the other half's script")?;
@@ -120,9 +141,9 @@ impl ScriptMessages {
 
     /// Everything sent since the last call: events in the order they were sent, then each state's latest value.
     pub fn take_sent(&self) -> Vec<Sent> {
-        let mut outbox = self.outbox.borrow_mut();
-        let mut sent: Vec<Sent> = outbox.events.drain(..).collect();
-        sent.extend(std::mem::take(&mut outbox.states).into_iter().map(|(message, payload)| Sent { message, kind: Kind::KeyboardState, payload }));
+        let Outbox { events, states, bytes: _ } = std::mem::take(&mut *self.outbox.borrow_mut());
+        let mut sent = Vec::from(events);
+        sent.extend(states.into_iter().map(|(message, payload)| Sent { message, kind: Kind::KeyboardState, payload }));
         sent
     }
 
@@ -271,5 +292,22 @@ mod tests {
         assert!(error("keyboard.bridge.trackChanged({ title = 'x', lenght = 3 })").contains("has no field lenght"));
         assert!(error("keyboard.bridge.palete({})").contains("palete isn't a message this half sends"));
         assert!(error("keyboard.bridge.tapped({ key = 1 })").contains("tapped isn't a message this half sends"));
+    }
+
+    #[test]
+    fn only_so_much_can_wait_to_be_sent() {
+        let sent = |kind, message, len| Sent { message, kind, payload: vec![0; len] };
+        let third = MAX_WAITING_BYTES / 3;
+        let mut outbox = Outbox::default();
+        for _ in 0..10 {
+            outbox.add(sent(Kind::KeyboardState, 1, third)).unwrap();
+        }
+        outbox.add(sent(Kind::HostEvent, 2, third)).unwrap();
+        assert!(outbox.add(sent(Kind::HostEvent, 2, third)).unwrap_err().contains("waiting to be sent"));
+        assert_eq!((outbox.events.len(), outbox.states.len()), (1, 1));
+
+        let mut empty = Outbox::default();
+        let most = MAX_WAITING_BYTES / size_of::<Sent>();
+        assert_eq!((0..=most).take_while(|_| empty.add(sent(Kind::HostEvent, 2, 0)).is_ok()).count(), most);
     }
 }
