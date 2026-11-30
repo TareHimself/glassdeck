@@ -391,6 +391,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
       throw { kind: "glassdeckd", error: { kind: "refused", error: { code: "unavailable", error: "the keyboard isn't connected" } } };
     }
     state.theme = structuredClone(theme as Theme);
+    state.status = { ...state.status, theme_problem: null };
     glassdeckd({ state: "message", event: { type: "theme", theme: state.theme } });
     return { theme: { stream: null }, gl_only: localStorage.getItem("glassdeck.mock.gl-only") };
   },
@@ -639,9 +640,15 @@ function setKeyboard(connection: KeyboardLink) {
   glassdeckd({ state: "message", event: { type: "link", connection } });
 }
 
+/** As when glassdeckd has just started and can't use the packages it kept. */
+function setThemeProblem(theme_problem: string) {
+  state.status = { ...state.status, theme_problem };
+  glassdeckd({ state: "message", event: { type: "status", status: state.status } });
+}
+
 declare global {
   interface Window {
-    glassdeckMock?: { setKeyboard: typeof setKeyboard; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo };
+    glassdeckMock?: { setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo };
   }
 }
 
@@ -661,5 +668,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setKeyboard, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo };
+  window.glassdeckMock = { setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo };
 }

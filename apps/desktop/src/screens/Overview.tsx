@@ -9,7 +9,7 @@ import { Problem } from "../components/Problem";
 import { useApplyTheme } from "../applying";
 import { setDraft, sameTheme, useSeededDraft } from "../draft";
 import { nextPreviewRun } from "../previews";
-import { describeError, refreshStreams, useGlassdeckd } from "../glassdeckd";
+import { describeError, refreshStreams, shownTheme, themeProblem, useGlassdeckd } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { BUILT_IN, useBuiltInBackground } from "../library";
 import { overlaps, type Box } from "../widgetArea";
@@ -118,7 +118,8 @@ function useLibrary() {
 export function Overview() {
   const connection = useGlassdeckd((s) => s.connection);
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
-  const active = useGlassdeckd((s) => s.theme);
+  const shown = useGlassdeckd(shownTheme);
+  const cantShow = useGlassdeckd(themeProblem);
   const draft = useSeededDraft();
   const library = useLibrary();
   const [layout, setLayout] = useState<PanelLayout | null>(null);
@@ -142,7 +143,7 @@ export function Overview() {
 
   /** The chosen stream, while it's attached: it overrides the background, on the keyboard and here. */
   const liveStream = draft?.stream && streams.some((s) => s.name === draft.stream) ? draft.stream : null;
-  const pending = useMemo(() => !!draft && !!active && !sameTheme(draft, active), [draft, active]);
+  const pending = useMemo(() => !!draft && (cantShow !== null || (!!shown && !sameTheme(draft, shown))), [draft, shown, cantShow]);
   const known = draft ? library.backgrounds.find((b) => b.id === draft.background.package) : undefined;
   const background = known ?? { ...BUILT_IN, id: draft?.background.package ?? BUILT_IN_BACKGROUND, title: MISSING_BACKGROUND };
   const tiles = useWidgetTiles(draft?.widgets ?? []);
@@ -229,7 +230,11 @@ export function Overview() {
         }
       />
 
-      {problem && <Problem>{problem}</Problem>}
+      {problem ? (
+        <Problem>{problem}</Problem>
+      ) : (
+        cantShow !== null && <Problem>{`The keyboard isn't using this layout, because its saved packages can't be used. Apply it again to replace them. ${cantShow}`}</Problem>
+      )}
 
       <div className={styles.columns}>
         <section aria-label="Keyboard preview" className={styles.preview}>

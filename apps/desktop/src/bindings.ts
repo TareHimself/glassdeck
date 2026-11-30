@@ -304,7 +304,7 @@ export type ErrorCode =
 export type Event = 
 /**  Everything at once: first on connecting, and again if this client fell behind */
 { type: "status"; status: Status } | { type: "link"; connection: KeyboardLink } | { type: "stream"; status: StreamStatus } | 
-/**  A new active theme */
+/**  A new active theme, which can always be shown */
 { type: "theme"; theme: Theme } | 
 /**  A program attached or detached a stream */
 { type: "streams"; streams: Streams };
@@ -656,6 +656,8 @@ export type SourceFile = {
 export type Status = {
 	link: LinkStatus,
 	stream: StreamStatus,
+	/**  Why the theme kept from last time can't be shown. Until one is pushed, the keyboard is left as it is. */
+	theme_problem: string | null,
 };
 
 /**  A still on disk, with a stamp that changes whenever it's redrawn, so the webview doesn't show a stale copy. */

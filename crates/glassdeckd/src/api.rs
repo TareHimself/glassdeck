@@ -32,7 +32,7 @@ use crate::module_host::HostCommand;
 use crate::runner::{Runner, RunnerEvent};
 use crate::attached::{Attachments, Change};
 use crate::streams::{self, Playing, Stream, StreamName, monitor_streams};
-use crate::theme::{self, ActiveTheme};
+use crate::theme::{self, ActiveTheme, Current};
 
 /// How long starting a source may take before the client is told it's still starting (CEF is the slow one).
 const START_WAIT: Duration = Duration::from_secs(30);
@@ -57,8 +57,11 @@ pub struct Api {
     pub large_uploads: Mutex<usize>,
     /// Where the active theme is kept across restarts
     pub theme_file: PathBuf,
-    /// The active theme, as pushed and as checked. Held while a theme is applied, so two never interleave.
-    pub theme: Mutex<(Theme, ActiveTheme)>,
+    /// Held while a theme is applied, so two never interleave. That can take a while, so nothing on an
+    /// async thread may lock it.
+    pub theme: Mutex<Current>,
+    /// `theme`'s problem, for the status, which can't wait for a theme to be applied
+    pub theme_problem: Mutex<Option<String>>,
     pub module_host: Sender<HostCommand>,
     pub events: broadcast::Sender<Event>,
     pub feeds: Arc<crate::feeds::Feeds>,
@@ -126,11 +129,12 @@ impl Api {
         Status {
             link: LinkStatus { keyboard: self.keyboard.to_string(), connection: self.uplink.link() },
             stream: self.runner.status(),
+            theme_problem: self.theme_problem.lock().expect("theme problem poisoned").clone(),
         }
     }
 
     fn streams(&self) -> Result<Streams> {
-        let shown = self.theme.lock().expect("theme poisoned").1.stream.clone().filter(|_| self.runner.status().worker.is_some());
+        let shown = self.chosen_stream().filter(|_| self.runner.status().worker.is_some());
         let streams = self
             .all_streams()?
             .into_iter()
@@ -144,15 +148,25 @@ impl Api {
         Ok(Streams { streams })
     }
 
-    fn active_theme(&self) -> Theme {
-        self.theme.lock().expect("theme poisoned").0.clone()
+    fn last_theme(&self) -> Theme {
+        self.theme.lock().expect("theme poisoned").theme().clone()
+    }
+
+    fn chosen_stream(&self) -> Option<StreamName> {
+        self.theme.lock().expect("theme poisoned").active()?.stream.clone()
     }
 
     /// What glassdeckd kept from last time, applied at start-up without waiting: a stream starts once
     /// the keyboard connects, and the keyboard is brought up to date when it says what it holds.
     pub fn restore(&self) -> Result<()> {
         let guard = self.theme.lock().expect("theme poisoned");
-        let active = &guard.1;
+        let active = match &*guard {
+            Current::Shown { active, .. } => active,
+            Current::Unusable { problem, .. } => {
+                eprintln!("error: the kept theme can't be shown, so the keyboard is left as it is until one is pushed: {problem}");
+                return Ok(());
+            }
+        };
         if let Some(name) = &active.stream {
             match self.find_stream(name)? {
                 Some(stream) => self.runner.send(RunnerEvent::Start(stream.playing()))?,
@@ -173,12 +187,12 @@ impl Api {
             held.take_in(id, pushed)?;
         }
         let active = ActiveTheme::check(&theme, &theme::installed(held.folder())?)?;
-        let before = guard.1.clone();
+        let stream_before = guard.active().and_then(|before| before.stream.clone());
         self.sync_keyboard(&active, &held)?;
         let stream = match &active.stream {
-            Some(name) if before.stream.as_ref() != Some(name) || self.runner.status().worker.is_none() => Some(self.show(name)?),
+            Some(name) if stream_before.as_ref() != Some(name) || self.runner.status().worker.is_none() => Some(self.show(name)?),
             Some(_) => Some(ShowState::Shown),
-            None if before.stream.is_some() => {
+            None if stream_before.is_some() => {
                 self.stop_stream()?;
                 None
             }
@@ -189,17 +203,19 @@ impl Api {
             eprintln!("error: the module host has stopped");
         }
         held.keep_only(&active.package_ids())?;
-        *guard = (theme.clone(), active);
+        *guard = Current::Shown { theme: theme.clone(), active };
+        *self.theme_problem.lock().expect("theme problem poisoned") = None;
         drop((held, guard));
         self.publish(Event::Theme { theme });
         Ok(ThemeApplied { stream })
     }
 
-    /// Run when the keyboard says what it holds: brings it up to the active theme.
+    /// Run when the keyboard says what it holds: brings it up to the active theme, if there is one.
     pub fn keyboard_reported(&self) {
         let guard = self.theme.lock().expect("theme poisoned");
+        let Some(active) = guard.active() else { return };
         let held = self.active.lock().expect("active packages poisoned");
-        if let Err(e) = self.sync_keyboard(&guard.1, &held) {
+        if let Err(e) = self.sync_keyboard(active, &held) {
             eprintln!("error: bringing the keyboard up to date: {e:#}");
         }
     }
@@ -294,8 +310,7 @@ impl Api {
     /// keyboard plays its own background until then.
     pub fn streams_changed(&self, change: &Change) {
         if let Change::Attached(name) = change {
-            let chosen = self.theme.lock().expect("theme poisoned").1.stream.as_ref() == Some(name);
-            if chosen && self.runner.status().state == StreamState::Idle {
+            if self.chosen_stream().as_ref() == Some(name) && self.runner.status().state == StreamState::Idle {
                 println!("Theme: {name} is here; showing it");
                 if let Err(e) = self.runner.send(RunnerEvent::Start(Playing::Attached(name.clone()))) {
                     eprintln!("error: showing {name}: {e:#}");
@@ -444,7 +459,7 @@ async fn stream_snapshot(State(api): State<Arc<Api>>, axum::extract::Path(name):
 }
 
 async fn get_theme(State(api): State<Arc<Api>>) -> Reply<Theme> {
-    blocking(api, |api| Ok(api.active_theme())).await
+    blocking(api, |api| Ok(api.last_theme())).await
 }
 
 async fn put_theme(State(api): State<Arc<Api>>, Body(push): Body<ThemePush>) -> Reply<ThemeApplied> {
@@ -460,4 +475,94 @@ async fn events(State(api): State<Arc<Api>>) -> impl IntoResponse {
         .chain(changes.map(move |change| change.unwrap_or_else(|_lagged| Event::Status { status: resync.status() })))
         .map(|event| sse::Event::default().json_data(event).map_err(|e| anyhow!("encoding an event: {e}")));
     Sse::new(events).keep_alive(KeepAlive::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::sync::mpsc::{self, Receiver};
+
+    use super::*;
+    use crate::feeds::Feeds;
+    use crate::runner::StatusBoard;
+
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// With no keyboard. `kept` is in `theme.json`, and none of its packages are held.
+    fn api(name: &str, kept: &Theme) -> (Scratch, Api, Receiver<HostCommand>) {
+        let folder = std::env::temp_dir().join(format!("glassdeckd-api-{name}-{}", std::process::id()));
+        let theme_file = folder.join("theme.json");
+        theme::save(&theme_file, kept).unwrap();
+        let active = ActivePackages::open(folder.join("active")).unwrap();
+        let current = Current::restored(theme::load(&theme_file).unwrap(), &theme::packages(active.folder()).unwrap());
+
+        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}));
+        let (events, inbox) = mpsc::channel();
+        let (feeds, attachments) = (Feeds::new(String::new()), Attachments::new(String::new(), mpsc::channel().0));
+        let status = Arc::new(StatusBoard::new(|_| {}));
+        let runner = Runner::start(Arc::clone(&uplink), String::new(), events, inbox, status, Arc::clone(&feeds), Arc::clone(&attachments)).unwrap();
+        let (module_host, commands) = mpsc::channel();
+        let api = Api {
+            token: String::new(),
+            runner,
+            uplink,
+            keyboard: crate::config::KeyboardAddress::Usb,
+            active: Mutex::new(active),
+            large_uploads: Mutex::new(0),
+            theme_file,
+            theme_problem: Mutex::new(current.problem().map(str::to_owned)),
+            theme: Mutex::new(current),
+            module_host,
+            events: broadcast::channel(EVENT_BACKLOG).0,
+            feeds,
+            whep: Arc::default(),
+            attachments,
+            stream_port: 0,
+        };
+        (Scratch(folder), api, commands)
+    }
+
+    fn starting() -> Theme {
+        Theme::starting(glassdeck_proto::BUILT_IN_BACKGROUND)
+    }
+
+    #[test]
+    fn the_status_doesnt_wait_for_a_theme_to_be_applied() {
+        let (_scratch, api, _commands) = api("status", &starting());
+        let api = Arc::new(api);
+        let _applying = api.theme.lock().unwrap();
+        let (answered, answer) = mpsc::channel();
+        let asked = Arc::clone(&api);
+        std::thread::spawn(move || answered.send(asked.status()));
+        assert!(answer.recv_timeout(Duration::from_secs(5)).is_ok());
+    }
+
+    #[test]
+    fn a_theme_that_cant_be_shown_is_kept_until_one_is_pushed() {
+        let mut kept = starting();
+        kept.background.package = "background.local.user.aurora".into();
+        let (_scratch, api, commands) = api("kept", &kept);
+        api.restore().unwrap();
+        api.keyboard_reported();
+        assert!(api.status().theme_problem.unwrap().contains("aurora"));
+        assert_eq!((api.last_theme(), theme::load(&api.theme_file).unwrap()), (kept.clone(), kept.clone()));
+
+        let push = |theme: &Theme| api.apply_theme(ThemePush { theme: theme.clone(), packages: BTreeMap::new() });
+        assert!(push(&kept).is_err(), "its packages still aren't held");
+        assert!(api.status().theme_problem.is_some());
+        assert_eq!((api.last_theme(), theme::load(&api.theme_file).unwrap()), (kept.clone(), kept.clone()));
+        assert!(commands.try_recv().is_err(), "none of it runs");
+
+        push(&starting()).unwrap();
+        assert_eq!(api.status().theme_problem, None);
+        assert_eq!((api.last_theme(), theme::load(&api.theme_file).unwrap()), (starting(), starting()));
+        assert!(matches!(commands.try_recv(), Ok(HostCommand::Theme(active)) if active == ActiveTheme::starting()));
+    }
 }

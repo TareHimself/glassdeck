@@ -11,7 +11,7 @@ import { Problem } from "../components/Problem";
 import { SearchRow } from "../components/SearchRow";
 import { Segments } from "../components/Segments";
 import { setDraft, useSeededDraft } from "../draft";
-import { useGlassdeckd } from "../glassdeckd";
+import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { describeLibraryError, useBuiltInBackground } from "../library";
 import { matchesQuery } from "../search";
 import { KIND_NAMES } from "./backgroundKinds";
@@ -81,7 +81,7 @@ function useShown(backgrounds: BackgroundSummary[]) {
 
 /** The background library: each one to open in its editor, and new ones made here. */
 export function Backgrounds() {
-  const theme = useGlassdeckd((s) => s.theme);
+  const theme = useGlassdeckd(shownTheme);
   const { library, reload } = useBackgrounds();
   const [problem, setProblem] = useState<LibraryError | null>(null);
   const [creating, setCreating] = useState<Creating>({ state: "closed" });

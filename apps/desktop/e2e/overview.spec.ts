@@ -88,6 +88,27 @@ test("an outdated keyboard is named, and Apply says to update it", async ({ page
   await expect(page.getByText(/Update the keyboard/)).toBeVisible();
 });
 
+test("a layout that can't be shown is kept, says why, and can be applied again", async ({ page }) => {
+  const reason = "widget.local.user.clock: it's made for an older API";
+  const alert = page.getByRole("alert");
+  await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeDisabled();
+  await page.evaluate((reason) => window.glassdeckMock?.setThemeProblem(reason), reason);
+  await expect(alert).toContainText(reason);
+  await expect(page.getByRole("button", { name: "Select Clock" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Widgets", exact: true }).click();
+  await expect(page.getByRole("link", { name: /Clock/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Clock.*Active/ })).toHaveCount(0);
+  await page.getByRole("link", { name: "Overview" }).click();
+
+  await page.getByRole("button", { name: "Apply to keyboard" }).click();
+  await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeDisabled();
+  await expect(alert).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Select Clock" })).toBeVisible();
+  await page.getByRole("link", { name: "Widgets", exact: true }).click();
+  await expect(page.getByRole("link", { name: /Clock.*Active/ })).toBeVisible();
+});
+
 test("the keyboard address stays hidden until asked for", async ({ page }) => {
   await expect(page.getByText("10.0.0.186:7878")).toHaveCount(0);
   await page.getByRole("button", { name: "Show address" }).click();

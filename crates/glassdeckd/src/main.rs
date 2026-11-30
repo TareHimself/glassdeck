@@ -157,8 +157,9 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let timed = Arc::clone(&uplink);
     thread::Builder::new().name("host time".into()).spawn(move || follow_utc_offset(&timed))?;
     let held = ActivePackages::open(paths.active.clone())?;
-    let (kept, active) = restored_theme(&paths)?;
-    module_host::start(paths.active.clone(), active.clone(), Arc::clone(&uplink), glassdeck_host::start_media()?, module_host.clone(), module_host_inbox)?;
+    let current = theme::Current::restored(theme::load(&paths.theme)?, &theme::packages(&paths.active)?);
+    let running = current.active().cloned().unwrap_or_else(theme::ActiveTheme::starting);
+    module_host::start(paths.active.clone(), running, Arc::clone(&uplink), glassdeck_host::start_media()?, module_host.clone(), module_host_inbox)?;
     let api = Arc::new(Api {
         token,
         runner,
@@ -167,7 +168,8 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
         active: Mutex::new(held),
         large_uploads: Mutex::new(0),
         theme_file: paths.theme.clone(),
-        theme: Mutex::new((kept, active)),
+        theme_problem: Mutex::new(current.problem().map(str::to_owned)),
+        theme: Mutex::new(current),
         module_host,
         events: published,
         feeds,
@@ -191,21 +193,6 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
         }
     })?;
     api.serve(&paths.api)
-}
-
-/// The theme kept from last time, or the starting one if it no longer checks out against what's installed.
-fn restored_theme(paths: &Paths) -> Result<(glassdeck_api::Theme, theme::ActiveTheme)> {
-    let installed = theme::installed(&paths.active)?;
-    let kept = theme::load(&paths.theme)?;
-    match theme::ActiveTheme::check(&kept, &installed) {
-        Ok(active) => Ok((kept, active)),
-        Err(e) => {
-            eprintln!("error: the kept theme: {e:#}; starting from the built-in gradient");
-            let starting = glassdeck_api::Theme::starting(glassdeck_proto::BUILT_IN_BACKGROUND);
-            let active = theme::ActiveTheme::check(&starting, &installed)?;
-            Ok((starting, active))
-        }
-    }
 }
 
 fn new_token() -> Result<String> {

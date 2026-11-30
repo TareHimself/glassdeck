@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { applyBackground, applyState, useApplied } from "../applying";
-import { useGlassdeckd } from "../glassdeckd";
+import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { Button } from "./Button";
 import styles from "./ApplyToKeyboard.module.css";
@@ -18,7 +18,7 @@ type Props = {
 /** A background editor's Apply to keyboard: saves, makes it the keyboard's background and applies the theme. */
 export function ApplyToKeyboard({ id, unsaved, save, apply }: Props) {
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
-  const onKeyboard = useGlassdeckd((s) => s.theme?.background.package === id);
+  const onKeyboard = useGlassdeckd((s) => shownTheme(s)?.background.package === id);
   const saves = useApplied((s) => s.saves[id] ?? 0);
   const applied = useApplied((s) => s.applied[id] ?? 0);
   const state = applyState({ needsSetup, onKeyboard, unsaved, saves, applied });

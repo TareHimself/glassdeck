@@ -22,6 +22,7 @@ export const THEME: Theme = {
 export const STATUS: Status = {
   link: { keyboard: "10.0.0.186:7878", connection: { state: "connected" } },
   stream: { state: "idle", playing: null, worker: null, streaming: false, last_ended: null },
+  theme_problem: null,
 };
 
 export const STREAMS: StreamEntry[] = [

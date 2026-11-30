@@ -1,7 +1,7 @@
 //! The active theme: what the app last pushed, checked against the installed packages, and kept in
 //! `theme.json` so glassdeckd restores it at login without the app.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -26,9 +26,16 @@ pub struct Installed {
     pub modified: SystemTime,
 }
 
-/// Every package glassdeckd holds a copy of, by id. One that doesn't open is reported and left out.
-pub fn installed(folder: &Path) -> Result<HashMap<QualifiedId, Installed>> {
-    let mut packages = HashMap::new();
+/// Every package glassdeckd holds a copy of.
+#[derive(Default)]
+pub struct Packages {
+    pub installed: HashMap<QualifiedId, Installed>,
+    /// Why each of the rest doesn't open, by the id it's named for
+    pub unreadable: BTreeMap<String, anyhow::Error>,
+}
+
+pub fn packages(folder: &Path) -> Result<Packages> {
+    let mut packages = Packages::default();
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(packages),
@@ -45,12 +52,24 @@ pub fn installed(folder: &Path) -> Result<HashMap<QualifiedId, Installed>> {
             .and_then(|modified| Deck::open(&path).map(|package| Installed { package, modified }));
         match opened {
             Ok(installed) => {
-                packages.insert(installed.package.id().clone(), installed);
+                packages.installed.insert(installed.package.id().clone(), installed);
             }
-            Err(e) => eprintln!("error: {e:#}"),
+            Err(e) => {
+                let id = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                packages.unreadable.insert(id, e);
+            }
         }
     }
     Ok(packages)
+}
+
+/// The packages that open. The rest are reported and left out.
+pub fn installed(folder: &Path) -> Result<HashMap<QualifiedId, Installed>> {
+    let Packages { installed, unreadable } = packages(folder)?;
+    for e in unreadable.values() {
+        eprintln!("error: {e:#}");
+    }
+    Ok(installed)
 }
 
 /// A theme entry that's checked: which package, and what the user chose for it.
@@ -69,6 +88,12 @@ pub struct ActiveTheme {
 }
 
 impl ActiveTheme {
+    /// The built-in gradient and no widgets, which needs no packages.
+    pub fn starting() -> Self {
+        let package = QualifiedId::parse(BUILT_IN_BACKGROUND).expect("the built-in background's id is qualified");
+        Self { background: Entry { package, options: Chosen::new() }, stream: None, widgets: Vec::new() }
+    }
+
     /// Parses `theme` at the edge: ids, the stream name, a background that's a background, and a
     /// widget layout the keyboard will accept.
     pub fn check(theme: &Theme, packages: &HashMap<QualifiedId, Installed>) -> Result<Self> {
@@ -96,7 +121,7 @@ impl ActiveTheme {
     }
 
     /// The ids of every package the theme uses, the built-in background aside.
-    pub fn package_ids(&self) -> std::collections::BTreeSet<String> {
+    pub fn package_ids(&self) -> BTreeSet<String> {
         let background = (self.background.package.as_str() != BUILT_IN_BACKGROUND).then(|| self.background.package.to_string());
         background.into_iter().chain(self.widgets.iter().map(|(_, e)| e.package.to_string())).collect()
     }
@@ -114,6 +139,61 @@ impl ActiveTheme {
             })
             .collect()
     }
+}
+
+/// The last theme pushed.
+pub enum Current {
+    /// What the keyboard is kept up to date with
+    Shown { theme: Theme, active: ActiveTheme },
+    /// Its packages can't be used as they are now, such as after an update. Nothing of it runs, and the
+    /// keyboard is left as it is, until a theme is pushed.
+    Unusable { theme: Theme, problem: String },
+}
+
+impl Current {
+    /// The theme kept from last time, whether or not it can be shown: it's the user's only copy.
+    pub fn restored(theme: Theme, packages: &Packages) -> Self {
+        match ActiveTheme::check(&theme, &packages.installed) {
+            Ok(active) => Self::Shown { theme, active },
+            Err(e) => {
+                let problem = unreadable_in(&theme, packages).unwrap_or_else(|| format!("{e:#}"));
+                Self::Unusable { theme, problem }
+            }
+        }
+    }
+
+    pub fn theme(&self) -> &Theme {
+        match self {
+            Self::Shown { theme, .. } | Self::Unusable { theme, .. } => theme,
+        }
+    }
+
+    pub fn active(&self) -> Option<&ActiveTheme> {
+        match self {
+            Self::Shown { active, .. } => Some(active),
+            Self::Unusable { .. } => None,
+        }
+    }
+
+    pub fn problem(&self) -> Option<&str> {
+        match self {
+            Self::Shown { .. } => None,
+            Self::Unusable { problem, .. } => Some(problem),
+        }
+    }
+}
+
+/// Each reason the theme's packages don't open, after the packages it's for. None if they all open.
+fn unreadable_in(theme: &Theme, packages: &Packages) -> Option<String> {
+    let used: BTreeSet<&str> = std::iter::once(theme.background.package.as_str()).chain(theme.widgets.iter().map(|w| w.package.as_str())).collect();
+    let mut reasons: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for id in used {
+        if let Some(e) = packages.unreadable.get(id) {
+            reasons.entry(e.root_cause().to_string()).or_default().push(id);
+        }
+    }
+    let problems: Vec<String> = reasons.into_iter().map(|(reason, ids)| format!("{}: {reason}", ids.join(", "))).collect();
+    (!problems.is_empty()).then(|| problems.join("; "))
 }
 
 /// Placements are checked to fit the 1920x1080 panel, so they always fit a u16.
@@ -161,6 +241,37 @@ mod tests {
         assert!(format!("{:#}", ActiveTheme::check(&widget_as_background, &packages).unwrap_err()).contains("not a background"));
         let bad_stream = Theme { stream: Some("Big Screen".into()), ..starting };
         assert!(ActiveTheme::check(&bad_stream, &packages).is_err());
+    }
+
+    #[test]
+    fn a_theme_that_cant_be_shown_is_kept_with_the_reason() {
+        let (clock, weather) = ("widget.local.user.clock", "widget.local.user.weather");
+        let widget = |package: &str, x| ThemeWidget { package: package.into(), x, y: 0, w: 64, h: 32, options: Map::new() };
+        let theme = Theme { widgets: vec![widget(weather, 0), widget(clock, 64)], ..Theme::starting(BUILT_IN_BACKGROUND) };
+
+        let missing = Current::restored(theme.clone(), &Packages::default());
+        assert_eq!((missing.theme(), missing.active()), (&theme, None));
+        assert!(missing.problem().unwrap().contains("no widget"), "{:?}", missing.problem());
+
+        let folder = std::env::temp_dir().join(format!("glassdeckd-unusable-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        for id in [clock, weather, "widget.local.user.unused"] {
+            fs::write(folder.join(format!("{id}.deck")), "not a package").unwrap();
+        }
+        let packages = packages(&folder).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(packages.unreadable.len(), 3);
+        let unreadable = Current::restored(theme.clone(), &packages);
+        assert_eq!((unreadable.theme(), unreadable.active()), (&theme, None));
+        let problem = unreadable.problem().unwrap();
+        let reason = problem.strip_prefix(&format!("{clock}, {weather}: ")).expect(problem);
+        assert!(!reason.contains("widget.") && !reason.contains("; "), "{problem}");
+    }
+
+    #[test]
+    fn a_theme_that_can_be_shown_is() {
+        let shown = Current::restored(Theme::starting(BUILT_IN_BACKGROUND), &Packages::default());
+        assert_eq!((shown.active(), shown.problem()), (Some(&ActiveTheme::starting()), None));
     }
 
     #[test]

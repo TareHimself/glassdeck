@@ -3,7 +3,7 @@ import { commands, type BackgroundSummary, type BackupSummary, type Keyboard as 
 import { Button } from "../components/Button";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { keyboardLabel, useGlassdeckd } from "../glassdeckd";
+import { keyboardLabel, shownTheme, useGlassdeckd } from "../glassdeckd";
 import { BACKUP_ROWS, backedUp, describeKeyboardError, importBackup, mine, rowState, setFolder, transfer, useKeyboard, type Row, type RowState, type Run } from "../keyboard";
 import { BUILT_IN } from "../library";
 import styles from "./Keyboard.module.css";
@@ -261,7 +261,7 @@ function Backups() {
 function Installed({ keyboard }: { keyboard: KeyboardInfo }) {
   const store = useKeyboard();
   const connection = useGlassdeckd((s) => s.connection);
-  const theme = useGlassdeckd((s) => s.theme);
+  const theme = useGlassdeckd(shownTheme);
   const [backgrounds, setBackgrounds] = useState<BackgroundSummary[]>([BUILT_IN]);
   useEffect(() => {
     void commands.listBackgrounds().then((r) => r.status === "ok" && setBackgrounds([BUILT_IN, ...r.data.backgrounds]));

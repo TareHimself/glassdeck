@@ -10,7 +10,7 @@ import { Segments } from "../components/Segments";
 import { Tag } from "../components/Tag";
 import { WidgetThumb } from "../components/Thumbs";
 import { placeWidget, useSeededDraft } from "../draft";
-import { useGlassdeckd } from "../glassdeckd";
+import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { describeLibraryError, sizeLabel } from "../library";
 import { matchesQuery } from "../search";
 import { ExportDialog } from "./ExportDialog";
@@ -97,7 +97,7 @@ function useShown(widgets: WidgetSummary[], using: Set<string>, inUse: string) {
 /** The widget library: each one to open in its editor, and new ones made or imported here. */
 export function Widgets() {
   const navigate = useNavigate();
-  const theme = useGlassdeckd((s) => s.theme);
+  const theme = useGlassdeckd(shownTheme);
   const { library, reload } = useWidgets();
   const [problem, setProblem] = useState<LibraryError | null>(null);
   const [creating, setCreating] = useState(false);

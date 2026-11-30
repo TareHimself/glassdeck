@@ -32,6 +32,7 @@ function applyEvent(current: Connection, event: Event): Connection {
     case "stream":
       return { state: "connected", status: { ...status, stream: event.status } };
     case "theme":
+      return { state: "connected", status: { ...status, theme_problem: null } };
     case "streams":
       return current;
   }
@@ -79,6 +80,16 @@ export function keyboardLabel(link: KeyboardLink): string {
 type Store = { connection: Connection; theme: Theme | null; streams: StreamEntry[] };
 
 export const useGlassdeckd = create<Store>(() => ({ connection: { state: "connecting" }, theme: null, streams: [] }));
+
+/** Why the keyboard isn't being kept up to date with `theme`; null when it is. */
+export function themeProblem({ connection }: Store): string | null {
+  return connection.state === "connected" ? connection.status.theme_problem : null;
+}
+
+/** The theme the keyboard is kept up to date with. */
+export function shownTheme(store: Store): Theme | null {
+  return themeProblem(store) === null ? store.theme : null;
+}
 
 export async function refreshStreams() {
   const streams = await commands.streams();

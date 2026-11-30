@@ -274,6 +274,9 @@ fn status() -> Result<()> {
     };
     println!("Keyboard {}: {connection}", status.link.keyboard);
     theme::show_background()?;
+    if let Some(problem) = &status.theme_problem {
+        println!("Not shown: its saved packages can't be used. Apply it again from the app. {problem}");
+    }
     if let Some(playing) = &status.stream.playing {
         println!("Source: {playing} ({})", status.stream.state.describe());
     }

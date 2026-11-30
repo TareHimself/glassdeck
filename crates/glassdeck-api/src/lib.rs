@@ -98,6 +98,8 @@ pub struct ApiError {
 pub struct Status {
     pub link: LinkStatus,
     pub stream: StreamStatus,
+    /// Why the theme kept from last time can't be shown. Until one is pushed, the keyboard is left as it is.
+    pub theme_problem: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -344,7 +346,7 @@ pub enum Event {
     Status { status: Status },
     Link { connection: KeyboardLink },
     Stream { status: StreamStatus },
-    /// A new active theme
+    /// A new active theme, which can always be shown
     Theme { theme: Theme },
     /// A program attached or detached a stream
     Streams { streams: Streams },
