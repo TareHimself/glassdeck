@@ -1,2 +1,4 @@
 # silo refuses recipes with Windows line endings
 *.py text eol=lf
+# The built-in gradient is compared byte for byte with what its board was made from
+canvases/gradient/** text eol=lf

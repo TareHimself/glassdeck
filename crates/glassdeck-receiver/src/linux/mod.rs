@@ -61,7 +61,7 @@ pub fn gpu_driver(wanted: GpuDriver) -> Result<Arc<DriverChoice>> {
         GpuDriver::Arms => DriverChoice::arms(),
         GpuDriver::Murrine => murrine().unwrap_or_else(|e| {
             // Without a record, a crash could repeat each time the receiver restarts.
-            eprintln!("error: using ARM's GPU driver, as we can't keep track of whether our own fails: {e:#}");
+            eprintln!("error: using ARM's GPU driver, as we can't keep track of whether Murrine fails: {e:#}");
             DriverChoice::arms()
         }),
     })

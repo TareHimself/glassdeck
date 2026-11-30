@@ -116,8 +116,8 @@ impl DriverChoice {
         Arc::new(Self(Mutex::new(Choice::Arms)))
     }
 
-    /// Murrine, unless it failed with this `build` since the keyboard started. Must come before our
-    /// driver is used. If the record can't be read or saved, this is an error, as without one a crash
+    /// Murrine, unless it failed with this `build` since the keyboard started. Must come before
+    /// Murrine is used. If the record can't be read or saved, this is an error, as without one a crash
     /// could repeat each time the receiver restarts.
     pub fn murrine_unless_it_failed(build: String, files: Files) -> Result<Arc<Self>> {
         let before = files.read()?;
@@ -127,7 +127,7 @@ impl DriverChoice {
         }
         let choice = match &record {
             Record::Failed { why, .. } if before.as_ref() == Some(&record) => {
-                eprintln!("error: using ARM's GPU driver, until the keyboard restarts, as our own failed: {why}");
+                eprintln!("error: using ARM's GPU driver, until the keyboard restarts, as Murrine failed: {why}");
                 Choice::Arms
             }
             Record::Failed { build, why } => {

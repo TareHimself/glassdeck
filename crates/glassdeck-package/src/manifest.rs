@@ -25,7 +25,7 @@ pub struct Manifest<C> {
 pub(crate) fn check_format(what: &str, found: Option<&Value>, ours: u32) -> Result<()> {
     match found.and_then(Value::as_u64) {
         Some(found) if found == u64::from(ours) => Ok(()),
-        Some(found) if found > u64::from(ours) => bail!("{what} format {found} needs a newer Glassdeck (this one has {ours})"),
+        Some(found) if found > u64::from(ours) => bail!("{what} format {found} is from another version of Glassdeck (this one has {ours}): pack it again, or update Glassdeck"),
         Some(found) => bail!("{what} format {found} is too old (this Glassdeck has {ours})"),
         None => bail!("a format number is missing from the {what}, like \"format\": {ours}"),
     }
@@ -487,7 +487,7 @@ mod tests {
             };
             let written = write_details::<DeckFormat>(&read(json!(1)).unwrap()).unwrap();
             assert_eq!((&written["format"], &written["content"]), (&json!(1), &details["content"]));
-            assert!(read(json!(2)).unwrap_err().contains("details format 2 needs a newer Glassdeck"));
+            assert!(read(json!(2)).unwrap_err().contains("details format 2 is from another version of Glassdeck"));
             assert!(read(json!(0)).unwrap_err().contains("details format 0 is too old"));
             for bad in [json!("1"), json!(null), json!(1.5), json!(-1)] {
                 assert!(read(bad).unwrap_err().contains("a format number is missing from the details"));

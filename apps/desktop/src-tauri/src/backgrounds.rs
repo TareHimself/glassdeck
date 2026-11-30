@@ -361,7 +361,7 @@ mod tests {
         let names = |unreadable: &[UnreadablePackage]| unreadable.iter().map(|u| u.id.clone()).collect::<Vec<_>>();
         assert_eq!(widgets.widgets.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), ["local.user.clock", "local.user.newer"]);
         assert_eq!(names(&widgets.unreadable), ["odd name", "widget.local.user.broken", "widget.local.user.future"]);
-        assert!(widgets.unreadable[2].reason.contains("manifest format 2 needs a newer Glassdeck"), "{:?}", widgets.unreadable[2]);
+        assert!(widgets.unreadable[2].reason.contains("manifest format 2 is from another version of Glassdeck"), "{:?}", widgets.unreadable[2]);
         let backgrounds = list_backgrounds(&root).unwrap();
         assert_eq!(backgrounds.backgrounds.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(), ["Aurora"]);
         assert_eq!(names(&backgrounds.unreadable), ["background.local.user.empty", "odd name"]);

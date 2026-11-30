@@ -453,7 +453,7 @@ mod tests {
             let source = DeckManifest::parse(CLOCK.replacen(from, to, 1).as_bytes()).and_then(|source| source.manifest());
             format!("{:#}", source.unwrap_err())
         };
-        assert!(error(r#""format": 1"#, r#""format": 4"#).contains("manifest format 4 needs a newer Glassdeck"));
+        assert!(error(r#""format": 1"#, r#""format": 4"#).contains("manifest format 4 is from another version of Glassdeck"));
         assert!(error(r#""format": 1"#, r#""format": 0"#).contains("manifest format 0 is too old"));
         assert!(error(r#""format": 1"#, r#""format": "deck 5""#).contains("a format number is missing from the manifest"));
         assert!(error(r#""format": 1"#, r#""deck": "a44f8ba5ba5d7a5d", "format": 1"#).contains("this is a .board, not a .deck"));

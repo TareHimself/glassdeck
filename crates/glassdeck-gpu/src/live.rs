@@ -54,14 +54,14 @@ impl LiveCanvas {
     pub fn new(gpu: &Gpu, package: &Board, targets: Vec<Target>, size: (u32, u32), turned: bool, wanted: Wanted) -> Result<Self> {
         let files = CanvasFiles::read(package)?;
         let state = CanvasState::new(&files, None)?;
-        let ours = match wanted {
+        let murrine = match wanted {
             Wanted::Arms => None,
             Wanted::Murrine => open_murrine(package, &files, &targets, turned)
                 .inspect_err(|e| eprintln!("error: Murrine can't draw this canvas, so ARM's does: {e:#}"))
                 .ok(),
         };
-        let driver = match ours {
-            Some(ours) => Driver::Murrine(ours),
+        let driver = match murrine {
+            Some(murrine) => Driver::Murrine(murrine),
             None => Driver::arms(gpu, &files, size, turned)?,
         };
         Ok(Self { state, files, targets, size, turned, driver: Some(driver), failing: false })
@@ -91,11 +91,11 @@ impl LiveCanvas {
         let Some(step) = self.state.step(seconds)? else { return Ok(None) };
         let values = self.state.inputs();
         let mut driver = self.driver.take().context("no driver can draw this canvas")?;
-        if let Driver::Murrine(ours) = driver {
-            let drawn = if self.failing { fail() } else { ours.draw(index, step.clock, values) };
+        if let Driver::Murrine(murrine) = driver {
+            let drawn = if self.failing { fail() } else { murrine.draw(index, step.clock, values) };
             match drawn {
-                Ok(ours) => {
-                    self.driver = Some(Driver::Murrine(ours));
+                Ok(murrine) => {
+                    self.driver = Some(Driver::Murrine(murrine));
                     return Ok(Some(started.elapsed()));
                 }
                 Err(e) => {

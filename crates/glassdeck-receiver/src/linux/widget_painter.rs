@@ -103,15 +103,15 @@ impl WidgetPainter {
     /// the widgets are drawn turned a half turn (`rect` is already where that puts them). ARM's driver
     /// takes over if `started_with` is Murrine and it can't start, or fails later.
     pub fn new(buffers: [(OwnedFd, BufferLayout); 2], rect: Rect, turned: bool, started_with: InUse) -> Result<Self> {
-        let ours = match started_with.driver() {
+        let murrine = match started_with.driver() {
             GpuDriver::Arms => None,
             GpuDriver::Murrine => {
                 let opened = MurrineDisplay::open(buffers.each_ref().map(|(dma_buf, layout)| (dma_buf.as_fd(), *layout)), rect);
                 opened.inspect_err(|e| started_with.failed(&format!("it can't start drawing the widgets: {e:#}"))).ok()
             }
         };
-        let driver = match ours {
-            Some(ours) => Driver::Murrine(ours),
+        let driver = match murrine {
+            Some(murrine) => Driver::Murrine(murrine),
             None => Driver::Gl(GlDisplay::open(&buffers)?),
         };
         let screen = Screen::new((rect.w, rect.h));
@@ -147,9 +147,9 @@ impl WidgetPainter {
         }
         let unused = self.screen.take_unused();
         let (done, drawn) = match self.driver.take().context("no driver can draw the widgets")? {
-            Driver::Murrine(ours) => match redraw_murrine(ours, index, &self.screen.scenes(), &stale, &unused, self.turned, fenced) {
-                Ok((ours, done)) => {
-                    self.driver = Some(Driver::Murrine(ours));
+            Driver::Murrine(murrine) => match redraw_murrine(murrine, index, &self.screen.scenes(), &stale, &unused, self.turned, fenced) {
+                Ok((murrine, done)) => {
+                    self.driver = Some(Driver::Murrine(murrine));
                     (done, started.elapsed())
                 }
                 Err(e) => {
@@ -219,7 +219,7 @@ impl WidgetPainter {
 
 /// Gives Murrine back only if it worked.
 fn redraw_murrine(
-    ours: &'static mut MurrineDisplay,
+    murrine: &'static mut MurrineDisplay,
     index: usize,
     scenes: &[Scene],
     stale: &[Rect],
@@ -227,12 +227,12 @@ fn redraw_murrine(
     turned: bool,
     fenced: bool,
 ) -> Result<(&'static mut MurrineDisplay, Done)> {
-    let (ours, fence) = ours.redraw(index, scenes, stale, unused, turned)?;
+    let (murrine, fence) = murrine.redraw(index, scenes, stale, unused, turned)?;
     if fenced {
-        return Ok((ours, Done::After(fence.into())));
+        return Ok((murrine, Done::After(fence.into())));
     }
     fence.wait(FENCE_WAIT)?;
-    Ok((ours, Done::Now))
+    Ok((murrine, Done::Now))
 }
 
 /// The GPU's clock and load from its devfreq governor, as `devfreq` reports them, if it does.
