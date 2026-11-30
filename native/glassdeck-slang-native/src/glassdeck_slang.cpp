@@ -43,6 +43,41 @@ slang::IGlobalSession* globalSession()
     return global;
 }
 
+// Has no files, so a shader can't read this PC's. Modules only come from the caller's sources.
+class NoFiles final : public ISlangFileSystem
+{
+public:
+    SLANG_NO_THROW SlangResult SLANG_MCALL queryInterface(const SlangUUID& guid, void** out) override
+    {
+        if (!out) return SLANG_E_INVALID_ARG;
+        *out = castAs(guid);
+        return *out ? SLANG_OK : SLANG_E_NO_INTERFACE;
+    }
+
+    // It's static, so it isn't counted.
+    SLANG_NO_THROW uint32_t SLANG_MCALL addRef() override { return 1; }
+    SLANG_NO_THROW uint32_t SLANG_MCALL release() override { return 1; }
+
+    SLANG_NO_THROW void* SLANG_MCALL castAs(const SlangUUID& guid) override
+    {
+        const bool known = guid == ISlangUnknown::getTypeGuid() || guid == ISlangCastable::getTypeGuid() ||
+                           guid == ISlangFileSystem::getTypeGuid();
+        return known ? static_cast<ISlangFileSystem*>(this) : nullptr;
+    }
+
+    SLANG_NO_THROW SlangResult SLANG_MCALL loadFile(const char*, ISlangBlob** outBlob) override
+    {
+        if (outBlob) *outBlob = nullptr;
+        return SLANG_E_NOT_FOUND;
+    }
+};
+
+ISlangFileSystem* noFiles()
+{
+    static NoFiles files;
+    return &files;
+}
+
 template <typename F> GdStatus guarded(F&& body) noexcept
 {
     try
@@ -87,6 +122,7 @@ struct Compilation
         slang::SessionDesc desc{};
         desc.targets = target;
         desc.targetCount = target ? 1 : 0;
+        desc.fileSystem = noFiles();
         require(SLANG_SUCCEEDED(globalSession()->createSession(desc, session.writeRef())), GD_SLANG_ERROR);
         for (int32_t i = 0; i < count; ++i)
         {
