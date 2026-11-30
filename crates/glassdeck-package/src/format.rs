@@ -189,10 +189,10 @@ fn in_web_root(name: &str) -> bool {
 }
 
 /// What's written for an API version. A board's canvas is already compiled, so only its script is.
-const USES_API: [&str; 5] = [KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT, CANVAS_SOURCE];
+pub(crate) const USES_API: [&str; 5] = [KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT, CANVAS_SOURCE];
 
-/// Checks that a package holds everything it needs, and nothing else it can't, and that this build has
-/// the API it needs.
+/// Checks that a package holds everything it needs, and nothing else it can't, and that it isn't made
+/// for a newer API. One made for an older API can be tried.
 pub(crate) fn check_entries<'a, F: Format>(manifest: &Manifest<F::Canvas>, about: &F::About, names: impl Iterator<Item = &'a str>) -> Result<()> {
     let names: std::collections::HashSet<&str> = names.collect();
     let needed = needed::<F>(&manifest.kind)?;

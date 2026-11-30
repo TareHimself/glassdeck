@@ -47,10 +47,29 @@ fn strict(lua: &Lua, table: &mlua::Table, names: Vec<String>, unknown: fn(&str, 
     table.set_metatable(Some(meta)).lua_context("creating a table of names")
 }
 
+/// A call went over `CALL_LIMIT`. Often that only means the machine was busy, so it doesn't count as a crash.
+#[derive(Debug)]
+struct TookTooLong(String);
+
+impl std::fmt::Display for TookTooLong {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TookTooLong {}
+
+/// Whether a script's `error` means it's broken, rather than that a call took too long.
+pub fn is_crash(error: &anyhow::Error) -> bool {
+    !error.is::<TookTooLong>()
+}
+
 /// One module instance's VM. Hosts install their API, then `seal` it before loading the script.
 pub struct Vm {
     lua: Lua,
     deadline: Rc<Cell<Option<Instant>>>,
+    /// Whether the running call has gone over it
+    late: Rc<Cell<bool>>,
     timers: Rc<RefCell<Vec<Timer>>>,
     /// Luau's `coroutine.yield`, for `allow_waiting`: scripts don't get it.
     yield_function: Function,
@@ -78,9 +97,11 @@ impl Vm {
         let yield_function = coroutine.get("yield").lua_context("finding coroutine.yield")?;
         lua.set_memory_limit(MEMORY_LIMIT).lua_context("limiting the script's memory")?;
         let deadline = Rc::new(Cell::new(None::<Instant>));
-        let watched = Rc::clone(&deadline);
+        let late = Rc::new(Cell::new(false));
+        let (watched, found_late) = (Rc::clone(&deadline), Rc::clone(&late));
         lua.set_interrupt(move |_| match watched.get() {
             Some(deadline) if Instant::now() > deadline => {
+                found_late.set(true);
                 Err(mlua::Error::runtime(format!("took longer than {} ms", CALL_LIMIT.as_millis())))
             }
             _ => Ok(VmState::Continue),
@@ -88,7 +109,7 @@ impl Vm {
         host_time::install(&lua).lua_context("putting os.time and os.date on the host's time")?;
         standard::replace_slow(&lua)?;
         standard.keep_only(&lua)?;
-        Ok(Self { yield_function, lua, deadline, timers: Rc::new(RefCell::new(Vec::new())), waiting: None })
+        Ok(Self { yield_function, lua, deadline, late, timers: Rc::new(RefCell::new(Vec::new())), waiting: None })
     }
 
     pub fn lua(&self) -> &Lua {
@@ -172,9 +193,10 @@ impl Vm {
 
     fn guarded<R>(&self, run: impl FnOnce() -> mlua::Result<R>) -> Result<R> {
         self.deadline.set(Some(Instant::now() + CALL_LIMIT));
+        self.late.set(false);
         let result = run();
         self.deadline.set(None);
-        result.map_err(|e| anyhow!("{e}"))
+        result.map_err(|e| if self.late.get() { TookTooLong(e.to_string()).into() } else { anyhow!("{e}") })
     }
 }
 
@@ -355,7 +377,10 @@ mod tests {
         let started = Instant::now();
         let error = vm.call::<()>(&spin, ()).unwrap_err();
         assert!(error.to_string().contains("took longer than"), "{error}");
+        assert!(!is_crash(&error) && !is_crash(&error.context("in a callback").context("somewhere")));
         assert!(started.elapsed() < CALL_LIMIT * 5);
+        let broken = vm.load::<()>("error('took longer than 100 ms')", "t").unwrap_err();
+        assert!(is_crash(&broken), "its own error, whatever it says");
         assert_eq!(vm.call::<f64>(&vm.load::<Function>("return function() return 1 end", "t").unwrap(), ()).unwrap(), 1.0);
     }
 

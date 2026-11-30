@@ -30,19 +30,28 @@ impl ApiVersion {
         (self.major, if self.major == 0 { self.minor } else { 0 })
     }
 
-    /// Checks that something written for `needed` works with this version: it has all that `needed`
-    /// had, and nothing that could break it since.
-    fn check_supports(self, needed: Self) -> Result<()> {
+    /// Whether semver promises that something written for `needed`, which isn't newer, works with this
+    /// version: nothing that could break it has changed since.
+    fn promises(self, needed: Self) -> bool {
+        needed.breaking() == self.breaking()
+    }
+
+    /// Something written for a newer version may use what this one doesn't have. Something older can be tried.
+    fn check_not_newer(self, needed: Self) -> Result<()> {
         ensure!(needed <= self, "it needs a newer Glassdeck, with API {needed} (this one has {self})");
-        ensure!(needed.breaking() == self.breaking(), "it's made for an older API, {needed} (this Glassdeck has {self})");
         Ok(())
     }
 }
 
-/// Checks the API version of a package that has a script or shader against this build's.
+/// `needed`, if semver doesn't promise that what's written for it works on this build.
+pub(crate) fn unpromised(needed: Option<ApiVersion>) -> Option<ApiVersion> {
+    needed.filter(|needed| !API.promises(*needed))
+}
+
+/// Checks that this build can at least try a package that has a script or shader.
 pub fn check_api(needed: Option<ApiVersion>) -> Result<()> {
     let needed = needed.with_context(|| format!("it has a script or shader, so its manifest needs the API version it's made for, like \"api\": \"{API}\""))?;
-    API.check_supports(needed)
+    API.check_not_newer(needed)
 }
 
 impl fmt::Display for ApiVersion {
@@ -80,16 +89,20 @@ mod tests {
     }
 
     #[test]
-    fn additions_are_fine_and_breaking_changes_arent() {
-        let check = |ours: &str, needed: &str| ApiVersion::parse(ours).unwrap().check_supports(ApiVersion::parse(needed).unwrap()).map_err(|e| e.to_string());
+    fn newer_ones_are_refused_and_older_ones_are_tried_unless_theyre_promised() {
+        let version = |text: &str| ApiVersion::parse(text).unwrap();
         for (ours, needed) in [("0.1.0", "0.1.0"), ("0.1.3", "0.1.0"), ("1.0.0", "1.0.0"), ("1.2.0", "1.0.5"), ("1.2.3", "1.2.3")] {
-            assert_eq!(check(ours, needed), Ok(()), "{ours} and {needed}");
+            assert!(version(ours).check_not_newer(version(needed)).is_ok() && version(ours).promises(version(needed)), "{ours} and {needed}");
+        }
+        for (ours, needed) in [("0.1.3", "0.0.9"), ("0.2.0", "0.1.9"), ("0.7.0", "0.2.0"), ("1.0.0", "0.9.0"), ("2.0.0", "1.9.9")] {
+            assert!(version(ours).check_not_newer(version(needed)).is_ok() && !version(ours).promises(version(needed)), "{ours} and {needed}");
         }
         for (ours, needed) in [("0.1.3", "0.1.5"), ("0.1.3", "0.2.0"), ("0.9.0", "1.0.0"), ("1.2.0", "1.2.1"), ("1.2.0", "2.0.0")] {
-            assert!(check(ours, needed).unwrap_err().contains("needs a newer Glassdeck"), "{ours} and {needed}");
+            let error = version(ours).check_not_newer(version(needed)).unwrap_err().to_string();
+            assert!(error.contains("needs a newer Glassdeck"), "{ours} and {needed}");
         }
-        for (ours, needed) in [("0.1.3", "0.0.9"), ("0.2.0", "0.1.9"), ("1.0.0", "0.9.0"), ("2.0.0", "1.9.9")] {
-            assert!(check(ours, needed).unwrap_err().contains("made for an older API"), "{ours} and {needed}");
-        }
+        assert_eq!(unpromised(None), None);
+        assert_eq!(unpromised(Some(API)), None);
+        assert_eq!(unpromised(Some(version("0.1.0"))), Some(version("0.1.0")));
     }
 }

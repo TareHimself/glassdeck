@@ -493,13 +493,23 @@ mod tests {
             assert!(pack(name, &of("", canvas), files).err().unwrap().contains("needs the API version"));
             let error = pack(name, &of(future, canvas), files).err().unwrap();
             assert!(error.contains("it needs a newer Glassdeck, with API 99.0.0 (this one has 0.2.0)"), "{error}");
-            let error = pack(name, &of(r#""api": "0.0.9","#, canvas), files).err().unwrap();
-            assert!(error.contains("it's made for an older API, 0.0.9 (this Glassdeck has 0.2.0)"), "{error}");
         }
 
-        // A folder for another version can still be read, so it can be fixed.
+        // A folder for a newer version can still be read, so it can be fixed.
         let newer = DeckManifest::read(&scratch.0.join("scripted")).unwrap().0;
-        assert_eq!(newer.api, Some(ApiVersion::parse("0.0.9").unwrap()));
+        assert_eq!(newer.api, Some(ApiVersion::parse("99.0.0").unwrap()));
+
+        // An older one is tried, and it's known by its deck, on the keyboard too.
+        let widget = r#"{ "format": 1, "api": "0.1.0", "id": "a.b.c", "title": "T", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#;
+        let older = pack("older", widget, &[("keyboard.luau", "return 1")]).unwrap();
+        let unpromised = older.unpromised().unwrap().unwrap();
+        assert_eq!((unpromised.deck.clone(), unpromised.made_for.to_string()), (older.digest().unwrap(), "0.1.0".to_owned()));
+        let board = older.write_board(&scratch.0.join("older.board"), |_| panic!("it's a widget")).unwrap();
+        assert_eq!((board.deck_digest(), board.unpromised()), (unpromised.deck.as_str(), Some(unpromised.clone())));
+        let current = pack("current", &widget.replace("0.1.0", "0.2.0"), &[("keyboard.luau", "return 1")]).unwrap();
+        assert_eq!(current.unpromised().unwrap(), None);
+        let film = pack("older-film", &of(r#""api": "0.1.0","#, VIDEO), &[("video.mp4", "video")]).unwrap();
+        assert_eq!(film.unpromised().unwrap(), None, "a video doesn't use the API");
     }
 
     #[test]

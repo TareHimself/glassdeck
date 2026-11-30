@@ -2,6 +2,7 @@
 //! file of stored entries, each aligned to 4 KB and read in place. Its first is the manifest, which says
 //! what the package is. Scripts and resources are found by name. Packages are replaced whole.
 
+mod blocked;
 mod api;
 mod canvas;
 mod folder;
@@ -20,6 +21,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 
 pub use api::{API, ApiVersion, check_api};
+pub use blocked::{BlockList, Blocked, Unpromised};
 pub use canvas::{
     ArmCode, Canvas, CanvasCode, CanvasFiles, CanvasSource, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat,
 };
@@ -172,6 +174,12 @@ impl<F: Format> Package<F> {
     }
 
     /// Reads from `at` bytes into `entry`, up to `buf.len()` or the entry's end; 0 means the end.
+    /// The API it's made for, if it uses it and semver doesn't promise that it works on this build's.
+    fn unpromised_api(&self) -> Option<ApiVersion> {
+        let uses_api = format::USES_API.iter().any(|name| self.entries.contains_key(*name));
+        api::unpromised(F::api(&self.about).filter(|_| uses_api))
+    }
+
     pub fn read_range(&self, entry: Entry, at: u64, buf: &mut [u8]) -> Result<usize> {
         if at >= entry.len {
             return Ok(0);
@@ -241,6 +249,12 @@ impl Deck {
         Ok(format!("{:016x}", digest.with_context(|| format!("reading {}", self.source.describe()))?))
     }
 
+    /// Set if it might crash because it's made for an older API.
+    pub fn unpromised(&self) -> Result<Option<Unpromised>> {
+        let Some(made_for) = self.unpromised_api() else { return Ok(None) };
+        Ok(Some(Unpromised { package: self.id.clone(), deck: self.digest()?, made_for }))
+    }
+
     /// Whether the host runs part of this package: it has options or a host half.
     pub fn runs_on_host(&self) -> bool {
         self.entries.contains_key(OPTIONS_SCRIPT) || self.entries.contains_key(HOST_SCRIPT)
@@ -287,6 +301,17 @@ impl Deck {
 }
 
 impl Board {
+    /// The digest of the deck it was made from.
+    pub fn deck_digest(&self) -> &str {
+        &self.about.digest
+    }
+
+    /// Set if it might crash because it's made for an older API.
+    pub fn unpromised(&self) -> Option<Unpromised> {
+        let made_for = self.unpromised_api()?;
+        Some(Unpromised { package: self.id.clone(), deck: self.about.digest.clone(), made_for })
+    }
+
     pub fn was_made_from(&self, deck: &Deck) -> Result<bool> {
         Ok(self.about.digest == deck.digest()?)
     }
