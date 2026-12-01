@@ -7,7 +7,7 @@ import { Select } from "../components/Select";
 import { IncompatibleSign } from "../components/Incompatible";
 import { BackgroundThumb, StreamLayer } from "../components/Thumbs";
 import { Problem } from "../components/Problem";
-import { useApplyTheme } from "../applying";
+import { useApplyTheme, useNeedsApplying } from "../applying";
 import { setDraft, sameTheme, useSeededDraft } from "../draft";
 import { nextPreviewRun } from "../previews";
 import { describeError, refreshStreams, shownTheme, themeProblem, useGlassdeckd } from "../glassdeckd";
@@ -146,7 +146,9 @@ export function Overview() {
 
   /** The chosen stream, while it's attached: it overrides the background, on the keyboard and here. */
   const liveStream = draft?.stream && streams.some((s) => s.name === draft.stream) ? draft.stream : null;
-  const pending = useMemo(() => !!draft && (cantShow !== null || (!!shown && !sameTheme(draft, shown))), [draft, shown, cantShow]);
+  const edited = useMemo(() => !!draft && !!shown && !sameTheme(draft, shown), [draft, shown]);
+  const changed = useNeedsApplying(draft ? [draft.background.package, ...(draft.widgets ?? []).map((w) => w.package)] : []);
+  const pending = !!draft && (cantShow !== null || edited || changed);
   const known = draft ? library.backgrounds.find((b) => b.id === draft.background.package) : undefined;
   const background = known ?? { ...BUILT_IN, id: draft?.background.package ?? BUILT_IN_BACKGROUND, title: MISSING_BACKGROUND };
   const tiles = useWidgetTiles(draft?.widgets ?? []);

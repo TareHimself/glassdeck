@@ -19,6 +19,8 @@ export const commands = {
 	 *  then makes it the active theme.
 	 */
 	applyTheme: (theme: Theme, options?: InvokeOptions) => typedError<Applied, ApplyError>(__TAURI_INVOKE("apply_theme", { theme }, options)),
+	/**  What the library has of each of `ids`. */
+	libraryCopies: (ids: string[], options?: InvokeOptions) => typedError<{ [key in string]: LibraryCopy }, LibraryError>(__TAURI_INVOKE("library_copies", { ids }, options)),
 	listWidgets: (options?: InvokeOptions) => typedError<WidgetList, LibraryError>(__TAURI_INVOKE("list_widgets", undefined, options)),
 	createWidget: (widget: NewWidget, options?: InvokeOptions) => typedError<WidgetSummary, LibraryError>(__TAURI_INVOKE("create_widget", { widget }, options)),
 	/**  Copies a widget or background; the copy's qualified id. */
@@ -189,6 +191,15 @@ export type Applied = {
 	gl_only: string | null,
 };
 
+/**  A package as the last theme that was applied has it, the built-in background aside. */
+export type AppliedPackage = {
+	package: string,
+	/**  The same as its library folder's, until that changes */
+	content_hash: string,
+	/**  Whether the keyboard has it. `None` until it says what it has, each time it connects */
+	on_keyboard: boolean | null,
+};
+
 /**  Why Apply didn't reach the keyboard. */
 export type ApplyError = 
 /**  A package couldn't be packed from the library */
@@ -333,7 +344,9 @@ export type Event =
 /**  A program attached or detached a stream */
 { type: "streams"; streams: Streams } | 
 /**  Every blocked package, whenever another one is */
-{ type: "blocked"; packages: BlockedPackage[] };
+{ type: "blocked"; packages: BlockedPackage[] } | 
+/**  Every applied package, after a theme is pushed or the keyboard is brought up to date */
+{ type: "applied"; packages: AppliedPackage[] };
 
 export type FormatError = 
 /**  The script doesn't parse, so it can't be formatted */
@@ -435,6 +448,12 @@ export type LayoutUpdate = {
 	run: PreviewRun,
 	change: LayoutChange,
 };
+
+export type LibraryCopy = { state: "found"; content_hash: string } | 
+/**  It can't be packed as it is, so applying it says why */
+{ state: "unusable" } | 
+/**  There's nothing to apply */
+{ state: "missing" };
 
 export type LibraryError = { kind: "invalid_title"; reason: string } | { kind: "invalid_id"; reason: string } | { kind: "invalid_size"; reason: string } | { kind: "already_exists"; id: string } | { kind: "not_found"; id: string } | 
 /**  A background's video file that can't be used */
@@ -719,6 +738,7 @@ export type Status = {
 	/**  Why the theme kept from last time can't be shown. Until one is pushed, the keyboard is left as it is. */
 	theme_problem: string | null,
 	blocked: BlockedPackage[],
+	applied: AppliedPackage[],
 };
 
 /**  A still on disk, with a stamp that changes whenever it's redrawn, so the webview doesn't show a stale copy. */

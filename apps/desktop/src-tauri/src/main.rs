@@ -2,6 +2,7 @@
 
 mod backgrounds;
 mod canvas_preview;
+mod copies;
 mod format;
 mod videos;
 mod glassdeckd;
@@ -21,6 +22,7 @@ mod trial;
 
 use backgrounds::{BackgroundSummary, CanvasCheck, CanvasSource, NewBackground};
 use canvas_preview::{CanvasPreview, CanvasUpdate};
+use copies::{LibraryCopies, LibraryCopy};
 use layout_preview::{LayoutPreview, LayoutUpdate, PlacedSource};
 use videos::{Conversions, VideoBackground, VideoCut, VideoFacts, VideoUpdate};
 use glassdeck_api::{PushedPackage, Status, Streams, Theme, ThemeApplied, ThemePush};
@@ -299,6 +301,14 @@ async fn in_library<T: Send + 'static>(call: impl FnOnce(&Path) -> Result<T, Lib
     tauri::async_runtime::spawn_blocking(move || call(&library::root()?))
         .await
         .map_err(|e| LibraryError::Io { reason: e.to_string() })?
+}
+
+/// What the library has of each of `ids`.
+#[tauri::command]
+#[specta::specta]
+async fn library_copies(copies: State<'_, LibraryCopies>, ids: Vec<String>) -> Result<std::collections::BTreeMap<String, LibraryCopy>, LibraryError> {
+    let copies = copies.inner().clone();
+    in_library(move |root| copies.find(root, ids)).await
 }
 
 #[tauri::command]
@@ -898,6 +908,7 @@ fn bindings() -> Builder<tauri::Wry> {
             watch_stream,
             stop_watching,
             apply_theme,
+            library_copies,
             list_widgets,
             create_widget,
             duplicate_package,
@@ -1012,6 +1023,7 @@ fn main() {
         })
         .manage(Glassdeckd::new())
         .manage(keyboard::Running::default())
+        .manage(LibraryCopies::default())
         .invoke_handler(bindings.invoke_handler())
         .setup(move |app| {
             bindings.mount_events(app);

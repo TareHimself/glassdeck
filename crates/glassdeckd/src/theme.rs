@@ -14,7 +14,7 @@ use glassdeck_package::{Deck, PackageType, QualifiedId};
 use glassdeck_proto::{BUILT_IN_BACKGROUND, WidgetSlot};
 use serde_json::{Map, Value as Json};
 
-use crate::active::ActivePackages;
+use crate::active::{ActivePackages, AppliedCopy};
 use crate::error::bad_request;
 use crate::streams::StreamName;
 
@@ -177,6 +177,11 @@ impl Current {
             Self::Shown { active, .. } => Some(active),
             Self::Unusable { .. } => None,
         }
+    }
+
+    /// Which copies of its packages are held, if it can be shown.
+    pub fn copies(&self, held: &ActivePackages) -> BTreeMap<String, AppliedCopy> {
+        self.active().map(|active| held.copies(&active.package_ids())).unwrap_or_default()
     }
 
     pub fn problem(&self) -> Option<&str> {

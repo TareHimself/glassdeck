@@ -1,4 +1,4 @@
-import { noteSaved, useApplyTheme } from "../applying";
+import { checkLibrary, useApplyTheme } from "../applying";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
@@ -32,7 +32,7 @@ export function ImagePage({ id }: { id: string }) {
   useEffect(() => {
     if (!replaced) return;
     setLoaded({ image: replaced, at: Date.now() });
-    noteSaved(id);
+    void checkLibrary([id]);
   }, [replaced, id]);
 
   if (!loaded) return problem ? <Problem>{describeLibraryError(problem)}</Problem> : <PageHeader back={back} title="" />;

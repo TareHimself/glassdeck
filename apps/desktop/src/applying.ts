@@ -1,32 +1,85 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { commands, type Theme } from "./bindings";
+import { BUILT_IN_BACKGROUND, commands, events, type AppliedPackage, type LibraryCopy, type Theme } from "./bindings";
 import { useDraft } from "./draft";
 import { describeError, keyboardProblem, useGlassdeckd } from "./glassdeckd";
 import { describeLibraryError } from "./library";
 
-/**
- * Saves of each package since it last went to the keyboard. Apply detection isn't built, so the app counts
- * them itself while it runs; at start, what the keyboard shows counts as up to date.
- */
-type AppliedStore = { saves: Record<string, number>; applied: Record<string, number> };
+/** What the library has of each package, once it's been looked for. */
+const useLibraryCopies = create<{ [id: string]: LibraryCopy | undefined }>(() => ({}));
+let asked = 0;
+const answered = new Map<string, number>();
 
-export const useApplied = create<AppliedStore>(() => ({ saves: {}, applied: {} }));
-
-export function noteSaved(id: string) {
-  useApplied.setState(({ saves }) => ({ saves: { ...saves, [id]: (saves[id] ?? 0) + 1 } }));
+/** Looks at the library's copies again. An older answer never replaces a newer one. */
+export async function checkLibrary(ids: string[]) {
+  if (ids.length === 0) return;
+  const request = ++asked;
+  const result = await commands.libraryCopies(ids);
+  if (result.status === "error") {
+    console.error("comparing the library with the keyboard:", describeLibraryError(result.error));
+    return;
+  }
+  for (const [id, copy] of Object.entries(result.data)) {
+    if ((answered.get(id) ?? 0) > request) continue;
+    answered.set(id, request);
+    useLibraryCopies.setState({ [id]: copy });
+  }
 }
 
-function noteApplied(id: string) {
-  useApplied.setState(({ saves, applied }) => ({ applied: { ...applied, [id]: saves[id] ?? 0 } }));
+/** Goes up whenever the library may have changed without an editor saving it. */
+const useLibraryChanges = create(() => ({ count: 0 }));
+let listening = false;
+
+function listenForLibraryChanges() {
+  if (listening) return;
+  listening = true;
+  const changed = () => useLibraryChanges.setState(({ count }) => ({ count: count + 1 }));
+  // A package that works gets this build's API
+  void events.packageTried.listen(changed);
+  void events.videoUpdate.listen(({ payload }) => {
+    if (payload.state === null) changed();
+  });
+  // Other programs can change files too
+  window.addEventListener("focus", changed);
+}
+
+/** Whether applying a package would change the keyboard or what runs on this PC. */
+export function needsApplying(copy: LibraryCopy | undefined, applied: AppliedPackage | undefined, connected: boolean): boolean {
+  switch (copy?.state) {
+    case undefined:
+    case "missing":
+      return false;
+    case "unusable":
+      return true;
+    case "found":
+      return copy.content_hash !== applied?.content_hash || (connected && applied.on_keyboard === false);
+  }
+}
+
+/** Whether any of these packages needs applying. */
+export function useNeedsApplying(ids: string[]): boolean {
+  listenForLibraryChanges();
+  const changes = useLibraryChanges((s) => s.count);
+  const copies = useLibraryCopies();
+  const status = useGlassdeckd(({ connection }) => (connection.state === "connected" ? connection.status : null));
+  const applied = status?.applied;
+  const used = [...new Set(ids)].filter((id) => id !== BUILT_IN_BACKGROUND);
+  const key = used.join(" ");
+  useEffect(() => {
+    void checkLibrary(key.split(" ").filter(Boolean));
+  }, [key, changes, applied]);
+
+  if (!status) return false;
+  const connected = status.link.connection.state === "connected";
+  return used.some((id) => needsApplying(copies[id], status.applied.find((a) => a.package === id), connected));
 }
 
 export type ApplyState = "set up" | "on keyboard" | "ready";
 
 /** Whether a background editor's Apply to keyboard can send it. */
-export function applyState(at: { needsSetup: boolean; onKeyboard: boolean; unsaved: boolean; saves: number; applied: number }): ApplyState {
+export function applyState(at: { needsSetup: boolean; onKeyboard: boolean; unsaved: boolean; changed: boolean }): ApplyState {
   if (at.needsSetup) return "set up";
-  return at.onKeyboard && !at.unsaved && at.saves === at.applied ? "on keyboard" : "ready";
+  return at.onKeyboard && !at.unsaved && !at.changed ? "on keyboard" : "ready";
 }
 
 /**
@@ -43,7 +96,6 @@ export function useApplyTheme() {
     const result = await commands.applyTheme(theme);
     setApplying(false);
     if (result.status === "ok") {
-      noteApplied(theme.background.package);
       const reason = result.data.gl_only;
       setProblem(reason === null ? null : `Applied with GL only. It couldn't be compiled for Murrine: ${reason}`);
       return true;

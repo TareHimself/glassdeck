@@ -23,6 +23,7 @@ Both are a ZIP of stored entries only, each aligned to 4 KB (`ALIGNMENT`), no ZI
 | `Package<F>` | An open `Deck` or `Board`: `open(path)`, `built_in(bytes)` for one built into a program, `manifest`, `entry`, `read_entry`, `read_range`, and the scripts and resources by name. Only a `Deck` has `options_script` and `host_script`. `file_name`, `check_file_name` and `is_file` are for the format's file names |
 | `Deck::write_board(out, compile)` | Writes the keyboard's `.board`. `compile` turns a `CanvasSource` into `CanvasCode`, and is only called for a canvas |
 | `Board::was_made_from(deck)` | Whether it was made from that exact `.deck`, including the files the keyboard doesn't get. `Deck::digest` is what it compares |
+| `content_hash(folder)`, `Deck::content_hash` | Whether two copies run and show the same thing. It covers the manifest's values, except `$schema` and `preview_at`, and the files in a `.deck`, as they are, except its preview and blank scripts. A folder's is the same as its `.deck`'s, and the order of the manifest's fields doesn't matter |
 | `PackageWriter<F>` | `create(path, manifest)` (kept as it is, once it parses), `add_preview`, `add_bytes`, `add_file`, `finish` |
 | `EntryReader` | `Read` over one entry |
 | `Manifest` | What both formats say: `id` (`PackageId`), `title`, `version`, and `type` with its `details` (`Kind`). `about()` has what only one says: a deck's `DeckManifest`, or a board's `MadeFrom` |

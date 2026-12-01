@@ -34,9 +34,18 @@ struct Held {
     board_digest: u64,
 }
 
+/// Which copy of a package was applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppliedCopy {
+    pub content_hash: String,
+    pub board_digest: u64,
+}
+
 pub struct ActivePackages {
     folder: PathBuf,
     held: BTreeMap<String, Held>,
+    /// Each held deck's, worked out when it's opened or taken in
+    content_hashes: BTreeMap<String, String>,
 }
 
 impl ActivePackages {
@@ -48,7 +57,20 @@ impl ActivePackages {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(e) => return Err(e).with_context(|| format!("reading {}", record.display())),
         };
-        Ok(Self { folder, held })
+        let mut active = Self { folder, held, content_hashes: BTreeMap::new() };
+        for id in active.held.keys().cloned().collect::<Vec<_>>() {
+            match active.hash_deck(&id) {
+                Ok(hash) => {
+                    active.content_hashes.insert(id, hash);
+                }
+                Err(e) => eprintln!("error: working out the content hash of {id}, so it has to be applied again: {e:#}"),
+            }
+        }
+        Ok(active)
+    }
+
+    fn hash_deck(&self, id: &str) -> Result<String> {
+        Deck::open(&self.places(&QualifiedId::parse(id)?).0)?.content_hash()
     }
 
     pub fn folder(&self) -> &Path {
@@ -64,6 +86,15 @@ impl ActivePackages {
     pub fn board(&self, id: &QualifiedId) -> Option<(PathBuf, u64)> {
         let held = self.held.get(id.as_str())?;
         Some((self.places(id).1, held.board_digest))
+    }
+
+    /// Which copies of `ids` are held now. One whose deck couldn't be read is left out.
+    pub fn copies(&self, ids: &BTreeSet<String>) -> BTreeMap<String, AppliedCopy> {
+        let copy = |id: &String| {
+            let (content_hash, held) = (self.content_hashes.get(id)?.clone(), self.held.get(id)?);
+            Some((id.clone(), AppliedCopy { content_hash, board_digest: held.board_digest }))
+        };
+        ids.iter().filter_map(copy).collect()
     }
 
     /// Whether the keyboard can be given `id`: its board is recorded, and opens.
@@ -83,14 +114,16 @@ impl ActivePackages {
         let (deck, board) = (source_of(deck_path).map_err(refused)?, source_of(board_path).map_err(refused)?);
         let (held_deck, held_board) = self.places(&id);
         let same = self.held.get(id.as_str()).is_some_and(|held| held.deck == deck && held.board == board);
-        if same && held_deck.is_file() && self.check_board(&id).is_ok() {
+        let hashed = self.content_hashes.contains_key(id.as_str());
+        if same && hashed && held_deck.is_file() && self.check_board(&id).is_ok() {
             return Ok(());
         }
 
         let (new_deck, new_board) = (Staged::copy(deck_path, &held_deck)?, Staged::copy(board_path, &held_board)?);
         check_pair(&id, (deck_path, &new_deck.0), (board_path, &new_board.0))?;
-        let board_digest = file_digest(&new_board.0)?;
+        let (content_hash, board_digest) = (Deck::open(&new_deck.0)?.content_hash()?, file_digest(&new_board.0)?);
         // Without a record, a pair that's only half moved is never used
+        self.content_hashes.remove(id.as_str());
         if self.held.remove(id.as_str()).is_some() {
             self.save()?;
         }
@@ -98,6 +131,7 @@ impl ActivePackages {
         new_deck.move_to(&held_deck)?;
         println!("Active: took in {id} from {}", deck_path.display());
         self.held.insert(id.to_string(), Held { deck, board, board_digest });
+        self.content_hashes.insert(id.to_string(), content_hash);
         self.save()
     }
 
@@ -114,6 +148,7 @@ impl ActivePackages {
                 }
             }
             self.held.remove(&id);
+            self.content_hashes.remove(&id);
             println!("Active: dropped {id}");
         }
         self.save()
@@ -262,6 +297,36 @@ pub(crate) mod tests {
         fs::remove_dir_all(&deck).unwrap();
         active.take_in(id, &first).unwrap();
         active.check_board(&parsed).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn it_knows_each_copys_content_hash_and_takes_in_one_it_couldnt_read_again() {
+        let folder = std::env::temp_dir().join(format!("glassdeckd-content-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let (first, second) = (widget(&folder, "first", "return 1"), widget(&folder, "second", "return 2"));
+        let hash = |name: &str| glassdeck_package::content_hash(&folder.join(name)).unwrap();
+        let id = "widget.local.user.clock";
+        let ids = BTreeSet::from([id.to_owned(), "widget.local.user.other".to_owned()]);
+        let mut active = ActivePackages::open(folder.join("active")).unwrap();
+        assert!(active.copies(&ids).is_empty());
+
+        for (pushed, name) in [(&first, "first"), (&second, "second")] {
+            active.take_in(id, pushed).unwrap();
+            let copies = active.copies(&ids);
+            assert_eq!((copies.len(), &copies[id].content_hash), (1, &hash(name)));
+            assert_eq!(copies[id].board_digest, file_digest(Path::new(&pushed.board)).unwrap());
+            assert_eq!(ActivePackages::open(folder.join("active")).unwrap().copies(&ids), copies, "after a restart");
+        }
+        assert!(active.copies(&BTreeSet::new()).is_empty(), "only the ones that were asked for");
+
+        fs::write(folder.join("active").join(format!("{id}.deck")), "cut off").unwrap();
+        let mut reopened = ActivePackages::open(folder.join("active")).unwrap();
+        assert!(reopened.copies(&ids).is_empty());
+        reopened.take_in(id, &second).unwrap();
+        assert_eq!(reopened.copies(&ids)[id].content_hash, hash("second"));
+        reopened.keep_only(&BTreeSet::new()).unwrap();
+        assert!(reopened.copies(&ids).is_empty());
         fs::remove_dir_all(&folder).unwrap();
     }
 

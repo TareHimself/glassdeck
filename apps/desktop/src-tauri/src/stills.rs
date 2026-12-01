@@ -82,8 +82,11 @@ fn cache_name(id: &str, folder: Option<&Path>) -> Result<String> {
     Ok(format!("{id}.{:016x}", hasher.finish()))
 }
 
-/// Every file under `folder` with its size and modified time, in a stable order.
-fn source_files(folder: &Path) -> Result<Vec<(String, u64, u128)>> {
+/// A file's path in its package, its size, and its modified time
+pub type FileStamp = (String, u64, u128);
+
+/// Every file under `folder`, in a stable order.
+pub fn source_files(folder: &Path) -> Result<Vec<FileStamp>> {
     let mut files = Vec::new();
     let mut folders = vec![folder.to_path_buf()];
     while let Some(next) = folders.pop() {

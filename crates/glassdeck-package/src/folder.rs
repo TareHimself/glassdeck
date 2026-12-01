@@ -145,15 +145,24 @@ pub fn pack_folder(folder: &Path, out: &Path, preview: Option<&Preview>) -> Resu
     if let Some(preview) = preview {
         writer.add_preview(preview)?;
     }
+    for (name, path) in deck_files(folder, &manifest)? {
+        writer.add_file(&name, &path)?;
+    }
+    writer.finish()
+}
+
+/// The files that go in a folder's `.deck`, besides its manifest and preview, by entry name and in order.
+pub(crate) fn deck_files(folder: &Path, manifest: &Manifest<SourceCanvas>) -> Result<Vec<(String, PathBuf)>> {
     let needed = format::needed::<DeckFormat>(&manifest.kind)?;
+    let mut files = Vec::new();
     for (name, path) in package_files(folder)? {
         let part = needed.contains(&name) || format::may_hold::<DeckFormat>(&manifest.kind, &name);
         let blank_script = DeckFormat::SCRIPTS.contains(&name.as_str()) && read_script(folder, &name)?.is_none();
         if part && !blank_script && name != MANIFEST && !PREVIEWS.contains(&name.as_str()) {
-            writer.add_file(&name, &path)?;
+            files.push((name, path));
         }
     }
-    writer.finish()
+    Ok(files)
 }
 
 /// Every file in the folder, and in the folders inside it that a package can have, by entry name and
@@ -431,6 +440,7 @@ mod tests {
 
             let again = pack_folder(&unpacked, &scratch.0.join("b.deck"), Some(&preview)).unwrap();
             assert_eq!(again.digest().unwrap(), packed.digest().unwrap());
+            assert_eq!(crate::content_hash(&unpacked).unwrap(), packed.content_hash().unwrap());
         }
     }
 

@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use specta::Type;
 
-pub const API_FORMAT_VERSION: u32 = 8;
+pub const API_FORMAT_VERSION: u32 = 9;
 pub const THEME_FORMAT_VERSION: u32 = 1;
 
 /// Where glassdeckd writes [`ApiFile`] when it starts.
@@ -99,6 +99,17 @@ pub struct Status {
     /// Why the theme kept from last time can't be shown. Until one is pushed, the keyboard is left as it is.
     pub theme_problem: Option<String>,
     pub blocked: Vec<BlockedPackage>,
+    pub applied: Vec<AppliedPackage>,
+}
+
+/// A package as the last theme that was applied has it, the built-in background aside.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AppliedPackage {
+    pub package: String,
+    /// The same as its library folder's, until that changes
+    pub content_hash: String,
+    /// Whether the keyboard has it. `None` until it says what it has, each time it connects
+    pub on_keyboard: Option<bool>,
 }
 
 /// What has to match between glassdeckd and the keyboard.
@@ -376,6 +387,8 @@ pub enum Event {
     Streams { streams: Streams },
     /// Every blocked package, whenever another one is
     Blocked { packages: Vec<BlockedPackage> },
+    /// Every applied package, after a theme is pushed or the keyboard is brought up to date
+    Applied { packages: Vec<AppliedPackage> },
 }
 
 #[cfg(test)]

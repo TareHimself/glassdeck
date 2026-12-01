@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { applyBackground, applyState, useApplied } from "../applying";
+import { applyBackground, applyState, useNeedsApplying } from "../applying";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { useUpdating } from "../keyboardUpdate";
@@ -21,9 +21,8 @@ export function ApplyToKeyboard({ id, unsaved, save, apply }: Props) {
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
   const updating = useUpdating();
   const onKeyboard = useGlassdeckd((s) => shownTheme(s)?.background.package === id);
-  const saves = useApplied((s) => s.saves[id] ?? 0);
-  const applied = useApplied((s) => s.applied[id] ?? 0);
-  const state = applyState({ needsSetup, onKeyboard, unsaved, saves, applied });
+  const changed = useNeedsApplying([id]);
+  const state = applyState({ needsSetup, onKeyboard, unsaved, changed });
 
   switch (state) {
     case "set up":

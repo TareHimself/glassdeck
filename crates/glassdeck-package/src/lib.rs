@@ -5,6 +5,7 @@
 mod blocked;
 mod api;
 mod canvas;
+mod content;
 mod folder;
 mod format;
 mod murrine;
@@ -25,6 +26,7 @@ pub use blocked::{BlockList, Blocked, Unpromised};
 pub use canvas::{
     ArmCode, Canvas, CanvasCode, CanvasFiles, CanvasSource, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat,
 };
+pub use content::content_hash;
 pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFrom, SourceCanvas, WEB_ROOT};
 pub use folder::{DeckManifest, Preview, folder_resources, is_blank_script, new_manifest, pack_folder, read_script};
 use folder::PREVIEWS;
@@ -240,13 +242,14 @@ impl Deck {
 
     /// A digest of the whole `.deck`, so its board can say which one it was made from.
     pub fn digest(&self) -> Result<String> {
-        let mut at = 0;
-        let digest = fnv(|buf| {
+        let (mut at, mut hash) = (0, Fnv::new());
+        let read = hash.add_all(|buf| {
             let n = self.source.read_at(at, buf)?;
             at += n as u64;
             Ok(n)
         });
-        Ok(format!("{:016x}", digest.with_context(|| format!("reading {}", self.source.describe()))?))
+        read.with_context(|| format!("reading {}", self.source.describe()))?;
+        Ok(hash.hex())
     }
 
     /// Set if it might crash because it's made for an older API.
@@ -372,23 +375,41 @@ impl<F: Format> PackageWriter<F> {
 /// A digest of a file's bytes (FNV-1a, 64-bit), so host and keyboard can tell whether they hold the same copy.
 pub fn file_digest(path: &Path) -> Result<u64> {
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    fnv(|buf| file.read(buf)).with_context(|| format!("reading {}", path.display()))
+    let mut hash = Fnv::new();
+    hash.add_all(|buf| file.read(buf)).with_context(|| format!("reading {}", path.display()))?;
+    Ok(hash.0)
 }
 
-/// FNV-1a, 64-bit, of everything `read` gives.
-fn fnv(mut read: impl FnMut(&mut [u8]) -> std::io::Result<usize>) -> std::io::Result<u64> {
-    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    let mut hash = FNV_OFFSET;
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        let n = read(&mut buf)?;
-        if n == 0 {
-            return Ok(hash);
+/// FNV-1a, 64-bit.
+struct Fnv(u64);
+
+impl Fnv {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn add(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
         }
-        for &byte in &buf[..n] {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
+    }
+
+    /// Adds everything `read` gives, and says how many bytes that was.
+    fn add_all(&mut self, mut read: impl FnMut(&mut [u8]) -> std::io::Result<usize>) -> std::io::Result<u64> {
+        let mut total = 0;
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = read(&mut buf)?;
+            if n == 0 {
+                return Ok(total);
+            }
+            self.add(&buf[..n]);
+            total += n as u64;
         }
+    }
+
+    fn hex(&self) -> String {
+        format!("{:016x}", self.0)
     }
 }
 
@@ -574,6 +595,17 @@ pub(crate) mod tests {
         assert_eq!(file_digest(&a).unwrap(), file_digest(&b).unwrap());
         fs::write(&b, b"other").unwrap();
         assert_ne!(file_digest(&a).unwrap(), file_digest(&b).unwrap());
+    }
+
+    /// The keyboard works it out too, so it can't change on one side only.
+    #[test]
+    fn the_digest_is_64_bit_fnv_1a() {
+        let scratch = Scratch::new("digest-known");
+        let file = scratch.0.join("file");
+        for (bytes, digest) in [("", 0xcbf2_9ce4_8422_2325), ("a", 0xaf63_dc4c_8601_ec8c), ("foobar", 0x8594_4171_f739_67e8)] {
+            fs::write(&file, bytes).unwrap();
+            assert_eq!(file_digest(&file).unwrap(), digest, "{bytes:?}");
+        }
     }
 
     #[test]

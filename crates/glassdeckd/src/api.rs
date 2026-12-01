@@ -2,6 +2,7 @@
 //! The routes and their types are in glassdeck-api. Handlers run glassdeckd's blocking work on
 //! tokio's blocking pool; `/events` streams what changes as it happens.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -16,7 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use glassdeck_api::{
-    API_FORMAT_VERSION, ApiFile, ErrorCode, Event, HostVersions, LinkStatus, ShowState, Status, StreamEntry, StreamMode, Streams, Theme,
+    API_FORMAT_VERSION, ApiFile, AppliedPackage, ErrorCode, Event, HostVersions, LinkStatus, ShowState, Status, StreamEntry, StreamMode, Streams, Theme,
     ThemeApplied, ThemePush,
 };
 use glassdeck_capture::monitors;
@@ -26,7 +27,7 @@ use tokio::sync::broadcast;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
-use crate::active::ActivePackages;
+use crate::active::{ActivePackages, AppliedCopy};
 use crate::blocked::{self, BlockedPackages};
 use crate::error::{Failure, answer, conflict};
 use crate::link::Uplink;
@@ -64,6 +65,9 @@ pub struct Api {
     pub theme: Mutex<Current>,
     /// `theme`'s problem, for the status, which can't wait for a theme to be applied
     pub theme_problem: Mutex<Option<String>>,
+    /// The copies last applied, which the status can't wait for either. `active` can have newer ones, if
+    /// a push fails after it's taken them in.
+    pub applied: Mutex<BTreeMap<String, AppliedCopy>>,
     pub module_host: Sender<HostCommand>,
     pub blocked: Arc<BlockedPackages>,
     pub events: broadcast::Sender<Event>,
@@ -135,7 +139,26 @@ impl Api {
             stream: self.runner.status(),
             theme_problem: self.theme_problem.lock().expect("theme problem poisoned").clone(),
             blocked: self.blocked.all().iter().map(blocked::to_api).collect(),
+            applied: self.applied_packages(&self.applied.lock().expect("applied packages poisoned")),
         }
+    }
+
+    /// It's locked until they're sent, so older ones never follow newer ones.
+    fn publish_applied(&self) {
+        let applied = self.applied.lock().expect("applied packages poisoned");
+        self.publish(Event::Applied { packages: self.applied_packages(&applied) });
+    }
+
+    fn applied_packages(&self, applied: &BTreeMap<String, AppliedCopy>) -> Vec<AppliedPackage> {
+        let inventory = self.uplink.inventory();
+        applied
+            .iter()
+            .map(|(id, copy)| AppliedPackage {
+                package: id.clone(),
+                content_hash: copy.content_hash.clone(),
+                on_keyboard: inventory.as_ref().map(|held| held.get(&board_name(id)) == Some(&copy.board_digest)),
+            })
+            .collect()
     }
 
     fn streams(&self) -> Result<Streams> {
@@ -184,9 +207,16 @@ impl Api {
         Ok(())
     }
 
-    /// Makes `push.theme` the active one: takes in the packages it brings, brings the keyboard up to
-    /// date, and drops what the theme no longer uses, here and on the keyboard.
     fn apply_theme(&self, push: ThemePush) -> Result<ThemeApplied> {
+        let change = self.make_active(push);
+        self.publish_applied();
+        Ok(ThemeApplied { stream: self.wait_for_stream(change?)? })
+    }
+
+    /// Makes `push.theme` the active one: takes in the packages it brings, brings the keyboard up to
+    /// date, and drops what the theme no longer uses, here and on the keyboard. What's applied only
+    /// changes if that works, even if some packages were taken in.
+    fn make_active(&self, push: ThemePush) -> Result<StreamChange> {
         let ThemePush { theme, packages } = push;
         let mut guard = self.theme.lock().expect("theme poisoned");
         let mut held = self.active.lock().expect("active packages poisoned");
@@ -208,10 +238,11 @@ impl Api {
         let chosen = active.stream.clone();
         *guard = Current::Shown { theme: theme.clone(), active };
         *self.theme_problem.lock().expect("theme problem poisoned") = None;
+        *self.applied.lock().expect("applied packages poisoned") = guard.copies(&held);
         let change = self.change_stream(stream_before.as_ref(), chosen, found)?;
         drop((held, guard));
         self.publish(Event::Theme { theme });
-        Ok(ThemeApplied { stream: self.wait_for_stream(change)? })
+        Ok(change)
     }
 
     /// Run when the keyboard says what it holds: brings it up to the active theme, if there is one.
@@ -222,6 +253,7 @@ impl Api {
         if let Err(e) = self.sync_keyboard(active, &held) {
             eprintln!("error: bringing the keyboard up to date: {e:#}");
         }
+        self.publish_applied();
         if self.module_host.send(HostCommand::BackgroundSelected).is_err() {
             eprintln!("error: the module host has stopped");
         }
@@ -245,8 +277,7 @@ impl Api {
         self.uplink.select_background(active.background.package.to_string());
         self.uplink.set_widgets(active.slots());
         if let Some(inventory) = self.uplink.inventory() {
-            let wanted: std::collections::BTreeSet<String> =
-                needed.iter().map(|id| format!("{id}.{}", glassdeck_package::Board::EXTENSION)).collect();
+            let wanted: std::collections::BTreeSet<String> = needed.iter().map(|id| board_name(id)).collect();
             let unused: Vec<String> = inventory.into_keys().filter(|name| !wanted.contains(name)).collect();
             if !unused.is_empty() {
                 println!("Keyboard: removing {}", unused.join(", "));
@@ -403,6 +434,11 @@ impl Api {
     }
 }
 
+/// What the keyboard calls a package's board.
+fn board_name(id: &str) -> String {
+    format!("{id}.{}", glassdeck_package::Board::EXTENSION)
+}
+
 /// What a new theme did to the stream, for `PUT /theme` to wait for.
 enum StreamChange {
     None,
@@ -527,9 +563,11 @@ async fn events(State(api): State<Arc<Api>>) -> impl IntoResponse {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     use std::fs;
     use std::sync::mpsc::{self, Receiver};
+
+    use glassdeck_api::{PushedPackage, ThemeWidget};
+    use glassdeck_proto::{HeldPackage, Message};
 
     use super::*;
     use crate::feeds::Feeds;
@@ -566,6 +604,7 @@ mod tests {
             large_uploads: Mutex::new(0),
             theme_file,
             theme_problem: Mutex::new(current.problem().map(str::to_owned)),
+            applied: Mutex::default(),
             theme: Mutex::new(current),
             module_host,
             blocked: Arc::new(BlockedPackages::open(folder.join("blocked.json"), |_| {})),
@@ -586,11 +625,61 @@ mod tests {
     fn the_status_doesnt_wait_for_a_theme_to_be_applied() {
         let (_scratch, api, _commands) = api("status", &starting());
         let api = Arc::new(api);
-        let _applying = api.theme.lock().unwrap();
+        let _applying = (api.theme.lock().unwrap(), api.active.lock().unwrap());
         let (answered, answer) = mpsc::channel();
         let asked = Arc::clone(&api);
         std::thread::spawn(move || answered.send(asked.status()));
         assert!(answer.recv_timeout(Duration::from_secs(5)).is_ok());
+    }
+
+    #[test]
+    fn whats_applied_only_changes_when_a_push_works() {
+        let (scratch, api, _commands) = api("applied", &starting());
+        let id = "widget.local.user.clock";
+        let clock = |name: &str, script: &str| {
+            let pushed = crate::active::tests::widget(&scratch.0, name, script);
+            (pushed, glassdeck_package::content_hash(&scratch.0.join(name)).unwrap())
+        };
+        let ((first, first_hash), (second, second_hash)) = (clock("first", "return 1"), clock("second", "return 2"));
+        let placed = ThemeWidget { package: id.into(), x: 0, y: 0, w: 64, h: 32, options: Default::default() };
+        let theme = Theme { widgets: vec![placed], ..starting() };
+        let push = |pushed: &PushedPackage| api.apply_theme(ThemePush { theme: theme.clone(), packages: BTreeMap::from([(id.to_owned(), pushed.clone())]) });
+        let keyboard_has = |pushed: &PushedPackage| {
+            let digest = glassdeck_package::file_digest(Path::new(&pushed.board)).unwrap();
+            api.uplink.answered(Message::Inventory { packages: vec![HeldPackage { name: board_name(id), digest }] });
+        };
+        let mut events = api.events.subscribe();
+        let mut check = |hash: &str, on_keyboard: Option<bool>, why: &str| {
+            let expected = vec![AppliedPackage { package: id.into(), content_hash: hash.into(), on_keyboard }];
+            assert_eq!(api.status().applied, expected, "{why}");
+            let told = std::iter::from_fn(|| events.try_recv().ok()).filter_map(|event| match event {
+                Event::Applied { packages } => Some(packages),
+                _ => None,
+            });
+            assert_eq!(told.last(), Some(expected), "{why}");
+        };
+        assert!(api.status().applied.is_empty(), "the built-in background isn't listed");
+
+        push(&first).unwrap();
+        check(&first_hash, None, "the keyboard hasn't said what it has");
+        keyboard_has(&first);
+        api.keyboard_reported();
+        check(&first_hash, Some(true), "the keyboard has it");
+
+        assert!(push(&second).is_err(), "there's no connection to send it over");
+        check(&first_hash, Some(true), "it's taken in, but isn't applied");
+        keyboard_has(&second);
+        api.keyboard_reported();
+        check(&first_hash, Some(false), "the keyboard has another copy than the one that was applied");
+
+        push(&second).unwrap();
+        check(&second_hash, Some(true), "the same copy works this time");
+        let held = ActivePackages::open(scratch.0.join("active")).unwrap();
+        let restored = Current::restored(theme::load(&api.theme_file).unwrap(), &theme::packages(held.folder()).unwrap(), &held);
+        assert_eq!(restored.copies(&held), *api.applied.lock().unwrap(), "after a restart");
+
+        api.apply_theme(ThemePush { theme: starting(), packages: BTreeMap::new() }).unwrap();
+        assert!(api.status().applied.is_empty(), "it isn't used any more");
     }
 
     /// Attaches a stream that never sends a picture.

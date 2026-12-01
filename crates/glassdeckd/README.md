@@ -29,7 +29,7 @@ flowchart LR
 | `worker` | The worker side, run as `glassdeckd source`, because CEF can start only once per process |
 | `module_host` | Runs the host side of the theme's background and of each widget through [glassdeck-host](../glassdeck-host). Restarts only what changed. One that fails, such as by taking too long while the PC is busy, starts again after 1 s, and waits longer each time it keeps failing, up to 60 s |
 | `theme` | The active theme: checked against the installed packages, kept in `theme.json`, and turned into the keyboard's widget layout |
-| `active` | glassdeckd's copies of the active theme's packages: each one's `.deck`, and the `.board` made from it for the keyboard, so it runs host sides and restores at login without the app |
+| `active` | glassdeckd's copies of the active theme's packages: each one's `.deck`, and the `.board` made from it for the keyboard, so it runs host sides and restores at login without the app. It works out each `.deck`'s content hash when it starts or takes one in |
 | `blocked` | The packages that aren't run any more: made for an older API, and crashed here or on the keyboard. The keyboard and the API's clients are told when another one is |
 | `feeds` | Who watches which source: the keyboard's own encoder feeds viewers of what it plays; any other watched source gets a preview worker until its last viewer leaves |
 | `whep` | WebRTC previews (WHEP, over str0m): each session sends one source's encoded frames as RTP, with no re-encode |

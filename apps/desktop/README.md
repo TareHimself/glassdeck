@@ -4,6 +4,7 @@ The app that edits widgets and backgrounds and applies a setup to the keyboard. 
 
 - `src-tauri/`: the Rust side (crate `glassdeck-desktop`). Every command is listed in `build.rs` and allowed in `capabilities/default.json`. It:
   - owns the library, one source folder per package at `%APPDATA%\Glassdeck\library` (`library.rs`), and each package's still in `%APPDATA%\Glassdeck\cache\thumbnails` (`stills.rs`)
+  - works out each used package's content hash, which the window compares with what glassdeckd applied, so Apply turns on when they differ (`copies.rs`, `src/applying.ts`)
   - tries packages made for an older API, and ones saved with an `api` that's out of date, by running both halves as they're saved (`trial.rs`). Ones that crash go in `%APPDATA%\Glassdeck\app\blocked.json`
   - updates Glassdeck on the keyboard with the package that comes with the app, as `glassdeck keyboard update` does (`keyboard_update.rs`). It can't go back or make the first install yet
   - reads `api.json`, calls glassdeckd's local API and relays `/events` to the window (`glassdeckd.rs`)

@@ -1,4 +1,4 @@
-import { noteSaved, useApplyTheme } from "../applying";
+import { useApplyTheme } from "../applying";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
@@ -142,7 +142,6 @@ export function VideoPage({ id }: { id: string }) {
     }
     setLoaded({ ...loaded, video: video && { ...video, preview: result.data } });
     setStaged(null);
-    noteSaved(id);
     return true;
   };
 

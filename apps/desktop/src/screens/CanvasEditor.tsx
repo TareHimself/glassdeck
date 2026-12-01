@@ -1,4 +1,4 @@
-import { noteSaved, useApplyTheme } from "../applying";
+import { checkLibrary, useApplyTheme } from "../applying";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { commands, type BackgroundSummary, type CanvasCheck, type InputReading, type LibraryError, type OptionsPanel, type PanelLayout, type PanelRect, type SourceFile, type Value } from "../bindings";
@@ -213,11 +213,12 @@ export function CanvasEditor({ id }: { id: string }) {
       setProblem(result.error);
       return false;
     }
+    // Before it shows as saved, so Apply doesn't go off and on again
+    await checkLibrary([id]);
     setProblem(null);
     setBackground(result.data);
     setSaved({ files: formatted, title: result.data.title, version: result.data.version });
     runLog.saved(runStatus);
-    noteSaved(id);
     await runCheck();
     return true;
   };

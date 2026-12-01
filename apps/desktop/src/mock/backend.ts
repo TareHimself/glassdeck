@@ -2,6 +2,7 @@ import { emit } from "@tauri-apps/api/event";
 import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { BUILT_IN_BACKGROUND } from "../bindings";
 import type {
+  AppliedPackage,
   BackgroundSummary,
   BlockedPackage,
   OlderApi,
@@ -17,11 +18,13 @@ import type {
   Dims,
   GlassdeckdUpdate,
   KeyboardLink,
+  LibraryCopy,
   LibraryError,
   NewBackground,
   NewWidget,
   OptionsPanel,
   PlacedSource,
+  SourceEdit,
   SourceFile,
   StillUpdate,
   Half,
@@ -62,11 +65,33 @@ const state = {
   backgrounds: structuredClone(BACKGROUNDS),
   theme: structuredClone(THEME),
   status: structuredClone(STATUS),
+  /** What's been saved in each package, or changed by another program. */
+  contents: new Map<string, string>(),
   canvas: null as { id: string; run: number; started: number; timer: number } | null,
   nextLspSession: 1,
 };
 
 type Args = Record<string, unknown>;
+
+function libraryCopy(id: string): LibraryCopy {
+  if (![...state.widgets, ...state.backgrounds].some((p) => p.id === id)) return { state: "missing" };
+  const files = state.backgrounds.some((b) => b.id === id && b.kind === "canvas") ? canvasFiles(id) : [];
+  return { state: "found", content_hash: state.contents.get(id) ?? JSON.stringify(files) };
+}
+
+/** Every package in the theme, as the library has them now. */
+function appliedPackages(): AppliedPackage[] {
+  const used = new Set([state.theme.background.package, ...(state.theme.widgets ?? []).map((w) => w.package)]);
+  return [...used].flatMap((id) => {
+    const copy = libraryCopy(id);
+    return copy.state === "found" ? [{ package: id, content_hash: copy.content_hash, on_keyboard: true }] : [];
+  });
+}
+
+function setApplied(applied: AppliedPackage[]) {
+  state.status = { ...state.status, applied };
+  glassdeckd({ state: "message", event: { type: "applied", packages: applied } });
+}
 
 const notFound = (id: string): LibraryError => ({ kind: "not_found", id });
 
@@ -414,8 +439,16 @@ const handlers: Record<string, (args: Args) => unknown> = {
     }
     state.theme = structuredClone(theme as Theme);
     state.status = { ...state.status, theme_problem: null };
+    setApplied(appliedPackages());
     glassdeckd({ state: "message", event: { type: "theme", theme: state.theme } });
     return { theme: { stream: null }, gl_only: localStorage.getItem("glassdeck.mock.gl-only") };
+  },
+  library_copies: async ({ ids }) => {
+    const copies = Object.fromEntries((ids as string[]).map((id) => [id, libraryCopy(id)]));
+    if (heldCheck.state === "waiting") {
+      await new Promise<void>((release) => Object.assign(heldCheck, { state: "held", release }));
+    }
+    return copies;
   },
   list_widgets: () => ({ widgets: state.widgets, unreadable: unreadable("widget") }),
   create_widget: ({ widget: created }) => {
@@ -461,7 +494,10 @@ const handlers: Record<string, (args: Args) => unknown> = {
   },
   canvas_template: () => CANVAS_FILES,
   read_canvas: ({ id }) => ({ background: background(id as string), files: canvasFiles(id as string) }),
-  save_canvas: ({ id }) => background(id as string),
+  save_canvas: ({ id, edit }) => {
+    state.contents.set(id as string, JSON.stringify((edit as SourceEdit).files));
+    return background(id as string);
+  },
   check_canvas: () => ({ shader_error: null, problems: [], checked: 3 }),
   preview_canvas: ({ files, run }) => startCanvas(JSON.stringify(files).length.toString(), run as number),
   canvas_options: () => undefined,
@@ -666,7 +702,7 @@ function setKeyboard(connection: KeyboardLink) {
 
 /** As when glassdeckd has just started and can't use the packages it kept. */
 function setThemeProblem(theme_problem: string) {
-  state.status = { ...state.status, theme_problem };
+  state.status = { ...state.status, theme_problem, applied: [] };
   glassdeckd({ state: "message", event: { type: "status", status: state.status } });
 }
 
@@ -693,6 +729,29 @@ function setBlocked(packages: BlockedPackage[]) {
   glassdeckd({ state: "message", event: { type: "blocked", packages } });
 }
 
+/** As when another program changes a package's files. */
+function changeFiles(id: string, contents: string) {
+  state.contents.set(id, contents);
+}
+
+const heldCheck = { state: "off" as "off" | "waiting" | "held", release: () => {} };
+
+/** Makes the next look at the library answer only once it's released, with what was there when it was asked. */
+function holdCheck() {
+  heldCheck.state = "waiting";
+}
+
+function releaseCheck() {
+  if (heldCheck.state !== "held") throw new Error("no check is being held");
+  heldCheck.state = "off";
+  heldCheck.release();
+}
+
+/** As when glassdeckd has tried to bring the keyboard up to date. */
+function setOnKeyboard(on_keyboard: boolean | null) {
+  setApplied(state.status.applied.map((a) => ({ ...a, on_keyboard })));
+}
+
 /** As when the app has tried a package. */
 function sendTried(id: string, older_api: OlderApi | null) {
   void emit("package-tried", { id, older_api });
@@ -700,7 +759,7 @@ function sendTried(id: string, older_api: OlderApi | null) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setOffer: typeof setOffer; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo };
+    glassdeckMock?: { setOffer: typeof setOffer; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo };
   }
 }
 
@@ -710,6 +769,7 @@ function dragFiles(type: "enter" | "drop" | "leave", paths: string[] = []) {
 }
 
 export function installMockBackend() {
+  state.status.applied = appliedPackages();
   mockWindows("main");
   mockConvertFileSrc("windows");
   mockIPC(
@@ -720,5 +780,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setOffer, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo };
+  window.glassdeckMock = { setOffer, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo };
 }

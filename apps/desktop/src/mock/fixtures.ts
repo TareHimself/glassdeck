@@ -25,6 +25,7 @@ export const STATUS: Status = {
   stream: { state: "idle", playing: null, worker: null, streaming: false, last_ended: null },
   theme_problem: null,
   blocked: [],
+  applied: [],
 };
 
 export const STREAMS: StreamEntry[] = [
