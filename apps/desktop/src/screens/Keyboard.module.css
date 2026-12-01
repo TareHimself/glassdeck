@@ -28,6 +28,22 @@
   overflow: hidden;
 }
 
+.group[data-highlight] {
+  border-color: #2b4a78;
+}
+
+.newIcon {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 10px;
+  background: #1b2a44;
+  color: var(--accent-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .row,
 .step {
   padding: 14px 16px;

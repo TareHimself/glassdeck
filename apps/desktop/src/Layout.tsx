@@ -52,7 +52,7 @@ export function Layout() {
   const link = linkSummary(connection);
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
   const updating = useUpdating();
-  const canUpdate = useKeyboard((s) => s.keyboard?.glassdeck?.state === "update") && !updating;
+  const canUpdate = useKeyboard((s) => s.keyboard?.glassdeck?.offer.state === "update") && !updating;
   return (
     <div className={styles.shell}>
       <nav aria-label="Main" className={styles.sidebar}>

@@ -4,7 +4,7 @@ import { Button } from "../components/Button";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { BACKUP_ROWS, backedUp, describeKeyboardError, importBackup, mine, rowState, setFolder, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
-import { checkAgain, sameChange, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardUpdate, useUpdating } from "../keyboardUpdate";
+import { checkAgain, describeBuild, sameChange, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardUpdate, useUpdating } from "../keyboardUpdate";
 import styles from "./Keyboard.module.css";
 
 const ZADIG_URL = "https://zadig.akeo.ie";
@@ -42,7 +42,17 @@ function StepIcon({ state }: { state: RowState }) {
   }
 }
 
-function Step({ title, state, detail, amount, percent, children }: { title: string; state: RowState; detail: string; amount?: string; percent?: number; children?: ReactNode }) {
+function NewIcon() {
+  return (
+    <span className={styles.newIcon} aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
+        <path d="M9 14.5v-11M4.5 8L9 3.5 13.5 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
+  );
+}
+
+function Step({ title, state, detail, amount, percent, children }: { title: string; state: RowState; detail: string | null; amount?: string; percent?: number; children?: ReactNode }) {
   return (
     <div className={styles.step}>
       <div className={styles.stepLine}>
@@ -66,19 +76,22 @@ function Step({ title, state, detail, amount, percent, children }: { title: stri
 }
 
 /** A labelled group of rows. */
-function Group({ name, children, after }: { name: string; children: ReactNode; after?: ReactNode }) {
+function Group({ name, highlight, children, after }: { name: string; highlight?: boolean; children: ReactNode; after?: ReactNode }) {
   return (
     <section aria-label={name} className={styles.section}>
       <h2 className={styles.label}>{name}</h2>
-      <div className={styles.group}>{children}</div>
+      <div className={styles.group} data-highlight={highlight || undefined}>
+        {children}
+      </div>
       {after}
     </section>
   );
 }
 
-function Row({ name, detail, problem, light, children }: { name: string; detail?: ReactNode; problem?: boolean; light?: boolean; children?: ReactNode }) {
+function Row({ name, icon, detail, problem, light, children }: { name: string; icon?: ReactNode; detail?: ReactNode; problem?: boolean; light?: boolean; children?: ReactNode }) {
   return (
     <div className={styles.row}>
+      {icon}
       <div className={styles.grow}>
         <div className={styles.name} data-light={light || undefined}>
           {name}
@@ -160,8 +173,9 @@ function backupTime(backup: BackupSummary): string {
 }
 
 function Details({ keyboard }: { keyboard: KeyboardInfo }) {
-  const { serial, firmware, computer } = keyboard;
+  const { software, serial, firmware, computer, glassdeck } = keyboard;
   const facts: [string, string][] = [];
+  if (software === "glassdeck") facts.push(["Glassdeck", glassdeck?.build ? describeBuild(glassdeck.build) : "Unknown"]);
   if (serial) facts.push(["Serial", serial]);
   facts.push(["Key scanner firmware", firmware ?? "Not answering"]);
   if (computer) facts.push(["System", `Flux OS ${computer.os}`], ["Free space", `${(computer.free_bytes / GIB).toFixed(1)} GB`]);
@@ -279,7 +293,7 @@ function SetUp({ keyboard }: { keyboard: KeyboardInfo }) {
 /** Glassdeck on the keyboard, and updating it. */
 function Software({ keyboard }: { keyboard: KeyboardInfo }) {
   const run = useKeyboardUpdate((s) => s.run);
-  const view = softwareView(keyboard.glassdeck, run);
+  const view = softwareView(keyboard.glassdeck?.offer ?? null, run);
   const [confirming, setConfirming] = useState<UpdateChange | null>(null);
   const change = view.action?.kind === "update" ? view.action.change : null;
   const warnings = change ? updateWarnings(change) : [];
@@ -289,8 +303,8 @@ function Software({ keyboard }: { keyboard: KeyboardInfo }) {
     void startUpdate(accepted);
   };
   return (
-    <Group name="Software">
-      <Row name="Glassdeck" detail={view.status} problem={view.problem}>
+    <Group name="Software" highlight={change !== null}>
+      <Row name={view.name} icon={change && <NewIcon />} detail={view.status} problem={view.problem}>
         {change && asking && (
           <>
             <Button className={styles.action} onClick={() => setConfirming(null)}>

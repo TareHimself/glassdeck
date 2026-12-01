@@ -8,9 +8,9 @@ use std::time::SystemTime;
 use anyhow::{Context, Result, bail};
 use glassdeck_api::HostVersions;
 use glassdeck_package::ApiVersion;
-use glassdeck_package::keyboard_build::{BuildId, Versions};
+use glassdeck_package::keyboard_build::{Build, BuildId, Versions};
 use glassdeck_setup::Note;
-use glassdeck_setup::bridge::{self, Bridge};
+use glassdeck_setup::bridge::{self, Bridge, Reported};
 use glassdeck_setup::offer::{Change, Offer, offer};
 use glassdeck_setup::update::{self, Event, Failure, Stage, Store, Update, UsbKeyboard, Waits};
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,28 @@ use crate::quit::Busy;
 
 const PACKAGE: &str = "glassdeck-bootstrap.ipk";
 
+/// Glassdeck on the keyboard, and what the app can do about it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct InstalledGlassdeck {
+    /// `None` if the keyboard can't say.
+    pub build: Option<GlassdeckBuild>,
+    pub offer: GlassdeckOffer,
+}
+
+/// A build of Glassdeck for the keyboard, as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct GlassdeckBuild {
+    pub id: String,
+    pub commit: String,
+}
+
+fn installed(reported: &Reported) -> Option<GlassdeckBuild> {
+    match reported {
+        Reported::Running(running) => Some(GlassdeckBuild { id: running.build.id.clone().into(), commit: running.build.commit.clone() }),
+        Reported::Nothing | Reported::Unreadable(_) => None,
+    }
+}
+
 /// What the app can do about Glassdeck on the keyboard, as glassdeck-setup's [`Offer`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -33,7 +55,8 @@ pub enum GlassdeckOffer {
     Starting,
     AppIsOlder,
     GlassdeckdFirst,
-    Update { change: UpdateChange },
+    /// `commit` is what `change.to` was built from.
+    Update { change: UpdateChange, commit: String },
     /// Why it can't tell, such as when the app has no package.
     Unknown { reason: String },
 }
@@ -63,8 +86,8 @@ impl TryFrom<UpdateChange> for Change {
     }
 }
 
-impl From<Offer> for GlassdeckOffer {
-    fn from(offer: Offer) -> Self {
+impl GlassdeckOffer {
+    fn new(offer: Offer, package: &Build) -> Self {
         match offer {
             Offer::Unfinished => Self::Unfinished,
             Offer::UpToDate | Offer::Replaced => Self::UpToDate,
@@ -72,7 +95,7 @@ impl From<Offer> for GlassdeckOffer {
             Offer::Starting => Self::Starting,
             Offer::AppIsOlder => Self::AppIsOlder,
             Offer::GlassdeckdFirst => Self::GlassdeckdFirst,
-            Offer::Update(change) => Self::Update { change: change.into() },
+            Offer::Update(change) => Self::Update { change: change.into(), commit: package.commit.clone() },
         }
     }
 }
@@ -142,14 +165,21 @@ fn parse_versions(versions: &HostVersions) -> Result<Versions> {
 
 /// What the app can do, after recording an unconfirmed update that has since worked. Whoever calls
 /// this has the turn.
-pub fn look(bridge: &mut Bridge, glassdeckd: Option<&HostVersions>) -> GlassdeckOffer {
-    let mut looked = || -> Result<Offer> {
-        let reported = bridge::running(bridge)?;
-        let store = Store::shared()?;
-        update::settle(&store, &reported)?;
-        offer(&store, package()?.build(), &reported, glassdeckd.map(parse_versions).transpose()?.as_ref())
-    };
-    looked().map_or_else(|e| GlassdeckOffer::Unknown { reason: format!("{e:#}") }, Into::into)
+pub fn look(bridge: &mut Bridge, glassdeckd: Option<&HostVersions>) -> InstalledGlassdeck {
+    let reported = bridge::running(bridge);
+    let build = reported.as_ref().ok().and_then(installed);
+    let offer = reported
+        .and_then(|reported| look_for_update(&reported, glassdeckd))
+        .unwrap_or_else(|e| GlassdeckOffer::Unknown { reason: format!("{e:#}") });
+    InstalledGlassdeck { build, offer }
+}
+
+fn look_for_update(reported: &Reported, glassdeckd: Option<&HostVersions>) -> Result<GlassdeckOffer> {
+    let store = Store::shared()?;
+    update::settle(&store, reported)?;
+    let package = package()?;
+    let offer = offer(&store, package.build(), reported, glassdeckd.map(parse_versions).transpose()?.as_ref())?;
+    Ok(GlassdeckOffer::new(offer, package.build()))
 }
 
 /// Starts the update the user accepted. How it goes arrives as [`UpdateProgress`]es.
@@ -212,7 +242,41 @@ fn failed(e: anyhow::Error) -> KeyboardError {
 
 #[cfg(test)]
 mod tests {
+    use glassdeck_package::keyboard_build::{RunState, Running as RunningBuild};
+
     use super::*;
+
+    fn build(id: &str, commit: &str) -> Build {
+        let id = BuildId::parse(id).unwrap();
+        Build { startup: id.clone(), id, commit: commit.into(), versions: Versions::CURRENT }
+    }
+
+    #[test]
+    fn the_installed_build_is_only_known_if_the_keyboard_says() {
+        let running = RunningBuild {
+            build: build("00000000000000aa", "0123456789ab-changed"),
+            run: "run".into(),
+            state: RunState::Up,
+            started_with: BuildId::parse("00000000000000cc").unwrap(),
+        };
+        let told = GlassdeckBuild { id: "00000000000000aa".into(), commit: "0123456789ab-changed".into() };
+        assert_eq!(installed(&Reported::Running(running)), Some(told));
+        assert_eq!(installed(&Reported::Nothing), None);
+        assert_eq!(installed(&Reported::Unreadable("newer".into())), None);
+    }
+
+    #[test]
+    fn an_update_comes_with_the_new_builds_commit() {
+        let change = Change {
+            from: Some(BuildId::parse("00000000000000aa").unwrap()),
+            to: BuildId::parse("00000000000000bb").unwrap(),
+            versions_change: false,
+            apply_again: false,
+            can_go_back: true,
+        };
+        let offered = GlassdeckOffer::new(Offer::Update(change.clone()), &build("00000000000000bb", "ba9876543210"));
+        assert_eq!(offered, GlassdeckOffer::Update { change: change.into(), commit: "ba9876543210".into() });
+    }
 
     #[test]
     fn an_accepted_update_comes_back_as_it_was_shown() {

@@ -2,12 +2,17 @@ import { expect, test, type Page } from "@playwright/test";
 import type { GlassdeckOffer, UpdateChange, UpdateProgress, UpdateStage } from "../src/bindings";
 
 const CHANGE: UpdateChange = { from: "9bae0a09583e728d", to: "b1c7ccbf88df79ac", versions_change: false, apply_again: false, can_go_back: true };
+const NEW_BUILD = "b1c7ccbf88df79ac (cf82ed0)";
+const REMINDER = "Keep the keyboard plugged in and the app open";
 const OLDER_APP = "If you go back later, the app may not work with the keyboard until you update it again.";
 
 const software = (page: Page) => page.getByRole("region", { name: "Software", exact: true });
 const status = (page: Page) => software(page).getByRole("status");
 const button = (page: Page, name: string) => software(page).getByRole("button", { name, exact: true });
-const update = (change: Partial<UpdateChange> = {}): GlassdeckOffer => ({ state: "update", change: { ...CHANGE, ...change } });
+const heading = (page: Page, text: string) => software(page).getByText(text, { exact: true });
+const highlighted = (page: Page) => software(page).locator("[data-highlight]");
+const details = (page: Page) => page.getByRole("region", { name: "Details", exact: true });
+const update = (change: Partial<UpdateChange> = {}): GlassdeckOffer => ({ state: "update", change: { ...CHANGE, ...change }, commit: "cf82ed0957de" });
 
 /** Opens the Keyboard page as it is with `offer`. */
 async function open(page: Page, offer: GlassdeckOffer) {
@@ -30,11 +35,21 @@ const asked = (page: Page) => page.evaluate(() => window.glassdeckMock!.askedUpd
 
 test("an update with nothing to accept takes one click, and shows each step", async ({ page }) => {
   await open(page, update());
-  await expect(status(page)).toHaveText("Update available");
+  await expect(heading(page, "New update")).toBeVisible();
+  await expect(status(page)).toHaveText(NEW_BUILD);
+  await expect(highlighted(page)).toHaveCount(1);
+  await expect(software(page).getByText(REMINDER)).toHaveCount(0);
   await expect(page.getByRole("img", { name: "Update available" })).toBeVisible();
   await button(page, "Update").click();
   expect(await asked(page)).toEqual([CHANGE]);
-  await expect(status(page)).toHaveText("Updating…");
+  const reminds = async () => {
+    await expect(heading(page, "Updating Glassdeck")).toBeVisible();
+    await expect(status(page)).toHaveText(REMINDER);
+    await expect(software(page).getByText("Keep the keyboard plugged in")).toHaveCount(1);
+    await expect(software(page).getByText(NEW_BUILD)).toHaveCount(0);
+    await expect(highlighted(page)).toHaveCount(0);
+  };
+  await reminds();
   await expect(software(page).getByText("Check the keyboard")).toBeVisible();
   await expect(software(page).getByRole("button")).toHaveCount(0);
   await expect(page.getByRole("img", { name: "Update available" })).toHaveCount(0);
@@ -43,13 +58,41 @@ test("an update with nothing to accept takes one click, and shows each step", as
   await send(page, { state: "sent", text: "uploading: 4.3 / 9.3 MiB" });
   await expect(software(page).getByText("4.3 / 9.3 MiB")).toBeVisible();
   await expect(software(page).getByRole("progressbar", { name: "Upload" })).toHaveAttribute("aria-valuenow", "46");
+  await reminds();
   await stage(page, "starting");
   await expect(software(page).getByText("Start the new version")).toBeVisible();
   await expect(software(page).getByRole("progressbar")).toHaveCount(0);
+  await reminds();
   await stage(page, "staying_up");
   await expect(software(page).getByText("This takes a minute")).toBeVisible();
+  await reminds();
+  await expect(details(page).getByText(NEW_BUILD)).toHaveCount(0);
+  await page.evaluate(() => window.glassdeckMock!.setBuild({ id: "b1c7ccbf88df79ac", commit: "cf82ed0957de" }));
   await send(page, { state: "finished" }, { state: "up_to_date" });
+  await expect(heading(page, "Glassdeck")).toBeVisible();
   await expect(status(page)).toHaveText("Up to date");
+  await expect(details(page).getByText(NEW_BUILD)).toBeVisible();
+});
+
+test("Details starts with the installed build, or says it's unknown", async ({ page }) => {
+  await open(page, { state: "up_to_date" });
+  await expect(details(page).getByRole("term")).toHaveText(["Glassdeck", "Serial", "Key scanner firmware", "System", "Free space"]);
+  const installed = details(page).getByRole("definition").first();
+  await expect(installed).toHaveText("9bae0a09583e728d (d72b5df)");
+  for (const [build, text] of [
+    [{ id: "9bae0a09583e728d", commit: "d72b5dfb0d82-changed" }, "9bae0a09583e728d (d72b5df-changed)"],
+    [null, "Unknown"],
+  ] as const) {
+    await page.evaluate((b) => window.glassdeckMock!.setBuild(b), build);
+    await look(page, { state: "up_to_date" });
+    await expect(installed).toHaveText(text);
+  }
+});
+
+test("a keyboard on Flux software has no installed build", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.keyboard", "flux"));
+  await page.goto("/keyboard");
+  await expect(details(page).getByRole("term")).toHaveText(["Serial", "Key scanner firmware", "System", "Free space"]);
 });
 
 for (const [name, change, warnings] of [
@@ -60,6 +103,8 @@ for (const [name, change, warnings] of [
   test(`an update with ${name} has to be accepted`, async ({ page }) => {
     await open(page, update(change));
     await button(page, "Update").click();
+    await expect(status(page)).toHaveText(NEW_BUILD);
+    await expect(software(page).getByText(REMINDER)).toHaveCount(0);
     for (const warning of warnings) await expect(software(page).getByText(warning)).toBeVisible();
     await expect(software(page).getByText(OLDER_APP)).toHaveCount((warnings as readonly string[]).includes(OLDER_APP) ? 1 : 0);
     await button(page, "Cancel").click();
@@ -88,14 +133,14 @@ test("an update that doesn't start says nothing changed, and only tries the same
   await expect(status(page)).toHaveText("The update didn't start. Nothing changed.");
   await expect(software(page).getByText("Another Glassdeck command is using the keyboard")).toBeVisible();
   await button(page, "Try again").click();
-  await expect(status(page)).toHaveText("Updating…");
+  await expect(status(page)).toHaveText(REMINDER);
   expect(await asked(page)).toEqual([CHANGE, CHANGE]);
 
   const other = update({ from: "34a4ec6227ad5ab9", can_go_back: false });
   await send(page, { state: "failed", stage: "checking", nothing_changed: true, reason: "the keyboard has changed" }, other);
   await expect(software(page).getByText("the keyboard has changed")).toBeVisible();
   await button(page, "Try again").click();
-  await expect(status(page)).toHaveText("Update available");
+  await expect(status(page)).toHaveText(NEW_BUILD);
   expect(await asked(page)).toHaveLength(2);
 });
 
@@ -128,6 +173,7 @@ test("an update the app was closed during can be checked when it's opened again"
 test("the page says what else has to happen", async ({ page }) => {
   await open(page, { state: "replug" });
   await expect(software(page).getByText("Unplug the keyboard, then plug it back in")).toBeVisible();
+  await expect(software(page).getByText("Keep the keyboard plugged in")).toHaveCount(0);
   for (const [offer, text] of [
     [{ state: "app_is_older" }, "Update the Glassdeck app to match the keyboard"],
     [{ state: "starting" }, "Starting…"],

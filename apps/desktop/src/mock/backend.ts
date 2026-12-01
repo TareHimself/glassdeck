@@ -8,6 +8,7 @@ import type {
   BlockedPackage,
   OlderApi,
   BackupSummary,
+  GlassdeckBuild,
   GlassdeckOffer,
   Keyboard,
   KeyboardError,
@@ -131,6 +132,7 @@ const keyboard = {
   driverMissing: localStorage.getItem("glassdeck.mock.driver") !== "ready",
   backups: [] as BackupSummary[],
   running: false,
+  build: { id: "9bae0a09583e728d", commit: "d72b5dfb0d82" } as GlassdeckBuild | null,
   offer: { state: "up_to_date" } as GlassdeckOffer,
   /** Why the next update or check won't start. */
   refuse: null as KeyboardError | null,
@@ -155,7 +157,7 @@ function mockKeyboard(): Keyboard {
     serial: MOCK_SERIAL,
     firmware: keyboard.software === "glassdeck" ? "glassdeck-scanner 0.0.1" : "1.4.9.D",
     computer: { bridge: "1.4.8", display: "1.4.19", os: "0.0.9", free_bytes: 5_900_000_000 },
-    glassdeck: keyboard.software === "glassdeck" ? keyboard.offer : null,
+    glassdeck: keyboard.software === "glassdeck" ? { build: keyboard.build, offer: keyboard.offer } : null,
   };
 }
 
@@ -741,6 +743,11 @@ function setOffer(offer: GlassdeckOffer) {
   keyboard.offer = offer;
 }
 
+/** What the keyboard says it has, the next time the app looks. */
+function setBuild(build: GlassdeckBuild | null) {
+  keyboard.build = build;
+}
+
 /** Why the next update or check won't start. */
 function refuseUpdate(error: KeyboardError) {
   keyboard.refuse = error;
@@ -795,7 +802,7 @@ function sendTried(id: string, older_api: OlderApi | null) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setOffer: typeof setOffer; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo };
+    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo };
   }
 }
 
@@ -816,5 +823,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setOffer, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo };
+  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo };
 }

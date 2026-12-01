@@ -363,8 +363,16 @@ export type FormatError =
 /**  The script doesn't parse, so it can't be formatted */
 { kind: "unparsed"; reason: string };
 
+/**  A build of Glassdeck for the keyboard, as the page shows it. */
+export type GlassdeckBuild = {
+	id: string,
+	commit: string,
+};
+
 /**  What the app can do about Glassdeck on the keyboard, as glassdeck-setup's [`Offer`]. */
-export type GlassdeckOffer = { state: "unfinished" } | { state: "up_to_date" } | { state: "replug" } | { state: "starting" } | { state: "app_is_older" } | { state: "glassdeckd_first" } | { state: "update"; change: UpdateChange } | 
+export type GlassdeckOffer = { state: "unfinished" } | { state: "up_to_date" } | { state: "replug" } | { state: "starting" } | { state: "app_is_older" } | { state: "glassdeckd_first" } | 
+/**  `commit` is what `change.to` was built from. */
+{ state: "update"; change: UpdateChange; commit: string } | 
 /**  Why it can't tell, such as when the app has no package. */
 { state: "unknown"; reason: string };
 
@@ -425,6 +433,13 @@ export type InputUpdate = {
 	value: InputPayload,
 };
 
+/**  Glassdeck on the keyboard, and what the app can do about it. */
+export type InstalledGlassdeck = {
+	/**  `None` if the keyboard can't say. */
+	build: GlassdeckBuild | null,
+	offer: GlassdeckOffer,
+};
+
 export type Keyboard = {
 	software: Software,
 	/**  The key scanner's USB serial, which names the keyboard's backup folder. */
@@ -432,7 +447,7 @@ export type Keyboard = {
 	firmware: string | null,
 	computer: Computer | null,
 	/**  `None` if Glassdeck isn't on the keyboard, or its computer didn't answer. */
-	glassdeck: GlassdeckOffer | null,
+	glassdeck: InstalledGlassdeck | null,
 };
 
 export type KeyboardError = 

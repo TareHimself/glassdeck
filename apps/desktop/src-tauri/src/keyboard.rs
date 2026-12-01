@@ -19,7 +19,7 @@ use specta::Type;
 use tauri::AppHandle;
 use tauri_specta::Event as _;
 
-use crate::keyboard_update::{self, GlassdeckOffer};
+use crate::keyboard_update::{self, InstalledGlassdeck};
 use crate::quit::Busy;
 
 /// What the keyboard runs, as far as the host can tell.
@@ -72,7 +72,7 @@ pub struct Keyboard {
     pub firmware: Option<String>,
     pub computer: Option<Computer>,
     /// `None` if Glassdeck isn't on the keyboard, or its computer didn't answer.
-    pub glassdeck: Option<GlassdeckOffer>,
+    pub glassdeck: Option<InstalledGlassdeck>,
 }
 
 /// Asks both chips over USB. A chip that doesn't answer is left out rather than failing the rest.
@@ -88,12 +88,12 @@ pub fn look(running: &Running, glassdeckd: Option<&Status>) -> Result<Keyboard, 
     let asked = Bridge::open()
         .and_then(|mut b| {
             let (versions, installed) = (bridge::versions(&mut b)?, bridge::glassdeck_installed(&mut b)?);
-            let offer = installed.then(|| keyboard_update::look(&mut b, glassdeckd.map(|status| &status.versions)));
-            Ok((versions, installed, offer))
+            let glassdeck = installed.then(|| keyboard_update::look(&mut b, glassdeckd.map(|status| &status.versions)));
+            Ok((versions, installed, glassdeck))
         })
         .ok();
     let installed = asked.as_ref().map(|(_, installed, _)| *installed);
-    let (versions, glassdeck) = asked.map_or((None, None), |(versions, _, offer)| (Some(versions), offer));
+    let (versions, glassdeck) = asked.map_or((None, None), |(versions, _, glassdeck)| (Some(versions), glassdeck));
     let computer = versions.map(|v| Computer {
         bridge: v.bridge,
         display: v.display,

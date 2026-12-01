@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { commands, events, type GlassdeckOffer, type KeyboardError, type UpdateChange, type UpdateProgress, type UpdateStage } from "./bindings";
+import { commands, events, type GlassdeckBuild, type GlassdeckOffer, type KeyboardError, type UpdateChange, type UpdateProgress, type UpdateStage } from "./bindings";
 import { describeKeyboardError, refreshKeyboard, transfer, useKeyboard, type RowState } from "./keyboard";
 
 /** An update the user started, until it works. */
@@ -11,10 +11,12 @@ export type UpdateRun =
   /** It may still be installed. */
   | { state: "unconfirmed"; stage: UpdateStage; detail: string };
 
-const STAGES: Record<UpdateStage, { title: string; detail: string; failed: string }> = {
+const REMINDER = "Keep the keyboard plugged in and the app open";
+
+const STAGES: Record<UpdateStage, { title: string; detail: string | null; failed: string }> = {
   checking: { title: "Check the keyboard", detail: "Checking", failed: "The keyboard couldn't be checked" },
-  uploading: { title: "Upload", detail: "Keep the keyboard plugged in", failed: "The upload didn't finish" },
-  starting: { title: "Start the new version", detail: "Keep the keyboard plugged in", failed: "The new version hasn't started" },
+  uploading: { title: "Upload", detail: null, failed: "The upload didn't finish" },
+  starting: { title: "Start the new version", detail: null, failed: "The new version hasn't started" },
   staying_up: { title: "Check that it stays up", detail: "This takes a minute", failed: "The new version hasn't stayed up" },
 };
 
@@ -33,19 +35,25 @@ export function nextUpdate(run: UpdateRun, progress: UpdateProgress): UpdateRun 
   }
 }
 
-export type SoftwareStep = { title: string; detail: string; state: RowState; amount?: string; percent?: number };
+export type SoftwareStep = { title: string; detail: string | null; state: RowState; amount?: string; percent?: number };
 
 export type SoftwareAction = { kind: "update"; change: UpdateChange } | { kind: "update_off" } | { kind: "try_again" } | { kind: "check_again" };
 
-/** The page's Glassdeck row. */
-export type SoftwareView = { status: string; problem: boolean; step: SoftwareStep | null; action: SoftwareAction | null };
+/** The page's Glassdeck row, or the new update. */
+export type SoftwareView = { name: string; status: string; problem: boolean; step: SoftwareStep | null; action: SoftwareAction | null };
 
 function plain(status: string, action: SoftwareAction | null = null): SoftwareView {
-  return { status, problem: false, step: null, action };
+  return { name: "Glassdeck", status, problem: false, step: null, action };
+}
+
+/** A build's ID and the start of its commit. */
+export function describeBuild({ id, commit }: GlassdeckBuild): string {
+  return `${id} (${commit.replace(/^([0-9a-f]{7})[0-9a-f]+/, "$1")})`;
 }
 
 function unconfirmed(stage: UpdateStage, detail: string): SoftwareView {
   return {
+    name: "Glassdeck",
     status: "The update couldn't be confirmed. Check the keyboard's screen.",
     problem: true,
     step: { title: STAGES[stage].title, detail, state: "failed" },
@@ -70,7 +78,7 @@ function offered(offer: GlassdeckOffer | null): SoftwareView {
     case "glassdeckd_first":
       return plain("Update glassdeckd before the keyboard", { kind: "update_off" });
     case "update":
-      return plain("Update available", { kind: "update", change: offer.change });
+      return { ...plain(describeBuild({ id: offer.change.to, commit: offer.commit }), { kind: "update", change: offer.change }), name: "New update" };
     case "unknown":
       return { ...plain(offer.reason), problem: true };
   }
@@ -80,10 +88,11 @@ export function softwareView(offer: GlassdeckOffer | null, run: UpdateRun): Soft
   switch (run.state) {
     case "running": {
       const { title, detail } = STAGES[run.stage];
-      return { ...plain("Updating…"), step: { title, detail, state: "running", ...(run.stage === "uploading" ? transfer(run.sent) : null) } };
+      return { ...plain(REMINDER), name: "Updating Glassdeck", step: { title, detail, state: "running", ...(run.stage === "uploading" ? transfer(run.sent) : null) } };
     }
     case "not_started":
       return {
+        name: "Glassdeck",
         status: "The update didn't start. Nothing changed.",
         problem: true,
         step: { title: STAGES.checking.title, detail: run.reason, state: "failed" },
@@ -137,7 +146,7 @@ export async function tryAgain() {
   const { accepted } = useKeyboardUpdate.getState();
   useKeyboardUpdate.setState({ run: { state: "idle" } });
   await refreshKeyboard();
-  const offer = useKeyboard.getState().keyboard?.glassdeck;
+  const offer = useKeyboard.getState().keyboard?.glassdeck?.offer;
   if (accepted && offer?.state === "update" && sameChange(offer.change, accepted)) await startUpdate(accepted);
 }
 
