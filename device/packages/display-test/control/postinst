@@ -1,0 +1,28 @@
+#!/bin/sh
+# Runs display-test as nobody, in group video (gid 28) for the display and the decoder, and writes its
+# report. It shows nothing. Always exits 0 so opkg never records a failed install.
+REPORT=/home/root/display-test.txt
+TEST=/usr/lib/display-test/display-test
+# BusyBox's setpriv can't change the user. Any step that fails raises, so the test never starts.
+UNPRIVILEGED='
+import os, sys
+os.setgroups([])
+os.setresgid(28, 28, 28)
+os.setresuid(65534, 65534, 65534)
+os.execvp("setpriv", ["setpriv", "--nnp", "--", *sys.argv[1:]])
+'
+
+{
+    echo "===== display-test"
+    timeout -k 5 30 python3 -I -c "$UNPRIVILEGED" "$TEST" </dev/null
+    echo "exit status: $?"
+    echo
+    echo "===== devices"
+    ls -l /dev/dri/card0 /dev/mpp_service /dev/dma_heap /usr/lib/librockchip_mpp.so*
+    echo
+    echo "===== dmesg"
+    dmesg | tail -50
+} > "$REPORT.tmp" 2>&1
+mv -f "$REPORT.tmp" "$REPORT"
+sync
+exit 0

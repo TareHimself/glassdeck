@@ -35,10 +35,11 @@ These don't go through glassdeckd. They're for getting onto a stock keyboard and
 | `keyboard install <file.ipk>` | Uploads one `.ipk` to `/home/root`, where the stock system installs it as root, and waits for it to be picked up. It fails if it can't tell whether it was. Use `keyboard update` for Glassdeck itself |
 | `keyboard probe` | Installs `target/packages/glassdeck-probe.ipk` and saves its report as `glassdeck-probe.txt` |
 | `keyboard murrine-test` | Installs `target/packages/murrine-test.ipk`, which checks Murrine off-screen, and saves its report as `murrine-test.txt` |
+| `keyboard display-test` | Installs `target/packages/display-test.ipk`, which checks off-screen whether the display could turn the decoder's compressed video, and saves its report as `display-test.txt`. It shows nothing on the display |
 | `keyboard screenshot` | Installs `target/packages/glassdeck-screenshot.ipk`, which has the receiver save its widgets and key labels, and saves them as `glassdeck-screenshot.png`. The background is transparent. It's deleted from the keyboard afterwards |
 | `keyboard backup <dir>` | Only the Linux side: installs `glassdeck-backup.ipk`, waits for it, downloads every piece into a new folder and checks each partition against its SHA-256 |
 
-`keyboard` only uploads checked `.ipk` files, reads only its own reports, logs and build, and deletes only the last probe and GPU test reports and the backup's `DONE` marker.
+`keyboard` only uploads checked `.ipk` files, reads only its own reports, logs and build, and deletes only the last probe, GPU and display test reports and the backup's `DONE` marker.
 
 `keyboard` and `scanner` commands, `backup create` and the part of `backup import` that uses the keyboard take turns with each other and the app (`glassdeck_setup::turn`). They wait for their turn. The app doesn't: it says something else is using the keyboard.
 

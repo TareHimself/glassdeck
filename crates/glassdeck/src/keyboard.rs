@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use clap::Subcommand;
 use glassdeck_setup::{Note, Notes};
 use glassdeck_setup::bridge::{
-    self, Bridge, MURRINE_TEST_REPORT, OnKeyboard, PROBE_REPORT, Package, Pickup, Report, Reported, SCREENSHOT,
+    self, Bridge, DISPLAY_TEST_REPORT, MURRINE_TEST_REPORT, OnKeyboard, PROBE_REPORT, Package, Pickup, Report, Reported, SCREENSHOT,
 };
 use glassdeck_setup::update::{self, Allow, Store, Update, UsbKeyboard, Waits};
 
@@ -15,6 +15,7 @@ use crate::printer::Printer;
 
 pub const PROBE_PACKAGE: &str = "target/packages/glassdeck-probe.ipk";
 const MURRINE_TEST_PACKAGE: &str = "target/packages/murrine-test.ipk";
+const DISPLAY_TEST_PACKAGE: &str = "target/packages/display-test.ipk";
 const SCREENSHOT_PACKAGE: &str = "target/packages/glassdeck-screenshot.ipk";
 pub const BACKUP_PACKAGE: &str = "target/packages/glassdeck-backup.ipk";
 const BOOTSTRAP_PACKAGE: &str = "target/packages/glassdeck-bootstrap.ipk";
@@ -63,6 +64,14 @@ pub enum KeyboardCommand {
         package: PathBuf,
         /// Must not exist yet
         #[arg(long, default_value = MURRINE_TEST_REPORT)]
+        out: PathBuf,
+    },
+    /// Install display-test, which checks off-screen whether the display could turn video, and save its report
+    DisplayTest {
+        #[arg(long, default_value = DISPLAY_TEST_PACKAGE)]
+        package: PathBuf,
+        /// Must not exist yet
+        #[arg(long, default_value = DISPLAY_TEST_REPORT)]
         out: PathBuf,
     },
     /// Save the widgets and key labels on screen as a PNG. The background isn't in it: it's transparent
@@ -155,6 +164,10 @@ pub fn run(command: KeyboardCommand) -> Result<()> {
         KeyboardCommand::MurrineTest { package, out } => {
             let package = Package::read(&package)?;
             bridge::report(&mut Bridge::open()?, &package, Report::MurrineTest, &out, notes)?;
+        }
+        KeyboardCommand::DisplayTest { package, out } => {
+            let package = Package::read(&package)?;
+            bridge::report(&mut Bridge::open()?, &package, Report::DisplayTest, &out, notes)?;
         }
         KeyboardCommand::Screenshot { package, out } => {
             let package = Package::read(&package)?;

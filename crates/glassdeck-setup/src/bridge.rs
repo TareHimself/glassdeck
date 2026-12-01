@@ -44,6 +44,7 @@ const GET_FREE_SPACE: u8 = 104;
 const HOME: &str = "/home/root";
 pub const PROBE_REPORT: &str = "glassdeck-probe.txt";
 pub const MURRINE_TEST_REPORT: &str = "murrine-test.txt";
+pub const DISPLAY_TEST_REPORT: &str = "display-test.txt";
 /// What glassdeck-receiver's `screenshot::PICTURE` is called
 pub const SCREENSHOT: &str = "glassdeck-screenshot.png";
 const BACKUP_DIR: &str = "/home/root/glassdeck-backup";
@@ -477,6 +478,7 @@ pub fn install(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> Result<
 pub enum Report {
     Probe,
     MurrineTest,
+    DisplayTest,
     /// The receiver's picture of its widgets and key labels
     Screenshot,
 }
@@ -486,6 +488,7 @@ impl Report {
         match self {
             Self::Probe => PROBE_REPORT,
             Self::MurrineTest => MURRINE_TEST_REPORT,
+            Self::DisplayTest => DISPLAY_TEST_REPORT,
             Self::Screenshot => SCREENSHOT,
         }
     }

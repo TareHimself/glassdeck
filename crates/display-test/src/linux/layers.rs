@@ -1,0 +1,111 @@
+//! Reads what each layer (a DRM plane) can do. It changes nothing, and never controls the display.
+
+use std::ffi::c_char;
+use std::fs::File;
+use std::os::fd::AsFd;
+
+use anyhow::{Context, Result, bail};
+use drm_ffi::{auth, mode, set_capability};
+use rustix::io::Errno;
+
+use crate::layer::{Layer, Zpos, format_name, modifier_name, read_in_formats};
+
+const CARD: &str = "/dev/dri/card0";
+const UNIVERSAL_PLANES: u64 = 2;
+const ATOMIC: u64 = 3;
+const PLANE: u32 = 0xeeee_eeee;
+
+const RANGE: u32 = 1 << 1;
+const IMMUTABLE: u32 = 1 << 2;
+const ENUM: u32 = 1 << 3;
+const BLOB: u32 = 1 << 4;
+const BITMASK: u32 = 1 << 5;
+
+pub fn open() -> Result<File> {
+    let card = File::options().read(true).write(true).open(CARD).with_context(|| format!("opening {CARD}"))?;
+    // Whoever opens it while nothing controls the display gets control, which would stop the receiver
+    // from starting.
+    match auth::release_master(card.as_fd()) {
+        Ok(()) => bail!("the receiver doesn't have the display, so this stopped. Opening the display took control of it for a moment, and it's been given back"),
+        Err(e) if matches!(Errno::from_io_error(&e), Some(Errno::ACCESS | Errno::INVAL)) => {}
+        Err(e) => return Err(e).context("making sure this doesn't control the display"),
+    }
+    for capability in [UNIVERSAL_PLANES, ATOMIC] {
+        set_capability(card.as_fd(), capability, true).with_context(|| format!("asking for client capability {capability}"))?;
+    }
+    Ok(card)
+}
+
+pub fn read(card: &File) -> Result<Vec<Layer>> {
+    let mut ids = Vec::new();
+    mode::get_plane_resources(card.as_fd(), Some(&mut ids)).context("listing the layers")?;
+    ids.into_iter().map(|id| read_layer(card, id).with_context(|| format!("reading layer {id}"))).collect()
+}
+
+fn read_layer(card: &File, id: u32) -> Result<Layer> {
+    let mut formats = Vec::new();
+    let plane = mode::get_plane(card.as_fd(), id, Some(&mut formats))?;
+    println!("\n===== layer {id}: could be on displays {:#x}, on {} now", plane.possible_crtcs, plane.crtc_id);
+    println!("formats: {}", formats.iter().map(|&format| format_name(format)).collect::<Vec<_>>().join(" "));
+
+    let (mut properties, mut values) = (Vec::new(), Vec::new());
+    mode::get_properties(card.as_fd(), id, PLANE, Some(&mut properties), Some(&mut values)).context("listing its settings")?;
+    let mut layer = Layer { id, ..Layer::default() };
+    for (property, now) in properties.into_iter().zip(values) {
+        let (mut limits, mut choices) = (Vec::new(), Vec::new());
+        let property = mode::get_property(card.as_fd(), property, Some(&mut limits), Some(&mut choices)).context("reading a setting")?;
+        let name = text(&property.name);
+        let fixed = property.flags & IMMUTABLE != 0;
+        let choices: Vec<(u64, String)> = choices.iter().map(|choice| (choice.value, text(&choice.name))).collect();
+        let limits = if property.flags & (ENUM | BITMASK) == 0 { limits } else { Vec::new() };
+        println!("{name}: {now}{}{}", describe(property.flags, &limits, &choices), if fixed { ", fixed" } else { "" });
+        match (name.as_str(), &limits[..]) {
+            ("rotation", _) if property.flags & BITMASK != 0 => layer.rotations = choices.into_iter().map(|(_, name)| name).collect(),
+            ("zpos", &[min, max]) if property.flags & RANGE != 0 => layer.zpos = Some(Zpos { now, min, max, fixed }),
+            ("IN_FORMATS", _) if property.flags & BLOB != 0 && now != 0 => {
+                let mut blob = Vec::new();
+                let blob_id = u32::try_from(now).context("its list of formats has a bad ID")?;
+                mode::get_property_blob(card.as_fd(), blob_id, Some(&mut blob)).context("reading its formats")?;
+                layer.formats = read_in_formats(&blob)?;
+            }
+            _ => {}
+        }
+    }
+    summarise(&layer);
+    Ok(layer)
+}
+
+fn describe(flags: u32, limits: &[u64], choices: &[(u64, String)]) -> String {
+    if !choices.is_empty() {
+        let kind = if flags & BITMASK != 0 { "any of, by bit" } else { "one of" };
+        let choices: Vec<String> = choices.iter().map(|(value, name)| format!("{value}={name}")).collect();
+        format!(" ({kind}: {})", choices.join(" "))
+    } else if flags & RANGE != 0 && limits.len() == 2 {
+        format!(" ({} to {})", limits[0], limits[1])
+    } else if flags & BLOB != 0 {
+        " (data)".into()
+    } else {
+        String::new()
+    }
+}
+
+fn summarise(layer: &Layer) {
+    let compressed: Vec<String> = layer.compressed_video().map(modifier_name).collect();
+    println!("SUMMARY, layer {}:", layer.id);
+    println!("  turns 180 degrees, by what it says: {}", yes(layer.can_turn()));
+    println!("  compressed 8-bit 4:2:0 layouts: {}", if compressed.is_empty() { "none".into() } else { compressed.join(" | ") });
+    println!("  can show turned, compressed video, by what it says: {}", yes(layer.could_show_turned_video()));
+    match &layer.zpos {
+        Some(Zpos { now, min, max, fixed }) => println!("  zpos: {now}, from {min} to {max}, {}", if *fixed { "fixed" } else { "can be changed" }),
+        None => println!("  zpos: it doesn't say"),
+    }
+}
+
+pub fn yes(answer: bool) -> &'static str {
+    if answer { "YES" } else { "no" }
+}
+
+fn text(name: &[c_char]) -> String {
+    let bytes: Vec<u8> = name.iter().map(|&byte| byte as u8).take_while(|&byte| byte != 0).collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}

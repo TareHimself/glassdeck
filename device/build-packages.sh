@@ -2,7 +2,7 @@
 # Builds the keyboard's .ipk packages into target/packages/. Run from the repo root:
 # sh device/build-packages.sh
 # The bootstrap also needs target/keyboard/ (sh device/keyboard-build.sh glassdeck-receiver
-# glassdeck-gpu), and murrine-test is only built if it's there too.
+# glassdeck-gpu), and murrine-test and display-test are only built if they're there too.
 set -eu
 python=${PYTHON:-python3}
 out=target/packages
@@ -26,6 +26,17 @@ if [ -f target/keyboard/murrine-test ]; then
   "$python" device/build-ipk.py "$stage" -o "$out/murrine-test.ipk"
 else
   echo "Skipped murrine-test.ipk; run sh device/keyboard-build.sh murrine-test to include it"
+fi
+
+if [ -f target/keyboard/display-test ]; then
+  stage=$out/stage/display-test
+  rm -rf "$stage"
+  mkdir -p "$stage/data/usr/lib/display-test"
+  cp -r device/packages/display-test/. "$stage/"
+  cp target/keyboard/display-test "$stage/data/usr/lib/display-test/"
+  "$python" device/build-ipk.py "$stage" -o "$out/display-test.ipk"
+else
+  echo "Skipped display-test.ipk; run sh device/keyboard-build.sh display-test to include it"
 fi
 
 commit=$(sh device/commit.sh)

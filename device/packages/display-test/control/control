@@ -1,0 +1,7 @@
+Package: display-test
+Version: 0.1.0
+Architecture: aarch64
+Maintainer: Glassdeck
+Description: Checks off-screen whether a display layer could show the decoder's compressed frames turned, and writes a report to /home/root/display-test.txt
+Section: utils
+Priority: optional
