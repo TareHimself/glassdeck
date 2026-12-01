@@ -47,6 +47,11 @@ pub fn log_to(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// For log lines that show how long something takes.
+pub fn time_of_day() -> impl std::fmt::Display {
+    chrono::Local::now().format("%H:%M:%S%.3f")
+}
+
 /// Adds `glassdeckd run --log` to this user's startup programs.
 pub fn install() -> Result<()> {
     let exe = std::env::current_exe()?;

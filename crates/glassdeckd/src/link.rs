@@ -26,6 +26,7 @@ use glassdeck_proto::{BlockedPackage, FileTarget, Kind, Message, Mode, PutFile, 
 pub use feed::LinkFeed;
 
 use crate::config::KeyboardAddress;
+use crate::system::time_of_day;
 use crate::usb_link;
 
 /// Realistic USB 2.0 bulk throughput, what the TCP stand-in is throttled to by default.
@@ -40,6 +41,8 @@ const PIECE_BYTES: u64 = 256 * 1024;
 const CHECK_EVERY: Duration = Duration::from_secs(5);
 const CHECK_ANSWER: Duration = Duration::from_secs(10);
 const FIRST_BACKOFF: Duration = Duration::from_secs(1);
+/// Windows may still be setting up the keyboard's USB function when it says it's plugged in.
+const PLUGGED_IN_BACKOFF: Duration = Duration::from_millis(250);
 const MAX_BACKOFF: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +55,7 @@ pub enum LinkState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkEvent {
     RetryDue,
+    PluggedIn,
     Connected,
     ConnectFailed,
     Lost,
@@ -81,6 +85,7 @@ pub fn step(state: LinkState, event: LinkEvent, now: Instant) -> Result<(LinkSta
     use LinkState::{Connected, Connecting, Disconnected};
     Ok(match (state, event) {
         (Disconnected { backoff, .. }, LinkEvent::RetryDue) => (Connecting { backoff }, vec![]),
+        (Disconnected { .. }, LinkEvent::PluggedIn) => (Connecting { backoff: PLUGGED_IN_BACKOFF }, vec![]),
         (Connecting { .. }, LinkEvent::Connected) => (Connected, vec![LinkEffect::Resend]),
         (Connecting { backoff }, LinkEvent::ConnectFailed) => {
             (Disconnected { retry_at: now + backoff, backoff: (backoff * 2).min(MAX_BACKOFF) }, vec![])
@@ -701,20 +706,38 @@ impl Session {
     }
 }
 
+/// Waits until `retry_at`, or until the keyboard is plugged in. Being plugged in during the last try
+/// counts too.
+fn wait_to_retry(plugs: Option<&mpsc::Receiver<()>>, retry_at: Instant) -> LinkEvent {
+    let left = || retry_at.saturating_duration_since(Instant::now());
+    match plugs.map(|plugs| plugs.recv_timeout(left())) {
+        Some(Ok(())) => LinkEvent::PluggedIn,
+        Some(Err(mpsc::RecvTimeoutError::Timeout)) => LinkEvent::RetryDue,
+        // Nothing is watching, and a channel that's closed doesn't wait.
+        Some(Err(mpsc::RecvTimeoutError::Disconnected)) | None => {
+            thread::sleep(left());
+            LinkEvent::RetryDue
+        }
+    }
+}
+
 /// The Link thread: runs for the life of glassdeckd.
 pub fn run(uplink: &Arc<Uplink>, to: KeyboardAddress, link_bytes_per_sec: Option<u64>) {
+    let plugs = match to {
+        KeyboardAddress::Network(_) => None,
+        KeyboardAddress::Usb => usb_link::watch_for_keyboard()
+            .inspect_err(|e| eprintln!("error: {e:#}, so it can take up to {} s to notice it's plugged in", MAX_BACKOFF.as_secs()))
+            .ok(),
+    };
     let mut state = LinkState::Disconnected { retry_at: Instant::now(), backoff: FIRST_BACKOFF };
     let mut session: Option<Session> = None;
     let mut failing_since_connected = false;
     loop {
         let event = match state {
-            LinkState::Disconnected { retry_at, .. } => {
-                thread::sleep(retry_at.saturating_duration_since(Instant::now()));
-                LinkEvent::RetryDue
-            }
+            LinkState::Disconnected { retry_at, .. } => wait_to_retry(plugs.as_ref(), retry_at),
             LinkState::Connecting { .. } => match connect(to, link_bytes_per_sec).and_then(|c| Session::start(uplink, c)) {
                 Ok(started) => {
-                    println!("Link: connected to {to}");
+                    println!("{} Link: connected to {to}", time_of_day());
                     session = Some(started);
                     failing_since_connected = false;
                     LinkEvent::Connected
@@ -725,7 +748,7 @@ pub fn run(uplink: &Arc<Uplink>, to: KeyboardAddress, link_bytes_per_sec: Option
                         None => KeyboardLink::Unreachable,
                     };
                     if uplink.report_not_connected(why) || !failing_since_connected {
-                        eprintln!("Link: can't use the keyboard ({e:#}); retrying until it answers");
+                        eprintln!("{} Link: can't use the keyboard ({e:#}); retrying until it answers", time_of_day());
                         failing_since_connected = true;
                     }
                     LinkEvent::ConnectFailed
@@ -735,7 +758,7 @@ pub fn run(uplink: &Arc<Uplink>, to: KeyboardAddress, link_bytes_per_sec: Option
                 match session.as_mut().expect("a connected Link has a session").send_next(uplink) {
                     Ok(()) => continue,
                     Err(e) => {
-                        eprintln!("Link: lost the keyboard ({e:#}); reconnecting");
+                        eprintln!("{} Link: lost the keyboard ({e:#}); reconnecting", time_of_day());
                         session = None;
                         LinkEvent::Lost
                     }
@@ -788,7 +811,7 @@ fn put_piece(link: &Link, uplink: &Uplink, mut upload: Upload) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::LinkEffect::{DropQueued, Resend};
-    use super::LinkEvent::{ConnectFailed, Connected as Up, Lost, RetryDue};
+    use super::LinkEvent::{ConnectFailed, Connected as Up, Lost, PluggedIn, RetryDue};
     use super::LinkState::{Connected, Connecting, Disconnected};
     use super::*;
 
@@ -797,11 +820,12 @@ mod tests {
         let now = Instant::now();
         let second = Duration::from_secs(1);
         let states = [Disconnected { retry_at: now, backoff: second }, Connecting { backoff: second * 8 }, Connected];
-        let events = [RetryDue, Up, ConnectFailed, Lost];
+        let events = [RetryDue, PluggedIn, Up, ConnectFailed, Lost];
         for state in states {
             for event in events {
                 let expected = match (state, event) {
                     (Disconnected { .. }, RetryDue) => Ok((Connecting { backoff: second }, vec![])),
+                    (Disconnected { .. }, PluggedIn) => Ok((Connecting { backoff: PLUGGED_IN_BACKOFF }, vec![])),
                     (Connecting { .. }, Up) => Ok((Connected, vec![Resend])),
                     (Connecting { .. }, ConnectFailed) => Ok((Disconnected { retry_at: now + second * 8, backoff: MAX_BACKOFF }, vec![])),
                     (Connected, Lost) => Ok((Disconnected { retry_at: now + FIRST_BACKOFF, backoff: FIRST_BACKOFF * 2 }, vec![DropQueued])),
@@ -809,6 +833,60 @@ mod tests {
                 };
                 assert_eq!(step(state, event, now), expected, "from {state:?} on {event:?}");
             }
+        }
+    }
+
+    #[test]
+    fn once_its_plugged_in_the_waits_start_again_from_250_ms() {
+        let now = Instant::now();
+        let mut state = step(Disconnected { retry_at: now + MAX_BACKOFF, backoff: MAX_BACKOFF }, PluggedIn, now).unwrap().0;
+        let mut waits = Vec::new();
+        for _ in 0..7 {
+            state = step(state, ConnectFailed, now).unwrap().0;
+            let Disconnected { retry_at, .. } = state else { panic!("it should be waiting, not {state:?}") };
+            waits.push((retry_at - now).as_millis());
+            state = step(state, RetryDue, now).unwrap().0;
+        }
+        assert_eq!(waits, [250, 500, 1000, 2000, 4000, 8000, 10_000]);
+    }
+
+    /// What ended the wait, and how long it took. Fails the test after 5 s.
+    fn wait_in_time(plugs: Option<mpsc::Receiver<()>>, wait: Duration) -> (LinkEvent, Duration) {
+        let (done, finished) = mpsc::channel();
+        thread::spawn(move || {
+            let started = Instant::now();
+            let event = wait_to_retry(plugs.as_ref(), started + wait);
+            done.send((event, started.elapsed())).unwrap();
+        });
+        finished.recv_timeout(Duration::from_secs(5)).expect("it kept waiting")
+    }
+
+    #[test]
+    fn being_plugged_in_ends_the_wait_even_if_it_was_during_the_last_try() {
+        let minute = Duration::from_secs(60);
+        let (plugged_in, plugs) = mpsc::sync_channel(1);
+        plugged_in.send(()).unwrap();
+        assert_eq!(wait_in_time(Some(plugs), minute).0, PluggedIn);
+
+        let (plugged_in, plugs) = mpsc::sync_channel(1);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            plugged_in.send(()).unwrap();
+            thread::sleep(minute);
+        });
+        assert_eq!(wait_in_time(Some(plugs), minute).0, PluggedIn);
+    }
+
+    #[test]
+    fn it_waits_the_whole_time_with_nothing_plugged_in_and_with_nothing_watching() {
+        let wait = Duration::from_millis(200);
+        let (_watching, plugs) = mpsc::sync_channel(1);
+        let (stopped, stopped_plugs) = mpsc::sync_channel(1);
+        drop(stopped);
+        for plugs in [Some(plugs), Some(stopped_plugs), None] {
+            let (event, took) = wait_in_time(plugs, wait);
+            assert_eq!(event, RetryDue);
+            assert!(took >= wait, "it only waited {took:?}");
         }
     }
 

@@ -1,8 +1,11 @@
 //! The PC's end of the Link over USB: finds the receiver's own USB function, drops what's left of the
-//! last session, starts one with a vendor request, and gives it nusb's pipes.
+//! last session, starts one with a vendor request, and gives it nusb's pipes. It also says when the
+//! keyboard is plugged in.
 
 use std::io;
 use std::sync::Arc;
+use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -11,8 +14,12 @@ use glassdeck_proto::usb::{
     INTERFACE_CLASS, INTERFACE_PROTOCOL, INTERFACE_SUBCLASS, NEW_SESSION, ReceivePipe, SendPipe, TRANSFER, UsbConnection,
 };
 use nusb::descriptors::TransferType;
+use nusb::hotplug::HotplugEvent;
 use nusb::transfer::{Buffer, Bulk, ControlOut, ControlType, Direction, EndpointDirection, In, Out, Recipient, TransferError};
-use nusb::{Endpoint, Interface, MaybeFuture};
+use nusb::{DeviceInfo, Endpoint, Interface, MaybeFuture};
+use tokio_stream::StreamExt;
+
+use crate::system::time_of_day;
 
 /// The keyboard's USB device: the stock bridge's VID and PID, with our function beside garfield's.
 const KEYBOARD_VID: u16 = 0x3761;
@@ -28,6 +35,37 @@ const CANCELLED: Duration = Duration::from_secs(5);
 /// been arriving for `OLD_DATA`.
 const QUIET: Duration = Duration::from_millis(20);
 const OLD_DATA: Duration = Duration::from_millis(500);
+
+/// Hears each time Windows says the keyboard is plugged in, which is also when the receiver adds its USB
+/// function. Only one waits to be read, as that's enough to try again.
+pub fn watch_for_keyboard() -> Result<mpsc::Receiver<()>> {
+    let mut devices = nusb::watch_devices().context("watching for the keyboard")?;
+    let runtime = tokio::runtime::Builder::new_current_thread().build().context("watching for the keyboard")?;
+    let (plugged_in, plugs) = mpsc::sync_channel(1);
+    let watch = async move {
+        while let Some(event) = devices.next().await {
+            if let HotplugEvent::Connected(device) = event
+                && is_keyboard(&device)
+            {
+                println!("{} Link: the keyboard was plugged in", time_of_day());
+                if !tell(&plugged_in) {
+                    return;
+                }
+            }
+        }
+    };
+    thread::Builder::new().name("usb devices".into()).spawn(move || runtime.block_on(watch)).context("watching for the keyboard")?;
+    Ok(plugs)
+}
+
+/// Returns whether anything's still listening.
+fn tell(plugged_in: &SyncSender<()>) -> bool {
+    !matches!(plugged_in.try_send(()), Err(TrySendError::Disconnected(())))
+}
+
+fn is_keyboard(device: &DeviceInfo) -> bool {
+    device.vendor_id() == KEYBOARD_VID && device.product_id() == KEYBOARD_PID
+}
 
 /// Starts a session with the keyboard, which ends any it already has.
 pub fn connect() -> Result<Arc<dyn Connection>> {
@@ -75,7 +113,7 @@ fn open() -> Result<Function> {
     let device = nusb::list_devices()
         .wait()
         .context("listing USB devices")?
-        .find(|d| d.vendor_id() == KEYBOARD_VID && d.product_id() == KEYBOARD_PID)
+        .find(is_keyboard)
         .with_context(|| format!("the keyboard isn't on USB (looked for {KEYBOARD_VID:04x}:{KEYBOARD_PID:04x})"))?;
     let number = device
         .interfaces()
@@ -155,5 +193,25 @@ fn cancel<D: EndpointDirection>(endpoint: &mut Endpoint<Bulk, D>) {
             eprintln!("USB link: {} cancelled transfers haven't come back", endpoint.pending());
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_one_waits_to_be_read_and_it_stops_once_nothings_listening() {
+        let (plugged_in, plugs) = mpsc::sync_channel(1);
+        assert!((0..3).all(|_| tell(&plugged_in)));
+        assert_eq!(plugs.try_iter().count(), 1);
+        drop(plugs);
+        assert!(!tell(&plugged_in));
+    }
+
+    #[test]
+    fn windows_lets_it_keep_watching() {
+        let plugs = watch_for_keyboard().unwrap();
+        assert_ne!(plugs.recv_timeout(Duration::from_millis(200)), Err(mpsc::RecvTimeoutError::Disconnected), "it stopped watching");
     }
 }
