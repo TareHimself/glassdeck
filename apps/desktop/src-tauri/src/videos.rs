@@ -20,6 +20,7 @@ use tauri_specta::Event as _;
 
 use crate::backgrounds::{BackgroundSummary, VIDEO_RECORD, background_summary, typed_background};
 use crate::library::{LibraryError, io, read_manifest};
+use crate::quit::{Busy, Task};
 
 pub const VIDEO_FILE: &str = "video.mp4";
 /// The re-encode bitrate, as `glassdeck convert` uses by default.
@@ -185,6 +186,7 @@ impl Conversions {
 
     /// Converts on its own thread into `video.mp4`, and draws its still.
     pub fn start(&self, app: AppHandle, conversion: Conversion) {
+        let busy = Busy::start(&app, Task::VideoConversion);
         let jobs = self.clone();
         jobs.set(&app, &conversion.id, Some(ConversionState::Converting { fraction: 0.0 }));
         std::thread::spawn(move || {
@@ -200,7 +202,11 @@ impl Conversions {
                 Ok(()) => None,
                 Err(e) => Some(ConversionState::Failed { reason: format!("{e:#}") }),
             };
+            let completed = state.is_none();
             jobs.set(&app, &conversion.id, state);
+            if completed {
+                busy.completed();
+            }
         });
     }
 }

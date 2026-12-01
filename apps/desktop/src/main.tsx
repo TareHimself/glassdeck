@@ -2,13 +2,16 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { BareLayout, Layout } from "./Layout";
+import { QuitDialog } from "./components/QuitDialog";
 import { followGlassdeckd } from "./glassdeckd";
 import { followKeyboard } from "./keyboard";
 import { followUpdates } from "./keyboardUpdate";
+import { followQuitting } from "./quit";
 import { BackgroundEditor } from "./screens/BackgroundEditor";
 import { Backgrounds, ChooseBackground } from "./screens/Backgrounds";
 import { Keyboard } from "./screens/Keyboard";
 import { Overview } from "./screens/Overview";
+import { Settings } from "./screens/Settings";
 import { WidgetEditor } from "./screens/WidgetEditor";
 import { AddWidget, Widgets } from "./screens/Widgets";
 import "@fontsource-variable/inter";
@@ -26,6 +29,7 @@ const router = createBrowserRouter([
       { path: "backgrounds", element: <Backgrounds /> },
       { path: "backgrounds/:id", element: <BackgroundEditor /> },
       { path: "keyboard", element: <Keyboard /> },
+      { path: "settings", element: <Settings /> },
     ],
   },
   {
@@ -54,6 +58,10 @@ followUpdates().catch((error: unknown) => {
   console.error("following keyboard updates", error);
 });
 
+followQuitting().catch((error: unknown) => {
+  console.error("following what quitting waits for", error);
+});
+
 const root = document.getElementById("root");
 if (!root) {
   throw new Error("index.html has no #root");
@@ -62,5 +70,6 @@ if (!root) {
 createRoot(root).render(
   <StrictMode>
     <RouterProvider router={router} />
+    <QuitDialog />
   </StrictMode>,
 );

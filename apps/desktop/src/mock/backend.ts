@@ -3,6 +3,7 @@ import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks"
 import { BUILT_IN_BACKGROUND } from "../bindings";
 import type {
   AppliedPackage,
+  AppSettings,
   BackgroundSummary,
   BlockedPackage,
   OlderApi,
@@ -24,6 +25,7 @@ import type {
   NewWidget,
   OptionsPanel,
   PlacedSource,
+  QuitState,
   SourceEdit,
   SourceFile,
   StillUpdate,
@@ -67,6 +69,12 @@ const state = {
   status: structuredClone(STATUS),
   /** What's been saved in each package, or changed by another program. */
   contents: new Map<string, string>(),
+  settings: { on_close: "tray" } as AppSettings,
+  /** Why the settings can't be read, until they're saved. */
+  settingsProblem: localStorage.getItem("glassdeck.mock.settings-problem"),
+  quit: JSON.parse(localStorage.getItem("glassdeck.mock.quit") ?? '{"state":"open"}') as QuitState,
+  /** What the quit dialog asked for. */
+  quitAsked: [] as ("quit" | "keep open")[],
   canvas: null as { id: string; run: number; started: number; timer: number } | null,
   nextLspSession: 1,
 };
@@ -443,6 +451,28 @@ const handlers: Record<string, (args: Args) => unknown> = {
     glassdeckd({ state: "message", event: { type: "theme", theme: state.theme } });
     return { theme: { stream: null }, gl_only: localStorage.getItem("glassdeck.mock.gl-only") };
   },
+  settings: () => {
+    if (state.settingsProblem) throw { reason: state.settingsProblem };
+    return state.settings;
+  },
+  save_settings: ({ changed }) => {
+    const refused = localStorage.getItem("glassdeck.mock.settings-refused");
+    if (refused) throw { reason: refused };
+    state.settings = changed as AppSettings;
+    state.settingsProblem = null;
+    return null;
+  },
+  quit_state: async () => {
+    const now = state.quit;
+    const delay = Number(localStorage.getItem("glassdeck.mock.quit-delay") ?? 0);
+    await new Promise((done) => window.setTimeout(done, delay));
+    return now;
+  },
+  quit_app: () => void state.quitAsked.push("quit"),
+  keep_open: () => {
+    state.quitAsked.push("keep open");
+    setQuit({ state: "open" });
+  },
   library_copies: async ({ ids }) => {
     const copies = Object.fromEntries((ids as string[]).map((id) => [id, libraryCopy(id)]));
     if (heldCheck.state === "waiting") {
@@ -729,6 +759,12 @@ function setBlocked(packages: BlockedPackage[]) {
   glassdeckd({ state: "message", event: { type: "blocked", packages } });
 }
 
+/** As when the app waits to quit, or something it waited for fails. */
+function setQuit(quit: QuitState) {
+  state.quit = quit;
+  void emit("quit-state", quit);
+}
+
 /** As when another program changes a package's files. */
 function changeFiles(id: string, contents: string) {
   state.contents.set(id, contents);
@@ -759,7 +795,7 @@ function sendTried(id: string, older_api: OlderApi | null) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setOffer: typeof setOffer; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo };
+    glassdeckMock?: { setOffer: typeof setOffer; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo };
   }
 }
 
@@ -780,5 +816,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setOffer, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo };
+  window.glassdeckMock = { setOffer, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo };
 }

@@ -1,11 +1,11 @@
-//! The tray icon: closing the window hides the app there instead of quitting, and its previews stop
-//! drawing until it's shown again. The keyboard never notices; glassdeckd runs it either way.
+//! The tray icon. Closing the window hides the app there, unless it's set to quit, and its previews
+//! stop drawing until it's shown again. The keyboard never notices; glassdeckd runs it either way.
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
-use crate::{canvas_preview, layout_preview, preview};
+use crate::{canvas_preview, layout_preview, preview, quit};
 
 const OPEN: &str = "open";
 const QUIT: &str = "quit";
@@ -18,7 +18,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             OPEN => show(app),
-            QUIT => app.exit(0),
+            QUIT => quit::ask(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

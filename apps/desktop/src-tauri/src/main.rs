@@ -14,8 +14,10 @@ mod library;
 mod lsp;
 mod options;
 mod preview;
+mod quit;
 mod resources;
 mod script_errors;
+mod settings;
 mod stills;
 mod tray;
 mod trial;
@@ -34,7 +36,9 @@ use glassdeckd::{Glassdeckd, GlassdeckdError, GlassdeckdUpdate};
 use library::{Dims, LibraryError, NewWidget, SourceFile, SourceEdit, WidgetSource, WidgetSummary};
 use options::OptionsPanel;
 use preview::{Preview, PreviewUpdate};
+use quit::{Busy, Quit, QuitState, Task};
 use serde::Serialize;
+use settings::{AppSettings, OnClose, Settings, SettingsError};
 use specta::Type;
 use specta_typescript::Typescript;
 use std::path::{Path, PathBuf};
@@ -46,6 +50,37 @@ use windows::core::{HSTRING, w};
 use tauri_specta::{Builder, ErrorHandlingMode, Event as _, collect_commands, collect_events};
 
 const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/bindings.ts");
+
+#[tauri::command]
+#[specta::specta]
+fn settings(settings: State<'_, Settings>) -> Result<AppSettings, SettingsError> {
+    settings.get()
+}
+
+#[tauri::command]
+#[specta::specta]
+fn save_settings(settings: State<'_, Settings>, changed: AppSettings) -> Result<(), SettingsError> {
+    settings.save(changed)
+}
+
+/// What to show about quitting. Changes arrive as `QuitState`s.
+#[tauri::command]
+#[specta::specta]
+fn quit_state(quit: State<'_, Quit>) -> QuitState {
+    quit.state()
+}
+
+#[tauri::command]
+#[specta::specta]
+fn quit_app(app: AppHandle) {
+    quit::ask(&app);
+}
+
+#[tauri::command]
+#[specta::specta]
+fn keep_open(app: AppHandle) {
+    quit::keep_open(&app);
+}
 
 #[tauri::command]
 #[specta::specta]
@@ -73,8 +108,9 @@ async fn update_glassdeck(
     running: State<'_, keyboard::Running>,
     change: keyboard_update::UpdateChange,
 ) -> Result<(), keyboard::KeyboardError> {
+    let busy = Busy::start(&app, Task::KeyboardUpdate);
     let (versions, running) = (glassdeckd.status().await.ok().map(|status| status.versions), running.inner().clone());
-    tauri::async_runtime::spawn_blocking(move || keyboard_update::start(app, running, change, versions))
+    tauri::async_runtime::spawn_blocking(move || keyboard_update::start(app, running, change, versions, busy))
         .await
         .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("starting the update: {e}") })?
 }
@@ -83,8 +119,9 @@ async fn update_glassdeck(
 #[tauri::command]
 #[specta::specta]
 async fn check_update_again(app: AppHandle, running: State<'_, keyboard::Running>) -> Result<(), keyboard::KeyboardError> {
+    let busy = Busy::start(&app, Task::KeyboardUpdate);
     let running = running.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || keyboard_update::check_again(app, running))
+    tauri::async_runtime::spawn_blocking(move || keyboard_update::check_again(app, running, busy))
         .await
         .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("checking the update: {e}") })?
 }
@@ -117,8 +154,9 @@ async fn keyboard_backups(folder: String) -> Result<Vec<keyboard::BackupSummary>
 #[tauri::command]
 #[specta::specta]
 async fn back_up_keyboard(app: AppHandle, running: State<'_, keyboard::Running>, folder: String) -> Result<(), keyboard::KeyboardError> {
+    let busy = Busy::start(&app, Task::Backup);
     let running = running.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || keyboard::start_backup(app, running, PathBuf::from(folder)))
+    tauri::async_runtime::spawn_blocking(move || keyboard::start_backup(app, running, PathBuf::from(folder), busy))
         .await
         .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("starting the backup: {e}") })?
 }
@@ -258,7 +296,8 @@ struct Applied {
 /// then makes it the active theme.
 #[tauri::command]
 #[specta::specta]
-async fn apply_theme(glassdeckd: State<'_, Glassdeckd>, theme: Theme) -> Result<Applied, ApplyError> {
+async fn apply_theme(app: AppHandle, glassdeckd: State<'_, Glassdeckd>, theme: Theme) -> Result<Applied, ApplyError> {
+    let busy = Busy::start(&app, Task::Apply);
     let used = std::iter::once(theme.background.package.clone())
         .filter(|id| id != glassdeck_proto::BUILT_IN_BACKGROUND)
         .chain(theme.widgets.iter().map(|w| w.package.clone()))
@@ -284,6 +323,7 @@ async fn apply_theme(glassdeckd: State<'_, Glassdeckd>, theme: Theme) -> Result<
     .await
     .map_err(|error| ApplyError::Library { error })?;
     let theme = glassdeckd.put_theme(&ThemePush { theme, packages }).await.map_err(|error| ApplyError::Glassdeckd { error })?;
+    busy.completed();
     Ok(Applied { theme, gl_only })
 }
 
@@ -901,6 +941,11 @@ async fn import_widget(app: AppHandle) -> Result<Option<WidgetSummary>, LibraryE
 fn bindings() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .commands(collect_commands![
+            settings,
+            save_settings,
+            quit_state,
+            quit_app,
+            keep_open,
             status,
             theme,
             streams,
@@ -980,7 +1025,7 @@ fn bindings() -> Builder<tauri::Wry> {
             export_backup,
             reveal_backup,
         ])
-        .events(collect_events![GlassdeckdUpdate, PreviewUpdate, CanvasUpdate, VideoUpdate, LayoutUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, keyboard::SetupUpdate, keyboard_update::UpdateProgress])
+        .events(collect_events![GlassdeckdUpdate, PreviewUpdate, CanvasUpdate, VideoUpdate, LayoutUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, keyboard::SetupUpdate, keyboard_update::UpdateProgress, QuitState])
         .constant("WIDGET_AREA", library::widget_area())
         .constant("SMALLEST_WIDGET", library::SMALLEST_WIDGET)
         .constant("BUILT_IN_BACKGROUND", glassdeck_proto::BUILT_IN_BACKGROUND)
@@ -1018,9 +1063,15 @@ fn main() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                tray::hide(window.app_handle());
+                let app = window.app_handle();
+                match app.state::<Settings>().on_close() {
+                    OnClose::Tray => tray::hide(app),
+                    OnClose::Quit => quit::ask(app),
+                }
             }
         })
+        .manage(Settings::open(&data.app()))
+        .manage(Quit::default())
         .manage(Glassdeckd::new())
         .manage(keyboard::Running::default())
         .manage(LibraryCopies::default())

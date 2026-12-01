@@ -77,6 +77,9 @@ export function Layout() {
             </span>
           )}
         </NavLink>
+        <NavLink className={styles.item} to="/settings">
+          Settings
+        </NavLink>
         <div className={styles.spacer} />
         <div className={styles.link}>
           <div className={styles.linkState}>

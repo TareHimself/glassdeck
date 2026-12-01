@@ -20,6 +20,7 @@ use tauri::AppHandle;
 use tauri_specta::Event as _;
 
 use crate::keyboard_update::{self, GlassdeckOffer};
+use crate::quit::Busy;
 
 /// What the keyboard runs, as far as the host can tell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
@@ -256,7 +257,7 @@ fn read_packages() -> Result<Packages, KeyboardError> {
 
 /// Starts the backup on its own thread; its steps arrive as [`SetupUpdate`]s, ending with
 /// [`SetupUpdate::Ended`].
-pub fn start_backup(app: AppHandle, running: Running, folder: PathBuf) -> Result<(), KeyboardError> {
+pub fn start_backup(app: AppHandle, running: Running, folder: PathBuf, busy: Busy) -> Result<(), KeyboardError> {
     let packages = read_packages()?;
     let using = running.start()?;
     let emit = move |app: &AppHandle, update: SetupUpdate| {
@@ -267,7 +268,8 @@ pub fn start_backup(app: AppHandle, running: Running, folder: PathBuf) -> Result
     std::thread::Builder::new()
         .name("keyboard backup".into())
         .spawn(move || {
-            match backups::back_up(&folder, &packages, &mut |event| emit(&app, event.into())) {
+            let result = backups::back_up(&folder, &packages, &mut |event| emit(&app, event.into()));
+            match &result {
                 Ok(BackedUp::Saved(saved)) => emit(&app, SetupUpdate::BackedUp { file: saved.file.display().to_string() }),
                 Ok(BackedUp::WaitingOnYou) => {}
                 // The frontend has already been told, as a Failed update.
@@ -275,6 +277,9 @@ pub fn start_backup(app: AppHandle, running: Running, folder: PathBuf) -> Result
             }
             drop(using);
             emit(&app, SetupUpdate::Ended);
+            if matches!(result, Ok(BackedUp::Saved(_))) {
+                busy.completed();
+            }
         })
         .map(|_| ())
         .map_err(|e| KeyboardError::Failed { reason: format!("starting the backup: {e}") })

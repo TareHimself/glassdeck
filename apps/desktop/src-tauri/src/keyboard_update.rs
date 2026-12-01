@@ -19,6 +19,7 @@ use tauri::AppHandle;
 use tauri_specta::Event as _;
 
 use crate::keyboard::{KeyboardError, Running, packages_dir};
+use crate::quit::Busy;
 
 const PACKAGE: &str = "glassdeck-bootstrap.ipk";
 
@@ -152,23 +153,23 @@ pub fn look(bridge: &mut Bridge, glassdeckd: Option<&HostVersions>) -> Glassdeck
 }
 
 /// Starts the update the user accepted. How it goes arrives as [`UpdateProgress`]es.
-pub fn start(app: AppHandle, running: Running, accepted: UpdateChange, glassdeckd: Option<HostVersions>) -> Result<(), KeyboardError> {
+pub fn start(app: AppHandle, running: Running, accepted: UpdateChange, glassdeckd: Option<HostVersions>, busy: Busy) -> Result<(), KeyboardError> {
     let accepted = Change::try_from(accepted).map_err(failed)?;
     let glassdeckd = glassdeckd.as_ref().map(parse_versions).transpose().map_err(failed)?;
     let package = package().map_err(failed)?;
     let store = Store::shared().map_err(failed)?;
-    run(app, running, move |on_event| {
+    run(app, running, busy, move |on_event| {
         update::update_accepted(&mut UsbKeyboard::default(), &store, &package, &accepted, glassdeckd.as_ref(), Waits::default(), on_event)
     })
 }
 
 /// Carries on confirming the last update, without installing it again.
-pub fn check_again(app: AppHandle, running: Running) -> Result<(), KeyboardError> {
+pub fn check_again(app: AppHandle, running: Running, busy: Busy) -> Result<(), KeyboardError> {
     let store = Store::shared().map_err(failed)?;
-    run(app, running, move |on_event| update::check_again(&mut UsbKeyboard::default(), &store, Waits::default(), on_event))
+    run(app, running, busy, move |on_event| update::check_again(&mut UsbKeyboard::default(), &store, Waits::default(), on_event))
 }
 
-fn run(app: AppHandle, running: Running, update: impl FnOnce(update::Events) -> Result<(), Failure> + Send + 'static) -> Result<(), KeyboardError> {
+fn run(app: AppHandle, running: Running, busy: Busy, update: impl FnOnce(update::Events) -> Result<(), Failure> + Send + 'static) -> Result<(), KeyboardError> {
     let using = running.start()?;
     let emit = move |progress: UpdateProgress| {
         if let Err(e) = progress.emit(&app) {
@@ -185,7 +186,11 @@ fn run(app: AppHandle, running: Running, update: impl FnOnce(update::Events) -> 
             });
             // The frontend looks at the keyboard again once it's over.
             drop(using);
+            let completed = result.is_ok();
             emit(ended(result));
+            if completed {
+                busy.completed();
+            }
         })
         .map(|_| ())
         .map_err(|e| KeyboardError::Failed { reason: format!("starting the update: {e}") })

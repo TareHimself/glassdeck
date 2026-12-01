@@ -11,7 +11,9 @@ The app that edits widgets and backgrounds and applies a setup to the keyboard. 
   - runs both halves of a package for the editor's previews, through glassdeck-widget, glassdeck-host and glassdeck-gpu (`preview.rs`, `canvas_preview.rs`, `layout_preview.rs`)
   - relays the editors' language servers over stdio (`lsp.rs`)
   - turns dropped videos and images into backgrounds (`videos.rs`, `images.rs`)
-  - closes to the tray: the window hides and previews stop drawing until it's shown again (`tray.rs`)
+  - keeps its settings in `%APPDATA%\Glassdeck\app\settings.json` (`settings.rs`)
+  - closes to the tray, unless it's set to quit: the window hides and previews stop drawing until it's shown again (`tray.rs`)
+  - waits for keyboard updates, backups, video conversions and Apply before it quits, and says so in the window (`quit.rs`). Each has a `Busy` while it runs. If one fails, the user chooses whether to quit
 - `src/`: React + TypeScript. Styles are CSS Modules: shared building blocks in `src/components/`, each with its `.module.css`, and screen-only layout beside each screen. `src/bindings.ts` is generated: commands, events and the `glassdeck-api` types, through tauri-specta.
 
 ## Icon

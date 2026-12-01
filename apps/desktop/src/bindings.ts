@@ -6,6 +6,12 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
+	settings: (options?: InvokeOptions) => typedError<AppSettings, SettingsError>(__TAURI_INVOKE("settings", undefined, options)),
+	saveSettings: (changed: AppSettings, options?: InvokeOptions) => typedError<null, SettingsError>(__TAURI_INVOKE("save_settings", { changed }, options)),
+	/**  What to show about quitting. Changes arrive as `QuitState`s. */
+	quitState: (options?: InvokeOptions) => __TAURI_INVOKE<QuitState>("quit_state", undefined, options),
+	quitApp: (options?: InvokeOptions) => __TAURI_INVOKE<void>("quit_app", undefined, options),
+	keepOpen: (options?: InvokeOptions) => __TAURI_INVOKE<void>("keep_open", undefined, options),
 	status: (options?: InvokeOptions) => typedError<Status, GlassdeckdError>(__TAURI_INVOKE("status", undefined, options)),
 	theme: (options?: InvokeOptions) => typedError<Theme, GlassdeckdError>(__TAURI_INVOKE("theme", undefined, options)),
 	streams: (options?: InvokeOptions) => typedError<Streams, GlassdeckdError>(__TAURI_INVOKE("streams", undefined, options)),
@@ -160,6 +166,7 @@ export const events = {
 	lspMessage: makeEvent<LspMessage, LspMessage>("lsp-message"),
 	packageTried: makeEvent<PackageTried, PackageTried>("package-tried"),
 	previewUpdate: makeEvent<PreviewUpdate, PreviewUpdate>("preview-update"),
+	quitState: makeEvent<QuitState, QuitState>("quit-state"),
 	setupUpdate: makeEvent<SetupUpdate, SetupUpdate>("setup-update"),
 	stillUpdate: makeEvent<StillUpdate, StillUpdate>("still-update"),
 	updateProgress: makeEvent<UpdateProgress, UpdateProgress>("update-progress"),
@@ -182,6 +189,10 @@ export type ApiError = {
 	code: ErrorCode,
 	/**  Says what went wrong, for showing to the user as is */
 	error: string,
+};
+
+export type AppSettings = {
+	on_close: OnClose,
 };
 
 /**  What Apply did. */
@@ -556,6 +567,9 @@ export type OlderApi = {
 	blocked: BlockedPackage | null,
 };
 
+/**  What closing the window does. */
+export type OnClose = "tray" | "quit";
+
 export type OptionKind = { type: "color"; default: string; alpha: boolean } | { type: "range"; default: number | null; min: number | null; max: number | null; step: number | null; unit: string | null } | { type: "number"; default: number | null; min: number | null; max: number | null; step: number | null; unit: string | null } | { type: "toggle"; default: boolean } | { type: "text"; default: string; placeholder: string | null; max_length: number | null } | { type: "choice"; default: string; values: string[] };
 
 export type OptionView = {
@@ -644,6 +658,15 @@ export type PreviewUpdate = {
 	change: PreviewChange,
 };
 
+/**  What the window shows about quitting. */
+export type QuitState = 
+/**  Nothing */
+{ state: "open" } | 
+/**  Each running task, so there can be several of one kind. */
+{ state: "waiting"; tasks: Task[] } | 
+/**  It didn't complete while the app waited, so the user decides whether to quit. */
+{ state: "failed"; task: Task };
+
 export type Renamed = {
 	/**  The name it got, made plain */
 	path: string,
@@ -678,6 +701,11 @@ export type ScriptError = {
 	message: string,
 	/**  It doesn't parse; the language server already marks these in the editor */
 	syntax: boolean,
+};
+
+/**  Why they couldn't be read or saved. */
+export type SettingsError = {
+	reason: string,
 };
 
 /**  Setup's steps as the frontend names them. */
@@ -779,6 +807,9 @@ export type StreamStatus = {
 export type Streams = {
 	streams: StreamEntry[],
 };
+
+/**  What the app has to finish before it quits. */
+export type Task = "keyboard_update" | "backup" | "video_conversion" | "apply";
 
 /**
  *  One whole setup: the background, the stream to show when it's available, and the widgets. Each
