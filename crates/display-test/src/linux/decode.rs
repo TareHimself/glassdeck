@@ -12,10 +12,10 @@ use rustix::fs::{SeekFrom, seek};
 use rustix::ioctl::{Setter, ioctl, opcode};
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 
-use super::layers::yes;
-use crate::afbc::{BLOCK, HEADER, header_count, read_headers};
+use super::layers::stop_if_mpp_opened_it;
+use crate::afbc::{BLOCK, HEADER, header_count, most_bytes, read_headers};
 use crate::clips::{Codec, frames};
-use crate::layer::{DECODER_AFBC, Layer, YUV420_8BIT, format_name, modifier_name};
+use crate::layer::{DECODER_AFBC, Layer, Verdict, YUV420_8BIT, format_name, modifier_name, verdict};
 
 const PUT: c_int = 0;
 const FULL: c_int = 1;
@@ -110,7 +110,12 @@ impl Decoder {
         // SAFETY: the decoder is open, and `raw` is ours.
         match unsafe { dt_get(self.0.as_ptr(), &mut raw) } {
             NONE => Ok(Got::Nothing),
-            FRAME => Ok(Got::Frame(Frame(raw))),
+            FRAME => {
+                // It's released even if it has no buffer.
+                let frame = Frame(raw);
+                ensure!(frame.0.fd >= 0, "a frame has no buffer");
+                Ok(Got::Frame(frame))
+            }
             DAMAGED => Ok(Got::Damaged),
             error => bail!("getting a frame failed ({error})"),
         }
@@ -139,12 +144,22 @@ impl Frame {
         unsafe { BorrowedFd::borrow_raw(self.0.fd) }
     }
 
-    /// Pixels in a row, with padding.
+    /// Pixels in a row, with padding. A row of AFBC headers is the same number of bytes.
     fn row(&self) -> Result<u32> {
-        match self.0.hor_stride_pixel {
-            1.. => u32::try_from(self.0.hor_stride_pixel).context("the row's length is too big"),
-            _ => Ok(self.0.hor_stride),
-        }
+        let known = [self.0.fbc_hdr_stride, self.0.hor_stride_pixel].into_iter().find(|&row| row > 0);
+        known.map_or(Ok(self.0.hor_stride), |row| u32::try_from(row).context("its rows are too long"))
+    }
+
+    /// All its rows, which have to include any above the picture.
+    fn rows(&self) -> Result<u32> {
+        let above = u32::try_from(self.0.offset_y).context("this MPP doesn't say how many rows are above the picture")?;
+        let rows = self.0.ver_stride;
+        ensure!(rows >= above + self.0.height, "{rows} rows can't hold {above} rows, then {} of picture", self.0.height);
+        Ok(rows)
+    }
+
+    fn bytes(&self) -> Result<u64> {
+        seek(self.dma_buf(), SeekFrom::End(0)).context("finding its buffer's size")
     }
 }
 
@@ -155,32 +170,34 @@ impl Drop for Frame {
     }
 }
 
+/// Don't destructure this: its fields are dropped in order, so the frame goes before its decoder, but
+/// separate variables are dropped in reverse.
 struct Decoded {
-    // Fields are dropped in order, so the frame goes before its decoder.
     first: Frame,
     _decoder: Decoder,
 }
 
-pub fn check(card: &File, layers: &[Layer], codec: Codec) -> Result<()> {
-    drop(decode(codec, false).context("decoding it uncompressed, to check the clip")?);
-    let Decoded { first, _decoder } = decode(codec, true).context("decoding it compressed")?;
-    if first.0.format & FBC != AFBC_V2 {
-        println!("RESULT, {codec:?}: no. The decoder didn't make AFBC V2 frames");
-        return Ok(());
-    }
-    println!("8-bit 4:2:0: {}", yes(first.0.format & FORMAT == NV12));
-    describe_headers(&first).context("reading its headers")?;
-    let usable = try_framebuffers(card, layers, &first)?;
-    println!("RESULT, {codec:?}: the driver takes its frames, and a layer that can turn lists them: {}", yes(usable));
-    Ok(())
+pub fn check(card: &File, layers: &[Layer], codec: Codec) -> Result<Verdict> {
+    drop(decode(card, codec, false).context("decoding it uncompressed, to check the clip")?);
+    let decoded = decode(card, codec, true).context("decoding it compressed")?;
+    let frame = &decoded.first;
+    let format = frame.0.format;
+    ensure!(format & FBC == AFBC_V2, "asked for AFBC V2 frames, but the decoder's are {format:#010x}");
+    ensure!(format & FORMAT == NV12, "its frames aren't 8-bit 4:2:0 ({format:#010x})");
+    check_headers(frame).context("checking its headers")?;
+    let taken = try_framebuffers(card, frame)?;
+    Ok(verdict(layers, &taken))
 }
 
-fn decode(codec: Codec, compressed: bool) -> Result<Decoded> {
+fn decode(card: &File, codec: Codec, compressed: bool) -> Result<Decoded> {
     let decoder = Decoder::open(codec, compressed)?;
+    stop_if_mpp_opened_it(card);
     let started = Instant::now();
     let (mut first, mut decoded, mut damaged) = (None, 0, 0);
     let mut collect = || -> Result<bool> {
-        match decoder.get()? {
+        let got = decoder.get();
+        stop_if_mpp_opened_it(card);
+        match got? {
             Got::Nothing => return Ok(false),
             Got::Damaged => damaged += 1,
             Got::Frame(frame) => {
@@ -210,32 +227,28 @@ fn decode(codec: Codec, compressed: bool) -> Result<Decoded> {
         clip.len(),
         started.elapsed().as_secs_f64() * 1000.0
     );
+    ensure!(damaged == 0 && decoded == clip.len(), "the clip didn't decode properly");
     let first = first.context("the decoder made no frames")?;
     println!("  first frame: {:?}", first.0);
-    let size = seek(first.dma_buf(), SeekFrom::End(0)).context("finding its buffer's size")?;
-    println!("  its buffer is {size} bytes");
+    println!("  its buffer is {} bytes", first.bytes()?);
     Ok(Decoded { first, _decoder: decoder })
 }
 
-/// Only a few headers, as they're the part that says how the frame is laid out.
-fn describe_headers(frame: &Frame) -> Result<()> {
-    let row = match frame.0.fbc_hdr_stride {
-        1.. => u32::try_from(frame.0.fbc_hdr_stride).context("the header row is too long")?,
-        _ => frame.row()?,
-    };
-    let size = seek(frame.dma_buf(), SeekFrom::End(0)).context("finding its buffer's size")?;
-    let wanted = header_count(row, frame.0.ver_stride) * HEADER;
-    ensure!(wanted as u64 <= size, "its headers would take {wanted} bytes of a {size} byte buffer");
+/// The headers say how the frame is laid out, so they have to make sense.
+fn check_headers(frame: &Frame) -> Result<()> {
+    let (row, rows, size) = (frame.row()?, frame.rows()?, frame.bytes()?);
+    println!("  a frame with {rows} rows can take up to {} bytes, and its buffer has {size}", most_bytes(row, rows));
+    let wanted = header_count(row, rows) * HEADER;
+    ensure!(wanted as u64 <= size, "they'd take {wanted} bytes of a {size} byte buffer");
     let bytes = read(frame.dma_buf(), wanted)?;
     for (number, header) in bytes.chunks_exact(HEADER).take(3).enumerate() {
         println!("  header {number}: {}", header.iter().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" "));
     }
     let headers = read_headers(&bytes);
     println!("  with {} headers in each row: {headers:?}", row.div_ceil(BLOCK));
-    if let Some((first, last)) = headers.data {
-        println!("  its data starts after the headers: {}", yes(first as usize >= wanted));
-        println!("  its last data starts inside the buffer: {}", yes(u64::from(last) < size));
-    }
+    let (first, last) = headers.data.context("no block has any data")?;
+    ensure!(first as usize >= wanted, "its data starts at {first}, inside the headers");
+    ensure!(u64::from(last) < size, "its last data starts at {last}, past the end of its buffer");
     Ok(())
 }
 
@@ -259,46 +272,39 @@ fn read(buffer: BorrowedFd<'_>, len: usize) -> Result<Vec<u8>> {
     }
 }
 
-/// Whether the driver would take the frame in a layout that a layer which can turn lists. Each one it
-/// takes is removed straight away, and never shown.
-fn try_framebuffers(card: &File, layers: &[Layer], frame: &Frame) -> Result<bool> {
+/// The layouts the driver takes the frame in. It only checks basic things, such as the buffer's size.
+/// Each one is removed straight away, and never shown.
+fn try_framebuffers(card: &File, frame: &Frame) -> Result<Vec<u64>> {
     let handle = gem::fd_to_handle(card.as_fd(), frame.dma_buf()).context("giving the frame to the display driver")?.handle;
-    let usable = try_each_layout(card, layers, frame, handle);
+    let taken = try_each_layout(card, frame, handle);
     gem::close(card.as_fd(), handle).context("taking the frame back from the display driver")?;
-    usable
+    taken
 }
 
-fn try_each_layout(card: &File, layers: &[Layer], frame: &Frame, handle: u32) -> Result<bool> {
-    let RawFrame { width, height, ver_stride, .. } = frame.0;
-    let pitch = frame.row()? * 3 / 2;
-    let heights = if ver_stride == height { vec![height] } else { vec![height, ver_stride] };
-    let mut usable = false;
+fn try_each_layout(card: &File, frame: &Frame, handle: u32) -> Result<Vec<u64>> {
+    let (width, height, pitch) = (frame.0.width, frame.rows()?, frame.row()? * 3 / 2);
+    let mut taken = Vec::new();
     for modifier in DECODER_AFBC {
-        for &height in &heights {
-            let name = format!("{} {}x{height}, {}, {pitch} bytes a row", format_name(YUV420_8BIT), width, modifier_name(modifier));
-            let made = mode::add_fb2(
-                card.as_fd(),
-                width,
-                height,
-                YUV420_8BIT,
-                &[handle, 0, 0, 0],
-                &[pitch, 0, 0, 0],
-                &[0; 4],
-                &[modifier, 0, 0, 0],
-                WITH_MODIFIERS,
-            );
-            match made {
-                Err(e) => println!("  refused: {name}: {e}"),
-                Ok(made) => {
-                    mode::rm_fb(card.as_fd(), made.fb_id).with_context(|| format!("removing {name}"))?;
-                    let listed: Vec<&Layer> = layers.iter().filter(|layer| layer.takes(YUV420_8BIT, modifier)).collect();
-                    let names: Vec<String> =
-                        listed.iter().map(|layer| format!("{} (turns: {})", layer.id, yes(layer.can_turn()))).collect();
-                    println!("  taken, then removed: {name}; listed by layers: {}", if names.is_empty() { "none".into() } else { names.join(", ") });
-                    usable |= listed.iter().any(|layer| layer.can_turn());
-                }
+        let name = format!("{} {width}x{height}, {}, {pitch} bytes a row", format_name(YUV420_8BIT), modifier_name(modifier));
+        let made = mode::add_fb2(
+            card.as_fd(),
+            width,
+            height,
+            YUV420_8BIT,
+            &[handle, 0, 0, 0],
+            &[pitch, 0, 0, 0],
+            &[0; 4],
+            &[modifier, 0, 0, 0],
+            WITH_MODIFIERS,
+        );
+        match made {
+            Err(e) => println!("  refused: {name}: {e}"),
+            Ok(made) => {
+                mode::rm_fb(card.as_fd(), made.fb_id).with_context(|| format!("removing {name}"))?;
+                println!("  taken, then removed: {name}");
+                taken.push(modifier);
             }
         }
     }
-    Ok(usable)
+    Ok(taken)
 }

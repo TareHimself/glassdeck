@@ -2,7 +2,8 @@
 
 use std::ffi::c_char;
 use std::fs::File;
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, AsRawFd};
+use std::process;
 
 use anyhow::{Context, Result, bail};
 use drm_ffi::{auth, mode, set_capability};
@@ -11,6 +12,8 @@ use rustix::io::Errno;
 use crate::layer::{Layer, Zpos, format_name, modifier_name, read_in_formats};
 
 const CARD: &str = "/dev/dri/card0";
+/// Where some versions of MPP get memory. They try this before the display.
+const RENDER: &str = "/dev/dri/renderD128";
 const UNIVERSAL_PLANES: u64 = 2;
 const ATOMIC: u64 = 3;
 const PLANE: u32 = 0xeeee_eeee;
@@ -36,13 +39,64 @@ pub fn open() -> Result<File> {
     Ok(card)
 }
 
+pub fn check_mpp_can_avoid_it() -> Result<()> {
+    let opened = File::options().read(true).write(true).open(RENDER);
+    opened.map(drop).with_context(|| format!("opening {RENDER}, so MPP might open {CARD} instead"))
+}
+
+/// MPP may open the display itself to get memory. If the receiver were restarting, that would take the
+/// display from it until this closes it, so this ends the whole program.
+pub fn stop_if_mpp_opened_it(card: &File) {
+    let ours = card.as_raw_fd().to_string();
+    let opened = std::fs::read_dir("/proc/self/fd").and_then(|entries| {
+        for entry in entries {
+            let entry = entry?;
+            // This one is the list we're reading, which can't be read back.
+            let Ok(target) = std::fs::read_link(entry.path()) else { continue };
+            if entry.file_name().to_str() != Some(&ours) && target.starts_with(CARD) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    });
+    match opened {
+        Ok(false) => {}
+        Ok(true) => {
+            println!("STOPPED: MPP opened {CARD}. Nothing was shown");
+            process::exit(3);
+        }
+        Err(e) => {
+            println!("STOPPED: can't check whether MPP opened {CARD}: {e}");
+            process::exit(3);
+        }
+    }
+}
+
 pub fn read(card: &File) -> Result<Vec<Layer>> {
     let mut ids = Vec::new();
     mode::get_plane_resources(card.as_fd(), Some(&mut ids)).context("listing the layers")?;
-    ids.into_iter().map(|id| read_layer(card, id).with_context(|| format!("reading layer {id}"))).collect()
+    let display = display_in_use(card, &ids)?;
+    ids.into_iter().map(|id| read_layer(card, id, display).with_context(|| format!("reading layer {id}"))).collect()
 }
 
-fn read_layer(card: &File, id: u32) -> Result<Layer> {
+/// The one display that layers are on, as its bit in `possible_crtcs`.
+fn display_in_use(card: &File, layers: &[u32]) -> Result<u32> {
+    let mut displays = Vec::new();
+    mode::get_resources(card.as_fd(), None, Some(&mut displays), None, None).context("listing the displays")?;
+    let mut used = Vec::new();
+    for &layer in layers {
+        used.push(mode::get_plane(card.as_fd(), layer, None).context("finding a layer's display")?.crtc_id);
+    }
+    used.retain(|&display| display != 0);
+    used.sort_unstable();
+    used.dedup();
+    let [display] = used[..] else { bail!("the layers in use are on displays {used:?}, not one") };
+    let at = displays.iter().position(|&listed| listed == display).context("the display in use isn't listed")?;
+    println!("\ndisplays: {displays:?}, with {display} in use");
+    Ok(1 << at)
+}
+
+fn read_layer(card: &File, id: u32, display: u32) -> Result<Layer> {
     let mut formats = Vec::new();
     let plane = mode::get_plane(card.as_fd(), id, Some(&mut formats))?;
     println!("\n===== layer {id}: could be on displays {:#x}, on {} now", plane.possible_crtcs, plane.crtc_id);
@@ -50,7 +104,7 @@ fn read_layer(card: &File, id: u32) -> Result<Layer> {
 
     let (mut properties, mut values) = (Vec::new(), Vec::new());
     mode::get_properties(card.as_fd(), id, PLANE, Some(&mut properties), Some(&mut values)).context("listing its settings")?;
-    let mut layer = Layer { id, ..Layer::default() };
+    let mut layer = Layer { id, on_this_display: plane.possible_crtcs & display != 0, ..Layer::default() };
     for (property, now) in properties.into_iter().zip(values) {
         let (mut limits, mut choices) = (Vec::new(), Vec::new());
         let property = mode::get_property(card.as_fd(), property, Some(&mut limits), Some(&mut choices)).context("reading a setting")?;
@@ -92,6 +146,7 @@ fn describe(flags: u32, limits: &[u64], choices: &[(u64, String)]) -> String {
 fn summarise(layer: &Layer) {
     let compressed: Vec<String> = layer.compressed_video().map(modifier_name).collect();
     println!("SUMMARY, layer {}:", layer.id);
+    println!("  can be used with this display: {}", yes(layer.on_this_display));
     println!("  turns 180 degrees, by what it says: {}", yes(layer.can_turn()));
     println!("  compressed 8-bit 4:2:0 layouts: {}", if compressed.is_empty() { "none".into() } else { compressed.join(" | ") });
     println!("  can show turned, compressed video, by what it says: {}", yes(layer.could_show_turned_video()));

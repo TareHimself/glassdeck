@@ -83,6 +83,8 @@ pub struct Zpos {
 #[derive(Clone, Debug, Default)]
 pub struct Layer {
     pub id: u32,
+    /// It can be used with the display in use.
+    pub on_this_display: bool,
     /// Every choice its `rotation` offers
     pub rotations: Vec<String>,
     pub formats: Vec<(u32, u64)>,
@@ -106,8 +108,28 @@ impl Layer {
 
     /// Whether it could show compressed video turned, going only by what it says it can do.
     pub fn could_show_turned_video(&self) -> bool {
-        self.can_turn() && self.compressed_video().next().is_some()
+        self.on_this_display && self.can_turn() && self.compressed_video().next().is_some()
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// These layers could show the frames turned. Only showing one would prove it.
+    Possible(Vec<u32>),
+    /// The driver takes the frames, but no layer on this display both lists that layout and turns.
+    NoLayer,
+    /// The driver refused each layout we tried, though it might take another.
+    Refused,
+}
+
+/// What it means that the display driver took compressed 8-bit 4:2:0 frames in the layouts `taken`.
+pub fn verdict(layers: &[Layer], taken: &[u64]) -> Verdict {
+    if taken.is_empty() {
+        return Verdict::Refused;
+    }
+    let could = |layer: &&Layer| layer.on_this_display && layer.can_turn() && taken.iter().any(|&modifier| layer.takes(YUV420_8BIT, modifier));
+    let possible: Vec<u32> = layers.iter().filter(could).map(|layer| layer.id).collect();
+    if possible.is_empty() { Verdict::NoLayer } else { Verdict::Possible(possible) }
 }
 
 #[cfg(test)]
@@ -157,6 +179,7 @@ mod tests {
         let layer = |rotations: &[&str], formats: &[(u32, u64)]| Layer {
             rotations: rotations.iter().map(|&name| name.into()).collect(),
             formats: formats.to_vec(),
+            on_this_display: true,
             ..Layer::default()
         };
         let compressed = [(YUV420_8BIT, DECODER_AFBC[1])];
@@ -167,6 +190,23 @@ mod tests {
         for other in [(NV12, LINEAR), (YUV420_8BIT, LINEAR), (NV12, DECODER_AFBC[0])] {
             assert!(!layer(&["rotate-180"], &[other]).could_show_turned_video(), "{other:?}");
         }
+        let elsewhere = Layer { on_this_display: false, ..layer(&["rotate-180"], &compressed) };
+        assert!(!elsewhere.could_show_turned_video(), "it's for another display");
+    }
+
+    #[test]
+    fn its_only_possible_on_a_layer_here_that_turns_and_takes_the_same_layout() {
+        let [plain, sparse] = DECODER_AFBC;
+        let turning = ["reflect-x", "reflect-y"].map(str::to_owned).to_vec();
+        let good = Layer { id: 97, on_this_display: true, rotations: turning, formats: vec![(YUV420_8BIT, sparse)], zpos: None };
+        let one_way = Layer { id: 81, rotations: vec!["reflect-y".into()], ..good.clone() };
+        let elsewhere = Layer { id: 98, on_this_display: false, ..good.clone() };
+        let another_format = Layer { id: 99, formats: vec![(NV12, sparse)], ..good.clone() };
+        let layers = [one_way, elsewhere, another_format, good];
+        assert_eq!(verdict(&layers, &[plain, sparse]), Verdict::Possible(vec![97]));
+        assert_eq!(verdict(&layers, &[plain]), Verdict::NoLayer, "it takes another layout");
+        assert_eq!(verdict(&layers[..3], &[plain, sparse]), Verdict::NoLayer);
+        assert_eq!(verdict(&layers, &[]), Verdict::Refused, "that isn't a no");
     }
 
     #[test]

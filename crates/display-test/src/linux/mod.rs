@@ -4,6 +4,7 @@ mod layers;
 use anyhow::{Context, Result, ensure};
 
 use crate::clips::Codec;
+use crate::layer::Verdict;
 
 /// What the postinst gives us in /proc/self/status: user nobody, only group video, no capabilities and
 /// no way to regain any.
@@ -20,15 +21,25 @@ pub fn run() -> Result<()> {
     let card = layers::open()?;
     let layers = layers::read(&card)?;
 
-    let mut unfinished = Vec::new();
+    layers::check_mpp_can_avoid_it()?;
+
+    let mut unknown = Vec::new();
     for codec in [Codec::H264, Codec::H265] {
         println!("\n===== {codec:?}");
-        if let Err(e) = decode::check(&card, &layers, codec) {
-            println!("ERROR: {e:#}");
-            unfinished.push(codec);
+        match decode::check(&card, &layers, codec) {
+            Ok(Verdict::Possible(layers)) => println!("RESULT, {codec:?}: POSSIBLE on layers {layers:?}, but only showing a frame would prove it"),
+            Ok(Verdict::NoLayer) => println!("RESULT, {codec:?}: NO. No layer on this display both turns and takes these frames"),
+            Ok(Verdict::Refused) => {
+                println!("RESULT, {codec:?}: NOT KNOWN. The display driver refused each layout we tried, but might take another");
+                unknown.push(codec);
+            }
+            Err(e) => {
+                println!("RESULT, {codec:?}: NOT KNOWN. {e:#}");
+                unknown.push(codec);
+            }
         }
     }
-    ensure!(unfinished.is_empty(), "couldn't finish checking {unfinished:?}");
+    ensure!(unknown.is_empty(), "there's no answer for {unknown:?}");
     Ok(())
 }
 

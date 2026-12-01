@@ -1,6 +1,8 @@
 #!/bin/sh
 # Runs display-test as nobody, in group video (gid 28) for the display and the decoder, and writes its
-# report. It shows nothing. Always exits 0 so opkg never records a failed install.
+# report. It shows nothing. It only runs while the receiver has the display, as opening it at any
+# other time could take it from a receiver that's starting. Always exits 0 so opkg never records a
+# failed install.
 REPORT=/home/root/display-test.txt
 TEST=/usr/lib/display-test/display-test
 # BusyBox's setpriv can't change the user. Any step that fails raises, so the test never starts.
@@ -12,17 +14,32 @@ os.setresuid(65534, 65534, 65534)
 os.execvp("setpriv", ["setpriv", "--nnp", "--", *sys.argv[1:]])
 '
 
+receiver_has_the_display() {
+    for pid in $(pidof glassdeck-receiver); do
+        for fd in "/proc/$pid/fd/"*; do
+            [ "$(readlink "$fd")" = /dev/dri/card0 ] && return 0
+        done
+    done
+    return 1
+}
+
+rm -f "$REPORT.tmp"
 {
     echo "===== display-test"
-    timeout -k 5 30 python3 -I -c "$UNPRIVILEGED" "$TEST" </dev/null
-    echo "exit status: $?"
+    if receiver_has_the_display; then
+        timeout -k 5 30 python3 -I -c "$UNPRIVILEGED" "$TEST" </dev/null
+        echo "exit status: $?"
+    else
+        echo "not run: the receiver doesn't have the display"
+    fi
     echo
     echo "===== devices"
     ls -l /dev/dri/card0 /dev/mpp_service /dev/dma_heap /usr/lib/librockchip_mpp.so*
     echo
-    echo "===== dmesg"
-    dmesg | tail -50
-} > "$REPORT.tmp" 2>&1
-mv -f "$REPORT.tmp" "$REPORT"
+    echo "===== dmesg, only the display and decoder"
+    dmesg | grep -iE "vop|drm|mpp|rkvdec|iommu" | tail -40
+    echo
+    echo "===== end of report"
+} > "$REPORT.tmp" 2>&1 && mv -f "$REPORT.tmp" "$REPORT"
 sync
 exit 0
