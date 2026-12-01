@@ -33,9 +33,9 @@ use rustix::time::{ClockId, clock_gettime};
 use super::widget_painter::{Done, WidgetPainter};
 use super::{Doorbell, Picture};
 use super::mpp::{Color, Encoding, Range};
-use super::scanout::{Effect, Event, Scanout, Update, step};
 use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
+use crate::scanout::{Effect, Event, Scanout, Update, step};
 use crate::screenshot;
 use crate::widgets::Change;
 use crate::widgets::flat::Flat;
@@ -396,6 +396,13 @@ impl Compositor {
             };
             for event in events {
                 if let DrmEvent::PageFlip(flip) = event {
+                    // Only one commit is ever in flight, so nothing has been drawn since the one that
+                    // flipped. If drawing for it failed, the next commit draws again.
+                    if let Widgets::Gpu(widgets) = &mut self.widgets
+                        && widgets.painter.check()?
+                    {
+                        self.apply(Event::KeysChanged, 0)?;
+                    }
                     self.apply(Event::FlipDone, flip_wall_time_us(flip.duration))?;
                 }
             }

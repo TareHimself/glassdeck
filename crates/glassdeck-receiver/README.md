@@ -20,7 +20,7 @@ flowchart LR
 - `put`: installs the `.board`s the host sends through `<name>.tmp` and a rename. It refuses `.deck`s. An upload must open as the board its file name says before it replaces anything.
 - `widgets`: runs each placed widget's `keyboard.luau` through glassdeck-widget (its own VM) and sends its looks to the compositor as scenes for the GPU, or as pixels without one. Each widget has its own layer, later ones in the layout go on top, and they can overlap. Install progress takes them all down while it shows.
 - `gpu_driver`: each time the keyboard starts, [Murrine](../murrine), our own GPU driver, draws the widgets, canvases and images. **The first time it fails, ARM's takes over until the keyboard restarts**, which always goes back to Murrine. Whatever failed switches straight away, and so does any canvas or image that starts later. Anything already drawing with Murrine keeps it until it fails or the receiver restarts, as a receiver that restarts uses ARM's for everything. These count as failures:
-  - It fails to start or draw the widgets, or to draw a canvas or image. glassdeck-gpu says so before ARM's takes over. A canvas Murrine can't use, such as one with no GPU code for it, isn't a failure.
+  - It fails to start or draw the widgets, or to draw a canvas or image. The widgets' GPU work is checked once it's on screen, and if it failed, ARM's draws them again straight away. glassdeck-gpu says so before ARM's takes over. A canvas Murrine can't use, such as one with no GPU code for it, isn't a failure.
   - glassdeck-gpu crashes: a Rust panic, or any signal but SIGKILL and SIGTERM. An error of its own, such as a canvas's script failing, isn't a crash.
   - The receiver stops for any reason but an update, then starts again before the keyboard does.
 
@@ -63,4 +63,4 @@ On the real keyboard, glassdeck-bootstrap (`device/packages/glassdeck-bootstrap`
 
 ## Test
 
-Tests in `linux/` (compositor, MPP, scanout) only run on Linux.
+Tests in `linux/` (compositor, MPP, renderer, RGA) only run on Linux.

@@ -9,6 +9,9 @@ mod overlay;
 mod playout;
 mod presentation;
 mod put;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod scanout;
 mod screen;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]

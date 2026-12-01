@@ -184,4 +184,22 @@ mod tests {
             assert_eq!(step(from, event), expected, "from {from:?} on {event:?}");
         }
     }
+
+    #[test]
+    fn keys_that_change_before_a_flip_are_in_the_only_commit_after_it() {
+        for incoming in [Video(2), Keys, Both(2)] {
+            for queued in [None, Some(Video(3)), Some(Keys), Some(Both(3))] {
+                let state = flipping(Some(1), incoming, queued);
+                let (_, effects) = step(state, Event::Submitted(4)).unwrap();
+                assert!(!effects.iter().any(|effect| matches!(effect, Commit(_))), "{state:?} already has a commit in flight: {effects:?}");
+
+                let (changed, effects) = step(state, Event::KeysChanged).unwrap();
+                assert_eq!(effects, [], "{state:?}");
+                let (_, effects) = step(changed, Event::FlipDone).unwrap();
+                let commits: Vec<Update> = effects.iter().filter_map(|effect| if let Commit(update) = effect { Some(*update) } else { None }).collect();
+                let [update] = commits[..] else { panic!("{state:?}: {effects:?}") };
+                assert!(update.keys() && update.video() == queued.and_then(Update::video), "{state:?}: {effects:?}");
+            }
+        }
+    }
 }

@@ -5,7 +5,6 @@ mod renderer;
 mod rga;
 mod running;
 mod scanner_uart;
-mod scanout;
 mod canvas;
 mod usb_link;
 mod web;

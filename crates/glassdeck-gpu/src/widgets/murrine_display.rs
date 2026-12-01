@@ -45,14 +45,15 @@ impl MurrineDisplay {
 
     /// Redraws `parts` of the picture in buffer `index`, as `Planner::plan` plans it, once every job
     /// of the last redraw has worked, and lets go of the `unused` bitmaps. The fence is for the new
-    /// jobs. After an error there's nothing left to draw with, and the buffers could hold anything.
+    /// jobs, and `finish` checks that they worked. After an error there's nothing left to draw with,
+    /// and the buffers could hold anything.
     pub fn redraw(&'static mut self, index: usize, scenes: &[Scene], parts: &[Rect], unused: &[u64], turned: bool) -> Result<(&'static mut Self, Fence)> {
         ensure!(!parts.is_empty(), "there's nothing to redraw");
         let target = self.buffers.get(index).with_context(|| format!("there's no display buffer {index}"))?.target;
-        self.finish().context("the last redraw")?;
+        self.check_jobs().context("the last redraw")?;
         self.painter.forget(unused);
-        // SAFETY: `finish` took every event of the last redraw's jobs. Nothing here is ever freed, and
-        // only the next redraw touches it, after taking every event of these.
+        // SAFETY: `check_jobs` took every event of the last redraw's jobs. Nothing here is ever freed, and
+        // only the next redraw touches it, after every event of these has been taken.
         let work = unsafe { self.painter.record(scenes, parts, turned, &target, FIRST_ATOM) }?;
         let fence_atom = u8::try_from(work.len()).ok().and_then(|jobs| FIRST_ATOM.checked_add(jobs)).context("there are too many jobs")?;
         // SAFETY: as above, and after an error too.
@@ -61,8 +62,19 @@ impl MurrineDisplay {
         Ok((self, fence))
     }
 
-    /// Waits for the last redraw's jobs, and checks that they all worked.
-    fn finish(&mut self) -> Result<()> {
+    /// Whether the last redraw's jobs haven't been checked yet.
+    pub fn is_unchecked(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// Waits for the last redraw's jobs, and checks that they all worked. It hardly waits once their
+    /// fence has signalled. After an error, it's the same as for `redraw`.
+    pub fn finish(&'static mut self) -> Result<&'static mut Self> {
+        self.check_jobs()?;
+        Ok(self)
+    }
+
+    fn check_jobs(&mut self) -> Result<()> {
         let Some(last) = self.running.take() else { return Ok(()) };
         let events = (FIRST_ATOM..=last).map(|_| self.gpu.next_event(JOB_WAIT)).collect::<Result<Vec<_>>>()?;
         for event in events {

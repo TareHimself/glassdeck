@@ -38,6 +38,9 @@ struct GpuTimes {
     /// Of `total`, what this thread actually ran, rather than waited
     cpu: Duration,
     worst: Duration,
+    /// Checking that Murrine's redraws worked, which waits if the GPU is still drawing
+    checking: Duration,
+    worst_check: Duration,
     since: Option<Instant>,
 }
 
@@ -153,10 +156,7 @@ impl WidgetPainter {
                     (done, started.elapsed())
                 }
                 Err(e) => {
-                    self.started_with.failed(&format!("drawing the widgets: {e:#}"));
-                    self.driver = Some(Driver::Gl(GlDisplay::open(&self.buffers)?));
-                    // Neither buffer can be trusted, so both are drawn again in full.
-                    self.screen.spoil_all();
+                    self.murrine_failed(&e)?;
                     return self.draw(index, fenced);
                 }
             },
@@ -170,6 +170,39 @@ impl WidgetPainter {
         };
         self.record(started.elapsed(), drawn, thread_cpu_time().saturating_sub(cpu_started));
         Ok(done)
+    }
+
+    /// Waits for what Murrine last drew, if it hasn't been checked, and checks that it worked. If it
+    /// didn't, ARM's driver takes over, and this says to draw again.
+    pub fn check(&mut self) -> Result<bool> {
+        let unchecked = |driver: &mut Driver| matches!(driver, Driver::Murrine(murrine) if murrine.is_unchecked());
+        let Some(Driver::Murrine(murrine)) = self.driver.take_if(unchecked) else {
+            return Ok(false);
+        };
+        let started = Instant::now();
+        let finished = murrine.finish();
+        let took = started.elapsed();
+        self.times.checking += took;
+        self.times.worst_check = self.times.worst_check.max(took);
+        match finished {
+            Ok(murrine) => {
+                self.driver = Some(Driver::Murrine(murrine));
+                Ok(false)
+            }
+            Err(e) => {
+                self.murrine_failed(&e)?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// ARM's driver takes over. Neither buffer's widgets can be trusted, so each buffer's are all drawn
+    /// again before it's next shown.
+    fn murrine_failed(&mut self, why: &anyhow::Error) -> Result<()> {
+        self.started_with.failed(&format!("drawing the widgets: {why:#}"));
+        self.driver = Some(Driver::Gl(GlDisplay::open(&self.buffers)?));
+        self.screen.spoil_all();
+        Ok(())
     }
 
     fn record(&mut self, took: Duration, drawing: Duration, cpu: Duration) {
@@ -201,16 +234,24 @@ impl WidgetPainter {
                 times.worst.as_secs_f64() * 1000.0,
                 gpu_clock()
             );
-            if let Some(Driver::Gl(gl)) = &mut self.driver {
-                let c = gl.shapes.take_counts();
-                println!(
-                    "widgets on the GPU, per frame: {:.1} batches ({:.2} ms), {:.1} uploads, {:.1} groups ({:.2} ms)",
-                    f64::from(c.batches) / n,
-                    c.batch_time.as_secs_f64() * 1000.0 / n,
-                    f64::from(c.uploads) / n,
-                    f64::from(c.groups) / n,
-                    c.group_time.as_secs_f64() * 1000.0 / n
-                );
+            match &mut self.driver {
+                Some(Driver::Gl(gl)) => {
+                    let c = gl.shapes.take_counts();
+                    println!(
+                        "widgets on the GPU, per frame: {:.1} batches ({:.2} ms), {:.1} uploads, {:.1} groups ({:.2} ms)",
+                        f64::from(c.batches) / n,
+                        c.batch_time.as_secs_f64() * 1000.0 / n,
+                        f64::from(c.uploads) / n,
+                        f64::from(c.groups) / n,
+                        c.group_time.as_secs_f64() * 1000.0 / n
+                    );
+                }
+                Some(Driver::Murrine(_)) => println!(
+                    "widgets on the GPU, per frame: {:.2} ms checking it worked, worst {:.2} ms",
+                    times.checking.as_secs_f64() * 1000.0 / n,
+                    times.worst_check.as_secs_f64() * 1000.0
+                ),
+                None => {}
             }
             *times = GpuTimes { since: Some(now), ..GpuTimes::default() };
         }

@@ -279,8 +279,9 @@ fn draw_for_the_display(
 }
 
 /// Draws the stack with the code the receiver would use, but into two dma-bufs of our own, like the
-/// display's. Each redraw starts without waiting for the last, as the receiver's do, and the stack
-/// changes meanwhile. They're all undone, so both buffers have to end up as the GL painter's picture.
+/// display's. Half the redraws are checked once their fence has signalled, as the receiver's are, and
+/// each of the others is only checked by the one after it. The stack changes meanwhile. It's all
+/// undone, so both buffers have to end up as the GL painter's picture.
 pub fn draw_as_the_receiver(heap: &OwnedFd) -> Result<()> {
     const SIZE: (u32, u32) = (1920, 1080);
     const STRIDE: u32 = SIZE.0 * 4;
@@ -354,6 +355,10 @@ pub fn draw_as_the_receiver(heap: &OwnedFd) -> Result<()> {
         let (next, fence) = display.redraw(index, &screen.scenes(), &stale, &unused, turned)?;
         waits += before.elapsed();
         display = next;
+        if update / 4 % 2 == 0 {
+            checks::or_exit(fence.wait(checks::EVENT_WAIT));
+            display = checks::or_exit(display.finish());
+        }
         last = Some(fence);
     }
     println!("{UPDATES} redraws took {:?}, {waits:?} of it waiting or recording", started.elapsed());
@@ -368,8 +373,12 @@ pub fn draw_as_the_receiver(heap: &OwnedFd) -> Result<()> {
             last = Some(fence);
         }
     }
-    // Each redraw checked that the one before it worked, so only the last is left.
+    // Every redraw but the last has been checked.
     checks::or_exit(last.context("nothing was drawn")?.wait(checks::EVENT_WAIT));
+    let signalled = Instant::now();
+    let display = checks::or_exit(display.finish());
+    println!("checking the last redraw took {:?} once its fence had signalled", signalled.elapsed());
+    checks::or_exit(display.finish().context("finishing again, with nothing to check"));
 
     let reference = picture(STACK_REFERENCE, [size.0, size.1])?;
     for (index, buffer) in buffers.iter_mut().enumerate() {
