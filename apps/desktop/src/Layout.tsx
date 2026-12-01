@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { NavLink, Outlet } from "react-router";
+import appIcon from "../app-icon.svg";
 import { describeError, keyboardLabel, useGlassdeckd, type Connection } from "./glassdeckd";
 import { useKeyboard } from "./keyboard";
 import { useUpdating } from "./keyboardUpdate";
@@ -46,16 +47,6 @@ function Address({ address }: { address: string }) {
   );
 }
 
-function Logo() {
-  return (
-    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
-      <rect x="1" y="5" width="24" height="16" rx="4" fill="none" stroke="var(--accent)" strokeWidth="2" />
-      <rect x="5" y="9" width="16" height="3" rx="1.5" fill="var(--accent)" />
-      <rect x="5" y="14" width="10" height="3" rx="1.5" fill="var(--accent)" opacity=".5" />
-    </svg>
-  );
-}
-
 export function Layout() {
   const connection = useGlassdeckd((s) => s.connection);
   const link = linkSummary(connection);
@@ -66,7 +57,7 @@ export function Layout() {
     <div className={styles.shell}>
       <nav aria-label="Main" className={styles.sidebar}>
         <div className={styles.brand}>
-          <Logo />
+          <img src={appIcon} width={26} height={26} alt="" />
           Glassdeck
         </div>
         <NavLink className={styles.item} to="/" end>

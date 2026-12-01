@@ -14,6 +14,10 @@ The app that edits widgets and backgrounds and applies a setup to the keyboard. 
   - closes to the tray: the window hides and previews stop drawing until it's shown again (`tray.rs`)
 - `src/`: React + TypeScript. Styles are CSS Modules: shared building blocks in `src/components/`, each with its `.module.css`, and screen-only layout beside each screen. `src/bindings.ts` is generated: commands, events and the `glassdeck-api` types, through tauri-specta.
 
+## Icon
+
+`app-icon.svg` is the app's icon, and the one in its sidebar. After changing it, run `pnpm tauri icon app-icon.svg -o <a temporary folder>`, then copy only the files that are already in `src-tauri/icons`. The others are for Android, iOS, macOS and the Microsoft Store.
+
 ## Run
 
 Needs Node 22+, pnpm, a running glassdeckd (`cargo run -p glassdeckd -- run` from the repo root), and the native libraries and language servers in `target/native` for checks, canvas previews and the editors ([native/README.md](../../native/README.md)).

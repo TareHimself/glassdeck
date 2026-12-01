@@ -14,6 +14,12 @@ test("shows the active theme and a connected keyboard", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeDisabled();
 });
 
+test("the sidebar shows the app's icon", async ({ page }) => {
+  const icon = page.getByRole("navigation", { name: "Main" }).locator("img");
+  await expect(icon).toHaveCount(1);
+  await expect.poll(() => icon.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth)).toBe(256);
+});
+
 test("Change opens the backgrounds in select mode, and a pick goes into the draft", async ({ page }) => {
   await backgroundCard(page).getByRole("link", { name: "Change" }).click();
   await expect(page.getByRole("heading", { name: "Choose a background" })).toBeVisible();
