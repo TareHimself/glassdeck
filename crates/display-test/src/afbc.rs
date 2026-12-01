@@ -9,11 +9,11 @@ pub fn header_count(width: u32, height: u32) -> usize {
     width.div_ceil(BLOCK) as usize * height.div_ceil(BLOCK) as usize
 }
 
-/// The most bytes an 8-bit 4:2:0 picture can take: its headers, rounded up to a page, then every block
-/// uncompressed.
-pub fn most_bytes(width: u32, height: u32) -> usize {
+/// The smallest buffer the public kernel takes for an 8-bit 4:2:0 picture: its headers, rounded up to 64
+/// bytes, then every block uncompressed.
+pub fn driver_minimum(width: u32, height: u32) -> usize {
     let count = header_count(width, height);
-    (count * HEADER).next_multiple_of(4096) + count * 384
+    (count * HEADER).next_multiple_of(64) + count * 384
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -46,8 +46,8 @@ mod tests {
         assert_eq!(header_count(1920, 1088), 8160);
         assert_eq!(header_count(1920, 1080), 8160);
         assert_eq!(header_count(1921, 1), 121);
-        assert_eq!(most_bytes(1920, 1088), 131_072 + 8160 * 384);
-        assert_eq!(most_bytes(16, 16), 4096 + 384);
+        assert_eq!(driver_minimum(1920, 1088), 3_264_000);
+        assert_eq!(driver_minimum(16, 16), 64 + 384);
     }
 
     #[test]

@@ -13,7 +13,7 @@ use rustix::ioctl::{Setter, ioctl, opcode};
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 
 use super::layers::stop_if_mpp_opened_it;
-use crate::afbc::{BLOCK, HEADER, header_count, most_bytes, read_headers};
+use crate::afbc::{BLOCK, HEADER, driver_minimum, header_count, read_headers};
 use crate::clips::{Codec, frames};
 use crate::layer::{DECODER_AFBC, Layer, Verdict, YUV420_8BIT, format_name, modifier_name, verdict};
 
@@ -190,8 +190,9 @@ pub fn check(card: &File, layers: &[Layer], codec: Codec) -> Result<Verdict> {
 }
 
 fn decode(card: &File, codec: Codec, compressed: bool) -> Result<Decoded> {
-    let decoder = Decoder::open(codec, compressed)?;
+    let opened = Decoder::open(codec, compressed);
     stop_if_mpp_opened_it(card);
+    let decoder = opened?;
     let started = Instant::now();
     let (mut first, mut decoded, mut damaged) = (None, 0, 0);
     let mut collect = || -> Result<bool> {
@@ -209,7 +210,12 @@ fn decode(card: &File, codec: Codec, compressed: bool) -> Result<Decoded> {
     };
     let clip = frames(codec);
     for (number, frame) in clip.iter().enumerate() {
-        while !decoder.put(frame, number)? {
+        loop {
+            let put = decoder.put(frame, number);
+            stop_if_mpp_opened_it(card);
+            if put? {
+                break;
+            }
             ensure!(started.elapsed() < CLIP_LIMIT, "the decoder stayed full");
             collect()?;
         }
@@ -237,7 +243,7 @@ fn decode(card: &File, codec: Codec, compressed: bool) -> Result<Decoded> {
 /// The headers say how the frame is laid out, so they have to make sense.
 fn check_headers(frame: &Frame) -> Result<()> {
     let (row, rows, size) = (frame.row()?, frame.rows()?, frame.bytes()?);
-    println!("  a frame with {rows} rows can take up to {} bytes, and its buffer has {size}", most_bytes(row, rows));
+    println!("  its buffer has {size} bytes, and the public kernel needs {} for {rows} rows", driver_minimum(row, rows));
     let wanted = header_count(row, rows) * HEADER;
     ensure!(wanted as u64 <= size, "they'd take {wanted} bytes of a {size} byte buffer");
     let bytes = read(frame.dma_buf(), wanted)?;

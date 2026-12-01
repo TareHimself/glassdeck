@@ -2,8 +2,9 @@
 
 use std::ffi::c_char;
 use std::fs::File;
+use std::io::ErrorKind;
 use std::os::fd::{AsFd, AsRawFd};
-use std::process;
+use std::os::unix::fs::MetadataExt;
 
 use anyhow::{Context, Result, bail};
 use drm_ffi::{auth, mode, set_capability};
@@ -47,29 +48,42 @@ pub fn check_mpp_can_avoid_it() -> Result<()> {
 /// MPP may open the display itself to get memory. If the receiver were restarting, that would take the
 /// display from it until this closes it, so this ends the whole program.
 pub fn stop_if_mpp_opened_it(card: &File) {
-    let ours = card.as_raw_fd().to_string();
-    let opened = std::fs::read_dir("/proc/self/fd").and_then(|entries| {
-        for entry in entries {
-            let entry = entry?;
-            // This one is the list we're reading, which can't be read back.
-            let Ok(target) = std::fs::read_link(entry.path()) else { continue };
-            if entry.file_name().to_str() != Some(&ours) && target.starts_with(CARD) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    });
-    match opened {
+    match opened_again(card) {
         Ok(false) => {}
         Ok(true) => {
             println!("STOPPED: MPP opened {CARD}. Nothing was shown");
-            process::exit(3);
+            exit_now(3);
         }
         Err(e) => {
             println!("STOPPED: can't check whether MPP opened {CARD}: {e}");
-            process::exit(3);
+            exit_now(3);
         }
     }
+}
+
+fn opened_again(card: &File) -> std::io::Result<bool> {
+    let (ours, device) = (card.as_raw_fd().to_string(), card.metadata()?.rdev());
+    for entry in std::fs::read_dir("/proc/self/fd")? {
+        let entry = entry?;
+        match std::fs::metadata(entry.path()) {
+            Ok(file) if file.rdev() == device && entry.file_name().to_str() != Some(&ours) => return Ok(true),
+            Ok(_) => {}
+            // Another thread has closed it since it was listed.
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(false)
+}
+
+/// Doesn't run exit handlers: MPP's could hang while its threads are running, which would keep the
+/// display open.
+fn exit_now(status: i32) -> ! {
+    unsafe extern "C" {
+        fn _exit(status: i32) -> !;
+    }
+    // SAFETY: `_exit` has no preconditions, and runs nothing else in this process.
+    unsafe { _exit(status) }
 }
 
 pub fn read(card: &File) -> Result<Vec<Layer>> {

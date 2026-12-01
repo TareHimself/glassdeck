@@ -116,20 +116,29 @@ impl Layer {
 pub enum Verdict {
     /// These layers could show the frames turned. Only showing one would prove it.
     Possible(Vec<u32>),
-    /// The driver takes the frames, but no layer on this display both lists that layout and turns.
+    /// No layer on this display both turns and lists compressed 8-bit 4:2:0 video.
     NoLayer,
     /// The driver refused each layout we tried, though it might take another.
     Refused,
+    /// These layers turn, but they don't list a layout the driver took, or don't say what they take.
+    NotTheseLayouts(Vec<u32>),
 }
 
 /// What it means that the display driver took compressed 8-bit 4:2:0 frames in the layouts `taken`.
 pub fn verdict(layers: &[Layer], taken: &[u64]) -> Verdict {
-    if taken.is_empty() {
-        return Verdict::Refused;
+    let turning = || layers.iter().filter(|layer| layer.on_this_display && layer.can_turn());
+    let possible: Vec<u32> =
+        turning().filter(|layer| taken.iter().any(|&modifier| layer.takes(YUV420_8BIT, modifier))).map(|layer| layer.id).collect();
+    if !possible.is_empty() {
+        return Verdict::Possible(possible);
     }
-    let could = |layer: &&Layer| layer.on_this_display && layer.can_turn() && taken.iter().any(|&modifier| layer.takes(YUV420_8BIT, modifier));
-    let possible: Vec<u32> = layers.iter().filter(could).map(|layer| layer.id).collect();
-    if possible.is_empty() { Verdict::NoLayer } else { Verdict::Possible(possible) }
+    let might: Vec<u32> =
+        turning().filter(|layer| layer.formats.is_empty() || layer.compressed_video().next().is_some()).map(|layer| layer.id).collect();
+    match (might.is_empty(), taken.is_empty()) {
+        (true, _) => Verdict::NoLayer,
+        (false, true) => Verdict::Refused,
+        (false, false) => Verdict::NotTheseLayouts(might),
+    }
 }
 
 #[cfg(test)]
@@ -204,9 +213,13 @@ mod tests {
         let another_format = Layer { id: 99, formats: vec![(NV12, sparse)], ..good.clone() };
         let layers = [one_way, elsewhere, another_format, good];
         assert_eq!(verdict(&layers, &[plain, sparse]), Verdict::Possible(vec![97]));
-        assert_eq!(verdict(&layers, &[plain]), Verdict::NoLayer, "it takes another layout");
         assert_eq!(verdict(&layers[..3], &[plain, sparse]), Verdict::NoLayer);
+        assert_eq!(verdict(&layers[..3], &[]), Verdict::NoLayer, "no layer could take them, whatever the driver says");
+
         assert_eq!(verdict(&layers, &[]), Verdict::Refused, "that isn't a no");
+        assert_eq!(verdict(&layers, &[plain]), Verdict::NotTheseLayouts(vec![97]), "it takes another layout");
+        let silent = Layer { id: 100, formats: Vec::new(), ..layers[3].clone() };
+        assert_eq!(verdict(&[silent], &[sparse]), Verdict::NotTheseLayouts(vec![100]), "it doesn't say what it takes");
     }
 
     #[test]

@@ -28,9 +28,13 @@ pub fn run() -> Result<()> {
         println!("\n===== {codec:?}");
         match decode::check(&card, &layers, codec) {
             Ok(Verdict::Possible(layers)) => println!("RESULT, {codec:?}: POSSIBLE on layers {layers:?}, but only showing a frame would prove it"),
-            Ok(Verdict::NoLayer) => println!("RESULT, {codec:?}: NO. No layer on this display both turns and takes these frames"),
+            Ok(Verdict::NoLayer) => println!("RESULT, {codec:?}: NO. No layer on this display both turns and takes compressed 8-bit 4:2:0 video"),
             Ok(Verdict::Refused) => {
                 println!("RESULT, {codec:?}: NOT KNOWN. The display driver refused each layout we tried, but might take another");
+                unknown.push(codec);
+            }
+            Ok(Verdict::NotTheseLayouts(layers)) => {
+                println!("RESULT, {codec:?}: NOT KNOWN. Layers {layers:?} turn, but don't list a layout the driver took");
                 unknown.push(codec);
             }
             Err(e) => {
