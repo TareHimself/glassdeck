@@ -268,6 +268,33 @@ mod tests {
     }
 
     #[test]
+    fn one_that_finishes_early_waits_its_turn() {
+        let (reader, mut writer) = quiet_pipe();
+        let mut transfers = Transfers::new(Arc::new(reader), 4).unwrap();
+        wait_until_readable(&mut transfers);
+        let mut file = temporary("early");
+        file.write_all(b"early").unwrap();
+        let pipe = std::mem::replace(&mut transfers.endpoint, Arc::new(file));
+        transfers.read_into(vec![0; 5]).unwrap();
+        assert!(transfers.wait(Duration::from_millis(50)).is_none(), "it came back before the one started first");
+        writer.write_all(b"!").unwrap();
+        let (first, _) = transfers.wait(SOON).unwrap().unwrap();
+        assert!(first.is_empty());
+        let (second, used) = transfers.wait(SOON).unwrap().unwrap();
+        assert_eq!((&second[..], used), (&b"early"[..], 5));
+        drop(pipe);
+    }
+
+    #[test]
+    fn cancelling_ends_the_kernels_side_too() {
+        let (reader, _writer) = quiet_pipe();
+        let mut transfers = Transfers::new(Arc::new(reader), 4).unwrap();
+        wait_until_readable(&mut transfers);
+        transfers.cancel();
+        assert_eq!(transfers.collect(Duration::ZERO).unwrap_err().raw_os_error(), Some(libc::EINVAL), "its context is still there");
+    }
+
+    #[test]
     fn waiting_gives_up_and_cancelling_ends_what_is_still_going() {
         let (reader, _writer) = quiet_pipe();
         let mut transfers = Transfers::new(Arc::new(reader), 4).unwrap();

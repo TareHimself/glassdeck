@@ -28,10 +28,10 @@ pub const TRANSFER: usize = 64 * 1024;
 pub const IN_FLIGHT: usize = 4;
 
 /// `bytes` as transfers. A read only finishes when it's full or gets a short packet, so a last transfer
-/// that fills its packets but not the read needs an empty one after it. A multiple of the high-speed
-/// packet is a multiple of the full-speed one too.
+/// that fills its packets but not the read needs an empty one after it. The speed isn't known here, so
+/// it goes by the smaller full-speed packet. The other side ignores an empty one it didn't need.
 fn transfers(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
-    let needs_empty = bytes.len().is_multiple_of(HIGH_SPEED_PACKET.into()) && !bytes.len().is_multiple_of(TRANSFER);
+    let needs_empty = bytes.len().is_multiple_of(FULL_SPEED_PACKET.into()) && !bytes.len().is_multiple_of(TRANSFER);
     bytes.chunks(TRANSFER).chain(needs_empty.then_some(&[][..]))
 }
 
@@ -43,6 +43,9 @@ mod tests {
     fn only_a_last_transfer_that_fills_its_packets_but_not_the_read_needs_an_empty_one() {
         let sizes = |len: usize| transfers(&vec![0; len]).map(<[u8]>::len).collect::<Vec<_>>();
         assert_eq!(sizes(0), [] as [usize; 0]);
+        assert_eq!(sizes(63), [63]);
+        assert_eq!(sizes(64), [64, 0]);
+        assert_eq!(sizes(576), [576, 0]);
         assert_eq!(sizes(511), [511]);
         assert_eq!(sizes(512), [512, 0]);
         assert_eq!(sizes(513), [513]);

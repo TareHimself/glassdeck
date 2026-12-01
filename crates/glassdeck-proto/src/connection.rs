@@ -137,7 +137,7 @@ pub(crate) mod checks {
     /// Each one has to arrive by itself, without anything sent after it.
     pub fn every_size_arrives_by_itself((a, b): Pair) {
         const KIB_64: usize = 64 * 1024;
-        for len in [1, 511, 512, 513, 1024, KIB_64 - 512, KIB_64 - 1, KIB_64, KIB_64 + 1, KIB_64 + 512, 2 * KIB_64, 1_000_000] {
+        for len in [1, 63, 64, 65, 128, 511, 512, 513, 576, 1024, KIB_64 - 512, KIB_64 - 64, KIB_64 - 1, KIB_64, KIB_64 + 1, KIB_64 + 512, 2 * KIB_64, 1_000_000] {
             for (seed, (from, to)) in [(&a, &b), (&b, &a)].into_iter().enumerate() {
                 let (sender, sent) = (Arc::clone(from), pattern(len, seed));
                 let expected = sent.clone();

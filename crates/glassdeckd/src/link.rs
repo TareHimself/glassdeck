@@ -16,10 +16,11 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::mpsc;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use glassdeck_api::KeyboardLink;
 use glassdeck_capture::link::{IncompatibleReceiver, Link, Throttled, connect_tcp};
 use glassdeck_luau::messages::Sent;
+use glassdeck_proto::connection::Connection;
 use glassdeck_proto::{BlockedPackage, FileTarget, Kind, Message, Mode, PutFile, ScriptTarget, StreamInfo, VERSION, WidgetSlot};
 
 pub use feed::LinkFeed;
@@ -35,6 +36,9 @@ const QUEUED_STREAM_MESSAGES: usize = 4;
 const QUEUED_MONITOR_MESSAGES: usize = 16;
 /// Small enough that a piece never holds up the next video frame for long.
 const PIECE_BYTES: u64 = 256 * 1024;
+/// How often the keyboard is asked whether it's still there. USB doesn't say when it ends a session.
+const CHECK_EVERY: Duration = Duration::from_secs(5);
+const CHECK_ANSWER: Duration = Duration::from_secs(10);
 const FIRST_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(10);
 
@@ -161,6 +165,48 @@ impl Queues {
         self.background_data_unsent = false;
         self.forget_script(ScriptTarget::Background);
     }
+
+    /// Control first, then the stream, then widget data, then file pieces, so each only uses the gaps
+    /// the ones before it leave.
+    fn take_next(&mut self) -> Option<Outgoing> {
+        if let Some(message) = self.control.pop_front() {
+            return Some(Outgoing::Control(message));
+        }
+        if let Some(message) = self.stream.pop_front() {
+            return Some(Outgoing::Stream(message));
+        }
+        if std::mem::take(&mut self.background_data_unsent)
+            && let Some(payload) = self.background_data.clone()
+        {
+            return Some(Outgoing::BackgroundData(payload));
+        }
+        if let Some(instance) = self.unsent.pop_first() {
+            let payload = self.latest[&instance].clone();
+            return Some(Outgoing::ModuleData { instance, payload });
+        }
+        if let Some(key) = self.unsent_resources.pop_first() {
+            let data = self.resources[&key].clone();
+            let (instance, name) = key;
+            return Some(Outgoing::ModuleResource { instance, name, data });
+        }
+        if let Some((to, message, payload)) = self.script_events.pop_front() {
+            return Some(Outgoing::ScriptMessage { to, sent: Sent { message, kind: Kind::KeyboardEvent, payload } });
+        }
+        if let Some(key) = self.unsent_script_states.pop_first() {
+            let payload = self.script_states[&key].clone();
+            let (to, message) = key;
+            return Some(Outgoing::ScriptMessage { to, sent: Sent { message, kind: Kind::KeyboardState, payload } });
+        }
+        self.uploads.pop_front().map(Outgoing::Put)
+    }
+}
+
+enum Next {
+    Send(Outgoing),
+    /// There was nothing to send in time.
+    Quiet,
+    /// The session can't be read any more.
+    Ended,
 }
 
 enum Outgoing {
@@ -495,51 +541,32 @@ impl Uplink {
         self.queues.lock().expect("uplink poisoned")
     }
 
-    /// Waits for the next thing to send; `None` once the session has ended. Control first, then the
-    /// stream, then widget data, then file pieces, so each only uses the gaps the ones before it leave.
-    fn wait_for_outgoing(&self, ended: &AtomicBool) -> Option<Outgoing> {
+    /// Waits until `until` for the next thing to send.
+    fn wait_for_outgoing(&self, ended: &AtomicBool, until: Instant) -> Next {
         let mut queues = self.lock();
         while !ended.load(Ordering::Acquire) {
-            if let Some(message) = queues.control.pop_front() {
-                return Some(Outgoing::Control(message));
+            let streams = queues.stream.len();
+            if let Some(outgoing) = queues.take_next() {
+                if queues.stream.len() < streams {
+                    self.changed.notify_all();
+                }
+                return Next::Send(outgoing);
             }
-            if let Some(message) = queues.stream.pop_front() {
-                self.changed.notify_all();
-                return Some(Outgoing::Stream(message));
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Next::Quiet;
             }
-            if std::mem::take(&mut queues.background_data_unsent)
-                && let Some(payload) = queues.background_data.clone()
-            {
-                return Some(Outgoing::BackgroundData(payload));
-            }
-            if let Some(instance) = queues.unsent.pop_first() {
-                let payload = queues.latest[&instance].clone();
-                return Some(Outgoing::ModuleData { instance, payload });
-            }
-            if let Some(key) = queues.unsent_resources.pop_first() {
-                let data = queues.resources[&key].clone();
-                let (instance, name) = key;
-                return Some(Outgoing::ModuleResource { instance, name, data });
-            }
-            if let Some((to, message, payload)) = queues.script_events.pop_front() {
-                return Some(Outgoing::ScriptMessage { to, sent: Sent { message, kind: Kind::KeyboardEvent, payload } });
-            }
-            if let Some(key) = queues.unsent_script_states.pop_first() {
-                let payload = queues.script_states[&key].clone();
-                let (to, message) = key;
-                return Some(Outgoing::ScriptMessage { to, sent: Sent { message, kind: Kind::KeyboardState, payload } });
-            }
-            if let Some(upload) = queues.uploads.pop_front() {
-                return Some(Outgoing::Put(upload));
-            }
-            queues = self.changed.wait(queues).expect("uplink poisoned");
+            queues = self.changed.wait_timeout(queues, left).expect("uplink poisoned").0;
         }
-        None
+        Next::Ended
     }
 
     #[cfg(test)]
     fn next_outgoing(&self) -> Outgoing {
-        self.wait_for_outgoing(&AtomicBool::new(false)).expect("the session hasn't ended")
+        match self.wait_for_outgoing(&AtomicBool::new(false), Instant::now() + Duration::from_secs(60)) {
+            Next::Send(outgoing) => outgoing,
+            Next::Quiet | Next::Ended => panic!("there was nothing to send"),
+        }
     }
 
     /// Wakes the Link thread, whose session can't be read any more. It's set with the queues locked, so
@@ -618,18 +645,26 @@ pub fn utc_offset_now() -> i32 {
 struct Session {
     link: Link,
     ended: Arc<AtomicBool>,
+    /// The keyboard refuses a check during a stream.
+    streaming: bool,
+    checked: Instant,
+    check_every: Duration,
+    check_answer: Duration,
+}
+
+fn connect(to: KeyboardAddress, link_bytes_per_sec: Option<u64>) -> Result<Arc<dyn Connection>> {
+    let connection = match to {
+        KeyboardAddress::Network(address) => connect_tcp(address)?,
+        KeyboardAddress::Usb => usb_link::connect()?,
+    };
+    Ok(match link_bytes_per_sec {
+        Some(rate) => Arc::new(Throttled::new(connection, rate)),
+        None => connection,
+    })
 }
 
 impl Session {
-    fn start(uplink: &Arc<Uplink>, to: KeyboardAddress, link_bytes_per_sec: Option<u64>) -> Result<Self> {
-        let connection = match to {
-            KeyboardAddress::Network(address) => connect_tcp(address)?,
-            KeyboardAddress::Usb => usb_link::connect()?,
-        };
-        let connection = match link_bytes_per_sec {
-            Some(rate) => Arc::new(Throttled::new(connection, rate)),
-            None => connection,
-        };
+    fn start(uplink: &Arc<Uplink>, connection: Arc<dyn Connection>) -> Result<Self> {
         let ended = Arc::new(AtomicBool::new(false));
         let on_message = {
             let uplink = Arc::clone(uplink);
@@ -639,13 +674,30 @@ impl Session {
             let (uplink, ended) = (Arc::clone(uplink), Arc::clone(&ended));
             move || uplink.session_ended(&ended)
         };
-        Ok(Self { link: Link::open(connection, on_message, on_end)?, ended })
+        let link = Link::open(connection, on_message, on_end)?;
+        Ok(Self { link, ended, streaming: false, checked: Instant::now(), check_every: CHECK_EVERY, check_answer: CHECK_ANSWER })
     }
 
-    fn send_next(&self, uplink: &Uplink) -> Result<()> {
+    /// Sends the most urgent thing once there's room for it, and checks that the keyboard still answers,
+    /// however busy or quiet the Link is. Waiting for room also notices a stuck send.
+    fn send_next(&mut self, uplink: &Uplink) -> Result<()> {
         self.link.wait_for_room()?;
-        let outgoing = uplink.wait_for_outgoing(&self.ended).context("its session has ended")?;
-        send(&self.link, uplink, outgoing)
+        if !self.streaming && self.checked.elapsed() >= self.check_every {
+            self.link.check(self.check_answer).context("checking on the keyboard")?;
+            self.checked = Instant::now();
+        }
+        match uplink.wait_for_outgoing(&self.ended, Instant::now() + self.check_every) {
+            Next::Send(outgoing) => {
+                match &outgoing {
+                    Outgoing::Stream(Message::StreamStart(_)) => self.streaming = true,
+                    Outgoing::Stream(Message::StreamEnd { .. }) => self.streaming = false,
+                    _ => {}
+                }
+                send(&self.link, uplink, outgoing)
+            }
+            Next::Quiet => Ok(()),
+            Next::Ended => bail!("its session has ended"),
+        }
     }
 }
 
@@ -660,7 +712,7 @@ pub fn run(uplink: &Arc<Uplink>, to: KeyboardAddress, link_bytes_per_sec: Option
                 thread::sleep(retry_at.saturating_duration_since(Instant::now()));
                 LinkEvent::RetryDue
             }
-            LinkState::Connecting { .. } => match Session::start(uplink, to, link_bytes_per_sec) {
+            LinkState::Connecting { .. } => match connect(to, link_bytes_per_sec).and_then(|c| Session::start(uplink, c)) {
                 Ok(started) => {
                     println!("Link: connected to {to}");
                     session = Some(started);
@@ -680,7 +732,7 @@ pub fn run(uplink: &Arc<Uplink>, to: KeyboardAddress, link_bytes_per_sec: Option
                 }
             },
             LinkState::Connected => {
-                match session.as_ref().expect("a connected Link has a session").send_next(uplink) {
+                match session.as_mut().expect("a connected Link has a session").send_next(uplink) {
                     Ok(()) => continue,
                     Err(e) => {
                         eprintln!("Link: lost the keyboard ({e:#}); reconnecting");
@@ -876,13 +928,113 @@ mod tests {
         let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}));
         let (ended, (done, finished)) = (Arc::new(AtomicBool::new(false)), mpsc::channel());
         let waiting = (Arc::clone(&uplink), Arc::clone(&ended));
-        thread::spawn(move || done.send(waiting.0.wait_for_outgoing(&waiting.1).is_none()));
+        let later = Instant::now() + Duration::from_secs(60);
+        thread::spawn(move || done.send(matches!(waiting.0.wait_for_outgoing(&waiting.1, later), Next::Ended)));
         thread::sleep(Duration::from_millis(50));
         uplink.session_ended(&ended);
         assert!(finished.recv_timeout(Duration::from_secs(5)).expect("it kept waiting"));
         uplink.put_module_data(1, vec![1]);
-        assert!(uplink.wait_for_outgoing(&ended).is_none());
+        assert!(matches!(uplink.wait_for_outgoing(&ended, later), Next::Ended));
         assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { instance: 1, .. }), "it's kept for the next session");
+    }
+
+    /// A session with a keyboard that says what it holds, answers the first `answers` probes, and reads
+    /// and ignores the rest, as one does after ending its session. Also gives back what it was sent.
+    fn session(uplink: &Arc<Uplink>, answers: usize) -> (Session, mpsc::Receiver<Message>) {
+        use std::io::Write;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = connect_tcp(listener.local_addr().unwrap()).unwrap();
+        let (heard, hears) = mpsc::channel();
+        thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.write_all(&Message::Inventory { packages: Vec::new() }.encode()).unwrap();
+            let mut left = answers;
+            while let Ok(Some(message)) = Message::read_from(&mut socket) {
+                if let Message::ClockProbe { sent_us } = message
+                    && left > 0
+                {
+                    left -= 1;
+                    socket.write_all(&Message::ClockReply { probe_sent_us: sent_us, received_us: 1 }.encode()).unwrap();
+                }
+                let _ = heard.send(message);
+            }
+        });
+        let session = Session::start(uplink, connection).unwrap();
+        (Session { check_every: Duration::from_millis(50), check_answer: Duration::from_millis(200), ..session }, hears)
+    }
+
+    /// Sends until the session fails, and returns why. It fails the test if that takes too long.
+    fn until_it_fails(uplink: &Arc<Uplink>, mut session: Session) -> String {
+        let (done, finished) = mpsc::channel();
+        let uplink = Arc::clone(uplink);
+        thread::spawn(move || {
+            let error = loop {
+                if let Err(e) = session.send_next(&uplink) {
+                    break e;
+                }
+            };
+            done.send(format!("{error:#}")).unwrap();
+        });
+        finished.recv_timeout(Duration::from_secs(5)).expect("it never noticed")
+    }
+
+    fn probes(heard: &mpsc::Receiver<Message>) -> usize {
+        heard.try_iter().filter(|message| matches!(message, Message::ClockProbe { .. })).count()
+    }
+
+    #[test]
+    fn a_quiet_link_notices_a_keyboard_thats_ended_its_session_and_its_upload_fails() {
+        let path = std::env::temp_dir().join(format!("glassdeckd-quiet-upload-{}", std::process::id()));
+        std::fs::write(&path, [7u8; 10]).unwrap();
+        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}));
+        let (session, heard) = session(&uplink, 2);
+        uplink.apply(Resend);
+        let answer = uplink.put_file(FileTarget::Package("a.b.board".into()), &path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let error = until_it_fails(&uplink, session);
+        assert!(error.contains("didn't answer"), "{error}");
+        assert_eq!(probes(&heard), 3);
+        uplink.apply(DropQueued);
+        answer.recv_timeout(Duration::from_secs(5)).expect("Apply would wait forever").unwrap_err();
+    }
+
+    #[test]
+    fn a_busy_link_notices_too() {
+        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}));
+        let (session, _heard) = session(&uplink, 1);
+        uplink.apply(Resend);
+        let (busy, stop) = (Arc::clone(&uplink), Arc::new(AtomicBool::new(false)));
+        let stopped = Arc::clone(&stop);
+        let sending = thread::spawn(move || {
+            while !stopped.load(Ordering::Acquire) {
+                busy.put_module_data(1, vec![1]);
+                thread::sleep(Duration::from_millis(1));
+            }
+        });
+        let error = until_it_fails(&uplink, session);
+        stop.store(true, Ordering::Release);
+        sending.join().unwrap();
+        assert!(error.contains("didn't answer"), "{error}");
+    }
+
+    #[test]
+    fn the_keyboard_is_never_probed_during_a_stream_except_to_start_it() {
+        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}));
+        let (mut session, heard) = session(&uplink, 0);
+        uplink.apply(Resend);
+        let info = StreamInfo { stream_id: 1, codec: glassdeck_proto::Codec::Hevc, mode: Mode::Paced, width: 1920, height: 1080 };
+        uplink.push_stream(Message::StreamStart(info)).unwrap();
+        for _ in 0..6 {
+            session.send_next(&uplink).unwrap();
+        }
+        assert!(session.checked.elapsed() > 3 * session.check_every, "it was quiet for long enough to check");
+        assert_eq!(probes(&heard), 0);
+
+        uplink.push_stream(Message::StreamEnd { stream_id: 1 }).unwrap();
+        session.send_next(&uplink).unwrap();
+        assert!(session.send_next(&uplink).is_err(), "it's checked once the stream ends");
+        assert_eq!(probes(&heard), 1);
     }
 
     #[test]

@@ -47,28 +47,39 @@ pub struct Link {
 
 impl Link {
     /// Waits for the receiver to say what it holds, which `on_message` hears first. `on_end` hears when
-    /// nothing more can be read.
+    /// nothing more can be read, by when the session is closed. If this fails, `on_message` hears nothing.
     pub fn open(
         connection: Arc<dyn Connection>,
-        on_message: impl Fn(Message) + Send + 'static,
+        on_message: impl Fn(Message) + Send + Sync + 'static,
         on_end: impl FnOnce() + Send + 'static,
     ) -> Result<Self> {
         let (replies, clock_replies) = mpsc::channel();
-        let (opened, opening) = mpsc::channel();
+        let (read_first, first) = mpsc::channel();
+        let (accept, accepted) = mpsc::channel();
+        let on_message = Arc::new(on_message);
         let link = Self { connection: Arc::clone(&connection), clock_replies };
+        let hears = Arc::clone(&on_message);
         thread::Builder::new().name("link-read".into()).spawn(move || {
-            let first = first_message(&*connection).map(&on_message);
-            let ok = first.is_ok();
-            let _ = opened.send(first);
-            if ok {
-                read_loop(&*connection, &replies, &on_message);
+            let _ = read_first.send(first_message(&*connection));
+            if accepted.recv().is_ok() {
+                read_loop(&*connection, &replies, &*hears);
             }
+            connection.close();
             on_end();
         })?;
-        match opening.recv_timeout(REPLY_TIMEOUT) {
-            Ok(first) => first.map(|()| link),
-            Err(_) => Err(anyhow!("the receiver didn't say what it holds within {REPLY_TIMEOUT:?}")),
-        }
+        let first = match first.recv_timeout(REPLY_TIMEOUT) {
+            Ok(first) => first?,
+            Err(_) => return Err(anyhow!("the receiver didn't say what it holds within {REPLY_TIMEOUT:?}")),
+        };
+        on_message(first);
+        accept.send(()).context("the Link's reader has stopped")?;
+        Ok(link)
+    }
+
+    /// Whether the receiver still answers within `timeout`, as USB doesn't say when it stops. Only
+    /// between streams: the receiver refuses a probe during one.
+    pub fn check(&self, timeout: Duration) -> Result<()> {
+        self.probe(timeout).map(|_| ())
     }
 
     /// Waits until the session can take more, so whatever is most urgent by then can go next.
@@ -84,20 +95,26 @@ impl Link {
     pub fn sync_clock(&self) -> Result<ClockSample> {
         let mut samples = Vec::with_capacity(CLOCK_PROBES);
         for _ in 0..CLOCK_PROBES {
-            let sent_us = unix_micros();
-            self.connection.send(&Message::ClockProbe { sent_us }.encode()).context("sending a clock probe")?;
-            let reply = self.clock_replies.recv_timeout(REPLY_TIMEOUT);
-            let returned_us = unix_micros();
-            match reply {
-                Ok(Message::ClockReply { probe_sent_us, received_us }) if probe_sent_us == sent_us => {
-                    samples.push(ClockSample { sent_us, received_us, returned_us });
-                }
-                Ok(other) => bail!("expected the reply to probe {sent_us}, got {other:?}"),
-                Err(RecvTimeoutError::Timeout) => bail!("no clock reply within {REPLY_TIMEOUT:?}"),
-                Err(RecvTimeoutError::Disconnected) => bail!("receiver closed the connection during clock sync"),
-            }
+            samples.push(self.probe(REPLY_TIMEOUT)?);
         }
         Ok(best_sample(&samples).expect("at least one probe"))
+    }
+
+    /// Sends one clock probe and waits for its reply. After a failure the session has to be closed, so
+    /// a late reply is never taken for another probe's.
+    fn probe(&self, timeout: Duration) -> Result<ClockSample> {
+        let sent_us = unix_micros();
+        self.send(&Message::ClockProbe { sent_us })?;
+        let reply = self.clock_replies.recv_timeout(timeout);
+        let returned_us = unix_micros();
+        match reply {
+            Ok(Message::ClockReply { probe_sent_us, received_us }) if probe_sent_us == sent_us => {
+                Ok(ClockSample { sent_us, received_us, returned_us })
+            }
+            Ok(other) => bail!("expected the reply to probe {sent_us}, got {other:?}"),
+            Err(RecvTimeoutError::Timeout) => bail!("the receiver didn't answer within {timeout:?}"),
+            Err(RecvTimeoutError::Disconnected) => bail!("the receiver closed the connection instead of answering"),
+        }
     }
 }
 
@@ -164,7 +181,7 @@ mod tests {
         at
     }
 
-    fn open(to: SocketAddr, on_message: impl Fn(Message) + Send + 'static) -> Result<Link> {
+    fn open(to: SocketAddr, on_message: impl Fn(Message) + Send + Sync + 'static) -> Result<Link> {
         Link::open(connect_tcp(to)?, on_message, || {})
     }
 
@@ -176,6 +193,97 @@ mod tests {
         let error = Link::open(connection, |_| {}, move || ended.send(()).unwrap()).err().expect("given up on");
         assert!(error.to_string().contains("didn't say what it holds"), "{error}");
         end.recv_timeout(Duration::from_secs(5)).expect("its reader should stop too");
+    }
+
+    /// Says what it holds, then lets `then` use the socket.
+    fn receiver_that(then: impl FnOnce(TcpStream) + Send + 'static) -> Arc<dyn Connection> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = connect_tcp(listener.local_addr().unwrap()).unwrap();
+        thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.write_all(&Message::Inventory { packages: Vec::new() }.encode()).unwrap();
+            then(socket);
+        });
+        connection
+    }
+
+    #[test]
+    fn a_receiver_is_checked_with_one_answered_probe() {
+        let connection = receiver_that(|mut socket| {
+            while let Ok(Some(Message::ClockProbe { sent_us })) = Message::read_from(&mut socket) {
+                socket.write_all(&Message::ClockReply { probe_sent_us: sent_us, received_us: 1 }.encode()).unwrap();
+            }
+        });
+        let link = Link::open(connection, |_| {}, || {}).unwrap();
+        for _ in 0..3 {
+            link.check(Duration::from_secs(5)).unwrap();
+        }
+        link.sync_clock().expect("no reply was left over");
+    }
+
+    #[test]
+    fn a_receiver_that_reads_but_never_answers_fails_its_check() {
+        let connection = receiver_that(|mut socket| while let Ok(Some(_)) = Message::read_from(&mut socket) {});
+        let link = Link::open(connection, |_| {}, || {}).unwrap();
+        let error = link.check(Duration::from_millis(100)).unwrap_err();
+        assert!(error.to_string().contains("didn't answer"), "{error}");
+    }
+
+    #[test]
+    fn a_bad_message_closes_the_session_even_while_a_send_is_stuck() {
+        let (stuck, is_stuck) = mpsc::channel::<()>();
+        let connection = receiver_that(move |mut socket| {
+            is_stuck.recv().unwrap();
+            socket.write_all(&[VERSION, 0xFF, 0, 0, 0, 0, 0, 0]).unwrap();
+            thread::sleep(Duration::from_secs(20));
+        });
+        let link = Link::open(Arc::clone(&connection), |_| {}, || {}).unwrap();
+        let (failed, failure) = mpsc::channel();
+        thread::spawn(move || {
+            let piece = vec![0; 1_000_000];
+            while connection.send(&piece).is_ok() {}
+            failed.send(()).unwrap();
+        });
+        thread::sleep(Duration::from_millis(300));
+        assert!(failure.try_recv().is_err(), "it should be waiting for the receiver to read");
+        stuck.send(()).unwrap();
+        failure.recv_timeout(Duration::from_secs(5)).expect("the send stayed stuck");
+        drop(link);
+    }
+
+    /// A session whose first message only arrives once it's being closed.
+    struct TooLate {
+        inner: Arc<dyn Connection>,
+        closing: std::sync::atomic::AtomicBool,
+    }
+
+    impl Connection for TooLate {
+        fn read(&self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            while !self.closing.load(std::sync::atomic::Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            self.inner.read(buffer)
+        }
+        fn wait_for_room(&self) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn send(&self, _: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn close(&self) {
+            self.closing.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    #[test]
+    fn a_first_message_that_comes_too_late_isnt_heard() {
+        let inner = receiver_that(|_socket| thread::sleep(Duration::from_secs(5)));
+        let late = Arc::new(TooLate { inner, closing: false.into() });
+        let ((heard, hears), (ended, end)) = (mpsc::channel(), mpsc::channel());
+        let opened = Link::open(late, move |m| heard.send(m).unwrap(), move || ended.send(()).unwrap());
+        assert!(opened.is_err());
+        end.recv_timeout(Duration::from_secs(5)).expect("its reader should stop");
+        assert!(hears.try_recv().is_err(), "a Link that failed to open was told what the receiver holds");
     }
 
     #[test]

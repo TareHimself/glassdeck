@@ -20,6 +20,8 @@ use crate::usb_link::{EVENT_LEN, Effect, Event, decode_event, descriptors, effec
 
 /// FunctionFS answers a deliberate stall with EL2HLT.
 const STALLED: Errno = Errno::L2HLT;
+/// Another event arrived before a request was answered. The event is read next.
+const REQUEST_CANCELLED: Errno = Errno::IDRM;
 
 /// Sets the function up and starts its thread. `function` is the FunctionFS mount; the launcher binds
 /// the USB controller once ep1 appears, which happens when the descriptors are accepted.
@@ -119,12 +121,21 @@ impl ReceivePipe for FromPc {
 fn control(mut ep0: File, endpoints: &Endpoints, sessions: &UsbSessions) -> Result<()> {
     let mut buffer = [0u8; EVENT_LEN * 4];
     loop {
-        let read = ep0.read(&mut buffer).context("reading ep0")?;
+        let read = match ep0.read(&mut buffer) {
+            Ok(read) => read,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted || Errno::from_io_error(&e) == Some(REQUEST_CANCELLED) => continue,
+            Err(e) => return Err(e).context("reading ep0"),
+        };
         if read % EVENT_LEN != 0 {
             bail!("ep0 gave {read} bytes, not whole events");
         }
         for chunk in buffer[..read].chunks_exact(EVENT_LEN) {
-            handle(&decode_event(chunk.try_into().expect("chunks_exact"))?, &ep0, endpoints, sessions)?;
+            let event = decode_event(chunk.try_into().expect("chunks_exact"))?;
+            // The PC gives up on a request it doesn't get an answer to, and tries again.
+            if let Err(e) = handle(&event, &ep0, endpoints, sessions) {
+                eprintln!("error: answering {event:?} over USB: {e:#}");
+                sessions.end();
+            }
         }
     }
 }
@@ -142,10 +153,9 @@ fn handle(event: &Event, ep0: &File, endpoints: &Endpoints, sessions: &UsbSessio
                     sessions.start(session);
                     println!("USB link: session started");
                 }
-                // The PC tries again, so one failure doesn't have to stop the Link for good.
                 Err(e) => {
-                    eprintln!("error: starting a USB session: {e:#}");
-                    return stall(event, ep0);
+                    stall(event, ep0)?;
+                    return Err(e);
                 }
             },
             Effect::Ack => {

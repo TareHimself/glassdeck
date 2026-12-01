@@ -1,5 +1,5 @@
-//! The PC's end of the Link over USB: finds the receiver's own USB function, starts a session there
-//! with a vendor request, and gives the session nusb's pipes.
+//! The PC's end of the Link over USB: finds the receiver's own USB function, drops what's left of the
+//! last session, starts one with a vendor request, and gives it nusb's pipes.
 
 use std::io;
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use glassdeck_proto::usb::{
     INTERFACE_CLASS, INTERFACE_PROTOCOL, INTERFACE_SUBCLASS, NEW_SESSION, ReceivePipe, SendPipe, TRANSFER, UsbConnection,
 };
 use nusb::descriptors::TransferType;
-use nusb::transfer::{Buffer, Bulk, ControlOut, ControlType, Direction, EndpointDirection, In, Out, Recipient};
+use nusb::transfer::{Buffer, Bulk, ControlOut, ControlType, Direction, EndpointDirection, In, Out, Recipient, TransferError};
 use nusb::{Endpoint, Interface, MaybeFuture};
 
 /// The keyboard's USB device: the stock bridge's VID and PID, with our function beside garfield's.
@@ -24,11 +24,17 @@ const FINISH_SENDS: Duration = Duration::from_millis(500);
 /// How long cancelled transfers get to come back. nusb keeps their memory either way.
 const CANCELLED: Duration = Duration::from_secs(5);
 
+/// Data from the last session has finished arriving once there's been none for this long, or it's
+/// been arriving for `OLD_DATA`.
+const QUIET: Duration = Duration::from_millis(20);
+const OLD_DATA: Duration = Duration::from_millis(500);
+
 /// Starts a session with the keyboard, which ends any it already has.
 pub fn connect() -> Result<Arc<dyn Connection>> {
     let Function { interface, out, input } = open()?;
     let sending = interface.endpoint::<Bulk, Out>(out).context("opening the endpoint to the keyboard")?;
-    let receiving = interface.endpoint::<Bulk, In>(input).context("opening the endpoint from the keyboard")?;
+    let mut receiving = interface.endpoint::<Bulk, In>(input).context("opening the endpoint from the keyboard")?;
+    drop_old_data(&mut receiving).context("dropping what's left of the last session")?;
     let request = ControlOut {
         control_type: ControlType::Vendor,
         recipient: Recipient::Interface,
@@ -40,6 +46,22 @@ pub fn connect() -> Result<Arc<dyn Connection>> {
     interface.control_out(request, CONTROL_TIMEOUT).wait().context("starting a session on the keyboard")?;
     let session = UsbConnection::start(Box::new(Sending(sending)), Box::new(Receiving(receiving))).context("reading from the keyboard")?;
     Ok(Arc::new(session))
+}
+
+/// The keyboard cancels its own transfers when a session starts, but its USB controller can still hold
+/// some of their data.
+fn drop_old_data(receiving: &mut Endpoint<Bulk, In>) -> io::Result<()> {
+    let until = Instant::now() + OLD_DATA;
+    while Instant::now() < until {
+        let read = receiving.transfer_blocking(Buffer::new(TRANSFER), QUIET);
+        match read.status {
+            Ok(()) => {}
+            Err(TransferError::Cancelled) if read.actual_len > 0 => {}
+            Err(TransferError::Cancelled) => return Ok(()),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
 }
 
 /// The receiver's function on the keyboard, claimed, with its bulk endpoints' addresses.

@@ -36,10 +36,25 @@ pub trait ReceivePipe: Send {
 }
 
 pub struct UsbConnection {
-    sending: Mutex<Box<dyn SendPipe>>,
+    sending: Mutex<Sending>,
     receiving: Mutex<Receiving>,
     ended: AtomicBool,
     stuck: Duration,
+}
+
+struct Sending {
+    pipe: Box<dyn SendPipe>,
+    /// When a transfer last finished, or the first one started
+    moved: Instant,
+}
+
+impl Sending {
+    fn submit(&mut self, transfer: &[u8]) -> io::Result<()> {
+        if self.pipe.pending() == 0 {
+            self.moved = Instant::now();
+        }
+        self.pipe.submit(transfer)
+    }
 }
 
 struct Receiving {
@@ -61,6 +76,7 @@ impl UsbConnection {
                 return Err(e);
             }
         }
+        let sending = Sending { pipe: sending, moved: Instant::now() };
         let receiving = Receiving { pipe: receiving, data: Vec::new(), taken: 0 };
         Ok(Self { sending: Mutex::new(sending), receiving: Mutex::new(receiving), ended: AtomicBool::new(false), stuck })
     }
@@ -74,24 +90,25 @@ impl UsbConnection {
         if self.ended.swap(true, Ordering::AcqRel) { ended() } else { e }
     }
 
-    /// Collects finished transfers, waiting for one if there are already `IN_FLIGHT`.
-    fn make_room(&self, pipe: &mut dyn SendPipe) -> io::Result<()> {
-        let mut last_finished = Instant::now();
+    /// Collects finished transfers, waiting for one if there are already `IN_FLIGHT`. Fails if any has
+    /// been stuck for too long, even if there's still room.
+    fn make_room(&self, sending: &mut Sending) -> io::Result<()> {
         loop {
             if self.has_ended() {
                 return Err(ended());
             }
-            let full = pipe.pending() >= IN_FLIGHT;
-            if pipe.pending() == 0 {
+            let pending = sending.pipe.pending();
+            if pending == 0 {
                 return Ok(());
             }
-            match pipe.wait(if full { LOOK_UP } else { Duration::ZERO }) {
-                Some(Ok(())) => last_finished = Instant::now(),
+            let full = pending >= IN_FLIGHT;
+            match sending.pipe.wait(if full { LOOK_UP } else { Duration::ZERO }) {
+                Some(Ok(())) => sending.moved = Instant::now(),
                 Some(Err(e)) => return Err(self.failed(e)),
-                None if !full => return Ok(()),
-                None if last_finished.elapsed() >= self.stuck => {
+                None if sending.moved.elapsed() >= self.stuck => {
                     return Err(self.failed(io::Error::new(io::ErrorKind::TimedOut, "the other side has stopped reading")));
                 }
+                None if !full => return Ok(()),
                 None => {}
             }
         }
@@ -123,21 +140,21 @@ impl Connection for UsbConnection {
     }
 
     fn wait_for_room(&self) -> io::Result<()> {
-        self.make_room(&mut **lock(&self.sending))
+        self.make_room(&mut lock(&self.sending))
     }
 
     fn send(&self, bytes: &[u8]) -> io::Result<()> {
-        let mut pipe = lock(&self.sending);
+        let mut sending = lock(&self.sending);
         for transfer in transfers(bytes) {
-            self.make_room(&mut **pipe)?;
-            pipe.submit(transfer).map_err(|e| self.failed(e))?;
+            self.make_room(&mut sending)?;
+            sending.submit(transfer).map_err(|e| self.failed(e))?;
         }
         Ok(())
     }
 
     fn close(&self) {
         self.ended.store(true, Ordering::Release);
-        lock(&self.sending).cancel();
+        lock(&self.sending).pipe.cancel();
         let mut receiving = lock(&self.receiving);
         receiving.pipe.cancel();
         (receiving.data, receiving.taken) = (Vec::new(), 0);
@@ -160,16 +177,22 @@ mod tests {
     use std::sync::{Arc, Condvar};
     use std::thread;
 
-    use super::super::{HIGH_SPEED_PACKET, TRANSFER};
+    use super::super::{FULL_SPEED_PACKET, HIGH_SPEED_PACKET, TRANSFER};
     use super::*;
     use crate::connection::checks::{self, Pair};
 
     /// One direction of a USB cable. Packets only move while the other side has a read waiting, and a
     /// read finishes when it's full or a packet is short.
-    #[derive(Default)]
     struct Cable {
+        packet: usize,
         state: Mutex<CableState>,
         changed: Condvar,
+    }
+
+    impl Cable {
+        fn new(packet: u16) -> Arc<Self> {
+            Arc::new(Self { packet: packet.into(), state: Mutex::default(), changed: Condvar::new() })
+        }
     }
 
     #[derive(Default)]
@@ -187,12 +210,12 @@ mod tests {
     }
 
     impl CableState {
-        fn move_packets(&mut self) {
+        fn move_packets(&mut self, full: usize) {
             while self.reads > 0 {
                 let Some(transfer) = self.sending.front_mut() else { return };
                 let packet = transfer.pop_front().expect("a transfer has a packet until it finishes");
                 let finished = transfer.is_empty();
-                let short = packet.len() < HIGH_SPEED_PACKET as usize;
+                let short = packet.len() < full;
                 self.filling.extend(packet);
                 if short || self.filling.len() == TRANSFER {
                     self.arrived.push_back(std::mem::take(&mut self.filling));
@@ -210,7 +233,7 @@ mod tests {
         fn change<T>(&self, change: impl FnOnce(&mut CableState) -> T) -> T {
             let mut state = lock(&self.state);
             let result = change(&mut state);
-            state.move_packets();
+            state.move_packets(self.packet);
             drop(state);
             self.changed.notify_all();
             result
@@ -243,7 +266,7 @@ mod tests {
 
     impl SendPipe for FakeSend {
         fn submit(&mut self, bytes: &[u8]) -> io::Result<()> {
-            let mut packets: VecDeque<Vec<u8>> = bytes.chunks(HIGH_SPEED_PACKET.into()).map(<[u8]>::to_vec).collect();
+            let mut packets: VecDeque<Vec<u8>> = bytes.chunks(self.0.packet).map(<[u8]>::to_vec).collect();
             if packets.is_empty() {
                 packets.push_back(Vec::new());
             }
@@ -309,7 +332,11 @@ mod tests {
     }
 
     fn connect(stuck: Duration) -> Ends {
-        let (to_keyboard, to_host) = (Arc::<Cable>::default(), Arc::<Cable>::default());
+        connect_at(HIGH_SPEED_PACKET, stuck)
+    }
+
+    fn connect_at(packet: u16, stuck: Duration) -> Ends {
+        let (to_keyboard, to_host) = (Cable::new(packet), Cable::new(packet));
         let end = |out: &Arc<Cable>, input: &Arc<Cable>| {
             let (out, input) = (FakeSend(Arc::clone(out)), FakeReceive(Arc::clone(input)));
             Arc::new(UsbConnection::start_with(Box::new(out), Box::new(input), stuck).unwrap())
@@ -325,6 +352,12 @@ mod tests {
     #[test]
     fn every_size_arrives_by_itself() {
         checks::every_size_arrives_by_itself(pair());
+    }
+
+    #[test]
+    fn every_size_arrives_by_itself_at_full_speed() {
+        let Ends { host, keyboard, .. } = connect_at(FULL_SPEED_PACKET, STUCK);
+        checks::every_size_arrives_by_itself((host, keyboard));
     }
 
     #[test]
@@ -420,6 +453,29 @@ mod tests {
     }
 
     #[test]
+    fn one_small_stuck_message_is_enough_to_notice() {
+        let stuck = Duration::from_millis(200);
+        let ends = connect(stuck);
+        ends.keyboard.close();
+        ends.host.send(b"one small message").unwrap();
+        ends.host.wait_for_room().unwrap();
+        thread::sleep(stuck);
+        assert_eq!(ends.host.wait_for_room().unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(ends.host.read(&mut [0; 8]).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_quiet_session_isnt_stuck() {
+        let stuck = Duration::from_millis(100);
+        let ends = connect(stuck);
+        for _ in 0..3 {
+            thread::sleep(2 * stuck);
+            ends.host.send(b"after a while").unwrap();
+            ends.host.wait_for_room().unwrap();
+        }
+    }
+
+    #[test]
     fn closing_cancels_everything_so_old_data_never_reaches_a_new_session() {
         let ends = connect(STUCK);
         let host = Arc::clone(&ends.host);
@@ -459,7 +515,7 @@ mod tests {
             }
         }
         let cancelled = Arc::new(Mutex::new(false));
-        let started = UsbConnection::start(Box::new(FakeSend(Arc::default())), Box::new(Failing(0, Arc::clone(&cancelled))));
+        let started = UsbConnection::start(Box::new(FakeSend(Cable::new(HIGH_SPEED_PACKET))), Box::new(Failing(0, Arc::clone(&cancelled))));
         assert_eq!(started.err().unwrap().kind(), io::ErrorKind::WouldBlock);
         assert!(*lock(&cancelled));
     }
