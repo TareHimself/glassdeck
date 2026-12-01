@@ -135,9 +135,10 @@ mod tests {
     fn formats_are_paired_with_their_modifiers() {
         let [plain, sparse] = DECODER_AFBC;
         let mut formats = vec![0; 70];
-        (formats[0], formats[2], formats[66]) = (NV12, YUV420_8BIT, YUV420_8BIT);
+        let ten_bit = u32::from_le_bytes(*b"YU10");
+        (formats[0], formats[2], formats[66]) = (NV12, YUV420_8BIT, ten_bit);
         let pairs = read_in_formats(&blob(&formats, &[(0b1, 0, LINEAR), (0b100, 0, plain), (0b100, 64, sparse)])).unwrap();
-        assert_eq!(pairs, [(NV12, LINEAR), (YUV420_8BIT, plain), (YUV420_8BIT, sparse)]);
+        assert_eq!(pairs, [(NV12, LINEAR), (YUV420_8BIT, plain), (ten_bit, sparse)]);
     }
 
     #[test]
