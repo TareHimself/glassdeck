@@ -14,7 +14,7 @@ flowchart LR
 ## What it does
 
 - Takes one host session at a time and runs each message through glassdeck-proto's session table. With `--usb-function`, sessions only come over USB, and it opens no port. Otherwise they come over TCP, on `--listen` (`sessions`).
-- USB on the keyboard (`usb_link`): the PC starts a session with a request to ep0. That first cancels what's left of the old one, so its data never reaches the new one. `linux/aio.rs` keeps several transfers going and cancels them, which FunctionFS's blocking reads and writes can't do.
+- USB on the keyboard (`usb_link`): the PC starts a session with a request to ep0. That first cancels what's left of the old one. The PC drops what it can of any data the USB controller still holds. `linux/aio.rs` keeps several transfers going and cancels them, which FunctionFS's blocking reads and writes can't do.
 - `upstream`: queues what goes to the host, up to 4 MiB, so nothing waits for the host to read. One thread sends it, clock replies first. If it's full, the session is closed.
 - Decodes `Live` frames on arrival (dropping stale ones) and `Paced` frames at their time (`playout`, `PACED_PLAYOUT_DELAY_US` behind).
 - `screen`: which source owns the screen. A host stream first, then the chosen local background, then the built-in canvas. `Screen`, `Event` and `Effect` form one table, and `director::Director` carries out the effects.

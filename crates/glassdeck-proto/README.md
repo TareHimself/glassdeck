@@ -27,7 +27,7 @@ Every message is an 8-byte header (`VERSION`, kind, length) and a body of at mos
 ## Sessions
 
 - `connection::Connection`: one session's bytes, in order. A sender waits for room, then picks what to send, so nothing more urgent waits behind it. Closing it wakes anything that's waiting, and returns once nothing is still being transferred. `TcpConnection` and `UsbConnection` have to pass the same checks.
-- `usb::UsbConnection`: a session over USB, the same on both sides. It keeps `IN_FLIGHT` transfers of up to `TRANSFER` bytes going each way. Each side gives it its own `SendPipe` and `ReceivePipe`. USB doesn't say when the other side closes its session. A sender only finds out when no transfer has finished for 10 s.
+- `usb::UsbConnection`: a session over USB, the same on both sides. It keeps `IN_FLIGHT` transfers of up to `TRANSFER` bytes going each way. Each side gives it its own `SendPipe` and `ReceivePipe`. USB doesn't say when the other side closes its session, so it ends if a send is going and none has finished for 10 s. An older keyboard keeps reading after its session ends, so glassdeckd also checks that it still answers, except during a stream.
 
 ## Compositor socket
 

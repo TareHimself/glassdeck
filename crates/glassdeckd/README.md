@@ -24,8 +24,8 @@ flowchart LR
 
 | Module | What it does |
 |---|---|
-| `link` | The Link to the keyboard: a reconnecting state machine (`step`), plus `Uplink`, its calls. Each keeps its own kind of data's rules, such as a widget's newest value replacing its unsent one. Its thread picks the most urgent message each time the session has room. `LinkFeed` skips a worker's frames when the Link falls behind |
-| `usb_link` | Starts a USB session with the keyboard, and gives glassdeck-proto's `UsbConnection` nusb's pipes |
+| `link` | The Link to the keyboard: a reconnecting state machine (`step`), plus `Uplink`, its calls. Each keeps its own kind of data's rules, such as a widget's newest value replacing its unsent one. Its thread picks the most urgent message each time the session has room. Every 5 s, except during a stream, it checks that the keyboard still answers. `LinkFeed` skips a worker's frames when the Link falls behind |
+| `usb_link` | Drops data still arriving from the last USB session, starts a new one, and gives glassdeck-proto's `UsbConnection` nusb's pipes |
 | `runner` | Runs at most one thing on the keyboard at a time: a source in a worker process, or an attached stream (`step` is the state table). Each start and stop has a number, so whoever sent one only hears about its own. A monitor's frames never wait for the Link: if it falls behind, they're skipped until a keyframe (`step_pace`). `StatusBoard` holds its status for waiters and publishes every change |
 | `worker` | The worker side, run as `glassdeckd source`, because CEF can start only once per process |
 | `module_host` | Runs the host side of the theme's background and of each widget through [glassdeck-host](../glassdeck-host). Restarts only what changed. One that fails, such as by taking too long while the PC is busy, starts again after 1 s, and waits longer each time it keeps failing, up to 60 s |

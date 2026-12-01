@@ -2,7 +2,7 @@
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::{IN_FLIGHT, transfers};
@@ -153,9 +153,10 @@ impl Connection for UsbConnection {
     }
 
     fn close(&self) {
+        // Their memory is still in use until they're cancelled, even after a panic.
         self.ended.store(true, Ordering::Release);
-        lock(&self.sending).pipe.cancel();
-        let mut receiving = lock(&self.receiving);
+        self.sending.lock().unwrap_or_else(PoisonError::into_inner).pipe.cancel();
+        let mut receiving = self.receiving.lock().unwrap_or_else(PoisonError::into_inner);
         receiving.pipe.cancel();
         (receiving.data, receiving.taken) = (Vec::new(), 0);
     }
@@ -193,6 +194,16 @@ mod tests {
         fn new(packet: u16) -> Arc<Self> {
             Arc::new(Self { packet: packet.into(), state: Mutex::default(), changed: Condvar::new() })
         }
+
+        /// Still works after a check fails while it's locked, so the test can clean up and say why.
+        fn lock(&self) -> MutexGuard<'_, CableState> {
+            self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+    }
+
+    fn read_in_time(from: &Arc<UsbConnection>) -> io::Result<usize> {
+        let from = Arc::clone(from);
+        checks::in_time("a read", move || from.read(&mut [0; 8]))
     }
 
     #[derive(Default)]
@@ -231,7 +242,7 @@ mod tests {
 
     impl Cable {
         fn change<T>(&self, change: impl FnOnce(&mut CableState) -> T) -> T {
-            let mut state = lock(&self.state);
+            let mut state = self.lock();
             let result = change(&mut state);
             state.move_packets(self.packet);
             drop(state);
@@ -241,7 +252,7 @@ mod tests {
 
         fn wait<T>(&self, timeout: Duration, mut ready: impl FnMut(&mut CableState) -> Option<T>) -> Option<io::Result<T>> {
             let until = Instant::now() + timeout;
-            let mut state = lock(&self.state);
+            let mut state = self.lock();
             loop {
                 if state.broken {
                     return Some(Err(io::ErrorKind::BrokenPipe.into()));
@@ -253,7 +264,7 @@ mod tests {
                 if left.is_zero() {
                     return None;
                 }
-                state = self.changed.wait_timeout(state, left).unwrap().0;
+                state = self.changed.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
             }
         }
 
@@ -279,7 +290,7 @@ mod tests {
         }
 
         fn pending(&self) -> usize {
-            let state = lock(&self.0.state);
+            let state = self.0.lock();
             state.sending.len() + state.sent
         }
 
@@ -309,7 +320,7 @@ mod tests {
 
         fn wait(&mut self, timeout: Duration) -> Option<io::Result<Vec<u8>>> {
             {
-                let state = lock(&self.0.state);
+                let state = self.0.lock();
                 assert!(state.reads + state.arrived.len() > 0, "nothing to wait for");
             }
             self.0.wait(timeout, |state| state.arrived.pop_front())
@@ -391,13 +402,16 @@ mod tests {
             (2 * TRANSFER, vec![TRANSFER, TRANSFER]),
             (2 * TRANSFER + 3, vec![TRANSFER, TRANSFER, 3]),
         ] {
-            lock(&ends.to_keyboard.state).submitted.clear();
+            ends.to_keyboard.lock().submitted.clear();
             ends.host.send(&vec![1; len]).unwrap();
-            assert_eq!(lock(&ends.to_keyboard.state).submitted, expected, "{len} bytes");
-            let mut left = len;
-            while left > 0 {
-                left -= ends.keyboard.read(&mut vec![0; TRANSFER]).unwrap();
-            }
+            assert_eq!(ends.to_keyboard.lock().submitted, expected, "{len} bytes");
+            let keyboard = Arc::clone(&ends.keyboard);
+            checks::in_time("reading them", move || {
+                let mut left = len;
+                while left > 0 {
+                    left -= keyboard.read(&mut vec![0; TRANSFER]).unwrap();
+                }
+            });
         }
     }
 
@@ -408,7 +422,7 @@ mod tests {
         let sender = thread::spawn(move || host.send(&vec![9; 40 * TRANSFER]));
         thread::sleep(Duration::from_millis(200));
         {
-            let state = lock(&ends.to_keyboard.state);
+            let state = ends.to_keyboard.lock();
             assert_eq!((state.most_sending, state.most_reads), (IN_FLIGHT, IN_FLIGHT));
             assert_eq!(state.submitted.len(), 2 * IN_FLIGHT, "as many as the keyboard's reads and the host's transfers hold");
         }
@@ -420,7 +434,7 @@ mod tests {
             }
         });
         sender.join().unwrap().unwrap();
-        let state = lock(&ends.to_keyboard.state);
+        let state = ends.to_keyboard.lock();
         assert_eq!((state.most_sending, state.most_reads), (IN_FLIGHT, IN_FLIGHT));
     }
 
@@ -428,8 +442,8 @@ mod tests {
     fn unplugging_ends_the_session_both_ways() {
         let ends = connect(STUCK);
         ends.to_host.unplug();
-        assert_eq!(ends.host.read(&mut [0; 8]).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
-        assert_eq!(ends.host.read(&mut [0; 8]).unwrap(), 0);
+        assert_eq!(read_in_time(&ends.host).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(read_in_time(&ends.host).unwrap(), 0);
         assert_eq!(ends.host.send(b"more").unwrap_err().kind(), io::ErrorKind::NotConnected);
     }
 
@@ -439,7 +453,7 @@ mod tests {
         ends.host.send(b"first").unwrap();
         ends.to_keyboard.unplug();
         assert_eq!(ends.host.wait_for_room().unwrap_err().kind(), io::ErrorKind::BrokenPipe);
-        assert_eq!(ends.host.read(&mut [0; 8]).unwrap(), 0);
+        assert_eq!(read_in_time(&ends.host).unwrap(), 0);
     }
 
     #[test]
@@ -449,7 +463,7 @@ mod tests {
         let host = Arc::clone(&ends.host);
         let error = checks::in_time("noticing", move || host.send(&vec![0; 10 * TRANSFER]).unwrap_err());
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-        assert_eq!(ends.host.read(&mut [0; 8]).unwrap(), 0);
+        assert_eq!(read_in_time(&ends.host).unwrap(), 0);
     }
 
     #[test]
@@ -461,18 +475,34 @@ mod tests {
         ends.host.wait_for_room().unwrap();
         thread::sleep(stuck);
         assert_eq!(ends.host.wait_for_room().unwrap_err().kind(), io::ErrorKind::TimedOut);
-        assert_eq!(ends.host.read(&mut [0; 8]).unwrap(), 0);
+        assert_eq!(read_in_time(&ends.host).unwrap(), 0);
     }
 
     #[test]
-    fn a_quiet_session_isnt_stuck() {
-        let stuck = Duration::from_millis(100);
+    fn a_message_after_a_quiet_spell_isnt_stuck_yet() {
+        let stuck = Duration::from_millis(300);
         let ends = connect(stuck);
-        for _ in 0..3 {
-            thread::sleep(2 * stuck);
-            ends.host.send(b"after a while").unwrap();
-            ends.host.wait_for_room().unwrap();
-        }
+        ends.host.send(b"first").unwrap();
+        ends.host.wait_for_room().unwrap();
+        // Nothing reads the next one, so it's still going when it's looked at.
+        ends.keyboard.close();
+        thread::sleep(2 * stuck);
+        ends.host.send(b"after a while").unwrap();
+        ends.host.wait_for_room().expect("it only just started");
+    }
+
+    #[test]
+    fn closing_still_cancels_everything_after_a_panic() {
+        let ends = connect(STUCK);
+        let host = Arc::clone(&ends.host);
+        let panicked = thread::spawn(move || {
+            let (_sending, _receiving) = (host.sending.lock().unwrap(), host.receiving.lock().unwrap());
+            panic!("on purpose, with both locks held");
+        });
+        assert!(panicked.join().is_err());
+        let host = Arc::clone(&ends.host);
+        checks::in_time("closing", move || host.close());
+        assert_eq!(ends.to_host.lock().reads, 0);
     }
 
     #[test]
@@ -488,15 +518,19 @@ mod tests {
         });
         sender.join().unwrap().unwrap_err();
         for cable in [&ends.to_keyboard, &ends.to_host] {
-            let state = lock(&cable.state);
+            let state = cable.lock();
             assert!(state.sending.is_empty() && state.sent == 0 && state.reads == 0);
             assert!(state.filling.is_empty() && state.arrived.is_empty());
         }
         let host = UsbConnection::start(Box::new(FakeSend(Arc::clone(&ends.to_keyboard))), Box::new(FakeReceive(Arc::clone(&ends.to_host)))).unwrap();
         let keyboard = UsbConnection::start(Box::new(FakeSend(Arc::clone(&ends.to_host))), Box::new(FakeReceive(Arc::clone(&ends.to_keyboard)))).unwrap();
         host.send(b"new").unwrap();
-        let mut buffer = [0; 16];
-        assert_eq!((keyboard.read(&mut buffer).unwrap(), &buffer[..3]), (3, &b"new"[..]));
+        let arrived = checks::in_time("reading the new session", move || {
+            let mut buffer = [0; 16];
+            let len = keyboard.read(&mut buffer).unwrap();
+            buffer[..len].to_vec()
+        });
+        assert_eq!(arrived, b"new");
     }
 
     #[test]
