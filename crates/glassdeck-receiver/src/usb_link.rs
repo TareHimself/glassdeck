@@ -1,6 +1,6 @@
-//! The receiver's own USB function (FunctionFS), which bridges the Link between the PC and the
-//! receiver's TCP listener. This is its core: the descriptors and strings written to ep0, the events
-//! read back from it, and what each event makes the bridge do. The I/O lives in the platform module.
+//! The receiver's own USB function (FunctionFS), which carries the Link from the PC. This is its core:
+//! the descriptors and strings written to ep0, the events read back from it, and what each event does.
+//! The I/O lives in the platform module.
 //! Layouts follow linux/usb/functionfs.h and linux/usb/ch9.h (GPL-2.0 WITH Linux-syscall-note).
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
@@ -182,8 +182,8 @@ pub enum Effect {
     Stall,
 }
 
-/// What the bridge does for each event, in order. A new session drops the old one first and is up
-/// before the request is acked, so the PC's first bytes find it.
+/// What each event does, in order. A new session ends the old one first, which cancels what's left of
+/// it, and is reading before the request is acked, so the PC's first bytes are its own.
 pub fn effects(event: &Event) -> &'static [Effect] {
     match event {
         Event::Setup(setup)

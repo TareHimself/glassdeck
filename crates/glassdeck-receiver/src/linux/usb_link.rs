@@ -1,56 +1,47 @@
-//! The USB bridge's I/O: writes the descriptors to the FunctionFS mount, answers ep0's events, and
-//! copies bytes between the endpoints and a local TCP connection to the receiver's own listener, one
-//! connection per session the PC starts.
+//! The USB function's I/O: writes the descriptors to the FunctionFS mount, answers ep0's events, and
+//! starts and ends the PC's sessions on the two endpoints.
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use glassdeck_proto::usb::needs_zero_length_packet;
+use glassdeck_proto::connection::Connection;
+use glassdeck_proto::usb::{IN_FLIGHT, ReceivePipe, SendPipe, TRANSFER, UsbConnection};
 use rustix::io::Errno;
 
+use super::aio::Transfers;
+use crate::sessions::UsbSessions;
 use crate::usb_link::{EVENT_LEN, Effect, Event, decode_event, descriptors, effects, strings};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
-const READ_CHUNK: usize = 64 * 1024;
 /// FunctionFS answers a deliberate stall with EL2HLT.
 const STALLED: Errno = Errno::L2HLT;
-/// An endpoint read or write while the PC has the function deconfigured.
-const SHUT_DOWN: Errno = Errno::SHUTDOWN;
-const RETRY_AFTER: Duration = Duration::from_millis(200);
 
-/// The current session's connection to the receiver's listener; `None` between sessions.
-type Session = Arc<Mutex<Option<TcpStream>>>;
-
-/// Sets the function up and starts its threads. `function` is the FunctionFS mount; the launcher
-/// binds the USB controller once ep1 appears, which happens when the descriptors are accepted.
-pub fn start_usb_link(function: &Path, listener: SocketAddr) -> Result<()> {
-    let local = SocketAddr::from(([127, 0, 0, 1], listener.port()));
+/// Sets the function up and starts its thread. `function` is the FunctionFS mount; the launcher binds
+/// the USB controller once ep1 appears, which happens when the descriptors are accepted.
+pub fn start_usb_link(function: &Path) -> Result<Arc<UsbSessions>> {
     let ep0_path = function.join("ep0");
     let mut ep0 = OpenOptions::new().read(true).write(true).open(&ep0_path).with_context(|| format!("opening {}", ep0_path.display()))?;
     write_whole(&mut ep0, &descriptors(), "the USB descriptors")?;
     write_whole(&mut ep0, &strings(), "the USB strings")?;
-    let from_pc = File::open(function.join("ep1")).context("opening ep1, the endpoint from the PC")?;
-    let to_pc = OpenOptions::new().write(true).open(function.join("ep2")).context("opening ep2, the endpoint to the PC")?;
-    let to_pc = Arc::new(Mutex::new(to_pc));
-    let session: Session = Arc::default();
+    let endpoints = Endpoints {
+        from_pc: open_endpoint(&function.join("ep1"), OpenOptions::new().read(true))?,
+        to_pc: open_endpoint(&function.join("ep2"), OpenOptions::new().write(true))?,
+    };
+    let sessions = Arc::<UsbSessions>::default();
     println!("USB link: ready at {}", function.display());
 
-    {
-        let session = Arc::clone(&session);
-        thread::Builder::new().name("usb-ep0".into()).spawn(move || {
-            if let Err(e) = control(ep0, &session, &to_pc, local) {
-                eprintln!("error: the USB link's control endpoint: {e:#}");
-            }
-        })?;
-    }
-    thread::Builder::new().name("usb-from-pc".into()).spawn(move || from_the_pc(from_pc, &session))?;
-    Ok(())
+    let starting = Arc::clone(&sessions);
+    thread::Builder::new().name("usb-ep0".into()).spawn(move || {
+        if let Err(e) = control(ep0, &endpoints, &starting) {
+            eprintln!("error: the USB link's control endpoint: {e:#}");
+        }
+    })?;
+    Ok(sessions)
 }
 
 /// FunctionFS takes each blob in one write.
@@ -62,7 +53,70 @@ fn write_whole(ep0: &mut File, blob: &[u8], what: &str) -> Result<()> {
     Ok(())
 }
 
-fn control(mut ep0: File, session: &Session, to_pc: &Arc<Mutex<File>>, local: SocketAddr) -> Result<()> {
+struct Endpoints {
+    from_pc: Arc<File>,
+    to_pc: Arc<File>,
+}
+
+/// Non-blocking, so starting a transfer while USB is off fails instead of waiting for it.
+fn open_endpoint(path: &Path, options: &mut OpenOptions) -> Result<Arc<File>> {
+    let file = options.custom_flags(libc::O_NONBLOCK).open(path).with_context(|| format!("opening {}", path.display()))?;
+    Ok(Arc::new(file))
+}
+
+impl Endpoints {
+    fn start_session(&self) -> Result<Arc<dyn Connection>> {
+        let to_pc = Transfers::new(Arc::clone(&self.to_pc), IN_FLIGHT).context("setting up sends to the PC")?;
+        let from_pc = Transfers::new(Arc::clone(&self.from_pc), IN_FLIGHT).context("setting up reads from the PC")?;
+        let session = UsbConnection::start(Box::new(ToPc(to_pc)), Box::new(FromPc(from_pc))).context("starting to read from the PC")?;
+        Ok(Arc::new(session))
+    }
+}
+
+struct ToPc(Transfers);
+
+impl SendPipe for ToPc {
+    fn submit(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.0.write(bytes.to_vec())
+    }
+
+    fn pending(&self) -> usize {
+        self.0.pending()
+    }
+
+    fn wait(&mut self, timeout: Duration) -> Option<io::Result<()>> {
+        self.0.wait(timeout).map(|done| match done? {
+            (buffer, sent) if sent == buffer.len() => Ok(()),
+            (buffer, sent) => Err(io::Error::other(format!("only {sent} of a transfer's {} bytes were sent", buffer.len()))),
+        })
+    }
+
+    fn cancel(&mut self) {
+        self.0.cancel();
+    }
+}
+
+struct FromPc(Transfers);
+
+impl ReceivePipe for FromPc {
+    fn submit(&mut self) -> io::Result<()> {
+        self.0.read_into(vec![0; TRANSFER])
+    }
+
+    fn wait(&mut self, timeout: Duration) -> Option<io::Result<Vec<u8>>> {
+        self.0.wait(timeout).map(|done| {
+            let (mut buffer, arrived) = done?;
+            buffer.truncate(arrived);
+            Ok(buffer)
+        })
+    }
+
+    fn cancel(&mut self) {
+        self.0.cancel();
+    }
+}
+
+fn control(mut ep0: File, endpoints: &Endpoints, sessions: &UsbSessions) -> Result<()> {
     let mut buffer = [0u8; EVENT_LEN * 4];
     loop {
         let read = ep0.read(&mut buffer).context("reading ep0")?;
@@ -70,109 +124,48 @@ fn control(mut ep0: File, session: &Session, to_pc: &Arc<Mutex<File>>, local: So
             bail!("ep0 gave {read} bytes, not whole events");
         }
         for chunk in buffer[..read].chunks_exact(EVENT_LEN) {
-            let event = decode_event(chunk.try_into().expect("chunks_exact"))?;
-            for &effect in effects(&event) {
-                apply(effect, &event, &ep0, session, to_pc, local)?;
-            }
+            handle(&decode_event(chunk.try_into().expect("chunks_exact"))?, &ep0, endpoints, sessions)?;
         }
     }
 }
 
-fn apply(effect: Effect, event: &Event, ep0: &File, session: &Session, to_pc: &Arc<Mutex<File>>, local: SocketAddr) -> Result<()> {
-    match effect {
-        Effect::EndSession => {
-            if let Some(stream) = lock(session).take() {
-                let _ = stream.shutdown(Shutdown::Both);
-                println!("USB link: session ended");
+fn handle(event: &Event, ep0: &File, endpoints: &Endpoints, sessions: &UsbSessions) -> Result<()> {
+    for &effect in effects(event) {
+        match effect {
+            Effect::EndSession => {
+                if sessions.end() {
+                    println!("USB link: session ended");
+                }
             }
-        }
-        Effect::StartSession => {
-            let stream = TcpStream::connect_timeout(&local, CONNECT_TIMEOUT).with_context(|| format!("connecting to the receiver at {local}"))?;
-            stream.set_nodelay(true)?;
-            let reading = stream.try_clone()?;
-            *lock(session) = Some(stream);
-            let to_pc = Arc::clone(to_pc);
-            thread::Builder::new().name("usb-to-pc".into()).spawn(move || to_the_pc(reading, &to_pc))?;
-            println!("USB link: session started");
-        }
-        Effect::Ack => {
-            rustix::io::read(ep0, &mut [0u8; 0][..]).context("acknowledging a request on ep0")?;
-        }
-        Effect::Stall => {
-            let Event::Setup(setup) = event else { bail!("only a request can be stalled") };
-            let stalled = if setup.device_to_host() { rustix::io::read(ep0, &mut [0u8; 0][..]) } else { rustix::io::write(ep0, &[]) };
-            match stalled {
-                Err(e) if e == STALLED => {}
-                Ok(_) => {}
-                Err(e) => return Err(e).context("stalling a request on ep0"),
+            Effect::StartSession => match endpoints.start_session() {
+                Ok(session) => {
+                    sessions.start(session);
+                    println!("USB link: session started");
+                }
+                // The PC tries again, so one failure doesn't have to stop the Link for good.
+                Err(e) => {
+                    eprintln!("error: starting a USB session: {e:#}");
+                    return stall(event, ep0);
+                }
+            },
+            Effect::Ack => {
+                rustix::io::read(ep0, &mut [0u8; 0][..]).context("acknowledging a request on ep0")?;
             }
-            println!("USB link: refused request {setup:?}");
+            Effect::Stall => {
+                stall(event, ep0)?;
+                println!("USB link: refused request {event:?}");
+            }
         }
     }
     Ok(())
 }
 
-/// Copies what the PC sends into the current session; bytes that arrive with no session are dropped.
-fn from_the_pc(mut from_pc: File, session: &Session) {
-    let mut buffer = vec![0u8; READ_CHUNK];
-    loop {
-        let read = match from_pc.read(&mut buffer) {
-            Ok(read) => read,
-            Err(e) if Errno::from_io_error(&e) == Some(SHUT_DOWN) => {
-                thread::sleep(RETRY_AFTER);
-                continue;
-            }
-            Err(e) => {
-                eprintln!("error: reading from the PC over USB: {e}");
-                thread::sleep(RETRY_AFTER);
-                continue;
-            }
-        };
-        if read == 0 {
-            continue;
-        }
-        let mut current = lock(session);
-        if let Some(stream) = current.as_mut()
-            && let Err(e) = stream.write_all(&buffer[..read])
-        {
-            eprintln!("error: passing the PC's bytes to the receiver: {e}");
-            let _ = stream.shutdown(Shutdown::Both);
-            *current = None;
-        }
+fn stall(event: &Event, ep0: &File) -> Result<()> {
+    let Event::Setup(setup) = event else { bail!("only a request can be stalled") };
+    let stalled = if setup.device_to_host() { rustix::io::read(ep0, &mut [0u8; 0][..]) } else { rustix::io::write(ep0, &[]) };
+    match stalled {
+        Err(e) if e == STALLED => Ok(()),
+        Ok(_) => Ok(()),
+        Err(e) => Err(e).context("stalling a request on ep0"),
     }
-}
-
-/// Copies what the receiver sends back to the PC until the session's connection closes.
-fn to_the_pc(mut reading: TcpStream, to_pc: &Mutex<File>) {
-    let mut buffer = vec![0u8; READ_CHUNK];
-    loop {
-        let read = match reading.read(&mut buffer) {
-            Ok(0) => return,
-            Ok(read) => read,
-            Err(e) => {
-                eprintln!("error: reading the receiver's answers: {e}");
-                return;
-            }
-        };
-        if let Err(e) = send(&mut lock(to_pc), &buffer[..read]) {
-            eprintln!("error: sending to the PC over USB: {e:#}");
-            let _ = reading.shutdown(Shutdown::Both);
-            return;
-        }
-    }
-}
-
-fn send(to_pc: &mut File, bytes: &[u8]) -> Result<()> {
-    let written = to_pc.write(bytes)?;
-    if written != bytes.len() {
-        bail!("ep2 took {written} of {} bytes", bytes.len());
-    }
-    if needs_zero_length_packet(bytes.len()) {
-        rustix::io::write(&*to_pc, &[]).context("ending the transfer with a zero-length packet")?;
-    }
-    Ok(())
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("a USB link lock was poisoned")
 }

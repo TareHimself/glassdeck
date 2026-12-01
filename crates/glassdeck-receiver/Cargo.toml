@@ -28,6 +28,7 @@ glassdeck-scanner-proto.workspace = true
 drm = "0.15.0"
 drm-ffi = "0.9.1"
 glow = "0.16"
+libc = "0.2.191"
 rustix = { version = "1.1.6", features = ["event", "fs", "mm", "net", "param", "process", "termios", "time"] }
 
 [target.'cfg(target_os = "linux")'.build-dependencies]

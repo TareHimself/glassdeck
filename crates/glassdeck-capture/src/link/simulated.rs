@@ -1,19 +1,58 @@
+use std::io;
+use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
+
+use glassdeck_proto::connection::Connection;
+
+/// A session that takes as long to send as a slower link would, such as USB 2.0.
+pub struct Throttled {
+    inner: Arc<dyn Connection>,
+    link: Mutex<SimulatedLink>,
+}
+
+impl Throttled {
+    pub fn new(inner: Arc<dyn Connection>, bytes_per_sec: u64) -> Self {
+        Self { inner, link: Mutex::new(SimulatedLink::new(bytes_per_sec, Instant::now())) }
+    }
+}
+
+impl Connection for Throttled {
+    fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buffer)
+    }
+
+    fn wait_for_room(&self) -> io::Result<()> {
+        self.inner.wait_for_room()
+    }
+
+    fn send(&self, bytes: &[u8]) -> io::Result<()> {
+        let mut link = self.link.lock().expect("the simulated link's lock was poisoned");
+        let (next, done) = link.transfer(bytes.len(), Instant::now());
+        *link = next;
+        thread::sleep(done.saturating_duration_since(Instant::now()));
+        self.inner.send(bytes)
+    }
+
+    fn close(&self) {
+        self.inner.close();
+    }
+}
 
 /// Models a serial link (USB 2.0 bulk) so localhost tests see realistic transfer times.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SimulatedLink {
+struct SimulatedLink {
     bytes_per_sec: u64,
     free_at: Instant,
 }
 
 impl SimulatedLink {
-    pub fn new(bytes_per_sec: u64, now: Instant) -> Self {
+    fn new(bytes_per_sec: u64, now: Instant) -> Self {
         assert!(bytes_per_sec > 0, "link rate must be positive");
         Self { bytes_per_sec, free_at: now }
     }
 
-    pub fn transfer(self, bytes: usize, now: Instant) -> (Self, Instant) {
+    fn transfer(self, bytes: usize, now: Instant) -> (Self, Instant) {
         let start = self.free_at.max(now);
         let duration = Duration::from_secs_f64(bytes as f64 / self.bytes_per_sec as f64);
         let done = start + duration;

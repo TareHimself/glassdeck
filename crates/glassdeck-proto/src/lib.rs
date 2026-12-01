@@ -1,6 +1,7 @@
 //! Glassdeck wire protocol: an 8-byte header per message; a later `StreamStart` switches source.
 
 pub mod compositor;
+pub mod connection;
 mod session;
 pub mod usb;
 

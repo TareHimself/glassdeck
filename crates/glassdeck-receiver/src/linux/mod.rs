@@ -1,3 +1,4 @@
+mod aio;
 mod compositor;
 mod doorbell;
 mod mpp;

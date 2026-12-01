@@ -4,12 +4,12 @@ The two wire protocols. Used on both sides.
 
 | Protocol | Between | Transport |
 |---|---|---|
-| Link (crate root) | glassdeckd (host) and glassdeck-receiver (keyboard) | TCP |
+| Link (crate root) | glassdeckd (host) and glassdeck-receiver (keyboard) | USB, or TCP for a stand-in |
 | Compositor socket (`compositor`) | glassdeck-receiver and its renderers (glassdeck-gpu, glassdeck-local-web) | `SOCK_SEQPACKET`, dma-buf fds as `SCM_RIGHTS` |
 
 ## Link
 
-Every message is an 8-byte header (`VERSION`, kind, length) and a body of at most `MAX_BODY_LEN`. A build refuses any other `VERSION` (now 14).
+Every message is an 8-byte header (`VERSION`, kind, length) and a body of at most `MAX_BODY_LEN`. A build refuses any other `VERSION`.
 
 - `Message`: the enum of every message, with `encode()` and `Message::read_from(reader)`.
   - Streams: `StreamStart(StreamInfo)`, `Frame(Frame)`, `StreamEnd`. A later `StreamStart` switches source.
@@ -23,6 +23,11 @@ Every message is an 8-byte header (`VERSION`, kind, length) and a body of at mos
 - `SessionState` and `step(state, message)`: the receiver's state machine, returning the `Action` to take.
 - Constants: `BUILT_IN_BACKGROUND` (`background.core.glassdeck.gradient`), `LARGE_FILE_BYTES`, `PACED_SEND_AHEAD_US`, `PACED_PLAYOUT_DELAY_US`.
 - `unix_micros()`: wall clock, for frame times and clock sync.
+
+## Sessions
+
+- `connection::Connection`: one session's bytes, in order. A sender waits for room, then picks what to send, so nothing more urgent waits behind it. Closing it wakes anything that's waiting, and returns once nothing is still being transferred. `TcpConnection` and `UsbConnection` have to pass the same checks.
+- `usb::UsbConnection`: a session over USB, the same on both sides. It keeps `IN_FLIGHT` transfers of up to `TRANSFER` bytes going each way. Each side gives it its own `SendPipe` and `ReceivePipe`. USB doesn't say when the other side closes its session. A sender only finds out when no transfer has finished for 10 s.
 
 ## Compositor socket
 

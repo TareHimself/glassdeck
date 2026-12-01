@@ -4,7 +4,7 @@ The keyboard's Link server: the Decoder and Compositor stages, the widget host, 
 
 ```mermaid
 flowchart LR
-  link[Link, TCP 7878] --> step[glassdeck_proto::step]
+  link["Link, USB or TCP"] --> step[glassdeck_proto::step]
   step --> dec[Decoder] --> mb[Mailbox] --> comp[Compositor]
   step --> put[put: files] --> dir[Director]
   step --> wid[widgets] --> comp
@@ -13,7 +13,9 @@ flowchart LR
 
 ## What it does
 
-- Accepts one host at a time on `--listen` and runs each message through glassdeck-proto's session table.
+- Takes one host session at a time and runs each message through glassdeck-proto's session table. With `--usb-function`, sessions only come over USB, and it opens no port. Otherwise they come over TCP, on `--listen` (`sessions`).
+- USB on the keyboard (`usb_link`): the PC starts a session with a request to ep0. That first cancels what's left of the old one, so its data never reaches the new one. `linux/aio.rs` keeps several transfers going and cancels them, which FunctionFS's blocking reads and writes can't do.
+- `upstream`: queues what goes to the host, up to 4 MiB, so nothing waits for the host to read. One thread sends it, clock replies first. If it's full, the session is closed.
 - Decodes `Live` frames on arrival (dropping stale ones) and `Paced` frames at their time (`playout`, `PACED_PLAYOUT_DELAY_US` behind).
 - `screen`: which source owns the screen. A host stream first, then the chosen local background, then the built-in canvas. `Screen`, `Event` and `Effect` form one table, and `director::Director` carries out the effects.
 - `local`: backgrounds played with no host. Video through its own decoder (`mp4` parses the MP4), web through glassdeck-local-web, canvases and images through glassdeck-gpu.
@@ -25,7 +27,7 @@ flowchart LR
   - The receiver stops for any reason but an update, then starts again before the keyboard does.
 
   Unplugging or restarting the keyboard is never a failure. `/run/glassdeck-gpu-driver.json` keeps the record, and is cleared when the keyboard restarts. If it can't be read or saved when the receiver starts, ARM's is used. `/home/root/glassdeck/gpu-driver.log` isn't cleared, and says why Murrine failed, with the kernel's last messages. The launcher adds the receiver's last messages to it when the receiver stops with an error. `glassdeck keyboard logs` shows the end of it. **To use Murrine again without restarting the keyboard, install a receiver or the `glassdeck-retry-murrine` package.** Both give the receiver's file a new time, so it counts as another receiver. `--gpu-driver arms` always uses ARM's. If the keyboard freezes as it starts with Murrine, the boot counter still goes back to the stock launcher after two boots the receiver doesn't stay up in.
-- Bridge messages: each `ScriptMessage` goes to the background's renderer or a widget's VM, and `upstream` sends their `HostEvent`s back to the host over the same connection.
+- Bridge messages: each `ScriptMessage` goes to the background's renderer or a widget's VM, and `upstream` sends their `HostEvent`s back to the host.
 - `overlay` and `keymap`: key labels from the keymap's base layer, in Noto Sans JP Bold (glassdeck-widget's `fonts/`, OFL).
 
 ## Platforms
@@ -35,7 +37,7 @@ flowchart LR
 | Decoder | Rockchip MPP (`linux/mpp.rs`, `mpp_shim.c`), pictures stay in DMA buffers | Media Foundation (`windows/decode.rs`) |
 | Compositor | DRM/KMS atomic commits: video plane (NV12) under the key layer on the primary plane | `minifb` window, blended on the CPU |
 | Renderers | Separate processes over the compositor socket (`linux/renderer.rs`) | Canvases and images drawn in-process with glassdeck-gpu's library. Web backgrounds are not drawn (the host renders them with CEF instead) |
-| Default listen | `0.0.0.0:7878` | `127.0.0.1:7878` |
+| Default `--listen` (TCP) | `0.0.0.0:7878` | `127.0.0.1:7878` |
 | Data folder | `/var/lib/glassdeck/` | `C:\ProgramData\Glassdeck\` |
 
 The Linux build needs Rockchip MPP through `pkg-config` (`rockchip_mpp`). Build for the keyboard with:

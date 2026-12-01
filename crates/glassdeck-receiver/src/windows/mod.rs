@@ -35,7 +35,7 @@ pub fn gpu_driver(wanted: GpuDriver) -> anyhow::Result<std::sync::Arc<DriverChoi
 }
 
 /// The USB link needs FunctionFS, so it only runs on the keyboard.
-pub fn start_usb_link(_function: &std::path::Path, _listener: std::net::SocketAddr) -> anyhow::Result<()> {
+pub fn start_usb_link(_function: &std::path::Path) -> anyhow::Result<std::sync::Arc<crate::sessions::UsbSessions>> {
     anyhow::bail!("--usb-function only works on the keyboard")
 }
 

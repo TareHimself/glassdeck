@@ -187,12 +187,8 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     thread::Builder::new().name("attached streams".into()).spawn(move || serving.serve(stream_listener))?;
     let runner = Runner::start(Arc::clone(&uplink), token.clone(), events, inbox, status, Arc::clone(&feeds), Arc::clone(&attachments))?;
     let linked = Arc::clone(&uplink);
-    let to = match config.keyboard {
-        KeyboardAddress::Network(address) => address,
-        KeyboardAddress::Usb => usb_link::start()?,
-    };
-    let rate = config.link_bytes_per_sec;
-    thread::Builder::new().name("link".into()).spawn(move || link::run(&linked, to, rate))?;
+    let (keyboard, rate) = (config.keyboard, config.link_bytes_per_sec);
+    thread::Builder::new().name("link".into()).spawn(move || link::run(&linked, keyboard, rate))?;
     let timed = Arc::clone(&uplink);
     thread::Builder::new().name("host time".into()).spawn(move || follow_utc_offset(&timed))?;
     let held = ActivePackages::open(paths.active.clone())?;

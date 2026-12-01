@@ -28,7 +28,7 @@ Canvas backgrounds can't be streamed. The keyboard draws them itself.
 - `pipeline::run(source, out)`: everything from `StreamStart` to `StreamEnd`, written to a `StreamOut`.
 - `pipeline::{EncoderSettings, VideoCodec, Timing}`, `EncoderKind` (`Gpu` or `Software`).
 - `pipeline::request_stop` / `stop_requested`: stop the running source.
-- `link::Link`: the protocol over TCP. `connect`, `send`, `sync_clock`. It can be throttled to a simulated USB 2.0 rate.
+- `link::Link`: the protocol over one of glassdeck-proto's sessions. `open`, `wait_for_room`, `send`, `sync_clock`. `connect_tcp` starts a TCP one, and `Throttled` slows any of them to a simulated USB 2.0 rate.
 - `clock::{ClockSample, best_sample}`: clock offset from probes.
 - `monitors::{enumerate, find, select, MonitorQuery}`: pick a monitor by index or name.
 - `record::run`: record a monitor to a local file.

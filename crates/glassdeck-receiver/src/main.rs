@@ -16,6 +16,7 @@ mod screen;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod screenshot;
+mod sessions;
 mod stats;
 mod update;
 mod upstream;
@@ -31,7 +32,7 @@ mod platform;
 mod platform;
 
 use std::collections::HashMap;
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::Arc;
@@ -42,6 +43,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use glassdeck_luau::placement::{Placement, PlacedWidget};
 use glassdeck_package::QualifiedId;
+use glassdeck_proto::connection::{Connection, Reading};
 use glassdeck_proto::{Action, Message, Mode, PACED_PLAYOUT_DELAY_US, PutFile, ScriptTarget, SessionState, StreamInfo, WidgetSlot, step, unix_micros};
 
 use blocked::BlockedPackages;
@@ -56,6 +58,7 @@ use playout::{PlayoutClock, steady_micros, wait_until};
 use presentation::Outcome;
 use put::{Folders, QUEUED_PIECES};
 use screen::Event;
+use sessions::Listener;
 use stats::{FrameTimes, LatencyStats};
 use upstream::Upstream;
 use widgets::{Changes, Input};
@@ -65,10 +68,11 @@ const STATS_INTERVAL: Duration = Duration::from_secs(1);
 #[derive(Parser)]
 #[command(about = "Stand-in for the keyboard: decode streams and show them with key labels")]
 struct Cli {
-    #[arg(long, default_value = platform::DEFAULT_LISTEN)]
+    /// Where to listen for the Link over TCP
+    #[arg(long, default_value = platform::DEFAULT_LISTEN, conflicts_with = "usb_function")]
     listen: SocketAddr,
     /// A FunctionFS mount for the receiver's own USB function, which carries the Link from the PC
-    /// to the listener above (the keyboard only)
+    /// instead of TCP (the keyboard only)
     #[arg(long)]
     usb_function: Option<PathBuf>,
     /// A .ttf or .otf to draw labels and widgets with, instead of the built-in Noto Sans JP Bold
@@ -161,7 +165,7 @@ fn run() -> Result<()> {
         })?;
     }
     let folders = Folders { packages: cli.packages.clone() };
-    let upstream = Arc::new(Upstream::default());
+    let upstream = Upstream::start().context("starting to send to the host")?;
     let blocked = Arc::new(BlockedPackages::open(&cli.state, Arc::clone(&upstream)));
     let config = widgets::Config {
         packages: cli.packages.clone(),
@@ -171,16 +175,19 @@ fn run() -> Result<()> {
         blocked: Arc::clone(&blocked),
     };
     let widgets = widgets::start(config, Arc::clone(&changes), Arc::clone(&upstream))?;
-    let listener = TcpListener::bind(cli.listen).with_context(|| format!("listening on {}", cli.listen))?;
-    println!("Waiting for streams on {}", cli.listen);
-    if let Some(function) = &cli.usb_function {
-        platform::start_usb_link(function, cli.listen)?;
-    }
+    let listener: Box<dyn Listener> = match &cli.usb_function {
+        Some(function) => Box::new(platform::start_usb_link(function)?),
+        None => {
+            let listener = TcpListener::bind(cli.listen).with_context(|| format!("listening on {}", cli.listen))?;
+            println!("Waiting for the host on {}", cli.listen);
+            Box::new(listener)
+        }
+    };
 
     let mailbox = Arc::new(Mailbox::new(compositor.doorbell()));
     let director = Director::start(cli.packages, cli.state, Arc::clone(&blocked), gpu_driver, compositor.registrar(), Arc::clone(&mailbox), Arc::clone(&upstream))?;
     let producer = Arc::clone(&mailbox);
-    thread::Builder::new().name("receive".into()).spawn(move || accept_loop(listener, &producer, &director, &widgets, &folders, &upstream, &blocked))?;
+    thread::Builder::new().name("receive".into()).spawn(move || accept_loop(&*listener, &producer, &director, &widgets, &folders, &upstream, &blocked))?;
     compose_loop(&mailbox, &changes, compositor)
 }
 
@@ -204,7 +211,7 @@ fn keymap(path: Option<&std::path::Path>, variant: Variant) -> Keymap {
 
 /// The receiver is a server: one sender at a time, and a broken connection is reported, not fatal.
 fn accept_loop(
-    listener: TcpListener,
+    listener: &dyn Listener,
     mailbox: &Mailbox,
     director: &SharedDirector,
     widgets: &Sender<Input>,
@@ -217,22 +224,25 @@ fn accept_loop(
         platform::exit_now(1);
     }
     let mut digests = put::Digests::default();
-    for connection in listener.incoming() {
+    loop {
         let mut state = SessionState::Idle;
-        let result = connection.context("accepting connection").and_then(|socket| {
-            upstream.connected(socket.try_clone()?);
+        let result = listener.accept().and_then(|(session, from)| {
+            println!("Sender connected from {from}");
+            upstream.connected(Arc::clone(&session));
             let (pieces, arriving) = mpsc::sync_channel(QUEUED_PIECES);
-            thread::scope(|scope| {
+            let served = thread::scope(|scope| {
                 thread::Builder::new()
                     .name("files".into())
                     .spawn_scoped(scope, || put::write_files(folders, arriving, upstream, widgets, director))?;
                 let inventory = Message::Inventory { packages: digests.inventory(folders)? };
                 upstream.send(&inventory).context("telling the host what's installed")?;
                 upstream.send(&blocked.message()).context("telling the host what's blocked")?;
-                let served = serve(socket, mailbox, director, widgets, &pieces, upstream, folders, blocked, &mut state);
+                let served = serve(&*session, mailbox, director, widgets, &pieces, upstream, folders, blocked, &mut state);
                 drop(pieces);
                 served
-            })
+            });
+            session.close();
+            served
         });
         upstream.disconnected();
         match result {
@@ -276,7 +286,7 @@ struct Playback {
 }
 
 fn serve(
-    mut socket: TcpStream,
+    session: &dyn Connection,
     mailbox: &Mailbox,
     director: &SharedDirector,
     widgets: &Sender<Input>,
@@ -286,11 +296,9 @@ fn serve(
     blocked: &BlockedPackages,
     state: &mut SessionState,
 ) -> Result<()> {
-    socket.set_nodelay(true)?;
-    println!("Sender connected from {}", socket.peer_addr()?);
     let mut playback: Option<Playback> = None;
 
-    while let Some(message) = Message::read_from(&mut socket)? {
+    while let Some(message) = Message::read_from(&mut Reading(session))? {
         let received_us = unix_micros();
         let (next, action) = step(*state, &message)?;
         *state = next;
