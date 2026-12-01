@@ -4,6 +4,7 @@ import type { GlassdeckOffer, UpdateChange, UpdateProgress, UpdateStage } from "
 const CHANGE: UpdateChange = { from: "9bae0a09583e728d", to: "b1c7ccbf88df79ac", versions_change: false, apply_again: false, can_go_back: true };
 const NEW_BUILD = "b1c7ccbf88df79ac (cf82ed0)";
 const REMINDER = "Keep the keyboard plugged in and the app open";
+const NOT_CONFIRMED = "Update not confirmed. Check the keyboard.";
 const OLDER_APP = "If you go back later, the app may not work with the keyboard until you update it again.";
 
 const software = (page: Page) => page.getByRole("region", { name: "Software", exact: true });
@@ -50,21 +51,23 @@ test("an update with nothing to accept takes one click, and shows each step", as
     await expect(highlighted(page)).toHaveCount(0);
   };
   await reminds();
-  await expect(software(page).getByText("Check the keyboard")).toBeVisible();
+  await expect(heading(page, "Checking…")).toBeVisible();
   await expect(software(page).getByRole("button")).toHaveCount(0);
   await expect(page.getByRole("img", { name: "Update available" })).toHaveCount(0);
 
   await stage(page, "uploading");
   await send(page, { state: "sent", text: "uploading: 4.3 / 9.3 MiB" });
   await expect(software(page).getByText("4.3 / 9.3 MiB")).toBeVisible();
-  await expect(software(page).getByRole("progressbar", { name: "Upload" })).toHaveAttribute("aria-valuenow", "46");
+  await expect(heading(page, "Uploading…")).toBeVisible();
+  await expect(software(page).getByRole("progressbar", { name: "Uploading…" })).toHaveAttribute("aria-valuenow", "46");
   await reminds();
   await stage(page, "starting");
-  await expect(software(page).getByText("Start the new version")).toBeVisible();
+  await expect(heading(page, "Installing…")).toBeVisible();
   await expect(software(page).getByRole("progressbar")).toHaveCount(0);
   await reminds();
   await stage(page, "staying_up");
-  await expect(software(page).getByText("This takes a minute")).toBeVisible();
+  await expect(heading(page, "Verifying…")).toBeVisible();
+  await expect(heading(page, "About a minute")).toBeVisible();
   await reminds();
   await expect(details(page).getByText(NEW_BUILD)).toHaveCount(0);
   await page.evaluate(() => window.glassdeckMock!.setBuild({ id: "b1c7ccbf88df79ac", commit: "cf82ed0957de" }));
@@ -131,6 +134,8 @@ test("an update that doesn't start says nothing changed, and only tries the same
   await page.evaluate(() => window.glassdeckMock!.refuseUpdate({ kind: "in_use" }));
   await button(page, "Update").click();
   await expect(status(page)).toHaveText("The update didn't start. Nothing changed.");
+  await expect(heading(page, "Couldn't check the keyboard")).toBeVisible();
+  await expect(heading(page, "Checking…")).toHaveCount(0);
   await expect(software(page).getByText("Another Glassdeck command is using the keyboard")).toBeVisible();
   await button(page, "Try again").click();
   await expect(status(page)).toHaveText(REMINDER);
@@ -149,15 +154,18 @@ test("an update that can't be confirmed is checked again, not installed again", 
   await button(page, "Update").click();
   await stage(page, "uploading");
   await send(page, { state: "failed", stage: "uploading", nothing_changed: false, reason: "cut off" }, { state: "unfinished" });
-  await expect(status(page)).toHaveText("The update couldn't be confirmed. Check the keyboard's screen.");
-  await expect(software(page).getByText("The upload didn't finish")).toBeVisible();
+  await expect(status(page)).toHaveText(NOT_CONFIRMED);
+  await expect(heading(page, "Upload failed")).toBeVisible();
+  await expect(heading(page, "Uploading…")).toHaveCount(0);
   await expect(software(page).getByText("Nothing changed")).toHaveCount(0);
   await expect(software(page).getByRole("button")).toHaveText(["Check again"]);
   await button(page, "Check again").click();
   expect(await asked(page)).toEqual([CHANGE, "check again"]);
-  await expect(software(page).getByText("Start the new version")).toBeVisible();
+  await expect(heading(page, "Installing…")).toBeVisible();
   await send(page, { state: "failed", stage: "staying_up", nothing_changed: false, reason: "it stopped" });
-  await expect(software(page).getByText("The new version hasn't stayed up")).toBeVisible();
+  await expect(heading(page, "Couldn't verify the update")).toBeVisible();
+  await expect(heading(page, "Verifying…")).toHaveCount(0);
+  await expect(heading(page, "About a minute")).toHaveCount(0);
 
   await look(page, { state: "up_to_date" });
   await expect(status(page)).toHaveText("Up to date");
@@ -165,9 +173,16 @@ test("an update that can't be confirmed is checked again, not installed again", 
 
 test("an update the app was closed during can be checked when it's opened again", async ({ page }) => {
   await open(page, { state: "unfinished" });
-  await expect(status(page)).toHaveText("The update couldn't be confirmed. Check the keyboard's screen.");
+  await expect(status(page)).toHaveText(NOT_CONFIRMED);
+  await expect(heading(page, "Couldn't confirm the install")).toBeVisible();
+  await expect(heading(page, "Installing…")).toHaveCount(0);
+  await page.evaluate(() => window.glassdeckMock!.refuseUpdate({ kind: "in_use" }));
   await button(page, "Check again").click();
-  expect(await asked(page)).toEqual(["check again"]);
+  await expect(heading(page, "Couldn't confirm the install")).toBeVisible();
+  await expect(software(page).getByText("Another Glassdeck command is using the keyboard")).toBeVisible();
+  await button(page, "Check again").click();
+  await expect(heading(page, "Installing…")).toBeVisible();
+  expect(await asked(page)).toEqual(["check again", "check again"]);
 });
 
 test("the page says what else has to happen", async ({ page }) => {

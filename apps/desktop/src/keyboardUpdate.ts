@@ -9,15 +9,15 @@ export type UpdateRun =
   /** Stopped before anything changed. */
   | { state: "not_started"; reason: string }
   /** It may still be installed. */
-  | { state: "unconfirmed"; stage: UpdateStage; detail: string };
+  | { state: "unconfirmed"; stage: UpdateStage; reason: string | null };
 
 const REMINDER = "Keep the keyboard plugged in and the app open";
 
 const STAGES: Record<UpdateStage, { title: string; detail: string | null; failed: string }> = {
-  checking: { title: "Check the keyboard", detail: "Checking", failed: "The keyboard couldn't be checked" },
-  uploading: { title: "Upload", detail: null, failed: "The upload didn't finish" },
-  starting: { title: "Start the new version", detail: null, failed: "The new version hasn't started" },
-  staying_up: { title: "Check that it stays up", detail: "This takes a minute", failed: "The new version hasn't stayed up" },
+  checking: { title: "Checking…", detail: null, failed: "Couldn't check the keyboard" },
+  uploading: { title: "Uploading…", detail: null, failed: "Upload failed" },
+  starting: { title: "Installing…", detail: null, failed: "Couldn't confirm the install" },
+  staying_up: { title: "Verifying…", detail: "About a minute", failed: "Couldn't verify the update" },
 };
 
 export function nextUpdate(run: UpdateRun, progress: UpdateProgress): UpdateRun {
@@ -31,7 +31,7 @@ export function nextUpdate(run: UpdateRun, progress: UpdateProgress): UpdateRun 
     case "failed":
       return progress.nothing_changed
         ? { state: "not_started", reason: progress.reason }
-        : { state: "unconfirmed", stage: progress.stage, detail: STAGES[progress.stage].failed };
+        : { state: "unconfirmed", stage: progress.stage, reason: null };
   }
 }
 
@@ -51,12 +51,12 @@ export function describeBuild({ id, commit }: GlassdeckBuild): string {
   return `${id} (${commit.replace(/^([0-9a-f]{7})[0-9a-f]+/, "$1")})`;
 }
 
-function unconfirmed(stage: UpdateStage, detail: string): SoftwareView {
+function unconfirmed(stage: UpdateStage, reason: string | null): SoftwareView {
   return {
     name: "Glassdeck",
-    status: "The update couldn't be confirmed. Check the keyboard's screen.",
+    status: "Update not confirmed. Check the keyboard.",
     problem: true,
-    step: { title: STAGES[stage].title, detail, state: "failed" },
+    step: { title: STAGES[stage].failed, detail: reason, state: "failed" },
     action: { kind: "check_again" },
   };
 }
@@ -66,7 +66,7 @@ function offered(offer: GlassdeckOffer | null): SoftwareView {
     case undefined:
       return plain("The keyboard's computer isn't answering");
     case "unfinished":
-      return unconfirmed("starting", STAGES.starting.failed);
+      return unconfirmed("starting", null);
     case "up_to_date":
       return plain("Up to date");
     case "replug":
@@ -95,12 +95,12 @@ export function softwareView(offer: GlassdeckOffer | null, run: UpdateRun): Soft
         name: "Glassdeck",
         status: "The update didn't start. Nothing changed.",
         problem: true,
-        step: { title: STAGES.checking.title, detail: run.reason, state: "failed" },
+        step: { title: STAGES.checking.failed, detail: run.reason, state: "failed" },
         action: { kind: "try_again" },
       };
     case "unconfirmed":
       // Once it's confirmed after all, the keyboard's own state is what matters.
-      return offer === null || offer.state === "unfinished" ? unconfirmed(run.stage, run.detail) : offered(offer);
+      return offer === null || offer.state === "unfinished" ? unconfirmed(run.stage, run.reason) : offered(offer);
     case "idle":
       return offered(offer);
   }
@@ -138,7 +138,7 @@ export async function startUpdate(change: UpdateChange) {
 }
 
 export async function checkAgain() {
-  await start("starting", commands.checkUpdateAgain(), (detail) => ({ state: "unconfirmed", stage: "starting", detail }));
+  await start("starting", commands.checkUpdateAgain(), (reason) => ({ state: "unconfirmed", stage: "starting", reason }));
 }
 
 /** Starts the update the user accepted again, unless what's offered has changed. Then they're shown that instead. */
