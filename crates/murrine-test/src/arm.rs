@@ -5,7 +5,8 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, ensure};
-use glassdeck_gpu::gpu::{BufferFormat, Gpu};
+use glassdeck_gpu::gpu::{BufferFormat, Gpu, Target};
+use glassdeck_proto::compositor::BufferLayout;
 use glassdeck_gpu::program::{CanvasProgram, input_words};
 use glow::HasContext;
 
@@ -42,22 +43,59 @@ const LAYOUTS: [(u64, &str); 4] = [
 const SIZE: (u32, u32) = (1920, 1080);
 
 /// Whether ARM's driver can draw into each compressed layout the video layer takes, which a canvas
-/// would need to go on it. Only prints: it's a question, not a check that fails.
+/// would need to go on it: allocated by its libgbm, or by us and imported. Only prints: it's a
+/// question, not a check that fails.
 fn afbc(gpu: &Gpu) {
+    let heap = crate::checks::heap();
     for (format, name) in [(BufferFormat::Xrgb8888, "XR24"), (BufferFormat::Argb8888, "AR24")] {
+        let importable = gpu.importable_layouts(format);
+        match &importable {
+            Ok(layouts) => {
+                let listed: Vec<String> = layouts.iter().map(|(modifier, only)| format!("{modifier:#x}{}", if *only { " (read only)" } else { "" })).collect();
+                println!("ARM's EGL imports {name} as: {}", listed.join(" "));
+            }
+            Err(e) => println!("ARM's EGL imports {name} as: unknown: {e:#}"),
+        }
         for (modifier, layout) in LAYOUTS {
-            match afbc_layout(gpu, format, modifier) {
-                Ok(()) => println!("AFBC with ARM's driver, {name} {layout}: YES, drawn, read back right, and the display takes it"),
-                Err(e) => println!("AFBC with ARM's driver, {name} {layout}: no: {e:#}"),
+            let allocated = gpu.target_with_modifiers(SIZE.0, SIZE.1, format, &[modifier]).and_then(|target| draw_and_hand_over(gpu, &target, modifier));
+            match allocated {
+                Ok(()) => println!("AFBC from libgbm, {name} {layout}: YES, drawn, read back right, and the display takes it"),
+                Err(e) => println!("AFBC from libgbm, {name} {layout}: no: {e:#}"),
+            }
+            let drawable = importable.as_ref().is_ok_and(|layouts| layouts.iter().any(|&(listed, only)| listed == modifier && !only));
+            if !drawable {
+                println!("AFBC in our own buffer, {name} {layout}: not tried, as ARM's EGL can't draw into it");
+                continue;
+            }
+            let ours = heap.as_ref().map_err(|e| anyhow!("{e:#}")).and_then(|heap| ours(gpu, heap, format, modifier)).and_then(|target| draw_and_hand_over(gpu, &target, modifier));
+            match ours {
+                Ok(()) => println!("AFBC in our own buffer, {name} {layout}: YES, drawn, read back right, and the display takes it"),
+                Err(e) => println!("AFBC in our own buffer, {name} {layout}: no: {e:#}"),
             }
         }
     }
 }
 
+/// A buffer of our own, big enough for the layout with every tile uncompressed, imported into ARM's driver.
+fn ours(gpu: &Gpu, heap: &std::os::fd::OwnedFd, format: BufferFormat, modifier: u64) -> Result<Target> {
+    let tiles = (SIZE.0.div_ceil(16) * SIZE.1.div_ceil(16)) as usize;
+    let header = (tiles * 16).next_multiple_of(4096);
+    let len = (header + tiles * 16 * 16 * 4 + 65536).next_multiple_of(4096);
+    let buffer = crate::imported::Buffer::new(heap, len)?;
+    let fourcc = match format {
+        BufferFormat::Xrgb8888 => u32::from_le_bytes(*b"XR24"),
+        BufferFormat::Argb8888 => u32::from_le_bytes(*b"AR24"),
+    };
+    let layout = BufferLayout { width: SIZE.0, height: SIZE.1, fourcc, stride: SIZE.0 * 4, offset: 0, modifier };
+    let dma_buf = buffer.fd.try_clone().context("sharing our buffer")?;
+    // Its mapping stays for the life of this run, like libgbm's buffers.
+    std::mem::forget(buffer);
+    gpu.import(dma_buf, layout)
+}
+
 /// Left half green, right half red, read back through GL, then handed to the display driver.
-fn afbc_layout(gpu: &Gpu, format: BufferFormat, modifier: u64) -> Result<()> {
-    let target = gpu.target_with_modifiers(SIZE.0, SIZE.1, format, &[modifier])?;
-    ensure!(target.layout.modifier == modifier, "the allocator picked {:#x} instead", target.layout.modifier);
+fn draw_and_hand_over(gpu: &Gpu, target: &Target, modifier: u64) -> Result<()> {
+    ensure!(target.layout.modifier == modifier, "it's laid out as {:#x} instead", target.layout.modifier);
     let gl = &gpu.gl;
     // SAFETY: the context is current, and the framebuffer is live and this size.
     unsafe {
@@ -82,7 +120,7 @@ fn afbc_layout(gpu: &Gpu, format: BufferFormat, modifier: u64) -> Result<()> {
     for y in [0, SIZE.1 / 2, SIZE.1 - 1] {
         ensure!(at(10, y) == [0, 255, 0] && at(SIZE.0 - 10, y) == [255, 0, 0], "read back {:?} and {:?} at row {y}", at(10, y), at(SIZE.0 - 10, y));
     }
-    gpu.display_wraps(&target)
+    gpu.display_wraps(target)
 }
 
 /// Every frame's picture, in order.

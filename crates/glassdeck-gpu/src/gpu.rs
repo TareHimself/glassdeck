@@ -59,6 +59,9 @@ struct Gbm {
     bo_create_with_modifiers: Option<BoCreateWithModifiers>,
 }
 
+type QueryDmaBufModifiers =
+    unsafe extern "C" fn(display: *mut c_void, format: i32, max: i32, modifiers: *mut u64, external_only: *mut u32, count: *mut i32) -> u32;
+
 type BoCreateWithModifiers = unsafe extern "C" fn(device: *mut c_void, width: u32, height: u32, format: u32, modifiers: *const u64, count: u32) -> *mut c_void;
 
 impl Gbm {
@@ -233,6 +236,25 @@ impl Gpu {
         let bo = unsafe { create(self.device, width, height, format.fourcc(), modifiers.as_ptr(), count) };
         ensure!(!bo.is_null(), "libgbm won't allocate a {width}x{height} buffer in any of these layouts");
         self.wrap(bo, width, height)
+    }
+
+    /// The layouts EGL imports `format` in, each with whether it can only be read (not drawn into).
+    pub fn importable_layouts(&self, format: BufferFormat) -> Result<Vec<(u64, bool)>> {
+        let query = self.egl.get_proc_address("eglQueryDmaBufModifiersEXT").context("EGL can't list layouts: no eglQueryDmaBufModifiersEXT")?;
+        // SAFETY: the pointer is that EGL_EXT_image_dma_buf_import_modifiers entry point.
+        let query = unsafe { std::mem::transmute::<extern "system" fn(), QueryDmaBufModifiers>(query) };
+        let (display, fourcc) = (self.display.as_ptr(), format.fourcc() as i32);
+        let mut count = 0;
+        // SAFETY: with no room given, it only counts.
+        ensure!(unsafe { query(display, fourcc, 0, std::ptr::null_mut(), std::ptr::null_mut(), &mut count) } != 0, "EGL won't list its layouts");
+        let room = usize::try_from(count).context("EGL counted a negative number of layouts")?;
+        let (mut modifiers, mut external_only) = (vec![0u64; room], vec![0u32; room]);
+        // SAFETY: both lists have room for `count`.
+        ensure!(
+            unsafe { query(display, fourcc, count, modifiers.as_mut_ptr(), external_only.as_mut_ptr(), &mut count) } != 0,
+            "EGL won't list its layouts"
+        );
+        Ok(modifiers.into_iter().zip(external_only).take(usize::try_from(count).unwrap_or(0)).map(|(modifier, only)| (modifier, only != 0)).collect())
     }
 
     /// Whether the display driver takes `target` as a framebuffer, as it is laid out. It's taken and
