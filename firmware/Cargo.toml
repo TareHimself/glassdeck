@@ -13,6 +13,9 @@ path = "src/main.rs"
 test = false
 bench = false
 
+[features]
+crash-drill = []
+
 [dependencies]
 glassdeck-scanner-dsp = { path = "../crates/glassdeck-scanner-dsp" }
 glassdeck-scanner-proto = { path = "../crates/glassdeck-scanner-proto" }

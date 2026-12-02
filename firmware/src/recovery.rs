@@ -49,6 +49,12 @@ pub fn check_boot() {
     set_crashes(count);
 }
 
+/// Crashes at every start, to check that the third start in a row enters the boot ROM.
+#[cfg(feature = "crash-drill")]
+pub fn crash_drill() {
+    panic!("crash drill");
+}
+
 pub fn mark_healthy() {
     set_crashes(0);
 }

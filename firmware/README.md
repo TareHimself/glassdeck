@@ -69,6 +69,10 @@ glassdeck scanner restore --backup D:\keyboard-backups\stock
 
 This puts the backup's firmware back. It checks the keyboard's calibration matches the backup first, rewrites only the 4 KiB sectors that differ, reads each one back, then reboots. It works from the running firmware or from the boot ROM, for example after a crash loop. The settings partition is left alone unless you add `--settings`, which also puts back the backup's keymap, profiles and rest references.
 
+### Crash drill
+
+`sh firmware/build.sh --features crash-drill` builds an image that crashes at every start. Flashed, it should end in the boot ROM (the RPI-RP2 drive) by its third start, without anyone pressing a button. Then run `restore`. The drill build overwrites `glassdeck-scanner.uf2`, so build again without the feature before flashing the real firmware.
+
 ### If the calibration is lost
 
 ```powershell

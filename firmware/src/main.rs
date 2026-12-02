@@ -201,6 +201,8 @@ fn reset_computer(link: &mut link::Link, bridge_ack_expires_us: &mut u64) {
 #[cortex_m_rt::entry]
 fn main() -> ! {
     recovery::check_boot();
+    #[cfg(feature = "crash-drill")]
+    recovery::crash_drill();
     let mut pac = pac::Peripherals::take().expect("taken once");
     let mut watchdog = Watchdog::new(pac.WATCHDOG);
     let clocks = clocks::init_clocks_and_plls(
