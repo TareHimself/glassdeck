@@ -22,6 +22,7 @@ use crate::local::LocalBackground;
 use crate::mailbox::{FeedId, Mailboxes};
 use crate::platform::{FallbackCanvas, Registrar};
 use crate::screen::{BackgroundName, Effect, Event, Screen, Selection, step};
+use crate::switching::ScreenNews;
 use crate::upstream::Upstream;
 
 /// The keyboard's own record of the chosen background, in its state folder
@@ -99,7 +100,7 @@ pub struct Director {
 }
 
 impl Director {
-    /// `on_screen` hears each feed whose picture took over the screen.
+    /// `on_screen` hears each feed's first picture, and when it took over the screen.
     pub fn start(
         packages: PathBuf,
         state: PathBuf,
@@ -108,7 +109,7 @@ impl Director {
         registrar: Registrar,
         mailboxes: Arc<Mailboxes>,
         upstream: Arc<Upstream>,
-        on_screen: Receiver<FeedId>,
+        on_screen: Receiver<ScreenNews>,
     ) -> Result<SharedDirector> {
         fs::create_dir_all(&packages).with_context(|| format!("creating the packages folder {}", packages.display()))?;
         fs::create_dir_all(&state).with_context(|| format!("creating the state folder {}", state.display()))?;
@@ -145,8 +146,8 @@ impl Director {
         })?;
         let watched = Arc::clone(&director);
         thread::Builder::new().name("screen watch".into()).spawn(move || {
-            for feed in on_screen {
-                lock(&watched).on_screen(feed);
+            for news in on_screen {
+                lock(&watched).on_screen(news);
             }
         })?;
         Ok(director)
@@ -235,9 +236,18 @@ impl Director {
         Ok(())
     }
 
-    /// A feed's picture took over the screen. If it's the one coming, it's what's shown now; any
-    /// other is a stream's, which replaces whatever was shown.
-    fn on_screen(&mut self, feed: FeedId) {
+    /// A feed's first picture went up, or it took over the screen. If it's the one coming, it's what's
+    /// shown now; any other is a stream's, which replaces whatever was shown.
+    fn on_screen(&mut self, news: ScreenNews) {
+        let feed = match news {
+            ScreenNews::FirstPicture(feed) => {
+                if let Some(incoming) = self.incoming.as_ref().filter(|incoming| incoming.feed == feed) {
+                    println!("First picture: {}, {} ms after it started", incoming.describe(), incoming.started.elapsed().as_millis());
+                }
+                return;
+            }
+            ScreenNews::Owner(feed) => feed,
+        };
         if self.shown.as_ref().is_some_and(|shown| shown.feed == feed) {
             return;
         }

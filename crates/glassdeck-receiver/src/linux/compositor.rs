@@ -714,7 +714,11 @@ impl Compositor {
             (Some(Picture::Shared(old)), Picture::Shared(new)) => {
                 let mut request = self.canvases.show(new.buffer.fb, self.crtc, whole(new.buffer.size), new.buffer.size, self.size, None);
                 self.add_held_canvas(&mut request, old);
-                self.card.atomic_commit(AtomicCommitFlags::TEST_ONLY, request).is_ok()
+                let tested = self.card.atomic_commit(AtomicCommitFlags::TEST_ONLY, request);
+                if let Err(e) = &tested {
+                    println!("Switch: the video layer won't take a canvas ({e}), so canvases cut");
+                }
+                tested.is_ok()
             }
             _ => false,
         };

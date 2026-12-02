@@ -62,7 +62,7 @@ use gpu_driver::GpuDriver;
 use glassdeck_layout::{PANEL_HEIGHT, PANEL_WIDTH, Variant};
 use glassdeck_layout::keymap::Keymap;
 use indicator::{Busy, Indicator, UploadProgress};
-use mailbox::{FeedId, Mailbox, Mailboxes, ShownFrame, Taken, Timing};
+use mailbox::{Mailbox, Mailboxes, ShownFrame, Taken, Timing};
 use overlay::{Labels, Overlay};
 use platform::{Compositor, Decoder};
 use playout::{PlayoutClock, steady_micros, wait_until};
@@ -71,7 +71,7 @@ use put::{Folders, QUEUED_PIECES};
 use screen::Event;
 use sessions::Listener;
 use stats::{FrameTimes, LatencyStats};
-use switching::Switching;
+use switching::{ScreenNews, Switching};
 use upstream::Upstream;
 use widgets::{Change, Changes, Input};
 
@@ -414,15 +414,15 @@ pub(crate) fn report(result: Result<()>) {
 }
 
 /// Tells the director which feed now owns the screen. It's gone only at shutdown, when nobody needs to hear.
-fn report_replaced(effects: &[switching::Effect], on_screen: &Sender<FeedId>) {
+fn report_replaced(effects: &[switching::Effect], on_screen: &Sender<ScreenNews>) {
     for effect in effects {
         if let switching::Effect::Replaced(feed) = effect {
-            let _ = on_screen.send(*feed);
+            let _ = on_screen.send(ScreenNews::Owner(*feed));
         }
     }
 }
 
-fn compose_loop(mailboxes: &Mailboxes, changes: &Changes, uploads: &UploadProgress, on_screen: &Sender<FeedId>, mut compositor: Compositor) -> Result<()> {
+fn compose_loop(mailboxes: &Mailboxes, changes: &Changes, uploads: &UploadProgress, on_screen: &Sender<ScreenNews>, mut compositor: Compositor) -> Result<()> {
     let mut stats = LatencyStats::default();
     let mut stats_since = Instant::now();
     let mut in_flight: HashMap<u64, Timing> = HashMap::new();
@@ -456,6 +456,7 @@ fn compose_loop(mailboxes: &Mailboxes, changes: &Changes, uploads: &UploadProgre
             let Some(take_over) = take_over else { continue };
             in_flight.insert(next_token, timing);
             if take_over {
+                let _ = on_screen.send(ScreenNews::FirstPicture(feed));
                 compositor.switch_to(picture, next_token)?;
             } else {
                 compositor.submit(picture, next_token)?;

@@ -40,6 +40,15 @@ pub enum Effect {
     Replaced(FeedId),
 }
 
+/// What the director hears from the screen
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenNews {
+    /// The feed's first picture went up
+    FirstPicture(FeedId),
+    /// The feed owns the screen now, so whatever it replaced can stop
+    Owner(FeedId),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FadedWithoutFade;
 
