@@ -1,0 +1,7 @@
+Package: display-test-on-screen
+Version: 0.1.0
+Architecture: aarch64
+Maintainer: Glassdeck
+Description: Asks the receiver to show test clips on the layer that turns compressed video, for about 10 seconds, and write a report to /home/root/display-test-on-screen.txt
+Section: utils
+Priority: optional

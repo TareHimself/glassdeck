@@ -1,31 +1,20 @@
 //! Saves what's on the key layer as a PNG, when the glassdeck-screenshot package asks for it.
 
-use std::fs;
-use std::io::ErrorKind;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use resvg::tiny_skia::Pixmap;
+
+use crate::request;
 
 /// The package makes this. A reboot clears /run.
 pub const REQUEST: &str = "/run/glassdeck-screenshot";
 /// Where `glassdeck keyboard screenshot` looks for it
 pub const PICTURE: &str = "/home/root/glassdeck-screenshot.png";
 
-/// Whether a screenshot was asked for. This deletes the request, so it's only answered once.
-pub fn take_request(request: &Path) -> Result<bool> {
-    match fs::remove_file(request) {
-        Ok(()) => Ok(true),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e).with_context(|| format!("deleting {}", request.display())),
-    }
-}
-
-/// Saves premultiplied ARGB pixels. It's written under another name first, so `picture` is always whole.
+/// Saves premultiplied ARGB pixels.
 pub fn save(size: (u32, u32), pixels: &[u32], picture: &Path) -> Result<()> {
-    let staging = picture.with_extension("png.tmp");
-    fs::write(&staging, png(size, pixels)?).with_context(|| format!("writing {}", staging.display()))?;
-    fs::rename(&staging, picture).with_context(|| format!("moving {} into place", picture.display()))
+    request::write_whole(picture, &png(size, pixels)?)
 }
 
 fn png((width, height): (u32, u32), pixels: &[u32]) -> Result<Vec<u8>> {
@@ -42,6 +31,8 @@ fn png((width, height): (u32, u32), pixels: &[u32]) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
 
+    use std::fs;
+
     #[test]
     fn a_screenshot_is_saved_whole_with_the_right_colours() {
         let folder = std::env::temp_dir().join(format!("glassdeck-screenshot-{}", std::process::id()));
@@ -54,14 +45,5 @@ mod tests {
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         assert!(save((2, 2), &[0], &picture).is_err());
         fs::remove_dir_all(&folder).unwrap();
-    }
-
-    #[test]
-    fn a_request_is_only_answered_once() {
-        let request = std::env::temp_dir().join(format!("glassdeck-screenshot-request-{}", std::process::id()));
-        assert!(!take_request(&request).unwrap());
-        fs::write(&request, "").unwrap();
-        assert!(take_request(&request).unwrap());
-        assert!(!take_request(&request).unwrap());
     }
 }

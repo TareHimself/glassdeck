@@ -1,0 +1,25 @@
+#!/bin/sh
+# Asks the receiver to run the on-screen test. It looks for the request every second, deletes it, shows
+# the clips and writes the report. If it can't be asked, this writes the report instead, so nobody waits
+# for one. Always exits 0 so opkg never records a failed install.
+REQUEST=/run/glassdeck-display-test-on-screen
+RECEIVER=/usr/lib/glassdeck/glassdeck-receiver
+REPORT=/home/root/display-test-on-screen.txt
+
+not_run() {
+    {
+        echo "===== display-test on screen, $(date)"
+        echo "not run: $1"
+        echo "===== end of report, $(date)"
+    } > "$REPORT.tmp" && mv "$REPORT.tmp" "$REPORT"
+}
+
+# One that can't answer would leave the request there for a later one to find.
+if ! grep -q "$REQUEST" "$RECEIVER" 2>/dev/null; then
+    not_run "the installed receiver doesn't have the test"
+elif ! pidof glassdeck-receiver >/dev/null 2>&1; then
+    not_run "the receiver isn't running"
+elif ! : > "$REQUEST"; then
+    not_run "couldn't ask the receiver"
+fi
+exit 0

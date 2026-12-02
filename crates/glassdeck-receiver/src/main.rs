@@ -5,10 +5,16 @@ mod gpu_driver;
 mod local;
 mod mailbox;
 mod mp4;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod on_screen_test;
 mod overlay;
 mod playout;
 mod presentation;
 mod put;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod request;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod scanout;
@@ -425,6 +431,7 @@ fn compose_loop(mailbox: &Mailbox, changes: &Changes, mut compositor: Compositor
 
         if stats_since.elapsed() >= STATS_INTERVAL {
             compositor.answer_screenshot();
+            compositor.answer_on_screen_test();
             if let Some(summary) = stats.summary(stats_since.elapsed().as_secs_f64()) {
                 println!("recv: {summary}");
                 compositor.set_status(&summary);

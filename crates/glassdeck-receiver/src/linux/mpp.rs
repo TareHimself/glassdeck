@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail, ensure};
 use glassdeck_proto::{Codec, Mode, StreamInfo};
 
 use super::rga::{Layout, Turned, Turner};
+use crate::on_screen_test::FrameLayout;
 
 /// A live access unit yields exactly one picture; this bounds how long we wait for the hardware.
 const LIVE_PICTURE_WAIT_MS: i64 = 50;
@@ -36,12 +37,14 @@ struct RawFrame {
     pts: i64,
     format: u32,
     is_nv12: u32,
+    is_afbc_420: u32,
     color_range: u32,
     colorspace: u32,
+    offset_y: i64,
 }
 
 unsafe extern "C" {
-    fn gd_mpp_open(hevc: i32, immediate_out: i32, out: *mut *mut RawDecoder) -> i32;
+    fn gd_mpp_open(hevc: i32, immediate_out: i32, afbc: i32, out: *mut *mut RawDecoder) -> i32;
     fn gd_mpp_put(dec: *mut RawDecoder, data: *const u8, len: usize, pts: i64) -> i32;
     fn gd_mpp_get(dec: *mut RawDecoder, timeout_ms: i64, out: *mut RawFrame) -> i32;
     fn gd_mpp_frame_release(frame: *mut c_void);
@@ -62,27 +65,56 @@ unsafe impl Send for Decoder {}
 impl Decoder {
     pub fn new(info: &StreamInfo) -> Result<Self> {
         let live = matches!(info.mode, Mode::Live { .. });
+        Self::open(info.codec, live, Output::Nv12)
+    }
+
+    /// For the on-screen test: each frame comes as soon as it's decoded, compressed as AFBC.
+    pub fn compressed(codec: Codec) -> Result<Self> {
+        Self::open(codec, true, Output::Afbc)
+    }
+
+    fn open(codec: Codec, live: bool, output: Output) -> Result<Self> {
         let mut raw = null_mut();
-        let ret = unsafe { gd_mpp_open((info.codec == Codec::Hevc) as i32, live as i32, &mut raw) };
-        ensure!(ret == 0, "MPP refused to open a {:?} decoder (error {ret})", info.codec);
+        let afbc = output == Output::Afbc;
+        let ret = unsafe { gd_mpp_open((codec == Codec::Hevc) as i32, live as i32, afbc as i32, &mut raw) };
+        ensure!(ret == 0, "MPP refused to open a {codec:?} decoder (error {ret})");
         Ok(Self {
             raw: NonNull::new(raw).context("MPP returned no decoder")?,
             first_wait_ms: if live { LIVE_PICTURE_WAIT_MS } else { NO_WAIT_MS },
             dropped: 0,
-            name: format!("Rockchip MPP {:?}", info.codec),
+            name: format!("Rockchip MPP {codec:?}"),
         })
     }
 
     /// Feeds one access unit and returns every picture the decoder has ready, in display order.
     pub fn decode(&mut self, access_unit: &[u8], time_us: u64) -> Result<Vec<Picture>> {
-        let mut pictures = Vec::new();
+        self.frames(access_unit, time_us)?.into_iter().map(Picture::from_decoder).collect()
+    }
+
+    /// As `decode`, for a decoder from `compressed`.
+    pub fn decode_compressed(&mut self, access_unit: &[u8], time_us: u64) -> Result<Vec<Compressed>> {
+        self.frames(access_unit, time_us)?.into_iter().map(Compressed::from_decoder).collect()
+    }
+
+    /// A frame the decoder still has, waiting up to `wait_ms` for one, for a decoder from `compressed`.
+    pub fn next_compressed(&mut self, wait_ms: i64) -> Result<Option<Compressed>> {
+        self.next_frame(wait_ms)?.map(Compressed::from_decoder).transpose()
+    }
+
+    /// How many damaged pictures MPP has dropped
+    pub fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
+    fn frames(&mut self, access_unit: &[u8], time_us: u64) -> Result<Vec<Frame>> {
+        let mut frames = Vec::new();
         loop {
             let ret = unsafe { gd_mpp_put(self.raw.as_ptr(), access_unit.as_ptr(), access_unit.len(), time_us as i64) };
             match ret {
                 PUT_DONE => break,
                 PUT_FULL => {
-                    while let Some(picture) = self.next_picture(NO_WAIT_MS)? {
-                        pictures.push(picture);
+                    while let Some(frame) = self.next_frame(NO_WAIT_MS)? {
+                        frames.push(frame);
                     }
                     thread::sleep(INPUT_FULL_RETRY);
                 }
@@ -90,14 +122,14 @@ impl Decoder {
             }
         }
         let mut wait_ms = self.first_wait_ms;
-        while let Some(picture) = self.next_picture(wait_ms)? {
-            pictures.push(picture);
+        while let Some(frame) = self.next_frame(wait_ms)? {
+            frames.push(frame);
             wait_ms = NO_WAIT_MS;
         }
-        Ok(pictures)
+        Ok(frames)
     }
 
-    fn next_picture(&mut self, wait_ms: i64) -> Result<Option<Picture>> {
+    fn next_frame(&mut self, wait_ms: i64) -> Result<Option<Frame>> {
         loop {
             let mut raw = RawFrame::empty();
             match unsafe { gd_mpp_get(self.raw.as_ptr(), wait_ms, &mut raw) } {
@@ -106,15 +138,7 @@ impl Decoder {
                     self.dropped += 1;
                     eprintln!("warning: MPP dropped a corrupt picture ({} so far)", self.dropped);
                 }
-                FRAME_READY => {
-                    let frame = Frame(raw);
-                    ensure!(
-                        frame.0.is_nv12 != 0,
-                        "decoder produced format {:#x}; only 8-bit uncompressed NV12 is supported so far",
-                        frame.0.format
-                    );
-                    return Ok(Some(Picture::from_decoder(frame)));
-                }
+                FRAME_READY => return Ok(Some(Frame(raw))),
                 error => bail!("MPP decode failed (error {error})"),
             }
         }
@@ -139,10 +163,18 @@ impl RawFrame {
             pts: 0,
             format: 0,
             is_nv12: 0,
+            is_afbc_420: 0,
             color_range: 0,
             colorspace: 0,
+            offset_y: 0,
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Output {
+    Nv12,
+    Afbc,
 }
 
 struct Frame(RawFrame);
@@ -190,14 +222,15 @@ enum Pixels {
 }
 
 impl Picture {
-    fn from_decoder(frame: Frame) -> Self {
+    fn from_decoder(frame: Frame) -> Result<Self> {
         let raw = &frame.0;
-        Self {
+        ensure!(raw.is_nv12 != 0, "decoder produced format {:#x}; only 8-bit uncompressed NV12 is supported so far", raw.format);
+        Ok(Self {
             time_us: raw.pts.max(0) as u64,
             layout: Layout { size: (raw.width, raw.height), strides: (raw.hor_stride, raw.ver_stride) },
             color: color_of(raw.colorspace, raw.color_range),
             pixels: Pixels::Decoded(frame),
-        }
+        })
     }
 
     /// The picture turned 180 degrees by the RGA; MPP gets its buffer back as soon as it's copied.
@@ -224,6 +257,27 @@ impl Picture {
 
     pub fn color(&self) -> Color {
         self.color
+    }
+}
+
+/// A picture compressed as AFBC in MPP's buffer. Only the on-screen test shows these so far.
+pub struct Compressed {
+    pub layout: FrameLayout,
+    pub color: Color,
+    frame: Frame,
+}
+
+impl Compressed {
+    fn from_decoder(frame: Frame) -> Result<Self> {
+        let raw = &frame.0;
+        ensure!(raw.is_afbc_420 != 0, "asked for compressed 8-bit 4:2:0 frames, but the decoder's are {:#x}", raw.format);
+        let layout = FrameLayout::new(raw.width, raw.height, raw.hor_stride, raw.ver_stride, raw.offset_y)?;
+        Ok(Self { layout, color: color_of(raw.colorspace, raw.color_range), frame })
+    }
+
+    pub fn dma_buf(&self) -> BorrowedFd<'_> {
+        // SAFETY: the frame owns this fd until it's released.
+        unsafe { BorrowedFd::borrow_raw(self.frame.0.fd) }
     }
 }
 

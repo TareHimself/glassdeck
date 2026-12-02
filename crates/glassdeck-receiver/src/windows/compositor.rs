@@ -134,6 +134,9 @@ impl Compositor {
     /// Only the keyboard's compositor is asked for them.
     pub fn answer_screenshot(&mut self) {}
 
+    /// Only the keyboard's compositor is asked for it.
+    pub fn answer_on_screen_test(&mut self) {}
+
     pub fn is_open(&self) -> bool {
         self.window.is_open() && !self.window.is_key_down(Key::Escape)
     }

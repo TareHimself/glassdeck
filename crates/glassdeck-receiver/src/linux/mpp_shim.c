@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+#include <dlfcn.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -22,11 +24,21 @@ typedef struct {
     int64_t pts;
     uint32_t format;
     uint32_t is_nv12;
+    uint32_t is_afbc_420;
     uint32_t color_range;
     uint32_t colorspace;
+    /* -1 if the keyboard's MPP can't say */
+    int64_t offset_y;
 } GdFrame;
 
-int gd_mpp_open(int hevc, int immediate_out, GdDecoder **out) {
+/* Looked up when it's needed, so a receiver whose MPP doesn't have it still starts. */
+static int64_t optional(const char *name, MppFrame frame) {
+    RK_U32 (*get)(const MppFrame) = NULL;
+    *(void **)&get = dlsym(RTLD_DEFAULT, name);
+    return get ? (int64_t)get(frame) : -1;
+}
+
+int gd_mpp_open(int hevc, int immediate_out, int afbc, GdDecoder **out) {
     GdDecoder *dec = calloc(1, sizeof(*dec));
     if (!dec) return MPP_ERR_MALLOC;
     MPP_RET ret = mpp_create(&dec->ctx, &dec->mpi);
@@ -38,6 +50,11 @@ int gd_mpp_open(int hevc, int immediate_out, GdDecoder **out) {
     }
     ret = mpp_init(dec->ctx, MPP_CTX_DEC, hevc ? MPP_VIDEO_CodingHEVC : MPP_VIDEO_CodingAVC);
     if (ret != MPP_OK) goto fail;
+    if (afbc) {
+        MppFrameFormat format = MPP_FMT_YUV420SP | MPP_FRAME_FBC_AFBC_V2;
+        ret = dec->mpi->control(dec->ctx, MPP_DEC_SET_OUTPUT_FORMAT, &format);
+        if (ret != MPP_OK) goto fail;
+    }
     *out = dec;
     return MPP_OK;
 fail:
@@ -97,6 +114,9 @@ int gd_mpp_get(GdDecoder *dec, int64_t timeout_ms, GdFrame *out) {
         MppFrameFormat format = mpp_frame_get_fmt(frame);
         out->format = format;
         out->is_nv12 = (format & MPP_FRAME_FMT_MASK) == MPP_FMT_YUV420SP && !MPP_FRAME_FMT_IS_FBC(format);
+        out->is_afbc_420 = (format & MPP_FRAME_FMT_MASK) == MPP_FMT_YUV420SP
+            && (format & MPP_FRAME_FBC_MASK) == MPP_FRAME_FBC_AFBC_V2;
+        out->offset_y = out->is_afbc_420 ? optional("mpp_frame_get_offset_y", frame) : 0;
         out->color_range = mpp_frame_get_color_range(frame);
         out->colorspace = mpp_frame_get_colorspace(frame);
         return GD_FRAME_READY;

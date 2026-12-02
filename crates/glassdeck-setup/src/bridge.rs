@@ -45,6 +45,8 @@ const HOME: &str = "/home/root";
 pub const PROBE_REPORT: &str = "glassdeck-probe.txt";
 pub const MURRINE_TEST_REPORT: &str = "murrine-test.txt";
 pub const DISPLAY_TEST_REPORT: &str = "display-test.txt";
+/// What glassdeck-receiver's `on_screen_test::REPORT` is called
+pub const DISPLAY_TEST_ON_SCREEN_REPORT: &str = "display-test-on-screen.txt";
 /// What glassdeck-receiver's `screenshot::PICTURE` is called
 pub const SCREENSHOT: &str = "glassdeck-screenshot.png";
 const BACKUP_DIR: &str = "/home/root/glassdeck-backup";
@@ -479,6 +481,8 @@ pub enum Report {
     Probe,
     MurrineTest,
     DisplayTest,
+    /// The receiver's, as it shows test clips on screen
+    DisplayTestOnScreen,
     /// The receiver's picture of its widgets and key labels
     Screenshot,
 }
@@ -489,6 +493,7 @@ impl Report {
             Self::Probe => PROBE_REPORT,
             Self::MurrineTest => MURRINE_TEST_REPORT,
             Self::DisplayTest => DISPLAY_TEST_REPORT,
+            Self::DisplayTestOnScreen => DISPLAY_TEST_ON_SCREEN_REPORT,
             Self::Screenshot => SCREENSHOT,
         }
     }
@@ -509,6 +514,12 @@ pub fn report(
     delete_if_present(bridge, HOME, file, &format!("clear the last {file}"))?;
     // The report says whether it was installed.
     let _ = install(bridge, package, notes)?;
+    if report == Report::DisplayTestOnScreen {
+        said(
+            notes,
+            "look at the keyboard: a test picture should show for about 10 seconds, with red top left, green top right, blue bottom left and a pattern bottom right",
+        );
+    }
     // Packages write a report under another name and rename it, so a listed report is whole.
     wait_for(file, REPORT_WAIT, || {
         Ok(list(bridge, HOME)?.contains_key(file).then_some(()))

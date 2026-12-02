@@ -7,7 +7,7 @@ use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use drm::buffer::{Buffer, DrmFourcc, DrmModifier, Handle as BufferHandle, PlanarBuffer};
@@ -36,7 +36,7 @@ use super::mpp::{Color, Encoding, Range};
 use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
 use crate::scanout::{Effect, Event, Scanout, Update, step};
-use crate::screenshot;
+use crate::{on_screen_test, request, screenshot};
 use crate::widgets::Change;
 use crate::widgets::flat::Flat;
 use glassdeck_gpu::widgets::rect::Rect;
@@ -50,6 +50,11 @@ const PLANE_TYPE_PRIMARY: u64 = 1;
 /// Video goes under the labels; the primary plane (labels) is raised above it.
 const VIDEO_ZPOS: u64 = 0;
 const LABELS_ZPOS: u64 = 1;
+/// How long the on-screen test waits for the display's last update
+const SETTLE_LIMIT: Duration = Duration::from_secs(1);
+const SETTLE_WAIT: Duration = Duration::from_millis(20);
+
+mod on_screen;
 
 struct Card(File);
 
@@ -388,6 +393,11 @@ impl Compositor {
 
     /// Collects finished page flips and what became of every picture since the last call.
     pub fn poll(&mut self) -> Result<Vec<Outcome>> {
+        self.read_events()?;
+        Ok(std::mem::take(&mut self.outcomes))
+    }
+
+    fn read_events(&mut self) -> Result<()> {
         loop {
             let events = match self.card.receive_events() {
                 Ok(events) => events,
@@ -407,7 +417,22 @@ impl Compositor {
                 }
             }
         }
-        Ok(std::mem::take(&mut self.outcomes))
+        Ok(())
+    }
+
+    /// Waits until no commit is in flight. What became of each picture is still for the next `poll`.
+    fn settle(&mut self) -> Result<()> {
+        let started = Instant::now();
+        let wait = Timespec::try_from(SETTLE_WAIT).context("the wait for the display is too long")?;
+        while matches!(self.scanout, Scanout::Flipping { .. }) {
+            ensure!(started.elapsed() < SETTLE_LIMIT, "the display's last update didn't finish within {SETTLE_LIMIT:?}");
+            match rustix::event::poll(&mut [PollFd::new(&*self.card, PollFlags::IN)], Some(&wait)) {
+                Ok(_) | Err(Errno::INTR) => {}
+                Err(e) => return Err(e).context("waiting for the display"),
+            }
+            self.read_events()?;
+        }
+        Ok(())
     }
 
     fn apply(&mut self, event: Event, flipped_at_us: u64) -> Result<()> {
@@ -488,7 +513,7 @@ impl Compositor {
     /// Saves what's on the key layer, if a screenshot was asked for. The background is on another plane,
     /// so it isn't in it.
     pub fn answer_screenshot(&mut self) {
-        match screenshot::take_request(Path::new(screenshot::REQUEST)) {
+        match request::take(Path::new(screenshot::REQUEST)) {
             Ok(false) => return,
             Ok(true) => {}
             Err(e) => return eprintln!("error: not taking a screenshot: {e:#}"),
@@ -503,6 +528,33 @@ impl Compositor {
         });
         if let Err(e) = saving {
             eprintln!("error: saving a screenshot: {e}");
+        }
+    }
+
+    /// Runs the on-screen test, if it was asked for. Nothing else is shown until it's finished.
+    pub fn answer_on_screen_test(&mut self) {
+        match request::take(Path::new(on_screen_test::REQUEST)) {
+            Ok(false) => return,
+            Ok(true) => {}
+            Err(e) => return eprintln!("error: not running the on-screen test: {e:#}"),
+        }
+        println!("On-screen test: started");
+        let display = on_screen::Display {
+            crtc: self.crtc,
+            screen: self.size,
+            video: self.video.handle,
+            labels: self.keys.plane,
+            turned: self.rotation == PanelRotation::Turned180,
+            not_now: if self.pictures.values().any(|picture| matches!(picture, Picture::Decoded(_))) {
+                Some("a video or stream is playing, and the test would share its decoder".to_owned())
+            } else {
+                self.settle().err().map(|e| format!("{e:#}"))
+            },
+        };
+        let report = on_screen::run(&self.card, &display);
+        match request::write_whole(Path::new(on_screen_test::REPORT), report.as_bytes()) {
+            Ok(()) => println!("On-screen test: finished, see {}", on_screen_test::REPORT),
+            Err(e) => eprintln!("error: saving the on-screen test's report: {e:#}"),
         }
     }
 
