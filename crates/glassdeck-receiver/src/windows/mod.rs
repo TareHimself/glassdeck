@@ -41,7 +41,7 @@ pub fn decoded(picture: Picture) -> Picture {
 
 pub fn follow_scanner(
     _path: std::path::PathBuf,
-    _report: impl FnMut(&glassdeck_scanner_proto::flux::FluxKeyState) + Send + 'static,
+    _report: impl FnMut(&glassdeck_scanner_proto::key_states::ScannerKeyState) + Send + 'static,
 ) -> anyhow::Result<()> {
     anyhow::bail!("the key scanner's serial link is only on the keyboard")
 }

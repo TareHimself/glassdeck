@@ -5,6 +5,7 @@
 
 pub mod flux;
 pub mod hdlc;
+pub mod key_states;
 pub mod keymap;
 pub mod serial;
 pub mod usb;

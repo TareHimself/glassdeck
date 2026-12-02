@@ -60,7 +60,7 @@ use effect_feed::{EffectFeed, EffectFrame, EffectTimes};
 use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Rect, Variant};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::usage::KeysByUsage;
-use glassdeck_scanner_proto::flux::FluxKeyState;
+use glassdeck_scanner_proto::key_states::ScannerKeyState;
 use key_presses::{KeyChange, ReportStats};
 use indicator::{Busy, Indicator, UploadProgress};
 use mailbox::{Mailbox, Mailboxes, ShownFrame, Taken, Timing};
@@ -243,24 +243,24 @@ struct KeyFollower {
 }
 
 impl KeyFollower {
-    fn into_report(mut self) -> impl FnMut(&FluxKeyState) + Send + 'static {
+    fn into_report(mut self) -> impl FnMut(&ScannerKeyState) + Send + 'static {
         move |state| self.report(state)
     }
 
-    fn report(&mut self, state: &FluxKeyState) {
+    fn report(&mut self, state: &ScannerKeyState) {
+        let report = key_presses::key_report(state, &self.keys, self.layout.keys.len());
         if let Some(labels) = &self.labels
-            && self.shift != Some(state.shift())
+            && self.shift != Some(report.shift)
         {
-            self.shift = Some(state.shift());
-            let labelled = overlay::shift_changes(&labels.keymap, labels.variant, state.shift());
+            self.shift = Some(report.shift);
+            let labelled = overlay::shift_changes(&labels.keymap, labels.variant, report.shift);
             for change in Overlay::key_labels(labels, &labelled, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
                 self.changes.put(change);
             }
         }
-        let now = key_presses::keys_down(state, &self.keys);
-        let changed = key_presses::changes(&self.down, &now);
-        self.down = now;
-        self.count(state, changed.len());
+        let changed = key_presses::changes(&self.down, &report.down);
+        self.count(&report, changed.len());
+        self.down = report.down;
         let Some(effects) = &self.effects else { return };
         for KeyChange { key, down } in changed {
             if down {
@@ -278,8 +278,8 @@ impl KeyFollower {
 
 impl KeyFollower {
     /// Every `EFFECT_REPORT_EVERY` that keys changed, says how the key scanner reported.
-    fn count(&mut self, state: &FluxKeyState, changed: usize) {
-        self.reports.record(Instant::now(), state.sequence, state.clock, changed);
+    fn count(&mut self, report: &key_presses::KeyReport, changed: usize) {
+        self.reports.record(Instant::now(), report, changed);
         if self.counted_since.elapsed() < EFFECT_REPORT_EVERY {
             return;
         }

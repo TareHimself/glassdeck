@@ -7,7 +7,6 @@ use crate::serial::{MessageType, ParseError};
 
 pub const FLUX_KEY_STATE_LEN: usize = 111;
 const SEQUENCE: usize = 1;
-const CLOCK: usize = 37;
 const USAGES: usize = 52;
 const USAGE_BYTES: usize = 28;
 const MODIFIERS: usize = 80;
@@ -24,9 +23,6 @@ pub struct FluxKeyState {
     pub usages: [u8; USAGE_BYTES],
     /// The HID modifier byte: Ctrl, Shift, Alt and GUI, left then right.
     pub modifiers: u8,
-    /// A count at byte 37 that only rises across a capture: the firmware's own clock, it seems, in units
-    /// not known yet
-    pub clock: u16,
 }
 
 impl FluxKeyState {
@@ -42,8 +38,7 @@ impl FluxKeyState {
         sequence.copy_from_slice(&payload[SEQUENCE..SEQUENCE + 4]);
         let mut usages = [0; USAGE_BYTES];
         usages.copy_from_slice(&payload[USAGES..USAGES + USAGE_BYTES]);
-        let clock = u16::from_le_bytes([payload[CLOCK], payload[CLOCK + 1]]);
-        Ok(Self { sequence: u32::from_le_bytes(sequence), usages, modifiers: payload[MODIFIERS], clock })
+        Ok(Self { sequence: u32::from_le_bytes(sequence), usages, modifiers: payload[MODIFIERS] })
     }
 
     pub fn is_down(&self, usage: u8) -> bool {
