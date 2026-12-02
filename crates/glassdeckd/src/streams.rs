@@ -120,7 +120,7 @@ impl MonitorStream {
             fps: 60,
             keyframe_every: 120,
             vbv_frames: None,
-            max_width: None,
+            max_width: Some(panel_width(&self.monitor)),
         };
         SourceRequest { play, seconds: None }
     }
@@ -143,6 +143,14 @@ impl MonitorStream {
         };
         SourceRequest { play, seconds: None }
     }
+}
+
+/// The widest a monitor's picture can be and still fit on the panel, so the keyboard decodes no more than
+/// it shows. The GPU scales it down; a smaller monitor stays as it is.
+fn panel_width(monitor: &MonitorInfo) -> u32 {
+    let (width, height) = glassdeck_package::PANEL;
+    let fits_height = u64::from(monitor.width) * u64::from(height) / u64::from(monitor.height.max(1));
+    fits_height.min(u64::from(width)) as u32
 }
 
 /// `monitor-<name>` from each monitor's EDID name, lowercase, other characters as '-'. Two monitors
@@ -183,6 +191,26 @@ mod tests {
         assert_eq!((streams[0].from(), streams[1].from()), ("built in", "attached"));
         assert!(matches!(streams[0].playing(), Playing::Source(_)));
         assert!(streams[0].name().is_reserved() && !streams[1].name().is_reserved());
+    }
+
+    #[test]
+    fn a_monitor_is_scaled_to_fit_the_panel() {
+        let sized = |width, height| MonitorInfo { width, height, ..monitor(1, "M") };
+        for ((width, height), widest) in [
+            ((2560, 1440), 1920),
+            ((1920, 1080), 1920),
+            ((3840, 2160), 1920),
+            ((2560, 1600), 1728),
+            ((3440, 1440), 1920),
+            ((1440, 2560), 607),
+            ((1280, 720), 1920),
+        ] {
+            assert_eq!(panel_width(&sized(width, height)), widest, "{width}x{height}");
+            let fitted_height = u64::from(height) * u64::from(widest.min(width)) / u64::from(width);
+            assert!(fitted_height <= 1080, "{width}x{height} would be {fitted_height} high");
+        }
+        let request = MonitorStream { name: StreamName("monitor-m".into()), monitor: sized(2560, 1440) }.request();
+        assert!(matches!(request.play, Play::Monitor { max_width: Some(1920), .. }));
     }
 
     #[test]
