@@ -55,7 +55,11 @@ struct Gbm {
     bo_get_offset: unsafe extern "C" fn(bo: *mut c_void, plane: i32) -> u32,
     bo_get_modifier: unsafe extern "C" fn(bo: *mut c_void) -> u64,
     bo_get_format: unsafe extern "C" fn(bo: *mut c_void) -> u32,
+    /// Not in every libgbm
+    bo_create_with_modifiers: Option<BoCreateWithModifiers>,
 }
+
+type BoCreateWithModifiers = unsafe extern "C" fn(device: *mut c_void, width: u32, height: u32, format: u32, modifiers: *const u64, count: u32) -> *mut c_void;
 
 impl Gbm {
     fn load() -> Result<Self> {
@@ -75,6 +79,8 @@ impl Gbm {
             bo_get_offset: symbol!("gbm_bo_get_offset"),
             bo_get_modifier: symbol!("gbm_bo_get_modifier"),
             bo_get_format: symbol!("gbm_bo_get_format"),
+            // SAFETY: when present, it has this C signature from gbm.h.
+            bo_create_with_modifiers: unsafe { lib.get::<BoCreateWithModifiers>(b"gbm_bo_create_with_modifiers\0") }.ok().map(|f| *f),
             _lib: lib,
         })
     }
@@ -89,6 +95,7 @@ impl AsFd for Card {
 }
 
 impl drm::Device for Card {}
+impl drm::control::Device for Card {}
 
 /// The display card, as glassdeck-local-web uses: GBM on it allocates buffers the display can scan out.
 fn open_display_card() -> Result<Card> {
@@ -115,6 +122,38 @@ pub struct Gpu {
     image_target_renderbuffer: ImageTargetRenderbuffer,
     /// `None` without EGL_ANDROID_native_fence_sync
     dup_native_fence_fd: Option<DupNativeFenceFd>,
+}
+
+/// A buffer as the display driver sees it, for `display_wraps`.
+struct Wrapped {
+    layout: BufferLayout,
+    handle: drm::buffer::Handle,
+}
+
+impl drm::buffer::PlanarBuffer for Wrapped {
+    fn size(&self) -> (u32, u32) {
+        (self.layout.width, self.layout.height)
+    }
+
+    fn format(&self) -> drm::buffer::DrmFourcc {
+        drm::buffer::DrmFourcc::try_from(self.layout.fourcc).unwrap_or(drm::buffer::DrmFourcc::Xrgb8888)
+    }
+
+    fn modifier(&self) -> Option<drm::buffer::DrmModifier> {
+        Some(drm::buffer::DrmModifier::from(self.layout.modifier))
+    }
+
+    fn pitches(&self) -> [u32; 4] {
+        [self.layout.stride, 0, 0, 0]
+    }
+
+    fn handles(&self) -> [Option<drm::buffer::Handle>; 4] {
+        [Some(self.handle), None, None, None]
+    }
+
+    fn offsets(&self) -> [u32; 4] {
+        [self.layout.offset, 0, 0, 0]
+    }
 }
 
 /// A scanout buffer the GPU draws into.
@@ -180,10 +219,37 @@ impl Gpu {
     }
 
     pub fn target(&self, width: u32, height: u32, format: BufferFormat) -> Result<Target> {
-        let gbm = &self.gbm;
         // SAFETY: `device` is live; GBM returns null on failure, checked below.
-        let bo = unsafe { (gbm.bo_create)(self.device, width, height, format.fourcc(), GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING) };
+        let bo = unsafe { (self.gbm.bo_create)(self.device, width, height, format.fourcc(), GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING) };
         ensure!(!bo.is_null(), "allocating a {width}x{height} scanout buffer");
+        self.wrap(bo, width, height)
+    }
+
+    /// A scanout buffer in one of `modifiers`' layouts, which the allocator picks.
+    pub fn target_with_modifiers(&self, width: u32, height: u32, format: BufferFormat, modifiers: &[u64]) -> Result<Target> {
+        let create = self.gbm.bo_create_with_modifiers.context("libgbm can't allocate by layout: it has no gbm_bo_create_with_modifiers")?;
+        let count = u32::try_from(modifiers.len()).context("too many layouts")?;
+        // SAFETY: `device` is live and `modifiers` holds `count` layouts; GBM returns null on failure.
+        let bo = unsafe { create(self.device, width, height, format.fourcc(), modifiers.as_ptr(), count) };
+        ensure!(!bo.is_null(), "libgbm won't allocate a {width}x{height} buffer in any of these layouts");
+        self.wrap(bo, width, height)
+    }
+
+    /// Whether the display driver takes `target` as a framebuffer, as it is laid out. It's taken and
+    /// removed at once, so nothing is shown.
+    pub fn display_wraps(&self, target: &Target) -> Result<()> {
+        use drm::control::Device as _;
+        let handle = self._card.prime_fd_to_buffer(target.dma_buf.as_fd()).context("handing the buffer to the display driver")?;
+        let buffer = Wrapped { layout: target.layout, handle };
+        let fb = self._card.add_planar_framebuffer(&buffer, drm::control::FbCmd2Flags::MODIFIERS);
+        let closed = self._card.close_buffer(handle);
+        let fb = fb.context("the display driver won't take it as a framebuffer")?;
+        self._card.destroy_framebuffer(fb).context("removing the test framebuffer")?;
+        closed.context("closing the buffer's display handle")
+    }
+
+    fn wrap(&self, bo: *mut c_void, width: u32, height: u32) -> Result<Target> {
+        let gbm = &self.gbm;
         // SAFETY: `bo` is live; it stays allocated for the life of the process, as the buffer on screen.
         let (fd, layout) = unsafe {
             let layout = BufferLayout {
