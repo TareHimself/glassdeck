@@ -260,7 +260,7 @@ impl KeyFollower {
         let now = key_presses::keys_down(state, &self.keys);
         let changed = key_presses::changes(&self.down, &now);
         self.down = now;
-        self.count(state.sequence, changed.len());
+        self.count(state, changed.len());
         let Some(effects) = &self.effects else { return };
         for KeyChange { key, down } in changed {
             if down {
@@ -278,8 +278,8 @@ impl KeyFollower {
 
 impl KeyFollower {
     /// Every `EFFECT_REPORT_EVERY` that keys changed, says how the key scanner reported.
-    fn count(&mut self, sequence: u32, changed: usize) {
-        self.reports.record(Instant::now(), sequence, changed);
+    fn count(&mut self, state: &FluxKeyState, changed: usize) {
+        self.reports.record(Instant::now(), state.sequence, state.clock, changed);
         if self.counted_since.elapsed() < EFFECT_REPORT_EVERY {
             return;
         }

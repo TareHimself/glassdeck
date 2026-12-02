@@ -19,6 +19,45 @@ const RING_WIDTH: f32 = 6.0;
 const BLUE: Color = Color { r: 141, g: 188, b: 255, a: 255 };
 const GLOW_ALPHA: f32 = 0.35;
 const KEY_RADIUS: f32 = 10.0;
+/// How long the layer stays on, wiped, after the last effect: turning it on again takes the display
+/// several frames
+pub const KEEP_ON: Duration = Duration::from_secs(5);
+
+/// What the key effect layer shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    Off,
+    /// Nothing, since `since`, but it's on
+    Wiped { since: Instant },
+    Effects,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerEvent {
+    /// A frame was handed over, with effects in it or wiped
+    Drew { effects: bool, at: Instant },
+    /// Nothing to draw at `now`
+    Idle(Instant),
+}
+
+/// Whether the layer comes off the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerAction {
+    Keep,
+    TakeOff,
+}
+
+/// Every change to what the layer shows goes through here; the test walks the table.
+pub fn layer_step(layer: Layer, event: LayerEvent) -> (Layer, LayerAction) {
+    use LayerAction::{Keep, TakeOff};
+    match (layer, event) {
+        (_, LayerEvent::Drew { effects: true, .. }) => (Layer::Effects, Keep),
+        (Layer::Effects | Layer::Off, LayerEvent::Drew { effects: false, at }) => (Layer::Wiped { since: at }, Keep),
+        (Layer::Wiped { .. }, LayerEvent::Drew { effects: false, .. }) => (layer, Keep),
+        (Layer::Wiped { since }, LayerEvent::Idle(now)) if now >= since + KEEP_ON => (Layer::Off, TakeOff),
+        (_, LayerEvent::Idle(_)) => (layer, Keep),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -163,6 +202,28 @@ mod tests {
             (Stage::Released { at: at(1000) }, Event::Tick(at(1300)), None),
         ] {
             assert_eq!(step(since, stage, event), expected, "{stage:?} on {event:?}");
+        }
+    }
+
+    #[test]
+    fn walks_the_whole_layer_table() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let wiped = Layer::Wiped { since: at(0) };
+        let drew = |effects| LayerEvent::Drew { effects, at: at(0) };
+        for (layer, event, expected) in [
+            (Layer::Off, drew(true), (Layer::Effects, LayerAction::Keep)),
+            (wiped, drew(true), (Layer::Effects, LayerAction::Keep)),
+            (Layer::Effects, drew(true), (Layer::Effects, LayerAction::Keep)),
+            (Layer::Effects, drew(false), (wiped, LayerAction::Keep)),
+            (Layer::Off, drew(false), (wiped, LayerAction::Keep)),
+            (wiped, LayerEvent::Drew { effects: false, at: at(10) }, (wiped, LayerAction::Keep)),
+            (wiped, LayerEvent::Idle(at(4999)), (wiped, LayerAction::Keep)),
+            (wiped, LayerEvent::Idle(at(5000)), (Layer::Off, LayerAction::TakeOff)),
+            (Layer::Off, LayerEvent::Idle(at(9000)), (Layer::Off, LayerAction::Keep)),
+            (Layer::Effects, LayerEvent::Idle(at(9000)), (Layer::Effects, LayerAction::Keep)),
+        ] {
+            assert_eq!(layer_step(layer, event), expected, "{layer:?} on {event:?}");
         }
     }
 

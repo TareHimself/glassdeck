@@ -105,7 +105,7 @@ mod linux {
     use glassdeck_gpu::gpu::{BufferFormat, DisplayBuffer, Gpu};
     use glassdeck_gpu::image::Picture;
     use glassdeck_gpu::live::{self, Buffers, GpuDriver, LiveCanvas};
-    use glassdeck_gpu::key_effects::{Presses, look};
+    use glassdeck_gpu::key_effects::{KEEP_ON, Layer, LayerAction, LayerEvent, Presses, layer_step, look};
     use glassdeck_gpu::state::ScriptCrashed;
     use glassdeck_gpu::widgets::murrine_display::MurrineDisplay;
     use glassdeck_gpu::widgets::rect::Rect;
@@ -282,15 +282,20 @@ mod linux {
         let mut screen = Screen::with_buffers(size, EFFECT_BUFFERS);
         let mut presses = Presses::default();
         let mut free: Vec<usize> = (0..buffers.len()).collect();
-        let mut showing = false;
+        let mut layer = Layer::Off;
         let mut due = Instant::now();
         // The first key down not yet in a frame handed over
         let mut key_at: Option<Instant> = None;
         let (mut drawing, mut handing, mut stats_since) = (Durations::default(), Durations::default(), Instant::now());
         println!("glassdeck-gpu: the built-in key effect, at {}x{}", size.0, size.1);
         loop {
-            let wait = presses.is_empty() || free.is_empty();
-            match compositor.receive(wait)? {
+            let busy = !presses.is_empty() || layer == Layer::Effects;
+            let received = match (free.is_empty(), busy, layer) {
+                (true, ..) | (false, false, Layer::Off) => compositor.receive(true)?,
+                (false, false, Layer::Wiped { since }) => compositor.receive_within((since + KEEP_ON).saturating_duration_since(Instant::now()))?,
+                _ => compositor.receive(false)?,
+            };
+            match received {
                 Received::Closed => return Ok(()),
                 Received::Message(FromCompositor::Released(id)) => {
                     free.push(ids.iter().position(|&known| known == id).context("released a buffer we never registered")?);
@@ -313,8 +318,10 @@ mod linux {
             for finished in presses.tick(now) {
                 screen.remove(finished);
             }
-            if presses.is_empty() {
-                if std::mem::take(&mut showing) {
+            if presses.is_empty() && layer != Layer::Effects {
+                let action;
+                (layer, action) = layer_step(layer, LayerEvent::Idle(now));
+                if action == LayerAction::TakeOff {
                     compositor.clear()?;
                 }
                 continue;
@@ -357,7 +364,7 @@ mod linux {
             if let Some(key_at) = key_at.take() {
                 handing.record(key_at.elapsed());
             }
-            showing = true;
+            (layer, _) = layer_step(layer, LayerEvent::Drew { effects: !presses.is_empty(), at: now });
         }
     }
 

@@ -42,10 +42,13 @@ pub struct ReportStats {
     gap_longest: Duration,
     last_sequence: Option<u32>,
     sequence_steps: u64,
+    last_clock: Option<u16>,
+    clock_steps: u64,
+    clock_step_longest: u16,
 }
 
 impl ReportStats {
-    pub fn record(&mut self, at: Instant, sequence: u32, changed: usize) {
+    pub fn record(&mut self, at: Instant, sequence: u32, clock: u16, changed: usize) {
         self.reports += 1;
         self.changes[changed.min(3)] += 1;
         if let Some(before) = self.since_last.replace(at) {
@@ -58,6 +61,11 @@ impl ReportStats {
         if let Some(before) = self.last_sequence.replace(sequence) {
             self.sequence_steps += u64::from(sequence.wrapping_sub(before));
         }
+        if let Some(before) = self.last_clock.replace(clock) {
+            let step = clock.wrapping_sub(before);
+            self.clock_steps += u64::from(step);
+            self.clock_step_longest = self.clock_step_longest.max(step);
+        }
     }
 
     /// Whether any report changed a key.
@@ -69,16 +77,19 @@ impl ReportStats {
     pub fn take_summary(&mut self) -> String {
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
         let average = if self.gaps == 0 { Duration::ZERO } else { self.gap_total / self.gaps };
-        let steps = if self.gaps == 0 { 0.0 } else { self.sequence_steps as f64 / f64::from(self.gaps) };
+        let per_gap = |total: u64| if self.gaps == 0 { 0.0 } else { total as f64 / f64::from(self.gaps) };
         let [none, one, two, more] = self.changes;
         let line = format!(
-            "key scanner: {} reports, {:.1} ms apart on average ({:.1} at least, {:.1} at most); keys changed per report: none {none}, one {one}, two {two}, more {more}; its report numbers step {steps:.2} on average",
+            "key scanner: {} reports, {:.1} ms apart on average ({:.1} at least, {:.1} at most); keys changed per report: none {none}, one {one}, two {two}, more {more}; its report numbers step {:.2} and its clock {:.2} on average ({} at most)",
             self.reports,
             ms(average),
             ms(self.gap_shortest.unwrap_or_default()),
             ms(self.gap_longest),
+            per_gap(self.sequence_steps),
+            per_gap(self.clock_steps),
+            self.clock_step_longest,
         );
-        *self = Self { since_last: self.since_last, last_sequence: self.last_sequence, ..Self::default() };
+        *self = Self { since_last: self.since_last, last_sequence: self.last_sequence, last_clock: self.last_clock, ..Self::default() };
         line
     }
 }
@@ -95,7 +106,7 @@ mod tests {
         for &usage in usages {
             bits[usage as usize / 8] |= 1 << (usage % 8);
         }
-        FluxKeyState { sequence: 0, usages: bits, modifiers }
+        FluxKeyState { sequence: 0, usages: bits, modifiers, clock: 0 }
     }
 
     #[test]
@@ -115,16 +126,16 @@ mod tests {
     fn reports_are_counted_without_their_keys() {
         let start = Instant::now();
         let mut stats = ReportStats::default();
-        stats.record(start, 10, 0);
+        stats.record(start, 10, 100, 0);
         assert!(!stats.any_changes());
-        stats.record(start + Duration::from_millis(8), 11, 1);
-        stats.record(start + Duration::from_millis(40), 14, 3);
+        stats.record(start + Duration::from_millis(8), 11, 101, 1);
+        stats.record(start + Duration::from_millis(40), 14, 105, 3);
         assert!(stats.any_changes());
         assert_eq!(
             stats.take_summary(),
-            "key scanner: 3 reports, 20.0 ms apart on average (8.0 at least, 32.0 at most); keys changed per report: none 1, one 1, two 0, more 1; its report numbers step 2.00 on average"
+            "key scanner: 3 reports, 20.0 ms apart on average (8.0 at least, 32.0 at most); keys changed per report: none 1, one 1, two 0, more 1; its report numbers step 2.00 and its clock 2.50 on average (4 at most)"
         );
-        stats.record(start + Duration::from_millis(50), 15, 2);
+        stats.record(start + Duration::from_millis(50), 15, 106, 2);
         assert!(stats.take_summary().starts_with("key scanner: 1 reports, 10.0 ms apart"), "the gap from the last report is kept");
     }
 

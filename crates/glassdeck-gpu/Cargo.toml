@@ -23,7 +23,7 @@ drm = "0.15.0"
 murrine.workspace = true
 khronos-egl = { version = "6", features = ["dynamic"] }
 libloading = "0.8"
-rustix = { version = "1.1.6", features = ["net", "time"] }
+rustix = { version = "1.1.6", features = ["event", "net", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::io::{IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
 use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use glassdeck_proto::compositor::{BufferId, BufferLayout, FromCompositor, MAX_MESSAGE_LEN, ToCompositor};
@@ -84,6 +85,20 @@ impl Compositor {
             return Ok(Received::Message(message));
         }
         self.read(wait)
+    }
+
+    /// As `receive`, but waits at most `timeout` for a message.
+    pub fn receive_within(&self, timeout: Duration) -> Result<Received> {
+        if let Some(message) = self.pending.borrow_mut().pop_front() {
+            return Ok(Received::Message(message));
+        }
+        let timeout = rustix::event::Timespec::try_from(timeout).context("the wait is too long")?;
+        let mut fds = [rustix::event::PollFd::new(&self.socket, rustix::event::PollFlags::IN)];
+        match rustix::event::poll(&mut fds, Some(&timeout)) {
+            Ok(0) | Err(Errno::INTR) => Ok(Received::Nothing),
+            Ok(_) => self.read(false),
+            Err(e) => Err(e).context("waiting for the receiver"),
+        }
     }
 
     fn read(&self, wait: bool) -> Result<Received> {
