@@ -517,7 +517,7 @@ pub fn report(
     if report == Report::DisplayTestOnScreen {
         said(
             notes,
-            "look at the keyboard: a test picture should show for about 10 seconds, with red top left, green top right, blue bottom left and a pattern bottom right",
+            "look at the keyboard: if the test can run, a picture shows for about 10 seconds, with red top left, green top right, blue bottom left and a pattern bottom right",
         );
     }
     // Packages write a report under another name and rename it, so a listed report is whole.

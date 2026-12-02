@@ -431,7 +431,7 @@ fn compose_loop(mailbox: &Mailbox, changes: &Changes, mut compositor: Compositor
 
         if stats_since.elapsed() >= STATS_INTERVAL {
             compositor.answer_screenshot();
-            compositor.answer_on_screen_test();
+            compositor.answer_on_screen_test()?;
             if let Some(summary) = stats.summary(stats_since.elapsed().as_secs_f64()) {
                 println!("recv: {summary}");
                 compositor.set_status(&summary);

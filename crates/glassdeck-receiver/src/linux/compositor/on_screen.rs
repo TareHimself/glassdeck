@@ -99,8 +99,10 @@ struct TestPlane {
 }
 
 impl TestPlane {
+    /// The only one, as display-test found
     fn find(card: &Card, display: &Display) -> Result<Self> {
         let resources = card.resource_handles()?;
+        let mut found = Vec::new();
         for handle in card.plane_handles()? {
             if handle == display.video || handle == display.labels {
                 continue;
@@ -110,22 +112,25 @@ impl TestPlane {
                 && property_value(card, handle, "type")? != PLANE_TYPE_PRIMARY
                 && info.formats().contains(&(DrmFourcc::Yuv420_8bit as u32))
             {
-                let named = |name: &str| property_handle(card, handle, name);
-                return Ok(Self {
-                    handle,
-                    fb: named("FB_ID")?,
-                    crtc: named("CRTC_ID")?,
-                    src: [named("SRC_X")?, named("SRC_Y")?, named("SRC_W")?, named("SRC_H")?],
-                    dst: [named("CRTC_X")?, named("CRTC_Y")?, named("CRTC_W")?, named("CRTC_H")?],
-                    rotation: named("rotation")?,
-                    zpos: named("zpos")?,
-                    encoding: named("COLOR_ENCODING")?,
-                    range: named("COLOR_RANGE")?,
-                    labels_zpos: property_handle(card, display.labels, "zpos")?,
-                });
+                found.push(handle);
             }
         }
-        bail!("no other layer on this display takes compressed 8-bit 4:2:0 video")
+        let &[handle] = found.as_slice() else {
+            bail!("{} other layers on this display take compressed 8-bit 4:2:0 video ({found:?}), not one", found.len())
+        };
+        let named = |name: &str| property_handle(card, handle, name);
+        Ok(Self {
+            handle,
+            fb: named("FB_ID")?,
+            crtc: named("CRTC_ID")?,
+            src: [named("SRC_X")?, named("SRC_Y")?, named("SRC_W")?, named("SRC_H")?],
+            dst: [named("CRTC_X")?, named("CRTC_Y")?, named("CRTC_W")?, named("CRTC_H")?],
+            rotation: named("rotation")?,
+            zpos: named("zpos")?,
+            encoding: named("COLOR_ENCODING")?,
+            range: named("COLOR_RANGE")?,
+            labels_zpos: property_handle(card, display.labels, "zpos")?,
+        })
     }
 
     fn changed(&self) -> Vec<property::Handle> {
@@ -159,32 +164,43 @@ impl TestPlane {
     }
 }
 
-/// Everything the test changes, as it was
-struct Before(Vec<(plane::Handle, property::Handle, u64)>);
+type Setting = (plane::Handle, property::Handle, u64);
+
+/// What the test changes, as it was
+struct Before {
+    every: Vec<Setting>,
+    /// What matters most, if putting everything back fails: the test layer off, and the labels where they were
+    least: [Setting; 3],
+}
 
 impl Before {
     fn read(card: &Card, plane: &TestPlane, labels: plane::Handle) -> Result<Self> {
-        let mut before = Vec::new();
+        let mut every = Vec::new();
         for property in plane.changed() {
-            before.push((plane.handle, property, current(card, plane.handle, property)?));
+            every.push((plane.handle, property, current(card, plane.handle, property)?));
         }
-        before.push((labels, plane.labels_zpos, current(card, labels, plane.labels_zpos)?));
-        let showing = |property| before.iter().any(|&(_, changed, value)| changed == property && value != 0);
+        let labels_zpos = (labels, plane.labels_zpos, current(card, labels, plane.labels_zpos)?);
+        every.push(labels_zpos);
+        let showing = |property| every.iter().any(|&(_, changed, value)| changed == property && value != 0);
         ensure!(!showing(plane.fb) && !showing(plane.crtc), "layer {:?} is already showing something", plane.handle);
-        Ok(Self(before))
+        Ok(Self { every, least: [(plane.handle, plane.fb, 0), (plane.handle, plane.crtc, 0), labels_zpos] })
     }
 
     fn restore(&self, card: &Card) -> Result<()> {
-        let request = || {
+        let put_back = |settings: &[Setting]| {
             let mut request = AtomicModeReq::new();
-            for &(plane, property, value) in &self.0 {
+            for &(plane, property, value) in settings {
                 request.add_property(plane, property, Value::Unknown(value));
             }
-            request
+            card.atomic_commit(AtomicCommitFlags::empty(), request)
         };
-        let Err(first) = card.atomic_commit(AtomicCommitFlags::empty(), request()) else { return Ok(()) };
+        let Err(first) = put_back(&self.every) else { return Ok(()) };
         thread::sleep(RESTORE_RETRY);
-        card.atomic_commit(AtomicCommitFlags::empty(), request()).with_context(|| format!("twice, the first time with {first}"))
+        let Err(second) = put_back(&self.every) else { return Ok(()) };
+        match put_back(&self.least) {
+            Ok(()) => bail!("only the test layer and the labels' order went back, after {first}, then {second}"),
+            Err(third) => bail!("nothing went back: {first}, then {second}, then {third}"),
+        }
     }
 }
 
@@ -283,8 +299,13 @@ fn decode(codec: Codec, report: &mut Report) -> Result<Decoded> {
 fn framebuffer(card: &Card, frame: &Compressed, modifier: u64) -> Result<framebuffer::Handle> {
     let handle = card.prime_fd_to_buffer(frame.dma_buf()).context("importing the frame")?;
     let fb = card.add_planar_framebuffer(&Afbc { layout: frame.layout, handle, modifier }, FbCmd2Flags::MODIFIERS);
-    card.close_buffer(handle)?;
-    fb.context("wrapping the frame in a framebuffer")
+    let closed = card.close_buffer(handle);
+    let fb = fb.context("wrapping the frame in a framebuffer")?;
+    if let Err(e) = closed {
+        card.destroy_framebuffer(fb).context("freeing a framebuffer")?;
+        return Err(e).context("closing the imported frame");
+    }
+    Ok(fb)
 }
 
 fn show(card: &Card, display: &Display, plane: &TestPlane, clip: &Ready) -> String {

@@ -420,19 +420,22 @@ impl Compositor {
         Ok(())
     }
 
-    /// Waits until no commit is in flight. What became of each picture is still for the next `poll`.
-    fn settle(&mut self) -> Result<()> {
+    /// Whether no commit was in flight within `SETTLE_LIMIT`. What became of each picture is still for
+    /// the next `poll`.
+    fn settle(&mut self) -> Result<bool> {
         let started = Instant::now();
         let wait = Timespec::try_from(SETTLE_WAIT).context("the wait for the display is too long")?;
         while matches!(self.scanout, Scanout::Flipping { .. }) {
-            ensure!(started.elapsed() < SETTLE_LIMIT, "the display's last update didn't finish within {SETTLE_LIMIT:?}");
+            if started.elapsed() >= SETTLE_LIMIT {
+                return Ok(false);
+            }
             match rustix::event::poll(&mut [PollFd::new(&*self.card, PollFlags::IN)], Some(&wait)) {
                 Ok(_) | Err(Errno::INTR) => {}
                 Err(e) => return Err(e).context("waiting for the display"),
             }
             self.read_events()?;
         }
-        Ok(())
+        Ok(true)
     }
 
     fn apply(&mut self, event: Event, flipped_at_us: u64) -> Result<()> {
@@ -532,11 +535,14 @@ impl Compositor {
     }
 
     /// Runs the on-screen test, if it was asked for. Nothing else is shown until it's finished.
-    pub fn answer_on_screen_test(&mut self) {
+    pub fn answer_on_screen_test(&mut self) -> Result<()> {
         match request::take(Path::new(on_screen_test::REQUEST)) {
-            Ok(false) => return,
+            Ok(false) => return Ok(()),
             Ok(true) => {}
-            Err(e) => return eprintln!("error: not running the on-screen test: {e:#}"),
+            Err(e) => {
+                eprintln!("error: not running the on-screen test: {e:#}");
+                return Ok(());
+            }
         }
         println!("On-screen test: started");
         let display = on_screen::Display {
@@ -547,8 +553,10 @@ impl Compositor {
             turned: self.rotation == PanelRotation::Turned180,
             not_now: if self.pictures.values().any(|picture| matches!(picture, Picture::Decoded(_))) {
                 Some("a video or stream is playing, and the test would share its decoder".to_owned())
+            } else if !self.settle()? {
+                Some(format!("the display's last update didn't finish within {SETTLE_LIMIT:?}"))
             } else {
-                self.settle().err().map(|e| format!("{e:#}"))
+                None
             },
         };
         let report = on_screen::run(&self.card, &display);
@@ -556,6 +564,7 @@ impl Compositor {
             Ok(()) => println!("On-screen test: finished, see {}", on_screen_test::REPORT),
             Err(e) => eprintln!("error: saving the on-screen test's report: {e:#}"),
         }
+        Ok(())
     }
 
     /// Lets a renderer on the keyboard hand over scanout buffers from another thread.
