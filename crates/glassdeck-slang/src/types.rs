@@ -215,6 +215,37 @@ mod tests {
 
     #[test]
     #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
+    fn sprites_are_typed() {
+        let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
+        let types = ScriptTypes::untyped(PackageType::Widget, Path::new("no-such-folder")).unwrap();
+        let made = "local flame = sprite.new(script.resource('flame.png'), { cell = { w = 8, h = 8 }, cells = 4 })\n";
+        let problems = |line: &str| {
+            let text = format!("--!strict\n{made}{line}\n");
+            luau.check(&types.definitions(Script::Keyboard), LuauFile { name: "keyboard.luau", text: &text }).unwrap()
+        };
+        let right = [
+            "local count: number = flame.cells",
+            "script.on.draw(function(ui) ui:sprite(flame, { cell = 2, x = 0, y = 0, w = 16, h = 16, radius = 2 }) end)",
+            "script.on.draw(function(ui) ui:row({}, function() ui:sprite(flame) end) end)",
+            "local plain = sprite.new(script.resource('flame.png'), { cell = { w = 8, h = 8 } })",
+        ];
+        for line in right {
+            assert_eq!(problems(line), [""; 0], "{line}");
+        }
+        let wrong = [
+            "local s = sprite.new(script.resource('flame.png'))",
+            "local s = sprite.new(script.resource('flame.png'), { cell = { w = '8', h = 8 } })",
+            "script.on.draw(function(ui) ui:sprite(script.resource('flame.png')) end)",
+            "script.on.draw(function(ui) ui:sprite(flame, { cell = 'two' }) end)",
+            "local name: string = flame.cells",
+        ];
+        for line in wrong {
+            assert!(!problems(line).is_empty(), "{line}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
     fn scripts_are_typed_with_the_luau_they_get() {
         let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
         let types = ScriptTypes::untyped(PackageType::Widget, Path::new("no-such-folder")).unwrap();

@@ -8,6 +8,7 @@ mod instance;
 mod layout;
 mod live;
 mod path;
+mod sprite;
 mod svg;
 mod text;
 mod ui;
@@ -21,7 +22,7 @@ use fontdue::{Font, FontSettings};
 use glassdeck_package::Board;
 
 pub use installing::Installing;
-pub use draw::{Align, Area, Bitmap, Color, Command, Effect, Paint, RAMP_SAMPLES, Shadow, Shape, Spread, VectorPath, rasterised_and_scene};
+pub use draw::{Align, Area, Bitmap, BitmapPart, Color, Command, Effect, Paint, RAMP_SAMPLES, Shadow, Shape, Spread, VectorPath, rasterised_and_scene};
 pub use instance::{Drawing, Drawn, Instance};
 pub use live::LiveCache;
 

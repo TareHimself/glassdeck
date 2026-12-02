@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, ensure};
-use glassdeck_widget::{Area, Bitmap, Color, Effect, Paint, RAMP_SAMPLES, Shape, Spread};
+use glassdeck_widget::{Area, Bitmap, BitmapPart, Color, Effect, Paint, RAMP_SAMPLES, Shape, Spread};
 
 use crate::atlas::{Atlas, Texels};
 use crate::gpu_shape::{PaintKind, ShapeKind};
@@ -288,6 +288,8 @@ struct Draw {
 #[derive(Default)]
 struct Needs {
     bitmap: Option<Arc<Bitmap>>,
+    /// Of `bitmap`, if it isn't all drawn
+    part: Option<BitmapPart>,
     /// Graph points or path curves, as RGBA float texels
     data: Option<(Data, Vec<f32>)>,
     ramp: Option<Vec<u8>>,
@@ -322,12 +324,16 @@ struct Placed {
 }
 
 impl Placed {
-    fn corners(&self) -> [f32; 4] {
-        corners(self.at, self.size)
-    }
-
     fn ramp_ends(&self) -> [f32; 4] {
         ramp_ends(self.at, self.size)
+    }
+}
+
+/// Where `part` of a bitmap placed `at` (x, y, width and height) is.
+fn part_at(at: [u32; 4], part: Option<BitmapPart>) -> [u32; 4] {
+    match part {
+        None => at,
+        Some(BitmapPart { x, y, w, h }) => [at[0] + x, at[1] + y, w, h],
     }
 }
 
@@ -821,7 +827,7 @@ impl ShapePainter {
                 };
                 (draw, Needs { data: Some((Data::Points, texels)), ..Needs::default() })
             }
-            Shape::Bitmap { bitmap, area, radius, smooth, clip } => {
+            Shape::Bitmap { bitmap, part, area, radius, smooth, clip } => {
                 let (x, y) = (ox + area.x, oy + area.y);
                 let (mut left, mut right) = (x, x + area.w);
                 if let Some((from, to)) = clip {
@@ -844,7 +850,7 @@ impl ShapePainter {
                     data_at: [0.0; 4],
                 };
                 let _ = smooth;
-                (draw, Needs { bitmap: Some(Arc::clone(bitmap)), ..Needs::default() })
+                (draw, Needs { bitmap: Some(Arc::clone(bitmap)), part: *part, ..Needs::default() })
             }
             Shape::Path { curves, bounds, area, paint } => {
                 let texels: Vec<f32> = curves.iter().flat_map(|c| [ox + c[0], oy + c[1], ox + c[2], oy + c[3], ox + c[4], oy + c[5], 0.0, 0.0]).collect();
@@ -871,7 +877,7 @@ impl ShapePainter {
         let mut reads = Bound::default();
         if let Some(bitmap) = &needs.bitmap {
             let placed = self.place_colour(gl, bitmap_key(bitmap.key), (bitmap.width, bitmap.height), &bitmap.rgba)?;
-            draw.colour_at = placed.corners();
+            draw.colour_at = corners(part_at(placed.at, needs.part), placed.size);
             reads.image = Some(placed.texture);
         }
         if let Some(ramp) = &needs.ramp {
@@ -1316,5 +1322,28 @@ mod tests {
         let gpu = gpu_drawing(&shapes, true);
         let (mean, far) = difference(&cpu, &gpu);
         assert!(mean < 2.0 && far < 0.01, "mean channel difference {mean:.2}, {:.2}% of pixels far off", far * 100.0);
+    }
+
+    /// A red and a blue 4x4 cell side by side, each with a pixel of its own edge around it, as sprite
+    /// sheets are padded.
+    fn red_and_blue_cells() -> Arc<Bitmap> {
+        let (width, height) = (12, 6);
+        let rgba = (0..height).flat_map(|_| (0..width).flat_map(|x| if x < 6 { [255, 0, 0, 255] } else { [0, 0, 255, 255] })).collect();
+        Arc::new(Bitmap { key: 77, width, height, rgba })
+    }
+
+    #[test]
+    fn part_of_a_bitmap_is_drawn_without_the_rest() {
+        let blue = BitmapPart { x: 7, y: 1, w: 4, h: 4 };
+        for (area, pixels) in [(Area { x: 10.0, y: 10.0, w: 48.0, h: 48.0 }, Some(48 * 48)), (Area { x: 70.25, y: 10.25, w: 13.0, h: 30.0 }, None)] {
+            let shapes = [Shape::Bitmap { bitmap: red_and_blue_cells(), part: Some(blue), area, radius: 0.0, smooth: true, clip: None }];
+            for turned in [false, true] {
+                let drawn = gpu_drawing(&shapes, turned);
+                assert!(drawn.iter().all(|p| p >> 16 & 0xff == 0), "some of the red cell was drawn");
+                let blues = drawn.iter().filter(|&&p| p == 0x0000_00ff).count();
+                assert!(blues > 0 && pixels.is_none_or(|pixels| blues == pixels), "{blues} blue pixels for {area:?}");
+                assert!(drawn.iter().all(|&p| p == 0 || p == 0x0000_00ff), "every pixel is the blue cell or nothing");
+            }
+        }
     }
 }

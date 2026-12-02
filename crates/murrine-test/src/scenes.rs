@@ -41,7 +41,7 @@ macro_rules! scene {
     };
 }
 
-pub const SCENES: [SceneFile; 8] = [
+pub const SCENES: [SceneFile; 9] = [
     scene!("commands", 4),
     scene!("paths", 6),
     scene!("gradients", 3),
@@ -49,6 +49,7 @@ pub const SCENES: [SceneFile; 8] = [
     scene!("groups", 4),
     scene!("overlaps", 4),
     scene!("images", 5),
+    scene!("sprites", 5),
     scene!("turned", 4),
 ];
 

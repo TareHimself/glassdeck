@@ -46,7 +46,7 @@ impl Screen {
                 let bitmap = bitmap_of(&pixels, at);
                 let area = Area { x: 0.0, y: 0.0, w: at.w as f32, h: at.h as f32 };
                 let key = bitmap.key;
-                let shape = Shape::Bitmap { bitmap: Arc::new(bitmap), area, radius: 0.0, smooth: false, clip: None };
+                let shape = Shape::Bitmap { bitmap: Arc::new(bitmap), part: None, area, radius: 0.0, smooth: false, clip: None };
                 Widget { at, shapes: vec![shape], bitmap: Some(key) }
             }
         };

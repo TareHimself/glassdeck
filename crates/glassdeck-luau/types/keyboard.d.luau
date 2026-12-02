@@ -73,6 +73,9 @@ export type Placement = {
 -- At the top level x, y, w and h default to the whole module
 export type ImageOptions = Placement & { radius: number? }
 
+-- cell: which cell to draw, counting from 1; it wraps, so a counter that keeps going up loops
+export type SpriteOptions = ImageOptions & { cell: number? }
+
 export type BarOptions = Placement & { color: string? }
 
 -- fill: a color for the area under the line
@@ -128,6 +131,17 @@ declare path: {
     svg: (data: string) -> Path,
 }
 
+-- A .png cut into equal cells, read left to right, then top to bottom. Drawn a cell at a time with ui:sprite.
+declare extern type Sprite with
+    cells: number
+end
+
+declare sprite: {
+    -- cell: each cell's size in pixels, which the sheet's size must be a whole number of; cells: how many
+    -- are used, when the last row isn't full
+    new: (sheet: Resource, options: { cell: { w: number, h: number }, cells: number? }) -> Sprite,
+}
+
 -- viewbox: { x, y, w, h }, the coordinates the path is in, fitted to its box; without one, the box's
 -- own pixels. stroke_width is in pixels; strokes have round joins and caps.
 export type PathOptions = Placement & {
@@ -149,6 +163,8 @@ declare extern type Ui with
     function graph(self, values: { number }, options: GraphOptions?): ()
     -- an .svg or .png: ui:image(script.resources.icons.dot, ...)
     function image(self, image: Resource, options: ImageOptions?): ()
+    -- one cell of a sprite, placed and sized like an image: ui:sprite(flame, { cell = step })
+    function sprite(self, sprite: Sprite, options: SpriteOptions?): ()
     -- degrees, clockwise from 12 o'clock
     function arc(self, cx: number, cy: number, r: number, from: number, to: number, options: ArcOptions?): ()
     -- a path from the path table, filled with the nonzero rule, stroked, or both

@@ -15,6 +15,7 @@ use taffy::prelude::{AvailableSpace, Size};
 use crate::draw::{Align, Area, Color, Command, Effect, MAX_TEXT_PX, Measure, Paint, Shadow, VectorPath};
 use crate::layout::{self, Arrange, Inset, Kind, Length, Node, Placement, Rect};
 use crate::path::{LuaPath, MAX_REACH};
+use crate::sprite::{Sheet, Sprite};
 use crate::text::{self, Fit, Overflow};
 
 /// How deep `ui:box`es, and the containers in each, can go. Each level uses more of the stack, which
@@ -105,6 +106,8 @@ pub struct Decor {
 pub enum Leaf {
     Text(FlowText),
     Image { resource: ResourceRef, radius: f32 },
+    /// Cell `index` of `sheet`, counting from 0
+    Sprite { sheet: Sheet, index: u32, radius: f32 },
     Bar { fraction: f32, color: Color },
     Graph { values: Vec<f32>, color: Color, fill: Option<Color>, min: Option<f32>, max: Option<f32> },
     Rect(Decor),
@@ -266,6 +269,7 @@ impl Ui {
             Node::Leaf { leaf, .. } => match leaf {
                 Leaf::Text(text) => out.push(text_in(text, r, measure)?),
                 Leaf::Image { resource, radius } => out.push(Command::Image { resource: resource.clone(), area, radius: *radius }),
+                Leaf::Sprite { sheet, index, radius } => out.push(Command::Sprite { sheet: sheet.clone(), index: *index, area, radius: *radius }),
                 Leaf::Bar { fraction, color } => out.push(Command::Bar { fraction: *fraction, area, color: *color }),
                 Leaf::Graph { values, color, fill, min, max } => {
                     out.push(Command::Graph { values: values.clone(), area, color: *color, fill: *fill, min: *min, max: *max })
@@ -414,7 +418,7 @@ fn command_cost(command: &Command) -> usize {
         Command::Rect { fill, .. } => paint_cost(fill),
         Command::Path { path, fill, .. } => path_cost(path, fill),
         // A group's contents were counted as they were recorded
-        Command::Bar { .. } | Command::Image { .. } | Command::Arc { .. } | Command::Group { .. } => 0,
+        Command::Bar { .. } | Command::Image { .. } | Command::Sprite { .. } | Command::Arc { .. } | Command::Group { .. } => 0,
     }
 }
 
@@ -424,7 +428,7 @@ fn leaf_cost(leaf: &Leaf) -> usize {
         Leaf::Graph { values, .. } => values.len() * GRAPH_VALUE_COST,
         Leaf::Rect(decor) => decor_cost(decor),
         Leaf::Path { path, fill, .. } => path_cost(path, fill),
-        Leaf::Image { .. } | Leaf::Bar { .. } | Leaf::Box(_) => 0,
+        Leaf::Image { .. } | Leaf::Sprite { .. } | Leaf::Bar { .. } | Leaf::Box(_) => 0,
     }
 }
 
@@ -467,6 +471,7 @@ fn measure_leaf(leaf: &Leaf, known: Size<Option<f32>>, available: Size<Available
             None => (0.0, 0.0),
             Some(natural) => keep_aspect(natural, known),
         },
+        Leaf::Sprite { sheet, .. } => keep_aspect((sheet.cell.0 as f32, sheet.cell.1 as f32), known),
         Leaf::Bar { .. } => (0.0, BAR_HEIGHT),
         Leaf::Graph { .. } => (0.0, GRAPH_HEIGHT),
         Leaf::Path { path, .. } => keep_aspect(path.natural_size(), known),
@@ -620,6 +625,23 @@ impl UserData for Ui {
                 let o = Opts::new("image", opts, &with_placement(&["radius"]))?;
                 let leaf = Leaf::Image { resource: resource_of(&handle)?, radius: o.number("radius", 0.0)? };
                 ui.add_leaf("image", o.placement()?, leaf)
+            }
+        });
+        methods.add_method("sprite", |_, ui, (handle, opts): (AnyUserData, Option<Table>)| {
+            let sprite = handle.borrow::<Sprite>().map_err(|_| mlua::Error::runtime("ui:sprite: expected a sprite from sprite.new"))?;
+            let sheet = sprite.sheet.clone();
+            match ui.place("sprite")? {
+                Where::Top { size } => {
+                    let o = Opts::new("sprite", opts, &["x", "y", "w", "h", "radius", "cell"])?;
+                    let index = sprite.index(f64::from(o.number("cell", 1.0)?)).map_err(|e| o.error(e))?;
+                    ui.record("sprite", Command::Sprite { sheet, index, area: o.area(size)?, radius: o.number("radius", 0.0)? })
+                }
+                Where::Flow => {
+                    let o = Opts::new("sprite", opts, &with_placement(&["radius", "cell"]))?;
+                    let index = sprite.index(f64::from(o.number("cell", 1.0)?)).map_err(|e| o.error(e))?;
+                    let leaf = Leaf::Sprite { sheet, index, radius: o.number("radius", 0.0)? };
+                    ui.add_leaf("sprite", o.placement()?, leaf)
+                }
             }
         });
         methods.add_method("path", |_, ui, (shape, opts): (Value, Option<Table>)| {
@@ -1007,7 +1029,13 @@ mod tests {
         commands
             .iter()
             .map(|c| match c {
-                Command::Rect { area, .. } | Command::Bar { area, .. } | Command::Image { area, .. } | Command::Graph { area, .. } | Command::Path { area, .. } | Command::Group { area, .. } => {
+                Command::Rect { area, .. }
+                | Command::Bar { area, .. }
+                | Command::Image { area, .. }
+                | Command::Sprite { area, .. }
+                | Command::Graph { area, .. }
+                | Command::Path { area, .. }
+                | Command::Group { area, .. } => {
                     (area.x, area.y, area.w, area.h)
                 }
                 Command::Text { x, y, size, fit, .. } => (*x, *y, fit.map_or(0.0, |f| f.width), *size),

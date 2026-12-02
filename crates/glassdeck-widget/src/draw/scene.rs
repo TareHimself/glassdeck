@@ -16,7 +16,8 @@ use resvg::tiny_skia::Transform;
 
 use kurbo::{BezPath, Cap, CubicBez, Join, PathEl, Point, StrokeOpts};
 
-use super::{Area, Color, Command, Effect, Face, Image, MAX_CACHED_BYTES, PATH_TOLERANCE, Paint, ReadResource, ResourceCache, SHADOW_OFFSET, check_picture_size, draw_line, graph_points, new_picture};
+use super::{Area, Color, Command, Effect, Face, Image, MAX_CACHED_BYTES, sheet_pixels, PATH_TOLERANCE, Paint, ReadResource, ResourceCache, SHADOW_OFFSET, check_picture_size, draw_line, graph_points, new_picture};
+use crate::sprite::Sheet;
 use crate::text::{self, Scrolls};
 
 /// Text bitmaps kept per module before the cache starts over.
@@ -31,6 +32,16 @@ pub struct Bitmap {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+}
+
+/// Part of a bitmap, in its pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct BitmapPart {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
 }
 
 /// What a GPU draws for a widget, in the widget's own pixels, in order.
@@ -48,9 +59,18 @@ pub enum Shape {
     /// A line through `points` (left to right) `width` wide, with round joins; `fill` paints down to
     /// `bottom` under it.
     Graph { points: Vec<(f32, f32)>, bottom: f32, width: f32, color: Color, fill: Option<Color> },
-    /// `bitmap` stretched over `area`; `smooth` filters it, else it's drawn pixel for pixel. `clip`
-    /// keeps only what's between two x positions.
-    Bitmap { bitmap: Arc<Bitmap>, area: Area, radius: f32, smooth: bool, clip: Option<(f32, f32)> },
+    /// `bitmap`, or only `part` of it, stretched over `area`; `smooth` filters it, else it's drawn pixel
+    /// for pixel. `clip` keeps only what's between two x positions.
+    Bitmap {
+        bitmap: Arc<Bitmap>,
+        area: Area,
+        radius: f32,
+        smooth: bool,
+        clip: Option<(f32, f32)>,
+        /// Last, and none when missing, so shapes saved before it still read
+        #[cfg_attr(feature = "serde", serde(default))]
+        part: Option<BitmapPart>,
+    },
     /// An outline of quadratic curves (start, control, end), filled with the nonzero rule. A stroke
     /// comes as the outline of its stroke. `bounds` holds every curve; a gradient spreads over `area`.
     Path { curves: Arc<Vec<[f32; 6]>>, bounds: Area, area: Area, paint: Paint },
@@ -61,6 +81,7 @@ pub enum Shape {
 pub struct SceneCache {
     text: HashMap<u64, Arc<Bitmap>>,
     images: HashMap<(ResourceRef, u32, u32), Arc<Bitmap>>,
+    sheets: HashMap<Sheet, Arc<Bitmap>>,
     /// The bytes of new bitmaps in the scene being made. Its shapes hold them even once the cache starts
     /// over, so a limit on the cache isn't enough.
     made: usize,
@@ -70,6 +91,7 @@ impl SceneCache {
     /// For a live resource that changed, so the next scene decodes the new bytes.
     pub fn forget(&mut self, resource: &ResourceRef) {
         self.images.retain(|(cached, _, _), _| cached != resource);
+        self.sheets.retain(|sheet, _| sheet.resource != *resource);
     }
 }
 
@@ -119,7 +141,7 @@ fn shapes_of(
                     let at = (x + line.x - pan, y + line.y);
                     if let Some((bitmap, left, top)) = text_bitmap(cache, &mut face, &line.text, at, laid.px, *color)? {
                         let area = Area { x: left, y: top, w: bitmap.width as f32, h: bitmap.height as f32 };
-                        shapes.push(Shape::Bitmap { bitmap, area, radius: 0.0, smooth: false, clip });
+                        shapes.push(Shape::Bitmap { bitmap, part: None, area, radius: 0.0, smooth: false, clip });
                     }
                 }
             }
@@ -149,7 +171,13 @@ fn shapes_of(
             }
             Command::Image { resource, area, radius } => {
                 if let Some(bitmap) = image_bitmap(cache, images, resource, *area, read_resource)? {
-                    shapes.push(Shape::Bitmap { bitmap, area: *area, radius: *radius, smooth: true, clip: None });
+                    shapes.push(Shape::Bitmap { bitmap, part: None, area: *area, radius: *radius, smooth: true, clip: None });
+                }
+            }
+            Command::Sprite { sheet, index, area, radius } => {
+                if let Some(bitmap) = sheet_bitmap(cache, images, sheet, read_resource)? {
+                    let part = padded_cell(sheet, *index);
+                    shapes.push(Shape::Bitmap { bitmap, part: Some(part), area: *area, radius: *radius, smooth: true, clip: None });
                 }
             }
             Command::Arc { cx, cy, r, from, to, width, color } => {
@@ -274,6 +302,50 @@ fn image_bitmap(
     Ok(Some(bitmap))
 }
 
+/// A copy of each cell's edge goes around it in a sheet's bitmap, so filtering a cell reads its own
+/// edge instead of the next cell.
+const CELL_PADDING: u32 = 1;
+
+/// Where cell `index` is in its sheet's padded bitmap.
+fn padded_cell(sheet: &Sheet, index: u32) -> BitmapPart {
+    let (column, row) = sheet.place_of(index);
+    let (w, h) = sheet.cell;
+    let (step_x, step_y) = (w + 2 * CELL_PADDING, h + 2 * CELL_PADDING);
+    BitmapPart { x: column * step_x + CELL_PADDING, y: row * step_y + CELL_PADDING, w, h }
+}
+
+/// `rgba`, a `sheet` of premultiplied pixels, with a copy of each cell's edge around it.
+fn padded(rgba: &[u8], sheet: &Sheet) -> (u32, u32, Vec<u8>) {
+    let (w, h) = sheet.cell;
+    let (step_x, step_y) = (w + 2 * CELL_PADDING, h + 2 * CELL_PADDING);
+    let (width, height) = (sheet.columns * step_x, sheet.rows * step_y);
+    let source_width = sheet.size().0 as usize;
+    let within = |at: u32, step: u32, size: u32| (at / step * size) + (at % step).saturating_sub(CELL_PADDING).min(size - 1);
+    let mut out = Vec::with_capacity(width as usize * height as usize * 4);
+    for y in 0..height {
+        let from_y = within(y, step_y, h) as usize;
+        for x in 0..width {
+            let from = (from_y * source_width + within(x, step_x, w) as usize) * 4;
+            out.extend_from_slice(&rgba[from..from + 4]);
+        }
+    }
+    (width, height, out)
+}
+
+/// `sheet`'s padded bitmap, made once.
+fn sheet_bitmap(cache: &mut SceneCache, images: &mut ResourceCache, sheet: &Sheet, read_resource: ReadResource) -> Result<Option<Arc<Bitmap>>> {
+    if let Some(bitmap) = cache.sheets.get(sheet) {
+        return Ok(Some(Arc::clone(bitmap)));
+    }
+    let Some(pixels) = sheet_pixels(images, sheet, read_resource)? else { return Ok(None) };
+    let (width, height, rgba) = padded(pixels.data(), sheet);
+    count_made(&mut cache.made, width, height)?;
+    let key = key_of(("sheet", sheet, &rgba));
+    let bitmap = Arc::new(Bitmap { key, width, height, rgba });
+    keep(&mut cache.sheets, sheet.clone(), &bitmap);
+    Ok(Some(bitmap))
+}
+
 /// Adds `bitmap` to `cache`, which starts over if it would hold too much.
 fn keep<K: Eq + Hash>(cache: &mut HashMap<K, Arc<Bitmap>>, key: K, bitmap: &Arc<Bitmap>) {
     let held: usize = cache.values().map(|held| held.rgba.len()).sum();
@@ -339,4 +411,33 @@ pub(crate) fn quadratics(path: &BezPath) -> Vec<[f32; 6]> {
     }
     line(at, start, &mut push);
     curves
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glassdeck_luau::LiveName;
+
+    #[test]
+    fn padding_copies_each_cells_own_edge() {
+        let sheet = Sheet { resource: ResourceRef::Live(LiveName::parse("sheet").unwrap()), cell: (2, 1), columns: 2, rows: 2 };
+        // Following each pixel's first byte: cells (1, 2) and (3, 4) on top, (9, 10) and (11, 12) below.
+        let rgba: Vec<u8> = [1, 2, 3, 4, 9, 10, 11, 12].into_iter().flat_map(|v| [v, 0, 0, 0]).collect();
+        let (width, height, padded) = padded(&rgba, &sheet);
+        assert_eq!((width, height), (8, 6));
+        let firsts: Vec<u8> = padded.chunks_exact(4).map(|pixel| pixel[0]).collect();
+        assert_eq!(
+            firsts,
+            [
+                [1, 1, 2, 2, 3, 3, 4, 4],
+                [1, 1, 2, 2, 3, 3, 4, 4],
+                [1, 1, 2, 2, 3, 3, 4, 4],
+                [9, 9, 10, 10, 11, 11, 12, 12],
+                [9, 9, 10, 10, 11, 11, 12, 12],
+                [9, 9, 10, 10, 11, 11, 12, 12],
+            ]
+            .concat()
+        );
+        assert_eq!(padded_cell(&sheet, 3), BitmapPart { x: 5, y: 4, w: 2, h: 1 });
+    }
 }

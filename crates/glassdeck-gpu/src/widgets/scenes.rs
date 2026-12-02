@@ -52,6 +52,7 @@ pub(super) fn scenes() -> Vec<Scene> {
         drawn("groups", SIZE, false, (128, 64), &groups()),
         drawn("overlaps", SMALL, false, (512, 32), &overlaps()),
         Scene { name: "images", area: SMALL, turned: false, atlas: (64, 64), shapes: images(), rasterised: None },
+        Scene { name: "sprites", area: SMALL, turned: false, atlas: (32, 32), shapes: sprites(), rasterised: None },
         turned,
     ]
 }
@@ -127,6 +128,30 @@ fn images() -> Vec<Shape> {
     ]
 }
 
+/// A sprite sheet of 2x2 cells, each 8x8 with every texel different, padded with a copy of each cell's
+/// edge as sprite sheets are. Its cells drawn scaled up and down, with round corners and cut at the sides.
+fn sprites() -> Vec<Shape> {
+    let (cell, step) = (8, 10);
+    let texel = |x: u32, y: u32| {
+        let (index, x, y) = (y / step * 2 + x / step, (x % step).saturating_sub(1).min(cell - 1), (y % step).saturating_sub(1).min(cell - 1));
+        [255 * x / cell, 255 * y / cell, 60 * index + 40, 255 - 30 * index].map(|c| c as u8)
+    };
+    let premultiplied = |[r, g, b, a]: [u8; 4]| [r, g, b].map(|c| (u32::from(c) * u32::from(a) / 255) as u8).into_iter().chain([a]);
+    let rgba = (0..2 * step).flat_map(|y| (0..2 * step).flat_map(move |x| premultiplied(texel(x, y)))).collect();
+    let sheet = Arc::new(Bitmap { key: 5, width: 2 * step, height: 2 * step, rgba });
+    let sprite = |index: u32, area, radius, clip| {
+        let part = BitmapPart { x: index % 2 * step + 1, y: index / 2 * step + 1, w: cell, h: cell };
+        Shape::Bitmap { bitmap: Arc::clone(&sheet), part: Some(part), area, radius, smooth: true, clip }
+    };
+    vec![
+        sprite(0, Area { x: 4.0, y: 4.0, w: 48.0, h: 48.0 }, 0.0, None),
+        sprite(3, Area { x: 60.25, y: 8.25, w: 40.0, h: 56.0 }, 10.0, None),
+        sprite(1, Area { x: 108.0, y: 4.0, w: 48.0, h: 48.0 }, 0.0, Some((116.25, 150.75))),
+        sprite(2, Area { x: 10.25, y: 70.25, w: 12.0, h: 12.0 }, 0.0, None),
+        sprite(2, Area { x: 40.0, y: 70.0, w: 6.0, h: 6.0 }, 0.0, None),
+    ]
+}
+
 /// A premultiplied picture whose every texel differs from its neighbours, and fades from opaque.
 pub(super) fn picture(key: u64, (width, height): (u32, u32), area: Area, radius: f32, clip: Option<(f32, f32)>) -> Shape {
     let texel = |x: u32, y: u32| {
@@ -135,7 +160,7 @@ pub(super) fn picture(key: u64, (width, height): (u32, u32), area: Area, radius:
         [colour[0] * alpha / 255, colour[1] * alpha / 255, colour[2] * alpha / 255, alpha].map(|c| c as u8)
     };
     let rgba = (0..height).flat_map(|y| (0..width).flat_map(move |x| texel(x, y))).collect();
-    Shape::Bitmap { bitmap: Arc::new(Bitmap { key, width, height, rgba }), area, radius, smooth: true, clip }
+    Shape::Bitmap { bitmap: Arc::new(Bitmap { key, width, height, rgba }), part: None, area, radius, smooth: true, clip }
 }
 
 /// What `testdata/widgets` holds for one scene: NAME.json and NAME.bin.

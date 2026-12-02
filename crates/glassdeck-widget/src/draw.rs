@@ -11,16 +11,17 @@ use glassdeck_package::Resource;
 use glassdeck_luau::ResourceRef;
 use kurbo::{Affine, BezPath, PathEl};
 use resvg::tiny_skia::{
-    self, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint as SkiaPaint, Path, PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient,
+    self, FillRule, GradientStop, IntRect, LineCap, LineJoin, LinearGradient, Mask, Paint as SkiaPaint, Path, PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient,
     SpreadMode, Stroke, Transform,
 };
 
 use crate::path::{MAX_REACH, is_within_reach, without_extra_turns};
+use crate::sprite::Sheet;
 use crate::svg::Svg;
 use crate::text::{self, Fit, Scrolls};
 
 mod scene;
-pub use scene::{Bitmap, SceneCache, Shape, scene};
+pub use scene::{Bitmap, BitmapPart, SceneCache, Shape, scene};
 
 /// Text keeps the key labels' shadow, so it reads over any wallpaper or effect.
 const SHADOW_OFFSET: f32 = 2.0;
@@ -40,7 +41,7 @@ const MAX_PICTURE_PIXELS: u64 = 8 * 1920 * 1080;
 const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
 
 /// A widget picks its pictures' sizes, and running out of memory would stop every widget.
-fn check_picture_size(w: u32, h: u32) -> Result<()> {
+pub(crate) fn check_picture_size(w: u32, h: u32) -> Result<()> {
     ensure!(u64::from(w) * u64::from(h) <= MAX_PICTURE_PIXELS, "{w}x{h} is too big to draw");
     Ok(())
 }
@@ -319,6 +320,8 @@ pub enum Command {
     Graph { values: Vec<f32>, area: Area, color: Color, fill: Option<Color>, min: Option<f32>, max: Option<f32> },
     /// `radius` rounds the image's corners.
     Image { resource: ResourceRef, area: Area, radius: f32 },
+    /// Cell `index` of `sheet`, counting from 0, stretched over `area` like an image.
+    Sprite { sheet: Sheet, index: u32, area: Area, radius: f32 },
     /// Degrees, clockwise from 12 o'clock.
     Arc { cx: f32, cy: f32, r: f32, from: f32, to: f32, width: f32, color: Color },
     /// Filled with the nonzero rule; the stroke has round joins and caps, `width` in pixels.
@@ -337,6 +340,7 @@ impl Command {
             Self::Bar { fraction, area, color } => Self::Bar { fraction, area: moved(area), color },
             Self::Graph { values, area, color, fill, min, max } => Self::Graph { values, area: moved(area), color, fill, min, max },
             Self::Image { resource, area, radius } => Self::Image { resource, area: moved(area), radius },
+            Self::Sprite { sheet, index, area, radius } => Self::Sprite { sheet, index, area: moved(area), radius },
             Self::Arc { cx, cy, r, from, to, width, color } => Self::Arc { cx: cx + dx, cy: cy + dy, r, from, to, width, color },
             Self::Path { path, area, fill, stroke } => Self::Path { path, area: moved(area), fill, stroke },
             Self::Group { area, effect, commands } => Self::Group { area: moved(area), effect, commands: commands.into_iter().map(|c| c.translated((dx, dy))).collect() },
@@ -384,6 +388,34 @@ impl Measure for Measurer<'_, '_> {
 enum Image {
     Raster(Pixmap),
     Vector(Box<Svg>),
+}
+
+/// The decoded sheet, if it's there yet, after checking it's the size `sprite.new` read from its header.
+fn sheet_pixels<'a>(images: &'a mut ResourceCache, sheet: &Sheet, read_resource: ReadResource) -> Result<Option<&'a Pixmap>> {
+    match images.get(&sheet.resource, read_resource)? {
+        None => Ok(None),
+        Some(Image::Raster(pixels)) => {
+            let (width, height) = sheet.size();
+            ensure!(
+                (pixels.width(), pixels.height()) == (width, height),
+                "{} decodes as {}x{}, but its header said {width}x{height}",
+                sheet.resource,
+                pixels.width(),
+                pixels.height()
+            );
+            Ok(Some(pixels))
+        }
+        Some(Image::Vector(_)) => bail!("{} isn't a PNG", sheet.resource),
+    }
+}
+
+/// Cell `index` of `sheet`, on its own, so drawing it smoothly can't reach into the cells around it.
+fn sheet_cell(images: &mut ResourceCache, sheet: &Sheet, index: u32, read_resource: ReadResource) -> Result<Option<Pixmap>> {
+    let Some(pixels) = sheet_pixels(images, sheet, read_resource)? else { return Ok(None) };
+    let (column, row) = sheet.place_of(index);
+    let (w, h) = sheet.cell;
+    let cell = IntRect::from_xywh((column * w) as i32, (row * h) as i32, w, h).context("a cell outside its sheet")?;
+    Ok(Some(pixels.clone_rect(cell).context("a cell outside its sheet")?))
 }
 
 impl Image {
@@ -567,6 +599,14 @@ pub fn render(
                         }
                     }
                     None => {}
+                }
+            }
+            Command::Sprite { sheet, index, area, radius } => {
+                if let Some(cell) = sheet_cell(images, sheet, *index, read_resource)? {
+                    let corners = rounded_corners(&pixmap, *area, *radius);
+                    let scale = Transform::from_row(area.w / cell.width() as f32, 0.0, 0.0, area.h / cell.height() as f32, area.x, area.y);
+                    let paint = PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..PixmapPaint::default() };
+                    pixmap.draw_pixmap(0, 0, cell.as_ref(), &paint, scale, corners.as_ref());
                 }
             }
             Command::Arc { cx, cy, r, from, to, width, color } => {

@@ -380,6 +380,11 @@ impl Live {
         vm.seal()?;
         vm.lua().globals().set("color", glassdeck_luau::color::color_api(vm.lua())?).lua_context("installing color")?;
         vm.lua().globals().set("path", crate::path::path_api(vm.lua())?).lua_context("installing path")?;
+        let read_sheet: crate::sprite::ReadPackaged = {
+            let package = Rc::clone(package);
+            Rc::new(move |resource| package.resource(resource))
+        };
+        vm.lua().globals().set("sprite", crate::sprite::sprite_api(vm.lua(), read_sheet)?).lua_context("installing sprite")?;
         let saved = saved.map(|bytes| decode(vm.lua(), &bytes)).transpose()?.unwrap_or(Value::Nil);
         let events = Events::new();
         let api = widget_api(&vm, &ui, &events, saved)?;
@@ -667,6 +672,130 @@ mod tests {
         let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
         assert!(matches!(instance.run, Run::Running(_)));
         assert_eq!(opaque_pixels(&tile), 16 * 16);
+    }
+
+    /// Each cell of the test sheets is a solid colour of its own.
+    fn cell_colour(index: u32) -> [u8; 3] {
+        [40 + 25 * index, 200 - 20 * index, 90 + 13 * index].map(|c| c as u8)
+    }
+
+    fn cell_argb(index: u32) -> u32 {
+        let [r, g, b] = cell_colour(index);
+        0xFF00_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
+    }
+
+    /// A PNG `columns` by `rows` cells of 8x8 pixels.
+    fn cell_sheet(columns: u32, rows: u32) -> Vec<u8> {
+        let mut sheet = resvg::tiny_skia::Pixmap::new(columns * 8, rows * 8).unwrap();
+        let width = sheet.width();
+        for (at, pixel) in sheet.data_mut().chunks_exact_mut(4).enumerate() {
+            let (x, y) = (at as u32 % width, at as u32 / width);
+            let [r, g, b] = cell_colour(y / 8 * columns + x / 8);
+            pixel.copy_from_slice(&[r, g, b, 255]);
+        }
+        sheet.encode_png().unwrap()
+    }
+
+    fn sprite_instance(name: &str, script: &str) -> (Scratch, Instance) {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>"#;
+        let files: [(&str, &[u8]); 3] = [("keyboard/cells.png", &cell_sheet(4, 2)), ("keyboard/dot.svg", svg.as_bytes()), ("keyboard/fake.png", b"not a png")];
+        let (scratch, installed) = module_with(name, script, &files);
+        (scratch, Instance::start(0, &widget(), installed, None, None))
+    }
+
+    #[test]
+    fn a_sprite_draws_only_its_cell_scaled_up() {
+        let script = r#"
+            local cells = sprite.new(script.resource("cells.png"), { cell = { w = 8, h = 8 }, cells = 6 })
+            assert(cells.cells == 6)
+            script.on.draw(function(ui)
+                ui:sprite(cells, { cell = 3, x = 0, y = 0, w = 24, h = 24 })
+                -- 8 wraps around 6 cells to the second
+                ui:sprite(cells, { cell = 8, x = 32, y = 0, w = 24, h = 24 })
+            end)
+        "#;
+        let (_scratch, mut instance) = sprite_instance("sprite-cpu", script);
+        let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
+        assert_eq!(instance.error(), None);
+        let pixels = pixels(&tile);
+        for (left, index) in [(0, 2), (32, 1)] {
+            for y in 0..24 {
+                for x in left..left + 24 {
+                    assert_eq!(pixels[y * 64 + x], cell_argb(index), "({x}, {y})");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_sprites_cell_is_padded_with_its_own_edge_for_the_gpu() {
+        let script = r#"
+            local cells = sprite.new(script.resource("cells.png"), { cell = { w = 8, h = 8 } })
+            assert(cells.cells == 8)
+            script.on.draw(function(ui) ui:sprite(cells, { cell = 7, x = 0, y = 0, w = 24, h = 24 }) end)
+        "#;
+        let (_scratch, mut instance) = sprite_instance("sprite-gpu", script);
+        let drawn = instance.draw(&font(), &LiveCache::default(), Drawing::Gpu).expect("the first draw");
+        assert_eq!(instance.error(), None);
+        let Drawn::Scene(shapes) = drawn else { panic!("drawn for the GPU, so a scene") };
+        let [Shape::Bitmap { bitmap, part: Some(part), .. }] = shapes.as_slice() else { panic!("one cell of a bitmap, not {} shapes", shapes.len()) };
+        // Cell 7 is in the third column of the second row, and each cell has a pixel of padding all round.
+        assert_eq!(*part, crate::BitmapPart { x: 21, y: 11, w: 8, h: 8 });
+        assert_eq!((bitmap.width, bitmap.height), (40, 20));
+        let [r, g, b] = cell_colour(6);
+        for y in part.y - 1..part.y + part.h + 1 {
+            for x in part.x - 1..part.x + part.w + 1 {
+                let at = ((y * bitmap.width + x) * 4) as usize;
+                assert_eq!(bitmap.rgba[at..at + 4], [r, g, b, 255], "({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_sprite_in_a_row_is_its_cells_size() {
+        let script = r#"
+            local cells = sprite.new(script.resource("cells.png"), { cell = { w = 8, h = 8 } })
+            script.on.draw(function(ui) ui:row({ align = "start" }, function() ui:sprite(cells, { cell = 2 }) end) end)
+        "#;
+        let (_scratch, mut instance) = sprite_instance("sprite-row", script);
+        let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
+        assert_eq!(instance.error(), None);
+        let opaque: Vec<u32> = pixels(&tile).iter().copied().filter(|p| *p >> 24 == 0xFF).collect();
+        assert_eq!(opaque.len(), 8 * 8);
+        assert!(opaque.iter().all(|p| *p == cell_argb(1)));
+    }
+
+    #[test]
+    fn a_sprite_that_cant_be_cut_or_drawn_is_an_error() {
+        let new = |options: &str| format!(r#"sprite.new(script.resource("cells.png"), {options})"#);
+        let at_start = [
+            (r#"sprite.new(live.resource("cover"), { cell = { w = 8, h = 8 } })"#.to_owned(), "live resource"),
+            (r#"sprite.new(script.resource("dot.svg"), { cell = { w = 8, h = 8 } })"#.to_owned(), "isn't a .png"),
+            (r#"sprite.new(script.resource("fake.png"), { cell = { w = 8, h = 8 } })"#.to_owned(), "isn't a PNG"),
+            (new("{}"), "give it the cell size"),
+            (new("{ cell = { w = 0, h = 8 } }"), "cell.w should be a whole number of at least 1, not 0"),
+            (new("{ cell = { w = 8, h = 2.5 } }"), "cell.h should be a whole number of at least 1, not 2.5"),
+            (new(r#"{ cell = { w = "8", h = 8 } }"#), "cell.w should be a number, not string"),
+            (new("{ cell = { w = 8, h = 8, x = 0 } }"), "cell has no option x"),
+            (new("{ cell = { w = 8, h = 8 }, fps = 24 }"), "its options has no option fps"),
+            (new("{ cell = { w = 5, h = 8 } }"), "is 32x16, which isn't a whole number of 5x8 cells"),
+            (new("{ cell = { w = 8, h = 8 }, cells = 9 }"), "has room for 8 cells, not 9"),
+            (new("{ cell = { w = 8, h = 8 }, cells = 0 }"), "cells should be a whole number of at least 1, not 0"),
+        ];
+        let when_drawn = [
+            (r#"ui:sprite(script.resource("cells.png"))"#, "expected a sprite from sprite.new"),
+            ("ui:sprite(cells, { cell = 0/0 })", "isn't a number it can use"),
+            ("ui:sprite(cells, { frame = 2 })", "frame"),
+        ];
+        let scripts = at_start.iter().map(|(call, error)| (format!("local s = {call}\nscript.on.draw(function(ui) end)"), *error)).chain(when_drawn.iter().map(|(call, error)| {
+            (format!("local cells = {}\nscript.on.draw(function(ui) {call} end)", new("{ cell = { w = 8, h = 8 } }")), *error)
+        }));
+        for (n, (script, error)) in scripts.enumerate() {
+            let (_scratch, mut instance) = sprite_instance(&format!("sprite-refused-{n}"), &script);
+            instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
+            let said = instance.error().unwrap_or("no error");
+            assert!(said.contains(error), "{script}\nsaid: {said}");
+        }
     }
 
     #[test]
