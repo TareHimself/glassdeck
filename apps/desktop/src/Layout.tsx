@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { NavLink, Outlet } from "react-router";
-import appIcon from "../app-icon.svg";
 import { describeError, keyboardLabel, useGlassdeckd, type Connection } from "./glassdeckd";
 import { useKeyboard } from "./keyboard";
 import { useUpdating } from "./keyboardUpdate";
@@ -56,10 +55,7 @@ export function Layout() {
   return (
     <div className={styles.shell}>
       <nav aria-label="Main" className={styles.sidebar}>
-        <div className={styles.brand}>
-          <img src={appIcon} width={26} height={26} alt="" />
-          Glassdeck
-        </div>
+        <div className={styles.brand}>Glassdeck</div>
         <NavLink className={styles.item} to="/" end>
           Overview
         </NavLink>
