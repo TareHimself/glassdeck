@@ -12,6 +12,18 @@ pub const REQUEST: &str = "/run/glassdeck-screenshot";
 /// Where `glassdeck keyboard screenshot` looks for it
 pub const PICTURE: &str = "/home/root/glassdeck-screenshot.png";
 
+/// A picture the display wrote back, as the keyboard is seen: the panel is mounted turned, and alpha
+/// isn't written.
+pub fn as_seen(mut pixels: Vec<u32>, turned: bool) -> Vec<u32> {
+    if turned {
+        pixels.reverse();
+    }
+    for pixel in &mut pixels {
+        *pixel |= 0xff00_0000;
+    }
+    pixels
+}
+
 /// Saves premultiplied ARGB pixels.
 pub fn save(size: (u32, u32), pixels: &[u32], picture: &Path) -> Result<()> {
     request::write_whole(picture, &png(size, pixels)?)
@@ -32,6 +44,12 @@ mod tests {
     use super::*;
 
     use std::fs;
+
+    #[test]
+    fn a_written_back_picture_is_turned_back_and_opaque() {
+        assert_eq!(as_seen(vec![0x0011_2233, 0x00aa_bbcc, 0x80dd_eeff], true), [0xffdd_eeff, 0xffaa_bbcc, 0xff11_2233]);
+        assert_eq!(as_seen(vec![0x0011_2233, 0x00aa_bbcc], false), [0xff11_2233, 0xffaa_bbcc]);
+    }
 
     #[test]
     fn a_screenshot_is_saved_whole_with_the_right_colours() {

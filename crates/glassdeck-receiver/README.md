@@ -35,7 +35,7 @@ flowchart LR
 | | Linux (keyboard) | Windows (preview) |
 |---|---|---|
 | Decoder | Rockchip MPP (`linux/mpp.rs`, `mpp_shim.c`), pictures stay in DMA buffers | Media Foundation (`windows/decode.rs`) |
-| Compositor | DRM/KMS atomic commits: video plane (NV12) under the key layer on the primary plane | `minifb` window, blended on the CPU |
+| Compositor | DRM/KMS atomic commits: decoded video on `Cluster0`, compressed (AFBC) and turned by the display, or a canvas on `Esmart0`, under the key layer on the primary plane | `minifb` window, blended on the CPU |
 | Renderers | Separate processes over the compositor socket (`linux/renderer.rs`) | Canvases and images drawn in-process with glassdeck-gpu's library. Web backgrounds are not drawn (the host renders them with CEF instead) |
 | Default `--listen` (TCP) | `0.0.0.0:7878` | `127.0.0.1:7878` |
 | Data folder | `/var/lib/glassdeck/` | `C:\ProgramData\Glassdeck\` |
@@ -65,4 +65,4 @@ On the real keyboard, glassdeck-bootstrap (`device/packages/glassdeck-bootstrap`
 
 ## Test
 
-Tests in `linux/` (compositor, MPP, renderer, RGA) only run on Linux.
+Tests in `linux/` (compositor, MPP, renderer) only run on Linux.

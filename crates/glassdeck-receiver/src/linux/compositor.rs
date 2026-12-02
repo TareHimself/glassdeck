@@ -7,7 +7,7 @@ use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use drm::buffer::{Buffer, DrmFourcc, DrmModifier, Handle as BufferHandle, PlanarBuffer};
@@ -36,7 +36,8 @@ use super::mpp::{Color, Encoding, Range};
 use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
 use crate::scanout::{Effect, Event, Scanout, Update, step};
-use crate::{on_screen_test, request, screenshot};
+use crate::compressed::{AFBC_16X16_SPARSE, FrameLayout, rotation};
+use crate::{request, screenshot};
 use crate::widgets::Change;
 use crate::widgets::flat::Flat;
 use glassdeck_gpu::widgets::rect::Rect;
@@ -47,14 +48,13 @@ const CARD: &str = "/dev/dri/card0";
 /// The keyboard's panel; a monitor offering this mode shows exactly what the keyboard would.
 const PANEL_MODE: ((u16, u16), u32) = ((1920, 1080), 60);
 const PLANE_TYPE_PRIMARY: u64 = 1;
-/// Video goes under the labels; the primary plane (labels) is raised above it.
-const VIDEO_ZPOS: u64 = 0;
-const LABELS_ZPOS: u64 = 1;
-/// How long the on-screen test waits for the display's last update
-const SETTLE_LIMIT: Duration = Duration::from_secs(1);
-const SETTLE_WAIT: Duration = Duration::from_millis(20);
+/// The two background layers are under the labels. Only one shows at a time, in the order the on-screen
+/// test showed working.
+const CANVAS_ZPOS: u64 = 0;
+const VIDEO_ZPOS: u64 = 1;
+const LABELS_ZPOS: u64 = 2;
 
-mod on_screen;
+mod writeback;
 
 struct Card(File);
 
@@ -230,25 +230,40 @@ fn show_flat(keys: &mut KeyLayer, flat: &Flat, changed: impl IntoIterator<Item =
     Ok(())
 }
 
-/// The video plane's properties, for atomic commits.
+/// A background layer's properties, for atomic commits.
 #[derive(Clone)]
-struct VideoPlane {
+struct BackgroundPlane {
     handle: plane::Handle,
     fb_id: property::Handle,
     crtc_id: property::Handle,
     src: [property::Handle; 4],
     dst: [property::Handle; 4],
+    rotation: property::Handle,
     color_encoding: property::Handle,
     color_range: property::Handle,
 }
 
-/// Drives the screen directly: decoded pictures are scanned out of the decoder's buffers by a
-/// video plane, and the key labels sit on the primary plane above it, blended by the display controller.
-/// Pictures go up with non-blocking atomic commits; the flip event says when each reached the screen.
+/// Which background layer is showing
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Background {
+    /// A renderer's buffer, on the layer that takes them uncompressed
+    Canvas,
+    /// A decoded picture, read compressed from the decoder's own buffer and turned by the display
+    Video,
+}
+
+/// Drives the screen directly: decoded pictures are scanned out of the decoder's buffers by the video
+/// layer, which turns them, canvases are on another layer, and the key labels sit on the primary plane above
+/// both, blended by the display controller. Pictures go up with non-blocking atomic commits; the flip event
+/// says when each reached the screen.
 pub struct Compositor {
     card: Arc<Card>,
     crtc: crtc::Handle,
-    video: VideoPlane,
+    canvases: BackgroundPlane,
+    video: BackgroundPlane,
+    background: Option<Background>,
+    /// Whether the video layer took a test commit of each layout of decoded picture
+    showable: HashMap<FrameLayout, bool>,
     size: (u32, u32),
     applied_color: Option<Color>,
     scanout: Scanout,
@@ -302,11 +317,10 @@ impl Compositor {
         };
         let size = (mode.size().0 as u32, mode.size().1 as u32);
 
-        let (video_plane, label_plane) = pick_planes(&card, &resources, crtc)?;
-        card.set_property(video_plane, property_handle(&card, video_plane, "zpos")?, VIDEO_ZPOS)
-            .context("moving the video plane down")?;
-        card.set_property(label_plane, property_handle(&card, label_plane, "zpos")?, LABELS_ZPOS)
-            .context("moving the label plane up")?;
+        let Planes { labels: label_plane, canvases, video } = pick_planes(&card, &resources, crtc)?;
+        for (plane, zpos) in [(canvases, CANVAS_ZPOS), (video, VIDEO_ZPOS), (label_plane, LABELS_ZPOS)] {
+            card.set_property(plane, property_handle(&card, plane, "zpos")?, zpos).with_context(|| format!("putting plane {plane:?} in its place"))?;
+        }
 
         let turned = rotation == PanelRotation::Turned180;
         let mut image = match labels {
@@ -339,10 +353,13 @@ impl Compositor {
             stale: [Vec::new(), Vec::new()],
             turned,
         };
-        println!("Display: {}x{}@{} via CRTC {crtc:?}, video plane {video_plane:?}", size.0, size.1, mode.vrefresh());
+        println!("Display: {}x{}@{} via CRTC {crtc:?}, canvases on plane {canvases:?}, video on plane {video:?}", size.0, size.1, mode.vrefresh());
 
         Ok(Self {
-            video: VideoPlane::find(&card, video_plane)?,
+            canvases: BackgroundPlane::find(&card, canvases)?,
+            video: BackgroundPlane::find(&card, video)?,
+            background: None,
+            showable: HashMap::new(),
             card: Arc::new(card),
             crtc,
             size,
@@ -360,8 +377,31 @@ impl Compositor {
 
     /// Hands over a picture without waiting; its fate comes back from `poll`.
     pub fn submit(&mut self, picture: Picture, token: u64) -> Result<()> {
+        if let Picture::Decoded(decoded) = &picture
+            && !self.can_show(decoded)?
+        {
+            self.outcomes.push(Outcome::Dropped { token });
+            return Ok(());
+        }
         self.pictures.insert(token, picture);
         self.apply(Event::Submitted(token), 0)
+    }
+
+    /// Whether the video layer takes decoded pictures laid out like this one. Each layout gets one test
+    /// commit, and if it's refused, its pictures are dropped, with the reason in the log.
+    fn can_show(&mut self, picture: &super::mpp::Picture) -> Result<bool> {
+        if let Some(&known) = self.showable.get(&picture.layout) {
+            return Ok(known);
+        }
+        let fb = compressed_framebuffer(&self.card, picture)?;
+        let tested = self.card.atomic_commit(AtomicCommitFlags::TEST_ONLY, self.video_layer_request(fb, &picture.layout));
+        self.card.destroy_framebuffer(fb).context("freeing a test framebuffer")?;
+        match &tested {
+            Ok(()) => println!("Video: the display shows {:?}", picture.layout),
+            Err(e) => eprintln!("error: the display won't show {:?}, so its pictures are dropped: {e}", picture.layout),
+        }
+        self.showable.insert(picture.layout, tested.is_ok());
+        Ok(tested.is_ok())
     }
 
     /// Puts changes on the key layer at the next commit.
@@ -420,24 +460,6 @@ impl Compositor {
         Ok(())
     }
 
-    /// Whether no commit was in flight within `SETTLE_LIMIT`. What became of each picture is still for
-    /// the next `poll`.
-    fn settle(&mut self) -> Result<bool> {
-        let started = Instant::now();
-        let wait = Timespec::try_from(SETTLE_WAIT).context("the wait for the display is too long")?;
-        while matches!(self.scanout, Scanout::Flipping { .. }) {
-            if started.elapsed() >= SETTLE_LIMIT {
-                return Ok(false);
-            }
-            match rustix::event::poll(&mut [PollFd::new(&*self.card, PollFlags::IN)], Some(&wait)) {
-                Ok(_) | Err(Errno::INTR) => {}
-                Err(e) => return Err(e).context("waiting for the display"),
-            }
-            self.read_events()?;
-        }
-        Ok(true)
-    }
-
     fn apply(&mut self, event: Event, flipped_at_us: u64) -> Result<()> {
         let (next, effects) = step(self.scanout, event)?;
         self.scanout = next;
@@ -489,39 +511,69 @@ impl Compositor {
         committed
     }
 
+    /// The background layer the picture goes on, with the other one taken off if it was showing.
     fn video_request(&mut self, token: u64) -> Result<AtomicModeReq> {
         let picture = self.pictures.get(&token).context("committing a picture that was never submitted")?;
-        let (fb, size, color) = match picture {
+        let (request, background) = match picture {
             Picture::Decoded(decoded) => {
-                let fb = decoded_framebuffer(&self.card, decoded)?;
+                let fb = compressed_framebuffer(&self.card, decoded)?;
                 self.framebuffers.insert(token, fb);
-                (fb, decoded.size(), Some(decoded.color()))
+                let mut request = self.video_layer_request(fb, &decoded.layout);
+                let color = decoded.color();
+                if self.applied_color != Some(color) {
+                    let (encoding, range) = color_names(color);
+                    let encoding = enum_value(&self.card, self.video.color_encoding, encoding)?;
+                    let range = enum_value(&self.card, self.video.color_range, range)?;
+                    request.add_property(self.video.handle, self.video.color_encoding, Value::Unknown(encoding));
+                    request.add_property(self.video.handle, self.video.color_range, Value::Unknown(range));
+                    println!("Video color: {color:?}");
+                    self.applied_color = Some(color);
+                }
+                (request, Background::Video)
             }
-            Picture::Shared(shared) => (shared.buffer.fb, shared.buffer.size, None),
+            Picture::Shared(shared) => {
+                let mut request = self.canvases.show(shared.buffer.fb, self.crtc, whole(shared.buffer.size), shared.buffer.size, self.size, None);
+                if self.background == Some(Background::Video) {
+                    self.video.hide(&mut request);
+                }
+                (request, Background::Canvas)
+            }
         };
-        let mut request = self.video.show(fb, self.crtc, size, self.size);
-        if let Some(color) = color.filter(|&color| self.applied_color != Some(color)) {
-            let video = &self.video;
-            let (encoding, range) = color_names(color);
-            let encoding = enum_value(&self.card, video.color_encoding, encoding)?;
-            let range = enum_value(&self.card, video.color_range, range)?;
-            request.add_property(video.handle, video.color_encoding, Value::Unknown(encoding));
-            request.add_property(video.handle, video.color_range, Value::Unknown(range));
-            println!("Video color: {color:?}");
-            self.applied_color = Some(color);
-        }
+        self.background = Some(background);
         Ok(request)
     }
 
-    /// Saves what's on the key layer, if a screenshot was asked for. The background is on another plane,
-    /// so it isn't in it.
+    /// A decoded picture on the video layer, turned with the panel, and the canvas layer taken off.
+    fn video_layer_request(&self, fb: framebuffer::Handle, layout: &FrameLayout) -> AtomicModeReq {
+        let turned = Some(rotation(self.rotation == PanelRotation::Turned180));
+        let mut request = self.video.show(fb, self.crtc, layout.source(), layout.size(), self.size, turned);
+        if self.background == Some(Background::Canvas) {
+            self.canvases.hide(&mut request);
+        }
+        request
+    }
+
+    /// Saves what the panel shows, every layer included, if a screenshot was asked for. A display without a
+    /// writeback output only gives the key layer.
     pub fn answer_screenshot(&mut self) {
         match request::take(Path::new(screenshot::REQUEST)) {
             Ok(false) => return,
             Ok(true) => {}
             Err(e) => return eprintln!("error: not taking a screenshot: {e:#}"),
         }
-        let (size, pixels) = (self.size, self.keys.on_screen());
+        let turned = self.rotation == PanelRotation::Turned180;
+        let pixels = match writeback::capture(&self.card, self.crtc, self.size, turned) {
+            Ok(Some(pixels)) => pixels,
+            Ok(None) => {
+                println!("Screenshot: the display has no writeback output, so it only has the key layer");
+                self.keys.on_screen()
+            }
+            Err(e) => {
+                eprintln!("error: no screenshot of every layer, so it only has the key layer: {e:#}");
+                self.keys.on_screen()
+            }
+        };
+        let size = self.size;
         // Making a PNG takes longer than a frame.
         let saving = thread::Builder::new().name("screenshot".into()).spawn(move || {
             match screenshot::save(size, &pixels, Path::new(screenshot::PICTURE)) {
@@ -534,42 +586,9 @@ impl Compositor {
         }
     }
 
-    /// Runs the on-screen test, if it was asked for. Nothing else is shown until it's finished.
-    pub fn answer_on_screen_test(&mut self) -> Result<()> {
-        match request::take(Path::new(on_screen_test::REQUEST)) {
-            Ok(false) => return Ok(()),
-            Ok(true) => {}
-            Err(e) => {
-                eprintln!("error: not running the on-screen test: {e:#}");
-                return Ok(());
-            }
-        }
-        println!("On-screen test: started");
-        let display = on_screen::Display {
-            crtc: self.crtc,
-            screen: self.size,
-            video: self.video.handle,
-            labels: self.keys.plane,
-            turned: self.rotation == PanelRotation::Turned180,
-            not_now: if self.pictures.values().any(|picture| matches!(picture, Picture::Decoded(_))) {
-                Some("a video or stream is playing, and the test would share its decoder".to_owned())
-            } else if !self.settle()? {
-                Some(format!("the display's last update didn't finish within {SETTLE_LIMIT:?}"))
-            } else {
-                None
-            },
-        };
-        let report = on_screen::run(&self.card, &display);
-        match request::write_whole(Path::new(on_screen_test::REPORT), report.as_bytes()) {
-            Ok(()) => println!("On-screen test: finished, see {}", on_screen_test::REPORT),
-            Err(e) => eprintln!("error: saving the on-screen test's report: {e:#}"),
-        }
-        Ok(())
-    }
-
     /// Lets a renderer on the keyboard hand over scanout buffers from another thread.
     pub fn registrar(&self) -> Registrar {
-        Registrar { card: Arc::clone(&self.card), crtc: self.crtc, video: self.video.clone(), screen: self.size, rotation: self.rotation }
+        Registrar { card: Arc::clone(&self.card), crtc: self.crtc, canvases: self.canvases.clone(), screen: self.size, rotation: self.rotation }
     }
 
     /// What rings to wake `wait`: a new picture or new changes.
@@ -604,14 +623,16 @@ impl Compositor {
     pub fn set_status(&mut self, _status: &str) {}
 }
 
-fn decoded_framebuffer(card: &Card, picture: &super::mpp::Picture) -> Result<framebuffer::Handle> {
-    let (width, height) = picture.size();
-    let (hor_stride, ver_stride) = picture.strides();
+fn compressed_framebuffer(card: &Card, picture: &super::mpp::Picture) -> Result<framebuffer::Handle> {
     let handle = card.prime_fd_to_buffer(picture.dma_buf()).context("importing the decoded picture")?;
-    let nv12 = Nv12 { size: (width, height), handle, pitch: hor_stride, chroma_offset: hor_stride * ver_stride };
-    let fb = card.add_planar_framebuffer(&nv12, FbCmd2Flags::empty());
-    card.close_buffer(handle)?;
-    fb.context("wrapping the decoded picture in a framebuffer")
+    let fb = card.add_planar_framebuffer(&Afbc { layout: picture.layout, handle }, FbCmd2Flags::MODIFIERS);
+    let closed = card.close_buffer(handle);
+    let fb = fb.context("wrapping the decoded picture in a framebuffer")?;
+    if let Err(e) = closed {
+        card.destroy_framebuffer(fb).context("freeing a framebuffer")?;
+        return Err(e).context("closing the imported picture");
+    }
+    Ok(fb)
 }
 
 /// A renderer's buffer, wrapped in a framebuffer once and shown as often as it is presented.
@@ -633,18 +654,18 @@ impl Drop for SharedBuffer {
 pub struct Registrar {
     card: Arc<Card>,
     crtc: crtc::Handle,
-    video: VideoPlane,
+    canvases: BackgroundPlane,
     screen: (u32, u32),
     rotation: PanelRotation,
 }
 
 impl Registrar {
-    /// How renderers must draw: the video plane can't turn on this display controller.
+    /// How renderers must draw: the canvas layer can't turn on this display controller.
     pub fn rotation(&self) -> PanelRotation {
         self.rotation
     }
 
-    /// Imports the buffer and checks with a test-only commit that the video plane can show it.
+    /// Imports the buffer and checks with a test-only commit that the canvas layer can show it.
     pub fn register(&self, dma_buf: &OwnedFd, layout: BufferLayout) -> Result<SharedBuffer> {
         let format = match DrmFourcc::try_from(layout.fourcc) {
             Ok(format @ (DrmFourcc::Xrgb8888 | DrmFourcc::Argb8888)) => format,
@@ -660,10 +681,10 @@ impl Registrar {
             fb: fb.context("wrapping the buffer in a framebuffer")?,
             size: (layout.width, layout.height),
         };
-        let request = self.video.show(buffer.fb, self.crtc, buffer.size, self.screen);
+        let request = self.canvases.show(buffer.fb, self.crtc, whole(buffer.size), buffer.size, self.screen, None);
         self.card
             .atomic_commit(AtomicCommitFlags::TEST_ONLY, request)
-            .context("the video plane cannot show this buffer")?;
+            .context("the canvas layer cannot show this buffer")?;
         Ok(buffer)
     }
 }
@@ -717,44 +738,48 @@ impl Surface {
     }
 }
 
-struct Nv12 {
-    size: (u32, u32),
+/// A decoded picture: 8-bit 4:2:0, compressed as 16x16 AFBC
+struct Afbc {
+    layout: FrameLayout,
     handle: BufferHandle,
-    pitch: u32,
-    chroma_offset: u32,
 }
 
-impl PlanarBuffer for Nv12 {
+impl PlanarBuffer for Afbc {
     fn size(&self) -> (u32, u32) {
-        self.size
+        (self.layout.row, self.layout.rows)
     }
 
     fn format(&self) -> DrmFourcc {
-        DrmFourcc::Nv12
+        DrmFourcc::Yuv420_8bit
     }
 
     fn modifier(&self) -> Option<DrmModifier> {
-        None
+        Some(DrmModifier::from(AFBC_16X16_SPARSE))
     }
 
     fn pitches(&self) -> [u32; 4] {
-        [self.pitch, self.pitch, 0, 0]
+        [self.layout.pitch(), 0, 0, 0]
     }
 
     fn handles(&self) -> [Option<BufferHandle>; 4] {
-        [Some(self.handle), Some(self.handle), None, None]
+        [Some(self.handle), None, None, None]
     }
 
     fn offsets(&self) -> [u32; 4] {
-        [0, self.chroma_offset, 0, 0]
+        [0; 4]
     }
 }
 
-/// Video needs a plane that scans out NV12; labels go on the primary plane, which takes linear ARGB.
-/// (The Cluster planes are skipped: they only accept compressed buffers.)
-fn pick_planes(card: &Card, resources: &drm::control::ResourceHandles, crtc: crtc::Handle) -> Result<(plane::Handle, plane::Handle)> {
-    let mut video = None;
-    let mut labels = None;
+struct Planes {
+    labels: plane::Handle,
+    canvases: plane::Handle,
+    video: plane::Handle,
+}
+
+/// Labels go on the primary plane, which takes linear ARGB. Canvases go on a plane that takes NV12 and ARGB
+/// uncompressed, and decoded video on one that takes compressed 8-bit 4:2:0 (`YU08`) and can turn it.
+fn pick_planes(card: &Card, resources: &drm::control::ResourceHandles, crtc: crtc::Handle) -> Result<Planes> {
+    let (mut labels, mut canvases, mut video) = (None, None, None);
     for handle in card.plane_handles()? {
         let info = card.get_plane(handle)?;
         if !resources.filter_crtcs(info.possible_crtcs()).contains(&crtc) {
@@ -765,24 +790,38 @@ fn pick_planes(card: &Card, resources: &drm::control::ResourceHandles, crtc: crt
         if primary && formats.contains(&(DrmFourcc::Argb8888 as u32)) {
             labels.get_or_insert(handle);
         } else if !primary && formats.contains(&(DrmFourcc::Nv12 as u32)) {
+            canvases.get_or_insert(handle);
+        } else if !primary && formats.contains(&(DrmFourcc::Yuv420_8bit as u32)) {
             video.get_or_insert(handle);
         }
     }
-    Ok((
-        video.context("no plane can show NV12 video")?,
-        labels.context("the primary plane cannot show ARGB labels")?,
-    ))
+    Ok(Planes {
+        labels: labels.context("the primary plane cannot show ARGB labels")?,
+        canvases: canvases.context("no plane can show canvases")?,
+        video: video.context("no plane can show compressed video")?,
+    })
 }
 
-impl VideoPlane {
-    /// The request that puts `fb` on this plane, scaled to fit the screen.
-    fn show(&self, fb: framebuffer::Handle, crtc: crtc::Handle, size: (u32, u32), screen: (u32, u32)) -> AtomicModeReq {
+impl BackgroundPlane {
+    /// The request that puts the `source` part of `fb` on this plane, scaled to fit the screen, and turned
+    /// by `rotation` if it's given.
+    fn show(
+        &self,
+        fb: framebuffer::Handle,
+        crtc: crtc::Handle,
+        source: [u64; 4],
+        size: (u32, u32),
+        screen: (u32, u32),
+        rotation: Option<u64>,
+    ) -> AtomicModeReq {
         let mut request = AtomicModeReq::new();
         request.add_property(self.handle, self.fb_id, Value::Framebuffer(Some(fb)));
         request.add_property(self.handle, self.crtc_id, Value::CRTC(Some(crtc)));
-        let (sx, sy, sw, sh) = whole(size);
-        for (property, value) in self.src.iter().zip([sx, sy, sw, sh]) {
-            request.add_property(self.handle, *property, Value::UnsignedRange(value as u64));
+        for (property, value) in self.src.iter().zip(source) {
+            request.add_property(self.handle, *property, Value::UnsignedRange(value));
+        }
+        if let Some(rotation) = rotation {
+            request.add_property(self.handle, self.rotation, Value::Bitmask(rotation));
         }
         let (dx, dy, dw, dh) = fit(size, screen);
         let dst = [
@@ -797,6 +836,12 @@ impl VideoPlane {
         request
     }
 
+    /// Takes this plane off the screen in `request`.
+    fn hide(&self, request: &mut AtomicModeReq) {
+        request.add_property(self.handle, self.fb_id, Value::Framebuffer(None));
+        request.add_property(self.handle, self.crtc_id, Value::CRTC(None));
+    }
+
     fn find(card: &Card, handle: plane::Handle) -> Result<Self> {
         let named = |name: &str| property_handle(card, handle, name);
         Ok(Self {
@@ -805,6 +850,7 @@ impl VideoPlane {
             crtc_id: named("CRTC_ID")?,
             src: [named("SRC_X")?, named("SRC_Y")?, named("SRC_W")?, named("SRC_H")?],
             dst: [named("CRTC_X")?, named("CRTC_Y")?, named("CRTC_W")?, named("CRTC_H")?],
+            rotation: named("rotation")?,
             color_encoding: named("COLOR_ENCODING")?,
             color_range: named("COLOR_RANGE")?,
         })
@@ -875,8 +921,9 @@ fn pick_mode(modes: &[((u16, u16), u32)]) -> Option<usize> {
     modes.iter().position(|&m| m == PANEL_MODE).or(if modes.is_empty() { None } else { Some(0) })
 }
 
-fn whole(size: (u32, u32)) -> (u32, u32, u32, u32) {
-    (0, 0, size.0 << 16, size.1 << 16)
+/// SRC_X, SRC_Y, SRC_W and SRC_H for all of a picture, in 16.16 fixed point
+fn whole(size: (u32, u32)) -> [u64; 4] {
+    [0, 0, u64::from(size.0) << 16, u64::from(size.1) << 16]
 }
 
 /// Largest rectangle with the source's aspect ratio, centred in the destination.

@@ -7,7 +7,7 @@ mod mailbox;
 mod mp4;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-mod on_screen_test;
+mod compressed;
 mod overlay;
 mod playout;
 mod presentation;
@@ -157,9 +157,6 @@ fn run() -> Result<()> {
     let labels = (!cli.no_labels).then(|| Labels { font: font.clone(), variant, keymap: keymap(cli.keymap.as_deref(), variant) });
     let gpu_driver = platform::gpu_driver(cli.gpu_driver)?;
     let compositor = Compositor::open(labels.clone(), cli.panel_rotation, gpu_driver.in_use())?;
-    if cli.panel_rotation == PanelRotation::Turned180 {
-        platform::turn_decoded_video()?;
-    }
     let changes = Arc::new(Changes::new(compositor.doorbell()));
     if let (Some(uart), Some(labels)) = (cli.scanner_uart.clone(), labels) {
         let changes = Arc::clone(&changes);
@@ -330,7 +327,7 @@ fn serve(
                             Timing::Paced { late_us: wait_until(clock.due_us(picture.time_us)) }
                         }
                     };
-                    mailbox.put(ShownFrame { picture: platform::decoded(picture)?, timing });
+                    mailbox.put(ShownFrame { picture: platform::decoded(picture), timing });
                 }
             }
             Action::End => {
@@ -431,7 +428,6 @@ fn compose_loop(mailbox: &Mailbox, changes: &Changes, mut compositor: Compositor
 
         if stats_since.elapsed() >= STATS_INTERVAL {
             compositor.answer_screenshot();
-            compositor.answer_on_screen_test()?;
             if let Some(summary) = stats.summary(stats_since.elapsed().as_secs_f64()) {
                 println!("recv: {summary}");
                 compositor.set_status(&summary);

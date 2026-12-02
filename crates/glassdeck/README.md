@@ -36,8 +36,7 @@ These don't go through glassdeckd. They're for getting onto a stock keyboard and
 | `keyboard probe` | Installs `target/packages/glassdeck-probe.ipk` and saves its report as `glassdeck-probe.txt` |
 | `keyboard murrine-test` | Installs `target/packages/murrine-test.ipk`, which checks Murrine off-screen, and saves its report as `murrine-test.txt` |
 | `keyboard display-test` | Installs `target/packages/display-test.ipk`, which checks off-screen whether the display could turn the decoder's compressed video, and saves its report as `display-test.txt`. It shows nothing on the display |
-| `keyboard display-test-on-screen` | Installs `target/packages/display-test-on-screen.ipk`, which has the receiver show test clips on the layer that turns compressed video, for about 10 seconds, and saves its report as `display-test-on-screen.txt`. The receiver has to be from a build that has the test, and it won't run while a video or stream is playing |
-| `keyboard screenshot` | Installs `target/packages/glassdeck-screenshot.ipk`, which has the receiver save its widgets and key labels, and saves them as `glassdeck-screenshot.png`. The background is transparent. It's deleted from the keyboard afterwards |
+| `keyboard screenshot` | Installs `target/packages/glassdeck-screenshot.ipk`, which has the receiver save what the panel shows, as the keyboard is seen, and saves it as `glassdeck-screenshot.png`. The display's writeback output gives every layer. Without one, it only has the widgets and key labels. It's deleted from the keyboard afterwards |
 | `keyboard backup <dir>` | Only the Linux side: installs `glassdeck-backup.ipk`, waits for it, downloads every piece into a new folder and checks each partition against its SHA-256 |
 
 `keyboard` only uploads checked `.ipk` files, reads only its own reports, logs and build, and deletes only the last probe, GPU and display test reports and the backup's `DONE` marker.

@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use clap::Subcommand;
 use glassdeck_setup::{Note, Notes};
 use glassdeck_setup::bridge::{
-    self, Bridge, DISPLAY_TEST_ON_SCREEN_REPORT, DISPLAY_TEST_REPORT, MURRINE_TEST_REPORT, OnKeyboard, PROBE_REPORT, Package, Pickup, Report, Reported, SCREENSHOT,
+    self, Bridge, DISPLAY_TEST_REPORT, MURRINE_TEST_REPORT, OnKeyboard, PROBE_REPORT, Package, Pickup, Report, Reported, SCREENSHOT,
 };
 use glassdeck_setup::update::{self, Allow, Store, Update, UsbKeyboard, Waits};
 
@@ -16,7 +16,6 @@ use crate::printer::Printer;
 pub const PROBE_PACKAGE: &str = "target/packages/glassdeck-probe.ipk";
 const MURRINE_TEST_PACKAGE: &str = "target/packages/murrine-test.ipk";
 const DISPLAY_TEST_PACKAGE: &str = "target/packages/display-test.ipk";
-const DISPLAY_TEST_ON_SCREEN_PACKAGE: &str = "target/packages/display-test-on-screen.ipk";
 const SCREENSHOT_PACKAGE: &str = "target/packages/glassdeck-screenshot.ipk";
 pub const BACKUP_PACKAGE: &str = "target/packages/glassdeck-backup.ipk";
 const BOOTSTRAP_PACKAGE: &str = "target/packages/glassdeck-bootstrap.ipk";
@@ -75,16 +74,8 @@ pub enum KeyboardCommand {
         #[arg(long, default_value = DISPLAY_TEST_REPORT)]
         out: PathBuf,
     },
-    /// Install display-test-on-screen, which has the receiver show test clips on the layer that turns
-    /// compressed video, for about 10 seconds, and save its report
-    DisplayTestOnScreen {
-        #[arg(long, default_value = DISPLAY_TEST_ON_SCREEN_PACKAGE)]
-        package: PathBuf,
-        /// Must not exist yet
-        #[arg(long, default_value = DISPLAY_TEST_ON_SCREEN_REPORT)]
-        out: PathBuf,
-    },
-    /// Save the widgets and key labels on screen as a PNG. The background isn't in it: it's transparent
+    /// Save what the panel shows as a PNG, as the keyboard is seen. A display without a writeback output
+    /// only gives the widgets and key labels
     Screenshot {
         #[arg(long, default_value = SCREENSHOT_PACKAGE)]
         package: PathBuf,
@@ -178,10 +169,6 @@ pub fn run(command: KeyboardCommand) -> Result<()> {
         KeyboardCommand::DisplayTest { package, out } => {
             let package = Package::read(&package)?;
             bridge::report(&mut Bridge::open()?, &package, Report::DisplayTest, &out, notes)?;
-        }
-        KeyboardCommand::DisplayTestOnScreen { package, out } => {
-            let package = Package::read(&package)?;
-            bridge::report(&mut Bridge::open()?, &package, Report::DisplayTestOnScreen, &out, notes)?;
         }
         KeyboardCommand::Screenshot { package, out } => {
             let package = Package::read(&package)?;

@@ -2,6 +2,6 @@ Package: glassdeck-screenshot
 Version: 0.1.0
 Architecture: aarch64
 Maintainer: Glassdeck
-Description: Asks the receiver to save its widgets and key labels as /home/root/glassdeck-screenshot.png
+Description: Asks the receiver to save what the panel shows as /home/root/glassdeck-screenshot.png
 Section: utils
 Priority: optional

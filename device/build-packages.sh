@@ -39,13 +39,6 @@ else
   echo "Skipped display-test.ipk; run sh device/keyboard-build.sh display-test to include it"
 fi
 
-stage=$out/stage/display-test-on-screen
-rm -rf "$stage"
-mkdir -p "$stage/data/usr/lib/display-test-on-screen"
-cp -r device/packages/display-test-on-screen/. "$stage/"
-cp crates/display-test/clips/quarters.avc crates/display-test/clips/quarters.hevc "$stage/data/usr/lib/display-test-on-screen/"
-"$python" device/build-ipk.py "$stage" -o "$out/display-test-on-screen.ipk"
-
 commit=$(sh device/commit.sh)
 for bin in glassdeck-receiver glassdeck-gpu; do
   [ -f "target/keyboard/$bin" ] && [ "$(cat "target/keyboard/$bin.commit" 2>/dev/null)" = "$commit" ] || { echo "target/keyboard/$bin isn't there, or isn't from $commit; run sh device/keyboard-build.sh glassdeck-receiver glassdeck-gpu" >&2; exit 1; }

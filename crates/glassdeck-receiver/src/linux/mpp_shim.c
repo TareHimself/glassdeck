@@ -23,7 +23,6 @@ typedef struct {
     uint32_t ver_stride;
     int64_t pts;
     uint32_t format;
-    uint32_t is_nv12;
     uint32_t is_afbc_420;
     uint32_t color_range;
     uint32_t colorspace;
@@ -38,7 +37,7 @@ static int64_t optional(const char *name, MppFrame frame) {
     return get ? (int64_t)get(frame) : -1;
 }
 
-int gd_mpp_open(int hevc, int immediate_out, int afbc, GdDecoder **out) {
+int gd_mpp_open(int hevc, int immediate_out, GdDecoder **out) {
     GdDecoder *dec = calloc(1, sizeof(*dec));
     if (!dec) return MPP_ERR_MALLOC;
     MPP_RET ret = mpp_create(&dec->ctx, &dec->mpi);
@@ -50,11 +49,10 @@ int gd_mpp_open(int hevc, int immediate_out, int afbc, GdDecoder **out) {
     }
     ret = mpp_init(dec->ctx, MPP_CTX_DEC, hevc ? MPP_VIDEO_CodingHEVC : MPP_VIDEO_CodingAVC);
     if (ret != MPP_OK) goto fail;
-    if (afbc) {
-        MppFrameFormat format = MPP_FMT_YUV420SP | MPP_FRAME_FBC_AFBC_V2;
-        ret = dec->mpi->control(dec->ctx, MPP_DEC_SET_OUTPUT_FORMAT, &format);
-        if (ret != MPP_OK) goto fail;
-    }
+    /* Compressed, so the display can read it as it is, turned. */
+    MppFrameFormat format = MPP_FMT_YUV420SP | MPP_FRAME_FBC_AFBC_V2;
+    ret = dec->mpi->control(dec->ctx, MPP_DEC_SET_OUTPUT_FORMAT, &format);
+    if (ret != MPP_OK) goto fail;
     *out = dec;
     return MPP_OK;
 fail:
@@ -113,7 +111,6 @@ int gd_mpp_get(GdDecoder *dec, int64_t timeout_ms, GdFrame *out) {
         out->pts = mpp_frame_get_pts(frame);
         MppFrameFormat format = mpp_frame_get_fmt(frame);
         out->format = format;
-        out->is_nv12 = (format & MPP_FRAME_FMT_MASK) == MPP_FMT_YUV420SP && !MPP_FRAME_FMT_IS_FBC(format);
         out->is_afbc_420 = (format & MPP_FRAME_FMT_MASK) == MPP_FMT_YUV420SP
             && (format & MPP_FRAME_FBC_MASK) == MPP_FRAME_FBC_AFBC_V2;
         out->offset_y = out->is_afbc_420 ? optional("mpp_frame_get_offset_y", frame) : 0;
