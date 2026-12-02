@@ -39,6 +39,26 @@ pub fn decoded(picture: Picture) -> Picture {
     picture
 }
 
-pub fn follow_scanner(_path: std::path::PathBuf, _shift: impl FnMut(bool) + Send + 'static) -> anyhow::Result<()> {
+pub fn follow_scanner(
+    _path: std::path::PathBuf,
+    _report: impl FnMut(&glassdeck_scanner_proto::flux::FluxKeyState) + Send + 'static,
+) -> anyhow::Result<()> {
     anyhow::bail!("the key scanner's serial link is only on the keyboard")
+}
+
+/// The preview has no key scanner, so no key effects.
+pub enum KeyEffects {}
+
+impl KeyEffects {
+    pub fn start(
+        _registrar: Registrar,
+        _feed: std::sync::Arc<crate::effect_feed::EffectFeed>,
+        _stopped: impl FnOnce(anyhow::Error) + Send + 'static,
+    ) -> anyhow::Result<Self> {
+        anyhow::bail!("key effects are only on the keyboard")
+    }
+
+    pub fn key(&self, _key: u16, _down: bool, _at: [u16; 4]) -> anyhow::Result<()> {
+        match *self {}
+    }
 }

@@ -22,6 +22,8 @@ use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
 use super::Picture;
 use super::compositor::{Registrar, SharedBuffer};
+use crate::PanelRotation;
+use crate::effect_feed::EffectFeed;
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
 use crate::upstream::Upstream;
 
@@ -31,6 +33,21 @@ const RENDERER_SOCKET_FD: i32 = 3;
 const FIRST_SPARE_FD: i32 = 10;
 /// The unprivileged user renderers run as; it may use the GPU and display, nothing else of ours.
 pub const RENDERER_USER: &str = "glassdeck-renderer";
+
+/// Where a renderer's pictures go.
+pub enum Shows {
+    Background(Arc<Mailbox>),
+    KeyEffects(Arc<EffectFeed>),
+}
+
+/// Renderers turn what they draw themselves, as they draw it, so the display shows it as it is.
+pub fn rotation_arg(registrar: &Registrar) -> String {
+    let degrees = match registrar.rotation() {
+        PanelRotation::Upright => 0,
+        PanelRotation::Turned180 => 180,
+    };
+    format!("--panel-rotation={degrees}")
+}
 
 /// A Rust panic's exit code
 const PANICKED: i32 = 101;
@@ -112,7 +129,7 @@ impl RendererProcess {
         program: &str,
         args: &[String],
         registrar: Registrar,
-        mailbox: Arc<Mailbox>,
+        shows: Shows,
         upstream: Option<Arc<Upstream>>,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
@@ -144,7 +161,7 @@ impl RendererProcess {
         let thread = {
             let (stop, socket) = (Arc::clone(&stop), Arc::clone(&socket));
             thread::Builder::new().name(label.into()).spawn(move || {
-                let served = serve(label, &socket, &registrar, &mailbox, upstream.as_deref());
+                let served = serve(label, &socket, &registrar, &shows, upstream.as_deref());
                 let status = child.wait();
                 if stop.load(Ordering::Relaxed) {
                     return;
@@ -172,6 +189,11 @@ impl RendererProcess {
     pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
         let message = FromCompositor::script_message(Kind::KeyboardEvent, message, payload.to_vec()).map_err(|e| anyhow!("{e}"))?;
         send(&self.socket, &message).map_err(|RendererGone| anyhow!("{} hung up", self.label))
+    }
+
+    /// A key went down or up, for a key effect renderer.
+    pub fn send_key(&self, key: u16, down: bool, at: [u16; 4]) -> Result<()> {
+        send(&self.socket, &FromCompositor::Key { key, down, at }).map_err(|RendererGone| anyhow!("{} hung up", self.label))
     }
 
     /// Asks the renderer to exit, and kills its process group if it hasn't within `STOP_GRACE`.
@@ -212,7 +234,7 @@ fn serve(
     label: &str,
     socket: &Arc<OwnedFd>,
     registrar: &Registrar,
-    mailbox: &Mailbox,
+    shows: &Shows,
     upstream: Option<&Upstream>,
 ) -> Result<()> {
     let mut buffers: HashMap<BufferId, Arc<SharedBuffer>> = HashMap::new();
@@ -253,13 +275,20 @@ fn serve(
             ToCompositor::Present(id) => {
                 let buffer = Arc::clone(buffers.get(&id).with_context(|| format!("{label} presented unknown buffer {id}"))?);
                 let picture = Picture::Shared(SharedPicture { buffer, id, socket: Arc::clone(socket) });
-                mailbox.put(ShownFrame { picture, timing: Timing::Paced { late_us: 0 } });
+                match shows {
+                    Shows::Background(mailbox) => mailbox.put(ShownFrame { picture, timing: Timing::Paced { late_us: 0 } }),
+                    Shows::KeyEffects(feed) => feed.show(picture),
+                }
             }
             ToCompositor::ScriptMessage { message, payload } => match upstream {
                 Some(upstream) => upstream.script_message(ScriptTarget::Background, message, payload),
                 None => bail!("{label} sent a script message, which only a canvas background can"),
             },
             ToCompositor::ScriptCrashed { error } => return Err(ScriptCrashed(error).into()),
+            ToCompositor::Clear => match shows {
+                Shows::KeyEffects(feed) => feed.off(),
+                Shows::Background(_) => bail!("{label} cleared the background, which only the key effect layer can do"),
+            },
         }
     }
 }

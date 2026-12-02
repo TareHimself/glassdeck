@@ -43,7 +43,7 @@ impl Compositor {
         loop {
             match self.read(true)? {
                 Received::Message(FromCompositor::Registered(id)) => return Ok(id),
-                Received::Message(message @ (FromCompositor::Data(_) | FromCompositor::ScriptMessage { .. })) => {
+                Received::Message(message @ (FromCompositor::Data(_) | FromCompositor::ScriptMessage { .. } | FromCompositor::Key { .. })) => {
                     self.pending.borrow_mut().push_back(message);
                 }
                 Received::Message(FromCompositor::Refused { reason }) => bail!("the receiver refused our buffer: {reason}"),
@@ -51,6 +51,12 @@ impl Compositor {
                 Received::Nothing | Received::Closed => bail!("the receiver closed the socket while we registered"),
             }
         }
+    }
+
+    /// Says there's nothing to show, so the layer comes off the screen until the next `present`.
+    pub fn clear(&self) -> Result<()> {
+        rustix::net::send(&self.socket, &ToCompositor::Clear.encode(), SendFlags::NOSIGNAL).context("clearing")?;
+        Ok(())
     }
 
     pub fn present(&self, id: BufferId) -> Result<()> {

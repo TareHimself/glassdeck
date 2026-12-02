@@ -12,6 +12,7 @@ pub mod murrine_canvas;
 mod murrine_image;
 pub mod gpu_shape;
 pub mod image;
+pub mod key_effects;
 #[cfg(windows)]
 pub mod offscreen;
 pub mod program;

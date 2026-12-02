@@ -34,7 +34,7 @@ use super::{Doorbell, Picture};
 use super::mpp::{Color, Encoding, Range};
 use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
-use crate::scanout::{Effect, Event, Scanout, Update, step};
+use crate::scanout::{Effect, EffectsChange, Event, Scanout, Update, step};
 use crate::compressed::{AFBC_16X16_SPARSE, FrameLayout, rotation};
 use crate::{request, screenshot};
 use crate::widgets::Change;
@@ -47,8 +47,9 @@ const CARD: &str = "/dev/dri/card0";
 /// The keyboard's panel; a monitor offering this mode shows exactly what the keyboard would.
 const PANEL_MODE: ((u16, u16), u32) = ((1920, 1080), 60);
 const PLANE_TYPE_PRIMARY: u64 = 1;
-/// The background layer is under the labels, in the order the on-screen test showed working.
-const BACKGROUND_ZPOS: u64 = 1;
+/// Backgrounds at the bottom, key effects over them, then the labels and widgets.
+const BACKGROUND_ZPOS: u64 = 0;
+const EFFECTS_ZPOS: u64 = 1;
 const LABELS_ZPOS: u64 = 2;
 
 mod writeback;
@@ -227,9 +228,9 @@ fn show_flat(keys: &mut KeyLayer, flat: &Flat, changed: impl IntoIterator<Item =
     Ok(())
 }
 
-/// A background layer's properties, for atomic commits.
+/// A layer's properties, for atomic commits: the background's or the key effects'.
 #[derive(Clone)]
-struct BackgroundPlane {
+struct PicturePlane {
     handle: plane::Handle,
     fb_id: property::Handle,
     crtc_id: property::Handle,
@@ -241,13 +242,15 @@ struct BackgroundPlane {
 }
 
 /// Drives the screen directly: every background is on the video layer, which reads compressed pictures
-/// (decoded ones from the decoder's own buffers, turned by the layer, and renderers' drawn turned), and the
-/// key labels sit on the primary plane above it, blended by the display controller. Pictures go up with
-/// non-blocking atomic commits; the flip event says when each reached the screen.
+/// (decoded ones from the decoder's own buffers, turned by the layer, and renderers' drawn turned), key
+/// effects are over it on their own layer, and the key labels sit on the primary plane above both, blended
+/// by the display controller. Pictures go up with non-blocking atomic commits; the flip event says when
+/// each reached the screen.
 pub struct Compositor {
     card: Arc<Card>,
     crtc: crtc::Handle,
-    background: BackgroundPlane,
+    background: PicturePlane,
+    effects: PicturePlane,
     /// Whether the video layer took a test commit of each layout of decoded picture
     showable: HashMap<FrameLayout, bool>,
     size: (u32, u32),
@@ -303,8 +306,8 @@ impl Compositor {
         };
         let size = (mode.size().0 as u32, mode.size().1 as u32);
 
-        let Planes { labels: label_plane, background } = pick_planes(&card, &resources, crtc)?;
-        for (plane, zpos) in [(background, BACKGROUND_ZPOS), (label_plane, LABELS_ZPOS)] {
+        let Planes { labels: label_plane, background, effects } = pick_planes(&card, &resources, crtc)?;
+        for (plane, zpos) in [(background, BACKGROUND_ZPOS), (effects, EFFECTS_ZPOS), (label_plane, LABELS_ZPOS)] {
             card.set_property(plane, property_handle(&card, plane, "zpos")?, zpos).with_context(|| format!("putting plane {plane:?} in its place"))?;
         }
 
@@ -339,16 +342,17 @@ impl Compositor {
             stale: [Vec::new(), Vec::new()],
             turned,
         };
-        println!("Display: {}x{}@{} via CRTC {crtc:?}, backgrounds on plane {background:?}", size.0, size.1, mode.vrefresh());
+        println!("Display: {}x{}@{} via CRTC {crtc:?}, backgrounds on plane {background:?}, key effects on plane {effects:?}", size.0, size.1, mode.vrefresh());
 
         Ok(Self {
-            background: BackgroundPlane::find(&card, background)?,
+            background: PicturePlane::find(&card, background)?,
+            effects: PicturePlane::find(&card, effects)?,
             showable: HashMap::new(),
             card: Arc::new(card),
             crtc,
             size,
             applied_color: None,
-            scanout: Scanout::Steady { on_screen: None },
+            scanout: Scanout::BLANK,
             pictures: HashMap::new(),
             framebuffers: HashMap::new(),
             outcomes: Vec::new(),
@@ -369,6 +373,18 @@ impl Compositor {
         }
         self.pictures.insert(token, picture);
         self.apply(Event::Submitted(token), 0)
+    }
+
+    /// Hands over a key effect picture without waiting, as `submit` does a background's.
+    pub fn submit_effect(&mut self, picture: Picture, token: u64) -> Result<()> {
+        ensure!(matches!(picture, Picture::Shared(_)), "a key effect picture comes from a renderer");
+        self.pictures.insert(token, picture);
+        self.apply(Event::EffectsSubmitted(token), 0)
+    }
+
+    /// Takes the key effect layer off the screen until the next effect picture.
+    pub fn effects_off(&mut self) -> Result<()> {
+        self.apply(Event::EffectsOff, 0)
     }
 
     /// Whether the video layer takes decoded pictures laid out like this one. Each layout gets one test
@@ -468,11 +484,20 @@ impl Compositor {
     fn commit(&mut self, update: Update) -> Result<()> {
         // The GPU's fence stays open until the commit has taken it
         let mut waiting_on: Option<OwnedFd> = None;
-        let mut request = match update.video() {
+        let mut request = match update.background {
             Some(token) => self.background_request(token)?,
             None => AtomicModeReq::new(),
         };
-        if update.keys() {
+        match update.effects {
+            Some(EffectsChange::Show(token)) => {
+                let Some(Picture::Shared(shared)) = self.pictures.get(&token) else { bail!("committing a key effect picture that was never submitted") };
+                let buffer = &shared.buffer;
+                self.effects.add_to(&mut request, buffer.fb, self.crtc, whole(buffer.size), buffer.size, self.size, Some(rotation(false)));
+            }
+            Some(EffectsChange::Off) => self.effects.hide(&mut request),
+            None => {}
+        }
+        if update.keys {
             let back = 1 - self.keys.front;
             let fb = self.keys.prepare_back();
             if let Widgets::Gpu(widgets) = &mut self.widgets {
@@ -559,9 +584,14 @@ impl Compositor {
         }
     }
 
-    /// Lets a renderer on the keyboard hand over scanout buffers from another thread.
+    /// Lets a renderer on the keyboard hand over scanout buffers for the background from another thread.
     pub fn registrar(&self) -> Registrar {
         Registrar { card: Arc::clone(&self.card), crtc: self.crtc, plane: self.background.clone(), screen: self.size, rotation: self.rotation }
+    }
+
+    /// The same, for the key effect layer.
+    pub fn effects_registrar(&self) -> Registrar {
+        Registrar { card: Arc::clone(&self.card), crtc: self.crtc, plane: self.effects.clone(), screen: self.size, rotation: self.rotation }
     }
 
     /// What rings to wake `wait`: a new picture or new changes.
@@ -627,7 +657,7 @@ impl Drop for SharedBuffer {
 pub struct Registrar {
     card: Arc<Card>,
     crtc: crtc::Handle,
-    plane: BackgroundPlane,
+    plane: PicturePlane,
     screen: (u32, u32),
     rotation: PanelRotation,
 }
@@ -638,7 +668,7 @@ impl Registrar {
         self.rotation
     }
 
-    /// Imports the buffer and checks with a test-only commit that the background layer can show it.
+    /// Imports the buffer and checks with a test-only commit that its layer can show it.
     pub fn register(&self, dma_buf: &OwnedFd, layout: BufferLayout) -> Result<SharedBuffer> {
         let format = match DrmFourcc::try_from(layout.fourcc) {
             Ok(format @ (DrmFourcc::Xrgb8888 | DrmFourcc::Argb8888)) => format,
@@ -657,7 +687,7 @@ impl Registrar {
         let request = self.plane.show(buffer.fb, self.crtc, whole(buffer.size), buffer.size, self.screen, Some(rotation(false)));
         self.card
             .atomic_commit(AtomicCommitFlags::TEST_ONLY, request)
-            .context("the background layer cannot show this buffer")?;
+            .context("the layer cannot show this buffer")?;
         Ok(buffer)
     }
 }
@@ -746,12 +776,14 @@ impl PlanarBuffer for Afbc {
 struct Planes {
     labels: plane::Handle,
     background: plane::Handle,
+    effects: plane::Handle,
 }
 
 /// Labels go on the primary plane, which takes linear ARGB. Backgrounds go on the video layer, which takes
-/// compressed 8-bit 4:2:0 (`YU08`) and RGB, and can turn them.
+/// compressed 8-bit 4:2:0 (`YU08`) and RGB, and can turn them. Key effects go on the layer that takes
+/// NV12 and plain ARGB, and blends it premultiplied.
 fn pick_planes(card: &Card, resources: &drm::control::ResourceHandles, crtc: crtc::Handle) -> Result<Planes> {
-    let (mut labels, mut background) = (None, None);
+    let (mut labels, mut background, mut effects) = (None, None, None);
     for handle in card.plane_handles()? {
         let info = card.get_plane(handle)?;
         if !resources.filter_crtcs(info.possible_crtcs()).contains(&crtc) {
@@ -763,15 +795,18 @@ fn pick_planes(card: &Card, resources: &drm::control::ResourceHandles, crtc: crt
             labels.get_or_insert(handle);
         } else if !primary && formats.contains(&(DrmFourcc::Yuv420_8bit as u32)) {
             background.get_or_insert(handle);
+        } else if !primary && formats.contains(&(DrmFourcc::Nv12 as u32)) && formats.contains(&(DrmFourcc::Argb8888 as u32)) {
+            effects.get_or_insert(handle);
         }
     }
     Ok(Planes {
         labels: labels.context("the primary plane cannot show ARGB labels")?,
         background: background.context("no plane can show compressed pictures")?,
+        effects: effects.context("no plane can show key effects")?,
     })
 }
 
-impl BackgroundPlane {
+impl PicturePlane {
     /// The request that puts the `source` part of `fb` on this plane, scaled to fit the screen, and turned
     /// by `rotation` if it's given.
     fn show(
@@ -817,6 +852,12 @@ impl BackgroundPlane {
         for (property, value) in self.dst.iter().zip(dst) {
             request.add_property(self.handle, *property, value);
         }
+    }
+
+    /// Takes this plane off the screen in `request`.
+    fn hide(&self, request: &mut AtomicModeReq) {
+        request.add_property(self.handle, self.fb_id, Value::Framebuffer(None));
+        request.add_property(self.handle, self.crtc_id, Value::CRTC(None));
     }
 
     fn find(card: &Card, handle: plane::Handle) -> Result<Self> {

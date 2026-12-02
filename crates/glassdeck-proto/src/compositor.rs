@@ -22,6 +22,10 @@ const KIND_RELEASED: u8 = 5;
 const KIND_DATA: u8 = 6;
 const KIND_SCRIPT_MESSAGE: u8 = 7;
 const KIND_SCRIPT_CRASHED: u8 = 9;
+const KIND_KEY: u8 = 10;
+const KIND_CLEAR: u8 = 11;
+/// key, down, then the key's x, y, width and height
+const KEY_LEN: usize = 11;
 const REGISTER_LEN: usize = 28;
 const ID_LEN: usize = 4;
 /// kind, message number; `ToCompositor`'s has no kind, since a canvas only sends `HostEvent`s
@@ -57,6 +61,9 @@ pub enum ToCompositor {
     ScriptMessage { message: u16, payload: Vec<u8> },
     /// The canvas's script crashed, so the renderer is about to stop. It's not sent for anything else.
     ScriptCrashed { error: String },
+    /// There's nothing to show: the layer comes off the screen until the next `Present`. Only the key
+    /// effect layer can be cleared.
+    Clear,
 }
 
 /// Receiver to renderer.
@@ -73,6 +80,8 @@ pub enum FromCompositor {
     Data(Vec<u8>),
     /// A message from the canvas's host half, for its script's `bridge.on`.
     ScriptMessage { kind: Kind, message: u16, payload: Vec<u8> },
+    /// A key went down or up, for a key effect. `at` is the key in upright panel pixels: x, y, width, height.
+    Key { key: u16, down: bool, at: [u16; 4] },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -133,6 +142,7 @@ impl ToCompositor {
             Self::Present(id) => with_header(KIND_PRESENT, &id.to_le_bytes()),
             Self::ScriptMessage { message, payload } => with_header(KIND_SCRIPT_MESSAGE, &[&message.to_le_bytes(), payload.as_slice()].concat()),
             Self::ScriptCrashed { error } => with_header(KIND_SCRIPT_CRASHED, truncate_utf8(error, MAX_REASON_LEN).as_bytes()),
+            Self::Clear => with_header(KIND_CLEAR, &[]),
         }
     }
 
@@ -154,7 +164,8 @@ impl ToCompositor {
                 let error = std::str::from_utf8(body).map_err(|_| CompositorProtoError::ReasonNotUtf8)?;
                 Ok(Self::ScriptCrashed { error: error.to_owned() })
             }
-            KIND_REGISTER | KIND_PRESENT | KIND_SCRIPT_MESSAGE => Err(bad_length()),
+            KIND_CLEAR if body.is_empty() => Ok(Self::Clear),
+            KIND_REGISTER | KIND_PRESENT | KIND_SCRIPT_MESSAGE | KIND_CLEAR => Err(bad_length()),
             other => Err(CompositorProtoError::UnknownKind(other)),
         }
     }
@@ -185,6 +196,15 @@ impl FromCompositor {
                 let kind = Kind::ALL.iter().position(|k| k == kind).expect("Kind::ALL lists every kind") as u8;
                 with_header(KIND_SCRIPT_MESSAGE, &[&[kind], message.to_le_bytes().as_slice(), payload].concat())
             }
+            Self::Key { key, down, at } => {
+                let mut body = Vec::with_capacity(KEY_LEN);
+                body.extend_from_slice(&key.to_le_bytes());
+                body.push(u8::from(*down));
+                for side in at {
+                    body.extend_from_slice(&side.to_le_bytes());
+                }
+                with_header(KIND_KEY, &body)
+            }
         }
     }
 
@@ -206,7 +226,11 @@ impl FromCompositor {
                 payload: body[SCRIPT_MESSAGE_FIXED_LEN..].to_vec(),
             }),
             KIND_SCRIPT_MESSAGE => Err(bad_length()),
-            KIND_REGISTERED | KIND_RELEASED => Err(bad_length()),
+            KIND_KEY if body.len() == KEY_LEN && body[2] <= 1 => {
+                let u16_at = |at: usize| u16::from_le_bytes([body[at], body[at + 1]]);
+                Ok(Self::Key { key: u16_at(0), down: body[2] == 1, at: [u16_at(3), u16_at(5), u16_at(7), u16_at(9)] })
+            }
+            KIND_REGISTERED | KIND_RELEASED | KIND_KEY => Err(bad_length()),
             other => Err(CompositorProtoError::UnknownKind(other)),
         }
     }
@@ -258,6 +282,7 @@ mod tests {
             ToCompositor::Present(7),
             ToCompositor::ScriptMessage { message: 3, payload: vec![1, 2] },
             ToCompositor::ScriptCrashed { error: "keyboard.luau:3: no".into() },
+            ToCompositor::Clear,
         ] {
             assert_eq!(ToCompositor::decode(&message.encode()), Ok(message.clone()));
         }
@@ -268,6 +293,8 @@ mod tests {
             FromCompositor::Data(vec![0x81, 0xa1, b'a', 1]),
             FromCompositor::ScriptMessage { kind: Kind::KeyboardState, message: 2, payload: vec![9] },
             FromCompositor::ScriptMessage { kind: Kind::KeyboardEvent, message: 0, payload: Vec::new() },
+            FromCompositor::Key { key: 46, down: true, at: [612, 735, 104, 104] },
+            FromCompositor::Key { key: 0, down: false, at: [0, 0, 1, 1] },
         ] {
             assert_eq!(FromCompositor::decode(&message.encode()), Ok(message.clone()));
         }
@@ -293,6 +320,8 @@ mod tests {
         assert_eq!(FromCompositor::Registered(258).encode(), [1, 3, 0, 0, 2, 1, 0, 0]);
         assert_eq!(FromCompositor::Refused { reason: "no".into() }.encode(), [1, 4, 0, 0, b'n', b'o']);
         assert_eq!(FromCompositor::Released(258).encode(), [1, 5, 0, 0, 2, 1, 0, 0]);
+        assert_eq!(ToCompositor::Clear.encode(), [1, 11, 0, 0]);
+        assert_eq!(FromCompositor::Key { key: 258, down: true, at: [1, 2, 3, 4] }.encode(), [1, 10, 0, 0, 2, 1, 1, 1, 0, 2, 0, 3, 0, 4, 0]);
     }
 
     #[test]
@@ -304,6 +333,10 @@ mod tests {
         assert_eq!(ToCompositor::decode(&FromCompositor::Released(1).encode()), Err(CompositorProtoError::UnknownKind(5)));
         assert_eq!(FromCompositor::decode(&[1, 4, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
         assert_eq!(ToCompositor::decode(&[1, 9, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
+        assert_eq!(ToCompositor::decode(&[1, 11, 0, 0, 0]), Err(CompositorProtoError::BadLength { kind: KIND_CLEAR, len: 1 }));
+        let mut not_a_bool = FromCompositor::Key { key: 1, down: true, at: [0; 4] }.encode();
+        not_a_bool[6] = 2;
+        assert!(FromCompositor::decode(&not_a_bool).is_err());
     }
 
     #[test]

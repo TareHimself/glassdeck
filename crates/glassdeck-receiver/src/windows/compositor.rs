@@ -65,6 +65,19 @@ impl Compositor {
         Ok(())
     }
 
+    /// The preview has no key effect layer: nothing there starts key effects.
+    pub fn submit_effect(&mut self, _picture: Picture, _token: u64) -> Result<()> {
+        anyhow::bail!("the preview has no key effect layer")
+    }
+
+    pub fn effects_off(&mut self) -> Result<()> {
+        anyhow::bail!("the preview has no key effect layer")
+    }
+
+    pub fn effects_registrar(&self) -> super::Registrar {
+        super::Registrar
+    }
+
     /// Blends everything over every picture, like the keyboard's key layer.
     pub fn show_changes(&mut self, changes: Vec<Change>) -> Result<()> {
         for change in changes {

@@ -6,21 +6,11 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 
 use super::compositor::Registrar;
-use super::renderer::RendererProcess;
-use crate::PanelRotation;
+use super::renderer::{RendererProcess, Shows, rotation_arg};
 use crate::mailbox::Mailbox;
 use crate::upstream::Upstream;
 
 const RENDERER: &str = "glassdeck-gpu";
-
-/// glassdeck-gpu turns what it draws itself, as it draws it, so the display shows it as it is.
-fn rotation_arg(registrar: &Registrar) -> String {
-    let degrees = match registrar.rotation() {
-        PanelRotation::Upright => 0,
-        PanelRotation::Turned180 => 180,
-    };
-    format!("--panel-rotation={degrees}")
-}
 
 pub struct FallbackCanvas(RendererProcess);
 
@@ -32,7 +22,7 @@ impl FallbackCanvas {
     ) -> Result<Self> {
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
         let args = [rotation_arg(&registrar)];
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, mailbox, None, stopped).map(Self)
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, Shows::Background(mailbox), None, stopped).map(Self)
     }
 
     pub fn stop(self) {
@@ -54,7 +44,7 @@ impl CanvasBackground {
         println!("Local background {}: canvas", background.display());
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
         let args = [format!("--canvas={}", background.display()), rotation_arg(&registrar)];
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, mailbox, Some(upstream), stopped).map(Self)
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, Shows::Background(mailbox), Some(upstream), stopped).map(Self)
     }
 
     /// What the canvas's host half sent, for its script.
@@ -85,7 +75,7 @@ impl ImageBackground {
         println!("Local background {}: image", background.display());
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
         let args = [format!("--image={}", background.display()), rotation_arg(&registrar)];
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, mailbox, None, stopped).map(Self)
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, Shows::Background(mailbox), None, stopped).map(Self)
     }
 
     pub fn stop(self) {

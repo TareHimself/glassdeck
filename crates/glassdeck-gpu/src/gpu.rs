@@ -160,9 +160,9 @@ impl drm::buffer::PlanarBuffer for Wrapped {
     }
 }
 
-/// A scanout buffer in Murrine's compressed layout (`AFBC_MODIFIER`), the only RGB layout the video
-/// layer takes. GL can't draw into it or read it.
-pub struct Compressed {
+/// A scanout buffer only Murrine draws into: in its compressed layout (`AFBC_MODIFIER`), the only RGB
+/// layout the video layer takes, or plain, for the key effect layer. GL has no framebuffer for it.
+pub struct DisplayBuffer {
     pub dma_buf: OwnedFd,
     pub layout: BufferLayout,
 }
@@ -238,7 +238,7 @@ impl Gpu {
 
     /// A scanout buffer for a compressed `width` x `height` picture. ARM's libgbm won't allocate one in
     /// that layout, so it's a linear buffer with enough rows for it.
-    pub fn compressed(&self, width: u32, height: u32) -> Result<Compressed> {
+    pub fn compressed(&self, width: u32, height: u32) -> Result<DisplayBuffer> {
         let size = AfbcLayout::new(width, height)?.size();
         let row = width.checked_mul(4).context("the picture is too wide")?;
         let rows = size.div_ceil(row);
@@ -253,7 +253,16 @@ impl Gpu {
         let dma_buf = unsafe { OwnedFd::from_raw_fd(fd) };
         let room = u64::from(stride) * u64::from(rows);
         ensure!(offset == 0 && room >= u64::from(size), "libgbm gave {room} bytes at {offset} for a {size}-byte compressed picture");
-        Ok(Compressed { dma_buf, layout: BufferLayout { width, height, fourcc, stride: row, offset, modifier: AFBC_MODIFIER } })
+        Ok(DisplayBuffer { dma_buf, layout: BufferLayout { width, height, fourcc, stride: row, offset, modifier: AFBC_MODIFIER } })
+    }
+
+    /// A plain scanout buffer for Murrine to draw into.
+    pub fn plain(&self, width: u32, height: u32, format: BufferFormat) -> Result<DisplayBuffer> {
+        // SAFETY: `device` is live; GBM returns null on failure, checked below.
+        let bo = unsafe { (self.gbm.bo_create)(self.device, width, height, format.fourcc(), GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING) };
+        ensure!(!bo.is_null(), "allocating a {width}x{height} scanout buffer");
+        let (dma_buf, layout) = self.exported(bo, width, height)?;
+        Ok(DisplayBuffer { dma_buf, layout })
     }
 
     /// A scanout buffer in one of `modifiers`' layouts, which the allocator picks.
@@ -299,6 +308,12 @@ impl Gpu {
     }
 
     fn wrap(&self, bo: *mut c_void, width: u32, height: u32) -> Result<Target> {
+        let (dma_buf, layout) = self.exported(bo, width, height)?;
+        self.import(dma_buf, layout)
+    }
+
+    /// `bo`'s memory as a dma-buf, and how it's laid out.
+    fn exported(&self, bo: *mut c_void, width: u32, height: u32) -> Result<(OwnedFd, BufferLayout)> {
         let gbm = &self.gbm;
         // SAFETY: `bo` is live; it stays allocated for the life of the process, as the buffer on screen.
         let (fd, layout) = unsafe {
@@ -314,8 +329,7 @@ impl Gpu {
         };
         ensure!(fd >= 0, "exporting the scanout buffer");
         // SAFETY: gbm_bo_get_fd hands us a new descriptor.
-        let dma_buf = unsafe { OwnedFd::from_raw_fd(fd) };
-        self.import(dma_buf, layout)
+        Ok((unsafe { OwnedFd::from_raw_fd(fd) }, layout))
     }
 
     /// Draws into a buffer made elsewhere, such as a display buffer the CPU also writes to.

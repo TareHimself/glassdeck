@@ -4,6 +4,7 @@
 //! Copyright (c) 2026 The OpenFlux Contributors, MIT OR Apache-2.0: see LICENSE.keyglass.
 
 pub mod keymap;
+pub mod usage;
 
 pub const PANEL_WIDTH: f32 = 1920.0;
 pub const PANEL_HEIGHT: f32 = 1080.0;

@@ -6,6 +6,7 @@ mod renderer;
 mod running;
 mod scanner_uart;
 mod canvas;
+mod key_effects;
 mod usb_link;
 mod widget_painter;
 
@@ -18,6 +19,7 @@ pub use mpp::Decoder;
 pub use canvas::{CanvasBackground, FallbackCanvas, ImageBackground};
 pub use usb_link::start_usb_link;
 pub use scanner_uart::follow_scanner;
+pub use key_effects::KeyEffects;
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:7878";
 pub const DEFAULT_PACKAGES: &str = "/var/lib/glassdeck/packages";

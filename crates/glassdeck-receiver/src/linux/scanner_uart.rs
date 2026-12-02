@@ -1,5 +1,5 @@
 //! The key scanner's serial link (`/dev/ttyS3`): key state from Flux's own firmware, which the
-//! stock UI used to read. Only Shift is followed for now, to relabel the keys.
+//! stock UI used to read.
 
 use std::fs::File;
 use std::io::Read;
@@ -16,22 +16,16 @@ const BAUD: u32 = 921_600;
 /// How long to wait before opening the port again after it failed or went away.
 const RETRY: Duration = Duration::from_secs(5);
 
-/// Follows the link on its own thread for as long as the receiver runs, calling `shift` with
-/// each change of the Shift keys (and once with the first state read).
-pub fn follow_scanner(path: PathBuf, shift: impl FnMut(bool) + Send + 'static) -> Result<()> {
-    thread::Builder::new().name("scanner-uart".into()).spawn(move || run(&path, shift))?;
+/// Follows the link on its own thread for as long as the receiver runs, calling `report` with every
+/// key state it reads.
+pub fn follow_scanner(path: PathBuf, report: impl FnMut(&FluxKeyState) + Send + 'static) -> Result<()> {
+    thread::Builder::new().name("scanner-uart".into()).spawn(move || run(&path, report))?;
     Ok(())
 }
 
-fn run(path: &Path, mut shift: impl FnMut(bool)) {
-    let mut held: Option<bool> = None;
+fn run(path: &Path, mut report: impl FnMut(&FluxKeyState)) {
     loop {
-        if let Err(e) = read(path, &mut |now| {
-            if held != Some(now) {
-                held = Some(now);
-                shift(now);
-            }
-        }) {
+        if let Err(e) = read(path, &mut report) {
             eprintln!("error: the key scanner's serial link {}: {e:#}; trying again in {RETRY:?}", path.display());
         }
         thread::sleep(RETRY);
@@ -39,7 +33,7 @@ fn run(path: &Path, mut shift: impl FnMut(bool)) {
 }
 
 /// Reads until the port fails; returns only with that failure.
-fn read(path: &Path, shift: &mut impl FnMut(bool)) -> Result<()> {
+fn read(path: &Path, report: &mut impl FnMut(&FluxKeyState)) -> Result<()> {
     let mut port = File::options().read(true).write(true).open(path).with_context(|| format!("opening {}", path.display()))?;
     configure(&port)?;
     println!("Key scanner: reading {} at {BAUD} baud", path.display());
@@ -52,7 +46,7 @@ fn read(path: &Path, shift: &mut impl FnMut(bool)) -> Result<()> {
             match decoder.push(byte) {
                 None => {}
                 Some(Ok(payload)) => match FluxKeyState::parse(payload) {
-                    Ok(state) => shift(state.shift()),
+                    Ok(state) => report(&state),
                     Err(e) => eprintln!("error: an unreadable key state from the key scanner: {e:?}"),
                 },
                 Some(Err(e)) => eprintln!("error: a damaged frame from the key scanner: {e:?}"),

@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use glassdeck_package::{CanvasFiles, MurrineCode, Board};
 use glassdeck_proto::compositor::BufferLayout;
 
-use crate::gpu::{Compressed, Gpu, Target};
+use crate::gpu::{DisplayBuffer, Gpu, Target};
 use crate::image::{ImageProgram, Picture};
 use crate::murrine_canvas::MurrineCanvas;
 use crate::murrine_image;
@@ -38,7 +38,7 @@ impl GpuDriver {
 /// ones for the display, which only Murrine draws into.
 pub enum Buffers {
     Linear(Vec<Target>),
-    Compressed(Vec<Compressed>),
+    Compressed(Vec<DisplayBuffer>),
 }
 
 impl Buffers {
@@ -146,7 +146,7 @@ impl LiveCanvas {
 
 /// `picture` for the display: drawn once by Murrine into a compressed buffer. `turned`: the panel is
 /// mounted upside down.
-pub fn image_for_display(gpu: &Gpu, picture: &Picture, turned: bool) -> Result<Compressed> {
+pub fn image_for_display(gpu: &Gpu, picture: &Picture, turned: bool) -> Result<DisplayBuffer> {
     let buffer = gpu.compressed(picture.width, picture.height)?;
     murrine_image::draw(picture, (buffer.dma_buf.as_fd(), buffer.layout), turned).context("Murrine drawing the image")?;
     Ok(buffer)

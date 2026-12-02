@@ -8,7 +8,7 @@ mod compositor;
 use clap::Parser;
 
 #[derive(Parser)]
-#[command(about = "The keyboard's GPU renderer: draws the built-in canvas or a canvas background for the receiver")]
+#[command(about = "The keyboard's GPU renderer: draws the built-in canvas, a canvas or image background, or key effects for the receiver")]
 struct Cli {
     /// The receiver's compositor socket, which it passes when it starts us
     #[arg(long)]
@@ -19,6 +19,9 @@ struct Cli {
     /// Show this image background (.board): drawn once, then left on screen
     #[arg(long)]
     image: Option<std::path::PathBuf>,
+    /// Draw the built-in key effect, from the key presses the receiver sends
+    #[arg(long, conflicts_with_all = ["canvas", "image"])]
+    built_in_effect: bool,
     /// Draw this many frames with no receiver, then print what they cost
     #[arg(long)]
     bench: Option<u32>,
@@ -102,10 +105,20 @@ mod linux {
     use glassdeck_gpu::gpu::{BufferFormat, Gpu};
     use glassdeck_gpu::image::Picture;
     use glassdeck_gpu::live::{self, Buffers, GpuDriver, LiveCanvas};
+    use glassdeck_gpu::key_effects::{Presses, look};
     use glassdeck_gpu::state::ScriptCrashed;
+    use glassdeck_gpu::widgets::murrine_display::MurrineDisplay;
+    use glassdeck_gpu::widgets::rect::Rect;
+    use glassdeck_gpu::widgets::screen::Screen;
+    use glassdeck_package::PANEL;
+    use glassdeck_widget::Drawn;
 
     /// One on screen, one waiting for the flip, one being drawn.
     const BUFFERS: usize = 3;
+    /// The most key effect frames a second
+    const EFFECT_FRAME: Duration = Duration::from_micros(16_667);
+    /// Longer than any key effect frame takes to draw
+    const EFFECT_FENCE_WAIT: Duration = Duration::from_secs(1);
     const DISPLAY_NEEDS_MURRINE: &str = "the display only takes compressed pictures, which only Murrine draws";
     const STATS_EVERY: Duration = Duration::from_secs(5);
 
@@ -115,6 +128,12 @@ mod linux {
             Driver::Gl => GpuDriver::Arms,
             Driver::Murrine => GpuDriver::Murrine,
         };
+        if cli.built_in_effect {
+            let fd = cli.compositor_fd.context("key effects need --compositor-fd (from the receiver)")?;
+            // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
+            let compositor = unsafe { Compositor::from_fd(fd) };
+            return key_effects(&gpu, &compositor, cli.panel_rotation == PanelRotation::Turned180);
+        }
         if let Some(path) = &cli.image {
             let fd = cli.compositor_fd.context("an image background needs --compositor-fd (from the receiver)")?;
             // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
@@ -222,6 +241,74 @@ mod linux {
                 Received::Message(FromCompositor::Released(_) | FromCompositor::Data(_) | FromCompositor::ScriptMessage { .. }) | Received::Nothing => {}
                 Received::Message(other) => bail!("the receiver sent {other:?} outside registration"),
             }
+        }
+    }
+
+    /// Draws the built-in key effect for every press the receiver sends, on the key effect layer, and
+    /// clears the layer once every effect has finished. `turned`: the panel is mounted upside down.
+    fn key_effects(gpu: &Gpu, compositor: &Compositor, turned: bool) -> Result<()> {
+        let size = (u32::from(PANEL.0), u32::from(PANEL.1));
+        let buffers = [gpu.plain(size.0, size.1, BufferFormat::Argb8888)?, gpu.plain(size.0, size.1, BufferFormat::Argb8888)?];
+        let ids = buffers.iter().map(|buffer| compositor.register(buffer.dma_buf.as_fd(), buffer.layout)).collect::<Result<Vec<_>>>()?;
+        let mut murrine = MurrineDisplay::open(buffers.each_ref().map(|buffer| (buffer.dma_buf.as_fd(), buffer.layout)), Rect::of_size(size))?;
+        let mut screen = Screen::new(size);
+        let mut presses = Presses::default();
+        let mut free: Vec<usize> = (0..buffers.len()).collect();
+        let mut showing = false;
+        let mut due = Instant::now();
+        println!("glassdeck-gpu: the built-in key effect, at {}x{}", size.0, size.1);
+        loop {
+            let wait = presses.is_empty() || free.is_empty();
+            match compositor.receive(wait)? {
+                Received::Closed => return Ok(()),
+                Received::Message(FromCompositor::Released(id)) => {
+                    free.push(ids.iter().position(|&known| known == id).context("released a buffer we never registered")?);
+                    continue;
+                }
+                Received::Message(FromCompositor::Key { key, down: true, at }) => {
+                    presses.down(key, at, Instant::now());
+                    continue;
+                }
+                Received::Message(FromCompositor::Key { key, down: false, .. }) => {
+                    presses.up(key, Instant::now());
+                    continue;
+                }
+                Received::Message(other) => bail!("the receiver sent {other:?} to a key effect"),
+                Received::Nothing => {}
+            }
+            let now = Instant::now();
+            for finished in presses.tick(now) {
+                screen.remove(finished);
+            }
+            if presses.is_empty() {
+                if std::mem::take(&mut showing) {
+                    compositor.clear()?;
+                }
+                continue;
+            }
+            let Some(index) = free.pop() else { continue };
+            if due > now {
+                thread::sleep(due - now);
+            }
+            due = (due + EFFECT_FRAME).max(Instant::now());
+            let now = Instant::now();
+            for (layer, press) in presses.iter() {
+                match look(press, now, size) {
+                    Some((at, shapes)) => screen.put(layer, at, Drawn::Scene(shapes))?,
+                    None => screen.remove(layer),
+                }
+            }
+            let stale = screen.take_stale(index)?;
+            if stale.is_empty() {
+                free.push(index);
+                continue;
+            }
+            let unused = screen.take_unused();
+            let (drawn, fence) = murrine.redraw(index, &screen.scenes(), &stale, &unused, turned)?;
+            fence.wait(EFFECT_FENCE_WAIT).context("waiting for a key effect frame")?;
+            murrine = drawn.finish()?;
+            compositor.present(ids[index])?;
+            showing = true;
         }
     }
 

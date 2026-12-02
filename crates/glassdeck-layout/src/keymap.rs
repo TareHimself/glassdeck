@@ -120,6 +120,11 @@ impl Keymap {
         None
     }
 
+    /// What each key does with no layer key held, in the layout's key order.
+    pub fn base(&self) -> &[KeyAction] {
+        self.layers.first().map_or(&[], Vec::as_slice)
+    }
+
     pub fn keys(&self) -> usize {
         self.layers.first().map_or(0, Vec::len)
     }

@@ -1,64 +1,78 @@
-//! What the next atomic commit carries and what waits behind it: a decoded picture for the video
-//! plane, a redrawn key layer, or both. Pictures are named by token; the compositor carries out the effects.
+//! What the next atomic commit carries and what waits behind it: a new background picture, a new key
+//! effect picture or the effect layer taken off, and a redrawn key layer, in any mix. Pictures are named
+//! by token, which no two share whatever their layer; the compositor carries out the effects.
 
-/// One commit's contents. The key layer is double-buffered, so "keys" means "show the back buffer".
+/// What a commit does to the key effect layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Update {
-    Video(u64),
-    Keys,
-    Both(u64),
+pub enum EffectsChange {
+    Show(u64),
+    Off,
+}
+
+/// One commit's contents. The key layer is double-buffered, so `keys` means "show the back buffer".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Update {
+    pub background: Option<u64>,
+    pub effects: Option<EffectsChange>,
+    pub keys: bool,
 }
 
 impl Update {
-    pub fn video(self) -> Option<u64> {
-        match self {
-            Update::Video(token) | Update::Both(token) => Some(token),
-            Update::Keys => None,
-        }
-    }
-
-    pub fn keys(self) -> bool {
-        matches!(self, Update::Keys | Update::Both(_))
+    fn of(change: Change) -> Self {
+        let nothing = Self { background: None, effects: None, keys: false };
+        nothing.absorb(change).0
     }
 
     /// Folds a newer change into a waiting update; a picture it replaces is returned to be dropped.
-    fn absorb(self, newer: Change) -> (Update, Option<u64>) {
-        match (self, newer) {
-            (Update::Video(old), Change::Picture(token)) => (Update::Video(token), Some(old)),
-            (Update::Both(old), Change::Picture(token)) => (Update::Both(token), Some(old)),
-            (Update::Keys, Change::Picture(token)) => (Update::Both(token), None),
-            (Update::Video(token) | Update::Both(token), Change::Keys) => (Update::Both(token), None),
-            (Update::Keys, Change::Keys) => (Update::Keys, None),
+    fn absorb(self, newer: Change) -> (Self, Option<u64>) {
+        match newer {
+            Change::Background(token) => (Self { background: Some(token), ..self }, self.background),
+            Change::Effects(change) => {
+                let replaced = match self.effects {
+                    Some(EffectsChange::Show(token)) => Some(token),
+                    Some(EffectsChange::Off) | None => None,
+                };
+                (Self { effects: Some(change), ..self }, replaced)
+            }
+            Change::Keys => (Self { keys: true, ..self }, None),
         }
     }
 }
 
 #[derive(Clone, Copy)]
 enum Change {
-    Picture(u64),
+    Background(u64),
+    Effects(EffectsChange),
     Keys,
 }
 
-impl From<Change> for Update {
-    fn from(change: Change) -> Self {
-        match change {
-            Change::Picture(token) => Update::Video(token),
-            Change::Keys => Update::Keys,
-        }
-    }
+/// The picture each layer shows, by token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct OnScreen {
+    pub background: Option<u64>,
+    pub effects: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scanout {
-    /// No commit in flight. `on_screen` stays until a newer picture replaces it.
-    Steady { on_screen: Option<u64> },
+    /// No commit in flight. What's on screen stays until something newer replaces it.
+    Steady { on_screen: OnScreen },
     /// A commit waits for vblank, and at most one newer update waits behind it.
-    Flipping { on_screen: Option<u64>, incoming: Update, queued: Option<Update> },
+    Flipping { on_screen: OnScreen, incoming: Update, queued: Option<Update> },
+}
+
+impl Scanout {
+    pub const BLANK: Scanout = Scanout::Steady { on_screen: OnScreen { background: None, effects: None } };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
+    /// A background picture
     Submitted(u64),
+    /// A key effect picture
+    EffectsSubmitted(u64),
+    /// The key effects have nothing to show
+    EffectsOff,
     /// The key layer's back buffer has new content to show
     KeysChanged,
     FlipDone,
@@ -70,7 +84,7 @@ pub enum Effect {
     Commit(Update),
     /// This picture reached the screen
     Presented(u64),
-    /// This picture left the screen; free its framebuffer and decoder buffer
+    /// This picture left the screen; free its framebuffer and buffer
     Release(u64),
     /// A newer picture replaced this one before it was ever committed
     Drop(u64),
@@ -91,93 +105,137 @@ impl std::error::Error for FlipWithoutCommit {}
 
 /// Every move between scanout states goes through here; the test walks the full table.
 pub fn step(state: Scanout, event: Event) -> Result<(Scanout, Vec<Effect>), FlipWithoutCommit> {
-    use Effect::{Commit, KeysFlipped, Presented, Release};
     use Scanout::{Flipping, Steady};
-    Ok(match (state, event) {
-        (Steady { on_screen }, Event::Submitted(token)) => {
-            (Flipping { on_screen, incoming: Update::Video(token), queued: None }, vec![Commit(Update::Video(token))])
+    let change = match event {
+        Event::Submitted(token) => Change::Background(token),
+        Event::EffectsSubmitted(token) => Change::Effects(EffectsChange::Show(token)),
+        Event::EffectsOff => Change::Effects(EffectsChange::Off),
+        Event::KeysChanged => Change::Keys,
+        Event::FlipDone => {
+            let Flipping { on_screen, incoming, queued } = state else { return Err(FlipWithoutCommit) };
+            return Ok(flipped(on_screen, incoming, queued));
         }
-        (Steady { on_screen }, Event::KeysChanged) => {
-            (Flipping { on_screen, incoming: Update::Keys, queued: None }, vec![Commit(Update::Keys)])
+    };
+    Ok(match state {
+        Steady { on_screen } if event == Event::EffectsOff && on_screen.effects.is_none() => (state, vec![]),
+        Steady { on_screen } => {
+            let update = Update::of(change);
+            (Flipping { on_screen, incoming: update, queued: None }, vec![Effect::Commit(update)])
         }
-        (Steady { .. }, Event::FlipDone) => return Err(FlipWithoutCommit),
-        (Flipping { on_screen, incoming, queued }, Event::Submitted(token)) => queue(on_screen, incoming, queued, Change::Picture(token)),
-        (Flipping { on_screen, incoming, queued }, Event::KeysChanged) => queue(on_screen, incoming, queued, Change::Keys),
-        (Flipping { on_screen, incoming, queued }, Event::FlipDone) => {
-            let mut effects = Vec::new();
-            let on_screen = match incoming.video() {
-                Some(token) => {
-                    effects.push(Presented(token));
-                    effects.extend(on_screen.map(Release));
-                    Some(token)
-                }
-                None => on_screen,
+        Flipping { on_screen, incoming, queued } => {
+            let (queued, dropped) = match queued {
+                Some(waiting) => waiting.absorb(change),
+                None => (Update::of(change), None),
             };
-            if incoming.keys() {
-                effects.push(KeysFlipped);
-            }
-            match queued {
-                Some(next) => {
-                    effects.push(Commit(next));
-                    (Flipping { on_screen, incoming: next, queued: None }, effects)
-                }
-                None => (Steady { on_screen }, effects),
-            }
+            (Flipping { on_screen, incoming, queued: Some(queued) }, dropped.map(Effect::Drop).into_iter().collect())
         }
     })
 }
 
-fn queue(on_screen: Option<u64>, incoming: Update, queued: Option<Update>, change: Change) -> (Scanout, Vec<Effect>) {
-    let (queued, dropped) = match queued {
-        Some(waiting) => waiting.absorb(change),
-        None => (change.into(), None),
-    };
-    (Scanout::Flipping { on_screen, incoming, queued: Some(queued) }, dropped.map(Effect::Drop).into_iter().collect())
+/// `incoming` reached the screen: what it replaced is let go of, and what was queued goes next.
+fn flipped(before: OnScreen, incoming: Update, queued: Option<Update>) -> (Scanout, Vec<Effect>) {
+    let mut effects = Vec::new();
+    let mut on_screen = before;
+    if let Some(token) = incoming.background {
+        effects.push(Effect::Presented(token));
+        effects.extend(before.background.map(Effect::Release));
+        on_screen.background = Some(token);
+    }
+    if let Some(change) = incoming.effects {
+        let shown = match change {
+            EffectsChange::Show(token) => Some(token),
+            EffectsChange::Off => None,
+        };
+        effects.extend(shown.map(Effect::Presented));
+        effects.extend(before.effects.map(Effect::Release));
+        on_screen.effects = shown;
+    }
+    if incoming.keys {
+        effects.push(Effect::KeysFlipped);
+    }
+    match queued {
+        Some(next) => {
+            effects.push(Effect::Commit(next));
+            (Scanout::Flipping { on_screen, incoming: next, queued: None }, effects)
+        }
+        None => (Scanout::Steady { on_screen }, effects),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Effect::{Commit, Drop, KeysFlipped, Presented, Release};
+    use super::EffectsChange::{Off, Show};
     use super::Scanout::{Flipping, Steady};
-    use super::Update::{Both, Keys, Video};
     use super::*;
 
-    fn flipping(on_screen: Option<u64>, incoming: Update, queued: Option<Update>) -> Scanout {
+    fn shown(background: Option<u64>, effects: Option<u64>) -> OnScreen {
+        OnScreen { background, effects }
+    }
+
+    fn video(token: u64) -> Update {
+        Update { background: Some(token), effects: None, keys: false }
+    }
+
+    const KEYS: Update = Update { background: None, effects: None, keys: true };
+
+    fn effects(change: EffectsChange) -> Update {
+        Update { background: None, effects: Some(change), keys: false }
+    }
+
+    fn flipping(on_screen: OnScreen, incoming: Update, queued: Option<Update>) -> Scanout {
         Flipping { on_screen, incoming, queued }
     }
 
     #[test]
     fn walks_the_whole_transition_table() {
+        let none = shown(None, None);
+        let both = |token| Update { background: Some(token), effects: None, keys: true };
         let table: Vec<(Scanout, Event, Result<(Scanout, Vec<Effect>), FlipWithoutCommit>)> = vec![
-            (Steady { on_screen: None }, Event::Submitted(1), Ok((flipping(None, Video(1), None), vec![Commit(Video(1))]))),
-            (Steady { on_screen: Some(1) }, Event::Submitted(2), Ok((flipping(Some(1), Video(2), None), vec![Commit(Video(2))]))),
-            (Steady { on_screen: Some(1) }, Event::KeysChanged, Ok((flipping(Some(1), Keys, None), vec![Commit(Keys)]))),
-            (Steady { on_screen: None }, Event::FlipDone, Err(FlipWithoutCommit)),
-            (Steady { on_screen: Some(1) }, Event::FlipDone, Err(FlipWithoutCommit)),
-            (flipping(Some(1), Video(2), None), Event::Submitted(3), Ok((flipping(Some(1), Video(2), Some(Video(3))), vec![]))),
-            (flipping(Some(1), Video(2), None), Event::KeysChanged, Ok((flipping(Some(1), Video(2), Some(Keys)), vec![]))),
+            (Scanout::BLANK, Event::Submitted(1), Ok((flipping(none, video(1), None), vec![Commit(video(1))]))),
+            (Steady { on_screen: shown(Some(1), None) }, Event::Submitted(2), Ok((flipping(shown(Some(1), None), video(2), None), vec![Commit(video(2))]))),
+            (Steady { on_screen: shown(Some(1), None) }, Event::KeysChanged, Ok((flipping(shown(Some(1), None), KEYS, None), vec![Commit(KEYS)]))),
+            (Scanout::BLANK, Event::EffectsSubmitted(5), Ok((flipping(none, effects(Show(5)), None), vec![Commit(effects(Show(5)))]))),
+            (Steady { on_screen: shown(None, Some(5)) }, Event::EffectsOff, Ok((flipping(shown(None, Some(5)), effects(Off), None), vec![Commit(effects(Off))]))),
+            (Scanout::BLANK, Event::EffectsOff, Ok((Scanout::BLANK, vec![]))),
+            (Scanout::BLANK, Event::FlipDone, Err(FlipWithoutCommit)),
+            (Steady { on_screen: shown(Some(1), Some(5)) }, Event::FlipDone, Err(FlipWithoutCommit)),
+            (flipping(shown(Some(1), None), video(2), None), Event::Submitted(3), Ok((flipping(shown(Some(1), None), video(2), Some(video(3))), vec![]))),
+            (flipping(shown(Some(1), None), video(2), None), Event::KeysChanged, Ok((flipping(shown(Some(1), None), video(2), Some(KEYS)), vec![]))),
+            (flipping(shown(Some(1), None), video(2), Some(video(3))), Event::Submitted(4), Ok((flipping(shown(Some(1), None), video(2), Some(video(4))), vec![Drop(3)]))),
+            (flipping(shown(Some(1), None), video(2), Some(video(3))), Event::KeysChanged, Ok((flipping(shown(Some(1), None), video(2), Some(both(3))), vec![]))),
+            (flipping(none, KEYS, Some(KEYS)), Event::Submitted(5), Ok((flipping(none, KEYS, Some(both(5))), vec![]))),
+            (flipping(none, KEYS, Some(both(5))), Event::Submitted(6), Ok((flipping(none, KEYS, Some(both(6))), vec![Drop(5)]))),
+            (flipping(none, KEYS, Some(both(5))), Event::KeysChanged, Ok((flipping(none, KEYS, Some(both(5))), vec![]))),
+            (flipping(none, KEYS, None), Event::EffectsSubmitted(7), Ok((flipping(none, KEYS, Some(effects(Show(7)))), vec![]))),
+            (flipping(none, KEYS, Some(effects(Show(7)))), Event::EffectsSubmitted(8), Ok((flipping(none, KEYS, Some(effects(Show(8)))), vec![Drop(7)]))),
+            (flipping(none, KEYS, Some(effects(Show(7)))), Event::EffectsOff, Ok((flipping(none, KEYS, Some(effects(Off))), vec![Drop(7)]))),
+            (flipping(none, KEYS, Some(effects(Off))), Event::EffectsSubmitted(8), Ok((flipping(none, KEYS, Some(effects(Show(8)))), vec![]))),
             (
-                flipping(Some(1), Video(2), Some(Video(3))),
-                Event::Submitted(4),
-                Ok((flipping(Some(1), Video(2), Some(Video(4))), vec![Drop(3)])),
+                flipping(none, KEYS, Some(video(2))),
+                Event::EffectsSubmitted(8),
+                Ok((flipping(none, KEYS, Some(Update { background: Some(2), effects: Some(Show(8)), keys: false })), vec![])),
             ),
-            (flipping(Some(1), Video(2), Some(Video(3))), Event::KeysChanged, Ok((flipping(Some(1), Video(2), Some(Both(3))), vec![]))),
-            (flipping(None, Keys, Some(Keys)), Event::Submitted(5), Ok((flipping(None, Keys, Some(Both(5))), vec![]))),
-            (flipping(None, Keys, Some(Keys)), Event::KeysChanged, Ok((flipping(None, Keys, Some(Keys)), vec![]))),
-            (flipping(None, Keys, Some(Both(5))), Event::Submitted(6), Ok((flipping(None, Keys, Some(Both(6))), vec![Drop(5)]))),
-            (flipping(None, Keys, Some(Both(5))), Event::KeysChanged, Ok((flipping(None, Keys, Some(Both(5))), vec![]))),
-            (flipping(None, Video(1), None), Event::FlipDone, Ok((Steady { on_screen: Some(1) }, vec![Presented(1)]))),
-            (flipping(Some(1), Video(2), None), Event::FlipDone, Ok((Steady { on_screen: Some(2) }, vec![Presented(2), Release(1)]))),
+            (flipping(none, video(1), None), Event::FlipDone, Ok((Steady { on_screen: shown(Some(1), None) }, vec![Presented(1)]))),
+            (flipping(shown(Some(1), None), video(2), None), Event::FlipDone, Ok((Steady { on_screen: shown(Some(2), None) }, vec![Presented(2), Release(1)]))),
             (
-                flipping(Some(1), Video(2), Some(Video(3))),
+                flipping(shown(Some(1), None), video(2), Some(video(3))),
                 Event::FlipDone,
-                Ok((flipping(Some(2), Video(3), None), vec![Presented(2), Release(1), Commit(Video(3))])),
+                Ok((flipping(shown(Some(2), None), video(3), None), vec![Presented(2), Release(1), Commit(video(3))])),
             ),
-            (flipping(Some(1), Keys, None), Event::FlipDone, Ok((Steady { on_screen: Some(1) }, vec![KeysFlipped]))),
+            (flipping(shown(Some(1), None), KEYS, None), Event::FlipDone, Ok((Steady { on_screen: shown(Some(1), None) }, vec![KeysFlipped]))),
             (
-                flipping(Some(1), Both(2), Some(Keys)),
+                flipping(shown(Some(1), None), both(2), Some(KEYS)),
                 Event::FlipDone,
-                Ok((flipping(Some(2), Keys, None), vec![Presented(2), Release(1), KeysFlipped, Commit(Keys)])),
+                Ok((flipping(shown(Some(2), None), KEYS, None), vec![Presented(2), Release(1), KeysFlipped, Commit(KEYS)])),
+            ),
+            (flipping(shown(Some(1), None), effects(Show(5)), None), Event::FlipDone, Ok((Steady { on_screen: shown(Some(1), Some(5)) }, vec![Presented(5)]))),
+            (flipping(shown(Some(1), Some(5)), effects(Show(6)), None), Event::FlipDone, Ok((Steady { on_screen: shown(Some(1), Some(6)) }, vec![Presented(6), Release(5)]))),
+            (flipping(shown(Some(1), Some(6)), effects(Off), None), Event::FlipDone, Ok((Steady { on_screen: shown(Some(1), None) }, vec![Release(6)]))),
+            (
+                flipping(shown(Some(1), Some(5)), Update { background: Some(2), effects: Some(Show(6)), keys: true }, None),
+                Event::FlipDone,
+                Ok((Steady { on_screen: shown(Some(2), Some(6)) }, vec![Presented(2), Release(1), Presented(6), Release(5), KeysFlipped])),
             ),
         ];
         for (from, event, expected) in table {
@@ -186,19 +244,20 @@ mod tests {
     }
 
     #[test]
-    fn keys_that_change_before_a_flip_are_in_the_only_commit_after_it() {
-        for incoming in [Video(2), Keys, Both(2)] {
-            for queued in [None, Some(Video(3)), Some(Keys), Some(Both(3))] {
-                let state = flipping(Some(1), incoming, queued);
-                let (_, effects) = step(state, Event::Submitted(4)).unwrap();
-                assert!(!effects.iter().any(|effect| matches!(effect, Commit(_))), "{state:?} already has a commit in flight: {effects:?}");
-
-                let (changed, effects) = step(state, Event::KeysChanged).unwrap();
-                assert_eq!(effects, [], "{state:?}");
-                let (_, effects) = step(changed, Event::FlipDone).unwrap();
-                let commits: Vec<Update> = effects.iter().filter_map(|effect| if let Commit(update) = effect { Some(*update) } else { None }).collect();
-                let [update] = commits[..] else { panic!("{state:?}: {effects:?}") };
-                assert!(update.keys() && update.video() == queued.and_then(Update::video), "{state:?}: {effects:?}");
+    fn changes_before_a_flip_are_in_the_only_commit_after_it() {
+        let updates = [video(2), KEYS, effects(Show(3)), effects(Off)];
+        for incoming in updates {
+            for queued in [None].into_iter().chain(updates.map(Some)) {
+                let state = flipping(shown(Some(1), Some(9)), incoming, queued);
+                for event in [Event::Submitted(4), Event::EffectsSubmitted(5), Event::EffectsOff, Event::KeysChanged] {
+                    let (changed, effects) = step(state, event).unwrap();
+                    assert!(!effects.iter().any(|effect| matches!(effect, Commit(_))), "{state:?} already has a commit in flight: {effects:?}");
+                    let (_, effects) = step(changed, Event::FlipDone).unwrap();
+                    let commits: Vec<Update> = effects.iter().filter_map(|effect| if let Commit(update) = effect { Some(*update) } else { None }).collect();
+                    let [update] = commits[..] else { panic!("{state:?} then {event:?}: {effects:?}") };
+                    let kept = |part: fn(&Update) -> bool| part(&update) || !queued.is_some_and(|q| part(&q));
+                    assert!(kept(|u| u.keys) && kept(|u| u.background.is_some()) && kept(|u| u.effects.is_some()), "{state:?} then {event:?}: {update:?}");
+                }
             }
         }
     }

@@ -1,6 +1,8 @@
 mod blocked;
 mod director;
+mod effect_feed;
 mod indicator;
+mod key_presses;
 mod local;
 mod mailbox;
 mod mp4;
@@ -37,7 +39,7 @@ mod platform;
 #[path = "windows/mod.rs"]
 mod platform;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender, SyncSender};
@@ -54,8 +56,12 @@ use glassdeck_proto::{Action, Message, Mode, PACED_PLAYOUT_DELAY_US, PutFile, Sc
 
 use blocked::BlockedPackages;
 use director::{Director, SharedDirector, lock};
-use glassdeck_layout::{PANEL_HEIGHT, PANEL_WIDTH, Variant};
+use effect_feed::{EffectFeed, EffectFrame, EffectTimes};
+use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Rect, Variant};
 use glassdeck_layout::keymap::Keymap;
+use glassdeck_layout::usage::KeysByUsage;
+use glassdeck_scanner_proto::flux::FluxKeyState;
+use key_presses::KeyChange;
 use indicator::{Busy, Indicator, UploadProgress};
 use mailbox::{Mailbox, Mailboxes, ShownFrame, Taken, Timing};
 use overlay::{Labels, Overlay};
@@ -72,6 +78,7 @@ use upstream::Upstream;
 use widgets::{Change, Changes, Input};
 
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
+const EFFECT_REPORT_EVERY: Duration = Duration::from_secs(10);
 
 #[derive(Parser)]
 #[command(about = "Stand-in for the keyboard: decode streams and show them with key labels")]
@@ -153,17 +160,28 @@ fn run() -> Result<()> {
     platform::report_running_build();
     let font = load_font(cli.font.as_deref())?;
     let variant = Variant::from(cli.layout);
-    let labels = (!cli.no_labels).then(|| Labels { font: font.clone(), variant, keymap: keymap(cli.keymap.as_deref(), variant) });
+    let keymap = keymap(cli.keymap.as_deref(), variant);
+    let labels = (!cli.no_labels).then(|| Labels { font: font.clone(), variant, keymap: keymap.clone() });
     let compositor = Compositor::open(labels.clone(), cli.panel_rotation)?;
     let changes = Arc::new(Changes::new(compositor.doorbell()));
-    if let (Some(uart), Some(labels)) = (cli.scanner_uart.clone(), labels) {
-        let changes = Arc::clone(&changes);
-        platform::follow_scanner(uart, move |shift| {
-            let labelled = overlay::shift_changes(&labels.keymap, labels.variant, shift);
-            for change in Overlay::key_labels(&labels, &labelled, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
-                changes.put(change);
-            }
-        })?;
+    let effect_feed = Arc::new(EffectFeed::new(compositor.doorbell()));
+    if let Some(uart) = cli.scanner_uart.clone() {
+        let effects = platform::KeyEffects::start(compositor.effects_registrar(), Arc::clone(&effect_feed), |e| {
+            eprintln!("error: the key effects stopped: {e:#}");
+        });
+        let effects = effects.inspect_err(|e| eprintln!("error: no key effects: {e:#}")).ok();
+        let keys = KeyFollower {
+            labels,
+            keys: KeysByUsage::new(&keymap),
+            layout: Layout::new(variant),
+            effects,
+            effect_feed: Arc::clone(&effect_feed),
+            changes: Arc::clone(&changes),
+            shift: None,
+            down: BTreeSet::new(),
+            effects_failed: false,
+        };
+        platform::follow_scanner(uart, keys.into_report())?;
     }
     let folders = Folders { packages: cli.packages.clone() };
     let upstream = Upstream::start().context("starting to send to the host")?;
@@ -201,7 +219,60 @@ fn run() -> Result<()> {
     thread::Builder::new()
         .name("receive".into())
         .spawn(move || accept_loop(&*listener, &producers, &director, &widgets, &folders, &upstream, &blocked, &progress))?;
-    compose_loop(&mailboxes, &changes, &uploads, &on_screen, compositor)
+    compose_loop(&mailboxes, &changes, &uploads, &effect_feed, &on_screen, compositor)
+}
+
+/// Follows the key scanner: relabels the keys while Shift is held, and sends key presses to the key
+/// effects. Nothing it hears is kept or logged.
+struct KeyFollower {
+    labels: Option<Labels>,
+    keys: KeysByUsage,
+    layout: Layout,
+    effects: Option<platform::KeyEffects>,
+    effect_feed: Arc<EffectFeed>,
+    changes: Arc<Changes>,
+    shift: Option<bool>,
+    down: BTreeSet<usize>,
+    /// Said once, so a stopped effect renderer doesn't fill the log
+    effects_failed: bool,
+}
+
+impl KeyFollower {
+    fn into_report(mut self) -> impl FnMut(&FluxKeyState) + Send + 'static {
+        move |state| self.report(state)
+    }
+
+    fn report(&mut self, state: &FluxKeyState) {
+        if let Some(labels) = &self.labels
+            && self.shift != Some(state.shift())
+        {
+            self.shift = Some(state.shift());
+            let labelled = overlay::shift_changes(&labels.keymap, labels.variant, state.shift());
+            for change in Overlay::key_labels(labels, &labelled, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
+                self.changes.put(change);
+            }
+        }
+        let now = key_presses::keys_down(state, &self.keys);
+        let changed = key_presses::changes(&self.down, &now);
+        self.down = now;
+        let Some(effects) = &self.effects else { return };
+        for KeyChange { key, down } in changed {
+            if down {
+                self.effect_feed.pressed(unix_micros());
+            }
+            let (Some(rect), Ok(index)) = (self.layout.keys.get(key), u16::try_from(key)) else { continue };
+            if let Err(e) = effects.key(index, down, panel_pixels(rect))
+                && !std::mem::replace(&mut self.effects_failed, true)
+            {
+                eprintln!("error: telling the key effects about a key: {e:#}");
+            }
+        }
+    }
+}
+
+/// x, y, width and height, rounded to whole panel pixels.
+fn panel_pixels(rect: &Rect) -> [u16; 4] {
+    [rect.x, rect.y, rect.width, rect.height].map(|side| side.round().clamp(0.0, f32::from(u16::MAX)) as u16)
 }
 
 pub(crate) use glassdeck_widget::load_font;
@@ -405,7 +476,14 @@ pub(crate) fn report(result: Result<()>) {
 }
 
 /// `on_screen` hears each feed whose first picture has gone up, replacing what was there.
-fn compose_loop(mailboxes: &Mailboxes, changes: &Changes, uploads: &UploadProgress, on_screen: &Sender<FeedId>, mut compositor: Compositor) -> Result<()> {
+fn compose_loop(
+    mailboxes: &Mailboxes,
+    changes: &Changes,
+    uploads: &UploadProgress,
+    effects: &EffectFeed,
+    on_screen: &Sender<FeedId>,
+    mut compositor: Compositor,
+) -> Result<()> {
     let mut stats = LatencyStats::default();
     let mut stats_since = Instant::now();
     let mut in_flight: HashMap<u64, (FeedId, Timing)> = HashMap::new();
@@ -415,12 +493,17 @@ fn compose_loop(mailboxes: &Mailboxes, changes: &Changes, uploads: &UploadProgre
     let mut taking_over: Option<FeedId> = None;
     let mut line = Indicator::idle(Instant::now());
     let mut line_on_panel = line.pixels();
+    // Key effect pictures, with when the key press each is the first to show went down
+    let mut effect_tokens: HashMap<u64, Option<u64>> = HashMap::new();
+    let mut effect_times = EffectTimes::default();
+    let mut effect_report_since = Instant::now();
 
     while compositor.is_open() {
         let Taken { switches, frames, replaced } = mailboxes.take();
         stats = stats.replaced(replaced);
         let changed = changes.take();
-        let idle = frames.is_empty() && switches.is_empty() && changed.is_empty();
+        let effect_frame = effects.take();
+        let idle = frames.is_empty() && switches.is_empty() && changed.is_empty() && effect_frame.is_none();
         if !changed.is_empty() {
             compositor.show_changes(changed)?;
         }
@@ -439,6 +522,16 @@ fn compose_loop(mailboxes: &Mailboxes, changes: &Changes, uploads: &UploadProgre
             compositor.submit(picture, next_token)?;
             next_token += 1;
         }
+        if let Some((frame, pressed_us)) = effect_frame {
+            match frame {
+                EffectFrame::Show(picture) => {
+                    effect_tokens.insert(next_token, pressed_us);
+                    compositor.submit_effect(picture, next_token)?;
+                    next_token += 1;
+                }
+                EffectFrame::Off => compositor.effects_off()?,
+            }
+        }
         let now = Instant::now();
         let busy = match uploads.get() {
             Some(fraction) => Busy::Uploading(fraction),
@@ -452,6 +545,18 @@ fn compose_loop(mailboxes: &Mailboxes, changes: &Changes, uploads: &UploadProgre
             line_on_panel = pixels;
         }
         for outcome in compositor.poll()? {
+            let token = match outcome {
+                Outcome::Presented { token, .. } | Outcome::Dropped { token } => token,
+            };
+            if let Some(pressed_us) = effect_tokens.remove(&token) {
+                match (outcome, pressed_us) {
+                    (Outcome::Presented { at_us, .. }, Some(pressed_us)) => effect_times.record(at_us.saturating_sub(pressed_us)),
+                    // The next picture shown shows the press instead.
+                    (Outcome::Dropped { .. }, Some(pressed_us)) => effects.pressed(pressed_us),
+                    (_, None) => {}
+                }
+                continue;
+            }
             stats = match outcome {
                 Outcome::Presented { token, at_us } => {
                     let (feed, timing) = in_flight.remove(&token).context("presented an unknown picture")?;
@@ -477,6 +582,12 @@ fn compose_loop(mailboxes: &Mailboxes, changes: &Changes, uploads: &UploadProgre
             compositor.wait(if line.moving() { until_stats.min(indicator::FRAME) } else { until_stats })?;
         }
 
+        if effect_report_since.elapsed() >= EFFECT_REPORT_EVERY {
+            if let Some(summary) = effect_times.take_summary() {
+                println!("{summary}");
+            }
+            effect_report_since = Instant::now();
+        }
         if stats_since.elapsed() >= STATS_INTERVAL {
             compositor.answer_screenshot();
             if let Some(summary) = stats.summary(stats_since.elapsed().as_secs_f64()) {
