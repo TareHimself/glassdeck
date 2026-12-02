@@ -20,6 +20,7 @@ pub fn run() -> Result<()> {
     check_unprivileged().context("not running unprivileged, so nothing was opened")?;
     let card = layers::open()?;
     let layers = layers::read(&card)?;
+    layers::has_writeback(&card)?;
 
     layers::check_mpp_can_avoid_it()?;
 

@@ -17,7 +17,10 @@ const CARD: &str = "/dev/dri/card0";
 const RENDER: &str = "/dev/dri/renderD128";
 const UNIVERSAL_PLANES: u64 = 2;
 const ATOMIC: u64 = 3;
+const WRITEBACK_OUTPUTS: u64 = 5;
 const PLANE: u32 = 0xeeee_eeee;
+/// An output's type, from uapi/drm/drm_mode.h
+const WRITEBACK: u32 = 18;
 
 const RANGE: u32 = 1 << 1;
 const IMMUTABLE: u32 = 1 << 2;
@@ -141,6 +144,53 @@ fn read_layer(card: &File, id: u32, display: u32) -> Result<Layer> {
     }
     summarise(&layer);
     Ok(layer)
+}
+
+/// Whether the display can write what it shows into memory, which would let a screenshot have every
+/// layer. Only reads: no output is probed, and nothing is written.
+pub fn has_writeback(card: &File) -> Result<bool> {
+    println!("\n===== outputs");
+    if let Err(e) = set_capability(card.as_fd(), WRITEBACK_OUTPUTS, true) {
+        println!("the kernel won't list writeback outputs: {e}");
+        return Ok(false);
+    }
+    let mut outputs = Vec::new();
+    mode::get_resources(card.as_fd(), None, None, Some(&mut outputs), None).context("listing the outputs")?;
+    let mut writeback = false;
+    for id in outputs {
+        let (mut properties, mut values, mut encoders) = (Vec::new(), Vec::new(), Vec::new());
+        let output = mode::get_connector(card.as_fd(), id, Some(&mut properties), Some(&mut values), None, Some(&mut encoders), false)
+            .with_context(|| format!("reading output {id}"))?;
+        let is_writeback = output.connector_type == WRITEBACK;
+        writeback |= is_writeback;
+        println!(
+            "output {id}: type {}{}, connection {}, encoders {encoders:?}",
+            output.connector_type,
+            if is_writeback { " (writeback)" } else { "" },
+            output.connection
+        );
+        for &encoder in &encoders {
+            let encoder = mode::get_encoder(card.as_fd(), encoder).context("reading an encoder")?;
+            println!("  encoder {}: could be on displays {:#x}, on {} now", encoder.encoder_id, encoder.possible_crtcs, encoder.crtc_id);
+        }
+        for (property, now) in properties.into_iter().zip(values) {
+            let (mut limits, mut choices) = (Vec::new(), Vec::new());
+            let property = mode::get_property(card.as_fd(), property, Some(&mut limits), Some(&mut choices)).context("reading a setting")?;
+            let name = text(&property.name);
+            let choices: Vec<(u64, String)> = choices.iter().map(|choice| (choice.value, text(&choice.name))).collect();
+            let limits = if property.flags & (ENUM | BITMASK) == 0 { limits } else { Vec::new() };
+            println!("  {name}: {now}{}", describe(property.flags, &limits, &choices));
+            if name == "WRITEBACK_PIXEL_FORMATS" && property.flags & BLOB != 0 && now != 0 {
+                let mut blob = Vec::new();
+                let blob_id = u32::try_from(now).context("its list of formats has a bad ID")?;
+                mode::get_property_blob(card.as_fd(), blob_id, Some(&mut blob)).context("reading its formats")?;
+                let formats: Vec<String> = blob.chunks_exact(4).map(|bytes| format_name(u32::from_le_bytes(bytes.try_into().expect("4 bytes")))).collect();
+                println!("    formats it writes: {}", formats.join(" "));
+            }
+        }
+    }
+    println!("WRITEBACK: {}", if writeback { "YES" } else { "NO" });
+    Ok(writeback)
 }
 
 fn describe(flags: u32, limits: &[u64], choices: &[(u64, String)]) -> String {
