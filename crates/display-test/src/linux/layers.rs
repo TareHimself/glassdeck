@@ -214,6 +214,11 @@ fn summarise(layer: &Layer) {
     println!("  turns 180 degrees, by what it says: {}", yes(layer.can_turn()));
     println!("  compressed 8-bit 4:2:0 layouts: {}", if compressed.is_empty() { "none".into() } else { compressed.join(" | ") });
     println!("  can show turned, compressed video, by what it says: {}", yes(layer.could_show_turned_video()));
+    for format in [*b"XR24", *b"AR24"] {
+        let fourcc = u32::from_le_bytes(format);
+        let layouts: Vec<String> = layer.formats.iter().filter(|(taken, _)| *taken == fourcc).map(|(_, modifier)| modifier_name(*modifier)).collect();
+        println!("  {} layouts: {}", format_name(fourcc), if layouts.is_empty() { "none".into() } else { layouts.join(" | ") });
+    }
     match &layer.zpos {
         Some(Zpos { now, min, max, fixed }) => println!("  zpos: {now}, from {min} to {max}, {}", if *fixed { "fixed" } else { "can be changed" }),
         None => println!("  zpos: it doesn't say"),
