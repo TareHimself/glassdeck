@@ -3,7 +3,6 @@
 //! so the preview is exactly what the keyboard draws.
 
 mod draw;
-mod installing;
 mod instance;
 mod layout;
 mod live;
@@ -21,7 +20,6 @@ use anyhow::{Context, Result, anyhow};
 use fontdue::{Font, FontSettings};
 use glassdeck_package::Board;
 
-pub use installing::Installing;
 pub use draw::{Align, Area, Bitmap, BitmapPart, Color, Command, Effect, Paint, RAMP_SAMPLES, Shadow, Shape, Spread, VectorPath, rasterised_and_scene};
 pub use instance::{Drawing, Drawn, Instance};
 pub use live::LiveCache;

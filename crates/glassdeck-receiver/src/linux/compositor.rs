@@ -7,7 +7,7 @@ use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use drm::buffer::{Buffer, DrmFourcc, DrmModifier, Handle as BufferHandle, PlanarBuffer};
@@ -37,6 +37,7 @@ use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
 use crate::scanout::{Effect, Event, Scanout, Update, step};
 use crate::compressed::{AFBC_16X16_SPARSE, FrameLayout, rotation};
+use crate::crossfade::{CROSSFADE, Layer, OPAQUE, Takeover, takeover, video_alpha};
 use crate::{request, screenshot};
 use crate::widgets::Change;
 use crate::widgets::flat::Flat;
@@ -247,6 +248,8 @@ struct BackgroundPlane {
     rotation: property::Handle,
     color_encoding: property::Handle,
     color_range: property::Handle,
+    /// Its opacity for the whole layer, if the display has one
+    alpha: Option<property::Handle>,
 }
 
 /// Which background layer is showing
@@ -256,6 +259,34 @@ enum Background {
     Canvas,
     /// A decoded picture, read compressed from the decoder's own buffer and turned by the display
     Video,
+}
+
+/// The picture that was on screen, kept up while a new source's fades in over it or it fades out.
+struct Held {
+    picture: Picture,
+    /// A decoded picture's framebuffer
+    fb: Option<framebuffer::Handle>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum FadeStage {
+    /// The new source's first picture is committed, and the old one is still the scanout's.
+    Committed,
+    /// On screen since `started`, with the video layer at `alpha`
+    Running { started: Instant, alpha: u16 },
+    /// It's done, and the next commit takes the old picture off.
+    Finishing,
+    /// The commit that took the old picture off is the `commit`th; it's let go once that flips.
+    Ending { commit: u64 },
+}
+
+/// A crossfade from the picture that was on screen (`old`, by its token) to a new source's.
+struct Fade {
+    held_on: Layer,
+    new_fades_in: bool,
+    old: u64,
+    held: Option<Held>,
+    stage: FadeStage,
 }
 
 /// Drives the screen directly: decoded pictures are scanned out of the decoder's buffers by the video
@@ -282,6 +313,14 @@ pub struct Compositor {
     widgets: Widgets,
     doorbell: Arc<Doorbell>,
     rotation: PanelRotation,
+    /// A new source's pictures are coming; the first to be committed takes over the screen.
+    taking_over: bool,
+    /// A new source's first picture, waiting for the crossfade before it to end
+    pending: Option<u64>,
+    fade: Option<Fade>,
+    /// Commits made and flips seen, to tell which flip is which commit's: one is in flight at a time.
+    commits: u64,
+    flips: u64,
 }
 
 impl Compositor {
@@ -378,6 +417,11 @@ impl Compositor {
             widgets,
             doorbell: Arc::new(Doorbell::new()?),
             rotation,
+            taking_over: false,
+            pending: None,
+            fade: None,
+            commits: 0,
+            flips: 0,
         })
     }
 
@@ -390,7 +434,58 @@ impl Compositor {
             return Ok(());
         }
         self.pictures.insert(token, picture);
+        if self.pending.is_some() {
+            return self.wait_for_fade(token);
+        }
         self.apply(Event::Submitted(token), 0)
+    }
+
+    /// Hands over a new source's first picture, to replace what's on screen with a crossfade where
+    /// the layers allow one. A crossfade still running finishes first.
+    pub fn switch_to(&mut self, picture: Picture, token: u64) -> Result<()> {
+        if let Picture::Decoded(decoded) = &picture
+            && !self.can_show(decoded)?
+        {
+            self.outcomes.push(Outcome::Dropped { token });
+            return Ok(());
+        }
+        self.pictures.insert(token, picture);
+        if self.fade.is_some() {
+            return self.wait_for_fade(token);
+        }
+        self.taking_over = true;
+        self.apply(Event::Submitted(token), 0)
+    }
+
+    /// Keeps only the newest picture waiting for the crossfade to end.
+    fn wait_for_fade(&mut self, token: u64) -> Result<()> {
+        if let Some(older) = self.pending.replace(token) {
+            self.pictures.remove(&older);
+            self.outcomes.push(Outcome::Dropped { token: older });
+        }
+        Ok(())
+    }
+
+    /// Moves a crossfade on.
+    pub fn tick(&mut self, now: Instant) -> Result<()> {
+        let Some(fade) = &mut self.fade else { return Ok(()) };
+        let FadeStage::Running { started, alpha } = fade.stage else { return Ok(()) };
+        let elapsed = now.saturating_duration_since(started);
+        fade.stage = if elapsed >= CROSSFADE {
+            FadeStage::Finishing
+        } else {
+            let next = video_alpha(elapsed, fade.new_fades_in);
+            if next == alpha {
+                return Ok(());
+            }
+            FadeStage::Running { started, alpha: next }
+        };
+        self.apply(Event::KeysChanged, 0)
+    }
+
+    /// Whether a new source is still taking over the screen.
+    pub fn fading(&self) -> bool {
+        self.taking_over || self.pending.is_some() || self.fade.is_some()
     }
 
     /// Whether the video layer takes decoded pictures laid out like this one. Each layout gets one test
@@ -461,7 +556,9 @@ impl Compositor {
                             self.apply(Event::KeysChanged, 0)?;
                         }
                     }
+                    self.flips += 1;
                     self.apply(Event::FlipDone, flip_wall_time_us(flip.duration))?;
+                    self.let_go_of_faded()?;
                 }
             }
         }
@@ -477,9 +574,22 @@ impl Compositor {
                 Effect::Presented(token) => self.outcomes.push(Outcome::Presented { token, at_us: flipped_at_us }),
                 Effect::Release(token) => {
                     let picture = self.pictures.remove(&token).context("released a picture that was never submitted")?;
-                    if let Picture::Decoded(_) = picture {
-                        let fb = self.framebuffers.remove(&token).context("released a picture with no framebuffer")?;
-                        self.card.destroy_framebuffer(fb)?;
+                    let fb = match picture {
+                        Picture::Decoded(_) => Some(self.framebuffers.remove(&token).context("released a picture with no framebuffer")?),
+                        Picture::Shared(_) => None,
+                    };
+                    match &mut self.fade {
+                        // The new source's first picture is up: the old one stays for the crossfade.
+                        Some(fade) if fade.old == token && matches!(fade.stage, FadeStage::Committed) => {
+                            let alpha = if fade.new_fades_in { 0 } else { OPAQUE };
+                            fade.held = Some(Held { picture, fb });
+                            fade.stage = FadeStage::Running { started: Instant::now(), alpha };
+                        }
+                        _ => {
+                            if let Some(fb) = fb {
+                                self.card.destroy_framebuffer(fb)?;
+                            }
+                        }
                     }
                 }
                 Effect::Drop(token) => {
@@ -520,16 +630,118 @@ impl Compositor {
             }
             request.add_property(self.keys.plane, self.keys.fb_id, Value::Framebuffer(Some(fb)));
         }
+        self.add_fade(&mut request);
         let committed = self
             .card
             .atomic_commit(AtomicCommitFlags::NONBLOCK | AtomicCommitFlags::PAGE_FLIP_EVENT, request)
             .context("committing to the display");
         drop(waiting_on);
+        if committed.is_ok() {
+            self.commits += 1;
+            if let Some(fade) = &mut self.fade
+                && matches!(fade.stage, FadeStage::Finishing)
+            {
+                fade.stage = FadeStage::Ending { commit: self.commits };
+            }
+        }
         committed
     }
 
-    /// The background layer the picture goes on, with the other one taken off if it was showing.
+    /// The crossfade's part of a commit: the video layer's alpha while it runs, and at the end the old
+    /// picture taken off and the video layer opaque again.
+    fn add_fade(&self, request: &mut AtomicModeReq) {
+        let Some(fade) = &self.fade else { return };
+        let Some(alpha) = self.video.alpha else { return };
+        let opacity = match fade.stage {
+            FadeStage::Ending { .. } => return,
+            FadeStage::Committed if fade.new_fades_in => 0,
+            FadeStage::Committed => OPAQUE,
+            FadeStage::Running { alpha, .. } => alpha,
+            FadeStage::Finishing => {
+                match fade.held_on {
+                    Layer::Video => self.video.hide(request),
+                    Layer::Canvas => self.canvases.hide(request),
+                }
+                OPAQUE
+            }
+        };
+        request.add_property(self.video.handle, alpha, Value::UnsignedRange(u64::from(opacity)));
+    }
+
+    /// Lets go of the old picture once the commit that took it off has flipped, and starts the next
+    /// source's crossfade if one was waiting.
+    fn let_go_of_faded(&mut self) -> Result<()> {
+        let done = matches!(&self.fade, Some(Fade { stage: FadeStage::Ending { commit }, .. }) if self.flips >= *commit);
+        if !done {
+            return Ok(());
+        }
+        let fade = self.fade.take().expect("it was just looked at");
+        if let Some(Held { picture, fb }) = fade.held {
+            drop(picture);
+            if let Some(fb) = fb {
+                self.card.destroy_framebuffer(fb).context("freeing a faded picture's framebuffer")?;
+            }
+        }
+        match self.pending.take() {
+            Some(token) => {
+                self.taking_over = true;
+                self.apply(Event::Submitted(token), 0)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// The layer a picture goes on.
+    fn layer_of(picture: &Picture) -> Layer {
+        match picture {
+            Picture::Decoded(_) => Layer::Video,
+            Picture::Shared(_) => Layer::Canvas,
+        }
+    }
+
+    /// How the new source's first picture, `token`, replaces the one on screen. Two canvases are
+    /// checked first with a test commit, as the old one has to move to the video layer.
+    fn plan_takeover(&self, token: u64) -> Result<(Takeover, Option<u64>)> {
+        let old = match self.scanout {
+            Scanout::Steady { on_screen } | Scanout::Flipping { on_screen, .. } => on_screen,
+        };
+        let new = self.pictures.get(&token).context("taking over with a picture that was never submitted")?;
+        let old_picture = old.and_then(|old| self.pictures.get(&old));
+        if self.video.alpha.is_none() {
+            return Ok((Takeover::Cut, old));
+        }
+        let canvas_on_video = match (old_picture, new) {
+            (Some(Picture::Shared(old)), Picture::Shared(new)) => {
+                let mut request = self.canvases.show(new.buffer.fb, self.crtc, whole(new.buffer.size), new.buffer.size, self.size, None);
+                self.add_held_canvas(&mut request, old);
+                self.card.atomic_commit(AtomicCommitFlags::TEST_ONLY, request).is_ok()
+            }
+            _ => false,
+        };
+        Ok((takeover(old_picture.map(Self::layer_of), Self::layer_of(new), canvas_on_video), old))
+    }
+
+    /// The old canvas, moved onto the video layer above the new one, unturned as it was drawn turned.
+    fn add_held_canvas(&self, request: &mut AtomicModeReq, old: &super::renderer::SharedPicture) {
+        self.video.add_to(request, old.buffer.fb, self.crtc, whole(old.buffer.size), old.buffer.size, self.size, Some(rotation(false)));
+        if let Some(alpha) = self.video.alpha {
+            request.add_property(self.video.handle, alpha, Value::UnsignedRange(u64::from(OPAQUE)));
+        }
+    }
+
+    /// The background layer the picture goes on, with the other one taken off if it was showing. The
+    /// first picture of a new source takes over: it's planned here, as the picture it replaces is known now.
     fn video_request(&mut self, token: u64) -> Result<AtomicModeReq> {
+        if std::mem::take(&mut self.taking_over) {
+            let (plan, old) = self.plan_takeover(token)?;
+            if let (Takeover::Crossfade { held, new_fades_in }, Some(old)) = (plan, old) {
+                println!("Switch: crossfade, the old picture held on the {held:?} layer");
+                self.fade = Some(Fade { held_on: held, new_fades_in, old, held: None, stage: FadeStage::Committed });
+            } else {
+                println!("Switch: cut");
+            }
+        }
+        let fading = self.fade.is_some();
         let picture = self.pictures.get(&token).context("committing a picture that was never submitted")?;
         let (request, background) = match picture {
             Picture::Decoded(decoded) => {
@@ -550,7 +762,12 @@ impl Compositor {
             }
             Picture::Shared(shared) => {
                 let mut request = self.canvases.show(shared.buffer.fb, self.crtc, whole(shared.buffer.size), shared.buffer.size, self.size, None);
-                if self.background == Some(Background::Video) {
+                if let Some(Fade { held_on: Layer::Video, old, stage: FadeStage::Committed, .. }) = &self.fade
+                    && let Some(Picture::Shared(old)) = self.pictures.get(old)
+                {
+                    self.add_held_canvas(&mut request, old);
+                }
+                if self.background == Some(Background::Video) && !fading {
                     self.video.hide(&mut request);
                 }
                 (request, Background::Canvas)
@@ -564,7 +781,7 @@ impl Compositor {
     fn video_layer_request(&self, fb: framebuffer::Handle, layout: &FrameLayout) -> AtomicModeReq {
         let turned = Some(rotation(self.rotation == PanelRotation::Turned180));
         let mut request = self.video.show(fb, self.crtc, layout.source(), layout.size(), self.size, turned);
-        if self.background == Some(Background::Canvas) {
+        if self.background == Some(Background::Canvas) && self.fade.is_none() {
             self.canvases.hide(&mut request);
         }
         request
@@ -832,6 +1049,21 @@ impl BackgroundPlane {
         rotation: Option<u64>,
     ) -> AtomicModeReq {
         let mut request = AtomicModeReq::new();
+        self.add_to(&mut request, fb, crtc, source, size, screen, rotation);
+        request
+    }
+
+    /// The same, added to `request`.
+    fn add_to(
+        &self,
+        request: &mut AtomicModeReq,
+        fb: framebuffer::Handle,
+        crtc: crtc::Handle,
+        source: [u64; 4],
+        size: (u32, u32),
+        screen: (u32, u32),
+        rotation: Option<u64>,
+    ) {
         request.add_property(self.handle, self.fb_id, Value::Framebuffer(Some(fb)));
         request.add_property(self.handle, self.crtc_id, Value::CRTC(Some(crtc)));
         for (property, value) in self.src.iter().zip(source) {
@@ -850,7 +1082,6 @@ impl BackgroundPlane {
         for (property, value) in self.dst.iter().zip(dst) {
             request.add_property(self.handle, *property, value);
         }
-        request
     }
 
     /// Takes this plane off the screen in `request`.
@@ -870,6 +1101,7 @@ impl BackgroundPlane {
             rotation: named("rotation")?,
             color_encoding: named("COLOR_ENCODING")?,
             color_range: named("COLOR_RANGE")?,
+            alpha: named("alpha").ok(),
         })
     }
 }

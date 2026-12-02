@@ -4,41 +4,37 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Receiver;
 
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::time::SystemTime;
 
 use glassdeck_package::{Board, file_digest};
-use glassdeck_proto::{FileTarget, HeldPackage, LARGE_FILE_BYTES, Message, PutFile};
+use glassdeck_proto::{FileTarget, HeldPackage, Message, PutFile};
 
 use crate::director::{SharedDirector, lock};
+use crate::indicator::UploadProgress;
 use crate::report;
 use crate::upstream::Upstream;
-use crate::widgets::Input;
 
 /// Pieces waiting for the disk (8 MB) before the connection waits too.
 pub const QUEUED_PIECES: usize = 32;
 
 /// The file writer thread for one connection: disk writes and the final flush, which takes seconds
-/// for a large file on an SD card, happen here so the receive thread keeps decoding frames.
-pub fn write_files(folders: &Folders, pieces: Receiver<PutFile>, upstream: &Upstream, widgets: &Sender<Input>, director: &SharedDirector) {
+/// for a large file on an SD card, happen here so the receive thread keeps decoding frames. Each file's
+/// progress shows on the bottom line, full during the flush.
+pub fn write_files(folders: &Folders, pieces: Receiver<PutFile>, upstream: &Upstream, progress: &UploadProgress, director: &SharedDirector) {
     let mut uploads = Uploads::new(folders);
-    let mut installing = false;
     for put in pieces {
-        let arriving = put.total >= LARGE_FILE_BYTES && !put.completes();
-        if arriving {
-            if !installing {
-                installing = true;
-                report(lock(director).install(true));
-            }
-            show(widgets, Input::InstallProgress { what: put.target.to_string(), fraction: put.end() as f32 / put.total as f32 });
-        }
+        let fraction = if put.completes() || put.total == 0 { 1.0 } else { put.end() as f32 / put.total as f32 };
+        progress.set(Some(fraction));
         let answer = uploads.put(&put);
-        if installing && !arriving {
-            installing = false;
-            end_install(widgets, director);
+        if put.completes() || matches!(answer, Some(Message::PutRefused { .. })) {
+            progress.set(None);
+        }
+        if let Some(Message::PutDone { target: FileTarget::Package(file_name) }) = &answer {
+            report(lock(director).board_replaced(file_name));
         }
         if let Some(answer) = answer
             && let Err(e) = upstream.send(&answer)
@@ -47,20 +43,7 @@ pub fn write_files(folders: &Folders, pieces: Receiver<PutFile>, upstream: &Upst
         }
     }
     uploads.abandon();
-    if installing {
-        end_install(widgets, director);
-    }
-}
-
-/// After the file is in place, so a background coming back plays the new one.
-fn end_install(widgets: &Sender<Input>, director: &SharedDirector) {
-    show(widgets, Input::InstallEnded);
-    report(lock(director).install(false));
-}
-
-/// A stopped widget thread is reported by the receive thread, which also sends it widget data.
-fn show(widgets: &Sender<Input>, input: Input) {
-    let _ = widgets.send(input);
+    progress.set(None);
 }
 
 pub struct Folders {

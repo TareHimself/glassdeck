@@ -2,12 +2,15 @@ mod blocked;
 mod director;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod gpu_driver;
+mod indicator;
 mod local;
 mod mailbox;
 mod mp4;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod compressed;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod crossfade;
 mod overlay;
 mod playout;
 mod presentation;
@@ -24,6 +27,7 @@ mod screen;
 mod screenshot;
 mod sessions;
 mod stats;
+mod switching;
 mod update;
 mod upstream;
 #[cfg(any(target_os = "linux", test))]
@@ -57,7 +61,8 @@ use director::{Director, SharedDirector, lock};
 use gpu_driver::GpuDriver;
 use glassdeck_layout::{PANEL_HEIGHT, PANEL_WIDTH, Variant};
 use glassdeck_layout::keymap::Keymap;
-use mailbox::{Mailbox, ShownFrame, Timing};
+use indicator::{Busy, Indicator, UploadProgress};
+use mailbox::{FeedId, Mailbox, Mailboxes, ShownFrame, Taken, Timing};
 use overlay::{Labels, Overlay};
 use platform::{Compositor, Decoder};
 use playout::{PlayoutClock, steady_micros, wait_until};
@@ -66,8 +71,9 @@ use put::{Folders, QUEUED_PIECES};
 use screen::Event;
 use sessions::Listener;
 use stats::{FrameTimes, LatencyStats};
+use switching::Switching;
 use upstream::Upstream;
-use widgets::{Changes, Input};
+use widgets::{Change, Changes, Input};
 
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -187,11 +193,24 @@ fn run() -> Result<()> {
         }
     };
 
-    let mailbox = Arc::new(Mailbox::new(compositor.doorbell()));
-    let director = Director::start(cli.packages, cli.state, Arc::clone(&blocked), gpu_driver, compositor.registrar(), Arc::clone(&mailbox), Arc::clone(&upstream))?;
-    let producer = Arc::clone(&mailbox);
-    thread::Builder::new().name("receive".into()).spawn(move || accept_loop(&*listener, &producer, &director, &widgets, &folders, &upstream, &blocked))?;
-    compose_loop(&mailbox, &changes, compositor)
+    let mailboxes = Arc::new(Mailboxes::new(compositor.doorbell()));
+    let uploads = Arc::new(UploadProgress::new(compositor.doorbell()));
+    let (on_screen, screen_owners) = mpsc::channel();
+    let director = Director::start(
+        cli.packages,
+        cli.state,
+        Arc::clone(&blocked),
+        gpu_driver,
+        compositor.registrar(),
+        Arc::clone(&mailboxes),
+        Arc::clone(&upstream),
+        screen_owners,
+    )?;
+    let (producers, progress) = (Arc::clone(&mailboxes), Arc::clone(&uploads));
+    thread::Builder::new()
+        .name("receive".into())
+        .spawn(move || accept_loop(&*listener, &producers, &director, &widgets, &folders, &upstream, &blocked, &progress))?;
+    compose_loop(&mailboxes, &changes, &uploads, &on_screen, compositor)
 }
 
 pub(crate) use glassdeck_widget::load_font;
@@ -215,12 +234,13 @@ fn keymap(path: Option<&std::path::Path>, variant: Variant) -> Keymap {
 /// The receiver is a server: one sender at a time, and a broken connection is reported, not fatal.
 fn accept_loop(
     listener: &dyn Listener,
-    mailbox: &Mailbox,
+    mailboxes: &Mailboxes,
     director: &SharedDirector,
     widgets: &Sender<Input>,
     folders: &Folders,
     upstream: &Upstream,
     blocked: &BlockedPackages,
+    uploads: &UploadProgress,
 ) {
     if let Err(e) = platform::init_decoder_thread() {
         eprintln!("error: starting the decoder: {e:#}");
@@ -236,11 +256,11 @@ fn accept_loop(
             let served = thread::scope(|scope| {
                 thread::Builder::new()
                     .name("files".into())
-                    .spawn_scoped(scope, || put::write_files(folders, arriving, upstream, widgets, director))?;
+                    .spawn_scoped(scope, || put::write_files(folders, arriving, upstream, uploads, director))?;
                 let inventory = Message::Inventory { packages: digests.inventory(folders)? };
                 upstream.send(&inventory).context("telling the host what's installed")?;
                 upstream.send(&blocked.message()).context("telling the host what's blocked")?;
-                let served = serve(&*session, mailbox, director, widgets, &pieces, upstream, folders, blocked, &mut state);
+                let served = serve(&*session, mailboxes, director, widgets, &pieces, upstream, folders, blocked, &mut state);
                 drop(pieces);
                 served
             });
@@ -286,11 +306,13 @@ struct Playback {
     info: StreamInfo,
     decoder: Decoder,
     clock: Option<PlayoutClock>,
+    /// The stream's own feed, which takes over the screen at its first picture
+    mailbox: Arc<Mailbox>,
 }
 
 fn serve(
     session: &dyn Connection,
-    mailbox: &Mailbox,
+    mailboxes: &Mailboxes,
     director: &SharedDirector,
     widgets: &Sender<Input>,
     pieces: &SyncSender<PutFile>,
@@ -307,10 +329,12 @@ fn serve(
         *state = next;
         match action {
             Action::Begin(info) => {
+                let mailbox = mailboxes.open();
+                mailboxes.expect(mailbox.feed());
                 lock(director).handle(Event::StreamStarted)?;
                 let decoder = Decoder::new(&info)?;
                 println!("Stream {}: {:?} {}x{} {:?} via {}", info.stream_id, info.codec, info.width, info.height, info.mode, decoder.name);
-                playback = Some(Playback { info, decoder, clock: None });
+                playback = Some(Playback { info, decoder, clock: None, mailbox });
             }
             Action::Decode(frame) => {
                 let playback = playback.as_mut().expect("session is streaming");
@@ -327,7 +351,7 @@ fn serve(
                             Timing::Paced { late_us: wait_until(clock.due_us(picture.time_us)) }
                         }
                     };
-                    mailbox.put(ShownFrame { picture: platform::decoded(picture), timing });
+                    playback.mailbox.put(ShownFrame { picture: platform::decoded(picture), timing });
                 }
             }
             Action::End => {
@@ -389,24 +413,73 @@ pub(crate) fn report(result: Result<()>) {
     }
 }
 
-fn compose_loop(mailbox: &Mailbox, changes: &Changes, mut compositor: Compositor) -> Result<()> {
+/// Tells the director which feed now owns the screen. It's gone only at shutdown, when nobody needs to hear.
+fn report_replaced(effects: &[switching::Effect], on_screen: &Sender<FeedId>) {
+    for effect in effects {
+        if let switching::Effect::Replaced(feed) = effect {
+            let _ = on_screen.send(*feed);
+        }
+    }
+}
+
+fn compose_loop(mailboxes: &Mailboxes, changes: &Changes, uploads: &UploadProgress, on_screen: &Sender<FeedId>, mut compositor: Compositor) -> Result<()> {
     let mut stats = LatencyStats::default();
     let mut stats_since = Instant::now();
     let mut in_flight: HashMap<u64, Timing> = HashMap::new();
     let mut next_token = 0;
+    let mut switch = Switching::BLANK;
+    let mut line = Indicator::idle(Instant::now());
+    let mut line_on_panel = line.pixels();
 
     while compositor.is_open() {
-        let (frame, replaced) = mailbox.take();
+        let Taken { switches, frames, replaced } = mailboxes.take();
         stats = stats.replaced(replaced);
         let changed = changes.take();
-        let idle = frame.is_none() && changed.is_empty();
+        let idle = frames.is_empty() && switches.is_empty() && changed.is_empty();
         if !changed.is_empty() {
             compositor.show_changes(changed)?;
         }
-        if let Some(ShownFrame { picture, timing }) = frame {
+        for event in switches {
+            let (next, effects) = switching::step(switch, event)?;
+            switch = next;
+            report_replaced(&effects, on_screen);
+        }
+        for (feed, ShownFrame { picture, timing }) in frames {
+            let (next, effects) = switching::step(switch, switching::Event::Picture(feed))?;
+            switch = next;
+            report_replaced(&effects, on_screen);
+            let take_over = effects.iter().find_map(|effect| match effect {
+                switching::Effect::Show => Some(false),
+                switching::Effect::TakeOver => Some(true),
+                switching::Effect::Drop | switching::Effect::Replaced(_) => None,
+            });
+            let Some(take_over) = take_over else { continue };
             in_flight.insert(next_token, timing);
-            compositor.submit(picture, next_token)?;
+            if take_over {
+                compositor.switch_to(picture, next_token)?;
+            } else {
+                compositor.submit(picture, next_token)?;
+            }
             next_token += 1;
+        }
+        let now = Instant::now();
+        compositor.tick(now)?;
+        let fading = compositor.fading();
+        if matches!(switch, Switching::Fading { .. }) && !fading {
+            let (next, effects) = switching::step(switch, switching::Event::Faded)?;
+            switch = next;
+            report_replaced(&effects, on_screen);
+        }
+        let busy = match uploads.get() {
+            Some(fraction) => Busy::Uploading(fraction),
+            None if switch.waiting() => Busy::Waiting,
+            None => Busy::Idle,
+        };
+        line = line.advance(now, busy);
+        let pixels = line.pixels();
+        if pixels != line_on_panel {
+            compositor.show_changes(vec![Change::Label { at: Indicator::rect(), pixels: pixels.clone() }])?;
+            line_on_panel = pixels;
         }
         for outcome in compositor.poll()? {
             stats = match outcome {
@@ -423,7 +496,9 @@ fn compose_loop(mailbox: &Mailbox, changes: &Changes, mut compositor: Compositor
             };
         }
         if idle {
-            compositor.wait(STATS_INTERVAL.saturating_sub(stats_since.elapsed()))?;
+            let until_stats = STATS_INTERVAL.saturating_sub(stats_since.elapsed());
+            let moving = line.moving() || fading;
+            compositor.wait(if moving { until_stats.min(indicator::FRAME) } else { until_stats })?;
         }
 
         if stats_since.elapsed() >= STATS_INTERVAL {

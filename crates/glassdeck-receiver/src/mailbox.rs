@@ -1,6 +1,7 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use crate::platform::{Doorbell, Picture};
+use crate::switching::Event;
 
 pub enum Timing {
     Live { capture_us: u64, received_us: u64, decoded_us: u64 },
@@ -12,15 +13,27 @@ pub struct ShownFrame {
     pub timing: Timing,
 }
 
-/// Holds only the newest frame, so a slow display skips frames instead of falling behind.
+/// One source of pictures: a background, the built-in canvas, or a stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FeedId(u64);
+
+#[cfg(test)]
+impl FeedId {
+    pub fn for_test(id: u64) -> Self {
+        Self(id)
+    }
+}
+
+/// One feed's newest picture, so a slow display skips its frames instead of falling behind.
 pub struct Mailbox {
+    feed: FeedId,
     slot: Mutex<(Option<ShownFrame>, u32)>,
     doorbell: Arc<Doorbell>,
 }
 
 impl Mailbox {
-    pub fn new(doorbell: Arc<Doorbell>) -> Self {
-        Self { slot: Mutex::new((None, 0)), doorbell }
+    pub fn feed(&self) -> FeedId {
+        self.feed
     }
 
     pub fn put(&self, frame: ShownFrame) {
@@ -32,8 +45,80 @@ impl Mailbox {
         self.doorbell.ring();
     }
 
-    pub fn take(&self) -> (Option<ShownFrame>, u32) {
+    fn take(&self) -> (Option<ShownFrame>, u32) {
         let mut slot = self.slot.lock().expect("mailbox poisoned");
         (slot.0.take(), std::mem::take(&mut slot.1))
+    }
+}
+
+/// What the compose loop takes each time round.
+pub struct Taken {
+    /// Feeds to take over the screen once they have a picture, or the end of a wait, oldest first.
+    /// A feed's came before any of its pictures.
+    pub switches: Vec<Event>,
+    pub frames: Vec<(FeedId, ShownFrame)>,
+    /// Pictures replaced in their feed before the compose loop took them
+    pub replaced: u32,
+}
+
+struct Feeds {
+    next: u64,
+    open: Vec<Weak<Mailbox>>,
+    switches: Vec<Event>,
+}
+
+/// Every feed's mailbox. A feed's mailbox goes when its producer drops it.
+pub struct Mailboxes {
+    feeds: Mutex<Feeds>,
+    doorbell: Arc<Doorbell>,
+}
+
+impl Mailboxes {
+    pub fn new(doorbell: Arc<Doorbell>) -> Self {
+        Self { feeds: Mutex::new(Feeds { next: 1, open: Vec::new(), switches: Vec::new() }), doorbell }
+    }
+
+    /// A mailbox for a new feed.
+    pub fn open(&self) -> Arc<Mailbox> {
+        let mut feeds = self.lock();
+        let feed = FeedId(feeds.next);
+        feeds.next += 1;
+        let mailbox = Arc::new(Mailbox { feed, slot: Mutex::new((None, 0)), doorbell: Arc::clone(&self.doorbell) });
+        feeds.open.push(Arc::downgrade(&mailbox));
+        mailbox
+    }
+
+    /// `feed` takes over the screen once it has a picture. Call before its producer starts.
+    pub fn expect(&self, feed: FeedId) {
+        self.switch(Event::Expect(feed));
+    }
+
+    /// Nothing is coming after all: what's on screen stays.
+    pub fn stop_waiting(&self) {
+        self.switch(Event::Cancel);
+    }
+
+    fn switch(&self, event: Event) {
+        self.lock().switches.push(event);
+        self.doorbell.ring();
+    }
+
+    pub fn take(&self) -> Taken {
+        let mut feeds = self.lock();
+        let switches = std::mem::take(&mut feeds.switches);
+        let mut frames = Vec::new();
+        let mut replaced = 0;
+        feeds.open.retain(|open| {
+            let Some(mailbox) = open.upgrade() else { return false };
+            let (frame, skipped) = mailbox.take();
+            replaced += skipped;
+            frames.extend(frame.map(|frame| (mailbox.feed, frame)));
+            true
+        });
+        Taken { switches, frames, replaced }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Feeds> {
+        self.feeds.lock().expect("mailboxes poisoned")
     }
 }

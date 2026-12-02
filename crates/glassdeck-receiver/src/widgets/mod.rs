@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_luau::LiveName;
-use glassdeck_widget::{Drawing, Drawn, Installed, Installing, Instance, LiveCache};
+use glassdeck_widget::{Drawing, Drawn, Installed, Instance, LiveCache};
 
 use glassdeck_proto::ScriptTarget;
 
@@ -101,9 +101,6 @@ mod change_tests {
     }
 }
 
-/// Where install progress goes. The widgets below it, each on its number's layer, are gone meanwhile.
-const INSTALLING_LAYER: u32 = u32::MAX;
-
 /// The keyboard's own record of the widget layout, in its state folder
 const LAYOUT_FILE: &str = "widgets.json";
 
@@ -124,12 +121,6 @@ pub enum Input {
         name: String,
         data: Vec<u8>,
     },
-    /// A large file is arriving: the widget area shows its progress instead of the widgets.
-    InstallProgress {
-        what: String,
-        fraction: f32,
-    },
-    InstallEnded,
     /// The host's new layout: run these, in order, and remember them.
     SetWidgets(Vec<PlacedWidget>),
     /// More packages are blocked
@@ -167,8 +158,6 @@ struct Host {
     last_publish: Option<Instant>,
     /// Inputs or timers arrived since the last draw
     draw_due: bool,
-    /// While set, widgets keep running but their redraws wait until the install ends.
-    installing: Option<Installing>,
     /// Each instance's live resources, by its number in the layout.
     live: HashMap<u16, LiveCache>,
 }
@@ -190,7 +179,6 @@ impl Host {
             last_frame: None,
             last_publish: None,
             draw_due: true,
-            installing: None,
             live: HashMap::new(),
         }
     }
@@ -284,11 +272,6 @@ impl Host {
                 None => eprintln!("error: a message for widget {instance}, but the profile has {}", self.instances.len()),
             },
             Input::Resource { instance, name, data } => self.store_live(instance, &name, data),
-            Input::InstallProgress { what, fraction } => match &mut self.installing {
-                Some(installing) if installing.what == what => installing.fraction = fraction,
-                _ => self.installing = Some(Installing::new(what, fraction)),
-            },
-            Input::InstallEnded => self.end_install(),
             Input::SetWidgets(layout) => self.set_layout(layout),
             Input::BlockedChanged => self.stop_blocked(),
         }
@@ -321,20 +304,6 @@ impl Host {
     }
 
     fn publish(&mut self) {
-        if let Some(installing) = &mut self.installing {
-            let size = (self.area.size.w, self.area.size.h);
-            match installing.draw(size, &self.config.font) {
-                Ok(Some(pixels)) => {
-                    for number in 0..self.instances.len() {
-                        self.take_down(number);
-                    }
-                    self.changes.put(Change::Put { layer: INSTALLING_LAYER, at: Rect::of_size(size), look: Drawn::Pixels(pixels) });
-                }
-                Ok(None) => {}
-                Err(e) => eprintln!("error: drawing the install progress: {e:#}"),
-            }
-            return;
-        }
         let none = LiveCache::default();
         for (number, instance) in self.instances.iter_mut().enumerate() {
             let live = u16::try_from(number).ok().and_then(|n| self.live.get(&n)).unwrap_or(&none);
@@ -342,17 +311,6 @@ impl Host {
                 let Placement { x, y, w, h } = instance.placement;
                 self.changes.put(Change::Put { layer: layer_of(number), at: Rect { x, y, w, h }, look });
             }
-        }
-    }
-
-    /// Takes the progress panel down and has every widget draw itself again where it was.
-    fn end_install(&mut self) {
-        if self.installing.take().is_none() {
-            return;
-        }
-        self.changes.put(Change::Remove { layer: INSTALLING_LAYER });
-        for instance in &mut self.instances {
-            instance.repaint();
         }
     }
 
