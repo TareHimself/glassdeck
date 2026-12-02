@@ -55,7 +55,6 @@ export function Layout() {
   return (
     <div className={styles.shell}>
       <nav aria-label="Main" className={styles.sidebar}>
-        <div className={styles.brand}>Glassdeck</div>
         <NavLink className={styles.item} to="/" end>
           Overview
         </NavLink>
