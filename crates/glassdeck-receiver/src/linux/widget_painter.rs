@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use glassdeck_gpu::gpu::{Gpu, Target};
-use glassdeck_gpu::widgets::murrine_display::MurrineDisplay;
+use glassdeck_gpu::widgets::murrine_display::{MurrineDisplay, Stopped};
 use glassdeck_gpu::widgets::plan::Scene;
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
@@ -99,6 +99,8 @@ pub struct WidgetPainter {
     rect: Rect,
     turned: bool,
     times: GpuTimes,
+    /// Murrine failed since `take_failed_over` was last asked
+    failed_over: bool,
 }
 
 impl WidgetPainter {
@@ -118,7 +120,7 @@ impl WidgetPainter {
             None => Driver::Gl(GlDisplay::open(&buffers)?),
         };
         let screen = Screen::new((rect.w, rect.h));
-        Ok(Self { buffers, driver: Some(driver), started_with, screen, cpu_at_report: None, rect, turned, times: GpuTimes::default() })
+        Ok(Self { buffers, driver: Some(driver), started_with, screen, cpu_at_report: None, rect, turned, times: GpuTimes::default(), failed_over: false })
     }
 
     pub fn driver(&self) -> &'static str {
@@ -140,7 +142,8 @@ impl WidgetPainter {
 
     /// Brings key layer buffer `index` up to date: only what changed since it was last drawn is drawn
     /// again. With `fenced`, hands back a fence for the display to wait on; otherwise waits for the GPU
-    /// itself, so the buffer is whole before it's shown.
+    /// itself, so the buffer is whole before it's shown. If Murrine fails, it draws nothing, and
+    /// `take_failed_over` says so.
     pub fn draw(&mut self, index: usize, fenced: bool) -> Result<Done> {
         let started = Instant::now();
         let cpu_started = thread_cpu_time();
@@ -155,9 +158,9 @@ impl WidgetPainter {
                     self.driver = Some(Driver::Murrine(murrine));
                     (done, started.elapsed())
                 }
-                Err(e) => {
-                    self.murrine_failed(&e)?;
-                    return self.draw(index, fenced);
+                Err(stopped) => {
+                    self.murrine_failed(stopped)?;
+                    return Ok(Done::Now);
                 }
             },
             Driver::Gl(mut gl) => {
@@ -173,11 +176,11 @@ impl WidgetPainter {
     }
 
     /// Waits for what Murrine last drew, if it hasn't been checked, and checks that it worked. If it
-    /// didn't, ARM's driver takes over, and this says to draw again.
-    pub fn check(&mut self) -> Result<bool> {
+    /// didn't, ARM's driver takes over, and `take_failed_over` says so.
+    pub fn check(&mut self) -> Result<()> {
         let unchecked = |driver: &mut Driver| matches!(driver, Driver::Murrine(murrine) if murrine.is_unchecked());
         let Some(Driver::Murrine(murrine)) = self.driver.take_if(unchecked) else {
-            return Ok(false);
+            return Ok(());
         };
         let started = Instant::now();
         let finished = murrine.finish();
@@ -185,23 +188,33 @@ impl WidgetPainter {
         self.times.checking += took;
         self.times.worst_check = self.times.worst_check.max(took);
         match finished {
-            Ok(murrine) => {
-                self.driver = Some(Driver::Murrine(murrine));
-                Ok(false)
-            }
-            Err(e) => {
-                self.murrine_failed(&e)?;
-                Ok(true)
-            }
+            Ok(murrine) => self.driver = Some(Driver::Murrine(murrine)),
+            Err(stopped) => self.murrine_failed(stopped)?,
         }
+        Ok(())
     }
 
-    /// ARM's driver takes over. Neither buffer's widgets can be trusted, so each buffer's are all drawn
-    /// again before it's next shown.
-    fn murrine_failed(&mut self, why: &anyhow::Error) -> Result<()> {
-        self.started_with.failed(&format!("drawing the widgets: {why:#}"));
+    /// Whether Murrine failed since the last call. A failed job could have written anywhere in the key
+    /// layer's buffers, labels included, so the caller writes those again, then draws again.
+    pub fn take_failed_over(&mut self) -> bool {
+        std::mem::take(&mut self.failed_over)
+    }
+
+    /// Draws every widget again in each buffer before it's next shown.
+    pub fn spoil_all(&mut self) {
+        self.screen.spoil_all();
+    }
+
+    /// ARM's driver takes over, once none of Murrine's jobs can still be drawing into the buffers.
+    /// Neither buffer's widgets can be trusted, so each buffer's are all drawn again before it's next shown.
+    fn murrine_failed(&mut self, mut stopped: Stopped) -> Result<()> {
+        self.started_with.failed(&format!("drawing the widgets: {:#}", stopped.why));
+        if let Err(e) = stopped.wait_until_idle() {
+            eprintln!("error: Murrine's jobs may still be drawing into the key layer, which ARM's driver draws into now: {e:#}");
+        }
         self.driver = Some(Driver::Gl(GlDisplay::open(&self.buffers)?));
         self.screen.spoil_all();
+        self.failed_over = true;
         Ok(())
     }
 
@@ -267,13 +280,15 @@ fn redraw_murrine(
     unused: &[u64],
     turned: bool,
     fenced: bool,
-) -> Result<(&'static mut MurrineDisplay, Done)> {
+) -> Result<(&'static mut MurrineDisplay, Done), Stopped> {
     let (murrine, fence) = murrine.redraw(index, scenes, stale, unused, turned)?;
     if fenced {
         return Ok((murrine, Done::After(fence.into())));
     }
-    fence.wait(FENCE_WAIT)?;
-    Ok((murrine, Done::Now))
+    match fence.wait(FENCE_WAIT) {
+        Ok(()) => Ok((murrine, Done::Now)),
+        Err(e) => Err(murrine.stop(e)),
+    }
 }
 
 /// The GPU's clock and load from its devfreq governor, as `devfreq` reports them, if it does.

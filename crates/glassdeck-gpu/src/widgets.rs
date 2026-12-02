@@ -1092,6 +1092,7 @@ pub(crate) unsafe fn link(gl: &glow::Context, vertex: &str, fragment: &str) -> R
 pub mod murrine;
 #[cfg(target_os = "linux")]
 pub mod murrine_display;
+pub mod owed;
 pub mod plan;
 pub mod rect;
 pub mod screen;

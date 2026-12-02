@@ -161,6 +161,12 @@ impl KeyLayer {
         pixels
     }
 
+    /// Writes all of each buffer again from `mirror` before it's next shown.
+    fn spoil_all(&mut self) {
+        let whole = Rect::of_size((self.width, self.mirror.len() as u32 / self.width));
+        self.stale = [vec![whole], vec![whole]];
+    }
+
     /// Brings the back buffer up to date and returns its framebuffer, to be committed.
     fn prepare_back(&mut self) -> framebuffer::Handle {
         let back = 1 - self.front;
@@ -447,11 +453,13 @@ impl Compositor {
             for event in events {
                 if let DrmEvent::PageFlip(flip) = event {
                     // Only one commit is ever in flight, so nothing has been drawn since the one that
-                    // flipped. If drawing for it failed, the next commit draws again.
-                    if let Widgets::Gpu(widgets) = &mut self.widgets
-                        && widgets.painter.check()?
-                    {
-                        self.apply(Event::KeysChanged, 0)?;
+                    // flipped. If drawing for it failed, the next commit draws everything again.
+                    if let Widgets::Gpu(widgets) = &mut self.widgets {
+                        widgets.painter.check()?;
+                        if widgets.painter.take_failed_over() {
+                            self.keys.spoil_all();
+                            self.apply(Event::KeysChanged, 0)?;
+                        }
                     }
                     self.apply(Event::FlipDone, flip_wall_time_us(flip.duration))?;
                 }
@@ -493,13 +501,22 @@ impl Compositor {
         };
         if update.keys() {
             let back = 1 - self.keys.front;
-            let fb = self.keys.prepare_back();
-            if let Widgets::Gpu(widgets) = &mut self.widgets
-                && let Done::After(fence) = widgets.painter.draw(back, widgets.in_fence.is_some())?
-                && let Some(in_fence) = widgets.in_fence
-            {
-                request.add_property(self.keys.plane, in_fence, Value::SignedRange(fence.as_raw_fd() as i64));
-                waiting_on = Some(fence);
+            let mut fb = self.keys.prepare_back();
+            if let Widgets::Gpu(widgets) = &mut self.widgets {
+                let fenced = widgets.in_fence.is_some();
+                let mut done = widgets.painter.draw(back, fenced)?;
+                if widgets.painter.take_failed_over() {
+                    // A failed job could have written anywhere in the buffers, labels included, and
+                    // nothing was drawn, so all of this one is written and drawn again.
+                    self.keys.spoil_all();
+                    widgets.painter.spoil_all();
+                    fb = self.keys.prepare_back();
+                    done = widgets.painter.draw(back, fenced)?;
+                }
+                if let (Done::After(fence), Some(in_fence)) = (done, widgets.in_fence) {
+                    request.add_property(self.keys.plane, in_fence, Value::SignedRange(fence.as_raw_fd() as i64));
+                    waiting_on = Some(fence);
+                }
             }
             request.add_property(self.keys.plane, self.keys.fb_id, Value::Framebuffer(Some(fb)));
         }
