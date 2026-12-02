@@ -111,7 +111,10 @@
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: rgba(255, 255, 255, 0.85);
   font-size: 0.9cqw;
-  padding: 0.45cqw 0.55cqw;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.55cqw;
   overflow: hidden;
   white-space: nowrap;
 }

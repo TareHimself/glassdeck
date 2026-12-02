@@ -6,7 +6,7 @@ use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Variant};
 use glassdeck_layout::keymap::Keymap;
 
 /// Keycaps as the app's Overview draws them, in panel pixels: a translucent cap with a faint
-/// border and a small label in its top-left corner.
+/// border and a small label in its middle.
 const CAP_RADIUS: f32 = 13.0;
 const CAP_FILL: u32 = 0x06_04_14;
 const CAP_FILL_ALPHA: u8 = 77;
@@ -14,7 +14,8 @@ const CAP_BORDER: u32 = 0xFF_FF_FF;
 const CAP_BORDER_ALPHA: u8 = 36;
 const CAP_BORDER_WIDTH: f32 = 2.0;
 const LABEL_PX: f32 = 17.0;
-const LABEL_PAD: (f32, f32) = (11.0, 9.0);
+/// The least room left at each side of a label, which shrinks to keep it
+const LABEL_SIDE_PAD: f32 = 11.0;
 const LABEL_COLOR: u32 = 0xFF_FF_FF;
 const LABEL_ALPHA: u8 = 217;
 
@@ -138,8 +139,20 @@ fn cap_rect(key: &glassdeck_layout::Rect, scale_x: f32, scale_y: f32) -> Rect {
 
 /// The preferred size, or smaller if the label would overflow its key.
 fn fitted_size(font: &Font, label: &str, preferred_px: f32, max_width: f32) -> f32 {
-    let width: f32 = label.chars().map(|c| font.metrics(c, preferred_px).advance_width).sum();
+    let width = text_width(font, label, preferred_px);
     if width > max_width { preferred_px * max_width / width } else { preferred_px }
+}
+
+fn text_width(font: &Font, text: &str, px: f32) -> f32 {
+    text.chars().map(|c| font.metrics(c, px).advance_width).sum()
+}
+
+/// Where `label` starts and its baseline, so it's centred across `cap` with its capitals centred
+/// down it.
+fn centred(font: &Font, label: &str, px: f32, cap: Rect) -> (f32, f32) {
+    let capital_height = font.metrics('H', px).height as f32;
+    let left = cap.x as f32 + (cap.w as f32 - text_width(font, label, px)) / 2.0;
+    (left, cap.y as f32 + (cap.h as f32 + capital_height) / 2.0)
 }
 
 #[derive(Clone, Copy)]
@@ -167,9 +180,9 @@ impl Canvas {
 
     fn keycap(&mut self, font: &Font, cap: Rect, label: &str, scale_x: f32, scale_y: f32) {
         self.cap(cap, CAP_RADIUS * scale_y, CAP_BORDER_WIDTH * scale_y);
-        let (pad_x, pad_y) = (LABEL_PAD.0 * scale_x, LABEL_PAD.1 * scale_y);
-        let label_px = fitted_size(font, label, LABEL_PX * scale_y, cap.w as f32 - 2.0 * pad_x);
-        self.text(font, label, cap.x as f32 + pad_x, cap.y as f32 + pad_y, label_px, LABEL_COLOR, LABEL_ALPHA);
+        let label_px = fitted_size(font, label, LABEL_PX * scale_y, cap.w as f32 - 2.0 * LABEL_SIDE_PAD * scale_x);
+        let (left, baseline) = centred(font, label, label_px, cap);
+        self.text(font, label, left, baseline, label_px, LABEL_COLOR, LABEL_ALPHA);
     }
 
     /// A rounded keycap: the fill, then the border ring over it, both anti-aliased at the corners.
@@ -188,9 +201,8 @@ impl Canvas {
         }
     }
 
-    /// `text` with its top-left at (`left`, `top`).
-    fn text(&mut self, font: &Font, text: &str, left: f32, top: f32, px: f32, color: u32, alpha: u8) {
-        let baseline = top + px * 0.8;
+    /// `text` starting at `left`, on `baseline`.
+    fn text(&mut self, font: &Font, text: &str, left: f32, baseline: f32, px: f32, color: u32, alpha: u8) {
         let mut pen_x = left;
         for c in text.chars() {
             let (metrics, coverage) = font.rasterize(c, px);
@@ -287,6 +299,35 @@ mod tests {
         for variant in [Variant::Ansi, Variant::Iso] {
             assert_eq!(base_labels(&Keymap::default_for(variant), variant).len(), Layout::new(variant).keys.len(), "{variant:?}");
         }
+    }
+
+    #[test]
+    fn labels_sit_in_the_middle_of_their_key() {
+        let font = crate::load_font(None).unwrap();
+        let cap = Rect { x: 40, y: 20, w: 200, h: 106 };
+        for label in ["H", "Esc", "Backspace"] {
+            let mut canvas = Canvas { width: 300, height: 150, pixels: Vec::new() };
+            canvas.keycap(&font, cap, label, 1.0, 1.0);
+            let ink: Vec<(i32, i32)> = canvas
+                .pixels
+                .iter()
+                .filter(|p| p.color == LABEL_COLOR && p.alpha > CAP_BORDER_ALPHA)
+                .map(|p| ((p.index % 300) as i32, (p.index / 300) as i32))
+                .collect();
+            let (left, right) = (ink.iter().map(|p| p.0).min().unwrap(), ink.iter().map(|p| p.0).max().unwrap());
+            let middle_x = (left + right) as f32 / 2.0;
+            assert!((middle_x - (cap.x as f32 + cap.w as f32 / 2.0)).abs() <= 2.0, "{label} spans {left}..{right}");
+        }
+        let mut canvas = Canvas { width: 300, height: 150, pixels: Vec::new() };
+        canvas.keycap(&font, cap, "H", 1.0, 1.0);
+        let rows: Vec<i32> = canvas
+            .pixels
+            .iter()
+            .filter(|p| p.color == LABEL_COLOR && p.alpha > CAP_BORDER_ALPHA)
+            .map(|p| (p.index / 300) as i32)
+            .collect();
+        let middle_y = (rows.iter().min().unwrap() + rows.iter().max().unwrap()) as f32 / 2.0;
+        assert!((middle_y - (cap.y as f32 + cap.h as f32 / 2.0)).abs() <= 1.0, "H's rows centre on {middle_y}");
     }
 
     #[test]
