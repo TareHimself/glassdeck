@@ -4,6 +4,7 @@
 
 mod scene;
 mod still;
+mod stopping;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -30,12 +31,20 @@ const RETRY: Duration = Duration::from_secs(5);
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 
 fn main() {
+    if let Err(e) = stopping::listen() {
+        eprintln!("error: {e:#}. Stop it with stream:none first, or Wallpaper Engine may be left muted");
+    }
     let mut said = String::new();
     loop {
         let now = match attend() {
             Ok(why) => why,
             Err(e) => format!("error: {e:#}"),
         };
+        if stopping::asked() {
+            eprintln!("{now}");
+            stopping::cleaned_up();
+            return;
+        }
         if now != said {
             eprintln!("{now}");
             said = now;
@@ -55,7 +64,9 @@ fn attend() -> Result<String> {
     let events = follow(controls)?;
     let mut session = Session { install, sender, active: false, shown: None, encoding: None };
     let ended = session.run(&events);
-    session.stop_encoding()?;
+    let stopped = session.stop_encoding();
+    stopping::session_ended();
+    stopped?;
     ended
 }
 
@@ -63,10 +74,13 @@ enum Event {
     Control(Control),
     Closed(String),
     Look,
+    /// Ctrl+C, or the console closing
+    Stop,
 }
 
 fn follow(mut controls: glassdeck_stream::Controls) -> Result<mpsc::Receiver<Event>> {
     let (to, events) = mpsc::channel();
+    stopping::session_started(to.clone());
     thread::Builder::new().name("controls".into()).spawn(move || {
         loop {
             let event = match controls.recv() {
@@ -109,6 +123,7 @@ impl Session {
                 Event::Control(Control::Deactivate) => self.active = false,
                 Event::Control(Control::Keyframe) => request_keyframe(),
                 Event::Closed(why) => return Ok(why),
+                Event::Stop => return Ok("Stopped".to_owned()),
                 Event::Look => {
                     if !engine_running()? {
                         return Ok("Wallpaper Engine stopped; detached".to_owned());
