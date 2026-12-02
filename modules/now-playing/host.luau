@@ -10,7 +10,7 @@ script.on.options(function(options)
 end)
 local playing = false
 
-every(1, function()
+script.every(1, function()
     local now = media.current()
     if now == nil then
         if sent_track ~= nil then
@@ -35,7 +35,7 @@ every(1, function()
     })
 end)
 
-every(1 / 30, function()
+script.every(1 / 30, function()
     if playing then
         keyboard.bridge.bands({ levels = audio.bands(BANDS) })
     end

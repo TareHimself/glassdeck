@@ -71,7 +71,7 @@ mod tests {
 
     use super::*;
 
-    const CLOCK: &str = r#"{ "format": 1, "api": "0.2.0", "id": "local.user.clock", "title": "Clock", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#;
+    const CLOCK: &str = r#"{ "format": 1, "api": "0.3.0", "id": "local.user.clock", "title": "Clock", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#;
 
     #[test]
     fn it_says_what_the_library_has_and_hashes_again_when_a_file_changes() {

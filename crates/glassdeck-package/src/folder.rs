@@ -292,7 +292,7 @@ mod tests {
 
     const CLOCK: &str = r#"{
         "format": 1,
-        "api": "0.2.0",
+        "api": "0.3.0",
         "id": "local.user.clock",
         "title": "Clock",
         "version": "1.0.0",
@@ -371,7 +371,7 @@ mod tests {
     fn a_board_leaves_host_files_behind() {
         let scratch = Scratch::new("widget-keyboard-copy");
         let folder = clock_folder(&scratch, "return {}", &[("keyboard/face.svg", "<svg/>"), ("host/zones.json", "{}")]);
-        fs::write(folder.join(HOST_SCRIPT), "every(1, function() end)").unwrap();
+        fs::write(folder.join(HOST_SCRIPT), "script.every(1, function() end)").unwrap();
         fs::write(folder.join(OPTIONS_SCRIPT), r#"option("seconds", toggle(true))"#).unwrap();
         let package = pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck"), None).unwrap();
         assert!(package.runs_on_host());
@@ -417,7 +417,7 @@ mod tests {
             // Its own spacing and order, with every field
             let deck = format!(
                 "{{\r\n\"preview_at\": 2.5,  \"license\": \"MIT\", \"author\": \"Someone\", \"description\": \"What it does\",\n\"type\": \"{kind}\",
-                \"details\": {details}, \"version\": \"1.2.3\", \"title\": \"T\", \"id\": \"local.user.same\", \"api\": \"0.2.0\", \"new field\": [1], \"format\": 1, \"$schema\": \"x\"}}"
+                \"details\": {details}, \"version\": \"1.2.3\", \"title\": \"T\", \"id\": \"local.user.same\", \"api\": \"0.3.0\", \"new field\": [1], \"format\": 1, \"$schema\": \"x\"}}"
             );
             write(&folder, files);
             write(&folder, &[(MANIFEST, &deck), (LICENSE, "MIT License")]);
@@ -467,8 +467,8 @@ mod tests {
         assert!(error(r#""format": 1"#, r#""format": 0"#).contains("manifest format 0 is too old"));
         assert!(error(r#""format": 1"#, r#""format": "deck 5""#).contains("a format number is missing from the manifest"));
         assert!(error(r#""format": 1"#, r#""deck": "a44f8ba5ba5d7a5d", "format": 1"#).contains("this is a .board, not a .deck"));
-        assert!(error(r#""api": "0.2.0""#, r#""api": 1"#).contains("invalid type"));
-        assert!(error(r#""api": "0.2.0""#, r#""api": "1.0""#).contains("isn't major.minor.patch, like 0.2.0"));
+        assert!(error(r#""api": "0.3.0""#, r#""api": 1"#).contains("invalid type"));
+        assert!(error(r#""api": "0.3.0""#, r#""api": "1.0""#).contains("isn't major.minor.patch, like 0.3.0"));
         assert!(error(r#""details": { "format": 1,"#, r#""details": {"#).contains("a format number is missing from the details"));
         assert!(error(r#""size": { "w": 240"#, r#""size": { "w": 1240"#).contains("outside min and max"));
         assert!(error(r#""type": "widget""#, r#""type": "background""#).contains("a background's content is"));
@@ -498,11 +498,11 @@ mod tests {
             film.write_board(&scratch.0.join("film.board"), |_| panic!("it's a video")).expect("nor does its board");
         }
         let error = pack("film-host", &of("", VIDEO), &[("video.mp4", "video"), ("host.luau", "return 1")]).err().unwrap();
-        assert!(error.contains("a.b.c can't be used here") && error.contains(r#""api": "0.2.0""#), "{error}");
+        assert!(error.contains("a.b.c can't be used here") && error.contains(r#""api": "0.3.0""#), "{error}");
         for (name, files) in [("shader", &[(CANVAS_SOURCE, "slang")][..]), ("scripted", &[(CANVAS_SOURCE, "slang"), ("keyboard.luau", "return 1")])] {
             assert!(pack(name, &of("", canvas), files).err().unwrap().contains("needs the API version"));
             let error = pack(name, &of(future, canvas), files).err().unwrap();
-            assert!(error.contains("it needs a newer Glassdeck, with API 99.0.0 (this one has 0.2.0)"), "{error}");
+            assert!(error.contains("it needs a newer Glassdeck, with API 99.0.0 (this one has 0.3.0)"), "{error}");
         }
 
         // A folder for a newer version can still be read, so it can be fixed.
@@ -516,7 +516,7 @@ mod tests {
         assert_eq!((unpromised.deck.clone(), unpromised.made_for.to_string()), (older.digest().unwrap(), "0.1.0".to_owned()));
         let board = older.write_board(&scratch.0.join("older.board"), |_| panic!("it's a widget")).unwrap();
         assert_eq!((board.deck_digest(), board.unpromised()), (unpromised.deck.as_str(), Some(unpromised.clone())));
-        let current = pack("current", &widget.replace("0.1.0", "0.2.0"), &[("keyboard.luau", "return 1")]).unwrap();
+        let current = pack("current", &widget.replace("0.1.0", "0.3.0"), &[("keyboard.luau", "return 1")]).unwrap();
         assert_eq!(current.unpromised().unwrap(), None);
         let film = pack("older-film", &of(r#""api": "0.1.0","#, VIDEO), &[("video.mp4", "video")]).unwrap();
         assert_eq!(film.unpromised().unwrap(), None, "a video doesn't use the API");

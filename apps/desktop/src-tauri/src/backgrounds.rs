@@ -360,7 +360,7 @@ mod tests {
         bad("odd name", "[]");
         // One for a newer API still lists, so it can be edited.
         let newer = root.join("widget.local.user.newer").join(MANIFEST);
-        fs::write(&newer, fs::read_to_string(&newer).unwrap().replace("0.2.0", "99.0.0")).unwrap();
+        fs::write(&newer, fs::read_to_string(&newer).unwrap().replace(&API.to_string(), "99.0.0")).unwrap();
 
         let widgets = list_widgets(&root).unwrap();
         let names = |unreadable: &[UnreadablePackage]| unreadable.iter().map(|u| u.id.clone()).collect::<Vec<_>>();

@@ -618,14 +618,14 @@ mod tests {
         }}));
         wait_for(&rx, |v| v["id"] == 1);
         send(serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
-        let text = "--!strict\nlocal count: number = \"three\"\nevery(1, function() print(system.cpu_percent()) end)\n";
+        let text = "--!strict\nlocal count: number = \"three\"\nscript.every(1, function() print(system.cpu_percent()) end)\n";
         send(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
             "textDocument": { "uri": format!("{root}/host.luau"), "languageId": "luau", "version": 1, "text": text }
         }}));
         let published = wait_for(&rx, |v| v["method"] == "textDocument/publishDiagnostics" && v["params"]["diagnostics"].as_array().is_some_and(|d| !d.is_empty()));
         let messages: Vec<&str> = published["params"]["diagnostics"].as_array().unwrap().iter().filter_map(|d| d["message"].as_str()).collect();
         assert!(messages.iter().any(|m| m.contains("string") && m.contains("number")), "the planted type error is found: {messages:?}");
-        assert!(!messages.iter().any(|m| m.contains("Unknown global")), "every and system come from host.d.luau: {messages:?}");
+        assert!(!messages.iter().any(|m| m.contains("Unknown global")), "script and system come from host.d.luau: {messages:?}");
         sessions.stop(session).unwrap();
         assert_no_files(&temporary);
         let _ = std::fs::remove_dir_all(folder);

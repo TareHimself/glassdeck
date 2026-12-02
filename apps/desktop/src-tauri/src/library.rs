@@ -594,7 +594,7 @@ mod tests {
         let names: Vec<&str> = source.files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, SCRIPTS);
         assert!(!source.widget.runs_on_host, "an empty host.luau is no host half");
-        let host = SourceFile { name: HOST_SCRIPT.into(), text: "every(1, function() end)\n".into() };
+        let host = SourceFile { name: HOST_SCRIPT.into(), text: "script.every(1, function() end)\n".into() };
         let saved = save_widget(&root, "widget.local.user.weather", SourceEdit { title: "Sky".into(), version: "1.1.0".into(), files: vec![host] }).unwrap();
         assert_eq!((saved.title.as_str(), saved.version.as_str(), saved.runs_on_host), ("Sky", "1.1.0", true));
         let bad_version = SourceEdit { title: "Sky".into(), version: "1.1".into(), files: vec![] };

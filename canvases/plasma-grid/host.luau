@@ -2,7 +2,7 @@
 local BANDS = 24
 local silent = false
 
-every(1 / 30, function()
+script.every(1 / 30, function()
     local levels = audio.bands(BANDS)
     local quiet = true
     for _, level in levels do

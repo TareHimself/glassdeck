@@ -52,6 +52,7 @@ bridge.on.weather(function(weather)
     code = weather.code
     place = weather.place
     days = weather.days
+    script.redraw()
 end)
 
 script.on.draw(function(ui: Ui)

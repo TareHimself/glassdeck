@@ -131,7 +131,7 @@ impl Vm {
         self.lua.globals().set("print", print).lua_context("installing print")
     }
 
-    /// `every(seconds, fn)`: calls `fn` every `seconds`, for the host to expose under its own name.
+    /// `script.every(seconds, fn)`: calls `fn` every `seconds`.
     pub fn every_function(&self) -> Result<Function> {
         let timers = Rc::clone(&self.timers);
         let every = self.lua.create_function(move |lua, (seconds, callback): (f64, Function)| {

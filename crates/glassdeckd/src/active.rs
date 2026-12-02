@@ -220,7 +220,7 @@ pub(crate) mod tests {
     pub(crate) fn widget(folder: &Path, name: &str, script: &str) -> PushedPackage {
         let source = folder.join(name);
         fs::create_dir_all(&source).unwrap();
-        let deck = r#"{ "format": 1, "api": "0.2.0", "id": "local.user.clock", "title": "Clock", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#;
+        let deck = r#"{ "format": 1, "api": "0.3.0", "id": "local.user.clock", "title": "Clock", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#;
         fs::write(source.join("manifest.json"), deck).unwrap();
         fs::write(source.join("keyboard.luau"), script).unwrap();
         let (deck, board) = (folder.join(format!("{name}.deck")), folder.join(format!("{name}.board")));

@@ -352,7 +352,7 @@ impl Host {
         }
         self.changes.put(Change::Remove { layer: INSTALLING_LAYER });
         for instance in &mut self.instances {
-            instance.request_redraw();
+            instance.repaint();
         }
     }
 
@@ -607,7 +607,7 @@ mod tests {
 
     #[test]
     fn a_crash_doesnt_block_a_package_thats_promised_to_work_or_one_that_took_too_long() {
-        let mut promised = keyboard("promised", "0.2.0", FAILS_ON_A_TIMER);
+        let mut promised = keyboard("promised", "0.3.0", FAILS_ON_A_TIMER);
         promised.host.instances[0].tick(Instant::now() + Duration::from_secs(5), None);
         let mut slow = keyboard("slow", "0.1.0", NEVER_ENDS);
         slow.host.instances[0].draw(&glassdeck_widget::load_font(None).unwrap(), &LiveCache::default(), Drawing::Cpu);

@@ -96,7 +96,7 @@ mod tests {
     use crate::tests::Scratch;
     use crate::{Preview, pack_folder};
 
-    const CLOCK: &str = r#"{ "format": 1, "api": "0.2.0", "id": "local.user.clock", "title": "Clock", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#;
+    const CLOCK: &str = r#"{ "format": 1, "api": "0.3.0", "id": "local.user.clock", "title": "Clock", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#;
 
     fn write(folder: &Path, name: &str, text: &str) {
         let path = folder.join(name);
@@ -146,7 +146,7 @@ mod tests {
         let hash = content_hash(&folder).unwrap();
         let reordered = r#"{"$schema": "../manifest.schema.json", "preview_at": 2.5,
             "details": {"size": {"h": 32, "w": 64}, "format": 1}, "type": "widget",
-            "version": "1.0.0", "title": "Clock", "id": "local.user.clock", "api": "0.2.0", "format": 1}"#;
+            "version": "1.0.0", "title": "Clock", "id": "local.user.clock", "api": "0.3.0", "format": 1}"#;
         for (name, text) in [(MANIFEST, reordered), ("notes.txt", "a note"), ("preview.png", "a picture"), ("options.luau", "  \n"), (".glassdeck/host.d.luau", "x")] {
             write(&folder, name, text);
             assert_eq!(content_hash(&folder).unwrap(), hash, "{name}");
@@ -161,7 +161,7 @@ mod tests {
         let edits = [
             (MANIFEST, CLOCK.replace("1.0.0", "1.0.1")),
             (MANIFEST, CLOCK.replace("\"w\": 64", "\"w\": 65")),
-            (MANIFEST, CLOCK.replace("0.2.0", "0.1.0")),
+            (MANIFEST, CLOCK.replace("0.3.0", "0.1.0")),
             ("keyboard.luau", "return  {}".to_owned()),
             ("LICENSE", "Apache".to_owned()),
             ("assets/host/zones.json", "[]".to_owned()),

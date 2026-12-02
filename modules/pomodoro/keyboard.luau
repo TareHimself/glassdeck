@@ -16,6 +16,7 @@ end)
 -- phase; the one running keeps its end.
 script.on.options(function(options)
     timer.work, timer.rest = options.work_minutes * 60, options.break_minutes * 60
+    script.redraw()
 end)
 
 script.on.unload(function()

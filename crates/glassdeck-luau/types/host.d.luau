@@ -1,7 +1,5 @@
 -- host.luau: runs on the host (the machine running glassdeckd) and talks to its keyboard half over bridge.
 
-declare function every(seconds: number, callback: () -> ()): ()
-
 -- This script: what it does when things happen to it, and its files
 declare script: {
     -- assets/host/ as tables: script.resources.codes is codes.json (see resources.d.luau); stays on the host
@@ -16,6 +14,7 @@ declare script: {
         -- at start; a script starts as if the keyboard were there and hears false at once if it isn't.
         keyboard: (callback: (connected: boolean) -> ()) -> (),
     },
+    every: (seconds: number, callback: () -> ()) -> (),
 }
 
 -- Messages from the keyboard half (bridge.luau): bridge.on.<message>(callback)

@@ -960,7 +960,7 @@ pub mod tests {
         other.answer(Reply::Ack, b"2:running.json\0");
         other.answer(Reply::Ack, b"{}");
         assert!(matches!(running(&mut other).unwrap(), Reported::Unreadable(_)));
-        let said = br#"{"build":{"id":"0123456789abcdef","commit":"abc","startup":"0123456789abcdef","versions":{"link":16,"board":1,"canvas":1,"murrine":3,"api":"0.2.0"}},"run":"r","state":"up","started_with":"0123456789abcdef"}"#;
+        let said = br#"{"build":{"id":"0123456789abcdef","commit":"abc","startup":"0123456789abcdef","versions":{"link":16,"board":1,"canvas":1,"murrine":3,"api":"0.3.0"}},"run":"r","state":"up","started_with":"0123456789abcdef"}"#;
         let mut up = FakeBridge::default();
         up.answer(Reply::Ack, b"200:running.json\0");
         up.answer(Reply::Ack, said);

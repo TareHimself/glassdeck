@@ -178,6 +178,7 @@ export type Widget = {
     -- What script.on.unload's returned before a hot reload; nil on a fresh start
     saved: any,
     every: (seconds: number, callback: () -> ()) -> (),
+    -- runs script.on.draw's again; apart from starting and resizing, only this and request_frame do
     redraw: () -> (),
     -- runs once at the next screen refresh, then script.on.draw's runs; ask again to keep animating
     request_frame: (callback: (dt: number) -> ()) -> (),

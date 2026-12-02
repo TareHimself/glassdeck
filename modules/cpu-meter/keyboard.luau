@@ -18,6 +18,7 @@ end
 bridge.on.usage(function(usage)
     record(meters[1], usage.cpu)
     record(meters[2], usage.memory)
+    script.redraw()
 end)
 
 script.on.draw(function(ui: Ui)

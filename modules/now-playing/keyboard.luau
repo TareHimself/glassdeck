@@ -65,6 +65,7 @@ bridge.on.nowPlaying(function(now)
         end
     end
     animate()
+    script.redraw()
 end)
 
 bridge.on.bands(function(bands)
@@ -82,6 +83,7 @@ end)
 bridge.on.animation(function(animation)
     smooth = animation.smooth
     animate()
+    script.redraw()
 end)
 
 local function minutes(seconds: number): string

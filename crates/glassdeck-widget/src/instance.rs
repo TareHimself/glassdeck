@@ -81,6 +81,8 @@ pub struct Instance {
     last_scroll_frame: Option<Instant>,
     /// The error tile still has to be drawn.
     error_unshown: bool,
+    /// `drawn` has to be painted again, without running the script: it moved, or a resource it uses changed.
+    repaint: bool,
     measured: bool,
     times: DrawTimes,
 }
@@ -166,6 +168,7 @@ impl Instance {
     fn with(run: Run, label: String, widget: &PlacedWidget, installed: Installed) -> Self {
         Self {
             error_unshown: matches!(run, Run::Failed { .. }),
+            repaint: false,
             label,
             package: widget.package.to_string(),
             placement: widget.placement,
@@ -188,14 +191,9 @@ impl Instance {
         self.error_unshown = true;
     }
 
-    /// The options from the implicit host (a blank `host.luau`), to `script.on.options`; the widget redraws after.
+    /// The options from the implicit host (a blank `host.luau`), to `script.on.options`.
     pub fn deliver_options(&mut self, payload: &[u8]) {
-        self.with_live(|live| {
-            if deliver_options(&live.vm, &live.events.options, payload)? {
-                live.ui.request_redraw();
-            }
-            Ok(())
-        });
+        self.with_live(|live| deliver_options(&live.vm, &live.events.options, payload).map(drop));
     }
 
     /// What the script sent its host half since the last call.
@@ -206,25 +204,18 @@ impl Instance {
         }
     }
 
-    /// A message from the host half, to its `bridge.on` callback; the widget redraws after.
+    /// A message from the host half, to its `bridge.on` callback.
     pub fn deliver_message(&mut self, message: u16, payload: &[u8]) {
-        self.with_live(|live| {
-            live.messages.deliver(&live.vm, message, payload)?;
-            live.ui.request_redraw();
-            Ok(())
-        });
+        self.with_live(|live| live.messages.deliver(&live.vm, message, payload));
     }
 
-    /// Live resources the widget host stored or dropped for this instance; it redraws with them.
+    /// Live resources the widget host stored or dropped for this instance; it's painted again with them.
     pub fn live_changed(&mut self, names: &[LiveName]) {
         for name in names {
             self.images.forget(&ResourceRef::Live(name.clone()));
             self.scene_cache.forget(&ResourceRef::Live(name.clone()));
         }
-        self.with_live(|live| {
-            live.ui.request_redraw();
-            Ok(())
-        });
+        self.repaint = true;
     }
 
     pub fn resize(&mut self, placement: Placement) {
@@ -241,21 +232,15 @@ impl Instance {
         self.error_unshown = true;
     }
 
-    pub fn request_redraw(&mut self) {
-        self.with_live(|live| {
-            live.ui.request_redraw();
-            Ok(())
-        });
+    /// Paints what it last drew again, without running its script, such as after something covered it.
+    pub fn repaint(&mut self) {
+        self.repaint = true;
         self.error_unshown = true;
     }
 
     pub fn move_to(&mut self, placement: Placement) {
         self.placement = placement;
-        self.with_live(|live| {
-            live.ui.request_redraw();
-            Ok(())
-        });
-        self.error_unshown = true;
+        self.repaint();
     }
 
     /// What `unload` handed back, encoded for the next VM's `init`.
@@ -318,8 +303,9 @@ impl Instance {
         let now = Instant::now();
         let pan_due = self.scrolling && self.last_scroll_frame.is_none_or(|at| now.saturating_duration_since(at) >= SCROLL_FRAME);
         let rerun = matches!(&self.run, Run::Running(live) if live.ui.take_redraw());
+        let repaint = std::mem::take(&mut self.repaint);
         if let Run::Running(live) = &self.run
-            && (rerun || pan_due)
+            && (rerun || pan_due || repaint)
         {
             let started = Instant::now();
             let package = Rc::clone(&self.installed.package);
@@ -514,9 +500,16 @@ mod tests {
 
     /// A packed module whose folder also has `files`, as (path under assets/, contents).
     fn module_with(name: &str, script: &str, files: &[(&str, &[u8])]) -> (Scratch, Installed) {
+        module_in(name, script, None, files)
+    }
+
+    fn module_in(name: &str, script: &str, bridge: Option<&str>, files: &[(&str, &[u8])]) -> (Scratch, Installed) {
         let dir = std::env::temp_dir().join(format!("glassdeck-widget-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("src")).unwrap();
+        if let Some(bridge) = bridge {
+            fs::write(dir.join("src/bridge.luau"), bridge).unwrap();
+        }
         for (path, contents) in files {
             let path = dir.join("src/assets").join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -524,7 +517,7 @@ mod tests {
         }
         fs::write(
             dir.join("src/manifest.json"),
-            r#"{ "format": 1, "api": "0.2.0", "id": "local.user.test", "title": "Test", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#,
+            r#"{ "format": 1, "api": "0.3.0", "id": "local.user.test", "title": "Test", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#,
         )
         .unwrap();
         fs::write(dir.join("src/keyboard.luau"), script).unwrap();
@@ -557,7 +550,12 @@ mod tests {
     fn draws_once_then_only_when_asked() {
         let script = r##"
             local n = 3
-            script.on.options(function(options) n = options.n end)
+            script.on.options(function(options)
+                if options.n ~= n then
+                    n = options.n
+                    script.redraw()
+                end
+            end)
             script.on.draw(function(ui) ui:rect(0, 0, ui.width / 2, ui.height, { fill = "#ff0000" }) end)
         "##;
         let (_scratch, installed) = module("draws", script);
@@ -566,8 +564,64 @@ mod tests {
         assert_eq!(opaque_pixels(&first), 32 * 32);
         assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none());
 
+        instance.deliver_options(&rmpv_map_n(3));
+        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none(), "options alone don't redraw");
         instance.deliver_options(&rmpv_map_n(5));
         assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_some());
+    }
+
+    #[test]
+    fn a_message_only_redraws_when_the_script_asks() {
+        let bridge = "export type size = KeyboardState<{ n: number }>\n";
+        let script = r##"
+            local n = 1
+            bridge.on.size(function(size)
+                if size.n ~= n then
+                    n = size.n
+                    script.redraw()
+                end
+            end)
+            script.on.draw(function(ui) ui:rect(0, 0, n, 1, { fill = "#ffffff" }) end)
+        "##;
+        let (_scratch, installed) = module_in("messages", script, Some(bridge), &[]);
+        let mut instance = Instance::start(0, &widget(), installed, None, None);
+        let host = Vm::new().unwrap();
+        let sent = ScriptMessages::install(host.lua(), read_messages(Some(bridge)).unwrap(), Half::Host, None).unwrap();
+        let send = |instance: &mut Instance, n: u8| {
+            host.load::<()>(&format!("keyboard.bridge.size({{ n = {n} }})"), "host.luau").unwrap();
+            for message in sent.take_sent() {
+                instance.deliver_message(message.message, &message.payload);
+            }
+        };
+        send(&mut instance, 1);
+        assert_eq!(opaque_pixels(&instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw")), 1);
+        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none(), "a message alone doesn't redraw");
+
+        send(&mut instance, 5);
+        assert_eq!(opaque_pixels(&instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("asked for")), 5);
+        assert!(matches!(instance.run, Run::Running(_)));
+    }
+
+    #[test]
+    fn a_move_paints_again_without_running_the_script() {
+        let script = r##"
+            local draws = 0
+            script.on.draw(function(ui)
+                draws += 1
+                ui:rect(0, 0, draws, 1, { fill = "#ffffff" })
+            end)
+        "##;
+        let (_scratch, installed) = module("moves", script);
+        let mut instance = Instance::start(0, &widget(), installed, None, None);
+        assert_eq!(opaque_pixels(&instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw")), 1);
+        instance.move_to(Placement { x: 10, ..widget().placement });
+        assert_eq!(opaque_pixels(&instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("painted again")), 1);
+        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none());
+        instance.repaint();
+        assert_eq!(opaque_pixels(&instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("painted again")), 1);
+
+        instance.resize(Placement { w: 48, ..widget().placement });
+        assert_eq!(opaque_pixels(&instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("drawn at its new size")), 2);
     }
 
     #[test]
@@ -652,7 +706,13 @@ mod tests {
     fn draws_a_live_resource_once_it_arrives() {
         let script = r##"
             local cover = live.resource("cover")
-            script.on.draw(function(ui) ui:image(cover, { x = 0, y = 0, w = 16, h = 16 }) end)
+            local draws = 0
+            script.on.draw(function(ui)
+                draws += 1
+                if draws == 1 then
+                    ui:image(cover, { x = 0, y = 0, w = 16, h = 16 })
+                end
+            end)
         "##;
         let (_scratch, installed) = module("live", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
@@ -664,7 +724,7 @@ mod tests {
         green.fill(resvg::tiny_skia::Color::from_rgba8(0, 255, 0, 255));
         live.put(cover.clone(), green.encode_png().unwrap()).unwrap();
         instance.live_changed(std::slice::from_ref(&cover));
-        let tile = instance.draw(&font(), &live, Drawing::Cpu).expect("a redraw for the new resource");
+        let tile = instance.draw(&font(), &live, Drawing::Cpu).expect("painted again with the new resource, without running the script");
         assert!(matches!(instance.run, Run::Running(_)));
         assert_eq!(opaque_pixels(&tile), 16 * 16);
 

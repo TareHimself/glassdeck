@@ -54,4 +54,4 @@ script.on.options(function(options)
     refresh()
 end)
 
-every(3600, refresh)
+script.every(3600, refresh)

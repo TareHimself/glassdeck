@@ -470,7 +470,7 @@ mod tests {
 
     /// A host whose theme has widgets with these `host.luau`s, numbered as they are here
     fn host(name: &str, scripts: &[(&str, &str)]) -> (Host, PathBuf) {
-        host_for("0.2.0", name, scripts)
+        host_for("0.3.0", name, scripts)
     }
 
     fn host_for(api: &str, name: &str, scripts: &[(&str, &str)]) -> (Host, PathBuf) {
@@ -503,8 +503,8 @@ mod tests {
         host.widgets.keys().copied().collect()
     }
 
-    const FAILS_LATER: &str = "every(1, function() error('too slow') end)";
-    const WORKS: &str = "every(1, function() end)";
+    const FAILS_LATER: &str = "script.every(1, function() error('too slow') end)";
+    const WORKS: &str = "script.every(1, function() end)";
 
     #[test]
     fn a_failed_host_side_starts_again_and_the_others_keep_running() {

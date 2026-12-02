@@ -234,7 +234,6 @@ impl HostVm {
         let lua = vm.lua();
         globals_set_net(lua, &net, &waits, wait)?;
         let globals = lua.globals();
-        globals.set("every", vm.every_function()?).lua_context("installing every")?;
         globals.set("system", system_api(lua)?).lua_context("installing system")?;
         let live: LiveOutbox = Rc::default();
         globals.set("live", live_api(lua, &live)?).lua_context("installing live")?;
@@ -243,11 +242,13 @@ impl HostVm {
         globals.set("audio", audio_api(lua, &services.audio)?).lua_context("installing audio")?;
         globals.set("color", color_api(lua)?).lua_context("installing color")?;
         globals.set("any", any_function(lua)?).lua_context("installing any")?;
+        let api = global_table(lua, "script")?;
+        api.raw_set("every", vm.every_function()?).lua_context("creating script.every")?;
         if let Some(resources) = &resources {
-            vm.install_resources(&global_table(lua, "script")?, ResourceKind::Host, &[ResourceKind::Keyboard], resources)?;
+            vm.install_resources(&api, ResourceKind::Host, &[ResourceKind::Keyboard], resources)?;
         }
         let (on_options, on_keyboard) = (Event::new("options"), Event::new("keyboard"));
-        install_events(lua, &global_table(lua, "script")?, &[&on_options, &on_keyboard])?;
+        install_events(lua, &api, &[&on_options, &on_keyboard])?;
         let messages = ScriptMessages::install(lua, read_messages(messages)?, Half::Host, message_limit)?;
         let keyboard = Rc::new(Cell::new(true));
         install_connected(lua, &keyboard)?;
