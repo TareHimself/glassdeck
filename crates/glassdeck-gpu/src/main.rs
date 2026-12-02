@@ -119,6 +119,28 @@ mod linux {
     const EFFECT_FRAME: Duration = Duration::from_micros(16_667);
     /// Longer than any key effect frame takes to draw
     const EFFECT_FENCE_WAIT: Duration = Duration::from_secs(1);
+    const EFFECT_STATS_EVERY: Duration = Duration::from_secs(10);
+
+    /// Some durations' count, average and worst.
+    #[derive(Default)]
+    struct Durations {
+        count: u32,
+        total: Duration,
+        worst: Duration,
+    }
+
+    impl Durations {
+        fn record(&mut self, took: Duration) {
+            self.count += 1;
+            self.total += took;
+            self.worst = self.worst.max(took);
+        }
+
+        fn describe(&self) -> String {
+            let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+            format!("{:.1} ms on average, {:.1} ms at worst", ms(self.total) / f64::from(self.count.max(1)), ms(self.worst))
+        }
+    }
     const DISPLAY_NEEDS_MURRINE: &str = "the display only takes compressed pictures, which only Murrine draws";
     const STATS_EVERY: Duration = Duration::from_secs(5);
 
@@ -256,6 +278,9 @@ mod linux {
         let mut free: Vec<usize> = (0..buffers.len()).collect();
         let mut showing = false;
         let mut due = Instant::now();
+        // The first key down not yet in a frame handed over
+        let mut key_at: Option<Instant> = None;
+        let (mut drawing, mut handing, mut stats_since) = (Durations::default(), Durations::default(), Instant::now());
         println!("glassdeck-gpu: the built-in key effect, at {}x{}", size.0, size.1);
         loop {
             let wait = presses.is_empty() || free.is_empty();
@@ -266,7 +291,9 @@ mod linux {
                     continue;
                 }
                 Received::Message(FromCompositor::Key { key, down: true, at }) => {
-                    presses.down(key, at, Instant::now());
+                    let now = Instant::now();
+                    key_at.get_or_insert(now);
+                    presses.down(key, at, now);
                     continue;
                 }
                 Received::Message(FromCompositor::Key { key, down: false, .. }) => {
@@ -287,11 +314,23 @@ mod linux {
                 continue;
             }
             let Some(index) = free.pop() else { continue };
-            if due > now {
+            // A new press is drawn at once; only frames that just move effects on wait for their turn.
+            if due > now && key_at.is_none() {
                 thread::sleep(due - now);
             }
             due = (due + EFFECT_FRAME).max(Instant::now());
             let now = Instant::now();
+            if stats_since.elapsed() >= EFFECT_STATS_EVERY {
+                if handing.count > 0 {
+                    println!(
+                        "key effect frames: {} drawn in {}; key down to handed over {}",
+                        drawing.count,
+                        drawing.describe(),
+                        handing.describe()
+                    );
+                }
+                (drawing, handing, stats_since) = (Durations::default(), Durations::default(), now);
+            }
             for (layer, press) in presses.iter() {
                 match look(press, now, size) {
                     Some((at, shapes)) => screen.put(layer, at, Drawn::Scene(shapes))?,
@@ -307,7 +346,11 @@ mod linux {
             let (drawn, fence) = murrine.redraw(index, &screen.scenes(), &stale, &unused, turned)?;
             fence.wait(EFFECT_FENCE_WAIT).context("waiting for a key effect frame")?;
             murrine = drawn.finish()?;
+            drawing.record(now.elapsed());
             compositor.present(ids[index])?;
+            if let Some(key_at) = key_at.take() {
+                handing.record(key_at.elapsed());
+            }
             showing = true;
         }
     }

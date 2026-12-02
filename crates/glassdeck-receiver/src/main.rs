@@ -180,6 +180,9 @@ fn run() -> Result<()> {
             shift: None,
             down: BTreeSet::new(),
             effects_failed: false,
+            reports: 0,
+            changed: 0,
+            counted_since: Instant::now(),
         };
         platform::follow_scanner(uart, keys.into_report())?;
     }
@@ -235,6 +238,10 @@ struct KeyFollower {
     down: BTreeSet<usize>,
     /// Said once, so a stopped effect renderer doesn't fill the log
     effects_failed: bool,
+    /// Reports, and keys that changed, since `counted_since`: how often the key scanner reports
+    reports: u32,
+    changed: u32,
+    counted_since: Instant,
 }
 
 impl KeyFollower {
@@ -255,6 +262,7 @@ impl KeyFollower {
         let now = key_presses::keys_down(state, &self.keys);
         let changed = key_presses::changes(&self.down, &now);
         self.down = now;
+        self.count(changed.len());
         let Some(effects) = &self.effects else { return };
         for KeyChange { key, down } in changed {
             if down {
@@ -267,6 +275,22 @@ impl KeyFollower {
                 eprintln!("error: telling the key effects about a key: {e:#}");
             }
         }
+    }
+}
+
+impl KeyFollower {
+    /// Every `EFFECT_REPORT_EVERY` that keys changed, says how many reports the key scanner sent.
+    fn count(&mut self, changed: usize) {
+        self.reports += 1;
+        self.changed += changed as u32;
+        let elapsed = self.counted_since.elapsed();
+        if elapsed < EFFECT_REPORT_EVERY {
+            return;
+        }
+        if self.changed > 0 {
+            println!("key scanner: {} reports in {:.1} s, {:.1} ms apart on average", self.reports, elapsed.as_secs_f64(), elapsed.as_secs_f64() * 1000.0 / f64::from(self.reports));
+        }
+        (self.reports, self.changed, self.counted_since) = (0, 0, Instant::now());
     }
 }
 
@@ -493,8 +517,9 @@ fn compose_loop(
     let mut taking_over: Option<FeedId> = None;
     let mut line = Indicator::idle(Instant::now());
     let mut line_on_panel = line.pixels();
-    // Key effect pictures, with when the key press each is the first to show went down
-    let mut effect_tokens: HashMap<u64, Option<u64>> = HashMap::new();
+    // Key effect pictures, with when the key press each is the first to show went down, and when each was
+    // handed over
+    let mut effect_tokens: HashMap<u64, (Option<u64>, u64)> = HashMap::new();
     let mut effect_times = EffectTimes::default();
     let mut effect_report_since = Instant::now();
 
@@ -522,10 +547,10 @@ fn compose_loop(
             compositor.submit(picture, next_token)?;
             next_token += 1;
         }
-        if let Some((frame, pressed_us)) = effect_frame {
+        if let Some((frame, pressed_us, handed_us)) = effect_frame {
             match frame {
                 EffectFrame::Show(picture) => {
-                    effect_tokens.insert(next_token, pressed_us);
+                    effect_tokens.insert(next_token, (pressed_us, handed_us));
                     compositor.submit_effect(picture, next_token)?;
                     next_token += 1;
                 }
@@ -548,12 +573,17 @@ fn compose_loop(
             let token = match outcome {
                 Outcome::Presented { token, .. } | Outcome::Dropped { token } => token,
             };
-            if let Some(pressed_us) = effect_tokens.remove(&token) {
+            if let Some((pressed_us, handed_us)) = effect_tokens.remove(&token) {
                 match (outcome, pressed_us) {
-                    (Outcome::Presented { at_us, .. }, Some(pressed_us)) => effect_times.record(at_us.saturating_sub(pressed_us)),
+                    (Outcome::Presented { at_us, .. }, pressed_us) => {
+                        effect_times.record_frame(at_us.saturating_sub(handed_us));
+                        if let Some(pressed_us) = pressed_us {
+                            effect_times.record_press(at_us.saturating_sub(pressed_us));
+                        }
+                    }
                     // The next picture shown shows the press instead.
                     (Outcome::Dropped { .. }, Some(pressed_us)) => effects.pressed(pressed_us),
-                    (_, None) => {}
+                    (Outcome::Dropped { .. }, None) => {}
                 }
                 continue;
             }
