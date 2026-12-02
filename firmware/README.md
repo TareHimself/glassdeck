@@ -1,6 +1,6 @@
 # Key scanner firmware
 
-The firmware for the keyboard's RP2040, the chip that reads the 160 Hall-effect sensors and is the USB keyboard. It's a Rust port of Keyglass's C firmware (`keyboard/firmware`) that behaves exactly like it, known C bugs included, until it has been tested side by side with stock on a real board. It reports `glassdeck-scanner 0.0.1`.
+The firmware for the keyboard's RP2040, the chip that reads the 160 Hall-effect sensors and is the USB keyboard. It's a Rust port of Keyglass's C firmware (`keyboard/firmware`) that behaves exactly like it, known C bugs included. It reports `glassdeck-scanner 0.0.1`. It has run a keyboard since 2 Dec 2026, after the same checks passed with Keyglass's own build: every key, the calibration unchanged, and key state sent the moment it changes.
 
 | Path | What's in it |
 |---|---|
@@ -68,6 +68,8 @@ glassdeck scanner restore --backup D:\keyboard-backups\stock
 ```
 
 This puts the backup's firmware back. It checks the keyboard's calibration matches the backup first, rewrites only the 4 KiB sectors that differ, reads each one back, then reboots. It works from the running firmware or from the boot ROM, for example after a crash loop. The settings partition is left alone unless you add `--settings`, which also puts back the backup's keymap, profiles and rest references.
+
+Both ways were tried on a keyboard on 2 Dec 2026: from Keyglass's firmware, and from the boot ROM after the crash drill. Each time, a full read of the flash afterwards matched the backup byte for byte.
 
 ### Crash drill
 
