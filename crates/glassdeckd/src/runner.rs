@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use glassdeck_api::{Ended, StreamState, StreamStatus};
+use glassdeck_api::{Ended, KeyboardLink, StreamState, StreamStatus};
 use glassdeck_capture::sources::SourceRequest;
 use tokio::sync::mpsc;
 use glassdeck_proto::Message;
@@ -313,52 +313,61 @@ impl Loop {
         let mut state = RunnerState::Idle;
         let mut next_worker = 1;
         for event in inbox {
-            if let RunnerEvent::WorkerEnded { worker, .. } = event
-                && let Some(Running::Worker(process)) = self.running.remove(&worker)
-            {
-                self.feeds.keyboard_ended(&process);
+            state = self.handle(state, event, &mut next_worker);
+            if matches!(state, RunnerState::WaitingForLink { .. }) && self.uplink.link() == KeyboardLink::Connected {
+                // Its LinkUp came while it was still running, before it found the Link down, so it
+                // won't come again.
+                state = self.handle(state, RunnerEvent::LinkUp, &mut next_worker);
             }
-            let choice = match &event {
-                RunnerEvent::Start(playing) => Some(Some(playing.clone())),
-                RunnerEvent::Stop => Some(None),
-                _ => None,
-            };
-            let (next, effects) = step(state, event, next_worker);
-            state = next;
-            for effect in effects {
-                match effect {
-                    RunnerEffect::Spawn { worker, playing } => {
-                        next_worker = worker + 1;
-                        let spawned = match playing {
-                            Playing::Source(request) => self.spawn(worker, request),
-                            Playing::Attached(name) => self.relay_attached(worker, &name),
-                        };
-                        if let Err(e) = spawned {
-                            let _ = self.events.send(RunnerEvent::WorkerEnded { worker, outcome: Outcome::Failed(format!("{e:#}")) });
-                        }
-                    }
-                    RunnerEffect::StopWorker(worker) => {
-                        if let Some(running) = self.running.get_mut(&worker) {
-                            running.stop();
-                        }
-                    }
-                    RunnerEffect::Ended { worker, outcome } => {
-                        let failed = matches!(outcome, Outcome::Failed(_));
-                        let said = match outcome {
-                            Outcome::Finished => "finished".to_owned(),
-                            Outcome::Failed(why) => format!("failed: {why}"),
-                            Outcome::LinkLost => "cut off: the keyboard disconnected; it starts again when it's back".to_owned(),
-                        };
-                        println!("Source {worker} {said}");
-                        self.status.update(|board| {
-                            board.status.last_ended = Some(Ended { worker, said });
-                            board.failed = failed;
-                        });
+        }
+    }
+
+    fn handle(&mut self, state: RunnerState, event: RunnerEvent, next_worker: &mut u64) -> RunnerState {
+        if let RunnerEvent::WorkerEnded { worker, .. } = event
+            && let Some(Running::Worker(process)) = self.running.remove(&worker)
+        {
+            self.feeds.keyboard_ended(&process);
+        }
+        let choice = match &event {
+            RunnerEvent::Start(playing) => Some(Some(playing.clone())),
+            RunnerEvent::Stop => Some(None),
+            _ => None,
+        };
+        let (state, effects) = step(state, event, *next_worker);
+        for effect in effects {
+            match effect {
+                RunnerEffect::Spawn { worker, playing } => {
+                    *next_worker = worker + 1;
+                    let spawned = match playing {
+                        Playing::Source(request) => self.spawn(worker, request),
+                        Playing::Attached(name) => self.relay_attached(worker, &name),
+                    };
+                    if let Err(e) = spawned {
+                        let _ = self.events.send(RunnerEvent::WorkerEnded { worker, outcome: Outcome::Failed(format!("{e:#}")) });
                     }
                 }
+                RunnerEffect::StopWorker(worker) => {
+                    if let Some(running) = self.running.get_mut(&worker) {
+                        running.stop();
+                    }
+                }
+                RunnerEffect::Ended { worker, outcome } => {
+                    let failed = matches!(outcome, Outcome::Failed(_));
+                    let said = match outcome {
+                        Outcome::Finished => "finished".to_owned(),
+                        Outcome::Failed(why) => format!("failed: {why}"),
+                        Outcome::LinkLost => "cut off: the keyboard disconnected; it starts again when it's back".to_owned(),
+                    };
+                    println!("Source {worker} {said}");
+                    self.status.update(|board| {
+                        board.status.last_ended = Some(Ended { worker, said });
+                        board.failed = failed;
+                    });
+                }
             }
-            self.show(&state, choice);
         }
+        self.show(&state, choice);
+        state
     }
 
     /// `choice` is what a start or stop chose, when that's what led here.
