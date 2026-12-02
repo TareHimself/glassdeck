@@ -253,8 +253,9 @@ fn check_headers(frame: &Frame) -> Result<()> {
     let headers = read_headers(&bytes);
     println!("  with {} headers in each row: {headers:?}", row.div_ceil(BLOCK));
     let (first, last) = headers.data.context("no block has any data")?;
-    ensure!(first as usize >= wanted, "its data starts at {first}, inside the headers");
-    ensure!(u64::from(last) < size, "its last data starts at {last}, past the end of its buffer");
+    // They aren't byte offsets on this keyboard: data at 0x21000 starts with 0x20021000. Only showing a
+    // frame proves whether the display reads them.
+    println!("  each header's first word, from {first:#010x} to {last:#010x}");
     Ok(())
 }
 
