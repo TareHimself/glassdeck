@@ -11,7 +11,6 @@ mod widget_painter;
 
 use anyhow::{Context, Result};
 
-use crate::gpu_driver::GpuDriver;
 
 pub use compositor::{Compositor, Registrar};
 pub use doorbell::Doorbell;
@@ -42,11 +41,6 @@ pub fn exit_now(status: i32) -> ! {
 
 pub use running::report as report_running_build;
 
-pub const DEFAULT_GPU_DRIVER: GpuDriver = GpuDriver::Murrine;
-
-pub fn gpu_driver(wanted: GpuDriver) -> Result<GpuDriver> {
-    Ok(wanted)
-}
 
 /// Sets the system clock: the keyboard has no battery-backed one, so it starts at 1970 on every boot.
 pub fn set_clock(unix_ms: u64) -> Result<()> {

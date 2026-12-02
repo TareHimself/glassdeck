@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Result;
 use glassdeck_proto::unix_micros;
@@ -36,7 +36,7 @@ pub struct Compositor {
 }
 
 impl Compositor {
-    pub fn open(labels: Option<Labels>, rotation: crate::PanelRotation, _driver: crate::gpu_driver::GpuDriver) -> Result<Self> {
+    pub fn open(labels: Option<Labels>, rotation: crate::PanelRotation) -> Result<Self> {
         if rotation != crate::PanelRotation::Upright {
             anyhow::bail!("the desktop window only shows the panel upright");
         }
@@ -63,19 +63,6 @@ impl Compositor {
         self.present()?;
         self.outcomes.push(Outcome::Presented { token, at_us: unix_micros() });
         Ok(())
-    }
-
-    /// The window has no layers to fade between, so a new source's picture simply replaces the old one.
-    pub fn switch_to(&mut self, picture: Picture, token: u64) -> Result<()> {
-        self.submit(picture, token)
-    }
-
-    pub fn tick(&mut self, _now: Instant) -> Result<()> {
-        Ok(())
-    }
-
-    pub fn fading(&self) -> bool {
-        false
     }
 
     /// Blends everything over every picture, like the keyboard's key layer.

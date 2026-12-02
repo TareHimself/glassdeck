@@ -4,8 +4,6 @@ mod doorbell;
 mod canvas;
 mod yuv;
 
-use crate::gpu_driver::GpuDriver;
-
 pub use compositor::Compositor;
 pub use doorbell::Doorbell;
 pub use decode::{Decoder, Picture, init_decoder_thread};
@@ -26,15 +24,6 @@ pub fn exit_now(status: i32) -> ! {
 
 /// Only the keyboard's comes from a package.
 pub fn report_running_build() {}
-
-/// Only the keyboard has another one.
-pub const DEFAULT_GPU_DRIVER: GpuDriver = GpuDriver::Arms;
-
-/// The preview draws with the PC's own driver, which stands in for ARM's.
-pub fn gpu_driver(wanted: GpuDriver) -> anyhow::Result<GpuDriver> {
-    anyhow::ensure!(wanted == GpuDriver::Arms, "Murrine only works on the keyboard");
-    Ok(wanted)
-}
 
 /// The USB link needs FunctionFS, so it only runs on the keyboard.
 pub fn start_usb_link(_function: &std::path::Path) -> anyhow::Result<std::sync::Arc<crate::sessions::UsbSessions>> {

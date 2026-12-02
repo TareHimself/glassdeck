@@ -93,19 +93,20 @@ mod linux {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use anyhow::{Context, Result, bail};
+    use anyhow::{Context, Result, bail, ensure};
     use glassdeck_package::{Content, Kind, Board};
     use glassdeck_proto::compositor::FromCompositor;
 
     use super::{Cli, Driver, PanelRotation};
     use crate::compositor::{Compositor, Received};
-    use glassdeck_gpu::gpu::{BufferFormat, Gpu, Target};
+    use glassdeck_gpu::gpu::{BufferFormat, Gpu};
     use glassdeck_gpu::image::Picture;
-    use glassdeck_gpu::live::{self, GpuDriver, LiveCanvas};
+    use glassdeck_gpu::live::{self, Buffers, GpuDriver, LiveCanvas};
     use glassdeck_gpu::state::ScriptCrashed;
 
     /// One on screen, one waiting for the flip, one being drawn.
     const BUFFERS: usize = 3;
+    const DISPLAY_NEEDS_MURRINE: &str = "the display only takes compressed pictures, which only Murrine draws";
     const STATS_EVERY: Duration = Duration::from_secs(5);
 
     pub fn run(cli: Cli) -> Result<()> {
@@ -137,11 +138,17 @@ mod linux {
         let Kind::Background(Content::Canvas(details)) = &package.manifest().kind else { bail!("{} isn't a canvas", package.id()) };
         let fps = details.frame_rate;
         let size = glassdeck_gpu::program::render_size(details.scale);
-        let targets = (0..BUFFERS).map(|_| gpu.target(size.0, size.1, BufferFormat::Xrgb8888)).collect::<Result<Vec<_>>>()?;
-        let modifier = targets[0].layout.modifier;
+        let buffers = match compositor {
+            Some(_) => {
+                ensure!(driver == GpuDriver::Murrine, DISPLAY_NEEDS_MURRINE);
+                Buffers::Compressed((0..BUFFERS).map(|_| gpu.compressed(size.0, size.1)).collect::<Result<_>>()?)
+            }
+            None => Buffers::Linear((0..BUFFERS).map(|_| gpu.target(size.0, size.1, BufferFormat::Xrgb8888)).collect::<Result<_>>()?),
+        };
+        let modifier = buffers.shared()[0].1.modifier;
         // Only a canvas on the display is turned.
         let turned = compositor.is_some() && cli.panel_rotation == PanelRotation::Turned180;
-        let mut canvas = LiveCanvas::new(gpu, &package, targets, size, turned, driver)?;
+        let mut canvas = LiveCanvas::new(gpu, &package, buffers, size, turned, driver)?;
         println!("glassdeck-gpu: {} at {}x{}, modifier {modifier:#x}, drawn with {}", gpu.renderer_name(), size.0, size.1, canvas.driver());
         if let Some(path) = &cli.snapshot {
             return snapshot(gpu, &mut canvas, path);
@@ -153,12 +160,8 @@ mod linux {
         }
     }
 
-    fn size_of(target: &Target) -> (u32, u32) {
-        (target.layout.width, target.layout.height)
-    }
-
     fn present(gpu: &Gpu, canvas: &mut LiveCanvas, compositor: &Compositor, fps: u32) -> Result<()> {
-        let ids = canvas.targets().iter().map(|t| compositor.register(t.dma_buf.as_fd(), t.layout)).collect::<Result<Vec<_>>>()?;
+        let ids = canvas.buffers().shared().into_iter().map(|(fd, layout)| compositor.register(fd, layout)).collect::<Result<Vec<_>>>()?;
         let mut free: Vec<usize> = (0..ids.len()).collect();
         let period = Duration::from_secs_f64(1.0 / f64::from(fps));
         let started = Instant::now();
@@ -196,7 +199,7 @@ mod linux {
             }
             match drawn {
                 Some(took) => {
-                    stats.add(took, canvas, index);
+                    stats.add(took, canvas);
                     compositor.present(ids[index])?;
                 }
                 None => free.push(index),
@@ -207,10 +210,10 @@ mod linux {
     /// Draws the picture once into one buffer and presents it; the compositor keeps showing it, so all
     /// that's left is to answer until the receiver closes the socket.
     fn show_image(gpu: &Gpu, compositor: &Compositor, path: &std::path::Path, rotation: PanelRotation, driver: GpuDriver) -> Result<()> {
+        ensure!(driver == GpuDriver::Murrine, DISPLAY_NEEDS_MURRINE);
         let picture = Picture::read(&Board::open(path)?).with_context(|| format!("opening the image {}", path.display()))?;
-        let target = gpu.target(picture.width, picture.height, BufferFormat::Xrgb8888)?;
-        live::draw_image(gpu, &picture, &target, rotation == PanelRotation::Turned180, driver)?;
-        let id = compositor.register(target.dma_buf.as_fd(), target.layout)?;
+        let buffer = live::image_for_display(gpu, &picture, rotation == PanelRotation::Turned180)?;
+        let id = compositor.register(buffer.dma_buf.as_fd(), buffer.layout)?;
         compositor.present(id)?;
         println!("glassdeck-gpu: image {}x{} shown, drawn with {}", picture.width, picture.height, driver.name());
         loop {
@@ -226,9 +229,9 @@ mod linux {
         let mut stats = Stats::new();
         let started = Instant::now();
         for frame in 0..frames {
-            let index = frame as usize % canvas.targets().len();
+            let index = frame as usize % canvas.buffers().len();
             if let Some(took) = canvas.draw(gpu, index, started.elapsed().as_secs_f32())? {
-                stats.add(took, canvas, index);
+                stats.add(took, canvas);
             }
         }
         stats.print();
@@ -238,7 +241,7 @@ mod linux {
     fn snapshot(gpu: &Gpu, canvas: &mut LiveCanvas, path: &std::path::Path) -> Result<()> {
         use glow::HasContext;
         canvas.draw(gpu, 0, 10.0)?;
-        let target = &canvas.targets()[0];
+        let target = &canvas.targets()?[0];
         let (w, h) = (target.layout.width, target.layout.height);
         let mut pixels = vec![0u8; (w * h * 4) as usize];
         // SAFETY: the context is current and the target was just drawn.
@@ -265,11 +268,11 @@ mod linux {
         }
 
         /// Prints and starts over every `STATS_EVERY`.
-        fn add(&mut self, took: Duration, canvas: &LiveCanvas, index: usize) {
+        fn add(&mut self, took: Duration, canvas: &LiveCanvas) {
             self.frames += 1;
             self.total += took;
             self.worst = self.worst.max(took);
-            self.size = size_of(&canvas.targets()[index]);
+            self.size = canvas.size();
             self.driver = canvas.driver();
             if self.since.elapsed() >= STATS_EVERY {
                 self.print();

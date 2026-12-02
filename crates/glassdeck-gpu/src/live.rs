@@ -1,13 +1,14 @@
 //! A canvas or image on the keyboard, drawn with the driver it's given. If that driver fails, so does
 //! the canvas: nothing switches drivers.
 
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use glassdeck_package::{CanvasFiles, MurrineCode, Board};
+use glassdeck_proto::compositor::BufferLayout;
 
-use crate::gpu::{Gpu, Target};
+use crate::gpu::{Compressed, Gpu, Target};
 use crate::image::{ImageProgram, Picture};
 use crate::murrine_canvas::MurrineCanvas;
 use crate::murrine_image;
@@ -33,37 +34,81 @@ impl GpuDriver {
     }
 }
 
+/// Where a canvas draws: buffers GL can draw into and read, for checks and comparisons, or compressed
+/// ones for the display, which only Murrine draws into.
+pub enum Buffers {
+    Linear(Vec<Target>),
+    Compressed(Vec<Compressed>),
+}
+
+impl Buffers {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Linear(targets) => targets.len(),
+            Self::Compressed(buffers) => buffers.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Each buffer's memory and layout
+    pub fn shared(&self) -> Vec<(BorrowedFd<'_>, BufferLayout)> {
+        match self {
+            Self::Linear(targets) => targets.iter().map(|target| (target.dma_buf.as_fd(), target.layout)).collect(),
+            Self::Compressed(buffers) => buffers.iter().map(|buffer| (buffer.dma_buf.as_fd(), buffer.layout)).collect(),
+        }
+    }
+}
+
 enum Driver {
-    Arms { canvas: GlCanvas, turn: Option<Turn> },
+    Arms { canvas: GlCanvas, turn: Option<Turn>, framebuffers: Vec<glow::Framebuffer> },
     Murrine(&'static mut MurrineCanvas),
 }
 
 pub struct LiveCanvas {
     pub state: CanvasState,
-    targets: Vec<Target>,
+    buffers: Buffers,
     size: (u32, u32),
     /// `None` only while it draws, or after drawing failed
     driver: Option<Driver>,
 }
 
 impl LiveCanvas {
-    /// Draws `package`'s canvas into `targets`, which are all `size`, with `driver`. `turned`: the panel is
+    /// Draws `package`'s canvas into `buffers`, which are all `size`, with `driver`. `turned`: the panel is
     /// mounted upside down.
-    pub fn new(gpu: &Gpu, package: &Board, targets: Vec<Target>, size: (u32, u32), turned: bool, driver: GpuDriver) -> Result<Self> {
+    pub fn new(gpu: &Gpu, package: &Board, buffers: Buffers, size: (u32, u32), turned: bool, driver: GpuDriver) -> Result<Self> {
         let files = CanvasFiles::read(package)?;
         let state = CanvasState::new(&files, None)?;
-        let driver = match driver {
-            GpuDriver::Murrine => Driver::Murrine(open_murrine(package, &files, &targets, turned).context("Murrine can't draw this canvas")?),
-            GpuDriver::Arms => {
-                let turn = if turned { Some(Turn::new(&gpu.gl, size)?) } else { None };
-                Driver::Arms { canvas: GlCanvas::new(&gpu.gl, &files)?, turn }
+        let driver = match (driver, &buffers) {
+            (GpuDriver::Murrine, _) => {
+                Driver::Murrine(open_murrine(package, &files, &buffers.shared(), turned).context("Murrine can't draw this canvas")?)
             }
+            (GpuDriver::Arms, Buffers::Linear(targets)) => {
+                let turn = if turned { Some(Turn::new(&gpu.gl, size)?) } else { None };
+                let framebuffers = targets.iter().map(|target| target.framebuffer).collect();
+                Driver::Arms { canvas: GlCanvas::new(&gpu.gl, &files)?, turn, framebuffers }
+            }
+            (GpuDriver::Arms, Buffers::Compressed(_)) => bail!("ARM's driver can't draw into compressed buffers"),
         };
-        Ok(Self { state, targets, size, driver: Some(driver) })
+        Ok(Self { state, buffers, size, driver: Some(driver) })
     }
 
-    pub fn targets(&self) -> &[Target] {
-        &self.targets
+    pub fn buffers(&self) -> &Buffers {
+        &self.buffers
+    }
+
+    /// The buffers, for GL to read. Compressed ones can't be.
+    pub fn targets(&self) -> Result<&[Target]> {
+        match &self.buffers {
+            Buffers::Linear(targets) => Ok(targets),
+            Buffers::Compressed(_) => bail!("GL can't read compressed buffers"),
+        }
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        self.size
     }
 
     pub fn driver(&self) -> &'static str {
@@ -85,18 +130,26 @@ impl LiveCanvas {
                 let murrine = murrine.draw(index, step.clock, values).context("Murrine drawing the canvas")?;
                 self.driver = Some(Driver::Murrine(murrine));
             }
-            Driver::Arms { mut canvas, turn } => {
-                let shown = self.targets.get(index).with_context(|| format!("there's no target {index}"))?.framebuffer;
+            Driver::Arms { mut canvas, turn, framebuffers } => {
+                let shown = *framebuffers.get(index).with_context(|| format!("there's no target {index}"))?;
                 let into = turn.as_ref().map_or(shown, Turn::framebuffer);
                 canvas.draw(&gpu.gl, into, self.size, &step, values)?;
                 if let Some(turn) = &turn {
                     turn.onto(&gpu.gl, shown);
                 }
-                self.driver = Some(Driver::Arms { canvas, turn });
+                self.driver = Some(Driver::Arms { canvas, turn, framebuffers });
             }
         }
         Ok(Some(started.elapsed()))
     }
+}
+
+/// `picture` for the display: drawn once by Murrine into a compressed buffer. `turned`: the panel is
+/// mounted upside down.
+pub fn image_for_display(gpu: &Gpu, picture: &Picture, turned: bool) -> Result<Compressed> {
+    let buffer = gpu.compressed(picture.width, picture.height)?;
+    murrine_image::draw(picture, (buffer.dma_buf.as_fd(), buffer.layout), turned).context("Murrine drawing the image")?;
+    Ok(buffer)
 }
 
 /// Draws `picture` over all of `target` with `driver`, and waits for the GPU. `turned`: the panel is
@@ -117,8 +170,7 @@ pub fn draw_image(gpu: &Gpu, picture: &Picture, target: &Target, turned: bool, d
     Ok(())
 }
 
-fn open_murrine(package: &Board, files: &CanvasFiles, targets: &[Target], turned: bool) -> Result<&'static mut MurrineCanvas> {
+fn open_murrine(package: &Board, files: &CanvasFiles, buffers: &[(BorrowedFd, BufferLayout)], turned: bool) -> Result<&'static mut MurrineCanvas> {
     let code = MurrineCode::read(package, &files.canvas)?;
-    let buffers: Vec<_> = targets.iter().map(|target| (target.dma_buf.as_fd(), target.layout)).collect();
-    MurrineCanvas::open(&files.canvas, files.script.is_some(), &code, &buffers, turned)
+    MurrineCanvas::open(&files.canvas, files.script.is_some(), &code, buffers, turned)
 }

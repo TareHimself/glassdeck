@@ -4,11 +4,11 @@
 use std::os::fd::BorrowedFd;
 use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use drm::buffer::{DrmFourcc, DrmModifier};
 use murrine::abi::EventCode;
 use murrine::frame::ALIGN;
-use murrine::framebuffer::{Area, Image, ImageFormat};
+use murrine::framebuffer::{AFBC_MODIFIER, AfbcLayout, Area, Image, ImageFormat};
 use murrine::pass::{Draw, Pass, Recorder};
 use murrine::pipeline::Blending;
 use murrine::program::Program;
@@ -243,10 +243,16 @@ fn root(inputs: u64, clock: Clock, (width, height): (u32, u32), turned: bool) ->
 
 pub(crate) fn import<'a>(gpu: &'a Kbase, (dma_buf, layout): &(BorrowedFd, BufferLayout)) -> Result<Buffer<'a>> {
     let BufferLayout { width, height, fourcc, stride, offset, modifier } = *layout;
-    let linear = modifier == u64::from(DrmModifier::Linear);
-    ensure!(fourcc == DrmFourcc::Xrgb8888 as u32 && linear, "we can only draw into linear XRGB8888 buffers, not {layout:?}");
+    ensure!(fourcc == DrmFourcc::Xrgb8888 as u32, "we can only draw into XRGB8888 buffers, not {layout:?}");
     let memory = gpu.import(*dma_buf)?;
-    let address = memory.gpu_address(offset as usize, stride as usize * height as usize)?;
-    let image = Image::new(ImageFormat::Bgra8, address, width, height, stride)?;
+    let image = if modifier == u64::from(DrmModifier::Linear) {
+        let address = memory.gpu_address(offset as usize, stride as usize * height as usize)?;
+        Image::new(ImageFormat::Bgra8, address, width, height, stride)?
+    } else if modifier == AFBC_MODIFIER {
+        let address = memory.gpu_address(offset as usize, AfbcLayout::new(width, height)?.size() as usize)?;
+        Image::afbc(ImageFormat::Bgra8, address, width, height)?
+    } else {
+        bail!("we can only draw into linear or compressed (AFBC) buffers, not {layout:?}");
+    };
     Ok(Buffer { image, _memory: memory })
 }

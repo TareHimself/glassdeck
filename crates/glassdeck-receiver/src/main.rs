@@ -1,7 +1,5 @@
 mod blocked;
 mod director;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-mod gpu_driver;
 mod indicator;
 mod local;
 mod mailbox;
@@ -9,8 +7,6 @@ mod mp4;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod compressed;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-mod crossfade;
 mod overlay;
 mod playout;
 mod presentation;
@@ -58,7 +54,6 @@ use glassdeck_proto::{Action, Message, Mode, PACED_PLAYOUT_DELAY_US, PutFile, Sc
 
 use blocked::BlockedPackages;
 use director::{Director, SharedDirector, lock};
-use gpu_driver::GpuDriver;
 use glassdeck_layout::{PANEL_HEIGHT, PANEL_WIDTH, Variant};
 use glassdeck_layout::keymap::Keymap;
 use indicator::{Busy, Indicator, UploadProgress};
@@ -71,7 +66,8 @@ use put::{Folders, QUEUED_PIECES};
 use screen::Event;
 use sessions::Listener;
 use stats::{FrameTimes, LatencyStats};
-use switching::{ScreenNews, Switching};
+use switching::Switching;
+use mailbox::FeedId;
 use upstream::Upstream;
 use widgets::{Change, Changes, Input};
 
@@ -96,9 +92,6 @@ struct Cli {
     /// How the panel is mounted; Flux's keyboard turns it 180 degrees
     #[arg(long, value_enum, default_value_t = PanelRotation::Upright)]
     panel_rotation: PanelRotation,
-    /// Which driver draws on the keyboard's GPU
-    #[arg(long, value_enum, default_value_t = platform::DEFAULT_GPU_DRIVER)]
-    gpu_driver: GpuDriver,
     /// The keyboard's own keymap document (Flux keeps it at /home/root/flux/config/keymap.json), so
     /// the labels follow remapped keys; without it, or if it can't be read, the built-in default
     #[arg(long)]
@@ -161,8 +154,7 @@ fn run() -> Result<()> {
     let font = load_font(cli.font.as_deref())?;
     let variant = Variant::from(cli.layout);
     let labels = (!cli.no_labels).then(|| Labels { font: font.clone(), variant, keymap: keymap(cli.keymap.as_deref(), variant) });
-    let gpu_driver = platform::gpu_driver(cli.gpu_driver)?;
-    let compositor = Compositor::open(labels.clone(), cli.panel_rotation, gpu_driver)?;
+    let compositor = Compositor::open(labels.clone(), cli.panel_rotation)?;
     let changes = Arc::new(Changes::new(compositor.doorbell()));
     if let (Some(uart), Some(labels)) = (cli.scanner_uart.clone(), labels) {
         let changes = Arc::clone(&changes);
@@ -200,7 +192,6 @@ fn run() -> Result<()> {
         cli.packages,
         cli.state,
         Arc::clone(&blocked),
-        gpu_driver,
         compositor.registrar(),
         Arc::clone(&mailboxes),
         Arc::clone(&upstream),
@@ -413,21 +404,15 @@ pub(crate) fn report(result: Result<()>) {
     }
 }
 
-/// Tells the director which feed now owns the screen. It's gone only at shutdown, when nobody needs to hear.
-fn report_replaced(effects: &[switching::Effect], on_screen: &Sender<ScreenNews>) {
-    for effect in effects {
-        if let switching::Effect::Replaced(feed) = effect {
-            let _ = on_screen.send(ScreenNews::Owner(*feed));
-        }
-    }
-}
-
-fn compose_loop(mailboxes: &Mailboxes, changes: &Changes, uploads: &UploadProgress, on_screen: &Sender<ScreenNews>, mut compositor: Compositor) -> Result<()> {
+/// `on_screen` hears each feed whose first picture has gone up, replacing what was there.
+fn compose_loop(mailboxes: &Mailboxes, changes: &Changes, uploads: &UploadProgress, on_screen: &Sender<FeedId>, mut compositor: Compositor) -> Result<()> {
     let mut stats = LatencyStats::default();
     let mut stats_since = Instant::now();
-    let mut in_flight: HashMap<u64, Timing> = HashMap::new();
+    let mut in_flight: HashMap<u64, (FeedId, Timing)> = HashMap::new();
     let mut next_token = 0;
     let mut switch = Switching::BLANK;
+    // The feed whose first picture went up in place of what was there, until a picture of it is on screen
+    let mut taking_over: Option<FeedId> = None;
     let mut line = Indicator::idle(Instant::now());
     let mut line_on_panel = line.pixels();
 
@@ -440,37 +425,21 @@ fn compose_loop(mailboxes: &Mailboxes, changes: &Changes, uploads: &UploadProgre
             compositor.show_changes(changed)?;
         }
         for event in switches {
-            let (next, effects) = switching::step(switch, event)?;
-            switch = next;
-            report_replaced(&effects, on_screen);
+            switch = switching::step(switch, event).0;
         }
         for (feed, ShownFrame { picture, timing }) in frames {
-            let (next, effects) = switching::step(switch, switching::Event::Picture(feed))?;
+            let (next, effect) = switching::step(switch, switching::Event::Picture(feed));
             switch = next;
-            report_replaced(&effects, on_screen);
-            let take_over = effects.iter().find_map(|effect| match effect {
-                switching::Effect::Show => Some(false),
-                switching::Effect::TakeOver => Some(true),
-                switching::Effect::Drop | switching::Effect::Replaced(_) => None,
-            });
-            let Some(take_over) = take_over else { continue };
-            in_flight.insert(next_token, timing);
-            if take_over {
-                let _ = on_screen.send(ScreenNews::FirstPicture(feed));
-                compositor.switch_to(picture, next_token)?;
-            } else {
-                compositor.submit(picture, next_token)?;
+            match effect {
+                Some(switching::Effect::Show) => {}
+                Some(switching::Effect::TakeOver) => taking_over = Some(feed),
+                Some(switching::Effect::Drop) | None => continue,
             }
+            in_flight.insert(next_token, (feed, timing));
+            compositor.submit(picture, next_token)?;
             next_token += 1;
         }
         let now = Instant::now();
-        compositor.tick(now)?;
-        let fading = compositor.fading();
-        if matches!(switch, Switching::Fading { .. }) && !fading {
-            let (next, effects) = switching::step(switch, switching::Event::Faded)?;
-            switch = next;
-            report_replaced(&effects, on_screen);
-        }
         let busy = match uploads.get() {
             Some(fraction) => Busy::Uploading(fraction),
             None if switch.waiting() => Busy::Waiting,
@@ -484,12 +453,19 @@ fn compose_loop(mailboxes: &Mailboxes, changes: &Changes, uploads: &UploadProgre
         }
         for outcome in compositor.poll()? {
             stats = match outcome {
-                Outcome::Presented { token, at_us } => match in_flight.remove(&token).context("presented an unknown picture")? {
-                    Timing::Live { capture_us, received_us, decoded_us } => {
-                        stats.record(FrameTimes { capture_us, received_us, decoded_us, displayed_us: at_us })
+                Outcome::Presented { token, at_us } => {
+                    let (feed, timing) = in_flight.remove(&token).context("presented an unknown picture")?;
+                    if taking_over.take_if(|incoming| *incoming == feed).is_some() {
+                        // It's gone only at shutdown, when nobody needs to hear.
+                        let _ = on_screen.send(feed);
                     }
-                    Timing::Paced { late_us } => stats.record_paced(late_us),
-                },
+                    match timing {
+                        Timing::Live { capture_us, received_us, decoded_us } => {
+                            stats.record(FrameTimes { capture_us, received_us, decoded_us, displayed_us: at_us })
+                        }
+                        Timing::Paced { late_us } => stats.record_paced(late_us),
+                    }
+                }
                 Outcome::Dropped { token } => {
                     in_flight.remove(&token);
                     stats.replaced(1)
@@ -498,8 +474,7 @@ fn compose_loop(mailboxes: &Mailboxes, changes: &Changes, uploads: &UploadProgre
         }
         if idle {
             let until_stats = STATS_INTERVAL.saturating_sub(stats_since.elapsed());
-            let moving = line.moving() || fading;
-            compositor.wait(if moving { until_stats.min(indicator::FRAME) } else { until_stats })?;
+            compositor.wait(if line.moving() { until_stats.min(indicator::FRAME) } else { until_stats })?;
         }
 
         if stats_since.elapsed() >= STATS_INTERVAL {

@@ -142,7 +142,7 @@ pub fn run(folder: &std::path::Path) -> Result<()> {
             let expected = driver.name();
             let mut canvas = open(&gpu, &package, false, driver)?;
             ensure!(canvas.draw(&gpu, 0, START)?.is_some(), "{name} wasn't drawn");
-            let picture = reader.read(&gpu, canvas.targets()[0].framebuffer)?;
+            let picture = reader.read(&gpu, canvas.targets()?[0].framebuffer)?;
             let found = results(&picture, size).with_context(|| format!("reading {name}, drawn with {expected}"))?;
             for summary in summaries(&found) {
                 println!("{name}, {expected}, {summary}");

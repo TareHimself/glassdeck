@@ -1,7 +1,9 @@
 //! Draws whole canvases as glassdeck-gpu does with Murrine: from their packages, with their GPU
 //! code and scripts, into display-like buffers. It compares every frame with what GL drew on the PC, but
 //! only the last one decides whether a canvas passes. Each is also drawn turned, and the last frame must
-//! be exactly the same picture turned round. `run_before` compares each with an older package's pictures.
+//! be exactly the same picture turned round. Each is drawn compressed too, as on the display, which
+//! only shows whether every block was written: nothing here can read a compressed picture back.
+//! `run_before` compares each with an older package's pictures.
 //! `native/glassdeck-shaderc/canvases.sh --test-data` makes the files.
 
 use std::fs;
@@ -12,6 +14,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use drm_fourcc::{DrmFourcc, DrmModifier};
 use glassdeck_gpu::murrine_canvas::MurrineCanvas;
+use murrine::framebuffer::{AFBC_MODIFIER, AfbcLayout};
 use glassdeck_gpu::program::{input_words, render_size};
 use glassdeck_gpu::state::CanvasState;
 use glassdeck_package::{CanvasFiles, MurrineCode, Board};
@@ -32,6 +35,9 @@ const BEFORE: [(&str, u8); 2] = [("before-same", 0), ("before-close", 1)];
 const BUFFERS: usize = 2;
 const PIXEL_BYTES: u32 = 4;
 const UNTOUCHED: u32 = 0xa5a5_a5a5;
+/// A compressed block's side, and its header's size in words
+const BLOCK: u32 = 16;
+const HEADER_WORDS: usize = 4;
 /// After the picture in each buffer, to check that nothing else is written
 const SPARE_BYTES: u32 = 4096;
 
@@ -99,7 +105,9 @@ pub fn run(heap: &OwnedFd) -> Result<()> {
         let pc = fs::read(&pc).with_context(|| format!("reading {}", pc.display()))?;
         let close = compare(&name, replay.frames.screen[0], &pictures, &pc)?;
         println!("milestone 5, {name} within {TOLERANCE} of GL: {}", verdict(close));
-        if !(close && same_turned) {
+        let compressed = draw_compressed(heap, &replay).with_context(|| format!("drawing {name} compressed"))?;
+        println!("{name} drawn compressed, every block written and nothing after: {}", verdict(compressed));
+        if !(close && same_turned && compressed) {
             failed.push(name);
         }
     }
@@ -201,6 +209,50 @@ fn draw(heap: &OwnedFd, replay: &Replay, turned: bool) -> Result<Vec<Vec<u8>>> {
     }
     canvas.check_stack_guards()?;
     Ok(pictures)
+}
+
+/// Whether every frame, drawn compressed and turned as on the keyboard, wrote every block's header
+/// and nothing after the picture.
+fn draw_compressed(heap: &OwnedFd, replay: &Replay) -> Result<bool> {
+    let Replay { package, files, frames } = replay;
+    let [width, height] = frames.screen;
+    let layout = BufferLayout {
+        width,
+        height,
+        fourcc: DrmFourcc::Xrgb8888 as u32,
+        stride: width * PIXEL_BYTES,
+        offset: 0,
+        modifier: AFBC_MODIFIER,
+    };
+    let size = AfbcLayout::new(width, height)?.size();
+    let len = (size + SPARE_BYTES).next_multiple_of(SPARE_BYTES) as usize;
+    let mut buffers = (0..BUFFERS).map(|_| Buffer::new(heap, len)).collect::<Result<Vec<_>>>()?;
+    for buffer in &mut buffers {
+        buffer.with_words(|words| words.fill(UNTOUCHED))?;
+    }
+    let code = MurrineCode::read(package, &files.canvas)?;
+    let shared: Vec<_> = buffers.iter().map(|buffer| (buffer.fd.as_fd(), layout)).collect();
+    let mut canvas = MurrineCanvas::open(&files.canvas, files.script.is_some(), &code, &shared, true)?;
+
+    let blocks = (width.div_ceil(BLOCK) * height.div_ceil(BLOCK)) as usize;
+    let mut state = CanvasState::new(files, None)?;
+    let mut passed = true;
+    for n in 0..frames.frames.len() {
+        let time = f32::from_bits(frames.frames[n].time);
+        let step = state.step(time)?.with_context(|| format!("frame {n} wasn't drawn"))?;
+        let index = n % BUFFERS;
+        canvas = canvas.draw(index, step.clock, state.inputs())?;
+        let (unwritten, spare) = buffers[index].with_words(|words| {
+            let headers = words[..blocks * HEADER_WORDS].chunks(HEADER_WORDS);
+            let unwritten = headers.filter(|header| header.iter().all(|&word| word == UNTOUCHED)).count();
+            (unwritten, words[(size / 4) as usize..].iter().all(|&word| word == UNTOUCHED))
+        })?;
+        println!("compressed frame {n}: {unwritten} of {blocks} headers unwritten, nothing after the picture: {spare}");
+        passed &= unwritten == 0 && spare;
+        buffers[index].with_words(|words| words.fill(UNTOUCHED))?;
+    }
+    canvas.check_stack_guards()?;
+    Ok(passed)
 }
 
 /// Whether every pixel of the last frame is close enough to the PC's. The other frames, and ARM's

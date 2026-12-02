@@ -44,9 +44,10 @@ impl Tables {
 
 /// Where a texture's pixels are, for `texture` to point at.
 pub fn surface(image: &Image) -> Result<Surface> {
+    let (pointer, stride) = image.linear()?;
     let surface = SurfaceWithStride {
-        pointer: image.base(),
-        row_stride: i32::try_from(image.stride())?,
+        pointer,
+        row_stride: i32::try_from(stride)?,
         surface_stride: 0,
     };
     Ok(surface.pack()?)

@@ -26,7 +26,6 @@ pub struct FallbackCanvas(PreviewCanvas);
 
 impl FallbackCanvas {
     pub fn start(
-        _driver: crate::gpu_driver::GpuDriver,
         _registrar: Registrar,
         mailbox: Arc<Mailbox>,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
@@ -45,7 +44,6 @@ pub struct CanvasBackground(PreviewCanvas);
 impl CanvasBackground {
     pub fn start(
         background: &Path,
-        _driver: crate::gpu_driver::GpuDriver,
         _registrar: Registrar,
         mailbox: Arc<Mailbox>,
         upstream: Arc<Upstream>,
@@ -160,7 +158,6 @@ pub struct ImageBackground;
 impl ImageBackground {
     pub fn start(
         background: &Path,
-        _driver: crate::gpu_driver::GpuDriver,
         _registrar: Registrar,
         mailbox: Arc<Mailbox>,
         _stopped: impl FnOnce(anyhow::Error) + Send + 'static,

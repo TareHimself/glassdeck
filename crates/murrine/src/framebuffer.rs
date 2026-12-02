@@ -1,20 +1,29 @@
 //! v7 framebuffer descriptors, filled in as Mesa's `pan_emit_fbd` does.
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 
 use crate::half;
 use crate::ptr::GpuPtr;
 use crate::tiler;
 use crate::v7::{
-    self, BlockFormat, Channel, ColorBufferInternalFormat, ColorFormat, FramebufferParameters,
-    FramebufferPointer, RenderTarget, RgbRenderTarget, RtBuffer, RtClear, TieBreakRule,
-    ZInternalFormat,
+    self, AfbcRgbRenderTarget, BlockFormat, Channel, ColorBufferInternalFormat, ColorFormat,
+    FramebufferParameters, FramebufferPointer, RenderTarget, RgbRenderTarget, RtBuffer, RtClear,
+    TieBreakRule, ZInternalFormat,
 };
 
 pub const TILE: u32 = 16;
 /// A tile-enable map has one bit for each square of this many pixels.
 pub const MAP_CELL: u32 = 32;
 const ROW_ALIGN: u32 = 64;
+/// A compressed block's side, in pixels
+const AFBC_BLOCK: u32 = 16;
+/// What the header says about one block
+const AFBC_HEADER_BYTES: u32 = 16;
+/// For a compressed image's address and its body's, on this GPU (Mesa's `pan_afbc_body_align`)
+const AFBC_ALIGN: u32 = 128;
+/// DRM's name for `AfbcLayout`'s variant: ARM's AFBC with 16x16 blocks, the lossless colour
+/// transform (YTR) and a fixed slot for each block (sparse), one of the layouts the video layer takes.
+pub const AFBC_MODIFIER: u64 = 0x08 << 56 | 1 | 1 << 4 | 1 << 6;
 
 const RENDER_TARGETS: u32 = 1;
 const FRAMEBUFFER_WORDS: usize = v7::Framebuffer::SIZE / 4;
@@ -41,6 +50,13 @@ impl ImageFormat {
         }
     }
 
+    fn can_compress(self) -> bool {
+        match self {
+            Self::Rgba8 | Self::Bgra8 => true,
+            Self::Rgba16F => false,
+        }
+    }
+
     pub(crate) fn can_blend(self) -> bool {
         match self {
             Self::Rgba8 | Self::Bgra8 => true,
@@ -57,14 +73,48 @@ impl ImageFormat {
     }
 }
 
-/// A linear image.
+/// Where a compressed image's parts are, from its address, for 4-byte pixels in `AFBC_MODIFIER`'s
+/// variant. The header has a row of blocks for each 16 rows of pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AfbcLayout {
+    row_blocks: u32,
+    body_offset: u32,
+    size: u32,
+}
+
+impl AfbcLayout {
+    pub fn new(width: u32, height: u32) -> Result<Self> {
+        const BLOCK_BYTES: u32 = AFBC_BLOCK * AFBC_BLOCK * 4;
+        let (row_blocks, rows) = (width.div_ceil(AFBC_BLOCK), height.div_ceil(AFBC_BLOCK));
+        let too_big = || anyhow::anyhow!("a {width}x{height} compressed image is too big");
+        let blocks = row_blocks.checked_mul(rows).ok_or_else(too_big)?;
+        let header = blocks.checked_mul(AFBC_HEADER_BYTES).ok_or_else(too_big)?;
+        let body_offset = header.checked_next_multiple_of(AFBC_ALIGN).ok_or_else(too_big)?;
+        let size = blocks.checked_mul(BLOCK_BYTES).and_then(|body| body.checked_add(body_offset)).ok_or_else(too_big)?;
+        Ok(Self { row_blocks, body_offset, size })
+    }
+
+    /// Header and body, in bytes
+    pub fn size(self) -> u32 {
+        self.size
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Memory {
+    /// Rows `stride` bytes apart
+    Linear { stride: u32 },
+    /// Compressed, as only a render target can be
+    Afbc(AfbcLayout),
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Image {
     format: ImageFormat,
     base: u64,
     width: u32,
     height: u32,
-    stride: u32,
+    memory: Memory,
 }
 
 impl Image {
@@ -72,25 +122,34 @@ impl Image {
         Self::new(ImageFormat::Rgba8, base, width, height, stride)
     }
 
+    /// A linear image.
     pub fn new(format: ImageFormat, base: u64, width: u32, height: u32, stride: u32) -> Result<Self> {
-        let sides = 1..=1 << 16;
-        ensure!(sides.contains(&width) && sides.contains(&height), "an image can't be {width}x{height}");
+        check_sides(width, height)?;
         ensure!(base.is_multiple_of(ROW_ALIGN.into()), "image address {base:#x} isn't {ROW_ALIGN}-byte aligned");
         ensure!(stride.is_multiple_of(ROW_ALIGN), "a stride of {stride} isn't a multiple of {ROW_ALIGN}");
         ensure!(stride >= width * format.bytes(), "a stride of {stride} is too short for {width} pixels");
-        Ok(Self { format, base, width, height, stride })
+        Ok(Self { format, base, width, height, memory: Memory::Linear { stride } })
+    }
+
+    /// A compressed image, laid out from `base` as `AfbcLayout` says. Only a pass can draw into it:
+    /// shaders can't read it.
+    pub fn afbc(format: ImageFormat, base: u64, width: u32, height: u32) -> Result<Self> {
+        check_sides(width, height)?;
+        ensure!(format.can_compress(), "{format:?} images can't be compressed");
+        ensure!(base.is_multiple_of(AFBC_ALIGN.into()), "compressed image address {base:#x} isn't {AFBC_ALIGN}-byte aligned");
+        Ok(Self { format, base, width, height, memory: Memory::Afbc(AfbcLayout::new(width, height)?) })
     }
 
     pub(crate) fn format(&self) -> ImageFormat {
         self.format
     }
 
-    pub(crate) fn base(&self) -> u64 {
-        self.base
-    }
-
-    pub(crate) fn stride(&self) -> u32 {
-        self.stride
+    /// Where its linear pixels are, and how far apart its rows are, for a shader to read it.
+    pub(crate) fn linear(&self) -> Result<(u64, u32)> {
+        match self.memory {
+            Memory::Linear { stride } => Ok((self.base, stride)),
+            Memory::Afbc(_) => bail!("shaders can't read a compressed image"),
+        }
     }
 
     pub fn width(&self) -> u32 {
@@ -100,6 +159,12 @@ impl Image {
     pub fn height(&self) -> u32 {
         self.height
     }
+}
+
+fn check_sides(width: u32, height: u32) -> Result<()> {
+    let sides = 1..=1 << 16;
+    ensure!(sides.contains(&width) && sides.contains(&height), "an image can't be {width}x{height}");
+    Ok(())
 }
 
 /// Where each sample is in its pixel, in 256ths, with the origin at index 32. Only the first sample
@@ -148,17 +213,35 @@ pub fn clear(
         }
         ImageFormat::Rgba16F => (ColorBufferInternalFormat::Raw64, ColorFormat::Raw64),
     };
-    let target = RenderTarget::Rgb(RgbRenderTarget {
-        internal_format,
-        write_enable: true,
-        writeback_format,
-        writeback_block_format: BlockFormat::Linear,
-        // Without this, tiles nothing was drawn in aren't written back.
-        clean_tile_write_enable: true,
-        writeback_buffer: RtBuffer { base: image.base, row_stride: image.stride, surface_stride: 0 },
-        clear: image.format.clear(colour)?,
-        ..RgbRenderTarget::new(channels)
-    });
+    let clear = image.format.clear(colour)?;
+    // Without clean tile writes, tiles nothing was drawn in aren't written back.
+    let target = match image.memory {
+        Memory::Linear { stride } => RenderTarget::Rgb(RgbRenderTarget {
+            internal_format,
+            write_enable: true,
+            writeback_format,
+            writeback_block_format: BlockFormat::Linear,
+            clean_tile_write_enable: true,
+            writeback_buffer: RtBuffer { base: image.base, row_stride: stride, surface_stride: 0 },
+            clear,
+            ..RgbRenderTarget::new(channels)
+        }),
+        // As Mesa's `pan_emit_afbc_color_attachment` fills it on v7. A block is a tile, so no tile
+        // shares one, and the issue order needn't change.
+        Memory::Afbc(layout) => RenderTarget::AfbcRgb(AfbcRgbRenderTarget {
+            internal_format,
+            write_enable: true,
+            writeback_format,
+            writeback_block_format: BlockFormat::Afbc,
+            clean_tile_write_enable: true,
+            header: image.base,
+            row_stride: layout.row_blocks,
+            yuv_transform: true,
+            body: image.base + u64::from(layout.body_offset),
+            clear,
+            ..AfbcRgbRenderTarget::new(channels)
+        }),
+    };
 
     let mut words = [0; FRAMEBUFFER_WORDS + RENDER_TARGET_WORDS];
     let (framebuffer, targets) = words.split_at_mut(FRAMEBUFFER_WORDS);
@@ -299,6 +382,42 @@ mod tests {
         assert_eq!(rgba16f[11] & 0x00ff_ffff, rgba8[11] & 0x00ff_ffff, "tiles stay the same size");
         let one = 0x3c00;
         assert_eq!(rgba16f[44..], [one, one, one, one]);
+    }
+
+    #[test]
+    fn a_compressed_layout_has_a_header_then_a_slot_for_every_block() {
+        let panel_canvas = AfbcLayout::new(960, 540).unwrap();
+        assert_eq!(panel_canvas, AfbcLayout { row_blocks: 60, body_offset: 32_640, size: 32_640 + 60 * 34 * 1024 });
+        let odd = AfbcLayout::new(17, 1).unwrap();
+        assert_eq!(odd, AfbcLayout { row_blocks: 2, body_offset: 128, size: 128 + 2 * 1024 });
+        assert!(AfbcLayout::new(1 << 16, 1 << 16).is_err(), "too big for 32 bits");
+    }
+
+    #[test]
+    fn a_compressed_target_writes_its_header_and_body() {
+        let base = 0x7_1234_5080;
+        let image = Image::afbc(ImageFormat::Bgra8, base, 960, 540).unwrap();
+        let words = clear(&image, Area::all(&image), [1, 2, 3, 4], GpuPtr::new(0x100), None).unwrap();
+        let linear = Image::new(ImageFormat::Bgra8, base & !0x7f, 960, 540, 3840).unwrap();
+        let plain = clear(&linear, Area::all(&linear), [1, 2, 3, 4], GpuPtr::new(0x100), None).unwrap();
+        assert_eq!(words[..32], plain[..32], "the framebuffer itself is the same");
+        assert_eq!(words[33] >> 8 & 0xf, BlockFormat::Afbc as u32);
+        assert_eq!(words[33] >> 31, 1, "clean tiles are written");
+        assert_eq!([words[36], words[37]], [0x1234_5080, 7], "header");
+        assert_eq!(words[38], 60, "header row stride, in blocks");
+        assert_eq!(words[39] >> 17 & 1, 1, "YTR");
+        let body = base + 32_640;
+        assert_eq!([words[40], words[41]], [body as u32, (body >> 32) as u32], "body");
+        assert_eq!(words[44..48], plain[44..48], "clear colour");
+    }
+
+    #[test]
+    fn only_shaders_need_a_linear_image() {
+        let image = Image::afbc(ImageFormat::Bgra8, 0x1000, 64, 64).unwrap();
+        assert!(image.linear().is_err());
+        assert_eq!(Image::rgba8(0x1000, 64, 64, 256).unwrap().linear().unwrap(), (0x1000, 256));
+        assert!(Image::afbc(ImageFormat::Rgba16F, 0x1000, 64, 64).is_err(), "only 4-byte pixels compress here");
+        assert!(Image::afbc(ImageFormat::Bgra8, 0x1040, 64, 64).is_err(), "not 128-byte aligned");
     }
 
     #[test]

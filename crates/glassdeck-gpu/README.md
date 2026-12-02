@@ -41,17 +41,17 @@ On Windows only `--snapshot` works, through the same shaders and script, so host
 - `CanvasState` has a canvas's script, clock and inputs, and works out which frames need drawing. It reads each GL shader's text for uses of the clock. If it isn't sure, it counts as using it, so a frame that changed is never skipped.
 - `GlCanvas` draws with GL: ARM's driver on the keyboard, or WGL on the PC. `CanvasProgram` is a `CanvasState` and a `GlCanvas`.
 - `MurrineCanvas` draws with Murrine, from the package's `murrine/` code. Each frame's passes are one submission, turned as they're drawn, and it waits for them to finish.
-- `LiveCanvas`, which `glassdeck-gpu` uses on the keyboard, draws with the driver `--driver` gives, Murrine unless it's `gl`. If that driver fails, the canvas stops with an error.
-- `live::draw_image` draws an image background once, with the driver `--driver` gives. Murrine turns it in the same pass, so it doesn't need a second one as GL does. It frees its GPU memory once the GPU has finished. After an error, the GPU may still be using that memory, so it's kept until the process exits.
+- `LiveCanvas`, which `glassdeck-gpu` uses on the keyboard, draws into `Buffers`: compressed ones for the display, which only Murrine draws into, or linear ones GL can read, for checks with either driver. If its driver fails, the canvas stops with an error.
+- `live::image_for_display` draws an image background once with Murrine, compressed, and `live::draw_image` draws one with either driver into a linear buffer, for checks. Murrine turns it in the same pass, so it doesn't need a second one as GL does. It frees its GPU memory once the GPU has finished. After an error, the GPU may still be using that memory, so it's kept until the process exits.
 
-`glassdeck-gpu` always opens GL, for its display buffers.
+`glassdeck-gpu` always opens GL and GBM, which allocates its display buffers. ARM's libgbm won't allocate a compressed layout, so `Gpu::compressed` allocates a linear buffer with enough rows for one.
 
 `murrine-test` checks these off-screen on the keyboard:
 
 - **Pictures:** `MurrineCanvas` draws all 12 canvases from their packages. Each comparison with the PC's and ARM's pictures is the same as before. Turned, each one's last frame is exactly the same picture. As before, chrome-silk and liquid-metal are over the limit.
 - **Images:** `--images` draws two generated pictures, one with rows that need padding, both ways up. Ours, ARM's and the picture itself must all be within 1 level, and every pixel was exactly the same. It hasn't run on the live display yet.
 
-On the keyboard, the receiver uses Murrine: see `gpu_driver` in [its README](../glassdeck-receiver/README.md#what-it-does). An image background has been drawn that way on the live display. In earlier one-time trials, it drew lava-lamp, aurora and tesseract with no errors. Tesseract only got 3.4 to 4 fps: see [glassdeck-shaderc's README](../../native/glassdeck-shaderc/README.md#canvases).
+On the keyboard, Murrine draws whatever goes on the display, compressed (AFBC 16x16, sparse, YTR) for the video layer, which takes no other RGB layout. `--driver gl` only works off-screen, with `--bench` or `--snapshot`. An image background has been drawn that way on the live display. In earlier one-time trials, it drew lava-lamp, aurora and tesseract with no errors. Tesseract only got 3.4 to 4 fps: see [glassdeck-shaderc's README](../../native/glassdeck-shaderc/README.md#canvases).
 
 ## Platform
 

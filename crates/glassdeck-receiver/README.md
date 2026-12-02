@@ -21,9 +21,10 @@ flowchart LR
 - `local`: backgrounds played with no host. Video through its own decoder (`mp4` parses the MP4), canvases and images through glassdeck-gpu. A web background only plays streamed from the host.
 - `put`: installs the `.board`s the host sends through `<name>.tmp` and a rename. It refuses `.deck`s. An upload must open as the board its file name says before it replaces anything.
 - `widgets`: runs each placed widget's `keyboard.luau` through glassdeck-widget (its own VM) and sends its looks to the compositor as scenes for the GPU, or as pixels without one. Each widget has its own layer, later ones in the layout go on top, and they can overlap.
-- `gpu_driver`: which driver draws the widgets, canvases and images, chosen when the receiver starts: [Murrine](../murrine), our own, unless `--gpu-driver arms` is given. A failure of either is handled the same way, and nothing switches drivers:
+- `switching`: what's on screen keeps playing until the next background's first picture replaces it, and only once that picture is up does the old one stop. `indicator` draws a line along the bottom edge while an upload or a slow start takes a while.
+- [Murrine](../murrine), our own GPU driver, draws the widgets, canvases and images. ARM's driver only draws in murrine-test's comparisons:
   - A canvas or image that fails stops, as when its script fails, and the screen table decides what's shown next.
-  - The widgets failing ends the receiver, and the launcher starts it again.
+  - The widgets failing ends the receiver, and the launcher starts it again. If the GPU can't open at all, the CPU draws the widgets.
 
   When the receiver stops with an error, the launcher adds its last messages and the kernel's to `/home/root/glassdeck/crash.log`, which `glassdeck keyboard logs` shows the end of.
 - Bridge messages: each `ScriptMessage` goes to the background's renderer or a widget's VM, and `upstream` sends their `HostEvent`s back to the host.
@@ -34,7 +35,7 @@ flowchart LR
 | | Linux (keyboard) | Windows (preview) |
 |---|---|---|
 | Decoder | Rockchip MPP (`linux/mpp.rs`, `mpp_shim.c`), pictures stay in DMA buffers | Media Foundation (`windows/decode.rs`) |
-| Compositor | DRM/KMS atomic commits: decoded video on `Cluster0`, compressed (AFBC) and turned by the display, or a canvas on `Esmart0`, under the key layer on the primary plane | `minifb` window, blended on the CPU |
+| Compositor | DRM/KMS atomic commits: every background on `Cluster0`, compressed (AFBC). Decoded video is turned by the display, and canvases and images are drawn turned by Murrine. The key layer is on the primary plane above it. `Esmart0` is free | `minifb` window, blended on the CPU |
 | Renderers | Separate processes over the compositor socket (`linux/renderer.rs`) | Canvases and images drawn in-process with glassdeck-gpu's library. Web backgrounds are not drawn (the host renders them with CEF instead) |
 | Default `--listen` (TCP) | `0.0.0.0:7878` | `127.0.0.1:7878` |
 | Data folder | `/var/lib/glassdeck/` | `C:\ProgramData\Glassdeck\` |

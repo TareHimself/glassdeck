@@ -10,7 +10,6 @@ use anyhow::{Context, Result, anyhow, bail};
 use glassdeck_package::{Content, Entry, Kind, Board};
 use glassdeck_proto::{Mode, StreamInfo};
 
-use crate::gpu_driver::GpuDriver;
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
 use crate::mp4::{ReadAt, VideoTrack};
 use crate::platform::{self, CanvasBackground, Decoder, ImageBackground, Registrar};
@@ -34,7 +33,6 @@ impl LocalBackground {
     /// `stopped` runs if the background ends by itself, never after `stop`.
     pub fn start(
         path: &Path,
-        driver: GpuDriver,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         upstream: Arc<Upstream>,
@@ -45,8 +43,8 @@ impl LocalBackground {
             Kind::Widget(_) => bail!("{} is a widget, not a background", background.id()),
             Kind::Background(Content::Video { file, .. }) => background.entry(file).context("the background's video is missing")?,
             Kind::Background(Content::Web { .. }) => bail!("{} is a web page, which only plays streamed from the PC", background.id()),
-            Kind::Background(Content::Canvas(_)) => return CanvasBackground::start(path, driver, registrar, mailbox, upstream, stopped).map(Self::Canvas),
-            Kind::Background(Content::Image { .. }) => return ImageBackground::start(path, driver, registrar, mailbox, stopped).map(Self::Image),
+            Kind::Background(Content::Canvas(_)) => return CanvasBackground::start(path, registrar, mailbox, upstream, stopped).map(Self::Canvas),
+            Kind::Background(Content::Image { .. }) => return ImageBackground::start(path, registrar, mailbox, stopped).map(Self::Image),
         };
         let stop = Arc::new(AtomicBool::new(false));
         let asked = Arc::clone(&stop);

@@ -5,17 +5,12 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use glassdeck_gpu::gpu::{Gpu, Target};
 use glassdeck_gpu::widgets::murrine_display::MurrineDisplay;
 use glassdeck_gpu::widgets::plan::Scene;
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
-use glassdeck_gpu::widgets::ShapePainter;
 use glassdeck_proto::compositor::BufferLayout;
 use glassdeck_widget::Drawn;
-use glow::HasContext;
-
-use crate::gpu_driver::GpuDriver;
 
 /// How often the time the GPU spends on widgets is logged.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
@@ -44,77 +39,23 @@ struct GpuTimes {
     since: Option<Instant>,
 }
 
-/// ARM's driver
-struct GlDisplay {
-    gpu: Gpu,
-    targets: [Target; 2],
-    shapes: ShapePainter,
-}
-
-impl GlDisplay {
-    fn open([first, second]: &[(OwnedFd, BufferLayout); 2]) -> Result<Self> {
-        let gpu = Gpu::open().context("opening the GPU for widgets")?;
-        let import = |(dma_buf, layout): &(OwnedFd, BufferLayout)| gpu.import(dma_buf.try_clone()?, *layout);
-        let targets = [import(first)?, import(second)?];
-        let shapes = ShapePainter::new(&gpu.gl)?;
-        Ok(Self { gpu, targets, shapes })
-    }
-
-    fn redraw(&mut self, index: usize, scenes: &[Scene], parts: &[Rect], unused: &[u64], at: Rect, turned: bool) -> Result<()> {
-        let gl = &self.gpu.gl;
-        self.shapes.forget(gl, unused);
-        self.shapes.redraw(gl, scenes, parts, Some(self.targets[index].framebuffer), at, turned)
-    }
-
-    /// For what's been drawn so far. Without one, or if it isn't wanted, waits for the GPU instead.
-    fn done(&self, fenced: bool) -> Result<Done> {
-        let fence = if fenced { self.gpu.fence()? } else { None };
-        Ok(match fence {
-            Some(fence) => Done::After(fence),
-            None => {
-                // SAFETY: the context is current.
-                unsafe { self.gpu.gl.finish() };
-                Done::Now
-            }
-        })
-    }
-}
-
-enum Driver {
-    Gl(GlDisplay),
-    Murrine(&'static mut MurrineDisplay),
-}
-
 pub struct WidgetPainter {
     /// `None` only while it draws, or after it failed
-    driver: Option<Driver>,
+    murrine: Option<&'static mut MurrineDisplay>,
     screen: Screen,
     /// The receiver's CPU time when the GPU times were last reported, to report its share of a core
     cpu_at_report: Option<Duration>,
-    /// Where the widget area is in a key layer buffer
-    rect: Rect,
     turned: bool,
     times: GpuTimes,
 }
 
 impl WidgetPainter {
-    /// Draws into the two key layer `buffers` at `rect` with `driver`; `turned`: the panel is mounted
+    /// Draws into the two key layer `buffers` at `rect` with Murrine; `turned`: the panel is mounted
     /// upside down, so the widgets are drawn turned a half turn (`rect` is already where that puts them).
-    pub fn new(buffers: [(OwnedFd, BufferLayout); 2], rect: Rect, turned: bool, driver: GpuDriver) -> Result<Self> {
-        let driver = match driver {
-            GpuDriver::Murrine => Driver::Murrine(MurrineDisplay::open(buffers.each_ref().map(|(dma_buf, layout)| (dma_buf.as_fd(), *layout)), rect)?),
-            GpuDriver::Arms => Driver::Gl(GlDisplay::open(&buffers)?),
-        };
+    pub fn new(buffers: [(OwnedFd, BufferLayout); 2], rect: Rect, turned: bool) -> Result<Self> {
+        let murrine = MurrineDisplay::open(buffers.each_ref().map(|(dma_buf, layout)| (dma_buf.as_fd(), *layout)), rect)?;
         let screen = Screen::new((rect.w, rect.h));
-        Ok(Self { driver: Some(driver), screen, cpu_at_report: None, rect, turned, times: GpuTimes::default() })
-    }
-
-    pub fn driver(&self) -> &'static str {
-        match &self.driver {
-            Some(Driver::Gl(_)) => "ARM's driver",
-            Some(Driver::Murrine(_)) => "Murrine",
-            None => "no driver, as it failed",
-        }
+        Ok(Self { murrine: Some(murrine), screen, cpu_at_report: None, turned, times: GpuTimes::default() })
     }
 
     /// Puts a widget's new look on `layer`, `at` a place in the widget area.
@@ -137,28 +78,17 @@ impl WidgetPainter {
             return Ok(Done::Now);
         }
         let unused = self.screen.take_unused();
-        let (done, drawn) = match self.driver.take().context("drawing the widgets failed before")? {
-            Driver::Murrine(murrine) => {
-                let (murrine, done) = redraw_murrine(murrine, index, &self.screen.scenes(), &stale, &unused, self.turned, fenced).context("Murrine drawing the widgets")?;
-                self.driver = Some(Driver::Murrine(murrine));
-                (done, started.elapsed())
-            }
-            Driver::Gl(mut gl) => {
-                gl.redraw(index, &self.screen.scenes(), &stale, &unused, self.rect, self.turned)?;
-                let drawn = started.elapsed();
-                let done = gl.done(fenced)?;
-                self.driver = Some(Driver::Gl(gl));
-                (done, drawn)
-            }
-        };
+        let murrine = self.murrine.take().context("drawing the widgets failed before")?;
+        let (murrine, done) = redraw_murrine(murrine, index, &self.screen.scenes(), &stale, &unused, self.turned, fenced).context("Murrine drawing the widgets")?;
+        self.murrine = Some(murrine);
+        let drawn = started.elapsed();
         self.record(started.elapsed(), drawn, thread_cpu_time().saturating_sub(cpu_started));
         Ok(done)
     }
 
     /// Waits for what Murrine last drew, if it hasn't been checked, and checks that it worked.
     pub fn check(&mut self) -> Result<()> {
-        let unchecked = |driver: &mut Driver| matches!(driver, Driver::Murrine(murrine) if murrine.is_unchecked());
-        let Some(Driver::Murrine(murrine)) = self.driver.take_if(unchecked) else {
+        let Some(murrine) = self.murrine.take_if(|murrine| murrine.is_unchecked()) else {
             return Ok(());
         };
         let started = Instant::now();
@@ -166,13 +96,12 @@ impl WidgetPainter {
         let took = started.elapsed();
         self.times.checking += took;
         self.times.worst_check = self.times.worst_check.max(took);
-        self.driver = Some(Driver::Murrine(finished));
+        self.murrine = Some(finished);
         Ok(())
     }
 
     fn record(&mut self, took: Duration, drawing: Duration, cpu: Duration) {
         let now = Instant::now();
-        let driver = self.driver();
         let times = &mut self.times;
         let since = *times.since.get_or_insert(now);
         times.frames += 1;
@@ -190,8 +119,7 @@ impl WidgetPainter {
             };
             self.cpu_at_report = cpu;
             println!(
-                "widgets on the GPU with {}: {:.1} frames/s, {:.2} ms each ({:.2} ms of it drawing, {:.2} ms running), worst {:.2} ms; receiver {share} of a core; GPU {}",
-                driver,
+                "widgets on the GPU with Murrine: {:.1} frames/s, {:.2} ms each ({:.2} ms of it drawing, {:.2} ms running), worst {:.2} ms; receiver {share} of a core; GPU {}",
                 n / window.as_secs_f64(),
                 times.total.as_secs_f64() * 1000.0 / n,
                 times.drawing.as_secs_f64() * 1000.0 / n,
@@ -199,25 +127,11 @@ impl WidgetPainter {
                 times.worst.as_secs_f64() * 1000.0,
                 gpu_clock()
             );
-            match &mut self.driver {
-                Some(Driver::Gl(gl)) => {
-                    let c = gl.shapes.take_counts();
-                    println!(
-                        "widgets on the GPU, per frame: {:.1} batches ({:.2} ms), {:.1} uploads, {:.1} groups ({:.2} ms)",
-                        f64::from(c.batches) / n,
-                        c.batch_time.as_secs_f64() * 1000.0 / n,
-                        f64::from(c.uploads) / n,
-                        f64::from(c.groups) / n,
-                        c.group_time.as_secs_f64() * 1000.0 / n
-                    );
-                }
-                Some(Driver::Murrine(_)) => println!(
-                    "widgets on the GPU, per frame: {:.2} ms checking it worked, worst {:.2} ms",
-                    times.checking.as_secs_f64() * 1000.0 / n,
-                    times.worst_check.as_secs_f64() * 1000.0
-                ),
-                None => {}
-            }
+            println!(
+                "widgets on the GPU, per frame: {:.2} ms checking it worked, worst {:.2} ms",
+                times.checking.as_secs_f64() * 1000.0 / n,
+                times.worst_check.as_secs_f64() * 1000.0
+            );
             *times = GpuTimes { since: Some(now), ..GpuTimes::default() };
         }
     }

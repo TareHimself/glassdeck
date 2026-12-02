@@ -17,12 +17,10 @@ use glassdeck_package::Board;
 use glassdeck_proto::Kind;
 
 use crate::blocked::BlockedPackages;
-use crate::gpu_driver::GpuDriver;
 use crate::local::LocalBackground;
 use crate::mailbox::{FeedId, Mailboxes};
 use crate::platform::{FallbackCanvas, Registrar};
 use crate::screen::{BackgroundName, Effect, Event, Screen, Selection, step};
-use crate::switching::ScreenNews;
 use crate::upstream::Upstream;
 
 /// The keyboard's own record of the chosen background, in its state folder
@@ -90,8 +88,6 @@ pub struct Director {
     /// Where the keyboard keeps its own state: the chosen background, here
     state: PathBuf,
     blocked: Arc<BlockedPackages>,
-    /// What draws every canvas and image, the built-in canvas too
-    gpu_driver: GpuDriver,
     registrar: Registrar,
     mailboxes: Arc<Mailboxes>,
     upstream: Arc<Upstream>,
@@ -99,16 +95,15 @@ pub struct Director {
 }
 
 impl Director {
-    /// `on_screen` hears each feed's first picture, and when it took over the screen.
+    /// `on_screen` hears each feed whose first picture has gone up, replacing what was there.
     pub fn start(
         packages: PathBuf,
         state: PathBuf,
         blocked: Arc<BlockedPackages>,
-        gpu_driver: GpuDriver,
         registrar: Registrar,
         mailboxes: Arc<Mailboxes>,
         upstream: Arc<Upstream>,
-        on_screen: Receiver<ScreenNews>,
+        on_screen: Receiver<FeedId>,
     ) -> Result<SharedDirector> {
         fs::create_dir_all(&packages).with_context(|| format!("creating the packages folder {}", packages.display()))?;
         fs::create_dir_all(&state).with_context(|| format!("creating the state folder {}", state.display()))?;
@@ -127,7 +122,6 @@ impl Director {
             packages,
             state,
             blocked,
-            gpu_driver,
             registrar,
             mailboxes,
             upstream,
@@ -145,8 +139,8 @@ impl Director {
         })?;
         let watched = Arc::clone(&director);
         thread::Builder::new().name("screen watch".into()).spawn(move || {
-            for news in on_screen {
-                lock(&watched).on_screen(news);
+            for feed in on_screen {
+                lock(&watched).on_screen(feed);
             }
         })?;
         Ok(director)
@@ -237,16 +231,8 @@ impl Director {
 
     /// A feed's first picture went up, or it took over the screen. If it's the one coming, it's what's
     /// shown now; any other is a stream's, which replaces whatever was shown.
-    fn on_screen(&mut self, news: ScreenNews) {
-        let feed = match news {
-            ScreenNews::FirstPicture(feed) => {
-                if let Some(incoming) = self.incoming.as_ref().filter(|incoming| incoming.feed == feed) {
-                    println!("First picture: {}, {} ms after it started", incoming.describe(), incoming.started.elapsed().as_millis());
-                }
-                return;
-            }
-            ScreenNews::Owner(feed) => feed,
-        };
+    /// `feed`'s first picture is up in place of what was there, which can stop now.
+    fn on_screen(&mut self, feed: FeedId) {
         if self.shown.as_ref().is_some_and(|shown| shown.feed == feed) {
             return;
         }
@@ -327,7 +313,7 @@ impl Director {
         let feed = mailbox.feed();
         let report = self.report_for(feed);
         self.mailboxes.expect(feed);
-        let background = LocalBackground::start(&path, self.gpu_driver, self.registrar.clone(), mailbox, Arc::clone(&self.upstream), report)?;
+        let background = LocalBackground::start(&path, self.registrar.clone(), mailbox, Arc::clone(&self.upstream), report)?;
         if let Some(payload) = &self.background_data
             && let Err(e) = background.deliver(payload)
         {
@@ -357,7 +343,7 @@ impl Director {
         let feed = mailbox.feed();
         let report = self.report_for(feed);
         self.mailboxes.expect(feed);
-        match FallbackCanvas::start(self.gpu_driver, self.registrar.clone(), mailbox, report) {
+        match FallbackCanvas::start(self.registrar.clone(), mailbox, report) {
             Ok(canvas) => self.incoming = Some(Playing { feed, started: Instant::now(), source: Source::BuiltIn(canvas) }),
             Err(e) => {
                 eprintln!("error: showing the built-in canvas: {e:#}");

@@ -10,6 +10,7 @@ use anyhow::{Context, Result, anyhow, ensure};
 use glassdeck_proto::compositor::BufferLayout;
 use glow::HasContext;
 use khronos_egl as egl;
+use murrine::framebuffer::{AFBC_MODIFIER, AfbcLayout};
 
 const DISPLAY_DRIVER: &str = "rockchip";
 /// What a scanout buffer holds: opaque for a background, with alpha for a layer over it.
@@ -159,6 +160,13 @@ impl drm::buffer::PlanarBuffer for Wrapped {
     }
 }
 
+/// A scanout buffer in Murrine's compressed layout (`AFBC_MODIFIER`), the only RGB layout the video
+/// layer takes. GL can't draw into it or read it.
+pub struct Compressed {
+    pub dma_buf: OwnedFd,
+    pub layout: BufferLayout,
+}
+
 /// A scanout buffer the GPU draws into.
 pub struct Target {
     pub dma_buf: OwnedFd,
@@ -226,6 +234,26 @@ impl Gpu {
         let bo = unsafe { (self.gbm.bo_create)(self.device, width, height, format.fourcc(), GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING) };
         ensure!(!bo.is_null(), "allocating a {width}x{height} scanout buffer");
         self.wrap(bo, width, height)
+    }
+
+    /// A scanout buffer for a compressed `width` x `height` picture. ARM's libgbm won't allocate one in
+    /// that layout, so it's a linear buffer with enough rows for it.
+    pub fn compressed(&self, width: u32, height: u32) -> Result<Compressed> {
+        let size = AfbcLayout::new(width, height)?.size();
+        let row = width.checked_mul(4).context("the picture is too wide")?;
+        let rows = size.div_ceil(row);
+        let fourcc = BufferFormat::Xrgb8888.fourcc();
+        // SAFETY: `device` is live; GBM returns null on failure, checked below.
+        let bo = unsafe { (self.gbm.bo_create)(self.device, width, rows, fourcc, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING) };
+        ensure!(!bo.is_null(), "allocating a scanout buffer for a compressed {width}x{height} picture");
+        // SAFETY: `bo` is live; it stays allocated for the life of the process, as the buffer on screen.
+        let (fd, stride, offset) = unsafe { ((self.gbm.bo_get_fd)(bo), (self.gbm.bo_get_stride)(bo), (self.gbm.bo_get_offset)(bo, 0)) };
+        ensure!(fd >= 0, "exporting the scanout buffer");
+        // SAFETY: gbm_bo_get_fd hands us a new descriptor.
+        let dma_buf = unsafe { OwnedFd::from_raw_fd(fd) };
+        let room = u64::from(stride) * u64::from(rows);
+        ensure!(offset == 0 && room >= u64::from(size), "libgbm gave {room} bytes at {offset} for a {size}-byte compressed picture");
+        Ok(Compressed { dma_buf, layout: BufferLayout { width, height, fourcc, stride: row, offset, modifier: AFBC_MODIFIER } })
     }
 
     /// A scanout buffer in one of `modifiers`' layouts, which the allocator picks.
