@@ -61,7 +61,7 @@ use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Rect, Variant};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::usage::KeysByUsage;
 use glassdeck_scanner_proto::flux::FluxKeyState;
-use key_presses::KeyChange;
+use key_presses::{KeyChange, ReportStats};
 use indicator::{Busy, Indicator, UploadProgress};
 use mailbox::{Mailbox, Mailboxes, ShownFrame, Taken, Timing};
 use overlay::{Labels, Overlay};
@@ -180,8 +180,7 @@ fn run() -> Result<()> {
             shift: None,
             down: BTreeSet::new(),
             effects_failed: false,
-            reports: 0,
-            changed: 0,
+            reports: ReportStats::default(),
             counted_since: Instant::now(),
         };
         platform::follow_scanner(uart, keys.into_report())?;
@@ -238,9 +237,8 @@ struct KeyFollower {
     down: BTreeSet<usize>,
     /// Said once, so a stopped effect renderer doesn't fill the log
     effects_failed: bool,
-    /// Reports, and keys that changed, since `counted_since`: how often the key scanner reports
-    reports: u32,
-    changed: u32,
+    /// How the key scanner has reported since `counted_since`
+    reports: ReportStats,
     counted_since: Instant,
 }
 
@@ -262,7 +260,7 @@ impl KeyFollower {
         let now = key_presses::keys_down(state, &self.keys);
         let changed = key_presses::changes(&self.down, &now);
         self.down = now;
-        self.count(changed.len());
+        self.count(state.sequence, changed.len());
         let Some(effects) = &self.effects else { return };
         for KeyChange { key, down } in changed {
             if down {
@@ -279,18 +277,18 @@ impl KeyFollower {
 }
 
 impl KeyFollower {
-    /// Every `EFFECT_REPORT_EVERY` that keys changed, says how many reports the key scanner sent.
-    fn count(&mut self, changed: usize) {
-        self.reports += 1;
-        self.changed += changed as u32;
-        let elapsed = self.counted_since.elapsed();
-        if elapsed < EFFECT_REPORT_EVERY {
+    /// Every `EFFECT_REPORT_EVERY` that keys changed, says how the key scanner reported.
+    fn count(&mut self, sequence: u32, changed: usize) {
+        self.reports.record(Instant::now(), sequence, changed);
+        if self.counted_since.elapsed() < EFFECT_REPORT_EVERY {
             return;
         }
-        if self.changed > 0 {
-            println!("key scanner: {} reports in {:.1} s, {:.1} ms apart on average", self.reports, elapsed.as_secs_f64(), elapsed.as_secs_f64() * 1000.0 / f64::from(self.reports));
+        let changed = self.reports.any_changes();
+        let summary = self.reports.take_summary();
+        if changed {
+            println!("{summary}");
         }
-        (self.reports, self.changed, self.counted_since) = (0, 0, Instant::now());
+        self.counted_since = Instant::now();
     }
 }
 

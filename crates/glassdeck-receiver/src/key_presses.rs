@@ -2,6 +2,7 @@
 //! was typed.
 
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use glassdeck_layout::usage::{KeysByUsage, Usage};
 use glassdeck_scanner_proto::flux::FluxKeyState;
@@ -25,6 +26,61 @@ pub fn changes(before: &BTreeSet<usize>, now: &BTreeSet<usize>) -> Vec<KeyChange
     let up = before.difference(now).map(|&key| KeyChange { key, down: false });
     let down = now.difference(before).map(|&key| KeyChange { key, down: true });
     up.chain(down).collect()
+}
+
+/// How the key scanner reports, for the log: how often, how many keys change in each report, and
+/// whether its own report numbers skip. Never which keys.
+#[derive(Default)]
+pub struct ReportStats {
+    reports: u32,
+    /// Reports that changed no key, one, two, and more
+    changes: [u32; 4],
+    since_last: Option<Instant>,
+    gaps: u32,
+    gap_total: Duration,
+    gap_shortest: Option<Duration>,
+    gap_longest: Duration,
+    last_sequence: Option<u32>,
+    sequence_steps: u64,
+}
+
+impl ReportStats {
+    pub fn record(&mut self, at: Instant, sequence: u32, changed: usize) {
+        self.reports += 1;
+        self.changes[changed.min(3)] += 1;
+        if let Some(before) = self.since_last.replace(at) {
+            let gap = at.saturating_duration_since(before);
+            self.gaps += 1;
+            self.gap_total += gap;
+            self.gap_shortest = Some(self.gap_shortest.map_or(gap, |shortest| shortest.min(gap)));
+            self.gap_longest = self.gap_longest.max(gap);
+        }
+        if let Some(before) = self.last_sequence.replace(sequence) {
+            self.sequence_steps += u64::from(sequence.wrapping_sub(before));
+        }
+    }
+
+    /// Whether any report changed a key.
+    pub fn any_changes(&self) -> bool {
+        self.changes[1..].iter().any(|&n| n > 0)
+    }
+
+    /// A line for the log; starts over, keeping only when the last report came.
+    pub fn take_summary(&mut self) -> String {
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        let average = if self.gaps == 0 { Duration::ZERO } else { self.gap_total / self.gaps };
+        let steps = if self.gaps == 0 { 0.0 } else { self.sequence_steps as f64 / f64::from(self.gaps) };
+        let [none, one, two, more] = self.changes;
+        let line = format!(
+            "key scanner: {} reports, {:.1} ms apart on average ({:.1} at least, {:.1} at most); keys changed per report: none {none}, one {one}, two {two}, more {more}; its report numbers step {steps:.2} on average",
+            self.reports,
+            ms(average),
+            ms(self.gap_shortest.unwrap_or_default()),
+            ms(self.gap_longest),
+        );
+        *self = Self { since_last: self.since_last, last_sequence: self.last_sequence, ..Self::default() };
+        line
+    }
 }
 
 #[cfg(test)]
@@ -53,6 +109,23 @@ mod tests {
             assert!(labels.contains(&label.to_owned()), "{labels:?}");
         }
         assert!(keys_down(&state(&[0x01], 0), &keys).is_empty(), "too many keys at once is a usage too, but no key's");
+    }
+
+    #[test]
+    fn reports_are_counted_without_their_keys() {
+        let start = Instant::now();
+        let mut stats = ReportStats::default();
+        stats.record(start, 10, 0);
+        assert!(!stats.any_changes());
+        stats.record(start + Duration::from_millis(8), 11, 1);
+        stats.record(start + Duration::from_millis(40), 14, 3);
+        assert!(stats.any_changes());
+        assert_eq!(
+            stats.take_summary(),
+            "key scanner: 3 reports, 20.0 ms apart on average (8.0 at least, 32.0 at most); keys changed per report: none 1, one 1, two 0, more 1; its report numbers step 2.00 on average"
+        );
+        stats.record(start + Duration::from_millis(50), 15, 2);
+        assert!(stats.take_summary().starts_with("key scanner: 1 reports, 10.0 ms apart"), "the gap from the last report is kept");
     }
 
     #[test]
