@@ -167,6 +167,7 @@ pub fn draw_image(gpu: &Gpu, picture: &Picture, target: &Target, turned: bool, d
     } else {
         program.draw(&gpu.gl, target.framebuffer, size);
     }
+    program.delete(&gpu.gl);
     Ok(())
 }
 

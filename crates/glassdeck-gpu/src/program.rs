@@ -63,15 +63,15 @@ pub fn input_words(canvas: &Canvas, values: &Values) -> Result<Vec<u32>> {
 
 /// One linked shader, a pass's or the canvas's.
 struct Stage {
-    program: glow::Program,
+    shader: FullScreen,
     /// Active uniforms by their Slang names (`frame.time`), without the `_0` Slang adds to each part.
     uniforms: HashMap<String, glow::UniformLocation>,
 }
 
 impl Stage {
     fn new(gl: &glow::Context, fragment: &str) -> Result<Self> {
-        let program = compile(gl, fragment)?;
-        Ok(Self { program, uniforms: active_uniforms(gl, program) })
+        let shader = FullScreen::new(gl, fragment)?;
+        Ok(Self { uniforms: active_uniforms(gl, shader.program), shader })
     }
 }
 
@@ -129,6 +129,18 @@ impl Surface {
     fn drawing(&self) -> usize {
         (self.shown + 1) % self.textures.len()
     }
+
+    fn delete(&self, gl: &glow::Context) {
+        // SAFETY: the context is current, and these are this surface's own.
+        unsafe {
+            for &framebuffer in &self.framebuffers {
+                gl.delete_framebuffer(framebuffer);
+            }
+            for &texture in &self.textures {
+                gl.delete_texture(texture);
+            }
+        }
+    }
 }
 
 /// A canvas's GL shaders and surfaces. Its script, clock and inputs are in `CanvasState`.
@@ -175,6 +187,16 @@ impl GlCanvas {
         self.uploaded = true;
         Ok(())
     }
+
+    /// Frees its shaders and surfaces, on a context that goes on to draw other things.
+    pub fn delete(self, gl: &glow::Context) {
+        for stage in self.passes.iter().map(|(stage, _)| stage).chain([&self.screen]) {
+            stage.shader.delete(gl);
+        }
+        for surface in &self.surfaces {
+            surface.delete(gl);
+        }
+    }
 }
 
 /// A canvas drawn with GL.
@@ -195,6 +217,11 @@ impl CanvasProgram {
         let Some(step) = self.state.step(seconds)? else { return Ok(None) };
         self.gl.draw(gl, framebuffer, size, &step, self.state.inputs())?;
         Ok(Some(started.elapsed()))
+    }
+
+    /// Frees its GL objects, on a context that goes on to draw other things.
+    pub fn delete(self, gl: &glow::Context) {
+        self.gl.delete(gl);
     }
 }
 
@@ -218,7 +245,7 @@ impl GlCanvas {
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
             gl.viewport(0, 0, w as i32, h as i32);
-            gl.use_program(Some(stage.program));
+            stage.shader.bind(gl);
             let uniform = |name: &str| stage.uniforms.get(name);
             gl.uniform_1_f32(uniform("frame.time"), clock.seconds);
             gl.uniform_1_f32(uniform("frame.delta"), clock.delta);
@@ -250,34 +277,87 @@ impl GlCanvas {
     }
 }
 
-/// Links the full-screen triangle with `fragment`, and binds the empty vertex array it draws from.
-pub(crate) fn compile(gl: &glow::Context, fragment: &str) -> Result<glow::Program> {
-    // SAFETY: the context is current; compile and link results are checked.
+/// The full-screen triangle linked with a fragment shader, and the empty vertex array it draws from.
+pub(crate) struct FullScreen {
+    pub(crate) program: glow::Program,
+    vertex_array: glow::VertexArray,
+}
+
+impl FullScreen {
+    /// Leaves nothing behind if `fragment` doesn't compile or link.
+    pub(crate) fn new(gl: &glow::Context, fragment: &str) -> Result<Self> {
+        // SAFETY: the context is current; whatever is made is freed if a later step fails.
+        unsafe {
+            let program = gl.create_program().map_err(|e| anyhow!("creating a program: {e}"))?;
+            let made = link(gl, program, fragment).and_then(|()| gl.create_vertex_array().map_err(|e| anyhow!("creating a vertex array: {e}")));
+            match made {
+                Ok(vertex_array) => Ok(Self { program, vertex_array }),
+                Err(e) => {
+                    gl.delete_program(program);
+                    Err(e)
+                }
+            }
+        }
+    }
+
+    /// Uses the program and its vertex array for the draws that follow.
+    pub(crate) fn bind(&self, gl: &glow::Context) {
+        // SAFETY: the context is current, and both are this context's.
+        unsafe {
+            gl.use_program(Some(self.program));
+            gl.bind_vertex_array(Some(self.vertex_array));
+        }
+    }
+
+    pub(crate) fn delete(&self, gl: &glow::Context) {
+        // SAFETY: the context is current, and both are this context's.
+        unsafe {
+            gl.delete_vertex_array(self.vertex_array);
+            gl.delete_program(self.program);
+        }
+    }
+}
+
+/// Compiles the full-screen triangle and `fragment` into `program` and links it. The shaders are freed
+/// either way: a linked program keeps what it needs of them.
+///
+/// # Safety
+/// The context is current, and `program` is its own.
+unsafe fn link(gl: &glow::Context, program: glow::Program, fragment: &str) -> Result<()> {
+    let mut attached = Vec::new();
+    let mut linked = Ok(());
+    // SAFETY: as the caller promised; every shader made here is deleted below.
     unsafe {
-        let program = gl.create_program().map_err(|e| anyhow!("creating a program: {e}"))?;
-        let mut shaders = Vec::new();
         for (kind, source) in [(glow::VERTEX_SHADER, VERTEX), (glow::FRAGMENT_SHADER, fragment)] {
-            let shader = gl.create_shader(kind).map_err(|e| anyhow!("creating a shader: {e}"))?;
+            let shader = match gl.create_shader(kind) {
+                Ok(shader) => shader,
+                Err(e) => {
+                    linked = Err(anyhow!("creating a shader: {e}"));
+                    break;
+                }
+            };
             gl.shader_source(shader, source);
             gl.compile_shader(shader);
             if !gl.get_shader_compile_status(shader) {
-                bail!("compiling a shader: {}", gl.get_shader_info_log(shader));
+                linked = Err(anyhow!("compiling a shader: {}", gl.get_shader_info_log(shader)));
+                gl.delete_shader(shader);
+                break;
             }
             gl.attach_shader(program, shader);
-            shaders.push(shader);
+            attached.push(shader);
         }
-        gl.link_program(program);
-        if !gl.get_program_link_status(program) {
-            bail!("linking a shader: {}", gl.get_program_info_log(program));
+        if linked.is_ok() {
+            gl.link_program(program);
+            if !gl.get_program_link_status(program) {
+                linked = Err(anyhow!("linking a shader: {}", gl.get_program_info_log(program)));
+            }
         }
-        for shader in shaders {
+        for shader in attached {
             gl.detach_shader(program, shader);
             gl.delete_shader(shader);
         }
-        let vertex_array = gl.create_vertex_array().map_err(|e| anyhow!("creating a vertex array: {e}"))?;
-        gl.bind_vertex_array(Some(vertex_array));
-        Ok(program)
     }
+    linked
 }
 
 /// The member Slang's std140 wrapper structs keep an array in, numbered by the array's size.

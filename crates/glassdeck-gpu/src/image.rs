@@ -5,7 +5,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use glassdeck_package::{Content, Kind, Board};
 use glow::HasContext;
 
-use crate::program::compile;
+use crate::program::FullScreen;
 
 /// Fragment row 0 is the first row of the buffer, which the keyboard scans out at the top, and the
 /// texture's row 0 is the picture's top row; so the picture is sampled as it is, unflipped.
@@ -89,13 +89,13 @@ mod picture_tests {
 }
 
 pub struct ImageProgram {
-    program: glow::Program,
+    shader: FullScreen,
     texture: glow::Texture,
 }
 
 impl ImageProgram {
     pub fn new(gl: &glow::Context, picture: &Picture) -> Result<Self> {
-        let program = compile(gl, FRAGMENT)?;
+        let shader = FullScreen::new(gl, FRAGMENT)?;
         // SAFETY: the context is current; the pixels are `width` x `height` RGB, rows packed.
         let texture = unsafe {
             let texture = gl.create_texture().map_err(|e| anyhow!("creating a texture: {e}"))?;
@@ -122,7 +122,7 @@ impl ImageProgram {
             }
             texture
         };
-        Ok(Self { program, texture })
+        Ok(Self { shader, texture })
     }
 
     /// The picture, stretched over `size` (it's made at the panel's size, so normally one texel a pixel).
@@ -131,14 +131,21 @@ impl ImageProgram {
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
             gl.viewport(0, 0, size.0 as i32, size.1 as i32);
-            gl.use_program(Some(self.program));
+            self.shader.bind(gl);
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.texture));
-            gl.uniform_1_i32(gl.get_uniform_location(self.program, "picture").as_ref(), 0);
-            gl.uniform_2_f32(gl.get_uniform_location(self.program, "size").as_ref(), size.0 as f32, size.1 as f32);
+            gl.uniform_1_i32(gl.get_uniform_location(self.shader.program, "picture").as_ref(), 0);
+            gl.uniform_2_f32(gl.get_uniform_location(self.shader.program, "size").as_ref(), size.0 as f32, size.1 as f32);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.finish();
         }
+    }
+
+    /// Frees its GL objects, on a context that goes on to draw other things.
+    pub fn delete(self, gl: &glow::Context) {
+        self.shader.delete(gl);
+        // SAFETY: the context is current, and the texture is this program's own.
+        unsafe { gl.delete_texture(self.texture) };
     }
 }
 

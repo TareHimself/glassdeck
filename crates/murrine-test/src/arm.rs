@@ -138,6 +138,7 @@ fn draw(gl: &glow::Context, folder: &Path, name: &str) -> Result<Vec<u8>> {
         ensure!(inputs == frame.inputs, "frame {}'s inputs aren't the same bits", frame.index);
         pictures.extend(read_rgb(gl, framebuffer, size)?);
     }
+    program.delete(gl);
     Ok(pictures)
 }
 

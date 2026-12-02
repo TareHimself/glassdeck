@@ -36,12 +36,74 @@ pub fn fragment_to_essl(glsl: &str) -> Result<String> {
         body.push('\n');
     }
     let body = unblock_globals(&array_constructors(&lower_half(&body)))?;
-    for unsupported in ["buffer ", "gl_VertexIndex", "layout(binding"] {
-        if body.contains(unsupported) {
-            bail!("the shader uses {unsupported:?}, which GLSL ES 3.00 can't express");
-        }
+    if let Some(unsupported) = unsupported(&tokens(&body)) {
+        bail!("the shader uses {unsupported}, which GLSL ES 3.00 can't express");
     }
     Ok(format!("{HEADER}{body}"))
+}
+
+/// GLSL in the pieces the rewrites look at. Whitespace and punctuation come a character at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Token<'a> {
+    /// An identifier or keyword
+    Name(&'a str),
+    Number(&'a str),
+    Comment(&'a str),
+    Other(&'a str),
+}
+
+impl<'a> Token<'a> {
+    fn text(self) -> &'a str {
+        match self {
+            Token::Name(text) | Token::Number(text) | Token::Comment(text) | Token::Other(text) => text,
+        }
+    }
+}
+
+fn tokens(source: &str) -> Vec<Token<'_>> {
+    let bytes = source.as_bytes();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        let rest = &source[i..];
+        let token = if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+            i += rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
+            Token::Name(&source[start..i])
+        } else if bytes[i].is_ascii_digit() {
+            i += rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '.')).unwrap_or(rest.len());
+            Token::Number(&source[start..i])
+        } else if rest.starts_with("//") {
+            i += rest.find('\n').unwrap_or(rest.len());
+            Token::Comment(&source[start..i])
+        } else if rest.starts_with("/*") {
+            i += rest.find("*/").map_or(rest.len(), |end| end + 2);
+            Token::Comment(&source[start..i])
+        } else {
+            i += rest.chars().next().map_or(1, char::len_utf8);
+            Token::Other(&source[start..i])
+        };
+        tokens.push(token);
+    }
+    tokens
+}
+
+/// The tokens after `at` that aren't whitespace or comments.
+fn meaningful<'a>(tokens: &'a [Token<'a>], at: usize) -> impl Iterator<Item = Token<'a>> + 'a {
+    tokens[at..].iter().copied().filter(|token| !matches!(token, Token::Comment(_)) && !token.text().trim().is_empty())
+}
+
+/// The first thing the shader uses that GLSL ES 3.00 has no way to say, if any.
+fn unsupported(tokens: &[Token]) -> Option<&'static str> {
+    tokens.iter().enumerate().find_map(|(at, token)| match token {
+        Token::Name("buffer") => Some("a storage buffer"),
+        Token::Name("gl_VertexIndex") => Some("gl_VertexIndex"),
+        Token::Name("layout") => {
+            let mut next = meaningful(tokens, at + 1);
+            (next.next() == Some(Token::Other("(")) && next.next() == Some(Token::Name("binding"))).then_some("a binding")
+        }
+        _ => None,
+    })
 }
 
 const UNIFORM_BLOCK: &str = "layout(std140) uniform ";
@@ -69,11 +131,26 @@ fn unblock_globals(source: &str) -> Result<String> {
         .filter(|line| !line.is_empty())
         .map(|member| format!("uniform {member}\n"))
         .collect();
-    let rest = format!("{}{members}{}", &source[..start], &source[end + 1..]).replace(&format!("{instance}."), "");
+    let rest = without_instance(&format!("{}{members}{}", &source[..start], &source[end + 1..]), instance);
     if rest.contains(UNIFORM_BLOCK) {
         bail!("the shader declares more than one uniform block");
     }
     Ok(rest)
+}
+
+/// `instance.member` becomes `member`, wherever `instance` is a whole name.
+fn without_instance(source: &str, instance: &str) -> String {
+    let tokens = tokens(source);
+    let mut out = String::with_capacity(source.len());
+    let mut skip_dot = false;
+    for (at, token) in tokens.iter().enumerate() {
+        match token {
+            Token::Name(name) if *name == instance && tokens.get(at + 1) == Some(&Token::Other(".")) => skip_dot = true,
+            Token::Other(".") if std::mem::take(&mut skip_dot) => {}
+            other => out.push_str(other.text()),
+        }
+    }
+    out
 }
 
 /// Slang copies an array (an array input, say) with a C-style `= { a, b };`, which GLSL ES refuses;
@@ -104,36 +181,20 @@ fn is_binding(line: &str) -> bool {
 /// `half` becomes `mediump float`: a qualifier where a type is declared, a plain constructor where
 /// a value is built (GLSL forbids `mediump float(x)`), and `HF` literals lose their suffix.
 fn lower_half(source: &str) -> String {
-    let bytes = source.as_bytes();
+    let tokens = tokens(source);
     let mut out = String::with_capacity(source.len() + source.len() / 8);
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = bytes[i];
-        if c.is_ascii_alphabetic() || c == b'_' {
-            let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                i += 1;
-            }
-            let word = &source[start..i];
-            let constructing = source[i..].trim_start().starts_with('(');
-            match half_type(word) {
-                Some(full) if constructing => out.push_str(full),
+    for (at, token) in tokens.iter().enumerate() {
+        match *token {
+            Token::Name(word) => match half_type(word) {
+                Some(full) if meaningful(&tokens, at + 1).next() == Some(Token::Other("(")) => out.push_str(full),
                 Some(full) => {
                     out.push_str("mediump ");
                     out.push_str(full);
                 }
                 None => out.push_str(word),
-            }
-        } else if c.is_ascii_digit() {
-            let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.') {
-                i += 1;
-            }
-            let number = &source[start..i];
-            out.push_str(number.strip_suffix("HF").or_else(|| number.strip_suffix("hf")).unwrap_or(number));
-        } else {
-            out.push(c as char);
-            i += 1;
+            },
+            Token::Number(number) => out.push_str(number.strip_suffix("HF").or_else(|| number.strip_suffix("hf")).unwrap_or(number)),
+            other => out.push_str(other.text()),
         }
     }
     out
@@ -214,6 +275,23 @@ mod tests {
     S s = { 1 };
 "
         );
+    }
+
+    #[test]
+    fn only_whole_names_count() {
+        let glsl = "#version 450\nlayout(std140) uniform block_GlobalParams_std140_0\n{\n    Frame_0 frame_0;\n}globalParams_0;\n\
+            // no gl_VertexIndex or buffer here, nor layout(binding = 1)\n\
+            void main() { float framebuffer = myglobalParams_0.x + globalParams_0 . frame_0.time_0; }\n";
+        let essl = fragment_to_essl(glsl).unwrap();
+        assert!(essl.contains("float framebuffer = myglobalParams_0.x + globalParams_0 . frame_0.time_0;"), "{essl}");
+        assert!(fragment_to_essl("#version 450\nlayout ( binding = 2 ) uniform sampler2D s;\n").is_err());
+        assert!(fragment_to_essl("#version 450\nvoid main() { int i = gl_VertexIndex; }\n").is_err());
+    }
+
+    #[test]
+    fn comments_keep_their_half_names() {
+        let essl = fragment_to_essl("#version 450\n/* float16_t(x) */ float16_t y = 1.0HF; // f16vec2 v\n").unwrap();
+        assert!(essl.contains("/* float16_t(x) */ mediump float y = 1.0; // f16vec2 v\n"), "{essl}");
     }
 
     #[test]
