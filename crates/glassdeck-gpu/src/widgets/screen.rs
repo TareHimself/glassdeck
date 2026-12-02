@@ -12,7 +12,8 @@ use glassdeck_widget::{Area, Bitmap, Drawn, Shape};
 use super::plan::Scene;
 use super::rect::Rect;
 
-const BUFFERS: usize = 2;
+/// The key layer's, which is double-buffered
+const KEY_LAYER_BUFFERS: usize = 2;
 
 struct Widget {
     at: Rect,
@@ -25,15 +26,21 @@ pub struct Screen {
     size: (u32, u32),
     /// By layer, so from the bottom one to the top. They can overlap.
     widgets: BTreeMap<u32, Widget>,
-    stale: [Vec<Rect>; BUFFERS],
+    /// For each buffer
+    stale: Vec<Vec<Rect>>,
     /// Bitmaps made for pixels that have since been replaced
     unused: Vec<u64>,
 }
 
 impl Screen {
-    /// Both buffers start out stale, as what's in them isn't known.
+    /// Drawn into the key layer's two buffers, which start out stale, as what's in them isn't known.
     pub fn new(size: (u32, u32)) -> Self {
-        Self { size, widgets: BTreeMap::new(), stale: std::array::from_fn(|_| vec![Rect::of_size(size)]), unused: Vec::new() }
+        Self::with_buffers(size, KEY_LAYER_BUFFERS)
+    }
+
+    /// The same, drawn into `buffers` buffers in turn.
+    pub fn with_buffers(size: (u32, u32), buffers: usize) -> Self {
+        Self { size, widgets: BTreeMap::new(), stale: vec![vec![Rect::of_size(size)]; buffers], unused: Vec::new() }
     }
 
     /// Puts a widget's new look on `layer`, in place of what was there.
@@ -179,7 +186,7 @@ mod tests {
             let mut random = Random(seed);
             let mut screen = Screen::new(SIZE);
             let mut buffers = [vec![0xdead_beef; pixels], vec![0x1234_5678; pixels]];
-            let mut drawn = [0u64; BUFFERS];
+            let mut drawn = [0u64; KEY_LAYER_BUFFERS];
             for step in 1..200 {
                 for _ in 0..random.below(4) {
                     let layer = random.below(6);
@@ -213,7 +220,7 @@ mod tests {
     #[test]
     fn only_whats_changed_is_stale() {
         let mut screen = Screen::new(SIZE);
-        for index in 0..BUFFERS {
+        for index in 0..KEY_LAYER_BUFFERS {
             assert_eq!(screen.take_stale(index).unwrap(), [Rect::of_size(SIZE)]);
             assert!(screen.take_stale(index).unwrap().is_empty());
         }
@@ -229,7 +236,8 @@ mod tests {
         screen.remove(1);
         screen.remove(1);
         assert_eq!(screen.take_stale(1).unwrap(), [moved]);
-        assert!(screen.take_stale(BUFFERS).is_err());
+        assert!(screen.take_stale(KEY_LAYER_BUFFERS).is_err());
+        assert_eq!(Screen::with_buffers(SIZE, 3).take_stale(2).unwrap(), [Rect::of_size(SIZE)]);
     }
 
     #[test]

@@ -28,18 +28,17 @@ struct Buffer {
 pub struct MurrineDisplay {
     gpu: &'static Kbase,
     painter: MurrinePainter<'static>,
-    buffers: [Buffer; 2],
+    buffers: Vec<Buffer>,
     /// The last atom of the last redraw, whose events haven't been taken
     running: Option<u8>,
 }
 
 impl MurrineDisplay {
     /// Draws into `buffers`, with the picture `at` a place in both.
-    pub fn open(buffers: [(BorrowedFd, BufferLayout); 2], at: Rect) -> Result<&'static mut Self> {
+    pub fn open<const N: usize>(buffers: [(BorrowedFd, BufferLayout); N], at: Rect) -> Result<&'static mut Self> {
         let gpu: &'static Kbase = Box::leak(Box::new(Kbase::open()?));
         let painter = MurrinePainter::new(gpu)?;
-        let [first, second] = buffers;
-        let buffers = [import(gpu, first, at)?, import(gpu, second, at)?];
+        let buffers = buffers.into_iter().map(|buffer| import(gpu, buffer, at)).collect::<Result<Vec<_>>>()?;
         Ok(Box::leak(Box::new(Self { gpu, painter, buffers, running: None })))
     }
 

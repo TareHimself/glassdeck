@@ -102,7 +102,7 @@ mod linux {
 
     use super::{Cli, Driver, PanelRotation};
     use crate::compositor::{Compositor, Received};
-    use glassdeck_gpu::gpu::{BufferFormat, Gpu};
+    use glassdeck_gpu::gpu::{BufferFormat, DisplayBuffer, Gpu};
     use glassdeck_gpu::image::Picture;
     use glassdeck_gpu::live::{self, Buffers, GpuDriver, LiveCanvas};
     use glassdeck_gpu::key_effects::{Presses, look};
@@ -117,6 +117,10 @@ mod linux {
     const BUFFERS: usize = 3;
     /// The most key effect frames a second
     const EFFECT_FRAME: Duration = Duration::from_micros(16_667);
+    /// Key effects are drawn at this times the panel's size, and the display scales them up.
+    const EFFECT_SCALE: f32 = 0.5;
+    /// One on screen, one waiting for the flip, and one to draw a new press into at once
+    const EFFECT_BUFFERS: usize = 3;
     /// Longer than any key effect frame takes to draw
     const EFFECT_FENCE_WAIT: Duration = Duration::from_secs(1);
     const EFFECT_STATS_EVERY: Duration = Duration::from_secs(10);
@@ -269,11 +273,13 @@ mod linux {
     /// Draws the built-in key effect for every press the receiver sends, on the key effect layer, and
     /// clears the layer once every effect has finished. `turned`: the panel is mounted upside down.
     fn key_effects(gpu: &Gpu, compositor: &Compositor, turned: bool) -> Result<()> {
-        let size = (u32::from(PANEL.0), u32::from(PANEL.1));
-        let buffers = [gpu.plain(size.0, size.1, BufferFormat::Argb8888)?, gpu.plain(size.0, size.1, BufferFormat::Argb8888)?];
+        let scaled = |side: u16| (f32::from(side) * EFFECT_SCALE).round() as u32;
+        let size = (scaled(PANEL.0), scaled(PANEL.1));
+        let buffers = (0..EFFECT_BUFFERS).map(|_| gpu.plain(size.0, size.1, BufferFormat::Argb8888)).collect::<Result<Vec<_>>>()?;
+        let buffers: [DisplayBuffer; EFFECT_BUFFERS] = buffers.try_into().map_err(|_| anyhow::anyhow!("there aren't {EFFECT_BUFFERS} key effect buffers"))?;
         let ids = buffers.iter().map(|buffer| compositor.register(buffer.dma_buf.as_fd(), buffer.layout)).collect::<Result<Vec<_>>>()?;
         let mut murrine = MurrineDisplay::open(buffers.each_ref().map(|buffer| (buffer.dma_buf.as_fd(), buffer.layout)), Rect::of_size(size))?;
-        let mut screen = Screen::new(size);
+        let mut screen = Screen::with_buffers(size, EFFECT_BUFFERS);
         let mut presses = Presses::default();
         let mut free: Vec<usize> = (0..buffers.len()).collect();
         let mut showing = false;
@@ -332,7 +338,7 @@ mod linux {
                 (drawing, handing, stats_since) = (Durations::default(), Durations::default(), now);
             }
             for (layer, press) in presses.iter() {
-                match look(press, now, size) {
+                match look(press, now, size, EFFECT_SCALE) {
                     Some((at, shapes)) => screen.put(layer, at, Drawn::Scene(shapes))?,
                     None => screen.remove(layer),
                 }

@@ -100,10 +100,10 @@ impl Presses {
     }
 }
 
-/// Where `press` draws on a `screen`-sized layer at `now`, and its shapes there. `None` if none of it
-/// is on the screen.
-pub fn look(press: &Press, now: Instant, screen: (u32, u32)) -> Option<(Rect, Vec<Shape>)> {
-    let [x, y, w, h] = press.at.map(f32::from);
+/// Where `press` draws on a `screen`-sized layer at `now`, and its shapes there, on a layer drawn at
+/// `scale` times the panel's size. `None` if none of it is on the screen.
+pub fn look(press: &Press, now: Instant, screen: (u32, u32), scale: f32) -> Option<(Rect, Vec<Shape>)> {
+    let [x, y, w, h] = press.at.map(|side| f32::from(side) * scale);
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
     let reach = w.max(h) * REACH;
     let left = (cx - reach).floor().clamp(0.0, screen.0 as f32);
@@ -122,14 +122,15 @@ pub fn look(press: &Press, now: Instant, screen: (u32, u32)) -> Option<(Rect, Ve
     };
     if glow > 0.0 {
         let fill = Paint::Solid(with_alpha(BLUE, glow));
-        shapes.push(Shape::Rect { area: Area { x: x - left, y: y - top, w, h }, fill: Some(fill), stroke: None, radius: KEY_RADIUS });
+        shapes.push(Shape::Rect { area: Area { x: x - left, y: y - top, w, h }, fill: Some(fill), stroke: None, radius: KEY_RADIUS * scale });
     }
     let spread = fraction(now.saturating_duration_since(press.since), RIPPLE);
     if spread < 1.0 {
         let fade = (1.0 - spread) * (1.0 - spread);
         let from = w.min(h) / 2.0;
-        let r = from + spread * (reach - RING_WIDTH - from);
-        shapes.push(Shape::Arc { cx: cx - left, cy: cy - top, r, from: 0.0, to: 360.0, width: RING_WIDTH, color: with_alpha(BLUE, fade) });
+        let width = RING_WIDTH * scale;
+        let r = from + spread * (reach - width - from);
+        shapes.push(Shape::Arc { cx: cx - left, cy: cy - top, r, from: 0.0, to: 360.0, width, color: with_alpha(BLUE, fade) });
     }
     Some((area, shapes))
 }
@@ -185,25 +186,34 @@ mod tests {
     fn a_press_lights_its_key_and_its_ring_spreads_and_fades() {
         let since = Instant::now();
         let press = Press { key: 1, at: [100, 200, 100, 100], since, stage: Stage::Held };
-        let (area, shapes) = look(&press, since, (1920, 1080)).unwrap();
+        let (area, shapes) = look(&press, since, (1920, 1080), 1.0).unwrap();
         assert_eq!(area, Rect { x: 0, y: 100, w: 300, h: 300 });
         let [Shape::Rect { area: lit, .. }, Shape::Arc { cx, cy, r, color, .. }] = &shapes[..] else { panic!("{shapes:?}") };
         assert_eq!((lit.x, lit.y, lit.w, *cx, *cy, *r, color.a), (100.0, 100.0, 100.0, 150.0, 150.0, 50.0, 255));
 
-        let later = look(&press, since + Duration::from_millis(225), (1920, 1080)).unwrap().1;
+        let later = look(&press, since + Duration::from_millis(225), (1920, 1080), 1.0).unwrap().1;
         let [_, Shape::Arc { r, color, .. }] = &later[..] else { panic!("{later:?}") };
         assert!(*r > 50.0 && color.a < 255 && color.a > 0, "{r} {}", color.a);
-        assert_eq!(look(&press, since + RIPPLE, (1920, 1080)).unwrap().1.len(), 1, "the ring has gone, the light stays while held");
+        assert_eq!(look(&press, since + RIPPLE, (1920, 1080), 1.0).unwrap().1.len(), 1, "the ring has gone, the light stays while held");
 
         let up = Press { stage: Stage::Released { at: since }, ..press };
-        assert!(look(&up, since + RIPPLE, (1920, 1080)).unwrap().1.is_empty(), "both have faded");
+        assert!(look(&up, since + RIPPLE, (1920, 1080), 1.0).unwrap().1.is_empty(), "both have faded");
+    }
+
+    #[test]
+    fn a_half_size_layer_draws_everything_at_half_size() {
+        let press = Press { key: 1, at: [100, 200, 100, 100], since: Instant::now(), stage: Stage::Held };
+        let (area, shapes) = look(&press, press.since, (960, 540), 0.5).unwrap();
+        assert_eq!(area, Rect { x: 0, y: 50, w: 150, h: 150 });
+        let [Shape::Rect { area: lit, radius, .. }, Shape::Arc { r, width, .. }] = &shapes[..] else { panic!("{shapes:?}") };
+        assert_eq!((lit.x, lit.y, lit.w, *radius, *r, *width), (50.0, 50.0, 50.0, KEY_RADIUS / 2.0, 25.0, RING_WIDTH / 2.0));
     }
 
     #[test]
     fn a_ring_near_the_edge_is_cut_to_the_screen() {
         let press = Press { key: 0, at: [0, 980, 100, 100], since: Instant::now(), stage: Stage::Held };
-        let (area, _) = look(&press, press.since, (1920, 1080)).unwrap();
+        let (area, _) = look(&press, press.since, (1920, 1080), 1.0).unwrap();
         assert_eq!(area, Rect { x: 0, y: 880, w: 200, h: 200 });
-        assert!(look(&Press { at: [3000, 3000, 10, 10], ..press }, press.since, (1920, 1080)).is_none());
+        assert!(look(&Press { at: [3000, 3000, 10, 10], ..press }, press.since, (1920, 1080), 1.0).is_none());
     }
 }
