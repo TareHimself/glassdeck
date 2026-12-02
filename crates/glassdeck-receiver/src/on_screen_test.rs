@@ -29,6 +29,30 @@ pub fn clip(codec: Codec) -> &'static str {
     }
 }
 
+/// What the display showed for `codec`, from its writeback output. `glassdeck keyboard display-test-on-screen`
+/// fetches these too.
+pub fn picture(codec: Codec) -> String {
+    let name = match codec {
+        Codec::H264 => "h264",
+        Codec::Hevc => "hevc",
+    };
+    format!("/home/root/display-test-on-screen-{name}.png")
+}
+
+/// How long the picture has been on screen when it's written back
+pub const PICTURE_AFTER: Duration = Duration::from_secs(1);
+
+/// A written back picture as the keyboard shows it: the panel is mounted turned, and alpha isn't written.
+pub fn as_seen(mut pixels: Vec<u32>, turned: bool) -> Vec<u32> {
+    if turned {
+        pixels.reverse();
+    }
+    for pixel in &mut pixels {
+        *pixel |= 0xff00_0000;
+    }
+    pixels
+}
+
 // The kernel's rotation bits, from uapi/drm/drm_mode.h
 const ROTATE_0: u64 = 1 << 0;
 const REFLECT_X: u64 = 1 << 4;
@@ -135,6 +159,14 @@ mod tests {
     fn the_test_goes_between_the_video_and_the_labels() {
         assert!(TEST_ZPOS > 0, "in front of the video");
         assert!(LABELS_ABOVE_TEST_ZPOS > TEST_ZPOS);
+    }
+
+    #[test]
+    fn a_written_back_picture_is_turned_back_and_opaque() {
+        assert_eq!(as_seen(vec![0x0011_2233, 0x00aa_bbcc, 0x80dd_eeff], true), [0xffdd_eeff, 0xffaa_bbcc, 0xff11_2233]);
+        assert_eq!(as_seen(vec![0x0011_2233, 0x00aa_bbcc], false), [0xff11_2233, 0xffaa_bbcc]);
+        assert_eq!(picture(Codec::Hevc), "/home/root/display-test-on-screen-hevc.png");
+        assert!(PICTURE_AFTER < SHOW_FOR);
     }
 
     #[test]

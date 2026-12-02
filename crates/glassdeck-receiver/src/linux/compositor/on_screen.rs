@@ -2,29 +2,36 @@
 
 use std::fmt::Display as Shown;
 use std::fs;
+use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use std::path::Path;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use drm::buffer::{DrmFourcc, DrmModifier, Handle as BufferHandle, PlanarBuffer};
+use drm::buffer::{Buffer, DrmFourcc, DrmModifier, Handle as BufferHandle, PlanarBuffer};
 use drm::control::atomic::AtomicModeReq;
 use drm::control::property::Value;
-use drm::control::{AtomicCommitFlags, Device as ControlDevice, FbCmd2Flags, crtc, framebuffer, plane, property};
+use drm::{ClientCapability, Device};
+use drm::control::{
+    AtomicCommitFlags, Device as ControlDevice, FbCmd2Flags, ResourceHandle, connector, crtc, framebuffer, plane, property,
+};
+use rustix::event::{PollFd, PollFlags, Timespec};
 use glassdeck_proto::Codec;
 
 use super::super::mpp::{Compressed, Decoder};
 use super::{Card, PLANE_TYPE_PRIMARY, color_names, enum_value, property_handle, property_value};
 use crate::on_screen_test::{
-    CLIP_FRAMES, CLIPS, CODECS, FrameLayout, LABELS_ABOVE_TEST_ZPOS, LAYOUTS, SHOW_FOR, TEST_ZPOS, access_units, clip,
-    kernel_lines, rotation,
+    CLIP_FRAMES, CLIPS, CODECS, FrameLayout, LABELS_ABOVE_TEST_ZPOS, LAYOUTS, PICTURE_AFTER, SHOW_FOR, TEST_ZPOS, access_units,
+    as_seen, clip, kernel_lines, picture, rotation,
 };
+use crate::screenshot;
 
 const DRAIN_WAIT_MS: i64 = 50;
 const DRAIN_LIMIT: Duration = Duration::from_secs(2);
 const RESTORE_RETRY: Duration = Duration::from_millis(100);
 const KERNEL_LINES: usize = 30;
+const WRITTEN_BACK_WITHIN: Duration = Duration::from_secs(1);
 
 /// What the compositor is using
 pub struct Display {
@@ -74,8 +81,22 @@ fn test(card: &Card, display: &Display, report: &mut Report) -> Result<()> {
             Err(e) => report.line(format!("RESULT, {codec:?}: NOT KNOWN. {e:#}")),
         }
     }
+    let writeback = match Writeback::find(card, display) {
+        Ok(Some(writeback)) => Some(writeback),
+        Ok(None) => {
+            report.line("pictures: the display has no writeback output");
+            None
+        }
+        Err(e) => {
+            report.line(format!("pictures: can't find the writeback output: {e:#}"));
+            None
+        }
+    };
     for clip in &ready {
-        report.line(show(card, display, &plane, clip));
+        report.line(show(card, display, &plane, clip, writeback.as_ref()));
+    }
+    if let Err(e) = card.set_client_capability(ClientCapability::WritebackConnectors, false) {
+        report.line(format!("error: hiding writeback outputs again: {e}"));
     }
     let restored = before.restore(card);
     for clip in ready {
@@ -308,22 +329,122 @@ fn framebuffer(card: &Card, frame: &Compressed, modifier: u64) -> Result<framebu
     Ok(fb)
 }
 
-fn show(card: &Card, display: &Display, plane: &TestPlane, clip: &Ready) -> String {
+fn show(card: &Card, display: &Display, plane: &TestPlane, clip: &Ready, writeback: Option<&Writeback>) -> String {
     let shown = plane
         .showing(card, display, &clip.decoded.frame, clip.fb)
         .and_then(|request| Ok(card.atomic_commit(AtomicCommitFlags::empty(), request)?));
-    match shown {
-        Ok(()) => {
-            thread::sleep(SHOW_FOR);
-            format!(
-                "RESULT, {:?}: SHOWN for {} s with {}. Only what the keyboard showed says whether it worked",
-                clip.codec,
-                SHOW_FOR.as_secs(),
-                clip.layout
-            )
-        }
-        Err(e) => format!("RESULT, {:?}: NOT KNOWN. It was taken in a test commit, but not for real: {e:#}", clip.codec),
+    if let Err(e) = shown {
+        return format!("RESULT, {:?}: NOT KNOWN. It was taken in a test commit, but not for real: {e:#}", clip.codec);
     }
+    thread::sleep(PICTURE_AFTER);
+    let pictured = match writeback {
+        Some(writeback) => match writeback.picture(card, display).and_then(|pixels| screenshot::save(display.screen, &pixels, Path::new(&picture(clip.codec)))) {
+            Ok(()) => format!("a picture of it is {}", picture(clip.codec)),
+            Err(e) => format!("no picture: {e:#}"),
+        },
+        None => "no picture".to_owned(),
+    };
+    thread::sleep(SHOW_FOR - PICTURE_AFTER);
+    format!("RESULT, {:?}: SHOWN for {} s with {}, and {pictured}", clip.codec, SHOW_FOR.as_secs(), clip.layout)
+}
+
+/// The output that writes what the display shows into memory: the only way to see every layer at once.
+struct Writeback {
+    output: connector::Handle,
+    crtc: property::Handle,
+    fb: property::Handle,
+    fence: property::Handle,
+}
+
+impl Writeback {
+    /// Lists writeback outputs on this connection until the test ends.
+    fn find(card: &Card, display: &Display) -> Result<Option<Self>> {
+        card.set_client_capability(ClientCapability::WritebackConnectors, true).context("asking to see writeback outputs")?;
+        let resources = card.resource_handles()?;
+        for &output in resources.connectors() {
+            let info = card.get_connector(output, false)?;
+            if info.interface() != connector::Interface::Writeback {
+                continue;
+            }
+            let mut on_this_display = false;
+            for &encoder in info.encoders() {
+                on_this_display |= resources.filter_crtcs(card.get_encoder(encoder)?.possible_crtcs()).contains(&display.crtc);
+            }
+            if on_this_display {
+                let named = |name: &str| named_property(card, output, name);
+                return Ok(Some(Self {
+                    output,
+                    crtc: named("CRTC_ID")?,
+                    fb: named("WRITEBACK_FB_ID")?,
+                    fence: named("WRITEBACK_OUT_FENCE_PTR")?,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// What the display shows now, as it looks on the keyboard
+    fn picture(&self, card: &Card, display: &Display) -> Result<Vec<u32>> {
+        let (width, height) = display.screen;
+        let mut buffer = card.create_dumb_buffer((width, height), DrmFourcc::Argb8888, 32).context("allocating the picture")?;
+        let pixels = card.add_framebuffer(&buffer, 32, 32).context("wrapping the picture").and_then(|fb| {
+            let written = self.write_back(card, display, fb);
+            card.destroy_framebuffer(fb).context("freeing the picture's framebuffer")?;
+            written
+        });
+        let read = pixels.and_then(|()| {
+            let pitch = buffer.pitch() as usize;
+            let mapping = card.map_dumb_buffer(&mut buffer).context("mapping the picture")?;
+            let words = mapping
+                .chunks_exact(pitch)
+                .take(height as usize)
+                .flat_map(|row| row[..width as usize * 4].chunks_exact(4).map(|bytes| u32::from_le_bytes(bytes.try_into().expect("4 bytes"))))
+                .collect();
+            Ok(words)
+        });
+        card.destroy_dumb_buffer(buffer).context("freeing the picture")?;
+        Ok(as_seen(read?, display.turned))
+    }
+
+    fn write_back(&self, card: &Card, display: &Display, fb: framebuffer::Handle) -> Result<()> {
+        let attach = |fence: Option<*mut i32>| {
+            let mut request = AtomicModeReq::new();
+            request.add_property(self.output, self.crtc, Value::CRTC(Some(display.crtc)));
+            request.add_property(self.output, self.fb, Value::Framebuffer(Some(fb)));
+            if let Some(fence) = fence {
+                request.add_property(self.output, self.fence, Value::UnsignedRange(fence as u64));
+            }
+            request
+        };
+        card.atomic_commit(AtomicCommitFlags::TEST_ONLY, attach(None)).context("the driver won't write back without changing the display's mode")?;
+        let mut fence: i32 = -1;
+        let committed = card.atomic_commit(AtomicCommitFlags::empty(), attach(Some(&raw mut fence))).context("writing back");
+        // SAFETY: the kernel set it to a new fd that nothing else owns, or left it at -1.
+        let fence = (fence >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fence) });
+        let written = committed.and_then(|()| {
+            let fence = fence.as_ref().context("the driver gave no fence for the picture")?;
+            let wait = Timespec::try_from(WRITTEN_BACK_WITHIN).context("the wait is too long")?;
+            let ready = rustix::event::poll(&mut [PollFd::new(&fence.as_fd(), PollFlags::IN)], Some(&wait)).context("waiting for the picture")?;
+            ensure!(ready == 1, "the picture wasn't written within {WRITTEN_BACK_WITHIN:?}");
+            Ok(())
+        });
+        let mut detach = AtomicModeReq::new();
+        detach.add_property(self.output, self.crtc, Value::CRTC(None));
+        detach.add_property(self.output, self.fb, Value::Framebuffer(None));
+        let detached = card.atomic_commit(AtomicCommitFlags::empty(), detach).context("taking the writeback output off the display");
+        written.and(detached)
+    }
+}
+
+fn named_property(card: &Card, handle: impl ResourceHandle, name: &str) -> Result<property::Handle> {
+    let properties = card.get_properties(handle)?;
+    let (handles, _) = properties.as_props_and_values();
+    for &property in handles {
+        if card.get_property(property)?.name().to_bytes() == name.as_bytes() {
+            return Ok(property);
+        }
+    }
+    bail!("an output has no {name} property")
 }
 
 struct Afbc {

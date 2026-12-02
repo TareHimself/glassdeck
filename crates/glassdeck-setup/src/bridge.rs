@@ -47,6 +47,8 @@ pub const MURRINE_TEST_REPORT: &str = "murrine-test.txt";
 pub const DISPLAY_TEST_REPORT: &str = "display-test.txt";
 /// What glassdeck-receiver's `on_screen_test::REPORT` is called
 pub const DISPLAY_TEST_ON_SCREEN_REPORT: &str = "display-test-on-screen.txt";
+/// What glassdeck-receiver's `on_screen_test::picture` are called
+const DISPLAY_TEST_ON_SCREEN_PICTURES: [&str; 2] = ["display-test-on-screen-h264.png", "display-test-on-screen-hevc.png"];
 /// What glassdeck-receiver's `screenshot::PICTURE` is called
 pub const SCREENSHOT: &str = "glassdeck-screenshot.png";
 const BACKUP_DIR: &str = "/home/root/glassdeck-backup";
@@ -497,6 +499,14 @@ impl Report {
             Self::Screenshot => SCREENSHOT,
         }
     }
+
+    /// Pictures that may come with it
+    fn pictures(self) -> &'static [&'static str] {
+        match self {
+            Self::DisplayTestOnScreen => &DISPLAY_TEST_ON_SCREEN_PICTURES,
+            Self::Probe | Self::MurrineTest | Self::DisplayTest | Self::Screenshot => &[],
+        }
+    }
 }
 
 /// Installs the `package` that writes `report`, waits for it and saves it as the new file `out`.
@@ -511,7 +521,9 @@ pub fn report(
         bail!("{} already exists", out.display());
     }
     let file = report.file();
-    delete_if_present(bridge, HOME, file, &format!("clear the last {file}"))?;
+    for name in [file].iter().chain(report.pictures()) {
+        delete_if_present(bridge, HOME, name, &format!("clear the last {name}"))?;
+    }
     // The report says whether it was installed.
     let _ = install(bridge, package, notes)?;
     if report == Report::DisplayTestOnScreen {
@@ -533,6 +545,15 @@ pub fn report(
         // It can show private things, such as what's playing.
         delete_if_present(bridge, HOME, file, &format!("delete {file}"))?;
     }
+    let listed = list(bridge, HOME)?;
+    for &picture in report.pictures().iter().filter(|picture| listed.contains_key(**picture)) {
+        let data = acked(bridge, GET_FILE, &c_path(&format!("{HOME}/{picture}")), &format!("send {picture}"))?;
+        let saved = beside(out, picture);
+        fs::File::create_new(&saved).and_then(|mut f| f.write_all(&data)).with_context(|| format!("writing {}", saved.display()))?;
+        // Like a screenshot, it shows what's on the keyboard.
+        delete_if_present(bridge, HOME, picture, &format!("delete {picture}"))?;
+        said(notes, format!("saved {picture} to {}", saved.display()));
+    }
     said(
         notes,
         format!(
@@ -542,6 +563,13 @@ pub fn report(
         ),
     );
     Ok(())
+}
+
+/// `out` with the end of `picture`'s name: `report.txt` and `test-h264.png` make `report-h264.png`.
+fn beside(out: &Path, picture: &str) -> PathBuf {
+    let stem = out.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+    let end = picture.rsplit('-').next().unwrap_or(picture);
+    out.with_file_name(format!("{stem}-{end}"))
 }
 
 /// What to do with a backup already finished on the keyboard.
@@ -937,6 +965,12 @@ pub mod tests {
         up.answer(Reply::Ack, b"200:running.json\0");
         up.answer(Reply::Ack, said);
         assert!(matches!(running(&mut up).unwrap(), Reported::Running(running) if running.run == "r"));
+    }
+
+    #[test]
+    fn pictures_are_saved_beside_their_report() {
+        assert_eq!(beside(Path::new("F:/keep/on-screen-2.txt"), DISPLAY_TEST_ON_SCREEN_PICTURES[0]), Path::new("F:/keep/on-screen-2-h264.png"));
+        assert_eq!(beside(Path::new("report"), DISPLAY_TEST_ON_SCREEN_PICTURES[1]), Path::new("report-hevc.png"));
     }
 
     #[test]
