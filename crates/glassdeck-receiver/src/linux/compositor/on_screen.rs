@@ -95,6 +95,11 @@ fn test(card: &Card, display: &Display, report: &mut Report) -> Result<()> {
     for clip in &ready {
         report.line(show(card, display, &plane, clip, writeback.as_ref()));
     }
+    if let Some(writeback) = &writeback
+        && let Err(e) = writeback.detach(card)
+    {
+        report.line(format!("the writeback output stays on the display until the receiver starts again: {e:#}"));
+    }
     if let Err(e) = card.set_client_capability(ClientCapability::WritebackConnectors, false) {
         report.line(format!("error: hiding writeback outputs again: {e}"));
     }
@@ -421,18 +426,22 @@ impl Writeback {
         let committed = card.atomic_commit(AtomicCommitFlags::empty(), attach(Some(&raw mut fence))).context("writing back");
         // SAFETY: the kernel set it to a new fd that nothing else owns, or left it at -1.
         let fence = (fence >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fence) });
-        let written = committed.and_then(|()| {
+        committed.and_then(|()| {
             let fence = fence.as_ref().context("the driver gave no fence for the picture")?;
             let wait = Timespec::try_from(WRITTEN_BACK_WITHIN).context("the wait is too long")?;
             let ready = rustix::event::poll(&mut [PollFd::new(&fence.as_fd(), PollFlags::IN)], Some(&wait)).context("waiting for the picture")?;
             ensure!(ready == 1, "the picture wasn't written within {WRITTEN_BACK_WITHIN:?}");
             Ok(())
-        });
+        })
+    }
+
+    /// The driver may refuse, as a change of the display's outputs. With no framebuffer, it writes nothing,
+    /// and the receiver's next start takes it off.
+    fn detach(&self, card: &Card) -> Result<()> {
         let mut detach = AtomicModeReq::new();
         detach.add_property(self.output, self.crtc, Value::CRTC(None));
         detach.add_property(self.output, self.fb, Value::Framebuffer(None));
-        let detached = card.atomic_commit(AtomicCommitFlags::empty(), detach).context("taking the writeback output off the display");
-        written.and(detached)
+        card.atomic_commit(AtomicCommitFlags::empty(), detach).context("taking the writeback output off the display")
     }
 }
 
