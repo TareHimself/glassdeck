@@ -1,4 +1,4 @@
-//! A canvas's script, clock and inputs, whichever driver draws it, so another driver can take over.
+//! A canvas's script, clock and inputs, whichever driver draws it.
 
 use std::collections::BTreeMap;
 

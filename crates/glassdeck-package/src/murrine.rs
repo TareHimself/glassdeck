@@ -78,9 +78,8 @@ impl MurrineCode {
         Ok(())
     }
 
-    /// `None` if `package` has none. An error means it has some, but this build can't use it.
-    pub fn read(package: &Board, canvas: &Canvas) -> Result<Option<Self>> {
-        let Some(info) = package.text(INFO)? else { return Ok(None) };
+    pub fn read(package: &Board, canvas: &Canvas) -> Result<Self> {
+        let info = package.text(INFO)?.context("the board has no code for Murrine")?;
         let info: serde_json::Value = serde_json::from_str(&info).with_context(|| format!("reading {INFO}"))?;
         let version = info.get("version").and_then(serde_json::Value::as_u64);
         ensure!(version == Some(MURRINE_VERSION.into()), "the Murrine code is version {version:?}, not {MURRINE_VERSION}");
@@ -103,7 +102,7 @@ impl MurrineCode {
                 })
             })
             .collect::<Result<_>>()?;
-        Ok(Some(Self { functions }))
+        Ok(Self { functions })
     }
 }
 
@@ -140,7 +139,7 @@ mod tests {
     fn it_survives_packing() {
         let scratch = Scratch::new("murrine-round-trip");
         let package = package(&scratch, |writer| code().write(&canvas(), writer).unwrap());
-        assert_eq!(MurrineCode::read(&package, &canvas()).unwrap(), Some(code()));
+        assert_eq!(MurrineCode::read(&package, &canvas()).unwrap(), code());
         assert_eq!(CanvasFiles::read(&package).unwrap().fragment, "gl");
     }
 
@@ -172,7 +171,8 @@ mod tests {
         let with = package(&with, |writer| code().write(&canvas(), writer).unwrap());
         let without = package(&without, |_| {});
         assert_eq!(with.manifest(), without.manifest());
-        assert_eq!(MurrineCode::read(&without, &canvas()).unwrap(), None);
+        let error = MurrineCode::read(&without, &canvas()).unwrap_err().to_string();
+        assert!(error.contains("no code for Murrine"), "{error}");
     }
 
     #[test]

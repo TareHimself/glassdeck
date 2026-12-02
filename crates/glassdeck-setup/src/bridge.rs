@@ -60,11 +60,11 @@ const LOGS: [&str; 4] = [
     "/home/root/glassdeck-bootstrap.log",
     "/home/root/glassdeck/launch.log",
     "/home/root/glassdeck/receiver.log",
-    DRIVER_LOG,
+    CRASH_LOG,
 ];
-const DRIVER_LOG: &str = "/home/root/glassdeck/gpu-driver.log";
-/// Enough for both entries a receiver crash can add, as each one's reason comes before its messages.
-const DRIVER_LOG_LINES: usize = 160;
+const CRASH_LOG: &str = "/home/root/glassdeck/crash.log";
+/// Enough for a crash's whole entry: why, the receiver's last 60 lines and the kernel's last 40.
+const CRASH_LOG_LINES: usize = 160;
 /// How long the stock installer may take to pick a package up.
 const INSTALL_WAIT: Duration = Duration::from_secs(60);
 const REPORT_WAIT: Duration = Duration::from_secs(120);
@@ -309,7 +309,7 @@ pub struct LogTail {
     pub tail: Option<(Vec<String>, usize)>,
 }
 
-/// The last `lines` lines of each log, but at least `DRIVER_LOG_LINES` of the GPU driver's.
+/// The last `lines` lines of each log, but at least `CRASH_LOG_LINES` of the crash log.
 pub fn logs(bridge: &mut Bridge, lines: usize) -> Result<Vec<LogTail>> {
     let mut tails = Vec::new();
     for path in LOGS {
@@ -321,7 +321,7 @@ pub fn logs(bridge: &mut Bridge, lines: usize) -> Result<Vec<LogTail>> {
         let data = acked(bridge, GET_FILE, &c_path(path), &format!("send {path}"))?;
         let text = String::from_utf8_lossy(&data);
         let all: Vec<&str> = text.lines().collect();
-        let wanted = if path == DRIVER_LOG { lines.max(DRIVER_LOG_LINES) } else { lines };
+        let wanted = if path == CRASH_LOG { lines.max(CRASH_LOG_LINES) } else { lines };
         let tail = all[all.len().saturating_sub(wanted)..]
             .iter()
             .map(|l| l.to_string())

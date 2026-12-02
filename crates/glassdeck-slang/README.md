@@ -23,7 +23,7 @@ flowchart LR
 
 ## Making a board
 
-`build_board` copies what the keyboard needs. For a canvas, it adds the code from both compilers. If it can't be compiled for Murrine, the board only has its GL shaders, `MurrineBuild::Failed` says why, and ARM's driver draws it. The app's Apply and the CLI's `background` and `theme` make boards for what they push. `glassdeck board` makes one for tests, or to build into a program.
+`build_board` copies what the keyboard needs. For a canvas, it adds the code from both compilers, and fails if either can't compile it. The app's Apply and the CLI's `background` and `theme` make boards for what they push. `glassdeck board` makes one for tests, or to build into a program.
 
 Each compiler is a `CanvasCompiler`, with a `NAME` and a `CODE_VERSION`:
 
@@ -66,7 +66,7 @@ On the keyboard's GPU, Mesa's code for PCG3D takes 11 instruction tuples for one
 | `essl::fragment_to_essl` | GLSL 450 to GLSL ES 3.00, fragment shaders only |
 | `pack::{pack_canvas, check_widget, is_canvas_folder}` | The pack steps |
 | `pack::{compile_canvas, canvas_problems, widget_problems, CompiledCanvas, ScriptCheck}` | Compiling and checking without packing, for the desktop app |
-| `compile::{Compilers, build_board, Built, MurrineBuild}` | Both compilers with their saved code, and making a board |
+| `compile::{Compilers, build_board}` | Both compilers with their saved code, and making a board |
 | `compile::{CanvasCompiler, ArmCompiler, MurrineCompiler}` | One compiler for each GPU driver |
 | `shaderc::Shaderc` | Runs `glassdeck-shaderc` on one function |
 | `pack::compile_murrine`, `murrine::Function` | Each function as SPIR-V for Murrine, with its own glue. `examples/canvas_spirv.rs` also uses it, for [`canvases.sh`](../../native/glassdeck-shaderc/README.md#canvases) |

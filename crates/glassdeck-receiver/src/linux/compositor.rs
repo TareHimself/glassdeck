@@ -14,7 +14,7 @@ use drm::buffer::{Buffer, DrmFourcc, DrmModifier, Handle as BufferHandle, Planar
 use drm::control::atomic::AtomicModeReq;
 
 use crate::PanelRotation;
-use crate::gpu_driver::InUse;
+use crate::gpu_driver::GpuDriver;
 use drm::control::dumbbuffer::DumbBuffer;
 use drm::control::property::{Value, ValueType};
 use drm::control::{
@@ -162,12 +162,6 @@ impl KeyLayer {
         pixels
     }
 
-    /// Writes all of each buffer again from `mirror` before it's next shown.
-    fn spoil_all(&mut self) {
-        let whole = Rect::of_size((self.width, self.mirror.len() as u32 / self.width));
-        self.stale = [vec![whole], vec![whole]];
-    }
-
     /// Brings the back buffer up to date and returns its framebuffer, to be committed.
     fn prepare_back(&mut self) -> framebuffer::Handle {
         let back = 1 - self.front;
@@ -194,7 +188,7 @@ struct GpuWidgets {
 }
 
 impl GpuWidgets {
-    fn open(card: &Card, plane: plane::Handle, surfaces: &[Surface; 2], screen: (u32, u32), turned: bool, driver: InUse) -> Result<Self> {
+    fn open(card: &Card, plane: plane::Handle, surfaces: &[Surface; 2], screen: (u32, u32), turned: bool, driver: GpuDriver) -> Result<Self> {
         let area = WidgetArea::of_panel();
         let (w, h) = (area.size.w, area.size.h);
         let rect = if turned {
@@ -324,7 +318,7 @@ pub struct Compositor {
 }
 
 impl Compositor {
-    pub fn open(labels: Option<Labels>, rotation: PanelRotation, driver: InUse) -> Result<Self> {
+    pub fn open(labels: Option<Labels>, rotation: PanelRotation, driver: GpuDriver) -> Result<Self> {
         // Non-blocking, so polling for flip events never stalls the compose loop.
         let card = Card(
             OpenOptions::new()
@@ -547,14 +541,9 @@ impl Compositor {
             };
             for event in events {
                 if let DrmEvent::PageFlip(flip) = event {
-                    // Only one commit is ever in flight, so nothing has been drawn since the one that
-                    // flipped. If drawing for it failed, the next commit draws everything again.
+                    // Only one commit is ever in flight, so nothing has been drawn since the one that flipped.
                     if let Widgets::Gpu(widgets) = &mut self.widgets {
                         widgets.painter.check()?;
-                        if widgets.painter.take_failed_over() {
-                            self.keys.spoil_all();
-                            self.apply(Event::KeysChanged, 0)?;
-                        }
                     }
                     self.flips += 1;
                     self.apply(Event::FlipDone, flip_wall_time_us(flip.duration))?;
@@ -611,18 +600,9 @@ impl Compositor {
         };
         if update.keys() {
             let back = 1 - self.keys.front;
-            let mut fb = self.keys.prepare_back();
+            let fb = self.keys.prepare_back();
             if let Widgets::Gpu(widgets) = &mut self.widgets {
-                let fenced = widgets.in_fence.is_some();
-                let mut done = widgets.painter.draw(back, fenced)?;
-                if widgets.painter.take_failed_over() {
-                    // A failed job could have written anywhere in the buffers, labels included, and
-                    // nothing was drawn, so all of this one is written and drawn again.
-                    self.keys.spoil_all();
-                    widgets.painter.spoil_all();
-                    fb = self.keys.prepare_back();
-                    done = widgets.painter.draw(back, fenced)?;
-                }
+                let done = widgets.painter.draw(back, widgets.in_fence.is_some())?;
                 if let (Done::After(fence), Some(in_fence)) = (done, widgets.in_fence) {
                     request.add_property(self.keys.plane, in_fence, Value::SignedRange(fence.as_raw_fd() as i64));
                     waiting_on = Some(fence);

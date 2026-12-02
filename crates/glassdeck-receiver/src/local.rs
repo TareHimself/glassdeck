@@ -1,18 +1,19 @@
-//! Backgrounds played on the keyboard itself, with no PC: video through our own decoder, web pages through glassdeck-local-web, canvases and images through glassdeck-gpu.
+//! Backgrounds played on the keyboard itself, with no PC: video through our own decoder, canvases and images
+//! through glassdeck-gpu. Web backgrounds only stream from the PC.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use glassdeck_package::{Content, Entry, Kind, Board};
 use glassdeck_proto::{Mode, StreamInfo};
 
-use crate::gpu_driver::InUse;
+use crate::gpu_driver::GpuDriver;
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
 use crate::mp4::{ReadAt, VideoTrack};
-use crate::platform::{self, CanvasBackground, Decoder, ImageBackground, Registrar, WebBackground};
+use crate::platform::{self, CanvasBackground, Decoder, ImageBackground, Registrar};
 use crate::playout::{PlayoutClock, steady_micros, wait_until};
 use crate::upstream::Upstream;
 
@@ -23,8 +24,6 @@ const LOCAL_PLAYOUT_DELAY_US: u64 = 100_000;
 pub enum LocalBackground {
     /// Decoded on its own thread
     Video { stop: Arc<AtomicBool>, thread: JoinHandle<()> },
-    /// Rendered by glassdeck-local-web
-    Web(WebBackground),
     /// Drawn by glassdeck-gpu
     Canvas(CanvasBackground),
     /// Drawn once by glassdeck-gpu
@@ -35,7 +34,7 @@ impl LocalBackground {
     /// `stopped` runs if the background ends by itself, never after `stop`.
     pub fn start(
         path: &Path,
-        driver: InUse,
+        driver: GpuDriver,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         upstream: Arc<Upstream>,
@@ -43,9 +42,9 @@ impl LocalBackground {
     ) -> Result<Self> {
         let background = Board::open(path)?;
         let entry = match &background.manifest().kind {
-            Kind::Widget(_) => anyhow::bail!("{} is a widget, not a background", background.id()),
+            Kind::Widget(_) => bail!("{} is a widget, not a background", background.id()),
             Kind::Background(Content::Video { file, .. }) => background.entry(file).context("the background's video is missing")?,
-            Kind::Background(Content::Web { .. }) => return WebBackground::start(path, registrar, mailbox, stopped).map(Self::Web),
+            Kind::Background(Content::Web { .. }) => bail!("{} is a web page, which only plays streamed from the PC", background.id()),
             Kind::Background(Content::Canvas(_)) => return CanvasBackground::start(path, driver, registrar, mailbox, upstream, stopped).map(Self::Canvas),
             Kind::Background(Content::Image { .. }) => return ImageBackground::start(path, driver, registrar, mailbox, stopped).map(Self::Image),
         };
@@ -63,19 +62,11 @@ impl LocalBackground {
         Ok(Self::Video { stop, thread })
     }
 
-    /// Whether `driver` chose how it's drawn.
-    pub fn uses_gpu_driver(&self) -> bool {
-        match self {
-            Self::Canvas(_) | Self::Image(_) => true,
-            Self::Video { .. } | Self::Web(_) => false,
-        }
-    }
-
     /// What the host half sent; only a canvas has a script to take it.
     pub fn deliver(&self, payload: &[u8]) -> Result<()> {
         match self {
             Self::Canvas(canvas) => canvas.deliver(payload),
-            Self::Video { .. } | Self::Web(_) | Self::Image(_) => Ok(()),
+            Self::Video { .. } | Self::Image(_) => Ok(()),
         }
     }
 
@@ -83,7 +74,7 @@ impl LocalBackground {
     pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
         match self {
             Self::Canvas(canvas) => canvas.deliver_message(message, payload),
-            Self::Video { .. } | Self::Web(_) | Self::Image(_) => Ok(()),
+            Self::Video { .. } | Self::Image(_) => Ok(()),
         }
     }
 
@@ -95,7 +86,6 @@ impl LocalBackground {
                     eprintln!("error: the local background thread panicked");
                 }
             }
-            Self::Web(web) => web.stop(),
             Self::Canvas(canvas) => canvas.stop(),
             Self::Image(image) => image.stop(),
         }

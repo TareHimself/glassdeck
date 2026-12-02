@@ -31,7 +31,6 @@ flowchart LR
   subgraph keyboard [keyboard, Linux]
     r[glassdeck-receiver]
     gpu[glassdeck-gpu] -- compositor socket --> r
-    web[glassdeck-local-web] -- compositor socket --> r
   end
   d -- Link, over USB --> r
 ```
@@ -141,7 +140,7 @@ sh device/keyboard-build.sh --fetch-mpp root@<board>   # once: copies Rockchip M
 sh device/keyboard-build.sh glassdeck-receiver glassdeck-gpu
 ```
 
-Binaries land in `target/keyboard/`. glassdeck-local-web is C and builds on the board with meson; see [device/glassdeck-local-web/README.md](device/glassdeck-local-web/README.md).
+Binaries land in `target/keyboard/`.
 
 ## Test
 
@@ -162,7 +161,7 @@ cargo test --workspace -- --ignored
 | `crates/` | Rust crates, one workspace. Most have their own README |
 | `apps/desktop/` | The desktop app: `src-tauri/` is in the workspace, `src/` is its React frontend |
 | `native/` | C++ wrappers over Slang and Luau's Analysis library, and their silo recipes |
-| `device/` | Keyboard build scripts, `.ipk` packaging, and glassdeck-local-web |
+| `device/` | Keyboard build scripts and `.ipk` packaging |
 | `firmware/` | The key scanner's firmware, its own Cargo workspace |
 | `canvases/` | Canvas sources, each with a `manifest.json`. `gradient` is the built-in canvas |
 | `modules/` | Example widget sources, each with a `manifest.json` |

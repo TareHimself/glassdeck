@@ -19,7 +19,7 @@ Turns a video file or a web page folder into a background `.deck`. Host only, Wi
 
 ### Media in web pages
 
-Videos must decode in hardware in CEF on the host and in WebKit on the keyboard.
+Videos must decode in CEF on the host, which renders web backgrounds.
 
 - VP8 and VP9 (yuv420p, within the size limit) are kept, with any audio dropped.
 - Any other video becomes VP9.

@@ -352,12 +352,12 @@ pub fn draw_as_the_receiver(heap: &OwnedFd) -> Result<()> {
         let stale = screen.take_stale(index)?;
         let unused = screen.take_unused();
         let before = Instant::now();
-        let (next, fence) = checks::or_exit(display.redraw(index, &screen.scenes(), &stale, &unused, turned).map_err(|stopped| stopped.why));
+        let (next, fence) = display.redraw(index, &screen.scenes(), &stale, &unused, turned)?;
         waits += before.elapsed();
         display = next;
         if update / 4 % 2 == 0 {
             checks::or_exit(fence.wait(checks::EVENT_WAIT));
-            display = checks::or_exit(display.finish().map_err(|stopped| stopped.why));
+            display = checks::or_exit(display.finish());
         }
         last = Some(fence);
     }
@@ -368,7 +368,7 @@ pub fn draw_as_the_receiver(heap: &OwnedFd) -> Result<()> {
         let stale = screen.take_stale(index)?;
         if !stale.is_empty() {
             let unused = screen.take_unused();
-            let (next, fence) = checks::or_exit(display.redraw(index, &screen.scenes(), &stale, &unused, turned).map_err(|stopped| stopped.why));
+            let (next, fence) = display.redraw(index, &screen.scenes(), &stale, &unused, turned)?;
             display = next;
             last = Some(fence);
         }
@@ -376,9 +376,9 @@ pub fn draw_as_the_receiver(heap: &OwnedFd) -> Result<()> {
     // Every redraw but the last has been checked.
     checks::or_exit(last.context("nothing was drawn")?.wait(checks::EVENT_WAIT));
     let signalled = Instant::now();
-    let display = checks::or_exit(display.finish().map_err(|stopped| stopped.why));
+    let display = checks::or_exit(display.finish());
     println!("checking the last redraw took {:?} once its fence had signalled", signalled.elapsed());
-    checks::or_exit(display.finish().map_err(|stopped| stopped.why.context("finishing again, with nothing to check")));
+    checks::or_exit(display.finish().context("finishing again, with nothing to check"));
 
     let reference = picture(STACK_REFERENCE, [size.0, size.1])?;
     for (index, buffer) in buffers.iter_mut().enumerate() {

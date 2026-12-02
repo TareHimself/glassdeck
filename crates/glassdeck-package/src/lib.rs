@@ -635,7 +635,7 @@ pub(crate) mod tests {
         assert_eq!(source.shader, "slang");
         let canvas = Canvas { scale: 0.5, frame_rate: 30, inputs: vec![], targets: vec![], passes: vec![] };
         let function = MurrineFunction { json: "{}".into(), vertex: vec![1], fragment: vec![2], pilot: None };
-        let murrine = Some(MurrineCode::new(vec![function]));
+        let murrine = MurrineCode::new(vec![function]);
         Ok(CanvasCode { arm: ArmCode { canvas, fragment: "gl".into(), passes: vec![] }, murrine })
     }
 
@@ -677,7 +677,7 @@ pub(crate) mod tests {
         );
         let files = CanvasFiles::read(&board).unwrap();
         assert_eq!((files.fragment.as_str(), files.script.as_deref()), ("gl", Some("extra")));
-        assert!(MurrineCode::read(&board, &files.canvas).unwrap().is_some());
+        assert!(MurrineCode::read(&board, &files.canvas).is_ok());
 
         let plain = canvas_deck(&Scratch::new("board-plain"), &[]);
         assert_eq!(plain.unwrap().manifest(), deck.manifest());

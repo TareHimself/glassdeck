@@ -36,7 +36,7 @@ pub struct Compositor {
 }
 
 impl Compositor {
-    pub fn open(labels: Option<Labels>, rotation: crate::PanelRotation, _driver: crate::gpu_driver::InUse) -> Result<Self> {
+    pub fn open(labels: Option<Labels>, rotation: crate::PanelRotation, _driver: crate::gpu_driver::GpuDriver) -> Result<Self> {
         if rotation != crate::PanelRotation::Upright {
             anyhow::bail!("the desktop window only shows the panel upright");
         }

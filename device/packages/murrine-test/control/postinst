@@ -30,10 +30,6 @@ os.execvp("setpriv", ["setpriv", "--nnp", "--", *sys.argv[1:]])
     echo "exit status: $?"
     rm -rf "$PICTURES"
     echo
-    echo "===== murrine-test --takeover"
-    timeout -k 5 30 python3 -I -c "$UNPRIVILEGED" "$TEST" --takeover </dev/null
-    echo "exit status: $?"
-    echo
     echo "===== dmesg"
     dmesg | tail -50
 } > "$REPORT.tmp" 2>&1

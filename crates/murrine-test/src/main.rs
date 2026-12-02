@@ -1,6 +1,5 @@
 //! Runs murrine's checks on the keyboard, off-screen, and prints what happened. With `--arm`,
-//! draws the canvases with ARM's driver instead, for the checks to compare with. With `--takeover`,
-//! checks that ARM's driver takes over from ours. With `--bench`, times the canvases with both drivers,
+//! draws the canvases with ARM's driver instead, for the checks to compare with. With `--bench`, times the canvases with both drivers,
 //! and with `--counters`, counts what the GPU does for them. Both can take another folder of canvases.
 //! With `--exact` and a folder, compares the square roots its canvases draw with the CPU's.
 //! With `--canvases`, only checks the canvases, and with `--before`, compares them with older packages'.
@@ -34,7 +33,7 @@ mod real_widgets;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod scenes;
 #[cfg(target_os = "linux")]
-mod takeover;
+mod live_canvas;
 #[cfg(target_os = "linux")]
 mod textures;
 #[cfg(target_os = "linux")]
@@ -48,7 +47,6 @@ fn main() -> anyhow::Result<()> {
     match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => checks::run(),
         [mode] if mode == "--arm" => arm::run(),
-        [mode] if mode == "--takeover" => takeover::run(),
         [mode] if mode == "--bench" => bench::run(canvases::FOLDER.as_ref()),
         [mode, folder] if mode == "--bench" => bench::run(folder.as_ref()),
         [mode] if mode == "--counters" => counted::run(canvases::FOLDER.as_ref()),
@@ -58,7 +56,7 @@ fn main() -> anyhow::Result<()> {
         [mode] if mode == "--before" => canvases::run_before(&checks::heap()?),
         [mode] if mode == "--images" => images::run(),
         [mode] if mode == "--widgets" => checks::run_widgets().map(drop),
-        _ => anyhow::bail!("usage: murrine-test [--arm | --takeover | --bench [folder] | --counters [folder] | --exact folder | --canvases | --before | --images | --widgets]"),
+        _ => anyhow::bail!("usage: murrine-test [--arm | --bench [folder] | --counters [folder] | --exact folder | --canvases | --before | --images | --widgets]"),
     }
 }
 

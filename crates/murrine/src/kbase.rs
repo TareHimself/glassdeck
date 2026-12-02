@@ -5,7 +5,7 @@ use std::ptr::{self, NonNull};
 use std::sync::atomic::{Ordering, fence};
 use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{Mode, OFlags, open};
 use rustix::io::read;
@@ -257,15 +257,10 @@ impl Kbase {
 
     /// Takes the next finished atom's event.
     pub fn next_event(&self, timeout: Duration) -> Result<Event> {
-        self.event_within(timeout)?.with_context(|| format!("no GPU event within {timeout:?}"))
-    }
-
-    /// The next event, or `None` if none came within `timeout`.
-    pub fn event_within(&self, timeout: Duration) -> Result<Option<Event>> {
         let limit = Timespec::try_from(timeout).context("the event timeout is too long")?;
         let mut fds = [PollFd::new(&self.fd, PollFlags::IN)];
         if poll(&mut fds, Some(&limit)).context("waiting for a GPU event")? == 0 {
-            return Ok(None);
+            bail!("no GPU event within {timeout:?}");
         }
         let ready = fds[0].revents();
         ensure!(ready.contains(PollFlags::IN), "kbase can't give us events ({ready:?})");
@@ -275,7 +270,7 @@ impl Kbase {
         ensure!(count == bytes.len(), "a GPU event was {count} bytes, not {}", bytes.len());
         fence(Ordering::SeqCst);
         // SAFETY: `bytes` is a whole Event, whose fields accept any bits.
-        Ok(Some(unsafe { ptr::read_unaligned(bytes.as_ptr().cast()) }))
+        Ok(unsafe { ptr::read_unaligned(bytes.as_ptr().cast()) })
     }
 }
 

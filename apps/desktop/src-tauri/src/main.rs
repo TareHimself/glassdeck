@@ -29,7 +29,7 @@ use layout_preview::{LayoutPreview, LayoutUpdate, PlacedSource};
 use videos::{Conversions, VideoBackground, VideoCut, VideoFacts, VideoUpdate};
 use glassdeck_api::{PushedPackage, Status, Streams, Theme, ThemeApplied, ThemePush};
 use glassdeck_paths::DataFolder;
-use glassdeck_slang::compile::{Compilers, MurrineBuild, build_board};
+use glassdeck_slang::compile::{Compilers, build_board};
 use glassdeck_slang::types::{HalfTypes, message_problems};
 use glassdeck_package::{Board, Deck, PackageType, Preview as DeckPreview};
 use glassdeckd::{Glassdeckd, GlassdeckdError, GlassdeckdUpdate};
@@ -288,8 +288,6 @@ fn outbox() -> Result<PathBuf, LibraryError> {
 #[derive(Clone, Debug, Serialize, Type)]
 struct Applied {
     theme: ThemeApplied,
-    /// Why the keyboard can only draw the background with GL, if it's a canvas Murrine can't
-    gl_only: Option<String>,
 }
 
 /// Packs every package `theme` uses from the library, the built-in background aside, makes their boards,
@@ -302,29 +300,26 @@ async fn apply_theme(app: AppHandle, glassdeckd: State<'_, Glassdeckd>, theme: T
         .filter(|id| id != glassdeck_proto::BUILT_IN_BACKGROUND)
         .chain(theme.widgets.iter().map(|w| w.package.clone()))
         .collect::<std::collections::BTreeSet<String>>();
-    let (packages, gl_only) = in_library(move |root| {
+    let packages = in_library(move |root| {
         let outbox = outbox()?;
         let native = native_libraries()?;
         let mut paths = std::collections::BTreeMap::new();
-        let mut gl_only = None;
         for id in used {
             let (qualified, _) = library::package_folder(root, &id)?;
             let deck = export(root, &id, &outbox.join(Deck::file_name(&qualified)), &native, None)?;
             let board = outbox.join(Board::file_name(&qualified));
             let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
-            if let MurrineBuild::Failed(reason) = build_board(&deck, &board, || Compilers::load(&native)).map_err(failed)?.murrine {
-                gl_only = Some(reason);
-            }
+            build_board(&deck, &board, || Compilers::load(&native)).map_err(failed)?;
             let deck = deck.path().expect("it was just packed").display().to_string();
             paths.insert(id, PushedPackage { deck, board: board.display().to_string() });
         }
-        Ok((paths, gl_only))
+        Ok(paths)
     })
     .await
     .map_err(|error| ApplyError::Library { error })?;
     let theme = glassdeckd.put_theme(&ThemePush { theme, packages }).await.map_err(|error| ApplyError::Glassdeckd { error })?;
     busy.completed();
-    Ok(Applied { theme, gl_only })
+    Ok(Applied { theme })
 }
 
 /// Packs the widget or background into a `.deck` at `out`.

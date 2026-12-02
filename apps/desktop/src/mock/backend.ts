@@ -447,11 +447,13 @@ const handlers: Record<string, (args: Args) => unknown> = {
     if (state.status.link.connection.state !== "connected") {
       throw { kind: "glassdeckd", error: { kind: "refused", error: { code: "unavailable", error: "the keyboard isn't connected" } } };
     }
+    const murrine = localStorage.getItem("glassdeck.mock.murrine-fails");
+    if (murrine) throw { kind: "library", error: { kind: "io", reason: `compiling the canvas for Murrine: ${murrine}` } };
     state.theme = structuredClone(theme as Theme);
     state.status = { ...state.status, theme_problem: null };
     setApplied(appliedPackages());
     glassdeckd({ state: "message", event: { type: "theme", theme: state.theme } });
-    return { theme: { stream: null }, gl_only: localStorage.getItem("glassdeck.mock.gl-only") };
+    return { theme: { stream: null } };
   },
   settings: () => {
     if (state.settingsProblem) throw { reason: state.settingsProblem };

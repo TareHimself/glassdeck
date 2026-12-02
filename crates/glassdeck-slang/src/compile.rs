@@ -153,34 +153,15 @@ impl Compilers {
     }
 }
 
-/// Whether a board has code for Murrine. A canvas always has its GL shaders.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MurrineBuild {
-    NotACanvas,
-    Built,
-    /// It couldn't be compiled, so ARM's driver draws the canvas. This says why.
-    Failed(String),
-}
-
-pub struct Built {
-    pub board: Board,
-    pub murrine: MurrineBuild,
-}
-
-/// Makes the keyboard's `.board` from a `.deck`. `compilers` are only loaded for a canvas.
-pub fn build_board(deck: &Deck, out: &Path, compilers: impl FnOnce() -> Result<Compilers>) -> Result<Built> {
-    let mut murrine = MurrineBuild::NotACanvas;
-    let board = deck.write_board(out, |source| {
+/// Makes the keyboard's `.board` from a `.deck`. `compilers` are only loaded for a canvas, which is
+/// compiled for both drivers.
+pub fn build_board(deck: &Deck, out: &Path, compilers: impl FnOnce() -> Result<Compilers>) -> Result<Board> {
+    deck.write_board(out, |source| {
         let compilers = compilers()?;
-        let arm = compilers.arm(source)?;
-        let code = compilers.murrine(source);
-        murrine = match &code {
-            Ok(_) => MurrineBuild::Built,
-            Err(e) => MurrineBuild::Failed(format!("{e:#}")),
-        };
-        Ok(CanvasCode { arm, murrine: code.ok() })
-    })?;
-    Ok(Built { board, murrine })
+        let arm = compilers.arm(source).context("compiling the canvas for ARM's driver")?;
+        let murrine = compilers.murrine(source).context("compiling the canvas for Murrine")?;
+        Ok(CanvasCode { arm, murrine })
+    })
 }
 
 #[cfg(test)]
@@ -376,9 +357,8 @@ mod tests {
         let native = crate::test_native();
         let scratch = Scratch::new("gradient");
         let deck = glassdeck_package::pack_folder(&folder, &scratch.0.join("gradient.deck"), None).unwrap();
-        let built = build_board(&deck, &scratch.0.join("gradient.board"), || Compilers::load(&native)).unwrap();
-        assert_eq!(built.murrine, MurrineBuild::Built);
-        let now = fs::read(built.board.path().unwrap()).unwrap();
+        let board = build_board(&deck, &scratch.0.join("gradient.board"), || Compilers::load(&native)).unwrap();
+        let now = fs::read(board.path().unwrap()).unwrap();
         let before = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../glassdeck-gpu/builtin/gradient.board")).unwrap();
         assert!(now == before, "build it again: glassdeck board canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board");
     }

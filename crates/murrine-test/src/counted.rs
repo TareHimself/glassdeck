@@ -8,13 +8,13 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use glassdeck_gpu::gpu::Gpu;
-use glassdeck_gpu::live::{ARMS, MURRINE, Wanted};
+use glassdeck_gpu::live::{ARMS, GpuDriver, MURRINE};
 use murrine::CounterReader;
 use murrine::counters::{G52, Sample};
 use glassdeck_package::Board;
 
 use crate::bench::{decks, middle};
-use crate::takeover::{BUFFERS, FRAME_SECONDS, START, open};
+use crate::live_canvas::{BUFFERS, FRAME_SECONDS, START, open};
 
 /// Not counted: the first frames compile shaders and fill caches.
 const WARM_UP: usize = 3;
@@ -38,8 +38,8 @@ struct Run {
 
 fn count(gpu: &Gpu, counters: &mut CounterReader, deck: &Path) -> Result<()> {
     let package = Board::open(deck)?;
-    let mut ours = open(gpu, &package, false, Wanted::Murrine)?;
-    let mut arms = open(gpu, &package, false, Wanted::Arms)?;
+    let mut ours = open(gpu, &package, false, GpuDriver::Murrine)?;
+    let mut arms = open(gpu, &package, false, GpuDriver::Arms)?;
     let (mut our_run, mut arms_run) = (Run::default(), Run::default());
     for n in 0..WARM_UP + COUNTED {
         let seconds = START + n as f32 * FRAME_SECONDS;
@@ -50,7 +50,7 @@ fn count(gpu: &Gpu, counters: &mut CounterReader, deck: &Path) -> Result<()> {
         }
         for (canvas, run) in runs {
             counters.take()?;
-            let took = canvas.draw(gpu, n % BUFFERS, seconds, |_| ())?;
+            let took = canvas.draw(gpu, n % BUFFERS, seconds)?;
             let sample = counters.take()?;
             if let Some(took) = took
                 && n >= WARM_UP

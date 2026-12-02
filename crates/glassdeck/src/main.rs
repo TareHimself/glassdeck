@@ -83,9 +83,6 @@ enum Command {
         from: PathBuf,
         #[arg(long)]
         out: PathBuf,
-        /// Canvases: leave out the code for Murrine, so ARM's driver draws it
-        #[arg(long)]
-        arm_only: bool,
     },
     /// Turn a video file, or a web page (a folder with index.html, or an .html file), into a background .deck
     Convert {
@@ -187,7 +184,7 @@ fn run(command: Command) -> Result<()> {
                 std::thread::sleep(WATCH_EVERY);
             }
         }
-        Command::Board { from, out, arm_only } => board::run(&from, &out, arm_only),
+        Command::Board { from, out } => board::run(&from, &out),
         Command::Convert { input, out, mbps } => convert(&input, out, mbps),
         Command::Monitors => {
             for info in monitors::enumerate()? {

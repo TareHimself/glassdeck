@@ -6,8 +6,7 @@ GLASSDECK=/home/root/glassdeck
 RESCUE=$GLASSDECK/rescue/flux-weston-autolaunch.sh
 ARMED=$GLASSDECK/armed
 LOG=$GLASSDECK/launch.log
-# The receiver adds Murrine's failures to this too.
-DRIVER_LOG=$GLASSDECK/gpu-driver.log
+CRASH_LOG=$GLASSDECK/crash.log
 BIN=/usr/lib/glassdeck
 # A receiver that stays up this long counts as a good boot.
 CONFIRM_AFTER_S=60
@@ -181,8 +180,8 @@ log_crash() {
         echo "--- the kernel's last messages"
         dmesg | tail -n 40
         echo
-    } >> "$DRIVER_LOG" 2>&1
-    tail -n 2000 "$DRIVER_LOG" > "$DRIVER_LOG.tmp" && mv -f "$DRIVER_LOG.tmp" "$DRIVER_LOG"
+    } >> "$CRASH_LOG" 2>&1
+    tail -n 2000 "$CRASH_LOG" > "$CRASH_LOG.tmp" && mv -f "$CRASH_LOG.tmp" "$CRASH_LOG"
     sync
 }
 

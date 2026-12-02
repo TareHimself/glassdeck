@@ -2,16 +2,18 @@ mod compositor;
 mod decode;
 mod doorbell;
 mod canvas;
-mod web;
 mod yuv;
 
-use crate::gpu_driver::{DriverChoice, GpuDriver};
+use crate::gpu_driver::GpuDriver;
 
 pub use compositor::Compositor;
 pub use doorbell::Doorbell;
 pub use decode::{Decoder, Picture, init_decoder_thread};
 pub use canvas::{CanvasBackground, FallbackCanvas, ImageBackground};
-pub use web::{Registrar, WebBackground};
+
+/// The window has no shared buffers to register; it exists so both platforms build the same director.
+#[derive(Clone)]
+pub struct Registrar;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:7878";
 pub const DEFAULT_PACKAGES: &str = r"C:\ProgramData\Glassdeck\packages";
@@ -29,9 +31,9 @@ pub fn report_running_build() {}
 pub const DEFAULT_GPU_DRIVER: GpuDriver = GpuDriver::Arms;
 
 /// The preview draws with the PC's own driver, which stands in for ARM's.
-pub fn gpu_driver(wanted: GpuDriver) -> anyhow::Result<std::sync::Arc<DriverChoice>> {
+pub fn gpu_driver(wanted: GpuDriver) -> anyhow::Result<GpuDriver> {
     anyhow::ensure!(wanted == GpuDriver::Arms, "Murrine only works on the keyboard");
-    Ok(DriverChoice::arms())
+    Ok(wanted)
 }
 
 /// The USB link needs FunctionFS, so it only runs on the keyboard.

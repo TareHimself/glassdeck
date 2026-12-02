@@ -1,4 +1,4 @@
-//! The receiver's compositor socket, for renderers on the keyboard itself (glassdeck-local-web, glassdeck-gpu).
+//! The receiver's compositor socket, for renderers on the keyboard itself (glassdeck-gpu).
 //!
 //! One message per SOCK_SEQPACKET datagram, little-endian: `[version u8][kind u8][0 u8; 2][body]`.
 //! `Register` carries the buffer's dma-buf fd as SCM_RIGHTS; no other message carries an fd.
@@ -21,7 +21,6 @@ const KIND_REFUSED: u8 = 4;
 const KIND_RELEASED: u8 = 5;
 const KIND_DATA: u8 = 6;
 const KIND_SCRIPT_MESSAGE: u8 = 7;
-const KIND_DRIVER_FAILED: u8 = 8;
 const KIND_SCRIPT_CRASHED: u8 = 9;
 const REGISTER_LEN: usize = 28;
 const ID_LEN: usize = 4;
@@ -29,7 +28,7 @@ const ID_LEN: usize = 4;
 const SCRIPT_MESSAGE_FIXED_LEN: usize = 3;
 /// The most a canvas script message's values may pack to, so the message fits one datagram.
 pub const MAX_SCRIPT_PAYLOAD_LEN: usize = MAX_DATA_LEN - SCRIPT_MESSAGE_FIXED_LEN;
-/// glassdeck-local-web reads replies into 512 bytes, and only data, which it never gets, is longer.
+/// Plenty for a reason, and far inside one datagram
 const MAX_REASON_LEN: usize = 512 - HEADER_LEN;
 
 /// A single-plane buffer layout; its fd travels beside the message.
@@ -56,8 +55,6 @@ pub enum ToCompositor {
     Present(BufferId),
     /// A `HostEvent` the canvas's script sent its host half.
     ScriptMessage { message: u16, payload: Vec<u8> },
-    /// Murrine failed. It's sent before ARM's takes over, in case that fails too.
-    DriverFailed { why: String },
     /// The canvas's script crashed, so the renderer is about to stop. It's not sent for anything else.
     ScriptCrashed { error: String },
 }
@@ -136,7 +133,6 @@ impl ToCompositor {
             Self::Present(id) => with_header(KIND_PRESENT, &id.to_le_bytes()),
             Self::ScriptMessage { message, payload } => with_header(KIND_SCRIPT_MESSAGE, &[&message.to_le_bytes(), payload.as_slice()].concat()),
             Self::ScriptCrashed { error } => with_header(KIND_SCRIPT_CRASHED, truncate_utf8(error, MAX_REASON_LEN).as_bytes()),
-            Self::DriverFailed { why } => with_header(KIND_DRIVER_FAILED, truncate_utf8(why, MAX_REASON_LEN).as_bytes()),
         }
     }
 
@@ -154,10 +150,6 @@ impl ToCompositor {
             })),
             KIND_PRESENT if body.len() == ID_LEN => Ok(Self::Present(u32_at(body, 0))),
             KIND_SCRIPT_MESSAGE if body.len() >= 2 => Ok(Self::ScriptMessage { message: u16::from_le_bytes([body[0], body[1]]), payload: body[2..].to_vec() }),
-            KIND_DRIVER_FAILED => {
-                let why = std::str::from_utf8(body).map_err(|_| CompositorProtoError::ReasonNotUtf8)?;
-                Ok(Self::DriverFailed { why: why.to_owned() })
-            }
             KIND_SCRIPT_CRASHED => {
                 let error = std::str::from_utf8(body).map_err(|_| CompositorProtoError::ReasonNotUtf8)?;
                 Ok(Self::ScriptCrashed { error: error.to_owned() })
@@ -265,7 +257,6 @@ mod tests {
             ToCompositor::Register(layout()),
             ToCompositor::Present(7),
             ToCompositor::ScriptMessage { message: 3, payload: vec![1, 2] },
-            ToCompositor::DriverFailed { why: "a job faulted".into() },
             ToCompositor::ScriptCrashed { error: "keyboard.luau:3: no".into() },
         ] {
             assert_eq!(ToCompositor::decode(&message.encode()), Ok(message.clone()));
@@ -282,7 +273,7 @@ mod tests {
         }
     }
 
-    /// The exact bytes glassdeck-local-web's C side must produce and accept.
+    /// The exact bytes on the wire, which only change with the version.
     #[test]
     fn wire_layout_is_fixed() {
         assert_eq!(
@@ -312,7 +303,7 @@ mod tests {
         assert_eq!(ToCompositor::decode(&[1, 2, 0, 0, 1]), Err(CompositorProtoError::BadLength { kind: KIND_PRESENT, len: 1 }));
         assert_eq!(ToCompositor::decode(&FromCompositor::Released(1).encode()), Err(CompositorProtoError::UnknownKind(5)));
         assert_eq!(FromCompositor::decode(&[1, 4, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
-        assert_eq!(ToCompositor::decode(&[1, 8, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
+        assert_eq!(ToCompositor::decode(&[1, 9, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
     }
 
     #[test]
@@ -331,7 +322,7 @@ mod tests {
         let encoded = FromCompositor::Refused { reason: reason.clone() }.encode();
         assert!(encoded.len() <= 512);
         assert!(FromCompositor::decode(&encoded).is_ok());
-        let encoded = ToCompositor::DriverFailed { why: reason }.encode();
+        let encoded = ToCompositor::ScriptCrashed { error: reason }.encode();
         assert!(encoded.len() <= 512);
         assert!(ToCompositor::decode(&encoded).is_ok());
     }

@@ -50,6 +50,4 @@ if [ "$mode" = --test-data ]; then
     GLASSDECK_NATIVE=$native cargo run -q --locked -p glassdeck -- board "$boards/$name" --out "$boards/$name.board" >/dev/null
     cargo run -q --locked -p glassdeck-gpu --example canvas_frames -- "$boards/$name.board" "$out/$name"
   done
-  # With no GPU code, so ARM's driver must draw it
-  GLASSDECK_NATIVE=$native cargo run -q --locked -p glassdeck -- board "$boards/gradient" --arm-only --out "$boards/gradient.arm" >/dev/null
 fi

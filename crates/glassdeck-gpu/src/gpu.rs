@@ -100,7 +100,7 @@ impl AsFd for Card {
 impl drm::Device for Card {}
 impl drm::control::Device for Card {}
 
-/// The display card, as glassdeck-local-web uses: GBM on it allocates buffers the display can scan out.
+/// The display card: GBM on it allocates buffers the display can scan out.
 fn open_display_card() -> Result<Card> {
     for entry in fs::read_dir("/dev/dri").context("listing /dev/dri")? {
         let path = entry?.path();

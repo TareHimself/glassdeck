@@ -8,7 +8,7 @@ python=${PYTHON:-python3}
 out=target/packages
 mkdir -p "$out"
 
-for pkg in glassdeck-probe glassdeck-backup glassdeck-restore-stock glassdeck-retry-murrine glassdeck-screenshot; do
+for pkg in glassdeck-probe glassdeck-backup glassdeck-restore-stock glassdeck-screenshot; do
   "$python" device/build-ipk.py "device/packages/$pkg" -o "$out/$pkg.ipk"
 done
 
@@ -21,7 +21,7 @@ if [ -f target/keyboard/murrine-test ]; then
   # From native/glassdeck-shaderc/canvases.sh --test-data
   if ls target/canvas-murrine/*.canvas.json >/dev/null 2>&1; then
     mkdir "$stage/data/usr/lib/murrine-test/canvases"
-    cp target/canvas-murrine/*.canvas.json target/canvas-murrine/*.rgb target/canvas-murrine/*.luau target/canvas-boards/*.board target/canvas-boards/gradient.arm "$stage/data/usr/lib/murrine-test/canvases/"
+    cp target/canvas-murrine/*.canvas.json target/canvas-murrine/*.rgb target/canvas-murrine/*.luau target/canvas-boards/*.board "$stage/data/usr/lib/murrine-test/canvases/"
   fi
   "$python" device/build-ipk.py "$stage" -o "$out/murrine-test.ipk"
 else

@@ -17,7 +17,7 @@ use glassdeck_package::Board;
 use glassdeck_proto::Kind;
 
 use crate::blocked::BlockedPackages;
-use crate::gpu_driver::{Crashed, DriverChoice, InUse};
+use crate::gpu_driver::GpuDriver;
 use crate::local::LocalBackground;
 use crate::mailbox::{FeedId, Mailboxes};
 use crate::platform::{FallbackCanvas, Registrar};
@@ -32,7 +32,6 @@ pub type SharedDirector = Arc<Mutex<Director>>;
 
 struct Stopped {
     feed: FeedId,
-    drawn_with: InUse,
     error: anyhow::Error,
 }
 
@@ -91,8 +90,8 @@ pub struct Director {
     /// Where the keyboard keeps its own state: the chosen background, here
     state: PathBuf,
     blocked: Arc<BlockedPackages>,
-    /// What every canvas and image starts with, the built-in canvas too
-    gpu_driver: Arc<DriverChoice>,
+    /// What draws every canvas and image, the built-in canvas too
+    gpu_driver: GpuDriver,
     registrar: Registrar,
     mailboxes: Arc<Mailboxes>,
     upstream: Arc<Upstream>,
@@ -105,7 +104,7 @@ impl Director {
         packages: PathBuf,
         state: PathBuf,
         blocked: Arc<BlockedPackages>,
-        gpu_driver: Arc<DriverChoice>,
+        gpu_driver: GpuDriver,
         registrar: Registrar,
         mailboxes: Arc<Mailboxes>,
         upstream: Arc<Upstream>,
@@ -271,34 +270,27 @@ impl Director {
         let Some(playing) = playing else { return Ok(()) };
         // What's being replaced anyway needs nothing in its place.
         let owned_the_screen = self.incoming.is_none();
-        let start_again = match &playing.source {
-            Source::Background { background, board, .. } => {
+        let stopped = match &playing.source {
+            Source::Background { name, board, .. } => {
                 eprintln!("error: the local background stopped: {:#}", report.error);
                 if let (Some(ScriptCrashed(error)), Some(package)) = (report.error.downcast_ref(), board.unpromised()) {
                     self.blocked.crashed(&package, error);
                 }
-                background.uses_gpu_driver() && should_start_again(&report)
+                Some(name.clone())
             }
             Source::BuiltIn(_) => {
                 eprintln!("error: the built-in canvas stopped: {:#}", report.error);
-                should_start_again(&report)
+                None
             }
-        };
-        let again = match &playing.source {
-            Source::Background { name, .. } => Some(name.clone()),
-            Source::BuiltIn(_) => None,
         };
         playing.stop();
         if !owned_the_screen {
             return Ok(());
         }
-        match (again, &self.screen) {
-            (Some(name), Screen::Local(owner)) if *owner == name => {
-                if start_again { self.start_background(&name, Restart::Always) } else { self.handle(Event::BackgroundStopped) }
-            }
+        match (stopped, &self.screen) {
+            (Some(name), Screen::Local(owner)) if *owner == name => self.handle(Event::BackgroundStopped),
             // A stream or another choice owns the screen now.
             (Some(_), _) => Ok(()),
-            (None, Screen::Fallback { .. }) if start_again => self.start_built_in(),
             (None, _) => {
                 self.mailboxes.stop_waiting();
                 Ok(())
@@ -307,10 +299,10 @@ impl Director {
     }
 
     /// What a background or canvas runs if it stops by itself.
-    fn report_for(&self, feed: FeedId, drawn_with: InUse) -> impl FnOnce(anyhow::Error) + Send + 'static {
+    fn report_for(&self, feed: FeedId) -> impl FnOnce(anyhow::Error) + Send + 'static {
         let stopped = self.stopped.clone();
         // Only fails once the watch thread is gone, at shutdown, when nobody needs the report.
-        move |error| drop(stopped.send(Stopped { feed, drawn_with, error }))
+        move |error| drop(stopped.send(Stopped { feed, error }))
     }
 
     /// Starts `name` to take over the screen. If it's already on screen, that's kept, unless it has to restart.
@@ -333,10 +325,9 @@ impl Director {
         }
         let mailbox = self.mailboxes.open();
         let feed = mailbox.feed();
-        let driver = self.gpu_driver.in_use();
-        let report = self.report_for(feed, driver.clone());
+        let report = self.report_for(feed);
         self.mailboxes.expect(feed);
-        let background = LocalBackground::start(&path, driver, self.registrar.clone(), mailbox, Arc::clone(&self.upstream), report)?;
+        let background = LocalBackground::start(&path, self.gpu_driver, self.registrar.clone(), mailbox, Arc::clone(&self.upstream), report)?;
         if let Some(payload) = &self.background_data
             && let Err(e) = background.deliver(payload)
         {
@@ -364,10 +355,9 @@ impl Director {
         self.abandon();
         let mailbox = self.mailboxes.open();
         let feed = mailbox.feed();
-        let driver = self.gpu_driver.in_use();
-        let report = self.report_for(feed, driver.clone());
+        let report = self.report_for(feed);
         self.mailboxes.expect(feed);
-        match FallbackCanvas::start(driver, self.registrar.clone(), mailbox, report) {
+        match FallbackCanvas::start(self.gpu_driver, self.registrar.clone(), mailbox, report) {
             Ok(canvas) => self.incoming = Some(Playing { feed, started: Instant::now(), source: Source::BuiltIn(canvas) }),
             Err(e) => {
                 eprintln!("error: showing the built-in canvas: {e:#}");
@@ -415,15 +405,6 @@ enum Restart {
     IfNotRunning,
 }
 
-/// Whether a canvas or image that stopped by itself should start again, with ARM's driver. If it
-/// crashed with Murrine, this records that. An error of its own, such as its script's, would only repeat.
-fn should_start_again(report: &Stopped) -> bool {
-    if let Some(Crashed(how)) = report.error.downcast_ref() {
-        report.drawn_with.failed(how);
-    }
-    report.drawn_with.is_out_of_date()
-}
-
 pub fn lock(director: &SharedDirector) -> std::sync::MutexGuard<'_, Director> {
     director.lock().expect("director poisoned")
 }
@@ -442,41 +423,3 @@ fn write_recent(state: &Path, selection: &Selection) -> Result<()> {
     fs::rename(&staging, state.join(RECENT_FILE)).context("remembering the background")
 }
 
-#[cfg(test)]
-mod tests {
-    use anyhow::anyhow;
-
-    use super::*;
-    use crate::gpu_driver::{Files, GpuDriver};
-
-    fn stopped(choice: &Arc<DriverChoice>, error: anyhow::Error) -> Stopped {
-        Stopped { feed: FeedId::for_test(1), drawn_with: choice.in_use(), error }
-    }
-
-    fn crash() -> anyhow::Error {
-        Crashed("glassdeck-gpu crashed".into()).into()
-    }
-
-    #[test]
-    fn only_what_lost_our_driver_starts_again() {
-        let folder = std::env::temp_dir().join(format!("glassdeck-director-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
-        let choose = |name: &str| {
-            let files = Files { record: folder.join(name), log: folder.join("log"), diagnostics: String::new };
-            DriverChoice::murrine_unless_it_failed("a".into(), files).unwrap()
-        };
-
-        let choice = choose("script");
-        assert!(!should_start_again(&stopped(&choice, anyhow!("its script failed"))));
-        assert_eq!(choice.now(), GpuDriver::Murrine, "a canvas's own error isn't Murrine's failure");
-
-        let choice = choose("crash");
-        let (crashed, other) = (stopped(&choice, crash()), stopped(&choice, anyhow!("ARM's driver couldn't take over")));
-        assert!(should_start_again(&crashed));
-        assert_eq!(choice.now(), GpuDriver::Arms);
-        assert!(should_start_again(&other), "Murrine had failed while it was using it");
-        assert!(!should_start_again(&stopped(&choice, crash())), "there's nothing after ARM's");
-        assert!(!should_start_again(&stopped(&DriverChoice::arms(), crash())));
-        fs::remove_dir_all(&folder).unwrap();
-    }
-}

@@ -175,7 +175,7 @@ fn draw(heap: &OwnedFd, replay: &Replay, turned: bool) -> Result<Vec<Vec<u8>>> {
     for buffer in &mut buffers {
         buffer.with_words(|words| words.fill(UNTOUCHED))?;
     }
-    let code = MurrineCode::read(package, &files.canvas)?.context("the package has no GPU code")?;
+    let code = MurrineCode::read(package, &files.canvas)?;
     let shared: Vec<_> = buffers.iter().map(|buffer| (buffer.fd.as_fd(), layout)).collect();
     let mut canvas = MurrineCanvas::open(&files.canvas, files.script.is_some(), &code, &shared, turned)?;
 

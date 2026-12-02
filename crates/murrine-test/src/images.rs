@@ -4,11 +4,11 @@
 use anyhow::{Context, Result, ensure};
 use glassdeck_gpu::gpu::{BufferFormat, Gpu};
 use glassdeck_gpu::image::Picture;
-use glassdeck_gpu::live::{ARMS, MURRINE, Wanted, draw_image};
+use glassdeck_gpu::live::{GpuDriver, draw_image};
 
 use crate::canvases::verdict;
 use crate::compare::Differences;
-use crate::takeover::Reader;
+use crate::live_canvas::Reader;
 
 /// The panel's size, then one whose rows need padding.
 const SIZES: [(u32, u32); 2] = [(1920, 1080), (301, 199)];
@@ -44,10 +44,9 @@ fn draw(gpu: &Gpu, picture: &Picture, turned: bool) -> Result<bool> {
     let size = (picture.width, picture.height);
     let reader = Reader::new(gpu, size)?;
     let mut pictures = Vec::new();
-    for (wanted, expected) in [(Wanted::Murrine, MURRINE), (Wanted::Arms, ARMS)] {
+    for driver in [GpuDriver::Murrine, GpuDriver::Arms] {
         let target = gpu.target(size.0, size.1, BufferFormat::Xrgb8888)?;
-        let driver = draw_image(gpu, picture, &target, turned, wanted, |_| ())?;
-        ensure!(driver == expected, "it was drawn with {driver}, not {expected}");
+        draw_image(gpu, picture, &target, turned, driver)?;
         pictures.push(reader.read(gpu, target.framebuffer)?);
     }
     let mut passed = true;

@@ -97,9 +97,7 @@ impl Boards {
         let opened = Deck::open(deck)?;
         let id = opened.id().clone();
         let path = self.folder.join(Board::file_name(&id));
-        if let Some(reason) = board::build(&opened, &path)? {
-            eprintln!("ARM's driver will draw {id}, as it couldn't be compiled for Murrine: {reason}");
-        }
+        board::build(&opened, &path).with_context(|| format!("making {id}'s board"))?;
         self.packages.insert(id.to_string(), PushedPackage { deck: absolute(deck)?, board: absolute(&path)? });
         Ok(id)
     }

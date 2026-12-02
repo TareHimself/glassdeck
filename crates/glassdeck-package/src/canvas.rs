@@ -133,8 +133,7 @@ pub struct ArmCode {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CanvasCode {
     pub arm: ArmCode,
-    /// Without it, ARM's driver draws the canvas.
-    pub murrine: Option<MurrineCode>,
+    pub murrine: MurrineCode,
 }
 
 impl CanvasCode {
@@ -143,10 +142,7 @@ impl CanvasCode {
         for (n, pass) in self.arm.passes.iter().enumerate() {
             writer.add_bytes(&pass_shader(n), pass.as_bytes())?;
         }
-        match &self.murrine {
-            Some(code) => code.write(&self.arm.canvas, writer),
-            None => Ok(()),
-        }
+        self.murrine.write(&self.arm.canvas, writer)
     }
 }
 

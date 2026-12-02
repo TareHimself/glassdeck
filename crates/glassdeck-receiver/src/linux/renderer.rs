@@ -1,4 +1,4 @@
-//! Renderers on the keyboard itself (glassdeck-local-web, glassdeck-gpu): separate processes that
+//! Renderers on the keyboard itself (glassdeck-gpu): separate processes that
 //! draw into their own scanout buffers and present them over the compositor socket.
 
 use std::collections::HashMap;
@@ -22,7 +22,6 @@ use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
 use super::Picture;
 use super::compositor::{Registrar, SharedBuffer};
-use crate::gpu_driver::{Crashed, InUse, is_crash};
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
 use crate::upstream::Upstream;
 
@@ -31,7 +30,21 @@ const RENDERER_SOCKET_FD: i32 = 3;
 /// Our end is moved above the standard descriptors, so placing the child's end at 3 never overwrites it.
 const FIRST_SPARE_FD: i32 = 10;
 /// The unprivileged user renderers run as; it may use the GPU and display, nothing else of ours.
-pub const RENDERER_USER: &str = "glassdeck-local-web";
+pub const RENDERER_USER: &str = "glassdeck-renderer";
+
+/// A Rust panic's exit code
+const PANICKED: i32 = 101;
+const SIGKILL: i32 = 9;
+const SIGTERM: i32 = 15;
+
+/// Whether a process that ended with this exit code or signal crashed. The system can send SIGKILL when
+/// it's out of memory, and SIGTERM only asks it to stop.
+fn is_crash(code: Option<i32>, signal: Option<i32>) -> bool {
+    match signal {
+        Some(signal) => !matches!(signal, SIGKILL | SIGTERM),
+        None => code == Some(PANICKED),
+    }
+}
 
 /// The renderer user's uid and gid, from /etc/passwd (the keyboard has no runuser).
 fn renderer_account() -> Result<(u32, u32)> {
@@ -94,7 +107,6 @@ pub struct RendererProcess {
 impl RendererProcess {
     /// Runs `program` as the renderer user with `--compositor-fd` added. `stopped` runs if it ends by
     /// itself, never after `stop`. A canvas background's script messages go `upstream`; others have none.
-    /// `driver` hears if it fails, for a renderer that can use ours.
     pub fn start(
         label: &'static str,
         program: &str,
@@ -102,7 +114,6 @@ impl RendererProcess {
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         upstream: Option<Arc<Upstream>>,
-        driver: Option<InUse>,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let (ours, theirs) = rustix::net::socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, SocketFlags::CLOEXEC, None)
@@ -133,14 +144,14 @@ impl RendererProcess {
         let thread = {
             let (stop, socket) = (Arc::clone(&stop), Arc::clone(&socket));
             thread::Builder::new().name(label.into()).spawn(move || {
-                let served = serve(label, &socket, &registrar, &mailbox, upstream.as_deref(), driver.as_ref());
+                let served = serve(label, &socket, &registrar, &mailbox, upstream.as_deref());
                 let status = child.wait();
                 if stop.load(Ordering::Relaxed) {
                     return;
                 }
                 let error = match (served, status) {
                     (Err(e), _) if e.is::<ScriptCrashed>() => e,
-                    (_, Ok(status)) if is_crash(status.code(), status.signal()) => Crashed(format!("{label} crashed ({status})")).into(),
+                    (_, Ok(status)) if is_crash(status.code(), status.signal()) => anyhow!("{label} crashed ({status})"),
                     (Err(e), _) => e,
                     (Ok(()), Ok(status)) => anyhow!("{label} exited ({status})"),
                     (Ok(()), Err(e)) => anyhow!("{label} vanished: {e}"),
@@ -203,7 +214,6 @@ fn serve(
     registrar: &Registrar,
     mailbox: &Mailbox,
     upstream: Option<&Upstream>,
-    driver: Option<&InUse>,
 ) -> Result<()> {
     let mut buffers: HashMap<BufferId, Arc<SharedBuffer>> = HashMap::new();
     let mut next_id: BufferId = 1;
@@ -250,23 +260,36 @@ fn serve(
                 None => bail!("{label} sent a script message, which only a canvas background can"),
             },
             ToCompositor::ScriptCrashed { error } => return Err(ScriptCrashed(error).into()),
-            ToCompositor::DriverFailed { why } => match driver {
-                Some(driver) => driver.failed(&format!("{label}: {why}")),
-                None => bail!("{label} said Murrine failed, but it can't use it"),
-            },
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::account;
+    use super::*;
+
+    #[test]
+    fn crashes_are_told_from_stops() {
+        const SIGABRT: i32 = 6;
+        const SIGSEGV: i32 = 11;
+        for (code, signal, crash) in [
+            (Some(0), None, false),
+            (Some(1), None, false),
+            (Some(PANICKED), None, true),
+            (None, Some(SIGSEGV), true),
+            (None, Some(SIGABRT), true),
+            (None, Some(SIGKILL), false),
+            (None, Some(SIGTERM), false),
+        ] {
+            assert_eq!(is_crash(code, signal), crash, "{code:?} {signal:?}");
+        }
+    }
 
     #[test]
     fn finds_the_renderer_users_ids() {
-        let passwd = "root:x:0:0:root:/root:/bin/bash\nglassdeck-local-web:x:1000:28:Linux User,,,:/home/glassdeck-local-web:/bin/false\n";
-        assert_eq!(account(passwd, "glassdeck-local-web"), Some((1000, 28)));
+        let passwd = "root:x:0:0:root:/root:/bin/bash\nglassdeck-renderer:x:1000:28:Linux User,,,:/home/glassdeck-renderer:/bin/false\n";
+        assert_eq!(account(passwd, "glassdeck-renderer"), Some((1000, 28)));
         assert_eq!(account(passwd, "glassdeck"), None);
-        assert_eq!(account("glassdeck-local-web:x:oops:28::/:/bin/false", "glassdeck-local-web"), None);
+        assert_eq!(account("glassdeck-renderer:x:oops:28::/:/bin/false", "glassdeck-renderer"), None);
     }
 }

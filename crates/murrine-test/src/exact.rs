@@ -125,12 +125,12 @@ impl std::fmt::Display for Summary {
 pub fn run(folder: &std::path::Path) -> Result<()> {
     use anyhow::Context;
     use glassdeck_gpu::gpu::Gpu;
-    use glassdeck_gpu::live::{ARMS, MURRINE, Wanted};
+    use glassdeck_gpu::live::GpuDriver;
     use glassdeck_gpu::program::render_size;
     use glassdeck_package::{CanvasFiles, Board};
 
     use crate::bench::decks;
-    use crate::takeover::{Reader, START, open};
+    use crate::live_canvas::{Reader, START, open};
 
     let gpu = Gpu::open()?;
     for deck in decks(folder)? {
@@ -138,10 +138,10 @@ pub fn run(folder: &std::path::Path) -> Result<()> {
         let package = Board::open(&deck)?;
         let size = render_size(CanvasFiles::read(&package)?.canvas.scale);
         let reader = Reader::new(&gpu, size)?;
-        for (wanted, expected) in [(Wanted::Murrine, MURRINE), (Wanted::Arms, ARMS)] {
-            let mut canvas = open(&gpu, &package, false, wanted)?;
-            ensure!(canvas.draw(&gpu, 0, START, |_| ())?.is_some(), "{name} wasn't drawn");
-            ensure!(canvas.driver() == expected, "{name} was drawn with {}", canvas.driver());
+        for driver in [GpuDriver::Murrine, GpuDriver::Arms] {
+            let expected = driver.name();
+            let mut canvas = open(&gpu, &package, false, driver)?;
+            ensure!(canvas.draw(&gpu, 0, START)?.is_some(), "{name} wasn't drawn");
             let picture = reader.read(&gpu, canvas.targets()[0].framebuffer)?;
             let found = results(&picture, size).with_context(|| format!("reading {name}, drawn with {expected}"))?;
             for summary in summaries(&found) {

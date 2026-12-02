@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use glassdeck_gpu::gpu::Gpu;
-use glassdeck_gpu::live::{ARMS, MURRINE, Wanted};
+use glassdeck_gpu::live::{ARMS, GpuDriver, MURRINE};
 use glassdeck_package::Board;
 
-use crate::takeover::{BUFFERS, FRAME_SECONDS, START, open};
+use crate::live_canvas::{BUFFERS, FRAME_SECONDS, START, open};
 
 /// Not timed: the first frames compile shaders and fill caches.
 const WARM_UP: usize = 3;
@@ -39,8 +39,8 @@ pub fn middle<T: Ord + Copy>(mut values: Vec<T>) -> Option<T> {
 
 fn bench(gpu: &Gpu, deck: &Path) -> Result<()> {
     let package = Board::open(deck)?;
-    let mut ours = open(gpu, &package, false, Wanted::Murrine)?;
-    let mut arms = open(gpu, &package, false, Wanted::Arms)?;
+    let mut ours = open(gpu, &package, false, GpuDriver::Murrine)?;
+    let mut arms = open(gpu, &package, false, GpuDriver::Arms)?;
     let (mut our_times, mut arms_times) = (Vec::new(), Vec::new());
     for n in 0..WARM_UP + TIMED {
         let seconds = START + n as f32 * FRAME_SECONDS;
@@ -50,7 +50,7 @@ fn bench(gpu: &Gpu, deck: &Path) -> Result<()> {
             runs.reverse();
         }
         for (canvas, times) in runs {
-            if let Some(took) = canvas.draw(gpu, n % BUFFERS, seconds, |_| ())?
+            if let Some(took) = canvas.draw(gpu, n % BUFFERS, seconds)?
                 && n >= WARM_UP
             {
                 times.push(took);

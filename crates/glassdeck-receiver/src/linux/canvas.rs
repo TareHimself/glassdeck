@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use super::compositor::Registrar;
 use super::renderer::RendererProcess;
 use crate::PanelRotation;
-use crate::gpu_driver::{GpuDriver, InUse};
+use crate::gpu_driver::GpuDriver;
 use crate::mailbox::Mailbox;
 use crate::upstream::Upstream;
 
@@ -23,8 +23,8 @@ fn rotation_arg(registrar: &Registrar) -> String {
     format!("--panel-rotation={degrees}")
 }
 
-fn driver_arg(driver: &InUse) -> String {
-    let driver = match driver.driver() {
+fn driver_arg(driver: GpuDriver) -> String {
+    let driver = match driver {
         GpuDriver::Arms => "gl",
         GpuDriver::Murrine => "murrine",
     };
@@ -35,14 +35,14 @@ pub struct FallbackCanvas(RendererProcess);
 
 impl FallbackCanvas {
     pub fn start(
-        driver: InUse,
+        driver: GpuDriver,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
-        let args = [driver_arg(&driver), rotation_arg(&registrar)];
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, mailbox, None, Some(driver), stopped).map(Self)
+        let args = [driver_arg(driver), rotation_arg(&registrar)];
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, mailbox, None, stopped).map(Self)
     }
 
     pub fn stop(self) {
@@ -56,7 +56,7 @@ pub struct CanvasBackground(RendererProcess);
 impl CanvasBackground {
     pub fn start(
         background: &Path,
-        driver: InUse,
+        driver: GpuDriver,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         upstream: Arc<Upstream>,
@@ -64,8 +64,8 @@ impl CanvasBackground {
     ) -> Result<Self> {
         println!("Local background {}: canvas", background.display());
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
-        let args = [format!("--canvas={}", background.display()), driver_arg(&driver), rotation_arg(&registrar)];
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, mailbox, Some(upstream), Some(driver), stopped).map(Self)
+        let args = [format!("--canvas={}", background.display()), driver_arg(driver), rotation_arg(&registrar)];
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, mailbox, Some(upstream), stopped).map(Self)
     }
 
     /// What the canvas's host half sent, for its script.
@@ -89,15 +89,15 @@ pub struct ImageBackground(RendererProcess);
 impl ImageBackground {
     pub fn start(
         background: &Path,
-        driver: InUse,
+        driver: GpuDriver,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         println!("Local background {}: image", background.display());
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
-        let args = [format!("--image={}", background.display()), driver_arg(&driver), rotation_arg(&registrar)];
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, mailbox, None, Some(driver), stopped).map(Self)
+        let args = [format!("--image={}", background.display()), driver_arg(driver), rotation_arg(&registrar)];
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, mailbox, None, stopped).map(Self)
     }
 
     pub fn stop(self) {

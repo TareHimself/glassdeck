@@ -5,7 +5,7 @@ The two wire protocols. Used on both sides.
 | Protocol | Between | Transport |
 |---|---|---|
 | Link (crate root) | glassdeckd (host) and glassdeck-receiver (keyboard) | USB, or TCP for a stand-in |
-| Compositor socket (`compositor`) | glassdeck-receiver and its renderers (glassdeck-gpu, glassdeck-local-web) | `SOCK_SEQPACKET`, dma-buf fds as `SCM_RIGHTS` |
+| Compositor socket (`compositor`) | glassdeck-receiver and its renderer (glassdeck-gpu) | `SOCK_SEQPACKET`, dma-buf fds as `SCM_RIGHTS` |
 
 ## Link
 
@@ -34,4 +34,3 @@ Every message is an 8-byte header (`VERSION`, kind, length) and a body of at mos
 - `ToCompositor`: `Register(BufferLayout)` with the buffer's fd, `Present(BufferId)`, `ScriptMessage` (a `HostEvent` from the canvas's script to its host half).
 - `FromCompositor`: `Registered`, `Refused`, `Released`, `Data` (the implicit host's options, at most `MAX_DATA_LEN`), `ScriptMessage` (a message from the host half, at most `MAX_SCRIPT_PAYLOAD_LEN`).
 
-The C renderer glassdeck-local-web speaks the same format by hand.

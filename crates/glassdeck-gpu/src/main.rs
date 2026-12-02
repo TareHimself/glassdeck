@@ -26,7 +26,7 @@ struct Cli {
     #[arg(long)]
     snapshot: Option<std::path::PathBuf>,
     /// Which driver draws a canvas or image on the keyboard's GPU
-    #[arg(long, value_enum, default_value_t = Driver::Gl)]
+    #[arg(long, value_enum, default_value_t = Driver::Murrine)]
     driver: Driver,
     /// How the panel is mounted; on Flux's keyboard it's turned, and the video plane can't turn
     #[arg(long, value_enum, default_value_t = PanelRotation::Upright)]
@@ -38,7 +38,6 @@ struct Cli {
 enum Driver {
     /// ARM's
     Gl,
-    /// Murrine, or ARM's if it can't or fails
     Murrine,
 }
 
@@ -102,7 +101,7 @@ mod linux {
     use crate::compositor::{Compositor, Received};
     use glassdeck_gpu::gpu::{BufferFormat, Gpu, Target};
     use glassdeck_gpu::image::Picture;
-    use glassdeck_gpu::live::{self, LiveCanvas, Wanted};
+    use glassdeck_gpu::live::{self, GpuDriver, LiveCanvas};
     use glassdeck_gpu::state::ScriptCrashed;
 
     /// One on screen, one waiting for the flip, one being drawn.
@@ -111,26 +110,26 @@ mod linux {
 
     pub fn run(cli: Cli) -> Result<()> {
         let gpu = Gpu::open()?;
-        let wanted = match cli.driver {
-            Driver::Gl => Wanted::Arms,
-            Driver::Murrine => Wanted::Murrine,
+        let driver = match cli.driver {
+            Driver::Gl => GpuDriver::Arms,
+            Driver::Murrine => GpuDriver::Murrine,
         };
         if let Some(path) = &cli.image {
             let fd = cli.compositor_fd.context("an image background needs --compositor-fd (from the receiver)")?;
             // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
             let compositor = unsafe { Compositor::from_fd(fd) };
-            return show_image(&gpu, &compositor, path, cli.panel_rotation, wanted);
+            return show_image(&gpu, &compositor, path, cli.panel_rotation, driver);
         }
         // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
         let compositor = cli.compositor_fd.map(|fd| unsafe { Compositor::from_fd(fd) });
-        draw_canvas(&cli, &gpu, wanted, compositor.as_ref()).inspect_err(|e| {
+        draw_canvas(&cli, &gpu, driver, compositor.as_ref()).inspect_err(|e| {
             if let (Some(compositor), Some(ScriptCrashed(error))) = (&compositor, e.downcast_ref()) {
                 compositor.script_crashed(error);
             }
         })
     }
 
-    fn draw_canvas(cli: &Cli, gpu: &Gpu, wanted: Wanted, compositor: Option<&Compositor>) -> Result<()> {
+    fn draw_canvas(cli: &Cli, gpu: &Gpu, driver: GpuDriver, compositor: Option<&Compositor>) -> Result<()> {
         let package = match &cli.canvas {
             Some(path) => Board::open(path).with_context(|| format!("opening the canvas {}", path.display()))?,
             None => glassdeck_gpu::built_in_package()?,
@@ -142,7 +141,7 @@ mod linux {
         let modifier = targets[0].layout.modifier;
         // Only a canvas on the display is turned.
         let turned = compositor.is_some() && cli.panel_rotation == PanelRotation::Turned180;
-        let mut canvas = LiveCanvas::new(gpu, &package, targets, size, turned, wanted)?;
+        let mut canvas = LiveCanvas::new(gpu, &package, targets, size, turned, driver)?;
         println!("glassdeck-gpu: {} at {}x{}, modifier {modifier:#x}, drawn with {}", gpu.renderer_name(), size.0, size.1, canvas.driver());
         if let Some(path) = &cli.snapshot {
             return snapshot(gpu, &mut canvas, path);
@@ -191,12 +190,7 @@ mod linux {
             }
             due = (due + period).max(Instant::now());
             let index = free.pop().expect("a free buffer, waited for above");
-            let before = canvas.driver();
-            let drawn = canvas.draw(gpu, index, started.elapsed().as_secs_f32(), |e| compositor.driver_failed(e))?;
-            if canvas.driver() != before {
-                // Its times shouldn't be mixed with the other driver's.
-                stats = Stats::new();
-            }
+            let drawn = canvas.draw(gpu, index, started.elapsed().as_secs_f32())?;
             for sent in canvas.state.take_messages() {
                 compositor.send_script_message(sent.message, sent.payload)?;
             }
@@ -212,13 +206,13 @@ mod linux {
 
     /// Draws the picture once into one buffer and presents it; the compositor keeps showing it, so all
     /// that's left is to answer until the receiver closes the socket.
-    fn show_image(gpu: &Gpu, compositor: &Compositor, path: &std::path::Path, rotation: PanelRotation, wanted: Wanted) -> Result<()> {
+    fn show_image(gpu: &Gpu, compositor: &Compositor, path: &std::path::Path, rotation: PanelRotation, driver: GpuDriver) -> Result<()> {
         let picture = Picture::read(&Board::open(path)?).with_context(|| format!("opening the image {}", path.display()))?;
         let target = gpu.target(picture.width, picture.height, BufferFormat::Xrgb8888)?;
-        let driver = live::draw_image(gpu, &picture, &target, rotation == PanelRotation::Turned180, wanted, |e| compositor.driver_failed(e))?;
+        live::draw_image(gpu, &picture, &target, rotation == PanelRotation::Turned180, driver)?;
         let id = compositor.register(target.dma_buf.as_fd(), target.layout)?;
         compositor.present(id)?;
-        println!("glassdeck-gpu: image {}x{} shown, drawn with {driver}", picture.width, picture.height);
+        println!("glassdeck-gpu: image {}x{} shown, drawn with {}", picture.width, picture.height, driver.name());
         loop {
             match compositor.receive(true)? {
                 Received::Closed => return Ok(()),
@@ -233,7 +227,7 @@ mod linux {
         let started = Instant::now();
         for frame in 0..frames {
             let index = frame as usize % canvas.targets().len();
-            if let Some(took) = canvas.draw(gpu, index, started.elapsed().as_secs_f32(), |_| ())? {
+            if let Some(took) = canvas.draw(gpu, index, started.elapsed().as_secs_f32())? {
                 stats.add(took, canvas, index);
             }
         }
@@ -243,7 +237,7 @@ mod linux {
 
     fn snapshot(gpu: &Gpu, canvas: &mut LiveCanvas, path: &std::path::Path) -> Result<()> {
         use glow::HasContext;
-        canvas.draw(gpu, 0, 10.0, |_| ())?;
+        canvas.draw(gpu, 0, 10.0)?;
         let target = &canvas.targets()[0];
         let (w, h) = (target.layout.width, target.layout.height);
         let mut pixels = vec![0u8; (w * h * 4) as usize];

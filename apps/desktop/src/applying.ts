@@ -83,8 +83,7 @@ export function applyState(at: { needsSetup: boolean; onKeyboard: boolean; unsav
 }
 
 /**
- * Sends a theme to the keyboard, as the Overview's Apply does; what went wrong, worded for the user. A
- * background that only GL can draw is still applied.
+ * Sends a theme to the keyboard, as the Overview's Apply does; what went wrong, worded for the user.
  */
 export function useApplyTheme() {
   const connection = useGlassdeckd((s) => s.connection);
@@ -96,8 +95,7 @@ export function useApplyTheme() {
     const result = await commands.applyTheme(theme);
     setApplying(false);
     if (result.status === "ok") {
-      const reason = result.data.gl_only;
-      setProblem(reason === null ? null : `Applied with GL only. It couldn't be compiled for Murrine: ${reason}`);
+      setProblem(null);
       return true;
     }
     const error = result.error;

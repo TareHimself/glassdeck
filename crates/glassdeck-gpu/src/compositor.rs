@@ -65,14 +65,6 @@ impl Compositor {
         Ok(())
     }
 
-    /// Says that Murrine failed. If this can't, ARM's should still take over.
-    pub fn driver_failed(&self, error: &anyhow::Error) {
-        let message = ToCompositor::DriverFailed { why: format!("{error:#}") };
-        if let Err(e) = rustix::net::send(&self.socket, &message.encode(), SendFlags::NOSIGNAL) {
-            eprintln!("error: telling the receiver that Murrine failed: {e}");
-        }
-    }
-
     /// Says that the canvas's script crashed, just before this process stops.
     pub fn script_crashed(&self, error: &str) {
         let message = ToCompositor::ScriptCrashed { error: error.to_owned() };

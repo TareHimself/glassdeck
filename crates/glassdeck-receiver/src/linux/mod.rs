@@ -7,22 +7,16 @@ mod running;
 mod scanner_uart;
 mod canvas;
 mod usb_link;
-mod web;
 mod widget_painter;
-
-use std::process::Command;
-use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use crate::gpu_driver::{DriverChoice, Files, GpuDriver};
-use crate::update;
+use crate::gpu_driver::GpuDriver;
 
 pub use compositor::{Compositor, Registrar};
 pub use doorbell::Doorbell;
 pub use mpp::Decoder;
 pub use canvas::{CanvasBackground, FallbackCanvas, ImageBackground};
-pub use web::WebBackground;
 pub use usb_link::start_usb_link;
 pub use scanner_uart::follow_scanner;
 
@@ -50,39 +44,8 @@ pub use running::report as report_running_build;
 
 pub const DEFAULT_GPU_DRIVER: GpuDriver = GpuDriver::Murrine;
 
-/// Restarting the keyboard clears /run, so it uses Murrine again.
-const DRIVER_RECORD: &str = "/run/glassdeck-gpu-driver.json";
-/// Where the launcher adds crashes too. It isn't an option, as a launcher from before an update stays
-/// running until the keyboard restarts.
-const DRIVER_LOG: &str = "/home/root/glassdeck/gpu-driver.log";
-const KERNEL_LINES: usize = 40;
-
-/// `wanted`, unless it's Murrine and it has failed since the keyboard started. Must come before Murrine is used.
-pub fn gpu_driver(wanted: GpuDriver) -> Result<Arc<DriverChoice>> {
-    Ok(match wanted {
-        GpuDriver::Arms => DriverChoice::arms(),
-        GpuDriver::Murrine => murrine().unwrap_or_else(|e| {
-            // Without a record, a crash could repeat each time the receiver restarts.
-            eprintln!("error: using ARM's GPU driver, as we can't keep track of whether Murrine fails: {e:#}");
-            DriverChoice::arms()
-        }),
-    })
-}
-
-fn murrine() -> Result<Arc<DriverChoice>> {
-    let files = Files { record: DRIVER_RECORD.into(), log: DRIVER_LOG.into(), diagnostics };
-    DriverChoice::murrine_unless_it_failed(update::running_build()?, files)
-}
-
-fn diagnostics() -> String {
-    let output = |program: &str, args: &[&str]| match Command::new(program).args(args).output() {
-        Ok(output) => String::from_utf8_lossy(&output.stdout).trim_end().to_owned(),
-        Err(e) => format!("({program} can't run: {e})"),
-    };
-    let kernel = output("dmesg", &[]);
-    let lines: Vec<&str> = kernel.lines().collect();
-    let last = lines[lines.len().saturating_sub(KERNEL_LINES)..].join("\n");
-    format!("at: {}\n--- the kernel's last messages\n{last}", output("date", &["+%Y-%m-%d %H:%M:%S"]))
+pub fn gpu_driver(wanted: GpuDriver) -> Result<GpuDriver> {
+    Ok(wanted)
 }
 
 /// Sets the system clock: the keyboard has no battery-backed one, so it starts at 1970 on every boot.

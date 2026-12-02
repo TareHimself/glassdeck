@@ -198,8 +198,6 @@ export type AppSettings = {
 /**  What Apply did. */
 export type Applied = {
 	theme: ThemeApplied,
-	/**  Why the keyboard can only draw the background with GL, if it's a canvas Murrine can't */
-	gl_only: string | null,
 };
 
 /**  A package as the last theme that was applied has it, the built-in background aside. */

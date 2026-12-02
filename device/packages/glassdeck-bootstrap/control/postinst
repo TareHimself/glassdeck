@@ -6,7 +6,7 @@ RESCUE_DIR=$GLASSDECK/rescue
 LAUNCHER=/usr/bin/flux-weston-autolaunch.sh
 OURS=/usr/lib/glassdeck/flux-weston-autolaunch.sh
 LOG=/home/root/glassdeck-bootstrap.log
-RENDERER_USER=glassdeck-local-web
+RENDERER_USER=glassdeck-renderer
 log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"
 }
