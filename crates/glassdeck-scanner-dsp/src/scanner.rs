@@ -417,7 +417,12 @@ impl Runtime {
         let settings = ProfileSettings::parse_upload(upload)?;
         self.num_profiles = settings.profiles().len() as u32;
         self.profiles[..settings.profiles().len()].copy_from_slice(settings.profiles());
-        self.set_active_profile(self.active_profile);
+        let kept = if self.has_profile(self.active_profile) {
+            self.active_profile
+        } else {
+            0
+        };
+        self.set_active_profile(kept);
         Ok(())
     }
 
@@ -426,9 +431,14 @@ impl Runtime {
             .expect("at most MAX_PROFILES are stored")
     }
 
-    /// Selects a profile's actuation mode and default layers. Like the stock firmware, an index
-    /// past the stored profiles is kept but selects nothing.
+    /// Profile 0 always exists, as the defaults when none are stored.
+    pub fn has_profile(&self, index: u32) -> bool {
+        index < self.num_profiles.max(1)
+    }
+
+    /// Selects a profile's actuation mode and default layers. `index` must pass [`Self::has_profile`].
     pub fn set_active_profile(&mut self, index: u32) {
+        debug_assert!(self.has_profile(index));
         self.active_profile = index;
         self.toggled_layer_bitfield = 0;
         if index < self.num_profiles {
@@ -1404,6 +1414,21 @@ mod tests {
         assert_thresholds(&rt, 0, "mode 99");
         assert_eq!(rt.effective_actuation_mode(), 0);
         assert_eq!(rt.key_state(0).actuation_mode, 0);
+    }
+
+    #[test]
+    fn fewer_profiles_uploaded_than_the_active_index_select_profile_0() {
+        let mut rt = Runtime::default();
+        rt.load_profile_settings(&input("profiles")).unwrap();
+        let last = rt.num_profiles - 1;
+        assert!(last > 0);
+        rt.set_active_profile(last);
+        rt.load_profile_settings(&input("profiles")).unwrap();
+        assert_eq!(rt.active_profile, last, "an index still stored is kept");
+        let mut one = input("profiles")[..16 + 16 + 8].to_vec();
+        one[16..20].copy_from_slice(&1u32.to_le_bytes());
+        rt.load_profile_settings(&one).unwrap();
+        assert_eq!(rt.active_profile, 0);
     }
 
     #[test]

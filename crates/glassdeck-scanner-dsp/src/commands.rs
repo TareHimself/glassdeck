@@ -123,11 +123,11 @@ pub fn answer<const MAX: usize>(
             _ => Answer::NAK,
         },
         Command::SetActiveProfile => match u32_argument(payload) {
-            Some(index) => {
+            Some(index) if rt.has_profile(index) => {
                 rt.set_active_profile(index);
                 Answer::ack(0)
             }
-            None => Answer::NAK,
+            _ => Answer::NAK,
         },
         Command::PressRefinementStatus | Command::GetPressRefinement if !payload.is_empty() => {
             Answer::NAK
@@ -405,11 +405,12 @@ mod tests {
         let mut s = Scanner::new();
         assert_eq!(s.request(Command::SetLanguage, &[9, 0, 0, 0]), ack(&[]));
         assert_eq!((s.flash.language, s.rt.language_code), (Some(9), 9));
+        assert_eq!(s.request(Command::SetActiveProfile, &[70, 0, 0, 0]), nak());
+        assert_eq!(s.rt.active_profile, 0);
         assert_eq!(
-            s.request(Command::SetActiveProfile, &[70, 0, 0, 0]),
+            s.request(Command::SetActiveProfile, &[0, 0, 0, 0]),
             ack(&[])
         );
-        assert_eq!(s.rt.active_profile, 70);
         assert_eq!(s.request(Command::SetActiveProfile, &[1]), nak());
         assert_eq!(s.request(Command::FileToHost, &[1, 0, 0, 0]), nak());
         let mut export = [0; ProfileSettings::MAX_EXPORT_LEN];
