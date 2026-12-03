@@ -18,9 +18,21 @@ pub struct Update {
 }
 
 impl Update {
+    const NOTHING: Self = Self { background: None, effects: None, keys: false };
+
     fn of(change: Change) -> Self {
-        let nothing = Self { background: None, effects: None, keys: false };
-        nothing.absorb(change).0
+        Self::NOTHING.absorb(change).0
+    }
+
+    /// What's left to commit once the screen is as `on_screen` says. Taking off key effects that aren't on
+    /// changes nothing, and a commit that changes nothing touches no CRTC, so the display refuses its page
+    /// flip event.
+    fn left_to_do(self, on_screen: OnScreen) -> Option<Self> {
+        let effects = match self.effects {
+            Some(EffectsChange::Off) if on_screen.effects.is_none() => None,
+            other => other,
+        };
+        Some(Self { effects, ..self }).filter(|left| *left != Self::NOTHING)
     }
 
     /// Folds a newer change into a waiting update; a picture it replaces is returned to be dropped.
@@ -117,11 +129,10 @@ pub fn step(state: Scanout, event: Event) -> Result<(Scanout, Vec<Effect>), Flip
         }
     };
     Ok(match state {
-        Steady { on_screen } if event == Event::EffectsOff && on_screen.effects.is_none() => (state, vec![]),
-        Steady { on_screen } => {
-            let update = Update::of(change);
-            (Flipping { on_screen, incoming: update, queued: None }, vec![Effect::Commit(update)])
-        }
+        Steady { on_screen } => match Update::of(change).left_to_do(on_screen) {
+            Some(update) => (Flipping { on_screen, incoming: update, queued: None }, vec![Effect::Commit(update)]),
+            None => (state, vec![]),
+        },
         Flipping { on_screen, incoming, queued } => {
             let (queued, dropped) = match queued {
                 Some(waiting) => waiting.absorb(change),
@@ -153,7 +164,7 @@ fn flipped(before: OnScreen, incoming: Update, queued: Option<Update>) -> (Scano
     if incoming.keys {
         effects.push(Effect::KeysFlipped);
     }
-    match queued {
+    match queued.and_then(|next| next.left_to_do(on_screen)) {
         Some(next) => {
             effects.push(Effect::Commit(next));
             (Scanout::Flipping { on_screen, incoming: next, queued: None }, effects)
@@ -198,6 +209,18 @@ mod tests {
             (Scanout::BLANK, Event::EffectsSubmitted(5), Ok((flipping(none, effects(Show(5)), None), vec![Commit(effects(Show(5)))]))),
             (Steady { on_screen: shown(None, Some(5)) }, Event::EffectsOff, Ok((flipping(shown(None, Some(5)), effects(Off), None), vec![Commit(effects(Off))]))),
             (Scanout::BLANK, Event::EffectsOff, Ok((Scanout::BLANK, vec![]))),
+            (flipping(none, video(1), None), Event::EffectsOff, Ok((flipping(none, video(1), Some(effects(Off))), vec![]))),
+            (flipping(none, video(1), Some(effects(Off))), Event::FlipDone, Ok((Steady { on_screen: shown(Some(1), None) }, vec![Presented(1)]))),
+            (
+                flipping(none, video(1), Some(Update { background: Some(2), effects: Some(Off), keys: false })),
+                Event::FlipDone,
+                Ok((flipping(shown(Some(1), None), video(2), None), vec![Presented(1), Commit(video(2))])),
+            ),
+            (
+                flipping(shown(Some(1), Some(5)), effects(Show(6)), Some(effects(Off))),
+                Event::FlipDone,
+                Ok((flipping(shown(Some(1), Some(6)), effects(Off), None), vec![Presented(6), Release(5), Commit(effects(Off))])),
+            ),
             (Scanout::BLANK, Event::FlipDone, Err(FlipWithoutCommit)),
             (Steady { on_screen: shown(Some(1), Some(5)) }, Event::FlipDone, Err(FlipWithoutCommit)),
             (flipping(shown(Some(1), None), video(2), None), Event::Submitted(3), Ok((flipping(shown(Some(1), None), video(2), Some(video(3))), vec![]))),
@@ -244,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn changes_before_a_flip_are_in_the_only_commit_after_it() {
+    fn what_waits_for_a_flip_is_the_only_commit_after_it_less_what_the_flip_did() {
         let updates = [video(2), KEYS, effects(Show(3)), effects(Off)];
         for incoming in updates {
             for queued in [None].into_iter().chain(updates.map(Some)) {
@@ -252,11 +275,13 @@ mod tests {
                 for event in [Event::Submitted(4), Event::EffectsSubmitted(5), Event::EffectsOff, Event::KeysChanged] {
                     let (changed, effects) = step(state, event).unwrap();
                     assert!(!effects.iter().any(|effect| matches!(effect, Commit(_))), "{state:?} already has a commit in flight: {effects:?}");
+                    let Flipping { queued: Some(waiting), .. } = changed else { panic!("{event:?} waits behind {state:?}") };
+                    let already_off = incoming.effects == Some(Off) && waiting.effects == Some(Off);
+                    let expected = if already_off { Update { effects: None, ..waiting } } else { waiting };
                     let (_, effects) = step(changed, Event::FlipDone).unwrap();
                     let commits: Vec<Update> = effects.iter().filter_map(|effect| if let Commit(update) = effect { Some(*update) } else { None }).collect();
-                    let [update] = commits[..] else { panic!("{state:?} then {event:?}: {effects:?}") };
-                    let kept = |part: fn(&Update) -> bool| part(&update) || !queued.is_some_and(|q| part(&q));
-                    assert!(kept(|u| u.keys) && kept(|u| u.background.is_some()) && kept(|u| u.effects.is_some()), "{state:?} then {event:?}: {update:?}");
+                    let wanted = if expected == Update::NOTHING { vec![] } else { vec![expected] };
+                    assert_eq!(commits, wanted, "{state:?} then {event:?}");
                 }
             }
         }
