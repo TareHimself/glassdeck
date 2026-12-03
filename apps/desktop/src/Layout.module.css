@@ -25,6 +25,10 @@
   text-decoration: none;
 }
 
+.item svg {
+  flex: none;
+}
+
 .item:global(.active) {
   background: var(--raised);
   color: var(--ink);

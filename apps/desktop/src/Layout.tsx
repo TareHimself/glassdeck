@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { NavLink, Outlet } from "react-router";
 import { describeError, keyboardLabel, useGlassdeckd, type Connection } from "./glassdeckd";
 import { useKeyboard } from "./keyboard";
@@ -46,6 +46,52 @@ function Address({ address }: { address: string }) {
   );
 }
 
+function NavIcon({ children, round = false }: { children: ReactNode; round?: boolean }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin={round ? "round" : undefined}>
+      {children}
+    </svg>
+  );
+}
+
+const OVERVIEW_ICON = (
+  <NavIcon>
+    <rect x="2" y="3" width="14" height="10" rx="2" />
+    <path d="M6 16h6" />
+  </NavIcon>
+);
+const WIDGETS_ICON = (
+  <NavIcon>
+    <rect x="2" y="2" width="6" height="6" rx="1.5" />
+    <rect x="10" y="2" width="6" height="6" rx="1.5" />
+    <rect x="2" y="10" width="14" height="6" rx="1.5" />
+  </NavIcon>
+);
+const BACKGROUNDS_ICON = (
+  <NavIcon>
+    <circle cx="9" cy="9" r="7" />
+    <path d="M3 11c3-3 6 2 12-2" />
+  </NavIcon>
+);
+const EFFECTS_ICON = (
+  <NavIcon round>
+    <path d="M9 2.5l1.5 5 5 1.5-5 1.5-1.5 5-1.5-5-5-1.5 5-1.5z" />
+  </NavIcon>
+);
+const KEYBOARD_ICON = (
+  <NavIcon>
+    <rect x="1.5" y="4" width="15" height="10" rx="2" />
+    <path d="M4.5 7h1M8.5 7h1M12.5 7h1M5 11h8" />
+  </NavIcon>
+);
+const SETTINGS_ICON = (
+  <NavIcon>
+    <path d="M2 5.5h6.5M13 5.5h3M2 12.5h3M9.5 12.5H16" />
+    <circle cx="10.7" cy="5.5" r="2.2" />
+    <circle cx="7.2" cy="12.5" r="2.2" />
+  </NavIcon>
+);
+
 export function Layout() {
   const connection = useGlassdeckd((s) => s.connection);
   const link = linkSummary(connection);
@@ -56,18 +102,23 @@ export function Layout() {
     <div className={styles.shell}>
       <nav aria-label="Main" className={styles.sidebar}>
         <NavLink className={styles.item} to="/" end>
+          {OVERVIEW_ICON}
           Overview
         </NavLink>
         <NavLink className={styles.item} to="/widgets">
+          {WIDGETS_ICON}
           Widgets
         </NavLink>
         <NavLink className={styles.item} to="/backgrounds">
+          {BACKGROUNDS_ICON}
           Backgrounds
         </NavLink>
         <NavLink className={styles.item} to="/effects">
+          {EFFECTS_ICON}
           Effects
         </NavLink>
         <NavLink className={styles.item} to="/keyboard">
+          {KEYBOARD_ICON}
           <span className={styles.itemName}>Keyboard</span>
           {(needsSetup || canUpdate) && (
             <span role="img" aria-label={needsSetup ? "Needs setup" : "Update available"} className={styles.badge}>
@@ -76,6 +127,7 @@ export function Layout() {
           )}
         </NavLink>
         <NavLink className={styles.item} to="/settings">
+          {SETTINGS_ICON}
           Settings
         </NavLink>
         <div className={styles.spacer} />
