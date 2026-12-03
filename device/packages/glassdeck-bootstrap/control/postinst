@@ -1,10 +1,12 @@
 #!/bin/sh
 # Keeps a rescue copy of the stock launcher, arms the boot counter, then puts Glassdeck's
-# launcher in its place. Takes effect at the next boot; the running system is left alone.
+# launcher in its place. If Glassdeck's launcher is running, the new one takes over from it now;
+# otherwise it starts at the next boot.
 GLASSDECK=/home/root/glassdeck
 RESCUE_DIR=$GLASSDECK/rescue
 LAUNCHER=/usr/bin/flux-weston-autolaunch.sh
 OURS=/usr/lib/glassdeck/flux-weston-autolaunch.sh
+LAUNCH=/usr/lib/glassdeck/glassdeck-launch.sh
 LOG=/home/root/glassdeck-bootstrap.log
 RENDERER_USER=glassdeck-renderer
 log() {
@@ -41,5 +43,12 @@ fi
 
 cp -p "$OURS" "$LAUNCHER.tmp" && chmod +x "$LAUNCHER.tmp" && mv -f "$LAUNCHER.tmp" "$LAUNCHER"
 sync
-log "installed; a running receiver restarts into this one, else Glassdeck starts at the next boot (two boots without a receiver go back to stock)"
+if pgrep -f "$LAUNCH" >/dev/null 2>&1; then
+    detach=""
+    command -v setsid >/dev/null 2>&1 && detach=setsid
+    $detach nohup "$LAUNCH" </dev/null >/dev/null 2>&1 &
+    log "installed; the new launcher takes over from the running one"
+else
+    log "installed; Glassdeck starts at the next boot (two boots without a receiver go back to stock)"
+fi
 exit 0

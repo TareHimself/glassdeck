@@ -1,13 +1,20 @@
 #!/bin/sh
-# Started at boot in place of the stock launcher (see /usr/bin/flux-weston-autolaunch.sh). Starts
-# the stock bridge exactly as stock does, so USB uploads keep working, then runs our receiver on
-# KMS instead of Weston and the stock UI. Anything it can't do falls back to the stock launcher.
+# Started at boot in place of the stock launcher (see /usr/bin/flux-weston-autolaunch.sh), and by an
+# install while an older launcher runs, which it takes over from. Starts the stock bridge exactly as
+# stock does, so USB uploads keep working, then runs our receiver on KMS instead of Weston and the
+# stock UI. Anything it can't do falls back to the stock launcher.
 GLASSDECK=/home/root/glassdeck
 RESCUE=$GLASSDECK/rescue/flux-weston-autolaunch.sh
 ARMED=$GLASSDECK/armed
 LOG=$GLASSDECK/launch.log
 CRASH_LOG=$GLASSDECK/crash.log
 BIN=/usr/lib/glassdeck
+SELF=$BIN/glassdeck-launch.sh
+# Launchers running when this one starts: only one from before an install, at that point
+LAUNCHERS=/tmp/glassdeck-launchers
+# Which startup scripts the running launcher came with; the first receiver it starts writes it.
+STARTED_WITH=/run/glassdeck-started-with
+TAKE_OVER_WAIT_S=10
 # A receiver that stays up this long counts as a good boot.
 CONFIRM_AFTER_S=60
 RESTART_DELAY_S=2
@@ -33,6 +40,7 @@ run_stock() {
 STOCK_BRIDGE=/tmp/glassdeck-stock-bridge.sh
 GARFIELD_WAIT_S=30
 start_stock_bridge() {
+    pgrep -f "$STOCK_BRIDGE" >/dev/null 2>&1 && { log "the stock bridge is already running"; return 0; }
     grep -qx 'start_garfield_with_watchdog &' "$RESCUE" || { log "the stock launcher doesn't start garfield the way we know"; return 1; }
     grep -qx 'start_garfunkel_with_watchdog' "$RESCUE" || { log "the stock launcher doesn't end with garfunkel the way we know"; return 1; }
     grep -vx 'start_garfunkel_with_watchdog' "$RESCUE" > "$STOCK_BRIDGE" || return 1
@@ -112,7 +120,6 @@ confirm_when_up() {
         log "confirmed: the receiver has been up ${CONFIRM_AFTER_S}s"
     fi
 }
-confirm_when_up &
 
 # The receiver's own USB function, added beside garfield's in garfield's gadget only while the
 # receiver runs. Garfield's function is never touched; while ours is in, the device is composite and
@@ -184,6 +191,32 @@ log_crash() {
     tail -n 2000 "$CRASH_LOG" > "$CRASH_LOG.tmp" && mv -f "$CRASH_LOG.tmp" "$CRASH_LOG"
     sync
 }
+
+# After an install, the launcher that was running stops with its receiver, and this one carries on
+# from what it set up (the stock bridge, Weston stopped), so a changed launcher needs no replug. pgrep
+# writes to a file, as a subshell of this launcher would match too.
+take_over() {
+    pgrep -f "$SELF" > "$LAUNCHERS"
+    older=$(grep -vx "$$" "$LAUNCHERS")
+    [ -n "$older" ] || return 0
+    log "taking over from the launcher that was running"
+    kill $older 2>/dev/null
+    kill $(pidof glassdeck-receiver) 2>/dev/null
+    waited=0
+    while pidof glassdeck-receiver >/dev/null 2>&1; do
+        if [ "$waited" -ge "$TAKE_OVER_WAIT_S" ]; then
+            log "the receiver didn't stop within ${TAKE_OVER_WAIT_S}s; killing it"
+            kill -9 $(pidof glassdeck-receiver) 2>/dev/null
+            break
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    usb_down
+    rm -f "$STARTED_WITH"
+}
+take_over
+confirm_when_up &
 
 while true; do
     if usb_prepare; then
