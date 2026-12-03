@@ -272,7 +272,7 @@ fn main() -> ! {
     .expect("taken once");
     let mut scanner = usb::Scanner::new(bus, &unique_id);
     let mut device = usb::Scanner::device(bus);
-    let mut link = link::Link::new();
+    let mut link = link::Link::new(&mut pac.RESETS);
 
     let raw: &'static mut [u16; SENSORS] =
         cortex_m::singleton!(: [u16; SENSORS] = [0; SENSORS]).expect("taken once");
@@ -379,6 +379,7 @@ fn main() -> ! {
         if rt.qc_mode && full {
             link.send(&rt.sensor_readings().encode());
         }
+        link.pump();
         clock.end(Stage::Link, board::now_us());
 
         if !healthy && now_ms.wrapping_sub(boot_ms) >= recovery::HEALTHY_AFTER_MS {
