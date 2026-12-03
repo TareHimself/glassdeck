@@ -260,12 +260,15 @@ impl<'a> Scanner<'a> {
         self.port_open = false;
     }
 
-    /// Writes one line to the serial port if a program has it open. Never waits: while the
-    /// previous line is still unread, this one is dropped.
-    pub fn log(&mut self, line: &[u8]) {
-        if self.ready && self.port_open {
-            let _ = self.cdc_in.write(line);
-        }
+    /// A program on the host has the serial port open.
+    pub fn log_open(&self) -> bool {
+        self.ready && self.port_open
+    }
+
+    /// Queues one packet for the serial port; returns how much it took, 0 while the previous
+    /// packet is still unread. Never waits.
+    pub fn write_log(&mut self, packet: &[u8]) -> usize {
+        self.cdc_in.write(packet).unwrap_or(0)
     }
 
     pub fn take_config_changed(&mut self) -> bool {

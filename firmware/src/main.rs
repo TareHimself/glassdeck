@@ -12,9 +12,11 @@ mod board;
 mod link;
 mod recovery;
 mod storage;
+mod timing;
 mod usb;
 
 use board::{RestMeasurement, Sweep};
+use timing::{LoopTiming, Outbox, PassClock, Stage};
 use glassdeck_scanner_dsp::commands::{self, AfterAnswer, Storage, StoredRefinement};
 use glassdeck_scanner_dsp::layout::SENSORS;
 use glassdeck_scanner_dsp::refine::MODEL_LEN;
@@ -195,77 +197,6 @@ impl Reported {
     }
 }
 
-/// One line for the USB serial port.
-struct Line {
-    bytes: [u8; 64],
-    len: usize,
-}
-
-impl Line {
-    fn as_bytes(&self) -> &[u8] {
-        &self.bytes[..self.len]
-    }
-}
-
-impl core::fmt::Write for Line {
-    fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        let end = self.len + s.len();
-        if end > self.bytes.len() {
-            return Err(core::fmt::Error);
-        }
-        self.bytes[self.len..end].copy_from_slice(s.as_bytes());
-        self.len = end;
-        Ok(())
-    }
-}
-
-/// How long main-loop passes and key-state sends took over the last second.
-#[derive(Default)]
-struct LoopTiming {
-    passes: u32,
-    total_us: u64,
-    max_us: u32,
-    send_max_us: u32,
-    started_ms: u32,
-}
-
-impl LoopTiming {
-    fn record_pass(&mut self, us: u32) {
-        self.passes += 1;
-        self.total_us += us as u64;
-        self.max_us = self.max_us.max(us);
-    }
-
-    fn record_send(&mut self, us: u32) {
-        self.send_max_us = self.send_max_us.max(us);
-    }
-
-    /// Once a second: that second's line, and a fresh count.
-    fn take_line(&mut self, now_ms: u32) -> Option<Line> {
-        if now_ms.wrapping_sub(self.started_ms) < 1000 || self.passes == 0 {
-            return None;
-        }
-        let mut line = Line {
-            bytes: [0; 64],
-            len: 0,
-        };
-        let avg = self.total_us / self.passes as u64;
-        core::fmt::write(
-            &mut line,
-            format_args!(
-                "loop {}/s avg {}us max {}us send max {}us\r\n",
-                self.passes, avg, self.max_us, self.send_max_us
-            ),
-        )
-        .expect("the line fits");
-        *self = Self {
-            started_ms: now_ms,
-            ..Self::default()
-        };
-        Some(line)
-    }
-}
-
 fn reset_computer(link: &mut link::Link, bridge_ack_expires_us: &mut u64) {
     board::gpio_init(board::SOC_RESET);
     board::gpio_set_output(board::SOC_RESET);
@@ -361,13 +292,12 @@ fn main() -> ! {
     let mut healthy = false;
     let mut last_full_ms = boot_ms;
     let mut last_uart_ms = boot_ms.wrapping_sub(BRIDGE_HEARTBEAT_MS);
-    let mut timing = LoopTiming {
-        started_ms: boot_ms,
-        ..LoopTiming::default()
-    };
+    let mut timing = LoopTiming::new(boot_ms);
+    let log: &'static mut Outbox =
+        cortex_m::singleton!(: Outbox = Outbox::new()).expect("taken once");
 
     loop {
-        let pass_start_us = board::now_us();
+        let mut clock = PassClock::start(board::now_us());
         watchdog.feed();
         device.poll(&mut [&mut scanner]);
         scanner.track_state(device.state());
@@ -397,6 +327,7 @@ fn main() -> ! {
             pending.reset_computer = false;
             reset_computer(&mut link, &mut bridge_ack_expires_us);
         }
+        clock.end(Stage::Usb, board::now_us());
 
         let scan_ms = board::now_ms();
         let mut full = scan_ms.wrapping_sub(last_full_ms) >= FULL_SWEEP_EVERY_MS;
@@ -404,6 +335,7 @@ fn main() -> ! {
         if full {
             last_full_ms = scan_ms;
         }
+        clock.end(Stage::Sweep, board::now_us());
         if rt.poll_frame(raw, scan_ms) {
             board::measure_rest(raw, rest);
             full = true;
@@ -413,11 +345,13 @@ fn main() -> ! {
             let bridge_connected = board::now_us() < bridge_ack_expires_us;
             rt.calibrate(&rest.mean, &rest.unstable, calibrated_ms, bridge_connected);
         }
+        clock.end(Stage::Frame, board::now_us());
         let keyboard_ready = scanner.keyboard_ready();
         rt.set_time(scan_ms);
         rt.set_hid_ready(keyboard_ready);
         let report = rt.process_scan(raw);
         scanner.last_report = report;
+        clock.end(Stage::Scan, board::now_us());
         let now_ms = board::now_ms();
         if rt.finish_scan(now_ms) {
             store.save_rest_reference(rt);
@@ -426,6 +360,7 @@ fn main() -> ! {
             store.save_platform_code(rt.platform_code);
             rt.platform_dirty = false;
         }
+        clock.end(Stage::Finish, board::now_us());
         let functions_ready = scanner.functions_ready();
         hid.step(
             &report,
@@ -433,27 +368,33 @@ fn main() -> ! {
             functions_ready,
             &mut Endpoints(&mut scanner),
         );
+        clock.end(Stage::Hid, board::now_us());
 
         let now_reported = Reported::of(rt);
         if now_reported != reported || now_ms.wrapping_sub(last_uart_ms) >= BRIDGE_HEARTBEAT_MS {
-            let send_start_us = board::now_us();
             link.send(&rt.key_state(now_ms).encode());
-            timing.record_send((board::now_us() - send_start_us) as u32);
             reported = now_reported;
             last_uart_ms = now_ms;
         }
         if rt.qc_mode && full {
             link.send(&rt.sensor_readings().encode());
         }
+        clock.end(Stage::Link, board::now_us());
 
         if !healthy && now_ms.wrapping_sub(boot_ms) >= recovery::HEALTHY_AFTER_MS {
             recovery::mark_healthy();
             healthy = true;
         }
 
-        timing.record_pass((board::now_us() - pass_start_us) as u32);
-        if let Some(line) = timing.take_line(now_ms) {
-            scanner.log(line.as_bytes());
+        timing.record(&clock);
+        let log_open = scanner.log_open();
+        if !log_open {
+            log.clear();
+        }
+        timing.report(now_ms, log_open.then_some(&mut *log));
+        if let Some(packet) = log.next_packet() {
+            let n = scanner.write_log(packet);
+            log.mark_sent(n);
         }
     }
 }
