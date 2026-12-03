@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
@@ -20,8 +20,11 @@ use glassdeck_gpu::widgets::ShapePainter;
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
 use glassdeck_layout::{Layout, Variant};
-use glassdeck_luau::Print;
-use glassdeck_package::{Board, EffectArea, EffectProgram, EffectShaderFiles, PANEL, pack_folder};
+use glassdeck_host::{HostSide, Services, SharedNowPlaying, Sources, Wake};
+use glassdeck_luau::options::read_values;
+use glassdeck_luau::{PackageResources, Print};
+use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
+use glassdeck_package::{Board, Deck, EffectArea, EffectProgram, EffectShaderFiles, PANEL, pack_folder};
 use glassdeck_slang::compile::{Compilers, compile_code};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -101,6 +104,8 @@ pub enum Command {
     Key { key: u16, down: bool },
     Stop,
     Still { source: EffectSource, reply: SyncSender<Result<Option<EffectPicture>, ScriptError>> },
+    /// A `net` answer arrived for host.luau
+    Answered,
 }
 
 pub struct EffectPreview(Mutex<Sender<Command>>);
@@ -109,9 +114,11 @@ impl EffectPreview {
     /// `native`: where Slang is, to compile shader effects.
     pub fn start(app: AppHandle, native: Option<PathBuf>) -> Self {
         let (tx, rx) = mpsc::channel();
+        let answered = tx.clone();
+        let wake: Wake = Arc::new(move || drop(answered.send(Command::Answered)));
         std::thread::Builder::new()
             .name("key effect preview".into())
-            .spawn(move || run(&app, &rx, native))
+            .spawn(move || run(&app, &rx, native, wake))
             .expect("starting the key effect preview thread");
         Self(Mutex::new(tx))
     }
@@ -217,6 +224,30 @@ impl PreviewEffect {
         }
     }
 
+    /// Options from the host half, for the effect's script.
+    fn deliver_options(&self, payload: &[u8]) -> Result<()> {
+        match self {
+            Self::Shapes { effect, .. } => effect.deliver_options(payload),
+            Self::Shader(shader) => shader.state.deliver_options(payload),
+        }
+    }
+
+    /// A message from the host half, for the effect's script.
+    fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
+        match self {
+            Self::Shapes { effect, .. } => effect.deliver_message(message, payload),
+            Self::Shader(shader) => shader.state.deliver_message(message, payload),
+        }
+    }
+
+    /// What the effect's script sent its host half since the last call.
+    fn take_messages(&self) -> Vec<glassdeck_luau::messages::Sent> {
+        match self {
+            Self::Shapes { effect, .. } => effect.take_messages(),
+            Self::Shader(shader) => shader.state.take_messages(),
+        }
+    }
+
     /// Lets go of what it made in the GL context.
     fn close(self, canvas: &Canvas) {
         if let Self::Shader(shader) = self {
@@ -229,6 +260,8 @@ impl PreviewEffect {
 struct Running {
     run: PreviewRun,
     effect: PreviewEffect,
+    /// The effect's host.luau, run as glassdeckd runs it; `None` without one, or once it stops
+    host: Option<HostSide>,
     presses: Presses,
     /// A frame has gone out since the last `Cleared`
     shown: bool,
@@ -347,10 +380,53 @@ fn stop(running: &mut Option<Running>, canvas: Option<&Canvas>) {
     }
 }
 
-/// Starts the effect from `source`'s board in `slot`.
-fn start(boards: &mut Boards, canvas: &mut Option<Canvas>, slot: &str, source: EffectSource, print: Option<Print>) -> Result<PreviewEffect> {
+/// Starts the effect from `source`'s board in `slot`, with the `.deck` it was made from, which holds
+/// its host half.
+fn start(boards: &mut Boards, canvas: &mut Option<Canvas>, slot: &str, source: EffectSource, print: Option<Print>) -> Result<(PreviewEffect, Option<PathBuf>)> {
     let board = boards.make(slot, source)?;
-    open(board.as_deref(), ready(canvas)?, print)
+    let effect = open(board.as_deref(), ready(canvas)?, print)?;
+    Ok((effect, board.map(|board| board.with_extension("deck"))))
+}
+
+/// The effect's host half from its `.deck`, with its options at their defaults; `None` without one.
+fn host_half(deck: &Path, services: &Services, wake: &Wake, print: Print) -> Result<Option<HostSide>> {
+    let deck = Rc::new(Deck::open(deck)?);
+    let sources = Sources {
+        label: "host.luau".into(),
+        options: deck.options_script()?,
+        host: deck.host_script()?,
+        resources: Some(PackageResources::of(&deck)),
+        message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN),
+        print: Some(print),
+        messages: deck.bridge_script()?,
+        wake: Some(Arc::clone(wake)),
+    };
+    let Some(host) = HostSide::start(sources, services)? else { return Ok(None) };
+    host.apply_options(&read_values("preview", host.first(), serde_json::Map::new().iter()), None)?;
+    Ok(Some(host))
+}
+
+/// Runs the host half's timers and answers, and carries what it and the effect's script send each other.
+/// The host half stops on its own errors, which go to `log`; the effect's come back.
+fn step_host(effect: &PreviewEffect, running_host: &mut Option<HostSide>, log: &dyn Fn(String)) -> Result<()> {
+    let Some(host) = running_host else { return Ok(()) };
+    if let Err(e) = host.run_timers(Instant::now()).and_then(|()| host.run_answers()) {
+        log(format!("{e:#}; host.luau stopped"));
+        *running_host = None;
+        return Ok(());
+    }
+    if let Some(payload) = host.take_options() {
+        effect.deliver_options(&payload)?;
+    }
+    for sent in host.take_messages() {
+        effect.deliver_message(sent.message, &sent.payload)?;
+    }
+    for sent in effect.take_messages() {
+        if let Err(e) = host.deliver_message(sent.message, &sent.payload) {
+            log(format!("{e:#}"));
+        }
+    }
+    Ok(())
 }
 
 fn emit(app: &AppHandle, run: PreviewRun, change: EffectPreviewChange) {
@@ -359,7 +435,8 @@ fn emit(app: &AppHandle, run: PreviewRun, change: EffectPreviewChange) {
     }
 }
 
-fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>) {
+fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>, wake: Wake) {
+    let services = Services::new(SharedNowPlaying::default());
     let scratch = std::env::temp_dir().join(format!("glassdeck-effect-preview-{}", std::process::id()));
     let mut boards = Boards { scratch, native, compilers: None };
     let layout = Layout::new(LAYOUT);
@@ -369,7 +446,11 @@ fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>) {
     let send = |run: PreviewRun, change: EffectPreviewChange| emit(app, run, change);
     loop {
         let busy = running.as_ref().is_some_and(|r| !r.presses.is_empty());
-        let command = if busy { rx.recv_timeout(due.saturating_duration_since(Instant::now())) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) };
+        let host_timer = running.as_ref().and_then(|r| r.host.as_ref()).and_then(HostSide::next_timer);
+        let command = match [host_timer, busy.then_some(due)].into_iter().flatten().min() {
+            Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
         match command {
             Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {}
@@ -377,14 +458,17 @@ fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>) {
                 stop(&mut running, canvas.as_ref());
                 let printer = app.clone();
                 let print: Print = Rc::new(move |text| emit(&printer, run, EffectPreviewChange::Log { text }));
-                match start(&mut boards, &mut canvas, "live", source, Some(print)) {
-                    Ok(effect) => {
+                match start(&mut boards, &mut canvas, "live", source, Some(Rc::clone(&print))) {
+                    Ok((effect, deck)) => {
+                        let host = deck.map(|deck| host_half(&deck, &services, &wake, print)).transpose().unwrap_or_else(|e| {
+                            send(run, EffectPreviewChange::Log { text: format!("{e:#}; host.luau didn't start") });
+                            None
+                        });
                         let presses = Presses::new(effect.lifetime());
-                        running = Some(Running { run, effect, presses, shown: false });
+                        running = Some(Running { run, effect, host: host.flatten(), presses, shown: false });
                     }
                     Err(e) => send(run, EffectPreviewChange::Failed { error: failed(&e) }),
                 }
-                continue;
             }
             Ok(Command::Key { key, down: true }) => {
                 let (Some(r), Some(at)) = (running.as_mut(), key_at(&layout, key)) else { continue };
@@ -402,7 +486,7 @@ fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>) {
                 continue;
             }
             Ok(Command::Still { source, reply }) => {
-                let drawn = start(&mut boards, &mut canvas, "still", source, None).and_then(|mut effect| {
+                let drawn = start(&mut boards, &mut canvas, "still", source, None).and_then(|(mut effect, _)| {
                     let canvas = canvas.as_mut().expect("starting made it");
                     let drawn = still(canvas, &mut effect);
                     effect.close(canvas);
@@ -411,8 +495,15 @@ fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>) {
                 drop(reply.send(drawn.map_err(|e| failed(&e))));
                 continue;
             }
+            Ok(Command::Answered) => {}
         }
         let (Some(r), Some(canvas)) = (running.as_mut(), canvas.as_mut()) else { continue };
+        let run = r.run;
+        if let Err(e) = step_host(&r.effect, &mut r.host, &|text| send(run, EffectPreviewChange::Log { text })) {
+            send(run, EffectPreviewChange::Failed { error: failed(&e) });
+            stop(&mut running, Some(canvas));
+            continue;
+        }
         let now = Instant::now();
         if now < due {
             continue;
@@ -468,7 +559,7 @@ mod tests {
         let scratch = std::env::temp_dir().join(format!("glassdeck-effect-{name}-{}", std::process::id()));
         let mut boards = Boards { scratch: scratch.clone(), native: Some(native()), compilers: None };
         let mut canvas = None;
-        let mut effect = start(&mut boards, &mut canvas, "still", source, None).unwrap();
+        let (mut effect, _) = start(&mut boards, &mut canvas, "still", source, None).unwrap();
         let canvas = canvas.as_mut().expect("starting made it");
         let picture = still(canvas, &mut effect).unwrap();
         effect.close(canvas);
@@ -476,6 +567,47 @@ mod tests {
             fs::remove_dir_all(&scratch).unwrap();
         }
         picture
+    }
+
+    #[test]
+    fn the_preview_runs_the_effects_host_half_and_its_script_hears_it() {
+        let scratch = std::env::temp_dir().join(format!("glassdeck-effect-host-{}", std::process::id()));
+        let folder = scratch.join("effect.local.user.level");
+        fs::create_dir_all(&folder).unwrap();
+        let manifest = format!(
+            r#"{{ "format": 1, "api": "{}", "id": "local.user.level", "title": "Level", "version": "1.0.0", "type": "effect", "details": {{ "format": 1, "program": "script", "area": "key", "linger": 0.5 }} }}"#,
+            glassdeck_package::API
+        );
+        let keyboard = "local heard = false
+bridge.on.level(function(level) heard = level.value == 3 end)
+script.on.draw_press(function(ui, press)
+    if heard then ui:rect(press.key.x, press.key.y, press.key.w, press.key.h, { fill = '#ffffff' }) end
+end)
+";
+        let files = [
+            ("manifest.json", manifest.as_str()),
+            ("keyboard.luau", keyboard),
+            ("bridge.luau", "export type level = KeyboardState<{ value: number }>\n"),
+            ("host.luau", "keyboard.bridge.level({ value = 3 })"),
+        ];
+        for (name, text) in files {
+            fs::write(folder.join(name), text).unwrap();
+        }
+        let mut boards = Boards { scratch: scratch.join("boards"), native: None, compilers: None };
+        let mut canvas = None;
+        let source = EffectSource::Folder { folder: folder.clone(), edit: None };
+        let (mut effect, deck) = start(&mut boards, &mut canvas, "host", source, None).unwrap();
+        let services = Services::new(SharedNowPlaying::default());
+        let wake: Wake = Arc::new(|| {});
+        let mut host = host_half(&deck.unwrap(), &services, &wake, Rc::new(|_| {})).unwrap();
+        assert!(host.is_some(), "the effect has a host half");
+        let canvas = canvas.as_mut().expect("starting made it");
+        let drawn = |canvas: &mut Canvas, effect: &mut PreviewEffect| opaque_pixels(&still(canvas, effect).unwrap().expect("a press always has an area"));
+        assert_eq!(drawn(canvas, &mut effect), 0, "nothing is drawn until the host half is heard");
+        step_host(&effect, &mut host, &|text| panic!("{text}")).unwrap();
+        assert!(drawn(canvas, &mut effect) > 100, "the script heard its host half and drew its key");
+        effect.close(canvas);
+        fs::remove_dir_all(&scratch).unwrap();
     }
 
     fn sample(name: &str) -> EffectSource {
@@ -507,13 +639,22 @@ mod tests {
     }
 
     /// Compiled by Slang and drawn by GL, as the app's preview does.
-    #[test]
-    fn the_sample_ripple_shader_draws_its_rings_in_a_still() {
-        let picture = still_of("ripple", sample("ripple")).expect("a press always has an area");
+    fn rgba_of(picture: &EffectPicture) -> Vec<u8> {
         let bytes = base64::engine::general_purpose::STANDARD.decode(&picture.png).unwrap();
         let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().unwrap();
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         reader.next_frame(&mut pixels).unwrap();
+        pixels
+    }
+
+    fn opaque_pixels(picture: &EffectPicture) -> usize {
+        rgba_of(picture).as_chunks::<4>().0.iter().filter(|[.., a]| *a > 64).count()
+    }
+
+    #[test]
+    fn the_sample_ripple_shader_draws_its_rings_in_a_still() {
+        let picture = still_of("ripple", sample("ripple")).expect("a press always has an area");
+        let pixels = rgba_of(&picture);
         let teal = pixels.as_chunks::<4>().0.iter().filter(|[r, g, b, a]| *a > 64 && b > r && g > r).count();
         assert!(teal > 50, "the rings are teal and showing at 0.2 s: {teal} pixels");
     }
