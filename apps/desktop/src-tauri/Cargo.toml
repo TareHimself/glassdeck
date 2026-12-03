@@ -18,6 +18,7 @@ glassdeck-host.workspace = true
 glassdeck-layout.workspace = true
 glassdeck-luau.workspace = true
 glassdeck-luau-check.workspace = true
+glassdeck-platform.workspace = true
 glassdeck-messages.workspace = true
 glassdeck-package.workspace = true
 glassdeck-paths.workspace = true

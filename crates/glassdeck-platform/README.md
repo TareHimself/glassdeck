@@ -10,6 +10,7 @@ The machine a program runs on, through one interface on every OS, so the script 
 | `linux.rs` | The keyboard and Linux PCs: the GPU's devfreq load and clock, `power_supply` batteries and thermal zones, all from /sys |
 | `other.rs` | Any other OS, such as macOS, until it has a file: no GPU, battery or temperatures |
 | `media` | `Media`: what's playing and its controls (`MediaAction`). One thread watches and carries out actions; `Media::nothing()` for a host that shows none |
+| `preferences` | `Locale`: the user's language, 12 or 24-hour clock, °C or °F and decimal mark, and its text form for files and the renderer's environment. Windows reads them from the regional format |
 | `audio` | The default speakers: `volume`, `set_volume`, `muted`, `set_muted`, and `listen`, which hears what they play |
 | `windows/` | `mod.rs` for the machine; `media.rs`, Windows' media controls; `audio.rs`, WASAPI volume and loopback |
 | `unsupported` | Media and speakers on Linux and other OSes for now: each call says they aren't available |

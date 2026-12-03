@@ -150,6 +150,7 @@ impl RendererProcess {
         let (uid, gid) = renderer_account()?;
         let mut command = Command::new(program);
         command.arg(format!("--compositor-fd={RENDERER_SOCKET_FD}")).args(args);
+        command.env(glassdeck_luau::LOCALE_VARIABLE, glassdeck_luau::current_locale().encode());
         // std drops every supplementary group when it sets the uid, leaving the user's own group.
         command.uid(uid).gid(gid);
         // Its own process group, so a last-resort SIGKILL takes anything it started along with it.

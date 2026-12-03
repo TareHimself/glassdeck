@@ -14,6 +14,7 @@ Every message is an 8-byte header (a fixed first byte, kind, length) and a body 
 - `Message`: the enum of every message, with `encode()` and `Message::read_from(reader)`.
   - Streams: `StreamStart(StreamInfo)`, `Frame(Frame)`, `StreamEnd`. A later `StreamStart` switches source.
   - Clock sync: `ClockProbe`, `ClockReply`.
+  - The PC's settings, on connect and when they change: `HostTime` (its clock and offset from UTC) and `HostLocale` (the user's regional settings, which scripts read as `locale`).
   - Backgrounds: `SelectBackground` (a package id), `BackgroundData` (the implicit host's options, MessagePack).
   - Widgets: `SetWidgets { widgets: Vec<WidgetSlot> }` (the layout; an instance's number is its place in it), then per instance `ModuleData` (the implicit host's options) and `ModuleResource` (a live resource).
   - Scripts: `ScriptMessage { to: ScriptTarget, kind: Kind, message, payload }`, a `bridge.luau` message either way. `ScriptTarget` is `Background` or `Widget(instance)`; `kind` and the payload's packing come from glassdeck-messages.

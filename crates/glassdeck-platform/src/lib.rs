@@ -22,6 +22,7 @@ mod unsupported;
 
 pub mod audio;
 pub mod media;
+pub mod preferences;
 
 #[allow(dead_code, reason = "each OS uses its own parsers, but all are built everywhere so their tests run on any machine")]
 mod parse;

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{Battery, Gpu, Sensor, parse};
 
-pub use crate::unsupported::{audio, media};
+pub use crate::unsupported::{audio, media, preferences};
 
 pub struct GpuReader;
 

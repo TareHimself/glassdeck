@@ -14,6 +14,7 @@ glassdeck-capture.workspace = true
 glassdeck-stream.workspace = true
 glassdeck-host.workspace = true
 glassdeck-luau.workspace = true
+glassdeck-platform.workspace = true
 glassdeck-package.workspace = true
 glassdeck-proto.workspace = true
 mlua = { version = "0.12.3", features = ["luau", "serde"] }

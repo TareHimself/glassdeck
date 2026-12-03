@@ -1200,6 +1200,10 @@ fn main() {
             std::process::exit(1);
         }
     };
+    match glassdeck_platform::preferences::locale() {
+        Ok(locale) => glassdeck_luau::set_locale(locale),
+        Err(e) => eprintln!("error: {e:#}; previews use the default locale"),
+    }
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

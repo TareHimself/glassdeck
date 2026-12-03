@@ -4,6 +4,7 @@
 pub mod color;
 pub mod events;
 mod host_time;
+mod locale;
 pub mod json;
 pub mod messages;
 pub mod options;
@@ -15,6 +16,7 @@ mod resource;
 pub mod waiting;
 
 pub use host_time::{HostTime, set_host_time};
+pub use locale::{LOCALE_VARIABLE, Locale, Temperature, current_locale, set_locale, take_locale_from_environment};
 pub use shared::install_shared;
 pub use system::system_api;
 pub use resource::{LiveName, MAX_LIVE_RESOURCE_BYTES, PackageResources, ResourceReader, ResourceRef, resource_of};

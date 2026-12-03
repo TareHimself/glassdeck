@@ -11,6 +11,17 @@ declare format: {
     percent: (n: number) -> string,
 }
 
+-- The PC user's regional settings, in either half. A running script sees a change. A keyboard that has
+-- never been connected uses "en", a 24-hour clock, "C" and ".".
+declare locale: {
+    -- such as "en-GB"
+    language: string,
+    hour24: boolean,
+    temperature: "C" | "F",
+    -- what separates a number's whole part from its fraction
+    decimal: string,
+}
+
 -- Curves for animation: t from 0 to 1 (kept in that range) gives 0 to 1; out_back and out_elastic go past 1 on the way
 declare ease: {
     linear: (t: number) -> number,

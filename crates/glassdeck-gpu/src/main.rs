@@ -108,6 +108,9 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {
+    if let Err(e) = glassdeck_luau::take_locale_from_environment() {
+        eprintln!("error: {e:#}; scripts use the default locale");
+    }
     linux::run(Cli::parse())
 }
 

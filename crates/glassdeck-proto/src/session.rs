@@ -54,6 +54,8 @@ pub enum Action<'a> {
     PutFile(&'a PutFile),
     /// Keep the host's time: its wall clock in Unix milliseconds and its offset from UTC.
     HostTime { unix_ms: u64, utc_offset_s: i32 },
+    /// Follow the PC user's regional settings.
+    HostLocale { language: &'a str, hour24: bool, fahrenheit: bool, decimal: &'a str },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +106,9 @@ pub fn step<'a>(state: SessionState, message: &'a Message) -> Result<(SessionSta
         (_, Message::RemovePackages { names }) => Ok((state, Action::RemovePackages(names))),
         (_, Message::ModuleData { instance, payload }) => Ok((state, Action::ModuleData { instance: *instance, payload })),
         (_, Message::HostTime { unix_ms, utc_offset_s }) => Ok((state, Action::HostTime { unix_ms: *unix_ms, utc_offset_s: *utc_offset_s })),
+        (_, Message::HostLocale { language, hour24, fahrenheit, decimal }) => {
+            Ok((state, Action::HostLocale { language, hour24: *hour24, fahrenheit: *fahrenheit, decimal }))
+        }
         (SessionState::Idle, Message::ClockProbe { sent_us }) => Ok((state, Action::AnswerProbe { probe_sent_us: *sent_us })),
         (SessionState::Streaming(_), Message::ClockProbe { .. }) => Err(SessionError::ProbeWhileStreaming),
         (SessionState::Idle, Message::Frame(_)) => Err(SessionError::FrameWithoutStream),
@@ -163,6 +168,7 @@ mod tests {
             Ok((next, Action::EffectData(_))) => Expect::Moves(next, "effect data"),
             Ok((next, Action::ScriptMessage { .. })) => Expect::Moves(next, "script message"),
             Ok((next, Action::HostTime { .. })) => Expect::Moves(next, "host time"),
+            Ok((next, Action::HostLocale { .. })) => Expect::Moves(next, "host locale"),
             Err(e) => Expect::Refused(e),
         }
     }

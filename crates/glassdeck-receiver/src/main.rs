@@ -3,6 +3,7 @@ mod director;
 mod effect_feed;
 mod indicator;
 mod key_effect;
+mod kept_locale;
 mod key_presses;
 mod local;
 mod mailbox;
@@ -186,6 +187,7 @@ fn run() -> Result<()> {
         platform::follow_scanner(uart, keys.into_report())?;
     }
     let folders = Folders { packages: cli.packages.clone() };
+    let locale = kept_locale::KeptLocale::restore(&cli.state);
     let blocked = Arc::new(BlockedPackages::open(&cli.state, Arc::clone(&upstream)));
     let config = widgets::Config {
         packages: cli.packages.clone(),
@@ -219,7 +221,7 @@ fn run() -> Result<()> {
     let (producers, progress) = (Arc::clone(&mailboxes), Arc::clone(&uploads));
     thread::Builder::new()
         .name("receive".into())
-        .spawn(move || accept_loop(&*listener, &producers, &director, &widgets, &folders, &upstream, &blocked, &progress, &effects))?;
+        .spawn(move || accept_loop(&*listener, &producers, &director, &widgets, &folders, &upstream, &blocked, &progress, &effects, &locale))?;
     compose_loop(&mailboxes, &changes, &uploads, &effect_feed, &on_screen, compositor)
 }
 
@@ -327,6 +329,7 @@ fn accept_loop(
     blocked: &BlockedPackages,
     uploads: &UploadProgress,
     effects: &KeyEffectSlot,
+    locale: &kept_locale::KeptLocale,
 ) {
     if let Err(e) = platform::init_decoder_thread() {
         eprintln!("error: starting the decoder: {e:#}");
@@ -347,7 +350,7 @@ fn accept_loop(
                 let inventory = Message::Inventory { packages: digests.inventory(folders)? };
                 upstream.send(&inventory).context("telling the host what's installed")?;
                 upstream.send(&blocked.message()).context("telling the host what's blocked")?;
-                let served = serve(&*session, mailboxes, director, widgets, &pieces, upstream, folders, blocked, effects, &mut state);
+                let served = serve(&*session, mailboxes, director, widgets, &pieces, upstream, folders, blocked, effects, locale, &mut state);
                 drop(pieces);
                 served
             });
@@ -407,6 +410,7 @@ fn serve(
     folders: &Folders,
     blocked: &BlockedPackages,
     effects: &KeyEffectSlot,
+    locale: &kept_locale::KeptLocale,
     state: &mut SessionState,
 ) -> Result<()> {
     let mut playback: Option<Playback> = None;
@@ -476,6 +480,12 @@ fn serve(
                 .send(Input::Resource { instance, name: name.to_owned(), data: data.to_vec() })
                 .context("the widget thread has stopped")?,
             Action::HostTime { unix_ms, utc_offset_s } => keep_host_time(unix_ms, utc_offset_s),
+            Action::HostLocale { language, hour24, fahrenheit, decimal } => locale.keep(glassdeck_luau::Locale {
+                language: language.to_owned(),
+                hour24,
+                temperature: if fahrenheit { glassdeck_luau::Temperature::Fahrenheit } else { glassdeck_luau::Temperature::Celsius },
+                decimal: decimal.to_owned(),
+            }),
             Action::PutFile(put) => pieces.send(put.clone()).context("the file writer has stopped")?,
             Action::AnswerProbe { probe_sent_us } => {
                 let reply = Message::ClockReply { probe_sent_us, received_us };

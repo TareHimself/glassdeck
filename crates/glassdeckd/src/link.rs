@@ -20,6 +20,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use glassdeck_api::KeyboardLink;
 use glassdeck_capture::link::{IncompatibleReceiver, Link, Throttled, connect_tcp};
 use glassdeck_luau::messages::Sent;
+use glassdeck_platform::preferences::{Locale, Temperature};
 use glassdeck_proto::connection::Connection;
 use glassdeck_proto::{BlockedPackage, FileTarget, Kind, Message, Mode, PutFile, ScriptTarget, StreamInfo, VERSION, WidgetSlot};
 
@@ -139,6 +140,8 @@ struct Queues {
     selected: Option<String>,
     /// The widget layout, kept like `selected` for a reconnect
     widgets: Option<Vec<WidgetSlot>>,
+    /// The PC's regional settings, once glassdeckd has read them, kept like `selected` for a reconnect
+    locale: Option<Message>,
     /// None until a theme chooses; then its key effect, or None for no effect. Kept like `selected`.
     effect: Option<Option<String>>,
     /// What the keyboard holds, by file name, as it said on connecting and as uploads and removals since changed it
@@ -635,6 +638,17 @@ impl Uplink {
         self.changed.notify_all();
     }
 
+    /// The PC's regional settings: sent now if the keyboard is connected, and on every connect after.
+    pub fn send_locale(&self, locale: &Locale) {
+        let mut queues = self.lock();
+        let message = locale_message(locale);
+        queues.locale = Some(message.clone());
+        if queues.link == KeyboardLink::Connected {
+            queues.control.push_back(message);
+            self.changed.notify_all();
+        }
+    }
+
     /// Tells a connected keyboard the host's time again, after the host's offset from UTC changed.
     pub fn resend_host_time(&self) {
         let mut queues = self.lock();
@@ -656,6 +670,8 @@ impl Uplink {
                 queues.background_data_unsent = queues.background_data.is_some();
                 queues.effect_data_unsent = queues.effect_data.is_some();
                 queues.control.push_back(host_time_now());
+                let locale = queues.locale.clone();
+                queues.control.extend(locale);
                 if !queues.blocked.is_empty() {
                     let packages = queues.blocked.clone();
                     queues.control.push_back(Message::Blocked { packages });
@@ -700,6 +716,15 @@ pub fn incompatible(keyboard: Option<glassdeck_proto::LinkVersion>) -> KeyboardL
         _ => glassdeck_api::Behind::Keyboard,
     };
     KeyboardLink::Incompatible { keyboard: keyboard.map(|version| version.to_string()), host: VERSION.to_string(), behind }
+}
+
+fn locale_message(locale: &Locale) -> Message {
+    Message::HostLocale {
+        language: locale.language.clone(),
+        hour24: locale.hour24,
+        fahrenheit: locale.temperature == Temperature::Fahrenheit,
+        decimal: locale.decimal.clone(),
+    }
 }
 
 pub fn host_time_now() -> Message {
@@ -955,6 +980,18 @@ mod tests {
             assert_eq!(event, RetryDue);
             assert!(took >= wait, "it only waited {took:?}");
         }
+    }
+
+    #[test]
+    fn the_keyboard_learns_the_locale_after_the_time_and_again_when_it_changes() {
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
+        let us = Locale { language: "en-US".into(), hour24: false, temperature: Temperature::Fahrenheit, decimal: ".".into() };
+        uplink.send_locale(&us);
+        uplink.apply(Resend);
+        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::HostTime { .. })));
+        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::HostLocale { ref language, hour24: false, fahrenheit: true, .. }) if language == "en-US"));
+        uplink.send_locale(&Locale { language: "de-DE".into(), hour24: true, temperature: Temperature::Celsius, decimal: ",".into() });
+        assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::HostLocale { ref decimal, .. }) if decimal == ","));
     }
 
     #[test]

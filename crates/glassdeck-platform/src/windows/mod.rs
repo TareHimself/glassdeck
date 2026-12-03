@@ -15,6 +15,7 @@ use crate::{Battery, Gpu, Sensor, parse};
 
 pub mod audio;
 pub mod media;
+pub mod preferences;
 
 pub struct GpuReader(Option<Counters>);
 

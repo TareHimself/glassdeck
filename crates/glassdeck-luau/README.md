@@ -20,7 +20,7 @@ flowchart LR
 | `events` | `script.on_<event>`, the same for every kind of script: `Event`, `install_events`, and `deliver_options` for the keyboard half's `script.on_options` |
 | `waiting` | Callbacks that can wait, as coroutines: `Vm::allow_waiting`, `Vm::run`, `Vm::resume_answered`, `Waits` (used by `net`) |
 | `json` | `json.decode`, `json.encode` |
-| `shared` | What every script gets, in either half: `color` (`hex`, `rgb`, `hsv`, gradients), `format` (`bytes`, 1024 per step; `duration`; `percent`) and `ease` (curves for t from 0 to 1): `install_shared` |
+| `shared` | What every script gets, in either half: `color` (`hex`, `rgb`, `hsv`, gradients), `format` (`bytes`, 1024 per step; `duration`; `percent`), `ease` (curves for t from 0 to 1) and `locale` (the PC user's regional settings, read live; each program says what they are with `set_locale`): `install_shared` |
 | `options` | `options.luau`: `OptionsScript` (`first_pass`, `run`), `Panel`, `Item`, `OptionItem`, `Kind`, `OptionValue`, `Values`, `Resolved` |
 | `Panel::definitions` | Makes the definitions that type `current` and `script.on_options` for the checker |
 | `placement` | Where widgets sit: `WidgetArea`, `Placement`, `PlacedWidget`, `GRID`, and `check_widgets` for the rules a layout must keep. An instance's number is its place in the list, on both sides |

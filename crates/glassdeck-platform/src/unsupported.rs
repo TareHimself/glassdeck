@@ -1,5 +1,6 @@
-//! Media controls and speakers where this crate can't use them yet: Linux (the keyboard has neither) and
-//! any other OS. Each says so instead of pretending.
+//! Media controls, speakers and regional settings where this crate can't read them yet: Linux (the
+//! keyboard has none of them; it hears the PC's locale over the Link) and any other OS. Each says so
+//! instead of pretending.
 
 pub mod media {
     use std::sync::mpsc::Receiver;
@@ -10,6 +11,16 @@ pub mod media {
 
     pub fn watch(_snapshot: &Snapshot, _actions: &Receiver<MediaAction>) -> Result<()> {
         bail!("media controls aren't available on this machine")
+    }
+}
+
+pub mod preferences {
+    use anyhow::{Result, bail};
+
+    use crate::preferences::Locale;
+
+    pub fn locale() -> Result<Locale> {
+        bail!("the regional settings aren't available on this machine")
     }
 }
 

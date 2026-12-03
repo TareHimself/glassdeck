@@ -48,7 +48,7 @@ impl LinkVersion {
 /// The release the Link last shipped in
 pub const RELEASE: [u16; 3] = [0, 1, 0];
 /// The fingerprint of the wire, which `the_wire_fingerprint_is_recorded` keeps up to date
-pub const WIRE: u32 = 0xe854_bea7;
+pub const WIRE: u32 = 0xebfe_497b;
 pub const VERSION: LinkVersion = LinkVersion { release: RELEASE, wire: WIRE };
 /// Every message's first byte, which no older Link's header starts with
 const MAGIC: u8 = 0xC7;
@@ -90,6 +90,7 @@ const KIND_BLOCKED: u8 = 18;
 const KIND_SELECT_EFFECT: u8 = 19;
 const KIND_HELLO: u8 = 20;
 const KIND_EFFECT_DATA: u8 = 21;
+const KIND_HOST_LOCALE: u8 = 22;
 const STREAM_START_LEN: usize = 20;
 const FRAME_FIXED_LEN: usize = 20;
 const STREAM_END_LEN: usize = 4;
@@ -325,6 +326,14 @@ pub enum Message {
         unix_ms: u64,
         utc_offset_s: i32,
     },
+    /// Host to keyboard, on connect and whenever they change: the PC user's regional settings, which
+    /// scripts read as `locale`. `language` is a name such as "en-GB", at most 85 characters.
+    HostLocale {
+        language: String,
+        hour24: bool,
+        fahrenheit: bool,
+        decimal: String,
+    },
 }
 
 /// A script message's first bytes: whose it is, how it travels, and its number in `bridge.luau`.
@@ -529,6 +538,13 @@ impl Message {
                 out.extend_from_slice(&utc_offset_s.to_le_bytes());
                 KIND_HOST_TIME
             }
+            Self::HostLocale { language, hour24, fahrenheit, decimal } => {
+                out.push(u8::from(*hour24) | u8::from(*fahrenheit) << 1);
+                out.push(u8::try_from(language.len()).expect("a locale's name is at most 85 characters"));
+                out.extend_from_slice(language.as_bytes());
+                out.extend_from_slice(decimal.as_bytes());
+                KIND_HOST_LOCALE
+            }
             Self::Hello { version } => {
                 for part in version.release {
                     out.extend_from_slice(&part.to_le_bytes());
@@ -644,6 +660,15 @@ impl Message {
             KIND_HELLO if body.len() == HELLO_LEN => {
                 let part = |at: usize| u16::from_le_bytes([body[at], body[at + 1]]);
                 Ok(Self::Hello { version: LinkVersion { release: [part(0), part(2), part(4)], wire: u32_at(&body, 6) } })
+            }
+            KIND_HOST_LOCALE => {
+                let (&[flags, language_len], rest) = body.split_first_chunk::<2>().ok_or_else(bad_length)?;
+                if flags > 0b11 {
+                    return Err(bad_length());
+                }
+                let (language, decimal) = rest.split_at_checked(usize::from(language_len)).ok_or_else(bad_length)?;
+                let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).map_err(|_| ProtoError::TextNotUtf8);
+                Ok(Self::HostLocale { language: text(language)?, hour24: flags & 1 != 0, fahrenheit: flags & 0b10 != 0, decimal: text(decimal)? })
             }
             KIND_HOST_TIME if body.len() == HOST_TIME_LEN => {
                 Ok(Self::HostTime { unix_ms: u64_at(&body, 0), utc_offset_s: i32::from_le_bytes([body[8], body[9], body[10], body[11]]) })
@@ -847,6 +872,19 @@ pub fn unix_micros() -> u64 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_locale_that_doesnt_add_up_is_refused() {
+        let frame = |body: &[u8]| {
+            let mut bytes = vec![MAGIC, KIND_HOST_LOCALE, 0, 0];
+            bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(body);
+            bytes
+        };
+        for body in [&[][..], &[0b100, 0], &[1, 9, b'e', b'n']] {
+            assert!(Message::read_from(&mut frame(body).as_slice()).is_err(), "{body:?}");
+        }
+    }
+
     fn round_trip(message: Message) {
         let bytes = message.encode();
         let decoded = Message::read_from(&mut bytes.as_slice()).unwrap().unwrap();
@@ -871,6 +909,8 @@ mod tests {
         round_trip(Message::ClockReply { probe_sent_us: 1, received_us: 1_795_567_093_267_780 });
         round_trip(Message::HostTime { unix_ms: 1_795_852_800_123, utc_offset_s: -8 * 3600 });
         round_trip(Message::HostTime { unix_ms: 0, utc_offset_s: 5 * 3600 + 1800 });
+        round_trip(Message::HostLocale { language: "en-US".into(), hour24: false, fahrenheit: true, decimal: ".".into() });
+        round_trip(Message::HostLocale { language: "de-DE".into(), hour24: true, fahrenheit: false, decimal: ",".into() });
         round_trip(Message::SelectBackground { name: "background.local.converted.late-night".into() });
         round_trip(Message::SelectEffect { name: Some("effect.local.user.sparkle".into()) });
         round_trip(Message::SelectEffect { name: None });

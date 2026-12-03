@@ -1,4 +1,4 @@
-//! What every script gets, in either half and every kind of package: `color`, `format` and `ease`.
+//! What every script gets, in either half and every kind of package: `color`, `format`, `ease` and `locale`.
 
 use anyhow::Result;
 use mlua::{Lua, Table};
@@ -11,6 +11,7 @@ pub fn install_shared(lua: &Lua) -> Result<()> {
     globals.set("color", color_api(lua)?).lua_context("installing color")?;
     globals.set("format", format_api(lua)?).lua_context("installing format")?;
     globals.set("ease", ease_api(lua)?).lua_context("installing ease")?;
+    globals.set("locale", crate::locale::locale_api(lua)?).lua_context("installing locale")?;
     Ok(())
 }
 

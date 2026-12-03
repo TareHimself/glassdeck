@@ -89,18 +89,29 @@ fn main() -> ExitCode {
     }
 }
 
-/// How often glassdeckd looks at its offset from UTC, to pass a change on to the keyboard.
-const UTC_OFFSET_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
+/// How often glassdeckd looks at its offset from UTC and the user's regional settings, to pass a change on.
+const SETTINGS_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Resends the host's time when its offset from UTC changes: daylight saving, or a new time zone.
-fn follow_utc_offset(uplink: &Uplink) {
+/// Passes changes on to the keyboard: the host's time when its offset from UTC changes (daylight saving,
+/// or a new time zone), and the regional settings, which glassdeckd's own host scripts follow too.
+fn follow_time_zone_and_locale(uplink: &Uplink) {
     let mut offset = link::utc_offset_now();
+    let mut locale = glassdeck_platform::preferences::locale().ok();
     loop {
-        thread::sleep(UTC_OFFSET_CHECK);
+        thread::sleep(SETTINGS_CHECK);
         let now = link::utc_offset_now();
         if now != offset {
             offset = now;
             uplink.resend_host_time();
+        }
+        match glassdeck_platform::preferences::locale() {
+            Ok(read) if locale.as_ref() != Some(&read) => {
+                glassdeck_luau::set_locale(read.clone());
+                uplink.send_locale(&read);
+                locale = Some(read);
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("error: {e:#}"),
         }
     }
 }
@@ -190,7 +201,14 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let (keyboard, rate) = (config.keyboard, config.link_bytes_per_sec);
     thread::Builder::new().name("link".into()).spawn(move || link::run(&linked, keyboard, rate))?;
     let timed = Arc::clone(&uplink);
-    thread::Builder::new().name("host time".into()).spawn(move || follow_utc_offset(&timed))?;
+    match glassdeck_platform::preferences::locale() {
+        Ok(locale) => {
+            timed.send_locale(&locale);
+            glassdeck_luau::set_locale(locale);
+        }
+        Err(e) => eprintln!("error: {e:#}; host scripts and the keyboard use the default locale"),
+    }
+    thread::Builder::new().name("host settings".into()).spawn(move || follow_time_zone_and_locale(&timed))?;
     let held = ActivePackages::open(paths.active.clone())?;
     let current = theme::Current::restored(theme::load(&paths.theme)?, &theme::packages(&paths.active)?, &held);
     let running = current.active().cloned().unwrap_or_else(theme::ActiveTheme::starting);
