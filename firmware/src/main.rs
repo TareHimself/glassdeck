@@ -100,8 +100,7 @@ struct Pending {
 }
 
 /// Builds a value into its own static from a separate function, so any temporary copy the
-/// compiler makes lives only while that function runs. Built in main, `Runtime` and `Commands`
-/// kept ~96 KB of stack for good.
+/// compiler makes lives only while that function runs, not for as long as main.
 macro_rules! in_static {
     ($t:ty, $init:expr) => {{
         static mut SLOT: core::mem::MaybeUninit<$t> = core::mem::MaybeUninit::uninit();
@@ -268,7 +267,12 @@ fn main() -> ! {
         .expect("921600 baud divides the peripheral clock");
     let unique_id = storage::unique_id();
 
-    let rt: &'static mut Runtime = in_static!(Runtime, Runtime::default());
+    let rt: &'static mut Runtime = {
+        // Initialized before main, from flash like any other static: no stack copy.
+        static mut RUNTIME: Runtime = Runtime::DEFAULT;
+        // SAFETY: main runs once, so this is the only reference.
+        unsafe { &mut *core::ptr::addr_of_mut!(RUNTIME) }
+    };
     let mut store = storage::Store::mount();
     let commands: &'static mut Commands = in_static!(
         Commands,

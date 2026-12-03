@@ -10,7 +10,7 @@ use glassdeck_scanner_proto::serial::{
     self, FunctionEvents, KeyState, KeyframeLayout, KeyframePhase, SensorReadings,
 };
 
-use crate::calibration::Calibration;
+use crate::calibration::{Calibration, UNITY_Q8};
 use crate::classic::{self, Keys, Neighbors, Settings, Thresholds};
 use crate::depth::DepthRow;
 use crate::guard::{
@@ -150,6 +150,23 @@ pub struct Runtime {
     pub rest_ref_valid: bool,
     pub rest_ref_adc: [i16; KEY_SENSORS],
     pub uart_tx_seq: u32,
+}
+
+impl Runtime {
+    /// [`Runtime::default`] as a constant, so the key scanner can keep it in a static that starts
+    /// out initialized instead of building 64 KB on its stack first. All-zero bytes, then the
+    /// fields whose default isn't zero; a test checks it equals `default()`.
+    pub const DEFAULT: Self = {
+        // SAFETY: every field is plain data, and const evaluation rejects an all-zero value that
+        // isn't valid for its type.
+        let mut rt: Self = unsafe { core::mem::zeroed() };
+        rt.cal.factors = [UNITY_Q8; SENSORS];
+        rt.baseline_adc = [RESTING_BASELINE; SENSORS];
+        rt.active_layer_bitfield = 1;
+        rt.effective_layer_bitfield = 1;
+        rt.macro_hid_ready = true;
+        rt
+    };
 }
 
 impl Default for Runtime {
@@ -1351,6 +1368,11 @@ impl HidScheduler {
 mod tests {
     use super::*;
     use crate::testing_runtime::input;
+
+    #[test]
+    fn the_constant_default_is_the_default() {
+        assert_eq!(Runtime::DEFAULT, Runtime::default());
+    }
 
     const ANSI: u8 = 1;
 
