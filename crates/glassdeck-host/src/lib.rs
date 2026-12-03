@@ -7,6 +7,7 @@ mod api;
 mod audio;
 mod net;
 mod store;
+mod websocket;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,6 +55,7 @@ type Slot = Rc<RefCell<Option<Vec<u8>>>>;
 struct HostVm {
     messages: ScriptMessages,
     net: Rc<Net>,
+    sockets: Rc<websocket::Sockets>,
     waits: Waits,
     vm: Vm,
     live: LiveOutbox,
@@ -121,7 +123,10 @@ impl HostSide {
             None => None,
         };
         let run = match host {
-            Some(script) => Run::Script(HostVm::start(&script, messages.as_deref(), Net::new(wake, print.clone()), resources, message_limit, print, services, package.as_deref())?),
+            Some(script) => {
+                let sockets = websocket::Sockets::new(wake.clone());
+                Run::Script(HostVm::start(&script, messages.as_deref(), Net::new(wake, print.clone()), sockets, resources, message_limit, print, services, package.as_deref())?)
+            }
             None => Run::Forward { vm: Vm::new()?, slot: Rc::default() },
         };
         Ok(Some(Self { label, options, run }))
@@ -203,6 +208,7 @@ impl HostSide {
     pub fn run_answers(&self) -> Result<()> {
         let Run::Script(host) = &self.run else { return Ok(()) };
         host.net.deliver(host.vm.lua(), &host.waits)?;
+        host.sockets.deliver(&host.vm)?;
         host.vm.resume_answered()
     }
 
@@ -226,6 +232,7 @@ impl HostVm {
         script: &str,
         messages: Option<&str>,
         net: Rc<Net>,
+        sockets: Rc<websocket::Sockets>,
         resources: Option<PackageResources>,
         message_limit: Option<usize>,
         print: Option<Print>,
@@ -238,7 +245,7 @@ impl HostVm {
         }
         let (waits, wait) = vm.allow_waiting()?;
         let lua = vm.lua();
-        globals_set_net(lua, &net, &waits, wait)?;
+        globals_set_net(lua, &net, &sockets, &waits, wait)?;
         let globals = lua.globals();
         globals.set("system", system_api(lua)?).lua_context("installing system")?;
         globals.set("store", store::store_api(lua, services.stores.open(package)?)?).lua_context("installing store")?;
@@ -261,13 +268,13 @@ impl HostVm {
         install_connected(lua, &keyboard)?;
         vm.seal()?;
         vm.load::<()>(script, "host.luau")?;
-        Ok(Self { messages, net, waits, vm, live, on_options, keyboard, on_keyboard })
+        Ok(Self { messages, net, sockets, waits, vm, live, on_options, keyboard, on_keyboard })
     }
 }
 
-fn globals_set_net(lua: &Lua, net: &Rc<Net>, waits: &Waits, wait: Function) -> Result<()> {
+fn globals_set_net(lua: &Lua, net: &Rc<Net>, sockets: &Rc<websocket::Sockets>, waits: &Waits, wait: Function) -> Result<()> {
     let globals = lua.globals();
-    globals.set("net", net_api(lua, net, waits, wait)?).lua_context("installing net")?;
+    globals.set("net", net_api(lua, net, sockets, waits, wait)?).lua_context("installing net")?;
     globals.set("json", json_api(lua)?).lua_context("installing json")
 }
 

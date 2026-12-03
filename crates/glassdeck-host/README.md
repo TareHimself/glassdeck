@@ -29,6 +29,7 @@ A widget's or background's host half. `HostSide::start(sources, services)` runs 
 | `media` | `api` | `media.current()`, and `play_pause()`, `next()` and `previous()`, through glassdeck-platform's `Media`. A control is an error when nothing is playing |
 | `audio` | `audio` | `audio.bands(n)`: loudness per band of what the speakers play (the FFT here; the listening in glassdeck-platform). Capture starts on first use. `audio.volume()`, `set_volume(level)`, `muted()`, `set_muted(muted)` for the default speakers |
 | `store` | `store` | `store.get(key)`, `store.set(key, value)`: JSON values by key, up to 1 MB a package, shared by its copies. `Stores::kept_in(folder)` writes each package's to `<id>.json` 2 s after it settles and when dropped (a damaged file goes to `.bad`); `Stores::in_memory()` for previews |
+| `net.websocket` | `websocket` | `net.websocket(url, { headers })`: a live `ws://` or `wss://` connection with `on_message`, `on_close`, `send` and `close`. A thread per socket reads and writes; what it hears runs on the script's thread at `run_answers`. Up to 8 per host side, 4 MB in and 1 MB out; closed when the host side stops (tungstenite, rustls) |
 | `net` | `net` | `get`, `request`, `all`: HTTP and HTTPS to anywhere. It follows up to 10 redirects. To another site, they don't take headers that could be a password or key, or resend a body. The calling callback waits for the answer |
 
 Types: `crates/glassdeck-luau/types/host.d.luau`.

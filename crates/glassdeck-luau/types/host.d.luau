@@ -117,11 +117,24 @@ export type Response = {
 -- followed; to another site, they leave out every header that could be a password or key, and never
 -- resend a body: that response comes back as it is. Each call waits, so use it inside every,
 -- bridge.on_<message> and script.on_options; other callbacks keep running meanwhile.
+-- A live connection from net.websocket. Register with socket.on_message(fn); send with socket:send(text).
+export type Socket = {
+    -- each message as text (a binary one's bytes as a string), up to 4 MB
+    on_message: (callback: (text: string) -> ()) -> (),
+    -- once, when either side closes or the connection fails (1006, with the reason)
+    on_close: (callback: (code: number, reason: string) -> ()) -> (),
+    -- a text message, up to 1 MB
+    send: (self: Socket, text: string) -> (),
+    close: (self: Socket) -> (),
+}
+
 declare net: {
     get: (url: string) -> Response,
     request: (request: Request) -> Response,
     -- all at once; the responses in the same order
     all: (requests: { string | Request }) -> { Response },
+    -- ws:// or wss://, up to 8 open at once; they close when the host half stops. Reconnecting is the script's job
+    websocket: (url: string, options: { headers: { [string]: string }? }?) -> Socket,
 }
 
 declare json: {

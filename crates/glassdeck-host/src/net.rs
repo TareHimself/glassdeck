@@ -1,4 +1,4 @@
-//! `net`: HTTP for `host.luau`. A request runs on a
+//! `net`: HTTP for `host.luau`, and `net.websocket` (see `websocket`). A request runs on a
 //! thread of its own; the callback that made it waits (see `glassdeck_luau::waiting`) until the answer
 //! is handed back on the script's thread by `Net::deliver`.
 
@@ -30,8 +30,9 @@ const PLAIN_HEADERS: [&str; 4] = ["accept", "accept-language", "content-type", "
 
 /// `net.get`, `net.request` and `net.all`, on `start` (Rust) and `wait` (the scheduler's).
 const NET_GLUE: &str = r#"
-local start, wait = ...
+local start, wait, websocket = ...
 local net = {}
+net.websocket = websocket
 function net.get(url) return wait({ start(url) })[1] end
 function net.request(request) return wait({ start(request) })[1] end
 function net.all(requests)
@@ -265,7 +266,7 @@ fn response_table(lua: &Lua, answer: Answer) -> Result<Table> {
 }
 
 /// The `net` table: requests are checked at the call, so misuse fails where it's written.
-pub fn net_api(lua: &Lua, net: &Rc<Net>, waits: &Waits, wait: Function) -> Result<Table> {
+pub fn net_api(lua: &Lua, net: &Rc<Net>, sockets: &Rc<crate::websocket::Sockets>, waits: &Waits, wait: Function) -> Result<Table> {
     let (started, handle) = (Rc::clone(net), waits.clone());
     let start = lua
         .create_function(move |lua, value: Value| {
@@ -276,7 +277,8 @@ pub fn net_api(lua: &Lua, net: &Rc<Net>, waits: &Waits, wait: Function) -> Resul
             Ok(id)
         })
         .lua_context("creating net")?;
-    lua.load(NET_GLUE).set_name("net").call((start, wait)).lua_context("creating net")
+    let websocket = crate::websocket::websocket_function(lua, sockets)?;
+    lua.load(NET_GLUE).set_name("net").call((start, wait, websocket)).lua_context("creating net")
 }
 
 #[cfg(test)]
@@ -341,7 +343,7 @@ mod tests {
         let (waits, wait) = vm.allow_waiting().unwrap();
         let net = Net::new(None, None);
         let lua = vm.lua();
-        lua.globals().set("net", net_api(lua, &net, &waits, wait).unwrap()).unwrap();
+        lua.globals().set("net", net_api(lua, &net, &crate::websocket::Sockets::new(None), &waits, wait).unwrap()).unwrap();
         lua.globals().set("json", glassdeck_luau::json::json_api(lua).unwrap()).unwrap();
         vm.seal().unwrap();
         (vm, waits, net)
