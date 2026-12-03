@@ -86,12 +86,14 @@ impl LoopTiming {
             let hits = take_cache_hits_permille();
             let _ = write!(
                 out,
-                "loop {}/s avg {}us max {}us cache hits {}.{}%\r\navg",
+                "loop {}/s avg {}us max {}us cache {}.{}% stack {}/{}\r\navg",
                 self.passes,
                 self.total_us / passes,
                 self.max_us,
                 hits / 10,
-                hits % 10
+                hits % 10,
+                crate::stack::used(),
+                crate::stack::size()
             );
             for (name, total) in NAMES.iter().zip(self.stage_total_us) {
                 let _ = write!(out, " {name} {}", total / passes);

@@ -5,3 +5,5 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 RUN rustup target add thumbv6m-none-eabi && rustup component add llvm-tools
 RUN cargo install elf2uf2-rs@2.2.0 --locked
+# Puts the stack below the data, so an overflow faults instead of writing over statics.
+RUN cargo install flip-link@0.1.12 --locked

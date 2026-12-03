@@ -2,4 +2,5 @@
 target = "thumbv6m-none-eabi"
 
 [target.thumbv6m-none-eabi]
+linker = "flip-link"
 rustflags = ["-C", "link-arg=--nmagic", "-C", "link-arg=-Tlink.x"]

@@ -70,6 +70,17 @@ pub fn enter_usb_boot() -> ! {
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
+    crash()
+}
+
+/// A fault counts as a crash like a panic. A stack overflow can't get here (flip-link makes it
+/// fault while pushing this handler's frame, which locks the core up); the watchdog resets that.
+#[cortex_m_rt::exception]
+unsafe fn HardFault(_: &cortex_m_rt::ExceptionFrame) -> ! {
+    crash()
+}
+
+fn crash() -> ! {
     cortex_m::interrupt::disable();
     set_crashes(crashes() + 1);
     // SAFETY: resetting the chip; nothing else runs.

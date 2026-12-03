@@ -13,6 +13,7 @@ mod link;
 #[cfg(feature = "profile")]
 mod profile;
 mod recovery;
+mod stack;
 mod storage;
 mod timing;
 mod usb;
@@ -96,6 +97,21 @@ impl HidSink for Endpoints<'_, '_> {
 struct Pending {
     enter_bootloader: bool,
     reset_computer: bool,
+}
+
+/// Builds a value into its own static from a separate function, so any temporary copy the
+/// compiler makes lives only while that function runs. Built in main, `Runtime` and `Commands`
+/// kept ~96 KB of stack for good.
+macro_rules! in_static {
+    ($t:ty, $init:expr) => {{
+        static mut SLOT: core::mem::MaybeUninit<$t> = core::mem::MaybeUninit::uninit();
+        #[inline(never)]
+        fn init(slot: &'static mut core::mem::MaybeUninit<$t>) -> &'static mut $t {
+            slot.write($init)
+        }
+        // SAFETY: main runs once, so each slot is written and borrowed once.
+        init(unsafe { &mut *core::ptr::addr_of_mut!(SLOT) })
+    }};
 }
 
 struct Commands {
@@ -212,6 +228,7 @@ fn reset_computer(link: &mut link::Link, bridge_ack_expires_us: &mut u64) {
 
 #[cortex_m_rt::entry]
 fn main() -> ! {
+    stack::paint();
     recovery::check_boot();
     #[cfg(feature = "crash-drill")]
     recovery::crash_drill();
@@ -227,6 +244,8 @@ fn main() -> ! {
         &mut watchdog,
     )
     .unwrap_or_else(|_| panic!("the 12 MHz crystal didn't start"));
+    // Started before anything else can hang, so a hang during setup still ends in a reset.
+    watchdog.start(recovery::WATCHDOG_TIMEOUT_US.micros());
     let sio = Sio::new(pac.SIO);
     let pins = gpio::Pins::new(
         pac.IO_BANK0,
@@ -249,15 +268,16 @@ fn main() -> ! {
         .expect("921600 baud divides the peripheral clock");
     let unique_id = storage::unique_id();
 
-    let rt: &'static mut Runtime =
-        cortex_m::singleton!(: Runtime = Runtime::default()).expect("taken once");
+    let rt: &'static mut Runtime = in_static!(Runtime, Runtime::default());
     let mut store = storage::Store::mount();
-    let commands: &'static mut Commands = cortex_m::singleton!(: Commands = Commands {
-        receiver: Receiver::default(),
-        transmitter: Transmitter::default(),
-        last_rx_ms: 0,
-    })
-    .expect("taken once");
+    let commands: &'static mut Commands = in_static!(
+        Commands,
+        Commands {
+            receiver: Receiver::default(),
+            transmitter: Transmitter::default(),
+            last_rx_ms: 0,
+        }
+    );
     if store.is_mounted() {
         let scratch: &mut [u8; MAX_BLOB] = commands.transmitter.payload_mut();
         store.load_boot_state(rt, scratch);
@@ -285,7 +305,6 @@ fn main() -> ! {
     board::measure_rest(raw, rest);
     rt.baseline_adc = rest.mean;
 
-    watchdog.start(recovery::WATCHDOG_TIMEOUT_US.micros());
     let mut hid = HidScheduler::default();
     let mut pending = Pending::default();
     let mut bridge_ack_expires_us = 0u64;
