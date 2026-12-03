@@ -187,6 +187,77 @@ impl Reported {
     }
 }
 
+/// One line for the USB serial port.
+struct Line {
+    bytes: [u8; 64],
+    len: usize,
+}
+
+impl Line {
+    fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+}
+
+impl core::fmt::Write for Line {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let end = self.len + s.len();
+        if end > self.bytes.len() {
+            return Err(core::fmt::Error);
+        }
+        self.bytes[self.len..end].copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+/// How long main-loop passes and key-state sends took over the last second.
+#[derive(Default)]
+struct LoopTiming {
+    passes: u32,
+    total_us: u64,
+    max_us: u32,
+    send_max_us: u32,
+    started_ms: u32,
+}
+
+impl LoopTiming {
+    fn record_pass(&mut self, us: u32) {
+        self.passes += 1;
+        self.total_us += us as u64;
+        self.max_us = self.max_us.max(us);
+    }
+
+    fn record_send(&mut self, us: u32) {
+        self.send_max_us = self.send_max_us.max(us);
+    }
+
+    /// Once a second: that second's line, and a fresh count.
+    fn take_line(&mut self, now_ms: u32) -> Option<Line> {
+        if now_ms.wrapping_sub(self.started_ms) < 1000 || self.passes == 0 {
+            return None;
+        }
+        let mut line = Line {
+            bytes: [0; 64],
+            len: 0,
+        };
+        let avg = self.total_us / self.passes as u64;
+        core::fmt::write(
+            &mut line,
+            format_args!(
+                "loop {}/s avg {}us max {}us send max {}us\r\n",
+                self.passes, avg, self.max_us, self.send_max_us
+            ),
+        )
+        .expect("the line fits");
+        *self = Self {
+            started_ms: now_ms,
+            ..Self::default()
+        };
+        Some(line)
+    }
+}
+
 fn reset_computer(link: &mut link::Link, bridge_ack_expires_us: &mut u64) {
     board::gpio_init(board::SOC_RESET);
     board::gpio_set_output(board::SOC_RESET);
@@ -282,8 +353,13 @@ fn main() -> ! {
     let mut healthy = false;
     let mut last_full_ms = boot_ms;
     let mut last_uart_ms = boot_ms.wrapping_sub(BRIDGE_HEARTBEAT_MS);
+    let mut timing = LoopTiming {
+        started_ms: boot_ms,
+        ..LoopTiming::default()
+    };
 
     loop {
+        let pass_start_us = board::now_us();
         watchdog.feed();
         device.poll(&mut [&mut scanner]);
         scanner.track_state(device.state());
@@ -352,7 +428,9 @@ fn main() -> ! {
 
         let now_reported = Reported::of(rt);
         if now_reported != reported || now_ms.wrapping_sub(last_uart_ms) >= BRIDGE_HEARTBEAT_MS {
+            let send_start_us = board::now_us();
             link.send(&rt.key_state(now_ms).encode());
+            timing.record_send((board::now_us() - send_start_us) as u32);
             reported = now_reported;
             last_uart_ms = now_ms;
         }
@@ -363,6 +441,11 @@ fn main() -> ! {
         if !healthy && now_ms.wrapping_sub(boot_ms) >= recovery::HEALTHY_AFTER_MS {
             recovery::mark_healthy();
             healthy = true;
+        }
+
+        timing.record_pass((board::now_us() - pass_start_us) as u32);
+        if let Some(line) = timing.take_line(now_ms) {
+            scanner.log(line.as_bytes());
         }
     }
 }

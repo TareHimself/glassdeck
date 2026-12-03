@@ -106,7 +106,9 @@ pub struct Scanner<'a> {
     commands_in: EndpointIn<'a, Bus>,
     _cdc_notify: EndpointIn<'a, Bus>,
     cdc_out: EndpointOut<'a, Bus>,
-    _cdc_in: EndpointIn<'a, Bus>,
+    cdc_in: EndpointIn<'a, Bus>,
+    /// A program on the host has the serial port open (DTR set).
+    port_open: bool,
     serial: [u8; 16],
     keyboard_in_flight: bool,
     functions_in_flight: bool,
@@ -178,7 +180,7 @@ impl<'a> Scanner<'a> {
                 desc::CDC_PACKET,
                 0,
             ),
-            _cdc_in: endpoint::<In>(
+            cdc_in: endpoint::<In>(
                 alloc,
                 desc::EP_CDC_IN,
                 EndpointType::Bulk,
@@ -192,6 +194,7 @@ impl<'a> Scanner<'a> {
                 desc::FUNCTIONS_PACKET,
                 1,
             ),
+            port_open: false,
             serial: desc::serial_number(unique_id),
             keyboard_in_flight: false,
             functions_in_flight: false,
@@ -254,6 +257,15 @@ impl<'a> Scanner<'a> {
         self.rx.clear();
         self.tx.clear();
         self.cdc_rx_len = 0;
+        self.port_open = false;
+    }
+
+    /// Writes one line to the serial port if a program has it open. Never waits: while the
+    /// previous line is still unread, this one is dropped.
+    pub fn log(&mut self, line: &[u8]) {
+        if self.ready && self.port_open {
+            let _ = self.cdc_in.write(line);
+        }
     }
 
     pub fn take_config_changed(&mut self) -> bool {
@@ -472,7 +484,11 @@ impl<'a> Scanner<'a> {
                     self.line_coding.copy_from_slice(xfer.data());
                     xfer.accept()
                 }
-                CDC_SET_CONTROL_LINE_STATE | CDC_SEND_BREAK => xfer.accept(),
+                CDC_SET_CONTROL_LINE_STATE => {
+                    self.port_open = req.value & 1 != 0;
+                    xfer.accept()
+                }
+                CDC_SEND_BREAK => xfer.accept(),
                 _ => xfer.reject(),
             };
             return;
