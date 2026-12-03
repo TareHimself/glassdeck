@@ -484,17 +484,31 @@ impl Compositor {
     fn commit(&mut self, update: Update) -> Result<()> {
         // The GPU's fence stays open until the commit has taken it
         let mut waiting_on: Option<OwnedFd> = None;
+        let mut parts: Vec<(String, AtomicModeReq)> = Vec::new();
         let mut request = match update.background {
-            Some(token) => self.background_request(token)?,
+            Some(token) => {
+                let request = self.background_request(token)?;
+                parts.push((format!("the background ({})", self.framebuffer_of(token)), request.clone()));
+                request
+            }
             None => AtomicModeReq::new(),
         };
         match update.effects {
             Some(EffectsChange::Show(token)) => {
                 let Some(Picture::Shared(shared)) = self.pictures.get(&token) else { bail!("committing a key effect picture that was never submitted") };
                 let buffer = &shared.buffer;
-                self.effects.add_to(&mut request, buffer.fb, self.crtc, whole(buffer.size), buffer.size, self.size, Some(rotation(false)));
+                let mut part = AtomicModeReq::new();
+                for request in [&mut request, &mut part] {
+                    self.effects.add_to(request, buffer.fb, self.crtc, whole(buffer.size), buffer.size, self.size, Some(rotation(false)));
+                }
+                parts.push((format!("key effects ({})", self.framebuffer_of(token)), part));
             }
-            Some(EffectsChange::Off) => self.effects.hide(&mut request),
+            Some(EffectsChange::Off) => {
+                let mut part = AtomicModeReq::new();
+                self.effects.hide(&mut part);
+                self.effects.hide(&mut request);
+                parts.push(("key effects off".into(), part));
+            }
             None => {}
         }
         if update.keys {
@@ -508,13 +522,35 @@ impl Compositor {
                 }
             }
             request.add_property(self.keys.plane, self.keys.fb_id, Value::Framebuffer(Some(fb)));
+            let mut part = AtomicModeReq::new();
+            part.add_property(self.keys.plane, self.keys.fb_id, Value::Framebuffer(Some(fb)));
+            parts.push((format!("the key layer (framebuffer {})", u32::from(fb)), part));
         }
-        let committed = self
-            .card
-            .atomic_commit(AtomicCommitFlags::NONBLOCK | AtomicCommitFlags::PAGE_FLIP_EVENT, request)
-            .context("committing to the display");
+        let whole_request = request.clone();
+        let committed = self.card.atomic_commit(AtomicCommitFlags::NONBLOCK | AtomicCommitFlags::PAGE_FLIP_EVENT, request);
         drop(waiting_on);
-        committed
+        committed.with_context(|| format!("committing to the display, which then says: {}", self.test_each(&parts, whole_request)))
+    }
+
+    /// Which framebuffer the picture `token` is in, for messages.
+    fn framebuffer_of(&self, token: u64) -> String {
+        let fb = match self.pictures.get(&token) {
+            Some(Picture::Shared(shared)) => Some(shared.buffer.fb),
+            Some(Picture::Decoded(_)) => self.framebuffers.get(&token).copied(),
+            None => None,
+        };
+        fb.map_or_else(|| format!("picture {token}, with no framebuffer"), |fb| format!("picture {token}, framebuffer {}", u32::from(fb)))
+    }
+
+    /// After a commit is refused: whether each of its parts would be taken by itself, and the whole again.
+    fn test_each(&self, parts: &[(String, AtomicModeReq)], whole_request: AtomicModeReq) -> String {
+        let test = |request: AtomicModeReq| match self.card.atomic_commit(AtomicCommitFlags::TEST_ONLY, request) {
+            Ok(()) => "takes it".to_owned(),
+            Err(e) => format!("refuses it ({e})"),
+        };
+        let mut said: Vec<String> = parts.iter().map(|(part, request)| format!("{part} alone: {}", test(request.clone()))).collect();
+        said.push(format!("all of it again: {}", test(whole_request)));
+        said.join("; ")
     }
 
     /// The picture on the background layer: a decoded one turned there with the panel, and a renderer's
