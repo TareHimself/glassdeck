@@ -1,0 +1,23 @@
+//! Any other OS, such as macOS, until it gets a file of its own: it reports no GPU, battery or temperatures.
+
+use crate::{Battery, Gpu, Sensor};
+
+pub struct GpuReader;
+
+impl GpuReader {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn read(&mut self) -> Option<Gpu> {
+        None
+    }
+}
+
+pub fn battery() -> Option<Battery> {
+    None
+}
+
+pub fn temperatures() -> Vec<Sensor> {
+    Vec::new()
+}

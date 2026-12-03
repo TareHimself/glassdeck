@@ -441,6 +441,7 @@ mod tests {
             include_str!("../slang/glassdeck.slang"),
             &standard[0],
             &standard[1],
+            definitions::SHARED,
             definitions::COMMON,
             definitions::DRAWING,
             definitions::KEYBOARD,

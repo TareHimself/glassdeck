@@ -12,6 +12,7 @@ clap = { version = "4.6.9", features = ["derive"] }
 glassdeck-api = { path = "crates/glassdeck-api" }
 glassdeck-package = { path = "crates/glassdeck-package" }
 glassdeck-paths = { path = "crates/glassdeck-paths" }
+glassdeck-platform = { path = "crates/glassdeck-platform" }
 glassdeck-capture = { path = "crates/glassdeck-capture" }
 glassdeck-convert = { path = "crates/glassdeck-convert" }
 glassdeck-layout = { path = "crates/glassdeck-layout" }
@@ -55,6 +56,8 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Console",
     "Win32_System_LibraryLoader",
     "Win32_System_Ole",
+    "Win32_System_Performance",
+    "Win32_System_Power",
     "Win32_Security",
     "Win32_System_Registry",
     "Win32_System_Threading",

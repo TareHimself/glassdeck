@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use anyhow::{Context, Result, bail, ensure};
-use glassdeck_luau::color::color_api;
 use glassdeck_luau::events::{Event, deliver_options, install_events};
 use glassdeck_luau::messages::{ScriptMessages, Sent, read_messages};
 use glassdeck_luau::{LuaResultExt, Print, Vm};
@@ -169,10 +168,10 @@ fn number(name: &str, value: &Value) -> Result<f64> {
     }
 }
 
-/// `color` and `drift`, installed before the VM is sealed. Vectors come from Luau's own `vector.create`.
+/// `color`, `format`, `ease` and `drift`, installed before the VM is sealed. Vectors come from Luau's own `vector.create`.
 fn install_library(lua: &Lua) -> Result<()> {
     let globals = lua.globals();
-    globals.set("color", color_api(lua)?).lua_context("installing color")?;
+    glassdeck_luau::install_shared(lua)?;
     let drift_of = lua.create_function(|_, (t, centre, amount, speed, phase): (f32, Vector, Vector, Vector, Option<Vector>)| {
         Ok(drift(t, centre, amount, speed, phase.unwrap_or_default()))
     });

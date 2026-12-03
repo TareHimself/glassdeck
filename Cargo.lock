@@ -2148,12 +2148,12 @@ dependencies = [
  "glassdeck-layout",
  "glassdeck-messages",
  "glassdeck-package",
+ "glassdeck-platform",
  "memchr",
  "mlua",
  "rmpv",
  "serde",
  "serde_json",
- "sysinfo",
 ]
 
 [[package]]
@@ -2184,6 +2184,15 @@ dependencies = [
 [[package]]
 name = "glassdeck-paths"
 version = "0.1.0"
+
+[[package]]
+name = "glassdeck-platform"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "sysinfo",
+ "windows",
+]
 
 [[package]]
 name = "glassdeck-proto"

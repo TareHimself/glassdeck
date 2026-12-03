@@ -1,59 +1,129 @@
 //! `system`: the machine a script runs on. In `host.luau` that's the PC; in a widget's `keyboard.luau`
-//! on the keyboard, the keyboard. One stats reader per thread, since CPU use is measured between reads.
+//! on the keyboard, the keyboard. One reader per thread, since usage and rates are measured between reads.
 
 use std::cell::RefCell;
 
-use anyhow::Result;
-use mlua::{Lua, Table};
-use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
+use anyhow::{Context, Result};
+use glassdeck_platform::{Battery, Cpu, Disk, Gpu, Info, LocalMachine, Machine, Memory, Rates, Sensor};
+use mlua::{IntoLua, Lua, Table, Value};
 
 use crate::LuaResultExt;
 
 thread_local! {
-    static SYSTEM: RefCell<System> = RefCell::new(System::new_with_specifics(
-        RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing().with_usage()).with_memory(MemoryRefreshKind::nothing().with_ram()),
-    ).expect("system stats are readable"));
+    static MACHINE: RefCell<Option<LocalMachine>> = const { RefCell::new(None) };
 }
 
-/// `system.cpu_percent()`, `system.memory_percent()` and `system.temperature()`.
+type Read = fn(&Lua, &mut LocalMachine) -> mlua::Result<Value>;
+
+const CALLS: [(&str, Read); 9] = [
+    ("cpu", |lua, machine| cpu(lua, &machine.cpu())),
+    ("memory", |lua, machine| memory(lua, machine.memory())),
+    ("uptime", |_, machine| Ok(Value::Number(machine.uptime().map_err(runtime)?.as_secs_f64()))),
+    ("disks", |lua, machine| disks(lua, &machine.disks())),
+    ("network", |lua, machine| rates(lua, machine.network())),
+    ("gpu", |lua, machine| machine.gpu().map_or(Ok(Value::Nil), |reading| gpu(lua, reading))),
+    ("battery", |lua, machine| machine.battery().map_or(Ok(Value::Nil), |reading| battery(lua, reading))),
+    ("temperatures", |lua, machine| temperatures(lua, &machine.temperatures())),
+    ("info", |lua, machine| info(lua, &machine.info().map_err(runtime)?)),
+];
+
+/// `system.cpu()`, `system.memory()` and the rest. Reading the machine starts here, as starting is slow
+/// on Windows and shouldn't count against a script's time limit.
 pub fn system_api(lua: &Lua) -> Result<Table> {
-    // Making the reader is slow on Windows; done here, it never counts against a script's time limit
-    SYSTEM.with(|_| ());
+    MACHINE.with_borrow_mut(|machine| -> Result<()> {
+        if machine.is_none() {
+            *machine = Some(LocalMachine::new().context("reading this machine")?);
+        }
+        Ok(())
+    })?;
     let api = lua.create_table().lua_context("creating system")?;
-    let cpu_percent = lua.create_function(|_, ()| {
-        Ok(SYSTEM.with_borrow_mut(|system| {
-            system.refresh_cpu_usage();
-            f64::from(system.global_cpu_usage())
-        }))
-    });
-    api.set("cpu_percent", cpu_percent.lua_context("creating cpu_percent")?).lua_context("installing cpu_percent")?;
-    let memory_percent = lua.create_function(|_, ()| {
-        Ok(SYSTEM.with_borrow_mut(|system| {
-            system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
-            system.used_memory() as f64 * 100.0 / system.total_memory().max(1) as f64
-        }))
-    });
-    api.set("memory_percent", memory_percent.lua_context("creating memory_percent")?).lua_context("installing memory_percent")?;
-    let temperature = lua.create_function(|_, ()| Ok(hottest_sensor()));
-    api.set("temperature", temperature.lua_context("creating temperature")?).lua_context("installing temperature")?;
+    for (name, read) in CALLS {
+        let call = lua.create_function(move |lua, ()| MACHINE.with_borrow_mut(|machine| read(lua, machine.as_mut().expect("started by system_api"))));
+        api.set(name, call.lua_context(&format!("creating system.{name}"))?).lua_context(&format!("installing system.{name}"))?;
+    }
     Ok(api)
 }
 
-/// The hottest thermal zone in °C, which on the keyboard is the chip or its GPU.
-#[cfg(target_os = "linux")]
-fn hottest_sensor() -> Option<f64> {
-    let zones = std::fs::read_dir("/sys/class/thermal").ok()?;
-    zones
-        .filter_map(|zone| std::fs::read_to_string(zone.ok()?.path().join("temp")).ok())
-        .filter_map(|millidegrees| millidegrees.trim().parse::<f64>().ok())
-        .map(|millidegrees| millidegrees / 1000.0)
-        .reduce(f64::max)
+fn runtime(e: anyhow::Error) -> mlua::Error {
+    mlua::Error::runtime(format!("{e:#}"))
 }
 
-/// Windows only reports temperatures to programs running as administrator, so there is none here.
-#[cfg(not(target_os = "linux"))]
-fn hottest_sensor() -> Option<f64> {
-    None
+fn record(lua: &Lua, fields: Vec<(&str, Value)>) -> mlua::Result<Value> {
+    let table = lua.create_table()?;
+    for (name, value) in fields {
+        table.set(name, value)?;
+    }
+    Ok(Value::Table(table))
+}
+
+fn list<T>(lua: &Lua, items: &[T], each: impl Fn(&Lua, &T) -> mlua::Result<Value>) -> mlua::Result<Value> {
+    let table = lua.create_table()?;
+    for item in items {
+        table.push(each(lua, item)?)?;
+    }
+    Ok(Value::Table(table))
+}
+
+fn number(n: f64) -> Value {
+    Value::Number(n)
+}
+
+fn bytes(n: u64) -> Value {
+    Value::Number(n as f64)
+}
+
+fn optional(n: Option<f64>) -> Value {
+    n.map_or(Value::Nil, Value::Number)
+}
+
+fn cpu(lua: &Lua, cpu: &Cpu) -> mlua::Result<Value> {
+    let per_core = lua.create_sequence_from(cpu.per_core.iter().copied())?;
+    record(
+        lua,
+        vec![
+            ("name", cpu.name.as_str().into_lua(lua)?),
+            ("cores", number(cpu.cores as f64)),
+            ("percent", number(cpu.percent)),
+            ("per_core", Value::Table(per_core)),
+        ],
+    )
+}
+
+fn memory(lua: &Lua, memory: Memory) -> mlua::Result<Value> {
+    let percent = if memory.total == 0 { 0.0 } else { memory.used as f64 * 100.0 / memory.total as f64 };
+    record(lua, vec![("used", bytes(memory.used)), ("available", bytes(memory.available)), ("total", bytes(memory.total)), ("percent", number(percent))])
+}
+
+fn disks(lua: &Lua, disks: &[Disk]) -> mlua::Result<Value> {
+    list(lua, disks, |lua, disk| record(lua, vec![("name", disk.name.as_str().into_lua(lua)?), ("used", bytes(disk.used)), ("total", bytes(disk.total))]))
+}
+
+fn rates(lua: &Lua, rates: Rates) -> mlua::Result<Value> {
+    record(lua, vec![("down", number(rates.down)), ("up", number(rates.up))])
+}
+
+fn gpu(lua: &Lua, gpu: Gpu) -> mlua::Result<Value> {
+    record(
+        lua,
+        vec![
+            ("percent", optional(gpu.percent)),
+            ("clock_mhz", optional(gpu.clock_mhz)),
+            ("memory_used", optional(gpu.memory_used.map(|n| n as f64))),
+            ("memory_total", optional(gpu.memory_total.map(|n| n as f64))),
+        ],
+    )
+}
+
+fn battery(lua: &Lua, battery: Battery) -> mlua::Result<Value> {
+    record(lua, vec![("percent", number(battery.percent)), ("charging", Value::Boolean(battery.charging)), ("minutes_left", optional(battery.minutes_left))])
+}
+
+fn temperatures(lua: &Lua, sensors: &[Sensor]) -> mlua::Result<Value> {
+    list(lua, sensors, |lua, sensor| record(lua, vec![("name", sensor.name.as_str().into_lua(lua)?), ("celsius", number(sensor.celsius))]))
+}
+
+fn info(lua: &Lua, info: &Info) -> mlua::Result<Value> {
+    record(lua, vec![("os", info.os.as_str().into_lua(lua)?), ("version", info.version.as_str().into_lua(lua)?), ("name", info.name.as_str().into_lua(lua)?)])
 }
 
 #[cfg(test)]
@@ -61,14 +131,38 @@ mod tests {
     use super::*;
     use crate::Vm;
 
+    fn check(vm: &Vm, name: &str, value: Value, test: &str) {
+        vm.lua().globals().set(name, value).unwrap();
+        vm.load::<()>(test, "t").unwrap_or_else(|e| panic!("{test}: {e:#}"));
+    }
+
     #[test]
-    fn reports_percentages_and_maybe_a_temperature() {
+    fn readings_become_the_tables_scripts_see() {
+        let vm = Vm::new().unwrap();
+        let lua = vm.lua();
+        let reading = Cpu { name: "Ryzen".into(), cores: 2, percent: 30.0, per_core: vec![20.0, 40.0] };
+        check(&vm, "c", cpu(lua, &reading).unwrap(), "assert(c.name == 'Ryzen' and c.cores == 2 and c.percent == 30 and #c.per_core == 2 and c.per_core[2] == 40)");
+        let ram = Memory { used: 3 << 30, available: 1 << 30, total: 4 << 30 };
+        check(&vm, "m", memory(lua, ram).unwrap(), "assert(m.used == 3 * 2^30 and m.total == 4 * 2^30 and m.percent == 75)");
+        check(&vm, "z", memory(lua, Memory { used: 0, available: 0, total: 0 }).unwrap(), "assert(z.percent == 0)");
+        let drives = [Disk { name: "C:".into(), used: 10, total: 100 }];
+        check(&vm, "d", disks(lua, &drives).unwrap(), "assert(#d == 1 and d[1].name == 'C:' and d[1].used == 10 and d[1].total == 100)");
+        check(&vm, "n", rates(lua, Rates { down: 1024.0, up: 5.0 }).unwrap(), "assert(n.down == 1024 and n.up == 5)");
+        let card = Gpu { percent: Some(7.0), clock_mhz: None, memory_used: Some(5), memory_total: Some(16) };
+        check(&vm, "g", gpu(lua, card).unwrap(), "assert(g.percent == 7 and g.clock_mhz == nil and g.memory_used == 5 and g.memory_total == 16)");
+        check(&vm, "b", battery(lua, Battery { percent: 80.0, charging: true, minutes_left: None }).unwrap(), "assert(b.percent == 80 and b.charging and b.minutes_left == nil)");
+        check(&vm, "t", temperatures(lua, &[Sensor { name: "soc".into(), celsius: 45.0 }]).unwrap(), "assert(#t == 1 and t[1].name == 'soc' and t[1].celsius == 45)");
+        check(&vm, "i", info(lua, &Info { os: "Linux".into(), version: "6.1".into(), name: "keyboard".into() }).unwrap(), "assert(i.os == 'Linux' and i.version == '6.1' and i.name == 'keyboard')");
+    }
+
+    #[test]
+    fn every_call_answers_on_this_machine() {
         let vm = Vm::new().unwrap();
         vm.lua().globals().set("system", system_api(vm.lua()).unwrap()).unwrap();
         vm.seal().unwrap();
-        let (cpu, memory, temperature): (f64, f64, Option<f64>) =
-            vm.load("return system.cpu_percent(), system.memory_percent(), system.temperature()", "t").unwrap();
-        assert!((0.0..=100.0).contains(&cpu) && (0.0..=100.0).contains(&memory), "{cpu} {memory}");
-        assert!(temperature.is_none_or(|t| (-40.0..150.0).contains(&t)), "{temperature:?}");
+        let (cpu, memory, uptime, cores): (f64, f64, f64, f64) =
+            vm.load("return system.cpu().percent, system.memory().percent, system.uptime(), system.cpu().cores", "t").unwrap();
+        assert!((0.0..=100.0).contains(&cpu) && (0.0..=100.0).contains(&memory) && uptime > 0.0 && cores >= 1.0, "{cpu} {memory} {uptime} {cores}");
+        vm.load::<()>("system.disks(); system.network(); system.gpu(); system.battery(); system.temperatures(); assert(#system.info().os > 0)", "t").unwrap();
     }
 }

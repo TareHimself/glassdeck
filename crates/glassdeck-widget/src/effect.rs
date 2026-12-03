@@ -77,7 +77,7 @@ impl EffectScript {
             }
             vm.lua().globals().set("system", system_api(vm.lua())?).lua_context("installing system")?;
             vm.seal()?;
-            vm.lua().globals().set("color", glassdeck_luau::color::color_api(vm.lua())?).lua_context("installing color")?;
+            glassdeck_luau::install_shared(vm.lua())?;
             vm.lua().globals().set("path", crate::path::path_api(vm.lua())?).lua_context("installing path")?;
             let sheets = Rc::clone(&resources.reader);
             vm.lua().globals().set("sprite", crate::sprite::sprite_api(vm.lua(), sheets)?).lua_context("installing sprite")?;

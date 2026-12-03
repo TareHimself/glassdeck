@@ -96,6 +96,8 @@ impl LuauChecker {
 
 /// The canvas and widget script APIs, as the type checker reads them.
 pub mod definitions {
+    /// `format` and `ease`, which every script gets
+    pub const SHARED: &str = include_str!("../../glassdeck-luau/types/shared.d.luau");
     pub const COMMON: &str = include_str!("../../glassdeck-luau/types/common.d.luau");
     pub const HOST: &str = include_str!("../../glassdeck-luau/types/host.d.luau");
     pub const FORWARDED_OPTIONS: &str = include_str!("../../glassdeck-luau/types/forwarded-options.d.luau");

@@ -111,9 +111,11 @@ impl ScriptTypes {
         let file = |name, text| LuauFile { name, text };
         let standard = file("standard.d.luau", &STANDARD);
         let options = file("options.d.luau", self.options.as_str());
+        let shared = file("shared.d.luau", definitions::SHARED);
         match (script, &self.keyboard) {
             (Script::Keyboard, Keyboard::Widget) => vec![
                 standard,
+                shared,
                 options,
                 file("forwarded-options.d.luau", self.halves.forwarded_options),
                 file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
@@ -124,6 +126,7 @@ impl ScriptTypes {
             ],
             (Script::Keyboard, Keyboard::Effect) => vec![
                 standard,
+                shared,
                 options,
                 file("forwarded-options.d.luau", self.halves.forwarded_options),
                 file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
@@ -134,6 +137,7 @@ impl ScriptTypes {
             ],
             (Script::Keyboard, Keyboard::Canvas { inputs }) => vec![
                 standard,
+                shared,
                 options,
                 file("forwarded-options.d.luau", self.halves.forwarded_options),
                 file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
@@ -142,6 +146,7 @@ impl ScriptTypes {
             ],
             (Script::Host, _) => vec![
                 standard,
+                shared,
                 options,
                 file("host-bridge.d.luau", &self.halves.host_messages),
                 file("common.d.luau", definitions::COMMON),

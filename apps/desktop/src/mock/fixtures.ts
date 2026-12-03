@@ -52,7 +52,7 @@ export const THEME: Theme = {
 };
 
 export const STATUS: Status = {
-  versions: { link: "0.1.0+e854bea7", board: 1, canvas: 1, murrine: 297997464, api: "0.3.4+307f5dea" },
+  versions: { link: "0.1.0+e854bea7", board: 1, canvas: 1, murrine: 297997464, api: "0.3.4+77ba44a2" },
   link: { keyboard: "10.0.0.186:7878", connection: { state: "connected" } },
   stream: { state: "idle", playing: null, worker: null, streaming: false, last_ended: null },
   theme_problem: null,

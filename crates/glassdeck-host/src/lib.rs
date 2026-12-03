@@ -15,7 +15,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use glassdeck_luau::color::color_api;
 use glassdeck_luau::events::{Event, install_events};
 use glassdeck_luau::json::json_api;
 use glassdeck_luau::waiting::Waits;
@@ -240,7 +239,7 @@ impl HostVm {
         globals.set("image", image_api(lua)?).lua_context("installing image")?;
         globals.set("media", media_api(lua, &services.now_playing)?).lua_context("installing media")?;
         globals.set("audio", audio_api(lua, &services.audio)?).lua_context("installing audio")?;
-        globals.set("color", color_api(lua)?).lua_context("installing color")?;
+        glassdeck_luau::install_shared(lua)?;
         globals.set("any", any_function(lua)?).lua_context("installing any")?;
         let api = global_table(lua, "script")?;
         api.raw_set("every", vm.every_function()?).lua_context("creating script.every")?;

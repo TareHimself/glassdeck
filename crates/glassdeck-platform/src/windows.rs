@@ -1,0 +1,127 @@
+//! Windows: GPU use from its performance counters, as Task Manager shows it, for the GPU with the most
+//! memory of its own; that memory's size from DXGI; the battery from the power status. Windows only
+//! reports temperatures to programs running as administrator, so there are none.
+
+use anyhow::{Context, Result, bail};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
+use windows::Win32::System::Performance::{
+    PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery,
+    PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+};
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::core::{PCWSTR, w};
+
+use crate::{Battery, Gpu, Sensor, parse};
+
+pub struct GpuReader(Option<Counters>);
+
+impl GpuReader {
+    pub fn new() -> Self {
+        match Counters::open() {
+            Ok(counters) => Self(Some(counters)),
+            Err(e) => {
+                eprintln!("GPU use can't be read: {e:#}");
+                Self(None)
+            }
+        }
+    }
+
+    pub fn read(&mut self) -> Option<Gpu> {
+        self.0.as_mut().and_then(Counters::read)
+    }
+}
+
+struct Counters {
+    query: PDH_HQUERY,
+    engines: PDH_HCOUNTER,
+    memory: PDH_HCOUNTER,
+    /// How the counters name the GPU, such as `luid_0x00000000_0x0000d1a3_phys_0`
+    adapter: String,
+    total: u64,
+}
+
+impl Counters {
+    fn open() -> Result<Self> {
+        let (adapter, total) = biggest_adapter()?;
+        let mut query = PDH_HQUERY(std::ptr::null_mut());
+        pdh(unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut query) }, "opening a performance counter query")?;
+        let mut counters = Self { query, engines: PDH_HCOUNTER(std::ptr::null_mut()), memory: PDH_HCOUNTER(std::ptr::null_mut()), adapter, total };
+        pdh(unsafe { PdhAddEnglishCounterW(query, w!("\\GPU Engine(*)\\Utilization Percentage"), 0, &mut counters.engines) }, "adding the GPU engine counters")?;
+        pdh(unsafe { PdhAddEnglishCounterW(query, w!("\\GPU Adapter Memory(*)\\Dedicated Usage"), 0, &mut counters.memory) }, "adding the GPU memory counters")?;
+        pdh(unsafe { PdhCollectQueryData(query) }, "reading the GPU counters")?;
+        Ok(counters)
+    }
+
+    /// Use since the last read; the first read gives 0, as the engine counters are rates.
+    fn read(&mut self) -> Option<Gpu> {
+        if let Err(e) = pdh(unsafe { PdhCollectQueryData(self.query) }, "reading the GPU counters") {
+            eprintln!("{e:#}");
+            return None;
+        }
+        let engines = unsafe { values(self.engines) };
+        let memory = unsafe { values(self.memory) };
+        let used = memory.iter().find(|(name, _)| name.eq_ignore_ascii_case(&self.adapter)).map(|(_, bytes)| *bytes as u64);
+        Some(Gpu { percent: parse::busiest_engine(&engines, &self.adapter), clock_mhz: None, memory_used: used, memory_total: Some(self.total) })
+    }
+}
+
+impl Drop for Counters {
+    fn drop(&mut self) {
+        unsafe { PdhCloseQuery(self.query) };
+    }
+}
+
+/// The hardware GPU with the most memory of its own: how the counters name it, and that memory in bytes.
+fn biggest_adapter() -> Result<(String, u64)> {
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.context("starting DXGI")?;
+    let mut best: Option<(String, u64)> = None;
+    for index in 0.. {
+        let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else { break };
+        let desc = unsafe { adapter.GetDesc1() }.context("describing a GPU")?;
+        if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+            continue;
+        }
+        let total = desc.DedicatedVideoMemory as u64;
+        if best.as_ref().is_none_or(|(_, most)| total > *most) {
+            best = Some((parse::adapter_instance(desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart), total));
+        }
+    }
+    best.context("there's no hardware GPU")
+}
+
+/// Every instance of a counter with a wildcard, by name.
+unsafe fn values(counter: PDH_HCOUNTER) -> Vec<(String, f64)> {
+    let (mut size, mut count) = (0u32, 0u32);
+    if unsafe { PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut size, &mut count, None) } != PDH_MORE_DATA {
+        return Vec::new();
+    }
+    let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
+    let items = buffer.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+    if unsafe { PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut size, &mut count, Some(items)) } != 0 {
+        return Vec::new();
+    }
+    (0..count as usize)
+        .map(|i| {
+            let item = unsafe { &*items.add(i) };
+            let value = if item.FmtValue.CStatus == PDH_CSTATUS_VALID_DATA { unsafe { item.FmtValue.Anonymous.doubleValue } } else { 0.0 };
+            (unsafe { item.szName.to_string() }.unwrap_or_default(), value)
+        })
+        .collect()
+}
+
+fn pdh(status: u32, doing: &str) -> Result<()> {
+    if status != 0 {
+        bail!("{doing}: PDH error {status:#010x}");
+    }
+    Ok(())
+}
+
+pub fn battery() -> Option<Battery> {
+    let mut status = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut status) }.ok()?;
+    parse::windows_battery(status.BatteryFlag, status.BatteryLifePercent, status.BatteryLifeTime)
+}
+
+pub fn temperatures() -> Vec<Sensor> {
+    Vec::new()
+}

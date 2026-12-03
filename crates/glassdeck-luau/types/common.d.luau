@@ -7,13 +7,26 @@ declare extern type Resource with
     function read(self): string
 end
 
--- The machine this script runs on: the PC in host.luau, the keyboard in keyboard.luau.
+-- The machine this script runs on: the PC in host.luau, the keyboard in keyboard.luau. Sizes are in
+-- bytes (format.bytes writes them for people). What a machine doesn't report is nil or empty.
 declare system: {
-    -- all cores together, since the last call; the first call gives 0
-    cpu_percent: () -> number,
-    memory_percent: () -> number,
-    -- the hottest sensor in °C (on the keyboard, its chip); nil where none is reported, as on Windows
-    temperature: () -> number?,
+    -- usage since the last call, 0 to 100; the first call gives 0. cores counts logical cores
+    cpu: () -> { name: string, cores: number, percent: number, per_core: { number } },
+    memory: () -> { used: number, available: number, total: number, percent: number },
+    -- seconds since the machine started
+    uptime: () -> number,
+    -- each mounted disk, named by where it's mounted: "C:" or "/"
+    disks: () -> { { name: string, used: number, total: number } },
+    -- bytes a second, all network interfaces together, since the last call
+    network: () -> { down: number, up: number },
+    -- the PC's GPU with the most memory of its own; on the keyboard, the GPU's load and clock
+    gpu: () -> { percent: number?, clock_mhz: number?, memory_used: number?, memory_total: number? }?,
+    -- nil without a battery
+    battery: () -> { percent: number, charging: boolean, minutes_left: number? }?,
+    -- in °C; Windows only reports them to administrators, so it's empty there
+    temperatures: () -> { { name: string, celsius: number } },
+    -- name is the machine's network name
+    info: () -> { os: string, version: string, name: string },
 }
 
 -- Colours spread evenly across a shape's box: linear at an angle as in CSS (0 is to the top, 90 to the
