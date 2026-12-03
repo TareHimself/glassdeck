@@ -260,7 +260,7 @@ fn runtime_case(
                 rt.flux[k] as i32,
                 rt.latched_valid[k] as i32,
                 rt.latched_action[k] as i32,
-                rt.fixed_transition_scans[k] as i32,
+                (rt.fixed_transition_scans[k] != 0) as i32,
                 rt.neighbor_vetoes[k] as i32,
             ] {
                 h.mix(v);
