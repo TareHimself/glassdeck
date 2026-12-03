@@ -21,6 +21,7 @@ fn format_api(lua: &Lua) -> Result<Table> {
         let call = lua.create_function(move |_, n: f64| text(n).map_err(|e| mlua::Error::runtime(format!("format.{name}: {e}"))));
         format.set(name, call.lua_context(&format!("creating format.{name}"))?).lua_context(&format!("installing format.{name}"))?;
     }
+    crate::strict(lua, &format, calls.iter().map(|(name, _)| (*name).to_owned()).collect(), |name, known| format!("format has no {name}; it has {known}"))?;
     Ok(format)
 }
 
@@ -75,6 +76,7 @@ fn ease_api(lua: &Lua) -> Result<Table> {
         });
         ease.set(name, call.lua_context(&format!("creating ease.{name}"))?).lua_context(&format!("installing ease.{name}"))?;
     }
+    crate::strict(lua, &ease, curves.iter().map(|(name, _)| (*name).to_owned()).collect(), |name, known| format!("ease has no {name}; it has {known}"))?;
     Ok(ease)
 }
 
@@ -145,6 +147,7 @@ mod tests {
         let (size, eased, clamped): (String, f64, f64) = vm.load("return format.bytes(2048), ease.out_cubic(0.5), ease.in_cubic(2)", "t").unwrap();
         assert_eq!((size.as_str(), eased, clamped), ("2.0 KB", 0.875, 1.0));
         assert!(format!("{:#}", vm.load::<()>("format.percent(0/0)", "t").unwrap_err()).contains("format.percent"));
+        assert!(format!("{:#}", vm.load::<()>("ease.in_out_quad(0.5)", "t").unwrap_err()).contains("ease has no in_out_quad; it has linear, in_cubic"));
         assert!(color_api(vm.lua()).is_ok());
     }
 }

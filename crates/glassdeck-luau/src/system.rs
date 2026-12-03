@@ -41,6 +41,7 @@ pub fn system_api(lua: &Lua) -> Result<Table> {
         let call = lua.create_function(move |lua, ()| MACHINE.with_borrow_mut(|machine| read(lua, machine.as_mut().expect("started by system_api"))));
         api.set(name, call.lua_context(&format!("creating system.{name}"))?).lua_context(&format!("installing system.{name}"))?;
     }
+    crate::strict(lua, &api, CALLS.iter().map(|(name, _)| (*name).to_owned()).collect(), |name, known| format!("system has no {name}; it has {known}"))?;
     Ok(api)
 }
 
@@ -164,5 +165,7 @@ mod tests {
             vm.load("return system.cpu().percent, system.memory().percent, system.uptime(), system.cpu().cores", "t").unwrap();
         assert!((0.0..=100.0).contains(&cpu) && (0.0..=100.0).contains(&memory) && uptime > 0.0 && cores >= 1.0, "{cpu} {memory} {uptime} {cores}");
         vm.load::<()>("system.disks(); system.network(); system.gpu(); system.battery(); system.temperatures(); assert(#system.info().os > 0)", "t").unwrap();
+        let old = format!("{:#}", vm.load::<()>("system.cpu_percent()", "t").unwrap_err());
+        assert!(old.contains("system has no cpu_percent; it has cpu, memory, uptime"), "{old}");
     }
 }
