@@ -85,7 +85,7 @@ impl std::error::Error for SessionError {}
 pub fn step<'a>(state: SessionState, message: &'a Message) -> Result<(SessionState, Action<'a>), SessionError> {
     match (state, message) {
         (_, Message::StreamStart(info)) => Ok((SessionState::Streaming(*info), Action::Begin(*info))),
-        (_, Message::ClockReply { .. } | Message::PutDone { .. } | Message::PutRefused { .. } | Message::Inventory { .. }) => {
+        (_, Message::Hello { .. } | Message::ClockReply { .. } | Message::PutDone { .. } | Message::PutRefused { .. } | Message::Inventory { .. }) => {
             Err(SessionError::UnexpectedReply)
         }
         (_, Message::PutFile(put)) => Ok((state, Action::PutFile(put))),

@@ -310,7 +310,7 @@ impl Uplink {
     }
 
     pub fn link(&self) -> KeyboardLink {
-        self.lock().link
+        self.lock().link.clone()
     }
 
     /// Why the last connection attempt failed; reports whether that changed anything.
@@ -319,7 +319,7 @@ impl Uplink {
         if queues.connected() || queues.link == link {
             return false;
         }
-        queues.link = link;
+        queues.link = link.clone();
         drop(queues);
         (self.on_change)(link);
         true
@@ -605,7 +605,7 @@ impl Uplink {
 
     fn apply(&self, effect: LinkEffect) {
         let mut queues = self.lock();
-        let was = queues.link;
+        let was = queues.link.clone();
         match effect {
             LinkEffect::Resend => {
                 queues.link = KeyboardLink::Connected;
@@ -641,7 +641,7 @@ impl Uplink {
             }
         }
         self.changed.notify_all();
-        let link = queues.link;
+        let link = queues.link.clone();
         drop(queues);
         if link != was {
             (self.on_change)(link);
@@ -651,8 +651,13 @@ impl Uplink {
 
 /// The host's wall clock and offset from UTC, for a keyboard with no clock of its own.
 /// A Link version as the local API reports it.
-pub fn api_link_version(version: glassdeck_proto::LinkVersion) -> glassdeck_api::LinkVersion {
-    glassdeck_api::LinkVersion { major: version.major, minor: version.minor }
+/// The keyboard's Link can't be used: the keyboard needs updating, unless its release is newer than ours.
+pub fn incompatible(keyboard: Option<glassdeck_proto::LinkVersion>) -> KeyboardLink {
+    let behind = match keyboard {
+        Some(keyboard) if keyboard.newer_release_than(&VERSION) => glassdeck_api::Behind::Glassdeck,
+        _ => glassdeck_api::Behind::Keyboard,
+    };
+    KeyboardLink::Incompatible { keyboard: keyboard.map(|version| version.to_string()), host: VERSION.to_string(), behind }
 }
 
 pub fn host_time_now() -> Message {
@@ -763,7 +768,7 @@ pub fn run(uplink: &Arc<Uplink>, to: KeyboardAddress, link_bytes_per_sec: Option
                 }
                 Err(e) => {
                     let why = match e.downcast_ref::<IncompatibleReceiver>() {
-                        Some(receiver) => KeyboardLink::Incompatible { keyboard: api_link_version(receiver.version), host: api_link_version(VERSION) },
+                        Some(receiver) => incompatible(receiver.version),
                         None => KeyboardLink::Unreachable,
                     };
                     if uplink.report_not_connected(why) || !failing_since_connected {
@@ -1045,6 +1050,7 @@ mod tests {
         let (heard, hears) = mpsc::channel();
         thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
+            socket.write_all(&Message::Hello { version: VERSION }.encode()).unwrap();
             socket.write_all(&Message::Inventory { packages: Vec::new() }.encode()).unwrap();
             let mut left = answers;
             while let Ok(Some(message)) = Message::read_from(&mut socket) {

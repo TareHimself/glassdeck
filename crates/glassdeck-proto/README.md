@@ -9,7 +9,7 @@ The two wire protocols. Used on both sides.
 
 ## Link
 
-Every message is an 8-byte header (`VERSION`, kind, length) and a body of at most `MAX_BODY_LEN`. A build refuses any other `VERSION`.
+Every message is an 8-byte header (a fixed first byte, kind, length) and a body of at most `MAX_BODY_LEN`. The receiver's first message is `Hello`, with its `VERSION`: the Link's release, then its wire fingerprint as build metadata (`0.1.0+d25f5097`). Senders talk only to the same fingerprint. A test keeps `WIRE` up to date from one sample of every message, and says the new value when the wire changes; bump `RELEASE` only at a release.
 
 - `Message`: the enum of every message, with `encode()` and `Message::read_from(reader)`.
   - Streams: `StreamStart(StreamInfo)`, `Frame(Frame)`, `StreamEnd`. A later `StreamStart` switches source.

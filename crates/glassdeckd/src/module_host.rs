@@ -457,7 +457,7 @@ mod tests {
     fn host_scripts_reach_the_keyboard_only_over_a_link_that_speaks_our_version() {
         assert!(keyboard_is_there(&KeyboardLink::Connected));
         assert!(!keyboard_is_there(&KeyboardLink::Unreachable));
-        assert!(!keyboard_is_there(&KeyboardLink::Incompatible { keyboard: glassdeck_api::LinkVersion { major: 17, minor: 0 }, host: glassdeck_api::LinkVersion { major: 18, minor: 0 } }));
+        assert!(!keyboard_is_there(&crate::link::incompatible(None)));
     }
 
     fn entry(package: &str, at: u64, options: serde_json::Value) -> SideEntry {

@@ -83,7 +83,7 @@ pub fn look(running: &Running, glassdeckd: Option<&Status>) -> Result<Keyboard, 
         return Err(KeyboardError::Busy);
     }
     let _turn = take_turn()?;
-    let link = glassdeckd.map(|status| status.link.connection);
+    let link = glassdeckd.map(|status| status.link.connection.clone());
     let identity = scanner::identify().ok();
     let asked = Bridge::open()
         .and_then(|mut b| {
@@ -349,16 +349,16 @@ mod tests {
     #[test]
     fn a_link_that_answers_means_glassdeck() {
         assert_eq!(software(None, None, Some(KeyboardLink::Connected)), Software::Glassdeck);
-        assert_eq!(software(STOCK, Some(false), Some(KeyboardLink::Incompatible { keyboard: glassdeck_api::LinkVersion { major: 17, minor: 0 }, host: glassdeck_api::LinkVersion { major: 18, minor: 0 } })), Software::Glassdeck);
+        assert_eq!(software(STOCK, Some(false), Some(KeyboardLink::Incompatible { keyboard: None, host: "0.1.0+1a2b3c4d".into(), behind: glassdeck_api::Behind::Keyboard })), Software::Glassdeck);
     }
 
     #[test]
     fn glassdeckd_being_away_says_nothing_about_the_keyboard() {
         for link in [None, Some(KeyboardLink::Unreachable)] {
-            assert_eq!(software(STOCK, Some(true), link), Software::Glassdeck, "the guard is there");
-            assert_eq!(software(STOCK, Some(false), link), Software::Flux, "the computer says there's no guard");
-            assert_eq!(software(STOCK, None, link), Software::Unknown, "the computer didn't answer");
-            assert_eq!(software(Some("glassdeck-scanner 0.0.1"), None, link), Software::Glassdeck);
+            assert_eq!(software(STOCK, Some(true), link.clone()), Software::Glassdeck, "the guard is there");
+            assert_eq!(software(STOCK, Some(false), link.clone()), Software::Flux, "the computer says there's no guard");
+            assert_eq!(software(STOCK, None, link.clone()), Software::Unknown, "the computer didn't answer");
+            assert_eq!(software(Some("glassdeck-scanner 0.0.1"), None, link.clone()), Software::Glassdeck);
             assert_eq!(software(None, None, link), Software::Absent);
         }
     }

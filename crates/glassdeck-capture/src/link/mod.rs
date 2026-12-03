@@ -18,15 +18,19 @@ const CLOCK_PROBES: usize = 8;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The receiver speaks another major version of the Link, so nothing it sends can be read.
+/// The receiver speaks another Link, so nothing it sends can be read. `None` for a Link from before
+/// receivers said which one they speak.
 #[derive(Debug)]
 pub struct IncompatibleReceiver {
-    pub version: LinkVersion,
+    pub version: Option<LinkVersion>,
 }
 
 impl fmt::Display for IncompatibleReceiver {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the receiver speaks Link {}, and this sender speaks {VERSION}", self.version)
+        match self.version {
+            Some(version) => write!(f, "the receiver speaks Link {version}, and this sender speaks {VERSION}"),
+            None => write!(f, "the receiver speaks an older Link, and this sender speaks {VERSION}"),
+        }
     }
 }
 
@@ -126,13 +130,19 @@ impl Drop for Link {
     }
 }
 
-/// The receiver says what it holds as soon as it accepts, so its first message also shows which
-/// version of the protocol it speaks.
+/// As soon as it accepts, the receiver says which Link it speaks, then what it holds; this is the latter.
 fn first_message(connection: &dyn Connection) -> Result<Message> {
+    match Message::read_from(&mut Reading(connection)) {
+        Ok(Some(Message::Hello { version })) if version.wire == VERSION.wire => {}
+        Ok(Some(Message::Hello { version })) => return Err(IncompatibleReceiver { version: Some(version) }.into()),
+        Ok(Some(other)) => bail!("the receiver began with {other:?} instead of saying which Link it speaks"),
+        Ok(None) => bail!("the receiver closed the connection before saying which Link it speaks"),
+        Err(ProtoError::NotThisLink(_)) => return Err(IncompatibleReceiver { version: None }.into()),
+        Err(e) => return Err(anyhow::Error::new(e).context("reading which Link the receiver speaks")),
+    }
     match Message::read_from(&mut Reading(connection)) {
         Ok(Some(message)) => Ok(message),
         Ok(None) => bail!("the receiver closed the connection before saying what it holds"),
-        Err(ProtoError::UnsupportedVersion(version)) => Err(IncompatibleReceiver { version }.into()),
         Err(e) => Err(anyhow::Error::new(e).context("reading what the receiver holds")),
     }
 }
@@ -167,18 +177,25 @@ mod tests {
 
     use super::*;
 
-    /// A receiver that accepts once and says what it holds, in the protocol `version`.
-    fn receiver_speaking(version: LinkVersion) -> SocketAddr {
+    /// A receiver that accepts once and sends `first`.
+    fn receiver_sending(first: Vec<u8>) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = listener.local_addr().unwrap();
         thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
-            let mut inventory = Message::Inventory { packages: Vec::new() }.encode();
-            (inventory[0], inventory[2]) = (version.major, version.minor);
-            socket.write_all(&inventory).unwrap();
+            socket.write_all(&first).unwrap();
             thread::sleep(Duration::from_millis(200));
         });
         at
+    }
+
+    /// What a receiver speaking `version` says first: which Link, then what it holds.
+    fn greeting(version: LinkVersion) -> Vec<u8> {
+        [Message::Hello { version }.encode(), Message::Inventory { packages: Vec::new() }.encode()].concat()
+    }
+
+    fn receiver_speaking(version: LinkVersion) -> SocketAddr {
+        receiver_sending(greeting(version))
     }
 
     fn open(to: SocketAddr, on_message: impl Fn(Message) + Send + Sync + 'static) -> Result<Link> {
@@ -201,7 +218,7 @@ mod tests {
         let connection = connect_tcp(listener.local_addr().unwrap()).unwrap();
         thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
-            socket.write_all(&Message::Inventory { packages: Vec::new() }.encode()).unwrap();
+            socket.write_all(&greeting(VERSION)).unwrap();
             then(socket);
         });
         connection
@@ -234,7 +251,9 @@ mod tests {
         let (stuck, is_stuck) = mpsc::channel::<()>();
         let connection = receiver_that(move |mut socket| {
             is_stuck.recv().unwrap();
-            socket.write_all(&[VERSION.major, 0xFF, VERSION.minor, 0, 0, 0, 0, 0]).unwrap();
+            let mut unknown = Message::StreamEnd { stream_id: 1 }.encode();
+            unknown[1] = 0xFF;
+            socket.write_all(&unknown).unwrap();
             thread::sleep(Duration::from_secs(20));
         });
         let link = Link::open(Arc::clone(&connection), |_| {}, || {}).unwrap();
@@ -295,18 +314,27 @@ mod tests {
     }
 
     #[test]
-    fn an_older_receiver_is_named_as_incompatible() {
-        let older = LinkVersion { major: VERSION.major - 1, minor: 3 };
-        let error = open(receiver_speaking(older), |_| {}).err().expect("refused");
+    fn a_receiver_on_another_wire_is_named_as_incompatible_even_on_the_same_release() {
+        let other = LinkVersion { wire: VERSION.wire ^ 1, ..VERSION };
+        let error = open(receiver_speaking(other), |_| {}).err().expect("refused");
         let incompatible = error.downcast_ref::<IncompatibleReceiver>().expect("an IncompatibleReceiver");
-        assert_eq!(incompatible.version, older);
+        assert_eq!(incompatible.version, Some(other));
     }
 
     #[test]
-    fn a_receiver_with_a_newer_minor_version_is_compatible() {
+    fn a_receiver_from_before_hello_is_incompatible_with_no_version() {
+        let mut older = Message::Inventory { packages: Vec::new() }.encode();
+        older[0] = 18;
+        let error = open(receiver_sending(older), |_| {}).err().expect("refused");
+        let incompatible = error.downcast_ref::<IncompatibleReceiver>().expect("an IncompatibleReceiver");
+        assert_eq!(incompatible.version, None);
+    }
+
+    #[test]
+    fn a_receiver_on_the_same_wire_is_compatible_whatever_its_release() {
         let (seen, saw) = mpsc::channel();
-        let newer = LinkVersion { minor: VERSION.minor + 1, ..VERSION };
-        let link = open(receiver_speaking(newer), move |m| seen.send(m).unwrap()).unwrap();
+        let released = LinkVersion { release: [9, 9, 9], ..VERSION };
+        let link = open(receiver_speaking(released), move |m| seen.send(m).unwrap()).unwrap();
         assert!(matches!(saw.recv().unwrap(), Message::Inventory { .. }));
         drop(link);
     }

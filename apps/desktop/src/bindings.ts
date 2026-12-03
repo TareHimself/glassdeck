@@ -267,6 +267,9 @@ export type BackupSummary = {
 	bytes: number,
 };
 
+/**  Which side of an incompatible Link needs updating. */
+export type Behind = "keyboard" | "glassdeck";
+
 /**
  *  A package that isn't run any more. It was made for an older API, with no promise that it would work
  *  on this one, and crashed. A change to it, or to the API, means it's tried again.
@@ -481,7 +484,8 @@ export type Half = "keyboard" | "host";
 
 /**  What has to match between glassdeckd and the keyboard. */
 export type HostVersions = {
-	link: LinkVersion,
+	/**  The Link's version: its release, then its wire as build metadata */
+	link: string,
 	board: number,
 	canvas: number,
 	murrine: number,
@@ -549,8 +553,11 @@ export type KeyboardError =
 export type KeyboardLink = { state: "connected" } | 
 /**  Not answering yet */
 { state: "unreachable" } | 
-/**  Answering, but with another major version of the Link, so one side needs updating */
-{ state: "incompatible"; keyboard: LinkVersion; host: LinkVersion };
+/**
+ *  Answering, but on another Link, so one side needs updating. The keyboard's version is `None` when
+ *  its Link is from before receivers said theirs.
+ */
+{ state: "incompatible"; keyboard: string | null; host: string; behind: Behind };
 
 export type LayoutChange = { state: "tile"; index: number; width: number; height: number; png: string } | 
 /**  The widget isn't running: it isn't in the library, or it stopped on an error */
@@ -592,12 +599,6 @@ export type LinkStatus = {
 	/**  The keyboard's address, such as `10.0.0.186:7878` */
 	keyboard: string,
 	connection: KeyboardLink,
-};
-
-/**  A Link version. The two sides need the same `major`; a newer `minor` only adds messages. */
-export type LinkVersion = {
-	major: number,
-	minor: number,
 };
 
 export type LogLevel = "print" | "error";

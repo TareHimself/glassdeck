@@ -343,6 +343,7 @@ fn accept_loop(
                 thread::Builder::new()
                     .name("files".into())
                     .spawn_scoped(scope, || put::write_files(folders, arriving, upstream, uploads, director))?;
+                upstream.send(&Message::Hello { version: glassdeck_proto::VERSION }).context("saying which Link this is")?;
                 let inventory = Message::Inventory { packages: digests.inventory(folders)? };
                 upstream.send(&inventory).context("telling the host what's installed")?;
                 upstream.send(&blocked.message()).context("telling the host what's blocked")?;

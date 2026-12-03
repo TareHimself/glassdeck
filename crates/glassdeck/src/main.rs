@@ -274,7 +274,8 @@ fn status() -> Result<()> {
     let connection = match status.link.connection {
         KeyboardLink::Connected => "connected".to_owned(),
         KeyboardLink::Unreachable => "not connected".to_owned(),
-        KeyboardLink::Incompatible { keyboard, host } => format!("incompatible (it speaks Link {keyboard}, glassdeckd speaks {host})"),
+        KeyboardLink::Incompatible { keyboard: Some(keyboard), host, .. } => format!("incompatible (it speaks Link {keyboard}, glassdeckd speaks {host})"),
+        KeyboardLink::Incompatible { keyboard: None, host, .. } => format!("incompatible (it speaks an older Link, glassdeckd speaks {host})"),
     };
     println!("Keyboard {}: {connection}", status.link.keyboard);
     theme::show_background()?;

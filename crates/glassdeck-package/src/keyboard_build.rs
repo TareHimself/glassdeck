@@ -55,7 +55,7 @@ impl fmt::Display for BuildId {
 #[serde(deny_unknown_fields)]
 pub struct Versions {
     #[serde(with = "link_version")]
-    pub link: LinkVersion,
+    pub link: BuildLink,
     /// A `.board`'s `format`
     pub board: u32,
     /// The `format` of a canvas's `details` in a `.board`
@@ -68,7 +68,7 @@ pub struct Versions {
 impl Versions {
     /// This program's.
     pub const CURRENT: Self = Self {
-        link: glassdeck_proto::VERSION,
+        link: BuildLink::Released(glassdeck_proto::VERSION),
         board: BoardFormat::FORMAT,
         canvas: BoardFormat::CANVAS_DETAILS,
         murrine: MURRINE_VERSION,
@@ -80,7 +80,7 @@ impl Versions {
         let change = |what: &str, from: String, to: String, update: &str| (from != to).then(|| format!("{what} {from} to {to}: {update}"));
         let applied = "glassdeckd, the app and what's applied";
         [
-            (self.link.major != to.link.major).then(|| format!("Link {} to {}: glassdeckd and the app", self.link, to.link)),
+            (self.link != to.link).then(|| format!("Link {} to {}: glassdeckd and the app", self.link, to.link)),
             change(".board format", self.board.to_string(), to.board.to_string(), applied),
             change("canvas format", self.canvas.to_string(), to.canvas.to_string(), applied),
             change("Murrine code", self.murrine.to_string(), to.murrine.to_string(), applied),
@@ -92,13 +92,42 @@ impl Versions {
     }
 }
 
-/// The Link's version as `"major.minor"`. Builds from before Link 18.0 wrote only a number, which is
-/// read as its major version so a keyboard running one can still be updated.
+/// A build's Link version: this kind, or a `major.minor` one from before Link versions followed releases,
+/// which a keyboard can still be running, and which only an update brings forward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildLink {
+    Released(LinkVersion),
+    Older { major: u8, minor: u8 },
+}
+
+impl BuildLink {
+    /// Whether it's from a later release than `other`. An older Link never is.
+    pub fn newer_than(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Released(this), Self::Released(other)) => this.newer_release_than(other),
+            (Self::Released(_), Self::Older { .. }) => true,
+            (Self::Older { .. }, _) => false,
+        }
+    }
+}
+
+impl fmt::Display for BuildLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Released(version) => write!(f, "{version}"),
+            Self::Older { major, minor } => write!(f, "{major}.{minor}"),
+        }
+    }
+}
+
+/// The Link's version as text. Older builds wrote `"major.minor"`, or before Link 18.0 only a number.
 mod link_version {
     use glassdeck_proto::LinkVersion;
     use serde::{Deserialize, Deserializer, Serializer, de};
 
-    pub fn serialize<S: Serializer>(version: &LinkVersion, serializer: S) -> Result<S::Ok, S::Error> {
+    use super::BuildLink;
+
+    pub fn serialize<S: Serializer>(version: &BuildLink, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(version)
     }
 
@@ -109,10 +138,18 @@ mod link_version {
         Major(u8),
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<LinkVersion, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BuildLink, D::Error> {
+        let older = |text: &str| {
+            let (major, minor) = text.split_once('.')?;
+            let number = |part: &str| part.parse().ok().filter(|n: &u8| n.to_string() == part);
+            Some(BuildLink::Older { major: number(major)?, minor: number(minor)? })
+        };
         match Written::deserialize(deserializer)? {
-            Written::Text(text) => LinkVersion::parse(&text).ok_or_else(|| de::Error::custom(format!("a Link version is major.minor, not {text:?}"))),
-            Written::Major(major) => Ok(LinkVersion { major, minor: 0 }),
+            Written::Text(text) => LinkVersion::parse(&text)
+                .map(BuildLink::Released)
+                .or_else(|| older(&text))
+                .ok_or_else(|| de::Error::custom(format!("a Link version is release+wire, not {text:?}"))),
+            Written::Major(major) => Ok(BuildLink::Older { major, minor: 0 }),
         }
     }
 }
@@ -176,22 +213,23 @@ mod tests {
     fn each_changed_version_says_what_to_update() {
         let now = Versions::CURRENT;
         assert!(now.changes(&now).is_empty());
-        let link = LinkVersion { major: now.link.major + 1, minor: 0 };
-        let next = Versions { link, board: now.board + 1, canvas: now.canvas + 1, murrine: now.murrine + 1, api: ApiVersion::parse("99.0.0").unwrap() };
+        let other_wire = BuildLink::Released(LinkVersion { wire: glassdeck_proto::VERSION.wire ^ 1, ..glassdeck_proto::VERSION });
+        let next = Versions { link: other_wire, board: now.board + 1, canvas: now.canvas + 1, murrine: now.murrine + 1, api: ApiVersion::parse("99.0.0").unwrap() };
         let changes = now.changes(&next);
         assert_eq!(changes.len(), 5);
-        assert!(changes[4].contains("99.0.0: glassdeckd, the app and the library"), "{changes:?}");
-        let added = Versions { link: LinkVersion { minor: now.link.minor + 1, ..now.link }, ..now };
-        assert!(now.changes(&added).is_empty(), "a new minor only adds messages");
+        assert!(changes[0].starts_with("Link") && changes[4].contains("99.0.0: glassdeckd, the app and the library"), "{changes:?}");
     }
 
     #[test]
-    fn a_link_version_is_written_major_dot_minor_and_read_from_older_builds_too() {
+    fn a_link_version_is_written_release_plus_wire_and_read_from_older_builds_too() {
         let written = serde_json::to_value(Versions::CURRENT).unwrap();
         assert_eq!(written["link"], serde_json::json!(glassdeck_proto::VERSION.to_string()));
-        let mut older = written;
-        older["link"] = serde_json::json!(17);
-        let read: Versions = serde_json::from_value(older).unwrap();
-        assert_eq!(read.link, LinkVersion { major: 17, minor: 0 });
+        for (text, link) in [(serde_json::json!(17), BuildLink::Older { major: 17, minor: 0 }), (serde_json::json!("18.0"), BuildLink::Older { major: 18, minor: 0 })] {
+            let mut older = written.clone();
+            older["link"] = text;
+            let read: Versions = serde_json::from_value(older).unwrap();
+            assert_eq!(read.link, link);
+            assert!(!read.link.newer_than(&Versions::CURRENT.link) && Versions::CURRENT.link.newer_than(&read.link));
+        }
     }
 }

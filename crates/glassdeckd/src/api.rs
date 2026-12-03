@@ -481,7 +481,7 @@ async fn blocking<T: Send + 'static>(api: Arc<Api>, work: impl FnOnce(&Api) -> R
 
 fn host_versions() -> HostVersions {
     let Versions { link, board, canvas, murrine, api } = Versions::CURRENT;
-    HostVersions { link: crate::link::api_link_version(link), board, canvas, murrine, api: api.to_string() }
+    HostVersions { link: link.to_string(), board, canvas, murrine, api: api.to_string() }
 }
 
 async fn status(State(api): State<Arc<Api>>) -> Reply<Status> {

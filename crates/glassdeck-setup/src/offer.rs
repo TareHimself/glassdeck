@@ -94,12 +94,13 @@ fn applied(versions: &Versions) -> (u32, u32, u32) {
 }
 
 fn any_newer(theirs: &Versions, ours: &Versions) -> bool {
-    theirs.link > ours.link || theirs.board > ours.board || theirs.canvas > ours.canvas || theirs.murrine > ours.murrine || theirs.api > ours.api
+    theirs.link.newer_than(&ours.link) || theirs.board > ours.board || theirs.canvas > ours.canvas || theirs.murrine > ours.murrine || theirs.api > ours.api
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glassdeck_package::keyboard_build::BuildLink;
 
     const OURS: Versions = Versions::CURRENT;
 
@@ -115,16 +116,15 @@ mod tests {
         Running { build: build(name, versions), run: "1".into(), state: RunState::Up, started_with: id("5") }
     }
 
-    /// Ours, with the Link's major moved by `major` and its minor by `minor`.
-    fn link_moved(major: i8, minor: i8) -> Versions {
-        let mut versions = OURS;
-        versions.link.major = versions.link.major.checked_add_signed(major).expect("a major in range");
-        versions.link.minor = versions.link.minor.checked_add_signed(minor).expect("a minor in range");
-        versions
+    /// Ours, on the same wire, but from Link release `release`.
+    fn link_released(release: [u16; 3]) -> Versions {
+        let BuildLink::Released(mut version) = OURS.link else { unreachable!("ours is this kind of Link") };
+        version.release = release;
+        Versions { link: BuildLink::Released(version), ..OURS }
     }
 
     fn older_link() -> Versions {
-        link_moved(-1, 0)
+        Versions { link: BuildLink::Older { major: 18, minor: 0 }, ..OURS }
     }
 
     #[test]
@@ -158,8 +158,8 @@ mod tests {
         assert_eq!(decided(&none, &Running { started_with: id("6"), ..same.clone() }, None), Offer::Replug);
 
         for newer in [
-            link_moved(1, 0),
-            link_moved(0, 1),
+            link_released([1, 0, 0]),
+            link_released([0, 2, 0]),
             Versions { board: OURS.board + 1, ..OURS },
             Versions { canvas: OURS.canvas + 1, ..OURS },
             Versions { murrine: OURS.murrine + 1, ..older_link() },

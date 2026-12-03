@@ -13,31 +13,46 @@ pub use glassdeck_messages::Kind;
 
 pub use session::{Action, SessionError, SessionState, step};
 
-/// The Link's version, in every message's header. A new `major` changes what messages mean, so both
-/// sides need the same one. A new `minor` only adds messages: a side with an older one skips the kinds it
-/// doesn't know, and a side sends a newer message only to a side whose minor has it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// The Link's version: the release it last shipped in, then, as semver build metadata, its wire
+/// fingerprint. Two sides can talk when their fingerprints are the same; releases are for people.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LinkVersion {
-    pub major: u8,
-    pub minor: u8,
+    pub release: [u16; 3],
+    pub wire: u32,
 }
 
 impl fmt::Display for LinkVersion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}", self.major, self.minor)
+        let [major, minor, patch] = self.release;
+        write!(f, "{major}.{minor}.{patch}+{:08x}", self.wire)
     }
 }
 
 impl LinkVersion {
+    /// `major.minor.patch+wire`, with the wire as eight lowercase hex digits
     pub fn parse(text: &str) -> Option<Self> {
-        let (major, minor) = text.split_once('.')?;
-        let number = |part: &str| part.parse().ok().filter(|n: &u8| n.to_string() == part);
-        Some(Self { major: number(major)?, minor: number(minor)? })
+        let (release, wire) = text.split_once('+')?;
+        let number = |part: &str| part.parse().ok().filter(|n: &u16| n.to_string() == part);
+        let mut parts = release.split('.').map(number);
+        let release = [parts.next()??, parts.next()??, parts.next()??];
+        let wire_number = u32::from_str_radix(wire, 16).ok()?;
+        (parts.next().is_none() && format!("{wire_number:08x}") == wire).then_some(Self { release, wire: wire_number })
+    }
+
+    /// Whether this was released after `other`; build metadata doesn't count, as semver says.
+    pub fn newer_release_than(&self, other: &Self) -> bool {
+        self.release > other.release
     }
 }
 
-pub const VERSION: LinkVersion = LinkVersion { major: 18, minor: 0 };
-/// Major version, kind, minor version, a byte of padding, then the body's length
+/// The release the Link last shipped in
+pub const RELEASE: [u16; 3] = [0, 1, 0];
+/// The fingerprint of the wire, which `the_wire_fingerprint_is_recorded` keeps up to date
+pub const WIRE: u32 = 0xd25f_5097;
+pub const VERSION: LinkVersion = LinkVersion { release: RELEASE, wire: WIRE };
+/// Every message's first byte, which no older Link's header starts with
+const MAGIC: u8 = 0xC7;
+/// `MAGIC`, the kind, two bytes of padding, then the body's length
 pub const HEADER_LEN: usize = 8;
 pub const MAX_BODY_LEN: u32 = 8 * 1024 * 1024;
 /// The built-in canvas's package id: the default background, always on the keyboard and never a file.
@@ -73,12 +88,15 @@ const KIND_SCRIPT_MESSAGE: u8 = 16;
 const KIND_HOST_TIME: u8 = 17;
 const KIND_BLOCKED: u8 = 18;
 const KIND_SELECT_EFFECT: u8 = 19;
+const KIND_HELLO: u8 = 20;
 const STREAM_START_LEN: usize = 20;
 const FRAME_FIXED_LEN: usize = 20;
 const STREAM_END_LEN: usize = 4;
 const CLOCK_PROBE_LEN: usize = 8;
 const CLOCK_REPLY_LEN: usize = 16;
 const HOST_TIME_LEN: usize = 12;
+/// The release's three parts, then the wire
+const HELLO_LEN: usize = 10;
 const MODULE_DATA_FIXED_LEN: usize = 4;
 /// tag (target and kind), instance, message number
 const SCRIPT_MESSAGE_FIXED_LEN: usize = 5;
@@ -208,6 +226,10 @@ pub enum ScriptTarget {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
+    /// The receiver's first message in a session: the Link it speaks
+    Hello {
+        version: LinkVersion,
+    },
     StreamStart(StreamInfo),
     Frame(Frame),
     StreamEnd {
@@ -321,7 +343,8 @@ pub(crate) fn decode_script_header(header: &[u8]) -> Result<(ScriptTarget, Kind,
 
 #[derive(Debug)]
 pub enum ProtoError {
-    UnsupportedVersion(LinkVersion),
+    /// The other side speaks a Link from before `MAGIC`; this is its message's first byte
+    NotThisLink(u8),
     UnknownKind(u8),
     BodyTooLarge(u32),
     BadBodyLength { kind: u8, len: usize },
@@ -339,7 +362,7 @@ pub enum ProtoError {
 impl fmt::Display for ProtoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnsupportedVersion(v) => write!(f, "unsupported Link version {v} (expected {}.x)", VERSION.major),
+            Self::NotThisLink(first) => write!(f, "a message from an older Link (it starts with {first}, not {MAGIC})"),
             Self::UnknownKind(k) => write!(f, "unknown message kind {k}"),
             Self::BodyTooLarge(len) => write!(f, "message body of {len} bytes exceeds {MAX_BODY_LEN}"),
             Self::BadBodyLength { kind, len } => write!(f, "message kind {kind} has invalid body length {len}"),
@@ -402,7 +425,7 @@ impl Message {
     /// The message with its header, written straight into one buffer so a frame's payload is copied once.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(HEADER_LEN + self.body_len_hint());
-        out.extend_from_slice(&[VERSION.major, 0, VERSION.minor, 0, 0, 0, 0, 0]);
+        out.extend_from_slice(&[MAGIC, 0, 0, 0, 0, 0, 0, 0]);
         out[1] = self.write_body(&mut out);
         let len = u32::try_from(out.len() - HEADER_LEN).expect("a message body fits in 4 GiB");
         out[4..HEADER_LEN].copy_from_slice(&len.to_le_bytes());
@@ -487,6 +510,13 @@ impl Message {
                 out.extend_from_slice(&utc_offset_s.to_le_bytes());
                 KIND_HOST_TIME
             }
+            Self::Hello { version } => {
+                for part in version.release {
+                    out.extend_from_slice(&part.to_le_bytes());
+                }
+                out.extend_from_slice(&version.wire.to_le_bytes());
+                KIND_HELLO
+            }
             Self::SetWidgets { widgets } => {
                 let count = u16::try_from(widgets.len()).expect("a layout holds at most u16::MAX widgets");
                 out.extend_from_slice(&count.to_le_bytes());
@@ -556,23 +586,17 @@ impl Message {
         }
     }
 
-    /// Reads one message, skipping kinds this side doesn't know from a newer minor version. Returns
-    /// `Ok(None)` on a clean end of stream between messages.
+    /// Reads one message; `Ok(None)` on a clean end of stream between messages.
     pub fn read_from(reader: &mut impl Read) -> Result<Option<Self>, ProtoError> {
-        loop {
-            let mut header = [0u8; HEADER_LEN];
-            match reader.read_exact(&mut header) {
-                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-                other => other?,
-            }
-            let (kind, minor, len) = parse_header(&header)?;
-            let mut body = vec![0u8; len as usize];
-            reader.read_exact(&mut body)?;
-            match Self::parse_body(kind, body) {
-                Err(ProtoError::UnknownKind(_)) if minor > VERSION.minor => continue,
-                parsed => return parsed.map(Some),
-            }
+        let mut header = [0u8; HEADER_LEN];
+        match reader.read_exact(&mut header) {
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+            other => other?,
         }
+        let (kind, len) = parse_header(&header)?;
+        let mut body = vec![0u8; len as usize];
+        reader.read_exact(&mut body)?;
+        Self::parse_body(kind, body).map(Some)
     }
 
     fn parse_body(kind: u8, body: Vec<u8>) -> Result<Self, ProtoError> {
@@ -598,6 +622,10 @@ impl Message {
             }
             KIND_STREAM_END if body.len() == STREAM_END_LEN => Ok(Self::StreamEnd { stream_id: u32_at(&body, 0) }),
             KIND_CLOCK_PROBE if body.len() == CLOCK_PROBE_LEN => Ok(Self::ClockProbe { sent_us: u64_at(&body, 0) }),
+            KIND_HELLO if body.len() == HELLO_LEN => {
+                let part = |at: usize| u16::from_le_bytes([body[at], body[at + 1]]);
+                Ok(Self::Hello { version: LinkVersion { release: [part(0), part(2), part(4)], wire: u32_at(&body, 6) } })
+            }
             KIND_HOST_TIME if body.len() == HOST_TIME_LEN => {
                 Ok(Self::HostTime { unix_ms: u64_at(&body, 0), utc_offset_s: i32::from_le_bytes([body[8], body[9], body[10], body[11]]) })
             }
@@ -653,7 +681,7 @@ impl Message {
             }
             KIND_STREAM_START | KIND_FRAME | KIND_STREAM_END | KIND_CLOCK_PROBE | KIND_CLOCK_REPLY | KIND_MODULE_DATA | KIND_PUT_FILE
             | KIND_PUT_DONE | KIND_PUT_REFUSED | KIND_MODULE_RESOURCE | KIND_SET_WIDGETS | KIND_INVENTORY | KIND_REMOVE_PACKAGES
-            | KIND_HOST_TIME => {
+            | KIND_HOST_TIME | KIND_HELLO | KIND_SCRIPT_MESSAGE | KIND_BLOCKED => {
                 Err(bad_length())
             }
             other => Err(ProtoError::UnknownKind(other)),
@@ -770,16 +798,16 @@ fn decode_widgets(body: &[u8]) -> Result<Vec<WidgetSlot>, ProtoError> {
     Ok(widgets)
 }
 
-/// The kind, the sender's minor version and the body's length.
-fn parse_header(header: &[u8; HEADER_LEN]) -> Result<(u8, u8, u32), ProtoError> {
-    if header[0] != VERSION.major {
-        return Err(ProtoError::UnsupportedVersion(LinkVersion { major: header[0], minor: header[2] }));
+/// The kind and the body's length.
+fn parse_header(header: &[u8; HEADER_LEN]) -> Result<(u8, u32), ProtoError> {
+    if header[0] != MAGIC {
+        return Err(ProtoError::NotThisLink(header[0]));
     }
     let len = u32_at(header, 4);
     if len > MAX_BODY_LEN {
         return Err(ProtoError::BodyTooLarge(len));
     }
-    Ok((header[1], header[2], len))
+    Ok((header[1], len))
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> u32 {
@@ -805,8 +833,10 @@ mod tests {
         assert_eq!(decoded, message);
     }
 
-    #[test]
-    fn every_message_round_trips() {
+    /// One of every message, and of each way a message's encoding can differ, for `WIRE`
+    fn wire_samples() -> Vec<Message> {
+        let mut samples = vec![Message::Hello { version: LinkVersion { release: [1, 2, 3], wire: 0x0405_0607 } }];
+        let mut round_trip = |message: Message| samples.push(message);
         round_trip(Message::StreamStart(StreamInfo { stream_id: 3, codec: Codec::Hevc, mode: Mode::Paced, width: 1920, height: 1080 }));
         round_trip(Message::StreamStart(StreamInfo {
             stream_id: 4,
@@ -864,6 +894,28 @@ mod tests {
         round_trip(Message::ModuleResource { instance: 4, name: "cover".into(), data: vec![0x89, b'P', b'N', b'G'] });
         round_trip(Message::ModuleResource { instance: 4, name: "cover".into(), data: vec![] });
         round_trip(Message::BackgroundData { payload: vec![0x81, 0xa1, b'a', 1] });
+        samples
+    }
+
+    #[test]
+    fn every_message_round_trips() {
+        wire_samples().into_iter().for_each(round_trip);
+    }
+
+    /// FNV-1a over each message's encoding
+    fn fingerprint(messages: &[Message]) -> u32 {
+        messages.iter().flat_map(Message::encode).fold(0x811c_9dc5, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193))
+    }
+
+    #[test]
+    fn the_wire_fingerprint_is_recorded() {
+        let samples = wire_samples();
+        let sampled: std::collections::BTreeSet<u8> = samples.iter().map(|message| message.encode()[1]).collect();
+        let known: std::collections::BTreeSet<u8> =
+            (0..=u8::MAX).filter(|&kind| !matches!(Message::parse_body(kind, Vec::new()), Err(ProtoError::UnknownKind(_)))).collect();
+        assert_eq!(sampled, known, "every kind of message has a sample");
+        let fingerprint = fingerprint(&samples);
+        assert_eq!(WIRE, fingerprint, "the wire changed: set WIRE to {fingerprint:#010x}");
     }
 
     #[test]
@@ -872,33 +924,24 @@ mod tests {
     }
 
     #[test]
-    fn refuses_other_major_versions() {
+    fn refuses_messages_from_older_links() {
         let mut bytes = Message::StreamEnd { stream_id: 1 }.encode();
-        bytes[0] = 1;
-        bytes[2] = 4;
-        assert!(matches!(Message::read_from(&mut bytes.as_slice()), Err(ProtoError::UnsupportedVersion(LinkVersion { major: 1, minor: 4 }))));
+        bytes[0] = 18;
+        assert!(matches!(Message::read_from(&mut bytes.as_slice()), Err(ProtoError::NotThisLink(18))));
     }
 
     #[test]
-    fn skips_kinds_it_doesnt_know_from_a_newer_minor_only() {
-        let mut newer = Message::StreamEnd { stream_id: 1 }.encode();
-        newer[1] = 200;
-        newer[2] = VERSION.minor + 1;
-        let mut bytes = newer.clone();
-        bytes.extend(Message::StreamEnd { stream_id: 7 }.encode());
-        assert_eq!(Message::read_from(&mut bytes.as_slice()).unwrap(), Some(Message::StreamEnd { stream_id: 7 }));
-        let mut same = newer;
-        same[2] = VERSION.minor;
-        assert!(matches!(Message::read_from(&mut same.as_slice()), Err(ProtoError::UnknownKind(200))));
-    }
-
-    #[test]
-    fn link_versions_read_as_major_dot_minor() {
-        assert_eq!(LinkVersion::parse("18.0"), Some(LinkVersion { major: 18, minor: 0 }));
-        assert_eq!(VERSION.to_string(), "18.0");
-        for bad in ["18", "18.0.1", "18.x", "018.0", ""] {
+    fn link_versions_read_as_release_plus_wire() {
+        let version = LinkVersion { release: [0, 1, 0], wire: 0x1a2b_3c4d };
+        assert_eq!(version.to_string(), "0.1.0+1a2b3c4d");
+        assert_eq!(LinkVersion::parse("0.1.0+1a2b3c4d"), Some(version));
+        assert_eq!(LinkVersion::parse(&VERSION.to_string()), Some(VERSION));
+        for bad in ["0.1.0", "0.1+1a2b3c4d", "0.1.0.0+1a2b3c4d", "0.1.0+1A2B3C4D", "0.1.0+1a2b3c4", "00.1.0+1a2b3c4d", "18.0", ""] {
             assert_eq!(LinkVersion::parse(bad), None, "{bad}");
         }
+        let at = |release, wire| LinkVersion { release, wire };
+        assert!(at([0, 2, 0], 1).newer_release_than(&at([0, 1, 9], 2)));
+        assert!(!at([0, 1, 0], 1).newer_release_than(&at([0, 1, 0], 2)), "build metadata doesn't make a release newer");
     }
 
     #[test]

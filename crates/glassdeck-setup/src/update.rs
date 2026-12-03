@@ -985,7 +985,7 @@ mod tests {
         let store = scratch.store();
         let (old, new) = (built("old"), built("new"));
         let mut other = Versions::CURRENT;
-        other.link.major += 1;
+        other.link = glassdeck_package::keyboard_build::BuildLink::Older { major: 17, minor: 0 };
         let before = says(&report(&old, "1", RunState::Up));
         let refused = |store: &Store, says: Option<Reported>, new: &Update, backup: bool| {
             let mut keyboard = Fake { backup, ..Fake::saying([says]) };

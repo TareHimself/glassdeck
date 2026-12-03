@@ -112,23 +112,19 @@ pub struct AppliedPackage {
     pub on_keyboard: Option<bool>,
 }
 
-/// A Link version. The two sides need the same `major`; a newer `minor` only adds messages.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
-pub struct LinkVersion {
-    pub major: u8,
-    pub minor: u8,
-}
-
-impl std::fmt::Display for LinkVersion {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}.{}", self.major, self.minor)
-    }
+/// Which side of an incompatible Link needs updating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Behind {
+    Keyboard,
+    Glassdeck,
 }
 
 /// What has to match between glassdeckd and the keyboard.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct HostVersions {
-    pub link: LinkVersion,
+    /// The Link's version: its release, then its wire as build metadata
+    pub link: String,
     pub board: u32,
     pub canvas: u32,
     pub murrine: u32,
@@ -155,15 +151,16 @@ pub struct LinkStatus {
 }
 
 /// Whether glassdeckd can talk to the keyboard.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum KeyboardLink {
     Connected,
     /// Not answering yet
     #[default]
     Unreachable,
-    /// Answering, but with another major version of the Link, so one side needs updating
-    Incompatible { keyboard: LinkVersion, host: LinkVersion },
+    /// Answering, but on another Link, so one side needs updating. The keyboard's version is `None` when
+    /// its Link is from before receivers said theirs.
+    Incompatible { keyboard: Option<String>, host: String, behind: Behind },
 }
 
 /// One whole setup: the background, the stream to show when it's available, and the widgets. Each
@@ -423,11 +420,10 @@ mod tests {
 
     #[test]
     fn wire_shapes_are_tagged_and_snake_case() {
-        let (keyboard, host) = (LinkVersion { major: 17, minor: 0 }, LinkVersion { major: 18, minor: 1 });
-        let event = Event::Link { connection: KeyboardLink::Incompatible { keyboard, host } };
+        let event = Event::Link { connection: KeyboardLink::Incompatible { keyboard: None, host: "0.1.0+1a2b3c4d".into(), behind: Behind::Keyboard } };
         assert_eq!(
             serde_json::to_value(&event).unwrap(),
-            serde_json::json!({ "type": "link", "connection": { "state": "incompatible", "keyboard": { "major": 17, "minor": 0 }, "host": { "major": 18, "minor": 1 } } })
+            serde_json::json!({ "type": "link", "connection": { "state": "incompatible", "keyboard": null, "host": "0.1.0+1a2b3c4d", "behind": "keyboard" } })
         );
         let owner = OptionsOwner::Widget { index: 1, package: "widget.local.user.clock".into() };
         assert_eq!(serde_json::to_value(&owner).unwrap(), serde_json::json!({ "kind": "widget", "index": 1, "package": "widget.local.user.clock" }));

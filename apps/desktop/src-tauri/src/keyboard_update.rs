@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use anyhow::{Context, Result, bail};
 use glassdeck_api::HostVersions;
 use glassdeck_package::ApiVersion;
-use glassdeck_package::keyboard_build::{Build, BuildId, Versions};
+use glassdeck_package::keyboard_build::{Build, BuildId, BuildLink, Versions};
 use glassdeck_setup::Note;
 use glassdeck_setup::bridge::{self, Bridge, Reported};
 use glassdeck_setup::offer::{Change, Offer, offer};
@@ -160,8 +160,8 @@ fn read_package(path: &Path) -> Result<Update> {
 
 fn parse_versions(versions: &HostVersions) -> Result<Versions> {
     let HostVersions { link, board, canvas, murrine, api } = versions;
-    let link = glassdeck_proto::LinkVersion { major: link.major, minor: link.minor };
-    Ok(Versions { link, board: *board, canvas: *canvas, murrine: *murrine, api: ApiVersion::parse(api)? })
+    let link = glassdeck_proto::LinkVersion::parse(link).with_context(|| format!("glassdeckd's Link version {link:?} isn't release+wire"))?;
+    Ok(Versions { link: BuildLink::Released(link), board: *board, canvas: *canvas, murrine: *murrine, api: ApiVersion::parse(api)? })
 }
 
 /// What the app can do, after recording an unconfirmed update that has since worked. Whoever calls
@@ -296,9 +296,9 @@ mod tests {
     #[test]
     fn glassdeckds_versions_are_read_back() {
         let Versions { link, board, canvas, murrine, api } = Versions::CURRENT;
-        let link = glassdeck_api::LinkVersion { major: link.major, minor: link.minor };
-        let sent = HostVersions { link, board, canvas, murrine, api: api.to_string() };
+        let sent = HostVersions { link: link.to_string(), board, canvas, murrine, api: api.to_string() };
         assert_eq!(parse_versions(&sent).unwrap(), Versions::CURRENT);
-        assert!(parse_versions(&HostVersions { api: "new".into(), ..sent }).is_err());
+        assert!(parse_versions(&HostVersions { api: "new".into(), ..sent.clone() }).is_err());
+        assert!(parse_versions(&HostVersions { link: "18.0".into(), ..sent }).is_err(), "glassdeckd is never an older Link");
     }
 }
