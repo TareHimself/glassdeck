@@ -652,6 +652,12 @@ end)
     }
 
     #[test]
+    fn the_sample_hue_clock_draws_its_outline_in_a_still() {
+        let picture = still_of("hue-clock", sample("hue-clock")).expect("a press always has an area");
+        assert!(opaque_pixels(&picture) > 50, "the outline is showing at 0.2 s");
+    }
+
+    #[test]
     fn the_sample_ripple_shader_draws_its_rings_in_a_still() {
         let picture = still_of("ripple", sample("ripple")).expect("a press always has an area");
         let pixels = rgba_of(&picture);

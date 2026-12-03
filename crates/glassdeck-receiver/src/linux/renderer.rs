@@ -206,6 +206,11 @@ impl RendererProcess {
         send(&self.socket, &FromCompositor::Key { key, down, at }).map_err(|RendererGone| anyhow!("{} hung up", self.label))
     }
 
+    /// Whether it ended by itself; whatever ended it was reported then.
+    pub fn has_ended(&self) -> bool {
+        self.thread.is_finished()
+    }
+
     /// Asks the renderer to exit, and kills its process group if it hasn't within `STOP_GRACE`.
     pub fn stop(self) {
         self.stop.store(true, Ordering::Relaxed);

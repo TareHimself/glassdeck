@@ -45,6 +45,11 @@ impl KeyEffects {
         self.0.stop();
     }
 
+    /// Whether the renderer ended by itself, such as on a script error.
+    pub fn has_ended(&self) -> bool {
+        self.0.has_ended()
+    }
+
     /// `key` went down or up; `at` is where it is in upright panel pixels.
     pub fn key(&self, key: u16, down: bool, at: [u16; 4]) -> Result<()> {
         self.0.send_key(key, down, at)

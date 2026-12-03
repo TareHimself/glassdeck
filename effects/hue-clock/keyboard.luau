@@ -5,6 +5,12 @@ local REACH = 0.5
 local hue = 200
 local heard = false
 
+-- Drawing takes colours as "#rrggbbaa"
+local function hex(c: Color, alpha: number): string
+    local byte = function(value: number) return math.floor(math.clamp(value, 0, 1) * 255 + 0.5) end
+    return string.format("#%02x%02x%02x%02x", byte(c.x), byte(c.y), byte(c.z), byte(alpha))
+end
+
 bridge.on.hue(function(message)
     hue = message.degrees
     if not heard then
@@ -21,5 +27,5 @@ script.on.draw_press(function(ui: Ui, press: Press)
     end
     local key = press.key
     local out = key.h * REACH * math.min(press.age / GROW_SECONDS, 1)
-    ui:rect(key.x - out, key.y - out, key.w + out * 2, key.h + out * 2, { radius = key.radius + out / 2, stroke = color.hsv(hue, 0.7, 1, fade), stroke_width = 3 })
+    ui:rect(key.x - out, key.y - out, key.w + out * 2, key.h + out * 2, { radius = key.radius + out / 2, stroke = hex(color.hsv(hue, 0.7, 1), fade), stroke_width = 3 })
 end)

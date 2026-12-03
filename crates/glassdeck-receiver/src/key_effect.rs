@@ -111,6 +111,19 @@ struct Slot {
     states: BTreeMap<u16, Vec<u8>>,
 }
 
+impl Slot {
+    /// The renderer, while it's running. One that ended by itself, which reported why then, is let go,
+    /// so what the host half sends after is kept for the next start instead of failing each time.
+    fn live(&mut self) -> Option<&KeyEffects> {
+        if self.running.as_ref().is_some_and(KeyEffects::has_ended)
+            && let Some(ended) = self.running.take()
+        {
+            ended.stop();
+        }
+        self.running.as_ref()
+    }
+}
+
 impl KeyEffectSlot {
     /// Starts the effect the keyboard last chose: none if the host never chose one.
     pub fn start_saved(registrar: Registrar, feed: Arc<EffectFeed>, upstream: Arc<Upstream>, packages: &Path, state: &Path, layout: Variant) -> Self {
@@ -164,7 +177,7 @@ impl KeyEffectSlot {
     /// The effect's options from its host half: kept, and handed to the effect if it's running.
     pub fn effect_data(&self, payload: Vec<u8>) -> Result<()> {
         let mut slot = self.lock();
-        let delivered = slot.running.as_ref().map_or(Ok(()), |running| running.deliver(&payload));
+        let delivered = slot.live().map_or(Ok(()), |running| running.deliver(&payload));
         slot.data = Some(payload);
         delivered
     }
@@ -173,7 +186,7 @@ impl KeyEffectSlot {
     /// whenever it starts again.
     pub fn script_message(&self, kind: Kind, message: u16, payload: Vec<u8>) -> Result<()> {
         let mut slot = self.lock();
-        let delivered = slot.running.as_ref().map_or(Ok(()), |running| running.deliver_message(message, &payload));
+        let delivered = slot.live().map_or(Ok(()), |running| running.deliver_message(message, &payload));
         if kind == Kind::KeyboardState {
             slot.states.insert(message, payload);
         }
