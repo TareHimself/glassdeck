@@ -50,7 +50,7 @@ pub enum ClassicSetup {
     /// A frame was just attached: load every key's settings.
     #[default]
     Attach,
-    /// The mode changed: reload and reapply position gain.
+    /// The mode changed: reload every key's settings.
     Reload,
     /// The keymap was replaced while attached: one scan on table 0, then the profile's mode.
     Replaced,
@@ -667,10 +667,6 @@ impl Runtime {
                         has_table,
                         word,
                     );
-                    // Changing the active table while attached reapplies its position gain.
-                    if self.classic_setup != ClassicSetup::Attach {
-                        self.classic_settings[r].weight(layout, r, c);
-                    }
                 }
             }
             classic::condition_row(r, &mut field[..width], &mut travel[..n]);
@@ -1325,5 +1321,83 @@ impl HidScheduler {
             self.last_consumer_usage = desired.consumer_usage;
             self.initialized = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing_runtime::input;
+
+    const ANSI: u8 = 1;
+
+    /// Each classic key's actuation and hysteresis as its table word and position give them.
+    fn expected(rt: &Runtime, mode: u32) -> Vec<(usize, usize, u16, u16)> {
+        let lv = rt.layouts[ANSI as usize];
+        let mut out = Vec::new();
+        let mut k = 0;
+        for r in 0..ROWS {
+            let width = ROW_LEN[ANSI as usize][r] as usize;
+            for c in 0..width - 1 {
+                let has_table = lv.is_some_and(|lv| k < lv.num_keys as usize);
+                let word = rt.setting_word(lv.as_ref(), mode, k);
+                let specified = has_table && matches!(word >> 30, 1 | 2);
+                let (act, hyst) = if specified {
+                    ((word & 0xFFF) as u16, ((word >> 12) & 0xFFF) as u16)
+                } else {
+                    (classic::DEFAULT_ACTUATION, classic::DEFAULT_HYSTERESIS)
+                };
+                let gain = if has_table {
+                    position_gain(ANSI, r, c) as u32
+                } else {
+                    256
+                };
+                let scale = |v: u16| ((v as u32 * gain) >> 8) as u16;
+                out.push((r, c, scale(act), scale(hyst)));
+                k += 1;
+            }
+        }
+        out
+    }
+
+    fn assert_thresholds(rt: &Runtime, mode: u32, when: &str) {
+        for (r, c, act, hyst) in expected(rt, mode) {
+            let s = &rt.classic_settings[r];
+            assert_eq!(
+                (s.actuation[c], s.hysteresis[c]),
+                (act, hyst),
+                "{when}: row {r} key {c}"
+            );
+        }
+    }
+
+    fn attached() -> (Runtime, [u16; SENSORS]) {
+        let mut rt = Runtime::default();
+        rt.load_keymap(&input("keymap1")).unwrap();
+        rt.set_keyframe(true, ANSI, 0);
+        let rest = rt.baseline_adc;
+        rt.process_scan(&rest);
+        (rt, rest)
+    }
+
+    #[test]
+    fn position_gain_is_applied_once_after_a_mode_change() {
+        let (mut rt, rest) = attached();
+        assert_thresholds(&rt, 0, "attach");
+        assert!(rt.layouts[ANSI as usize].unwrap().num_act_modes > 1);
+        rt.active_actuation_mode = 1;
+        rt.process_scan(&rest);
+        assert_thresholds(&rt, 1, "mode 1");
+        rt.active_actuation_mode = 0;
+        rt.process_scan(&rest);
+        assert_thresholds(&rt, 0, "back to mode 0");
+    }
+
+    #[test]
+    fn position_gain_is_applied_once_after_a_keymap_upload() {
+        let (mut rt, rest) = attached();
+        rt.load_keymap(&input("keymap2")).unwrap();
+        rt.process_scan(&rest);
+        assert_thresholds(&rt, 0, "new keymap");
     }
 }

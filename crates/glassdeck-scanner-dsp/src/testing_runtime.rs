@@ -13,7 +13,7 @@ use crate::testing::{Hash, Rng, Snapshot, assert_scans_in, snapshot};
 
 const SNAPSHOT: Snapshot = snapshot!("runtime.txt");
 
-fn input(name: &str) -> Vec<u8> {
+pub(crate) fn input(name: &str) -> Vec<u8> {
     let hex = SNAPSHOT.get(&format!("runtime.{name}"));
     (0..hex.len())
         .step_by(2)
