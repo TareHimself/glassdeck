@@ -179,7 +179,7 @@ impl Reported {
             bitmap: rt.key_bitmap,
             leds: rt.host_state_status,
             profile: rt.active_profile,
-            actuation_mode: rt.active_actuation_mode,
+            actuation_mode: rt.effective_actuation_mode(),
             platform: rt.platform_code,
             layers: rt.effective_layer_bitfield,
             function_events: rt.of_event_seq,

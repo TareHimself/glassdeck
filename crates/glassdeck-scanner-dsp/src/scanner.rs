@@ -346,6 +346,14 @@ impl Runtime {
         }
     }
 
+    /// The mode the keys use: the active one, or 0 when the attached layout has fewer modes.
+    pub fn effective_actuation_mode(&self) -> u32 {
+        match self.layouts[self.keyframe_layout as usize] {
+            Some(lv) if self.active_actuation_mode >= lv.num_act_modes as u32 => 0,
+            _ => self.active_actuation_mode,
+        }
+    }
+
     pub fn set_time(&mut self, now_ms: u32) {
         self.macro_clock_ms = now_ms;
         self.macro_clock_updated = true;
@@ -840,12 +848,7 @@ impl Runtime {
             return out;
         }
         let lv = self.layouts[lid as usize];
-        let mut act_mode = self.active_actuation_mode;
-        if let Some(lv) = lv
-            && act_mode >= lv.num_act_modes as u32
-        {
-            act_mode = 0;
-        }
+        let act_mode = self.effective_actuation_mode();
         if self.last_scan_mode as u32 != act_mode {
             self.reload_actuation();
             self.last_scan_mode = act_mode as u16;
@@ -1088,7 +1091,7 @@ impl Runtime {
             keyframe_attached: self.keyframe_attached,
             switch_feel: self.switch_feel,
             active_layers: layers,
-            actuation_mode: self.active_actuation_mode,
+            actuation_mode: self.effective_actuation_mode(),
             function_events: Some(FunctionEvents {
                 seq: self.of_event_seq,
                 codes: self.of_event_ring,
@@ -1391,6 +1394,16 @@ mod tests {
         rt.active_actuation_mode = 0;
         rt.process_scan(&rest);
         assert_thresholds(&rt, 0, "back to mode 0");
+    }
+
+    #[test]
+    fn a_mode_the_layout_lacks_is_used_and_reported_as_mode_0() {
+        let (mut rt, rest) = attached();
+        rt.active_actuation_mode = 99;
+        rt.process_scan(&rest);
+        assert_thresholds(&rt, 0, "mode 99");
+        assert_eq!(rt.effective_actuation_mode(), 0);
+        assert_eq!(rt.key_state(0).actuation_mode, 0);
     }
 
     #[test]

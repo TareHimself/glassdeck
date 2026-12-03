@@ -169,7 +169,7 @@ pub fn answer<const MAX: usize>(
         Command::GetRuntimeState if payload.is_empty() => {
             let state = RuntimeState {
                 active_profile: rt.active_profile,
-                actuation_mode: rt.active_actuation_mode,
+                actuation_mode: rt.effective_actuation_mode(),
                 platform_code: rt.platform_code,
             };
             out[..RuntimeState::LEN].copy_from_slice(&state.encode());
