@@ -17,7 +17,7 @@ flowchart LR
 |---|---|
 | `program::CanvasProgram` | A canvas's GLSL ES shaders and its script. `new(gl, files, print)`; its `state` has `deliver_options`, `deliver_message` and `take_messages` for `bridge`, and `inputs()`; `draw(gl, framebuffer, size, seconds)` returns the frame's cost, or `None` when nothing was drawn |
 | `program::render_size(scale)` | Render size for a canvas's scale |
-| `script::CanvasScript` | `keyboard.luau`: `load(source, messages, inputs, print)`, `deliver_options` (to `script.on.options`), `deliver_message`, `take_messages`, `frame`, `take_changes`, `unwritten` (inputs the script never set) |
+| `script::CanvasScript` | `keyboard.luau`: `load(source, messages, inputs, print)`, `deliver_options` (to `script.on_options`), `deliver_message`, `take_messages`, `frame`, `take_changes`, `unwritten` (inputs the script never set) |
 | `script::InputValue` | A written input value |
 | `image::Picture`, `image::ImageProgram` | An image background: decoded once, drawn once |
 | `offscreen::Offscreen` | Windows only: a hidden WGL context (GL 4.3 core, which takes GLSL ES 3.00) and a framebuffer to read back, fragment row 0 first |

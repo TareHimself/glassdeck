@@ -20,7 +20,7 @@ Exported types are messages, local types are named shapes. A message's number is
 | `Kind` | `KeyboardState` (to the keyboard, latest wins), `KeyboardEvent` (to the keyboard, every one in order), `HostEvent` (to the host, every one in order) |
 | `Shape` | What a message carries, with named shapes resolved |
 | `encode(shape, value)`, `decode(shape, bytes)` | A `Value` on the wire, untagged: flag bits, then values in field order |
-| `definitions(messages, half)` | Luau types for one `Half`: `bridge.on.<msg>` it hears and `host.bridge.<msg>` or `keyboard.bridge.<msg>` it sends |
+| `definitions(messages, half)` | Luau types for one `Half`: `bridge.on_<msg>` it hears and `host.bridge.<msg>` or `keyboard.bridge.<msg>` it sends |
 | `wrapper_definitions()` | The `KeyboardState`, `KeyboardEvent` and `HostEvent` types, for checking `bridge.luau` itself |
 
 ## Test

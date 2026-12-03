@@ -49,7 +49,7 @@ local function animate()
     script.request_frame(step)
 end
 
-bridge.on.nowPlaying(function(now)
+bridge.on_nowPlaying(function(now)
     local track = now.track
     if track == nil then
         title, artist, playing, position, duration = "", "", false, nil, nil
@@ -68,7 +68,7 @@ bridge.on.nowPlaying(function(now)
     script.redraw()
 end)
 
-bridge.on.bands(function(bands)
+bridge.on_bands(function(bands)
     for i = 1, BANDS do
         heard[i] = bands.levels[i] or 0
     end
@@ -80,7 +80,7 @@ bridge.on.bands(function(bands)
     end
 end)
 
-bridge.on.animation(function(animation)
+bridge.on_animation(function(animation)
     smooth = animation.smooth
     animate()
     script.redraw()
@@ -100,7 +100,7 @@ local function elapsed(): number?
     return if duration then math.min(duration, position + moved) else position + moved
 end
 
-script.on.draw(function(ui: Ui)
+script.on_draw(function(ui: Ui)
     local s = math.min(ui.width / DESIGN_W, ui.height / DESIGN_H)
     local card = { padding = 16 * s, gap = 16 * s, align = "stretch", fill = "#0604146b", stroke = "#ffffff1f", stroke_width = 1, radius = 14 * s }
     ui:row(card, function()

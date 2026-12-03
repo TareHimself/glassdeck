@@ -1,6 +1,6 @@
 //! A scripted key effect: `keyboard.luau` in its own Luau VM, drawing each live press with the same
 //! `ui` API as widgets, sprites included, in a box around its key, and hearing its host half on
-//! `bridge` and `script.on.options`. The effect renderer turns what it draws into a GPU scene, as it
+//! `bridge` and `script.on_options`. The effect renderer turns what it draws into a GPU scene, as it
 //! does a widget's.
 
 use std::cell::Cell;
@@ -90,7 +90,7 @@ impl EffectScript {
             let messages = ScriptMessages::install(vm.lua(), read_messages(messages)?, Half::Keyboard, message_limit)?;
             vm.load::<()>(source, "keyboard.luau")?;
             if draw_press.callback().is_none() {
-                bail!("a key effect's keyboard.luau must register a function with script.on.draw_press");
+                bail!("a key effect's keyboard.luau must register a function with script.on_draw_press");
             }
             let ui = Ui::new(1, 1);
             Ok(Self {
@@ -108,12 +108,12 @@ impl EffectScript {
         })
     }
 
-    /// The options from the host half, to `script.on.options` if the script registered one.
+    /// The options from the host half, to `script.on_options` if the script registered one.
     pub fn deliver_options(&self, payload: &[u8]) -> Result<()> {
         contained(|| deliver_options(&self.vm, &self.on_options, payload).map(drop))
     }
 
-    /// A message from the host half, to its `bridge.on` callback.
+    /// A message from the host half, to its `bridge.on_<message>` callback.
     pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
         contained(|| self.messages.deliver(&self.vm, message, payload))
     }
@@ -123,9 +123,9 @@ impl EffectScript {
         self.messages.take_sent()
     }
 
-    /// Runs `script.on.draw_press` for `press` in a box `size` pixels big, and makes its scene.
+    /// Runs `script.on_draw_press` for `press` in a box `size` pixels big, and makes its scene.
     pub fn draw_press(&mut self, press: &PressView, size: (u32, u32), font: &Font) -> Result<PressDrawn> {
-        let callback = self.draw_press.callback().context("script.on.draw_press was never called")?;
+        let callback = self.draw_press.callback().context("script.on_draw_press was never called")?;
         let reader = Rc::clone(&self.resources.reader);
         let read = move |resource: &ResourceRef| match resource {
             ResourceRef::Packaged(packaged) => reader(packaged).map(Some),
@@ -136,7 +136,7 @@ impl EffectScript {
             let table = press_table(&self.vm, press, self.key_radius, Rc::clone(&done))?;
             self.ui.resize(size.0, size.1);
             self.ui.begin_draw();
-            let commands = self.vm.call::<()>(&callback, (self.ui.clone(), table)).context("in script.on.draw_press").and_then(|()| {
+            let commands = self.vm.call::<()>(&callback, (self.ui.clone(), table)).context("in script.on_draw_press").and_then(|()| {
                 let mut measure = Measurer { font, images: &mut self.images, read: &read };
                 self.ui.finish_draw(&mut measure, &|draw, size| self.vm.call::<()>(draw, size))
             });
@@ -226,7 +226,7 @@ mod tests {
     fn each_press_draws_its_sprite_cell_in_its_box() {
         let script = r#"
             local cells = sprite.new(script.resource("cells.png"), { cell = { w = 8, h = 8 }, cells = 2 })
-            script.on.draw_press(function(ui, press)
+            script.on_draw_press(function(ui, press)
                 assert(press.key.index == 5 and press.key.w == 40)
                 local cell = if press.released then 2 else 1
                 ui:sprite(cells, { cell = cell, x = press.key.x, y = press.key.y, w = press.key.w, h = press.key.h })
@@ -249,7 +249,7 @@ mod tests {
     fn scripts_see_every_key_and_where_they_draw() {
         let script = r##"
             assert(#script.keys == 2 and script.keys[2].index == 2 and script.keys[2].x == 60 and script.keys[1].radius == 6.5)
-            script.on.draw_press(function(ui, press)
+            script.on_draw_press(function(ui, press)
                 assert(press.area.x == 100 and press.area.w == 80 and press.key.radius == 6.5)
                 local neighbour = script.keys[2]
                 ui:rect(neighbour.x - press.area.x, neighbour.y - press.area.y, neighbour.w, neighbour.h, { fill = "#ffffff" })
@@ -263,15 +263,15 @@ mod tests {
 
     #[test]
     fn an_effect_has_to_draw_presses() {
-        let error = EffectScript::start("script.on.draw(function() end)", None, None, resources(), &KEYS, 6.5, None).err().expect("refused");
+        let error = EffectScript::start("script.on_draw(function() end)", None, None, resources(), &KEYS, 6.5, None).err().expect("refused");
         assert!(format!("{error:#}").contains("draw"), "{error:#}");
         let error = EffectScript::start("local x = 1", None, None, resources(), &KEYS, 6.5, None).err().expect("refused");
-        assert!(format!("{error:#}").contains("script.on.draw_press"), "{error:#}");
+        assert!(format!("{error:#}").contains("script.on_draw_press"), "{error:#}");
     }
 
     #[test]
     fn an_effect_sends_its_host_half_what_bridge_luau_declares_and_hears_only_those() {
-        let script = "script.on.draw_press(function(ui, press) host.bridge.tapped({ key = press.key.index }) end)";
+        let script = "script.on_draw_press(function(ui, press) host.bridge.tapped({ key = press.key.index }) end)";
         let bridge = "export type level = KeyboardState<{ value: number }>\nexport type tapped = HostEvent<{ key: number }>\n";
         let mut effect = EffectScript::start(script, Some(bridge), Some(64), resources(), &KEYS, 6.5, None).unwrap();
         effect.draw_press(&press(0.1, None), (80, 80), &font()).unwrap();
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn a_script_error_comes_back_as_an_error() {
-        let mut effect = EffectScript::start("script.on.draw_press(function() error('broken') end)", None, None, resources(), &KEYS, 6.5, None).unwrap();
+        let mut effect = EffectScript::start("script.on_draw_press(function() error('broken') end)", None, None, resources(), &KEYS, 6.5, None).unwrap();
         let error = effect.draw_press(&press(0.0, None), (80, 80), &font()).err().expect("an error");
         assert!(format!("{error:#}").contains("broken"), "{error:#}");
     }

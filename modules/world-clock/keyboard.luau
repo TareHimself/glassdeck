@@ -4,7 +4,7 @@ local DESIGN_W, DESIGN_H = 310, 222
 
 local cities: { City } = {}
 
-bridge.on.cities(function(message)
+bridge.on_cities(function(message)
     cities = message.list
     script.redraw()
 end)
@@ -40,7 +40,7 @@ local function difference(offset: number?, home: number?): string
     return string.format("%s%d:%02d", sign, math.abs(minutes) // 60, math.abs(minutes) % 60)
 end
 
-script.on.draw(function(ui: Ui)
+script.on_draw(function(ui: Ui)
     local s = math.min(ui.width / DESIGN_W, ui.height / DESIGN_H)
     local card = { fill = "#0604146b", stroke = "#ffffff1f", stroke_width = 1, radius = 14 * s }
     local padding = { top = 16 * s, bottom = 16 * s, left = 18 * s, right = 18 * s }

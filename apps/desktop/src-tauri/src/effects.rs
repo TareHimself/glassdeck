@@ -168,7 +168,7 @@ const STARTING_SCRIPT: &str = "local GROW_SECONDS = 0.15
 local FADE_SECONDS = 0.3
 local OUTLINES = { { reach = 0.3, alpha = 0.9 }, { reach = 0.75, alpha = 0.45 } }
 
-script.on.draw_press(function(ui: Ui, press: Press)
+script.on_draw_press(function(ui: Ui, press: Press)
     local fade = if press.released then 1 - press.released / FADE_SECONDS else 1
     if fade <= 0 then
         press.done()
@@ -362,7 +362,7 @@ mod tests {
         assert_eq!((made.id.as_str(), made.draws, made.linger, made.has_options), ("effect.local.user.glow", Draws::AroundKey, 0.3, false));
         let opened = read_effect(&root, &made.id).unwrap();
         assert_eq!(opened.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), SCRIPTS);
-        assert!(opened.files[0].text.contains("script.on.draw_press"));
+        assert!(opened.files[0].text.contains("script.on_draw_press"));
 
         let source = SourceEdit { title: "Glow".into(), version: "1.1.0".into(), files: opened.files.clone() };
         let saved = save_effect(&root, &made.id, EffectEdit { source, draws: Draws::WholeBoard, linger: 1.5 }).unwrap();

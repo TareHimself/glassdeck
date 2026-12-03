@@ -67,7 +67,7 @@ impl CanvasScript {
         Ok(Self { messages, vm, frame, on_frame, on_options, inputs: state })
     }
 
-    /// The options from the implicit host (a blank `host.luau`), to `script.on.options` if it registered one.
+    /// The options from the implicit host (a blank `host.luau`), to `script.on_options` if it registered one.
     pub fn deliver_options(&self, payload: &[u8]) -> Result<()> {
         deliver_options(&self.vm, &self.on_options, payload).map(drop)
     }
@@ -77,7 +77,7 @@ impl CanvasScript {
         self.messages.take_sent()
     }
 
-    /// A message from the host half, to its `bridge.on` callback.
+    /// A message from the host half, to its `bridge.on_<message>` callback.
     pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
         self.messages.deliver(&self.vm, message, payload)
     }
@@ -87,7 +87,7 @@ impl CanvasScript {
         for (key, value) in [("time", f64::from(time)), ("delta", f64::from(delta)), ("index", f64::from(index))] {
             self.frame.raw_set(key, value).lua_context("filling frame")?;
         }
-        self.vm.call::<()>(&on_frame, &self.frame).context("in script.on.frame")
+        self.vm.call::<()>(&on_frame, &self.frame).context("in script.on_frame")
     }
 
     /// The inputs written since the last call, each with its latest value.
@@ -204,8 +204,8 @@ mod tests {
     const CANVAS: &str = r##"
         inputs.night = color.hex("#ff8000")
         local speed = 0.5
-        script.on.options(function(options) speed = options.speed end)
-        script.on.frame(function(frame)
+        script.on_options(function(options) speed = options.speed end)
+        script.on_frame(function(frame)
             inputs.roseAt = drift(frame.time * speed, vector.create(0.5, 0.3), vector.create(0.1, 0.1), vector.create(1, 1))
         end)
     "##;
@@ -234,11 +234,11 @@ mod tests {
 
     #[test]
     fn wrong_names_and_types_are_errors_naming_the_input() {
-        let script = CanvasScript::load("script.on.frame(function() inputs.nite = vector.create(1, 2, 3) end)", None, &fields(), None).unwrap();
+        let script = CanvasScript::load("script.on_frame(function() inputs.nite = vector.create(1, 2, 3) end)", None, &fields(), None).unwrap();
         assert!(format!("{:#}", script.frame(0.0, 0.0, 0).unwrap_err()).contains("the shader has no input nite"));
-        let script = CanvasScript::load("script.on.frame(function() inputs.night = 3 end)", None, &fields(), None).unwrap();
+        let script = CanvasScript::load("script.on_frame(function() inputs.night = 3 end)", None, &fields(), None).unwrap();
         assert!(format!("{:#}", script.frame(0.0, 0.0, 0).unwrap_err()).contains("input night takes a vector"));
-        let script = CanvasScript::load("script.on.frame(function() inputs.bands = { 1 } end)", None, &fields(), None).unwrap();
+        let script = CanvasScript::load("script.on_frame(function() inputs.bands = { 1 } end)", None, &fields(), None).unwrap();
         assert!(format!("{:#}", script.frame(0.0, 0.0, 0).unwrap_err()).contains("takes 2 numbers, not 1"));
     }
 
@@ -261,9 +261,9 @@ mod tests {
 
     #[test]
     fn callbacks_are_registered_once_with_a_function() {
-        assert!(CanvasScript::load("script.on.frame(3)", None, &fields(), None).is_err());
-        let twice = CanvasScript::load("script.on.frame(function() end) script.on.frame(function() end)", None, &fields(), None);
-        assert!(format!("{:#}", twice.err().unwrap()).contains("script.on.frame was already called"));
+        assert!(CanvasScript::load("script.on_frame(3)", None, &fields(), None).is_err());
+        let twice = CanvasScript::load("script.on_frame(function() end) script.on_frame(function() end)", None, &fields(), None);
+        assert!(format!("{:#}", twice.err().unwrap()).contains("script.on_frame was already called"));
     }
 
     #[test]

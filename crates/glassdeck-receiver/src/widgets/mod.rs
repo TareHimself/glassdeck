@@ -109,7 +109,7 @@ pub enum Input {
         instance: u16,
         payload: Vec<u8>,
     },
-    /// A message from the instance's host half, for its `bridge.on`.
+    /// A message from the instance's host half, for its `bridge.on_<message>`.
     Message {
         instance: u16,
         message: u16,
@@ -486,9 +486,9 @@ fn write_layout(state: &Path, layout: &[PlacedWidget]) -> Result<()> {
 mod tests {
     use super::*;
 
-    const FAILS_ON_A_TIMER: &str = "script.on.draw(function(ui) end) script.every(1, function() error('gone') end)";
-    const WORKS: &str = "script.on.draw(function(ui) end)";
-    const NEVER_ENDS: &str = "script.on.draw(function(ui) while true do end end)";
+    const FAILS_ON_A_TIMER: &str = "script.on_draw(function(ui) end) script.every(1, function() error('gone') end)";
+    const WORKS: &str = "script.on_draw(function(ui) end)";
+    const NEVER_ENDS: &str = "script.on_draw(function(ui) while true do end end)";
 
     struct Keyboard {
         folder: PathBuf,

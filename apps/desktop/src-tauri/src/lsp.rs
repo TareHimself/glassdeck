@@ -583,8 +583,7 @@ mod tests {
             items.iter().filter_map(|i| i["label"].as_str().map(str::to_owned)).collect::<Vec<_>>()
         };
         for (id, line, expected) in [
-            (2, "script.", ["on", "every"].as_slice()),
-            (3, "script.on.", &["draw", "resize", "unload", "options"]),
+            (2, "script.", ["on_draw", "on_resize", "on_unload", "on_options", "every"].as_slice()),
             (4, "string.", &["format", "split"]),
             (5, "table.", &["insert", "sort"]),
         ] {

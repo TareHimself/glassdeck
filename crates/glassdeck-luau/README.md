@@ -4,7 +4,7 @@ The Luau core both halves share: glassdeck-host runs host halves, and glassdeck-
 
 ```mermaid
 flowchart LR
-  h[host.luau<br/>glassdeckd] -- "keyboard.bridge.x(), packed by position" --> L[Link] -- "bridge.on.x" --> k[keyboard.luau<br/>receiver / glassdeck-gpu]
+  h[host.luau<br/>glassdeckd] -- "keyboard.bridge.x(), packed by position" --> L[Link] -- "bridge.on_x" --> k[keyboard.luau<br/>receiver / glassdeck-gpu]
 ```
 
 ## API
@@ -16,13 +16,13 @@ flowchart LR
 | `Vm::every_function` | The `script.every(seconds, fn)` timer, in `keyboard.luau` and `host.luau`. A script can have up to 64, and each repeats until the script stops |
 | `CALL_LIMIT` | Any call into a script must return within 100 ms, or it is stopped. **A built-in or API call can't be stopped while it runs**, so each must be quick whatever it's given |
 | `encode` / `decode` | Plain Luau data to and from MessagePack, which the implicit host forwards options in. They, `json` and messages refuse a value over 4 MB, counting a table each time it's used |
-| `messages` | `bridge`: `ScriptMessages::install` gives a half `bridge.on.<msg>` and `<other half>.bridge.<msg>`, checks each value against its shape and packs it; `take_sent`, `deliver` |
-| `events` | `script.on.<event>`, the same for every kind of script: `Event`, `install_events`, and `deliver_options` for the keyboard half's `script.on.options` |
+| `messages` | `bridge`: `ScriptMessages::install` gives a half `bridge.on_<msg>` and `<other half>.bridge.<msg>`, checks each value against its shape and packs it; `take_sent`, `deliver` |
+| `events` | `script.on_<event>`, the same for every kind of script: `Event`, `install_events`, and `deliver_options` for the keyboard half's `script.on_options` |
 | `waiting` | Callbacks that can wait, as coroutines: `Vm::allow_waiting`, `Vm::run`, `Vm::resume_answered`, `Waits` (used by `net`) |
 | `json` | `json.decode`, `json.encode` |
 | `color` | `color.hex`, `color.rgb`, `color.hsv` |
 | `options` | `options.luau`: `OptionsScript` (`first_pass`, `run`), `Panel`, `Item`, `OptionItem`, `Kind`, `OptionValue`, `Values`, `Resolved` |
-| `Panel::definitions` | Makes the definitions that type `current` and `script.on.options` for the checker |
+| `Panel::definitions` | Makes the definitions that type `current` and `script.on_options` for the checker |
 | `placement` | Where widgets sit: `WidgetArea`, `Placement`, `PlacedWidget`, `GRID`, and `check_widgets` for the rules a layout must keep. An instance's number is its place in the list, on both sides |
 | Resource handles | `script.resources.<path>`, `script.resource(name)`, `keyboard.resources` (on the host) and `live.resource(name)` give an opaque handle: `PackageResources`, `ResourceRef`, `LiveName`, `resource_of`, `MAX_LIVE_RESOURCE_BYTES` |
 | `system` | `system.cpu_percent()`, `memory_percent()` and `temperature()` for the machine the script runs on, in both halves: `system_api` |

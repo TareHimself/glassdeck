@@ -47,10 +47,10 @@ fn luau(shape: &Shape) -> String {
 /// the messages that come to it, and `MessagesSent`, the calls that send to the other half.
 pub fn definitions(messages: &Messages, half: Half) -> String {
     let heard: Vec<String> =
-        messages.0.iter().filter(|m| m.kind.to() == half).map(|m| format!("    {}: (callback: (value: {}) -> ()) -> (),\n", m.name, luau(&m.shape))).collect();
+        messages.0.iter().filter(|m| m.kind.to() == half).map(|m| format!("    on_{}: (callback: (value: {}) -> ()) -> (),\n", m.name, luau(&m.shape))).collect();
     let sent: Vec<String> = messages.0.iter().filter(|m| m.kind.to() != half).map(|m| format!("    {}: (value: {}) -> (),\n", m.name, luau(&m.shape))).collect();
     format!(
-        "-- From bridge.luau. Made by Glassdeck; edits here are lost.\n\n-- What this half hears: bridge.on.<message>(callback)\nexport type MessagesHeard = {{\n{}}}\n\n-- What this half sends to the other: {}.bridge.<message>(value)\nexport type MessagesSent = {{\n{}}}\n",
+        "-- From bridge.luau. Made by Glassdeck; edits here are lost.\n\n-- What this half hears: bridge.on_<message>(callback)\nexport type MessagesHeard = {{\n{}}}\n\n-- What this half sends to the other: {}.bridge.<message>(value)\nexport type MessagesSent = {{\n{}}}\n",
         heard.concat(),
         match half {
             Half::Keyboard => "host",

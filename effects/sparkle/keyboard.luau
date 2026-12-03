@@ -2,7 +2,7 @@ local burst = sprite.new(script.resource("sparkle.png"), { cell = { w = 96, h = 
 local FRAMES_PER_SECOND = 30
 local SIZE_IN_KEY_HEIGHTS = 3
 
-script.on.draw_press(function(ui, press)
+script.on_draw_press(function(ui, press)
     local cell = math.floor(press.age * FRAMES_PER_SECOND) + 1
     if cell > burst.cells then
         press.done()

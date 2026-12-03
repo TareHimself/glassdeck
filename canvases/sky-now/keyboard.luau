@@ -12,7 +12,7 @@ local function rainy(code: number): boolean
     return (code >= 51 and code <= 67) or (code >= 80 and code <= 82) or code >= 95
 end
 
-bridge.on.sky(function(sky)
+bridge.on_sky(function(sky)
     times = { sunrises = sky.sunrises, sunsets = sky.sunsets }
     cloudGoal = sky.cloud
     wetGoal = if rainy(sky.code) then 1 else 0
@@ -50,7 +50,7 @@ local function sun(now: number): (number, number)
     return guessed(now)
 end
 
-script.on.frame(function(frame)
+script.on_frame(function(frame)
     local rate = math.min(1, frame.delta * 0.2)
     cloud += (cloudGoal - cloud) * rate
     wet += (wetGoal - wet) * rate

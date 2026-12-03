@@ -6,14 +6,14 @@ local now = 0
 
 inputs.shimmer = 0.6
 
-script.on.options(function(options)
+script.on_options(function(options)
     driftedBy += (now - driftedAt) * speed
     driftedAt = now
     speed = options.speed
     inputs.shimmer = options.shimmer
 end)
 
-script.on.frame(function(frame)
+script.on_frame(function(frame)
     now = frame.time
     inputs.phase = driftedBy + (now - driftedAt) * speed
 end)

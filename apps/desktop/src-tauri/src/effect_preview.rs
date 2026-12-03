@@ -579,8 +579,8 @@ mod tests {
             glassdeck_package::API
         );
         let keyboard = "local heard = false
-bridge.on.level(function(level) heard = level.value == 3 end)
-script.on.draw_press(function(ui, press)
+bridge.on_level(function(level) heard = level.value == 3 end)
+script.on_draw_press(function(ui, press)
     if heard then ui:rect(press.key.x, press.key.y, press.key.w, press.key.h, { fill = '#ffffff' }) end
 end)
 ";

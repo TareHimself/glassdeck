@@ -44,7 +44,7 @@ pub enum HostCommand {
     Blocked(Vec<BlockedPackage>),
     /// A `net` answer arrived for some host side
     Answered,
-    /// The keyboard came or went, for every host side's `script.on.keyboard`
+    /// The keyboard came or went, for every host side's `script.on_keyboard`
     Keyboard(bool),
 }
 
@@ -507,7 +507,7 @@ mod tests {
             fs::create_dir_all(&source).unwrap();
             let deck = format!(r#"{{ "format": 1, "api": "{api}", "id": "local.user.{id}", "title": "Test", "version": "1.0.0", "type": "widget", "details": {{ "format": 1, "size": {{ "w": 64, "h": 32 }} }} }}"#);
             fs::write(source.join("manifest.json"), deck).unwrap();
-            fs::write(source.join("keyboard.luau"), "script.on.draw(function(ui) end)").unwrap();
+            fs::write(source.join("keyboard.luau"), "script.on_draw(function(ui) end)").unwrap();
             fs::write(source.join("host.luau"), script).unwrap();
             let package = glassdeck_package::pack_folder(&source, &packages.join(format!("widget.local.user.{id}.deck"))).unwrap();
             let placement = glassdeck_luau::placement::Placement { x: 0, y: 0, w: 64, h: 32 };
@@ -585,7 +585,7 @@ mod tests {
         );
         let files = [
             ("manifest.json", manifest.as_str()),
-            ("keyboard.luau", "script.on.draw_press(function(ui, press) end)"),
+            ("keyboard.luau", "script.on_draw_press(function(ui, press) end)"),
             ("bridge.luau", "export type level = KeyboardState<{ value: number }>\n"),
             ("host.luau", "keyboard.bridge.level({ value = 3 })"),
         ];

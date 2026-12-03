@@ -1,6 +1,6 @@
 -- keyboard.luau in a canvas: holds the canvas's state and writes the shader's inputs. What the user can
 -- set lives in options.luau; the host half sends what the canvas needs over bridge.
--- Callbacks are registered with a call, script.on.frame(function(frame) ... end), so their parameters are typed.
+-- Callbacks are registered with a call, script.on_frame(function(frame) ... end), so their parameters are typed.
 -- `inputs` comes from the shader's [Inputs].
 -- Vectors come from Luau's own vector.create(x, y, z?, w?).
 
@@ -27,18 +27,16 @@ declare color: {
 -- Wanders around centre by up to amount: x follows sin(t * speed.x + phase.x), y cos(t * speed.y + phase.y)
 declare function drift(t: number, centre: vector, amount: vector, speed: vector, phase: vector?): vector
 
-export type Canvas = {
-    on: OptionsEvent & {
-        -- Called every frame; a canvas that never registers one does nothing per frame
-        frame: (callback: (frame: Frame) -> ()) -> (),
-    },
+export type Canvas = OptionsEvent & {
+    -- Called every frame; a canvas that never registers one does nothing per frame
+    on_frame: (callback: (frame: Frame) -> ()) -> (),
 }
 
 -- This script: its callbacks
 declare script: Canvas
 
--- Messages from the host half (bridge.luau): bridge.on.<message>(callback)
-declare bridge: { on: MessagesHeard }
+-- Messages from the host half (bridge.luau): bridge.on_<message>(callback)
+declare bridge: MessagesHeard
 
 -- The host half: host.bridge.<message>(value) sends it one (bridge.luau)
 declare host: { bridge: MessagesSent }

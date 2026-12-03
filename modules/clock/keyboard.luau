@@ -5,12 +5,12 @@ script.every(1, function()
 end)
 
 -- options.luau's options, forwarded as they are (no host.luau)
-script.on.options(function(options)
+script.on_options(function(options)
     seconds = options.seconds
     script.redraw()
 end)
 
-script.on.draw(function(ui: Ui)
+script.on_draw(function(ui: Ui)
     local time = os.date(if seconds then "%H:%M:%S" else "%H:%M")
     ui:column({ padding = ui.height * 0.1, gap = ui.height * 0.04, align = "stretch" }, function()
         ui:text(time, { size = "fill", align = "center", grow = 3 })

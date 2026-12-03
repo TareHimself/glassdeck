@@ -390,7 +390,7 @@ mod tests {
     fn a_package_that_changes_while_its_tried_is_left_alone() {
         let library = Library::new("changed", "0.1.0");
         library.try_it(true, || {
-            library.write("keyboard.luau", "script.on.draw(function(ui) ui:rect(0, 0, 1, 1, {}) end)");
+            library.write("keyboard.luau", "script.on_draw(function(ui) ui:rect(0, 0, 1, 1, {}) end)");
             Ok(true)
         });
         assert_eq!(library.api(), "0.1.0");
@@ -398,7 +398,7 @@ mod tests {
 
     #[test]
     fn a_crash_in_either_half_blocks_an_older_package_until_its_edited() {
-        for (name, script) in [("keyboard.luau", "script.on.draw(function(ui) error('broken') end)"), ("host.luau", "error('broken')")] {
+        for (name, script) in [("keyboard.luau", "script.on_draw(function(ui) error('broken') end)"), ("host.luau", "error('broken')")] {
             let library = Library::new(&format!("crash-{name}"), "0.1.0");
             library.write(name, script);
             assert!(library.try_it(true, unchecked));
@@ -412,7 +412,7 @@ mod tests {
     #[test]
     fn taking_too_long_or_crashing_on_its_own_api_doesnt_block_a_package() {
         let slow = Library::new("slow", "0.1.0");
-        slow.write("keyboard.luau", "script.on.draw(function(ui) while true do end end)");
+        slow.write("keyboard.luau", "script.on_draw(function(ui) while true do end end)");
         assert!(slow.try_it(true, unchecked));
         assert_eq!((slow.crash(), slow.api()), (None, "0.1.0".to_owned()));
 

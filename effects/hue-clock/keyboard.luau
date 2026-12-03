@@ -11,7 +11,7 @@ local function hex(c: Color, alpha: number): string
     return string.format("#%02x%02x%02x%02x", byte(c.x), byte(c.y), byte(c.z), byte(alpha))
 end
 
-bridge.on.hue(function(message)
+bridge.on_hue(function(message)
     hue = message.degrees
     if not heard then
         heard = true
@@ -19,7 +19,7 @@ bridge.on.hue(function(message)
     end
 end)
 
-script.on.draw_press(function(ui: Ui, press: Press)
+script.on_draw_press(function(ui: Ui, press: Press)
     local fade = if press.released then 1 - press.released / FADE_SECONDS else 1
     if fade <= 0 then
         press.done()

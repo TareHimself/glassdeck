@@ -217,17 +217,17 @@ mod tests {
             let text = format!("--!strict\n{line}\n");
             [widget, canvas].map(|types| luau.check(&types.definitions(Script::Keyboard), LuauFile { name: "keyboard.luau", text: &text }).unwrap().len())
         };
-        let right = "script.on.options(function(options) local speed: number = options.speed end)";
+        let right = "script.on_options(function(options) local speed: number = options.speed end)";
         assert_eq!(problems(HalfTypes::of(None, options, None), right), [0, 0]);
         for halves in [HalfTypes::of(None, None, None), HalfTypes::of(None, options, host), HalfTypes::of(None, None, host)] {
             assert!(problems(halves, right).iter().all(|&count| count > 0));
         }
-        for wrong in ["script.on.options(function(options) print(options.sped) end)", "script.on.option(function() end)", "script.on_options(function() end)"] {
+        for wrong in ["script.on_options(function(options) print(options.sped) end)", "script.on_option(function() end)"] {
             assert!(problems(HalfTypes::of(None, options, None), wrong).iter().all(|&count| count > 0), "{wrong}");
         }
-        assert_eq!(problems(HalfTypes::of(None, options, None), "script.on.draw(function(ui) ui:text('hi') end)")[0], 0);
-        assert_eq!(problems(HalfTypes::of(None, None, host), "script.on.frame(function(frame) local t: number = frame.time end)")[1], 0);
-        assert!(problems(HalfTypes::of(None, options, None), "script.on.draw(function(ui) ui:nothing() end)")[0] > 0);
+        assert_eq!(problems(HalfTypes::of(None, options, None), "script.on_draw(function(ui) ui:text('hi') end)")[0], 0);
+        assert_eq!(problems(HalfTypes::of(None, None, host), "script.on_frame(function(frame) local t: number = frame.time end)")[1], 0);
+        assert!(problems(HalfTypes::of(None, options, None), "script.on_draw(function(ui) ui:nothing() end)")[0] > 0);
     }
 
     #[test]
@@ -242,8 +242,8 @@ mod tests {
         };
         let right = [
             "local count: number = flame.cells",
-            "script.on.draw(function(ui) ui:sprite(flame, { cell = 2, x = 0, y = 0, w = 16, h = 16, radius = 2 }) end)",
-            "script.on.draw(function(ui) ui:row({}, function() ui:sprite(flame) end) end)",
+            "script.on_draw(function(ui) ui:sprite(flame, { cell = 2, x = 0, y = 0, w = 16, h = 16, radius = 2 }) end)",
+            "script.on_draw(function(ui) ui:row({}, function() ui:sprite(flame) end) end)",
             "local plain = sprite.new(script.resource('flame.png'), { cell = { w = 8, h = 8 } })",
         ];
         for line in right {
@@ -252,8 +252,8 @@ mod tests {
         let wrong = [
             "local s = sprite.new(script.resource('flame.png'))",
             "local s = sprite.new(script.resource('flame.png'), { cell = { w = '8', h = 8 } })",
-            "script.on.draw(function(ui) ui:sprite(script.resource('flame.png')) end)",
-            "script.on.draw(function(ui) ui:sprite(flame, { cell = 'two' }) end)",
+            "script.on_draw(function(ui) ui:sprite(script.resource('flame.png')) end)",
+            "script.on_draw(function(ui) ui:sprite(flame, { cell = 'two' }) end)",
             "local name: string = flame.cells",
         ];
         for line in wrong {
@@ -316,7 +316,7 @@ mod tests {
             for script in SCRIPTS {
                 let text = match (script, package) {
                     (Script::Keyboard, PackageType::Background) => "--!strict\ninputs.speed = 2\n",
-                    (Script::Host, _) => "--!strict\nscript.on.options(function(options, changed) print(options.city.name, changed.city) end)\n",
+                    (Script::Host, _) => "--!strict\nscript.on_options(function(options, changed) print(options.city.name, changed.city) end)\n",
                     (Script::Options, _) => "--!strict\nprint(current.city.name)\n",
                     _ => "--!strict\n",
                 };
@@ -334,7 +334,7 @@ mod tests {
         let types = ScriptTypes::untyped(PackageType::Effect, &folder).unwrap();
         let script = r##"--!strict
 local burst = sprite.new(script.resource("sparkle.png"), { cell = { w = 96, h = 96 }, cells = 16 })
-script.on.draw_press(function(ui: Ui, press: Press)
+script.on_draw_press(function(ui: Ui, press: Press)
     local cell = math.floor(press.age * 30) + 1
     if cell > burst.cells or (press.released and press.released > 1) then
         press.done()
@@ -348,8 +348,8 @@ end)
 "##;
         let problems = luau.check(&types.definitions(Script::Keyboard), LuauFile { name: "keyboard.luau", text: script }).unwrap();
         assert!(problems.is_empty(), "{problems:?}");
-        let widget_only = "--!strict\nscript.on.draw(function(ui: Ui) end)\n";
+        let widget_only = "--!strict\nscript.on_draw(function(ui: Ui) end)\n";
         let problems = luau.check(&types.definitions(Script::Keyboard), LuauFile { name: "keyboard.luau", text: widget_only }).unwrap();
-        assert!(!problems.is_empty(), "an effect has no script.on.draw");
+        assert!(!problems.is_empty(), "an effect has no script.on_draw");
     }
 }

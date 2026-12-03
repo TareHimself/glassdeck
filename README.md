@@ -15,7 +15,7 @@ Pre-release. Package formats and the protocol are versioned, and a build refuses
 | package | A `.deck` to share, or the `.board` made from it for the keyboard: a background (video, web, canvas or image) or a widget. Its id is `{tld}.{entity}.{name}`, such as `local.user.clock`, unique within its type; Glassdeck keys it by its qualified id, `{type}.{id}`, such as `widget.local.user.clock` |
 | canvas | A Slang `[Canvas]` shader, with optional passes into render targets (feedback included), plus optional `keyboard.luau`, `options.luau`, `host.luau` and `bridge.luau`, packed as a background `.deck` with its source. Only its `.board` has compiled code |
 | widget | A widget package with a keyboard half and an optional host half |
-| bridge | The messages between a package's two halves, declared in `bridge.luau`: `bridge.on.<msg>` hears one, `host.bridge.<msg>` or `keyboard.bridge.<msg>` sends one |
+| bridge | The messages between a package's two halves, declared in `bridge.luau`: `bridge.on_<msg>` hears one, `host.bridge.<msg>` or `keyboard.bridge.<msg>` sends one |
 | theme | The background, an optional stream, and the placed widgets, each with its options. The desktop app owns themes and pushes the active one |
 | options | What `options.luau` declares and the user chooses |
 

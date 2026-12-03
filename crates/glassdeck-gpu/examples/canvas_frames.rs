@@ -129,7 +129,7 @@ mod windows {
             let fields: Vec<String> = values.iter().map(|(name, value)| format!("{name} = {}", luau(value))).collect();
             writeln!(script, "    {{ {} }},", fields.join(", "))?;
         }
-        script.push_str("}\nscript.on.frame(function(frame)\n    local now = frames[frame.index + 1]\n");
+        script.push_str("}\nscript.on_frame(function(frame)\n    local now = frames[frame.index + 1]\n");
         for name in frames.iter().flat_map(Values::keys).collect::<BTreeSet<_>>() {
             writeln!(script, "    inputs.{name} = now.{name}")?;
         }

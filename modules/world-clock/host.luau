@@ -49,7 +49,7 @@ local function refresh()
     keyboard.bridge.cities({ list = list })
 end
 
-script.on.options(function(options)
+script.on_options(function(options)
     names = { options.home, options.second, options.third }
     refresh()
 end)

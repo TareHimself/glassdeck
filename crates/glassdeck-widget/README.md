@@ -1,13 +1,13 @@
 # glassdeck-widget
 
-A widget's keyboard half. `Instance::start` runs `keyboard.luau` in its own VM with the injected `script` global, hears its host half through `bridge.on.<msg>` and sends with `host.bridge.<msg>`, and draws its tiles on the CPU in Noto Sans JP Bold (`fonts/`, OFL). The receiver runs it on the keyboard; the desktop app runs it for the editor's preview.
+A widget's keyboard half. `Instance::start` runs `keyboard.luau` in its own VM with the injected `script` global, hears its host half through `bridge.on_<msg>` and sends with `host.bridge.<msg>`, and draws its tiles on the CPU in Noto Sans JP Bold (`fonts/`, OFL). The receiver runs it on the keyboard; the desktop app runs it for the editor's preview.
 
 ## Modules
 
 | Module | What it does |
 |---|---|
 | `instance` | One placed widget: its VM, the `script` callbacks, `bridge` messages, saved state and drawing |
-| `ui` | The drawing-only `ui` passed to `script.on.draw`: absolute calls at the top level, `row`, `column`, `stack` and `box` containers inside |
+| `ui` | The drawing-only `ui` passed to `script.on_draw`: absolute calls at the top level, `row`, `column`, `stack` and `box` containers inside |
 | `layout` | Lays a container tree out with `taffy`, a pure function of the tree and what its text and images measure |
 | `draw` | Rasterizing shapes, text and images into a tile |
 | `path` | The `path` API. A path counts towards its script's memory limit |

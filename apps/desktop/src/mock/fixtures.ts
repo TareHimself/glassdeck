@@ -25,7 +25,7 @@ export const SPARKLE_KEYBOARD = `local burst = sprite.new(script.resource("spark
 local FRAMES_PER_SECOND = 30
 local SIZE_IN_KEY_HEIGHTS = 3
 
-script.on.draw_press(function(ui, press)
+script.on_draw_press(function(ui, press)
     local cell = math.floor(press.age * FRAMES_PER_SECOND) + 1
     if cell > burst.cells then
         press.done()
@@ -52,7 +52,7 @@ export const THEME: Theme = {
 };
 
 export const STATUS: Status = {
-  versions: { link: "0.1.0+e854bea7", board: 1, canvas: 1, murrine: 297997464, api: "0.3.4+64419171" },
+  versions: { link: "0.1.0+e854bea7", board: 1, canvas: 1, murrine: 297997464, api: "0.3.4+307f5dea" },
   link: { keyboard: "10.0.0.186:7878", connection: { state: "connected" } },
   stream: { state: "idle", playing: null, worker: null, streaming: false, last_ended: null },
   theme_problem: null,
@@ -68,11 +68,11 @@ export const STREAMS: StreamEntry[] = [
 export const CLOCK_KEYBOARD = `--[[ Draws the time ]]
 local seconds: boolean = false
 
-script.on.options(function(options: Options)
+script.on_options(function(options: Options)
     seconds = options.seconds
 end)
 
-script.on.draw(function(ui: Ui)
+script.on_draw(function(ui: Ui)
     local label = \`{if seconds then "%H:%M:%S" else "%H:%M"}\`
     ui:text(os.date(label), { size = ui.height * 0.5 })
 end)
@@ -83,7 +83,7 @@ export const NOW_PLAYING_KEYBOARD = `local icons = {
     pause = script.resources.icons.pause,
 }
 
-script.on.draw(function(ui: Ui)
+script.on_draw(function(ui: Ui)
     ui:image(icons.play, { w = 48, h = 48 })
     ui:image(script.resource("icons/pause.svg"), { w = 48, h = 48 })
 end)
@@ -102,7 +102,7 @@ export const NOW_PLAYING_RESOURCES: { half: "keyboard" | "host"; path: string; t
 ];
 
 /** Pomodoro is broken in the mock: it fails as soon as it draws. */
-export const POMODORO_KEYBOARD = `script.on.draw(function(ui: Ui)
+export const POMODORO_KEYBOARD = `script.on_draw(function(ui: Ui)
     ui:text(nil.label)
 end)
 `;

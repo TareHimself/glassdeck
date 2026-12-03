@@ -1,4 +1,4 @@
-//! A script's messages, from its package's `bridge.luau`: `bridge.on.<message>(fn)` hears one that
+//! A script's messages, from its package's `bridge.luau`: `bridge.on_<message>(fn)` hears one that
 //! comes to this half, and `<other half>.bridge.<message>(value)` sends one there. A value is checked
 //! against its shape when it's sent, so a mistake is reported where it's made, then packed.
 
@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use glassdeck_messages::{Half, Kind, Messages, Shape, Value as Carried, decode, encode};
 use mlua::{Function, Lua, Table, Value, Vector};
 
-use crate::{CopyBudget, LuaResultExt, Vm, strict};
+use crate::{CopyBudget, LuaResultExt, ON_PREFIX, Vm, strict, strict_prefix};
 
 /// A message on its way to the other half: its number in `bridge.luau`, how it travels, and its packed values.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,30 +83,32 @@ fn global_table(lua: &Lua, name: &str) -> Result<Table> {
 }
 
 impl ScriptMessages {
-    /// Installs `bridge.on` and the other half's `bridge` for `half`. Call after the API has made its
+    /// Installs `bridge.on_<message>` and the other half's `bridge` for `half`. Call after the API has made its
     /// own `script` table, and before `seal`. `limit`: the most one message's packed values may be.
     pub fn install(lua: &Lua, messages: Rc<Messages>, half: Half, limit: Option<usize>) -> Result<Self> {
         let heard = Rc::new(RefCell::new(HashMap::new()));
         let outbox = Rc::new(RefCell::new(Outbox::default()));
         let (here, there): (Vec<_>, Vec<_>) = messages.0.iter().enumerate().partition(|(_, m)| m.kind.to() == half);
 
-        let on = lua.create_table().lua_context("creating bridge.on")?;
+        let bridge = global_table(lua, "bridge")?;
+        let mut heard_names = Vec::new();
         for (number, message) in &here {
             let (number, name, registered) = (*number as u16, message.name.clone(), Rc::clone(&heard));
             let register = lua
                 .create_function(move |_, callback: Function| {
                     if registered.borrow_mut().insert(number, callback).is_some() {
-                        return Err(mlua::Error::runtime(format!("bridge.on.{name} was already called; register one function")));
+                        return Err(mlua::Error::runtime(format!("bridge.on_{name} was already called; register one function")));
                     }
                     Ok(())
                 })
-                .lua_context("creating bridge.on")?;
-            on.raw_set(message.name.as_str(), register).lua_context("creating bridge.on")?;
+                .lua_context("creating bridge.on_")?;
+            let key = format!("{ON_PREFIX}{}", message.name);
+            bridge.raw_set(key.as_str(), register).lua_context(&format!("installing bridge.{key}"))?;
+            heard_names.push(key);
         }
-        strict(lua, &on, here.iter().map(|(_, m)| m.name.clone()).collect(), |name, known| {
-            format!("{name} isn't a message this half hears (bridge.luau has: {known})")
+        strict_prefix(lua, &bridge, ON_PREFIX, heard_names, |name, known| {
+            format!("{name} isn't a message this half hears (it hears: {known})")
         })?;
-        global_table(lua, "bridge")?.raw_set("on", on).lua_context("installing bridge.on")?;
 
         let (other, other_name) = match half {
             Half::Keyboard => ("host", "host.bridge"),
@@ -147,13 +149,13 @@ impl ScriptMessages {
         sent
     }
 
-    /// A message from the other half, to its `bridge.on` callback; nothing if the script didn't register one.
+    /// A message from the other half, to its `bridge.on_<message>` callback; nothing if the script didn't register one.
     pub fn deliver(&self, vm: &Vm, message: u16, payload: &[u8]) -> Result<()> {
         let known = self.messages.0.get(usize::from(message)).with_context(|| format!("message {message} isn't in bridge.luau"))?;
         let value = decode(&known.shape, payload).map_err(|e| anyhow::anyhow!("{} doesn't read: {}", known.name, e.0))?;
         let Some(callback) = self.heard.borrow().get(&message).cloned() else { return Ok(()) };
         let value = to_lua(vm.lua(), &known.shape, value).lua_context("unpacking a message")?;
-        vm.run(&callback, value).with_context(|| format!("in bridge.on.{}", known.name))
+        vm.run(&callback, value).with_context(|| format!("in bridge.on_{}", known.name))
     }
 }
 
@@ -259,7 +261,7 @@ mod tests {
         let (host, host_api) = half(Half::Host);
         let (keyboard, keyboard_api) = half(Half::Keyboard);
         keyboard
-            .load::<()>("bridge.on.trackChanged(function(t) heard = t.title .. ':' .. tostring(t.length) end)", "keyboard.luau")
+            .load::<()>("bridge.on_trackChanged(function(t) heard = t.title .. ':' .. tostring(t.length) end)", "keyboard.luau")
             .unwrap();
         host.load::<()>("keyboard.bridge.trackChanged({ title = 'Low Tide' })", "host.luau").unwrap();
         for sent in host_api.take_sent() {

@@ -9,7 +9,7 @@ const blocked = (id: string, deck = "abc") => ({
   deck,
   made_for: "0.2.0",
   crashed_on: "0.7.1",
-  error: "in script.on.draw: runtime error: [string \"keyboard.luau\"]:14: attempt to call missing method 'bar' of table\nstack traceback:\n\t[C]: in ?",
+  error: "in script.on_draw: runtime error: [string \"keyboard.luau\"]:14: attempt to call missing method 'bar' of table\nstack traceback:\n\t[C]: in ?",
 });
 
 /** Tells the app what trying `id` found, as its Rust side does. */

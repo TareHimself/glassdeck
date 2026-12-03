@@ -1,6 +1,6 @@
 //! A package's host half: its options (from `options.luau`) and its `host.luau`, which talks to the
 //! keyboard half over `bridge`. A package with options but no `host.luau` gets an implicit one that
-//! forwards them as they are, to the keyboard's `script.on.options`. glassdeckd runs these for the active setup and sends what they make over
+//! forwards them as they are, to the keyboard's `script.on_options`. glassdeckd runs these for the active setup and sends what they make over
 //! the Link; the desktop app runs one in the widget editor's preview.
 
 mod api;
@@ -122,21 +122,21 @@ impl HostSide {
         Ok(Some(Self { label, options, run }))
     }
 
-    /// The keyboard came or went: `keyboard.connected()` follows it, and `script.on.keyboard` hears
+    /// The keyboard came or went: `keyboard.connected()` follows it, and `script.on_keyboard` hears
     /// each change. A host side without `host.luau` has nobody to tell.
     pub fn set_keyboard(&self, connected: bool) -> Result<()> {
         let Run::Script(host) = &self.run else { return Ok(()) };
         let Some(connected) = keyboard_change(host.keyboard.get(), connected) else { return Ok(()) };
         host.keyboard.set(connected);
         let Some(on_keyboard) = host.on_keyboard.callback() else { return Ok(()) };
-        host.vm.run(&on_keyboard, connected).context("in script.on.keyboard")
+        host.vm.run(&on_keyboard, connected).context("in script.on_keyboard")
     }
 
     pub fn first(&self) -> &Panel {
         self.options.as_ref().map_or(&NO_OPTIONS, |o| &o.first)
     }
 
-    /// `script.on.options(options, changed)`, or the options sent as they are.
+    /// `script.on_options(options, changed)`, or the options sent as they are.
     pub fn apply_options(&self, chosen: &Values, changed: Option<&BTreeSet<String>>) -> Result<()> {
         let first = self.first();
         let resolved = first.resolve(chosen);
@@ -151,7 +151,7 @@ impl HostSide {
                 let Some(on_options) = host.on_options.callback() else { return Ok(()) };
                 let lua = host.vm.lua();
                 let args = (options_table(lua, first, &resolved.values)?, changed_table(lua, first, changed)?);
-                host.vm.run(&on_options, args).context("in script.on.options")
+                host.vm.run(&on_options, args).context("in script.on_options")
             }
             Run::Forward { vm, slot } => {
                 if self.options.is_none() {
@@ -179,7 +179,7 @@ impl HostSide {
         }
     }
 
-    /// A message from the keyboard half, to `host.luau`'s `bridge.on` callback.
+    /// A message from the keyboard half, to `host.luau`'s `bridge.on_<message>` callback.
     pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
         match &self.run {
             Run::Script(host) => host.messages.deliver(&host.vm, message, payload),
@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn on_keyboard_follows_the_keyboard_and_connected_answers_now() {
         let side = host(
-            "heard = {}\nscript.on.keyboard(function(connected) table.insert(heard, connected); seen = keyboard.connected() end)\nat_start = keyboard.connected()",
+            "heard = {}\nscript.on_keyboard(function(connected) table.insert(heard, connected); seen = keyboard.connected() end)\nat_start = keyboard.connected()",
         );
         for connected in [true, false, false, true] {
             side.set_keyboard(connected).unwrap();
@@ -345,8 +345,8 @@ mod tests {
 
     #[test]
     fn a_failing_on_keyboard_is_reported() {
-        let side = host("script.on.keyboard(function() error('boom') end)");
+        let side = host("script.on_keyboard(function() error('boom') end)");
         let error = side.set_keyboard(false).unwrap_err();
-        assert!(format!("{error:#}").contains("script.on.keyboard"), "{error:#}");
+        assert!(format!("{error:#}").contains("script.on_keyboard"), "{error:#}");
     }
 }

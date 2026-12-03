@@ -343,7 +343,7 @@ pub(crate) fn show(
         messages: package.bridge_script()?,
         wake: cx.wake.clone(),
     };
-    // A preview has no keyboard to lose: keyboard.connected() stays true and script.on.keyboard never fires.
+    // A preview has no keyboard to lose: keyboard.connected() stays true and script.on_keyboard never fires.
     let host = match HostSide::start(sources, &cx.services) {
         Ok(host) => host,
         Err(e) => {
@@ -418,8 +418,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("glassdeck-preview-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let folder = new_widget(&root);
-        let keyboard = SourceFile { name: "keyboard.luau".into(), text: "print('drawn by', 'keyboard')\nlocal text = ''\nbridge.on.label(function(l) text = l.text end)\nscript.on.draw(function(ui) ui:text(text) end)\n".into() };
-        let host = SourceFile { name: "host.luau".into(), text: "print('host up')\nscript.on.options(function(options) keyboard.bridge.label({ text = options.label }) end)\n".into() };
+        let keyboard = SourceFile { name: "keyboard.luau".into(), text: "print('drawn by', 'keyboard')\nlocal text = ''\nbridge.on_label(function(l) text = l.text end)\nscript.on_draw(function(ui) ui:text(text) end)\n".into() };
+        let host = SourceFile { name: "host.luau".into(), text: "print('host up')\nscript.on_options(function(options) keyboard.bridge.label({ text = options.label }) end)\n".into() };
         let bridge = SourceFile { name: "bridge.luau".into(), text: "export type label = KeyboardState<{ text: string }>\n".into() };
         let options = SourceFile { name: "options.luau".into(), text: "option(\"label\", \"Label\", text(\"Sky\"))\n".into() };
         let (cx, seen) = session();
@@ -447,15 +447,15 @@ export type drawn = HostEvent<{ width: number }>
         };
         let host = SourceFile {
             name: "host.luau".into(),
-            text: "script.on.options(function(o) keyboard.bridge.label({ text = o.label }) end)
-bridge.on.drawn(function(d) print('keyboard drew at', d.width) end)
+            text: "script.on_options(function(o) keyboard.bridge.label({ text = o.label }) end)
+bridge.on_drawn(function(d) print('keyboard drew at', d.width) end)
 ".into(),
         };
         let keyboard = SourceFile {
             name: "keyboard.luau".into(),
             text: "local text = ''
-bridge.on.label(function(l) text = l.text end)
-script.on.draw(function(ui) ui:text(text) host.bridge.drawn({ width = ui.width }) end)
+bridge.on_label(function(l) text = l.text end)
+script.on_draw(function(ui) ui:text(text) host.bridge.drawn({ width = ui.width }) end)
 ".into(),
         };
         let options = SourceFile { name: "options.luau".into(), text: "option(\"label\", \"Label\", text(\"Sky\"))
@@ -478,8 +478,8 @@ script.on.draw(function(ui) ui:text(text) host.bridge.drawn({ width = ui.width }
         let keyboard = SourceFile {
             name: "keyboard.luau".into(),
             text: "local text = ''
-script.on.options(function(o) text = o.label print('label', text) end)
-script.on.draw(function(ui) ui:text(text) end)
+script.on_options(function(o) text = o.label print('label', text) end)
+script.on_draw(function(ui) ui:text(text) end)
 ".into(),
         };
         let options = SourceFile { name: "options.luau".into(), text: "option(\"label\", \"Label\", text(\"Sky\"))
@@ -499,7 +499,7 @@ script.on.draw(function(ui) ui:text(text) end)
         let root = std::env::temp_dir().join(format!("glassdeck-preview-fail-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let folder = new_widget(&root);
-        let keyboard = SourceFile { name: "keyboard.luau".into(), text: "script.on.draw(function() error('boom') end)\n".into() };
+        let keyboard = SourceFile { name: "keyboard.luau".into(), text: "script.on_draw(function() error('boom') end)\n".into() };
         let (cx, seen) = session();
         let mut running = show(&cx, "test", &folder, &[keyboard], Dims { w: 320, h: 160 }, &serde_json::Map::new()).unwrap();
         assert!(matches!(step(&cx, &mut running), Drawn::Stopped));

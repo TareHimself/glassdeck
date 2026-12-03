@@ -155,7 +155,7 @@ declare extern type Ui with
     width: number
     height: number
 
-    -- Drawing, only inside script.on.draw (widgets) or script.on.draw_press (key effects)
+    -- Drawing, only inside script.on_draw (widgets) or script.on_draw_press (key effects)
     function text(self, text: string, options: TextOptions?): ()
     -- ui:rect(x, y, w, h, options) at the top level, ui:rect(options) in a container
     function rect(self, x: number | RectOptions?, y: number?, w: number?, h: number?, options: RectOptions?): ()

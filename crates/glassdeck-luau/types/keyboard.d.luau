@@ -1,24 +1,22 @@
 -- keyboard.luau: runs on the keyboard, draws in the widget's own rectangle.
--- Callbacks are registered on the injected `script` table, script.on.draw(function(ui) ... end), and the
+-- Callbacks are registered on the injected `script` table, script.on_draw(function(ui) ... end), and the
 -- script keeps its state in its own locals.
 -- It draws with drawing.d.luau's ui.
 
 -- Each callback is registered once; a second call is an error.
-export type Widget = {
-    on: OptionsEvent & {
-        -- Draws the widget, with the only Ui there is; required
-        draw: (callback: (ui: Ui) -> ()) -> (),
-        -- The widget was resized; it redraws after
-        resize: (callback: (w: number, h: number) -> ()) -> (),
-        -- Before a hot reload; what it returns is script.saved in the next run
-        unload: (callback: () -> any) -> (),
-    },
-    -- What script.on.unload's returned before a hot reload; nil on a fresh start
+export type Widget = OptionsEvent & {
+    -- Draws the widget, with the only Ui there is; required
+    on_draw: (callback: (ui: Ui) -> ()) -> (),
+    -- The widget was resized; it redraws after
+    on_resize: (callback: (w: number, h: number) -> ()) -> (),
+    -- Before a hot reload; what it returns is script.saved in the next run
+    on_unload: (callback: () -> any) -> (),
+    -- What script.on_unload's returned before a hot reload; nil on a fresh start
     saved: any,
     every: (seconds: number, callback: () -> ()) -> (),
-    -- runs script.on.draw's again; apart from starting and resizing, only this and request_frame do
+    -- runs script.on_draw's again; apart from starting and resizing, only this and request_frame do
     redraw: () -> (),
-    -- runs once at the next screen refresh, then script.on.draw's runs; ask again to keep animating
+    -- runs once at the next screen refresh, then script.on_draw's runs; ask again to keep animating
     request_frame: (callback: (dt: number) -> ()) -> (),
     -- assets/keyboard/ as tables: script.resources.icons.rain is icons/rain.svg (see resources.d.luau)
     resources: KeyboardResources,
@@ -29,8 +27,8 @@ export type Widget = {
 -- This script: its callbacks and its files
 declare script: Widget
 
--- Messages from the host half (bridge.luau): bridge.on.<message>(callback)
-declare bridge: { on: MessagesHeard }
+-- Messages from the host half (bridge.luau): bridge.on_<message>(callback)
+declare bridge: MessagesHeard
 
 -- The host half: host.bridge.<message>(value) sends it one (bridge.luau)
 declare host: { bridge: MessagesSent }

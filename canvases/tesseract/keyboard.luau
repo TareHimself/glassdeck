@@ -19,7 +19,7 @@ local inverses, faces = table.create(32, 0), table.create(24, 0)
 inputs.first = color.hex("#6be7ff")
 inputs.second = color.hex("#c38bff")
 
-script.on.options(function(options)
+script.on_options(function(options)
     turnedBy += (now - turnedAt) * speed
     turnedAt = now
     speed = options.speed
@@ -67,7 +67,7 @@ end
 local cx, sx = math.cos(TILT_X), math.sin(TILT_X)
 local cy, sy = math.cos(TILT_Y), math.sin(TILT_Y)
 
-script.on.frame(function(frame)
+script.on_frame(function(frame)
     now = frame.time
     local progress = turnedBy + (now - turnedAt) * speed
     local xy, zw, xw = progress * XY_RATE, progress * ZW_RATE, progress * XW_RATE

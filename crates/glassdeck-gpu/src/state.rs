@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn inputs_are_kept_after_the_frame_that_changed_them() {
-        let script = "inputs.level = 0.5\nscript.on.frame(function(frame) if frame.index == 1 then inputs.level = 0.75 end end)";
+        let script = "inputs.level = 0.5\nscript.on_frame(function(frame) if frame.index == 1 then inputs.level = 0.75 end end)";
         let mut state = CanvasState::new(&files("", Some(script)), None).unwrap();
         let level = |value| Values::from([("level".to_owned(), InputValue::Float(vec![value]))]);
         assert_eq!(state.step(0.0).unwrap().unwrap().changes, level(0.5));
@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn every_input_must_be_written_by_the_first_frame() {
-        let mut state = CanvasState::new(&files("", Some("script.on.frame(function() end)")), None).unwrap();
+        let mut state = CanvasState::new(&files("", Some("script.on_frame(function() end)")), None).unwrap();
         assert!(state.step(0.0).unwrap_err().to_string().contains("never wrote these inputs: level"));
     }
 }

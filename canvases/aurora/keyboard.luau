@@ -4,7 +4,7 @@ local heard = table.create(BANDS, 0)
 local bass, mid, treble = 0, 0, 0
 local phase = 0
 
-bridge.on.bands(function(bands)
+bridge.on_bands(function(bands)
     for i = 1, BANDS do
         heard[i] = bands.levels[i] or 0
     end
@@ -24,7 +24,7 @@ local function ease(current: number, goal: number, dt: number, rise: number, fal
     return current + (goal - current) * math.min(1, dt * rate)
 end
 
-script.on.frame(function(frame)
+script.on_frame(function(frame)
     local dt = frame.delta
     bass = ease(bass, average(1, 6), dt, 8, 1.5)
     mid = ease(mid, average(7, 16), dt, 6, 1.2)

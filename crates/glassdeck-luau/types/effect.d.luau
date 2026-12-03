@@ -1,5 +1,5 @@
 -- keyboard.luau in a key effect: runs on the keyboard and draws each key press, with the same ui as a
--- widget (drawing.d.luau). script.on.draw_press(function(ui, press) ... end) runs every frame for each
+-- widget (drawing.d.luau). script.on_draw_press(function(ui, press) ... end) runs every frame for each
 -- press that's still going, and the script keeps its state in its own locals.
 -- A press draws in its drawing area: its key and two keys of room on every side, or the whole board if
 -- the effect draws on the whole board. (0, 0) is the area's top-left. The effect layer has half the
@@ -24,11 +24,9 @@ export type Press = {
 }
 
 -- Each callback is registered once; a second call is an error.
-export type Effect = {
-    on: OptionsEvent & {
-        -- Draws one press, each frame while it lasts; required
-        draw_press: (callback: (ui: Ui, press: Press) -> ()) -> (),
-    },
+export type Effect = OptionsEvent & {
+    -- Draws one press, each frame while it lasts; required
+    on_draw_press: (callback: (ui: Ui, press: Press) -> ()) -> (),
     -- Every key on the board: script.keys[n].x - press.area.x places key n in the drawing area
     keys: { Key },
     -- assets/keyboard/ as tables: script.resources.sparkle is sparkle.png (see resources.d.luau)
@@ -40,8 +38,8 @@ export type Effect = {
 -- This script: its callbacks, the keys and its files
 declare script: Effect
 
--- Messages from the host half (bridge.luau): bridge.on.<message>(callback)
-declare bridge: { on: MessagesHeard }
+-- Messages from the host half (bridge.luau): bridge.on_<message>(callback)
+declare bridge: MessagesHeard
 
 -- The host half: host.bridge.<message>(value) sends it one (bridge.luau)
 declare host: { bridge: MessagesSent }

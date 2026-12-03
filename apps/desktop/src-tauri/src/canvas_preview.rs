@@ -584,7 +584,7 @@ fn show(cx: &mut Session, files: &[SourceFile], values: &serde_json::Map<String,
         messages: files.messages.clone(),
         wake: Some(Arc::clone(&cx.wake)),
     };
-    // A preview has no keyboard to lose: keyboard.connected() stays true and script.on.keyboard never fires.
+    // A preview has no keyboard to lose: keyboard.connected() stays true and script.on_keyboard never fires.
     let host = HostSide::start(host_sources, &cx.services).unwrap_or_else(|e| {
         cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}"));
         None
@@ -695,7 +695,7 @@ mod tests {
         let Some(native) = native_for_tests() else { return };
         let slang = Slang::load(&native).unwrap();
         let mut files = crate::backgrounds::canvas_template();
-        let fetching = "script.on.options(function() net.get(\"https://api.example.com/\") end)
+        let fetching = "script.on_options(function() net.get(\"https://api.example.com/\") end)
 ";
         files.iter_mut().find(|f| f.name == HOST_SCRIPT).expect("the template has a host.luau").text = fetching.into();
         let jpeg = render_still(&slang, &files, 0.0).expect("a still, though host.luau would reach the network");

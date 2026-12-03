@@ -78,7 +78,7 @@ pub enum FromCompositor {
     Released(BufferId),
     /// What the canvas's host half sent, for its script: MessagePack, at most `MAX_DATA_LEN` bytes.
     Data(Vec<u8>),
-    /// A message from the canvas's host half, for its script's `bridge.on`.
+    /// A message from the canvas's host half, for its script's `bridge.on_<message>`.
     ScriptMessage { kind: Kind, message: u16, payload: Vec<u8> },
     /// A key went down or up, for a key effect. `at` is the key in upright panel pixels: x, y, width, height.
     Key { key: u16, down: bool, at: [u16; 4] },

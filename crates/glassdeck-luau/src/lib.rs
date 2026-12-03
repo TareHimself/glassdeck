@@ -47,6 +47,28 @@ fn strict(lua: &Lua, table: &mlua::Table, names: Vec<String>, unknown: fn(&str, 
     table.set_metatable(Some(meta)).lua_context("creating a table of names")
 }
 
+/// What every function that registers a callback starts with: `script.on_draw`, `bridge.on_tapped`
+pub(crate) const ON_PREFIX: &str = "on_";
+
+/// As `strict`, for the names in `table` that start with `prefix`: reading any other name gives nil, as
+/// in any table.
+fn strict_prefix(lua: &Lua, table: &mlua::Table, prefix: &'static str, names: Vec<String>, unknown: fn(&str, &str) -> String) -> Result<()> {
+    let meta = lua.create_table().lua_context("creating a table of names")?;
+    let index = lua
+        .create_function(move |_, (_, key): (Value, Value)| -> mlua::Result<Value> {
+            match &key {
+                Value::String(text) if text.to_str()?.starts_with(prefix) => {
+                    let known = if names.is_empty() { "none".to_owned() } else { names.join(", ") };
+                    Err(mlua::Error::runtime(unknown(&text.to_str()?, &known)))
+                }
+                _ => Ok(Value::Nil),
+            }
+        })
+        .lua_context("creating a table of names")?;
+    meta.set("__index", index).lua_context("creating a table of names")?;
+    table.set_metatable(Some(meta)).lua_context("creating a table of names")
+}
+
 /// A call went over `CALL_LIMIT`. Often that only means the machine was busy, so it doesn't count as a crash.
 #[derive(Debug)]
 struct TookTooLong(String);

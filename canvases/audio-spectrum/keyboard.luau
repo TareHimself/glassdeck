@@ -2,14 +2,14 @@ local BANDS = 24
 local heard = table.create(BANDS, 0)
 local shown = table.create(BANDS, 0)
 
-bridge.on.bands(function(bands)
+bridge.on_bands(function(bands)
     for i = 1, BANDS do
         heard[i] = bands.levels[i] or 0
     end
 end)
 
 -- Bars jump up to a beat and fall back slowly, like a meter.
-script.on.frame(function(frame)
+script.on_frame(function(frame)
     local rise = math.min(1, frame.delta * 30)
     local fall = math.min(1, frame.delta * 3)
     for i = 1, BANDS do

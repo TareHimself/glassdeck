@@ -59,7 +59,7 @@ local function refresh()
     })
 end
 
-script.on.options(function(options)
+script.on_options(function(options)
     place = find(options.place)
     refresh()
 end)

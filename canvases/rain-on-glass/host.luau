@@ -40,7 +40,7 @@ local function refresh()
     keyboard.bridge.weather({ code = json.decode(response.body).current.weather_code })
 end
 
-script.on.options(function(options)
+script.on_options(function(options)
     place = find(options.place)
     refresh()
 end)

@@ -322,7 +322,7 @@ pub enum EffectArea {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectProgram {
-    /// `keyboard.luau`'s `script.on.draw_press`, with `ui`
+    /// `keyboard.luau`'s `script.on_draw_press`, with `ui`
     #[default]
     Script,
     /// `effect.slang`'s `[Effect]` function, on the GPU
