@@ -188,7 +188,11 @@ mod linux {
             let fd = cli.compositor_fd.context("key effects need --compositor-fd (from the receiver)")?;
             // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
             let compositor = unsafe { Compositor::from_fd(fd) };
-            return key_effects(&gpu, &compositor, cli.panel_rotation == PanelRotation::Turned180, effect);
+            return key_effects(&gpu, &compositor, cli.panel_rotation == PanelRotation::Turned180, effect).inspect_err(|e| {
+                if let Some(ScriptCrashed(error)) = e.downcast_ref() {
+                    compositor.script_crashed(error);
+                }
+            });
         }
         if let Some(path) = &cli.image {
             let fd = cli.compositor_fd.context("an image background needs --compositor-fd (from the receiver)")?;
@@ -344,6 +348,34 @@ mod linux {
             }
         }
 
+        /// Options from the effect's host half, for its script.
+        fn deliver_options(&self, payload: &[u8]) -> Result<()> {
+            match self {
+                Self::Shapes { effect, .. } => effect.deliver_options(payload),
+                Self::Shader { state, .. } => state.deliver_options(payload),
+            }
+        }
+
+        /// A message from the effect's host half, for its script.
+        fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
+            match self {
+                Self::Shapes { effect, .. } => effect.deliver_message(message, payload),
+                Self::Shader { state, .. } => state.deliver_message(message, payload),
+            }
+        }
+
+        /// Sends what the effect's script sent its host half since the last call.
+        fn send_messages(&self, compositor: &Compositor) -> Result<()> {
+            let sent = match self {
+                Self::Shapes { effect, .. } => effect.take_messages(),
+                Self::Shader { state, .. } => state.take_messages(),
+            };
+            for sent in sent {
+                compositor.send_script_message(sent.message, sent.payload)?;
+            }
+            Ok(())
+        }
+
         fn kind(&self) -> &'static str {
             match self {
                 Self::Shapes { effect: KeyEffect::BuiltIn, .. } => "the built-in key effect",
@@ -435,6 +467,16 @@ mod linux {
                     presses.up(key, Instant::now());
                     continue;
                 }
+                Received::Message(FromCompositor::Data(payload)) => {
+                    painter.deliver_options(&payload)?;
+                    painter.send_messages(compositor)?;
+                    continue;
+                }
+                Received::Message(FromCompositor::ScriptMessage { message, payload, .. }) => {
+                    painter.deliver_message(message, &payload)?;
+                    painter.send_messages(compositor)?;
+                    continue;
+                }
                 Received::Message(other) => bail!("the receiver sent {other:?} to a key effect"),
                 Received::Nothing => {}
             }
@@ -475,6 +517,7 @@ mod linux {
                 continue;
             }
             painter.redraw(&mut screen, &presses, index, &stale, now, size, turned)?;
+            painter.send_messages(compositor)?;
             drawing.record(now.elapsed());
             compositor.present(ids[index])?;
             if let Some(key_at) = key_at.take() {

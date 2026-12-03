@@ -1,6 +1,7 @@
 //! A scripted key effect: `keyboard.luau` in its own Luau VM, drawing each live press with the same
-//! `ui` API as widgets, sprites included, in a box around its key. The effect renderer turns what it
-//! draws into a GPU scene, as it does a widget's.
+//! `ui` API as widgets, sprites included, in a box around its key, and hearing its host half on
+//! `bridge` and `script.on.options`. The effect renderer turns what it draws into a GPU scene, as it
+//! does a widget's.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -8,8 +9,10 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use fontdue::Font;
-use glassdeck_luau::events::{Event, install_events};
+use glassdeck_luau::events::{Event, deliver_options, install_events};
+use glassdeck_luau::messages::{ScriptMessages, Sent, read_messages};
 use glassdeck_luau::{LuaResultExt, PackageResources, Print, ResourceRef, Vm, system_api};
+use glassdeck_messages::Half;
 use glassdeck_package::ResourceKind;
 use mlua::Table;
 
@@ -42,6 +45,8 @@ pub struct PressDrawn {
 /// Field order matters: the Lua values drop before the VM that owns them.
 pub struct EffectScript {
     draw_press: Event,
+    on_options: Event,
+    messages: ScriptMessages,
     ui: Ui,
     vm: Vm,
     resources: PackageResources,
@@ -53,9 +58,18 @@ pub struct EffectScript {
 
 impl EffectScript {
     /// `keys`: every key on the board, for `script.keys`, in the pixels presses are drawn in, with
-    /// corners `key_radius` round. `print` takes what the script prints, instead of the process's own
+    /// corners `key_radius` round. `messages`: the effect's `bridge.luau`, whose messages to the host are
+    /// at most `message_limit` bytes. `print` takes what the script prints, instead of the process's own
     /// output.
-    pub fn start(source: &str, resources: PackageResources, keys: &[Area], key_radius: f32, print: Option<Print>) -> Result<Self> {
+    pub fn start(
+        source: &str,
+        messages: Option<&str>,
+        message_limit: Option<usize>,
+        resources: PackageResources,
+        keys: &[Area],
+        key_radius: f32,
+        print: Option<Print>,
+    ) -> Result<Self> {
         contained(|| {
             let vm = Vm::new()?;
             if let Some(print) = print {
@@ -67,19 +81,46 @@ impl EffectScript {
             vm.lua().globals().set("path", crate::path::path_api(vm.lua())?).lua_context("installing path")?;
             let sheets = Rc::clone(&resources.reader);
             vm.lua().globals().set("sprite", crate::sprite::sprite_api(vm.lua(), sheets)?).lua_context("installing sprite")?;
-            let draw_press = Event::new("draw_press");
+            let (draw_press, on_options) = (Event::new("draw_press"), Event::new("options"));
             let api = vm.lua().create_table().lua_context("creating script")?;
-            install_events(vm.lua(), &api, &[&draw_press])?;
+            install_events(vm.lua(), &api, &[&draw_press, &on_options])?;
             api.raw_set("keys", key_list(&vm, keys, key_radius)?).lua_context("creating script.keys")?;
             vm.install_resources(&api, ResourceKind::Keyboard, &[], &resources)?;
             vm.lua().globals().set("script", api).lua_context("injecting script")?;
+            let messages = ScriptMessages::install(vm.lua(), read_messages(messages)?, Half::Keyboard, message_limit)?;
             vm.load::<()>(source, "keyboard.luau")?;
             if draw_press.callback().is_none() {
                 bail!("a key effect's keyboard.luau must register a function with script.on.draw_press");
             }
             let ui = Ui::new(1, 1);
-            Ok(Self { draw_press, ui, vm, resources, images: ResourceCache::new(), scenes: SceneCache::default(), scrolls: Scrolls::default(), key_radius })
+            Ok(Self {
+                draw_press,
+                on_options,
+                messages,
+                ui,
+                vm,
+                resources,
+                images: ResourceCache::new(),
+                scenes: SceneCache::default(),
+                scrolls: Scrolls::default(),
+                key_radius,
+            })
         })
+    }
+
+    /// The options from the host half, to `script.on.options` if the script registered one.
+    pub fn deliver_options(&self, payload: &[u8]) -> Result<()> {
+        contained(|| deliver_options(&self.vm, &self.on_options, payload).map(drop))
+    }
+
+    /// A message from the host half, to its `bridge.on` callback.
+    pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
+        contained(|| self.messages.deliver(&self.vm, message, payload))
+    }
+
+    /// What the script sent its host half since the last call.
+    pub fn take_messages(&self) -> Vec<Sent> {
+        self.messages.take_sent()
     }
 
     /// Runs `script.on.draw_press` for `press` in a box `size` pixels big, and makes its scene.
@@ -192,7 +233,7 @@ mod tests {
                 if press.age > 1 then press.done() end
             end)
         "#;
-        let mut effect = EffectScript::start(script, resources(), &KEYS, 6.5, None).unwrap();
+        let mut effect = EffectScript::start(script, None, None, resources(), &KEYS, 6.5, None).unwrap();
         let held = effect.draw_press(&press(0.1, None), (80, 80), &font()).unwrap();
         let [Shape::Bitmap { area, part: Some(part), .. }] = held.shapes.as_slice() else { panic!("one sprite cell, not {:?}", held.shapes) };
         assert_eq!(*area, Area { x: 20.0, y: 20.0, w: 40.0, h: 40.0 });
@@ -214,7 +255,7 @@ mod tests {
                 ui:rect(neighbour.x - press.area.x, neighbour.y - press.area.y, neighbour.w, neighbour.h, { fill = "#ffffff" })
             end)
         "##;
-        let mut effect = EffectScript::start(script, resources(), &KEYS, 6.5, None).unwrap();
+        let mut effect = EffectScript::start(script, None, None, resources(), &KEYS, 6.5, None).unwrap();
         let drawn = effect.draw_press(&press(0.1, None), (80, 80), &font()).unwrap();
         let [Shape::Rect { area, .. }] = drawn.shapes.as_slice() else { panic!("one rect, not {:?}", drawn.shapes) };
         assert_eq!((area.x, area.y), (-40.0, -100.0), "the second key, placed from the press's area");
@@ -222,15 +263,27 @@ mod tests {
 
     #[test]
     fn an_effect_has_to_draw_presses() {
-        let error = EffectScript::start("script.on.draw(function() end)", resources(), &KEYS, 6.5, None).err().expect("refused");
+        let error = EffectScript::start("script.on.draw(function() end)", None, None, resources(), &KEYS, 6.5, None).err().expect("refused");
         assert!(format!("{error:#}").contains("draw"), "{error:#}");
-        let error = EffectScript::start("local x = 1", resources(), &KEYS, 6.5, None).err().expect("refused");
+        let error = EffectScript::start("local x = 1", None, None, resources(), &KEYS, 6.5, None).err().expect("refused");
         assert!(format!("{error:#}").contains("script.on.draw_press"), "{error:#}");
     }
 
     #[test]
+    fn an_effect_sends_its_host_half_what_bridge_luau_declares_and_hears_only_those() {
+        let script = "script.on.draw_press(function(ui, press) host.bridge.tapped({ key = press.key.index }) end)";
+        let bridge = "export type level = KeyboardState<{ value: number }>\nexport type tapped = HostEvent<{ key: number }>\n";
+        let mut effect = EffectScript::start(script, Some(bridge), Some(64), resources(), &KEYS, 6.5, None).unwrap();
+        effect.draw_press(&press(0.1, None), (80, 80), &font()).unwrap();
+        let sent = effect.take_messages();
+        assert_eq!(sent.iter().map(|sent| sent.message).collect::<Vec<_>>(), [1], "tapped, the second message");
+        assert!(effect.take_messages().is_empty(), "each message is taken once");
+        assert!(effect.deliver_message(9, &[]).is_err(), "there's no message 9");
+    }
+
+    #[test]
     fn a_script_error_comes_back_as_an_error() {
-        let mut effect = EffectScript::start("script.on.draw_press(function() error('broken') end)", resources(), &KEYS, 6.5, None).unwrap();
+        let mut effect = EffectScript::start("script.on.draw_press(function() error('broken') end)", None, None, resources(), &KEYS, 6.5, None).unwrap();
         let error = effect.draw_press(&press(0.0, None), (80, 80), &font()).err().expect("an error");
         assert!(format!("{error:#}").contains("broken"), "{error:#}");
     }

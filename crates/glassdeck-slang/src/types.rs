@@ -124,6 +124,9 @@ impl ScriptTypes {
             ],
             (Script::Keyboard, Keyboard::Effect) => vec![
                 standard,
+                options,
+                file("forwarded-options.d.luau", self.halves.forwarded_options),
+                file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
                 file("common.d.luau", definitions::COMMON),
                 file("resources.d.luau", &self.resources),
                 file("drawing.d.luau", definitions::DRAWING),

@@ -25,7 +25,7 @@ export type Press = {
 
 -- Each callback is registered once; a second call is an error.
 export type Effect = {
-    on: {
+    on: OptionsEvent & {
         -- Draws one press, each frame while it lasts; required
         draw_press: (callback: (ui: Ui, press: Press) -> ()) -> (),
     },
@@ -37,5 +37,11 @@ export type Effect = {
     resource: (name: string) -> Resource,
 }
 
--- This script: its callback, the keys and its files
+-- This script: its callbacks, the keys and its files
 declare script: Effect
+
+-- Messages from the host half (bridge.luau): bridge.on.<message>(callback)
+declare bridge: { on: MessagesHeard }
+
+-- The host half: host.bridge.<message>(value) sends it one (bridge.luau)
+declare host: { bridge: MessagesSent }

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use fontdue::Font;
 use glassdeck_layout::{KEY_RADIUS, Layout, Variant};
 use glassdeck_luau::{PackageResources, Print};
@@ -294,6 +294,30 @@ pub enum KeyEffect {
 }
 
 impl KeyEffect {
+    /// Options from the effect's host half, for its script. The ring has no host half.
+    pub fn deliver_options(&self, payload: &[u8]) -> Result<()> {
+        match self {
+            Self::BuiltIn => bail!("the built-in key effect has no options"),
+            Self::Scripted { script, .. } => script.deliver_options(payload),
+        }
+    }
+
+    /// A message from the effect's host half, for its script.
+    pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
+        match self {
+            Self::BuiltIn => bail!("the built-in key effect has no host half"),
+            Self::Scripted { script, .. } => script.deliver_message(message, payload),
+        }
+    }
+
+    /// What the effect's script sent its host half since the last call.
+    pub fn take_messages(&self) -> Vec<glassdeck_luau::messages::Sent> {
+        match self {
+            Self::BuiltIn => Vec::new(),
+            Self::Scripted { script, .. } => script.take_messages(),
+        }
+    }
+
     /// A scripted effect from its `.board`, which says where it draws and how long a press lingers.
     /// `layout` places `script.keys` on a layer drawn at `scale` times the panel's size. `print` takes
     /// what the script prints, instead of the process's own output.
@@ -302,7 +326,9 @@ impl KeyEffect {
         let details = *board.manifest().effect().with_context(|| format!("{} isn't a key effect", board.id()))?;
         let source = board.keyboard_script()?.with_context(|| format!("{} has no keyboard.luau", board.id()))?;
         let (keys, radius) = board_keys(layout, scale);
-        let script = EffectScript::start(&source, PackageResources::of(&board), &keys, radius, print)
+        let messages = board.bridge_script()?;
+        let limit = Some(glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN);
+        let script = EffectScript::start(&source, messages.as_deref(), limit, PackageResources::of(&board), &keys, radius, print)
             .with_context(|| format!("starting the key effect {}", board.id()))?;
         Ok(Self::Scripted { script, area: details.area, linger: Duration::from_secs_f32(details.linger), font: load_font(None)? })
     }
