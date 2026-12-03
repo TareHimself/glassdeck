@@ -174,26 +174,39 @@ impl Presses {
     }
 }
 
-/// The box an effect may draw `press` in, on a `screen`-sized layer drawn at `scale` times the panel's
-/// size: `reach` key widths out from the key's centre, cut to the screen. With where the key is in it.
-/// `None` if none of it is on the screen.
-pub fn reach_box(press: &Press, screen: (u32, u32), scale: f32, reach: f32) -> Option<(Rect, Area)> {
+/// The key of `press` on a layer drawn at `scale` times the panel's size.
+fn key_on_layer(press: &Press, scale: f32) -> Area {
     let [x, y, w, h] = press.at.map(|side| f32::from(side) * scale);
-    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-    let reach = w.max(h) * reach;
-    let left = (cx - reach).floor().clamp(0.0, screen.0 as f32);
-    let top = (cy - reach).floor().clamp(0.0, screen.1 as f32);
-    let right = (cx + reach).ceil().clamp(0.0, screen.0 as f32);
-    let bottom = (cy + reach).ceil().clamp(0.0, screen.1 as f32);
+    Area { x, y, w, h }
+}
+
+/// The box from `left`, `top` to `right`, `bottom`, cut to a `screen`-sized layer, with where `key` is
+/// in it. `None` if none of it is on the screen.
+fn cut_to_screen(screen: (u32, u32), [left, top, right, bottom]: [f32; 4], key: Area) -> Option<(Rect, Area)> {
+    let left = left.floor().clamp(0.0, screen.0 as f32);
+    let top = top.floor().clamp(0.0, screen.1 as f32);
+    let right = right.ceil().clamp(0.0, screen.0 as f32);
+    let bottom = bottom.ceil().clamp(0.0, screen.1 as f32);
     let area = Rect { x: left as u32, y: top as u32, w: (right - left) as u32, h: (bottom - top) as u32 };
-    (area.pixels() > 0).then_some((area, Area { x: x - left, y: y - top, w, h }))
+    (area.pixels() > 0).then_some((area, Area { x: key.x - left, y: key.y - top, ..key }))
+}
+
+/// The box a scripted effect draws `press` in: its key grown by `reach` key heights on every side, so a
+/// wide key's box stays around it, on a `screen`-sized layer drawn at `scale` times the panel's size.
+/// With where the key is in it. `None` if none of it is on the screen.
+pub fn reach_box(press: &Press, screen: (u32, u32), scale: f32, reach: f32) -> Option<(Rect, Area)> {
+    let key = key_on_layer(press, scale);
+    let margin = key.h * reach;
+    cut_to_screen(screen, [key.x - margin, key.y - margin, key.x + key.w + margin, key.y + key.h + margin], key)
 }
 
 /// Where `press` draws on a `screen`-sized layer at `now`, and its shapes there, on a layer drawn at
 /// `scale` times the panel's size. `None` if none of it is on the screen.
 pub fn look(press: &Press, now: Instant, screen: (u32, u32), scale: f32) -> Option<(Rect, Vec<Shape>)> {
-    let (area, key) = reach_box(press, screen, scale, REACH)?;
-    let reach = key.w.max(key.h) * REACH;
+    let on_layer = key_on_layer(press, scale);
+    let (cx, cy) = (on_layer.x + on_layer.w / 2.0, on_layer.y + on_layer.h / 2.0);
+    let reach = on_layer.w.max(on_layer.h) * REACH;
+    let (area, key) = cut_to_screen(screen, [cx - reach, cy - reach, cx + reach, cy + reach], on_layer)?;
     let mut shapes = Vec::new();
     let glow = match press.stage {
         Stage::Held => GLOW_ALPHA,
@@ -366,21 +379,31 @@ mod tests {
         let since = Instant::now();
         let press = Press { key: 9, at: [100, 200, 100, 100], since, stage: Stage::Released { at: since + Duration::from_millis(300) } };
         let (area, key) = reach_box(&press, (960, 540), 0.5, 1.0).unwrap();
-        assert_eq!(area, Rect { x: 25, y: 75, w: 100, h: 100 });
-        assert_eq!(key, Area { x: 25.0, y: 25.0, w: 50.0, h: 50.0 });
+        assert_eq!(area, Rect { x: 0, y: 50, w: 150, h: 150 });
+        assert_eq!(key, Area { x: 50.0, y: 50.0, w: 50.0, h: 50.0 });
         let view = press_view(&press, key, since + Duration::from_millis(500));
         assert_eq!((view.key, view.age, view.released), (9, 0.5, Some(0.2)));
     }
 
     #[test]
+    fn a_wide_keys_box_stays_around_it() {
+        let space = Press { key: 80, at: [600, 900, 660, 100], since: Instant::now(), stage: Stage::Held };
+        let (area, key) = reach_box(&space, (960, 540), 0.5, 1.0).unwrap();
+        assert_eq!(area, Rect { x: 250, y: 400, w: 430, h: 140 }, "50 either side, and cut at the bottom");
+        assert_eq!(key, Area { x: 50.0, y: 50.0, w: 330.0, h: 50.0 });
+    }
+
+    #[test]
     fn the_sample_sparkle_effect_plays_its_sheet_then_finishes() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../device/packages/glassdeck-bootstrap/data/usr/lib/glassdeck/effects/sparkle");
-        let mut effect = KeyEffect::scripted(&folder, 1.5, Duration::from_millis(600)).unwrap();
+        let mut effect = KeyEffect::scripted(&folder, 1.0, Duration::from_millis(600)).unwrap();
         let since = Instant::now();
         let press = Press { key: 30, at: [100, 500, 105, 105], since, stage: Stage::Held };
         let first = effect.draw(&press, since, (960, 540), 0.5).unwrap().unwrap();
         assert!(!first.done);
-        assert!(matches!(first.shapes.as_slice(), [Shape::Bitmap { part: Some(_), .. }]), "{:?}", first.shapes);
+        let [Shape::Bitmap { area, part: Some(_), .. }] = first.shapes.as_slice() else { panic!("one sprite cell, not {:?}", first.shapes) };
+        let (cx, cy) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
+        assert_eq!((area.w, cx, cy), (157.5, 50.0 + 26.25, 53.0 + 26.25), "three key heights, centred on the key, whose box is cut at the left edge");
         let after = effect.draw(&press, since + Duration::from_millis(600), (960, 540), 0.5).unwrap().unwrap();
         assert!(after.done && after.shapes.is_empty());
     }

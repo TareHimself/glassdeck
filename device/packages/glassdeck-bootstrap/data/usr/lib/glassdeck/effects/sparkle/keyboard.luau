@@ -1,5 +1,6 @@
 local burst = sprite.new(script.resource("sparkle.png"), { cell = { w = 96, h = 96 }, cells = 16 })
 local FRAMES_PER_SECOND = 30
+local SIZE_IN_KEY_HEIGHTS = 3
 
 script.on.draw_press(function(ui, press)
     local cell = math.floor(press.age * FRAMES_PER_SECOND) + 1
@@ -7,5 +8,7 @@ script.on.draw_press(function(ui, press)
         press.done()
         return
     end
-    ui:sprite(burst, { cell = cell, x = 0, y = 0, w = ui.width, h = ui.height })
+    local key = press.key
+    local size = key.h * SIZE_IN_KEY_HEIGHTS
+    ui:sprite(burst, { cell = cell, x = key.x + (key.w - size) / 2, y = key.y + (key.h - size) / 2, w = size, h = size })
 end)

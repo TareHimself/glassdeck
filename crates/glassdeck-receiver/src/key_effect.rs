@@ -5,7 +5,7 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, PartialEq)]
 pub enum KeyEffectChoice {
     BuiltIn,
-    /// A package folder with `keyboard.luau`; `reach` in key widths, `linger` in seconds
+    /// A package folder with `keyboard.luau`; `reach` beyond the key in key heights, `linger` in seconds
     Scripted { folder: PathBuf, reach: f32, linger: f32 },
 }
 

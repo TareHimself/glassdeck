@@ -26,8 +26,8 @@ struct Cli {
     /// key presses the receiver sends
     #[arg(long, conflicts_with_all = ["canvas", "image", "built_in_effect"])]
     effect: Option<std::path::PathBuf>,
-    /// How far a scripted key effect may draw from its key, in key widths
-    #[arg(long, default_value_t = 1.5, requires = "effect")]
+    /// How far beyond its key a scripted key effect may draw, in key heights
+    #[arg(long, default_value_t = 1.0, requires = "effect")]
     reach: f32,
     /// Seconds a scripted key effect's press keeps drawing after its key comes up
     #[arg(long, default_value_t = 0.3, requires = "effect")]

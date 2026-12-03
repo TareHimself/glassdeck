@@ -112,8 +112,8 @@ struct Cli {
     /// Draw this scripted key effect, a package folder with keyboard.luau, instead of the built-in one
     #[arg(long)]
     key_effect: Option<PathBuf>,
-    /// How far the scripted key effect may draw from its key, in key widths
-    #[arg(long, default_value_t = 1.5, requires = "key_effect")]
+    /// How far beyond its key the scripted key effect may draw, in key heights
+    #[arg(long, default_value_t = 1.0, requires = "key_effect")]
     key_effect_reach: f32,
     /// Seconds the scripted key effect keeps drawing a press after its key comes up
     #[arg(long, default_value_t = 0.3, requires = "key_effect")]
