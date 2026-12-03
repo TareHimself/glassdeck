@@ -22,4 +22,4 @@ A script's 100 ms and 64 MB limits don't cover the Rust code it calls, and runni
 
 ## Test
 
-The tests start every example widget in `modules/` and draw it.
+The tests start every example widget in `content/widgets/` and draw it.

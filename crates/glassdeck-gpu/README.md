@@ -21,7 +21,7 @@ flowchart LR
 | `script::InputValue` | A written input value |
 | `image::Picture`, `image::ImageProgram` | An image background: decoded once, drawn once |
 | `offscreen::Offscreen` | Windows only: a hidden WGL context (GL 4.3 core, which takes GLSL ES 3.00) and a framebuffer to read back, fragment row 0 first |
-| `BUILT_IN`, `built_in()` | `canvases/gradient`, as the board `builtin/gradient.board` (id `core.glassdeck.gradient`), and the same opened as `CanvasFiles` |
+| `BUILT_IN`, `built_in()` | `content/canvases/gradient`, as the board `builtin/gradient.board` (id `core.glassdeck.gradient`), and the same opened as `CanvasFiles` |
 
 Each pass draws into its target, then the canvas draws the screen, reading the targets as textures. A `[Feedback]` target swaps between two textures, so a pass reads its last frame. Only inputs written since the last draw are uploaded, and a frame where nothing changed and nothing reads the clock or keeps a history isn't drawn.
 
@@ -61,10 +61,10 @@ On the keyboard, Murrine draws whatever goes on the display, compressed (AFBC 16
 
 ## Test
 
-`the_built_in_gradient_matches_its_sources` fails when `canvases/gradient` or `glassdeck.slang` changed without repacking. Repack with:
+`the_built_in_gradient_matches_its_sources` fails when `content/canvases/gradient` or `glassdeck.slang` changed without repacking. Repack with:
 
 ```sh
-glassdeck board canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board
+glassdeck board content/canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board
 ```
 
 The test doesn't notice a new `glassdeck-shaderc` or `MURRINE_CODE`, so repack after changing either.
@@ -108,7 +108,7 @@ Passes blend premultiplied colours: `source + destination * (1 - source alpha)`.
 
 ### Captured widgets
 
-`testdata/captures` holds shapes to draw with both painters, and the GL painter's picture of them. Six are what the widgets in `modules/` drew with made-up data. `groups` and `turned` have group layers, and `wide` has a picture too big for the atlas. On Windows, the tests draw them with the GL painter, and with `Planner` and the Slang shader's maths in desktop GL. `murrine-test` draws them on the keyboard with `MurrinePainter`.
+`testdata/captures` holds shapes to draw with both painters, and the GL painter's picture of them. Six are what the widgets in `content/widgets/` drew with made-up data. `groups` and `turned` have group layers, and `wide` has a picture too big for the atlas. On Windows, the tests draw them with the GL painter, and with `Planner` and the Slang shader's maths in desktop GL. `murrine-test` draws them on the keyboard with `MurrinePainter`.
 
 To capture them again on Windows:
 

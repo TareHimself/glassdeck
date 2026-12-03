@@ -500,7 +500,7 @@ mod tests {
 
     #[test]
     fn the_sample_sparkle_effect_plays_its_sheet_then_finishes() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../effects/sparkle");
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/effects/sparkle");
         let scratch = std::env::temp_dir().join(format!("glassdeck-sparkle-{}", std::process::id()));
         std::fs::create_dir_all(&scratch).unwrap();
         let deck = glassdeck_package::pack_folder(&folder, &scratch.join("sparkle.deck")).unwrap();

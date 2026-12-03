@@ -1,0 +1,15 @@
+{
+  "$schema": "../../../crates/glassdeck-package/schemas/manifest.schema.json",
+  "format": 1,
+  "api": "0.3.3",
+  "id": "local.user.ripple",
+  "title": "Ripple",
+  "version": "1.0.0",
+  "type": "effect",
+  "details": {
+    "format": 1,
+    "program": "shader",
+    "area": "key",
+    "linger": 0.6
+  }
+}

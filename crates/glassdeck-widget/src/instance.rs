@@ -1066,12 +1066,12 @@ mod tests {
     /// Set GLASSDECK_WIDGET_SHOTS to a folder to get a PNG of each.
     #[test]
     fn the_bundled_widgets_lay_out_at_any_size() {
-        let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+        let widgets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../content/widgets");
         for name in ["clock", "weather"] {
             let dir = std::env::temp_dir().join(format!("glassdeck-widget-bundled-{name}-{}", std::process::id()));
             fs::create_dir_all(&dir).unwrap();
             let _scratch = Scratch(dir.clone());
-            let package = pack_folder(&modules.join(name), &dir.join("widget.deck")).unwrap();
+            let package = pack_folder(&widgets.join(name), &dir.join("widget.deck")).unwrap();
             let package = Rc::new(package.write_board(&dir.join("widget.board"), |_| unreachable!("it's a widget")).unwrap());
             let modified = fs::metadata(package.path().unwrap()).unwrap().modified().unwrap();
             for (w, h) in [(120, 60), (240, 100), (480, 120)] {
@@ -1186,7 +1186,7 @@ script.on_draw(function() error('boom') end)";
 
     #[test]
     fn every_example_widget_starts_and_draws() {
-        let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+        let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../content/widgets");
         let mut seen = 0;
         for entry in fs::read_dir(&examples).unwrap() {
             let folder = entry.unwrap().path();

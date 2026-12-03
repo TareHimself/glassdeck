@@ -1,4 +1,4 @@
-//! What the widgets in `modules/` draw with made-up data, and scenes with what they don't use: groups,
+//! What the widgets in `content/widgets/` draw with made-up data, and scenes with what they don't use: groups,
 //! and a picture too big for the atlas. They're kept in `testdata/captures`, so the same shapes can be
 //! drawn here and on the keyboard. README.md has the format.
 
@@ -35,15 +35,15 @@ fn stack() -> Stack {
     ((640, 400), true, captures.map(|(name, at)| (name.to_owned(), at)).to_vec())
 }
 
-struct Module {
+struct Sample {
     name: &'static str,
     size: (u32, u32),
     turned: bool,
     messages: Vec<(&'static str, Value)>,
 }
 
-fn modules() -> Vec<Module> {
-    let module = |name, size, messages| Module { name, size, turned: false, messages };
+fn samples() -> Vec<Sample> {
+    let sample = |name, size, messages| Sample { name, size, turned: false, messages };
     let day = |day: &str, high: f64, low: f64| json!({ "day": day, "high": high, "low": low });
     let usage = |i: i32| {
         let i = f64::from(i);
@@ -54,11 +54,11 @@ fn modules() -> Vec<Module> {
     let mut playing = vec![("nowPlaying", json!({ "track": track }))];
     playing.extend((0..10).map(|_| ("bands", json!({ "levels": levels }))));
     vec![
-        module("clock", (320, 160), vec![]),
-        module("cpu-meter", (360, 222), (0..60).map(usage).collect()),
-        module("now-playing", (450, 222), playing),
-        Module { turned: true, ..module("pomodoro", (200, 200), vec![]) },
-        module(
+        sample("clock", (320, 160), vec![]),
+        sample("cpu-meter", (360, 222), (0..60).map(usage).collect()),
+        sample("now-playing", (450, 222), playing),
+        Sample { turned: true, ..sample("pomodoro", (200, 200), vec![]) },
+        sample(
             "weather",
             (400, 222),
             vec![(
@@ -66,7 +66,7 @@ fn modules() -> Vec<Module> {
                 json!({ "celsius": 17.6, "code": 2, "place": "Springfield", "days": [day("Mon", 19.0, 11.0), day("Tue", 22.4, 12.0), day("Wed", 16.0, 9.5), day("Thu", 8.0, -3.0)] }),
             )],
         ),
-        module(
+        sample(
             "world-clock",
             (310, 222),
             vec![("cities", json!({ "list": [{ "name": "Home", "offset": 0 }, { "name": "Tokyo", "offset": 32400 }, { "name": "Delhi", "offset": 19800 }, { "name": "Nowhere" }] }))],
@@ -83,7 +83,7 @@ fn carried(shape: &Carries, value: &Value) -> Carried {
         Carries::String => Carried::String(value.as_str().unwrap().to_owned()),
         Carries::List(item) => Carried::List(value.as_array().unwrap().iter().map(|value| carried(item, value)).collect()),
         Carries::Record(fields) => Carried::Record(fields.iter().map(|(name, shape)| carried(shape, &value[name])).collect()),
-        Carries::Color | Carries::Vector => unimplemented!("no module's messages have these"),
+        Carries::Color | Carries::Vector => unimplemented!("no sample's messages have these"),
     }
 }
 
@@ -94,47 +94,47 @@ fn cover() -> Vec<u8> {
     png.into_inner()
 }
 
-/// Runs a module's own script, and gives what it draws.
-fn run(module: &Module) -> Vec<Shape> {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules").join(module.name);
-    let scratch = std::env::temp_dir().join(format!("glassdeck-capture-{}-{}", module.name, std::process::id()));
+/// Runs a sample's own script, and gives what it draws.
+fn run(sample: &Sample) -> Vec<Shape> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/widgets").join(sample.name);
+    let scratch = std::env::temp_dir().join(format!("glassdeck-capture-{}-{}", sample.name, std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     let package = pack_folder(&folder, &scratch.join("widget.deck")).unwrap();
     let package = package.write_board(&scratch.join("widget.board"), |_| unreachable!("it's a widget")).unwrap();
     let messages = read_messages(package.bridge_script().unwrap().as_deref()).unwrap();
-    let (w, h) = module.size;
+    let (w, h) = sample.size;
     let widget = PlacedWidget { package: package.id().clone(), placement: Placement { x: 0, y: 0, w, h } };
     let mut instance = Instance::start(0, &widget, Installed { package: Rc::new(package), modified: SystemTime::UNIX_EPOCH }, None, None);
 
     let mut live = LiveCache::default();
-    if module.name == "now-playing" {
+    if sample.name == "now-playing" {
         let name = LiveName::parse("cover").unwrap();
         live.put(name.clone(), cover()).unwrap();
         instance.live_changed(&[name]);
     }
-    for (name, value) in &module.messages {
+    for (name, value) in &sample.messages {
         let (number, message) = messages.get(name).unwrap();
         instance.deliver_message(number, &encode(&message.shape, &carried(&message.shape, value)));
     }
     instance.tick(Instant::now(), Some(Duration::from_millis(16)));
     let drawn = instance.draw(&load_font(None).unwrap(), &live, Drawing::Gpu);
-    assert_eq!(instance.error(), None, "{}", module.name);
-    let Some(Drawn::Scene(shapes)) = drawn else { panic!("{} didn't draw a scene", module.name) };
+    assert_eq!(instance.error(), None, "{}", sample.name);
+    let Some(Drawn::Scene(shapes)) = drawn else { panic!("{} didn't draw a scene", sample.name) };
     drop(instance);
     std::fs::remove_dir_all(&scratch).unwrap();
     shapes
 }
 
 fn captures() -> Vec<(&'static str, Capture)> {
-    let modules = modules().into_iter().map(|module| {
-        let area = (module.size.0 + 2 * ORIGIN.0, module.size.1 + 2 * ORIGIN.1);
-        (module.name, (area, (ORIGIN.0 as f32, ORIGIN.1 as f32), module.turned, run(&module)))
+    let samples = samples().into_iter().map(|sample| {
+        let area = (sample.size.0 + 2 * ORIGIN.0, sample.size.1 + 2 * ORIGIN.1);
+        (sample.name, (area, (ORIGIN.0 as f32, ORIGIN.1 as f32), sample.turned, run(&sample)))
     });
     let groups = scenes().into_iter().filter(|scene| NAMES.contains(&scene.name));
     let groups = groups.map(|scene| (scene.name, (scene.area, (0.0, 0.0), scene.turned, scene.shapes)));
     let wide = picture(1, (COLOUR_ATLAS.0 + 76, 12), Area { x: 10.0, y: 20.0, w: 180.0, h: 60.0 }, 10.0, None);
     let small = picture(2, (24, 24), Area { x: 70.25, y: 30.25, w: 48.0, h: 72.0 }, 6.0, None);
-    modules.chain(groups).chain([("wide", ((200, 120), (0.0, 0.0), false, vec![wide, small]))]).collect()
+    samples.chain(groups).chain([("wide", ((200, 120), (0.0, 0.0), false, vec![wide, small]))]).collect()
 }
 
 fn path(name: &str, extension: &str) -> PathBuf {

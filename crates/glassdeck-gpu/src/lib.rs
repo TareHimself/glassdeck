@@ -24,7 +24,7 @@ pub mod turn;
 mod atlas;
 pub mod widgets;
 
-/// `canvases/gradient` as a board; `the_built_in_gradient_matches_its_sources` checks it's current.
+/// `content/canvases/gradient` as a board; `the_built_in_gradient_matches_its_sources` checks it's current.
 pub const BUILT_IN: &[u8] = include_bytes!("../builtin/gradient.board");
 
 /// The built-in gradient's package.
@@ -43,12 +43,12 @@ mod tests {
     /// glassdeck-slang's ignored tests also check its compiled code.
     #[test]
     fn the_built_in_gradient_matches_its_sources() {
-        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../canvases/gradient");
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/canvases/gradient");
         let out = std::env::temp_dir().join(format!("glassdeck-gradient-{}.deck", std::process::id()));
         let deck = glassdeck_package::pack_folder(&folder, &out).unwrap();
         let current = super::built_in_package().unwrap().was_made_from(&deck).unwrap();
         drop(deck);
         std::fs::remove_file(&out).unwrap();
-        assert!(current, "canvases/gradient changed; build it again: glassdeck board canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board");
+        assert!(current, "content/canvases/gradient changed; build it again: glassdeck board content/canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board");
     }
 }

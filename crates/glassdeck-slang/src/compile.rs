@@ -463,14 +463,14 @@ mod tests {
     #[test]
     #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
     fn the_built_in_gradient_is_up_to_date() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../canvases/gradient");
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/canvases/gradient");
         let native = crate::test_native();
         let scratch = Scratch::new("gradient");
         let deck = glassdeck_package::pack_folder(&folder, &scratch.0.join("gradient.deck")).unwrap();
         let board = build_board(&deck, &scratch.0.join("gradient.board"), || Compilers::load(&native)).unwrap();
         let now = fs::read(board.path().unwrap()).unwrap();
         let before = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../glassdeck-gpu/builtin/gradient.board")).unwrap();
-        assert!(now == before, "build it again: glassdeck board canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board");
+        assert!(now == before, "build it again: glassdeck board content/canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board");
     }
 
     fn check_code<C: ShaderCompiler>(compiler: &C, sources: &[C::Source]) {

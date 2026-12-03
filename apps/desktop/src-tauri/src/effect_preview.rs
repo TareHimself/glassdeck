@@ -611,7 +611,7 @@ end)
     }
 
     fn sample(name: &str) -> EffectSource {
-        EffectSource::Folder { folder: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../effects").join(name), edit: None }
+        EffectSource::Folder { folder: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/effects").join(name), edit: None }
     }
 
     #[test]

@@ -22,8 +22,8 @@ use crate::videos::{self, Conversion, VideoCut, VideoRecord};
 pub const VIDEO_RECORD: &str = "video.json";
 
 /// A new canvas starts as the built-in gradient, which is known to compile.
-const CANVAS_TEMPLATE: &str = include_str!("../../../../canvases/gradient/canvas.slang");
-const CANVAS_SCRIPT_TEMPLATE: &str = include_str!("../../../../canvases/gradient/keyboard.luau");
+const CANVAS_TEMPLATE: &str = include_str!("../../../../content/canvases/gradient/canvas.slang");
+const CANVAS_SCRIPT_TEMPLATE: &str = include_str!("../../../../content/canvases/gradient/keyboard.luau");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]

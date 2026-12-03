@@ -127,7 +127,7 @@ For straight-line multiply-adds, these are core cycles for each instruction the 
 | 6,480 | 1.57 | 1.58 |
 | 9,552 | 1.51 | 1.51 |
 
-**A canvas can keep a loop with `[loop]`, or ask Mesa to unroll one with `[unroll]`.** Other loops still follow Mesa's rules. With `[loop]`, aurora's main code goes from 4,896 bytes to 2,176. It issues 12% more instructions but takes 15% fewer cycles (14.1 million instead of 16.5, where ARM's takes 13.3). Its median frame went from 26.8 ms to 23.7 ms, where ARM's took 21.8 to 21.9 ms. In report 45, no pixel was more than 1 level from the unrolled one's or from ARM's. `canvases/aurora` now uses `[loop]`. **Don't keep every loop.** With `[loop]`, lava-lamp loses its pilot and works out 21 sines for each pixel instead of none. Time both.
+**A canvas can keep a loop with `[loop]`, or ask Mesa to unroll one with `[unroll]`.** Other loops still follow Mesa's rules. With `[loop]`, aurora's main code goes from 4,896 bytes to 2,176. It issues 12% more instructions but takes 15% fewer cycles (14.1 million instead of 16.5, where ARM's takes 13.3). Its median frame went from 26.8 ms to 23.7 ms, where ARM's took 21.8 to 21.9 ms. In report 45, no pixel was more than 1 level from the unrolled one's or from ARM's. `content/canvases/aurora` now uses `[loop]`. **Don't keep every loop.** With `[loop]`, lava-lamp loses its pilot and works out 21 sines for each pixel instead of none. Time both.
 
 These are each pixel's tuples, with pilots, before and after the first two patches:
 
@@ -169,7 +169,7 @@ The disassembly is written first, then checked for a jump to its own clause. The
 ## Canvases
 
 ```sh
-sh native/glassdeck-shaderc/canvases.sh                # canvases/ -> target/canvas-murrine, and each function's stack
+sh native/glassdeck-shaderc/canvases.sh                # content/canvases/ -> target/canvas-murrine, and each function's stack
 sh native/glassdeck-shaderc/canvases.sh --test-data    # also packs them for the keyboard and draws them with GL, for murrine-test
 ```
 

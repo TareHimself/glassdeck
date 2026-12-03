@@ -163,8 +163,7 @@ cargo test --workspace -- --ignored
 | `native/` | C++ wrappers over Slang and Luau's Analysis library, and their silo recipes |
 | `device/` | Keyboard build scripts and `.ipk` packaging |
 | `firmware/` | The key scanner's firmware, its own Cargo workspace |
-| `canvases/` | Canvas sources, each with a `manifest.json`. `gradient` is the built-in canvas |
-| `modules/` | Example widget sources, each with a `manifest.json` |
+| `content/` | Sample packages, each with a `manifest.json`: `widgets/`, `canvases/` (`gradient` is the built-in canvas) and `effects/`, and a `theme.json` that uses them |
 
 ## License
 

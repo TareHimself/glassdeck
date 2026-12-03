@@ -1,0 +1,15 @@
+{
+  "$schema": "../../../crates/glassdeck-package/schemas/manifest.schema.json",
+  "format": 1,
+  "api": "0.3.0",
+  "id": "local.user.world-clock",
+  "title": "World clock",
+  "version": "1.0.0",
+  "type": "widget",
+  "details": {
+    "format": 1,
+    "size": { "w": 310, "h": 222 },
+    "min": { "w": 200, "h": 120 },
+    "max": { "w": 640, "h": 400 }
+  }
+}

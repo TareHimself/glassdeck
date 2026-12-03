@@ -1,0 +1,14 @@
+{
+  "$schema": "../../../crates/glassdeck-package/schemas/manifest.schema.json",
+  "format": 1,
+  "api": "0.3.2",
+  "id": "local.user.sparkle",
+  "title": "Sparkle",
+  "version": "1.0.0",
+  "type": "effect",
+  "details": {
+    "format": 1,
+    "area": "key",
+    "linger": 0.6
+  }
+}
