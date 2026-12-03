@@ -11,6 +11,9 @@ use crate::{Board, EffectDetails, EffectProgram, InputField, InputKind, Kind, KE
 pub const EFFECT_SOURCE: &str = "effect.slang";
 /// In a `.board`: the inputs the keyboard fills in
 pub(crate) const EFFECT_INFO: &str = "effect.json";
+/// The words in a Murrine effect draw's root: the canvas root's ten, the press's seven, and one more, as
+/// the root holds a pointer and so takes a whole number of 8-byte steps
+pub const EFFECT_ROOT_WORDS: usize = 18;
 
 /// What decides a shader effect's compiled code, along with the compiler.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -28,7 +28,7 @@ pub use canvas::{
     ArmCode, Canvas, CanvasCode, CanvasFiles, CanvasSource, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat,
 };
 pub use content::content_hash;
-pub use effect::{EFFECT_SOURCE, EffectArmCode, EffectCode, EffectShaderFiles, EffectSource};
+pub use effect::{EFFECT_ROOT_WORDS, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectShaderFiles, EffectSource};
 pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFrom, SourceCanvas, WEB_ROOT};
 pub use folder::{DeckManifest, folder_resources, is_blank_script, new_manifest, pack_folder, read_script};
 pub use murrine::{MURRINE_VERSION, MurrineCode, MurrineFunction};

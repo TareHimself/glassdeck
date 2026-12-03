@@ -6,7 +6,7 @@ use std::os::fd::BorrowedFd;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use glassdeck_package::{EffectShaderFiles, InputField};
+use glassdeck_package::{EFFECT_ROOT_WORDS, EffectShaderFiles, InputField};
 use glassdeck_proto::compositor::BufferLayout;
 use murrine::abi::EventCode;
 use murrine::frame::ALIGN;
@@ -24,8 +24,6 @@ use crate::widgets::rect::Rect;
 
 /// Longer than any redraw takes
 const JOB_WAIT: Duration = Duration::from_secs(1);
-/// `GdRoot` for an effect: the canvas root's ten words, then the press's seven
-const ROOT_WORDS: usize = 17;
 
 /// The GPU may still be using its memory, so it's never freed, and nothing can drop it.
 pub struct MurrineEffect {
@@ -87,7 +85,7 @@ impl MurrineEffect {
         };
         let mut work = Vec::new();
         for &part in parts {
-            let shown: Vec<(Rect, [u32; ROOT_WORDS])> =
+            let shown: Vec<(Rect, [u32; EFFECT_ROOT_WORDS])> =
                 presses.iter().filter_map(|(at, press)| at.intersection(part).map(|cut| (cut, root(inputs, clock, size, turned, press)))).collect();
             let draws = shown
                 .iter()
@@ -124,7 +122,7 @@ impl MurrineEffect {
 }
 
 /// `GdRoot` in `glassdeck_slang::murrine`, with a press.
-fn root(inputs: u64, clock: Clock, (width, height): (u32, u32), turned: bool, press: &PressValues) -> [u32; ROOT_WORDS] {
+fn root(inputs: u64, clock: Clock, (width, height): (u32, u32), turned: bool, press: &PressValues) -> [u32; EFFECT_ROOT_WORDS] {
     [
         inputs as u32,
         (inputs >> 32) as u32,
@@ -143,5 +141,6 @@ fn root(inputs: u64, clock: Clock, (width, height): (u32, u32), turned: bool, pr
         press.key_size[1].to_bits(),
         press.age.to_bits(),
         press.released.to_bits(),
+        0,
     ]
 }

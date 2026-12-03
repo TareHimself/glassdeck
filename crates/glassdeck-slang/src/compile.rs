@@ -500,6 +500,10 @@ mod tests {
         check_version(&murrine_effects, &effects);
         let pilots = effects.iter().filter(|effect| murrine_effects.compile(effect).unwrap().pilot.is_some()).count();
         assert_eq!(pilots, 0, "an effect draws once for each press, so it can't have a pilot");
+        for effect in &effects {
+            let info: serde_json::Value = serde_json::from_str(&murrine_effects.compile(effect).unwrap().json).unwrap();
+            assert_eq!(info["root_bytes"], 4 * glassdeck_package::EFFECT_ROOT_WORDS, "the keyboard's root is the size the program reads");
+        }
         let has_pilot = |&(shader, scripted): &(&str, bool)| {
             murrine.compile(&source(shader, scripted)).unwrap().functions().iter().any(|function| function.pilot.is_some())
         };
