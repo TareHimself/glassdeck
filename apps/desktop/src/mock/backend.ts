@@ -842,7 +842,7 @@ function messageProblems(source: string) {
 
 /** An image background as its page reads it; `from`: the picture's file name. */
 function imageBackground(id: string, from: string) {
-  return { background: background(id), record: { from }, path: `C:\\mock\\${id}\\image.jpg`, width: 1920, height: 1080 };
+  return { background: background(id), record: { from }, path: `C:\\mock\\${id}\\image.png`, width: 1920, height: 1080 };
 }
 
 /** Lets a test put the fake keyboard in another state, as glassdeckd would report it. */

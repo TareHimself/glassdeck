@@ -1,12 +1,14 @@
 //! Image backgrounds: a picture is cropped to the panel's shape and scaled to its size once, when it's
 //! made or replaced, and only the result is kept. A folder holds `image.json` (the file it came
-//! from) and `image.jpg`, which the keyboard shows as it is.
+//! from) and `image.png`, which the keyboard shows as it is.
 
 use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
 use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::PngEncoder;
+use image::{ImageEncoder, RgbImage};
 use image::imageops::FilterType;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -15,10 +17,11 @@ use crate::backgrounds::{BackgroundKind, BackgroundSummary, background_summary, 
 use crate::library::{LibraryError, io};
 
 pub const IMAGE_RECORD: &str = "image.json";
-pub const IMAGE_FILE: &str = "image.jpg";
+pub const IMAGE_FILE: &str = "image.png";
 /// The keyboard's panel, which the picture fills.
 pub const PANEL: (u32, u32) = (1920, 1080);
-const JPEG_QUALITY: u8 = 90;
+/// For the quick preview of a picked picture, which isn't kept
+const PREVIEW_JPEG_QUALITY: u8 = 90;
 
 /// Where an image background's picture came from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -38,10 +41,10 @@ pub struct ImageBackground {
     pub height: u32,
 }
 
-/// A picked picture, ready for a folder: its record and the panel-sized JPEG.
+/// A picked picture, ready for a folder: its record and the panel-sized PNG.
 pub struct PreparedImage {
     pub record: ImageRecord,
-    pub jpeg: Vec<u8>,
+    pub png: Vec<u8>,
 }
 
 /// Reads any picture the app can decode; its file name and the decoded picture.
@@ -57,20 +60,31 @@ fn open(source: &Path) -> Result<(String, image::DynamicImage), LibraryError> {
     Ok((from, picture))
 }
 
-/// The picture's middle at the panel's shape, scaled to `size`, as a JPEG.
-fn filled_jpeg(picture: &image::DynamicImage, size: (u32, u32), filter: FilterType) -> Result<Vec<u8>, LibraryError> {
-    let filled = picture.resize_to_fill(size.0, size.1, filter).to_rgb8();
+/// The picture's middle at the panel's shape, scaled to `size`.
+fn filled(picture: &image::DynamicImage, size: (u32, u32), filter: FilterType) -> RgbImage {
+    picture.resize_to_fill(size.0, size.1, filter).to_rgb8()
+}
+
+fn encoding_failed(e: image::ImageError) -> LibraryError {
+    LibraryError::BadImage { reason: format!("encoding the picture: {e}") }
+}
+
+fn png_of(picture: &RgbImage) -> Result<Vec<u8>, LibraryError> {
+    let mut png = Vec::new();
+    PngEncoder::new(Cursor::new(&mut png)).write_image(picture, picture.width(), picture.height(), image::ExtendedColorType::Rgb8).map_err(encoding_failed)?;
+    Ok(png)
+}
+
+fn jpeg_of(picture: &RgbImage) -> Result<Vec<u8>, LibraryError> {
     let mut jpeg = Vec::new();
-    JpegEncoder::new_with_quality(Cursor::new(&mut jpeg), JPEG_QUALITY)
-        .encode_image(&filled)
-        .map_err(|e| LibraryError::BadImage { reason: format!("encoding the picture: {e}") })?;
+    JpegEncoder::new_with_quality(Cursor::new(&mut jpeg), PREVIEW_JPEG_QUALITY).encode_image(picture).map_err(encoding_failed)?;
     Ok(jpeg)
 }
 
 /// Reads any picture the app can decode, crops its middle to the panel's shape and scales it to the panel.
 pub fn prepare(source: &Path) -> Result<PreparedImage, LibraryError> {
     let (from, picture) = open(source)?;
-    Ok(PreparedImage { record: ImageRecord { from }, jpeg: filled_jpeg(&picture, PANEL, FilterType::Lanczos3)? })
+    Ok(PreparedImage { record: ImageRecord { from }, png: png_of(&filled(&picture, PANEL, FilterType::Lanczos3))? })
 }
 
 /// How a picked picture will look on the panel, as a base64 JPEG half the panel's size. Scaled with a
@@ -78,7 +92,7 @@ pub fn prepare(source: &Path) -> Result<PreparedImage, LibraryError> {
 pub fn preview(source: &Path) -> Result<String, LibraryError> {
     use base64::Engine;
     let (_, picture) = open(source)?;
-    Ok(base64::engine::general_purpose::STANDARD.encode(filled_jpeg(&picture, (PANEL.0 / 2, PANEL.1 / 2), FilterType::Triangle)?))
+    Ok(base64::engine::general_purpose::STANDARD.encode(jpeg_of(&filled(&picture, (PANEL.0 / 2, PANEL.1 / 2), FilterType::Triangle))?))
 }
 
 /// The picture formats the app reads, for the file dialog.
@@ -89,7 +103,7 @@ pub fn write(folder: &Path, image: &PreparedImage) -> Result<(), LibraryError> {
     let record = folder.join(IMAGE_RECORD);
     fs::write(&record, record_text(&image.record)).map_err(io(format!("writing {}", record.display())))?;
     let file = folder.join(IMAGE_FILE);
-    fs::write(&file, &image.jpeg).map_err(io(format!("writing {}", file.display())))
+    fs::write(&file, &image.png).map_err(io(format!("writing {}", file.display())))
 }
 
 pub fn record_text(record: &ImageRecord) -> String {
@@ -128,10 +142,9 @@ mod tests {
         tall.save(&source).unwrap();
         let prepared = prepare(&source).unwrap();
         assert_eq!(prepared.record.from, "tall.png");
-        let out = image::load_from_memory(&prepared.jpeg).unwrap().to_rgb8();
+        let out = image::load_from_memory_with_format(&prepared.png, image::ImageFormat::Png).unwrap().to_rgb8();
         assert_eq!(out.dimensions(), PANEL);
-        let middle = out.get_pixel(960, 540);
-        assert!(middle[1] > 150 && middle[0] < 80, "the middle of a tall picture is kept: {middle:?}");
+        assert_eq!(out.get_pixel(960, 540), &image::Rgb([20, 200, 20]), "the middle of a tall picture is kept, exactly");
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -1,4 +1,4 @@
-//! An image background: one JPEG at the panel's size, uploaded once and drawn once. Nothing changes
+//! An image background: one PNG at the panel's size, uploaded once and drawn once. Nothing changes
 //! after that, so there's no frame loop.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -32,7 +32,7 @@ impl Picture {
         let Kind::Background(Content::Image { file }) = &background.manifest().kind else { bail!("{} isn't an image background", background.id()) };
         let entry = background.entry(file).with_context(|| format!("{} holds no {file}", background.id()))?;
         let bytes = background.read_entry(entry).with_context(|| format!("reading {file}"))?;
-        let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).with_context(|| format!("decoding {file}"))?.to_rgb8();
+        let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).with_context(|| format!("decoding {file}"))?.to_rgb8();
         Ok(Self { width: decoded.width(), height: decoded.height(), rgb: decoded.into_raw() })
     }
 

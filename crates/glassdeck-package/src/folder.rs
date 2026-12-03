@@ -386,7 +386,7 @@ mod tests {
             ("widget", widget, &[("keyboard.luau", "return 1"), ("host.luau", "return 2"), ("assets/keyboard/a/b.svg", "<svg/>"), ("assets/host/c.json", "{}")]),
             ("background", r#"{ "format": 1, "content": "canvas" }"#, &[(CANVAS_SOURCE, "slang"), ("options.luau", "return 1"), ("bridge.luau", "type a = 1")]),
             ("background", VIDEO, &[("video.mp4", "video")]),
-            ("background", r#"{ "format": 1, "content": "image", "file": "image.jpg" }"#, &[("image.jpg", "jpeg")]),
+            ("background", r#"{ "format": 2, "content": "image", "file": "image.png" }"#, &[("image.png", "png")]),
             ("background", r#"{ "format": 1, "content": "web", "entry": "web/index.html", "properties": {} }"#, &[("web/index.html", "<html>"), ("web/js/app.js", "1")]),
         ];
         for (n, (kind, details, files)) in kinds.into_iter().enumerate() {

@@ -38,7 +38,7 @@ fn details_format<F: Format>(kind: PackageType, content: Option<&str>) -> Result
         (PackageType::Effect, _) => 1,
         (PackageType::Background, Some("canvas")) => F::CANVAS_DETAILS,
         (PackageType::Background, Some("video")) => 1,
-        (PackageType::Background, Some("image")) => 1,
+        (PackageType::Background, Some("image")) => 2,
         (PackageType::Background, Some("web")) => 1,
         (PackageType::Background, other) => bail!("a background's content is canvas, video, image or web, not {other:?}"),
     })
@@ -145,7 +145,7 @@ pub enum Content<C> {
     },
     /// Drawn on the keyboard's GPU by glassdeck-gpu. A `.deck` has its Slang, and a `.board` what that compiles to.
     Canvas(C),
-    /// One still picture, a JPEG at the panel's size, shown by glassdeck-gpu
+    /// One still picture, a PNG at the panel's size, shown by glassdeck-gpu
     Image { file: String },
 }
 
@@ -567,21 +567,21 @@ mod tests {
     #[test]
     fn each_kinds_details_say_what_is_wrong_with_their_format() {
         let kinds = [
-            (PackageType::Widget, json!({ "size": { "w": 8, "h": 8 } })),
-            (PackageType::Background, json!({ "content": "canvas" })),
-            (PackageType::Background, json!({ "content": "image", "file": "image.jpg" })),
-            (PackageType::Background, json!({ "content": "web", "entry": "web/index.html", "properties": {} })),
+            (PackageType::Widget, json!({ "size": { "w": 8, "h": 8 } }), 1),
+            (PackageType::Background, json!({ "content": "canvas" }), 1),
+            (PackageType::Background, json!({ "content": "image", "file": "image.png" }), 2),
+            (PackageType::Background, json!({ "content": "web", "entry": "web/index.html", "properties": {} }), 1),
         ];
-        for (kind, details) in kinds {
+        for (kind, details, ours) in kinds {
             let read = |format: Value| {
                 let mut details = details.clone();
                 details["format"] = format;
                 read_details::<DeckFormat>(kind, &details).map_err(|e| format!("{e:#}"))
             };
-            let written = write_details::<DeckFormat>(&read(json!(1)).unwrap()).unwrap();
-            assert_eq!((&written["format"], &written["content"]), (&json!(1), &details["content"]));
-            assert!(read(json!(2)).unwrap_err().contains("details format 2 is from another version of Glassdeck"));
-            assert!(read(json!(0)).unwrap_err().contains("details format 0 is too old"));
+            let written = write_details::<DeckFormat>(&read(json!(ours)).unwrap()).unwrap();
+            assert_eq!((&written["format"], &written["content"]), (&json!(ours), &details["content"]));
+            assert!(read(json!(ours + 1)).unwrap_err().contains(&format!("details format {} is from another version of Glassdeck", ours + 1)));
+            assert!(read(json!(ours - 1)).unwrap_err().contains(&format!("details format {} is too old", ours - 1)));
             for bad in [json!("1"), json!(null), json!(1.5), json!(-1)] {
                 assert!(read(bad).unwrap_err().contains("a format number is missing from the details"));
             }

@@ -28,7 +28,7 @@ Both are a ZIP of stored entries only, each aligned to 4 KB (`ALIGNMENT`), no ZI
 | `EntryReader` | `Read` over one entry |
 | `Manifest` | What both formats say: `id` (`PackageId`), `title`, `version`, and `type` with its `details` (`Kind`). `about()` has what only one says: a deck's `DeckManifest`, or a board's `MadeFrom` |
 | `Kind` | `Background(Content)` or `Widget(WidgetSize)` |
-| `Content` | `Video` (`file` and its `VideoFormat`: H.264 or HEVC at 1920x1080), `Web` (`entry` plus `properties`), `Canvas` (`SourceCanvas`, with nothing more to say, in a `.deck`, and `Canvas` in a `.board`), `Image` (`file`, a JPEG at the panel's size) |
+| `Content` | `Video` (`file` and its `VideoFormat`: H.264 or HEVC at 1920x1080), `Web` (`entry` plus `properties`), `Canvas` (`SourceCanvas`, with nothing more to say, in a `.deck`, and `Canvas` in a `.board`), `Image` (`file`, a PNG at the panel's size) |
 | `WidgetSize` | `size`, plus optional `min` and `max` (`Resize`) |
 | `PackageId` | `{tld}.{entity}.{name}` in lowercase, such as `local.user.clock`: what a package calls itself. Unique within its type |
 | `QualifiedId` | `{type}.{id}`, such as `widget.local.user.clock`: what Glassdeck keys packages by, and their file names |
