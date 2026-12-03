@@ -48,8 +48,13 @@ pub fn input_word_count(canvas: &Canvas, scripted: bool) -> Result<u32> {
 
 /// `values` as Murrine takes them: 32-bit words in the canvas's order, with no gaps.
 pub fn input_words(canvas: &Canvas, values: &Values) -> Result<Vec<u32>> {
+    words_of(&canvas.inputs, values)
+}
+
+/// `values` as Murrine takes them: 32-bit words in `fields`' order, with no gaps.
+pub fn words_of(fields: &[glassdeck_package::InputField], values: &Values) -> Result<Vec<u32>> {
     let mut words = Vec::new();
-    for field in &canvas.inputs {
+    for field in fields {
         let start = words.len();
         match values.get(&field.name).with_context(|| format!("no value for {}", field.name))? {
             InputValue::Float(values) | InputValue::Array(values) => words.extend(values.iter().map(|value| value.to_bits())),
@@ -257,23 +262,105 @@ impl GlCanvas {
                 gl.bind_texture(glow::TEXTURE_2D, Some(surface.textures[surface.shown]));
                 gl.uniform_1_i32(uniform(&surface.target.name), unit as i32);
             }
-            for (name, value) in inputs {
-                let location = uniform(&format!("{INPUTS_UNIFORM}.{name}"));
-                match value {
-                    InputValue::Float(v) => match v.as_slice() {
-                        [x] => gl.uniform_1_f32(location, *x),
-                        [x, y] => gl.uniform_2_f32(location, *x, *y),
-                        [x, y, z] => gl.uniform_3_f32(location, *x, *y, *z),
-                        [x, y, z, w] => gl.uniform_4_f32(location, *x, *y, *z, *w),
-                        _ => bail!("input {name} has {} components", v.len()),
-                    },
-                    InputValue::Uint(n) => gl.uniform_1_u32(location, *n),
-                    InputValue::Array(values) => gl.uniform_1_f32_slice(location, values),
-                }
-            }
+            set_inputs(gl, stage, inputs)?;
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
         }
         Ok(())
+    }
+}
+
+/// Sets each input's uniform.
+///
+/// # Safety
+/// The context is current, and `stage`'s program is in use.
+unsafe fn set_inputs(gl: &glow::Context, stage: &Stage, inputs: &Values) -> Result<()> {
+    for (name, value) in inputs {
+        let location = stage.uniforms.get(&format!("{INPUTS_UNIFORM}.{name}"));
+        // SAFETY: as the caller promised.
+        unsafe {
+            match value {
+                InputValue::Float(v) => match v.as_slice() {
+                    [x] => gl.uniform_1_f32(location, *x),
+                    [x, y] => gl.uniform_2_f32(location, *x, *y),
+                    [x, y, z] => gl.uniform_3_f32(location, *x, *y, *z),
+                    [x, y, z, w] => gl.uniform_4_f32(location, *x, *y, *z, *w),
+                    _ => bail!("input {name} has {} components", v.len()),
+                },
+                InputValue::Uint(n) => gl.uniform_1_u32(location, *n),
+                InputValue::Array(values) => gl.uniform_1_f32_slice(location, values),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A press as a shader effect's `Press` is given it: in panel pixels, as `glassdeck_slang::effect` names them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PressValues {
+    pub key_index: u32,
+    pub key_center: [f32; 2],
+    pub key_size: [f32; 2],
+    pub age: f32,
+    /// Negative while the key is held
+    pub released: f32,
+}
+
+/// A shader effect, drawn with GL once for each press, as the app's preview draws it.
+pub struct GlEffect {
+    stage: Stage,
+}
+
+impl GlEffect {
+    pub fn new(gl: &glow::Context, fragment: &str) -> Result<Self> {
+        Ok(Self { stage: Stage::new(gl, fragment)? })
+    }
+
+    /// Draws `press` over what's in `framebuffer`, a layer `size` big, only inside `area` (x, y, width
+    /// and height in its pixels, rows from the top, as the picture is read back).
+    ///
+    /// # Safety
+    /// The context is current, and `framebuffer` is live and `size`.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn draw_press(
+        &self,
+        gl: &glow::Context,
+        framebuffer: glow::Framebuffer,
+        size: (u32, u32),
+        area: [i32; 4],
+        press: &PressValues,
+        clock: Clock,
+        inputs: &Values,
+    ) -> Result<()> {
+        let stage = &self.stage;
+        let uniform = |name: &str| stage.uniforms.get(name);
+        // SAFETY: as the caller promised.
+        unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
+            gl.viewport(0, 0, size.0 as i32, size.1 as i32);
+            gl.enable(glow::SCISSOR_TEST);
+            gl.scissor(area[0], area[1], area[2], area[3]);
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+            stage.shader.bind(gl);
+            gl.uniform_1_f32(uniform("frame.time"), clock.seconds);
+            gl.uniform_1_f32(uniform("frame.delta"), clock.delta);
+            gl.uniform_1_u32(uniform("frame.index"), clock.index);
+            gl.uniform_2_f32(uniform("frame.resolution"), size.0 as f32, size.1 as f32);
+            gl.uniform_2_f32(uniform("frame.panel"), PANEL.0, PANEL.1);
+            gl.uniform_1_u32(uniform("gd_press.keyIndex"), press.key_index);
+            gl.uniform_2_f32(uniform("gd_press.keyCenter"), press.key_center[0], press.key_center[1]);
+            gl.uniform_2_f32(uniform("gd_press.keySize"), press.key_size[0], press.key_size[1]);
+            gl.uniform_1_f32(uniform("gd_press.age"), press.age);
+            gl.uniform_1_f32(uniform("gd_press.released"), press.released);
+            let drawn = set_inputs(gl, stage, inputs).map(|()| gl.draw_arrays(glow::TRIANGLES, 0, 3));
+            gl.disable(glow::BLEND);
+            gl.disable(glow::SCISSOR_TEST);
+            drawn
+        }
+    }
+
+    pub fn delete(&self, gl: &glow::Context) {
+        self.stage.shader.delete(gl);
     }
 }
 

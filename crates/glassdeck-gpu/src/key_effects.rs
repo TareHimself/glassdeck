@@ -15,6 +15,7 @@ use glassdeck_luau::{PackageResources, Print};
 use glassdeck_package::{Board, EffectArea};
 use glassdeck_widget::{Area, Color, Drawn, EffectScript, Paint, PressView, Shape, load_font};
 
+use crate::program::PressValues;
 use crate::widgets::rect::Rect;
 use crate::widgets::screen::Screen;
 
@@ -255,6 +256,27 @@ pub fn press_view(press: &Press, at: Rect, key_area: Area, now: Instant) -> Pres
     PressView { key: press.key, key_area, area, age: now.saturating_duration_since(press.since).as_secs_f32(), released }
 }
 
+/// `press` at `now` as a shader effect's `Press` has it: in panel pixels, `released` negative while held.
+pub fn press_values(press: &Press, now: Instant) -> PressValues {
+    let [x, y, w, h] = press.at.map(f32::from);
+    let released = match press.stage {
+        Stage::Held => -1.0,
+        Stage::Released { at } => now.saturating_duration_since(at).as_secs_f32(),
+    };
+    PressValues {
+        key_index: u32::from(press.key),
+        key_center: [x + w / 2.0, y + h / 2.0],
+        key_size: [w, h],
+        age: now.saturating_duration_since(press.since).as_secs_f32(),
+        released,
+    }
+}
+
+/// How long a shader effect's press lasts: until `linger` after release. A shader can't end one sooner.
+pub fn shader_lifetime(linger: f32) -> Lifetime {
+    Lifetime { at_least: Duration::ZERO, linger: Duration::from_secs_f32(linger) }
+}
+
 /// What a press draws in a frame.
 pub struct PressLook {
     /// Where on the layer
@@ -335,6 +357,17 @@ fn with_alpha(color: Color, alpha: f32) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shader_gets_its_press_in_panel_pixels_and_released_only_once_up() {
+        let since = Instant::now();
+        let held = Press { key: 52, at: [100, 500, 105, 105], since, stage: Stage::Held };
+        let values = press_values(&held, since + Duration::from_millis(250));
+        assert_eq!((values.key_index, values.key_center, values.key_size), (52, [152.5, 552.5], [105.0, 105.0]));
+        assert!((values.age - 0.25).abs() < 1e-6 && values.released < 0.0);
+        let up = Press { stage: Stage::Released { at: since + Duration::from_millis(100) }, ..held };
+        assert!((press_values(&up, since + Duration::from_millis(250)).released - 0.15).abs() < 1e-6);
+    }
 
     #[test]
     fn walks_the_whole_press_table() {

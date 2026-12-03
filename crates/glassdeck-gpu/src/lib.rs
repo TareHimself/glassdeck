@@ -9,6 +9,8 @@ pub mod live;
 #[cfg(target_os = "linux")]
 pub mod murrine_canvas;
 #[cfg(target_os = "linux")]
+pub mod murrine_effect;
+#[cfg(target_os = "linux")]
 mod murrine_image;
 pub mod gpu_shape;
 pub mod image;

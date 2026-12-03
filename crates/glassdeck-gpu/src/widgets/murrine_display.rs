@@ -18,8 +18,8 @@ const FIRST_ATOM: u8 = 1;
 /// Longer than any redraw takes, even behind a canvas's
 const JOB_WAIT: Duration = Duration::from_secs(1);
 
-struct Buffer {
-    target: Target,
+pub(crate) struct Buffer {
+    pub(crate) target: Target,
     /// Keeps the target's memory
     _memory: Imported<'static>,
 }
@@ -83,7 +83,7 @@ impl MurrineDisplay {
     }
 }
 
-fn import(gpu: &'static Kbase, (dma_buf, layout): (BorrowedFd, BufferLayout), at: Rect) -> Result<Buffer> {
+pub(crate) fn import(gpu: &'static Kbase, (dma_buf, layout): (BorrowedFd, BufferLayout), at: Rect) -> Result<Buffer> {
     let BufferLayout { width, height, fourcc, stride, offset, modifier } = layout;
     let linear = modifier == u64::from(DrmModifier::Linear);
     ensure!(fourcc == DrmFourcc::Argb8888 as u32 && linear, "we can only draw into linear ARGB8888 buffers, not {layout:?}");

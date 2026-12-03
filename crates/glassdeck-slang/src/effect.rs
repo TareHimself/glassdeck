@@ -80,6 +80,8 @@ impl EffectShape {
     }
 
     /// The GL glue around the effect, importing `module`. `local` is in panel pixels, from the key's centre.
+    /// `Press` is filled field by field: a whole uniform struct copied by value comes out of Slang as a
+    /// brace initializer, which GLSL ES doesn't have.
     pub fn glue(&self, module: &str, scripted: bool) -> String {
         let (loader, passed) = gl_inputs(self.inputs.as_ref(), scripted);
         let mut out = format!("import glassdeck;\nimport {module};\n\n{loader}struct GdPress {{\n{PRESS_FIELDS}}};\n\nuniform GdPress {PRESS_UNIFORM};\n\n");
@@ -87,30 +89,21 @@ impl EffectShape {
             out,
             "[shader(\"fragment\")]
 float4 {FRAGMENT_ENTRY}(float4 at : SV_Position) : SV_Target {{
-    Press press = gd_press_of({PRESS_UNIFORM});
+    Press press;
+    press.key.index = {PRESS_UNIFORM}.keyIndex;
+    press.key.center = {PRESS_UNIFORM}.keyCenter;
+    press.key.size = {PRESS_UNIFORM}.keySize;
+    press.age = {PRESS_UNIFORM}.age;
+    press.released = {PRESS_UNIFORM}.released;
     float2 position = at.xy / frame.resolution * frame.panel;
     return float4({}(press, position - press.key.center{passed}));
 }}
 ",
             self.function
         );
-        out.push_str(PRESS_OF);
         out
     }
 }
-
-/// Builds the API's `Press` from the words the keyboard sets. Murrine's glue fills the same struct.
-pub(crate) const PRESS_OF: &str = "
-Press gd_press_of(GdPress from) {
-    Press press;
-    press.key.index = from.keyIndex;
-    press.key.center = from.keyCenter;
-    press.key.size = from.keySize;
-    press.age = from.age;
-    press.released = from.released;
-    return press;
-}
-";
 
 /// `(Press, float2)`, or `(Press, float2, Inputs)` when the shader has inputs; returns a colour.
 fn check_entry(name: &str, returns: &str, params: &[Field], inputs: Option<&Inputs>) -> Result<()> {

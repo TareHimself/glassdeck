@@ -126,6 +126,19 @@ impl Offscreen {
 }
 
 impl Offscreen {
+    /// Clears `part` of the frame to transparent.
+    pub fn clear(&self, part: crate::widgets::rect::Rect) {
+        // SAFETY: the context is current and the framebuffer is live.
+        unsafe {
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.framebuffer));
+            self.gl.enable(glow::SCISSOR_TEST);
+            self.gl.scissor(part.x as i32, part.y as i32, part.w as i32, part.h as i32);
+            self.gl.clear_color(0.0, 0.0, 0.0, 0.0);
+            self.gl.clear(glow::COLOR_BUFFER_BIT);
+            self.gl.disable(glow::SCISSOR_TEST);
+        }
+    }
+
     /// `part` of the last frame as premultiplied RGBA, its top row first.
     pub fn read_rgba(&self, part: crate::widgets::rect::Rect) -> Vec<u8> {
         let mut rgba = vec![0u8; part.pixels() as usize * 4];

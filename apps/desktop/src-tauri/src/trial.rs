@@ -94,8 +94,13 @@ fn list_file(root: &Path) -> PathBuf {
 }
 
 /// Videos and pictures have no scripts or shaders, so there's nothing to try. They're also large to pack.
+/// A shader effect isn't tried yet: the first API with them is the one it'd be tried against.
 fn can_be_tried(folder: &Path, kind: PackageType) -> bool {
-    matches!(kind, PackageType::Widget | PackageType::Effect) || backgrounds::kind_of(folder) == Some(BackgroundKind::Canvas)
+    match kind {
+        PackageType::Widget => true,
+        PackageType::Effect => crate::effects::program_of(folder) == Some(glassdeck_package::EffectProgram::Script),
+        PackageType::Background => backgrounds::kind_of(folder) == Some(BackgroundKind::Canvas),
+    }
 }
 
 fn read_unpromised(folder: &Path) -> Result<Option<Unpromised>> {

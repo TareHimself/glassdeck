@@ -1198,7 +1198,7 @@ fn main() {
             bindings.mount_events(app);
             tray::install(app.handle())?;
             app.manage(Preview::start(app.handle().clone()));
-            app.manage(EffectPreview::start(app.handle().clone()));
+            app.manage(EffectPreview::start(app.handle().clone(), native_libraries().ok()));
             app.manage(Conversions::default());
             app.manage(LayoutPreview::start(app.handle().clone()));
             app.manage(CanvasPreview::start(app.handle().clone(), native_libraries().ok()));

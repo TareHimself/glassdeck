@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use anyhow::{Result, anyhow, bail};
 use glassdeck_luau::Print;
 use glassdeck_luau::messages::Sent;
-use glassdeck_package::{Canvas, CanvasFiles};
+use glassdeck_package::{Canvas, CanvasFiles, EffectShaderFiles};
 
 use crate::script::{CanvasScript, InputValue};
 
@@ -59,11 +59,21 @@ fn in_script(error: anyhow::Error) -> anyhow::Error {
 impl CanvasState {
     /// `print`: where `keyboard.luau`'s `print` goes, instead of the process's own output.
     pub fn new(files: &CanvasFiles, print: Option<Print>) -> Result<Self> {
-        let canvas = files.canvas.clone();
-        let feedback = canvas.targets.iter().any(|target| target.feedback);
+        let feedback = files.canvas.targets.iter().any(|target| target.feedback);
         let animated = feedback || files.passes.iter().chain([&files.fragment]).any(|essl| may_read_clock(essl));
-        let script = match &files.script {
-            Some(source) => Some(CanvasScript::load(source, files.messages.as_deref(), &canvas.inputs, print).map_err(in_script)?),
+        Self::with(files.canvas.clone(), animated, files.script.as_deref(), files.messages.as_deref(), print)
+    }
+
+    /// A shader effect's script and inputs, which it writes as a canvas's script does. It draws a
+    /// frame whenever a press is live, so it always counts as animated.
+    pub fn for_effect(files: &EffectShaderFiles, print: Option<Print>) -> Result<Self> {
+        let canvas = Canvas { scale: crate::key_effects::EFFECT_SCALE, frame_rate: 60, inputs: files.inputs.clone(), targets: Vec::new(), passes: Vec::new() };
+        Self::with(canvas, true, files.script.as_deref(), files.messages.as_deref(), print)
+    }
+
+    fn with(canvas: Canvas, animated: bool, script: Option<&str>, messages: Option<&str>, print: Option<Print>) -> Result<Self> {
+        let script = match script {
+            Some(source) => Some(CanvasScript::load(source, messages, &canvas.inputs, print).map_err(in_script)?),
             None => None,
         };
         Ok(Self { canvas, animated, script, values: BTreeMap::new(), last: None, index: 0, begun: false })

@@ -56,7 +56,7 @@ impl<'a> Texture<'a> {
     }
 }
 
-fn area_of(image: &Image, Rect { x, y, w, h }: Rect) -> Result<Area> {
+pub(crate) fn area_of(image: &Image, Rect { x, y, w, h }: Rect) -> Result<Area> {
     ensure!(w > 0 && h > 0, "there's nothing in a {w}x{h} area");
     Area::new(image, [x, y], [x + w - 1, y + h - 1])
 }

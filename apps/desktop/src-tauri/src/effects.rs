@@ -106,6 +106,12 @@ script.on.draw_press(function(ui: Ui, press: Press)
 end)
 ";
 
+/// What draws the effect in `folder`, if its manifest can be read as an effect's.
+pub fn program_of(folder: &Path) -> Option<EffectProgram> {
+    let (deck, _) = DeckManifest::read(folder).ok()?;
+    deck.manifest().ok()?.effect().map(|details| details.program)
+}
+
 pub fn effect_folder(root: &Path, id: &str) -> Result<PathBuf, LibraryError> {
     typed_folder(root, id, PackageType::Effect)
 }

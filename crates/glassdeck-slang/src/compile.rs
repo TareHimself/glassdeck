@@ -100,7 +100,7 @@ impl ShaderCompiler for ArmEffectCompiler<'_> {
     type Source = EffectSource;
     type Code = EffectArmCode;
     const NAME: &'static str = "arm-effect";
-    const CODE_VERSION: u32 = 1;
+    const CODE_VERSION: u32 = 2;
 
     fn compile(&self, source: &EffectSource) -> Result<EffectArmCode> {
         compile_effect_arm(self.slang, source, EFFECT_SOURCE)
@@ -228,20 +228,22 @@ impl Compilers {
 /// Makes the keyboard's `.board` from a `.deck`. `compilers` are only loaded for a canvas or a shader
 /// effect, which are compiled for both drivers.
 pub fn build_board(deck: &Deck, out: &Path, compilers: impl FnOnce() -> Result<Compilers>) -> Result<Board> {
-    deck.write_board(out, |compile| {
-        let compilers = compilers()?;
-        Ok(match compile {
-            Compile::Canvas(source) => {
-                let arm = compilers.arm(source).context("compiling the canvas for ARM's driver")?;
-                let murrine = compilers.murrine(source).context("compiling the canvas for Murrine")?;
-                Compiled::Canvas(CanvasCode { arm, murrine })
-            }
-            Compile::Effect(source) => {
-                let arm = compilers.effect_arm(source).context("compiling the effect for GL")?;
-                let murrine = compilers.effect_murrine(source).context("compiling the effect for Murrine")?;
-                Compiled::Effect(EffectCode { arm, murrine })
-            }
-        })
+    deck.write_board(out, |compile| compile_code(&compilers()?, compile))
+}
+
+/// A canvas's or shader effect's code for both drivers, for `Deck::write_board`.
+pub fn compile_code(compilers: &Compilers, compile: Compile) -> Result<Compiled> {
+    Ok(match compile {
+        Compile::Canvas(source) => {
+            let arm = compilers.arm(source).context("compiling the canvas for ARM's driver")?;
+            let murrine = compilers.murrine(source).context("compiling the canvas for Murrine")?;
+            Compiled::Canvas(CanvasCode { arm, murrine })
+        }
+        Compile::Effect(source) => {
+            let arm = compilers.effect_arm(source).context("compiling the effect for GL")?;
+            let murrine = compilers.effect_murrine(source).context("compiling the effect for Murrine")?;
+            Compiled::Effect(EffectCode { arm, murrine })
+        }
     })
 }
 
