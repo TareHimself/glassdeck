@@ -261,7 +261,8 @@ pub fn show_theme() -> Result<()> {
 pub fn push_theme_file(file: &Path, library: &Path) -> Result<()> {
     let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let theme: Theme = serde_json::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
-    let ids = std::iter::once(&theme.background.package).chain(theme.widgets.iter().map(|w| &w.package));
+    let effect = theme.effect.as_ref().map(|effect| &effect.package);
+    let ids = std::iter::once(&theme.background.package).chain(theme.widgets.iter().map(|w| &w.package)).chain(effect);
     let mut boards = Boards::new()?;
     for id in ids {
         let id = QualifiedId::parse(id)?;
