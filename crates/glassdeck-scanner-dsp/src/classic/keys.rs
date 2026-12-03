@@ -229,3 +229,162 @@ impl Reversal {
         down
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ANSI: u8 = 1;
+    const TOP: usize = 0;
+
+    fn fixed(actuation: u32, hysteresis: u32) -> u32 {
+        1 << 30 | hysteresis << 12 | actuation
+    }
+
+    fn rapid(actuation: u32, sensitivity: u32) -> u32 {
+        2 << 30 | sensitivity << 12 | actuation
+    }
+
+    struct Row {
+        settings: Settings,
+        keys: Keys,
+        row: usize,
+        held_before: usize,
+    }
+
+    impl Row {
+        fn new(row: usize, words: &[u32], has_table: bool) -> Self {
+            let (mut settings, mut keys) = (Settings::default(), Keys::default());
+            for (col, &word) in words.iter().enumerate() {
+                keys.load(&mut settings, ANSI, row, col, has_table, word);
+            }
+            Self {
+                settings,
+                keys,
+                row,
+                held_before: 0,
+            }
+        }
+
+        /// Steps `scans` times with the same travel, and returns key `col`'s state after each.
+        fn run(&mut self, col: usize, travel: &[i32], scans: usize) -> Vec<bool> {
+            (0..scans)
+                .map(|_| {
+                    self.keys
+                        .step(&self.settings, self.row, self.held_before, travel);
+                    self.keys.down[col]
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_fixed_key_presses_on_its_third_scan_past_actuation() {
+        let mut row = Row::new(TOP, &[fixed(650, 216)], true);
+        assert_eq!(row.run(0, &[700], 3), [false, false, true]);
+    }
+
+    #[test]
+    fn a_dip_below_actuation_restarts_the_count() {
+        let mut row = Row::new(TOP, &[fixed(650, 216)], true);
+        row.run(0, &[700], 2);
+        assert_eq!(row.run(0, &[600], 1), [false]);
+        assert_eq!(row.run(0, &[700], 3), [false, false, true]);
+    }
+
+    #[test]
+    fn a_fixed_key_stays_down_until_it_rises_past_actuation_minus_hysteresis() {
+        let mut row = Row::new(TOP, &[fixed(650, 216)], true);
+        row.run(0, &[700], 3);
+        assert!(row.run(0, &[440], 20).iter().all(|&down| down));
+        assert_eq!(row.run(0, &[430], 3), [true, true, false]);
+    }
+
+    #[test]
+    fn with_more_than_three_keys_held_a_change_needs_seventeen_scans() {
+        let mut row = Row::new(TOP, &[fixed(650, 216)], true);
+        row.held_before = 4;
+        let downs = row.run(0, &[700], 17);
+        assert_eq!(downs.iter().position(|&d| d), Some(16));
+    }
+
+    #[test]
+    fn four_busy_keys_on_a_row_raise_the_next_press_to_800() {
+        let words = [fixed(650, 216); 5];
+        let mut row = Row::new(TOP, &words, true);
+        row.run(0, &[1200, 1200, 1200, 1200, 0], 3);
+        row.held_before = 4;
+        assert!(!row.run(4, &[1200, 1200, 1200, 1200, 790], 20)[19]);
+        assert!(row.run(4, &[1200, 1200, 1200, 1200, 810], 20)[19]);
+    }
+
+    #[test]
+    fn two_busy_keys_on_the_space_row_raise_the_next_press_to_1000() {
+        let space = 5;
+        let mut row = Row::new(space, &[0; 3], false);
+        row.run(0, &[1200, 1200, 0], 3);
+        assert!(!row.run(2, &[1200, 1200, 990], 20)[19]);
+        assert!(row.run(2, &[1200, 1200, 1010], 20)[19]);
+    }
+
+    #[test]
+    fn a_key_without_a_table_uses_650_and_216_unscaled() {
+        let row = Row::new(5, &[0], false);
+        assert_eq!(row.settings.actuation[0], DEFAULT_ACTUATION);
+        assert_eq!(row.settings.hysteresis[0], DEFAULT_HYSTERESIS);
+    }
+
+    #[test]
+    fn a_tabled_key_is_scaled_once_by_its_row_gain() {
+        let top = Row::new(TOP, &[fixed(650, 216)], true);
+        assert_eq!(top.settings.actuation[0], 650);
+        let space = Row::new(5, &[fixed(650, 216); 2], true);
+        assert_eq!(space.settings.actuation[1], 594);
+        assert_eq!(space.settings.hysteresis[1], 197);
+        // Column 0 of the space row is a wide off-center key, with a further 224/256.
+        assert_eq!(space.settings.actuation[0], 517);
+        assert_eq!(space.settings.hysteresis[0], 172);
+    }
+
+    #[test]
+    fn a_rapid_key_presses_at_once_from_rest() {
+        let mut row = Row::new(TOP, &[rapid(650, 100)], true);
+        assert_eq!(row.run(0, &[600], 1), [false]);
+        assert_eq!(row.run(0, &[700], 1), [true]);
+    }
+
+    #[test]
+    fn a_rapid_key_releases_after_rising_by_its_sensitivity_for_five_scans() {
+        let mut row = Row::new(TOP, &[rapid(650, 100)], true);
+        row.run(0, &[700], 1);
+        row.run(0, &[800], 1);
+        assert!(row.run(0, &[710], 10).iter().all(|&down| down));
+        assert_eq!(row.run(0, &[690], 5), [true, true, true, true, false]);
+    }
+
+    #[test]
+    fn a_released_rapid_key_presses_again_after_falling_by_its_sensitivity() {
+        let mut row = Row::new(TOP, &[rapid(650, 100)], true);
+        row.run(0, &[700], 1);
+        row.run(0, &[800], 1);
+        row.run(0, &[690], 5);
+        assert!(!row.run(0, &[780], 10).iter().any(|&down| down));
+        assert_eq!(row.run(0, &[800], 5), [false, false, false, false, true]);
+    }
+
+    #[test]
+    fn a_rapid_key_deeper_than_820_stays_down_whatever_it_reverses_by() {
+        let mut row = Row::new(TOP, &[rapid(650, 100)], true);
+        row.run(0, &[1150], 1);
+        assert!(row.run(0, &[830], 10).iter().all(|&down| down));
+    }
+
+    #[test]
+    fn a_rapid_key_that_rises_to_its_reset_point_releases_and_rearms() {
+        let mut row = Row::new(TOP, &[rapid(650, 100)], true);
+        row.run(0, &[700], 1);
+        assert!(!row.run(0, &[500], 5)[4]);
+        row.run(0, &[500], 1);
+        assert_eq!(row.run(0, &[660], 1), [true]);
+    }
+}

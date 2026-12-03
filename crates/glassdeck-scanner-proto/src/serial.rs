@@ -302,13 +302,13 @@ mod tests {
     use crate::hdlc::{SERIAL_MAX_PAYLOAD, encode, max_encoded_len};
     use crate::testing::{Vectors, hex, unhex};
 
-    const VECTORS: Vectors = Vectors(include_str!("../../../firmware/vectors/serial_link.txt"));
+    const VECTORS: Vectors = Vectors(include_str!("../vectors/serial_link.txt"));
 
     fn vector(name: &str) -> &'static str {
         VECTORS.get(name)
     }
 
-    /// The values `firmware/vectors/serial_link.c` gives the firmware's runtime.
+    /// The runtime values the `serial_link.txt` messages were made from.
     fn key_state() -> KeyState {
         KeyState {
             seq: 0x1234_7D7E,

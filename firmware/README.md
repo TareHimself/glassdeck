@@ -12,9 +12,20 @@ The firmware for the keyboard's RP2040, the chip that reads the 160 Hall-effect 
 | `src/recovery.rs` | Three crashes in a row reboot into the USB boot ROM |
 | `memory.x` | Keeps the image below the calibration partition at `0xF00000` |
 | `littlefs/` | littlefs v2.9.3, the stock version (vendored) |
-| `vectors/` | C programs that record what the stock firmware does, for the tests |
 
 The logic lives in `crates/glassdeck-scanner-dsp`, and the wire formats in `crates/glassdeck-scanner-proto`.
+
+## Tests
+
+```sh
+cargo test -p glassdeck-scanner-dsp -p glassdeck-scanner-proto
+```
+
+`crates/glassdeck-scanner-proto/vectors/` holds the stock byte formats (serial link, USB commands and descriptors, keymaps), which the keyboard's software and Keyglass's tools rely on. `crates/glassdeck-scanner-dsp/snapshots/` holds a hash of every scan's outputs and state for generated typing. They began as Keyglass's C output. After a deliberate behaviour change, re-record them and commit them with the change:
+
+```sh
+UPDATE_SNAPSHOTS=1 cargo test -p glassdeck-scanner-dsp
+```
 
 ## Build
 

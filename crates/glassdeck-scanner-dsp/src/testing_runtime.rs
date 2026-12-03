@@ -1,20 +1,20 @@
-//! Replays `firmware/vectors/runtime.c`: the firmware's main loop around the scanner runtime, on
-//! a generated board, compared with the C scan by scan.
-#![allow(clippy::explicit_counter_loop, reason = "the clock steps like the C loop's")]
+//! Snapshot tests of the firmware's main loop around the scanner runtime, on a generated board,
+//! compared scan by scan with `snapshots/runtime.txt`.
+#![allow(
+    clippy::explicit_counter_loop,
+    reason = "the clock steps once per loop pass"
+)]
 
 use crate::calibration::Calibration;
 use crate::layout::{KEY_SENSORS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
 use crate::refine::MODEL_LEN;
 use crate::scanner::{ClassicSetup, HidScheduler, HidSink, MAX_KEYS, Runtime};
-use crate::testing::{Hash, Rng, assert_scans_in};
+use crate::testing::{Hash, Rng, Snapshot, assert_scans_in, snapshot};
 
-const VECTORS: &str = include_str!("../../../firmware/vectors/runtime.txt");
+const SNAPSHOT: Snapshot = snapshot!("runtime.txt");
 
 fn input(name: &str) -> Vec<u8> {
-    let hex = VECTORS
-        .lines()
-        .find_map(|l| l.strip_prefix(&format!("runtime.{name} ")))
-        .unwrap();
+    let hex = SNAPSHOT.get(&format!("runtime.{name}"));
     (0..hex.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
@@ -311,7 +311,7 @@ fn runtime_case(
 }
 
 #[test]
-fn the_runtime_matches_the_firmware_every_scan() {
+fn the_runtime_matches_its_snapshot_every_scan() {
     for (name, seed, layout, id0, id1, refined, detach) in [
         ("runtime.ansi_classic", 30, 1, 2700, 2200, false, false),
         ("runtime.iso_refined", 31, 2, 1900, 1400, true, false),
@@ -327,6 +327,6 @@ fn the_runtime_matches_the_firmware_every_scan() {
             "{name}: never attached"
         );
         assert!(typing > 500, "{name}: too little typing ({typing})");
-        assert_scans_in(VECTORS, name, &hashes);
+        assert_scans_in(&SNAPSHOT, name, &hashes);
     }
 }

@@ -1,5 +1,6 @@
-//! The generator and hash of `firmware/vectors/dsp.c`, step for step, and the tests that replay
-//! its cases against the vectors it printed.
+//! Snapshot tests of the signal processing: generated key travel goes in, and every scan's
+//! outputs and state are hashed and compared with `snapshots/`. The snapshots began as Keyglass's
+//! C output; after a deliberate behaviour change, re-record them with `UPDATE_SNAPSHOTS=1`.
 
 use crate::classic::{self, Keys, Neighbors, Settings, Thresholds};
 use crate::depth::DepthRow;
@@ -8,7 +9,7 @@ use crate::rapid::{KeyMotion, RapidInput, RapidState, neighbor_delta, update_row
 use crate::refine::{MODEL_LEN, Model, RefineRow};
 use crate::{MAX_ROW_KEYS, MAX_ROW_SENSORS, condition_row_q4};
 
-const VECTORS: &str = include_str!("../../../firmware/vectors/dsp.txt");
+const SNAPSHOT: Snapshot = snapshot!("dsp.txt");
 
 pub(crate) struct Rng(pub(crate) u32);
 
@@ -88,20 +89,86 @@ fn random_word(rng: &mut Rng) -> u32 {
     (kind << 30) | (release << 12) | actuation
 }
 
-/// Compares scan by scan, so a mismatch names the first scan that differs.
-pub(crate) fn assert_scans_in(vectors: &str, name: &str, got: &[String]) {
-    let want: Vec<&str> = vectors
-        .lines()
-        .filter_map(|l| l.strip_prefix(name)?.strip_prefix(' '))
-        .collect();
+/// Lines of `name value` in `snapshots/`: one line per scan for a case, or one fixed input.
+pub(crate) struct Snapshot {
+    pub(crate) path: &'static str,
+    pub(crate) text: &'static str,
+}
+
+macro_rules! snapshot {
+    ($file:literal) => {
+        crate::testing::Snapshot {
+            path: concat!(env!("CARGO_MANIFEST_DIR"), "/snapshots/", $file),
+            text: include_str!(concat!("../snapshots/", $file)),
+        }
+    };
+}
+pub(crate) use snapshot;
+
+impl Snapshot {
+    pub(crate) fn get(&self, name: &str) -> &'static str {
+        self.all(name)
+            .next()
+            .unwrap_or_else(|| panic!("no snapshot line {name}"))
+    }
+
+    fn all<'a>(&self, name: &'a str) -> impl Iterator<Item = &'static str> + 'a {
+        self.text
+            .lines()
+            .filter_map(move |l| l.strip_prefix(name)?.strip_prefix(' '))
+    }
+
+    /// Replaces `name`'s lines on disk, where they were, or at the end for a new case.
+    fn record(&self, name: &str, got: &[String]) {
+        static FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _held = FILES.lock().unwrap();
+        let old = std::fs::read_to_string(self.path).unwrap();
+        let mut out = String::new();
+        let mut written = false;
+        let write_case = |out: &mut String| {
+            for hash in got {
+                out.push_str(&format!("{name} {hash}\n"));
+            }
+        };
+        for line in old.lines() {
+            if line
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with(' '))
+            {
+                if !written {
+                    write_case(&mut out);
+                    written = true;
+                }
+            } else {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        if !written {
+            write_case(&mut out);
+        }
+        std::fs::write(self.path, out).unwrap();
+    }
+}
+
+/// Compares scan by scan, so a mismatch names the first scan that differs. With
+/// `UPDATE_SNAPSHOTS` set, records `got` instead.
+pub(crate) fn assert_scans_in(snapshot: &Snapshot, name: &str, got: &[String]) {
+    if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+        snapshot.record(name, got);
+        return;
+    }
+    let want: Vec<&str> = snapshot.all(name).collect();
     assert_eq!(got.len(), want.len(), "{name}: scan count");
     if let Some(scan) = got.iter().zip(&want).position(|(g, w)| g != w) {
-        panic!("{name}: first differs at scan {scan}");
+        panic!(
+            "{name}: first differs at scan {scan} (re-record with UPDATE_SNAPSHOTS=1 if intended)"
+        );
     }
 }
 
 fn assert_scans(name: &str, got: &[String]) {
-    assert_scans_in(VECTORS, name, got);
+    assert_scans_in(&SNAPSHOT, name, got);
 }
 
 /// Returns the scan hashes and how many key-down scans there were.
@@ -282,7 +349,7 @@ fn rapid_case(seed: u32, n: usize) -> (Vec<String>, usize) {
 }
 
 #[test]
-fn classic_tracker_matches_the_firmware_every_scan() {
+fn classic_tracker_matches_its_snapshot_every_scan() {
     for (name, seed, layout, row, width, has_table) in [
         ("classic.ansi_top", 1, 1, 0, 17, true),
         ("classic.iso_row3", 2, 2, 3, 16, true),
@@ -300,7 +367,7 @@ fn classic_tracker_matches_the_firmware_every_scan() {
 }
 
 #[test]
-fn rapid_trigger_and_guards_match_the_firmware_every_scan() {
+fn rapid_trigger_and_guards_match_their_snapshot_every_scan() {
     for (name, seed, n) in [("rapid.full_row", 6, 16), ("rapid.short_row", 7, 5)] {
         let (hashes, downs) = rapid_case(seed, n);
         assert!(downs > 100, "{name}: too few presses ({downs})");
@@ -309,7 +376,7 @@ fn rapid_trigger_and_guards_match_the_firmware_every_scan() {
 }
 
 #[test]
-fn row_conditioning_matches_the_firmware() {
+fn row_conditioning_matches_its_snapshot() {
     let mut rng = Rng(8);
     let mut got = Vec::new();
     for _ in 0..400 {
@@ -441,7 +508,7 @@ fn refined_case(seed: u32, width: usize) -> (Vec<String>, usize, usize) {
 }
 
 #[test]
-fn depth_and_refinement_match_the_firmware_every_scan() {
+fn depth_and_refinement_match_their_snapshot_every_scan() {
     for (name, seed, width) in [
         ("refined.full_row", 9, 17),
         ("refined.iso_row", 10, 16),

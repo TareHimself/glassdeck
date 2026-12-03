@@ -13,7 +13,7 @@ pub mod usb_descriptors;
 
 #[cfg(test)]
 mod testing {
-    /// Lines of `name value` printed by a program in `firmware/vectors/`.
+    /// Lines of `name value` in `vectors/`, the byte formats the stock firmware and its tools speak.
     pub(crate) struct Vectors(pub(crate) &'static str);
 
     impl Vectors {

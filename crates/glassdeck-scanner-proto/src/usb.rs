@@ -629,10 +629,10 @@ mod tests {
     use super::*;
     use crate::testing::{Vectors, hex, unhex};
 
-    const VECTORS: Vectors = Vectors(include_str!("../../../firmware/vectors/usb_commands.txt"));
+    const VECTORS: Vectors = Vectors(include_str!("../vectors/usb_commands.txt"));
     type FirmwareReceiver = Receiver<FIRMWARE_PACKET, FIRMWARE_MAX_REQUEST>;
 
-    /// Answers as the C firmware does in `firmware/vectors/usb_commands.c`: runtime state
+    /// The scanner `usb_commands.txt` was recorded against: runtime state
     /// (2, 1, 3), no keymap stored, refinement installed but never activated.
     #[derive(Default)]
     struct VectorScanner {

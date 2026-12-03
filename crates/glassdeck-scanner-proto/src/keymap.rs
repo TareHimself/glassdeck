@@ -536,7 +536,7 @@ mod tests {
     use super::*;
     use crate::testing::{Vectors, hex, unhex};
 
-    const VECTORS: Vectors = Vectors(include_str!("../../../firmware/vectors/keymap.txt"));
+    const VECTORS: Vectors = Vectors(include_str!("../vectors/keymap.txt"));
 
     /// The firmware's view of a section: `layers:keys:modes:macros:pool:kc_word:act_word`.
     fn view(section: Option<&Section<'_>>) -> String {

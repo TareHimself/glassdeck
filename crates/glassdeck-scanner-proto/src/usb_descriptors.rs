@@ -425,9 +425,7 @@ mod tests {
     use super::*;
     use crate::testing::{Vectors, hex};
 
-    const VECTORS: Vectors = Vectors(include_str!(
-        "../../../firmware/vectors/usb_descriptors.txt"
-    ));
+    const VECTORS: Vectors = Vectors(include_str!("../vectors/usb_descriptors.txt"));
 
     #[test]
     fn descriptors_match_the_stock_firmware() {

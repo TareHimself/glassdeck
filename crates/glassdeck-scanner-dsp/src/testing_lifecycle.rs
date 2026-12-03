@@ -1,28 +1,25 @@
-//! The generator of `firmware/vectors/lifecycle.c`, step for step, and the tests that replay its
-//! cases: keyframe detection, thermal drift, rest references and rest recovery.
+//! Snapshot tests of the lifecycle: keyframe detection, thermal drift, rest references and rest
+//! recovery.
 #![allow(
     clippy::explicit_counter_loop,
-    reason = "the clock steps like the C generator's"
+    reason = "the clock steps once per generated scan"
 )]
 
 use crate::keyframe::Detector;
 use crate::layout::{KEY_SENSORS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
 use crate::rest::{self, Guard, RECORD_LEN};
 use crate::rest_session::RestSession;
-use crate::testing::{Hash, Rng, assert_scans_in};
+use crate::testing::{Hash, Rng, Snapshot, assert_scans_in, snapshot};
 use crate::thermal::{KeyGrid, Thermal, ThermalKey};
 
-const VECTORS: &str = include_str!("../../../firmware/vectors/lifecycle.txt");
+const SNAPSHOT: Snapshot = snapshot!("lifecycle.txt");
 
 fn assert_scans(name: &str, got: &[String]) {
-    assert_scans_in(VECTORS, name, got);
+    assert_scans_in(&SNAPSHOT, name, got);
 }
 
-fn vector(name: &str) -> &'static str {
-    VECTORS
-        .lines()
-        .find_map(|l| l.strip_prefix(name)?.strip_prefix(' '))
-        .unwrap_or_else(|| panic!("no vector {name}"))
+fn snapshot_line(name: &str) -> &'static str {
+    SNAPSHOT.get(name)
 }
 
 fn adc(v: i32) -> u16 {
@@ -102,7 +99,7 @@ fn keyframe_case(seed: u32) -> (Vec<String>, usize) {
 }
 
 #[test]
-fn keyframe_detection_matches_the_firmware_every_scan() {
+fn keyframe_detection_matches_its_snapshot_every_scan() {
     for (name, seed) in [("keyframe.even", 20), ("keyframe.odd", 21)] {
         let (hashes, attached) = keyframe_case(seed);
         assert!(
@@ -279,7 +276,7 @@ fn thermal_case(seed: u32, layout: usize, modules: bool) -> (Vec<String>, u16) {
 }
 
 #[test]
-fn thermal_tracking_matches_the_firmware_every_scan() {
+fn thermal_tracking_matches_its_snapshot_every_scan() {
     let mut refreshes = 0;
     for (name, seed, layout, modules) in [
         ("thermal.ansi", 22, 1, false),
@@ -372,7 +369,7 @@ fn mix_guard(h: &mut Hash, g: &Guard) {
 }
 
 #[test]
-fn rest_acquisitions_are_judged_as_the_firmware_judges_them() {
+fn rest_acquisitions_match_their_snapshot() {
     let mut rng = Rng(25);
     let (mut got, mut held_guards, mut other_frames) = (Vec::new(), 0, 0);
     for _ in 0..400 {
@@ -410,11 +407,11 @@ fn unhex(text: &str) -> [u8; RECORD_LEN] {
 }
 
 #[test]
-fn rest_records_match_the_firmware() {
+fn rest_records_match_their_snapshot() {
     let mut rng = Rng(26);
     let reference: [i16; KEY_SENSORS] = core::array::from_fn(|_| (rng.pick(5000) - 500) as i16);
     let record = rest::encode(2, 1, &reference);
-    assert_eq!(record, unhex(vector("rest.record")));
+    assert_eq!(record, unhex(snapshot_line("rest.record")));
     assert_eq!(rest::decode(&record, 2, 1), Some(reference));
     for (name, layout, feel) in [
         ("record", 2, 1),
@@ -423,15 +420,15 @@ fn rest_records_match_the_firmware() {
     ] {
         assert_eq!(
             decode_hash(&record, layout, feel),
-            vector(&format!("rest.{name}.decode")),
+            snapshot_line(&format!("rest.{name}.decode")),
             "{name}"
         );
     }
     for name in ["corrupt", "byte_checksum"] {
-        let r = unhex(vector(&format!("rest.{name}")));
+        let r = unhex(snapshot_line(&format!("rest.{name}")));
         assert_eq!(
             decode_hash(&r, 2, 1),
-            vector(&format!("rest.{name}.decode")),
+            snapshot_line(&format!("rest.{name}.decode")),
             "{name}"
         );
     }
@@ -562,7 +559,7 @@ fn session_case(seed: u32) -> (Vec<String>, usize) {
 }
 
 #[test]
-fn rest_recovery_matches_the_firmware_every_scan() {
+fn rest_recovery_matches_its_snapshot_every_scan() {
     let mut saves = 0;
     for (name, seed) in [("session.a", 27), ("session.b", 28)] {
         let (hashes, saved) = session_case(seed);

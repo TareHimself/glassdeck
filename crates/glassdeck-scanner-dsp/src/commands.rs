@@ -205,8 +205,8 @@ mod tests {
         FIRMWARE_MAX_REQUEST, FIRMWARE_PACKET, Received, Receiver, response_packets,
     };
 
-    const VECTORS: &str = include_str!("../../../firmware/vectors/usb_commands.txt");
-    const KEYMAPS: &str = include_str!("../../../firmware/vectors/keymap.txt");
+    const VECTORS: &str = include_str!("../../glassdeck-scanner-proto/vectors/usb_commands.txt");
+    const KEYMAPS: &str = include_str!("../../glassdeck-scanner-proto/vectors/keymap.txt");
 
     fn vector<'a>(text: &'a str, name: &str) -> &'a str {
         text.lines()

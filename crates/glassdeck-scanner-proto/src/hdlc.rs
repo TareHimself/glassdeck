@@ -249,7 +249,7 @@ mod tests {
     use super::*;
     use crate::testing::{Vectors, hex, unhex};
 
-    const VECTORS: Vectors = Vectors(include_str!("../../../firmware/vectors/serial_link.txt"));
+    const VECTORS: Vectors = Vectors(include_str!("../vectors/serial_link.txt"));
 
     fn vector(name: &str) -> &'static str {
         VECTORS.get(name)
