@@ -36,7 +36,7 @@ use usb_device::class_prelude::UsbBusAllocator;
 static BOOT2: [u8; 256] = rp2040_boot2::BOOT_LOADER_W25Q080;
 
 const XOSC_HZ: u32 = 12_000_000;
-const VERSION: &[u8] = b"glassdeck-scanner 0.0.1\0";
+const VERSION: &[u8] = b"glassdeck-scanner 0.0.2\0";
 const BRIDGE_HEARTBEAT_MS: u32 = 1000;
 /// A bridge counts as connected for three heartbeats after its last good response.
 const BRIDGE_ACK_LIFETIME_US: u64 = 3 * BRIDGE_HEARTBEAT_MS as u64 * 1000;
