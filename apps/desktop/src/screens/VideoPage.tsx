@@ -7,6 +7,7 @@ import { Button } from "../components/Button";
 import { Dialog, DialogActions } from "../components/Dialog";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
+import { convertedPercent, type Converting } from "../conversions";
 import { describeLibraryError } from "../library";
 import { VideoCutter, type Chosen } from "./VideoCutter";
 import styles from "./VideoPage.module.css";
@@ -117,7 +118,7 @@ export function VideoPage({ id }: { id: string }) {
 
   const { background, record, video, conversion } = loaded;
   const length = video?.facts.length ?? 0;
-  const converting = conversion?.state === "converting" ? conversion.fraction ?? 0 : null;
+  const converting: Converting | null = conversion?.state === "converting" ? { fraction: conversion.fraction } : null;
 
   const togglePlay = () => {
     const element = player.current;
@@ -156,7 +157,7 @@ export function VideoPage({ id }: { id: string }) {
         actions={
           <>
             <Button onClick={() => void save()}>{staged ? "Save" : "Saved"}</Button>
-            <ApplyToKeyboard id={id} unsaved={!!staged} save={save} apply={applying} />
+            <ApplyToKeyboard id={id} unsaved={!!staged} save={save} apply={applying} converting={converting} />
           </>
         }
       />
@@ -183,13 +184,13 @@ export function VideoPage({ id }: { id: string }) {
               />
             )}
             {video && unplayable && preview && <img className={styles.video} alt="" src={`data:image/jpeg;base64,${preview}`} />}
-            {converting !== null && (
+            {converting && (
               <div className={styles.converting}>
                 <span className={styles.convertingTitle}>Converting</span>
                 <div className={styles.bar}>
-                  <div className={styles.barFill} style={{ width: `${converting * 100}%` }} />
+                  <div className={styles.barFill} style={{ width: `${(converting.fraction ?? 0) * 100}%` }} />
                 </div>
-                <span className={styles.percent}>{Math.round(converting * 100)}%</span>
+                {convertedPercent(converting) && <span className={styles.percent}>{convertedPercent(converting)}</span>}
               </div>
             )}
           </div>
@@ -220,7 +221,7 @@ export function VideoPage({ id }: { id: string }) {
           <section className={styles.card}>
             <div className={styles.cardHead}>
               <h2 className={styles.cardTitle}>Video</h2>
-              <Button className={styles.small} onClick={() => setReplacing(true)}>
+              <Button className={styles.small} disabled={converting !== null} onClick={() => setReplacing(true)}>
                 Replace file
               </Button>
             </div>

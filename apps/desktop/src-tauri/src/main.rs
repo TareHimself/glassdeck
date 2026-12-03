@@ -28,7 +28,7 @@ use backgrounds::{BackgroundSummary, CanvasCheck, CanvasSource, NewBackground};
 use canvas_preview::{CanvasPreview, CanvasUpdate};
 use copies::{LibraryCopies, LibraryCopy};
 use layout_preview::{LayoutPreview, LayoutUpdate, PlacedSource};
-use videos::{Conversions, VideoBackground, VideoCut, VideoFacts, VideoUpdate};
+use videos::{ConversionState, Conversions, VideoBackground, VideoCut, VideoFacts, VideoUpdate};
 use glassdeck_api::{PushedPackage, Status, Streams, Theme, ThemeApplied, ThemePush};
 use glassdeck_paths::DataFolder;
 use glassdeck_slang::compile::{Compilers, build_board};
@@ -297,7 +297,7 @@ struct Applied {
 /// then makes it the active theme.
 #[tauri::command]
 #[specta::specta]
-async fn apply_theme(app: AppHandle, glassdeckd: State<'_, Glassdeckd>, theme: Theme) -> Result<Applied, ApplyError> {
+async fn apply_theme(app: AppHandle, glassdeckd: State<'_, Glassdeckd>, conversions: State<'_, Conversions>, theme: Theme) -> Result<Applied, ApplyError> {
     let busy = Busy::start(&app, Task::Apply);
     let effect = theme.effect.as_ref().map(|effect| effect.package.clone()).filter(|id| id != glassdeck_proto::BUILT_IN_EFFECT);
     let used = std::iter::once(theme.background.package.clone())
@@ -305,6 +305,9 @@ async fn apply_theme(app: AppHandle, glassdeckd: State<'_, Glassdeckd>, theme: T
         .chain(theme.widgets.iter().map(|w| w.package.clone()))
         .chain(effect)
         .collect::<std::collections::BTreeSet<String>>();
+    for id in &used {
+        conversions.check_done(id).map_err(|error| ApplyError::Library { error })?;
+    }
     let packages = in_library(move |root| {
         let outbox = outbox()?;
         let native = native_libraries()?;
@@ -549,9 +552,25 @@ async fn replace_image(stills: State<'_, stills::Stills>, id: String, source: St
 #[tauri::command]
 #[specta::specta]
 async fn replace_video(app: AppHandle, conversions: State<'_, Conversions>, id: String, source: String, cut: VideoCut) -> Result<(), LibraryError> {
-    let conversion = in_library(move |root| videos::replace(root, &id, Path::new(&source), cut)).await?;
-    conversions.start(app, conversion);
-    Ok(())
+    let before = conversions.claim(&app, &id)?;
+    let claimed = id.clone();
+    match in_library(move |root| videos::replace(root, &claimed, Path::new(&source), cut)).await {
+        Ok(conversion) => {
+            conversions.start(app, conversion);
+            Ok(())
+        }
+        Err(e) => {
+            conversions.set(&app, &id, before);
+            Err(e)
+        }
+    }
+}
+
+/// Every video conversion running or failed since the app started, by qualified id.
+#[tauri::command]
+#[specta::specta]
+fn video_conversions(conversions: State<'_, Conversions>) -> std::collections::HashMap<String, ConversionState> {
+    conversions.all()
 }
 
 #[tauri::command]
@@ -977,7 +996,8 @@ async fn effect_still(preview: State<'_, EffectPreview>, effect: PreviewedEffect
 /// Asks where to save, then packs the widget, key effect or background there. `None` when the dialog is cancelled.
 #[tauri::command]
 #[specta::specta]
-async fn export_package(app: AppHandle, id: String) -> Result<Option<String>, LibraryError> {
+async fn export_package(app: AppHandle, conversions: State<'_, Conversions>, id: String) -> Result<Option<String>, LibraryError> {
+    conversions.check_done(&id)?;
     in_library(move |root| {
         let (qualified, _) = library::package_folder(root, &id)?;
         let picked = app
@@ -1083,6 +1103,7 @@ fn bindings() -> Builder<tauri::Wry> {
             preview_image,
             replace_image,
             replace_video,
+            video_conversions,
             read_canvas,
             save_canvas,
             check_canvas,

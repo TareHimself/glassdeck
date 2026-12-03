@@ -74,7 +74,7 @@ test("a hovered card that's still loading shows one ring", async ({ page }) => {
   await expect(card.getByRole("status", LOADING)).toBeVisible();
 });
 
-test("a video's thumbnail loads while it converts, and fails with the conversion", async ({ page }) => {
+test("a video's card shows its conversion over the thumbnail, and fails with the conversion", async ({ page }) => {
   const id = "background.local.user.rain";
   const convert = (state: ConversionState | null) => page.evaluate(([id, state]) => window.glassdeckMock?.sendVideo({ id, state }), [id, state] as const);
   const failStill = () => page.evaluate((id) => window.glassdeckMock?.sendStill({ state: "failed", id, reason: "not converted" }), id);
@@ -87,9 +87,10 @@ test("a video's thumbnail loads while it converts, and fails with the conversion
   await failStill();
   await expect(problem).toHaveAttribute("title", "not converted");
   await convert({ state: "converting", fraction: 0.1 });
-  await expect(ring).toBeVisible();
+  await expect(card.getByRole("status")).toHaveText("Converting 10%");
+  await expect(ring).toHaveCount(0);
   await failStill();
-  await expect(ring).toBeVisible();
+  await expect(card.getByRole("status")).toHaveText("Converting 10%");
   await expect(problem).toHaveCount(0);
 
   await convert({ state: "failed", reason: "no video track" });

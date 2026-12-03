@@ -57,6 +57,8 @@ export const commands = {
 	replaceImage: (id: string, source: string, options?: InvokeOptions) => typedError<ImageBackground, LibraryError>(__TAURI_INVOKE("replace_image", { id, source }, options)),
 	/**  Converts a new file into the background, cut as given. */
 	replaceVideo: (id: string, source: string, cut: VideoCut, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("replace_video", { id, source, cut }, options)),
+	/**  Every video conversion running or failed since the app started, by qualified id. */
+	videoConversions: (options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: ConversionState }>("video_conversions", undefined, options),
 	readCanvas: (id: string, options?: InvokeOptions) => typedError<CanvasSource, LibraryError>(__TAURI_INVOKE("read_canvas", { id }, options)),
 	saveCanvas: (id: string, edit: SourceEdit, options?: InvokeOptions) => typedError<BackgroundSummary, LibraryError>(__TAURI_INVOKE("save_canvas", { id, edit }, options)),
 	/**  Compiles the canvas as saved and type-checks its scripts. */
@@ -578,6 +580,8 @@ export type LibraryCopy = { state: "found"; content_hash: string } |
 export type LibraryError = { kind: "invalid_title"; reason: string } | { kind: "invalid_id"; reason: string } | { kind: "invalid_size"; reason: string } | { kind: "already_exists"; id: string } | { kind: "not_found"; id: string } | 
 /**  A background's video file that can't be used */
 { kind: "bad_video"; reason: string } | 
+/**  A video background whose files change until its conversion ends */
+{ kind: "still_converting"; id: string } | 
 /**  A picture for an image background that can't be read */
 { kind: "bad_image"; reason: string } | 
 /**  A `.deck` to import that isn't a widget package this build reads */

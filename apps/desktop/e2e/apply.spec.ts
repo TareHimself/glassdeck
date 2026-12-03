@@ -1,9 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { applyState, needsApplying } from "../src/applying";
+import type { ConversionState } from "../src/bindings";
 
-test("Apply to keyboard waits for setup, then stays off only while the keyboard has this exact background", () => {
-  const upToDate = { needsSetup: false, onKeyboard: true, unsaved: false, changed: false };
+test("Apply to keyboard waits for a conversion and setup, then stays off only while the keyboard has this exact background", () => {
+  const upToDate = { converting: false, needsSetup: false, onKeyboard: true, unsaved: false, changed: false };
   expect(applyState(upToDate)).toBe("on keyboard");
+  expect(applyState({ ...upToDate, converting: true, needsSetup: true })).toBe("converting");
   expect(applyState({ ...upToDate, needsSetup: true })).toBe("set up");
   expect(applyState({ ...upToDate, onKeyboard: false })).toBe("ready");
   expect(applyState({ ...upToDate, unsaved: true })).toBe("ready");
@@ -28,6 +30,43 @@ test("a package needs applying when the library's copy isn't the one that was ap
 });
 
 const toOverview = (page: Page) => page.getByRole("link", { name: "Overview" }).click();
+
+test("a converting video can't be applied, replaced or picked, and its card shows how far it is", async ({ page }) => {
+  const rain = "background.local.user.rain";
+  const convert = (state: ConversionState | null) => page.evaluate(([id, state]) => window.glassdeckMock?.sendVideo({ id, state }), [rain, state] as const);
+  await page.goto("/backgrounds");
+  const card = page.getByRole("link", { name: /Rain on glass/ });
+  await expect(card).toBeVisible();
+  await convert({ state: "converting", fraction: 0.81 });
+  await expect(card.getByRole("status")).toHaveText("Converting 81%");
+
+  await card.click();
+  await expect(page.getByRole("button", { name: "Converting… 81%" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Replace file" })).toBeDisabled();
+  await convert({ state: "converting", fraction: 0.9 });
+  await expect(page.getByRole("button", { name: "Converting… 90%" })).toBeDisabled();
+
+  await toOverview(page);
+  await page.locator('a[href="/choose/background"]').click();
+  await expect(page.getByRole("heading", { name: "Choose a background" })).toBeVisible();
+  await expect(page.getByText("Converting 90%")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Rain on glass/ })).toHaveCount(0);
+
+  await convert(null);
+  await expect(page.getByRole("button", { name: /Rain on glass/ })).toBeVisible();
+  await page.goBack();
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Replace file" })).toBeEnabled();
+});
+
+test("a conversion of unknown length still holds Apply back", async ({ page }) => {
+  await page.goto("/backgrounds/background.local.user.rain");
+  await expect(page.getByRole("button", { name: "Replace file" })).toBeEnabled();
+  await page.evaluate(() => window.glassdeckMock?.sendVideo({ id: "background.local.user.rain", state: { state: "converting", fraction: null } }));
+  await expect(page.getByRole("button", { name: "Converting…", exact: true })).toBeDisabled();
+});
+
 const upToDate = (page: Page) => page.getByRole("button", { name: "Keyboard up to date" });
 const canApply = (page: Page) => page.getByRole("button", { name: "Apply to keyboard" });
 const focusWindow = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("focus")));

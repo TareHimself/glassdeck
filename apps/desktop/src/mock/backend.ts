@@ -6,6 +6,7 @@ import type {
   AppSettings,
   BackgroundSummary,
   BlockedPackage,
+  ConversionState,
   OlderApi,
   BackupSummary,
   GlassdeckBuild,
@@ -485,6 +486,13 @@ const watching = {
   },
 };
 
+/** Video conversions as the real app tracks them, which tests set with `sendVideo`. */
+const conversions = new Map<string, ConversionState>();
+
+function checkConverted(id: string) {
+  if (conversions.get(id)?.state === "converting") throw { kind: "still_converting", id } satisfies LibraryError;
+}
+
 const handlers: Record<string, (args: Args) => unknown> = {
   status: () => state.status,
   theme: () => state.theme,
@@ -506,6 +514,14 @@ const handlers: Record<string, (args: Args) => unknown> = {
   apply_theme: ({ theme }) => {
     if (state.status.link.connection.state !== "connected") {
       throw { kind: "glassdeckd", error: { kind: "refused", error: { code: "unavailable", error: "the keyboard isn't connected" } } };
+    }
+    const used = theme as Theme;
+    for (const id of [used.background.package, ...(used.widgets ?? []).map((w) => w.package)]) {
+      try {
+        checkConverted(id);
+      } catch (error) {
+        throw { kind: "library", error };
+      }
     }
     const murrine = localStorage.getItem("glassdeck.mock.murrine-fails");
     if (murrine) throw { kind: "library", error: { kind: "io", reason: `compiling the canvas for Murrine: ${murrine}` } };
@@ -598,6 +614,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   },
   reveal_package: () => null,
   export_package: ({ id }) => {
+    checkConverted(id as string);
     exported.push(id as string);
     return `C:\\Decks\\${id as string}.deck`;
   },
@@ -630,11 +647,15 @@ const handlers: Record<string, (args: Args) => unknown> = {
   play_canvas: () => undefined,
   restart_canvas: () => undefined,
   stop_canvas: () => stopCanvas(),
-  read_video: ({ id }) => ({ background: background(id as string), record: { from: "rain-window.mp4", cut: { crop: 0.5, start: 0, end: 42 } }, video: null, conversion: null }),
+  read_video: ({ id }) => ({ background: background(id as string), record: { from: "rain-window.mp4", cut: { crop: 0.5, start: 0, end: 42 } }, video: null, conversion: conversions.get(id as string) ?? null }),
+  video_conversions: () => Object.fromEntries(conversions),
   video_facts: () => ({ codec: "HEVC", width: 3840, height: 1600, fps: 30, length: 42, fits_panel: false }),
   video_frame: () => canvasFrame("video", 0),
   set_video_preview: () => canvasFrame("video", 0),
-  replace_video: () => null,
+  replace_video: ({ id }) => {
+    checkConverted(id as string);
+    return null;
+  },
   panel_layout: () => PANEL_LAYOUT,
   preview_layout: ({ widgets, run }) => {
     showLayout(widgets as PlacedSource[], run as number);
@@ -789,7 +810,11 @@ const exported: string[] = [];
 const stillsHeld = () => new URLSearchParams(window.location.search).has("hold-stills");
 
 const sendStill = (update: StillUpdate) => void emit("still-update", update);
-const sendVideo = (update: VideoUpdate) => void emit("video-update", update);
+const sendVideo = (update: VideoUpdate) => {
+  if (update.state) conversions.set(update.id, update.state);
+  else conversions.delete(update.id);
+  void emit("video-update", update);
+};
 
 /** A still the way the real worker draws one: a widget's first tile, or a canvas at time 0. Videos have none until converted. */
 function drawStill(id: string) {

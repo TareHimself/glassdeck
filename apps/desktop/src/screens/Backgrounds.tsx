@@ -15,6 +15,7 @@ import { setDraft, useSeededDraft } from "../draft";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { useIncompatible } from "../incompatible";
 import { describeLibraryError, useBuiltInBackground } from "../library";
+import { convertedPercent, useConverting, type Converting } from "../conversions";
 import { matchesQuery } from "../search";
 import { KIND_NAMES } from "./backgroundKinds";
 import { NewBackgroundDialog } from "./NewBackgroundDialog";
@@ -33,8 +34,22 @@ const FILTERS: { value: Filter; name: string }[] = [
   { value: "image", name: KIND_NAMES.image },
 ];
 
-function BackgroundCard({ background, inUse, use }: { background: BackgroundSummary; inUse: string | null; use: CardUse }) {
+function ConvertingCover({ converting }: { converting: Converting }) {
+  const percent = convertedPercent(converting);
+  return (
+    <div className={styles.converting} role="status">
+      <span className={styles.convertingLabel}>{percent ? `Converting ${percent}` : "Converting"}</span>
+      <div className={styles.bar}>
+        <div className={styles.barFill} style={{ width: `${(converting.fraction ?? 0) * 100}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/** A background's card; a video that's converting shows how far it is, and `use` while it isn't. */
+function BackgroundCard({ background, inUse, use, useWhileConverting }: { background: BackgroundSummary; inUse: string | null; use: CardUse; useWhileConverting: CardUse }) {
   const incompatible = useIncompatible(background) !== null;
+  const converting = useConverting(background.id);
   return (
     <LibraryCard
       id={background.id}
@@ -42,9 +57,10 @@ function BackgroundCard({ background, inUse, use }: { background: BackgroundSumm
       version={background.version}
       inUse={inUse}
       inUseTag="preview"
-      use={use}
+      use={converting ? useWhileConverting : use}
       preview={(live) => (
-        <BackgroundThumb className={styles.thumb} background={background} live={live && !incompatible} quiet={incompatible} badge>
+        <BackgroundThumb className={styles.thumb} background={background} live={live && !incompatible && !converting} quiet={incompatible} covered={converting !== null} badge>
+          {converting && <ConvertingCover converting={converting} />}
           <div className={styles.badges}>
             <span className={styles.kind} data-kind={background.kind}>
               {KIND_NAMES[background.kind]}
@@ -128,14 +144,10 @@ export function Backgrounds() {
         ))}
 
       <div className={styles.grid}>
-        {shown.map((background) => (
-          <BackgroundCard
-            key={background.id}
-            background={background}
-            inUse={theme?.background.package === background.id ? "Active" : null}
-            use={{ kind: "edit", href: `/backgrounds/${background.id}`, actions }}
-          />
-        ))}
+        {shown.map((background) => {
+          const edit: CardUse = { kind: "edit", href: `/backgrounds/${background.id}`, actions };
+          return <BackgroundCard key={background.id} background={background} inUse={theme?.background.package === background.id ? "Active" : null} use={edit} useWhileConverting={edit} />;
+        })}
         <button type="button" className={styles.newTile} onClick={openNew}>
           <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M14 6v16M6 14h16" />
@@ -175,6 +187,7 @@ export function ChooseBackground() {
             background={background}
             inUse={background.id === current ? "Current" : null}
             use={{ kind: "pick", onPick: () => pick(background) }}
+            useWhileConverting={{ kind: "unavailable" }}
           />
         ))}
       </div>

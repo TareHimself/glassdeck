@@ -15,10 +15,11 @@ export type CardActions = {
 };
 
 /**
- * What a card does: open its editor, with the ⋯ menu, be picked (the library in select mode), or only be
- * copied (a built-in one, which has nothing to edit), with a ⋯ menu of just Duplicate.
+ * What a card does: open its editor, with the ⋯ menu, be picked (the library in select mode), only be
+ * copied (a built-in one, which has nothing to edit), with a ⋯ menu of just Duplicate, or nothing yet, as
+ * a video that can't be picked until it's converted.
  */
-export type CardUse = { kind: "edit"; href: string; actions: CardActions } | { kind: "pick"; onPick: () => void } | { kind: "copy"; onCopy: () => void };
+export type CardUse = { kind: "edit"; href: string; actions: CardActions } | { kind: "pick"; onPick: () => void } | { kind: "copy"; onCopy: () => void } | { kind: "unavailable" };
 
 type Props = {
   id: string;
@@ -72,6 +73,10 @@ export function LibraryCard({ id, title, version, preview, tags, inUse, inUseTag
     <div className={styles.slot} onPointerEnter={() => start(id)} onPointerLeave={() => stop(id)} onFocus={() => start(id)} onBlur={() => stop(id)}>
       {use.kind === "copy" ? (
         <div className={styles.card}>{body(name)}</div>
+      ) : use.kind === "unavailable" ? (
+        <div className={styles.card} aria-disabled="true" data-unavailable>
+          {body(name)}
+        </div>
       ) : use.kind === "pick" ? (
         <button type="button" className={styles.card} onClick={use.onPick}>
           {body(name)}

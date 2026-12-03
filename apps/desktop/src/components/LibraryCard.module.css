@@ -17,6 +17,11 @@
   color: var(--ink);
 }
 
+.card[data-unavailable] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .body {
   padding: 12px 14px;
   display: flex;

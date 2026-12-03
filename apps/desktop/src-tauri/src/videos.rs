@@ -172,16 +172,36 @@ impl Conversions {
         self.0.lock().expect("conversions aren't poisoned").get(id).cloned()
     }
 
-    fn set(&self, app: &AppHandle, id: &str, state: Option<ConversionState>) {
+    pub fn all(&self) -> std::collections::HashMap<String, ConversionState> {
+        self.0.lock().expect("conversions aren't poisoned").clone()
+    }
+
+    /// Fails while `id` converts, as its files change until it's done.
+    pub fn check_done(&self, id: &str) -> Result<(), LibraryError> {
+        refuse_while_converting(id, self.state(id).as_ref())
+    }
+
+    /// Marks `id` as converting unless it already is, so two conversions never write one folder. Returns
+    /// what it was before, to put back with `set` if the conversion never starts.
+    pub fn claim(&self, app: &AppHandle, id: &str) -> Result<Option<ConversionState>, LibraryError> {
+        let mut all = self.0.lock().expect("conversions aren't poisoned");
+        let before = all.get(id).cloned();
+        refuse_while_converting(id, before.as_ref())?;
+        let state = ConversionState::Converting { fraction: 0.0 };
+        all.insert(id.to_owned(), state.clone());
+        drop(all);
+        announce(app, id, Some(state));
+        Ok(before)
+    }
+
+    pub fn set(&self, app: &AppHandle, id: &str, state: Option<ConversionState>) {
         let mut all = self.0.lock().expect("conversions aren't poisoned");
         match &state {
             Some(state) => all.insert(id.to_owned(), state.clone()),
             None => all.remove(id),
         };
         drop(all);
-        if let Err(e) = (VideoUpdate { id: id.to_owned(), state }).emit(app) {
-            eprintln!("emitting a video update: {e}");
-        }
+        announce(app, id, state);
     }
 
     /// Converts on its own thread into `video.mp4`, and draws its still.
@@ -208,6 +228,19 @@ impl Conversions {
                 busy.completed();
             }
         });
+    }
+}
+
+fn refuse_while_converting(id: &str, state: Option<&ConversionState>) -> Result<(), LibraryError> {
+    match state {
+        Some(ConversionState::Converting { .. }) => Err(LibraryError::StillConverting { id: id.to_owned() }),
+        Some(ConversionState::Failed { .. }) | None => Ok(()),
+    }
+}
+
+fn announce(app: &AppHandle, id: &str, state: Option<ConversionState>) {
+    if let Err(e) = (VideoUpdate { id: id.to_owned(), state }).emit(app) {
+        eprintln!("emitting a video update: {e}");
     }
 }
 
@@ -294,7 +327,8 @@ pub fn replace(root: &Path, id: &str, source: &Path, cut: VideoCut) -> Result<Co
 pub fn save_details(folder: &Path) -> Result<(), LibraryError> {
     let file = folder.join(VIDEO_FILE);
     if !file.is_file() {
-        return Err(LibraryError::BadVideo { reason: "Wait for the video to finish converting".into() });
+        let id = folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        return Err(LibraryError::StillConverting { id });
     }
     let format = glassdeck_convert::video_format(&file).map_err(|e| LibraryError::BadVideo { reason: format!("{e:#}") })?;
     let content = Content::Video { file: VIDEO_FILE.into(), format };
@@ -319,7 +353,7 @@ mod tests {
         let deck = glassdeck_package::new_manifest(&id, "Film", &crate::library::first_version(), None, glassdeck_package::PackageType::Background, None);
         crate::library::write_manifest(&folder, &deck).unwrap();
         fs::write(folder.join(VIDEO_RECORD), r#"{ "from": "me at home.mp4" }"#).unwrap();
-        assert!(matches!(save_details(&folder), Err(LibraryError::BadVideo { .. })), "it isn't converted yet");
+        assert!(matches!(save_details(&folder), Err(LibraryError::StillConverting { .. })), "it isn't converted yet");
 
         let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../crates/glassdeck-convert/testdata/hidden-details.mp4");
         glassdeck_convert::spec_video(&original, &folder.join(VIDEO_FILE), EncodeSettings { bitrate: BITRATE }, Cut::WHOLE, &|_| {}).unwrap();
@@ -334,6 +368,18 @@ mod tests {
         drop(deck);
         fs::remove_file(out).unwrap();
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_video_is_refused_only_while_it_converts() {
+        let conversions = Conversions::default();
+        let id = "background.local.user.film";
+        assert!(conversions.check_done(id).is_ok(), "never converted");
+        conversions.0.lock().unwrap().insert(id.into(), ConversionState::Failed { reason: "broken".into() });
+        assert!(conversions.check_done(id).is_ok(), "a failed conversion can be replaced or applied as it was");
+        conversions.0.lock().unwrap().insert(id.into(), ConversionState::Converting { fraction: 0.4 });
+        assert!(matches!(conversions.check_done(id), Err(LibraryError::StillConverting { id: refused }) if refused == id));
+        assert!(conversions.check_done("background.local.user.other").is_ok(), "only that video");
     }
 
     #[test]

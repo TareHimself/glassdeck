@@ -23,6 +23,35 @@
   gap: 6px;
 }
 
+.converting {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #090b0f;
+}
+
+.convertingLabel {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar {
+  width: 56%;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.barFill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--ok);
+}
+
 .kind,
 .inUse {
   padding: 3px 9px;

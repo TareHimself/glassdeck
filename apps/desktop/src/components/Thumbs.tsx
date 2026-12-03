@@ -54,7 +54,7 @@ function useFadeIn(thumbnail: Thumbnail) {
   return { "data-fade": fade || undefined, onAnimationEnd: () => setFade(false) };
 }
 
-type FrameProps = { background: Pick<BackgroundSummary, "id" | "preview">; live: boolean; badge: boolean; quiet: boolean };
+type FrameProps = { background: Pick<BackgroundSummary, "id" | "preview">; live: boolean; badge: boolean; quiet: boolean; covered?: boolean };
 
 /**
  * A background's still, or what there is instead: a ring while it loads, or its kind's icon if it
@@ -106,7 +106,7 @@ function ImageFrame({ background, badge, quiet }: Pick<FrameProps, "background" 
   return <StillLayer kind="image" thumbnail={useStill(background.id, background.preview)} live={false} badge={badge} quiet={quiet} covered={false} />;
 }
 
-function VideoFrame({ background, live, badge, quiet }: FrameProps) {
+function VideoFrame({ background, live, badge, quiet, covered = false }: FrameProps) {
   const source = useVideoSource(background.id);
   const thumbnail = useStill(background.id, background.preview);
   const video = useRef<HTMLVideoElement>(null);
@@ -127,7 +127,7 @@ function VideoFrame({ background, live, badge, quiet }: FrameProps) {
   const status: LiveStatus = playing ? PLAYING : !source && thumbnail.state === "failed" ? { state: "broken", reason: thumbnail.reason } : STARTING;
   return (
     <>
-      <StillLayer kind="video" thumbnail={thumbnail} live={live} badge={badge} quiet={quiet} covered={live && playing} />
+      <StillLayer kind="video" thumbnail={thumbnail} live={live} badge={badge} quiet={quiet} covered={covered || (live && playing)} />
       {source && (
         <video
           ref={video}
@@ -156,6 +156,7 @@ export function BackgroundThumb({
   live = false,
   badge = false,
   quiet = false,
+  covered = false,
   values,
   className,
   children,
@@ -164,6 +165,8 @@ export function BackgroundThumb({
   live?: boolean;
   badge?: boolean;
   quiet?: boolean;
+  /** `children` hide the still, as a video's conversion progress does */
+  covered?: boolean;
   values?: Values;
   className?: string;
   children?: ReactNode;
@@ -171,7 +174,7 @@ export function BackgroundThumb({
   return (
     <div className={classes(styles.background, className)}>
       {background.kind === "canvas" && <CanvasFrame key={background.id} background={background} live={live} values={values} badge={badge} quiet={quiet} />}
-      {background.kind === "video" && <VideoFrame key={background.id} background={background} live={live} badge={badge} quiet={quiet} />}
+      {background.kind === "video" && <VideoFrame key={background.id} background={background} live={live} badge={badge} quiet={quiet} covered={covered} />}
       {background.kind === "image" && <ImageFrame key={background.id} background={background} badge={badge} quiet={quiet} />}
       {children}
     </div>

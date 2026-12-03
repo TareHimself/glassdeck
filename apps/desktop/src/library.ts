@@ -32,6 +32,8 @@ export function describeLibraryError(error: LibraryError): string {
     case "bad_video":
     case "bad_image":
       return error.reason;
+    case "still_converting":
+      return "Wait for the video to finish converting";
     case "not_a_widget":
     case "not_an_effect":
       return `That .deck can't be imported: ${error.reason}`;
