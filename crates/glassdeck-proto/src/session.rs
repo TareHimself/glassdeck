@@ -42,6 +42,7 @@ pub enum Action<'a> {
         data: &'a [u8],
     },
     BackgroundData(&'a [u8]),
+    EffectData(&'a [u8]),
     /// Hand a script a message from its host half; scripts run whether or not a stream is open.
     ScriptMessage {
         to: ScriptTarget,
@@ -91,6 +92,7 @@ pub fn step<'a>(state: SessionState, message: &'a Message) -> Result<(SessionSta
         (_, Message::PutFile(put)) => Ok((state, Action::PutFile(put))),
         (_, Message::ModuleResource { instance, name, data }) => Ok((state, Action::ModuleResource { instance: *instance, name, data })),
         (_, Message::BackgroundData { payload }) => Ok((state, Action::BackgroundData(payload))),
+        (_, Message::EffectData { payload }) => Ok((state, Action::EffectData(payload))),
         (_, Message::ScriptMessage { kind: Kind::HostEvent, .. }) => Err(SessionError::HostEventToKeyboard),
         (_, Message::ScriptMessage { to, kind, message, payload }) => {
             Ok((state, Action::ScriptMessage { to: *to, kind: *kind, message: *message, payload }))
@@ -158,6 +160,7 @@ mod tests {
             Ok((next, Action::PutFile(_))) => Expect::Moves(next, "put file"),
             Ok((next, Action::ModuleResource { .. })) => Expect::Moves(next, "module resource"),
             Ok((next, Action::BackgroundData(_))) => Expect::Moves(next, "background data"),
+            Ok((next, Action::EffectData(_))) => Expect::Moves(next, "effect data"),
             Ok((next, Action::ScriptMessage { .. })) => Expect::Moves(next, "script message"),
             Ok((next, Action::HostTime { .. })) => Expect::Moves(next, "host time"),
             Err(e) => Expect::Refused(e),

@@ -81,6 +81,7 @@ struct Host {
     wake: Wake,
     background: Option<Running>,
     widgets: BTreeMap<u16, Running>,
+    effect: Option<Running>,
     /// Whether the keyboard is there, for host sides started later; it isn't until the Link says so.
     keyboard: bool,
     restarts: Restarts,
@@ -151,7 +152,7 @@ fn widget_changes(running: &BTreeMap<u16, SideEntry>, wanted: &BTreeMap<u16, Sid
 impl Host {
     fn new(packages: PathBuf, theme: ActiveTheme, uplink: Arc<Uplink>, blocked: Arc<BlockedPackages>, now_playing: SharedNowPlaying, wake: Wake) -> Self {
         let services = Services::new(now_playing);
-        Self { packages, theme, uplink, blocked, newly_blocked: false, services, wake, background: None, widgets: BTreeMap::new(), keyboard: false, restarts: Restarts::default(), seen: None }
+        Self { packages, theme, uplink, blocked, newly_blocked: false, services, wake, background: None, widgets: BTreeMap::new(), effect: None, keyboard: false, restarts: Restarts::default(), seen: None }
     }
 
     fn run(mut self, commands: &Receiver<HostCommand>) {
@@ -168,7 +169,7 @@ impl Host {
                 self.sync(now);
             }
             self.flush();
-            let sides = self.widgets.values().chain(&self.background).map(|r| &r.side);
+            let sides = self.widgets.values().chain(&self.background).chain(&self.effect).map(|r| &r.side);
             let wake = sides.filter_map(HostSide::next_timer).chain(self.restarts.next_due()).chain(self.newly_blocked.then_some(now)).min().map_or(next_scan, |at| at.min(next_scan));
             match commands.recv_timeout(wake.saturating_duration_since(Instant::now())) {
                 Ok(HostCommand::Theme(theme)) => {
@@ -201,6 +202,7 @@ impl Host {
         };
         self.widgets.retain(|&number, widget| keeps_running(ScriptTarget::Widget(number), widget));
         self.background.take_if(|background| !keeps_running(ScriptTarget::Background, background));
+        self.effect.take_if(|effect| !keeps_running(ScriptTarget::Effect, effect));
         for (target, label, unpromised, error) in failures {
             self.failed(target, &label, unpromised.as_ref(), &error, now);
         }
@@ -266,6 +268,7 @@ impl Host {
         let running = match from {
             ScriptTarget::Background => self.background.as_ref(),
             ScriptTarget::Widget(number) => self.widgets.get(&number),
+            ScriptTarget::Effect => self.effect.as_ref(),
         };
         let Some(Running { side, unpromised, .. }) = running else { return };
         if let Err(e) = side.deliver_message(sent.message, &sent.payload) {
@@ -296,6 +299,17 @@ impl Host {
             }
             for sent in side.take_messages() {
                 self.uplink.put_script_message(ScriptTarget::Background, sent);
+            }
+        }
+        if let Some(Running { side, .. }) = &self.effect {
+            if !side.take_live().is_empty() {
+                eprintln!("error: {}: key effects can't use live resources", side.label);
+            }
+            if let Some(payload) = side.take_options() {
+                self.uplink.put_effect_data(payload);
+            }
+            for sent in side.take_messages() {
+                self.uplink.put_script_message(ScriptTarget::Effect, sent);
             }
         }
     }
@@ -336,6 +350,7 @@ impl Host {
             Some(Wanted { entry: side, package: Rc::clone(package), unpromised })
         };
         let background = wanted_for(&self.theme.background);
+        let effect = self.theme.effect.as_ref().and_then(wanted_for);
         let mut wanted: BTreeMap<u16, Wanted> = BTreeMap::new();
         for (index, (_, entry)) in self.theme.widgets.iter().enumerate() {
             let number = u16::try_from(index).expect("themes hold at most u16::MAX widgets");
@@ -351,6 +366,14 @@ impl Host {
             }
             let old = self.background.take();
             self.background = self.changed(ScriptTarget::Background, old, change, background, now);
+        }
+        let running_effect = self.effect.as_ref().map(|r| &r.entry);
+        if let Some(change) = side_change(running_effect, effect.as_ref().map(|wanted| &wanted.entry)) {
+            if matches!(change, Change::Start | Change::Stop) {
+                self.uplink.forget_effect();
+            }
+            let old = self.effect.take();
+            self.effect = self.changed(ScriptTarget::Effect, old, change, effect, now);
         }
         let running: BTreeMap<u16, SideEntry> = self.widgets.iter().map(|(&n, r)| (n, r.entry.clone())).collect();
         let entries: BTreeMap<u16, SideEntry> = wanted.iter().map(|(&n, wanted)| (n, wanted.entry.clone())).collect();
@@ -400,10 +423,11 @@ impl Host {
         let label = match target {
             ScriptTarget::Background => format!("background ({})", entry.package),
             ScriptTarget::Widget(number) => format!("widget {number} ({})", entry.package),
+            ScriptTarget::Effect => format!("key effect ({})", entry.package),
         };
         let started = (|| -> Result<Option<HostSide>> {
             let (resources, message_limit) = match target {
-                ScriptTarget::Background => (Some(PackageResources::of(&package)), Some(MAX_SCRIPT_PAYLOAD_LEN)),
+                ScriptTarget::Background | ScriptTarget::Effect => (Some(PackageResources::of(&package)), Some(MAX_SCRIPT_PAYLOAD_LEN)),
                 ScriptTarget::Widget(_) => (Some(PackageResources::of(&package)), None),
             };
             let sources = Sources {
@@ -550,6 +574,55 @@ mod tests {
     }
 
     /// Both at the widget's place in the theme, and after it
+    #[test]
+    fn a_key_effects_host_side_runs_while_it_is_the_themes_and_its_messages_are_for_the_effect() {
+        let (mut host, folder) = host("effect", &[]);
+        let source = folder.join("glow");
+        fs::create_dir_all(&source).unwrap();
+        let manifest = format!(
+            r#"{{ "format": 1, "api": "{}", "id": "local.user.glow", "title": "Glow", "version": "1.0.0", "type": "effect", "details": {{ "format": 1, "program": "script", "area": "key", "linger": 0.5 }} }}"#,
+            glassdeck_package::API
+        );
+        let files = [
+            ("manifest.json", manifest.as_str()),
+            ("keyboard.luau", "script.on.draw_press(function(ui, press) end)"),
+            ("bridge.luau", "export type level = KeyboardState<{ value: number }>\n"),
+            ("host.luau", "keyboard.bridge.level({ value = 3 })"),
+        ];
+        for (name, text) in files {
+            fs::write(source.join(name), text).unwrap();
+        }
+        let package = glassdeck_package::pack_folder(&source, &host.packages.join("effect.local.user.glow.deck")).unwrap();
+        host.theme.effect = Some(theme::Entry { package: package.id().clone(), options: Chosen::default() });
+        let now = Instant::now();
+        assert!(host.sync(now));
+        assert!(host.effect.is_some(), "the effect's host side runs");
+        host.flush();
+        assert_eq!(host.uplink.take_unsent_effect(), (None, vec![0]), "its state goes to the effect");
+        assert_eq!(host.uplink.take_unsent_background(), (None, vec![]));
+
+        host.theme.effect = None;
+        assert!(host.sync(now));
+        assert!(host.effect.is_none(), "it stops with the effect");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn selecting_another_key_effect_forgets_what_the_old_ones_host_half_sent() {
+        let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
+        let state = || Sent { message: 3, kind: glassdeck_proto::Kind::KeyboardState, payload: vec![2] };
+        uplink.select_effect(Some("effect.local.user.a".into()));
+        uplink.put_effect_data(vec![1]);
+        uplink.put_script_message(ScriptTarget::Effect, state());
+        uplink.select_effect(Some("effect.local.user.a".into()));
+        assert_eq!(uplink.take_unsent_effect(), (Some(vec![1]), vec![3]), "the same effect keeps them");
+
+        uplink.put_effect_data(vec![1]);
+        uplink.put_script_message(ScriptTarget::Effect, state());
+        uplink.select_effect(Some("effect.local.user.b".into()));
+        assert_eq!(uplink.take_unsent_effect(), (None, vec![]));
+    }
+
     fn with_a_copy(host: &mut Host) {
         host.theme.widgets.push(host.theme.widgets[0].clone());
     }

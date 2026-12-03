@@ -48,7 +48,7 @@ impl LinkVersion {
 /// The release the Link last shipped in
 pub const RELEASE: [u16; 3] = [0, 1, 0];
 /// The fingerprint of the wire, which `the_wire_fingerprint_is_recorded` keeps up to date
-pub const WIRE: u32 = 0xd25f_5097;
+pub const WIRE: u32 = 0xe854_bea7;
 pub const VERSION: LinkVersion = LinkVersion { release: RELEASE, wire: WIRE };
 /// Every message's first byte, which no older Link's header starts with
 const MAGIC: u8 = 0xC7;
@@ -89,6 +89,7 @@ const KIND_HOST_TIME: u8 = 17;
 const KIND_BLOCKED: u8 = 18;
 const KIND_SELECT_EFFECT: u8 = 19;
 const KIND_HELLO: u8 = 20;
+const KIND_EFFECT_DATA: u8 = 21;
 const STREAM_START_LEN: usize = 20;
 const FRAME_FIXED_LEN: usize = 20;
 const STREAM_END_LEN: usize = 4;
@@ -100,8 +101,11 @@ const HELLO_LEN: usize = 10;
 const MODULE_DATA_FIXED_LEN: usize = 4;
 /// tag (target and kind), instance, message number
 const SCRIPT_MESSAGE_FIXED_LEN: usize = 5;
+/// A script message's first byte: whose it is in the low bits, then its kind
+const SCRIPT_TARGET_BITS: u8 = 0b11;
 const SCRIPT_TO_WIDGET: u8 = 1;
-const SCRIPT_KIND_SHIFT: u8 = 1;
+const SCRIPT_TO_EFFECT: u8 = 2;
+const SCRIPT_KIND_SHIFT: u8 = 2;
 const MODULE_RESOURCE_FIXED_LEN: usize = 4;
 const TARGET_FIXED_LEN: usize = 4;
 const PUT_FILE_FIXED_LEN: usize = TARGET_FIXED_LEN + 16;
@@ -217,11 +221,13 @@ impl PutFile {
     }
 }
 
-/// Whose script a script message is for: a widget by its place in the widget list, or the background.
+/// Whose script a script message is for: a widget by its place in the widget list, the background, or
+/// the key effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ScriptTarget {
     Background,
     Widget(u16),
+    Effect,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -301,6 +307,10 @@ pub enum Message {
     BackgroundData {
         payload: Vec<u8>,
     },
+    /// What the key effect's host half sends its script: its options
+    EffectData {
+        payload: Vec<u8>,
+    },
     /// Either way: a message from `bridge.luau` between a package's two halves. `message` is its place
     /// in the file; `payload` its values, packed by position (`glassdeck_messages::encode`).
     ScriptMessage {
@@ -322,6 +332,7 @@ pub(crate) fn encode_script_header(out: &mut Vec<u8>, to: ScriptTarget, kind: Ki
     let (target, instance) = match to {
         ScriptTarget::Background => (0, 0),
         ScriptTarget::Widget(instance) => (SCRIPT_TO_WIDGET, instance),
+        ScriptTarget::Effect => (SCRIPT_TO_EFFECT, 0),
     };
     let kind_bits = Kind::ALL.iter().position(|k| *k == kind).expect("Kind::ALL lists every kind") as u8;
     out.push(target | kind_bits << SCRIPT_KIND_SHIFT);
@@ -332,9 +343,11 @@ pub(crate) fn encode_script_header(out: &mut Vec<u8>, to: ScriptTarget, kind: Ki
 /// Reads what `encode_script_header` wrote: `header` is its `SCRIPT_MESSAGE_FIXED_LEN` bytes.
 pub(crate) fn decode_script_header(header: &[u8]) -> Result<(ScriptTarget, Kind, u16), ProtoError> {
     let tag = header[0];
-    let to = match tag & SCRIPT_TO_WIDGET {
+    let to = match tag & SCRIPT_TARGET_BITS {
         0 => ScriptTarget::Background,
-        _ => ScriptTarget::Widget(u16::from_le_bytes([header[1], header[2]])),
+        SCRIPT_TO_WIDGET => ScriptTarget::Widget(u16::from_le_bytes([header[1], header[2]])),
+        SCRIPT_TO_EFFECT => ScriptTarget::Effect,
+        _ => return Err(ProtoError::BadScriptTarget),
     };
     let kind = *Kind::ALL.get(usize::from(tag >> SCRIPT_KIND_SHIFT)).ok_or(ProtoError::BadScriptKind)?;
     Ok((to, kind, u16::from_le_bytes([header[3], header[4]])))
@@ -355,6 +368,7 @@ pub enum ProtoError {
     BadWidgetList,
     BadList,
     BadScriptKind,
+    BadScriptTarget,
     TextNotUtf8,
     Io(io::Error),
 }
@@ -373,6 +387,7 @@ impl fmt::Display for ProtoError {
             Self::BadWidgetList => write!(f, "malformed widget list"),
             Self::BadList => write!(f, "malformed package list"),
             Self::BadScriptKind => write!(f, "a script message of no known kind"),
+            Self::BadScriptTarget => write!(f, "a script message for no known script"),
             Self::TextNotUtf8 => write!(f, "text is not UTF-8"),
             Self::Io(e) => write!(f, "{e}"),
         }
@@ -436,7 +451,7 @@ impl Message {
         match self {
             Self::Frame(frame) => FRAME_FIXED_LEN + frame.payload.len(),
             Self::PutFile(put) => put.data.len() + 64,
-            Self::ModuleData { payload, .. } | Self::BackgroundData { payload } => payload.len() + 4,
+            Self::ModuleData { payload, .. } | Self::BackgroundData { payload } | Self::EffectData { payload } => payload.len() + 4,
             Self::ScriptMessage { payload, .. } => payload.len() + SCRIPT_MESSAGE_FIXED_LEN,
             Self::ModuleResource { name, data, .. } => name.len() + data.len() + 4,
             Self::SetWidgets { widgets } => SET_WIDGETS_FIXED_LEN + widgets.iter().map(|w| WIDGET_SLOT_FIXED_LEN + w.package.len()).sum::<usize>(),
@@ -499,6 +514,10 @@ impl Message {
             Self::BackgroundData { payload } => {
                 out.extend_from_slice(payload);
                 KIND_BACKGROUND_DATA
+            }
+            Self::EffectData { payload } => {
+                out.extend_from_slice(payload);
+                KIND_EFFECT_DATA
             }
             Self::ScriptMessage { to, kind, message, payload } => {
                 encode_script_header(out, *to, *kind, *message);
@@ -646,6 +665,7 @@ impl Message {
                 Ok(Self::ModuleData { instance: u16::from_le_bytes([body[0], body[1]]), payload })
             }
             KIND_BACKGROUND_DATA => Ok(Self::BackgroundData { payload: body }),
+            KIND_EFFECT_DATA => Ok(Self::EffectData { payload: body }),
             KIND_SCRIPT_MESSAGE if body.len() >= SCRIPT_MESSAGE_FIXED_LEN => {
                 let mut body = body;
                 let payload = body.split_off(SCRIPT_MESSAGE_FIXED_LEN);
@@ -894,6 +914,8 @@ mod tests {
         round_trip(Message::ModuleResource { instance: 4, name: "cover".into(), data: vec![0x89, b'P', b'N', b'G'] });
         round_trip(Message::ModuleResource { instance: 4, name: "cover".into(), data: vec![] });
         round_trip(Message::BackgroundData { payload: vec![0x81, 0xa1, b'a', 1] });
+        round_trip(Message::EffectData { payload: vec![0x81, 0xa1, b'b', 2] });
+        round_trip(Message::ScriptMessage { to: ScriptTarget::Effect, kind: Kind::KeyboardState, message: 4, payload: vec![5] });
         samples
     }
 

@@ -40,6 +40,16 @@ pub enum Shows {
     KeyEffects(Arc<EffectFeed>),
 }
 
+impl Shows {
+    /// Whose host half the renderer's script messages are for
+    fn script_target(&self) -> ScriptTarget {
+        match self {
+            Self::Background(_) => ScriptTarget::Background,
+            Self::KeyEffects(_) => ScriptTarget::Effect,
+        }
+    }
+}
+
 /// Renderers turn what they draw themselves, as they draw it, so the display shows it as it is.
 pub fn rotation_arg(registrar: &Registrar) -> String {
     let degrees = match registrar.rotation() {
@@ -185,7 +195,7 @@ impl RendererProcess {
         send(&self.socket, &message).map_err(|RendererGone| anyhow!("{} hung up", self.label))
     }
 
-    /// A message from a canvas's host half, for its script; refused if it's larger than one message holds.
+    /// A message from its host half, for its script; refused if it's larger than one message holds.
     pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
         let message = FromCompositor::script_message(Kind::KeyboardEvent, message, payload.to_vec()).map_err(|e| anyhow!("{e}"))?;
         send(&self.socket, &message).map_err(|RendererGone| anyhow!("{} hung up", self.label))
@@ -281,8 +291,8 @@ fn serve(
                 }
             }
             ToCompositor::ScriptMessage { message, payload } => match upstream {
-                Some(upstream) => upstream.script_message(ScriptTarget::Background, message, payload),
-                None => bail!("{label} sent a script message, which only a canvas background can"),
+                Some(upstream) => upstream.script_message(shows.script_target(), message, payload),
+                None => bail!("{label} sent a script message, but has no host half to send it to"),
             },
             ToCompositor::ScriptCrashed { error } => return Err(ScriptCrashed(error).into()),
             ToCompositor::Clear => match shows {

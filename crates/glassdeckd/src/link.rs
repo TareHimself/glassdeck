@@ -146,6 +146,9 @@ struct Queues {
     /// The selected canvas's latest data from its host half, kept like `latest` for a reconnect.
     background_data: Option<Vec<u8>>,
     background_data_unsent: bool,
+    /// The selected key effect's latest options from its host half, kept like `background_data`.
+    effect_data: Option<Vec<u8>>,
+    effect_data_unsent: bool,
     /// Each script's latest value of each `KeyboardState`, kept like `latest` for a reconnect.
     script_states: BTreeMap<(ScriptTarget, u16), Vec<u8>>,
     unsent_script_states: BTreeSet<(ScriptTarget, u16)>,
@@ -173,6 +176,12 @@ impl Queues {
         self.forget_script(ScriptTarget::Background);
     }
 
+    fn forget_effect(&mut self) {
+        self.effect_data = None;
+        self.effect_data_unsent = false;
+        self.forget_script(ScriptTarget::Effect);
+    }
+
     /// Control first, then the stream, then widget data, then file pieces, so each only uses the gaps
     /// the ones before it leave.
     fn take_next(&mut self) -> Option<Outgoing> {
@@ -186,6 +195,11 @@ impl Queues {
             && let Some(payload) = self.background_data.clone()
         {
             return Some(Outgoing::BackgroundData(payload));
+        }
+        if std::mem::take(&mut self.effect_data_unsent)
+            && let Some(payload) = self.effect_data.clone()
+        {
+            return Some(Outgoing::EffectData(payload));
         }
         if let Some(instance) = self.unsent.pop_first() {
             let payload = self.latest[&instance].clone();
@@ -222,6 +236,7 @@ enum Outgoing {
     ModuleData { instance: u16, payload: Vec<u8> },
     ModuleResource { instance: u16, name: String, data: Vec<u8> },
     BackgroundData(Vec<u8>),
+    EffectData(Vec<u8>),
     ScriptMessage { to: ScriptTarget, sent: Sent },
     Put(Upload),
 }
@@ -354,6 +369,9 @@ impl Uplink {
         if queues.connected() {
             queues.control.push_back(Message::SelectEffect { name: name.clone() });
         }
+        if queues.effect.as_ref() != Some(&name) {
+            queues.forget_effect();
+        }
         queues.effect = Some(name);
         self.changed.notify_all();
     }
@@ -390,6 +408,19 @@ impl Uplink {
         queues.background_data = Some(payload);
         queues.background_data_unsent = true;
         self.changed.notify_all();
+    }
+
+    /// Latest wins: the selected key effect's options from its host half, after the choice itself.
+    pub fn put_effect_data(&self, payload: Vec<u8>) {
+        let mut queues = self.lock();
+        queues.effect_data = Some(payload);
+        queues.effect_data_unsent = true;
+        self.changed.notify_all();
+    }
+
+    /// For a key effect whose host side stopped or restarted.
+    pub fn forget_effect(&self) {
+        self.lock().forget_effect();
     }
 
     /// A host script's message for its keyboard half: a state replaces its unsent value and comes back
@@ -430,6 +461,16 @@ impl Uplink {
         let states: Vec<_> = queues.script_states.keys().filter(|(to, _)| *to == ScriptTarget::Background).copied().collect();
         queues.unsent_script_states.extend(states);
         self.changed.notify_all();
+    }
+
+    /// Takes the key effect's unsent options, and the numbers of its unsent states.
+    #[cfg(test)]
+    pub fn take_unsent_effect(&self) -> (Option<Vec<u8>>, Vec<u16>) {
+        let mut queues = self.lock();
+        let data = std::mem::take(&mut queues.effect_data_unsent).then(|| queues.effect_data.clone()).flatten();
+        let states = queues.unsent_script_states.iter().filter(|(to, _)| *to == ScriptTarget::Effect).map(|(_, message)| *message).collect();
+        queues.unsent_script_states.retain(|(to, _)| *to != ScriptTarget::Effect);
+        (data, states)
     }
 
     /// Takes the background's unsent data, and the numbers of its unsent states.
@@ -613,6 +654,7 @@ impl Uplink {
                 queues.unsent_resources = queues.resources.keys().cloned().collect();
                 queues.unsent_script_states = queues.script_states.keys().copied().collect();
                 queues.background_data_unsent = queues.background_data.is_some();
+                queues.effect_data_unsent = queues.effect_data.is_some();
                 queues.control.push_back(host_time_now());
                 if !queues.blocked.is_empty() {
                     let packages = queues.blocked.clone();
@@ -802,6 +844,7 @@ fn send(link: &Link, uplink: &Uplink, outgoing: Outgoing) -> Result<()> {
         Outgoing::Control(message) => message,
         Outgoing::ModuleData { instance, payload } => Message::ModuleData { instance, payload },
         Outgoing::BackgroundData(payload) => Message::BackgroundData { payload },
+        Outgoing::EffectData(payload) => Message::EffectData { payload },
         Outgoing::ScriptMessage { to, sent: Sent { message, kind, payload } } => Message::ScriptMessage { to, kind, message, payload },
         Outgoing::ModuleResource { instance, name, data } => Message::ModuleResource { instance, name, data },
         Outgoing::Stream(Message::StreamStart(info @ StreamInfo { mode: Mode::Live { .. }, .. })) => {

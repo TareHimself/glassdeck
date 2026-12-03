@@ -167,7 +167,8 @@ fn run() -> Result<()> {
     let compositor = Compositor::open(labels.clone(), cli.panel_rotation)?;
     let changes = Arc::new(Changes::new(compositor.doorbell()));
     let effect_feed = Arc::new(EffectFeed::new(compositor.doorbell()));
-    let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant));
+    let upstream = Upstream::start().context("starting to send to the host")?;
+    let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), Arc::clone(&upstream), &cli.packages, &cli.state, variant));
     if let Some(uart) = cli.scanner_uart.clone() {
         let keys = KeyFollower {
             labels,
@@ -185,7 +186,6 @@ fn run() -> Result<()> {
         platform::follow_scanner(uart, keys.into_report())?;
     }
     let folders = Folders { packages: cli.packages.clone() };
-    let upstream = Upstream::start().context("starting to send to the host")?;
     let blocked = Arc::new(BlockedPackages::open(&cli.state, Arc::clone(&upstream)));
     let config = widgets::Config {
         packages: cli.packages.clone(),
@@ -461,12 +461,14 @@ fn serve(
                 Err(e) => report(Err(e.context("the host's widget layout"))),
             },
             Action::BackgroundData(payload) => report(lock(director).background_data(payload.to_vec())),
+            Action::EffectData(payload) => report(effects.effect_data(payload.to_vec())),
             Action::ModuleData { instance, payload } => {
                 widgets.send(Input::Data { instance, payload: payload.to_vec() }).context("the widget thread has stopped")?
             }
             Action::ScriptMessage { to: ScriptTarget::Background, kind, message, payload } => {
                 report(lock(director).script_message(kind, message, payload.to_vec()));
             }
+            Action::ScriptMessage { to: ScriptTarget::Effect, kind, message, payload } => report(effects.script_message(kind, message, payload.to_vec())),
             Action::ScriptMessage { to: ScriptTarget::Widget(instance), message, payload, .. } => widgets
                 .send(Input::Message { instance, message, payload: payload.to_vec() })
                 .context("the widget thread has stopped")?,

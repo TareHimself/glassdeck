@@ -53,6 +53,7 @@ impl KeyEffects {
     pub fn start(
         _registrar: Registrar,
         _feed: std::sync::Arc<crate::effect_feed::EffectFeed>,
+        _upstream: std::sync::Arc<crate::upstream::Upstream>,
         _effect: &crate::key_effect::KeyEffectChoice,
         _stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> anyhow::Result<Self> {
@@ -64,6 +65,14 @@ impl KeyEffects {
     }
 
     pub fn key(&self, _key: u16, _down: bool, _at: [u16; 4]) -> anyhow::Result<()> {
+        match *self {}
+    }
+
+    pub fn deliver(&self, _payload: &[u8]) -> anyhow::Result<()> {
+        match *self {}
+    }
+
+    pub fn deliver_message(&self, _message: u16, _payload: &[u8]) -> anyhow::Result<()> {
         match *self {}
     }
 }

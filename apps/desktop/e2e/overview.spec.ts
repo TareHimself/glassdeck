@@ -80,7 +80,7 @@ test("dragging a widget moves it freely, by whole pixels", async ({ page }) => {
 });
 
 test("an outdated keyboard is named, and Apply says to update it", async ({ page }) => {
-  await page.evaluate(() => window.glassdeckMock?.setKeyboard({ state: "incompatible", keyboard: null, host: "0.1.0+d25f5097", behind: "keyboard" }));
+  await page.evaluate(() => window.glassdeckMock?.setKeyboard({ state: "incompatible", keyboard: null, host: "0.1.0+e854bea7", behind: "keyboard" }));
   await expect(page.getByText("Keyboard needs an update")).toBeVisible();
   await backgroundCard(page).getByRole("link", { name: "Change" }).click();
   await page.getByRole("button", { name: /Aurora/ }).click();

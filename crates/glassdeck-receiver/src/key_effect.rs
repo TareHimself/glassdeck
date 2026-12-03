@@ -1,5 +1,6 @@
 //! Which key effect the effect renderer draws: the one the host chose, remembered across restarts.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -8,10 +9,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use anyhow::{Context, Result, ensure};
 use glassdeck_layout::Variant;
 use glassdeck_package::{Board, PackageType, QualifiedId};
-use glassdeck_proto::BUILT_IN_EFFECT;
+use glassdeck_proto::{BUILT_IN_EFFECT, Kind};
 
 use crate::effect_feed::EffectFeed;
 use crate::platform::{KeyEffects, Registrar};
+use crate::upstream::Upstream;
 
 /// The file in the state folder that remembers the chosen effect
 const SAVED_FILE: &str = "effect";
@@ -90,18 +92,29 @@ impl KeyEffectChoice {
 
 /// The running key effect, which key presses go to and the host can change.
 pub struct KeyEffectSlot {
-    running: Mutex<Option<KeyEffects>>,
+    slot: Mutex<Slot>,
     registrar: Registrar,
     feed: Arc<EffectFeed>,
+    upstream: Arc<Upstream>,
     packages: PathBuf,
     state: PathBuf,
     layout: Variant,
 }
 
+/// The running effect, and what the selected effect's host half sent: its latest options, and the latest
+/// of each state, handed to every renderer it starts.
+#[derive(Default)]
+struct Slot {
+    running: Option<KeyEffects>,
+    selected: Option<EffectSelection>,
+    data: Option<Vec<u8>>,
+    states: BTreeMap<u16, Vec<u8>>,
+}
+
 impl KeyEffectSlot {
     /// Starts the effect the keyboard last chose: none if the host never chose one.
-    pub fn start_saved(registrar: Registrar, feed: Arc<EffectFeed>, packages: &Path, state: &Path, layout: Variant) -> Self {
-        let slot = Self { running: Mutex::new(None), registrar, feed, packages: packages.to_owned(), state: state.to_owned(), layout };
+    pub fn start_saved(registrar: Registrar, feed: Arc<EffectFeed>, upstream: Arc<Upstream>, packages: &Path, state: &Path, layout: Variant) -> Self {
+        let slot = Self { slot: Mutex::default(), registrar, feed, upstream, packages: packages.to_owned(), state: state.to_owned(), layout };
         if let Err(e) = read_saved(state).and_then(|saved| slot.run(&saved)) {
             eprintln!("error: starting the remembered key effect: {e:#}");
         }
@@ -117,28 +130,65 @@ impl KeyEffectSlot {
 
     fn run(&self, selection: &EffectSelection) -> Result<()> {
         let choice = selection.choice(&self.packages, self.layout)?;
-        let mut running = self.lock();
-        if let Some(old) = running.take() {
+        let mut slot = self.lock();
+        if let Some(old) = slot.running.take() {
             old.stop();
         }
         self.feed.off();
+        if slot.selected.as_ref() != Some(selection) {
+            (slot.data, slot.selected) = (None, Some(selection.clone()));
+            slot.states.clear();
+        }
         println!("Key effect selected: {}", selection.saved_as());
-        let start = |choice: KeyEffectChoice| {
-            KeyEffects::start(self.registrar.clone(), Arc::clone(&self.feed), &choice, |e| eprintln!("error: the key effects stopped: {e:#}"))
-        };
-        *running = choice.map(start).transpose()?;
+        slot.running = choice.map(|choice| self.start(&choice, &slot)).transpose()?;
         Ok(())
+    }
+
+    /// Starts the renderer for `choice`, and hands it what the effect's host half has sent.
+    fn start(&self, choice: &KeyEffectChoice, slot: &Slot) -> Result<KeyEffects> {
+        let stopped = |e: anyhow::Error| eprintln!("error: the key effects stopped: {e:#}");
+        let effects = KeyEffects::start(self.registrar.clone(), Arc::clone(&self.feed), Arc::clone(&self.upstream), choice, stopped)?;
+        if let Some(payload) = &slot.data
+            && let Err(e) = effects.deliver(payload)
+        {
+            eprintln!("error: handing the key effect its options: {e:#}");
+        }
+        for (message, payload) in &slot.states {
+            if let Err(e) = effects.deliver_message(*message, payload) {
+                eprintln!("error: handing the key effect message {message}: {e:#}");
+            }
+        }
+        Ok(effects)
+    }
+
+    /// The effect's options from its host half: kept, and handed to the effect if it's running.
+    pub fn effect_data(&self, payload: Vec<u8>) -> Result<()> {
+        let mut slot = self.lock();
+        let delivered = slot.running.as_ref().map_or(Ok(()), |running| running.deliver(&payload));
+        slot.data = Some(payload);
+        delivered
+    }
+
+    /// A message from the effect's host half: handed to the effect if it's running, and a state kept for
+    /// whenever it starts again.
+    pub fn script_message(&self, kind: Kind, message: u16, payload: Vec<u8>) -> Result<()> {
+        let mut slot = self.lock();
+        let delivered = slot.running.as_ref().map_or(Ok(()), |running| running.deliver_message(message, &payload));
+        if kind == Kind::KeyboardState {
+            slot.states.insert(message, payload);
+        }
+        delivered
     }
 
     /// Hands the running effect to `act`, if there is one.
     pub fn with_running(&self, act: impl FnOnce(&KeyEffects)) {
-        if let Some(effects) = self.lock().as_ref() {
+        if let Some(effects) = self.lock().running.as_ref() {
             act(effects);
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<KeyEffects>> {
-        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
