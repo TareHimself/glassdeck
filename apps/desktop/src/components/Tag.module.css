@@ -20,3 +20,8 @@
   background: #17301f;
   color: #7fe0a8;
 }
+
+.tag[data-tone="script"] {
+  background: #13292c;
+  color: #6fd3e0;
+}

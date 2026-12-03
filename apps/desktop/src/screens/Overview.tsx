@@ -1,6 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Link, useLocation } from "react-router";
-import { BUILT_IN_BACKGROUND, commands, events, SMALLEST_WIDGET, WIDGET_AREA, type BackgroundSummary, type PanelLayout, type PanelRect, type PreviewRun, type ThemeWidget, type WidgetSummary } from "../bindings";
+import {
+  BUILT_IN_BACKGROUND,
+  BUILT_IN_EFFECT,
+  commands,
+  EFFECT_SCALE,
+  events,
+  SMALLEST_WIDGET,
+  WIDGET_AREA,
+  type BackgroundSummary,
+  type EffectSummary,
+  type PanelLayout,
+  type PanelRect,
+  type PreviewRun,
+  type ThemeWidget,
+  type WidgetSummary,
+} from "../bindings";
 import { Button } from "../components/Button";
 import { BACK_TO_OVERVIEW, PageHeader } from "../components/PageHeader";
 import { Select } from "../components/Select";
@@ -14,6 +29,8 @@ import { describeError, refreshStreams, shownTheme, themeProblem, useGlassdeckd 
 import { useKeyboard } from "../keyboard";
 import { useUpdating } from "../keyboardUpdate";
 import { BUILT_IN, useBuiltInBackground } from "../library";
+import { previewedOf, RING_TITLE, useEffectPreview, useEffectStill } from "../effects";
+import { pngUrl } from "../previews";
 import { overlaps, type Box } from "../widgetArea";
 import { BackgroundOptionsDrawer, useBackgroundOptionsSource } from "./BackgroundOptionsDrawer";
 import { SelectedWidget } from "./SelectedWidget";
@@ -24,6 +41,22 @@ const PANEL = { w: 1920, h: 1080 };
 
 /** What the background card says when the theme names a background that isn't in the library. */
 const MISSING_BACKGROUND = "Missing background";
+const MISSING_EFFECT = "Missing effect";
+const NO_EFFECT = "None";
+/** The key effect layer's size, in its own pixels */
+const LAYER = { w: PANEL.w * EFFECT_SCALE, h: PANEL.h * EFFECT_SCALE };
+
+function onLayer(rect: { x: number; y: number; w: number; h: number }) {
+  const percent = (value: number, of: number) => `${(value / of) * 100}%`;
+  return { left: percent(rect.x, LAYER.w), top: percent(rect.y, LAYER.h), width: percent(rect.w, LAYER.w), height: percent(rect.h, LAYER.h) };
+}
+
+/** The effect's still in the Key effect card, or nothing for None. */
+function EffectThumb({ id }: { id: string }) {
+  const still = useEffectStill(id);
+  if (still.state !== "ready" || !still.picture) return null;
+  return <img className={styles.effectStill} alt="" src={pngUrl(still.picture.png)} />;
+}
 
 
 /** A rectangle on the panel as percentages of the preview, which shows the whole panel. */
@@ -109,12 +142,14 @@ function useWidgetTiles(widgets: ThemeWidget[]): Tile[] {
 function useLibrary() {
   const [backgrounds, setBackgrounds] = useState<BackgroundSummary[]>([]);
   const [widgets, setWidgets] = useState<WidgetSummary[]>([]);
+  const [effects, setEffects] = useState<EffectSummary[]>([]);
   const builtIn = useBuiltInBackground();
   useEffect(() => {
     void commands.listBackgrounds().then((r) => r.status === "ok" && setBackgrounds(r.data.backgrounds));
     void commands.listWidgets().then((r) => r.status === "ok" && setWidgets(r.data.widgets));
+    void commands.listEffects().then((r) => r.status === "ok" && setEffects(r.data.effects));
   }, []);
-  return { backgrounds: [builtIn, ...backgrounds], widgets };
+  return { backgrounds: [builtIn, ...backgrounds], widgets, effects };
 }
 
 export function Overview() {
@@ -147,7 +182,9 @@ export function Overview() {
   /** The chosen stream, while it's attached: it overrides the background, on the keyboard and here. */
   const liveStream = draft?.stream && streams.some((s) => s.name === draft.stream) ? draft.stream : null;
   const edited = useMemo(() => !!draft && !!shown && !sameTheme(draft, shown), [draft, shown]);
-  const changed = useNeedsApplying(draft ? [draft.background.package, ...(draft.widgets ?? []).map((w) => w.package)] : []);
+  const effectId = draft?.effect?.package ?? null;
+  const changed = useNeedsApplying(draft ? [draft.background.package, ...(draft.widgets ?? []).map((w) => w.package), ...(effectId ? [effectId] : [])] : []);
+  const effectPreview = useEffectPreview(effectId ? previewedOf(effectId) : null, effectId ?? "");
   const pending = !!draft && (cantShow !== null || edited || changed);
   const known = draft ? library.backgrounds.find((b) => b.id === draft.background.package) : undefined;
   const background = known ?? { ...BUILT_IN, id: draft?.background.package ?? BUILT_IN_BACKGROUND, title: MISSING_BACKGROUND };
@@ -171,6 +208,8 @@ export function Overview() {
   if (!draft) return <PageHeader title="Overview" />;
 
   const titleOf = (id: string) => library.widgets.find((w) => w.id === id)?.title ?? id;
+  const savedEffect = effectId ? library.effects.find((e) => e.id === effectId) : undefined;
+  const effectTitle = effectId === null ? NO_EFFECT : effectId === BUILT_IN_EFFECT ? RING_TITLE : (savedEffect?.title ?? MISSING_EFFECT);
   const placedWidgets = draft.widgets ?? [];
   const selectedWidget = selected === null ? undefined : placedWidgets[selected];
   const removeWidget = (index: number) => {
@@ -283,10 +322,30 @@ export function Overview() {
               })}
             {showKeys &&
               layout?.keys.map((key, i) => (
-                <div key={i} className={styles.key} style={placed(key)}>
+                <button
+                  key={i}
+                  type="button"
+                  className={styles.key}
+                  style={placed(key)}
+                  aria-label={`Press ${layout.labels[i] || "Space"}`}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    effectPreview.press(i, true);
+                  }}
+                  onPointerUp={() => effectPreview.press(i, false)}
+                  onPointerLeave={(e) => e.buttons > 0 && effectPreview.press(i, false)}
+                >
                   {layout.labels[i]}
-                </div>
+                </button>
               ))}
+            {effectPreview.picture && (
+              <img
+                className={styles.effect}
+                alt=""
+                src={pngUrl(effectPreview.picture.png)}
+                style={onLayer({ x: effectPreview.picture.x, y: effectPreview.picture.y, w: effectPreview.picture.width, h: effectPreview.picture.height })}
+              />
+            )}
           </div>
         </section>
 
@@ -344,6 +403,29 @@ export function Overview() {
               <Button className={styles.optionsButton} disabled={!optionsSource} onClick={() => setOptionsOpen(true)}>
                 Options
               </Button>
+            </div>
+          </section>
+
+          <section className={styles.card}>
+            <h2 className={styles.cardTitle}>Key effect</h2>
+            <div className={styles.current}>
+              <div className={styles.effectThumb}>{effectId && <EffectThumb id={effectId} />}</div>
+              <div className={styles.currentText}>
+                <div className={styles.currentTitle}>{effectTitle}</div>
+              </div>
+              <IncompatibleSign pkg={savedEffect} size={18} />
+            </div>
+            <div className={styles.twoButtons}>
+              <Link className={styles.linkButton} to="/choose/effect">
+                Change
+              </Link>
+              {savedEffect ? (
+                <Link className={styles.linkButton} to={`/effects/${savedEffect.id}`} state={BACK_TO_OVERVIEW}>
+                  Edit
+                </Link>
+              ) : (
+                <Button disabled>Edit</Button>
+              )}
             </div>
           </section>
 

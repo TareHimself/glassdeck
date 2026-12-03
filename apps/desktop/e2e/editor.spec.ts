@@ -41,8 +41,10 @@ test("Slang highlights attributes, vector types and suffixed numbers", async ({ 
 
 test("each file tab says what it's for on hover", async ({ page }) => {
   await page.goto("/widgets/widget.local.user.clock");
+  await page.getByRole("tab", { name: "keyboard.luau" }).hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Runs on the keyboard");
   await page.getByRole("tab", { name: "host.luau" }).hover();
-  await expect(page.getByRole("tooltip")).toHaveText("Runs on this device");
+  await expect(page.getByRole("tooltip")).toHaveText("Runs on this device, empty so it doesn't run");
   await page.goto("/backgrounds/background.local.user.aurora");
   await page.getByRole("tab", { name: "canvas.slang" }).hover();
   await expect(page.getByRole("tooltip")).toHaveText("Shader");

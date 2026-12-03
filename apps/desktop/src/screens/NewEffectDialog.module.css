@@ -1,0 +1,29 @@
+.columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: flex-start;
+}
+
+.preview {
+  flex: 999 1 420px;
+  min-width: 0;
+  height: 280px;
+  border-radius: 10px;
+  border: 1px solid #2a303b;
+}
+
+.fields {
+  flex: 1 1 260px;
+  max-width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.id {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

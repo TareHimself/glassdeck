@@ -27,6 +27,16 @@
   color: var(--ink);
 }
 
+.segments[data-fill] {
+  align-self: stretch;
+}
+
+.segments[data-fill] .segment {
+  flex: 1;
+  justify-content: center;
+  white-space: nowrap;
+}
+
 .segments[data-compact] .segment {
   min-height: 36px;
   padding: 0 12px;

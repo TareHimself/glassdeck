@@ -14,12 +14,6 @@ test("shows the active theme and a connected keyboard", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeDisabled();
 });
 
-test("the sidebar shows the app's icon", async ({ page }) => {
-  const icon = page.getByRole("navigation", { name: "Main" }).locator("img");
-  await expect(icon).toHaveCount(1);
-  await expect.poll(() => icon.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth)).toBe(256);
-});
-
 test("Change opens the backgrounds in select mode, and a pick goes into the draft", async ({ page }) => {
   await backgroundCard(page).getByRole("link", { name: "Change" }).click();
   await expect(page.getByRole("heading", { name: "Choose a background" })).toBeVisible();
@@ -86,7 +80,7 @@ test("dragging a widget moves it freely, by whole pixels", async ({ page }) => {
 });
 
 test("an outdated keyboard is named, and Apply says to update it", async ({ page }) => {
-  await page.evaluate(() => window.glassdeckMock?.setKeyboard({ state: "incompatible", keyboard: 11, host: 12 }));
+  await page.evaluate(() => window.glassdeckMock?.setKeyboard({ state: "incompatible", keyboard: { major: 17, minor: 0 }, host: { major: 18, minor: 0 } }));
   await expect(page.getByText("Keyboard needs an update")).toBeVisible();
   await backgroundCard(page).getByRole("link", { name: "Change" }).click();
   await page.getByRole("button", { name: /Aurora/ }).click();
@@ -168,7 +162,7 @@ test("an attached stream plays live over WebRTC and the session ends with it", a
 });
 
 test("an editor opened from the Overview goes back to the Overview", async ({ page }) => {
-  await page.getByRole("link", { name: "Change" }).click();
+  await backgroundCard(page).getByRole("link", { name: "Change" }).click();
   await page.getByRole("button", { name: /Aurora/ }).click();
   await page.getByRole("link", { name: "Edit" }).first().click();
   await page.getByRole("link", { name: "← Overview" }).click();

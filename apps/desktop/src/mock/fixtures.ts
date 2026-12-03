@@ -1,10 +1,31 @@
-import { BUILT_IN_BACKGROUND, type BackgroundSummary, type PanelLayout, type PanelRect, type SourceFile, type Status, type StreamEntry, type Theme, type WidgetSummary } from "../bindings";
+import { BUILT_IN_BACKGROUND, type BackgroundSummary, type EffectSummary, type PanelLayout, type PanelRect, type SourceFile, type Status, type StreamEntry, type Theme, type WidgetSummary } from "../bindings";
 
 export const WIDGETS: WidgetSummary[] = [
   { id: "widget.local.user.clock", title: "Clock", version: "1.0.0", sizing: { kind: "range", size: { w: 320, h: 160 }, min: { w: 160, h: 80 }, max: { w: 640, h: 248 } }, has_options: true, runs_on_host: false, preview: null, older_api: null },
   { id: "widget.local.user.now-playing", title: "Now playing", version: "1.0.0", sizing: { kind: "any", size: { w: 400, h: 160 } }, has_options: false, runs_on_host: true, preview: null, older_api: null },
   { id: "widget.local.user.pomodoro", title: "Pomodoro", version: "1.0.0", sizing: { kind: "fixed", size: { w: 160, h: 160 } }, has_options: false, runs_on_host: false, preview: null, older_api: null },
 ];
+
+export const EFFECTS: EffectSummary[] = [
+  { id: "effect.local.user.sparkle", title: "Sparkle", version: "1.0.0", draws: "around_key", linger: 0.6, has_options: false, runs_on_host: false, older_api: null },
+  { id: "effect.local.user.glow", title: "Glow", version: "1.0.0", draws: "whole_board", linger: 0.3, has_options: false, runs_on_host: false, older_api: null },
+];
+
+export const SPARKLE_KEYBOARD = `local burst = sprite.new(script.resource("sparkle.png"), { cell = { w = 96, h = 96 }, cells = 16 })
+local FRAMES_PER_SECOND = 30
+local SIZE_IN_KEY_HEIGHTS = 3
+
+script.on.draw_press(function(ui, press)
+    local cell = math.floor(press.age * FRAMES_PER_SECOND) + 1
+    if cell > burst.cells then
+        press.done()
+        return
+    end
+    local key = press.key
+    local size = key.h * SIZE_IN_KEY_HEIGHTS
+    ui:sprite(burst, { cell = cell, x = key.x + (key.w - size) / 2, y = key.y + (key.h - size) / 2, w = size, h = size })
+end)
+`;
 
 export const BACKGROUNDS: BackgroundSummary[] = [
   { id: "background.local.user.aurora", title: "Aurora", version: "1.0.0", kind: "canvas", preview: null, older_api: null },
@@ -17,6 +38,7 @@ export const THEME: Theme = {
   background: { package: BUILT_IN_BACKGROUND, options: {} },
   stream: null,
   widgets: [{ package: "widget.local.user.clock", x: 0, y: 16, w: 320, h: 160, options: {} }],
+  effect: { package: "effect.local.user.sparkle", options: {} },
 };
 
 export const STATUS: Status = {

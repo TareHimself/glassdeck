@@ -14,8 +14,11 @@ export type CardActions = {
   remove: (id: string) => void;
 };
 
-/** What a card does: open its editor, with the ⋯ menu, or be picked (the library in select mode). */
-export type CardUse = { kind: "edit"; href: string; actions: CardActions } | { kind: "pick"; onPick: () => void };
+/**
+ * What a card does: open its editor, with the ⋯ menu, be picked (the library in select mode), or only
+ * show itself (a built-in one, which has nothing to edit).
+ */
+export type CardUse = { kind: "edit"; href: string; actions: CardActions } | { kind: "pick"; onPick: () => void } | { kind: "show" };
 
 type Props = {
   id: string;
@@ -67,7 +70,9 @@ export function LibraryCard({ id, title, version, preview, tags, inUse, inUseTag
 
   return (
     <div className={styles.slot} onPointerEnter={() => start(id)} onPointerLeave={() => stop(id)} onFocus={() => start(id)} onBlur={() => stop(id)}>
-      {use.kind === "pick" ? (
+      {use.kind === "show" ? (
+        <div className={styles.card}>{body(name)}</div>
+      ) : use.kind === "pick" ? (
         <button type="button" className={styles.card} onClick={use.onPick}>
           {body(name)}
         </button>

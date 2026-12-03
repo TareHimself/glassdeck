@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -16,13 +17,14 @@ use glassdeck_gpu::widgets::ShapePainter;
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
 use glassdeck_layout::{Layout, Variant};
+use glassdeck_luau::Print;
 use glassdeck_package::{PANEL, pack_folder};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::AppHandle;
 use tauri_specta::Event as _;
 
-use crate::effects::{EffectEdit, write_effect};
+use crate::effects::{EffectEdit, NewEffect, create_effect, write_effect};
 use crate::library::LibraryError;
 use crate::preview::{PreviewRun, copy_folder};
 use crate::script_errors::{ScriptError, located};
@@ -40,6 +42,8 @@ const STILL_AGE: Duration = Duration::from_millis(200);
 pub enum PreviewedEffect {
     /// The ring
     BuiltIn,
+    /// What a new effect starts as
+    Starting,
     Saved { id: String },
     /// The editor's unsaved scripts and settings, over the effect's folder
     Edited { id: String, edit: EffectEdit },
@@ -48,6 +52,7 @@ pub enum PreviewedEffect {
 /// A previewed effect, its folder found in the library.
 pub enum EffectSource {
     BuiltIn,
+    Starting,
     Folder { folder: PathBuf, edit: Option<EffectEdit> },
 }
 
@@ -73,6 +78,8 @@ pub enum EffectPreviewChange {
     Frame { picture: EffectPicture },
     /// No press is drawing
     Cleared,
+    /// What `keyboard.luau` printed
+    Log { text: String },
     /// The effect didn't start, or stopped on an error; it draws nothing until it's shown again
     Failed { error: ScriptError },
 }
@@ -153,12 +160,19 @@ struct Running {
 }
 
 /// Packs the effect's folder, with the editor's edit over it, in its own `slot` of `scratch`, and starts it.
-fn start(scratch: &Path, slot: &str, source: EffectSource) -> Result<KeyEffect> {
-    let EffectSource::Folder { folder, edit } = source else { return Ok(KeyEffect::BuiltIn) };
+fn start(scratch: &Path, slot: &str, source: EffectSource, print: Option<Print>) -> Result<KeyEffect> {
     let slot = scratch.join(slot);
     if slot.exists() {
         fs::remove_dir_all(&slot).with_context(|| format!("clearing {}", slot.display()))?;
     }
+    let (folder, edit) = match source {
+        EffectSource::BuiltIn => return Ok(KeyEffect::BuiltIn),
+        EffectSource::Starting => {
+            let made = create_effect(&slot.join("new"), NewEffect { title: "New effect".into(), id: "local.user.new".into() }).map_err(|e| anyhow!("{e:?}"))?;
+            (slot.join("new").join(made.id), None)
+        }
+        EffectSource::Folder { folder, edit } => (folder, edit),
+    };
     let copy = slot.join("source");
     copy_folder(&folder, &copy)?;
     if let Some(edit) = edit {
@@ -167,7 +181,7 @@ fn start(scratch: &Path, slot: &str, source: EffectSource) -> Result<KeyEffect> 
     let board = slot.join("preview.board");
     let deck = pack_folder(&copy, &slot.join("preview.deck"), None)?;
     drop(deck.write_board(&board, |_| unreachable!("it's a key effect"))?);
-    KeyEffect::scripted(&board, LAYOUT, EFFECT_SCALE)
+    KeyEffect::scripted(&board, LAYOUT, EFFECT_SCALE, print)
 }
 
 /// Key `key` of the layout, in panel pixels.
@@ -223,17 +237,19 @@ fn frame(r: &mut Running, canvas: &mut Canvas, now: Instant) -> Result<Option<Ef
     canvas.paint(&r.screen)
 }
 
+fn emit(app: &AppHandle, run: PreviewRun, change: EffectPreviewChange) {
+    if let Err(e) = (EffectPreviewUpdate { run, change }).emit(app) {
+        eprintln!("error: sending a key effect preview update: {e}");
+    }
+}
+
 fn run(app: &AppHandle, rx: &Receiver<Command>) {
     let scratch = std::env::temp_dir().join(format!("glassdeck-effect-preview-{}", std::process::id()));
     let layout = Layout::new(LAYOUT);
     let mut canvas: Option<Canvas> = None;
     let mut running: Option<Running> = None;
     let mut due = Instant::now();
-    let send = |run: PreviewRun, change: EffectPreviewChange| {
-        if let Err(e) = (EffectPreviewUpdate { run, change }).emit(app) {
-            eprintln!("error: sending a key effect preview update: {e}");
-        }
-    };
+    let send = |run: PreviewRun, change: EffectPreviewChange| emit(app, run, change);
     loop {
         let busy = running.as_ref().is_some_and(|r| !r.presses.is_empty());
         let command = if busy { rx.recv_timeout(due.saturating_duration_since(Instant::now())) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) };
@@ -242,7 +258,9 @@ fn run(app: &AppHandle, rx: &Receiver<Command>) {
             Err(RecvTimeoutError::Timeout) => {}
             Ok(Command::Show { run, source }) => {
                 running = None;
-                match start(&scratch, "live", source).and_then(|effect| ready(&mut canvas).map(|_| effect)) {
+                let printer = app.clone();
+                let print: Print = Rc::new(move |text| emit(&printer, run, EffectPreviewChange::Log { text }));
+                match start(&scratch, "live", source, Some(print)).and_then(|effect| ready(&mut canvas).map(|_| effect)) {
                     Ok(effect) => {
                         let presses = Presses::new(effect.lifetime());
                         running = Some(Running { run, effect, presses, screen: Screen::new(layer_size()), shown: false });
@@ -267,7 +285,7 @@ fn run(app: &AppHandle, rx: &Receiver<Command>) {
                 continue;
             }
             Ok(Command::Still { source, reply }) => {
-                let drawn = start(&scratch, "still", source).and_then(|effect| still(ready(&mut canvas)?, effect));
+                let drawn = start(&scratch, "still", source, None).and_then(|effect| still(ready(&mut canvas)?, effect));
                 drop(reply.send(drawn.map_err(|e| failed(&e))));
                 continue;
             }
@@ -330,9 +348,17 @@ mod tests {
     fn the_sample_sparkle_draws_its_sprites_in_a_still() {
         let scratch = std::env::temp_dir().join(format!("glassdeck-effect-still-{}", std::process::id()));
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../effects/sparkle");
-        let effect = start(&scratch, "still", EffectSource::Folder { folder, edit: None }).unwrap();
+        let effect = start(&scratch, "still", EffectSource::Folder { folder, edit: None }, None).unwrap();
         let picture = still(&mut Canvas::new().unwrap(), effect).unwrap().expect("the sparkle is showing at 0.2 s");
         assert!(picture.width > 0 && picture.height > 0);
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
+    fn a_new_effects_starting_script_draws_its_outlines_in_a_still() {
+        let scratch = std::env::temp_dir().join(format!("glassdeck-effect-starting-{}", std::process::id()));
+        let effect = start(&scratch, "still", EffectSource::Starting, None).unwrap();
+        assert!(still(&mut Canvas::new().unwrap(), effect).unwrap().is_some(), "the outlines are showing at 0.2 s");
         fs::remove_dir_all(&scratch).unwrap();
     }
 

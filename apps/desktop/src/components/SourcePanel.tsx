@@ -3,6 +3,7 @@ import * as monaco from "monaco-editor";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LogLevel, LogSource, MessageProblem, ScriptError } from "../bindings";
 import { useLanguageServers, type LanguageSupport } from "../lsp/useLanguageServers";
+import { isBlankScript } from "../messageTypes";
 import { languageOf, THEME } from "../monaco";
 import { errorLine, type RunStatus } from "../runStatus";
 import { classes } from "./classes";
@@ -85,6 +86,8 @@ type Props = {
   problems?: { file: string; items: MessageProblem[] };
   /** A tab after the files that shows something else in the code's place; it stays mounted while hidden */
   extra?: { name: string; content: ReactNode };
+  /** What a file is for, where this editor says it differently from `TAB_TIPS` */
+  tips?: Record<string, string>;
 };
 
 /** Marks `problems` in their file's editor model, replacing the last ones. */
@@ -126,7 +129,20 @@ const TAB_TIPS: Record<string, string> = {
   "bridge.luau": "Messages",
 };
 
-export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status, log, onClearLog, language, runError = null, problems, extra }: Props) {
+/** A script with nothing in it, which packing leaves out, so it doesn't run. */
+function isInert(name: string, text: string | undefined): boolean {
+  return name.endsWith(".luau") && isBlankScript(text ?? "");
+}
+
+function EmptyRing() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" role="img" aria-label="Empty, so it doesn't run" fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2.2 2">
+      <circle cx="6" cy="6" r="4.5" />
+    </svg>
+  );
+}
+
+export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status, log, onClearLog, language, runError = null, problems, extra, tips }: Props) {
   const logEnd = useRef<HTMLDivElement>(null);
   const [editorMounted, setEditorMounted] = useState(false);
   const languageUnavailable = useLanguageServers(language, tab, editorMounted);
@@ -145,14 +161,16 @@ export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status
     <section aria-label="Source" className={classes(styles.source, className)}>
       <div role="tablist" className={styles.tabs}>
         {tabs.map((name) => {
+          const inert = isInert(name, files[name]);
           const button = (
-            <button key={name} type="button" role="tab" aria-selected={name === tab} className={styles.tab} onClick={() => onTab(name)}>
+            <button key={name} type="button" role="tab" aria-selected={name === tab} data-inert={inert || undefined} className={styles.tab} onClick={() => onTab(name)}>
               {name}
+              {inert && <EmptyRing />}
             </button>
           );
-          const tip = TAB_TIPS[name];
+          const tip = tips?.[name] ?? TAB_TIPS[name];
           return tip ? (
-            <Tooltip key={name} label={tip}>
+            <Tooltip key={name} label={inert ? `${tip}, empty so it doesn't run` : tip}>
               {button}
             </Tooltip>
           ) : (

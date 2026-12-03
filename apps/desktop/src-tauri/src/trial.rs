@@ -280,7 +280,7 @@ fn try_widget(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
 fn try_effect(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
     let board = scratch.0.join("trial.board");
     drop(deck.write_board(&board, |_| unreachable!("it's a key effect"))?);
-    let mut effect = match KeyEffect::scripted(&board, glassdeck_layout::Variant::Ansi, EFFECT_SCALE) {
+    let mut effect = match KeyEffect::scripted(&board, glassdeck_layout::Variant::Ansi, EFFECT_SCALE, None) {
         Ok(effect) => effect,
         Err(e) => return Ok(Trial::failed(&e)),
     };

@@ -8,6 +8,8 @@ export function Segments<T extends string>(props: {
   value: T;
   onChange: (value: T) => void;
   compact?: boolean;
+  /** Spreads the options evenly across the container's width */
+  fill?: boolean;
 }) {
   return (
     <ToggleGroup.Root
@@ -15,6 +17,7 @@ export function Segments<T extends string>(props: {
       aria-label={props.label}
       className={styles.segments}
       data-compact={props.compact || undefined}
+      data-fill={props.fill || undefined}
       value={props.value}
       onValueChange={(value) => {
         const picked = props.options.find((option) => option.value === value);

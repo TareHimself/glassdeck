@@ -1,0 +1,52 @@
+.hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.stage {
+  position: relative;
+}
+
+.strip {
+  height: 264px;
+  border-radius: 10px;
+}
+
+.setting {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.linger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.linger > input {
+  width: 80px;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--sunken);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 14px;
+}
+
+.linger > input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.unit {
+  font-size: 13px;
+  color: var(--muted);
+}

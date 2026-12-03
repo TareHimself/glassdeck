@@ -18,6 +18,10 @@ import type {
   SetupUpdate,
   Software,
   Dims,
+  EffectEdit,
+  EffectPicture,
+  EffectSummary,
+  NewEffect,
   GlassdeckdUpdate,
   KeyboardLink,
   LibraryCopy,
@@ -36,8 +40,8 @@ import type {
   VideoUpdate,
   WidgetSummary,
 } from "../bindings";
-import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, STATUS, STREAMS, THEME, WIDGETS } from "./fixtures";
-import { canvasFrame, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
+import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WIDGETS } from "./fixtures";
+import { canvasFrame, effectRing, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
 
 const STALE_FRAME = staleFrame();
 /** How long the mock takes to fit a picked picture, as a big photo might. */
@@ -66,6 +70,9 @@ void main() { color = vec4(0.0, 0.0, 0.0, 1.0); }
 const state = {
   widgets: structuredClone(WIDGETS),
   backgrounds: structuredClone(BACKGROUNDS),
+  effects: structuredClone(EFFECTS),
+  /** The key effect preview's run, while one is shown */
+  effectRun: null as number | null,
   theme: structuredClone(THEME),
   status: structuredClone(STATUS),
   /** What's been saved in each package, or changed by another program. */
@@ -103,6 +110,52 @@ function setApplied(applied: AppliedPackage[]) {
 }
 
 const notFound = (id: string): LibraryError => ({ kind: "not_found", id });
+
+function effect(id: string): EffectSummary {
+  const found = state.effects.find((e) => e.id === id);
+  if (!found) throw notFound(id);
+  return found;
+}
+
+function effectFiles(id: string): SourceFile[] {
+  return [
+    { name: "keyboard.luau", text: id.endsWith(".sparkle") ? SPARKLE_KEYBOARD : "" },
+    { name: "options.luau", text: "" },
+    { name: "host.luau", text: "" },
+    { name: "bridge.luau", text: "" },
+  ];
+}
+
+/** The key effect layer is half the panel's size. */
+const EFFECT_SCALE = 0.5;
+const EFFECT_RING_MS = 450;
+const EFFECT_FRAME_MS = 33;
+
+/** A ring around key `index`, two key heights out, on the effect layer. */
+function ringAround(index: number, spread: number): EffectPicture | null {
+  const key = PANEL_LAYOUT.keys[index];
+  if (!key) return null;
+  const h = (key.h ?? 0) * EFFECT_SCALE;
+  const size = Math.round(h * 5);
+  const x = Math.round(((key.x ?? 0) + (key.w ?? 0) / 2) * EFFECT_SCALE - size / 2);
+  const y = Math.round(((key.y ?? 0) + (key.h ?? 0) / 2) * EFFECT_SCALE - size / 2);
+  return { x, y, width: size, height: size, png: effectRing(size, spread) };
+}
+
+/** Draws a ring spreading out from the pressed key, as the real preview sends its frames. */
+function playEffect(run: number, index: number) {
+  const started = performance.now();
+  const timer = window.setInterval(() => {
+    const spread = (performance.now() - started) / EFFECT_RING_MS;
+    if (state.effectRun !== run || spread >= 1) {
+      window.clearInterval(timer);
+      void emit("effect-preview-update", { run, change: { state: "cleared" } });
+      return;
+    }
+    const picture = ringAround(index, spread);
+    if (picture) void emit("effect-preview-update", { run, change: { state: "frame", picture } });
+  }, EFFECT_FRAME_MS);
+}
 
 function widget(id: string): WidgetSummary {
   const found = state.widgets.find((w) => w.id === id);
@@ -485,6 +538,34 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return copies;
   },
   list_widgets: () => ({ widgets: state.widgets, unreadable: unreadable("widget") }),
+  list_effects: () => ({ effects: state.effects, unreadable: [] }),
+  create_effect: ({ effect: created }) => {
+    const { title, id } = created as NewEffect;
+    const made: EffectSummary = { id: `effect.${id}`, title, version: "1.0.0", draws: "around_key", linger: 0.3, has_options: false, runs_on_host: false, older_api: null };
+    state.effects.push(made);
+    return made;
+  },
+  read_effect: ({ id }) => ({ effect: effect(id as string), files: effectFiles(id as string) }),
+  save_effect: ({ id, edit }) => {
+    const { source, draws, linger } = edit as EffectEdit;
+    Object.assign(effect(id as string), { title: source.title, version: source.version, draws, linger });
+    return effect(id as string);
+  },
+  check_effect: () => ({ problems: [], checked: 1 }),
+  import_effect: () => null,
+  preview_effect: ({ run }) => {
+    state.effectRun = run as number;
+    return null;
+  },
+  press_effect_key: ({ key, down }) => {
+    if (down && state.effectRun !== null) playEffect(state.effectRun, key as number);
+    return null;
+  },
+  stop_effect_preview: () => {
+    state.effectRun = null;
+    return null;
+  },
+  effect_still: () => ringAround(PANEL_LAYOUT.labels.indexOf("J"), 0.5),
   create_widget: ({ widget: created }) => {
     const { title, id, sizing } = created as NewWidget;
     const summary: WidgetSummary = { id: `widget.${id}`, title, version: "1.0.0", sizing, has_options: false, runs_on_host: false, preview: null, older_api: null };

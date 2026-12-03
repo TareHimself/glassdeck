@@ -64,6 +64,9 @@ export function Layout() {
         <NavLink className={styles.item} to="/backgrounds">
           Backgrounds
         </NavLink>
+        <NavLink className={styles.item} to="/effects">
+          Effects
+        </NavLink>
         <NavLink className={styles.item} to="/keyboard">
           <span className={styles.itemName}>Keyboard</span>
           {(needsSetup || canUpdate) && (

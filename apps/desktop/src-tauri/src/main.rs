@@ -926,6 +926,7 @@ fn stop_preview(preview: State<'_, Preview>) {
 async fn effect_source(effect: PreviewedEffect) -> Result<EffectSource, LibraryError> {
     let (id, edit) = match effect {
         PreviewedEffect::BuiltIn => return Ok(EffectSource::BuiltIn),
+        PreviewedEffect::Starting => return Ok(EffectSource::Starting),
         PreviewedEffect::Saved { id } => (id, None),
         PreviewedEffect::Edited { id, edit } => (id, Some(edit)),
     };

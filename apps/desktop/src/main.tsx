@@ -9,6 +9,8 @@ import { followUpdates } from "./keyboardUpdate";
 import { followQuitting } from "./quit";
 import { BackgroundEditor } from "./screens/BackgroundEditor";
 import { Backgrounds, ChooseBackground } from "./screens/Backgrounds";
+import { EffectEditor } from "./screens/EffectEditor";
+import { ChooseEffect, Effects } from "./screens/Effects";
 import { Keyboard } from "./screens/Keyboard";
 import { Overview } from "./screens/Overview";
 import { Settings } from "./screens/Settings";
@@ -28,6 +30,8 @@ const router = createBrowserRouter([
       { path: "widgets/:id", element: <WidgetEditor /> },
       { path: "backgrounds", element: <Backgrounds /> },
       { path: "backgrounds/:id", element: <BackgroundEditor /> },
+      { path: "effects", element: <Effects /> },
+      { path: "effects/:id", element: <EffectEditor /> },
       { path: "keyboard", element: <Keyboard /> },
       { path: "settings", element: <Settings /> },
     ],
@@ -37,6 +41,7 @@ const router = createBrowserRouter([
     children: [
       { path: "choose/background", element: <ChooseBackground /> },
       { path: "choose/widget", element: <AddWidget /> },
+      { path: "choose/effect", element: <ChooseEffect /> },
     ],
   },
 ]);

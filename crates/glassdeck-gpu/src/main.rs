@@ -174,7 +174,7 @@ mod linux {
             Driver::Murrine => GpuDriver::Murrine,
         };
         let effect = match (&cli.effect, cli.built_in_effect) {
-            (Some(board), _) => Some(KeyEffect::scripted(board, cli.layout.into(), EFFECT_SCALE)?),
+            (Some(board), _) => Some(KeyEffect::scripted(board, cli.layout.into(), EFFECT_SCALE, None)?),
             (None, true) => Some(KeyEffect::BuiltIn),
             (None, false) => None,
         };

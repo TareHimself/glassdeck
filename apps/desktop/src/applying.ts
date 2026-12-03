@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { BUILT_IN_BACKGROUND, commands, events, type AppliedPackage, type LibraryCopy, type Theme } from "./bindings";
+import { BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, commands, events, type AppliedPackage, type LibraryCopy, type Theme } from "./bindings";
 import { useDraft } from "./draft";
 import { describeError, keyboardProblem, useGlassdeckd } from "./glassdeckd";
 import { describeLibraryError } from "./library";
@@ -63,7 +63,7 @@ export function useNeedsApplying(ids: string[]): boolean {
   const copies = useLibraryCopies();
   const status = useGlassdeckd(({ connection }) => (connection.state === "connected" ? connection.status : null));
   const applied = status?.applied;
-  const used = [...new Set(ids)].filter((id) => id !== BUILT_IN_BACKGROUND);
+  const used = [...new Set(ids)].filter((id) => id !== BUILT_IN_BACKGROUND && id !== BUILT_IN_EFFECT);
   const key = used.join(" ");
   useEffect(() => {
     void checkLibrary(key.split(" ").filter(Boolean));

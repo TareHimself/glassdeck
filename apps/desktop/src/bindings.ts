@@ -375,6 +375,8 @@ export type EffectPicture = {
 export type EffectPreviewChange = { state: "frame"; picture: EffectPicture } | 
 /**  No press is drawing */
 { state: "cleared" } | 
+/**  What `keyboard.luau` printed */
+{ state: "log"; text: string } | 
 /**  The effect didn't start, or stopped on an error; it draws nothing until it's shown again */
 { state: "failed"; error: ScriptError };
 
@@ -769,7 +771,9 @@ export type PreviewUpdate = {
 /**  Which effect to draw, as the frontend names it. */
 export type PreviewedEffect = 
 /**  The ring */
-{ kind: "built_in" } | { kind: "saved"; id: string } | 
+{ kind: "built_in" } | 
+/**  What a new effect starts as */
+{ kind: "starting" } | { kind: "saved"; id: string } | 
 /**  The editor's unsaved scripts and settings, over the effect's folder */
 { kind: "edited"; id: string; edit: EffectEdit };
 

@@ -85,11 +85,24 @@ pub struct EffectEdit {
     pub linger: f32,
 }
 
-/// A new effect's `keyboard.luau`: an outline that grows out from the key while it's held.
-const STARTING_SCRIPT: &str = "script.on.draw_press(function(ui: Ui, press: Press)
+/// A new effect's `keyboard.luau`: two outlines grow out from the key, and fade once it's up.
+const STARTING_SCRIPT: &str = "local GROW_SECONDS = 0.15
+local FADE_SECONDS = 0.3
+local OUTLINES = { { reach = 0.3, alpha = 0.9 }, { reach = 0.75, alpha = 0.45 } }
+
+script.on.draw_press(function(ui: Ui, press: Press)
+    local fade = if press.released then 1 - press.released / FADE_SECONDS else 1
+    if fade <= 0 then
+        press.done()
+        return
+    end
     local key = press.key
-    local grow = math.min(press.age / 0.2, 1) * key.h * 0.5
-    ui:rect(key.x - grow, key.y - grow, key.w + grow * 2, key.h + grow * 2, { radius = key.radius + grow, stroke = \"#8dbcff\", stroke_width = 2 })
+    local grown = math.min(press.age / GROW_SECONDS, 1)
+    for _, outline in OUTLINES do
+        local out = key.h * outline.reach * grown
+        local stroke = string.format(\"#7fe0a8%02x\", math.floor(outline.alpha * fade * 255))
+        ui:rect(key.x - out, key.y - out, key.w + out * 2, key.h + out * 2, { radius = key.radius + out / 2, stroke = stroke, stroke_width = 2 })
+    end
 end)
 ";
 

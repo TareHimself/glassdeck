@@ -1,0 +1,47 @@
+.strip {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 25% 15%, rgba(214, 107, 120, 0.5), transparent 60%),
+    radial-gradient(circle at 85% 95%, rgba(13, 92, 133, 0.7), transparent 55%),
+    linear-gradient(180deg, #0f0a29, #3d1c73);
+}
+
+.keys {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.key {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: rgba(6, 4, 20, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.85);
+  font: inherit;
+  font-weight: 700;
+  font-size: 13px;
+  touch-action: none;
+}
+
+button.key {
+  cursor: pointer;
+}
+
+.picture,
+.area {
+  position: absolute;
+  pointer-events: none;
+}
+
+.area {
+  border: 1px dashed rgba(255, 255, 255, 0.35);
+  border-radius: 6px;
+}

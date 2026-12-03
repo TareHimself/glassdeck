@@ -119,6 +119,34 @@
   white-space: nowrap;
 }
 
+.key {
+  margin: 0;
+  font-family: inherit;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.effect {
+  position: absolute;
+  pointer-events: none;
+}
+
+.effectThumb {
+  flex: none;
+  width: 64px;
+  height: 36px;
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, #0f0a29, #3d1c73);
+}
+
+.effectStill {
+  height: 100%;
+}
+
 .aside {
   flex: 1 1 300px;
   display: flex;

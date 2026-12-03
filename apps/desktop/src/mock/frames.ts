@@ -13,6 +13,17 @@ function canvasOf(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCont
   return [canvas, context];
 }
 
+/** A key effect's ring, `spread` of the way out (0 to 1) in a `size` box, as base64 PNG. */
+export function effectRing(size: number, spread: number): string {
+  const [canvas, g] = canvasOf(size, size);
+  g.strokeStyle = `rgba(141, 188, 255, ${(1 - spread).toFixed(2)})`;
+  g.lineWidth = 3;
+  g.beginPath();
+  g.arc(size / 2, size / 2, (size / 2 - 3) * (0.25 + 0.75 * spread), 0, Math.PI * 2);
+  g.stroke();
+  return base64Of(canvas, "image/png");
+}
+
 /** A widget's tile: its title on a translucent card, as base64 PNG. */
 export function widgetTile(title: string, w: number, h: number, seconds: number): string {
   const [canvas, g] = canvasOf(w, h);

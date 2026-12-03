@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use fontdue::Font;
 use glassdeck_layout::{KEY_RADIUS, Layout, Variant};
-use glassdeck_luau::PackageResources;
+use glassdeck_luau::{PackageResources, Print};
 use glassdeck_package::{Board, EffectArea};
 use glassdeck_widget::{Area, Color, Drawn, EffectScript, Paint, PressView, Shape, load_font};
 
@@ -273,13 +273,14 @@ pub enum KeyEffect {
 
 impl KeyEffect {
     /// A scripted effect from its `.board`, which says where it draws and how long a press lingers.
-    /// `layout` places `script.keys` on a layer drawn at `scale` times the panel's size.
-    pub fn scripted(board: &Path, layout: Variant, scale: f32) -> Result<Self> {
+    /// `layout` places `script.keys` on a layer drawn at `scale` times the panel's size. `print` takes
+    /// what the script prints, instead of the process's own output.
+    pub fn scripted(board: &Path, layout: Variant, scale: f32, print: Option<Print>) -> Result<Self> {
         let board = Rc::new(Board::open(board)?);
         let details = *board.manifest().effect().with_context(|| format!("{} isn't a key effect", board.id()))?;
         let source = board.keyboard_script()?.with_context(|| format!("{} has no keyboard.luau", board.id()))?;
         let (keys, radius) = board_keys(layout, scale);
-        let script = EffectScript::start(&source, PackageResources::of(&board), &keys, radius, None)
+        let script = EffectScript::start(&source, PackageResources::of(&board), &keys, radius, print)
             .with_context(|| format!("starting the key effect {}", board.id()))?;
         Ok(Self::Scripted { script, area: details.area, linger: Duration::from_secs_f32(details.linger), font: load_font(None)? })
     }
@@ -445,7 +446,7 @@ mod tests {
         std::fs::create_dir_all(&scratch).unwrap();
         let deck = glassdeck_package::pack_folder(&folder, &scratch.join("sparkle.deck"), None).unwrap();
         deck.write_board(&scratch.join("sparkle.board"), |_| unreachable!("an effect has no canvas")).unwrap();
-        let mut effect = KeyEffect::scripted(&scratch.join("sparkle.board"), Variant::Ansi, EFFECT_SCALE).unwrap();
+        let mut effect = KeyEffect::scripted(&scratch.join("sparkle.board"), Variant::Ansi, EFFECT_SCALE, None).unwrap();
         assert_eq!(effect.lifetime(), Lifetime { at_least: Duration::ZERO, linger: Duration::from_secs_f32(0.6) }, "from its manifest");
         let since = Instant::now();
         let press = Press { key: 30, at: [100, 500, 105, 105], since, stage: Stage::Held };
