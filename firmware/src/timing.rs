@@ -3,6 +3,8 @@
 
 use core::fmt::Write;
 
+use rp2040_hal::pac;
+
 /// The parts of a main-loop pass, in the order they run.
 #[derive(Clone, Copy)]
 pub enum Stage {
@@ -81,12 +83,15 @@ impl LoopTiming {
         }
         if let Some(out) = out.filter(|out| out.is_empty()) {
             let passes = self.passes as u64;
+            let hits = take_cache_hits_permille();
             let _ = write!(
                 out,
-                "loop {}/s avg {}us max {}us\r\navg",
+                "loop {}/s avg {}us max {}us cache hits {}.{}%\r\navg",
                 self.passes,
                 self.total_us / passes,
-                self.max_us
+                self.max_us,
+                hits / 10,
+                hits % 10
             );
             for (name, total) in NAMES.iter().zip(self.stage_total_us) {
                 let _ = write!(out, " {name} {}", total / passes);
@@ -99,6 +104,18 @@ impl LoopTiming {
         }
         *self = Self::new(now_ms);
     }
+}
+
+/// The flash cache's hits per thousand reads since the last call; starts a new count.
+fn take_cache_hits_permille() -> u64 {
+    // SAFETY: the cache counters are only read and cleared here.
+    let xip = unsafe { &*pac::XIP_CTRL::ptr() };
+    let hits = xip.ctr_hit().read().bits() as u64;
+    let reads = xip.ctr_acc().read().bits() as u64;
+    // Any write clears a counter.
+    xip.ctr_hit().write(|w| unsafe { w.bits(0) });
+    xip.ctr_acc().write(|w| unsafe { w.bits(0) });
+    (hits * 1000).checked_div(reads).unwrap_or(1000)
 }
 
 /// Text waiting for the serial port, sent a packet at a time. Text that doesn't fit is cut off.
