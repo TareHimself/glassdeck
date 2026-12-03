@@ -7,42 +7,22 @@ pub mod web_media;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
-use glassdeck_package::{Content, Deck, DeckFormat, Kind, PackageId, PackageType, PackageWriter, Preview, SourceCanvas, Version, VideoFormat, WEB_ROOT, new_manifest, write_details};
-use image::codecs::jpeg::JpegEncoder;
+use glassdeck_package::{Content, Deck, DeckFormat, Kind, PackageId, PackageType, PackageWriter, SourceCanvas, Version, VideoFormat, WEB_ROOT, new_manifest, write_details};
 use serde_json::{Map, Value};
 
 pub use video::EncodeSettings;
 
 const VIDEO_ENTRY: &str = "video.mp4";
-const PREVIEW_WIDTH: u32 = 480;
-const PREVIEW_QUALITY: u8 = 85;
 
 /// What a background says about itself.
 pub struct Details {
     pub id: PackageId,
     pub title: String,
-    pub preview: Option<Preview>,
 }
 
 /// Where streaming a wallpaper keeps the background it builds on first use: `cache\wallpapers` in Glassdeck's folder.
 pub fn cache_dir() -> Result<PathBuf> {
     Ok(glassdeck_paths::DataFolder::find()?.cache().join("wallpapers"))
-}
-
-/// A picture as a package's preview. It's drawn again from its pixels, so hidden details such as where
-/// it was taken are left behind.
-pub fn preview_image(source: &Path) -> Result<Preview> {
-    let reading = || format!("reading {}", source.display());
-    let picture = image::ImageReader::open(source).with_context(reading)?.with_guessed_format().with_context(reading)?.decode().with_context(reading)?;
-    let picture = if picture.width() > PREVIEW_WIDTH { picture.thumbnail(PREVIEW_WIDTH, u32::MAX) } else { picture };
-    let mut bytes = std::io::Cursor::new(Vec::new());
-    Ok(if picture.color().has_alpha() {
-        picture.to_rgba8().write_to(&mut bytes, image::ImageFormat::Png)?;
-        Preview::Png(bytes.into_inner())
-    } else {
-        JpegEncoder::new_with_quality(&mut bytes, PREVIEW_QUALITY).encode_image(&picture.to_rgb8())?;
-        Preview::Jpeg(bytes.into_inner())
-    })
 }
 
 /// A finished video's format, or why it doesn't meet the background spec.
@@ -135,9 +115,6 @@ fn write_background(details: Details, content: Content<SourceCanvas>, out: &Path
     let content = write_details::<DeckFormat>(&Kind::Background(content))?;
     let manifest = new_manifest(&details.id, &details.title, &version, None, PackageType::Background, Some(content));
     let mut writer = PackageWriter::create(out, &serde_json::to_vec_pretty(&manifest)?)?;
-    if let Some(preview) = &details.preview {
-        writer.add_preview(preview)?;
-    }
     add_content(&mut writer)?;
     writer.finish()
 }
@@ -180,7 +157,7 @@ mod tests {
         for hidden in ["SECRET", "+12.3456+065.4321/", "soun"] {
             assert!(holds(&original, hidden), "the test video has {hidden}");
         }
-        let details = Details { id: PackageId::parse("local.converted.film").unwrap(), title: "Film".into(), preview: None };
+        let details = Details { id: PackageId::parse("local.converted.film").unwrap(), title: "Film".into() };
         let deck = video(Path::new(HIDDEN_DETAILS), &dir.join("film.deck"), details, EncodeSettings { bitrate: 1_000_000 }).unwrap();
         let film = deck.bytes(VIDEO_ENTRY).unwrap();
         for hidden in ["SECRET", "+12.3456+065.4321/", "soun"] {
@@ -195,28 +172,6 @@ mod tests {
         assert_eq!(samples.len(), 30);
         assert!(samples.windows(2).any(|pair| pair[0].0 > pair[1].0), "the test video has frames out of order");
         assert_eq!(picture(&copy), samples, "every frame is the same, at the same time");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_preview_is_drawn_again_without_hidden_details() {
-        let dir = std::env::temp_dir().join(format!("glassdeck-convert-preview-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("photo.jpg");
-        let mut jpeg = std::io::Cursor::new(Vec::new());
-        image::RgbImage::new(1920, 1080).write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
-        // A comment after the start marker
-        let mut photo = jpeg.into_inner();
-        photo.splice(2..2, [&[0xFF, 0xFE, 0, 8][..], b"SECRET"].concat());
-        std::fs::write(&path, photo).unwrap();
-        let Preview::Jpeg(preview) = preview_image(&path).unwrap() else { panic!("not a JPEG") };
-        assert!(!holds(&preview, "SECRET"));
-        let drawn = image::load_from_memory(&preview).unwrap();
-        assert_eq!((drawn.width(), drawn.height()), (480, 270));
-
-        let clear = dir.join("clear.png");
-        image::RgbaImage::new(64, 32).save(&clear).unwrap();
-        assert!(matches!(preview_image(&clear).unwrap(), Preview::Png(_)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

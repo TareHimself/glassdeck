@@ -263,7 +263,7 @@ impl Boards {
             write_effect(&copy, edit).map_err(|e| anyhow!("{e:?}"))?;
         }
         let board = slot.join("preview.board");
-        let deck = pack_folder(&copy, &slot.join("preview.deck"), None)?;
+        let deck = pack_folder(&copy, &slot.join("preview.deck"))?;
         drop(deck.write_board(&board, |compile| compile_code(self.compilers()?, compile))?);
         Ok(Some(board))
     }

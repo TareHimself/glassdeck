@@ -16,8 +16,6 @@ use crate::{
 };
 use crate::manifest::read_details;
 
-pub(crate) const PREVIEWS: [&str; 2] = ["preview.jpg", "preview.png"];
-
 /// The `manifest.json` of a source folder and its `.deck`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct DeckManifest {
@@ -84,22 +82,6 @@ pub fn new_manifest(id: &PackageId, title: &str, version: &Version, api: Option<
     manifest
 }
 
-/// An image of a package for a `.deck`, made from pixels so it has no hidden details.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Preview {
-    Jpeg(Vec<u8>),
-    Png(Vec<u8>),
-}
-
-impl Preview {
-    pub(crate) fn entry(&self) -> (&'static str, &[u8]) {
-        match self {
-            Self::Jpeg(bytes) => (PREVIEWS[0], bytes),
-            Self::Png(bytes) => (PREVIEWS[1], bytes),
-        }
-    }
-}
-
 /// A script in a source folder; one that is missing or blank (only whitespace and comments) is `None`,
 /// so an empty `options.luau` or `host.luau` means the same as none.
 pub fn read_script(folder: &Path, name: &str) -> Result<Option<String>> {
@@ -131,34 +113,31 @@ pub fn is_blank_script(source: &str) -> bool {
     rest.is_empty()
 }
 
-/// Packs a source folder: its `manifest.json` and the files its kind can have, as they are. Blank scripts,
-/// anything else in the folder and any preview already there are left out. A widget's resources are
+/// Packs a source folder: its `manifest.json` and the files its kind can have, as they are. Blank scripts
+/// and anything else in the folder are left out. A widget's resources are
 /// checked, and every one a script names as a literal must be there, on a side that script can use.
 /// Canvases need `glassdeck_slang::pack` instead, which checks their shader and scripts first.
-pub fn pack_folder(folder: &Path, out: &Path, preview: Option<&Preview>) -> Result<Deck> {
+pub fn pack_folder(folder: &Path, out: &Path) -> Result<Deck> {
     let (source, text) = DeckManifest::read(folder)?;
     let manifest = source.manifest().with_context(|| format!("parsing {}", folder.join(MANIFEST).display()))?;
     if matches!(source.kind, PackageType::Widget | PackageType::Effect) {
         check_resources(folder)?;
     }
     let mut writer = PackageWriter::<DeckFormat>::create(out, &text)?;
-    if let Some(preview) = preview {
-        writer.add_preview(preview)?;
-    }
     for (name, path) in deck_files(folder, &manifest)? {
         writer.add_file(&name, &path)?;
     }
     writer.finish()
 }
 
-/// The files that go in a folder's `.deck`, besides its manifest and preview, by entry name and in order.
+/// The files that go in a folder's `.deck`, besides its manifest, by entry name and in order.
 pub(crate) fn deck_files(folder: &Path, manifest: &Manifest<SourceCanvas>) -> Result<Vec<(String, PathBuf)>> {
     let needed = format::needed::<DeckFormat>(&manifest.kind)?;
     let mut files = Vec::new();
     for (name, path) in package_files(folder)? {
         let part = needed.contains(&name) || format::may_hold::<DeckFormat>(&manifest.kind, &name);
         let blank_script = DeckFormat::SCRIPTS.contains(&name.as_str()) && read_script(folder, &name)?.is_none();
-        if part && !blank_script && name != MANIFEST && !PREVIEWS.contains(&name.as_str()) {
+        if part && !blank_script && name != MANIFEST {
             files.push((name, path));
         }
     }
@@ -201,10 +180,9 @@ fn check_resources(folder: &Path) -> Result<()> {
 }
 
 impl Deck {
-    /// Unpacks it into `folder`, which must not exist, as the source folder it was packed from. Its
-    /// preview is left out: the app draws its own.
+    /// Unpacks it into `folder`, which must not exist, as the source folder it was packed from.
     pub fn unpack(&self, folder: &Path) -> Result<()> {
-        let mut names: Vec<&str> = self.entry_names().filter(|name| !PREVIEWS.contains(name)).collect();
+        let mut names: Vec<&str> = self.entry_names().collect();
         names.sort();
         for name in &names {
             check_file_path(name)?;
@@ -333,7 +311,7 @@ mod tests {
         let scratch = Scratch::new("widget-pack");
         let script = r#"local face = script.resource("dial/face.svg") return {}"#;
         let folder = clock_folder(&scratch, script, &[("keyboard/dial/face.svg", "<svg/>"), ("host/zones.json", "{}")]);
-        let package = pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck"), None).unwrap();
+        let package = pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck")).unwrap();
         assert_eq!(package.id().as_str(), "widget.local.user.clock");
         assert!(package.manifest().widget().is_some());
         assert_eq!(package.keyboard_script().unwrap().as_deref(), Some(script));
@@ -349,7 +327,7 @@ mod tests {
         let refused = |name: &str, script: &str, files: &[(&str, &str)]| {
             let scratch = Scratch::new(name);
             let folder = clock_folder(&scratch, script, files);
-            format!("{:#}", pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck"), None).err().expect("refused"))
+            format!("{:#}", pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck")).err().expect("refused"))
         };
         assert!(refused("widget-flat-asset", "return {}", &[("face.svg", "<svg/>")]).contains("holds only the keyboard/ and host/"));
         assert!(refused("widget-bad-name", "return {}", &[("keyboard/Face.svg", "<svg/>")]).contains("isn't a resource name"));
@@ -364,7 +342,7 @@ mod tests {
         let folder = scratch.0.join("cpu");
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join(MANIFEST), CLOCK).unwrap();
-        assert!(pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck"), None).is_err());
+        assert!(pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck")).is_err());
     }
 
     #[test]
@@ -373,7 +351,7 @@ mod tests {
         let folder = clock_folder(&scratch, "return {}", &[("keyboard/face.svg", "<svg/>"), ("host/zones.json", "{}")]);
         fs::write(folder.join(HOST_SCRIPT), "script.every(1, function() end)").unwrap();
         fs::write(folder.join(OPTIONS_SCRIPT), r#"option("seconds", toggle(true))"#).unwrap();
-        let package = pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck"), None).unwrap();
+        let package = pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck")).unwrap();
         assert!(package.runs_on_host());
         let copy = package.write_board(&scratch.0.join("clock.board"), |_| panic!("it's a widget")).unwrap();
 
@@ -426,9 +404,7 @@ mod tests {
             // None of these are part of a deck.
             write(&folder, &[("video.json", "me.mp4"), ("image.json", "me.jpg"), ("README.md", "notes"), (".glassdeck/host.d.luau", "types")]);
             write(&folder, &[("preview.jpg", "an old preview"), ("shader.essl", "code"), ("murrine/0.frag.bin", "code"), ("sub/keyboard.luau", "return 3")]);
-            let preview = Preview::Png(b"png".to_vec());
-            let packed = pack_folder(&folder, &scratch.0.join("a.deck"), Some(&preview)).unwrap();
-            assert_eq!(packed.bytes("preview.png").unwrap(), b"png");
+            let packed = pack_folder(&folder, &scratch.0.join("a.deck")).unwrap();
             assert_eq!(packed.entry("preview.jpg"), None);
             assert_eq!(packed.about().author.as_deref(), Some("Someone"));
             assert_eq!(packed.bytes(MANIFEST).unwrap(), deck.as_bytes());
@@ -438,7 +414,7 @@ mod tests {
             assert_eq!(contents(&unpacked), kept);
             assert!(packed.unpack(&unpacked).is_err(), "it never writes over a folder");
 
-            let again = pack_folder(&unpacked, &scratch.0.join("b.deck"), Some(&preview)).unwrap();
+            let again = pack_folder(&unpacked, &scratch.0.join("b.deck")).unwrap();
             assert_eq!(again.digest().unwrap(), packed.digest().unwrap());
             assert_eq!(crate::content_hash(&unpacked).unwrap(), packed.content_hash().unwrap());
         }
@@ -449,7 +425,7 @@ mod tests {
         let scratch = Scratch::new("blank-scripts");
         let folder = clock_folder(&scratch, "return {}", &[]);
         write(&folder, &[("options.luau", ""), ("host.luau", "-- nothing yet\n")]);
-        let package = pack_folder(&folder, &scratch.0.join("clock.deck"), None).unwrap();
+        let package = pack_folder(&folder, &scratch.0.join("clock.deck")).unwrap();
         assert!(!package.runs_on_host());
         let mut names: Vec<&str> = package.entry_names().collect();
         names.sort();
@@ -484,12 +460,12 @@ mod tests {
         };
         let script = r#"local burst = sprite.new(script.resource("sparkle.png"), { cell = { w = 96, h = 96 } })"#;
         write(&folder, &[(MANIFEST, &manifest("0.6")), ("keyboard.luau", script), ("assets/keyboard/sparkle.png", "png")]);
-        let deck = pack_folder(&folder, &scratch.0.join("sparkle.deck"), None).unwrap();
+        let deck = pack_folder(&folder, &scratch.0.join("sparkle.deck")).unwrap();
         assert_eq!(deck.manifest().effect(), Some(&crate::EffectDetails { program: crate::EffectProgram::Script, area: crate::EffectArea::Board, linger: 0.6 }));
         assert!(deck.entry("assets/keyboard/sparkle.png").is_some() && deck.entry(KEYBOARD_SCRIPT).is_some());
 
         write(&folder, &[(MANIFEST, &manifest("11"))]);
-        let error = format!("{:#}", pack_folder(&folder, &scratch.0.join("long.deck"), None).err().expect("refused"));
+        let error = format!("{:#}", pack_folder(&folder, &scratch.0.join("long.deck")).err().expect("refused"));
         assert!(error.contains("linger is seconds from 0 to 10"), "{error}");
 
         let plain = format!(r#"{{ "format": 1, "api": "{api}", "id": "local.user.plain", "title": "Plain", "version": "1.0.0", "type": "effect", "details": {{ "format": 1 }} }}"#);
@@ -510,7 +486,7 @@ mod tests {
             let folder = scratch.0.join(name);
             write(&folder, files);
             write(&folder, &[(MANIFEST, manifest)]);
-            pack_folder(&folder, &scratch.0.join(format!("{name}.deck")), None).map_err(|e| format!("{e:#}"))
+            pack_folder(&folder, &scratch.0.join(format!("{name}.deck"))).map_err(|e| format!("{e:#}"))
         };
         let of = |api: &str, details: &str| format!(r#"{{ "format": 1, {api} "id": "a.b.c", "title": "T", "version": "1.0.0", "type": "background", "details": {details} }}"#);
         let canvas = r#"{ "format": 1, "content": "canvas" }"#;
@@ -553,7 +529,7 @@ mod tests {
         fs::write(scratch.0.join(MANIFEST), serde_json::to_vec(&deck).unwrap()).unwrap();
         fs::write(scratch.0.join("video.mp4"), "video").unwrap();
         assert_eq!(DeckManifest::read(&scratch.0).unwrap().0.id, id);
-        let error = format!("{:#}", pack_folder(&scratch.0, &scratch.0.join("film.deck"), None).err().unwrap());
+        let error = format!("{:#}", pack_folder(&scratch.0, &scratch.0.join("film.deck")).err().unwrap());
         assert!(error.contains("no details"), "{error}");
     }
 
@@ -567,7 +543,7 @@ mod tests {
             let deck = new_manifest(&id, "Film", &Version::parse("1.0.0").unwrap(), None, PackageType::Background, Some(details));
             write(&folder, &[(MANIFEST, &serde_json::to_string(&deck).unwrap()), ("sub/video.mp4", "video")]);
             fs::write(scratch.0.join("secret.mp4"), "secret").unwrap();
-            assert!(pack_folder(&folder, &scratch.0.join("film.deck"), None).is_err(), "{file}");
+            assert!(pack_folder(&folder, &scratch.0.join("film.deck")).is_err(), "{file}");
         }
     }
 
@@ -601,7 +577,7 @@ mod tests {
     fn a_board_knows_the_exact_deck_it_was_made_from() {
         let scratch = Scratch::new("made-from");
         let folder = clock_folder(&scratch, "return {}", &[("keyboard/face.svg", "<svg/>"), ("host/zones.json", "{}")]);
-        let pack = |name: &str| pack_folder(&folder, &scratch.0.join(name), None).unwrap();
+        let pack = |name: &str| pack_folder(&folder, &scratch.0.join(name)).unwrap();
         let first = pack("first.deck");
         let board: Board = first.write_board(&scratch.0.join("clock.board"), |_| panic!("it's a widget")).unwrap();
         assert!(board.was_made_from(&first).unwrap() && board.was_made_from(&pack("same.deck")).unwrap());

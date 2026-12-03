@@ -508,7 +508,7 @@ mod tests {
         let manifest = r#"{ "format": 1, "api": "API", "id": "local.user.old", "title": "Old", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#;
         fs::write(source.join("manifest.json"), manifest.replace("API", api)).unwrap();
         fs::write(source.join("keyboard.luau"), script).unwrap();
-        let deck = glassdeck_package::pack_folder(&source, &folder.join("old.deck"), None).unwrap();
+        let deck = glassdeck_package::pack_folder(&source, &folder.join("old.deck")).unwrap();
         fs::create_dir_all(folder.join("packages")).unwrap();
         deck.write_board(&folder.join("packages").join(Board::file_name(deck.id())), |_| unreachable!()).unwrap();
     }

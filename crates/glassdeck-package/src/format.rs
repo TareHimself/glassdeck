@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ASSETS_FOLDER, ApiVersion, BRIDGE_SCRIPT, Canvas, Content, DeckManifest, EFFECT_SOURCE, EffectDetails, EffectProgram, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, Manifest, OPTIONS_SCRIPT, PANEL, PREVIEWS,
+    ASSETS_FOLDER, ApiVersion, BRIDGE_SCRIPT, Canvas, Content, DeckManifest, EFFECT_SOURCE, EffectDetails, EffectProgram, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, Manifest, OPTIONS_SCRIPT, PANEL,
     PackageId, PackageType, ResourceKind, ResourceName, SHADER, SpecMismatch, Version, check_api, check_name, murrine, pass_shader,
 };
 use crate::effect::EFFECT_INFO;
@@ -77,7 +77,7 @@ impl Format for DeckFormat {
     const FORMAT: u32 = 1;
     const CANVAS_DETAILS: u32 = 1;
     const EXTENSION: &'static str = "deck";
-    const EXTRAS: &'static [&'static str] = &[LICENSE, PREVIEWS[0], PREVIEWS[1]];
+    const EXTRAS: &'static [&'static str] = &[LICENSE];
     const SCRIPTS: &'static [&'static str] = &[KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT];
     const RESOURCES: &'static [ResourceKind] = &ResourceKind::ALL;
 

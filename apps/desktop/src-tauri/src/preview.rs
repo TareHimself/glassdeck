@@ -330,7 +330,7 @@ pub(crate) fn show(
         fs::write(source.join(&file.name), &file.text).with_context(|| format!("writing {}", file.name))?;
     }
     let scratch = cx.scratch.join(slot);
-    let package = Rc::new(pack_folder(&source, &scratch.join("preview.deck"), None)?);
+    let package = Rc::new(pack_folder(&source, &scratch.join("preview.deck"))?);
     let board = package.write_board(&scratch.join("preview.board"), |_| unreachable!("it's a widget"))?;
     let id: QualifiedId = package.id().clone();
     let sources = Sources {

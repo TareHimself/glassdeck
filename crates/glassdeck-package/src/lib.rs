@@ -30,8 +30,7 @@ pub use canvas::{
 pub use content::content_hash;
 pub use effect::{EFFECT_SOURCE, EffectArmCode, EffectCode, EffectShaderFiles, EffectSource};
 pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFrom, SourceCanvas, WEB_ROOT};
-pub use folder::{DeckManifest, Preview, folder_resources, is_blank_script, new_manifest, pack_folder, read_script};
-use folder::PREVIEWS;
+pub use folder::{DeckManifest, folder_resources, is_blank_script, new_manifest, pack_folder, read_script};
 pub use murrine::{MURRINE_VERSION, MurrineCode, MurrineFunction};
 pub use manifest::{
     Content, EffectArea, EffectDetails, EffectProgram, FrameRate, Kind, Manifest, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
@@ -374,11 +373,6 @@ impl<F: Format> PackageWriter<F> {
         self.zip.add(name, &mut &data[..])
     }
 
-    pub fn add_preview(&mut self, preview: &Preview) -> Result<()> {
-        let (name, bytes) = preview.entry();
-        self.add_bytes(name, bytes)
-    }
-
     pub fn add_file(&mut self, name: &str, source: &Path) -> Result<()> {
         let mut file = File::open(source).with_context(|| format!("opening {}", source.display()))?;
         self.zip.add(name, &mut file).with_context(|| format!("adding {}", source.display()))
@@ -552,12 +546,12 @@ pub(crate) mod tests {
         let path = scratch.0.join("late.deck");
         let video: Vec<u8> = (0..10_000u32).map(|i| i as u8).collect();
         let mut w = PackageWriter::<DeckFormat>::create(&path, &manifest_json(&video_manifest())).unwrap();
-        w.add_bytes("preview.jpg", b"jpeg").unwrap();
+        w.add_bytes(LICENSE, b"MIT License").unwrap();
         w.add_bytes("video.mp4", &video).unwrap();
         let package = w.finish().unwrap();
 
         assert_eq!(package.manifest(), &video_manifest());
-        for name in [MANIFEST, "preview.jpg", "video.mp4"] {
+        for name in [MANIFEST, LICENSE, "video.mp4"] {
             assert_eq!(package.entry(name).unwrap().offset % ALIGNMENT, 0, "{name}");
         }
         assert_eq!(package.bytes("video.mp4").unwrap(), video);

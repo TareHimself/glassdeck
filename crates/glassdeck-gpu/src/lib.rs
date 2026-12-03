@@ -45,7 +45,7 @@ mod tests {
     fn the_built_in_gradient_matches_its_sources() {
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../canvases/gradient");
         let out = std::env::temp_dir().join(format!("glassdeck-gradient-{}.deck", std::process::id()));
-        let deck = glassdeck_package::pack_folder(&folder, &out, None).unwrap();
+        let deck = glassdeck_package::pack_folder(&folder, &out).unwrap();
         let current = super::built_in_package().unwrap().was_made_from(&deck).unwrap();
         drop(deck);
         std::fs::remove_file(&out).unwrap();

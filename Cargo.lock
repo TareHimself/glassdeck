@@ -2042,7 +2042,6 @@ dependencies = [
  "glassdeck-package",
  "glassdeck-paths",
  "glassdeck-proto",
- "image",
  "serde",
  "serde_json",
  "windows",

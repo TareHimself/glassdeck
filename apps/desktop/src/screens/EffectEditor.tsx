@@ -14,7 +14,6 @@ import { formatScripts } from "../formatting";
 import { describeLibraryError } from "../library";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
-import { ExportDialog } from "./ExportDialog";
 import { ResourceGallery } from "./ResourceGallery";
 import editor from "./WidgetEditor.module.css";
 import styles from "./EffectEditor.module.css";
@@ -111,7 +110,6 @@ export function EffectEditor() {
   const log = useDebugLog();
   const runLog = useSavedRunErrors(log.add);
   const [problem, setProblem] = useState<LibraryError | null>(null);
-  const [exporting, setExporting] = useState(false);
   const linger = lingerOf(lingerText);
 
   const runCheck = async () => {
@@ -187,7 +185,8 @@ export function EffectEditor() {
 
   const pack = async () => {
     if (dirty && !(await save())) return;
-    setExporting(true);
+    const result = await commands.exportPackage(id);
+    if (result.status === "error") setProblem(result.error);
   };
 
   const press = (index: number, down: boolean) => {
@@ -225,7 +224,6 @@ export function EffectEditor() {
 
       <IncompatibleNote pkg={effect} />
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
-      {exporting && <ExportDialog id={id} onClose={() => setExporting(false)} />}
 
       <div className={editor.columns}>
         <SourcePanel

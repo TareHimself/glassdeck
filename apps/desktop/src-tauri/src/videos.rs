@@ -327,7 +327,7 @@ mod tests {
         let saved = read_manifest(&folder).unwrap();
         assert_eq!((&saved["details"]["codec"], &saved["details"]["frame_rate"]["numerator"]), (&"h264".into(), &30.into()));
         let out = folder.with_extension("deck");
-        let deck = glassdeck_package::pack_folder(&folder, &out, None).unwrap();
+        let deck = glassdeck_package::pack_folder(&folder, &out).unwrap();
         let mut names: Vec<&str> = deck.entry_names().collect();
         names.sort();
         assert_eq!(names, [glassdeck_package::MANIFEST, VIDEO_FILE], "where it came from stays private");

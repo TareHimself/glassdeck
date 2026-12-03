@@ -597,8 +597,8 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return null;
   },
   reveal_package: () => null,
-  export_package: ({ id, preview }) => {
-    exported.push({ id: id as string, preview: preview as number | null });
+  export_package: ({ id }) => {
+    exported.push(id as string);
     return `C:\\Decks\\${id as string}.deck`;
   },
   import_widget: () => null,
@@ -783,7 +783,7 @@ function unreadable(type: "widget" | "background") {
   return [{ id: `${type}.local.user.newer`, reason: "manifest format 2 needs a newer Glassdeck (this one has 1)" }];
 }
 
-const exported: { id: string; preview: number | null }[] = [];
+const exported: string[] = [];
 
 /** `?hold-stills` draws none until a test asks. */
 const stillsHeld = () => new URLSearchParams(window.location.search).has("hold-stills");

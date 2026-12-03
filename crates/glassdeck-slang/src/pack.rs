@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use glassdeck_luau::options::{OptionsScript, Panel};
 use glassdeck_luau_check::{LuauChecker, LuauFile};
 use glassdeck_package::{
-    ArmCode, BRIDGE_SCRIPT, Canvas, EFFECT_SOURCE, EffectArmCode, EffectDetails, EffectProgram, EffectSource, CanvasSource, Content, Deck, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, ApiVersion, PackageType, Pass, Preview, check_api, pack_folder,
+    ArmCode, BRIDGE_SCRIPT, Canvas, EFFECT_SOURCE, EffectArmCode, EffectDetails, EffectProgram, EffectSource, CanvasSource, Content, Deck, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, ApiVersion, PackageType, Pass, check_api, pack_folder,
     unpromised,
 };
 
@@ -161,7 +161,7 @@ pub fn compile_murrine(slang: &Slang, shader: Source, scripted: bool) -> Result<
 }
 
 /// Its shader has to compile for ARM's driver. Whether it compiles for Murrine only matters in a `.board`.
-pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out: &Path, preview: Option<&Preview>) -> Result<Deck> {
+pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out: &Path) -> Result<Deck> {
     let manifest = DeckManifest::read(folder)?.0;
     check_api(manifest.api)?;
     if !matches!(manifest.manifest()?.kind, Kind::Background(Content::Canvas(_))) {
@@ -188,11 +188,11 @@ pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out
     let ScriptCheck { problems, .. } = canvas_problems(luau, &types, &sources)?;
     refuse_problems("canvas", manifest.api, &problems)?;
 
-    pack_folder(folder, out, preview)
+    pack_folder(folder, out)
 }
 
 /// Its shader has to compile for GL, and its scripts type-check, as for a canvas.
-pub fn pack_shader_effect(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out: &Path, preview: Option<&Preview>) -> Result<Deck> {
+pub fn pack_shader_effect(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out: &Path) -> Result<Deck> {
     let manifest = DeckManifest::read(folder)?.0;
     check_api(manifest.api)?;
     if !matches!(manifest.manifest()?.kind, Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. })) {
@@ -217,7 +217,7 @@ pub fn pack_shader_effect(compilers: &Compilers, luau: &LuauChecker, folder: &Pa
     compilers.effect_arm(&EffectSource { shader: shader.clone(), scripted: keyboard.is_some() })?;
     let ScriptCheck { problems, .. } = canvas_problems(luau, &types, &sources)?;
     refuse_problems("effect", manifest.api, &problems)?;
-    pack_folder(folder, out, preview)
+    pack_folder(folder, out)
 }
 
 fn read_optional(folder: &Path, name: &str) -> Result<Option<String>> {

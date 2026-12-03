@@ -9,7 +9,7 @@ The two package formats, for backgrounds (video, web, canvas or image) and widge
 | A canvas's shaders | `canvas.slang` only | Compiled code only, for each GPU driver |
 | Scripts | All four | `keyboard.luau` and `bridge.luau` |
 | Resources | Both halves' | `assets/keyboard/` |
-| Optional | `LICENSE`, and `preview.jpg` or `preview.png` | |
+| Optional | `LICENSE` | |
 | Made by | `pack_folder`, `glassdeck_slang::pack` and glassdeck-convert | `Deck::write_board`, when a theme is applied or pushed |
 
 **Nothing imports a `.board`, so its code always comes from this PC's compilers.** Each format has a list of what it can hold (`Format`), and a package with anything else doesn't open. So a `.deck` can't have compiled code. Whether its manifest has `deck` says which a file is, whatever its name.
@@ -23,8 +23,8 @@ Both are a ZIP of stored entries only, each aligned to 4 KB (`ALIGNMENT`), no ZI
 | `Package<F>` | An open `Deck` or `Board`: `open(path)`, `built_in(bytes)` for one built into a program, `manifest`, `entry`, `read_entry`, `read_range`, and the scripts and resources by name. Only a `Deck` has `options_script` and `host_script`. `file_name`, `check_file_name` and `is_file` are for the format's file names |
 | `Deck::write_board(out, compile)` | Writes the keyboard's `.board`. `compile` turns a `CanvasSource` into `CanvasCode`, and is only called for a canvas |
 | `Board::was_made_from(deck)` | Whether it was made from that exact `.deck`, including the files the keyboard doesn't get. `Deck::digest` is what it compares |
-| `content_hash(folder)`, `Deck::content_hash` | Whether two copies run and show the same thing. It covers the manifest's values, except `$schema` and `preview_at`, and the files in a `.deck`, as they are, except its preview and blank scripts. A folder's is the same as its `.deck`'s, and the order of the manifest's fields doesn't matter |
-| `PackageWriter<F>` | `create(path, manifest)` (kept as it is, once it parses), `add_preview`, `add_bytes`, `add_file`, `finish` |
+| `content_hash(folder)`, `Deck::content_hash` | Whether two copies run and show the same thing. It covers the manifest's values, except `$schema` and `preview_at`, and the files in a `.deck`, as they are, except blank scripts. A folder's is the same as its `.deck`'s, and the order of the manifest's fields doesn't matter |
+| `PackageWriter<F>` | `create(path, manifest)` (kept as it is, once it parses), `add_bytes`, `add_file`, `finish` |
 | `EntryReader` | `Read` over one entry |
 | `Manifest` | What both formats say: `id` (`PackageId`), `title`, `version`, and `type` with its `details` (`Kind`). `about()` has what only one says: a deck's `DeckManifest`, or a board's `MadeFrom` |
 | `Kind` | `Background(Content)` or `Widget(WidgetSize)` |
@@ -52,8 +52,8 @@ A canvas's `.deck` holds `canvas.slang` and its scripts. Its `.board` holds what
 | `DeckManifest` | A folder's and its `.deck`'s `manifest.json` (`MANIFEST`). A folder can leave out `details` until it's packed, as they aren't known while a video converts. `api` is only checked when it's packed or opened, so a folder for another version can still be edited |
 | `write_details` | A kind's `details`, with their `format` |
 | `new_manifest` | A new package's `manifest.json` |
-| `pack_folder(folder, out, preview)` | Pack any folder: `manifest.json` and the files its kind can have, unchanged. It leaves out blank scripts, links, any preview already there, and everything else, such as `video.json`. Canvases use `glassdeck_slang::pack` to be checked first |
-| `Deck::unpack(folder)` | The opposite, into a new folder. It leaves out the preview, and refuses names that aren't plain files on Windows, such as `a:b` and `CON` |
+| `pack_folder(folder, out)` | Pack any folder: `manifest.json` and the files its kind can have, unchanged. It leaves out blank scripts, links and everything else, such as `video.json`. Canvases use `glassdeck_slang::pack` to be checked first |
+| `Deck::unpack(folder)` | The opposite, into a new folder. It refuses names that aren't plain files on Windows, such as `a:b` and `CON` |
 | `Preview` | A JPEG or PNG for a `.deck`, which must be drawn from pixels so it has no hidden details |
 | `read_script`, `is_blank_script` | A script from a source folder; a blank one (only whitespace and comments) is the same as a missing one |
 

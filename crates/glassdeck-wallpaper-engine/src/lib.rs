@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use glassdeck_convert::{Details, EncodeSettings};
-use glassdeck_package::{Deck, PackageId, PackageType, Preview, QualifiedId};
+use glassdeck_package::{Deck, PackageId, PackageType, QualifiedId};
 use serde_json::{Map, Value};
 
 pub use library::{Item, find, subscribed};
@@ -37,21 +37,11 @@ pub fn package_path(packages_dir: &Path, item: &Item) -> Result<PathBuf> {
     Ok(packages_dir.join(Deck::file_name(&QualifiedId::new(PackageType::Background, &package_id(item)?))))
 }
 
-/// The item's preview, if it has one that can be read. The wallpaper works without it.
-fn preview(item: &Item, project: &Project) -> Option<Preview> {
-    let path = item.dir.join(project.preview.as_ref()?);
-    if !path.is_file() {
-        return None;
-    }
-    glassdeck_convert::preview_image(&path).inspect_err(|e| eprintln!("error: leaving out {}'s preview: {e:#}", item.id)).ok()
-}
-
 /// Converts a video or web item into a background at `out`; other kinds are refused.
 pub fn convert(item: &Item, project: &Project, out: &Path, settings: EncodeSettings) -> Result<Deck> {
     let details = Details {
         id: package_id(item)?,
         title: project.title.clone(),
-        preview: preview(item, project),
     };
     match &project.kind {
         Kind::Video { file } => glassdeck_convert::video(&item.dir.join(file), out, details, settings),
@@ -82,19 +72,6 @@ pub fn init_script(properties: &Map<String, Value>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_preview_that_cant_be_read_is_left_out() {
-        let dir = std::env::temp_dir().join(format!("glassdeck-we-preview-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("broken.jpg"), "not a picture").unwrap();
-        let item = Item { id: "1".into(), dir: dir.clone() };
-        let project = |name: &str| project::parse(format!(r#"{{"type":"video","file":"v.mp4","preview":"{name}"}}"#).as_bytes()).unwrap();
-        let (broken, missing) = (project("broken.jpg"), project("missing.jpg"));
-        assert_eq!(broken.preview.as_deref(), Some("broken.jpg"));
-        assert!(preview(&item, &broken).is_none() && preview(&item, &missing).is_none());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
 
     #[test]
     fn the_init_script_embeds_property_defaults() {

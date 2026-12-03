@@ -9,8 +9,7 @@ Turns a video file or a web page folder into a background `.deck`. Host only, Wi
 | `video(source, out, details, settings)` | Copies the picture without re-encoding it if it meets the background spec (H.264 or HEVC at 1920x1080), else re-encodes it to HEVC. **Only the picture is kept**, so its sound and details such as its title or where it was filmed aren't shared |
 | `spec_video(source, out, settings, cut, progress)` | The same for part of a video, as an MP4 |
 | `web(folder, entry, properties, out, details)` | Packs the whole folder under `web/`, with `entry` as the page to open |
-| `Details` | Id, title, optional `Preview` |
-| `preview_image(file)` | A picture as a `Preview`, drawn again without its hidden details |
+| `Details` | Id and title |
 | `video_format(file)` | A finished video's format, for `manifest.json` |
 | `EncodeSettings` | Re-encode bitrate |
 | `cache_dir()` | `%APPDATA%\Glassdeck\cache\wallpapers`, where streaming a wallpaper keeps the background it builds on first use |

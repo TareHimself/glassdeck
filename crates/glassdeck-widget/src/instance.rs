@@ -526,7 +526,7 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.join("src/keyboard.luau"), script).unwrap();
-        let package = pack_folder(&dir.join("src"), &dir.join("widget.deck"), None).unwrap();
+        let package = pack_folder(&dir.join("src"), &dir.join("widget.deck")).unwrap();
         let package = package.write_board(&dir.join("widget.board"), |_| unreachable!("it's a widget")).unwrap();
         let modified = fs::metadata(package.path().unwrap()).unwrap().modified().unwrap();
         (Scratch(dir), Installed { package: Rc::new(package), modified })
@@ -1071,7 +1071,7 @@ mod tests {
             let dir = std::env::temp_dir().join(format!("glassdeck-widget-bundled-{name}-{}", std::process::id()));
             fs::create_dir_all(&dir).unwrap();
             let _scratch = Scratch(dir.clone());
-            let package = pack_folder(&modules.join(name), &dir.join("widget.deck"), None).unwrap();
+            let package = pack_folder(&modules.join(name), &dir.join("widget.deck")).unwrap();
             let package = Rc::new(package.write_board(&dir.join("widget.board"), |_| unreachable!("it's a widget")).unwrap());
             let modified = fs::metadata(package.path().unwrap()).unwrap().modified().unwrap();
             for (w, h) in [(120, 60), (240, 100), (480, 120)] {
@@ -1194,7 +1194,7 @@ script.on.draw(function() error('boom') end)";
                 continue;
             }
             let out = std::env::temp_dir().join(format!("glassdeck-example-{}-{}.deck", seen, std::process::id()));
-            let package = pack_folder(&folder, &out, None).unwrap().write_board(&out.with_extension("board"), |_| unreachable!("it's a widget")).unwrap();
+            let package = pack_folder(&folder, &out).unwrap().write_board(&out.with_extension("board"), |_| unreachable!("it's a widget")).unwrap();
             let id = package.id().clone();
             let modified = fs::metadata(&out).unwrap().modified().unwrap();
             let placed = PlacedWidget { package: id, placement: Placement { x: 0, y: 0, w: 320, h: 160 } };

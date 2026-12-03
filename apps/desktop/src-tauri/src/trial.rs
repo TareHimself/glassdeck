@@ -76,7 +76,7 @@ impl Scratch {
     }
 
     fn pack(&self, folder: &Path) -> Result<Deck> {
-        pack_folder(folder, &self.0.join("trial.deck"), None)
+        pack_folder(folder, &self.0.join("trial.deck"))
     }
 }
 

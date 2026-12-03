@@ -9,7 +9,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
-use crate::folder::{PREVIEWS, deck_files, is_blank_script};
+use crate::folder::{deck_files, is_blank_script};
 use crate::{Deck, DeckFormat, DeckManifest, EntryReader, Fnv, Format, MANIFEST, format};
 
 /// Manifest fields that don't change what a package runs or shows
@@ -31,7 +31,7 @@ pub fn content_hash(folder: &Path) -> Result<String> {
 impl Deck {
     /// The content hash, the same as that of the folder it was packed from.
     pub fn content_hash(&self) -> Result<String> {
-        let mut names: Vec<&str> = self.entry_names().filter(|name| *name != MANIFEST && !PREVIEWS.contains(name)).collect();
+        let mut names: Vec<&str> = self.entry_names().filter(|name| *name != MANIFEST).collect();
         names.sort_unstable();
         let mut hash = ContentHash::new(&self.bytes(MANIFEST)?)?;
         for name in names {
@@ -94,7 +94,7 @@ mod tests {
 
     use super::*;
     use crate::tests::Scratch;
-    use crate::{Preview, pack_folder};
+    use crate::pack_folder;
 
     const CLOCK: &str = r#"{ "format": 1, "api": "0.3.0", "id": "local.user.clock", "title": "Clock", "version": "1.0.0", "type": "widget", "details": { "format": 1, "size": { "w": 64, "h": 32 } } }"#;
 
@@ -121,10 +121,8 @@ mod tests {
         write(&folder, "host.luau", "-- nothing yet\n");
         write(&folder, "notes.txt", "not part of a deck");
         let hash = content_hash(&folder).unwrap();
-        for (name, preview) in [("plain.deck", None), ("preview.deck", Some(Preview::Png(vec![1, 2, 3])))] {
-            let deck = pack_folder(&folder, &scratch.0.join(name), preview.as_ref()).unwrap();
-            assert_eq!(deck.content_hash().unwrap(), hash, "{name}");
-        }
+        let deck = pack_folder(&folder, &scratch.0.join("clock.deck")).unwrap();
+        assert_eq!(deck.content_hash().unwrap(), hash);
     }
 
     #[test]

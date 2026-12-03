@@ -485,7 +485,7 @@ mod tests {
             fs::write(source.join("manifest.json"), deck).unwrap();
             fs::write(source.join("keyboard.luau"), "script.on.draw(function(ui) end)").unwrap();
             fs::write(source.join("host.luau"), script).unwrap();
-            let package = glassdeck_package::pack_folder(&source, &packages.join(format!("widget.local.user.{id}.deck")), None).unwrap();
+            let package = glassdeck_package::pack_folder(&source, &packages.join(format!("widget.local.user.{id}.deck"))).unwrap();
             let placement = glassdeck_luau::placement::Placement { x: 0, y: 0, w: 64, h: 32 };
             (placement, theme::Entry { package: package.id().clone(), options: Chosen::default() })
         };

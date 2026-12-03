@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use glassdeck_package::{PackageType, Preview};
+use glassdeck_package::PackageType;
 use glassdeck_paths::DataFolder;
 use glassdeck_slang::Slang;
 use serde::Serialize;
@@ -118,13 +118,6 @@ fn cached(root: &Path, name: &str) -> Option<Still> {
 pub fn still_of(folder: &Path) -> Option<Still> {
     let (root, id) = placed(folder)?;
     cached(root, &cache_name(&id, Some(folder)).ok()?)
-}
-
-/// The package's still as a preview, if it's still the one with `stamp`, which is the one that was shown.
-pub fn shown(folder: &Path, stamp: u64) -> Result<Preview> {
-    let still = still_of(folder).filter(|still| still.stamp == stamp).context("the preview changed since it was shown")?;
-    let bytes = fs::read(&still.path).with_context(|| format!("reading {}", still.path))?;
-    Ok(if still.path.ends_with(WIDGET_STILL) { Preview::Png(bytes) } else { Preview::Jpeg(bytes) })
 }
 
 /// The built-in gradient's still, if it's been drawn.
@@ -343,13 +336,10 @@ mod tests {
         assert_eq!(still_of(&folder), Some(first.clone()));
         assert!(Path::new(&first.path).starts_with(base.join("cache").join(THUMBNAILS)), "kept in the cache, not in the package");
 
-        assert_eq!(shown(&folder, first.stamp).unwrap(), Preview::Png(png.clone()));
-        assert!(shown(&folder, first.stamp + 1).is_err(), "only the one that was shown");
 
         std::thread::sleep(Duration::from_millis(20));
         fs::write(folder.join("keyboard.luau"), "-- edited\n").unwrap();
         assert_eq!(still_of(&folder), None, "an edit makes the still missing");
-        assert!(shown(&folder, first.stamp).is_err());
         let second = store(&root, id, Some(&folder), WIDGET_STILL, &png).unwrap();
         assert_eq!(still_of(&folder), Some(second));
         assert!(!Path::new(&first.path).exists(), "the earlier still is dropped");

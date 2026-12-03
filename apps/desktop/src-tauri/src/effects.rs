@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use glassdeck_package::{
-    API, BRIDGE_SCRIPT, Deck, DeckFormat, DeckManifest, EFFECT_SOURCE, EffectArea, EffectDetails, EffectProgram, Kind, MANIFEST, OPTIONS_SCRIPT, HOST_SCRIPT, KEYBOARD_SCRIPT, PackageId, PackageType, Preview,
+    API, BRIDGE_SCRIPT, Deck, DeckFormat, DeckManifest, EFFECT_SOURCE, EffectArea, EffectDetails, EffectProgram, Kind, MANIFEST, OPTIONS_SCRIPT, HOST_SCRIPT, KEYBOARD_SCRIPT, PackageId, PackageType,
     QualifiedId, new_manifest, write_details,
 };
 use serde::{Deserialize, Serialize};
@@ -318,9 +318,9 @@ pub fn write_effect(folder: &Path, edit: EffectEdit) -> Result<(), LibraryError>
     write_manifest(folder, &deck)
 }
 
-pub fn export_effect(root: &Path, id: &str, out: &Path, preview: Option<&Preview>) -> Result<Deck, LibraryError> {
+pub fn export_effect(root: &Path, id: &str, out: &Path) -> Result<Deck, LibraryError> {
     let folder = effect_folder(root, id)?;
-    glassdeck_package::pack_folder(&folder, out, preview).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
+    glassdeck_package::pack_folder(&folder, out).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
 }
 
 /// Unpacks an effect `.deck` as a source folder.
@@ -372,7 +372,7 @@ mod tests {
 
         let listed = list_effects(&root).unwrap();
         assert_eq!(listed.effects.len(), 1);
-        let deck = export_effect(&root, &made.id, &root.join("glow.deck"), None).unwrap();
+        let deck = export_effect(&root, &made.id, &root.join("glow.deck")).unwrap();
         drop(deck);
         let other = scratch("import");
         assert_eq!(import_effect(&other, &root.join("glow.deck")).unwrap().draws, Draws::WholeBoard);

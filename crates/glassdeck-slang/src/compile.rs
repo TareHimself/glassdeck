@@ -467,7 +467,7 @@ mod tests {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../canvases/gradient");
         let native = crate::test_native();
         let scratch = Scratch::new("gradient");
-        let deck = glassdeck_package::pack_folder(&folder, &scratch.0.join("gradient.deck"), None).unwrap();
+        let deck = glassdeck_package::pack_folder(&folder, &scratch.0.join("gradient.deck")).unwrap();
         let board = build_board(&deck, &scratch.0.join("gradient.board"), || Compilers::load(&native)).unwrap();
         let now = fs::read(board.path().unwrap()).unwrap();
         let before = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../glassdeck-gpu/builtin/gradient.board")).unwrap();

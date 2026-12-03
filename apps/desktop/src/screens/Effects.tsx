@@ -15,7 +15,6 @@ import { choiceId, choiceTitle, RING, STILL_LABEL, useEffectPreview, useEffects,
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { describeLibraryError } from "../library";
 import { matchesQuery } from "../search";
-import { ExportDialog } from "./ExportDialog";
 import { NewEffectDialog } from "./NewEffectDialog";
 import styles from "./Effects.module.css";
 
@@ -124,7 +123,6 @@ export function Effects() {
   const { library, reload } = useEffects();
   const [problem, setProblem] = useState<LibraryError | null>(null);
   const [creating, setCreating] = useState(false);
-  const [exporting, setExporting] = useState<string | null>(null);
   const active = theme?.effect?.package ?? null;
   const { shown, search, noMatch } = useShown(library.state === "ready" ? library.effects : [], true);
 
@@ -142,7 +140,7 @@ export function Effects() {
   const actions: CardActions = {
     duplicate: (id) => void run(commands.duplicatePackage(id)),
     rename: (id, title) => void run(commands.renamePackage(id, title)),
-    export: setExporting,
+    export: (id) => void run(commands.exportPackage(id)),
     reveal: (id) => void run(commands.revealPackage(id)),
     remove: (id) => void run(commands.deletePackage(id)),
   };
@@ -192,7 +190,6 @@ export function Effects() {
         <NewTile onClick={() => setCreating(true)} />
       </div>
       {noMatch}
-      {exporting && <ExportDialog id={exporting} onClose={() => setExporting(null)} />}
       {creating && <NewEffectDialog onClose={() => setCreating(false)} />}
     </div>
   );

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use glassdeck_package::{
-    API, Content, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, PackageId, PackageType, Preview, QualifiedId, SourceCanvas,
+    API, Content, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, PackageId, PackageType, QualifiedId, SourceCanvas,
     new_manifest, pack_folder, write_details,
 };
 use glassdeck_slang::pack::CANVAS_SOURCE;
@@ -281,7 +281,7 @@ pub fn check_canvas(root: &Path, id: &str, native: &Path) -> Result<(CanvasCheck
 
 /// Packs a canvas, a converted video, or a picture, to `out`. `native`: where Slang and the Luau checker
 /// are, which check a canvas.
-pub fn export_background(root: &Path, id: &str, out: &Path, native: &Path, preview: Option<&Preview>) -> Result<Deck, LibraryError> {
+pub fn export_background(root: &Path, id: &str, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
     let folder = typed_folder(root, id, PackageType::Background)?;
     let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
     match kind_of(&folder) {
@@ -289,13 +289,13 @@ pub fn export_background(root: &Path, id: &str, out: &Path, native: &Path, previ
             let unavailable = |e: anyhow::Error| LibraryError::CheckerUnavailable { reason: format!("{e:#}") };
             let compilers = Compilers::load(native).map_err(unavailable)?;
             let luau = glassdeck_luau_check::LuauChecker::load(native).map_err(unavailable)?;
-            pack_canvas(&compilers, &luau, &folder, out, preview).map_err(failed)
+            pack_canvas(&compilers, &luau, &folder, out).map_err(failed)
         }
         Some(BackgroundKind::Video) => {
             videos::save_details(&folder)?;
-            pack_folder(&folder, out, preview).map_err(failed)
+            pack_folder(&folder, out).map_err(failed)
         }
-        Some(BackgroundKind::Image) => pack_folder(&folder, out, preview).map_err(failed),
+        Some(BackgroundKind::Image) => pack_folder(&folder, out).map_err(failed),
         None => Err(LibraryError::NotFound { id: id.to_owned() }),
     }
 }

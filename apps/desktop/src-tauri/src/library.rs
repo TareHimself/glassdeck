@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use glassdeck_package::{
-    API, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, PackageId, PackageType, Preview, QualifiedId, Resize, Size, Version,
+    API, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, PackageId, PackageType, QualifiedId, Resize, Size, Version,
     WidgetSize, new_manifest, read_script, write_details,
 };
 use glassdeck_paths::DataFolder;
@@ -406,9 +406,9 @@ pub fn delete_package(root: &Path, id: &str) -> Result<(), LibraryError> {
     trash::delete(&folder).map_err(|e| LibraryError::Io { reason: format!("moving {} to the Recycle Bin: {e}", folder.display()) })
 }
 
-pub fn export_widget(root: &Path, id: &str, out: &Path, preview: Option<&Preview>) -> Result<Deck, LibraryError> {
+pub fn export_widget(root: &Path, id: &str, out: &Path) -> Result<Deck, LibraryError> {
     let folder = widget_folder(root, id)?;
-    glassdeck_package::pack_folder(&folder, out, preview).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
+    glassdeck_package::pack_folder(&folder, out).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
 }
 
 /// Unpacks a widget `.deck` as a source folder.
@@ -559,7 +559,7 @@ mod tests {
         assert_eq!(made.id, "widget.local.user.weather");
         assert!(!made.has_options && !made.runs_on_host, "empty scripts are no options and no host half");
         assert_eq!(list_widgets(&root).unwrap().widgets.len(), 1);
-        glassdeck_package::pack_folder(&root.join("widget.local.user.weather"), &root.join("packed.deck"), None).expect("a new widget packs as it is");
+        glassdeck_package::pack_folder(&root.join("widget.local.user.weather"), &root.join("packed.deck")).expect("a new widget packs as it is");
         assert!(matches!(create_widget(&root, new(Sizing::Fixed { size: SIZE })), Err(LibraryError::AlreadyExists { .. })));
         fs::remove_dir_all(&root).unwrap();
     }
@@ -581,9 +581,7 @@ mod tests {
         source.insert("preview_at".into(), json!(1.5));
         write_manifest(&folder, &source).unwrap();
         fs::write(folder.join("LICENSE"), "MIT License").unwrap();
-        let preview = Preview::Png(b"png".to_vec());
-        let exported = export_widget(&root, "widget.local.user.weather", &deck, Some(&preview)).unwrap();
-        assert_eq!(exported.bytes("preview.png").unwrap(), b"png");
+        export_widget(&root, "widget.local.user.weather", &deck).unwrap();
         assert!(matches!(import_widget(&root, &deck), Err(LibraryError::AlreadyExists { .. })));
         let elsewhere = root.join("elsewhere");
         let imported = import_widget(&elsewhere, &deck).unwrap();
