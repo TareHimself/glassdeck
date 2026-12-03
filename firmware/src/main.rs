@@ -353,7 +353,8 @@ fn main() -> ! {
         }
         clock.end(Stage::Usb, board::now_us());
 
-        let scan_ms = board::now_ms();
+        let scan_us = board::now_us();
+        let scan_ms = (scan_us / 1000) as u32;
         let mut full = scan_ms.wrapping_sub(last_full_ms) >= FULL_SWEEP_EVERY_MS;
         board::scan_sensors(raw, if full { Sweep::All } else { Sweep::Keys });
         if full {
@@ -371,7 +372,7 @@ fn main() -> ! {
         }
         clock.end(Stage::Frame, board::now_us());
         let keyboard_ready = scanner.keyboard_ready();
-        rt.set_time(scan_ms);
+        rt.set_time(scan_us);
         rt.set_hid_ready(keyboard_ready);
         let report = rt.process_scan(raw);
         scanner.last_report = report;

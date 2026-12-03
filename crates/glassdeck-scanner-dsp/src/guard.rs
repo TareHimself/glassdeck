@@ -40,6 +40,11 @@ pub fn guard_key_signal(
 /// Whether a fixed key's travel is so far past its actuation point (pressing), or above its
 /// release point (releasing), that it can't be crosstalk from neighbors: such a change needs no
 /// confirmation.
+/// How long a marginal press or release must hold before it counts.
+pub const CONFIRM_US: u32 = 2_000;
+/// The same while several keys are held, whose fields can briefly push a neighbour past its point.
+pub const CHORD_CONFIRM_US: u32 = 16_000;
+
 pub fn is_clear_change(down: bool, travel: i32, actuation: i32, release: i32) -> bool {
     if down {
         100 * travel < 75 * release

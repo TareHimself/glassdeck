@@ -1,6 +1,6 @@
 use super::{DEFAULT_ACTUATION, DEFAULT_HYSTERESIS, ISO, ROWS, SPACE_ROW};
 use crate::MAX_ROW_KEYS;
-use crate::guard::is_clear_change;
+use crate::guard::{CHORD_CONFIRM_US, CONFIRM_US, is_clear_change};
 
 /// One row's resolved key settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -20,7 +20,8 @@ pub struct Reversal {
     pub trough: i32,
     pub armed: bool,
     pub proposed: bool,
-    pub scans: u8,
+    /// When the proposal that differs from the key's state began; none until one does.
+    pub since_us: Option<u32>,
 }
 
 const ARMED: Reversal = Reversal {
@@ -28,7 +29,7 @@ const ARMED: Reversal = Reversal {
     trough: 0,
     armed: true,
     proposed: false,
-    scans: 0,
+    since_us: None,
 };
 
 /// One row's key decisions. Zeroed is at rest.
@@ -38,7 +39,8 @@ pub struct Keys {
     pub down: [bool; MAX_ROW_KEYS],
     /// Proposed state; rapid keys only publish committed edges.
     pub pending: [bool; MAX_ROW_KEYS],
-    pub scans: [u8; MAX_ROW_KEYS],
+    /// When `pending` began to differ from `down`; unused while they agree.
+    pub since_us: [u32; MAX_ROW_KEYS],
     pub reversal: [Reversal; MAX_ROW_KEYS],
 }
 
@@ -51,8 +53,8 @@ const WIDE: [[u16; ROWS]; 2] = [
 /// Rapid-trigger travel above which a key stays down whatever it reverses by.
 const DEEP: i32 = 820;
 const MIN_RESET: i32 = 120;
-/// Consecutive proposals before a rapid key's partial release or re-press commits.
-const RAPID_CONFIRM: u8 = 4;
+/// How long a rapid key's partial release or re-press must hold before it commits.
+const RAPID_CONFIRM_US: u32 = 4_000;
 
 impl Settings {
     /// Applies the row gain, then the extra gain for off-center wide keys, to thresholds that are
@@ -107,16 +109,22 @@ impl Keys {
             settings.sensitivity[col] = settings.hysteresis[col];
         } else {
             self.pending[col] = self.down[col];
-            self.scans[col] = 0;
         }
         if has_table {
             settings.weight(layout, row, col);
         }
     }
 
-    /// Advances one scan, after the whole row's corrected flux is known. Every row must get the
-    /// held count from before this scan.
-    pub fn step(&mut self, settings: &Settings, row: usize, held_before: usize, flux: &[i32]) {
+    /// Advances one scan taken at `now_us`, after the whole row's corrected flux is known. Every
+    /// row must get the held count from before this scan.
+    pub fn step(
+        &mut self,
+        settings: &Settings,
+        row: usize,
+        held_before: usize,
+        flux: &[i32],
+        now_us: u32,
+    ) {
         let n = flux.len();
         if row >= ROWS || n > MAX_ROW_KEYS {
             return;
@@ -133,28 +141,24 @@ impl Keys {
                     a,
                     h,
                     settings.sensitivity[i] as i32,
+                    now_us,
                 );
                 if next != self.down[i] {
                     self.down[i] = next;
                     self.pending[i] = next;
-                    self.scans[i] = 0;
                 }
             } else {
                 let next = f > if self.down[i] { a - h } else { press };
-                let duration = if held_before > 3 { 16 } else { 2 };
+                let wait = if held_before > 3 { CHORD_CONFIRM_US } else { CONFIRM_US };
                 if next == self.down[i] {
                     self.pending[i] = next;
-                    self.scans[i] = 0;
                 } else if is_clear_change(self.down[i], f, a, a - h) {
                     self.down[i] = next;
                     self.pending[i] = next;
-                    self.scans[i] = 0;
                 } else if next != self.pending[i] {
                     self.pending[i] = next;
-                    self.scans[i] = 1;
-                } else if self.scans[i] < duration {
-                    self.scans[i] += 1;
-                } else {
+                    self.since_us[i] = now_us;
+                } else if now_us.wrapping_sub(self.since_us[i]) >= wait {
                     self.down[i] = next;
                 }
             }
@@ -174,9 +178,20 @@ fn press_threshold(a: i32, row: usize, occupied: usize) -> i32 {
 }
 
 impl Reversal {
-    /// An armed first press is immediate. A partial release or re-press needs five proposals in a
-    /// row. Very deep in its travel a key stays down whatever small reversal it makes.
-    fn step(&mut self, down: bool, f: i32, press: i32, a: i32, h: i32, sensitivity: i32) -> bool {
+    /// An armed first press is immediate. A partial release or re-press must be proposed for
+    /// `RAPID_CONFIRM_US`. Very deep in its travel a key stays down whatever small reversal it
+    /// makes.
+    #[allow(clippy::too_many_arguments)]
+    fn step(
+        &mut self,
+        down: bool,
+        f: i32,
+        press: i32,
+        a: i32,
+        h: i32,
+        sensitivity: i32,
+        now_us: u32,
+    ) -> bool {
         let reset = (a - h).max(MIN_RESET);
         let (mut proposed, mut immediate) = (down, false);
         if f > DEEP {
@@ -214,16 +229,17 @@ impl Reversal {
 
         if proposed == down {
             self.proposed = down;
-            self.scans = 0;
+            self.since_us = None;
         } else if immediate {
             self.peak = f;
             return true;
-        } else if self.proposed != proposed {
+        } else if self.proposed != proposed || self.since_us.is_none() {
             self.proposed = proposed;
-            self.scans = 1;
-        } else if self.scans < RAPID_CONFIRM {
-            self.scans += 1;
-        } else {
+            self.since_us = Some(now_us);
+        } else if self
+            .since_us
+            .is_some_and(|since| now_us.wrapping_sub(since) >= RAPID_CONFIRM_US)
+        {
             if proposed {
                 self.peak = f;
             } else {
@@ -255,6 +271,8 @@ mod tests {
         keys: Keys,
         row: usize,
         held_before: usize,
+        now_us: u32,
+        scan_us: u32,
     }
 
     impl Row {
@@ -268,15 +286,24 @@ mod tests {
                 keys,
                 row,
                 held_before: 0,
+                now_us: 0,
+                scan_us: 1000,
             }
         }
 
-        /// Steps `scans` times with the same travel, and returns key `col`'s state after each.
+        /// Steps `scans` times, `scan_us` apart, with the same travel, and returns key `col`'s
+        /// state after each.
         fn run(&mut self, col: usize, travel: &[i32], scans: usize) -> Vec<bool> {
             (0..scans)
                 .map(|_| {
-                    self.keys
-                        .step(&self.settings, self.row, self.held_before, travel);
+                    self.now_us = self.now_us.wrapping_add(self.scan_us);
+                    self.keys.step(
+                        &self.settings,
+                        self.row,
+                        self.held_before,
+                        travel,
+                        self.now_us,
+                    );
                     self.keys.down[col]
                 })
                 .collect()
@@ -284,8 +311,25 @@ mod tests {
     }
 
     #[test]
-    fn a_fixed_key_presses_on_its_third_scan_past_actuation() {
+    fn a_fixed_key_presses_2_ms_after_it_passes_actuation() {
         let mut row = Row::new(TOP, &[fixed(650, 216)], true);
+        assert_eq!(row.run(0, &[700], 3), [false, false, true]);
+    }
+
+    #[test]
+    fn the_wait_is_in_time_not_scans() {
+        let mut fast = Row::new(TOP, &[fixed(650, 216)], true);
+        fast.scan_us = 500;
+        assert_eq!(fast.run(0, &[700], 5), [false, false, false, false, true]);
+        let mut slow = Row::new(TOP, &[fixed(650, 216)], true);
+        slow.scan_us = 2000;
+        assert_eq!(slow.run(0, &[700], 2), [false, true]);
+    }
+
+    #[test]
+    fn the_wait_survives_the_clock_wrapping() {
+        let mut row = Row::new(TOP, &[fixed(650, 216)], true);
+        row.now_us = u32::MAX - 1500;
         assert_eq!(row.run(0, &[700], 3), [false, false, true]);
     }
 
@@ -306,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn with_more_than_three_keys_held_a_change_needs_seventeen_scans() {
+    fn with_more_than_three_keys_held_a_change_needs_16_ms() {
         let mut row = Row::new(TOP, &[fixed(650, 216)], true);
         row.held_before = 4;
         let downs = row.run(0, &[700], 17);
@@ -374,12 +418,23 @@ mod tests {
     }
 
     #[test]
-    fn a_rapid_key_releases_after_rising_by_its_sensitivity_for_five_scans() {
+    fn a_rapid_key_releases_4_ms_after_rising_by_its_sensitivity() {
         let mut row = Row::new(TOP, &[rapid(650, 100)], true);
         row.run(0, &[700], 1);
         row.run(0, &[800], 1);
         assert!(row.run(0, &[710], 10).iter().all(|&down| down));
         assert_eq!(row.run(0, &[690], 5), [true, true, true, true, false]);
+    }
+
+    #[test]
+    fn a_rapid_key_reloaded_while_held_still_waits_4_ms_to_release() {
+        let mut row = Row::new(TOP, &[rapid(650, 100)], true);
+        row.run(0, &[700], 1);
+        row.run(0, &[800], 1);
+        let mut settings = row.settings;
+        row.keys.load(&mut settings, ANSI, TOP, 0, true, rapid(650, 100));
+        row.settings = settings;
+        assert_eq!(row.run(0, &[500], 5), [true, true, true, true, false]);
     }
 
     #[test]

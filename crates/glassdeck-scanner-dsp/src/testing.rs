@@ -218,7 +218,13 @@ fn classic_case(
             thresholds,
         );
         let held = keys.down[..n].iter().filter(|&&d| d).count();
-        keys.step(&cfg, row, held + rng.pick(3) as usize, &travel[..n]);
+        keys.step(
+            &cfg,
+            row,
+            held + rng.pick(3) as usize,
+            &travel[..n],
+            scan * 1000,
+        );
         downs += keys.down[..n].iter().filter(|&&d| d).count();
 
         let mut h = Hash::new();

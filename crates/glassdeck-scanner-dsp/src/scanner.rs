@@ -13,7 +13,9 @@ use glassdeck_scanner_proto::serial::{
 use crate::calibration::Calibration;
 use crate::classic::{self, Keys, Neighbors, Settings, Thresholds};
 use crate::depth::DepthRow;
-use crate::guard::{fixed_candidate, guard_key_signal, is_clear_change};
+use crate::guard::{
+    CHORD_CONFIRM_US, CONFIRM_US, fixed_candidate, guard_key_signal, is_clear_change,
+};
 use crate::keyframe::Detector;
 use crate::layout::{KEY_SENSORS, MAX_COLS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
 use crate::rapid::{KeyMotion, RapidInput, RapidState, neighbor_delta, update_row_motion};
@@ -100,7 +102,10 @@ pub struct Runtime {
     pub motion: [KeyMotion; MAX_KEYS],
     pub rapid: [RapidState; MAX_KEYS],
     pub key_pressed: [bool; MAX_KEYS],
-    pub fixed_transition_scans: [u8; MAX_KEYS],
+    /// When a fixed key's marginal change began, while one is pending.
+    pub fixed_change_since_us: [Option<u32>; MAX_KEYS],
+    /// When this scan was taken, for the confirm waits.
+    pub scan_us: u32,
     pub neighbor_vetoes: [u8; MAX_KEYS],
     pub last_scan_mode: u16,
     pub latched_valid: [bool; MAX_KEYS],
@@ -167,7 +172,8 @@ impl Default for Runtime {
             motion: [KeyMotion::default(); MAX_KEYS],
             rapid: [RapidState::default(); MAX_KEYS],
             key_pressed: [false; MAX_KEYS],
-            fixed_transition_scans: [0; MAX_KEYS],
+            fixed_change_since_us: [None; MAX_KEYS],
+            scan_us: 0,
             neighbor_vetoes: [0; MAX_KEYS],
             last_scan_mode: 0,
             latched_valid: [false; MAX_KEYS],
@@ -293,7 +299,7 @@ impl Runtime {
         for k in 0..MAX_KEYS {
             if !self.key_pressed[k] {
                 self.rapid[k].rearm();
-                self.fixed_transition_scans[k] = 0;
+                self.fixed_change_since_us[k] = None;
             }
         }
     }
@@ -354,8 +360,9 @@ impl Runtime {
         }
     }
 
-    pub fn set_time(&mut self, now_ms: u32) {
-        self.macro_clock_ms = now_ms;
+    pub fn set_time(&mut self, now_us: u64) {
+        self.scan_us = now_us as u32;
+        self.macro_clock_ms = (now_us / 1000) as u32;
         self.macro_clock_updated = true;
     }
 
@@ -368,7 +375,7 @@ impl Runtime {
         if self.classic_setup == ClassicSetup::Ready {
             self.classic_setup = ClassicSetup::Reload;
         }
-        self.fixed_transition_scans = [0; MAX_KEYS];
+        self.fixed_change_since_us = [None; MAX_KEYS];
         for r in &mut self.rapid {
             r.rearm();
         }
@@ -516,16 +523,16 @@ impl Runtime {
             &mut self.neighbor_vetoes[k],
         );
         if proposed == down {
-            self.fixed_transition_scans[k] = 0;
+            self.fixed_change_since_us[k] = None;
             return;
         }
-        let required = if held_count > 2 { 17 } else { 3 };
-        self.fixed_transition_scans[k] += 1;
+        let wait = if held_count > 2 { CHORD_CONFIRM_US } else { CONFIRM_US };
+        let since = *self.fixed_change_since_us[k].get_or_insert(self.scan_us);
         if is_clear_change(down, flux, act as i32, release)
-            || self.fixed_transition_scans[k] >= required
+            || self.scan_us.wrapping_sub(since) >= wait
         {
             self.key_pressed[k] = proposed;
-            self.fixed_transition_scans[k] = 0;
+            self.fixed_change_since_us[k] = None;
         }
     }
 
@@ -634,7 +641,7 @@ impl Runtime {
             );
         }
         let down = self.key_pressed[k];
-        let proposed = if kind != 2 && self.fixed_transition_scans[k] != 0 {
+        let proposed = if kind != 2 && self.fixed_change_since_us[k].is_some() {
             !down
         } else {
             down
@@ -717,7 +724,8 @@ impl Runtime {
                     travel[c] = guarded as i32;
                 }
             }
-            self.classic_keys[r].step(&cfg, r, held, &travel[..n]);
+            self.classic_keys[r]
+                .step(&cfg, r, held, &travel[..n], self.scan_us);
             for c in 0..n {
                 let k = base + c;
                 let (down, pending) = (
@@ -787,7 +795,7 @@ impl Runtime {
                 &self.flux[k..k + row_keys],
             );
             let row_active = (0..row_keys)
-                .filter(|&c| self.key_pressed[k + c] || self.fixed_transition_scans[k + c] != 0)
+                .filter(|&c| self.key_pressed[k + c] || self.fixed_change_since_us[k + c].is_some())
                 .count() as u8;
             for col in 0..row_keys {
                 let word = self.setting_word(lv.as_ref(), act_mode, k);
@@ -830,7 +838,7 @@ impl Runtime {
         self.key_bitmap = [0; 32];
         self.flux = [0; MAX_KEYS];
         if !self.keyframe_attached {
-            self.fixed_transition_scans = [0; MAX_KEYS];
+            self.fixed_change_since_us = [None; MAX_KEYS];
             self.key_pressed = [false; MAX_KEYS];
             self.rapid = [RapidState::default(); MAX_KEYS];
             self.motion = [KeyMotion::default(); MAX_KEYS];

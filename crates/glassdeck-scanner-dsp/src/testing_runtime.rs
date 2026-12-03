@@ -216,7 +216,7 @@ fn runtime_case(
             rt.calibrate(&mean, &unstable, now, true);
         }
         let kbd_ready = scan % 4 != 3;
-        rt.set_time(now);
+        rt.set_time(now as u64 * 1000);
         rt.set_hid_ready(kbd_ready);
         let hid = rt.process_scan(&raw);
         let save = rt.finish_scan(now);
@@ -260,7 +260,7 @@ fn runtime_case(
                 rt.flux[k] as i32,
                 rt.latched_valid[k] as i32,
                 rt.latched_action[k] as i32,
-                (rt.fixed_transition_scans[k] != 0) as i32,
+                rt.fixed_change_since_us[k].is_some() as i32,
                 rt.neighbor_vetoes[k] as i32,
             ] {
                 h.mix(v);
