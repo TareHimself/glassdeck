@@ -11,7 +11,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use glassdeck_scanner_proto::keymap::ProfileSettings;
+use glassdeck_scanner_proto::keymap::{Keymap, ProfileSettings};
 use glassdeck_scanner_proto::usb::{
     Command, FIRMWARE_PACKET, PID, REFINEMENT_RECORD_LEN, RefinementState, Reply, RuntimeState, VID,
 };
@@ -686,6 +686,23 @@ fn refuse_recovery(calibration: &LiveCalibration) -> Option<String> {
 }
 
 const NOTHING_WRITTEN: &str = "nothing was written";
+
+/// The settings partition's keymap file, as the firmware names it.
+const KEYMAP_FILE: &str = "keymap";
+
+/// Restoring only the firmware leaves the keymap in flash for it to read, and a firmware that can't
+/// parse its keymap starts with none. Refuses unless that keymap passes the stock firmware's checks.
+fn refuse_firmware_only(live_partition: &[u8]) -> Option<String> {
+    let keymap = match flash_image::read_files(live_partition, &[KEYMAP_FILE]) {
+        Ok(mut files) => files.pop().flatten()?,
+        Err(e) => return Some(format!("the keymap in flash can't be read ({e:#})")),
+    };
+    Keymap::parse(&keymap).err().map(|e| {
+        format!(
+            "the keymap in flash isn't one the stock firmware reads ({e:?}), so the backup's firmware              would start with no keymap. Add --settings to put the backup's keymap and profiles back too"
+        )
+    })
+}
 const ONLY_FIRMWARE_WRITTEN: &str = "only the backup's firmware was written";
 
 /// Stops if there's a `refusal`, rebooting the keyboard into its firmware first. `written` says
@@ -776,7 +793,13 @@ fn rewrite(rom: &mut BootRom, backup: &Backup, sectors: &[usize], notes: Notes) 
 /// only the sectors that differ.
 pub fn restore(backup: &Backup, settings: bool, notes: Notes) -> Result<()> {
     let rom = into_boot_rom(backup, true, notes)?;
-    let (mut rom, live_partition) = check_same_keyboard(rom, backup, notes)?;
+    let (rom, live_partition) = check_same_keyboard(rom, backup, notes)?;
+    let refusal = if settings {
+        None
+    } else {
+        refuse_firmware_only(&live_partition)
+    };
+    let mut rom = unless_refused(rom, refusal, NOTHING_WRITTEN)?;
 
     let firmware = read_flash(&mut rom, 0, PARTITION_OFFSET as u32, notes)?;
     let mut sectors = changed_sectors(&backup.flash[..PARTITION_OFFSET], &firmware, 0);
@@ -1081,6 +1104,24 @@ pub mod tests {
             let calibration = compare_calibration(&live, &backup);
             assert_eq!(refuse_write(&calibration).is_none(), may_write, "{name}");
             assert_eq!(refuse_recovery(&calibration).is_none(), may_recover, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_firmware_only_restore_needs_a_keymap_the_stock_firmware_reads() {
+        let words = |w: &[u32]| w.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+        // One ANSI section: one layer, one key, one mode, no macros.
+        let stock = words(&[1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 4, 0]);
+        let mut extra = stock.clone();
+        extra.extend(words(&[0xDEAD]));
+        let cases = [
+            ("no keymap", flash_image::build_partition(&[]), true),
+            ("a stock keymap", flash_image::build_partition(&[(KEYMAP_FILE, &stock)]), true),
+            ("an extra word", flash_image::build_partition(&[(KEYMAP_FILE, &extra)]), false),
+            ("an unmountable partition", vec![0xFF; PARTITION_LEN], false),
+        ];
+        for (name, live, allowed) in cases {
+            assert_eq!(refuse_firmware_only(&live).is_none(), allowed, "{name}");
         }
     }
 
