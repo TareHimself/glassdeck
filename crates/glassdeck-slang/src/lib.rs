@@ -9,6 +9,7 @@ pub mod types;
 mod native;
 pub mod pack;
 pub mod canvas;
+pub mod effect;
 
 use std::ffi::CString;
 use std::path::Path;

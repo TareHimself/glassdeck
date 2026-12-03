@@ -1,5 +1,5 @@
-//! `glassdeck pack` for a canvas folder: `manifest.json`, `canvas.slang`, and its optional scripts, checked
-//! and packed as they are into a background `.deck`.
+//! `glassdeck pack` for a canvas folder (`manifest.json`, `canvas.slang` and its optional scripts) or a
+//! shader effect's (`effect.slang` in place of `canvas.slang`), checked and packed as they are.
 
 use std::fs;
 use std::path::Path;
@@ -8,11 +8,12 @@ use anyhow::{Context, Result, bail};
 use glassdeck_luau::options::{OptionsScript, Panel};
 use glassdeck_luau_check::{LuauChecker, LuauFile};
 use glassdeck_package::{
-    ArmCode, BRIDGE_SCRIPT, Canvas, CanvasSource, Content, Deck, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, ApiVersion, PackageType, Pass, Preview, check_api, pack_folder,
+    ArmCode, BRIDGE_SCRIPT, Canvas, EFFECT_SOURCE, EffectArmCode, EffectDetails, EffectProgram, EffectSource, CanvasSource, Content, Deck, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, ApiVersion, PackageType, Pass, Preview, check_api, pack_folder,
     unpromised,
 };
 
 use crate::canvas::{CanvasShape, FRAGMENT_ENTRY};
+use crate::effect::EffectShape;
 use crate::compile::Compilers;
 use crate::types::{HalfTypes, Script, ScriptTypes, message_problems, resource_problems};
 use crate::{Slang, Source, Target, essl, murrine};
@@ -29,7 +30,12 @@ pub fn is_canvas_folder(folder: &Path) -> bool {
     folder.join(CANVAS_SOURCE).is_file()
 }
 
-/// A canvas's sources as text; a blank script is `None`. `path` is what Slang's messages call the shader.
+pub fn is_shader_effect_folder(folder: &Path) -> bool {
+    folder.join(EFFECT_SOURCE).is_file()
+}
+
+/// A canvas's or shader effect's sources as text; a blank script is `None`. `path` is what Slang's
+/// messages call the shader.
 pub struct CanvasSources<'a> {
     pub shader: &'a str,
     pub path: &'a str,
@@ -71,12 +77,25 @@ fn read_shape(slang: &Slang, shader: Source, scripted: bool) -> Result<CanvasSha
 
 fn canvas_types(slang: &Slang, sources: &CanvasSources) -> Result<ScriptTypes> {
     let shape = read_shape(slang, Source { name: "canvas", path: sources.path, text: sources.shader }, sources.keyboard.is_some())?;
+    shader_script_types(shape.inputs_definitions(), sources)
+}
+
+/// A shader effect's `keyboard.luau` writes its inputs as a canvas's does, with the same API.
+pub fn shader_effect_types(slang: &Slang, sources: &CanvasSources) -> Result<ScriptTypes> {
+    let shape = EffectShape::read(&slang.reflect(&[api(), Source { name: "effect", path: sources.path, text: sources.shader }])?)?;
+    if sources.keyboard.is_none() {
+        shape.check_without_script()?;
+    }
+    shader_script_types(shape.inputs_definitions(), sources)
+}
+
+fn shader_script_types(inputs: String, sources: &CanvasSources) -> Result<ScriptTypes> {
     let panel = match sources.options {
         Some(options) => OptionsScript::new(options).first_pass()?,
         None => Panel { items: Vec::new() },
     };
     let halves = HalfTypes::of(sources.messages, sources.options, sources.host);
-    Ok(ScriptTypes::canvas(shape.inputs_definitions(), panel.definitions(), halves))
+    Ok(ScriptTypes::canvas(inputs, panel.definitions(), halves))
 }
 
 /// `path` is what Slang's messages call the shader.
@@ -102,6 +121,25 @@ pub(crate) fn compile_arm(slang: &Slang, source: &CanvasSource, path: &str) -> R
     };
     canvas.validate()?;
     Ok(ArmCode { canvas, fragment, passes })
+}
+
+/// Compiles a shader effect for GL: the app's preview draws with it. `path` is what Slang's messages call the shader.
+pub(crate) fn compile_effect_arm(slang: &Slang, source: &EffectSource, path: &str) -> Result<EffectArmCode> {
+    let shader = Source { name: "effect", path, text: &source.shader };
+    let shape = EffectShape::read(&slang.reflect(&[api(), shader])?)?;
+    if !source.scripted {
+        shape.check_without_script()?;
+    }
+    let glue = shape.glue("effect", source.scripted);
+    let glue_module = Source { name: "gd_glue", path: "glue.slang", text: &glue };
+    let glsl = slang.compile(&[api(), shader, glue_module], FRAGMENT_ENTRY, Target::Glsl, GLSL_PROFILE)?;
+    let fragment = essl::fragment_to_essl(&String::from_utf8(glsl).context("Slang's GLSL isn't UTF-8")?).with_context(|| format!("compiling {}", shape.function))?;
+    Ok(EffectArmCode { inputs: shape.written_inputs(source.scripted), fragment })
+}
+
+/// The shader effect `shader` as SPIR-V for Murrine.
+pub fn compile_effect_murrine(slang: &Slang, shader: Source, scripted: bool) -> Result<murrine::Function> {
+    murrine::compile_effect(slang, API_MODULE, shader, scripted)
 }
 
 /// The canvas `shader` as SPIR-V for Murrine.
@@ -137,6 +175,35 @@ pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out
     let ScriptCheck { problems, .. } = canvas_problems(luau, &types, &sources)?;
     refuse_problems("canvas", manifest.api, &problems)?;
 
+    pack_folder(folder, out, preview)
+}
+
+/// Its shader has to compile for GL, and its scripts type-check, as for a canvas.
+pub fn pack_shader_effect(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out: &Path, preview: Option<&Preview>) -> Result<Deck> {
+    let manifest = DeckManifest::read(folder)?.0;
+    check_api(manifest.api)?;
+    if !matches!(manifest.manifest()?.kind, Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. })) {
+        bail!("a shader effect's manifest.json says \"type\": \"effect\" and \"details\": {{ \"program\": \"shader\" }}");
+    }
+    let source_path = folder.join(EFFECT_SOURCE);
+    let shader = fs::read_to_string(&source_path).with_context(|| format!("reading {}", source_path.display()))?;
+    let keyboard = read_optional(folder, KEYBOARD_SCRIPT)?;
+    let options = read_optional(folder, OPTIONS_SCRIPT)?;
+    let host = read_optional(folder, HOST_SCRIPT)?;
+    let messages = read_optional(folder, BRIDGE_SCRIPT)?;
+    let path = source_path.to_string_lossy();
+    let sources = CanvasSources {
+        shader: &shader,
+        path: &path,
+        keyboard: keyboard.as_deref(),
+        options: options.as_deref(),
+        host: host.as_deref(),
+        messages: messages.as_deref(),
+    };
+    let types = shader_effect_types(&compilers.slang, &sources)?;
+    compilers.effect_arm(&EffectSource { shader: shader.clone(), scripted: keyboard.is_some() })?;
+    let ScriptCheck { problems, .. } = canvas_problems(luau, &types, &sources)?;
+    refuse_problems("effect", manifest.api, &problems)?;
     pack_folder(folder, out, preview)
 }
 

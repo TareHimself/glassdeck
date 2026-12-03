@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use glassdeck_package::{
-    API, Deck, DeckFormat, DeckManifest, EffectArea, EffectDetails, Kind, MANIFEST, OPTIONS_SCRIPT, HOST_SCRIPT, KEYBOARD_SCRIPT, PackageId, PackageType, Preview,
+    API, Deck, DeckFormat, DeckManifest, EffectArea, EffectDetails, EffectProgram, Kind, MANIFEST, OPTIONS_SCRIPT, HOST_SCRIPT, KEYBOARD_SCRIPT, PackageId, PackageType, Preview,
     QualifiedId, new_manifest, write_details,
 };
 use serde::{Deserialize, Serialize};
@@ -151,7 +151,7 @@ pub fn create_effect(root: &Path, new: NewEffect) -> Result<EffectSummary, Libra
     if folder.exists() {
         return Err(LibraryError::AlreadyExists { id: qualified.to_string() });
     }
-    let details = write_details::<DeckFormat>(&Kind::Effect(EffectDetails::default())).expect("an effect's details serialize");
+    let details = write_details::<DeckFormat>(&Kind::Effect(EffectDetails::starting(EffectProgram::Script))).expect("an effect's details serialize");
     let deck = new_manifest(&id, &title, &first_version(), Some(API), PackageType::Effect, Some(details));
     let staging = root.join(format!(".new-{}", qualified.as_str()));
     fs::create_dir_all(&staging).map_err(io(format!("creating {}", staging.display())))?;
@@ -179,7 +179,10 @@ pub fn save_effect(root: &Path, id: &str, edit: EffectEdit) -> Result<EffectSumm
 /// Writes the editor's scripts, title and version, and where and how long the effect draws, into an
 /// effect's folder: the library's, or the preview's copy of it.
 pub fn write_effect(folder: &Path, edit: EffectEdit) -> Result<(), LibraryError> {
-    let details = EffectDetails::new(edit.draws.into(), edit.linger).map_err(|reason| LibraryError::InvalidEffect { reason })?;
+    let unreadable = |reason: String| LibraryError::Unreadable { folder: folder.display().to_string(), reason };
+    let (current, _) = DeckManifest::read(folder).map_err(|e| unreadable(format!("{e:#}")))?;
+    let program = current.manifest().map_err(|e| unreadable(format!("{e:#}")))?.effect().map(|details| details.program).ok_or_else(|| unreadable("it isn't a key effect".into()))?;
+    let details = EffectDetails::new(program, edit.draws.into(), edit.linger).map_err(|reason| LibraryError::InvalidEffect { reason })?;
     write_sources(folder, edit.source, &SCRIPTS)?;
     let mut deck = read_manifest(folder)?;
     let written = write_details::<DeckFormat>(&Kind::Effect(details)).expect("an effect's details serialize");

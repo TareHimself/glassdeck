@@ -318,14 +318,27 @@ pub enum EffectArea {
     Board,
 }
 
+/// What draws a key effect's presses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectProgram {
+    /// `keyboard.luau`'s `script.on.draw_press`, with `ui`
+    #[default]
+    Script,
+    /// `effect.slang`'s `[Effect]` function, on the GPU
+    Shader,
+}
+
 /// The longest a press may keep drawing after its key comes up
 const MAX_LINGER_SECONDS: f32 = 10.0;
 const DEFAULT_LINGER_SECONDS: f32 = 0.3;
 
-/// A key effect's details: where it draws each press, and how long a press lasts after its key comes up.
+/// A key effect's details: what draws it, where it draws each press, and how long a press lasts after
+/// its key comes up.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "RawEffectDetails", into = "RawEffectDetails")]
 pub struct EffectDetails {
+    pub program: EffectProgram,
     pub area: EffectArea,
     /// Seconds, from 0 to `MAX_LINGER_SECONDS`
     pub linger: f32,
@@ -333,19 +346,20 @@ pub struct EffectDetails {
 
 impl EffectDetails {
     /// Refuses a linger out of range.
-    pub fn new(area: EffectArea, linger: f32) -> std::result::Result<Self, String> {
-        Self::try_from(RawEffectDetails { area, linger })
+    pub fn new(program: EffectProgram, area: EffectArea, linger: f32) -> std::result::Result<Self, String> {
+        Self::try_from(RawEffectDetails { program, area, linger })
     }
-}
 
-impl Default for EffectDetails {
-    fn default() -> Self {
-        Self { area: EffectArea::Key, linger: DEFAULT_LINGER_SECONDS }
+    /// A new effect of this kind, drawing around the key with the default linger.
+    pub fn starting(program: EffectProgram) -> Self {
+        Self { program, area: EffectArea::Key, linger: DEFAULT_LINGER_SECONDS }
     }
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct RawEffectDetails {
+    #[serde(default)]
+    program: EffectProgram,
     #[serde(default)]
     area: EffectArea,
     #[serde(default = "default_linger")]
@@ -362,13 +376,13 @@ impl TryFrom<RawEffectDetails> for EffectDetails {
         if !(0.0..=MAX_LINGER_SECONDS).contains(&raw.linger) {
             return Err(format!("an effect's linger is seconds from 0 to {MAX_LINGER_SECONDS}, not {}", raw.linger));
         }
-        Ok(Self { area: raw.area, linger: raw.linger })
+        Ok(Self { program: raw.program, area: raw.area, linger: raw.linger })
     }
 }
 
 impl From<EffectDetails> for RawEffectDetails {
     fn from(details: EffectDetails) -> Self {
-        Self { area: details.area, linger: details.linger }
+        Self { program: details.program, area: details.area, linger: details.linger }
     }
 }
 

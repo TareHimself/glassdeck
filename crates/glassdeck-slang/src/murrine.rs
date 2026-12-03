@@ -8,7 +8,8 @@ use std::fmt::Write;
 use anyhow::{Context, Result, ensure};
 use glassdeck_package::InputKind;
 
-use crate::canvas::{CanvasShape, InputSlot};
+use crate::canvas::{CanvasShape, InputSlot, Inputs};
+use crate::effect::EffectShape;
 use crate::{Slang, Source, Target};
 
 pub const VERTEX_ENTRY: &str = "gd_vertex";
@@ -19,8 +20,8 @@ const FRAME_UNIFORM: &str = "public uniform Frame frame;";
 /// Each glue fills it in from the root. The initializer stops Slang warning that it's never set.
 const FRAME_STATIC: &str = "public static Frame frame = {};";
 
-const ROOT: &str = "struct GdRoot {
-    GdInputs* inputs;
+/// The words every root starts with: the inputs, the clock, the size, and whether to turn the picture.
+const ROOT_FIELDS: &str = "    GdInputs* inputs;
     float time;
     float delta;
     uint index;
@@ -30,10 +31,28 @@ const ROOT: &str = "struct GdRoot {
     float panelHeight;
     // 1 to draw the picture a half turn round, as a panel mounted upside down needs
     uint turned;
-};
-
-[[vk::push_constant]] ConstantBuffer<GdRoot> gd_root;
 ";
+
+/// An effect's root goes on with the press it draws.
+const PRESS_WORDS: &str = "    uint keyIndex;
+    float keyX;
+    float keyY;
+    float keyWidth;
+    float keyHeight;
+    float age;
+    float released;
+";
+
+const FRAME_FROM_ROOT: &str = "    frame.time = gd_root.time;
+    frame.delta = gd_root.delta;
+    frame.index = gd_root.index;
+    frame.resolution = float2(gd_root.width, gd_root.height);
+    frame.panel = float2(gd_root.panelWidth, gd_root.panelHeight);
+";
+
+fn root(more: &str) -> String {
+    format!("struct GdRoot {{\n{ROOT_FIELDS}{more}}};\n\n[[vk::push_constant]] ConstantBuffer<GdRoot> gd_root;\n")
+}
 
 const VERTEX: &str = "[shader(\"vertex\")]
 float4 gd_vertex(uint id : SV_VertexID) : SV_Position {
@@ -67,45 +86,80 @@ pub fn compile(slang: &Slang, api: &str, shader: Source, scripted: bool) -> Resu
         .collect()
 }
 
+/// A shader effect's one function as SPIR-V.
+pub fn compile_effect(slang: &Slang, api: &str, shader: Source, scripted: bool) -> Result<Function> {
+    let api = api_module(api)?;
+    let api = Source { name: "glassdeck", path: "glassdeck.slang", text: &api };
+    let shape = EffectShape::read(&slang.reflect(&[api, shader])?)?;
+    if !scripted {
+        shape.check_without_script()?;
+    }
+    let glue = effect_glue(&shape, shader.name, scripted);
+    let modules = [api, shader, Source { name: "gd_glue", path: "glue.slang", text: &glue }];
+    let name = &shape.function;
+    let spirv = |entry| slang.compile(&modules, entry, Target::Spirv, SPIRV_PROFILE).with_context(|| format!("compiling {name}"));
+    Ok(Function { name: name.clone(), vertex: spirv(VERTEX_ENTRY)?, fragment: spirv(FRAGMENT_ENTRY)? })
+}
+
 /// The API with `frame` as a variable: it can't be a uniform, as Murrine has no uniform buffers.
 fn api_module(api: &str) -> Result<String> {
     ensure!(api.matches(FRAME_UNIFORM).count() == 1, "the API doesn't declare `{FRAME_UNIFORM}` once");
     Ok(api.replace(FRAME_UNIFORM, FRAME_STATIC))
 }
 
-fn glue(shape: &CanvasShape, function: &str, module: &str, scripted: bool) -> String {
-    let stored: String = match &shape.inputs {
+/// The glue's start: the imports, the inputs' words, the root, and `gd_load`, with what passes its result.
+fn start(inputs: Option<&Inputs>, module: &str, scripted: bool, root: &str) -> (String, &'static str) {
+    let stored: String = match inputs {
         Some(inputs) => inputs.fields.iter().map(|slot| format!("    {};\n", stored(slot))).collect(),
         // Mesa can't read a pointer to nothing.
         None => "    uint unused;\n".into(),
     };
-    let mut out = format!("import glassdeck;\nimport {module};\n\nstruct GdInputs {{\n{stored}}};\n\n{ROOT}\n");
-    let call = match &shape.inputs {
-        None => format!("{function}(p)"),
-        Some(inputs) => {
-            let load = if scripted { load(&inputs.fields) } else { String::new() };
-            let start = if scripted { "" } else { " = {}" };
-            let _ = write!(out, "{0} gd_load() {{\n    {0} i{start};\n{load}    return i;\n}}\n\n", inputs.name);
-            format!("{function}(p, gd_load())")
-        }
-    };
+    let mut out = format!("import glassdeck;\nimport {module};\n\nstruct GdInputs {{\n{stored}}};\n\n{root}\n");
+    let Some(inputs) = inputs else { return (out, "") };
+    let load = if scripted { load(&inputs.fields) } else { String::new() };
+    let initial = if scripted { "" } else { " = {}" };
+    let _ = write!(out, "{0} gd_load() {{\n    {0} i{initial};\n{load}    return i;\n}}\n\n", inputs.name);
+    (out, ", gd_load()")
+}
+
+fn glue(shape: &CanvasShape, function: &str, module: &str, scripted: bool) -> String {
+    let (mut out, passed) = start(shape.inputs.as_ref(), module, scripted, &root(""));
     let _ = write!(
         out,
         "{VERTEX}
 [shader(\"fragment\")]
 float4 {FRAGMENT_ENTRY}(float4 at : SV_Position) : SV_Target {{
-    frame.time = gd_root.time;
-    frame.delta = gd_root.delta;
-    frame.index = gd_root.index;
-    frame.resolution = float2(gd_root.width, gd_root.height);
-    frame.panel = float2(gd_root.panelWidth, gd_root.panelHeight);
-    Pixel p;
+{FRAME_FROM_ROOT}    Pixel p;
     float2 place = gd_root.turned == 0 ? at.xy : frame.resolution - at.xy;
     p.uv = place / frame.resolution;
     p.position = p.uv * frame.panel;
-    return float4({call});
+    return float4({function}(p{passed}));
 }}
 "
+    );
+    out
+}
+
+/// `local` is in panel pixels from the key's centre, whatever the layer's scale or turn.
+fn effect_glue(shape: &EffectShape, module: &str, scripted: bool) -> String {
+    let (mut out, passed) = start(shape.inputs.as_ref(), module, scripted, &root(PRESS_WORDS));
+    let _ = write!(
+        out,
+        "{VERTEX}
+[shader(\"fragment\")]
+float4 {FRAGMENT_ENTRY}(float4 at : SV_Position) : SV_Target {{
+{FRAME_FROM_ROOT}    float2 place = gd_root.turned == 0 ? at.xy : frame.resolution - at.xy;
+    Press press;
+    press.key.index = gd_root.keyIndex;
+    press.key.center = float2(gd_root.keyX, gd_root.keyY);
+    press.key.size = float2(gd_root.keyWidth, gd_root.keyHeight);
+    press.age = gd_root.age;
+    press.released = gd_root.released;
+    float2 position = place / frame.resolution * frame.panel;
+    return float4({}(press, position - press.key.center{passed}));
+}}
+",
+        shape.function
     );
     out
 }
@@ -196,7 +250,7 @@ mod tests {
     fn a_canvas_without_inputs_has_the_same_root() {
         let glue = glue(&shape(None), "show", "canvas", true);
         assert!(glue.contains("struct GdInputs {\n    uint unused;\n};\n"), "{glue}");
-        assert!(glue.contains(ROOT) && glue.contains("return float4(show(p));") && !glue.contains("gd_load"), "{glue}");
+        assert!(glue.contains(&root("")) && glue.contains("return float4(show(p));") && !glue.contains("gd_load"), "{glue}");
     }
 
     #[test]

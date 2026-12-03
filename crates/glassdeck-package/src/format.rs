@@ -11,9 +11,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ASSETS_FOLDER, ApiVersion, BRIDGE_SCRIPT, Canvas, Content, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, Manifest, OPTIONS_SCRIPT, PANEL, PREVIEWS,
+    ASSETS_FOLDER, ApiVersion, BRIDGE_SCRIPT, Canvas, Content, DeckManifest, EFFECT_SOURCE, EffectDetails, EffectProgram, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, Manifest, OPTIONS_SCRIPT, PANEL, PREVIEWS,
     PackageId, PackageType, ResourceKind, ResourceName, SHADER, SpecMismatch, Version, check_api, check_name, murrine, pass_shader,
 };
+use crate::effect::EFFECT_INFO;
 use crate::manifest::{check_format, read_details
 };
 
@@ -50,6 +51,9 @@ pub trait Format: sealed::Sealed + 'static {
     fn canvas_needs(canvas: &Self::Canvas) -> Result<Vec<String>>;
     /// Whether a canvas can hold `name` too.
     fn canvas_may_hold(canvas: &Self::Canvas, name: &str) -> bool;
+    /// What a shader effect needs besides its manifest: its source in a deck, its code in a board.
+    fn shader_effect_needs() -> Vec<String>;
+    fn shader_effect_may_hold(name: &str) -> bool;
 }
 
 /// A `.deck`'s manifest says no more about a canvas, as it's all in `canvas.slang`.
@@ -91,6 +95,14 @@ impl Format for DeckFormat {
     }
 
     fn canvas_may_hold(_: &SourceCanvas, _: &str) -> bool {
+        false
+    }
+
+    fn shader_effect_needs() -> Vec<String> {
+        vec![EFFECT_SOURCE.into()]
+    }
+
+    fn shader_effect_may_hold(_: &str) -> bool {
         false
     }
 }
@@ -147,6 +159,14 @@ impl Format for BoardFormat {
     fn canvas_may_hold(canvas: &Canvas, name: &str) -> bool {
         murrine::may_hold(canvas, name)
     }
+
+    fn shader_effect_needs() -> Vec<String> {
+        vec![SHADER.into(), EFFECT_INFO.into()]
+    }
+
+    fn shader_effect_may_hold(name: &str) -> bool {
+        murrine::may_hold_effect(name)
+    }
 }
 
 /// What a package of this kind must hold, besides its manifest.
@@ -164,7 +184,8 @@ pub(crate) fn needed<F: Format>(kind: &Kind<F::Canvas>) -> Result<Vec<String>> {
         }
         Kind::Background(Content::Image { file }) => vec![file.clone()],
         Kind::Background(Content::Canvas(canvas)) => F::canvas_needs(canvas)?,
-        Kind::Widget(_) | Kind::Effect(_) => vec![KEYBOARD_SCRIPT.into()],
+        Kind::Widget(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => vec![KEYBOARD_SCRIPT.into()],
+        Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. }) => F::shader_effect_needs(),
     })
 }
 
@@ -180,7 +201,8 @@ pub(crate) fn may_hold<F: Format>(kind: &Kind<F::Canvas>, name: &str) -> bool {
             Kind::Background(Content::Web { .. }) => in_web_root(name),
             Kind::Background(Content::Canvas(canvas)) => F::canvas_may_hold(canvas, name),
             Kind::Background(Content::Video { .. } | Content::Image { .. }) => false,
-            Kind::Widget(_) | Kind::Effect(_) => F::RESOURCES.iter().any(|kind| resource(&kind)),
+            Kind::Widget(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => F::RESOURCES.iter().any(|kind| resource(&kind)),
+            Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. }) => F::shader_effect_may_hold(name),
         }
 }
 
@@ -189,7 +211,7 @@ fn in_web_root(name: &str) -> bool {
 }
 
 /// What's written for an API version. A board's canvas is already compiled, so only its script is.
-pub(crate) const USES_API: [&str; 5] = [KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT, CANVAS_SOURCE];
+pub(crate) const USES_API: [&str; 6] = [KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT, CANVAS_SOURCE, EFFECT_SOURCE];
 
 /// Checks that a package holds everything it needs, and nothing else it can't, and that it isn't made
 /// for a newer API. One made for an older API can be tried.

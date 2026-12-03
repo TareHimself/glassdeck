@@ -1,29 +1,56 @@
-//! Compiles a canvas for each GPU driver, keeps the code so it's only compiled again when it has to be,
-//! and makes `.board`s with it.
+//! Compiles canvases and shader effects for each GPU driver, keeps the code so it's only compiled again
+//! when it has to be, and makes `.board`s with it.
 
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use glassdeck_package::{ArmCode, Board, CanvasCode, CanvasSource, Deck, MurrineCode};
+use glassdeck_package::{
+    ArmCode, Board, CanvasCode, CanvasSource, Compile, Compiled, Deck, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectSource, MurrineCode, MurrineFunction,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
-use crate::pack::{CANVAS_SOURCE, compile_arm, compile_murrine};
-use crate::shaderc::Shaderc;
+use crate::pack::{CANVAS_SOURCE, compile_arm, compile_effect_arm, compile_effect_murrine, compile_murrine};
+use crate::shaderc::{DrawsPerPass, Shaderc};
 use crate::{Slang, Source};
 
-/// Compiles canvases for one GPU driver.
-pub trait CanvasCompiler {
+/// Compiles one kind of shader, canvases or effects, for one GPU driver.
+pub trait ShaderCompiler {
+    type Source: Shader;
     type Code: Serialize + DeserializeOwned;
     const NAME: &'static str;
-    /// Add 1 when anything that decides the code changes, so canvases are compiled again: Slang, our API or
+    /// Add 1 when anything that decides the code changes, so shaders are compiled again: Slang, our API or
     /// glue, what's done to Slang's output, the code's format, or for Murrine, glassdeck-shaderc or its
     /// options. `code_versions_match_the_code` notices most changes.
     const CODE_VERSION: u32;
-    fn compile(&self, source: &CanvasSource) -> Result<Self::Code>;
+    fn compile(&self, source: &Self::Source) -> Result<Self::Code>;
+}
+
+/// What decides a shader's code: its text, and whether a script writes its inputs.
+pub trait Shader {
+    fn text(&self) -> &str;
+    fn scripted(&self) -> bool;
+}
+
+impl Shader for CanvasSource {
+    fn text(&self) -> &str {
+        &self.shader
+    }
+    fn scripted(&self) -> bool {
+        self.scripted
+    }
+}
+
+impl Shader for EffectSource {
+    fn text(&self) -> &str {
+        &self.shader
+    }
+    fn scripted(&self) -> bool {
+        self.scripted
+    }
 }
 
 /// GL shaders, which ARM's driver compiles on the keyboard
@@ -31,10 +58,11 @@ pub struct ArmCompiler<'a> {
     slang: &'a Slang,
 }
 
-impl CanvasCompiler for ArmCompiler<'_> {
+impl ShaderCompiler for ArmCompiler<'_> {
+    type Source = CanvasSource;
     type Code = ArmCode;
     const NAME: &'static str = "arm";
-    const CODE_VERSION: u32 = 2;
+    const CODE_VERSION: u32 = 3;
 
     fn compile(&self, source: &CanvasSource) -> Result<ArmCode> {
         compile_arm(self.slang, source, CANVAS_SOURCE)
@@ -47,7 +75,8 @@ pub struct MurrineCompiler<'a> {
     shaderc: &'a Shaderc,
 }
 
-impl CanvasCompiler for MurrineCompiler<'_> {
+impl ShaderCompiler for MurrineCompiler<'_> {
+    type Source = CanvasSource;
     type Code = MurrineCode;
     const NAME: &'static str = "murrine";
     const CODE_VERSION: u32 = 1;
@@ -56,9 +85,44 @@ impl CanvasCompiler for MurrineCompiler<'_> {
         let shader = Source { name: "canvas", path: CANVAS_SOURCE, text: &source.shader };
         let functions = compile_murrine(self.slang, shader, source.scripted)?
             .iter()
-            .map(|function| self.shaderc.compile(function).with_context(|| format!("compiling {} for the keyboard's GPU", function.name)))
+            .map(|function| self.shaderc.compile(function, DrawsPerPass::One).with_context(|| format!("compiling {} for the keyboard's GPU", function.name)))
             .collect::<Result<_>>()?;
         Ok(MurrineCode::new(functions))
+    }
+}
+
+/// A shader effect's GLSL ES, which the app's preview draws
+pub struct ArmEffectCompiler<'a> {
+    slang: &'a Slang,
+}
+
+impl ShaderCompiler for ArmEffectCompiler<'_> {
+    type Source = EffectSource;
+    type Code = EffectArmCode;
+    const NAME: &'static str = "arm-effect";
+    const CODE_VERSION: u32 = 1;
+
+    fn compile(&self, source: &EffectSource) -> Result<EffectArmCode> {
+        compile_effect_arm(self.slang, source, EFFECT_SOURCE)
+    }
+}
+
+/// A shader effect's code for the keyboard's GPU, drawn once for each press
+pub struct MurrineEffectCompiler<'a> {
+    slang: &'a Slang,
+    shaderc: &'a Shaderc,
+}
+
+impl ShaderCompiler for MurrineEffectCompiler<'_> {
+    type Source = EffectSource;
+    type Code = MurrineFunction;
+    const NAME: &'static str = "murrine-effect";
+    const CODE_VERSION: u32 = 1;
+
+    fn compile(&self, source: &EffectSource) -> Result<MurrineFunction> {
+        let shader = Source { name: "effect", path: EFFECT_SOURCE, text: &source.shader };
+        let function = compile_effect_murrine(self.slang, shader, source.scripted)?;
+        self.shaderc.compile(&function, DrawsPerPass::Several).with_context(|| format!("compiling {} for the keyboard's GPU", function.name))
     }
 }
 
@@ -72,7 +136,7 @@ struct SavedCode {
 
 impl SavedCode {
     /// The code `compiler` made for `source`, compiled now if it isn't saved.
-    fn get<C: CanvasCompiler>(&self, compiler: &C, source: &CanvasSource) -> Result<C::Code> {
+    fn get<C: ShaderCompiler>(&self, compiler: &C, source: &C::Source) -> Result<C::Code> {
         let path = self.folder.join(format!("{}-{}-{}.json", C::NAME, C::CODE_VERSION, source_hash(source)));
         match read_saved(&path) {
             Ok(Some(code)) => return Ok(code),
@@ -121,9 +185,9 @@ fn read_saved<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     serde_json::from_str(json).map(Some).with_context(|| format!("parsing {}", path.display()))
 }
 
-fn source_hash(source: &CanvasSource) -> String {
-    let scripted: &[u8] = if source.scripted { b"scripted\n" } else { b"unscripted\n" };
-    hash(&[scripted, source.shader.as_bytes()].concat())
+fn source_hash(source: &impl Shader) -> String {
+    let scripted: &[u8] = if source.scripted() { b"scripted\n" } else { b"unscripted\n" };
+    hash(&[scripted, source.text().as_bytes()].concat())
 }
 
 fn hash(bytes: &[u8]) -> String {
@@ -151,16 +215,33 @@ impl Compilers {
     pub fn murrine(&self, source: &CanvasSource) -> Result<MurrineCode> {
         self.saved.get(&MurrineCompiler { slang: &self.slang, shaderc: &self.shaderc }, source)
     }
+
+    pub fn effect_arm(&self, source: &EffectSource) -> Result<EffectArmCode> {
+        self.saved.get(&ArmEffectCompiler { slang: &self.slang }, source)
+    }
+
+    pub fn effect_murrine(&self, source: &EffectSource) -> Result<MurrineFunction> {
+        self.saved.get(&MurrineEffectCompiler { slang: &self.slang, shaderc: &self.shaderc }, source)
+    }
 }
 
-/// Makes the keyboard's `.board` from a `.deck`. `compilers` are only loaded for a canvas, which is
-/// compiled for both drivers.
+/// Makes the keyboard's `.board` from a `.deck`. `compilers` are only loaded for a canvas or a shader
+/// effect, which are compiled for both drivers.
 pub fn build_board(deck: &Deck, out: &Path, compilers: impl FnOnce() -> Result<Compilers>) -> Result<Board> {
-    deck.write_board(out, |source| {
+    deck.write_board(out, |compile| {
         let compilers = compilers()?;
-        let arm = compilers.arm(source).context("compiling the canvas for ARM's driver")?;
-        let murrine = compilers.murrine(source).context("compiling the canvas for Murrine")?;
-        Ok(CanvasCode { arm, murrine })
+        Ok(match compile {
+            Compile::Canvas(source) => {
+                let arm = compilers.arm(source).context("compiling the canvas for ARM's driver")?;
+                let murrine = compilers.murrine(source).context("compiling the canvas for Murrine")?;
+                Compiled::Canvas(CanvasCode { arm, murrine })
+            }
+            Compile::Effect(source) => {
+                let arm = compilers.effect_arm(source).context("compiling the effect for GL")?;
+                let murrine = compilers.effect_murrine(source).context("compiling the effect for Murrine")?;
+                Compiled::Effect(EffectCode { arm, murrine })
+            }
+        })
     })
 }
 
@@ -199,7 +280,8 @@ mod tests {
     /// Counts how often it compiles. An empty shader fails.
     struct Counting<const VERSION: u32>(Cell<u32>);
 
-    impl<const VERSION: u32> CanvasCompiler for Counting<VERSION> {
+    impl<const VERSION: u32> ShaderCompiler for Counting<VERSION> {
+        type Source = CanvasSource;
         type Code = String;
         const NAME: &'static str = "counting";
         const CODE_VERSION: u32 = VERSION;
@@ -306,6 +388,31 @@ mod tests {
         ),
     ];
 
+    /// A ring from its inputs, and a glow from its initializers.
+    const EFFECTS: [(&str, bool); 2] = [
+        (
+            "import glassdeck;
+            [Inputs] struct Inputs { half3 colour; float speed; }
+            [Effect] half4 ring(Press press, float2 local, Inputs i) {
+                float r = press.age * i.speed;
+                half edge = half(1.0 - smoothstep(0.0, 6.0, abs(length(local) - r)));
+                half fade = half(saturate(1.0 - press.age / 0.6));
+                return half4(i.colour * edge * fade, edge * fade);
+            }",
+            true,
+        ),
+        (
+            "import glassdeck;
+            [Inputs] struct Inputs { half3 colour = half3(0.9h, 0.5h, 1.0h); }
+            [Effect] float4 glow(Press press, float2 local, Inputs i) {
+                half held = press.released < 0.0 ? 1.0h : half(saturate(1.0 - press.released / 0.3));
+                half light = bump(local, float2(0.0), max(press.key.size.x, press.key.size.y)) * held;
+                return float4(float3(i.colour * light), float(light));
+            }",
+            false,
+        ),
+    ];
+
     const RECORDED: &str = include_str!("../testdata/code-versions.txt");
 
     fn recorded(name: &str) -> &'static str {
@@ -365,8 +472,8 @@ mod tests {
         assert!(now == before, "build it again: glassdeck board canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board");
     }
 
-    fn check_version<C: CanvasCompiler>(compiler: &C) {
-        let codes: Vec<_> = CANVASES.iter().map(|&(shader, scripted)| compiler.compile(&source(shader, scripted)).unwrap()).collect();
+    fn check_version<C: ShaderCompiler>(compiler: &C, sources: &[C::Source]) {
+        let codes: Vec<_> = sources.iter().map(|source| compiler.compile(source).unwrap()).collect();
         let now = format!("{} {} {}", C::NAME, C::CODE_VERSION, hash(&serde_json::to_vec(&codes).unwrap()));
         let before = recorded(C::NAME);
         assert_eq!(
@@ -381,9 +488,16 @@ mod tests {
     fn code_versions_match_the_code() {
         let native = crate::test_native();
         let (slang, shaderc) = (Slang::load(&native).unwrap(), Shaderc::in_folder(&native));
-        check_version(&ArmCompiler { slang: &slang });
+        let canvases: Vec<_> = CANVASES.iter().map(|&(shader, scripted)| source(shader, scripted)).collect();
+        check_version(&ArmCompiler { slang: &slang }, &canvases);
         let murrine = MurrineCompiler { slang: &slang, shaderc: &shaderc };
-        check_version(&murrine);
+        check_version(&murrine, &canvases);
+        let effects: Vec<_> = EFFECTS.iter().map(|&(shader, scripted)| EffectSource { shader: shader.into(), scripted }).collect();
+        check_version(&ArmEffectCompiler { slang: &slang }, &effects);
+        let murrine_effects = MurrineEffectCompiler { slang: &slang, shaderc: &shaderc };
+        check_version(&murrine_effects, &effects);
+        let pilots = effects.iter().filter(|effect| murrine_effects.compile(effect).unwrap().pilot.is_some()).count();
+        assert_eq!(pilots, 0, "an effect draws once for each press, so it can't have a pilot");
         let has_pilot = |&(shader, scripted): &(&str, bool)| {
             murrine.compile(&source(shader, scripted)).unwrap().functions().iter().any(|function| function.pilot.is_some())
         };

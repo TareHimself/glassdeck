@@ -100,6 +100,7 @@
       "required": ["format"],
       "properties": {
         "format": { "const": 1 },
+        "program": { "enum": ["script", "shader"], "description": "What draws each press: keyboard.luau's script.on.draw_press, or effect.slang's [Effect] function; script when left out" },
         "area": { "enum": ["key", "board"], "description": "Where it may draw each press: its key and two keys of room on every side, or anywhere on the board; key when left out" },
         "linger": { "type": "number", "minimum": 0, "maximum": 10, "description": "Seconds a press keeps drawing after its key comes up; 0.3 when left out" }
       }

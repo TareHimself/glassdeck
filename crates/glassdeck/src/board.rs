@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use glassdeck_luau_check::LuauChecker;
 use glassdeck_package::{Board, Deck, Preview, pack_folder};
 use glassdeck_slang::compile::{Compilers, build_board};
-use glassdeck_slang::pack::{is_canvas_folder, pack_canvas};
+use glassdeck_slang::pack::{is_canvas_folder, is_shader_effect_folder, pack_canvas, pack_shader_effect};
 
 use crate::{native_libraries, native_missing};
 
@@ -23,6 +23,9 @@ pub fn pack(folder: &Path, out: &Path, preview: Option<&Preview>) -> Result<Deck
     };
     if is_canvas_folder(folder) {
         return pack_canvas(&compilers()?, &checker()?, folder, out, preview);
+    }
+    if is_shader_effect_folder(folder) {
+        return pack_shader_effect(&compilers()?, &checker()?, folder, out, preview);
     }
     if [glassdeck_package::OPTIONS_SCRIPT, glassdeck_package::HOST_SCRIPT].iter().any(|script| folder.join(script).is_file()) {
         glassdeck_slang::pack::check_package_scripts(&checker()?, folder)?;

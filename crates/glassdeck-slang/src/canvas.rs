@@ -65,7 +65,7 @@ impl CanvasShape {
             .collect();
         for declaration in declarations {
             if let Declaration::Function { name, attributes, .. } = declaration {
-                ensure!(!has(attributes, "Effect"), "{name} is marked [Effect], which isn't supported yet");
+                ensure!(!has(attributes, "Effect"), "{name} is marked [Effect]: a key effect goes in an effect package's effect.slang");
             }
         }
         let (name, returns, params, attributes) = match marked.as_slice() {
@@ -106,64 +106,87 @@ impl CanvasShape {
 
     /// Without a script nothing writes the inputs, so every field needs an initializer.
     pub fn check_without_script(&self) -> Result<()> {
-        let Some(inputs) = &self.inputs else { return Ok(()) };
-        let unset: Vec<&str> = inputs.fields.iter().filter(|s| !s.has_initializer).map(|s| s.field.name.as_str()).collect();
-        ensure!(unset.is_empty(), "there's no keyboard.luau to write the inputs, and these have no initializer: {}", unset.join(", "));
-        Ok(())
+        check_without_script(self.inputs.as_ref())
     }
 
     /// The inputs the keyboard fills in. Without a script there are none: the shader uses its own defaults.
     pub fn written_inputs(&self, scripted: bool) -> Vec<InputField> {
-        if scripted { self.input_fields() } else { Vec::new() }
+        written_inputs(self.inputs.as_ref(), scripted)
     }
 
+    #[cfg(test)]
     fn input_fields(&self) -> Vec<InputField> {
-        self.inputs.iter().flat_map(|i| i.fields.iter().map(|s| s.field.clone())).collect()
+        written_inputs(self.inputs.as_ref(), true)
     }
 
     /// `inputs.d.luau`: the script's `inputs`, typed from `[Inputs]`, for editors and the pack-time check.
     pub fn inputs_definitions(&self) -> String {
-        let mut out = String::from("declare inputs: {\n");
-        for slot in self.inputs.iter().flat_map(|i| &i.fields) {
-            let luau = match slot.field.kind {
-                InputKind::Float { components: 1 } | InputKind::Uint => "number",
-                InputKind::Float { .. } => "vector",
-                InputKind::FloatArray { .. } => "{ number }",
-            };
-            let _ = writeln!(out, "    {}: {luau}, -- {}", slot.field.name, slot.slang_type);
-        }
-        out.push_str("}\n");
-        out
+        inputs_definitions(self.inputs.as_ref())
     }
 
     /// The glue module around `function`, importing `module`; with no script the inputs come from their initializers.
     pub fn glue(&self, function: &str, module: &str, scripted: bool) -> String {
-        let mut out = format!("import glassdeck;\nimport {module};\n\n");
-        let call = match &self.inputs {
-            None => format!("{function}(p)"),
-            Some(inputs) if !scripted => {
-                let _ = writeln!(out, "{0} gd_load() {{\n    {0} i = {{}};\n    return i;\n}}\n", inputs.name);
-                format!("{function}(p, gd_load())")
-            }
-            Some(inputs) => {
-                out.push_str("struct GdInputs {\n");
-                for slot in &inputs.fields {
-                    let _ = writeln!(out, "    {};", storage(slot));
-                }
-                let _ = writeln!(out, "}};\n\nuniform GdInputs {INPUTS_UNIFORM};\n\n{0} gd_load() {{\n    {0} i;", inputs.name);
-                for slot in &inputs.fields {
-                    let _ = writeln!(out, "    {}", load(slot));
-                }
-                out.push_str("    return i;\n}\n\n");
-                format!("{function}(p, gd_load())")
-            }
-        };
+        let (loader, passed) = gl_inputs(self.inputs.as_ref(), scripted);
+        let mut out = format!("import glassdeck;\nimport {module};\n\n{loader}");
+        let call = format!("{function}(p{passed})");
         let _ = write!(
             out,
             "[shader(\"fragment\")]\nfloat4 {FRAGMENT_ENTRY}(float4 at : SV_Position) : SV_Target {{\n    Pixel p;\n    p.uv = at.xy / frame.resolution;\n    p.position = p.uv * frame.panel;\n    return float4({call});\n}}\n"
         );
         out
     }
+}
+
+/// Without a script nothing writes the inputs, so every field needs an initializer.
+pub(crate) fn check_without_script(inputs: Option<&Inputs>) -> Result<()> {
+    let Some(inputs) = inputs else { return Ok(()) };
+    let unset: Vec<&str> = inputs.fields.iter().filter(|s| !s.has_initializer).map(|s| s.field.name.as_str()).collect();
+    ensure!(unset.is_empty(), "there's no keyboard.luau to write the inputs, and these have no initializer: {}", unset.join(", "));
+    Ok(())
+}
+
+/// The inputs the keyboard fills in. Without a script there are none: the shader uses its own defaults.
+pub(crate) fn written_inputs(inputs: Option<&Inputs>, scripted: bool) -> Vec<InputField> {
+    if !scripted {
+        return Vec::new();
+    }
+    inputs.iter().flat_map(|i| i.fields.iter().map(|s| s.field.clone())).collect()
+}
+
+/// `inputs.d.luau`: the script's `inputs`, typed from `[Inputs]`, for editors and the pack-time check.
+pub(crate) fn inputs_definitions(inputs: Option<&Inputs>) -> String {
+    let mut out = String::from("declare inputs: {\n");
+    for slot in inputs.iter().flat_map(|i| &i.fields) {
+        let luau = match slot.field.kind {
+            InputKind::Float { components: 1 } | InputKind::Uint => "number",
+            InputKind::Float { .. } => "vector",
+            InputKind::FloatArray { .. } => "{ number }",
+        };
+        let _ = writeln!(out, "    {}: {luau}, -- {}", slot.field.name, slot.slang_type);
+    }
+    out.push_str("}\n");
+    out
+}
+
+/// What GL glue declares to load the `[Inputs]`, and what it adds to the call to pass them: from the
+/// uniform the keyboard sets, or with no script, from their initializers.
+pub(crate) fn gl_inputs(inputs: Option<&Inputs>, scripted: bool) -> (String, &'static str) {
+    let Some(inputs) = inputs else { return (String::new(), "") };
+    let mut out = String::new();
+    if scripted {
+        out.push_str("struct GdInputs {\n");
+        for slot in &inputs.fields {
+            let _ = writeln!(out, "    {};", storage(slot));
+        }
+        let _ = writeln!(out, "}};\n\nuniform GdInputs {INPUTS_UNIFORM};\n\n{0} gd_load() {{\n    {0} i;", inputs.name);
+        for slot in &inputs.fields {
+            let _ = writeln!(out, "    {}", load(slot));
+        }
+        out.push_str("    return i;\n}\n\n");
+    } else {
+        let _ = writeln!(out, "{0} gd_load() {{\n    {0} i = {{}};\n    return i;\n}}\n", inputs.name);
+    }
+    (out, ", gd_load()")
 }
 
 /// A `[Canvas]` or `[Pass]` function: `(Pixel)`, or `(Pixel, Inputs)` when the shader has inputs; returns a colour.
@@ -245,7 +268,7 @@ fn read_passes(declarations: &[Declaration], inputs: Option<&Inputs>) -> Result<
     Ok(passes.into_iter().map(|(_, pass)| pass).collect())
 }
 
-fn read_inputs(declarations: &[Declaration]) -> Result<Option<Inputs>> {
+pub(crate) fn read_inputs(declarations: &[Declaration]) -> Result<Option<Inputs>> {
     let marked: Vec<_> = declarations
         .iter()
         .filter_map(|d| match d {
@@ -330,7 +353,7 @@ fn format_of(attributes: &[Attribute], name: &str) -> Result<Option<TargetFormat
     Ok(first)
 }
 
-fn has(attributes: &[Attribute], name: &str) -> bool {
+pub(crate) fn has(attributes: &[Attribute], name: &str) -> bool {
     attributes.iter().any(|a| a.name == name)
 }
 
@@ -341,7 +364,7 @@ fn number(attribute: &Attribute, function: &str) -> Result<f64> {
     }
 }
 
-fn types(params: &[Field]) -> String {
+pub(crate) fn types(params: &[Field]) -> String {
     params.iter().map(|p| p.r#type.as_str()).collect::<Vec<_>>().join(", ")
 }
 

@@ -46,6 +46,62 @@ pub(crate) fn may_hold(canvas: &Canvas, name: &str) -> bool {
     name == INFO || (0..=canvas.passes.len()).any(|n| names(n).iter().any(|known| known == name))
 }
 
+/// Whether `name` is code a shader effect's board can hold: its one function.
+pub(crate) fn may_hold_effect(name: &str) -> bool {
+    name == INFO || names(0).iter().any(|known| known == name)
+}
+
+/// A shader effect's one function.
+pub(crate) fn write_effect(function: &MurrineFunction, writer: &mut PackageWriter<BoardFormat>) -> Result<()> {
+    write_functions(std::slice::from_ref(function), writer)
+}
+
+pub(crate) fn read_effect(package: &Board) -> Result<MurrineFunction> {
+    let mut functions = read_functions(package, 1)?;
+    Ok(functions.pop().expect("read one function"))
+}
+
+fn write_functions(functions: &[MurrineFunction], writer: &mut PackageWriter<BoardFormat>) -> Result<()> {
+    let info = Info { version: MURRINE_VERSION, functions: functions.len() };
+    writer.add_bytes(INFO, &serde_json::to_vec(&info)?)?;
+    for (n, function) in functions.iter().enumerate() {
+        let [json, vertex, fragment, pilot] = names(n);
+        writer.add_bytes(&json, function.json.as_bytes())?;
+        writer.add_bytes(&vertex, &function.vertex)?;
+        writer.add_bytes(&fragment, &function.fragment)?;
+        if let Some(code) = &function.pilot {
+            writer.add_bytes(&pilot, code)?;
+        }
+    }
+    Ok(())
+}
+
+/// `needed` functions, numbered from 0.
+fn read_functions(package: &Board, needed: usize) -> Result<Vec<MurrineFunction>> {
+    let info = package.text(INFO)?.context("the board has no code for Murrine")?;
+    let info: serde_json::Value = serde_json::from_str(&info).with_context(|| format!("reading {INFO}"))?;
+    let version = info.get("version").and_then(serde_json::Value::as_u64);
+    ensure!(version == Some(MURRINE_VERSION.into()), "the Murrine code is version {version:?}, not {MURRINE_VERSION}");
+    let info: Info = serde_json::from_value(info).with_context(|| format!("reading {INFO}"))?;
+    ensure!(info.functions == needed, "there's Murrine code for {} functions, but it needs {needed}", info.functions);
+    let code = |name: &str| {
+        let entry = package.entry(name).with_context(|| format!("there's no {name}"))?;
+        ensure!(entry.len <= MAX_CODE_LEN, "{name} is too large");
+        package.read_entry(entry)
+    };
+    (0..needed)
+        .map(|n| {
+            let [json, vertex, fragment, pilot] = names(n);
+            Ok(MurrineFunction {
+                json: package.text(&json)?.with_context(|| format!("there's no {json}"))?,
+                vertex: code(&vertex)?,
+                fragment: code(&fragment)?,
+                pilot: package.entry(&pilot).map(|_| code(&pilot)).transpose()?,
+            })
+        })
+        .collect()
+}
+
 impl MurrineCode {
     pub fn new(functions: Vec<MurrineFunction>) -> Self {
         Self { functions }
@@ -64,45 +120,11 @@ impl MurrineCode {
     /// `canvas`: the one it's for.
     pub(crate) fn write(&self, canvas: &Canvas, writer: &mut PackageWriter<BoardFormat>) -> Result<()> {
         self.check(canvas)?;
-        let info = Info { version: MURRINE_VERSION, functions: self.functions.len() };
-        writer.add_bytes(INFO, &serde_json::to_vec(&info)?)?;
-        for (n, function) in self.functions.iter().enumerate() {
-            let [json, vertex, fragment, pilot] = names(n);
-            writer.add_bytes(&json, function.json.as_bytes())?;
-            writer.add_bytes(&vertex, &function.vertex)?;
-            writer.add_bytes(&fragment, &function.fragment)?;
-            if let Some(code) = &function.pilot {
-                writer.add_bytes(&pilot, code)?;
-            }
-        }
-        Ok(())
+        write_functions(&self.functions, writer)
     }
 
     pub fn read(package: &Board, canvas: &Canvas) -> Result<Self> {
-        let info = package.text(INFO)?.context("the board has no code for Murrine")?;
-        let info: serde_json::Value = serde_json::from_str(&info).with_context(|| format!("reading {INFO}"))?;
-        let version = info.get("version").and_then(serde_json::Value::as_u64);
-        ensure!(version == Some(MURRINE_VERSION.into()), "the Murrine code is version {version:?}, not {MURRINE_VERSION}");
-        let info: Info = serde_json::from_value(info).with_context(|| format!("reading {INFO}"))?;
-        let needed = canvas.passes.len() + 1;
-        ensure!(info.functions == needed, "there's Murrine code for {} functions, but the canvas has {needed}", info.functions);
-        let code = |name: &str| {
-            let entry = package.entry(name).with_context(|| format!("there's no {name}"))?;
-            ensure!(entry.len <= MAX_CODE_LEN, "{name} is too large");
-            package.read_entry(entry)
-        };
-        let functions = (0..needed)
-            .map(|n| {
-                let [json, vertex, fragment, pilot] = names(n);
-                Ok(MurrineFunction {
-                    json: package.text(&json)?.with_context(|| format!("there's no {json}"))?,
-                    vertex: code(&vertex)?,
-                    fragment: code(&fragment)?,
-                    pilot: package.entry(&pilot).map(|_| code(&pilot)).transpose()?,
-                })
-            })
-            .collect::<Result<_>>()?;
-        Ok(Self { functions })
+        Ok(Self { functions: read_functions(package, canvas.passes.len() + 1)? })
     }
 }
 

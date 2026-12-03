@@ -23,12 +23,6 @@ public struct ScaleAttribute { float scale; };
 public struct FrameRateAttribute { int fps; };
 
 [__AttributeUsage(_AttributeTargets.Function)]
-public struct ReachAttribute { float keyWidths; };
-
-[__AttributeUsage(_AttributeTargets.Function)]
-public struct LingerAttribute { float seconds; };
-
-[__AttributeUsage(_AttributeTargets.Function)]
 public struct WritesAttribute { string target; };
 
 // Image formats. A [Target] needs exactly one.
@@ -55,6 +49,22 @@ public struct Frame {
 public struct Pixel {
     public float2 uv;
     public float2 position;
+};
+
+// A key on the board, in panel pixels (1920 x 1080), whatever the effect layer's scale
+public struct Key {
+    public uint index;
+    public float2 center;
+    public float2 size;
+};
+
+// A key press an [Effect] draws
+public struct Press {
+    public Key key;
+    // Seconds since the key went down
+    public float age;
+    // Seconds since it came up; negative while it's held
+    public float released;
 };
 
 public uniform Frame frame;

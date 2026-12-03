@@ -6,6 +6,7 @@ mod blocked;
 mod api;
 mod canvas;
 mod content;
+mod effect;
 mod folder;
 mod format;
 mod murrine;
@@ -19,7 +20,7 @@ use std::fs::{self, File};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 
 pub use api::{API, ApiVersion, check_api, unpromised};
 pub use blocked::{BlockList, Blocked, Unpromised};
@@ -27,12 +28,13 @@ pub use canvas::{
     ArmCode, Canvas, CanvasCode, CanvasFiles, CanvasSource, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat,
 };
 pub use content::content_hash;
+pub use effect::{EFFECT_SOURCE, EffectArmCode, EffectCode, EffectShaderFiles, EffectSource};
 pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFrom, SourceCanvas, WEB_ROOT};
 pub use folder::{DeckManifest, Preview, folder_resources, is_blank_script, new_manifest, pack_folder, read_script};
 use folder::PREVIEWS;
 pub use murrine::{MURRINE_VERSION, MurrineCode, MurrineFunction};
 pub use manifest::{
-    Content, EffectArea, EffectDetails, FrameRate, Kind, Manifest, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
+    Content, EffectArea, EffectDetails, EffectProgram, FrameRate, Kind, Manifest, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
     WidgetSize, check, write_details,
 };
 pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, literal_resources, resource_definitions, resource_key};
@@ -264,16 +266,26 @@ impl Deck {
     }
 
     /// Writes the `.board` the keyboard gets: what it runs, without what only the host uses. `compile`
-    /// is only called for a canvas, and the keyboard gets its code in place of its source.
-    pub fn write_board(&self, out: &Path, compile: impl FnOnce(&CanvasSource) -> Result<CanvasCode>) -> Result<Board> {
+    /// is only called for a canvas or a shader effect, and the keyboard gets its code in place of its
+    /// source.
+    pub fn write_board(&self, out: &Path, compile: impl FnOnce(Compile) -> Result<Compiled>) -> Result<Board> {
+        let mut compile = Some(compile);
+        let scripted = self.entries.contains_key(KEYBOARD_SCRIPT);
         let mut code = None;
         let kind = self.manifest.kind.with_canvas(|_| {
             let shader = self.text(CANVAS_SOURCE)?.with_context(|| format!("{} has no {CANVAS_SOURCE}", self.id))?;
-            let compiled = compile(&CanvasSource { shader, scripted: self.entries.contains_key(KEYBOARD_SCRIPT) })?;
+            let compile = compile.take().expect("a board's code is compiled once");
+            let Compiled::Canvas(compiled) = compile(Compile::Canvas(&CanvasSource { shader, scripted }))? else { bail!("a canvas compiled to something else") };
             let canvas = compiled.arm.canvas.clone();
-            code = Some(compiled);
+            code = Some(Compiled::Canvas(compiled));
             Ok(canvas)
         })?;
+        if let Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. }) = kind {
+            let shader = self.text(EFFECT_SOURCE)?.with_context(|| format!("{} has no {EFFECT_SOURCE}", self.id))?;
+            let compile = compile.take().expect("a board's code is compiled once");
+            let compiled @ Compiled::Effect(_) = compile(Compile::Effect(&EffectSource { shader, scripted }))? else { bail!("an effect compiled to something else") };
+            code = Some(compiled);
+        }
         let needed = format::needed::<BoardFormat>(&kind)?;
         let mut names: Vec<&String> = self
             .entries
@@ -296,11 +308,25 @@ impl Deck {
         for name in names {
             writer.add_entry(name, self, self.entries[name]).with_context(|| format!("copying {name}"))?;
         }
-        if let Some(code) = code {
-            code.write(&mut writer)?;
+        match &code {
+            Some(Compiled::Canvas(canvas)) => canvas.write(&mut writer)?,
+            Some(Compiled::Effect(effect)) => effect.write(&mut writer)?,
+            None => {}
         }
         writer.finish()
     }
+}
+
+/// What a board's code is compiled from.
+pub enum Compile<'a> {
+    Canvas(&'a CanvasSource),
+    Effect(&'a EffectSource),
+}
+
+/// What it's compiled to, for the same kind.
+pub enum Compiled {
+    Canvas(CanvasCode),
+    Effect(EffectCode),
 }
 
 impl Board {
@@ -631,12 +657,58 @@ pub(crate) mod tests {
         writer.finish()
     }
 
-    fn code(source: &CanvasSource) -> Result<CanvasCode> {
+    fn code(compile: Compile) -> Result<Compiled> {
+        let Compile::Canvas(source) = compile else { panic!("a canvas is compiled as one") };
         assert_eq!(source.shader, "slang");
         let canvas = Canvas { scale: 0.5, frame_rate: 30, inputs: vec![], targets: vec![], passes: vec![] };
         let function = MurrineFunction { json: "{}".into(), vertex: vec![1], fragment: vec![2], pilot: None };
         let murrine = MurrineCode::new(vec![function]);
-        Ok(CanvasCode { arm: ArmCode { canvas, fragment: "gl".into(), passes: vec![] }, murrine })
+        Ok(Compiled::Canvas(CanvasCode { arm: ArmCode { canvas, fragment: "gl".into(), passes: vec![] }, murrine }))
+    }
+
+    /// An effect deck of `program`, with its source if it's a shader, plus `extra`.
+    fn effect_deck(scratch: &Scratch, program: &str, extra: &[&str]) -> Result<Deck> {
+        let manifest = format!(
+            r#"{{ "format": 1, "api": "{API}", "id": "local.user.glow", "title": "Glow", "version": "1.0.0", "type": "effect", "details": {{ "format": 1, "program": "{program}" }} }}"#
+        );
+        let mut writer = PackageWriter::<DeckFormat>::create(&scratch.0.join("glow.deck"), manifest.as_bytes())?;
+        if program == "shader" {
+            writer.add_bytes(EFFECT_SOURCE, b"slang")?;
+        }
+        for name in extra {
+            writer.add_bytes(name, b"extra")?;
+        }
+        writer.finish()
+    }
+
+    fn effect_code(compile: Compile) -> Result<Compiled> {
+        let Compile::Effect(source) = compile else { panic!("an effect is compiled as one") };
+        assert_eq!(source.shader, "slang");
+        let inputs = vec![InputField { name: "colour".into(), kind: InputKind::Float { components: 3 } }];
+        let murrine = MurrineFunction { json: "{}".into(), vertex: vec![1], fragment: vec![2], pilot: None };
+        Ok(Compiled::Effect(EffectCode { arm: EffectArmCode { inputs, fragment: "gl".into() }, murrine }))
+    }
+
+    #[test]
+    fn a_shader_effects_board_has_its_code_and_a_script_effect_isnt_compiled() {
+        let scratch = Scratch::new("effect-board");
+        let deck = effect_deck(&scratch, "shader", &[KEYBOARD_SCRIPT, OPTIONS_SCRIPT]).unwrap();
+        let board = deck.write_board(&scratch.0.join("glow.board"), effect_code).unwrap();
+        let mut names: Vec<&str> = board.entry_names().collect();
+        names.sort();
+        assert_eq!(names, ["effect.json", KEYBOARD_SCRIPT, MANIFEST, "murrine/0.frag.bin", "murrine/0.json", "murrine/0.vert.bin", "murrine/info.json", SHADER]);
+        let files = EffectShaderFiles::read(&board).unwrap();
+        assert_eq!((files.fragment.as_str(), files.inputs.len(), files.script.as_deref()), ("gl", 1, Some("extra")));
+
+        let error = format!("{:#}", effect_deck(&Scratch::new("effect-deck-code"), "shader", &[SHADER]).err().unwrap());
+        assert!(error.contains("can't hold") && error.contains(SHADER), "{error}");
+        let error = format!("{:#}", effect_deck(&Scratch::new("effect-no-source"), "shader", &[]).map(|_| ()).and_then(|()| Ok(())).err().map_or(String::new(), |e| format!("{e:#}")));
+        assert!(error.is_empty(), "a deck with its source is fine: {error}");
+
+        let script = Scratch::new("script-effect-board");
+        let deck = effect_deck(&script, "script", &[KEYBOARD_SCRIPT]).unwrap();
+        let board = deck.write_board(&script.0.join("sparkle.board"), |_| panic!("a script effect isn't compiled")).unwrap();
+        assert!(EffectShaderFiles::read(&board).is_err(), "it isn't a shader effect");
     }
 
     #[test]
@@ -664,9 +736,9 @@ pub(crate) mod tests {
     fn a_board_has_a_canvass_code_and_neither_its_source_nor_host_files() {
         let scratch = Scratch::new("board");
         let deck = canvas_deck(&scratch, &[KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT]).unwrap();
-        let board = deck.write_board(&scratch.0.join("glow.board"), |source| {
-            assert!(source.scripted);
-            code(source)
+        let board = deck.write_board(&scratch.0.join("glow.board"), |compile| {
+            assert!(matches!(compile, Compile::Canvas(CanvasSource { scripted: true, .. })));
+            code(compile)
         });
         let board = board.unwrap();
         let mut names: Vec<&str> = board.entry_names().collect();
