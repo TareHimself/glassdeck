@@ -160,7 +160,8 @@ fn read_package(path: &Path) -> Result<Update> {
 
 fn parse_versions(versions: &HostVersions) -> Result<Versions> {
     let HostVersions { link, board, canvas, murrine, api } = versions;
-    Ok(Versions { link: *link, board: *board, canvas: *canvas, murrine: *murrine, api: ApiVersion::parse(api)? })
+    let link = glassdeck_proto::LinkVersion { major: link.major, minor: link.minor };
+    Ok(Versions { link, board: *board, canvas: *canvas, murrine: *murrine, api: ApiVersion::parse(api)? })
 }
 
 /// What the app can do, after recording an unconfirmed update that has since worked. Whoever calls
@@ -295,6 +296,7 @@ mod tests {
     #[test]
     fn glassdeckds_versions_are_read_back() {
         let Versions { link, board, canvas, murrine, api } = Versions::CURRENT;
+        let link = glassdeck_api::LinkVersion { major: link.major, minor: link.minor };
         let sent = HostVersions { link, board, canvas, murrine, api: api.to_string() };
         assert_eq!(parse_versions(&sent).unwrap(), Versions::CURRENT);
         assert!(parse_versions(&HostVersions { api: "new".into(), ..sent }).is_err());

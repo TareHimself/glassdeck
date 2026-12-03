@@ -3,6 +3,7 @@
 mod backgrounds;
 mod canvas_preview;
 mod copies;
+mod effects;
 mod format;
 mod videos;
 mod glassdeckd;
@@ -296,9 +297,11 @@ struct Applied {
 #[specta::specta]
 async fn apply_theme(app: AppHandle, glassdeckd: State<'_, Glassdeckd>, theme: Theme) -> Result<Applied, ApplyError> {
     let busy = Busy::start(&app, Task::Apply);
+    let effect = theme.effect.as_ref().map(|effect| effect.package.clone()).filter(|id| id != glassdeck_proto::BUILT_IN_EFFECT);
     let used = std::iter::once(theme.background.package.clone())
         .filter(|id| id != glassdeck_proto::BUILT_IN_BACKGROUND)
         .chain(theme.widgets.iter().map(|w| w.package.clone()))
+        .chain(effect)
         .collect::<std::collections::BTreeSet<String>>();
     let packages = in_library(move |root| {
         let outbox = outbox()?;
@@ -322,11 +325,12 @@ async fn apply_theme(app: AppHandle, glassdeckd: State<'_, Glassdeckd>, theme: T
     Ok(Applied { theme })
 }
 
-/// Packs the widget or background into a `.deck` at `out`.
+/// Packs the widget, key effect or background into a `.deck` at `out`.
 fn export(root: &Path, id: &str, out: &Path, native: &Path, preview: Option<&DeckPreview>) -> Result<Deck, LibraryError> {
     let (qualified, _) = library::package_folder(root, id)?;
     match qualified.package_type() {
         PackageType::Widget => library::export_widget(root, id, out, preview),
+        PackageType::Effect => effects::export_effect(root, id, out, preview),
         PackageType::Background => backgrounds::export_background(root, id, out, native, preview),
     }
 }
@@ -350,6 +354,65 @@ async fn library_copies(copies: State<'_, LibraryCopies>, ids: Vec<String>) -> R
 #[specta::specta]
 async fn list_widgets() -> Result<library::WidgetList, LibraryError> {
     in_library(library::list_widgets).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn list_effects() -> Result<effects::EffectList, LibraryError> {
+    in_library(effects::list_effects).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn create_effect(effect: effects::NewEffect) -> Result<effects::EffectSummary, LibraryError> {
+    in_library(move |root| effects::create_effect(root, effect)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn read_effect(id: String) -> Result<effects::EffectSource, LibraryError> {
+    in_library(move |root| {
+        effects::effect_folder(root, &id)?;
+        resources::forget_deleted(&library::deleted_folder(root, &id))?;
+        effects::read_effect(root, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn save_effect(id: String, edit: effects::EffectEdit) -> Result<effects::EffectSummary, LibraryError> {
+    in_library(move |root| effects::save_effect(root, &id, edit)).await
+}
+
+/// Type-checks the effect's `options.luau` and `host.luau` as saved, and gives its language servers the
+/// effect's types.
+#[tauri::command]
+#[specta::specta]
+async fn check_effect(known: State<'_, lsp::PackageTypes>, id: String) -> Result<WidgetCheck, LibraryError> {
+    let (id, checked) = in_library(move |root| {
+        let folder = effects::effect_folder(root, &id)?;
+        let unavailable = |reason: String| LibraryError::CheckerUnavailable { reason };
+        let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?).map_err(|e| unavailable(format!("{e:#}")))?;
+        let checked = glassdeck_slang::pack::effect_problems(&luau, &folder).map_err(|e| unavailable(format!("{e:#}")))?;
+        Ok((library::package_folder(root, &id)?.0, checked))
+    })
+    .await?;
+    known.set(id, checked.types);
+    Ok(WidgetCheck { problems: checked.check.problems, checked: checked.check.checked.len() as u32 })
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn import_effect(app: AppHandle) -> Result<Option<effects::EffectSummary>, LibraryError> {
+    in_library(move |root| {
+        let picked = app.dialog().file().add_filter("Glassdeck package", &[Deck::EXTENSION]).blocking_pick_file();
+        let Some(deck) = picked.and_then(|p| p.into_path().ok()) else {
+            return Ok(None);
+        };
+        effects::import_effect(root, &deck).map(Some)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -657,30 +720,30 @@ async fn read_widget(id: String) -> Result<WidgetSource, LibraryError> {
     .await
 }
 
-/// Runs a gallery change on the widget's folder.
-async fn in_widget<T: Send + 'static>(id: String, call: impl FnOnce(&Path) -> Result<T, LibraryError> + Send + 'static) -> Result<T, LibraryError> {
-    in_library(move |root| call(&library::widget_folder(root, &id)?)).await
+/// Runs a gallery change on the widget's or key effect's folder.
+async fn in_resources<T: Send + 'static>(id: String, call: impl FnOnce(&Path) -> Result<T, LibraryError> + Send + 'static) -> Result<T, LibraryError> {
+    in_library(move |root| call(&library::resources_folder(root, &id)?)).await
 }
 
 /// The widget's resources, each with its key in `script.resources`.
 #[tauri::command]
 #[specta::specta]
 async fn list_resources(id: String) -> Result<resources::ResourceList, LibraryError> {
-    in_widget(id, resources::list).await
+    in_resources(id, resources::list).await
 }
 
 /// A resource's bytes, for its thumbnail.
 #[tauri::command]
 #[specta::specta]
 async fn read_resource(id: String, half: resources::Half, path: String) -> Result<Vec<u8>, LibraryError> {
-    in_widget(id, move |folder| resources::read(folder, half, &path)).await
+    in_resources(id, move |folder| resources::read(folder, half, &path)).await
 }
 
 /// Copies files from disk into a folder of the half ("" for its top).
 #[tauri::command]
 #[specta::specta]
 async fn add_resource_files(id: String, half: resources::Half, folder: String, sources: Vec<String>) -> Result<resources::ResourceList, LibraryError> {
-    in_widget(id, move |widget| resources::add_files(widget, half, &folder, &sources)).await
+    in_resources(id, move |widget| resources::add_files(widget, half, &folder, &sources)).await
 }
 
 /// Asks for files to add as resources; empty when the dialog is cancelled.
@@ -699,14 +762,14 @@ async fn pick_resource_files(app: AppHandle) -> Vec<String> {
 #[tauri::command]
 #[specta::specta]
 async fn make_resource_folder(id: String, half: resources::Half, parent: String, name: String) -> Result<resources::ResourceList, LibraryError> {
-    in_widget(id, move |folder| resources::make_folder(folder, half, &joined(&parent, &resources::plain_name(&name)?))).await
+    in_resources(id, move |folder| resources::make_folder(folder, half, &joined(&parent, &resources::plain_name(&name)?))).await
 }
 
 /// Gives a file or folder a new name, made plain, in the same folder.
 #[tauri::command]
 #[specta::specta]
 async fn rename_resource(id: String, half: resources::Half, path: String, name: String) -> Result<resources::Renamed, LibraryError> {
-    in_widget(id, move |folder| {
+    in_resources(id, move |folder| {
         let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
         let to = joined(parent, &resources::plain_name(&name)?);
         let list = resources::move_to(folder, half, &path, half, &to)?;
@@ -719,20 +782,20 @@ async fn rename_resource(id: String, half: resources::Half, path: String, name: 
 #[tauri::command]
 #[specta::specta]
 async fn move_resource(id: String, from_half: resources::Half, from: String, to_half: resources::Half, to: String) -> Result<resources::ResourceList, LibraryError> {
-    in_widget(id, move |folder| resources::move_to(folder, from_half, &from, to_half, &to)).await
+    in_resources(id, move |folder| resources::move_to(folder, from_half, &from, to_half, &to)).await
 }
 
 #[tauri::command]
 #[specta::specta]
 async fn delete_resource(id: String, half: resources::Half, path: String) -> Result<resources::DeletedResource, LibraryError> {
-    in_library(move |root| resources::delete(&library::widget_folder(root, &id)?, &library::deleted_folder(root, &id), half, &path)).await
+    in_library(move |root| resources::delete(&library::resources_folder(root, &id)?, &library::deleted_folder(root, &id), half, &path)).await
 }
 
 /// Undoes a delete.
 #[tauri::command]
 #[specta::specta]
 async fn restore_resource(id: String, token: String) -> Result<resources::ResourceList, LibraryError> {
-    in_library(move |root| resources::restore(&library::widget_folder(root, &id)?, &library::deleted_folder(root, &id), &token)).await
+    in_library(move |root| resources::restore(&library::resources_folder(root, &id)?, &library::deleted_folder(root, &id), &token)).await
 }
 
 fn joined(parent: &str, name: &str) -> String {
@@ -983,6 +1046,12 @@ fn bindings() -> Builder<tauri::Wry> {
             import_widget,
             read_widget,
             save_widget,
+            list_effects,
+            create_effect,
+            read_effect,
+            save_effect,
+            check_effect,
+            import_effect,
             list_resources,
             read_resource,
             add_resource_files,
@@ -1024,6 +1093,7 @@ fn bindings() -> Builder<tauri::Wry> {
         .constant("WIDGET_AREA", library::widget_area())
         .constant("SMALLEST_WIDGET", library::SMALLEST_WIDGET)
         .constant("BUILT_IN_BACKGROUND", glassdeck_proto::BUILT_IN_BACKGROUND)
+        .constant("BUILT_IN_EFFECT", glassdeck_proto::BUILT_IN_EFFECT)
         .constant("IMAGE_EXTENSIONS", images::EXTENSIONS)
         .constant("VIDEO_EXTENSIONS", VIDEO_EXTENSIONS)
         .error_handling(ErrorHandlingMode::Result)

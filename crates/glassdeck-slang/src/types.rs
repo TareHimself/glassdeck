@@ -29,6 +29,7 @@ pub enum Script {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Keyboard {
     Widget,
+    Effect,
     Canvas { inputs: String },
 }
 
@@ -77,6 +78,10 @@ impl ScriptTypes {
         Self { keyboard: Keyboard::Widget, options, halves, resources: widget_resources(folder).0 }
     }
 
+    pub(crate) fn effect(options: String, halves: HalfTypes, folder: &Path) -> Self {
+        Self { keyboard: Keyboard::Effect, options, halves, resources: widget_resources(folder).0 }
+    }
+
     /// For a package that hasn't worked yet: its inputs and options can be anything, so using them
     /// isn't an error.
     pub fn untyped(package: PackageType, folder: &Path) -> Result<Self> {
@@ -84,6 +89,7 @@ impl ScriptTypes {
         let halves = HalfTypes::of(read(BRIDGE_SCRIPT)?.as_deref(), read(OPTIONS_SCRIPT)?.as_deref(), read(HOST_SCRIPT)?.as_deref());
         Ok(match package {
             PackageType::Widget => Self::widget(ANY_OPTIONS.into(), halves, folder),
+            PackageType::Effect => Self::effect(ANY_OPTIONS.into(), halves, folder),
             PackageType::Background => Self::canvas(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves),
         })
     }
@@ -95,7 +101,7 @@ impl ScriptTypes {
     /// With the widget's `assets/` as they are now.
     pub fn with_resources(self, folder: &Path) -> Self {
         match self.keyboard {
-            Keyboard::Widget => Self { resources: widget_resources(folder).0, ..self },
+            Keyboard::Widget | Keyboard::Effect => Self { resources: widget_resources(folder).0, ..self },
             Keyboard::Canvas { .. } => self,
         }
     }
@@ -113,7 +119,15 @@ impl ScriptTypes {
                 file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
                 file("common.d.luau", definitions::COMMON),
                 file("resources.d.luau", &self.resources),
+                file("drawing.d.luau", definitions::DRAWING),
                 file("keyboard.d.luau", definitions::KEYBOARD),
+            ],
+            (Script::Keyboard, Keyboard::Effect) => vec![
+                standard,
+                file("common.d.luau", definitions::COMMON),
+                file("resources.d.luau", &self.resources),
+                file("drawing.d.luau", definitions::DRAWING),
+                file("effect.d.luau", definitions::EFFECT),
             ],
             (Script::Keyboard, Keyboard::Canvas { inputs }) => vec![
                 standard,
@@ -294,7 +308,7 @@ mod tests {
     fn untyped_definitions_load_and_allow_anything() {
         let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
         let folder = std::env::temp_dir().join(format!("glassdeck-untyped-{}", std::process::id()));
-        for package in [PackageType::Widget, PackageType::Background] {
+        for package in [PackageType::Widget, PackageType::Effect, PackageType::Background] {
             let types = ScriptTypes::untyped(package, &folder).unwrap();
             for script in SCRIPTS {
                 let text = match (script, package) {
@@ -307,5 +321,32 @@ mod tests {
                 assert!(problems.is_empty(), "{package:?} {script:?}: {problems:?}");
             }
         }
+    }
+
+    #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
+    fn an_effect_draws_presses_with_the_widget_ui() {
+        let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
+        let folder = std::env::temp_dir().join(format!("glassdeck-effect-types-{}", std::process::id()));
+        let types = ScriptTypes::untyped(PackageType::Effect, &folder).unwrap();
+        let script = r##"--!strict
+local burst = sprite.new(script.resource("sparkle.png"), { cell = { w = 96, h = 96 }, cells = 16 })
+script.on.draw_press(function(ui: Ui, press: Press)
+    local cell = math.floor(press.age * 30) + 1
+    if cell > burst.cells or (press.released and press.released > 1) then
+        press.done()
+        return
+    end
+    local key = press.key
+    ui:sprite(burst, { cell = cell, x = key.x, y = key.y, w = key.w * 3, h = key.h * 3 })
+    local neighbour = script.keys[key.index + 1]
+    ui:rect(neighbour.x - press.area.x, neighbour.y - press.area.y, neighbour.w, neighbour.h, { radius = neighbour.radius, fill = "#ffffff40" })
+end)
+"##;
+        let problems = luau.check(&types.definitions(Script::Keyboard), LuauFile { name: "keyboard.luau", text: script }).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        let widget_only = "--!strict\nscript.on.draw(function(ui: Ui) end)\n";
+        let problems = luau.check(&types.definitions(Script::Keyboard), LuauFile { name: "keyboard.luau", text: widget_only }).unwrap();
+        assert!(!problems.is_empty(), "an effect has no script.on.draw");
     }
 }

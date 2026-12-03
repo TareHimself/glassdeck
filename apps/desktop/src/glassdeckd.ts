@@ -63,7 +63,7 @@ export function keyboardProblem(link: KeyboardLink): string | null {
     case "unreachable":
       return "The keyboard isn't answering. Check that it's on and on the same network as this PC.";
     case "incompatible":
-      return link.keyboard < link.host
+      return link.keyboard.major < link.host.major
         ? "The keyboard's Glassdeck software is older than this PC's. Update the keyboard, then apply again."
         : "This PC's Glassdeck is older than the keyboard's. Update it, then apply again.";
   }
@@ -77,7 +77,7 @@ export function keyboardLabel(link: KeyboardLink): string {
     case "unreachable":
       return "Keyboard not connected";
     case "incompatible":
-      return link.keyboard < link.host ? "Keyboard needs an update" : "Glassdeck needs an update";
+      return link.keyboard.major < link.host.major ? "Keyboard needs an update" : "Glassdeck needs an update";
   }
 }
 

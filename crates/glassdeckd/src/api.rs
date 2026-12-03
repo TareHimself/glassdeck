@@ -276,6 +276,7 @@ impl Api {
         }
         self.uplink.select_background(active.background.package.to_string());
         self.uplink.set_widgets(active.slots());
+        self.uplink.select_effect(active.effect_name());
         if let Some(inventory) = self.uplink.inventory() {
             let wanted: std::collections::BTreeSet<String> = needed.iter().map(|id| board_name(id)).collect();
             let unused: Vec<String> = inventory.into_keys().filter(|name| !wanted.contains(name)).collect();
@@ -480,7 +481,7 @@ async fn blocking<T: Send + 'static>(api: Arc<Api>, work: impl FnOnce(&Api) -> R
 
 fn host_versions() -> HostVersions {
     let Versions { link, board, canvas, murrine, api } = Versions::CURRENT;
-    HostVersions { link, board, canvas, murrine, api: api.to_string() }
+    HostVersions { link: crate::link::api_link_version(link), board, canvas, murrine, api: api.to_string() }
 }
 
 async fn status(State(api): State<Arc<Api>>) -> Reply<Status> {
@@ -618,7 +619,7 @@ mod tests {
     }
 
     fn starting() -> Theme {
-        Theme::starting(glassdeck_proto::BUILT_IN_BACKGROUND)
+        Theme::starting(glassdeck_proto::BUILT_IN_BACKGROUND, glassdeck_proto::BUILT_IN_EFFECT)
     }
 
     #[test]

@@ -164,7 +164,7 @@ pub(crate) fn needed<F: Format>(kind: &Kind<F::Canvas>) -> Result<Vec<String>> {
         }
         Kind::Background(Content::Image { file }) => vec![file.clone()],
         Kind::Background(Content::Canvas(canvas)) => F::canvas_needs(canvas)?,
-        Kind::Widget(_) => vec![KEYBOARD_SCRIPT.into()],
+        Kind::Widget(_) | Kind::Effect(_) => vec![KEYBOARD_SCRIPT.into()],
     })
 }
 
@@ -180,7 +180,7 @@ pub(crate) fn may_hold<F: Format>(kind: &Kind<F::Canvas>, name: &str) -> bool {
             Kind::Background(Content::Web { .. }) => in_web_root(name),
             Kind::Background(Content::Canvas(canvas)) => F::canvas_may_hold(canvas, name),
             Kind::Background(Content::Video { .. } | Content::Image { .. }) => false,
-            Kind::Widget(_) => F::RESOURCES.iter().any(|kind| resource(&kind)),
+            Kind::Widget(_) | Kind::Effect(_) => F::RESOURCES.iter().any(|kind| resource(&kind)),
         }
 }
 

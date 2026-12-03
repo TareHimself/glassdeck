@@ -457,7 +457,7 @@ mod tests {
     fn host_scripts_reach_the_keyboard_only_over_a_link_that_speaks_our_version() {
         assert!(keyboard_is_there(&KeyboardLink::Connected));
         assert!(!keyboard_is_there(&KeyboardLink::Unreachable));
-        assert!(!keyboard_is_there(&KeyboardLink::Incompatible { keyboard: 13, host: 14 }));
+        assert!(!keyboard_is_there(&KeyboardLink::Incompatible { keyboard: glassdeck_api::LinkVersion { major: 17, minor: 0 }, host: glassdeck_api::LinkVersion { major: 18, minor: 0 } }));
     }
 
     fn entry(package: &str, at: u64, options: serde_json::Value) -> SideEntry {
@@ -493,6 +493,7 @@ mod tests {
             background: theme::Entry { package: QualifiedId::parse("background.local.user.none").unwrap(), options: Chosen::default() },
             stream: None,
             widgets: scripts.iter().map(widget).collect(),
+            effect: None,
         };
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         let blocked = BlockedPackages::open(folder.join("blocked.json"), |_| {});

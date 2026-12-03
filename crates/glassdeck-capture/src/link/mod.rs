@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use glassdeck_proto::connection::{Connection, Reading, TcpConnection};
-use glassdeck_proto::{Message, ProtoError, VERSION, unix_micros};
+use glassdeck_proto::{LinkVersion, Message, ProtoError, VERSION, unix_micros};
 
 mod simulated;
 
@@ -18,15 +18,15 @@ const CLOCK_PROBES: usize = 8;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The receiver speaks another version of the protocol, so nothing it sends can be read.
+/// The receiver speaks another major version of the Link, so nothing it sends can be read.
 #[derive(Debug)]
 pub struct IncompatibleReceiver {
-    pub version: u8,
+    pub version: LinkVersion,
 }
 
 impl fmt::Display for IncompatibleReceiver {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the receiver speaks protocol version {}, and this sender speaks {VERSION}", self.version)
+        write!(f, "the receiver speaks Link {}, and this sender speaks {VERSION}", self.version)
     }
 }
 
@@ -168,13 +168,13 @@ mod tests {
     use super::*;
 
     /// A receiver that accepts once and says what it holds, in the protocol `version`.
-    fn receiver_speaking(version: u8) -> SocketAddr {
+    fn receiver_speaking(version: LinkVersion) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = listener.local_addr().unwrap();
         thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
             let mut inventory = Message::Inventory { packages: Vec::new() }.encode();
-            inventory[0] = version;
+            (inventory[0], inventory[2]) = (version.major, version.minor);
             socket.write_all(&inventory).unwrap();
             thread::sleep(Duration::from_millis(200));
         });
@@ -234,7 +234,7 @@ mod tests {
         let (stuck, is_stuck) = mpsc::channel::<()>();
         let connection = receiver_that(move |mut socket| {
             is_stuck.recv().unwrap();
-            socket.write_all(&[VERSION, 0xFF, 0, 0, 0, 0, 0, 0]).unwrap();
+            socket.write_all(&[VERSION.major, 0xFF, VERSION.minor, 0, 0, 0, 0, 0]).unwrap();
             thread::sleep(Duration::from_secs(20));
         });
         let link = Link::open(Arc::clone(&connection), |_| {}, || {}).unwrap();
@@ -296,9 +296,19 @@ mod tests {
 
     #[test]
     fn an_older_receiver_is_named_as_incompatible() {
-        let error = open(receiver_speaking(VERSION - 1), |_| {}).err().expect("refused");
+        let older = LinkVersion { major: VERSION.major - 1, minor: 3 };
+        let error = open(receiver_speaking(older), |_| {}).err().expect("refused");
         let incompatible = error.downcast_ref::<IncompatibleReceiver>().expect("an IncompatibleReceiver");
-        assert_eq!(incompatible.version, VERSION - 1);
+        assert_eq!(incompatible.version, older);
+    }
+
+    #[test]
+    fn a_receiver_with_a_newer_minor_version_is_compatible() {
+        let (seen, saw) = mpsc::channel();
+        let newer = LinkVersion { minor: VERSION.minor + 1, ..VERSION };
+        let link = open(receiver_speaking(newer), move |m| seen.send(m).unwrap()).unwrap();
+        assert!(matches!(saw.recv().unwrap(), Message::Inventory { .. }));
+        drop(link);
     }
 
     #[test]

@@ -15,6 +15,9 @@ use crate::{board, client};
 
 /// What `glassdeck bg gradient` means.
 const BUILT_IN_NAME: &str = "gradient";
+/// What `glassdeck effect ring` and `glassdeck effect none` mean.
+const BUILT_IN_EFFECT_NAME: &str = "ring";
+const NO_EFFECT: &str = "none";
 const STREAM_PREFIX: &str = "stream:";
 
 pub fn show_background() -> Result<()> {
@@ -76,6 +79,33 @@ pub fn set_background(choice: &str) -> Result<()> {
     };
     println!("Background: {}", theme.background.package);
     println!("Stream: {}{state}", theme.stream.as_deref().unwrap_or(NO_STREAM));
+    Ok(())
+}
+
+pub fn show_effect() -> Result<()> {
+    let theme: Theme = client::get("/theme")?;
+    println!("Key effect: {}", theme.effect.as_ref().map_or(NO_EFFECT, |effect| effect.package.as_str()));
+    Ok(())
+}
+
+/// `glassdeck effect <choice>`: `ring`, `none`, a key effect's id glassdeckd already holds, or a `.deck`
+/// file here (pushed with the theme).
+pub fn set_effect(choice: &str) -> Result<()> {
+    let mut theme: Theme = client::get("/theme")?;
+    let mut boards = Boards::new()?;
+    let local = Path::new(choice);
+    let package = if Deck::is_file(local) {
+        Some(boards.build(local)?)
+    } else {
+        match choice {
+            NO_EFFECT => None,
+            BUILT_IN_EFFECT_NAME => Some(QualifiedId::parse(glassdeck_proto::BUILT_IN_EFFECT)?),
+            id => Some(QualifiedId::parse(id)?),
+        }
+    };
+    theme.effect = package.map(|package| glassdeck_api::ThemeEffect { package: package.to_string(), options: Map::new() });
+    let _: ThemeApplied = client::put("/theme", &ThemePush { theme: theme.clone(), packages: boards.packages.clone() })?;
+    println!("Key effect: {}", theme.effect.as_ref().map_or(NO_EFFECT, |effect| effect.package.as_str()));
     Ok(())
 }
 

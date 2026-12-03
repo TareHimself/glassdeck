@@ -138,7 +138,7 @@ pub fn is_blank_script(source: &str) -> bool {
 pub fn pack_folder(folder: &Path, out: &Path, preview: Option<&Preview>) -> Result<Deck> {
     let (source, text) = DeckManifest::read(folder)?;
     let manifest = source.manifest().with_context(|| format!("parsing {}", folder.join(MANIFEST).display()))?;
-    if source.kind == PackageType::Widget {
+    if matches!(source.kind, PackageType::Widget | PackageType::Effect) {
         check_resources(folder)?;
     }
     let mut writer = PackageWriter::<DeckFormat>::create(out, &text)?;
@@ -468,10 +468,33 @@ mod tests {
         assert!(error(r#""format": 1"#, r#""format": "deck 5""#).contains("a format number is missing from the manifest"));
         assert!(error(r#""format": 1"#, r#""deck": "a44f8ba5ba5d7a5d", "format": 1"#).contains("this is a .board, not a .deck"));
         assert!(error(r#""api": "0.3.0""#, r#""api": 1"#).contains("invalid type"));
-        assert!(error(r#""api": "0.3.0""#, r#""api": "1.0""#).contains("isn't major.minor.patch, like 0.3.1"));
+        assert!(error(r#""api": "0.3.0""#, r#""api": "1.0""#).contains("isn't major.minor.patch, like 0.3.2"));
         assert!(error(r#""details": { "format": 1,"#, r#""details": {"#).contains("a format number is missing from the details"));
         assert!(error(r#""size": { "w": 240"#, r#""size": { "w": 1240"#).contains("outside min and max"));
         assert!(error(r#""type": "widget""#, r#""type": "background""#).contains("a background's content is"));
+    }
+
+    #[test]
+    fn an_effect_packs_its_script_and_sprite_sheets() {
+        let scratch = Scratch::new("effect");
+        let api = crate::API;
+        let folder = scratch.0.join("sparkle");
+        let manifest = |linger: &str| {
+            format!(r#"{{ "format": 1, "api": "{api}", "id": "local.user.sparkle", "title": "Sparkle", "version": "1.0.0", "type": "effect", "details": {{ "format": 1, "area": "board", "linger": {linger} }} }}"#)
+        };
+        let script = r#"local burst = sprite.new(script.resource("sparkle.png"), { cell = { w = 96, h = 96 } })"#;
+        write(&folder, &[(MANIFEST, &manifest("0.6")), ("keyboard.luau", script), ("assets/keyboard/sparkle.png", "png")]);
+        let deck = pack_folder(&folder, &scratch.0.join("sparkle.deck"), None).unwrap();
+        assert_eq!(deck.manifest().effect(), Some(&crate::EffectDetails { area: crate::EffectArea::Board, linger: 0.6 }));
+        assert!(deck.entry("assets/keyboard/sparkle.png").is_some() && deck.entry(KEYBOARD_SCRIPT).is_some());
+
+        write(&folder, &[(MANIFEST, &manifest("11"))]);
+        let error = format!("{:#}", pack_folder(&folder, &scratch.0.join("long.deck"), None).err().expect("refused"));
+        assert!(error.contains("linger is seconds from 0 to 10"), "{error}");
+
+        let plain = format!(r#"{{ "format": 1, "api": "{api}", "id": "local.user.plain", "title": "Plain", "version": "1.0.0", "type": "effect", "details": {{ "format": 1 }} }}"#);
+        let details = *DeckManifest::parse(plain.as_bytes()).unwrap().manifest().unwrap().effect().unwrap();
+        assert_eq!(details, crate::EffectDetails::default(), "around the key, lingering 0.3 s, when left out");
     }
 
     #[test]
@@ -498,11 +521,11 @@ mod tests {
             film.write_board(&scratch.0.join("film.board"), |_| panic!("it's a video")).expect("nor does its board");
         }
         let error = pack("film-host", &of("", VIDEO), &[("video.mp4", "video"), ("host.luau", "return 1")]).err().unwrap();
-        assert!(error.contains("a.b.c can't be used here") && error.contains(r#""api": "0.3.1""#), "{error}");
+        assert!(error.contains("a.b.c can't be used here") && error.contains(r#""api": "0.3.2""#), "{error}");
         for (name, files) in [("shader", &[(CANVAS_SOURCE, "slang")][..]), ("scripted", &[(CANVAS_SOURCE, "slang"), ("keyboard.luau", "return 1")])] {
             assert!(pack(name, &of("", canvas), files).err().unwrap().contains("needs the API version"));
             let error = pack(name, &of(future, canvas), files).err().unwrap();
-            assert!(error.contains("it needs a newer Glassdeck, with API 99.0.0 (this one has 0.3.1)"), "{error}");
+            assert!(error.contains("it needs a newer Glassdeck, with API 99.0.0 (this one has 0.3.2)"), "{error}");
         }
 
         // A folder for a newer version can still be read, so it can be fixed.

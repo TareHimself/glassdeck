@@ -25,7 +25,7 @@ pub fn pack(folder: &Path, out: &Path, preview: Option<&Preview>) -> Result<Deck
         return pack_canvas(&compilers()?, &checker()?, folder, out, preview);
     }
     if [glassdeck_package::OPTIONS_SCRIPT, glassdeck_package::HOST_SCRIPT].iter().any(|script| folder.join(script).is_file()) {
-        glassdeck_slang::pack::check_widget(&checker()?, folder)?;
+        glassdeck_slang::pack::check_package_scripts(&checker()?, folder)?;
     }
     pack_folder(folder, out, preview)
 }

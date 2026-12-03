@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use specta::Type;
 
-pub const API_FORMAT_VERSION: u32 = 9;
+pub const API_FORMAT_VERSION: u32 = 10;
 pub const THEME_FORMAT_VERSION: u32 = 1;
 
 /// Where glassdeckd writes [`ApiFile`] when it starts.
@@ -112,10 +112,23 @@ pub struct AppliedPackage {
     pub on_keyboard: Option<bool>,
 }
 
+/// A Link version. The two sides need the same `major`; a newer `minor` only adds messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
+pub struct LinkVersion {
+    pub major: u8,
+    pub minor: u8,
+}
+
+impl std::fmt::Display for LinkVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
 /// What has to match between glassdeckd and the keyboard.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct HostVersions {
-    pub link: u8,
+    pub link: LinkVersion,
     pub board: u32,
     pub canvas: u32,
     pub murrine: u32,
@@ -149,8 +162,8 @@ pub enum KeyboardLink {
     /// Not answering yet
     #[default]
     Unreachable,
-    /// Answering, but with another version of the Link protocol, so one side needs updating
-    Incompatible { keyboard: u8, host: u8 },
+    /// Answering, but with another major version of the Link, so one side needs updating
+    Incompatible { keyboard: LinkVersion, host: LinkVersion },
 }
 
 /// One whole setup: the background, the stream to show when it's available, and the widgets. Each
@@ -165,6 +178,9 @@ pub struct Theme {
     pub stream: Option<String>,
     #[serde(default)]
     pub widgets: Vec<ThemeWidget>,
+    /// Drawn around each key press; none when left out
+    #[serde(default)]
+    pub effect: Option<ThemeEffect>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -191,14 +207,24 @@ pub struct ThemeWidget {
     pub options: serde_json::Map<String, Json>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeEffect {
+    /// A key effect's qualified id, such as `effect.local.user.sparkle`
+    pub package: String,
+    #[serde(default)]
+    pub options: serde_json::Map<String, Json>,
+}
+
 impl Theme {
-    /// The built-in gradient and no widgets: what a fresh install shows.
-    pub fn starting(built_in_background: &str) -> Self {
+    /// The built-in gradient and key effect, and no widgets: what a fresh install shows.
+    pub fn starting(built_in_background: &str, built_in_effect: &str) -> Self {
         Self {
             format: THEME_FORMAT_VERSION,
             background: ThemeBackground { package: built_in_background.to_owned(), options: Default::default() },
             stream: None,
             widgets: Vec::new(),
+            effect: Some(ThemeEffect { package: built_in_effect.to_owned(), options: Default::default() }),
         }
     }
 }
@@ -397,10 +423,11 @@ mod tests {
 
     #[test]
     fn wire_shapes_are_tagged_and_snake_case() {
-        let event = Event::Link { connection: KeyboardLink::Incompatible { keyboard: 11, host: 12 } };
+        let (keyboard, host) = (LinkVersion { major: 17, minor: 0 }, LinkVersion { major: 18, minor: 1 });
+        let event = Event::Link { connection: KeyboardLink::Incompatible { keyboard, host } };
         assert_eq!(
             serde_json::to_value(&event).unwrap(),
-            serde_json::json!({ "type": "link", "connection": { "state": "incompatible", "keyboard": 11, "host": 12 } })
+            serde_json::json!({ "type": "link", "connection": { "state": "incompatible", "keyboard": { "major": 17, "minor": 0 }, "host": { "major": 18, "minor": 1 } } })
         );
         let owner = OptionsOwner::Widget { index: 1, package: "widget.local.user.clock".into() };
         assert_eq!(serde_json::to_value(&owner).unwrap(), serde_json::json!({ "kind": "widget", "index": 1, "package": "widget.local.user.clock" }));
@@ -415,7 +442,8 @@ mod tests {
     fn unknown_fields_in_requests_are_refused() {
         assert!(serde_json::from_str::<ThemePush>(r#"{"theme":{"format":1,"background":{"package":"a.b"}},"extra":1}"#).is_err());
         let theme: Theme = serde_json::from_str(r#"{"format":1,"background":{"package":"background.core.glassdeck.gradient"}}"#).unwrap();
-        assert_eq!(theme, Theme::starting("background.core.glassdeck.gradient"));
+        let starting = Theme::starting("background.core.glassdeck.gradient", "effect.core.glassdeck.ring");
+        assert_eq!(theme, Theme { effect: None, ..starting }, "a theme without an effect has none");
         assert!(serde_json::from_str::<Theme>(r#"{"format":1,"background":{"package":"a.b"},"effects":[]}"#).is_err());
     }
 }

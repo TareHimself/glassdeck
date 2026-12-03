@@ -262,6 +262,7 @@ fn render(id: &str, native: Option<&Path>, slang: &mut Option<Slang>) -> Result<
             };
             store(&root, id, Some(&folder), WIDGET_STILL, &widget_still(&folder, size)?)
         }
+        PackageType::Effect => bail!("{id} is a key effect, which plays in its preview instead of having a still"),
         PackageType::Background => match backgrounds::kind_of(&folder) {
             Some(BackgroundKind::Canvas) => {
                 let files = backgrounds::read_canvas(&root, id).map_err(|e| anyhow::anyhow!("{e:?}"))?.files;

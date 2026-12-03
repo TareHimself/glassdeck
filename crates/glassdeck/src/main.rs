@@ -41,6 +41,11 @@ enum Command {
         /// gradient, a package id, a .deck file (uploaded if it's a file here), stream:<name>, or stream:none to turn it off
         choice: Option<String>,
     },
+    /// Show or set the active theme's key effect, drawn around each key press
+    Effect {
+        /// ring (the built-in one), none, a key effect's package id, or a .deck file (uploaded if it's a file here)
+        choice: Option<String>,
+    },
     /// Show the active theme as JSON, or push a theme file, with its packages from a library folder
     Theme {
         /// A theme .json to make active
@@ -149,6 +154,8 @@ fn run(command: Command) -> Result<()> {
         Command::Streams => streams(),
         Command::Background { choice: None } => theme::show_background(),
         Command::Background { choice: Some(choice) } => theme::set_background(&choice),
+        Command::Effect { choice: None } => theme::show_effect(),
+        Command::Effect { choice: Some(choice) } => theme::set_effect(&choice),
         Command::Options { widget, path: None, .. } => theme::show_options(widget),
         Command::Options { widget, path: Some(path), value, reset } => match (value, reset) {
             (Some(text), _) => theme::set_option(widget, &path, Some(&text)),

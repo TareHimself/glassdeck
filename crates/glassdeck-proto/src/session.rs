@@ -22,6 +22,8 @@ pub enum Action<'a> {
     },
     /// Make this the background shown when no stream is open; the session itself doesn't change.
     SelectBackground(&'a str),
+    /// Draw this key effect for key presses, or none, and remember it; the session doesn't change.
+    SelectEffect(Option<&'a str>),
     /// Run these widgets, in order, and remember them.
     SetWidgets(&'a [crate::WidgetSlot]),
     /// Don't run these packages any more.
@@ -94,6 +96,7 @@ pub fn step<'a>(state: SessionState, message: &'a Message) -> Result<(SessionSta
             Ok((state, Action::ScriptMessage { to: *to, kind: *kind, message: *message, payload }))
         }
         (_, Message::SelectBackground { name }) => Ok((state, Action::SelectBackground(name))),
+        (_, Message::SelectEffect { name }) => Ok((state, Action::SelectEffect(name.as_deref()))),
         (_, Message::SetWidgets { widgets }) => Ok((state, Action::SetWidgets(widgets))),
         (_, Message::Blocked { packages }) => Ok((state, Action::Blocked(packages))),
         (_, Message::RemovePackages { names }) => Ok((state, Action::RemovePackages(names))),
@@ -147,6 +150,7 @@ mod tests {
             Ok((next, Action::End)) => Expect::Moves(next, "end"),
             Ok((next, Action::AnswerProbe { .. })) => Expect::Moves(next, "answer probe"),
             Ok((next, Action::SelectBackground(_))) => Expect::Moves(next, "select background"),
+            Ok((next, Action::SelectEffect(_))) => Expect::Moves(next, "select effect"),
             Ok((next, Action::SetWidgets(_))) => Expect::Moves(next, "set widgets"),
             Ok((next, Action::Blocked(_))) => Expect::Moves(next, "blocked"),
             Ok((next, Action::RemovePackages(_))) => Expect::Moves(next, "remove packages"),
@@ -168,6 +172,7 @@ mod tests {
         let probe = Message::ClockProbe { sent_us: 5 };
         let reply = Message::ClockReply { probe_sent_us: 5, received_us: 6 };
         let select = Message::SelectBackground { name: "a.b".into() };
+        let effect = Message::SelectEffect { name: Some("effect.a.b".into()) };
         let data = Message::ModuleData { instance: 0, payload: vec![0xc0] };
         let put = Message::PutFile(PutFile { target: FileTarget::Package("a.b.board".into()), offset: 0, total: 1, data: vec![b'{'] });
         let done = Message::PutDone { target: FileTarget::Package("a.b.board".into()) };
@@ -198,6 +203,8 @@ mod tests {
             (Streaming(a), data, Expect::Moves(Streaming(a), "module data")),
             (Idle, select.clone(), Expect::Moves(Idle, "select background")),
             (Streaming(a), select, Expect::Moves(Streaming(a), "select background")),
+            (Idle, effect.clone(), Expect::Moves(Idle, "select effect")),
+            (Streaming(a), effect, Expect::Moves(Streaming(a), "select effect")),
             (Idle, probe.clone(), Expect::Moves(Idle, "answer probe")),
             (Idle, reply.clone(), Expect::Refused(SessionError::UnexpectedReply)),
             (Streaming(a), probe, Expect::Refused(SessionError::ProbeWhileStreaming)),

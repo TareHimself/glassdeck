@@ -19,6 +19,7 @@ use glassdeck_luau::{LiveName, PackageResources, Print, is_crash};
 use glassdeck_package::{API, BlockList, Blocked, Deck, DeckManifest, PackageType, Unpromised, pack_folder, unpromised};
 use glassdeck_paths::DataFolder;
 use glassdeck_slang::Slang;
+use glassdeck_gpu::key_effects::{EFFECT_SCALE, KeyEffect, Press, Stage};
 use glassdeck_widget::{Drawing, Drawn, Installed, Instance, LiveCache};
 use serde::Serialize;
 use specta::Type;
@@ -94,7 +95,7 @@ fn list_file(root: &Path) -> PathBuf {
 
 /// Videos and pictures have no scripts or shaders, so there's nothing to try. They're also large to pack.
 fn can_be_tried(folder: &Path, kind: PackageType) -> bool {
-    kind == PackageType::Widget || backgrounds::kind_of(folder) == Some(BackgroundKind::Canvas)
+    matches!(kind, PackageType::Widget | PackageType::Effect) || backgrounds::kind_of(folder) == Some(BackgroundKind::Canvas)
 }
 
 fn read_unpromised(folder: &Path) -> Result<Option<Unpromised>> {
@@ -149,6 +150,7 @@ pub fn try_package<'a>(root: &Path, id: &str, saved: bool, slang: impl FnOnce() 
     let (digest, found) = (deck.digest()?, deck.unpromised()?);
     let trial = match qualified.package_type() {
         PackageType::Widget => try_widget(&deck, &scratch)?,
+        PackageType::Effect => try_effect(&deck, &scratch)?,
         PackageType::Background => {
             let files = backgrounds::read_canvas(root, id).map_err(|e| anyhow!("{e:?}"))?.files;
             crate::canvas_preview::try_canvas(slang()?, &files, &deck)?
@@ -197,6 +199,10 @@ pub fn passes_checks(root: &Path, id: &str, native: &Path) -> Result<bool> {
         PackageType::Widget => {
             let luau = glassdeck_luau_check::LuauChecker::load(native)?;
             Ok(glassdeck_slang::pack::widget_problems(&luau, &folder)?.check.problems.is_empty())
+        }
+        PackageType::Effect => {
+            let luau = glassdeck_luau_check::LuauChecker::load(native)?;
+            Ok(glassdeck_slang::pack::effect_problems(&luau, &folder)?.check.problems.is_empty())
         }
         PackageType::Background => {
             let (check, _) = backgrounds::check_canvas(root, id, native).map_err(|e| anyhow!("{e:?}"))?;
@@ -268,6 +274,19 @@ fn try_widget(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
         }
         std::thread::sleep(STEP);
     }
+}
+
+/// Runs the effect's script on a press, as the keyboard would.
+fn try_effect(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
+    let board = scratch.0.join("trial.board");
+    drop(deck.write_board(&board, |_| unreachable!("it's a key effect"))?);
+    let mut effect = match KeyEffect::scripted(&board, glassdeck_layout::Variant::Ansi, EFFECT_SCALE) {
+        Ok(effect) => effect,
+        Err(e) => return Ok(Trial::failed(&e)),
+    };
+    let since = Instant::now();
+    let press = Press { key: 0, at: [100, 500, 105, 105], since, stage: Stage::Held };
+    Ok(effect.draw(&press, since + STEP, (960, 540), EFFECT_SCALE).map_or_else(|e| Trial::failed(&e), |_| Trial::Works))
 }
 
 /// Runs what's due on the host half, and carries what each half sent to the other.

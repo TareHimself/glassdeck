@@ -101,8 +101,12 @@ pub mod definitions {
     pub const FORWARDED_OPTIONS: &str = include_str!("../../glassdeck-luau/types/forwarded-options.d.luau");
     pub const OPTIONS_API: &str = include_str!("../../glassdeck-luau/types/options-api.d.luau");
     pub const CANVAS: &str = include_str!("../../glassdeck-luau/types/canvas.d.luau");
-    /// A widget's `keyboard.luau`: the `script` table and the drawing API
+    /// The `ui`, paths and sprites a widget's or key effect's `keyboard.luau` draws with
+    pub const DRAWING: &str = include_str!("../../glassdeck-luau/types/drawing.d.luau");
+    /// A widget's `keyboard.luau`: its `script` table and the host half's messages
     pub const KEYBOARD: &str = include_str!("../../glassdeck-luau/types/keyboard.d.luau");
+    /// A key effect's `keyboard.luau`: its `script` table, `Press` and the keys
+    pub const EFFECT: &str = include_str!("../../glassdeck-luau/types/effect.d.luau");
     /// `options.luau`'s `current`, typed by the options' own types
     pub const CURRENT: &str = "declare current: Options\n";
 }

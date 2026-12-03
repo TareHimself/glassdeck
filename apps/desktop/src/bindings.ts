@@ -80,6 +80,16 @@ export const commands = {
 	importWidget: (options?: InvokeOptions) => typedError<WidgetSummary | null, LibraryError>(__TAURI_INVOKE("import_widget", undefined, options)),
 	readWidget: (id: string, options?: InvokeOptions) => typedError<WidgetSource, LibraryError>(__TAURI_INVOKE("read_widget", { id }, options)),
 	saveWidget: (id: string, edit: SourceEdit, options?: InvokeOptions) => typedError<WidgetSummary, LibraryError>(__TAURI_INVOKE("save_widget", { id, edit }, options)),
+	listEffects: (options?: InvokeOptions) => typedError<EffectList, LibraryError>(__TAURI_INVOKE("list_effects", undefined, options)),
+	createEffect: (effect: NewEffect, options?: InvokeOptions) => typedError<EffectSummary, LibraryError>(__TAURI_INVOKE("create_effect", { effect }, options)),
+	readEffect: (id: string, options?: InvokeOptions) => typedError<EffectSource, LibraryError>(__TAURI_INVOKE("read_effect", { id }, options)),
+	saveEffect: (id: string, edit: EffectEdit, options?: InvokeOptions) => typedError<EffectSummary, LibraryError>(__TAURI_INVOKE("save_effect", { id, edit }, options)),
+	/**
+	 *  Type-checks the effect's `options.luau` and `host.luau` as saved, and gives its language servers the
+	 *  effect's types.
+	 */
+	checkEffect: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_effect", { id }, options)),
+	importEffect: (options?: InvokeOptions) => typedError<EffectSummary | null, LibraryError>(__TAURI_INVOKE("import_effect", undefined, options)),
 	/**  The widget's resources, each with its key in `script.resources`. */
 	listResources: (id: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("list_resources", { id }, options)),
 	/**  A resource's bytes, for its thumbnail. */
@@ -175,6 +185,8 @@ export const events = {
 
 /* Constants */
 export const BUILT_IN_BACKGROUND = "background.core.glassdeck.gradient" as const;
+
+export const BUILT_IN_EFFECT = "effect.core.glassdeck.ring" as const;
 
 export const IMAGE_EXTENSIONS = ["jpg","jpeg","png","webp","gif","bmp","jfif"] as const;
 
@@ -322,6 +334,42 @@ export type Dims = {
 	h: number,
 };
 
+/**  Where an effect draws each press, as the app shows it. */
+export type Draws = 
+/**  The key and two keys of room on every side */
+"around_key" | "whole_board";
+
+/**  What the effect editor saves: its scripts, title and version, and where and how long it draws. */
+export type EffectEdit = {
+	source: SourceEdit,
+	draws: Draws,
+	linger: number | null,
+};
+
+export type EffectList = {
+	effects: EffectSummary[],
+	unreadable: UnreadablePackage[],
+};
+
+/**  An effect as the editor opens it: its summary and every script, a missing one as empty. */
+export type EffectSource = {
+	effect: EffectSummary,
+	files: SourceFile[],
+};
+
+export type EffectSummary = {
+	id: string,
+	title: string,
+	version: string,
+	draws: Draws,
+	/**  Seconds a press keeps drawing after its key comes up */
+	linger: number | null,
+	has_options: boolean,
+	runs_on_host: boolean,
+	/**  Set if semver doesn't promise that it works on this API */
+	older_api: OlderApi | null,
+};
+
 export type Ended = {
 	worker: number | null,
 	/**  How it ended, such as `finished` or `failed: ...` */
@@ -392,7 +440,7 @@ export type Half = "keyboard" | "host";
 
 /**  What has to match between glassdeckd and the keyboard. */
 export type HostVersions = {
-	link: number,
+	link: LinkVersion,
 	board: number,
 	canvas: number,
 	murrine: number,
@@ -460,8 +508,8 @@ export type KeyboardError =
 export type KeyboardLink = { state: "connected" } | 
 /**  Not answering yet */
 { state: "unreachable" } | 
-/**  Answering, but with another version of the Link protocol, so one side needs updating */
-{ state: "incompatible"; keyboard: number; host: number };
+/**  Answering, but with another major version of the Link, so one side needs updating */
+{ state: "incompatible"; keyboard: LinkVersion; host: LinkVersion };
 
 export type LayoutChange = { state: "tile"; index: number; width: number; height: number; png: string } | 
 /**  The widget isn't running: it isn't in the library, or it stopped on an error */
@@ -485,7 +533,11 @@ export type LibraryError = { kind: "invalid_title"; reason: string } | { kind: "
 /**  A picture for an image background that can't be read */
 { kind: "bad_image"; reason: string } | 
 /**  A `.deck` to import that isn't a widget package this build reads */
-{ kind: "not_a_widget"; reason: string } | { kind: "invalid_version"; reason: string } | 
+{ kind: "not_a_widget"; reason: string } | 
+/**  A `.deck` to import that isn't a key effect this build reads */
+{ kind: "not_an_effect"; reason: string } | 
+/**  A key effect setting out of range, such as its linger */
+{ kind: "invalid_effect"; reason: string } | { kind: "invalid_version"; reason: string } | 
 /**  A preview time that isn't a number of seconds from 0 on */
 { kind: "invalid_time"; reason: string } | 
 /**  The type checker couldn't run, such as its native library missing */
@@ -499,6 +551,12 @@ export type LinkStatus = {
 	/**  The keyboard's address, such as `10.0.0.186:7878` */
 	keyboard: string,
 	connection: KeyboardLink,
+};
+
+/**  A Link version. The two sides need the same `major`; a newer `minor` only adds messages. */
+export type LinkVersion = {
+	major: number,
+	minor: number,
 };
 
 export type LogLevel = "print" | "error";
@@ -565,6 +623,11 @@ export type NewContent = { kind: "canvas" } |
 { kind: "video"; source: string; cut: VideoCut } | 
 /**  `source`: the picture to crop and scale to the panel */
 { kind: "image"; source: string };
+
+export type NewEffect = {
+	title: string,
+	id: string,
+};
 
 export type NewWidget = {
 	title: string,
@@ -834,6 +897,8 @@ export type Theme = {
 	/**  Shown whenever it's available; otherwise the keyboard plays `background` */
 	stream?: string | null,
 	widgets?: ThemeWidget[],
+	/**  Drawn around each key press; none when left out */
+	effect?: ThemeEffect | null,
 };
 
 /**  What `PUT /theme` did. */
@@ -846,6 +911,12 @@ export type ThemeBackground = {
 	/**  A background's qualified id, such as `background.core.glassdeck.gradient` */
 	package: string,
 	/**  Chosen values by option path, as in [`OptionView::value`] */
+	options?: { [key in string]: Value },
+};
+
+export type ThemeEffect = {
+	/**  A key effect's qualified id, such as `effect.local.user.sparkle` */
+	package: string,
 	options?: { [key in string]: Value },
 };
 

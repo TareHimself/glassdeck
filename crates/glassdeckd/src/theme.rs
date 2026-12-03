@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use glassdeck_api::{THEME_FORMAT_VERSION, Theme};
 use glassdeck_luau::placement::{Placement, PlacedWidget, WidgetArea, check_widgets};
 use glassdeck_package::{Deck, PackageType, QualifiedId};
-use glassdeck_proto::{BUILT_IN_BACKGROUND, WidgetSlot};
+use glassdeck_proto::{BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, WidgetSlot};
 use serde_json::{Map, Value as Json};
 
 use crate::active::{ActivePackages, AppliedCopy};
@@ -86,17 +86,24 @@ pub struct ActiveTheme {
     pub background: Entry,
     pub stream: Option<StreamName>,
     pub widgets: Vec<(Placement, Entry)>,
+    pub effect: Option<Entry>,
 }
 
 impl ActiveTheme {
-    /// The built-in gradient and no widgets, which needs no packages.
+    /// The built-in gradient and key effect and no widgets, which need no packages.
     pub fn starting() -> Self {
         let package = QualifiedId::parse(BUILT_IN_BACKGROUND).expect("the built-in background's id is qualified");
-        Self { background: Entry { package, options: Chosen::new() }, stream: None, widgets: Vec::new() }
+        let effect = QualifiedId::parse(BUILT_IN_EFFECT).expect("the built-in effect's id is qualified");
+        Self {
+            background: Entry { package, options: Chosen::new() },
+            stream: None,
+            widgets: Vec::new(),
+            effect: Some(Entry { package: effect, options: Chosen::new() }),
+        }
     }
 
-    /// Parses `theme` at the edge: ids, the stream name, a background that's a background, and a
-    /// widget layout the keyboard will accept.
+    /// Parses `theme` at the edge: ids, the stream name, a background that's a background, a widget
+    /// layout the keyboard will accept, and an effect that's a key effect.
     pub fn check(theme: &Theme, packages: &HashMap<QualifiedId, Installed>) -> Result<Self> {
         if theme.format != THEME_FORMAT_VERSION {
             return Err(bad_request(format!("theme format {} is not the {THEME_FORMAT_VERSION} this build reads", theme.format)));
@@ -118,13 +125,32 @@ impl ActiveTheme {
         let layout: Vec<PlacedWidget> = widgets.iter().map(|(placement, e)| PlacedWidget { package: e.package.clone(), placement: *placement }).collect();
         check_widgets(&layout, WidgetArea::of_panel().size, |id| packages.get(id).and_then(|i| i.package.manifest().widget().copied()))
             .map_err(|e| bad_request(format!("{e:#}")))?;
-        Ok(Self { background: Entry { package: background, options: theme.background.options.clone() }, stream, widgets })
+        let effect = match &theme.effect {
+            Some(effect) => {
+                let package = id(&effect.package)?;
+                if package.package_type() != PackageType::Effect {
+                    return Err(bad_request(format!("{package} isn't a key effect")));
+                }
+                if package.as_str() != BUILT_IN_EFFECT && !packages.contains_key(&package) {
+                    return Err(bad_request(format!("{package} isn't held; push its .deck with the theme")));
+                }
+                Some(Entry { package, options: effect.options.clone() })
+            }
+            None => None,
+        };
+        Ok(Self { background: Entry { package: background, options: theme.background.options.clone() }, stream, widgets, effect })
     }
 
-    /// The ids of every package the theme uses, the built-in background aside.
+    /// The key effect's id for the Link, or none.
+    pub fn effect_name(&self) -> Option<String> {
+        self.effect.as_ref().map(|effect| effect.package.to_string())
+    }
+
+    /// The ids of every package the theme uses, the built-in background and effect aside.
     pub fn package_ids(&self) -> BTreeSet<String> {
         let background = (self.background.package.as_str() != BUILT_IN_BACKGROUND).then(|| self.background.package.to_string());
-        background.into_iter().chain(self.widgets.iter().map(|(_, e)| e.package.to_string())).collect()
+        let effect = self.effect.as_ref().filter(|effect| effect.package.as_str() != BUILT_IN_EFFECT).map(|effect| effect.package.to_string());
+        background.into_iter().chain(self.widgets.iter().map(|(_, e)| e.package.to_string())).chain(effect).collect()
     }
 
     /// The layout as the Link carries it.
@@ -225,7 +251,7 @@ fn to_u16(n: u32) -> u16 {
 pub fn load(path: &Path) -> Result<Theme> {
     match fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display())),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Theme::starting(BUILT_IN_BACKGROUND)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT)),
         Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
     }
 }
@@ -242,12 +268,27 @@ pub fn save(path: &Path, theme: &Theme) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glassdeck_api::{ThemeBackground, ThemeWidget};
+    use glassdeck_api::{ThemeBackground, ThemeEffect, ThemeWidget};
+
+    #[test]
+    fn a_themes_effect_must_be_a_held_key_effect_or_the_ring() {
+        let packages = HashMap::new();
+        let mut theme = Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT);
+        let active = ActiveTheme::check(&theme, &packages).unwrap();
+        assert_eq!(active.effect_name().as_deref(), Some(BUILT_IN_EFFECT));
+        assert!(active.package_ids().is_empty(), "the ring is built in");
+        for (package, why) in [("effect.local.user.sparkle", "isn't held"), ("widget.local.user.clock", "isn't a key effect")] {
+            theme.effect = Some(ThemeEffect { package: package.into(), options: Map::new() });
+            assert!(format!("{:?}", ActiveTheme::check(&theme, &packages).err().expect("refused")).contains(why), "{package}");
+        }
+        theme.effect = None;
+        assert_eq!(ActiveTheme::check(&theme, &packages).unwrap().effect_name(), None);
+    }
 
     #[test]
     fn a_theme_must_name_installed_packages_of_the_right_type() {
         let packages = HashMap::new();
-        let starting = Theme::starting(BUILT_IN_BACKGROUND);
+        let starting = Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT);
         let active = ActiveTheme::check(&starting, &packages).unwrap();
         assert_eq!(active.background.package.as_str(), BUILT_IN_BACKGROUND);
         assert!(active.slots().is_empty());
@@ -267,7 +308,7 @@ mod tests {
     fn a_theme_that_cant_be_shown_is_kept_with_the_reason() {
         let (clock, weather) = ("widget.local.user.clock", "widget.local.user.weather");
         let widget = |package: &str, x| ThemeWidget { package: package.into(), x, y: 0, w: 64, h: 32, options: Map::new() };
-        let theme = Theme { widgets: vec![widget(weather, 0), widget(clock, 64)], ..Theme::starting(BUILT_IN_BACKGROUND) };
+        let theme = Theme { widgets: vec![widget(weather, 0), widget(clock, 64)], ..Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT) };
 
         let held = none_held("kept");
         let missing = Current::restored(theme.clone(), &Packages::default(), &held.1);
@@ -310,7 +351,7 @@ mod tests {
         let pushed = crate::active::tests::widget(&scratch.0, "clock", "return 1");
         held.take_in(clock, &pushed).unwrap();
         let widget = ThemeWidget { package: clock.into(), x: 0, y: 0, w: 64, h: 32, options: Map::new() };
-        let theme = Theme { widgets: vec![widget], ..Theme::starting(BUILT_IN_BACKGROUND) };
+        let theme = Theme { widgets: vec![widget], ..Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT) };
         let restored = |held: &ActivePackages| Current::restored(theme.clone(), &packages(held.folder()).unwrap(), held);
         assert!(restored(&held).active().is_some());
 
@@ -334,15 +375,15 @@ mod tests {
 
     #[test]
     fn a_theme_that_can_be_shown_is() {
-        let shown = Current::restored(Theme::starting(BUILT_IN_BACKGROUND), &Packages::default(), &none_held("shown").1);
+        let shown = Current::restored(Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT), &Packages::default(), &none_held("shown").1);
         assert_eq!((shown.active(), shown.problem()), (Some(&ActiveTheme::starting()), None));
     }
 
     #[test]
     fn a_fresh_install_starts_on_the_built_in_gradient() {
         let path = std::env::temp_dir().join(format!("glassdeckd-theme-{}.json", std::process::id()));
-        assert_eq!(load(&path).unwrap(), Theme::starting(BUILT_IN_BACKGROUND));
-        let theme = Theme { stream: Some("monitor-q27g4zd".into()), ..Theme::starting(BUILT_IN_BACKGROUND) };
+        assert_eq!(load(&path).unwrap(), Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT));
+        let theme = Theme { stream: Some("monitor-q27g4zd".into()), ..Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT) };
         save(&path, &theme).unwrap();
         assert_eq!(load(&path).unwrap(), theme);
         let _ = fs::remove_file(&path);

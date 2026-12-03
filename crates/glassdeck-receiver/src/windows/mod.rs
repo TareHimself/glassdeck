@@ -59,6 +59,10 @@ impl KeyEffects {
         anyhow::bail!("key effects are only on the keyboard")
     }
 
+    pub fn stop(self) {
+        match self {}
+    }
+
     pub fn key(&self, _key: u16, _down: bool, _at: [u16; 4]) -> anyhow::Result<()> {
         match *self {}
     }

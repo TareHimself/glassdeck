@@ -25,6 +25,7 @@ pub fn open(background: Deck, looping: bool, web: WebEncoding) -> Result<Source>
     println!("{} ({})", background.manifest().title, background.id());
     match background.manifest().kind.clone() {
         Kind::Widget(_) => bail!("{} is a widget, not a background", background.id()),
+        Kind::Effect(_) => bail!("{} is a key effect, not a background", background.id()),
         Kind::Background(Content::Video { file, .. }) => {
             let entry = background.entry(&file).with_context(|| format!("the background has no {file}"))?;
             Ok(Source::Encoded(Box::new(FileSource::open(Media::BackgroundEntry { background, entry }, looping)?)))

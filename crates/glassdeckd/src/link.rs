@@ -139,6 +139,8 @@ struct Queues {
     selected: Option<String>,
     /// The widget layout, kept like `selected` for a reconnect
     widgets: Option<Vec<WidgetSlot>>,
+    /// None until a theme chooses; then its key effect, or None for no effect. Kept like `selected`.
+    effect: Option<Option<String>>,
     /// What the keyboard holds, by file name, as it said on connecting and as uploads and removals since changed it
     inventory: Option<BTreeMap<String, u64>>,
     /// The selected canvas's latest data from its host half, kept like `latest` for a reconnect.
@@ -347,6 +349,15 @@ impl Uplink {
     }
 
     /// The widgets the keyboard runs, in order; sent now if connected, and again on every reconnect.
+    pub fn select_effect(&self, name: Option<String>) {
+        let mut queues = self.lock();
+        if queues.connected() {
+            queues.control.push_back(Message::SelectEffect { name: name.clone() });
+        }
+        queues.effect = Some(name);
+        self.changed.notify_all();
+    }
+
     pub fn set_widgets(&self, widgets: Vec<WidgetSlot>) {
         let mut queues = self.lock();
         if queues.connected() {
@@ -613,6 +624,9 @@ impl Uplink {
                 if let Some(widgets) = queues.widgets.clone() {
                     queues.control.push_back(Message::SetWidgets { widgets });
                 }
+                if let Some(name) = queues.effect.clone() {
+                    queues.control.push_back(Message::SelectEffect { name });
+                }
             }
             LinkEffect::DropQueued => {
                 queues.link = KeyboardLink::Unreachable;
@@ -636,6 +650,11 @@ impl Uplink {
 }
 
 /// The host's wall clock and offset from UTC, for a keyboard with no clock of its own.
+/// A Link version as the local API reports it.
+pub fn api_link_version(version: glassdeck_proto::LinkVersion) -> glassdeck_api::LinkVersion {
+    glassdeck_api::LinkVersion { major: version.major, minor: version.minor }
+}
+
 pub fn host_time_now() -> Message {
     let now = chrono::Local::now();
     Message::HostTime { unix_ms: u64::try_from(now.timestamp_millis()).unwrap_or(0), utc_offset_s: now.offset().local_minus_utc() }
@@ -744,7 +763,7 @@ pub fn run(uplink: &Arc<Uplink>, to: KeyboardAddress, link_bytes_per_sec: Option
                 }
                 Err(e) => {
                     let why = match e.downcast_ref::<IncompatibleReceiver>() {
-                        Some(receiver) => KeyboardLink::Incompatible { keyboard: receiver.version, host: VERSION },
+                        Some(receiver) => KeyboardLink::Incompatible { keyboard: api_link_version(receiver.version), host: api_link_version(VERSION) },
                         None => KeyboardLink::Unreachable,
                     };
                     if uplink.report_not_connected(why) || !failing_since_connected {

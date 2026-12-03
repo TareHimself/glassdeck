@@ -167,7 +167,7 @@ usb_down() {
 }
 
 run_receiver() {
-    "$BIN/glassdeck-receiver" --panel-rotation "$ROTATION" --keymap "$FLUX_KEYMAP" --scanner-uart "$SCANNER_UART" --key-effect "$BIN/effects/sparkle" --key-effect-linger 0.6 --packages "$ROOT/packages/" --state "$ROOT/state/" "$@" >> "$GLASSDECK/receiver.log" 2>&1
+    "$BIN/glassdeck-receiver" --panel-rotation "$ROTATION" --keymap "$FLUX_KEYMAP" --scanner-uart "$SCANNER_UART" --packages "$ROOT/packages/" --state "$ROOT/state/" "$@" >> "$GLASSDECK/receiver.log" 2>&1
 }
 
 # What the receiver and the kernel last said, before receiver.log is cut or a reboot clears the kernel's.

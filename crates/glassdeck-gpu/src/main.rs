@@ -22,19 +22,12 @@ struct Cli {
     /// Draw the built-in key effect, from the key presses the receiver sends
     #[arg(long, conflicts_with_all = ["canvas", "image"])]
     built_in_effect: bool,
-    /// Draw this scripted key effect, a package folder with keyboard.luau and assets/keyboard/, from the
-    /// key presses the receiver sends
+    /// Draw this scripted key effect (.board) from the key presses the receiver sends
     #[arg(long, conflicts_with_all = ["canvas", "image", "built_in_effect"])]
     effect: Option<std::path::PathBuf>,
-    /// Let a scripted key effect draw each press anywhere on the board, not only around its key
-    #[arg(long, requires = "effect")]
-    whole_board: bool,
     /// The keyboard's physical layout, which places a scripted key effect's script.keys
     #[arg(long, value_enum, default_value_t = KeyLayout::Ansi, requires = "effect")]
     layout: KeyLayout,
-    /// Seconds a scripted key effect's press keeps drawing after its key comes up
-    #[arg(long, default_value_t = 0.3, requires = "effect")]
-    linger: f32,
     /// Draw this many frames with no receiver, then print what they cost
     #[arg(long)]
     bench: Option<u32>,
@@ -133,7 +126,7 @@ mod linux {
     use glassdeck_gpu::gpu::{BufferFormat, DisplayBuffer, Gpu};
     use glassdeck_gpu::image::Picture;
     use glassdeck_gpu::live::{self, Buffers, GpuDriver, LiveCanvas};
-    use glassdeck_gpu::key_effects::{EffectArea, KEEP_ON, KeyEffect, Layer, LayerAction, LayerEvent, PressLook, Presses, layer_step};
+    use glassdeck_gpu::key_effects::{EFFECT_SCALE, KEEP_ON, KeyEffect, Layer, LayerAction, LayerEvent, PressLook, Presses, layer_step};
     use glassdeck_gpu::state::ScriptCrashed;
     use glassdeck_gpu::widgets::murrine_display::MurrineDisplay;
     use glassdeck_gpu::widgets::rect::Rect;
@@ -146,7 +139,6 @@ mod linux {
     /// The most key effect frames a second
     const EFFECT_FRAME: Duration = Duration::from_micros(16_667);
     /// Key effects are drawn at this times the panel's size, and the display scales them up.
-    const EFFECT_SCALE: f32 = 0.5;
     /// One on screen, one waiting for the flip, and one to draw a new press into at once
     const EFFECT_BUFFERS: usize = 3;
     /// Longer than any key effect frame takes to draw
@@ -183,10 +175,7 @@ mod linux {
             Driver::Murrine => GpuDriver::Murrine,
         };
         let effect = match (&cli.effect, cli.built_in_effect) {
-            (Some(folder), _) => {
-                let area = if cli.whole_board { EffectArea::WholeBoard } else { EffectArea::AroundKey };
-                Some(KeyEffect::scripted(folder, area, Duration::from_secs_f32(cli.linger), cli.layout.into(), EFFECT_SCALE)?)
-            }
+            (Some(board), _) => Some(KeyEffect::scripted(board, cli.layout.into(), EFFECT_SCALE)?),
             (None, true) => Some(KeyEffect::BuiltIn),
             (None, false) => None,
         };

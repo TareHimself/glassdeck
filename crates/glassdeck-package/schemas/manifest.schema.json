@@ -19,14 +19,23 @@
     "author": { "description": "Who made it", "type": "string" },
     "description": { "description": "What it does", "type": "string" },
     "license": { "description": "Its licence's name, like MIT. A LICENSE file can have the full text", "type": "string" },
-    "type": { "enum": ["background", "widget"] },
-    "details": { "description": "A widget's sizes, or a background's content", "type": "object" },
+    "type": { "enum": ["background", "widget", "effect"] },
+    "details": { "description": "A widget's sizes, a key effect's area and linger, or a background's content", "type": "object" },
     "preview_at": { "description": "Seconds into a canvas at which its still is drawn; 0 when left out", "type": "number", "minimum": 0 }
   },
-  "if": { "properties": { "type": { "const": "widget" } } },
-  "then": { "required": ["api"], "properties": { "details": { "$ref": "#/$defs/widget" } } },
-  "else": { "properties": { "details": { "$ref": "#/$defs/background" } } },
   "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "widget" } } },
+      "then": { "required": ["api"], "properties": { "details": { "$ref": "#/$defs/widget" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "effect" } } },
+      "then": { "required": ["api"], "properties": { "details": { "$ref": "#/$defs/effect" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "background" } } },
+      "then": { "properties": { "details": { "$ref": "#/$defs/background" } } }
+    },
     {
       "if": { "properties": { "details": { "properties": { "content": { "const": "canvas" } }, "required": ["content"] } } },
       "then": { "required": ["api"] }
@@ -84,6 +93,16 @@
         "max": { "$ref": "#/$defs/size", "description": "Largest size; give min and max together, or neither for a fixed size" }
       },
       "dependentRequired": { "min": ["max"], "max": ["min"] }
+    },
+    "effect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format"],
+      "properties": {
+        "format": { "const": 1 },
+        "area": { "enum": ["key", "board"], "description": "Where it may draw each press: its key and two keys of room on every side, or anywhere on the board; key when left out" },
+        "linger": { "type": "number", "minimum": 0, "maximum": 10, "description": "Seconds a press keeps drawing after its key comes up; 0.3 when left out" }
+      }
     },
     "size": {
       "type": "object",

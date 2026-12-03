@@ -35,6 +35,7 @@ pub(crate) fn check_format(what: &str, found: Option<&Value>, ours: u32) -> Resu
 fn details_format<F: Format>(kind: PackageType, content: Option<&str>) -> Result<u32> {
     Ok(match (kind, content) {
         (PackageType::Widget, _) => 1,
+        (PackageType::Effect, _) => 1,
         (PackageType::Background, Some("canvas")) => F::CANVAS_DETAILS,
         (PackageType::Background, Some("video")) => 1,
         (PackageType::Background, Some("image")) => 1,
@@ -72,6 +73,8 @@ pub enum Kind<C> {
     Background(Content<C>),
     /// Sits in the widget area
     Widget(WidgetSize),
+    /// Draws around each key press, on the key effect layer
+    Effect(EffectDetails),
 }
 
 impl<C> Kind<C> {
@@ -79,6 +82,7 @@ impl<C> Kind<C> {
     pub(crate) fn with_canvas<D>(&self, canvas: impl FnOnce(&C) -> Result<D>) -> Result<Kind<D>> {
         Ok(match self {
             Kind::Widget(size) => Kind::Widget(*size),
+            Kind::Effect(details) => Kind::Effect(*details),
             Kind::Background(content) => Kind::Background(match content {
                 Content::Video { file, format } => Content::Video { file: file.clone(), format: *format },
                 Content::Web { entry, properties } => Content::Web { entry: entry.clone(), properties: properties.clone() },
@@ -92,6 +96,7 @@ impl<C> Kind<C> {
         match self {
             Kind::Background(_) => PackageType::Background,
             Kind::Widget(_) => PackageType::Widget,
+            Kind::Effect(_) => PackageType::Effect,
         }
     }
 }
@@ -101,6 +106,7 @@ impl<C> Kind<C> {
 pub enum PackageType {
     Background,
     Widget,
+    Effect,
 }
 
 impl PackageType {
@@ -108,11 +114,12 @@ impl PackageType {
         match self {
             PackageType::Background => "background",
             PackageType::Widget => "widget",
+            PackageType::Effect => "effect",
         }
     }
 
     fn parse(text: &str) -> Option<Self> {
-        [PackageType::Background, PackageType::Widget].into_iter().find(|t| t.as_str() == text)
+        [PackageType::Background, PackageType::Widget, PackageType::Effect].into_iter().find(|t| t.as_str() == text)
     }
 }
 
@@ -300,6 +307,71 @@ impl Resize {
     }
 }
 
+/// Where a key effect may draw each press.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectArea {
+    /// The key and two keys of room on every side
+    #[default]
+    Key,
+    /// Anywhere: for effects that use other keys, such as waves across the board
+    Board,
+}
+
+/// The longest a press may keep drawing after its key comes up
+const MAX_LINGER_SECONDS: f32 = 10.0;
+const DEFAULT_LINGER_SECONDS: f32 = 0.3;
+
+/// A key effect's details: where it draws each press, and how long a press lasts after its key comes up.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "RawEffectDetails", into = "RawEffectDetails")]
+pub struct EffectDetails {
+    pub area: EffectArea,
+    /// Seconds, from 0 to `MAX_LINGER_SECONDS`
+    pub linger: f32,
+}
+
+impl EffectDetails {
+    /// Refuses a linger out of range.
+    pub fn new(area: EffectArea, linger: f32) -> std::result::Result<Self, String> {
+        Self::try_from(RawEffectDetails { area, linger })
+    }
+}
+
+impl Default for EffectDetails {
+    fn default() -> Self {
+        Self { area: EffectArea::Key, linger: DEFAULT_LINGER_SECONDS }
+    }
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct RawEffectDetails {
+    #[serde(default)]
+    area: EffectArea,
+    #[serde(default = "default_linger")]
+    linger: f32,
+}
+
+fn default_linger() -> f32 {
+    DEFAULT_LINGER_SECONDS
+}
+
+impl TryFrom<RawEffectDetails> for EffectDetails {
+    type Error = String;
+    fn try_from(raw: RawEffectDetails) -> std::result::Result<Self, String> {
+        if !(0.0..=MAX_LINGER_SECONDS).contains(&raw.linger) {
+            return Err(format!("an effect's linger is seconds from 0 to {MAX_LINGER_SECONDS}, not {}", raw.linger));
+        }
+        Ok(Self { area: raw.area, linger: raw.linger })
+    }
+}
+
+impl From<EffectDetails> for RawEffectDetails {
+    fn from(details: EffectDetails) -> Self {
+        Self { area: details.area, linger: details.linger }
+    }
+}
+
 /// A widget's default size and how far it may be resized.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "RawWidgetSize", into = "RawWidgetSize")]
@@ -348,7 +420,14 @@ impl<C> Manifest<C> {
     pub fn widget(&self) -> Option<&WidgetSize> {
         match &self.kind {
             Kind::Widget(size) => Some(size),
-            Kind::Background(_) => None,
+            Kind::Background(_) | Kind::Effect(_) => None,
+        }
+    }
+
+    pub fn effect(&self) -> Option<&EffectDetails> {
+        match &self.kind {
+            Kind::Effect(details) => Some(details),
+            Kind::Background(_) | Kind::Widget(_) => None,
         }
     }
 }

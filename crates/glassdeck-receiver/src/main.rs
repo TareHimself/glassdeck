@@ -62,7 +62,7 @@ use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Rect, Variant};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::usage::KeysByUsage;
 use glassdeck_scanner_proto::key_states::ScannerKeyState;
-use key_effect::KeyEffectChoice;
+use key_effect::KeyEffectSlot;
 use key_presses::{KeyChange, ReportStats};
 use indicator::{Busy, Indicator, UploadProgress};
 use mailbox::{Mailbox, Mailboxes, ShownFrame, Taken, Timing};
@@ -109,15 +109,6 @@ struct Cli {
     /// Shift relabels the keys with their shifted characters
     #[arg(long)]
     scanner_uart: Option<PathBuf>,
-    /// Draw this scripted key effect, a package folder with keyboard.luau, instead of the built-in one
-    #[arg(long)]
-    key_effect: Option<PathBuf>,
-    /// Let the scripted key effect draw each press anywhere on the board, not only around its key
-    #[arg(long, requires = "key_effect")]
-    key_effect_whole_board: bool,
-    /// Seconds the scripted key effect keeps drawing a press after its key comes up
-    #[arg(long, default_value_t = 0.3, requires = "key_effect")]
-    key_effect_linger: f32,
     /// The keyboard's physical layout, which places the key labels
     #[arg(long, value_enum, default_value_t = KeyboardLayout::Ansi)]
     layout: KeyboardLayout,
@@ -176,25 +167,13 @@ fn run() -> Result<()> {
     let compositor = Compositor::open(labels.clone(), cli.panel_rotation)?;
     let changes = Arc::new(Changes::new(compositor.doorbell()));
     let effect_feed = Arc::new(EffectFeed::new(compositor.doorbell()));
+    let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant));
     if let Some(uart) = cli.scanner_uart.clone() {
-        let choice = match &cli.key_effect {
-            Some(folder) => KeyEffectChoice::Scripted {
-                folder: folder.clone(),
-                whole_board: cli.key_effect_whole_board,
-                linger: cli.key_effect_linger,
-                layout: variant,
-            },
-            None => KeyEffectChoice::BuiltIn,
-        };
-        let effects = platform::KeyEffects::start(compositor.effects_registrar(), Arc::clone(&effect_feed), &choice, |e| {
-            eprintln!("error: the key effects stopped: {e:#}");
-        });
-        let effects = effects.inspect_err(|e| eprintln!("error: no key effects: {e:#}")).ok();
         let keys = KeyFollower {
             labels,
             keys: KeysByUsage::new(&keymap),
             layout: Layout::new(variant),
-            effects,
+            effects: Arc::clone(&effects),
             effect_feed: Arc::clone(&effect_feed),
             changes: Arc::clone(&changes),
             shift: None,
@@ -240,7 +219,7 @@ fn run() -> Result<()> {
     let (producers, progress) = (Arc::clone(&mailboxes), Arc::clone(&uploads));
     thread::Builder::new()
         .name("receive".into())
-        .spawn(move || accept_loop(&*listener, &producers, &director, &widgets, &folders, &upstream, &blocked, &progress))?;
+        .spawn(move || accept_loop(&*listener, &producers, &director, &widgets, &folders, &upstream, &blocked, &progress, &effects))?;
     compose_loop(&mailboxes, &changes, &uploads, &effect_feed, &on_screen, compositor)
 }
 
@@ -250,7 +229,7 @@ struct KeyFollower {
     labels: Option<Labels>,
     keys: KeysByUsage,
     layout: Layout,
-    effects: Option<platform::KeyEffects>,
+    effects: Arc<KeyEffectSlot>,
     effect_feed: Arc<EffectFeed>,
     changes: Arc<Changes>,
     shift: Option<bool>,
@@ -281,18 +260,20 @@ impl KeyFollower {
         let changed = key_presses::changes(&self.down, &report.down);
         self.count(&report, changed.len());
         self.down = report.down;
-        let Some(effects) = &self.effects else { return };
-        for KeyChange { key, down } in changed {
-            if down {
-                self.effect_feed.pressed(unix_micros());
+        let (feed, layout, failed) = (&self.effect_feed, &self.layout, &mut self.effects_failed);
+        self.effects.with_running(|effects| {
+            for KeyChange { key, down } in changed {
+                if down {
+                    feed.pressed(unix_micros());
+                }
+                let (Some(rect), Ok(index)) = (layout.keys.get(key), u16::try_from(key)) else { continue };
+                if let Err(e) = effects.key(index, down, panel_pixels(rect))
+                    && !std::mem::replace(failed, true)
+                {
+                    eprintln!("error: telling the key effects about a key: {e:#}");
+                }
             }
-            let (Some(rect), Ok(index)) = (self.layout.keys.get(key), u16::try_from(key)) else { continue };
-            if let Err(e) = effects.key(index, down, panel_pixels(rect))
-                && !std::mem::replace(&mut self.effects_failed, true)
-            {
-                eprintln!("error: telling the key effects about a key: {e:#}");
-            }
-        }
+        });
     }
 }
 
@@ -345,6 +326,7 @@ fn accept_loop(
     upstream: &Upstream,
     blocked: &BlockedPackages,
     uploads: &UploadProgress,
+    effects: &KeyEffectSlot,
 ) {
     if let Err(e) = platform::init_decoder_thread() {
         eprintln!("error: starting the decoder: {e:#}");
@@ -364,7 +346,7 @@ fn accept_loop(
                 let inventory = Message::Inventory { packages: digests.inventory(folders)? };
                 upstream.send(&inventory).context("telling the host what's installed")?;
                 upstream.send(&blocked.message()).context("telling the host what's blocked")?;
-                let served = serve(&*session, mailboxes, director, widgets, &pieces, upstream, folders, blocked, &mut state);
+                let served = serve(&*session, mailboxes, director, widgets, &pieces, upstream, folders, blocked, effects, &mut state);
                 drop(pieces);
                 served
             });
@@ -423,6 +405,7 @@ fn serve(
     upstream: &Upstream,
     folders: &Folders,
     blocked: &BlockedPackages,
+    effects: &KeyEffectSlot,
     state: &mut SessionState,
 ) -> Result<()> {
     let mut playback: Option<Playback> = None;
@@ -464,6 +447,7 @@ fn serve(
                 lock(director).handle(Event::StreamEnded)?;
             }
             Action::SelectBackground(name) => report(lock(director).select(name)),
+            Action::SelectEffect(name) => report(effects.select(name)),
             Action::Blocked(packages) => {
                 if blocked.heard(packages) {
                     report(lock(director).stop_blocked());

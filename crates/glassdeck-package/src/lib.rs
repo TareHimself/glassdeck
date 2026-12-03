@@ -32,7 +32,7 @@ pub use folder::{DeckManifest, Preview, folder_resources, is_blank_script, new_m
 use folder::PREVIEWS;
 pub use murrine::{MURRINE_VERSION, MurrineCode, MurrineFunction};
 pub use manifest::{
-    Content, FrameRate, Kind, Manifest, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
+    Content, EffectArea, EffectDetails, FrameRate, Kind, Manifest, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
     WidgetSize, check, write_details,
 };
 pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, literal_resources, resource_definitions, resource_key};

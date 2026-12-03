@@ -8,7 +8,8 @@ use anyhow::{Context, Result, bail};
 use glassdeck_luau::options::{OptionsScript, Panel};
 use glassdeck_luau_check::{LuauChecker, LuauFile};
 use glassdeck_package::{
-    ArmCode, BRIDGE_SCRIPT, Canvas, CanvasSource, Content, Deck, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, ApiVersion, Pass, Preview, check_api, pack_folder, unpromised,
+    ArmCode, BRIDGE_SCRIPT, Canvas, CanvasSource, Content, Deck, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, ApiVersion, PackageType, Pass, Preview, check_api, pack_folder,
+    unpromised,
 };
 
 use crate::canvas::{CanvasShape, FRAGMENT_ENTRY};
@@ -180,10 +181,14 @@ fn refuse_problems(what: &str, api: Option<ApiVersion>, problems: &[String]) -> 
     Ok(())
 }
 
-/// Fails with every problem `widget_problems` finds, unless the widget is made for an older API.
-pub fn check_widget(luau: &LuauChecker, folder: &Path) -> Result<()> {
-    let CheckedWidget { check: ScriptCheck { problems, .. }, .. } = widget_problems(luau, folder)?;
-    refuse_problems("widget", DeckManifest::read(folder)?.0.api, &problems)
+/// Fails with every problem a widget's or key effect's scripts have, unless it's made for an older API.
+pub fn check_package_scripts(luau: &LuauChecker, folder: &Path) -> Result<()> {
+    let (deck, _) = DeckManifest::read(folder)?;
+    let checked = match deck.kind {
+        PackageType::Effect => effect_problems(luau, folder)?,
+        PackageType::Widget | PackageType::Background => widget_problems(luau, folder)?,
+    };
+    refuse_problems(deck.kind.as_str(), deck.api, &checked.check.problems)
 }
 
 /// What type-checking scripts found, as "name:line:column: message", and the scripts it checked.
@@ -192,14 +197,24 @@ pub struct ScriptCheck {
     pub checked: Vec<&'static str>,
 }
 
-pub struct CheckedWidget {
+/// What checking a widget's or key effect's scripts found, and the types it checked them with.
+pub struct CheckedScripts {
     pub check: ScriptCheck,
     pub types: ScriptTypes,
 }
 
 /// Type-checks a widget's `options.luau` and `host.luau`, unless blank. `keyboard.luau` keeps the widget
 /// API's own rules.
-pub fn widget_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedWidget> {
+pub fn widget_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScripts> {
+    scripted_problems(luau, folder, ScriptTypes::widget)
+}
+
+/// As `widget_problems`, for a key effect, whose `keyboard.luau` is typed as an effect's.
+pub fn effect_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScripts> {
+    scripted_problems(luau, folder, ScriptTypes::effect)
+}
+
+fn scripted_problems(luau: &LuauChecker, folder: &Path, types_of: fn(String, HalfTypes, &Path) -> ScriptTypes) -> Result<CheckedScripts> {
     let options = read_optional(folder, OPTIONS_SCRIPT)?;
     let host = read_optional(folder, HOST_SCRIPT)?;
     let bridge = read_optional(folder, BRIDGE_SCRIPT)?;
@@ -207,7 +222,7 @@ pub fn widget_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedWidge
         Some(options) => OptionsScript::new(options).first_pass()?,
         None => Panel { items: Vec::new() },
     };
-    let types = ScriptTypes::widget(panel.definitions(), HalfTypes::of(bridge.as_deref(), options.as_deref(), host.as_deref()), folder);
+    let types = types_of(panel.definitions(), HalfTypes::of(bridge.as_deref(), options.as_deref(), host.as_deref()), folder);
     let mut check = check_scripts(
         luau,
         &types,
@@ -215,7 +230,7 @@ pub fn widget_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedWidge
         &[(Script::Options, OPTIONS_SCRIPT, options.as_deref()), (Script::Host, HOST_SCRIPT, host.as_deref())],
     )?;
     check.problems.extend(resource_problems(folder));
-    Ok(CheckedWidget { check, types })
+    Ok(CheckedScripts { check, types })
 }
 
 #[cfg(test)]

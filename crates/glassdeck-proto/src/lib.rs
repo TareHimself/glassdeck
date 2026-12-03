@@ -13,11 +13,37 @@ pub use glassdeck_messages::Kind;
 
 pub use session::{Action, SessionError, SessionState, step};
 
-pub const VERSION: u8 = 17;
+/// The Link's version, in every message's header. A new `major` changes what messages mean, so both
+/// sides need the same one. A new `minor` only adds messages: a side with an older one skips the kinds it
+/// doesn't know, and a side sends a newer message only to a side whose minor has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LinkVersion {
+    pub major: u8,
+    pub minor: u8,
+}
+
+impl fmt::Display for LinkVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
+impl LinkVersion {
+    pub fn parse(text: &str) -> Option<Self> {
+        let (major, minor) = text.split_once('.')?;
+        let number = |part: &str| part.parse().ok().filter(|n: &u8| n.to_string() == part);
+        Some(Self { major: number(major)?, minor: number(minor)? })
+    }
+}
+
+pub const VERSION: LinkVersion = LinkVersion { major: 18, minor: 0 };
+/// Major version, kind, minor version, a byte of padding, then the body's length
 pub const HEADER_LEN: usize = 8;
 pub const MAX_BODY_LEN: u32 = 8 * 1024 * 1024;
 /// The built-in canvas's package id: the default background, always on the keyboard and never a file.
 pub const BUILT_IN_BACKGROUND: &str = "background.core.glassdeck.gradient";
+/// The built-in key effect's package id: a ring from each pressed key, always on the keyboard.
+pub const BUILT_IN_EFFECT: &str = "effect.core.glassdeck.ring";
 /// Files at least this big pause the stream while they go to the keyboard, which shows their
 /// progress; smaller ones finish too quickly to be worth changing the screen for.
 pub const LARGE_FILE_BYTES: u64 = 10 * 1024 * 1024;
@@ -46,6 +72,7 @@ const KIND_REMOVE_PACKAGES: u8 = 15;
 const KIND_SCRIPT_MESSAGE: u8 = 16;
 const KIND_HOST_TIME: u8 = 17;
 const KIND_BLOCKED: u8 = 18;
+const KIND_SELECT_EFFECT: u8 = 19;
 const STREAM_START_LEN: usize = 20;
 const FRAME_FIXED_LEN: usize = 20;
 const STREAM_END_LEN: usize = 4;
@@ -200,6 +227,11 @@ pub enum Message {
     SelectBackground {
         name: String,
     },
+    /// Host to keyboard: draw this key effect package, by id, for every key press, or none, and
+    /// remember it across restarts.
+    SelectEffect {
+        name: Option<String>,
+    },
     /// Host to keyboard: the widgets to run, in order, and remember them across restarts. An
     /// instance's number is its place in this list.
     SetWidgets {
@@ -289,7 +321,7 @@ pub(crate) fn decode_script_header(header: &[u8]) -> Result<(ScriptTarget, Kind,
 
 #[derive(Debug)]
 pub enum ProtoError {
-    UnsupportedVersion(u8),
+    UnsupportedVersion(LinkVersion),
     UnknownKind(u8),
     BodyTooLarge(u32),
     BadBodyLength { kind: u8, len: usize },
@@ -307,7 +339,7 @@ pub enum ProtoError {
 impl fmt::Display for ProtoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnsupportedVersion(v) => write!(f, "unsupported protocol version {v} (expected {VERSION})"),
+            Self::UnsupportedVersion(v) => write!(f, "unsupported Link version {v} (expected {}.x)", VERSION.major),
             Self::UnknownKind(k) => write!(f, "unknown message kind {k}"),
             Self::BodyTooLarge(len) => write!(f, "message body of {len} bytes exceeds {MAX_BODY_LEN}"),
             Self::BadBodyLength { kind, len } => write!(f, "message kind {kind} has invalid body length {len}"),
@@ -370,7 +402,7 @@ impl Message {
     /// The message with its header, written straight into one buffer so a frame's payload is copied once.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(HEADER_LEN + self.body_len_hint());
-        out.extend_from_slice(&[VERSION, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend_from_slice(&[VERSION.major, 0, VERSION.minor, 0, 0, 0, 0, 0]);
         out[1] = self.write_body(&mut out);
         let len = u32::try_from(out.len() - HEADER_LEN).expect("a message body fits in 4 GiB");
         out[4..HEADER_LEN].copy_from_slice(&len.to_le_bytes());
@@ -430,6 +462,10 @@ impl Message {
             Self::SelectBackground { name } => {
                 out.extend_from_slice(name.as_bytes());
                 KIND_SELECT_BACKGROUND
+            }
+            Self::SelectEffect { name } => {
+                out.extend_from_slice(name.as_deref().unwrap_or_default().as_bytes());
+                KIND_SELECT_EFFECT
             }
             Self::ModuleData { instance, payload } => {
                 out.extend_from_slice(&instance.to_le_bytes());
@@ -520,17 +556,23 @@ impl Message {
         }
     }
 
-    /// Reads one message. Returns `Ok(None)` on a clean end of stream between messages.
+    /// Reads one message, skipping kinds this side doesn't know from a newer minor version. Returns
+    /// `Ok(None)` on a clean end of stream between messages.
     pub fn read_from(reader: &mut impl Read) -> Result<Option<Self>, ProtoError> {
-        let mut header = [0u8; HEADER_LEN];
-        match reader.read_exact(&mut header) {
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-            other => other?,
+        loop {
+            let mut header = [0u8; HEADER_LEN];
+            match reader.read_exact(&mut header) {
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+                other => other?,
+            }
+            let (kind, minor, len) = parse_header(&header)?;
+            let mut body = vec![0u8; len as usize];
+            reader.read_exact(&mut body)?;
+            match Self::parse_body(kind, body) {
+                Err(ProtoError::UnknownKind(_)) if minor > VERSION.minor => continue,
+                parsed => return parsed.map(Some),
+            }
         }
-        let (kind, len) = parse_header(&header)?;
-        let mut body = vec![0u8; len as usize];
-        reader.read_exact(&mut body)?;
-        Self::parse_body(kind, body).map(Some)
     }
 
     fn parse_body(kind: u8, body: Vec<u8>) -> Result<Self, ProtoError> {
@@ -565,6 +607,10 @@ impl Message {
             KIND_SELECT_BACKGROUND => {
                 let name = String::from_utf8(body).map_err(|_| ProtoError::BackgroundNameNotUtf8)?;
                 Ok(Self::SelectBackground { name })
+            }
+            KIND_SELECT_EFFECT => {
+                let name = String::from_utf8(body).map_err(|_| ProtoError::TextNotUtf8)?;
+                Ok(Self::SelectEffect { name: Some(name).filter(|name| !name.is_empty()) })
             }
             KIND_MODULE_DATA if body.len() >= MODULE_DATA_FIXED_LEN => {
                 let mut body = body;
@@ -724,15 +770,16 @@ fn decode_widgets(body: &[u8]) -> Result<Vec<WidgetSlot>, ProtoError> {
     Ok(widgets)
 }
 
-fn parse_header(header: &[u8; HEADER_LEN]) -> Result<(u8, u32), ProtoError> {
-    if header[0] != VERSION {
-        return Err(ProtoError::UnsupportedVersion(header[0]));
+/// The kind, the sender's minor version and the body's length.
+fn parse_header(header: &[u8; HEADER_LEN]) -> Result<(u8, u8, u32), ProtoError> {
+    if header[0] != VERSION.major {
+        return Err(ProtoError::UnsupportedVersion(LinkVersion { major: header[0], minor: header[2] }));
     }
     let len = u32_at(header, 4);
     if len > MAX_BODY_LEN {
         return Err(ProtoError::BodyTooLarge(len));
     }
-    Ok((header[1], len))
+    Ok((header[1], header[2], len))
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> u32 {
@@ -775,6 +822,8 @@ mod tests {
         round_trip(Message::HostTime { unix_ms: 1_795_852_800_123, utc_offset_s: -8 * 3600 });
         round_trip(Message::HostTime { unix_ms: 0, utc_offset_s: 5 * 3600 + 1800 });
         round_trip(Message::SelectBackground { name: "background.local.converted.late-night".into() });
+        round_trip(Message::SelectEffect { name: Some("effect.local.user.sparkle".into()) });
+        round_trip(Message::SelectEffect { name: None });
         round_trip(Message::SetWidgets {
             widgets: vec![
                 WidgetSlot { package: "widget.local.user.clock".into(), x: 792, y: 16, w: 320, h: 160 },
@@ -823,10 +872,33 @@ mod tests {
     }
 
     #[test]
-    fn refuses_other_versions() {
+    fn refuses_other_major_versions() {
         let mut bytes = Message::StreamEnd { stream_id: 1 }.encode();
         bytes[0] = 1;
-        assert!(matches!(Message::read_from(&mut bytes.as_slice()), Err(ProtoError::UnsupportedVersion(1))));
+        bytes[2] = 4;
+        assert!(matches!(Message::read_from(&mut bytes.as_slice()), Err(ProtoError::UnsupportedVersion(LinkVersion { major: 1, minor: 4 }))));
+    }
+
+    #[test]
+    fn skips_kinds_it_doesnt_know_from_a_newer_minor_only() {
+        let mut newer = Message::StreamEnd { stream_id: 1 }.encode();
+        newer[1] = 200;
+        newer[2] = VERSION.minor + 1;
+        let mut bytes = newer.clone();
+        bytes.extend(Message::StreamEnd { stream_id: 7 }.encode());
+        assert_eq!(Message::read_from(&mut bytes.as_slice()).unwrap(), Some(Message::StreamEnd { stream_id: 7 }));
+        let mut same = newer;
+        same[2] = VERSION.minor;
+        assert!(matches!(Message::read_from(&mut same.as_slice()), Err(ProtoError::UnknownKind(200))));
+    }
+
+    #[test]
+    fn link_versions_read_as_major_dot_minor() {
+        assert_eq!(LinkVersion::parse("18.0"), Some(LinkVersion { major: 18, minor: 0 }));
+        assert_eq!(VERSION.to_string(), "18.0");
+        for bad in ["18", "18.0.1", "18.x", "018.0", ""] {
+            assert_eq!(LinkVersion::parse(bad), None, "{bad}");
+        }
     }
 
     #[test]

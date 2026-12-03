@@ -24,6 +24,10 @@ impl KeyEffects {
         RendererProcess::start(LABEL, &program.to_string_lossy(), &args, registrar, Shows::KeyEffects(feed), None, stopped).map(Self)
     }
 
+    pub fn stop(self) {
+        self.0.stop();
+    }
+
     /// `key` went down or up; `at` is where it is in upright panel pixels.
     pub fn key(&self, key: u16, down: bool, at: [u16; 4]) -> Result<()> {
         self.0.send_key(key, down, at)

@@ -69,6 +69,10 @@ pub enum LibraryError {
     BadImage { reason: String },
     /// A `.deck` to import that isn't a widget package this build reads
     NotAWidget { reason: String },
+    /// A `.deck` to import that isn't a key effect this build reads
+    NotAnEffect { reason: String },
+    /// A key effect setting out of range, such as its linger
+    InvalidEffect { reason: String },
     InvalidVersion { reason: String },
     /// A preview time that isn't a number of seconds from 0 on
     InvalidTime { reason: String },
@@ -312,6 +316,14 @@ pub fn typed_folder(root: &Path, id: &str, package_type: PackageType) -> Result<
 
 pub fn widget_folder(root: &Path, id: &str) -> Result<PathBuf, LibraryError> {
     typed_folder(root, id, PackageType::Widget)
+}
+
+/// The folder of a widget or key effect: the packages whose resources the gallery edits.
+pub fn resources_folder(root: &Path, id: &str) -> Result<PathBuf, LibraryError> {
+    match package_folder(root, id)? {
+        (id, folder) if matches!(id.package_type(), PackageType::Widget | PackageType::Effect) => Ok(folder),
+        (id, _) => Err(LibraryError::NotFound { id: id.to_string() }),
+    }
 }
 
 static EDITING: Mutex<()> = Mutex::new(());

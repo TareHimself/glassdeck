@@ -41,6 +41,7 @@ impl LocalBackground {
         let background = Board::open(path)?;
         let entry = match &background.manifest().kind {
             Kind::Widget(_) => bail!("{} is a widget, not a background", background.id()),
+            Kind::Effect(_) => bail!("{} is a key effect, not a background", background.id()),
             Kind::Background(Content::Video { file, .. }) => background.entry(file).context("the background's video is missing")?,
             Kind::Background(Content::Web { .. }) => bail!("{} is a web page, which only plays streamed from the PC", background.id()),
             Kind::Background(Content::Canvas(_)) => return CanvasBackground::start(path, registrar, mailbox, upstream, stopped).map(Self::Canvas),

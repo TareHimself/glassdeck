@@ -4,7 +4,6 @@
 //! until its effect has finished.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -13,7 +12,7 @@ use anyhow::{Context, Result};
 use fontdue::Font;
 use glassdeck_layout::{KEY_RADIUS, Layout, Variant};
 use glassdeck_luau::PackageResources;
-use glassdeck_package::{Resource, folder_resources};
+use glassdeck_package::{Board, EffectArea};
 use glassdeck_widget::{Area, Color, EffectScript, Paint, PressView, Shape, load_font};
 
 use crate::widgets::rect::Rect;
@@ -191,16 +190,18 @@ fn cut_to_screen(screen: (u32, u32), [left, top, right, bottom]: [f32; 4], key: 
     (area.pixels() > 0).then_some((area, Area { x: key.x - left, y: key.y - top, ..key }))
 }
 
-/// How much room a scripted effect has to draw each press in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EffectArea {
-    /// The key and `AROUND_KEY` key heights on every side, so a wide key's area stays around it
-    AroundKey,
-    WholeBoard,
-}
-
-/// The room around its key a press may draw in, in key heights
+/// The room around its key a press may draw in, in key heights, so a wide key's area stays around it
 const AROUND_KEY: f32 = 2.0;
+
+/// The effect layer's size as a share of the panel's: effects draw in its pixels
+pub const EFFECT_SCALE: f32 = 0.5;
+
+/// Every key of `layout` on a layer drawn at `scale` times the panel's size, for `script.keys`, and
+/// the radius of their corners.
+pub fn board_keys(layout: Variant, scale: f32) -> (Vec<Area>, f32) {
+    let keys = Layout::new(layout).keys.iter().map(|key| Area { x: key.x * scale, y: key.y * scale, w: key.width * scale, h: key.height * scale }).collect();
+    (keys, KEY_RADIUS * scale)
+}
 
 /// The box a scripted effect draws `press` in, on a `screen`-sized layer drawn at `scale` times the
 /// panel's size, with where the key is in it. `None` if none of it is on the screen.
@@ -208,8 +209,8 @@ pub fn drawing_area(area: EffectArea, press: &Press, screen: (u32, u32), scale: 
     let key = key_on_layer(press, scale);
     let margin = key.h * AROUND_KEY;
     let bounds = match area {
-        EffectArea::AroundKey => [key.x - margin, key.y - margin, key.x + key.w + margin, key.y + key.h + margin],
-        EffectArea::WholeBoard => [0.0, 0.0, screen.0 as f32, screen.1 as f32],
+        EffectArea::Key => [key.x - margin, key.y - margin, key.x + key.w + margin, key.y + key.h + margin],
+        EffectArea::Board => [0.0, 0.0, screen.0 as f32, screen.1 as f32],
     };
     cut_to_screen(screen, bounds, key)
 }
@@ -270,19 +271,16 @@ pub enum KeyEffect {
 }
 
 impl KeyEffect {
-    /// A scripted effect from a package's folder: `keyboard.luau`, and its sprites and images in
-    /// `assets/keyboard/`. `layout` places `script.keys` on a layer drawn at `scale` times the panel's
-    /// size.
-    pub fn scripted(folder: &Path, area: EffectArea, linger: Duration, layout: Variant, scale: f32) -> Result<Self> {
-        let script_file = folder.join("keyboard.luau");
-        let source = fs::read_to_string(&script_file).with_context(|| format!("reading {}", script_file.display()))?;
-        let files = folder_resources(folder)?;
-        let root = folder.to_path_buf();
-        let reader = Rc::new(move |resource: &Resource| fs::read(root.join(resource.entry())).with_context(|| format!("reading {resource}")));
-        let keys: Vec<Area> = Layout::new(layout).keys.iter().map(|key| Area { x: key.x * scale, y: key.y * scale, w: key.width * scale, h: key.height * scale }).collect();
-        let script = EffectScript::start(&source, PackageResources { files, reader }, &keys, KEY_RADIUS * scale, None)
-            .with_context(|| format!("starting the key effect in {}", folder.display()))?;
-        Ok(Self::Scripted { script, area, linger, font: load_font(None)? })
+    /// A scripted effect from its `.board`, which says where it draws and how long a press lingers.
+    /// `layout` places `script.keys` on a layer drawn at `scale` times the panel's size.
+    pub fn scripted(board: &Path, layout: Variant, scale: f32) -> Result<Self> {
+        let board = Rc::new(Board::open(board)?);
+        let details = *board.manifest().effect().with_context(|| format!("{} isn't a key effect", board.id()))?;
+        let source = board.keyboard_script()?.with_context(|| format!("{} has no keyboard.luau", board.id()))?;
+        let (keys, radius) = board_keys(layout, scale);
+        let script = EffectScript::start(&source, PackageResources::of(&board), &keys, radius, None)
+            .with_context(|| format!("starting the key effect {}", board.id()))?;
+        Ok(Self::Scripted { script, area: details.area, linger: Duration::from_secs_f32(details.linger), font: load_font(None)? })
     }
 
     pub fn lifetime(&self) -> Lifetime {
@@ -397,7 +395,7 @@ mod tests {
     fn a_scripted_effect_sees_its_key_in_its_box() {
         let since = Instant::now();
         let press = Press { key: 9, at: [100, 200, 100, 100], since, stage: Stage::Released { at: since + Duration::from_millis(300) } };
-        let (area, key) = drawing_area(EffectArea::AroundKey, &press, (960, 540), 0.5).unwrap();
+        let (area, key) = drawing_area(EffectArea::Key, &press, (960, 540), 0.5).unwrap();
         assert_eq!(area, Rect { x: 0, y: 0, w: 200, h: 250 }, "two keys round it, cut at the top left");
         assert_eq!(key, Area { x: 50.0, y: 100.0, w: 50.0, h: 50.0 });
         let view = press_view(&press, area, key, since + Duration::from_millis(500));
@@ -408,7 +406,7 @@ mod tests {
     #[test]
     fn a_wide_keys_area_stays_around_it() {
         let space = Press { key: 80, at: [600, 900, 660, 100], since: Instant::now(), stage: Stage::Held };
-        let (area, key) = drawing_area(EffectArea::AroundKey, &space, (960, 540), 0.5).unwrap();
+        let (area, key) = drawing_area(EffectArea::Key, &space, (960, 540), 0.5).unwrap();
         assert_eq!(area, Rect { x: 200, y: 350, w: 530, h: 190 }, "100 either side, and cut at the bottom");
         assert_eq!(key, Area { x: 100.0, y: 100.0, w: 330.0, h: 50.0 });
     }
@@ -416,15 +414,20 @@ mod tests {
     #[test]
     fn a_whole_board_effect_draws_anywhere_with_the_key_where_it_is() {
         let press = Press { key: 9, at: [100, 200, 100, 100], since: Instant::now(), stage: Stage::Held };
-        let (area, key) = drawing_area(EffectArea::WholeBoard, &press, (960, 540), 0.5).unwrap();
+        let (area, key) = drawing_area(EffectArea::Board, &press, (960, 540), 0.5).unwrap();
         assert_eq!(area, Rect { x: 0, y: 0, w: 960, h: 540 });
         assert_eq!(key, Area { x: 50.0, y: 100.0, w: 50.0, h: 50.0 });
     }
 
     #[test]
     fn the_sample_sparkle_effect_plays_its_sheet_then_finishes() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../device/packages/glassdeck-bootstrap/data/usr/lib/glassdeck/effects/sparkle");
-        let mut effect = KeyEffect::scripted(&folder, EffectArea::AroundKey, Duration::from_millis(600), Variant::Ansi, 0.5).unwrap();
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../effects/sparkle");
+        let scratch = std::env::temp_dir().join(format!("glassdeck-sparkle-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let deck = glassdeck_package::pack_folder(&folder, &scratch.join("sparkle.deck"), None).unwrap();
+        deck.write_board(&scratch.join("sparkle.board"), |_| unreachable!("an effect has no canvas")).unwrap();
+        let mut effect = KeyEffect::scripted(&scratch.join("sparkle.board"), Variant::Ansi, EFFECT_SCALE).unwrap();
+        assert_eq!(effect.lifetime(), Lifetime { at_least: Duration::ZERO, linger: Duration::from_secs_f32(0.6) }, "from its manifest");
         let since = Instant::now();
         let press = Press { key: 30, at: [100, 500, 105, 105], since, stage: Stage::Held };
         let first = effect.draw(&press, since, (960, 540), 0.5).unwrap().unwrap();

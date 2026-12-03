@@ -349,7 +349,7 @@ mod tests {
     #[test]
     fn a_link_that_answers_means_glassdeck() {
         assert_eq!(software(None, None, Some(KeyboardLink::Connected)), Software::Glassdeck);
-        assert_eq!(software(STOCK, Some(false), Some(KeyboardLink::Incompatible { keyboard: 13, host: 14 })), Software::Glassdeck);
+        assert_eq!(software(STOCK, Some(false), Some(KeyboardLink::Incompatible { keyboard: glassdeck_api::LinkVersion { major: 17, minor: 0 }, host: glassdeck_api::LinkVersion { major: 18, minor: 0 } })), Software::Glassdeck);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::format::{BoardFormat, Format};
 use crate::{API, ApiVersion, MURRINE_VERSION};
+use glassdeck_proto::LinkVersion;
 
 /// A package's [`Build`], installed beside the receiver. `device/build-ipk.py` writes it.
 pub const BUILD_FILE: &str = "build.json";
@@ -53,7 +54,8 @@ impl fmt::Display for BuildId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Versions {
-    pub link: u8,
+    #[serde(with = "link_version")]
+    pub link: LinkVersion,
     /// A `.board`'s `format`
     pub board: u32,
     /// The `format` of a canvas's `details` in a `.board`
@@ -78,7 +80,7 @@ impl Versions {
         let change = |what: &str, from: String, to: String, update: &str| (from != to).then(|| format!("{what} {from} to {to}: {update}"));
         let applied = "glassdeckd, the app and what's applied";
         [
-            change("Link", self.link.to_string(), to.link.to_string(), "glassdeckd and the app"),
+            (self.link.major != to.link.major).then(|| format!("Link {} to {}: glassdeckd and the app", self.link, to.link)),
             change(".board format", self.board.to_string(), to.board.to_string(), applied),
             change("canvas format", self.canvas.to_string(), to.canvas.to_string(), applied),
             change("Murrine code", self.murrine.to_string(), to.murrine.to_string(), applied),
@@ -87,6 +89,31 @@ impl Versions {
         .into_iter()
         .flatten()
         .collect()
+    }
+}
+
+/// The Link's version as `"major.minor"`. Builds from before Link 18.0 wrote only a number, which is
+/// read as its major version so a keyboard running one can still be updated.
+mod link_version {
+    use glassdeck_proto::LinkVersion;
+    use serde::{Deserialize, Deserializer, Serializer, de};
+
+    pub fn serialize<S: Serializer>(version: &LinkVersion, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(version)
+    }
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Written {
+        Text(String),
+        Major(u8),
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<LinkVersion, D::Error> {
+        match Written::deserialize(deserializer)? {
+            Written::Text(text) => LinkVersion::parse(&text).ok_or_else(|| de::Error::custom(format!("a Link version is major.minor, not {text:?}"))),
+            Written::Major(major) => Ok(LinkVersion { major, minor: 0 }),
+        }
     }
 }
 
@@ -149,9 +176,22 @@ mod tests {
     fn each_changed_version_says_what_to_update() {
         let now = Versions::CURRENT;
         assert!(now.changes(&now).is_empty());
-        let next = Versions { link: now.link + 1, board: now.board + 1, canvas: now.canvas + 1, murrine: now.murrine + 1, api: ApiVersion::parse("99.0.0").unwrap() };
+        let link = LinkVersion { major: now.link.major + 1, minor: 0 };
+        let next = Versions { link, board: now.board + 1, canvas: now.canvas + 1, murrine: now.murrine + 1, api: ApiVersion::parse("99.0.0").unwrap() };
         let changes = now.changes(&next);
         assert_eq!(changes.len(), 5);
         assert!(changes[4].contains("99.0.0: glassdeckd, the app and the library"), "{changes:?}");
+        let added = Versions { link: LinkVersion { minor: now.link.minor + 1, ..now.link }, ..now };
+        assert!(now.changes(&added).is_empty(), "a new minor only adds messages");
+    }
+
+    #[test]
+    fn a_link_version_is_written_major_dot_minor_and_read_from_older_builds_too() {
+        let written = serde_json::to_value(Versions::CURRENT).unwrap();
+        assert_eq!(written["link"], serde_json::json!(glassdeck_proto::VERSION.to_string()));
+        let mut older = written;
+        older["link"] = serde_json::json!(17);
+        let read: Versions = serde_json::from_value(older).unwrap();
+        assert_eq!(read.link, LinkVersion { major: 17, minor: 0 });
     }
 }
