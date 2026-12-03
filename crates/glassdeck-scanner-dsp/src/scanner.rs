@@ -820,7 +820,10 @@ impl Runtime {
         self.effective_layer_bitfield = self.base_layers() | self.toggled_layer_bitfield;
     }
 
-    /// One scan pass over all 160 readings: key states, layers, macros and the HID report.
+    /// One scan pass over all 160 readings: key states, layers, macros and the HID report. On the
+    /// key scanner this and `finish_scan` run from RAM, where flash cache misses can't slow them.
+    #[inline(never)]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ram_func"))]
     pub fn process_scan(&mut self, raw_adc: &[u16; SENSORS]) -> HidReport {
         self.raw_adc = *raw_adc;
         let mut out = HidReport::default();
@@ -1199,6 +1202,8 @@ impl Runtime {
 
     /// Finishes an attached scan after the key decisions. Returns true only when `rest_ref_adc` is
     /// ready to save for this layout and feel. Does no flash I/O.
+    #[inline(never)]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ram_func"))]
     pub fn finish_scan(&mut self, now_ms: u32) -> bool {
         if !self.lifecycle.calibrated || !self.keyframe_attached {
             return false;
