@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router";
-import { commands, type Draws, type EffectSource, type LibraryError, type SourceFile } from "../bindings";
+import { commands, type Draws, type EffectCheck, type EffectSource, type LibraryError, type Program, type SourceFile } from "../bindings";
 import { Button } from "../components/Button";
 import { EffectStrip } from "../components/EffectStrip";
 import { IncompatibleNote } from "../components/Incompatible";
@@ -21,8 +21,13 @@ import styles from "./EffectEditor.module.css";
 
 const LIBRARY = { to: "/effects", label: "Effects" };
 const SCRIPT_ORDER = ["keyboard.luau", "options.luau", "host.luau", "bridge.luau"];
+const SHADER_ORDER = ["effect.slang", ...SCRIPT_ORDER];
 const RESOURCES_TAB = "Resources";
-const TIPS = { "keyboard.luau": "Draws each press" };
+const TIPS: Record<Program, Record<string, string>> = { script: { "keyboard.luau": "Draws each press" }, shader: { "effect.slang": "Draws each press" } };
+
+function orderOf(program: Program): string[] {
+  return program === "shader" ? SHADER_ORDER : SCRIPT_ORDER;
+}
 const EDIT_SETTLE_MS = 400;
 const MAX_LINGER = 10;
 const DRAWS: { value: Draws; name: string }[] = [
@@ -32,26 +37,34 @@ const DRAWS: { value: Draws; name: string }[] = [
 
 type Files = Record<string, string>;
 type Loaded = { state: "loading" } | { state: "ready"; source: EffectSource } | { state: "failed"; error: LibraryError };
-type Check = { state: "checking" } | { state: "done"; problems: string[]; files: number } | { state: "unavailable"; reason: string };
+type Check = { state: "checking" } | { state: "done"; result: EffectCheck } | { state: "unavailable"; reason: string };
 type Saved = { files: Files; title: string; version: string; draws: Draws; linger: number };
 
 function filesOf(list: SourceFile[]): Files {
   return Object.fromEntries(list.map((f) => [f.name, f.text]));
 }
 
-function listOf(files: Files): SourceFile[] {
-  return SCRIPT_ORDER.filter((name) => name in files).map((name) => ({ name, text: files[name] ?? "" }));
+function listOf(files: Files, order: string[]): SourceFile[] {
+  return order.filter((name) => name in files).map((name) => ({ name, text: files[name] ?? "" }));
 }
 
-function checkLine(check: Check): string {
+/** What the check says: a shader effect's as a canvas's, Slang first. */
+function statusOf(check: Check, program: Program): { tone: StatusTone; line: string; details: string[] } {
   switch (check.state) {
     case "checking":
-      return "luau-check: checking…";
+      return { tone: undefined, line: program === "shader" ? "Checking…" : "luau-check: checking…", details: [] };
     case "unavailable":
-      return `luau-check didn't run: ${check.reason}`;
-    case "done":
-      if (check.problems.length > 0) return `luau-check: ${check.problems.length} ${check.problems.length === 1 ? "problem" : "problems"}`;
-      return `luau-check: no problems in ${check.files} ${check.files === 1 ? "file" : "files"}`;
+      return { tone: "problem", line: `The checks didn't run: ${check.reason}`, details: [] };
+    case "done": {
+      const { shader_error, problems, checked } = check.result;
+      if (shader_error) return { tone: "problem", line: "Slang didn't compile", details: [shader_error] };
+      const count = `${problems.length} ${problems.length === 1 ? "problem" : "problems"}`;
+      if (program === "shader") {
+        return problems.length > 0 ? { tone: "problem", line: `Slang compiled, luau-check: ${count}`, details: problems } : { tone: "ok", line: "Slang compiled, luau-check: no problems", details: [] };
+      }
+      if (problems.length > 0) return { tone: "problem", line: `luau-check: ${count}`, details: problems };
+      return { tone: "ok", line: `luau-check: no problems in ${checked} ${checked === 1 ? "file" : "files"}`, details: [] };
+    }
   }
 }
 
@@ -86,6 +99,8 @@ export function EffectEditor() {
   const [check, setCheck] = useState<Check>({ state: "checking" });
   const [pressed, setPressed] = useState<LayerKey | null>(null);
   const ready = loaded.state === "ready";
+  const program: Program = loaded.state === "ready" ? loaded.source.effect.program : "script";
+  const order = orderOf(program);
   const messageTypes = useMessageTypes(id, files, ready);
   const [resourcesVersion, setResourcesVersion] = useState(0);
   const definitions = useMemo(
@@ -102,7 +117,7 @@ export function EffectEditor() {
   const runCheck = async () => {
     setCheck({ state: "checking" });
     const result = await commands.checkEffect(id);
-    if (result.status === "ok") setCheck({ state: "done", problems: result.data.problems, files: result.data.checked });
+    if (result.status === "ok") setCheck({ state: "done", result: result.data });
     else setCheck({ state: "unavailable", reason: describeLibraryError(result.error) });
   };
 
@@ -118,6 +133,7 @@ export function EffectEditor() {
       setVersion(source.effect.version);
       setDraws(source.effect.draws);
       setLingerText(String(source.effect.linger ?? 0));
+      setTab(orderOf(source.effect.program)[0] ?? "keyboard.luau");
       void runCheck();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -126,7 +142,7 @@ export function EffectEditor() {
   const editKey = JSON.stringify([files, draws, linger]);
   const settledKey = useSettled(editKey, EDIT_SETTLE_MS);
   const previewKey = ready ? settledKey : null;
-  const edit = { source: { title: saved.title, version: saved.version, files: listOf(files) }, draws, linger: linger ?? saved.linger };
+  const edit = { source: { title: saved.title, version: saved.version, files: listOf(files, order) }, draws, linger: linger ?? saved.linger };
   const preview = useEffectPreview(ready ? { kind: "edited", id, edit } : null, previewKey ?? "", (text) => runLog.add("keyboard", "print", text));
   const runStatus: RunStatus = preview.run.state === "failed" ? { state: "failed", error: preview.run.error } : RUNNING;
 
@@ -152,7 +168,7 @@ export function EffectEditor() {
     }
     const formatted = await formatScripts(files);
     setFiles(formatted);
-    const result = await commands.saveEffect(id, { source: { title, version, files: listOf(formatted) }, draws, linger });
+    const result = await commands.saveEffect(id, { source: { title, version, files: listOf(formatted, order) }, draws, linger });
     if (result.status === "error") {
       setProblem(result.error);
       return false;
@@ -189,7 +205,6 @@ export function EffectEditor() {
     );
 
   const { effect } = loaded.source;
-  const tone: StatusTone = check.state === "done" ? (check.problems.length > 0 ? "problem" : "ok") : check.state === "unavailable" ? "problem" : undefined;
 
   return (
     <div className={editor.page}>
@@ -215,22 +230,26 @@ export function EffectEditor() {
       <div className={editor.columns}>
         <SourcePanel
           className={editor.source}
-          tabs={SCRIPT_ORDER}
-          tips={TIPS}
+          tabs={order}
+          tips={TIPS[program]}
           tab={tab}
           onTab={setTab}
           files={files}
           onEdit={(name, text) => setFiles((f) => ({ ...f, [name]: text }))}
-          status={{ tone, line: checkLine(check), details: check.state === "done" ? check.problems : [] }}
+          status={statusOf(check, program)}
           log={log.lines}
           onClearLog={log.clear}
           language={{ packageId: id, definitions }}
           problems={messageProblems}
           runError={markedError(runStatus)}
-          extra={{
-            name: RESOURCES_TAB,
-            content: <ResourceGallery id={id} files={files} shown={tab === RESOURCES_TAB} onScripts={setFiles} onChanged={() => setResourcesVersion((v) => v + 1)} />,
-          }}
+          extra={
+            program === "script"
+              ? {
+                  name: RESOURCES_TAB,
+                  content: <ResourceGallery id={id} files={files} shown={tab === RESOURCES_TAB} onScripts={setFiles} onChanged={() => setResourcesVersion((v) => v + 1)} />,
+                }
+              : undefined
+          }
         />
 
         <aside className={editor.aside}>

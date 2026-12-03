@@ -16,6 +16,7 @@ export function serverFor(file: string): LspServer | null {
     case "bridge.luau":
       return "luau_bridge";
     case "canvas.slang":
+    case "effect.slang":
       return "slang";
     default:
       return null;

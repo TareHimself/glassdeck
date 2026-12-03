@@ -28,7 +28,7 @@ use specta::Type;
 use tauri::AppHandle;
 use tauri_specta::Event as _;
 
-use crate::effects::{EffectEdit, NewEffect, create_effect, write_effect};
+use crate::effects::{EffectEdit, NewEffect, Program, create_effect, write_effect};
 use crate::library::LibraryError;
 use crate::preview::{PreviewRun, copy_folder};
 use crate::script_errors::{ScriptError, located};
@@ -46,8 +46,8 @@ const STILL_AGE: Duration = Duration::from_millis(200);
 pub enum PreviewedEffect {
     /// The ring
     BuiltIn,
-    /// What a new effect starts as
-    Starting,
+    /// What a new effect of this kind starts as
+    Starting { program: Program },
     Saved { id: String },
     /// The editor's unsaved scripts and settings, over the effect's folder
     Edited { id: String, edit: EffectEdit },
@@ -56,7 +56,7 @@ pub enum PreviewedEffect {
 /// A previewed effect, its folder found in the library.
 pub enum EffectSource {
     BuiltIn,
-    Starting,
+    Starting(Program),
     Folder { folder: PathBuf, edit: Option<EffectEdit> },
 }
 
@@ -170,9 +170,9 @@ impl Canvas {
 /// What draws the previewed presses.
 enum PreviewEffect {
     /// The ring, or a script: shapes, as the keyboard's painter draws them
-    Shapes { effect: KeyEffect, screen: Screen },
+    Shapes { effect: Box<KeyEffect>, screen: Screen },
     /// A shader, drawn once for each press
-    Shader(ShaderPreview),
+    Shader(Box<ShaderPreview>),
 }
 
 struct ShaderPreview {
@@ -251,8 +251,8 @@ impl Boards {
         }
         let (folder, edit) = match source {
             EffectSource::BuiltIn => return Ok(None),
-            EffectSource::Starting => {
-                let made = create_effect(&slot.join("new"), NewEffect { title: "New effect".into(), id: "local.user.new".into() }).map_err(|e| anyhow!("{e:?}"))?;
+            EffectSource::Starting(program) => {
+                let made = create_effect(&slot.join("new"), NewEffect { title: "New effect".into(), id: "local.user.new".into(), program }).map_err(|e| anyhow!("{e:?}"))?;
                 (slot.join("new").join(made.id), None)
             }
             EffectSource::Folder { folder, edit } => (folder, edit),
@@ -279,11 +279,11 @@ impl Boards {
 
 /// Starts the effect on `board`, or the ring without one.
 fn open(board: Option<&Path>, canvas: &Canvas, print: Option<Print>) -> Result<PreviewEffect> {
-    let Some(board) = board else { return Ok(PreviewEffect::Shapes { effect: KeyEffect::BuiltIn, screen: Screen::new(layer_size()) }) };
+    let Some(board) = board else { return Ok(PreviewEffect::Shapes { effect: Box::new(KeyEffect::BuiltIn), screen: Screen::new(layer_size()) }) };
     let package = Board::open(board)?;
     if package.manifest().effect().map(|details| details.program) != Some(EffectProgram::Shader) {
         drop(package);
-        return Ok(PreviewEffect::Shapes { effect: KeyEffect::scripted(board, LAYOUT, EFFECT_SCALE, print)?, screen: Screen::new(layer_size()) });
+        return Ok(PreviewEffect::Shapes { effect: Box::new(KeyEffect::scripted(board, LAYOUT, EFFECT_SCALE, print)?), screen: Screen::new(layer_size()) });
     }
     let files = EffectShaderFiles::read(&package)?;
     let program = GlEffect::new(&canvas.offscreen.gl, &files.fragment)?;
@@ -295,7 +295,7 @@ fn open(board: Option<&Path>, canvas: &Canvas, print: Option<Print>) -> Result<P
         }
     };
     let clock = Clock { seconds: 0.0, delta: 0.0, index: 0 };
-    Ok(PreviewEffect::Shader(ShaderPreview { program, area: files.details.area, linger: files.details.linger, state, started: Instant::now(), clock }))
+    Ok(PreviewEffect::Shader(Box::new(ShaderPreview { program, area: files.details.area, linger: files.details.linger, state, started: Instant::now(), clock })))
 }
 
 /// Key `key` of the layout, in panel pixels.
@@ -497,7 +497,13 @@ mod tests {
 
     #[test]
     fn a_new_effects_starting_script_draws_its_outlines_in_a_still() {
-        assert!(still_of("starting", EffectSource::Starting).is_some(), "the outlines are showing at 0.2 s");
+        assert!(still_of("starting", EffectSource::Starting(Program::Script)).is_some(), "the outlines are showing at 0.2 s");
+    }
+
+    /// The ring a new shader effect starts as compiles, and draws.
+    #[test]
+    fn a_new_shader_effects_ring_draws_in_a_still() {
+        assert!(still_of("starting-shader", EffectSource::Starting(Program::Shader)).is_some(), "the ring is showing at 0.2 s");
     }
 
     /// Compiled by Slang and drawn by GL, as the app's preview does.
@@ -508,7 +514,7 @@ mod tests {
         let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().unwrap();
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         reader.next_frame(&mut pixels).unwrap();
-        let teal = pixels.chunks_exact(4).filter(|p| p[3] > 64 && p[2] > p[0] && p[1] > p[0]).count();
+        let teal = pixels.as_chunks::<4>().0.iter().filter(|[r, g, b, a]| *a > 64 && b > r && g > r).count();
         assert!(teal > 50, "the rings are teal and showing at 0.2 s: {teal} pixels");
     }
 

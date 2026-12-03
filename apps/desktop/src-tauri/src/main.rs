@@ -387,21 +387,27 @@ async fn save_effect(id: String, edit: effects::EffectEdit) -> Result<effects::E
     in_library(move |root| effects::save_effect(root, &id, edit)).await
 }
 
-/// Type-checks the effect's `options.luau` and `host.luau` as saved, and gives its language servers the
-/// effect's types.
+/// Checks the effect as saved: a shader effect's shader compiles, and the scripts type-check. Gives its
+/// language servers the effect's types.
 #[tauri::command]
 #[specta::specta]
-async fn check_effect(known: State<'_, lsp::PackageTypes>, id: String) -> Result<WidgetCheck, LibraryError> {
-    let (id, checked) = in_library(move |root| {
-        let folder = effects::effect_folder(root, &id)?;
-        let unavailable = |reason: String| LibraryError::CheckerUnavailable { reason };
-        let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?).map_err(|e| unavailable(format!("{e:#}")))?;
-        let checked = glassdeck_slang::pack::effect_problems(&luau, &folder).map_err(|e| unavailable(format!("{e:#}")))?;
-        Ok((library::package_folder(root, &id)?.0, checked))
+async fn check_effect(known: State<'_, lsp::PackageTypes>, id: String) -> Result<effects::EffectCheck, LibraryError> {
+    let (id, check, types) = in_library(move |root| {
+        let (check, types) = effects::check_effect(root, &id, &native_libraries()?)?;
+        Ok((library::package_folder(root, &id)?.0, check, types))
     })
     .await?;
-    known.set(id, checked.types);
-    Ok(WidgetCheck { problems: checked.check.problems, checked: checked.check.checked.len() as u32 })
+    if let Some(types) = types {
+        known.set(id, types);
+    }
+    Ok(check)
+}
+
+/// A shader effect copied from the built-in ring.
+#[tauri::command]
+#[specta::specta]
+async fn copy_ring() -> Result<effects::EffectSummary, LibraryError> {
+    in_library(effects::copy_ring).await
 }
 
 #[tauri::command]
@@ -926,7 +932,7 @@ fn stop_preview(preview: State<'_, Preview>) {
 async fn effect_source(effect: PreviewedEffect) -> Result<EffectSource, LibraryError> {
     let (id, edit) = match effect {
         PreviewedEffect::BuiltIn => return Ok(EffectSource::BuiltIn),
-        PreviewedEffect::Starting => return Ok(EffectSource::Starting),
+        PreviewedEffect::Starting { program } => return Ok(EffectSource::Starting(program)),
         PreviewedEffect::Saved { id } => (id, None),
         PreviewedEffect::Edited { id, edit } => (id, Some(edit)),
     };
@@ -1098,6 +1104,7 @@ fn bindings() -> Builder<tauri::Wry> {
             read_effect,
             save_effect,
             check_effect,
+            copy_ring,
             import_effect,
             preview_effect,
             press_effect_key,

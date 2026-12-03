@@ -85,10 +85,12 @@ export const commands = {
 	readEffect: (id: string, options?: InvokeOptions) => typedError<EffectSource, LibraryError>(__TAURI_INVOKE("read_effect", { id }, options)),
 	saveEffect: (id: string, edit: EffectEdit, options?: InvokeOptions) => typedError<EffectSummary, LibraryError>(__TAURI_INVOKE("save_effect", { id, edit }, options)),
 	/**
-	 *  Type-checks the effect's `options.luau` and `host.luau` as saved, and gives its language servers the
-	 *  effect's types.
+	 *  Checks the effect as saved: a shader effect's shader compiles, and the scripts type-check. Gives its
+	 *  language servers the effect's types.
 	 */
-	checkEffect: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_effect", { id }, options)),
+	checkEffect: (id: string, options?: InvokeOptions) => typedError<EffectCheck, LibraryError>(__TAURI_INVOKE("check_effect", { id }, options)),
+	/**  A shader effect copied from the built-in ring. */
+	copyRing: (options?: InvokeOptions) => typedError<EffectSummary, LibraryError>(__TAURI_INVOKE("copy_ring", undefined, options)),
 	importEffect: (options?: InvokeOptions) => typedError<EffectSummary | null, LibraryError>(__TAURI_INVOKE("import_effect", undefined, options)),
 	/**  Starts drawing a key effect as presses arrive; frames arrive as `EffectPreviewUpdate`s. */
 	previewEffect: (run: PreviewRun, effect: PreviewedEffect, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("preview_effect", { run, effect }, options)),
@@ -351,6 +353,13 @@ export type Draws =
 /**  The key and two keys of room on every side */
 "around_key" | "whole_board";
 
+/**  What checking an effect found: a shader effect's shader error, if it doesn't compile, and its scripts' problems. */
+export type EffectCheck = {
+	shader_error: string | null,
+	problems: string[],
+	checked: number,
+};
+
 /**  What the effect editor saves: its scripts, title and version, and where and how long it draws. */
 export type EffectEdit = {
 	source: SourceEdit,
@@ -395,6 +404,7 @@ export type EffectSummary = {
 	id: string,
 	title: string,
 	version: string,
+	program: Program,
 	draws: Draws,
 	/**  Seconds a press keeps drawing after its key comes up */
 	linger: number | null,
@@ -661,6 +671,7 @@ export type NewContent = { kind: "canvas" } |
 export type NewEffect = {
 	title: string,
 	id: string,
+	program: Program,
 };
 
 export type NewWidget = {
@@ -772,10 +783,13 @@ export type PreviewUpdate = {
 export type PreviewedEffect = 
 /**  The ring */
 { kind: "built_in" } | 
-/**  What a new effect starts as */
-{ kind: "starting" } | { kind: "saved"; id: string } | 
+/**  What a new effect of this kind starts as */
+{ kind: "starting"; program: Program } | { kind: "saved"; id: string } | 
 /**  The editor's unsaved scripts and settings, over the effect's folder */
 { kind: "edited"; id: string; edit: EffectEdit };
+
+/**  What draws an effect's presses, as the app shows it. */
+export type Program = "script" | "shader";
 
 /**  What the window shows about quitting. */
 export type QuitState = 

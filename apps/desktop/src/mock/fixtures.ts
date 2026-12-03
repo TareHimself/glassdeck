@@ -7,9 +7,19 @@ export const WIDGETS: WidgetSummary[] = [
 ];
 
 export const EFFECTS: EffectSummary[] = [
-  { id: "effect.local.user.sparkle", title: "Sparkle", version: "1.0.0", draws: "around_key", linger: 0.6, has_options: false, runs_on_host: false, older_api: null },
-  { id: "effect.local.user.glow", title: "Glow", version: "1.0.0", draws: "whole_board", linger: 0.3, has_options: false, runs_on_host: false, older_api: null },
+  { id: "effect.local.user.sparkle", title: "Sparkle", version: "1.0.0", program: "script", draws: "around_key", linger: 0.6, has_options: false, runs_on_host: false, older_api: null },
+  { id: "effect.local.user.glow", title: "Glow", version: "1.0.0", program: "script", draws: "whole_board", linger: 0.3, has_options: false, runs_on_host: false, older_api: null },
+  { id: "effect.local.user.ripple", title: "Ripple", version: "1.0.0", program: "shader", draws: "around_key", linger: 0.6, has_options: false, runs_on_host: false, older_api: null },
 ];
+
+export const RIPPLE_SHADER = `import glassdeck;
+
+[Effect]
+half4 ripple(Press press, float2 local) {
+    half ring = half(saturate(3.0 - abs(length(local) - press.age * 120.0)));
+    return half4(0.2h, 0.8h, 0.8h, 1.0h) * ring;
+}
+`;
 
 export const SPARKLE_KEYBOARD = `local burst = sprite.new(script.resource("sparkle.png"), { cell = { w = 96, h = 96 }, cells = 16 })
 local FRAMES_PER_SECOND = 30

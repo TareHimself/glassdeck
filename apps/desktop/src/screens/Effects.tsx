@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { commands, type EffectSummary, type LibraryError } from "../bindings";
+import { commands, type EffectSummary, type LibraryError, type Program } from "../bindings";
 import { Button } from "../components/Button";
 import { EffectStrip } from "../components/EffectStrip";
 import { IncompatibleSign } from "../components/Incompatible";
@@ -8,6 +8,7 @@ import { LibraryCard, type CardActions, type CardUse } from "../components/Libra
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SearchRow } from "../components/SearchRow";
+import { Segments } from "../components/Segments";
 import { Tag } from "../components/Tag";
 import { setDraft, useSeededDraft } from "../draft";
 import { choiceId, choiceTitle, RING, STILL_LABEL, useEffectPreview, useEffects, useEffectStill, useStripKeys, previewedOf, type EffectChoice, type LayerKey } from "../effects";
@@ -64,17 +65,42 @@ function EffectCard({ choice, keys, inUse, use }: { choice: EffectChoice; keys: 
       inUse={inUse}
       use={use}
       preview={(live) => (live ? <LiveStrip id={id} keys={keys} className={styles.preview} /> : <StillStrip id={id} keys={keys} className={styles.preview} />)}
-      tags={choice.kind === "built_in" ? <Tag>Built in</Tag> : <><Tag tone="script">Script</Tag><IncompatibleSign pkg={choice.effect} /></>}
+      tags={
+        choice.kind === "built_in" ? (
+          <Tag>Built in</Tag>
+        ) : (
+          <>
+            <Tag tone={choice.effect.program}>{PROGRAM_NAMES[choice.effect.program]}</Tag>
+            <IncompatibleSign pkg={choice.effect} />
+          </>
+        )
+      }
     />
   );
 }
 
-/** The search row and what it lets through. */
+const PROGRAM_NAMES: Record<Program, string> = { script: "Script", shader: "Shader" };
+
+type Filter = "all" | Program;
+
+const FILTERS: { value: Filter; name: string }[] = [
+  { value: "all", name: "All" },
+  { value: "script", name: PROGRAM_NAMES.script },
+  { value: "shader", name: PROGRAM_NAMES.shader },
+];
+
+/** The search row and filter, and what they let through. The ring only shows under All. */
 function useShown(effects: EffectSummary[], withRing: boolean) {
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
   const choices: EffectChoice[] = [...(withRing ? [RING] : []), ...effects.map((effect) => ({ kind: "script", effect }) as const)];
-  const shown = choices.filter((choice) => matchesQuery(query, choiceTitle(choice)));
-  const search = <SearchRow label="Search effects" query={query} onQuery={setQuery} />;
+  const fits = (choice: EffectChoice) => filter === "all" || (choice.kind === "script" && choice.effect.program === filter);
+  const shown = choices.filter((choice) => fits(choice) && matchesQuery(query, choiceTitle(choice)));
+  const search = (
+    <SearchRow label="Search effects" query={query} onQuery={setQuery}>
+      <Segments compact label="Filter effects" options={FILTERS} value={filter} onChange={setFilter} />
+    </SearchRow>
+  );
   const noMatch = query.trim() !== "" && shown.length === 0 && <div className={styles.noMatch}>No effects match “{query}”.</div>;
   return { shown, search, noMatch };
 }
@@ -159,7 +185,7 @@ export function Effects() {
               choice={choice}
               keys={keys}
               inUse={active === id ? "Active" : null}
-              use={choice.kind === "built_in" ? { kind: "show" } : { kind: "edit", href: `/effects/${id}`, actions }}
+              use={choice.kind === "built_in" ? { kind: "copy", onCopy: () => void run(commands.copyRing()) } : { kind: "edit", href: `/effects/${id}`, actions }}
             />
           );
         })}

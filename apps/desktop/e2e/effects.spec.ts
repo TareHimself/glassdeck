@@ -1,16 +1,47 @@
 import { expect, test } from "@playwright/test";
 
-test("the effect library shows the ring, built in, and each script, the active one marked", async ({ page }) => {
+test("the effect library shows the ring, built in, and each effect as a script or a shader, the active one marked", async ({ page }) => {
   await page.goto("/effects");
   await expect(page.getByRole("heading", { name: "Effects" })).toBeVisible();
   const ring = page.getByText("Ring", { exact: true }).locator("xpath=ancestor::*[contains(@class, 'card')][1]");
   await expect(ring.getByText("Built in")).toBeVisible();
-  await expect(page.getByRole("button", { name: "More actions for Ring" })).toHaveCount(0);
   const sparkle = page.getByRole("link", { name: /Sparkle/ });
   await expect(sparkle.getByText("Script")).toBeVisible();
   await expect(sparkle.getByText("Active")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Ripple/ }).getByText("Shader")).toBeVisible();
   await page.getByRole("button", { name: "More actions for Sparkle" }).click();
   await expect(page.getByRole("menuitem", { name: "Delete (active)" })).toBeDisabled();
+});
+
+test("the filter shows only scripts or only shaders, and the ring only under All", async ({ page }) => {
+  await page.goto("/effects");
+  const filter = page.getByRole("radiogroup", { name: "Filter effects" });
+  await filter.getByRole("radio", { name: "Shader" }).click();
+  await expect(page.getByRole("link", { name: /Ripple/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Sparkle/ })).toHaveCount(0);
+  await expect(page.getByText("Ring", { exact: true })).toHaveCount(0);
+  await filter.getByRole("radio", { name: "Script" }).click();
+  await expect(page.getByRole("link", { name: /Sparkle/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Ripple/ })).toHaveCount(0);
+});
+
+test("duplicating the ring makes a shader effect to edit", async ({ page }) => {
+  await page.goto("/effects");
+  await page.getByRole("button", { name: "More actions for Ring" }).click();
+  await page.getByRole("menuitem", { name: "Duplicate" }).click();
+  await expect(page.getByRole("link", { name: /Ring copy/ }).getByText("Shader")).toBeVisible();
+});
+
+test("a new shader effect opens on its effect.slang", async ({ page }) => {
+  await page.goto("/effects");
+  await page.getByRole("button", { name: "New effect" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "New effect" });
+  await dialog.getByRole("radio", { name: "Shader" }).click();
+  await dialog.getByLabel("Title").fill("Wave");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(/\/effects\/effect\.local\.user\.wave$/);
+  await expect(page.getByRole("tab", { name: "effect.slang", selected: true })).toBeVisible();
+  await expect(page.getByText("Slang compiled, luau-check: no problems")).toBeVisible();
 });
 
 test("a new effect is made from the dialog and opens in its editor", async ({ page }) => {

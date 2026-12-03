@@ -40,7 +40,7 @@ import type {
   VideoUpdate,
   WidgetSummary,
 } from "../bindings";
-import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WIDGETS } from "./fixtures";
+import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, RIPPLE_SHADER, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WIDGETS } from "./fixtures";
 import { canvasFrame, effectRing, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
 
 const STALE_FRAME = staleFrame();
@@ -118,12 +118,19 @@ function effect(id: string): EffectSummary {
 }
 
 function effectFiles(id: string): SourceFile[] {
-  return [
+  const scripts = [
     { name: "keyboard.luau", text: id.endsWith(".sparkle") ? SPARKLE_KEYBOARD : "" },
     { name: "options.luau", text: "" },
     { name: "host.luau", text: "" },
     { name: "bridge.luau", text: "" },
   ];
+  return effect(id).program === "shader" ? [{ name: "effect.slang", text: RIPPLE_SHADER }, ...scripts] : scripts;
+}
+
+function makeEffect(id: string, title: string, program: EffectSummary["program"]): EffectSummary {
+  const made: EffectSummary = { id: `effect.${id}`, title, version: "1.0.0", program, draws: "around_key", linger: 0.3, has_options: false, runs_on_host: false, older_api: null };
+  state.effects.push(made);
+  return made;
 }
 
 /** The key effect layer is half the panel's size. */
@@ -540,9 +547,8 @@ const handlers: Record<string, (args: Args) => unknown> = {
   list_widgets: () => ({ widgets: state.widgets, unreadable: unreadable("widget") }),
   list_effects: () => ({ effects: state.effects, unreadable: [] }),
   create_effect: ({ effect: created }) => {
-    const { title, id } = created as NewEffect;
-    const made: EffectSummary = { id: `effect.${id}`, title, version: "1.0.0", draws: "around_key", linger: 0.3, has_options: false, runs_on_host: false, older_api: null };
-    state.effects.push(made);
+    const { title, id, program } = created as NewEffect;
+    const made = makeEffect(id, title, program);
     return made;
   },
   read_effect: ({ id }) => ({ effect: effect(id as string), files: effectFiles(id as string) }),
@@ -551,7 +557,12 @@ const handlers: Record<string, (args: Args) => unknown> = {
     Object.assign(effect(id as string), { title: source.title, version: source.version, draws, linger });
     return effect(id as string);
   },
-  check_effect: () => ({ problems: [], checked: 1 }),
+  check_effect: () => ({ shader_error: null, problems: [], checked: 1 }),
+  copy_ring: () => {
+    const free = (n: number) => !state.effects.some((e) => e.id === `effect.local.user.ring-copy${n === 1 ? "" : `-${n}`}`);
+    const n = [1, 2, 3, 4, 5, 6, 7, 8, 9].find(free) ?? 10;
+    return makeEffect(`local.user.ring-copy${n === 1 ? "" : `-${n}`}`, "Ring copy", "shader");
+  },
   import_effect: () => null,
   preview_effect: ({ run }) => {
     state.effectRun = run as number;

@@ -10,6 +10,7 @@ import {
   type LibraryError,
   type PanelRect,
   type PreviewedEffect,
+  type Program,
   type ScriptError,
   type UnreadablePackage,
 } from "./bindings";
@@ -107,12 +108,17 @@ export function useEffectStill(id: string): EffectStill {
   return still ?? { state: "loading" };
 }
 
-/** What a new effect draws, as the New effect dialog shows it. */
-export function useStartingStill(): EffectStill {
+/** What a new effect of `program` draws, as the New effect dialog shows it. */
+export function useStartingStill(program: Program): EffectStill {
   const [still, setStill] = useState<EffectStill>({ state: "loading" });
   useEffect(() => {
-    void commands.effectStill({ kind: "starting" }).then((result) => setStill(stillOf(result)));
-  }, []);
+    let current = true;
+    setStill({ state: "loading" });
+    void commands.effectStill({ kind: "starting", program }).then((result) => current && setStill(stillOf(result)));
+    return () => {
+      current = false;
+    };
+  }, [program]);
   return still;
 }
 

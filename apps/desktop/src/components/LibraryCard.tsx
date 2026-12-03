@@ -15,10 +15,10 @@ export type CardActions = {
 };
 
 /**
- * What a card does: open its editor, with the ⋯ menu, be picked (the library in select mode), or only
- * show itself (a built-in one, which has nothing to edit).
+ * What a card does: open its editor, with the ⋯ menu, be picked (the library in select mode), or only be
+ * copied (a built-in one, which has nothing to edit), with a ⋯ menu of just Duplicate.
  */
-export type CardUse = { kind: "edit"; href: string; actions: CardActions } | { kind: "pick"; onPick: () => void } | { kind: "show" };
+export type CardUse = { kind: "edit"; href: string; actions: CardActions } | { kind: "pick"; onPick: () => void } | { kind: "copy"; onCopy: () => void };
 
 type Props = {
   id: string;
@@ -70,7 +70,7 @@ export function LibraryCard({ id, title, version, preview, tags, inUse, inUseTag
 
   return (
     <div className={styles.slot} onPointerEnter={() => start(id)} onPointerLeave={() => stop(id)} onFocus={() => start(id)} onBlur={() => stop(id)}>
-      {use.kind === "show" ? (
+      {use.kind === "copy" ? (
         <div className={styles.card}>{body(name)}</div>
       ) : use.kind === "pick" ? (
         <button type="button" className={styles.card} onClick={use.onPick}>
@@ -84,6 +84,17 @@ export function LibraryCard({ id, title, version, preview, tags, inUse, inUseTag
         </Link>
       )}
       {use.kind === "edit" && <CardMenu id={id} title={title} href={use.href} actions={use.actions} inUse={inUse !== null} onRename={() => setRenaming(true)} onRenameShown={() => renameField.current?.select()} />}
+      {use.kind === "copy" && (
+        <Menu
+          trigger={
+            <button type="button" className={styles.more} aria-label={`More actions for ${title}`}>
+              <DotsIcon />
+            </button>
+          }
+        >
+          <MenuItem onSelect={use.onCopy}>Duplicate</MenuItem>
+        </Menu>
+      )}
     </div>
   );
 }

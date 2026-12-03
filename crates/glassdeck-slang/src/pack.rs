@@ -137,6 +137,19 @@ pub(crate) fn compile_effect_arm(slang: &Slang, source: &EffectSource, path: &st
     Ok(EffectArmCode { inputs: shape.written_inputs(source.scripted), fragment })
 }
 
+/// A compiled shader effect: its GL code, and the types its scripts are checked against.
+pub struct CompiledEffect {
+    pub code: EffectArmCode,
+    pub types: ScriptTypes,
+}
+
+/// Compiles `effect.slang` for GL, for editors. The scripts aren't type-checked here; see `canvas_problems`.
+pub fn compile_shader_effect(slang: &Slang, sources: &CanvasSources) -> Result<CompiledEffect> {
+    let types = shader_effect_types(slang, sources)?;
+    let source = EffectSource { shader: sources.shader.to_owned(), scripted: sources.keyboard.is_some() };
+    Ok(CompiledEffect { code: compile_effect_arm(slang, &source, sources.path)?, types })
+}
+
 /// The shader effect `shader` as SPIR-V for Murrine.
 pub fn compile_effect_murrine(slang: &Slang, shader: Source, scripted: bool) -> Result<murrine::Function> {
     murrine::compile_effect(slang, API_MODULE, shader, scripted)

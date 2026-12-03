@@ -25,3 +25,8 @@
   background: #13292c;
   color: #6fd3e0;
 }
+
+.tag[data-tone="shader"] {
+  background: #241b36;
+  color: #c79bff;
+}
