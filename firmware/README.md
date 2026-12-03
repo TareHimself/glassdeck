@@ -1,6 +1,6 @@
 # Key scanner firmware
 
-The firmware for the keyboard's RP2040, the chip that reads the 160 Hall-effect sensors and is the USB keyboard. It began as a Rust port of Keyglass's C firmware (`keyboard/firmware`) that behaved exactly like it, known C bugs included. Since then we fix those bugs one at a time: the list is on the Relay page "Key scanner firmware: bugs inherited from Keyglass". It reports `glassdeck-scanner 0.0.2`. It has run a keyboard since 2 Dec 2026, after the same checks passed with Keyglass's own build: every key, the calibration unchanged, and key state sent the moment it changes.
+The firmware for the keyboard's RP2040, the chip that reads the 160 Hall-effect sensors and is the USB keyboard. It began as a Rust port of Keyglass's C firmware (`keyboard/firmware`) that behaved exactly like it, known C bugs included. Since then we fix those bugs one at a time: the list is on the Relay page "Key scanner firmware: bugs inherited from Keyglass". It reports `glassdeck-scanner 0.0.1+<commit>`: the release (which changes only when one is made), then the commit it was built from, with `-changed` if its code had uncommitted edits. It has run a keyboard since 2 Dec 2026, after the same checks passed with Keyglass's own build: every key, the calibration unchanged, and key state sent the moment it changes.
 
 | Path | What's in it |
 |---|---|

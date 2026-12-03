@@ -7,6 +7,10 @@ fn main() {
     println!("cargo:rerun-if-changed=memory.x");
     println!("cargo:rerun-if-changed=src/lfs_glue.c");
     println!("cargo:rerun-if-changed=littlefs");
+    println!("cargo:rerun-if-env-changed=GLASSDECK_COMMIT");
+    let commit = env::var("GLASSDECK_COMMIT")
+        .expect("GLASSDECK_COMMIT names the commit the firmware is built from; build with build.sh");
+    println!("cargo:rustc-env=GLASSDECK_COMMIT={commit}");
 
     // The stock build is CMake Release, so littlefs's asserts and logging are compiled out.
     cc::Build::new()
