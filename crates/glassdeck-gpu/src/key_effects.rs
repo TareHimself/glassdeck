@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use fontdue::Font;
+use glassdeck_layout::{KEY_RADIUS, Layout, Variant};
 use glassdeck_luau::PackageResources;
 use glassdeck_package::{Resource, folder_resources};
 use glassdeck_widget::{Area, Color, EffectScript, Paint, PressView, Shape, load_font};
@@ -27,7 +28,6 @@ const RING_WIDTH: f32 = 6.0;
 /// The bottom line's blue, as in the receiver's `indicator`
 const BLUE: Color = Color { r: 141, g: 188, b: 255, a: 255 };
 const GLOW_ALPHA: f32 = 0.35;
-const KEY_RADIUS: f32 = 10.0;
 /// How long the layer stays on, wiped, after the last effect: turning it on again takes the display
 /// several frames
 pub const KEEP_ON: Duration = Duration::from_secs(5);
@@ -191,13 +191,27 @@ fn cut_to_screen(screen: (u32, u32), [left, top, right, bottom]: [f32; 4], key: 
     (area.pixels() > 0).then_some((area, Area { x: key.x - left, y: key.y - top, ..key }))
 }
 
-/// The box a scripted effect draws `press` in: its key grown by `reach` key heights on every side, so a
-/// wide key's box stays around it, on a `screen`-sized layer drawn at `scale` times the panel's size.
-/// With where the key is in it. `None` if none of it is on the screen.
-pub fn reach_box(press: &Press, screen: (u32, u32), scale: f32, reach: f32) -> Option<(Rect, Area)> {
+/// How much room a scripted effect has to draw each press in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffectArea {
+    /// The key and `AROUND_KEY` key heights on every side, so a wide key's area stays around it
+    AroundKey,
+    WholeBoard,
+}
+
+/// The room around its key a press may draw in, in key heights
+const AROUND_KEY: f32 = 2.0;
+
+/// The box a scripted effect draws `press` in, on a `screen`-sized layer drawn at `scale` times the
+/// panel's size, with where the key is in it. `None` if none of it is on the screen.
+pub fn drawing_area(area: EffectArea, press: &Press, screen: (u32, u32), scale: f32) -> Option<(Rect, Area)> {
     let key = key_on_layer(press, scale);
-    let margin = key.h * reach;
-    cut_to_screen(screen, [key.x - margin, key.y - margin, key.x + key.w + margin, key.y + key.h + margin], key)
+    let margin = key.h * AROUND_KEY;
+    let bounds = match area {
+        EffectArea::AroundKey => [key.x - margin, key.y - margin, key.x + key.w + margin, key.y + key.h + margin],
+        EffectArea::WholeBoard => [0.0, 0.0, screen.0 as f32, screen.1 as f32],
+    };
+    cut_to_screen(screen, bounds, key)
 }
 
 /// Where `press` draws on a `screen`-sized layer at `now`, and its shapes there, on a layer drawn at
@@ -228,13 +242,15 @@ pub fn look(press: &Press, now: Instant, screen: (u32, u32), scale: f32) -> Opti
     Some((area, shapes))
 }
 
-/// How `press` looks to a scripted effect at `now`, with its key at `key_area` in its box.
-pub fn press_view(press: &Press, key_area: Area, now: Instant) -> PressView {
+/// How `press` looks to a scripted effect at `now`, drawn in `at` on the layer with its key at
+/// `key_area` in it.
+pub fn press_view(press: &Press, at: Rect, key_area: Area, now: Instant) -> PressView {
     let released = match press.stage {
         Stage::Held => None,
         Stage::Released { at } => Some(now.saturating_duration_since(at).as_secs_f32()),
     };
-    PressView { key: press.key, key_area, age: now.saturating_duration_since(press.since).as_secs_f32(), released }
+    let area = Area { x: at.x as f32, y: at.y as f32, w: at.w as f32, h: at.h as f32 };
+    PressView { key: press.key, key_area, area, age: now.saturating_duration_since(press.since).as_secs_f32(), released }
 }
 
 /// What a press draws in a frame.
@@ -250,20 +266,23 @@ pub struct PressLook {
 #[expect(clippy::large_enum_variant, reason = "there's one, for the life of the process")]
 pub enum KeyEffect {
     BuiltIn,
-    Scripted { script: EffectScript, reach: f32, linger: Duration, font: Font },
+    Scripted { script: EffectScript, area: EffectArea, linger: Duration, font: Font },
 }
 
 impl KeyEffect {
     /// A scripted effect from a package's folder: `keyboard.luau`, and its sprites and images in
-    /// `assets/keyboard/`.
-    pub fn scripted(folder: &Path, reach: f32, linger: Duration) -> Result<Self> {
+    /// `assets/keyboard/`. `layout` places `script.keys` on a layer drawn at `scale` times the panel's
+    /// size.
+    pub fn scripted(folder: &Path, area: EffectArea, linger: Duration, layout: Variant, scale: f32) -> Result<Self> {
         let script_file = folder.join("keyboard.luau");
         let source = fs::read_to_string(&script_file).with_context(|| format!("reading {}", script_file.display()))?;
         let files = folder_resources(folder)?;
         let root = folder.to_path_buf();
         let reader = Rc::new(move |resource: &Resource| fs::read(root.join(resource.entry())).with_context(|| format!("reading {resource}")));
-        let script = EffectScript::start(&source, PackageResources { files, reader }, None).with_context(|| format!("starting the key effect in {}", folder.display()))?;
-        Ok(Self::Scripted { script, reach, linger, font: load_font(None)? })
+        let keys: Vec<Area> = Layout::new(layout).keys.iter().map(|key| Area { x: key.x * scale, y: key.y * scale, w: key.width * scale, h: key.height * scale }).collect();
+        let script = EffectScript::start(&source, PackageResources { files, reader }, &keys, KEY_RADIUS * scale, None)
+            .with_context(|| format!("starting the key effect in {}", folder.display()))?;
+        Ok(Self::Scripted { script, area, linger, font: load_font(None)? })
     }
 
     pub fn lifetime(&self) -> Lifetime {
@@ -278,9 +297,9 @@ impl KeyEffect {
     pub fn draw(&mut self, press: &Press, now: Instant, screen: (u32, u32), scale: f32) -> Result<Option<PressLook>> {
         match self {
             Self::BuiltIn => Ok(look(press, now, screen, scale).map(|(at, shapes)| PressLook { at, shapes, done: false })),
-            Self::Scripted { script, reach, font, .. } => {
-                let Some((at, key_area)) = reach_box(press, screen, scale, *reach) else { return Ok(None) };
-                let drawn = script.draw_press(&press_view(press, key_area, now), (at.w, at.h), font)?;
+            Self::Scripted { script, area, font, .. } => {
+                let Some((at, key_area)) = drawing_area(*area, press, screen, scale) else { return Ok(None) };
+                let drawn = script.draw_press(&press_view(press, at, key_area, now), (at.w, at.h), font)?;
                 Ok(Some(PressLook { at, shapes: drawn.shapes, done: drawn.done }))
             }
         }
@@ -378,32 +397,41 @@ mod tests {
     fn a_scripted_effect_sees_its_key_in_its_box() {
         let since = Instant::now();
         let press = Press { key: 9, at: [100, 200, 100, 100], since, stage: Stage::Released { at: since + Duration::from_millis(300) } };
-        let (area, key) = reach_box(&press, (960, 540), 0.5, 1.0).unwrap();
-        assert_eq!(area, Rect { x: 0, y: 50, w: 150, h: 150 });
-        assert_eq!(key, Area { x: 50.0, y: 50.0, w: 50.0, h: 50.0 });
-        let view = press_view(&press, key, since + Duration::from_millis(500));
+        let (area, key) = drawing_area(EffectArea::AroundKey, &press, (960, 540), 0.5).unwrap();
+        assert_eq!(area, Rect { x: 0, y: 0, w: 200, h: 250 }, "two keys round it, cut at the top left");
+        assert_eq!(key, Area { x: 50.0, y: 100.0, w: 50.0, h: 50.0 });
+        let view = press_view(&press, area, key, since + Duration::from_millis(500));
         assert_eq!((view.key, view.age, view.released), (9, 0.5, Some(0.2)));
+        assert_eq!(view.area, Area { x: 0.0, y: 0.0, w: 200.0, h: 250.0 });
     }
 
     #[test]
-    fn a_wide_keys_box_stays_around_it() {
+    fn a_wide_keys_area_stays_around_it() {
         let space = Press { key: 80, at: [600, 900, 660, 100], since: Instant::now(), stage: Stage::Held };
-        let (area, key) = reach_box(&space, (960, 540), 0.5, 1.0).unwrap();
-        assert_eq!(area, Rect { x: 250, y: 400, w: 430, h: 140 }, "50 either side, and cut at the bottom");
-        assert_eq!(key, Area { x: 50.0, y: 50.0, w: 330.0, h: 50.0 });
+        let (area, key) = drawing_area(EffectArea::AroundKey, &space, (960, 540), 0.5).unwrap();
+        assert_eq!(area, Rect { x: 200, y: 350, w: 530, h: 190 }, "100 either side, and cut at the bottom");
+        assert_eq!(key, Area { x: 100.0, y: 100.0, w: 330.0, h: 50.0 });
+    }
+
+    #[test]
+    fn a_whole_board_effect_draws_anywhere_with_the_key_where_it_is() {
+        let press = Press { key: 9, at: [100, 200, 100, 100], since: Instant::now(), stage: Stage::Held };
+        let (area, key) = drawing_area(EffectArea::WholeBoard, &press, (960, 540), 0.5).unwrap();
+        assert_eq!(area, Rect { x: 0, y: 0, w: 960, h: 540 });
+        assert_eq!(key, Area { x: 50.0, y: 100.0, w: 50.0, h: 50.0 });
     }
 
     #[test]
     fn the_sample_sparkle_effect_plays_its_sheet_then_finishes() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../device/packages/glassdeck-bootstrap/data/usr/lib/glassdeck/effects/sparkle");
-        let mut effect = KeyEffect::scripted(&folder, 1.0, Duration::from_millis(600)).unwrap();
+        let mut effect = KeyEffect::scripted(&folder, EffectArea::AroundKey, Duration::from_millis(600), Variant::Ansi, 0.5).unwrap();
         let since = Instant::now();
         let press = Press { key: 30, at: [100, 500, 105, 105], since, stage: Stage::Held };
         let first = effect.draw(&press, since, (960, 540), 0.5).unwrap().unwrap();
         assert!(!first.done);
         let [Shape::Bitmap { area, part: Some(_), .. }] = first.shapes.as_slice() else { panic!("one sprite cell, not {:?}", first.shapes) };
         let (cx, cy) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
-        assert_eq!((area.w, cx, cy), (157.5, 50.0 + 26.25, 53.0 + 26.25), "three key heights, centred on the key, whose box is cut at the left edge");
+        assert_eq!((area.w, cx, cy), (157.5, 50.0 + 26.25, 105.0 + 26.25), "three key heights, centred on the key, whose area is cut at the left edge");
         let after = effect.draw(&press, since + Duration::from_millis(600), (960, 540), 0.5).unwrap().unwrap();
         assert!(after.done && after.shapes.is_empty());
     }

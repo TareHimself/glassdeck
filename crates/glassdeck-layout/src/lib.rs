@@ -8,6 +8,8 @@ pub mod usage;
 
 pub const PANEL_WIDTH: f32 = 1920.0;
 pub const PANEL_HEIGHT: f32 = 1080.0;
+/// A drawn keycap's corner radius, in panel pixels
+pub const KEY_RADIUS: f32 = 13.0;
 
 /// The panel's active width, so pixels per millimetre follow from it.
 const PANEL_WIDTH_MM: f32 = 309.31;

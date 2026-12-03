@@ -25,6 +25,8 @@ pub struct PressView {
     pub key: u16,
     /// Where the key is in the box
     pub key_area: Area,
+    /// Where the box is on the board, in the pixels of `script.keys`
+    pub area: Area,
     /// Seconds since it went down
     pub age: f32,
     /// Seconds since it came up; `None` while it's held
@@ -46,11 +48,14 @@ pub struct EffectScript {
     images: ResourceCache,
     scenes: SceneCache,
     scrolls: Scrolls,
+    key_radius: f32,
 }
 
 impl EffectScript {
-    /// `print` takes what the script prints, instead of the process's own output.
-    pub fn start(source: &str, resources: PackageResources, print: Option<Print>) -> Result<Self> {
+    /// `keys`: every key on the board, for `script.keys`, in the pixels presses are drawn in, with
+    /// corners `key_radius` round. `print` takes what the script prints, instead of the process's own
+    /// output.
+    pub fn start(source: &str, resources: PackageResources, keys: &[Area], key_radius: f32, print: Option<Print>) -> Result<Self> {
         contained(|| {
             let vm = Vm::new()?;
             if let Some(print) = print {
@@ -65,6 +70,7 @@ impl EffectScript {
             let draw_press = Event::new("draw_press");
             let api = vm.lua().create_table().lua_context("creating script")?;
             install_events(vm.lua(), &api, &[&draw_press])?;
+            api.raw_set("keys", key_list(&vm, keys, key_radius)?).lua_context("creating script.keys")?;
             vm.install_resources(&api, ResourceKind::Keyboard, &[], &resources)?;
             vm.lua().globals().set("script", api).lua_context("injecting script")?;
             vm.load::<()>(source, "keyboard.luau")?;
@@ -72,7 +78,7 @@ impl EffectScript {
                 bail!("a key effect's keyboard.luau must register a function with script.on.draw_press");
             }
             let ui = Ui::new(1, 1);
-            Ok(Self { draw_press, ui, vm, resources, images: ResourceCache::new(), scenes: SceneCache::default(), scrolls: Scrolls::default() })
+            Ok(Self { draw_press, ui, vm, resources, images: ResourceCache::new(), scenes: SceneCache::default(), scrolls: Scrolls::default(), key_radius })
         })
     }
 
@@ -86,7 +92,7 @@ impl EffectScript {
         };
         let done = Rc::new(Cell::new(false));
         contained(|| {
-            let table = press_table(&self.vm, press, Rc::clone(&done))?;
+            let table = press_table(&self.vm, press, self.key_radius, Rc::clone(&done))?;
             self.ui.resize(size.0, size.1);
             self.ui.begin_draw();
             let commands = self.vm.call::<()>(&callback, (self.ui.clone(), table)).context("in script.on.draw_press").and_then(|()| {
@@ -100,16 +106,12 @@ impl EffectScript {
     }
 }
 
-/// The `press` a script's `draw_press` gets. Keys count from 1 there, as Lua does.
-fn press_table(vm: &Vm, press: &PressView, done: Rc<Cell<bool>>) -> Result<Table> {
+/// The `press` a script's `draw_press` gets.
+fn press_table(vm: &Vm, press: &PressView, key_radius: f32, done: Rc<Cell<bool>>) -> Result<Table> {
     let lua = vm.lua();
-    let Area { x, y, w, h } = press.key_area;
-    let key = lua.create_table().lua_context("creating press.key")?;
-    for (field, value) in [("index", f32::from(press.key) + 1.0), ("x", x), ("y", y), ("w", w), ("h", h)] {
-        key.raw_set(field, value).lua_context("filling press.key")?;
-    }
     let table = lua.create_table().lua_context("creating press")?;
-    table.raw_set("key", key).lua_context("filling press")?;
+    table.raw_set("key", key_table(vm, usize::from(press.key), press.key_area, key_radius)?).lua_context("filling press")?;
+    table.raw_set("area", area_table(vm, press.area)?).lua_context("filling press")?;
     table.raw_set("age", press.age).lua_context("filling press")?;
     table.raw_set("released", press.released).lua_context("filling press")?;
     let finish = lua
@@ -119,6 +121,31 @@ fn press_table(vm: &Vm, press: &PressView, done: Rc<Cell<bool>>) -> Result<Table
         })
         .lua_context("creating press.done")?;
     table.raw_set("done", finish).lua_context("filling press")?;
+    Ok(table)
+}
+
+/// `script.keys`: every key on the board.
+fn key_list(vm: &Vm, keys: &[Area], radius: f32) -> Result<Table> {
+    let list = vm.lua().create_table().lua_context("creating script.keys")?;
+    for (index, &area) in keys.iter().enumerate() {
+        list.raw_set(index + 1, key_table(vm, index, area, radius)?).lua_context("filling script.keys")?;
+    }
+    Ok(list)
+}
+
+/// A key as scripts see it. Keys count from 1 there, as Lua does.
+fn key_table(vm: &Vm, index: usize, area: Area, radius: f32) -> Result<Table> {
+    let key = area_table(vm, area)?;
+    key.raw_set("index", index + 1).lua_context("filling a key")?;
+    key.raw_set("radius", radius).lua_context("filling a key")?;
+    Ok(key)
+}
+
+fn area_table(vm: &Vm, Area { x, y, w, h }: Area) -> Result<Table> {
+    let table = vm.lua().create_table().lua_context("creating an area")?;
+    for (field, value) in [("x", x), ("y", y), ("w", w), ("h", h)] {
+        table.raw_set(field, value).lua_context("filling an area")?;
+    }
     Ok(table)
 }
 
@@ -147,8 +174,11 @@ mod tests {
         PackageResources { files, reader: Rc::new(move |_| Ok(sheet.clone())) }
     }
 
+    const KEYS: [Area; 2] = [Area { x: 0.0, y: 100.0, w: 50.0, h: 50.0 }, Area { x: 60.0, y: 0.0, w: 50.0, h: 50.0 }];
+
     fn press(age: f32, released: Option<f32>) -> PressView {
-        PressView { key: 4, key_area: Area { x: 20.0, y: 20.0, w: 40.0, h: 40.0 }, age, released }
+        let area = Area { x: 100.0, y: 100.0, w: 80.0, h: 80.0 };
+        PressView { key: 4, key_area: Area { x: 20.0, y: 20.0, w: 40.0, h: 40.0 }, area, age, released }
     }
 
     #[test]
@@ -162,7 +192,7 @@ mod tests {
                 if press.age > 1 then press.done() end
             end)
         "#;
-        let mut effect = EffectScript::start(script, resources(), None).unwrap();
+        let mut effect = EffectScript::start(script, resources(), &KEYS, 6.5, None).unwrap();
         let held = effect.draw_press(&press(0.1, None), (80, 80), &font()).unwrap();
         let [Shape::Bitmap { area, part: Some(part), .. }] = held.shapes.as_slice() else { panic!("one sprite cell, not {:?}", held.shapes) };
         assert_eq!(*area, Area { x: 20.0, y: 20.0, w: 40.0, h: 40.0 });
@@ -175,16 +205,32 @@ mod tests {
     }
 
     #[test]
+    fn scripts_see_every_key_and_where_they_draw() {
+        let script = r##"
+            assert(#script.keys == 2 and script.keys[2].index == 2 and script.keys[2].x == 60 and script.keys[1].radius == 6.5)
+            script.on.draw_press(function(ui, press)
+                assert(press.area.x == 100 and press.area.w == 80 and press.key.radius == 6.5)
+                local neighbour = script.keys[2]
+                ui:rect(neighbour.x - press.area.x, neighbour.y - press.area.y, neighbour.w, neighbour.h, { fill = "#ffffff" })
+            end)
+        "##;
+        let mut effect = EffectScript::start(script, resources(), &KEYS, 6.5, None).unwrap();
+        let drawn = effect.draw_press(&press(0.1, None), (80, 80), &font()).unwrap();
+        let [Shape::Rect { area, .. }] = drawn.shapes.as_slice() else { panic!("one rect, not {:?}", drawn.shapes) };
+        assert_eq!((area.x, area.y), (-40.0, -100.0), "the second key, placed from the press's area");
+    }
+
+    #[test]
     fn an_effect_has_to_draw_presses() {
-        let error = EffectScript::start("script.on.draw(function() end)", resources(), None).err().expect("refused");
+        let error = EffectScript::start("script.on.draw(function() end)", resources(), &KEYS, 6.5, None).err().expect("refused");
         assert!(format!("{error:#}").contains("draw"), "{error:#}");
-        let error = EffectScript::start("local x = 1", resources(), None).err().expect("refused");
+        let error = EffectScript::start("local x = 1", resources(), &KEYS, 6.5, None).err().expect("refused");
         assert!(format!("{error:#}").contains("script.on.draw_press"), "{error:#}");
     }
 
     #[test]
     fn a_script_error_comes_back_as_an_error() {
-        let mut effect = EffectScript::start("script.on.draw_press(function() error('broken') end)", resources(), None).unwrap();
+        let mut effect = EffectScript::start("script.on.draw_press(function() error('broken') end)", resources(), &KEYS, 6.5, None).unwrap();
         let error = effect.draw_press(&press(0.0, None), (80, 80), &font()).err().expect("an error");
         assert!(format!("{error:#}").contains("broken"), "{error:#}");
     }

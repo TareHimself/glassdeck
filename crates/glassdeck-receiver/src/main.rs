@@ -112,9 +112,9 @@ struct Cli {
     /// Draw this scripted key effect, a package folder with keyboard.luau, instead of the built-in one
     #[arg(long)]
     key_effect: Option<PathBuf>,
-    /// How far beyond its key the scripted key effect may draw, in key heights
-    #[arg(long, default_value_t = 1.0, requires = "key_effect")]
-    key_effect_reach: f32,
+    /// Let the scripted key effect draw each press anywhere on the board, not only around its key
+    #[arg(long, requires = "key_effect")]
+    key_effect_whole_board: bool,
     /// Seconds the scripted key effect keeps drawing a press after its key comes up
     #[arg(long, default_value_t = 0.3, requires = "key_effect")]
     key_effect_linger: f32,
@@ -178,7 +178,12 @@ fn run() -> Result<()> {
     let effect_feed = Arc::new(EffectFeed::new(compositor.doorbell()));
     if let Some(uart) = cli.scanner_uart.clone() {
         let choice = match &cli.key_effect {
-            Some(folder) => KeyEffectChoice::Scripted { folder: folder.clone(), reach: cli.key_effect_reach, linger: cli.key_effect_linger },
+            Some(folder) => KeyEffectChoice::Scripted {
+                folder: folder.clone(),
+                whole_board: cli.key_effect_whole_board,
+                linger: cli.key_effect_linger,
+                layout: variant,
+            },
             None => KeyEffectChoice::BuiltIn,
         };
         let effects = platform::KeyEffects::start(compositor.effects_registrar(), Arc::clone(&effect_feed), &choice, |e| {

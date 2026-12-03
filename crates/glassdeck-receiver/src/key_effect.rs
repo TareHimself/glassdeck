@@ -2,11 +2,13 @@
 
 use std::path::PathBuf;
 
+use glassdeck_layout::Variant;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum KeyEffectChoice {
     BuiltIn,
-    /// A package folder with `keyboard.luau`; `reach` beyond the key in key heights, `linger` in seconds
-    Scripted { folder: PathBuf, reach: f32, linger: f32 },
+    /// A package folder with `keyboard.luau`; `linger` in seconds; `layout` places `script.keys`
+    Scripted { folder: PathBuf, whole_board: bool, linger: f32, layout: Variant },
 }
 
 impl KeyEffectChoice {
@@ -14,14 +16,17 @@ impl KeyEffectChoice {
     pub fn renderer_args(&self) -> Vec<String> {
         match self {
             Self::BuiltIn => vec!["--built-in-effect".into()],
-            Self::Scripted { folder, reach, linger } => vec![
-                "--effect".into(),
-                folder.display().to_string(),
-                "--reach".into(),
-                reach.to_string(),
-                "--linger".into(),
-                linger.to_string(),
-            ],
+            Self::Scripted { folder, whole_board, linger, layout } => {
+                let layout = match layout {
+                    Variant::Ansi => "ansi",
+                    Variant::Iso => "iso",
+                };
+                let mut args = vec!["--effect".into(), folder.display().to_string(), "--linger".into(), linger.to_string(), "--layout".into(), layout.into()];
+                if *whole_board {
+                    args.push("--whole-board".into());
+                }
+                args
+            }
         }
     }
 }
@@ -33,7 +38,10 @@ mod tests {
     #[test]
     fn each_choice_tells_the_renderer_what_to_draw() {
         assert_eq!(KeyEffectChoice::BuiltIn.renderer_args(), ["--built-in-effect"]);
-        let scripted = KeyEffectChoice::Scripted { folder: PathBuf::from("/usr/lib/glassdeck/effects/sparkle"), reach: 1.5, linger: 0.6 };
-        assert_eq!(scripted.renderer_args(), ["--effect", "/usr/lib/glassdeck/effects/sparkle", "--reach", "1.5", "--linger", "0.6"]);
+        let folder = PathBuf::from("/usr/lib/glassdeck/effects/sparkle");
+        let scripted = KeyEffectChoice::Scripted { folder: folder.clone(), whole_board: false, linger: 0.6, layout: Variant::Iso };
+        assert_eq!(scripted.renderer_args(), ["--effect", "/usr/lib/glassdeck/effects/sparkle", "--linger", "0.6", "--layout", "iso"]);
+        let board = KeyEffectChoice::Scripted { folder, whole_board: true, linger: 0.6, layout: Variant::Ansi };
+        assert_eq!(board.renderer_args().last().map(String::as_str), Some("--whole-board"));
     }
 }

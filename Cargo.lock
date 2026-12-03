@@ -2098,6 +2098,7 @@ dependencies = [
  "drm",
  "etagere",
  "fontdue",
+ "glassdeck-layout",
  "glassdeck-luau",
  "glassdeck-messages",
  "glassdeck-package",

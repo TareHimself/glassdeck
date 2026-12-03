@@ -1,13 +1,12 @@
 use fontdue::Font;
 
 use crate::widgets::Change;
-use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Variant};
+use glassdeck_layout::{KEY_RADIUS, Layout, PANEL_HEIGHT, PANEL_WIDTH, Variant};
 
 use glassdeck_layout::keymap::Keymap;
 
 /// Keycaps as the app's Overview draws them, in panel pixels: a translucent cap with a faint
 /// border and a small label in its middle.
-const CAP_RADIUS: f32 = 13.0;
 const CAP_FILL: u32 = 0x06_04_14;
 const CAP_FILL_ALPHA: u8 = 77;
 const CAP_BORDER: u32 = 0xFF_FF_FF;
@@ -179,7 +178,7 @@ impl Canvas {
     }
 
     fn keycap(&mut self, font: &Font, cap: Rect, label: &str, scale_x: f32, scale_y: f32) {
-        self.cap(cap, CAP_RADIUS * scale_y, CAP_BORDER_WIDTH * scale_y);
+        self.cap(cap, KEY_RADIUS * scale_y, CAP_BORDER_WIDTH * scale_y);
         let label_px = fitted_size(font, label, LABEL_PX * scale_y, cap.w as f32 - 2.0 * LABEL_SIDE_PAD * scale_x);
         let (left, baseline) = centred(font, label, label_px, cap);
         self.text(font, label, left, baseline, label_px, LABEL_COLOR, LABEL_ALPHA);
