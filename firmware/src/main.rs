@@ -10,6 +10,8 @@
 
 mod board;
 mod link;
+#[cfg(feature = "profile")]
+mod profile;
 mod recovery;
 mod storage;
 mod timing;
@@ -293,6 +295,9 @@ fn main() -> ! {
     let mut last_full_ms = boot_ms;
     let mut last_uart_ms = boot_ms.wrapping_sub(BRIDGE_HEARTBEAT_MS);
     let mut timing = LoopTiming::new(boot_ms);
+    #[cfg(feature = "profile")]
+    let mut profiler =
+        profile::Profiler::start(cortex_m::Peripherals::take().expect("taken once").SYST);
     let log: &'static mut Outbox =
         cortex_m::singleton!(: Outbox = Outbox::new()).expect("taken once");
 
@@ -393,6 +398,8 @@ fn main() -> ! {
             log.clear();
         }
         timing.report(now_ms, log_open.then_some(&mut *log));
+        #[cfg(feature = "profile")]
+        profiler.step(log_open, log);
         if let Some(packet) = log.next_packet() {
             let n = scanner.write_log(packet);
             log.mark_sent(n);

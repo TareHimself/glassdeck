@@ -15,6 +15,7 @@ bench = false
 
 [features]
 crash-drill = []
+profile = []
 
 [dependencies]
 glassdeck-scanner-dsp = { path = "../crates/glassdeck-scanner-dsp" }
