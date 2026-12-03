@@ -22,6 +22,16 @@ struct Cli {
     /// Draw the built-in key effect, from the key presses the receiver sends
     #[arg(long, conflicts_with_all = ["canvas", "image"])]
     built_in_effect: bool,
+    /// Draw this scripted key effect, a package folder with keyboard.luau and assets/keyboard/, from the
+    /// key presses the receiver sends
+    #[arg(long, conflicts_with_all = ["canvas", "image", "built_in_effect"])]
+    effect: Option<std::path::PathBuf>,
+    /// How far a scripted key effect may draw from its key, in key widths
+    #[arg(long, default_value_t = 1.5, requires = "effect")]
+    reach: f32,
+    /// Seconds a scripted key effect's press keeps drawing after its key comes up
+    #[arg(long, default_value_t = 0.3, requires = "effect")]
+    linger: f32,
     /// Draw this many frames with no receiver, then print what they cost
     #[arg(long)]
     bench: Option<u32>,
@@ -105,7 +115,7 @@ mod linux {
     use glassdeck_gpu::gpu::{BufferFormat, DisplayBuffer, Gpu};
     use glassdeck_gpu::image::Picture;
     use glassdeck_gpu::live::{self, Buffers, GpuDriver, LiveCanvas};
-    use glassdeck_gpu::key_effects::{KEEP_ON, Layer, LayerAction, LayerEvent, Presses, layer_step, look};
+    use glassdeck_gpu::key_effects::{KEEP_ON, KeyEffect, Layer, LayerAction, LayerEvent, PressLook, Presses, layer_step};
     use glassdeck_gpu::state::ScriptCrashed;
     use glassdeck_gpu::widgets::murrine_display::MurrineDisplay;
     use glassdeck_gpu::widgets::rect::Rect;
@@ -154,11 +164,16 @@ mod linux {
             Driver::Gl => GpuDriver::Arms,
             Driver::Murrine => GpuDriver::Murrine,
         };
-        if cli.built_in_effect {
+        let effect = match (&cli.effect, cli.built_in_effect) {
+            (Some(folder), _) => Some(KeyEffect::scripted(folder, cli.reach, Duration::from_secs_f32(cli.linger))?),
+            (None, true) => Some(KeyEffect::BuiltIn),
+            (None, false) => None,
+        };
+        if let Some(effect) = effect {
             let fd = cli.compositor_fd.context("key effects need --compositor-fd (from the receiver)")?;
             // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
             let compositor = unsafe { Compositor::from_fd(fd) };
-            return key_effects(&gpu, &compositor, cli.panel_rotation == PanelRotation::Turned180);
+            return key_effects(&gpu, &compositor, cli.panel_rotation == PanelRotation::Turned180, effect);
         }
         if let Some(path) = &cli.image {
             let fd = cli.compositor_fd.context("an image background needs --compositor-fd (from the receiver)")?;
@@ -270,9 +285,9 @@ mod linux {
         }
     }
 
-    /// Draws the built-in key effect for every press the receiver sends, on the key effect layer, and
-    /// clears the layer once every effect has finished. `turned`: the panel is mounted upside down.
-    fn key_effects(gpu: &Gpu, compositor: &Compositor, turned: bool) -> Result<()> {
+    /// Draws `effect` for every press the receiver sends, on the key effect layer, and clears the layer
+    /// once every effect has finished. `turned`: the panel is mounted upside down.
+    fn key_effects(gpu: &Gpu, compositor: &Compositor, turned: bool, mut effect: KeyEffect) -> Result<()> {
         let scaled = |side: u16| (f32::from(side) * EFFECT_SCALE).round() as u32;
         let size = (scaled(PANEL.0), scaled(PANEL.1));
         let buffers = (0..EFFECT_BUFFERS).map(|_| gpu.plain(size.0, size.1, BufferFormat::Argb8888)).collect::<Result<Vec<_>>>()?;
@@ -280,14 +295,18 @@ mod linux {
         let ids = buffers.iter().map(|buffer| compositor.register(buffer.dma_buf.as_fd(), buffer.layout)).collect::<Result<Vec<_>>>()?;
         let mut murrine = MurrineDisplay::open(buffers.each_ref().map(|buffer| (buffer.dma_buf.as_fd(), buffer.layout)), Rect::of_size(size))?;
         let mut screen = Screen::with_buffers(size, EFFECT_BUFFERS);
-        let mut presses = Presses::default();
+        let mut presses = Presses::new(effect.lifetime());
         let mut free: Vec<usize> = (0..buffers.len()).collect();
         let mut layer = Layer::Off;
         let mut due = Instant::now();
         // The first key down not yet in a frame handed over
         let mut key_at: Option<Instant> = None;
         let (mut drawing, mut handing, mut stats_since) = (Durations::default(), Durations::default(), Instant::now());
-        println!("glassdeck-gpu: the built-in key effect, at {}x{}", size.0, size.1);
+        let kind = match effect {
+            KeyEffect::BuiltIn => "the built-in key effect",
+            KeyEffect::Scripted { .. } => "a scripted key effect",
+        };
+        println!("glassdeck-gpu: {kind}, at {}x{}", size.0, size.1);
         loop {
             let busy = !presses.is_empty() || layer == Layer::Effects;
             let received = match (free.is_empty(), busy, layer) {
@@ -344,11 +363,17 @@ mod linux {
                 }
                 (drawing, handing, stats_since) = (Durations::default(), Durations::default(), now);
             }
+            let mut finished = Vec::new();
             for (layer, press) in presses.iter() {
-                match look(press, now, size, EFFECT_SCALE) {
-                    Some((at, shapes)) => screen.put(layer, at, Drawn::Scene(shapes))?,
+                match effect.draw(press, now, size, EFFECT_SCALE)? {
+                    Some(PressLook { done: true, .. }) => finished.push(layer),
+                    Some(PressLook { at, shapes, done: false }) => screen.put(layer, at, Drawn::Scene(shapes))?,
                     None => screen.remove(layer),
                 }
+            }
+            for layer in finished {
+                presses.finish(layer);
+                screen.remove(layer);
             }
             let stale = screen.take_stale(index)?;
             if stale.is_empty() {

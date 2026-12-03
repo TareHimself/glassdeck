@@ -2,6 +2,7 @@ mod blocked;
 mod director;
 mod effect_feed;
 mod indicator;
+mod key_effect;
 mod key_presses;
 mod local;
 mod mailbox;
@@ -61,6 +62,7 @@ use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Rect, Variant};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::usage::KeysByUsage;
 use glassdeck_scanner_proto::key_states::ScannerKeyState;
+use key_effect::KeyEffectChoice;
 use key_presses::{KeyChange, ReportStats};
 use indicator::{Busy, Indicator, UploadProgress};
 use mailbox::{Mailbox, Mailboxes, ShownFrame, Taken, Timing};
@@ -107,6 +109,15 @@ struct Cli {
     /// Shift relabels the keys with their shifted characters
     #[arg(long)]
     scanner_uart: Option<PathBuf>,
+    /// Draw this scripted key effect, a package folder with keyboard.luau, instead of the built-in one
+    #[arg(long)]
+    key_effect: Option<PathBuf>,
+    /// How far the scripted key effect may draw from its key, in key widths
+    #[arg(long, default_value_t = 1.5, requires = "key_effect")]
+    key_effect_reach: f32,
+    /// Seconds the scripted key effect keeps drawing a press after its key comes up
+    #[arg(long, default_value_t = 0.3, requires = "key_effect")]
+    key_effect_linger: f32,
     /// The keyboard's physical layout, which places the key labels
     #[arg(long, value_enum, default_value_t = KeyboardLayout::Ansi)]
     layout: KeyboardLayout,
@@ -166,7 +177,11 @@ fn run() -> Result<()> {
     let changes = Arc::new(Changes::new(compositor.doorbell()));
     let effect_feed = Arc::new(EffectFeed::new(compositor.doorbell()));
     if let Some(uart) = cli.scanner_uart.clone() {
-        let effects = platform::KeyEffects::start(compositor.effects_registrar(), Arc::clone(&effect_feed), |e| {
+        let choice = match &cli.key_effect {
+            Some(folder) => KeyEffectChoice::Scripted { folder: folder.clone(), reach: cli.key_effect_reach, linger: cli.key_effect_linger },
+            None => KeyEffectChoice::BuiltIn,
+        };
+        let effects = platform::KeyEffects::start(compositor.effects_registrar(), Arc::clone(&effect_feed), &choice, |e| {
             eprintln!("error: the key effects stopped: {e:#}");
         });
         let effects = effects.inspect_err(|e| eprintln!("error: no key effects: {e:#}")).ok();

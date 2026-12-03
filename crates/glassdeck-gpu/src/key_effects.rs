@@ -1,10 +1,19 @@
-//! The built-in key effect: each key lights up while it's held, and a ring spreads out from it. Every
-//! press has its own layer on the effect layer's `Screen`, until its effect has finished.
+//! Key effects: the presses they draw, and the two kinds there are. The built-in one lights each key
+//! while it's held and spreads a ring out from it; a scripted one runs a `keyboard.luau` that draws
+//! each press with the widget `ui` API. Every press has its own layer on the effect layer's `Screen`,
+//! until its effect has finished.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use glassdeck_widget::{Area, Color, Paint, Shape};
+use anyhow::{Context, Result};
+use fontdue::Font;
+use glassdeck_luau::PackageResources;
+use glassdeck_package::{Resource, folder_resources};
+use glassdeck_widget::{Area, Color, EffectScript, Paint, PressView, Shape, load_font};
 
 use crate::widgets::rect::Rect;
 
@@ -69,15 +78,28 @@ pub enum Stage {
 pub enum Event {
     Up(Instant),
     Tick(Instant),
+    /// The effect has nothing more to draw for it
+    Done,
 }
+
+/// How long a press lasts once its key is up: until it's `at_least` old and has `linger`ed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lifetime {
+    pub at_least: Duration,
+    pub linger: Duration,
+}
+
+/// The built-in effect's: a quick tap's ring still spreads all the way out.
+pub const BUILT_IN_LIFETIME: Lifetime = Lifetime { at_least: RIPPLE, linger: LINGER };
 
 /// Every change to a press goes through here. `None`: its effect has finished, so it's gone. The test
 /// walks the table.
-pub fn step(since: Instant, stage: Stage, event: Event) -> Option<Stage> {
+pub fn step(since: Instant, stage: Stage, event: Event, lifetime: Lifetime) -> Option<Stage> {
     match (stage, event) {
+        (_, Event::Done) => None,
         (Stage::Held, Event::Up(at)) => Some(Stage::Released { at }),
         (Stage::Held, Event::Tick(_)) | (Stage::Released { .. }, Event::Up(_)) => Some(stage),
-        (Stage::Released { at }, Event::Tick(now)) if now >= since + RIPPLE && now >= at + LINGER => None,
+        (Stage::Released { at }, Event::Tick(now)) if now >= since + lifetime.at_least && now >= at + lifetime.linger => None,
         (Stage::Released { .. }, Event::Tick(_)) => Some(stage),
     }
 }
@@ -92,13 +114,17 @@ pub struct Press {
 }
 
 /// The presses whose effect is still showing, by the layer each is on.
-#[derive(Default)]
 pub struct Presses {
     live: BTreeMap<u32, Press>,
     next: u32,
+    lifetime: Lifetime,
 }
 
 impl Presses {
+    pub fn new(lifetime: Lifetime) -> Self {
+        Self { live: BTreeMap::new(), next: 0, lifetime }
+    }
+
     /// A key that's already held stays one press; one that's fading starts another over it.
     pub fn down(&mut self, key: u16, at: [u16; 4], now: Instant) {
         if self.live.values().any(|press| press.key == key && press.stage == Stage::Held) {
@@ -110,14 +136,15 @@ impl Presses {
 
     pub fn up(&mut self, key: u16, now: Instant) {
         for press in self.live.values_mut().filter(|press| press.key == key) {
-            press.stage = step(press.since, press.stage, Event::Up(now)).unwrap_or(press.stage);
+            press.stage = step(press.since, press.stage, Event::Up(now), self.lifetime).unwrap_or(press.stage);
         }
     }
 
     /// Moves every press on to `now`, and gives the layers of those that finished.
     pub fn tick(&mut self, now: Instant) -> Vec<u32> {
         let mut finished = Vec::new();
-        self.live.retain(|&layer, press| match step(press.since, press.stage, Event::Tick(now)) {
+        let lifetime = self.lifetime;
+        self.live.retain(|&layer, press| match step(press.since, press.stage, Event::Tick(now), lifetime) {
             Some(stage) => {
                 press.stage = stage;
                 true
@@ -130,6 +157,14 @@ impl Presses {
         finished
     }
 
+    /// The effect has finished `layer`'s press before its time.
+    pub fn finish(&mut self, layer: u32) {
+        let Some(press) = self.live.get(&layer) else { return };
+        if step(press.since, press.stage, Event::Done, self.lifetime).is_none() {
+            self.live.remove(&layer);
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.live.is_empty()
     }
@@ -139,21 +174,26 @@ impl Presses {
     }
 }
 
-/// Where `press` draws on a `screen`-sized layer at `now`, and its shapes there, on a layer drawn at
-/// `scale` times the panel's size. `None` if none of it is on the screen.
-pub fn look(press: &Press, now: Instant, screen: (u32, u32), scale: f32) -> Option<(Rect, Vec<Shape>)> {
+/// The box an effect may draw `press` in, on a `screen`-sized layer drawn at `scale` times the panel's
+/// size: `reach` key widths out from the key's centre, cut to the screen. With where the key is in it.
+/// `None` if none of it is on the screen.
+pub fn reach_box(press: &Press, screen: (u32, u32), scale: f32, reach: f32) -> Option<(Rect, Area)> {
     let [x, y, w, h] = press.at.map(|side| f32::from(side) * scale);
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-    let reach = w.max(h) * REACH;
+    let reach = w.max(h) * reach;
     let left = (cx - reach).floor().clamp(0.0, screen.0 as f32);
     let top = (cy - reach).floor().clamp(0.0, screen.1 as f32);
     let right = (cx + reach).ceil().clamp(0.0, screen.0 as f32);
     let bottom = (cy + reach).ceil().clamp(0.0, screen.1 as f32);
     let area = Rect { x: left as u32, y: top as u32, w: (right - left) as u32, h: (bottom - top) as u32 };
-    if area.pixels() == 0 {
-        return None;
-    }
+    (area.pixels() > 0).then_some((area, Area { x: x - left, y: y - top, w, h }))
+}
 
+/// Where `press` draws on a `screen`-sized layer at `now`, and its shapes there, on a layer drawn at
+/// `scale` times the panel's size. `None` if none of it is on the screen.
+pub fn look(press: &Press, now: Instant, screen: (u32, u32), scale: f32) -> Option<(Rect, Vec<Shape>)> {
+    let (area, key) = reach_box(press, screen, scale, REACH)?;
+    let reach = key.w.max(key.h) * REACH;
     let mut shapes = Vec::new();
     let glow = match press.stage {
         Stage::Held => GLOW_ALPHA,
@@ -161,17 +201,77 @@ pub fn look(press: &Press, now: Instant, screen: (u32, u32), scale: f32) -> Opti
     };
     if glow > 0.0 {
         let fill = Paint::Solid(with_alpha(BLUE, glow));
-        shapes.push(Shape::Rect { area: Area { x: x - left, y: y - top, w, h }, fill: Some(fill), stroke: None, radius: KEY_RADIUS * scale });
+        shapes.push(Shape::Rect { area: key, fill: Some(fill), stroke: None, radius: KEY_RADIUS * scale });
     }
     let spread = fraction(now.saturating_duration_since(press.since), RIPPLE);
     if spread < 1.0 {
         let fade = (1.0 - spread) * (1.0 - spread);
-        let from = w.min(h) / 2.0;
+        let from = key.w.min(key.h) / 2.0;
         let width = RING_WIDTH * scale;
         let r = from + spread * (reach - width - from);
-        shapes.push(Shape::Arc { cx: cx - left, cy: cy - top, r, from: 0.0, to: 360.0, width, color: with_alpha(BLUE, fade) });
+        let (cx, cy) = (key.x + key.w / 2.0, key.y + key.h / 2.0);
+        shapes.push(Shape::Arc { cx, cy, r, from: 0.0, to: 360.0, width, color: with_alpha(BLUE, fade) });
     }
     Some((area, shapes))
+}
+
+/// How `press` looks to a scripted effect at `now`, with its key at `key_area` in its box.
+pub fn press_view(press: &Press, key_area: Area, now: Instant) -> PressView {
+    let released = match press.stage {
+        Stage::Held => None,
+        Stage::Released { at } => Some(now.saturating_duration_since(at).as_secs_f32()),
+    };
+    PressView { key: press.key, key_area, age: now.saturating_duration_since(press.since).as_secs_f32(), released }
+}
+
+/// What a press draws in a frame.
+pub struct PressLook {
+    /// Where on the layer
+    pub at: Rect,
+    pub shapes: Vec<Shape>,
+    /// The effect has nothing more to draw for it
+    pub done: bool,
+}
+
+/// Which effect draws the presses.
+#[expect(clippy::large_enum_variant, reason = "there's one, for the life of the process")]
+pub enum KeyEffect {
+    BuiltIn,
+    Scripted { script: EffectScript, reach: f32, linger: Duration, font: Font },
+}
+
+impl KeyEffect {
+    /// A scripted effect from a package's folder: `keyboard.luau`, and its sprites and images in
+    /// `assets/keyboard/`.
+    pub fn scripted(folder: &Path, reach: f32, linger: Duration) -> Result<Self> {
+        let script_file = folder.join("keyboard.luau");
+        let source = fs::read_to_string(&script_file).with_context(|| format!("reading {}", script_file.display()))?;
+        let files = folder_resources(folder)?;
+        let root = folder.to_path_buf();
+        let reader = Rc::new(move |resource: &Resource| fs::read(root.join(resource.entry())).with_context(|| format!("reading {resource}")));
+        let script = EffectScript::start(&source, PackageResources { files, reader }, None).with_context(|| format!("starting the key effect in {}", folder.display()))?;
+        Ok(Self::Scripted { script, reach, linger, font: load_font(None)? })
+    }
+
+    pub fn lifetime(&self) -> Lifetime {
+        match self {
+            Self::BuiltIn => BUILT_IN_LIFETIME,
+            Self::Scripted { linger, .. } => Lifetime { at_least: Duration::ZERO, linger: *linger },
+        }
+    }
+
+    /// What `press` draws at `now` on a `screen`-sized layer drawn at `scale` times the panel's size.
+    /// `None` if none of it is on the screen.
+    pub fn draw(&mut self, press: &Press, now: Instant, screen: (u32, u32), scale: f32) -> Result<Option<PressLook>> {
+        match self {
+            Self::BuiltIn => Ok(look(press, now, screen, scale).map(|(at, shapes)| PressLook { at, shapes, done: false })),
+            Self::Scripted { script, reach, font, .. } => {
+                let Some((at, key_area)) = reach_box(press, screen, scale, *reach) else { return Ok(None) };
+                let drawn = script.draw_press(&press_view(press, key_area, now), (at.w, at.h), font)?;
+                Ok(Some(PressLook { at, shapes: drawn.shapes, done: drawn.done }))
+            }
+        }
+    }
 }
 
 fn fraction(elapsed: Duration, of: Duration) -> f32 {
@@ -200,8 +300,14 @@ mod tests {
             (released, Event::Tick(at(450)), None),
             (Stage::Released { at: at(1000) }, Event::Tick(at(1299)), Some(Stage::Released { at: at(1000) })),
             (Stage::Released { at: at(1000) }, Event::Tick(at(1300)), None),
+            (Stage::Held, Event::Done, None),
+            (released, Event::Done, None),
         ] {
-            assert_eq!(step(since, stage, event), expected, "{stage:?} on {event:?}");
+            assert_eq!(step(since, stage, event, BUILT_IN_LIFETIME), expected, "{stage:?} on {event:?}");
+        }
+        let lingering = Lifetime { at_least: Duration::ZERO, linger: Duration::from_millis(250) };
+        for (event, expected) in [(Event::Tick(at(349)), Some(released)), (Event::Tick(at(350)), None), (Event::Done, None)] {
+            assert_eq!(step(since, released, event, lingering), expected, "{event:?} lingering 250 ms");
         }
     }
 
@@ -230,7 +336,7 @@ mod tests {
     #[test]
     fn a_held_key_is_one_press_and_a_fading_one_starts_another() {
         let now = Instant::now();
-        let mut presses = Presses::default();
+        let mut presses = Presses::new(BUILT_IN_LIFETIME);
         presses.down(7, [0, 0, 10, 10], now);
         presses.down(7, [0, 0, 10, 10], now);
         assert_eq!(presses.iter().count(), 1);
@@ -241,6 +347,42 @@ mod tests {
         assert_eq!(presses.tick(now + Duration::from_millis(500)), [0]);
         assert_eq!(presses.tick(now + Duration::from_millis(520)), [1]);
         assert!(presses.is_empty());
+    }
+
+    #[test]
+    fn an_effect_can_finish_a_press_early() {
+        let now = Instant::now();
+        let mut presses = Presses::new(Lifetime { at_least: Duration::ZERO, linger: Duration::from_secs(10) });
+        presses.down(3, [0, 0, 10, 10], now);
+        presses.down(4, [0, 0, 10, 10], now);
+        presses.finish(0);
+        assert_eq!(presses.iter().map(|(layer, press)| (layer, press.key)).collect::<Vec<_>>(), [(1, 4)]);
+        presses.finish(0);
+        assert_eq!(presses.iter().count(), 1, "a press that's gone stays gone");
+    }
+
+    #[test]
+    fn a_scripted_effect_sees_its_key_in_its_box() {
+        let since = Instant::now();
+        let press = Press { key: 9, at: [100, 200, 100, 100], since, stage: Stage::Released { at: since + Duration::from_millis(300) } };
+        let (area, key) = reach_box(&press, (960, 540), 0.5, 1.0).unwrap();
+        assert_eq!(area, Rect { x: 25, y: 75, w: 100, h: 100 });
+        assert_eq!(key, Area { x: 25.0, y: 25.0, w: 50.0, h: 50.0 });
+        let view = press_view(&press, key, since + Duration::from_millis(500));
+        assert_eq!((view.key, view.age, view.released), (9, 0.5, Some(0.2)));
+    }
+
+    #[test]
+    fn the_sample_sparkle_effect_plays_its_sheet_then_finishes() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../device/packages/glassdeck-bootstrap/data/usr/lib/glassdeck/effects/sparkle");
+        let mut effect = KeyEffect::scripted(&folder, 1.5, Duration::from_millis(600)).unwrap();
+        let since = Instant::now();
+        let press = Press { key: 30, at: [100, 500, 105, 105], since, stage: Stage::Held };
+        let first = effect.draw(&press, since, (960, 540), 0.5).unwrap().unwrap();
+        assert!(!first.done);
+        assert!(matches!(first.shapes.as_slice(), [Shape::Bitmap { part: Some(_), .. }]), "{:?}", first.shapes);
+        let after = effect.draw(&press, since + Duration::from_millis(600), (960, 540), 0.5).unwrap().unwrap();
+        assert!(after.done && after.shapes.is_empty());
     }
 
     #[test]

@@ -53,6 +53,7 @@ impl KeyEffects {
     pub fn start(
         _registrar: Registrar,
         _feed: std::sync::Arc<crate::effect_feed::EffectFeed>,
+        _effect: &crate::key_effect::KeyEffectChoice,
         _stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> anyhow::Result<Self> {
         anyhow::bail!("key effects are only on the keyboard")

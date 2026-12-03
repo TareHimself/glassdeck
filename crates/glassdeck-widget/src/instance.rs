@@ -89,10 +89,10 @@ pub struct Instance {
 
 /// Turns a panic into an error, so one widget's doesn't stop the rest. After one, the widget's script
 /// must never run again. It can't catch a full stack or running out of memory.
-fn contained<T>(act: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(crate) fn contained<T>(act: impl FnOnce() -> Result<T>) -> Result<T> {
     catch_unwind(AssertUnwindSafe(act)).unwrap_or_else(|panic| {
         let text = panic.downcast_ref::<String>().map(String::as_str).or_else(|| panic.downcast_ref::<&str>().copied());
-        Err(anyhow!("Glassdeck crashed running this widget: {}", text.unwrap_or("it didn't say why")))
+        Err(anyhow!("Glassdeck crashed running this script: {}", text.unwrap_or("it didn't say why")))
     })
 }
 

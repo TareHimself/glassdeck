@@ -2097,6 +2097,7 @@ dependencies = [
  "clap 4.6.9",
  "drm",
  "etagere",
+ "fontdue",
  "glassdeck-luau",
  "glassdeck-messages",
  "glassdeck-package",
