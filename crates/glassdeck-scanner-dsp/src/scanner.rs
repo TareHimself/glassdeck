@@ -13,7 +13,7 @@ use glassdeck_scanner_proto::serial::{
 use crate::calibration::Calibration;
 use crate::classic::{self, Keys, Neighbors, Settings, Thresholds};
 use crate::depth::DepthRow;
-use crate::guard::{fixed_candidate, guard_key_signal};
+use crate::guard::{fixed_candidate, guard_key_signal, is_clear_change};
 use crate::keyframe::Detector;
 use crate::layout::{KEY_SENSORS, MAX_COLS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
 use crate::rapid::{KeyMotion, RapidInput, RapidState, neighbor_delta, update_row_motion};
@@ -493,8 +493,8 @@ impl Runtime {
         }
     }
 
-    /// A marginal transition during a chord needs a longer unbroken run of evidence. Uses the held
-    /// count from the start of the scan, so key order can't change it.
+    /// A clear transition commits at once; a marginal one needs an unbroken run of evidence, longer
+    /// during a chord. Uses the held count from the start of the scan, so key order can't change it.
     #[allow(clippy::too_many_arguments)]
     fn confirm_fixed_key(
         &mut self,
@@ -519,14 +519,11 @@ impl Runtime {
             self.fixed_transition_scans[k] = 0;
             return;
         }
-        let strong = if down {
-            100 * flux < 75 * release
-        } else {
-            100 * flux > 175 * act as i32
-        };
-        let required = if held_count > 2 && !strong { 17 } else { 3 };
+        let required = if held_count > 2 { 17 } else { 3 };
         self.fixed_transition_scans[k] += 1;
-        if self.fixed_transition_scans[k] >= required {
+        if is_clear_change(down, flux, act as i32, release)
+            || self.fixed_transition_scans[k] >= required
+        {
             self.key_pressed[k] = proposed;
             self.fixed_transition_scans[k] = 0;
         }

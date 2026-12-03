@@ -37,6 +37,17 @@ pub fn guard_key_signal(
     flux
 }
 
+/// Whether a fixed key's travel is so far past its actuation point (pressing), or above its
+/// release point (releasing), that it can't be crosstalk from neighbors: such a change needs no
+/// confirmation.
+pub fn is_clear_change(down: bool, travel: i32, actuation: i32, release: i32) -> bool {
+    if down {
+        100 * travel < 75 * release
+    } else {
+        100 * travel > 175 * actuation
+    }
+}
+
 /// The most press samples, disturbed by a neighbor's motion, that one above-threshold excursion
 /// may ignore.
 const MAX_NEIGHBOR_VETOES: u8 = 6;

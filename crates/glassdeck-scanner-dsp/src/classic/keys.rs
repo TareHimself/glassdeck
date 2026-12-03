@@ -1,5 +1,6 @@
 use super::{DEFAULT_ACTUATION, DEFAULT_HYSTERESIS, ISO, ROWS, SPACE_ROW};
 use crate::MAX_ROW_KEYS;
+use crate::guard::is_clear_change;
 
 /// One row's resolved key settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -142,6 +143,10 @@ impl Keys {
                 let next = f > if self.down[i] { a - h } else { press };
                 let duration = if held_before > 3 { 16 } else { 2 };
                 if next == self.down[i] {
+                    self.pending[i] = next;
+                    self.scans[i] = 0;
+                } else if is_clear_change(self.down[i], f, a, a - h) {
+                    self.down[i] = next;
                     self.pending[i] = next;
                     self.scans[i] = 0;
                 } else if next != self.pending[i] {
@@ -306,6 +311,21 @@ mod tests {
         row.held_before = 4;
         let downs = row.run(0, &[700], 17);
         assert_eq!(downs.iter().position(|&d| d), Some(16));
+    }
+
+    #[test]
+    fn a_press_past_175_percent_of_actuation_counts_at_once() {
+        let mut row = Row::new(TOP, &[fixed(650, 216)], true);
+        row.held_before = 4;
+        assert_eq!(row.run(0, &[1140], 1), [true]);
+    }
+
+    #[test]
+    fn a_release_below_75_percent_of_the_release_point_counts_at_once() {
+        let mut row = Row::new(TOP, &[fixed(650, 216)], true);
+        row.run(0, &[1140], 1);
+        row.held_before = 4;
+        assert_eq!(row.run(0, &[320], 1), [false]);
     }
 
     #[test]
