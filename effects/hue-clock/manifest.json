@@ -1,0 +1,15 @@
+{
+  "$schema": "../../crates/glassdeck-package/schemas/manifest.schema.json",
+  "format": 1,
+  "api": "0.3.4",
+  "id": "local.user.hue-clock",
+  "title": "Hue clock",
+  "version": "1.0.0",
+  "type": "effect",
+  "details": {
+    "format": 1,
+    "program": "script",
+    "area": "key",
+    "linger": 0.5
+  }
+}
