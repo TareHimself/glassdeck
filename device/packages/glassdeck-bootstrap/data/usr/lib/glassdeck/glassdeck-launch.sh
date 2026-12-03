@@ -3,6 +3,10 @@
 # install while an older launcher runs, which it takes over from. Starts the stock bridge exactly as
 # stock does, so USB uploads keep working, then runs our receiver on KMS instead of Weston and the
 # stock UI. Anything it can't do falls back to the stock launcher.
+
+# An install starts it in /home/root, where mount would take FunctionFS's name, glassdeck, for the
+# folder of that name.
+cd /
 GLASSDECK=/home/root/glassdeck
 RESCUE=$GLASSDECK/rescue/flux-weston-autolaunch.sh
 ARMED=$GLASSDECK/armed
@@ -132,8 +136,6 @@ COMPOSITE_BCD=0x4744
 SAVED_BCD=/tmp/glassdeck-usb-bcd
 SAVED_UDC=/tmp/glassdeck-usb-udc
 EP1_WAIT_S=10
-# Setting the function up again right after it was taken out can fail while it's still busy.
-USB_TRIES=5
 
 usb_udc() {
     if [ -s "$SAVED_UDC" ]; then cat "$SAVED_UDC"; else ls /sys/class/udc | head -1; fi
@@ -152,16 +154,6 @@ usb_prepare() {
     [ -e "$LINK" ] || ln -s "$FUNCTION" "$LINK" || { log "couldn't add $FUNCTION to the configuration"; return 1; }
     mkdir -p "$FFS" || { log "couldn't make $FFS"; return 1; }
     mountpoint -q "$FFS" || mount -t functionfs glassdeck "$FFS" 2>> "$LOG" || { log "couldn't mount FunctionFS at $FFS"; return 1; }
-}
-
-usb_prepare_retrying() {
-    tries=1
-    until usb_prepare; do
-        usb_down
-        [ "$tries" -ge "$USB_TRIES" ] && return 1
-        sleep "$RESTART_DELAY_S"
-        tries=$((tries + 1))
-    done
 }
 
 # FunctionFS makes ep1 once the receiver's descriptors are in; the controller binds only then.
@@ -226,14 +218,12 @@ take_over() {
     done
     usb_down
     rm -f "$STARTED_WITH"
-    # As between a receiver's exit and the next start, so the function is free again
-    sleep "$RESTART_DELAY_S"
 }
 take_over
 confirm_when_up &
 
 while true; do
-    if usb_prepare_retrying; then
+    if usb_prepare; then
         run_receiver --usb-function "$FFS" &
         receiver=$!
         if usb_bind_when_ready; then
@@ -245,7 +235,8 @@ while true; do
         status=$?
         usb_down
     else
-        log "couldn't add the USB function in $USB_TRIES tries; running the receiver without it"
+        log "couldn't add the USB function; running the receiver without it"
+        usb_down
         run_receiver
         status=$?
     fi
