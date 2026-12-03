@@ -49,9 +49,16 @@ const MUX_VALUES: [u32; COLUMNS_PER_BANK] = {
     v
 };
 
+/// The sweep's copies of the tables, in RAM: core 1 sweeps while core 0 may be writing flash.
+#[unsafe(link_section = ".data.sweep")]
+static SWEEP_MUX: [u32; COLUMNS_PER_BANK] = MUX_VALUES;
+#[unsafe(link_section = ".data.sweep")]
+static SWEEP_BANKS: [u8; BANKS] = BANK_PINS;
+
 #[inline(always)]
 fn sio() -> &'static pac::sio::RegisterBlock {
-    // SAFETY: the SIO GPIO registers are only driven from this one core's foreground loop.
+    // SAFETY: the sweep (core 1) drives only the mux and bank pins, through the atomic set, clear
+    // and XOR aliases; core 0 drives only the others.
     unsafe { &*pac::SIO::ptr() }
 }
 
@@ -204,7 +211,7 @@ pub fn scan_sensors(raw: &mut [u16; SENSORS], sweep: Sweep) {
             .write(|w| unsafe { w.bits((out ^ value) & MUX_MASK) });
     };
     let mut bank = 0;
-    put_masked(MUX_VALUES[0]);
+    put_masked(SWEEP_MUX[0]);
     busy_wait_us(MUX_SETTLE_US);
     // SAFETY: the atomic-set alias of ADC CS; setting START_ONCE begins one conversion.
     unsafe { ADC_CS_SET.write_volatile(ADC_START_ONCE) };
@@ -213,12 +220,12 @@ pub fn scan_sensors(raw: &mut [u16; SENSORS], sweep: Sweep) {
         if next < count {
             let next_bank = next / COLUMNS_PER_BANK;
             if next_bank != bank {
-                gpio_put(BANK_PINS[bank], true);
+                gpio_put(SWEEP_BANKS[bank], true);
                 bank = next_bank;
-                gpio_put(BANK_PINS[bank], false);
+                gpio_put(SWEEP_BANKS[bank], false);
             }
             // The ADC converts this slot while the next input settles.
-            put_masked(MUX_VALUES[next % COLUMNS_PER_BANK]);
+            put_masked(SWEEP_MUX[next % COLUMNS_PER_BANK]);
         }
         while adc.cs().read().ready().bit_is_clear() {}
         let reading = adc.result().read().bits() as u16;
@@ -228,8 +235,8 @@ pub fn scan_sensors(raw: &mut [u16; SENSORS], sweep: Sweep) {
         raw[slot] = reading;
     }
     if bank != 0 {
-        gpio_put(BANK_PINS[bank], true);
-        gpio_put(BANK_PINS[0], false);
+        gpio_put(SWEEP_BANKS[bank], true);
+        gpio_put(SWEEP_BANKS[0], false);
     }
 }
 

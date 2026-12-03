@@ -15,10 +15,12 @@ mod profile;
 mod recovery;
 mod stack;
 mod storage;
+mod sweeper;
 mod timing;
 mod usb;
 
 use board::{RestMeasurement, Sweep};
+use sweeper::{Readings, Sweeper};
 use timing::{LoopTiming, Outbox, PassClock, Stage};
 use glassdeck_scanner_dsp::commands::{self, AfterAnswer, Storage, StoredRefinement};
 use glassdeck_scanner_dsp::layout::SENSORS;
@@ -245,7 +247,7 @@ fn main() -> ! {
     .unwrap_or_else(|_| panic!("the 12 MHz crystal didn't start"));
     // Started before anything else can hang, so a hang during setup still ends in a reset.
     watchdog.start(recovery::WATCHDOG_TIMEOUT_US.micros());
-    let sio = Sio::new(pac.SIO);
+    let mut sio = Sio::new(pac.SIO);
     let pins = gpio::Pins::new(
         pac.IO_BANK0,
         pac.PADS_BANK0,
@@ -300,8 +302,10 @@ fn main() -> ! {
     let mut device = usb::Scanner::device(bus);
     let mut link = link::Link::new(&mut pac.RESETS);
 
-    let raw: &'static mut [u16; SENSORS] =
-        cortex_m::singleton!(: [u16; SENSORS] = [0; SENSORS]).expect("taken once");
+    let raw: &'static mut Readings =
+        cortex_m::singleton!(: Readings = [0; SENSORS]).expect("taken once");
+    let mut spare: Option<&'static mut Readings> =
+        Some(cortex_m::singleton!(: Readings = [0; SENSORS]).expect("taken once"));
     let rest: &'static mut RestMeasurement =
         cortex_m::singleton!(: RestMeasurement = RestMeasurement::new()).expect("taken once");
     // With no frame identified yet these are only starting offsets; the first attached frame
@@ -317,6 +321,9 @@ fn main() -> ! {
     let mut healthy = false;
     let mut last_full_ms = boot_ms;
     let mut last_uart_ms = boot_ms.wrapping_sub(BRIDGE_HEARTBEAT_MS);
+    // Started after the boot rest measurement, which uses the ADC from this core.
+    let mut sweeper = Sweeper::spawn(&mut pac.PSM, &mut pac.PPB, &mut sio.fifo);
+    begin_sweep(&mut sweeper, raw, &mut last_full_ms);
     let mut timing = LoopTiming::new(boot_ms);
     #[cfg(feature = "profile")]
     let mut profiler =
@@ -357,15 +364,18 @@ fn main() -> ! {
         }
         clock.end(Stage::Usb, board::now_us());
 
-        let scan_us = board::now_us();
+        // Core 1 swept these during the last pass; it sweeps the next ones during this one.
+        let swept = sweeper.finish().expect("a sweep is always in flight");
+        let raw = swept.readings;
+        let scan_us = swept.started_us;
         let scan_ms = (scan_us / 1000) as u32;
-        let mut full = scan_ms.wrapping_sub(last_full_ms) >= FULL_SWEEP_EVERY_MS;
-        board::scan_sensors(raw, if full { Sweep::All } else { Sweep::Keys });
-        if full {
-            last_full_ms = scan_ms;
-        }
+        let mut full = swept.sweep == Sweep::All;
+        let next = spare.take().expect("the spare buffer is free");
+        begin_sweep(&mut sweeper, next, &mut last_full_ms);
         clock.end(Stage::Sweep, board::now_us());
         if rt.poll_frame(raw, scan_ms) {
+            // Measuring rest uses the ADC, so core 1 must be idle first.
+            let early = sweeper.finish().expect("a sweep is in flight");
             board::measure_rest(raw, rest);
             full = true;
             last_full_ms = board::now_ms();
@@ -373,6 +383,7 @@ fn main() -> ! {
             let calibrated_ms = board::now_ms();
             let bridge_connected = board::now_us() < bridge_ack_expires_us;
             rt.calibrate(&rest.mean, &rest.unstable, calibrated_ms, bridge_connected);
+            begin_sweep(&mut sweeper, early.readings, &mut last_full_ms);
         }
         clock.end(Stage::Frame, board::now_us());
         let keyboard_ready = scanner.keyboard_ready();
@@ -428,5 +439,20 @@ fn main() -> ! {
             let n = scanner.write_log(packet);
             log.mark_sent(n);
         }
+        spare = Some(raw);
     }
+}
+
+/// Starts the next sweep on core 1: all sensors every `FULL_SWEEP_EVERY_MS`, otherwise only the
+/// key sensors.
+fn begin_sweep(sweeper: &mut Sweeper, readings: &'static mut Readings, last_full_ms: &mut u32) {
+    let now_us = board::now_us();
+    let now_ms = (now_us / 1000) as u32;
+    let sweep = if now_ms.wrapping_sub(*last_full_ms) >= FULL_SWEEP_EVERY_MS {
+        *last_full_ms = now_ms;
+        Sweep::All
+    } else {
+        Sweep::Keys
+    };
+    sweeper.begin(readings, sweep, now_us);
 }
