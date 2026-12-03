@@ -196,6 +196,22 @@ log_crash() {
     sync
 }
 
+# The receiver, and its renderers, which hold the display until they've gone and outlive it for a
+# moment: a new receiver started before then can't use the display.
+stop_receiver() {
+    kill $(pidof glassdeck-receiver glassdeck-gpu) 2>/dev/null
+    waited=0
+    while pidof glassdeck-receiver glassdeck-gpu >/dev/null 2>&1; do
+        if [ "$waited" -ge "$TAKE_OVER_WAIT_S" ]; then
+            log "the receiver or its renderers didn't stop within ${TAKE_OVER_WAIT_S}s; killing them"
+            kill -9 $(pidof glassdeck-receiver glassdeck-gpu) 2>/dev/null
+            break
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+
 # After an install, the launcher that was running stops with its receiver, and this one carries on
 # from what it set up (the stock bridge, Weston stopped), so a changed launcher needs no replug. pgrep
 # writes to a file, as a subshell of this launcher would match too.
@@ -205,17 +221,7 @@ take_over() {
     [ -n "$older" ] || return 0
     log "taking over from the launcher that was running"
     kill $older 2>/dev/null
-    kill $(pidof glassdeck-receiver) 2>/dev/null
-    waited=0
-    while pidof glassdeck-receiver >/dev/null 2>&1; do
-        if [ "$waited" -ge "$TAKE_OVER_WAIT_S" ]; then
-            log "the receiver didn't stop within ${TAKE_OVER_WAIT_S}s; killing it"
-            kill -9 $(pidof glassdeck-receiver) 2>/dev/null
-            break
-        fi
-        sleep 1
-        waited=$((waited + 1))
-    done
+    stop_receiver
     usb_down
     rm -f "$STARTED_WITH"
 }
