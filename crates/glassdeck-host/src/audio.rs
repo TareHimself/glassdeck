@@ -1,12 +1,13 @@
-//! `audio`: what the host's speakers are playing, as loudness per frequency band. Capture starts the
-//! first time a script asks and stops when the last host side using the tap is gone.
+//! `audio.bands`: what the host's speakers are playing, as loudness per frequency band, heard through
+//! glassdeck-platform. Listening starts the first time a script asks and stops when the last host side
+//! using the tap is gone.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
 
@@ -14,7 +15,6 @@ use rustfft::{Fft, FftPlanner};
 const WINDOW: usize = 2048;
 /// With nothing new for this long, nothing is playing (loopback sends no packets during silence).
 const SILENT_AFTER: Duration = Duration::from_millis(250);
-const POLL: Duration = Duration::from_millis(10);
 const LOWEST_HZ: f32 = 40.0;
 const HIGHEST_HZ: f32 = 16_000.0;
 /// Band loudness from this quiet (dB below a full-scale tone) reads as 0, up to full scale as 1.
@@ -94,7 +94,7 @@ fn start(capture: Weak<Mutex<Capture>>) -> Result<()> {
     thread::Builder::new()
         .name("audio tap".into())
         .spawn(move || {
-            if let Err(e) = listen(&capture)
+            if let Err(e) = glassdeck_platform::audio::listen(&mut |arrived, rate| hear(&capture, arrived, rate))
                 && let Some(capture) = capture.upgrade()
             {
                 *capture.lock().expect("audio capture poisoned") = Capture::Failed(format!("{e:#}"));
@@ -104,54 +104,19 @@ fn start(capture: Weak<Mutex<Capture>>) -> Result<()> {
     Ok(())
 }
 
-/// Loopback capture of the default output device, until nobody holds the tap.
-fn listen(capture: &Weak<Mutex<Capture>>) -> Result<()> {
-    use windows::Win32::Media::Audio::{
-        AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,
-        MMDeviceEnumerator, eConsole, eRender,
-    };
-    use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
-
-    // SAFETY: plain COM calls on this thread, which initialises COM first; every pointer read comes
-    // from WASAPI and is used only while it says it is valid.
-    unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok().context("starting COM")?;
-        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).context("listing audio devices")?;
-        let device = devices.GetDefaultAudioEndpoint(eRender, eConsole).context("finding the speakers")?;
-        let client: IAudioClient = device.Activate(CLSCTX_ALL, None).context("opening the speakers")?;
-        let format = client.GetMixFormat().context("reading the speakers' format")?;
-        let (channels, rate, bits) = ((*format).nChannels as usize, (*format).nSamplesPerSec, (*format).wBitsPerSample);
-        let initialized = client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 200_000, 0, format, None);
-        CoTaskMemFree(Some(format as *const _));
-        initialized.context("listening to the speakers")?;
-        if bits != 32 {
-            return Err(anyhow!("the speakers mix {bits}-bit samples, not 32-bit float"));
-        }
-        let packets: IAudioCaptureClient = client.GetService().context("reading the speakers")?;
-        client.Start().context("starting to listen")?;
-        loop {
-            thread::sleep(POLL);
-            let Some(shared) = capture.upgrade() else { return Ok(()) };
-            while packets.GetNextPacketSize()? > 0 {
-                let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
-                packets.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
-                let mono: Vec<f32> = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                    vec![0.0; frames as usize]
-                } else {
-                    let interleaved = std::slice::from_raw_parts(data as *const f32, frames as usize * channels);
-                    interleaved.chunks_exact(channels).map(|frame| frame.iter().sum::<f32>() / channels as f32).collect()
-                };
-                packets.ReleaseBuffer(frames)?;
-                if let Capture::Running { samples, rate: r, last_packet } = &mut *shared.lock().expect("audio capture poisoned") {
-                    samples.extend(mono);
-                    let extra = samples.len().saturating_sub(WINDOW * 2);
-                    samples.drain(..extra);
-                    *r = rate;
-                    *last_packet = Instant::now();
-                }
-            }
-        }
+/// Keeps the latest samples; false once nobody holds the tap, which stops listening.
+fn hear(capture: &Weak<Mutex<Capture>>, arrived: &[f32], rate: u32) -> bool {
+    let Some(shared) = capture.upgrade() else { return false };
+    if !arrived.is_empty()
+        && let Capture::Running { samples, rate: heard_rate, last_packet } = &mut *shared.lock().expect("audio capture poisoned")
+    {
+        samples.extend(arrived);
+        let extra = samples.len().saturating_sub(WINDOW * 2);
+        samples.drain(..extra);
+        *heard_rate = rate;
+        *last_packet = Instant::now();
     }
+    true
 }
 
 #[cfg(test)]

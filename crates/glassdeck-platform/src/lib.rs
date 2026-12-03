@@ -1,6 +1,7 @@
 //! The machine a program runs on, the same way on every OS: the PC (Windows today) and the keyboard
-//! (Linux). What works everywhere comes from sysinfo; GPU, battery and temperatures come from one
-//! file per OS. Something a machine doesn't report is `None` or empty, never a made-up value.
+//! (Linux). What works everywhere comes from sysinfo; GPU, battery, temperatures, media controls and
+//! the speakers come from each OS's own code. Something a machine doesn't report is `None` or empty,
+//! and something it can't do is an error saying so, never a made-up value.
 
 use std::time::{Duration, Instant};
 
@@ -14,8 +15,13 @@ mod os;
 #[path = "other.rs"]
 mod os;
 #[cfg(windows)]
-#[path = "windows.rs"]
+#[path = "windows/mod.rs"]
 mod os;
+#[cfg(not(windows))]
+mod unsupported;
+
+pub mod audio;
+pub mod media;
 
 #[allow(dead_code, reason = "each OS uses its own parsers, but all are built everywhere so their tests run on any machine")]
 mod parse;

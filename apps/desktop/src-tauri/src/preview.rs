@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
 use base64::Engine;
-use glassdeck_host::{HostSide, Services, SharedNowPlaying, Sources, Wake};
+use glassdeck_host::{HostSide, Media, Services, Sources, Wake};
 use glassdeck_luau::options::read_values;
 use glassdeck_luau::placement::{PlacedWidget, Placement};
 use glassdeck_luau::{LiveName, PackageResources, Print};
@@ -191,24 +191,24 @@ fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake) {
 
 impl Session {
     pub(crate) fn new(out: Out, wake: Wake) -> Result<Self> {
-        let now_playing = glassdeck_host::start_media().unwrap_or_else(|e| {
+        let media = Media::start().unwrap_or_else(|e| {
             out(PreviewChange::Log { source: LogSource::Host, level: LogLevel::Error, text: format!("media isn't available: {e:#}") });
-            Arc::new(Mutex::new(None))
+            Media::nothing()
         });
-        Self::with_media(out, now_playing, Some(wake))
+        Self::with_media(out, media, Some(wake))
     }
 
     /// A session that reports nothing playing, for stills: widgets draw their placeholders.
     pub(crate) fn without_media(out: Out) -> Result<Self> {
-        Self::with_media(out, Arc::new(Mutex::new(None)), None)
+        Self::with_media(out, Media::nothing(), None)
     }
 
-    fn with_media(out: Out, now_playing: SharedNowPlaying, wake: Option<Wake>) -> Result<Self> {
+    fn with_media(out: Out, media: Media, wake: Option<Wake>) -> Result<Self> {
         let font = glassdeck_widget::load_font(None)?;
         static SESSIONS: AtomicU32 = AtomicU32::new(0);
         let session = SESSIONS.fetch_add(1, Ordering::Relaxed);
         let scratch = std::env::temp_dir().join(format!("glassdeck-preview-{}-{session}", std::process::id()));
-        Ok(Self { out, font, services: Services::new(now_playing), scratch, wake })
+        Ok(Self { out, font, services: Services::new(media), scratch, wake })
     }
 
     fn log(&self, source: LogSource, level: LogLevel, text: String) {

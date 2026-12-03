@@ -20,7 +20,7 @@ use glassdeck_gpu::widgets::ShapePainter;
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
 use glassdeck_layout::{Layout, Variant};
-use glassdeck_host::{HostSide, Services, SharedNowPlaying, Sources, Wake};
+use glassdeck_host::{HostSide, Media, Services, Sources, Wake};
 use glassdeck_luau::options::read_values;
 use glassdeck_luau::{PackageResources, Print};
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
@@ -436,7 +436,7 @@ fn emit(app: &AppHandle, run: PreviewRun, change: EffectPreviewChange) {
 }
 
 fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>, wake: Wake) {
-    let services = Services::new(SharedNowPlaying::default());
+    let services = Services::new(Media::nothing());
     let scratch = std::env::temp_dir().join(format!("glassdeck-effect-preview-{}", std::process::id()));
     let mut boards = Boards { scratch, native, compilers: None };
     let layout = Layout::new(LAYOUT);
@@ -597,7 +597,7 @@ end)
         let mut canvas = None;
         let source = EffectSource::Folder { folder: folder.clone(), edit: None };
         let (mut effect, deck) = start(&mut boards, &mut canvas, "host", source, None).unwrap();
-        let services = Services::new(SharedNowPlaying::default());
+        let services = Services::new(Media::nothing());
         let wake: Wake = Arc::new(|| {});
         let mut host = host_half(&deck.unwrap(), &services, &wake, Rc::new(|_| {})).unwrap();
         assert!(host.is_some(), "the effect has a host half");

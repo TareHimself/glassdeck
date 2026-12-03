@@ -2123,12 +2123,12 @@ dependencies = [
  "glassdeck-luau",
  "glassdeck-messages",
  "glassdeck-package",
+ "glassdeck-platform",
  "image",
  "mlua",
  "rustfft",
  "ureq",
  "url",
- "windows",
 ]
 
 [[package]]

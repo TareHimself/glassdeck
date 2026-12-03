@@ -12,7 +12,7 @@ use image::{ImageFormat, ImageReader, Limits};
 use image::imageops::FilterType;
 use mlua::{Lua, Table, Value};
 
-use crate::media::SharedNowPlaying;
+use glassdeck_platform::media::{Media, MediaAction};
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// Larger than any widget can be, so a script asking for more has made a mistake.
@@ -81,12 +81,12 @@ pub fn image_api(lua: &Lua) -> Result<Table> {
 
 /// `media.current()`: nil when nothing is playing or paused, else
 /// `{ title, artist, album, playing, track, cover?, position?, duration? }`. `track` changes with the track.
-pub fn media_api(lua: &Lua, now_playing: &SharedNowPlaying) -> Result<Table> {
+pub fn media_api(lua: &Lua, media: &Media) -> Result<Table> {
     let api = lua.create_table().lua_context("creating media")?;
-    let reading = SharedNowPlaying::clone(now_playing);
+    let reading = media.clone();
     let current = lua
         .create_function(move |lua, ()| {
-            let Some(now) = reading.lock().expect("media poisoned").clone() else { return Ok(Value::Nil) };
+            let Some(now) = reading.now_playing() else { return Ok(Value::Nil) };
             let track = lua.create_table()?;
             track.set("title", now.track.title)?;
             track.set("artist", now.track.artist)?;
@@ -104,6 +104,13 @@ pub fn media_api(lua: &Lua, now_playing: &SharedNowPlaying) -> Result<Table> {
         })
         .lua_context("creating media.current")?;
     api.set("current", current).lua_context("filling media")?;
+    for (name, action) in [("play_pause", MediaAction::PlayPause), ("next", MediaAction::Next), ("previous", MediaAction::Previous)] {
+        let controls = media.clone();
+        let call = lua
+            .create_function(move |_, ()| controls.send(action).map_err(|e| mlua::Error::runtime(format!("media.{name}: {e:#}"))))
+            .lua_context(&format!("creating media.{name}"))?;
+        api.set(name, call).lua_context(&format!("installing media.{name}"))?;
+    }
     Ok(api)
 }
 

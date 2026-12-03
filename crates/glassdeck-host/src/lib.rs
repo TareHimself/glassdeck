@@ -5,7 +5,6 @@
 
 mod api;
 mod audio;
-mod media;
 mod net;
 
 use std::cell::{Cell, RefCell};
@@ -22,24 +21,25 @@ use glassdeck_luau::options::{OptionsScript, Panel, Values, any_function, change
 use glassdeck_luau::messages::{ScriptMessages, Sent, read_messages};
 use glassdeck_luau::{LuaResultExt, PackageResources, Print, Vm, encode, system_api};
 use glassdeck_messages::Half;
+use glassdeck_platform::audio as platform;
 use glassdeck_package::ResourceKind;
 use mlua::{Function, Lua, Table, Value};
 
 use api::{LiveOutbox, image_api, live_api, media_api};
 pub use audio::{SharedAudio, audio_tap};
-pub use media::{NowPlaying, SharedNowPlaying, Track, start as start_media};
+pub use glassdeck_platform::media::Media;
 pub use net::Wake;
 use net::{Net, net_api};
 
 /// What every host side on one thread shares.
 pub struct Services {
-    pub now_playing: SharedNowPlaying,
+    pub media: Media,
     pub audio: SharedAudio,
 }
 
 impl Services {
-    pub fn new(now_playing: SharedNowPlaying) -> Self {
-        Self { now_playing, audio: audio_tap() }
+    pub fn new(media: Media) -> Self {
+        Self { media, audio: audio_tap() }
     }
 }
 
@@ -237,7 +237,7 @@ impl HostVm {
         let live: LiveOutbox = Rc::default();
         globals.set("live", live_api(lua, &live)?).lua_context("installing live")?;
         globals.set("image", image_api(lua)?).lua_context("installing image")?;
-        globals.set("media", media_api(lua, &services.now_playing)?).lua_context("installing media")?;
+        globals.set("media", media_api(lua, &services.media)?).lua_context("installing media")?;
         globals.set("audio", audio_api(lua, &services.audio)?).lua_context("installing audio")?;
         glassdeck_luau::install_shared(lua)?;
         globals.set("any", any_function(lua)?).lua_context("installing any")?;
@@ -294,7 +294,19 @@ fn audio_api(lua: &Lua, audio: &SharedAudio) -> Result<Table> {
         .create_function(move |_, count: usize| tap.bands(count).map_err(|e| mlua::Error::runtime(format!("audio.bands: {e:#}"))))
         .lua_context("creating audio.bands")?;
     api.set("bands", bands).lua_context("installing audio.bands")?;
+    let volume = lua.create_function(|_, ()| platform::volume().map_err(|e| failed("audio.volume", e))).lua_context("creating audio.volume")?;
+    api.set("volume", volume).lua_context("installing audio.volume")?;
+    let set_volume = lua.create_function(|_, level: f64| platform::set_volume(level).map_err(|e| failed("audio.set_volume", e))).lua_context("creating audio.set_volume")?;
+    api.set("set_volume", set_volume).lua_context("installing audio.set_volume")?;
+    let muted = lua.create_function(|_, ()| platform::muted().map_err(|e| failed("audio.muted", e))).lua_context("creating audio.muted")?;
+    api.set("muted", muted).lua_context("installing audio.muted")?;
+    let set_muted = lua.create_function(|_, muted: bool| platform::set_muted(muted).map_err(|e| failed("audio.set_muted", e))).lua_context("creating audio.set_muted")?;
+    api.set("set_muted", set_muted).lua_context("installing audio.set_muted")?;
     Ok(api)
+}
+
+fn failed(call: &str, e: anyhow::Error) -> mlua::Error {
+    mlua::Error::runtime(format!("{call}: {e:#}"))
 }
 
 #[cfg(test)]
@@ -320,7 +332,14 @@ mod tests {
             messages: None,
             wake: None,
         };
-        HostSide::start(sources, &Services::new(Arc::default())).unwrap().unwrap()
+        HostSide::start(sources, &Services::new(Media::nothing())).unwrap().unwrap()
+    }
+
+    #[test]
+    fn controls_say_why_they_cant_act() {
+        let side = host("local _, a = pcall(media.next)\nlocal _, b = pcall(audio.set_volume, 2)\nnext_error, volume_error = tostring(a), tostring(b)");
+        assert!(global::<String>(&side, "next_error").contains("media.next: nothing is playing"));
+        assert!(global::<String>(&side, "volume_error").contains("audio.set_volume: the volume goes from 0 to 1, not 2"));
     }
 
     fn global<T: mlua::FromLua>(side: &HostSide, name: &str) -> T {

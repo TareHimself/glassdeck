@@ -7,7 +7,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
@@ -233,7 +232,7 @@ pub fn start_host(deck: &Rc<Deck>, message_limit: Option<usize>) -> Result<Optio
         messages: deck.bridge_script()?,
         wake: None,
     };
-    let host = HostSide::start(sources, &Services::new(Arc::new(Mutex::new(None))))?;
+    let host = HostSide::start(sources, &Services::new(glassdeck_host::Media::nothing()))?;
     if let Some(host) = &host {
         host.apply_options(&read_values("trial", host.first(), serde_json::Map::new().iter()), None)?;
     }

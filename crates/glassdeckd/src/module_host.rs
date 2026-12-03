@@ -23,7 +23,7 @@ use glassdeck_api::KeyboardLink;
 use glassdeck_proto::{BlockedPackage, ScriptTarget};
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 
-use glassdeck_host::{HostSide, Services, SharedNowPlaying, Sources, Wake};
+use glassdeck_host::{HostSide, Media, Services, Sources, Wake};
 use crate::blocked::BlockedPackages;
 use crate::link::Uplink;
 use crate::restarts::Restarts;
@@ -59,14 +59,14 @@ pub fn start(
     theme: ActiveTheme,
     uplink: Arc<Uplink>,
     blocked: Arc<BlockedPackages>,
-    now_playing: SharedNowPlaying,
+    media: Media,
     commands: Sender<HostCommand>,
     inbox: Receiver<HostCommand>,
 ) -> Result<()> {
     let wake: Wake = Arc::new(move || drop(commands.send(HostCommand::Answered)));
     thread::Builder::new()
         .name("module host".into())
-        .spawn(move || Host::new(packages, theme, uplink, blocked, now_playing, wake).run(&inbox))?;
+        .spawn(move || Host::new(packages, theme, uplink, blocked, media, wake).run(&inbox))?;
     Ok(())
 }
 
@@ -150,8 +150,8 @@ fn widget_changes(running: &BTreeMap<u16, SideEntry>, wanted: &BTreeMap<u16, Sid
 
 
 impl Host {
-    fn new(packages: PathBuf, theme: ActiveTheme, uplink: Arc<Uplink>, blocked: Arc<BlockedPackages>, now_playing: SharedNowPlaying, wake: Wake) -> Self {
-        let services = Services::new(now_playing);
+    fn new(packages: PathBuf, theme: ActiveTheme, uplink: Arc<Uplink>, blocked: Arc<BlockedPackages>, media: Media, wake: Wake) -> Self {
+        let services = Services::new(media);
         Self { packages, theme, uplink, blocked, newly_blocked: false, services, wake, background: None, widgets: BTreeMap::new(), effect: None, keyboard: false, restarts: Restarts::default(), seen: None }
     }
 
@@ -521,7 +521,7 @@ mod tests {
         };
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         let blocked = BlockedPackages::open(folder.join("blocked.json"), |_| {});
-        (Host::new(packages, theme, Arc::new(uplink), Arc::new(blocked), SharedNowPlaying::default(), Arc::new(|| {})), folder)
+        (Host::new(packages, theme, Arc::new(uplink), Arc::new(blocked), Media::nothing(), Arc::new(|| {})), folder)
     }
 
     fn running(host: &Host) -> Vec<u16> {

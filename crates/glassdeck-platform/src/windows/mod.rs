@@ -13,6 +13,9 @@ use windows::core::{PCWSTR, w};
 
 use crate::{Battery, Gpu, Sensor, parse};
 
+pub mod audio;
+pub mod media;
+
 pub struct GpuReader(Option<Counters>);
 
 impl GpuReader {

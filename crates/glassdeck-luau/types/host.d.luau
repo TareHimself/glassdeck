@@ -62,14 +62,24 @@ export type NowPlaying = {
 }
 
 -- What the speakers are playing. Listening starts the first time a script asks, so the first answer is silence.
+-- The PC's default speakers. On a machine without them, each call is an error that says so.
 declare audio: {
     -- loudness from 0 to 1 in count bands (1 to 64), evenly spaced in pitch from 40 Hz to 16 kHz
     bands: (count: number) -> { number },
+    -- from 0 to 1
+    volume: () -> number,
+    set_volume: (level: number) -> (),
+    muted: () -> boolean,
+    set_muted: (muted: boolean) -> (),
 }
 
 declare media: {
     -- nil when nothing is playing or paused
     current: () -> NowPlaying?,
+    -- ask the player; an error when nothing is playing. A player that refuses says so in the log
+    play_pause: () -> (),
+    next: () -> (),
+    previous: () -> (),
 }
 
 -- A request: method defaults to GET; timeout is in seconds (10 when left out, at most 30)

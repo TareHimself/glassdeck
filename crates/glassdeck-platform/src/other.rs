@@ -2,6 +2,8 @@
 
 use crate::{Battery, Gpu, Sensor};
 
+pub use crate::unsupported::{audio, media};
+
 pub struct GpuReader;
 
 impl GpuReader {

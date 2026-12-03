@@ -1,0 +1,40 @@
+//! Media controls and speakers where this crate can't use them yet: Linux (the keyboard has neither) and
+//! any other OS. Each says so instead of pretending.
+
+pub mod media {
+    use std::sync::mpsc::Receiver;
+
+    use anyhow::{Result, bail};
+
+    use crate::media::{MediaAction, Snapshot};
+
+    pub fn watch(_snapshot: &Snapshot, _actions: &Receiver<MediaAction>) -> Result<()> {
+        bail!("media controls aren't available on this machine")
+    }
+}
+
+pub mod audio {
+    use anyhow::{Result, bail};
+
+    const UNAVAILABLE: &str = "the speakers aren't available on this machine";
+
+    pub fn volume() -> Result<f64> {
+        bail!(UNAVAILABLE)
+    }
+
+    pub fn set_volume(_level: f64) -> Result<()> {
+        bail!(UNAVAILABLE)
+    }
+
+    pub fn muted() -> Result<bool> {
+        bail!(UNAVAILABLE)
+    }
+
+    pub fn set_muted(_muted: bool) -> Result<()> {
+        bail!(UNAVAILABLE)
+    }
+
+    pub fn listen(_heard: &mut dyn FnMut(&[f32], u32) -> bool) -> Result<()> {
+        bail!(UNAVAILABLE)
+    }
+}

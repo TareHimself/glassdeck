@@ -7,7 +7,7 @@ A widget's or background's host half. `HostSide::start(sources, services)` runs 
 | Item | What it is |
 |---|---|
 | `Sources` | What a host side is made from: the two scripts, `bridge.luau`, the resource reader, the message limit, `print` and the `net` wake callback |
-| `Services` | What every host side on a thread shares: now playing and the audio tap |
+| `Services` | What every host side on a thread shares: `Media` (now playing and its controls) and the audio tap |
 | `apply_options(chosen, changed)` | `script.on_options`, or the implicit host's forward |
 | `set_keyboard(connected)` | The keyboard came or went: `keyboard.connected()` follows it and `script.on_keyboard` hears each change |
 | `take_options()` | The implicit host's options since the last call, latest only |
@@ -26,8 +26,8 @@ A widget's or background's host half. `HostSide::start(sources, services)` runs 
 | `script` | | `script.on_keyboard(fn(connected))`: the keyboard came or went. Not called at start; a script starts as if it's there |
 | `script` | | `script.resources.<path>` and `script.resource(name)`: this half's files, which stay on the host |
 | `live`, `image` | `api` | Live resources for the keyboard half; image fitting so the keyboard only decodes small PNGs |
-| `media` | `media` | Now playing, from Windows' media controls |
-| `audio` | `audio` | `audio.bands(n)`: loudness per band of what the speakers play (WASAPI loopback, FFT). Capture starts on first use |
+| `media` | `api` | `media.current()`, and `play_pause()`, `next()` and `previous()`, through glassdeck-platform's `Media`. A control is an error when nothing is playing |
+| `audio` | `audio` | `audio.bands(n)`: loudness per band of what the speakers play (the FFT here; the listening in glassdeck-platform). Capture starts on first use. `audio.volume()`, `set_volume(level)`, `muted()`, `set_muted(muted)` for the default speakers |
 | `net` | `net` | `get`, `request`, `all`: HTTP and HTTPS to anywhere. It follows up to 10 redirects. To another site, they don't take headers that could be a password or key, or resend a body. The calling callback waits for the answer |
 
 Types: `crates/glassdeck-luau/types/host.d.luau`.
