@@ -231,8 +231,9 @@ pub fn start_host(deck: &Rc<Deck>, message_limit: Option<usize>) -> Result<Optio
         print: Some(quiet()),
         messages: deck.bridge_script()?,
         wake: None,
+        package: None,
     };
-    let host = HostSide::start(sources, &Services::new(glassdeck_host::Media::nothing()))?;
+    let host = HostSide::start(sources, &Services::new(glassdeck_host::Media::nothing(), glassdeck_host::Stores::in_memory()))?;
     if let Some(host) = &host {
         host.apply_options(&read_values("trial", host.first(), serde_json::Map::new().iter()), None)?;
     }

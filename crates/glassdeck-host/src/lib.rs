@@ -6,6 +6,7 @@
 mod api;
 mod audio;
 mod net;
+mod store;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,6 +29,7 @@ use mlua::{Function, Lua, Table, Value};
 use api::{LiveOutbox, image_api, live_api, media_api};
 pub use audio::{SharedAudio, audio_tap};
 pub use glassdeck_platform::media::Media;
+pub use store::{MAX_STORE_BYTES, Stores};
 pub use net::Wake;
 use net::{Net, net_api};
 
@@ -35,11 +37,13 @@ use net::{Net, net_api};
 pub struct Services {
     pub media: Media,
     pub audio: SharedAudio,
+    /// Each package's `store`, shared by its copies
+    pub stores: Stores,
 }
 
 impl Services {
-    pub fn new(media: Media) -> Self {
-        Self { media, audio: audio_tap() }
+    pub fn new(media: Media, stores: Stores) -> Self {
+        Self { media, audio: audio_tap(), stores }
     }
 }
 
@@ -95,6 +99,8 @@ pub struct Sources {
     pub messages: Option<String>,
     /// Called from another thread when a `net` answer is ready for `run_answers`
     pub wake: Option<Wake>,
+    /// The package's qualified id, whose `store` host.luau gets. Without one, it gets a store of its own.
+    pub package: Option<String>,
 }
 
 static NO_OPTIONS: Panel = Panel { items: Vec::new() };
@@ -102,7 +108,7 @@ static NO_OPTIONS: Panel = Panel { items: Vec::new() };
 impl HostSide {
     /// `None` when there's nothing to run: no options and no `host.luau`.
     pub fn start(sources: Sources, services: &Services) -> Result<Option<Self>> {
-        let Sources { label, options, host, resources, message_limit, print, messages, wake } = sources;
+        let Sources { label, options, host, resources, message_limit, print, messages, wake, package } = sources;
         if options.is_none() && host.is_none() {
             return Ok(None);
         }
@@ -115,7 +121,7 @@ impl HostSide {
             None => None,
         };
         let run = match host {
-            Some(script) => Run::Script(HostVm::start(&script, messages.as_deref(), Net::new(wake, print.clone()), resources, message_limit, print, services)?),
+            Some(script) => Run::Script(HostVm::start(&script, messages.as_deref(), Net::new(wake, print.clone()), resources, message_limit, print, services, package.as_deref())?),
             None => Run::Forward { vm: Vm::new()?, slot: Rc::default() },
         };
         Ok(Some(Self { label, options, run }))
@@ -224,6 +230,7 @@ impl HostVm {
         message_limit: Option<usize>,
         print: Option<Print>,
         services: &Services,
+        package: Option<&str>,
     ) -> Result<Self> {
         let mut vm = Vm::new()?;
         if let Some(print) = print {
@@ -234,6 +241,7 @@ impl HostVm {
         globals_set_net(lua, &net, &waits, wait)?;
         let globals = lua.globals();
         globals.set("system", system_api(lua)?).lua_context("installing system")?;
+        globals.set("store", store::store_api(lua, services.stores.open(package)?)?).lua_context("installing store")?;
         let live: LiveOutbox = Rc::default();
         globals.set("live", live_api(lua, &live)?).lua_context("installing live")?;
         globals.set("image", image_api(lua)?).lua_context("installing image")?;
@@ -322,6 +330,10 @@ mod tests {
     }
 
     fn host(script: &str) -> HostSide {
+        host_with(script, &Services::new(Media::nothing(), Stores::in_memory()))
+    }
+
+    fn host_with(script: &str, services: &Services) -> HostSide {
         let sources = Sources {
             label: "test".into(),
             options: None,
@@ -331,8 +343,21 @@ mod tests {
             print: None,
             messages: None,
             wake: None,
+            package: Some("widget.local.user.test".into()),
         };
-        HostSide::start(sources, &Services::new(Media::nothing())).unwrap().unwrap()
+        HostSide::start(sources, services).unwrap().unwrap()
+    }
+
+    #[test]
+    fn copies_of_a_package_share_its_store() {
+        let services = Services::new(Media::nothing(), Stores::in_memory());
+        let _first = host_with("store.set('visits', { count = 2, last = 'Tuesday' })", &services);
+        let second = host_with("local visits = store.get('visits')\ncount, last, nothing = visits.count, visits.last, store.get('missing')", &services);
+        assert_eq!(global::<i64>(&second, "count"), 2);
+        assert_eq!(global::<String>(&second, "last"), "Tuesday");
+        assert_eq!(global::<Option<String>>(&second, "nothing"), None);
+        let refused = host_with("local _, e = pcall(store.set, 'f', print)\nrefused = tostring(e)", &services);
+        assert!(global::<String>(&refused, "refused").contains("store.set: a function has no JSON form"));
     }
 
     #[test]

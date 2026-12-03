@@ -48,6 +48,7 @@ flowchart LR
 | `%APPDATA%\Glassdeck\glassdeckd\config.json` | Optional: the keyboard's address (`usb` when there's no file) and the Link's rate |
 | `%APPDATA%\Glassdeck\theme.json` | The active theme, as the app last pushed it |
 | `%APPDATA%\Glassdeck\glassdeckd\active\` | The active theme's `.deck`s only, with their `.board`s in `keyboard\`, and digests in `packages.json` |
+| `%APPDATA%\Glassdeck\glassdeckd\store\` | Each package's `store`, as `<id>.json` |
 | `%APPDATA%\Glassdeck\glassdeckd\blocked.json` | The blocked packages, each with the digest of its `.deck` and the error |
 | `%APPDATA%\Glassdeck\glassdeckd\api.json` | The API's port, the stream port and the token |
 

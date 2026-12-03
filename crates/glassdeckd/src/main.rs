@@ -212,7 +212,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let held = ActivePackages::open(paths.active.clone())?;
     let current = theme::Current::restored(theme::load(&paths.theme)?, &theme::packages(&paths.active)?, &held);
     let running = current.active().cloned().unwrap_or_else(theme::ActiveTheme::starting);
-    module_host::start(paths.active.clone(), running, Arc::clone(&uplink), Arc::clone(&blocked), glassdeck_host::Media::start()?, module_host.clone(), module_host_inbox)?;
+    module_host::start(paths.active.clone(), paths.stores.clone(), running, Arc::clone(&uplink), Arc::clone(&blocked), glassdeck_host::Media::start()?, module_host.clone(), module_host_inbox)?;
     let api = Arc::new(Api {
         token,
         runner,

@@ -60,6 +60,8 @@ pub struct Paths {
     pub blocked: PathBuf,
     pub api: PathBuf,
     pub log: PathBuf,
+    /// Each package's `store`, as `<id>.json`
+    pub stores: PathBuf,
 }
 
 impl Paths {
@@ -73,6 +75,7 @@ impl Paths {
             blocked: own.join("blocked.json"),
             api: data.api(),
             log: own.join("logs").join("glassdeckd.log"),
+            stores: own.join("store"),
         })
     }
 }

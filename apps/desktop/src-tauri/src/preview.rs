@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
 use base64::Engine;
-use glassdeck_host::{HostSide, Media, Services, Sources, Wake};
+use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
 use glassdeck_luau::options::read_values;
 use glassdeck_luau::placement::{PlacedWidget, Placement};
 use glassdeck_luau::{LiveName, PackageResources, Print};
@@ -208,7 +208,7 @@ impl Session {
         static SESSIONS: AtomicU32 = AtomicU32::new(0);
         let session = SESSIONS.fetch_add(1, Ordering::Relaxed);
         let scratch = std::env::temp_dir().join(format!("glassdeck-preview-{}-{session}", std::process::id()));
-        Ok(Self { out, font, services: Services::new(media), scratch, wake })
+        Ok(Self { out, font, services: Services::new(media, Stores::in_memory()), scratch, wake })
     }
 
     fn log(&self, source: LogSource, level: LogLevel, text: String) {
@@ -342,6 +342,7 @@ pub(crate) fn show(
         print: Some(cx.printer(LogSource::Host)),
         messages: package.bridge_script()?,
         wake: cx.wake.clone(),
+        package: Some(id.to_string()),
     };
     // A preview has no keyboard to lose: keyboard.connected() stays true and script.on_keyboard never fires.
     let host = match HostSide::start(sources, &cx.services) {

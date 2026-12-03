@@ -73,6 +73,15 @@ declare audio: {
     set_muted: (muted: boolean) -> (),
 }
 
+-- What this package keeps between runs: JSON values by key, up to 1 MB in all. Copies of the package
+-- share one store. glassdeckd saves it a moment after it changes; the app's previews keep it only while
+-- they run.
+declare store: {
+    get: (key: string) -> any,
+    -- nil deletes
+    set: (key: string, value: any) -> (),
+}
+
 declare media: {
     -- nil when nothing is playing or paused
     current: () -> NowPlaying?,

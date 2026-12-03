@@ -16,7 +16,7 @@ use glassdeck_gpu::offscreen::Offscreen;
 use glassdeck_gpu::program::{CanvasProgram, render_size};
 use glassdeck_gpu::script::{CanvasScript, InputValue};
 use glassdeck_gpu::state::ScriptCrashed;
-use glassdeck_host::{HostSide, Media, Services, Sources, Wake};
+use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
 use glassdeck_luau::Print;
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 use glassdeck_luau::options::read_values;
@@ -226,7 +226,7 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
         out(CanvasChange::Log { source: LogSource::Host, level: LogLevel::Error, text: format!("media isn't available: {e:#}") });
         Media::nothing()
     });
-    let mut cx = Session { out, native, slang: None, services: Services::new(media), wake };
+    let mut cx = Session { out, native, slang: None, services: Services::new(media, Stores::in_memory()), wake };
     let mut running: Option<Running> = None;
     let mut playing = true;
     let mut hidden = false;
@@ -462,9 +462,10 @@ pub fn render_still(slang: &Slang, files: &[SourceFile], at: f32) -> Result<Vec<
         print: None,
         messages,
         wake: None,
+        package: None,
     };
     if compiled.host.is_none()
-        && let Some(host) = HostSide::start(sources, &Services::new(Media::nothing()))?
+        && let Some(host) = HostSide::start(sources, &Services::new(Media::nothing(), Stores::in_memory()))?
     {
         host.apply_options(&read_values("still", host.first(), serde_json::Map::new().iter()), None)?;
         if let Some(payload) = host.take_options() {
@@ -582,6 +583,7 @@ fn show(cx: &mut Session, files: &[SourceFile], values: &serde_json::Map<String,
         print: Some(cx.printer(LogSource::Host)),
         messages: files.messages.clone(),
         wake: Some(Arc::clone(&cx.wake)),
+        package: None,
     };
     // A preview has no keyboard to lose: keyboard.connected() stays true and script.on_keyboard never fires.
     let host = HostSide::start(host_sources, &cx.services).unwrap_or_else(|e| {
@@ -676,7 +678,7 @@ mod tests {
             out: Rc::new(move |update| sink.borrow_mut().push(update)),
             native: Some(native),
             slang: None,
-            services: Services::new(Media::nothing()),
+            services: Services::new(Media::nothing(), Stores::in_memory()),
             wake: Arc::new(|| {}),
         };
         let mut running = show(&mut cx, &crate::backgrounds::canvas_template(), &serde_json::Map::new()).unwrap();

@@ -30,6 +30,16 @@ pub fn json_api(lua: &Lua) -> Result<Table> {
     Ok(api)
 }
 
+/// A Luau value as JSON, as `json.encode` takes it.
+pub fn value_to_json(value: &Value) -> Result<serde_json::Value> {
+    from_lua(value, 0, &mut CopyBudget::new())
+}
+
+/// JSON as a Luau value, as `json.decode` makes it.
+pub fn json_to_value(lua: &Lua, json: &serde_json::Value) -> Result<Value> {
+    to_lua(lua, json, 0)
+}
+
 /// `null` becomes `nil`, so an object's null field reads as missing.
 fn to_lua(lua: &Lua, json: &serde_json::Value, depth: usize) -> Result<Value> {
     ensure!(depth < MAX_DEPTH, "nests deeper than {MAX_DEPTH}");

@@ -23,7 +23,7 @@ use glassdeck_api::KeyboardLink;
 use glassdeck_proto::{BlockedPackage, ScriptTarget};
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 
-use glassdeck_host::{HostSide, Media, Services, Sources, Wake};
+use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
 use crate::blocked::BlockedPackages;
 use crate::link::Uplink;
 use crate::restarts::Restarts;
@@ -56,6 +56,7 @@ pub fn keyboard_is_there(link: &KeyboardLink) -> bool {
 /// `commands` is the sender of `inbox`, for `net` answers to wake the loop.
 pub fn start(
     packages: PathBuf,
+    stores: PathBuf,
     theme: ActiveTheme,
     uplink: Arc<Uplink>,
     blocked: Arc<BlockedPackages>,
@@ -66,7 +67,7 @@ pub fn start(
     let wake: Wake = Arc::new(move || drop(commands.send(HostCommand::Answered)));
     thread::Builder::new()
         .name("module host".into())
-        .spawn(move || Host::new(packages, theme, uplink, blocked, media, wake).run(&inbox))?;
+        .spawn(move || Host::new(packages, theme, uplink, blocked, Services::new(media, Stores::kept_in(stores)), wake).run(&inbox))?;
     Ok(())
 }
 
@@ -150,8 +151,7 @@ fn widget_changes(running: &BTreeMap<u16, SideEntry>, wanted: &BTreeMap<u16, Sid
 
 
 impl Host {
-    fn new(packages: PathBuf, theme: ActiveTheme, uplink: Arc<Uplink>, blocked: Arc<BlockedPackages>, media: Media, wake: Wake) -> Self {
-        let services = Services::new(media);
+    fn new(packages: PathBuf, theme: ActiveTheme, uplink: Arc<Uplink>, blocked: Arc<BlockedPackages>, services: Services, wake: Wake) -> Self {
         Self { packages, theme, uplink, blocked, newly_blocked: false, services, wake, background: None, widgets: BTreeMap::new(), effect: None, keyboard: false, restarts: Restarts::default(), seen: None }
     }
 
@@ -169,8 +169,17 @@ impl Host {
                 self.sync(now);
             }
             self.flush();
+            if let Err(e) = self.services.stores.write_settled(now) {
+                eprintln!("error: saving a store: {e:#}");
+            }
             let sides = self.widgets.values().chain(&self.background).chain(&self.effect).map(|r| &r.side);
-            let wake = sides.filter_map(HostSide::next_timer).chain(self.restarts.next_due()).chain(self.newly_blocked.then_some(now)).min().map_or(next_scan, |at| at.min(next_scan));
+            let wake = sides
+                .filter_map(HostSide::next_timer)
+                .chain(self.restarts.next_due())
+                .chain(self.services.stores.next_write())
+                .chain(self.newly_blocked.then_some(now))
+                .min()
+                .map_or(next_scan, |at| at.min(next_scan));
             match commands.recv_timeout(wake.saturating_duration_since(Instant::now())) {
                 Ok(HostCommand::Theme(theme)) => {
                     self.theme = theme;
@@ -439,6 +448,7 @@ impl Host {
                 print: None,
                 messages: package.bridge_script()?,
                 wake: Some(Arc::clone(&self.wake)),
+                package: Some(entry.package.to_string()),
             };
             let Some(side) = HostSide::start(sources, &self.services)? else { return Ok(None) };
             side.apply_options(&read_values(&label, side.first(), entry.options.iter()), None)?;
@@ -521,7 +531,7 @@ mod tests {
         };
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         let blocked = BlockedPackages::open(folder.join("blocked.json"), |_| {});
-        (Host::new(packages, theme, Arc::new(uplink), Arc::new(blocked), Media::nothing(), Arc::new(|| {})), folder)
+        (Host::new(packages, theme, Arc::new(uplink), Arc::new(blocked), Services::new(Media::nothing(), Stores::in_memory()), Arc::new(|| {})), folder)
     }
 
     fn running(host: &Host) -> Vec<u16> {
