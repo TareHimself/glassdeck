@@ -126,13 +126,12 @@ mod linux {
     use glassdeck_gpu::gpu::{BufferFormat, DisplayBuffer, Gpu};
     use glassdeck_gpu::image::Picture;
     use glassdeck_gpu::live::{self, Buffers, GpuDriver, LiveCanvas};
-    use glassdeck_gpu::key_effects::{EFFECT_SCALE, KEEP_ON, KeyEffect, Layer, LayerAction, LayerEvent, PressLook, Presses, layer_step};
+    use glassdeck_gpu::key_effects::{EFFECT_SCALE, KEEP_ON, KeyEffect, Layer, LayerAction, LayerEvent, Presses, draw_presses, layer_step};
     use glassdeck_gpu::state::ScriptCrashed;
     use glassdeck_gpu::widgets::murrine_display::MurrineDisplay;
     use glassdeck_gpu::widgets::rect::Rect;
     use glassdeck_gpu::widgets::screen::Screen;
     use glassdeck_package::PANEL;
-    use glassdeck_widget::Drawn;
 
     /// One on screen, one waiting for the flip, one being drawn.
     const BUFFERS: usize = 3;
@@ -373,18 +372,7 @@ mod linux {
                 }
                 (drawing, handing, stats_since) = (Durations::default(), Durations::default(), now);
             }
-            let mut finished = Vec::new();
-            for (layer, press) in presses.iter() {
-                match effect.draw(press, now, size, EFFECT_SCALE)? {
-                    Some(PressLook { done: true, .. }) => finished.push(layer),
-                    Some(PressLook { at, shapes, done: false }) => screen.put(layer, at, Drawn::Scene(shapes))?,
-                    None => screen.remove(layer),
-                }
-            }
-            for layer in finished {
-                presses.finish(layer);
-                screen.remove(layer);
-            }
+            draw_presses(&mut effect, &mut presses, &mut screen, now, size)?;
             let stale = screen.take_stale(index)?;
             if stale.is_empty() {
                 free.push(index);

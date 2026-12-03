@@ -3,6 +3,7 @@
 mod backgrounds;
 mod canvas_preview;
 mod copies;
+mod effect_preview;
 mod effects;
 mod format;
 mod videos;
@@ -36,6 +37,7 @@ use glassdeck_package::{Board, Deck, PackageType, Preview as DeckPreview};
 use glassdeckd::{Glassdeckd, GlassdeckdError, GlassdeckdUpdate};
 use library::{Dims, LibraryError, NewWidget, SourceFile, SourceEdit, WidgetSource, WidgetSummary};
 use options::OptionsPanel;
+use effect_preview::{EffectPicture, EffectPreview, EffectPreviewUpdate, EffectSource, PreviewedEffect, StillError};
 use preview::{Preview, PreviewUpdate};
 use quit::{Busy, Quit, QuitState, Task};
 use serde::Serialize;
@@ -921,6 +923,50 @@ fn stop_preview(preview: State<'_, Preview>) {
     preview.send(preview::Command::Stop);
 }
 
+async fn effect_source(effect: PreviewedEffect) -> Result<EffectSource, LibraryError> {
+    let (id, edit) = match effect {
+        PreviewedEffect::BuiltIn => return Ok(EffectSource::BuiltIn),
+        PreviewedEffect::Saved { id } => (id, None),
+        PreviewedEffect::Edited { id, edit } => (id, Some(edit)),
+    };
+    let folder = in_library(move |root| effects::effect_folder(root, &id)).await?;
+    Ok(EffectSource::Folder { folder, edit })
+}
+
+/// Starts drawing a key effect as presses arrive; frames arrive as `EffectPreviewUpdate`s.
+#[tauri::command]
+#[specta::specta]
+async fn preview_effect(preview: State<'_, EffectPreview>, run: preview::PreviewRun, effect: PreviewedEffect) -> Result<(), LibraryError> {
+    let source = effect_source(effect).await?;
+    preview.send(effect_preview::Command::Show { run, source });
+    Ok(())
+}
+
+/// A key of the layout going down or up, by its index, for the previewed effect.
+#[tauri::command]
+#[specta::specta]
+fn press_effect_key(preview: State<'_, EffectPreview>, key: u16, down: bool) {
+    preview.send(effect_preview::Command::Key { key, down });
+}
+
+#[tauri::command]
+#[specta::specta]
+fn stop_effect_preview(preview: State<'_, EffectPreview>) {
+    preview.send(effect_preview::Command::Stop);
+}
+
+/// A press of J, as a library card shows the effect. `None` if it draws nothing there then.
+#[tauri::command]
+#[specta::specta]
+async fn effect_still(preview: State<'_, EffectPreview>, effect: PreviewedEffect) -> Result<Option<EffectPicture>, StillError> {
+    let source = effect_source(effect).await.map_err(|error| StillError::Library { error })?;
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    preview.send(effect_preview::Command::Still { source, reply });
+    let stopped = |reason: String| StillError::Failed { error: script_errors::located(&reason) };
+    let drawn = tauri::async_runtime::spawn_blocking(move || answer.recv()).await.map_err(|e| stopped(e.to_string()))?;
+    drawn.map_err(|_| stopped("the key effect preview has stopped".into()))?.map_err(|error| StillError::Failed { error })
+}
+
 /// Asks where to save, then packs the widget or background there. `None` when the dialog is cancelled.
 /// `preview`: the stamp of the still to include, as it was shown.
 #[tauri::command]
@@ -1052,6 +1098,10 @@ fn bindings() -> Builder<tauri::Wry> {
             save_effect,
             check_effect,
             import_effect,
+            preview_effect,
+            press_effect_key,
+            stop_effect_preview,
+            effect_still,
             list_resources,
             read_resource,
             add_resource_files,
@@ -1089,11 +1139,13 @@ fn bindings() -> Builder<tauri::Wry> {
             export_backup,
             reveal_backup,
         ])
-        .events(collect_events![GlassdeckdUpdate, PreviewUpdate, CanvasUpdate, VideoUpdate, LayoutUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, keyboard::SetupUpdate, keyboard_update::UpdateProgress, QuitState])
+        .events(collect_events![GlassdeckdUpdate, PreviewUpdate, EffectPreviewUpdate, CanvasUpdate, VideoUpdate, LayoutUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, keyboard::SetupUpdate, keyboard_update::UpdateProgress, QuitState])
         .constant("WIDGET_AREA", library::widget_area())
         .constant("SMALLEST_WIDGET", library::SMALLEST_WIDGET)
         .constant("BUILT_IN_BACKGROUND", glassdeck_proto::BUILT_IN_BACKGROUND)
         .constant("BUILT_IN_EFFECT", glassdeck_proto::BUILT_IN_EFFECT)
+        .constant("EFFECT_SCALE", glassdeck_gpu::key_effects::EFFECT_SCALE)
+        .constant("EFFECT_ROOM_AROUND_KEY", glassdeck_gpu::key_effects::AROUND_KEY)
         .constant("IMAGE_EXTENSIONS", images::EXTENSIONS)
         .constant("VIDEO_EXTENSIONS", VIDEO_EXTENSIONS)
         .error_handling(ErrorHandlingMode::Result)
@@ -1145,6 +1197,7 @@ fn main() {
             bindings.mount_events(app);
             tray::install(app.handle())?;
             app.manage(Preview::start(app.handle().clone()));
+            app.manage(EffectPreview::start(app.handle().clone()));
             app.manage(Conversions::default());
             app.manage(LayoutPreview::start(app.handle().clone()));
             app.manage(CanvasPreview::start(app.handle().clone(), native_libraries().ok()));

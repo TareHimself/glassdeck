@@ -90,6 +90,13 @@ export const commands = {
 	 */
 	checkEffect: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_effect", { id }, options)),
 	importEffect: (options?: InvokeOptions) => typedError<EffectSummary | null, LibraryError>(__TAURI_INVOKE("import_effect", undefined, options)),
+	/**  Starts drawing a key effect as presses arrive; frames arrive as `EffectPreviewUpdate`s. */
+	previewEffect: (run: PreviewRun, effect: PreviewedEffect, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("preview_effect", { run, effect }, options)),
+	/**  A key of the layout going down or up, by its index, for the previewed effect. */
+	pressEffectKey: (key: number, down: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("press_effect_key", { key, down }, options),
+	stopEffectPreview: (options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_effect_preview", undefined, options),
+	/**  A press of J, as a library card shows the effect. `None` if it draws nothing there then. */
+	effectStill: (effect: PreviewedEffect, options?: InvokeOptions) => typedError<EffectPicture | null, StillError>(__TAURI_INVOKE("effect_still", { effect }, options)),
 	/**  The widget's resources, each with its key in `script.resources`. */
 	listResources: (id: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("list_resources", { id }, options)),
 	/**  A resource's bytes, for its thumbnail. */
@@ -170,6 +177,7 @@ export const commands = {
 /** Events */
 export const events = {
 	canvasUpdate: makeEvent<CanvasUpdate, CanvasUpdate>("canvas-update"),
+	effectPreviewUpdate: makeEvent<EffectPreviewUpdate, EffectPreviewUpdate>("effect-preview-update"),
 	glassdeckdUpdate: makeEvent<GlassdeckdUpdate, GlassdeckdUpdate>("glassdeckd-update"),
 	layoutUpdate: makeEvent<LayoutUpdate, LayoutUpdate>("layout-update"),
 	lspExited: makeEvent<LspExited, LspExited>("lsp-exited"),
@@ -187,6 +195,10 @@ export const events = {
 export const BUILT_IN_BACKGROUND = "background.core.glassdeck.gradient" as const;
 
 export const BUILT_IN_EFFECT = "effect.core.glassdeck.ring" as const;
+
+export const EFFECT_ROOM_AROUND_KEY = 2.0 as const;
+
+export const EFFECT_SCALE = 0.5 as const;
 
 export const IMAGE_EXTENSIONS = ["jpg","jpeg","png","webp","gif","bmp","jfif"] as const;
 
@@ -349,6 +361,26 @@ export type EffectEdit = {
 export type EffectList = {
 	effects: EffectSummary[],
 	unreadable: UnreadablePackage[],
+};
+
+/**  Part of the effect layer, `x` and `y` in its pixels, which are `EFFECT_SCALE` times the panel's. */
+export type EffectPicture = {
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+	png: string,
+};
+
+export type EffectPreviewChange = { state: "frame"; picture: EffectPicture } | 
+/**  No press is drawing */
+{ state: "cleared" } | 
+/**  The effect didn't start, or stopped on an error; it draws nothing until it's shown again */
+{ state: "failed"; error: ScriptError };
+
+export type EffectPreviewUpdate = {
+	run: PreviewRun,
+	change: EffectPreviewChange,
 };
 
 /**  An effect as the editor opens it: its summary and every script, a missing one as empty. */
@@ -734,6 +766,13 @@ export type PreviewUpdate = {
 	change: PreviewChange,
 };
 
+/**  Which effect to draw, as the frontend names it. */
+export type PreviewedEffect = 
+/**  The ring */
+{ kind: "built_in" } | { kind: "saved"; id: string } | 
+/**  The editor's unsaved scripts and settings, over the effect's folder */
+{ kind: "edited"; id: string; edit: EffectEdit };
+
 /**  What the window shows about quitting. */
 export type QuitState = 
 /**  Nothing */
@@ -850,6 +889,9 @@ export type Still = {
 	path: string,
 	stamp: number,
 };
+
+/**  Why a still couldn't be drawn. */
+export type StillError = { kind: "library"; error: LibraryError } | { kind: "failed"; error: ScriptError };
 
 export type StillUpdate = { state: "ready"; id: string; still: Still } | { state: "failed"; id: string; reason: string };
 

@@ -159,13 +159,19 @@ pub fn read_effect(root: &Path, id: &str) -> Result<EffectSource, LibraryError> 
 /// Saves the editor's scripts, title and version, and where and how long the effect draws.
 pub fn save_effect(root: &Path, id: &str, edit: EffectEdit) -> Result<EffectSummary, LibraryError> {
     let folder = effect_folder(root, id)?;
+    write_effect(&folder, edit)?;
+    summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_owned() })
+}
+
+/// Writes the editor's scripts, title and version, and where and how long the effect draws, into an
+/// effect's folder: the library's, or the preview's copy of it.
+pub fn write_effect(folder: &Path, edit: EffectEdit) -> Result<(), LibraryError> {
     let details = EffectDetails::new(edit.draws.into(), edit.linger).map_err(|reason| LibraryError::InvalidEffect { reason })?;
-    write_sources(&folder, edit.source, &SCRIPTS)?;
-    let mut deck = read_manifest(&folder)?;
+    write_sources(folder, edit.source, &SCRIPTS)?;
+    let mut deck = read_manifest(folder)?;
     let written = write_details::<DeckFormat>(&Kind::Effect(details)).expect("an effect's details serialize");
     deck.insert("details".into(), json!(written));
-    write_manifest(&folder, &deck)?;
-    summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_owned() })
+    write_manifest(folder, &deck)
 }
 
 pub fn export_effect(root: &Path, id: &str, out: &Path, preview: Option<&Preview>) -> Result<Deck, LibraryError> {

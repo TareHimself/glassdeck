@@ -13,9 +13,10 @@ use fontdue::Font;
 use glassdeck_layout::{KEY_RADIUS, Layout, Variant};
 use glassdeck_luau::PackageResources;
 use glassdeck_package::{Board, EffectArea};
-use glassdeck_widget::{Area, Color, EffectScript, Paint, PressView, Shape, load_font};
+use glassdeck_widget::{Area, Color, Drawn, EffectScript, Paint, PressView, Shape, load_font};
 
 use crate::widgets::rect::Rect;
+use crate::widgets::screen::Screen;
 
 /// How long a ring takes to spread out and fade
 const RIPPLE: Duration = Duration::from_millis(450);
@@ -191,7 +192,7 @@ fn cut_to_screen(screen: (u32, u32), [left, top, right, bottom]: [f32; 4], key: 
 }
 
 /// The room around its key a press may draw in, in key heights, so a wide key's area stays around it
-const AROUND_KEY: f32 = 2.0;
+pub const AROUND_KEY: f32 = 2.0;
 
 /// The effect layer's size as a share of the panel's: effects draw in its pixels
 pub const EFFECT_SCALE: f32 = 0.5;
@@ -302,6 +303,24 @@ impl KeyEffect {
             }
         }
     }
+}
+
+/// Puts what `effect` draws at `now` for each live press on its layer of `screen`, an effect layer
+/// `size` big; presses whose effect has finished leave both.
+pub fn draw_presses(effect: &mut KeyEffect, presses: &mut Presses, screen: &mut Screen, now: Instant, size: (u32, u32)) -> Result<()> {
+    let mut finished = Vec::new();
+    for (layer, press) in presses.iter() {
+        match effect.draw(press, now, size, EFFECT_SCALE)? {
+            Some(PressLook { done: true, .. }) => finished.push(layer),
+            Some(PressLook { at, shapes, done: false }) => screen.put(layer, at, Drawn::Scene(shapes))?,
+            None => screen.remove(layer),
+        }
+    }
+    for layer in finished {
+        presses.finish(layer);
+        screen.remove(layer);
+    }
+    Ok(())
 }
 
 fn fraction(elapsed: Duration, of: Duration) -> f32 {

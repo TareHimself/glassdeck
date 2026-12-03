@@ -125,6 +125,20 @@ impl Offscreen {
     }
 }
 
+impl Offscreen {
+    /// `part` of the last frame as premultiplied RGBA, its top row first.
+    pub fn read_rgba(&self, part: crate::widgets::rect::Rect) -> Vec<u8> {
+        let mut rgba = vec![0u8; part.pixels() as usize * 4];
+        // SAFETY: the context is current, the framebuffer is live, and the caller keeps `part` inside it.
+        unsafe {
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.framebuffer));
+            let [x, y, w, h] = [part.x, part.y, part.w, part.h].map(|side| side as i32);
+            self.gl.read_pixels(x, y, w, h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut rgba)));
+        }
+        rgba
+    }
+}
+
 impl Drop for Offscreen {
     fn drop(&mut self) {
         // SAFETY: the handles were made in `new` and are released once, here.
