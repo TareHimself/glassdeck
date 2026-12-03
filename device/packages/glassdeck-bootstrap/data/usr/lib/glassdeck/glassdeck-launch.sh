@@ -132,6 +132,8 @@ COMPOSITE_BCD=0x4744
 SAVED_BCD=/tmp/glassdeck-usb-bcd
 SAVED_UDC=/tmp/glassdeck-usb-udc
 EP1_WAIT_S=10
+# Setting the function up again right after it was taken out can fail while it's still busy.
+USB_TRIES=5
 
 usb_udc() {
     if [ -s "$SAVED_UDC" ]; then cat "$SAVED_UDC"; else ls /sys/class/udc | head -1; fi
@@ -143,13 +145,23 @@ usb_prepare() {
     udc=$(cat "$GADGET/UDC" 2>/dev/null)
     [ -n "$udc" ] || { log "garfield's USB gadget isn't bound"; return 1; }
     echo "$udc" > "$SAVED_UDC"
-    cat "$GADGET/bcdDevice" > "$SAVED_BCD" || return 1
-    echo "" > "$GADGET/UDC" || return 1
-    echo "$COMPOSITE_BCD" > "$GADGET/bcdDevice" || return 1
-    mkdir -p "$FUNCTION" || return 1
-    [ -e "$LINK" ] || ln -s "$FUNCTION" "$LINK" || return 1
-    mkdir -p "$FFS" || return 1
-    mountpoint -q "$FFS" || mount -t functionfs glassdeck "$FFS" || return 1
+    cat "$GADGET/bcdDevice" > "$SAVED_BCD" || { log "couldn't read the gadget's bcdDevice"; return 1; }
+    echo "" > "$GADGET/UDC" || { log "couldn't unbind the USB controller"; return 1; }
+    echo "$COMPOSITE_BCD" > "$GADGET/bcdDevice" || { log "couldn't set the gadget's bcdDevice"; return 1; }
+    mkdir -p "$FUNCTION" || { log "couldn't make $FUNCTION"; return 1; }
+    [ -e "$LINK" ] || ln -s "$FUNCTION" "$LINK" || { log "couldn't add $FUNCTION to the configuration"; return 1; }
+    mkdir -p "$FFS" || { log "couldn't make $FFS"; return 1; }
+    mountpoint -q "$FFS" || mount -t functionfs glassdeck "$FFS" 2>> "$LOG" || { log "couldn't mount FunctionFS at $FFS"; return 1; }
+}
+
+usb_prepare_retrying() {
+    tries=1
+    until usb_prepare; do
+        usb_down
+        [ "$tries" -ge "$USB_TRIES" ] && return 1
+        sleep "$RESTART_DELAY_S"
+        tries=$((tries + 1))
+    done
 }
 
 # FunctionFS makes ep1 once the receiver's descriptors are in; the controller binds only then.
@@ -214,12 +226,14 @@ take_over() {
     done
     usb_down
     rm -f "$STARTED_WITH"
+    # As between a receiver's exit and the next start, so the function is free again
+    sleep "$RESTART_DELAY_S"
 }
 take_over
 confirm_when_up &
 
 while true; do
-    if usb_prepare; then
+    if usb_prepare_retrying; then
         run_receiver --usb-function "$FFS" &
         receiver=$!
         if usb_bind_when_ready; then
@@ -231,8 +245,7 @@ while true; do
         status=$?
         usb_down
     else
-        log "couldn't add the USB function; running the receiver without it"
-        usb_down
+        log "couldn't add the USB function in $USB_TRIES tries; running the receiver without it"
         run_receiver
         status=$?
     fi
