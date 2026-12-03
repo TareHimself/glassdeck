@@ -1,9 +1,9 @@
 //! The keymap blob (`SEND_KEYMAP`, `GET_KEYMAP`) and profile settings (`FILE_FROM_HOST`,
 //! `FILE_TO_HOST`), as the stock firmware checks them. All words are little-endian `u32`s.
 //!
-//! The firmware accepts a little more than Keyglass's `keymap-format.md` says, and so does this
-//! parser: words after the last section, layout-mask bits above JIS, and any value in a
-//! section's second macro count.
+//! Checked as Keyglass's `keymap-format.md` says: the sections fill the blob exactly and the
+//! layout mask has no bits above JIS. A section's second macro count is ignored, as the format
+//! says readers do.
 
 use crate::serial::KeyframeLayout;
 
@@ -29,6 +29,10 @@ pub enum KeymapError {
     LayoutCount(u32),
     /// The header's layout count doesn't match its layout mask.
     CountMismatch,
+    /// The layout mask has bits above JIS.
+    LayoutMask(u32),
+    /// Words follow the last section.
+    TrailingWords(usize),
     /// Header word 2 isn't 0.
     ReservedWord,
     /// A layout absent from the mask has a section offset.
@@ -68,6 +72,9 @@ impl<'a> Keymap<'a> {
         if count == 0 || count > 3 {
             return Err(KeymapError::LayoutCount(count));
         }
+        if mask & !0b111 != 0 {
+            return Err(KeymapError::LayoutMask(mask));
+        }
         let mut sections = [None; 3];
         let mut present = 0;
         let mut next = 0u32;
@@ -93,6 +100,10 @@ impl<'a> Keymap<'a> {
         }
         if word(blob, 2) != 0 {
             return Err(KeymapError::ReservedWord);
+        }
+        let trailing = blob.len() / 4 - HEADER_WORDS - next as usize;
+        if trailing != 0 {
+            return Err(KeymapError::TrailingWords(trailing));
         }
         Ok(Self { sections })
     }
@@ -555,7 +566,7 @@ mod tests {
     }
 
     #[test]
-    fn every_keymap_is_judged_as_the_firmware_judges_it() {
+    fn every_keymap_is_accepted_or_refused_as_recorded() {
         let cases: Vec<_> = VECTORS
             .0
             .lines()
@@ -575,6 +586,13 @@ mod tests {
 
     #[test]
     fn refusals_say_why() {
+        let blob = unhex(VECTORS.get("keymap.trailing_word"));
+        assert_eq!(Keymap::parse(&blob), Err(KeymapError::TrailingWords(1)));
+        let blob = unhex(VECTORS.get("keymap.extra_mask_bit"));
+        assert!(matches!(
+            Keymap::parse(&blob),
+            Err(KeymapError::LayoutMask(_))
+        ));
         let blob = unhex(VECTORS.get("keymap.nine_layers"));
         assert_eq!(
             Keymap::parse(&blob),
