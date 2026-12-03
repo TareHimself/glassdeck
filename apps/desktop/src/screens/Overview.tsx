@@ -285,6 +285,16 @@ export function Overview() {
           <div className={styles.panel} ref={panel} onPointerDown={() => setSelected(null)}>
             <BackgroundThumb className={styles.layer} background={background} values={draft.background.options ?? {}} live={!liveStream} />
             {liveStream && <StreamLayer key={liveStream} className={styles.layer} name={liveStream} />}
+            {/* Over the background and under the widgets and keys, as on the keyboard */}
+            {effectPreview.picture && (
+              <img
+                className={styles.effect}
+                alt=""
+                data-layer="key-effect"
+                src={pngUrl(effectPreview.picture.png)}
+                style={onLayer({ x: effectPreview.picture.x, y: effectPreview.picture.y, w: effectPreview.picture.width, h: effectPreview.picture.height })}
+              />
+            )}
             {area && <div className={styles.area} style={placed(area)} />}
             {area &&
               placedWidgets.map((widget, i) => {
@@ -338,14 +348,6 @@ export function Overview() {
                   {layout.labels[i]}
                 </button>
               ))}
-            {effectPreview.picture && (
-              <img
-                className={styles.effect}
-                alt=""
-                src={pngUrl(effectPreview.picture.png)}
-                style={onLayer({ x: effectPreview.picture.x, y: effectPreview.picture.y, w: effectPreview.picture.width, h: effectPreview.picture.height })}
-              />
-            )}
           </div>
         </section>
 

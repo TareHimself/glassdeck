@@ -79,7 +79,15 @@ test("the Overview's key effect is changed in the library's select mode, and key
   await expect(card.getByText("Sparkle")).toBeVisible();
 
   await page.getByRole("button", { name: "Press J" }).click();
-  await expect(page.getByRole("region", { name: "Keyboard preview" }).locator("img[alt='']").last()).toBeVisible();
+  const effect = page.getByRole("region", { name: "Keyboard preview" }).locator("img[data-layer='key-effect']");
+  await expect(effect).toBeVisible();
+  const under = await effect.evaluate((img) =>
+    ["button[aria-label^='Press']", "[aria-label^='Select']"].map((selector) => {
+      const above = img.parentElement?.querySelector(selector);
+      return above ? Boolean(img.compareDocumentPosition(above) & Node.DOCUMENT_POSITION_FOLLOWING) : null;
+    }),
+  );
+  expect(under, "the effect is drawn under the keys and the widgets, as on the keyboard").toEqual([true, true]);
 
   await card.getByRole("link", { name: "Change" }).click();
   await expect(page.getByRole("heading", { name: "Choose a key effect" })).toBeVisible();
