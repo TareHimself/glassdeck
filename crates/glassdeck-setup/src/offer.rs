@@ -115,8 +115,16 @@ mod tests {
         Running { build: build(name, versions), run: "1".into(), state: RunState::Up, started_with: id("5") }
     }
 
+    /// Ours, with the Link's major moved by `major` and its minor by `minor`.
+    fn link_moved(major: i8, minor: i8) -> Versions {
+        let mut versions = OURS;
+        versions.link.major = versions.link.major.checked_add_signed(major).expect("a major in range");
+        versions.link.minor = versions.link.minor.checked_add_signed(minor).expect("a minor in range");
+        versions
+    }
+
     fn older_link() -> Versions {
-        Versions { link: OURS.link - 1, ..OURS }
+        link_moved(-1, 0)
     }
 
     #[test]
@@ -150,10 +158,11 @@ mod tests {
         assert_eq!(decided(&none, &Running { started_with: id("6"), ..same.clone() }, None), Offer::Replug);
 
         for newer in [
-            Versions { link: OURS.link + 1, ..OURS },
+            link_moved(1, 0),
+            link_moved(0, 1),
             Versions { board: OURS.board + 1, ..OURS },
             Versions { canvas: OURS.canvas + 1, ..OURS },
-            Versions { murrine: OURS.murrine + 1, link: OURS.link - 1, ..OURS },
+            Versions { murrine: OURS.murrine + 1, ..older_link() },
             Versions { api: glassdeck_package::ApiVersion::parse("99.0.0").unwrap(), ..OURS },
         ] {
             assert_eq!(decided(&none, &up("a", newer), Some(&OURS)), Offer::AppIsOlder, "{newer:?}");

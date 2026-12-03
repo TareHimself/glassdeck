@@ -984,7 +984,8 @@ mod tests {
         let scratch = Scratch::new("refused");
         let store = scratch.store();
         let (old, new) = (built("old"), built("new"));
-        let other = Versions { link: Versions::CURRENT.link + 1, ..Versions::CURRENT };
+        let mut other = Versions::CURRENT;
+        other.link.major += 1;
         let before = says(&report(&old, "1", RunState::Up));
         let refused = |store: &Store, says: Option<Reported>, new: &Update, backup: bool| {
             let mut keyboard = Fake { backup, ..Fake::saying([says]) };
