@@ -42,7 +42,7 @@ A canvas's `.deck` holds `canvas.slang` and its scripts. Its `.board` holds what
 
 - `details` (`Canvas`): `scale`, `frame_rate`, the `[Inputs]` fields (`InputField`, `InputKind`), `targets` (`RenderTarget`: name, scale, `TargetFormat`, feedback) and `passes` (`Pass`: the target it writes). At most `MAX_PASSES` and `MAX_TARGETS`, 4 each.
 - `shader.essl`, one `pass{n}.essl` per pass (`pass_shader(n)`): GL shaders for ARM's driver (`ArmCode`).
-- `murrine/` (`MurrineCode`), if it could be compiled: code for Murrine. `info.json` has its version (`MURRINE_VERSION`) and how many functions there are. Each has `{n}.json`, `{n}.vert.bin` and `{n}.frag.bin`, and `{n}.pilot.bin` if its JSON has a `pilot`, passes first. `MurrineCode::read` refuses another version, missing parts, or files over 1 MB. `Program::parse` in murrine checks the GPU. `glassdeck-gpu --driver murrine` reads it.
+- `murrine/` (`MurrineCode`), if it could be compiled: code for Murrine. `info.json` has the Murrine code's fingerprint (`MURRINE_CODE`, from the two Murrine compilers') and how many functions there are. Each has `{n}.json`, `{n}.vert.bin` and `{n}.frag.bin`, and `{n}.pilot.bin` if its JSON has a `pilot`, passes first. `MurrineCode::read` refuses another version, missing parts, or files over 1 MB. `Program::parse` in murrine checks the GPU. `glassdeck-gpu --driver murrine` reads it.
 - `CanvasFiles::read`: what the keyboard renderer needs.
 
 ## Source folders
@@ -90,7 +90,7 @@ A board without scripts doesn't use the API, as its shaders are already compiled
 | Adds something | `0.1.0` to `0.1.1` | `1.2.0` to `1.3.0` |
 | Only fixes a bug | `0.1.0` to `0.1.1` | `1.2.0` to `1.2.1` |
 
-A test in glassdeck-slang fails when the Slang module or the Luau API types change, until `testdata/api-version.txt` is updated. **It can't tell what a change means, or notice one that isn't in those files**, such as a function that starts working differently, so choose the version yourself. When it goes up, check the repo's packages. If it could break them, update their `api`, and build the gradient again.
+**`API` changes only at a release**, by the table above; packages declare a release. Between releases, a build's API is `API+API_FINGERPRINT` (`0.3.4+64419171`), and a test in glassdeck-slang fails when the Slang module or the Luau API types change, saying the new `API_FINGERPRINT` to record. **It can't tell what a change means, or notice one that isn't in those files**, such as a function that starts working differently, so at a release, choose the version yourself, check the repo's packages, update their `api` if the change could break them, and build the gradient again.
 
 Its JSON schema is `schemas/manifest.schema.json`. Nothing in a `.deck` says what file or folder it was made from.
 

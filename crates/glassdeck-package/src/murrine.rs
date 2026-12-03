@@ -6,8 +6,13 @@ use serde::{Deserialize, Serialize};
 use crate::format::BoardFormat;
 use crate::{Board, Canvas, PackageWriter};
 
-/// Bump when the glue's root or inputs, or the compiler's JSON, change what the driver must do.
-pub const MURRINE_VERSION: u32 = 3;
+/// The fingerprints of what the Murrine compilers make from glassdeck-slang's sample canvases and
+/// effects, which its `code_fingerprints_are_recorded` keeps up to date
+pub const MURRINE_CANVAS_CODE: u32 = 0xe360_262a;
+pub const MURRINE_EFFECT_CODE: u32 = 0x32b2_f2a3;
+/// Murrine code in a `.board` is from compilers with these fingerprints, which the keyboard's driver
+/// takes only if they're its own.
+pub const MURRINE_CODE: u32 = MURRINE_CANVAS_CODE ^ MURRINE_EFFECT_CODE.rotate_left(16);
 const INFO: &str = "murrine/info.json";
 /// Each file of code. The biggest in the repo is about 8 KB.
 const MAX_CODE_LEN: u64 = 1 << 20;
@@ -62,7 +67,7 @@ pub(crate) fn read_effect(package: &Board) -> Result<MurrineFunction> {
 }
 
 fn write_functions(functions: &[MurrineFunction], writer: &mut PackageWriter<BoardFormat>) -> Result<()> {
-    let info = Info { version: MURRINE_VERSION, functions: functions.len() };
+    let info = Info { version: MURRINE_CODE, functions: functions.len() };
     writer.add_bytes(INFO, &serde_json::to_vec(&info)?)?;
     for (n, function) in functions.iter().enumerate() {
         let [json, vertex, fragment, pilot] = names(n);
@@ -81,7 +86,7 @@ fn read_functions(package: &Board, needed: usize) -> Result<Vec<MurrineFunction>
     let info = package.text(INFO)?.context("the board has no code for Murrine")?;
     let info: serde_json::Value = serde_json::from_str(&info).with_context(|| format!("reading {INFO}"))?;
     let version = info.get("version").and_then(serde_json::Value::as_u64);
-    ensure!(version == Some(MURRINE_VERSION.into()), "the Murrine code is version {version:?}, not {MURRINE_VERSION}");
+    ensure!(version == Some(MURRINE_CODE.into()), "the Murrine code is version {version:?}, not {MURRINE_CODE}");
     let info: Info = serde_json::from_value(info).with_context(|| format!("reading {INFO}"))?;
     ensure!(info.functions == needed, "there's Murrine code for {} functions, but it needs {needed}", info.functions);
     let code = |name: &str| {
@@ -178,7 +183,7 @@ mod tests {
     #[test]
     fn too_many_functions_or_too_much_code_is_refused_unread() {
         let many = Scratch::new("murrine-many");
-        let many = package(&many, |writer| writer.add_bytes(INFO, b"{\"version\": 3, \"functions\": 4000000000}").unwrap());
+        let many = package(&many, |writer| writer.add_bytes(INFO, format!("{{\"version\": {MURRINE_CODE}, \"functions\": 4000000000}}").as_bytes()).unwrap());
         assert!(MurrineCode::read(&many, &canvas()).unwrap_err().to_string().contains("4000000000 functions"));
         let large = Scratch::new("murrine-large");
         let mut code = code();

@@ -67,7 +67,7 @@ On the keyboard, Murrine draws whatever goes on the display, compressed (AFBC 16
 glassdeck board canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board
 ```
 
-The test doesn't notice a new `glassdeck-shaderc` or `MURRINE_VERSION`, so repack after changing either.
+The test doesn't notice a new `glassdeck-shaderc` or `MURRINE_CODE`, so repack after changing either.
 
 ### Widget scenes
 

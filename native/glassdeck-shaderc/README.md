@@ -177,7 +177,7 @@ It needs the image `run.sh` builds. `glassdeck_slang::murrine` writes each funct
 
 - **Root:** 40 bytes for every function: a pointer to the inputs, `time`, `delta`, `index`, then the width and height of the image it draws into, the panel's width and height, and `turned`. If that's 1, the glue turns the picture a half turn for an upside-down panel, so it doesn't need a pass of its own. `ddx` and `ddy` then have the opposite sign, unlike with GL, which turns the finished picture. `frame` is a static variable the glue fills in from it.
 - **Inputs:** 32-bit words in order with no gaps, as `InputKind::words` counts them. The glue declares them as single words and arrays of words, so Slang's layout can't add gaps. It converts them, so `half` inputs never come from memory.
-- **Changing the root or inputs:** also change `MURRINE_VERSION`, so packages made before then use GL.
+- **Changing the root or inputs:** the Murrine compilers' fingerprints change, and with them `MURRINE_CODE`, so boards made before then are refused and made again.
 - **Targets:** each one's place in the texture table is its place in the shader, even if a function only reads a later one.
 - **Input arrays:** Slang copies the whole inputs for each function they're passed to. Mesa keeps a copy that's indexed in a loop on the stack, so every pixel writes it all there before it does anything else, even if it then returns early. `read_copies_in_place` reads the original instead, with the index limited to the array's length:
   - It only does this if each element is written once, all in one block, from the same element of one array in memory, and that block comes before every read.

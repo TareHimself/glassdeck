@@ -7,8 +7,7 @@ use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use glassdeck_api::HostVersions;
-use glassdeck_package::ApiVersion;
-use glassdeck_package::keyboard_build::{Build, BuildId, BuildLink, Versions};
+use glassdeck_package::keyboard_build::{Build, BuildApi, BuildId, BuildLink, Versions};
 use glassdeck_setup::Note;
 use glassdeck_setup::bridge::{self, Bridge, Reported};
 use glassdeck_setup::offer::{Change, Offer, offer};
@@ -161,7 +160,7 @@ fn read_package(path: &Path) -> Result<Update> {
 fn parse_versions(versions: &HostVersions) -> Result<Versions> {
     let HostVersions { link, board, canvas, murrine, api } = versions;
     let link = glassdeck_proto::LinkVersion::parse(link).with_context(|| format!("glassdeckd's Link version {link:?} isn't release+wire"))?;
-    Ok(Versions { link: BuildLink::Released(link), board: *board, canvas: *canvas, murrine: *murrine, api: ApiVersion::parse(api)? })
+    Ok(Versions { link: BuildLink::Released(link), board: *board, canvas: *canvas, murrine: *murrine, api: BuildApi::parse(api)? })
 }
 
 /// What the app can do, after recording an unconfirmed update that has since worked. Whoever calls

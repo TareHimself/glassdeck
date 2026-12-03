@@ -94,13 +94,13 @@ fn applied(versions: &Versions) -> (u32, u32, u32) {
 }
 
 fn any_newer(theirs: &Versions, ours: &Versions) -> bool {
-    theirs.link.newer_than(&ours.link) || theirs.board > ours.board || theirs.canvas > ours.canvas || theirs.murrine > ours.murrine || theirs.api > ours.api
+    theirs.link.newer_than(&ours.link) || theirs.board > ours.board || theirs.canvas > ours.canvas || theirs.api.newer_than(&ours.api)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glassdeck_package::keyboard_build::BuildLink;
+    use glassdeck_package::keyboard_build::{BuildApi, BuildLink};
 
     const OURS: Versions = Versions::CURRENT;
 
@@ -162,8 +162,8 @@ mod tests {
             link_released([0, 2, 0]),
             Versions { board: OURS.board + 1, ..OURS },
             Versions { canvas: OURS.canvas + 1, ..OURS },
-            Versions { murrine: OURS.murrine + 1, ..older_link() },
-            Versions { api: glassdeck_package::ApiVersion::parse("99.0.0").unwrap(), ..OURS },
+            Versions { canvas: OURS.canvas + 1, ..older_link() },
+            Versions { api: BuildApi { release: glassdeck_package::ApiVersion::parse("99.0.0").unwrap(), fingerprint: None }, ..OURS },
         ] {
             assert_eq!(decided(&none, &up("a", newer), Some(&OURS)), Offer::AppIsOlder, "{newer:?}");
         }

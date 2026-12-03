@@ -25,20 +25,20 @@ flowchart LR
 
 `build_board` copies what the keyboard needs. For a canvas, it adds the code from both compilers, and fails if either can't compile it. The app's Apply and the CLI's `background` and `theme` make boards for what they push. `glassdeck board` makes one for tests, or to build into a program.
 
-Each compiler is a `CanvasCompiler`, with a `NAME` and a `CODE_VERSION`:
+Each compiler is a `ShaderCompiler`, with a `NAME` and a `CODE` fingerprint:
 
 - **`ArmCompiler`** does step 4.
 - **`MurrineCompiler`** makes each function's SPIR-V (`murrine`). Then `shaderc` runs `glassdeck-shaderc`, with a 10-second limit for each function, and checks that the driver can run the result.
 
-`Compilers` keeps the last 256 pieces of code in `%APPDATA%\Glassdeck\cache\code`, named by compiler, code version, and the SHA-256 of the shader and whether there's a `keyboard.luau`. If all of those match, the code isn't compiled again. Each file starts with its own hash, so a damaged one is compiled again, and failures aren't kept. It's safe to delete the folder.
+`Compilers` keeps the last 256 pieces of code in `%APPDATA%\Glassdeck\cache\code`, named by compiler, code fingerprint, and the SHA-256 of the shader and whether there's a `keyboard.luau`. If all of those match, the code isn't compiled again. Each file starts with its own hash, so a damaged one is compiled again, and failures aren't kept. It's safe to delete the folder.
 
-**Raise a compiler's `CODE_VERSION` whenever its code changes**, such as after changing Slang, `glassdeck.slang`, the glue, `essl`, or for Murrine, `glassdeck-shaderc` or its options. Otherwise canvases keep their old code. `testdata/code-versions.txt` has each version and a hash of what it makes from two test canvases. After such a change, run this, as the normal tests don't have the native libraries:
+**A compiler's `CODE` is the fingerprint of what it makes from the sample canvases and effects**, so the compile cache knows when shaders have to be compiled again: after changing Slang, `glassdeck.slang`, the glue, `essl`, or for Murrine, `glassdeck-shaderc` or its options. The Murrine compilers' are in glassdeck-package, as `MURRINE_CODE` comes from them. After such a change, run this, as the normal tests don't have the native libraries:
 
 ```sh
 cargo test -p glassdeck-slang -- --ignored
 ```
 
-It fails if the code changed but the version didn't, if a new version isn't recorded, or if the built-in gradient would come out differently. **A normal test fails after any change to `glassdeck.slang`, so this can't be forgotten**: do what the ignored tests say, then record its new hash. Another test asks for an API version when any part of the API changes: see [glassdeck-package](../glassdeck-package/README.md#api-versions). It can't notice a change that only affects other canvases. The keyboard never sees these versions: `MURRINE_VERSION` says whether it can load the code.
+It fails, with the fingerprint to record, if a compiler's code changed, or if the built-in gradient would come out differently. **A normal test fails after any change to `glassdeck.slang`, so this can't be forgotten**: do what the ignored tests say, then set `SLANG_MODULE`. Another test asks for a new `API_FINGERPRINT` when any part of the API changes: see [glassdeck-package](../glassdeck-package/README.md#api-versions). It can't notice a change that only affects other canvases. The keyboard never sees the compilers' fingerprints: `MURRINE_CODE` says whether it can load the code.
 
 ## Checking without packing
 

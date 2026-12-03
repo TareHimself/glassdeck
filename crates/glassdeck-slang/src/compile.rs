@@ -22,10 +22,11 @@ pub trait ShaderCompiler {
     type Source: Shader;
     type Code: Serialize + DeserializeOwned;
     const NAME: &'static str;
-    /// Add 1 when anything that decides the code changes, so shaders are compiled again: Slang, our API or
-    /// glue, what's done to Slang's output, the code's format, or for Murrine, glassdeck-shaderc or its
-    /// options. `code_versions_match_the_code` notices most changes.
-    const CODE_VERSION: u32;
+    /// The fingerprint of what it makes from the sample shaders, which the compile cache keys on, so
+    /// shaders are compiled again when Slang, our API or glue, what's done to Slang's output, the code's
+    /// format, or for Murrine, glassdeck-shaderc or its options change. `code_fingerprints_are_recorded`
+    /// says when it has to be recorded again.
+    const CODE: u32;
     fn compile(&self, source: &Self::Source) -> Result<Self::Code>;
 }
 
@@ -62,7 +63,7 @@ impl ShaderCompiler for ArmCompiler<'_> {
     type Source = CanvasSource;
     type Code = ArmCode;
     const NAME: &'static str = "arm";
-    const CODE_VERSION: u32 = 3;
+    const CODE: u32 = 0xc34e_a708;
 
     fn compile(&self, source: &CanvasSource) -> Result<ArmCode> {
         compile_arm(self.slang, source, CANVAS_SOURCE)
@@ -79,7 +80,7 @@ impl ShaderCompiler for MurrineCompiler<'_> {
     type Source = CanvasSource;
     type Code = MurrineCode;
     const NAME: &'static str = "murrine";
-    const CODE_VERSION: u32 = 1;
+    const CODE: u32 = glassdeck_package::MURRINE_CANVAS_CODE;
 
     fn compile(&self, source: &CanvasSource) -> Result<MurrineCode> {
         let shader = Source { name: "canvas", path: CANVAS_SOURCE, text: &source.shader };
@@ -100,7 +101,7 @@ impl ShaderCompiler for ArmEffectCompiler<'_> {
     type Source = EffectSource;
     type Code = EffectArmCode;
     const NAME: &'static str = "arm-effect";
-    const CODE_VERSION: u32 = 2;
+    const CODE: u32 = 0x883f_7fe6;
 
     fn compile(&self, source: &EffectSource) -> Result<EffectArmCode> {
         compile_effect_arm(self.slang, source, EFFECT_SOURCE)
@@ -117,7 +118,7 @@ impl ShaderCompiler for MurrineEffectCompiler<'_> {
     type Source = EffectSource;
     type Code = MurrineFunction;
     const NAME: &'static str = "murrine-effect";
-    const CODE_VERSION: u32 = 1;
+    const CODE: u32 = glassdeck_package::MURRINE_EFFECT_CODE;
 
     fn compile(&self, source: &EffectSource) -> Result<MurrineFunction> {
         let shader = Source { name: "effect", path: EFFECT_SOURCE, text: &source.shader };
@@ -137,7 +138,7 @@ struct SavedCode {
 impl SavedCode {
     /// The code `compiler` made for `source`, compiled now if it isn't saved.
     fn get<C: ShaderCompiler>(&self, compiler: &C, source: &C::Source) -> Result<C::Code> {
-        let path = self.folder.join(format!("{}-{}-{}.json", C::NAME, C::CODE_VERSION, source_hash(source)));
+        let path = self.folder.join(format!("{}-{:08x}-{}.json", C::NAME, C::CODE, source_hash(source)));
         match read_saved(&path) {
             Ok(Some(code)) => return Ok(code),
             Ok(None) => {}
@@ -286,7 +287,7 @@ mod tests {
         type Source = CanvasSource;
         type Code = String;
         const NAME: &'static str = "counting";
-        const CODE_VERSION: u32 = VERSION;
+        const CODE: u32 = VERSION;
 
         fn compile(&self, source: &CanvasSource) -> Result<String> {
             self.0.set(self.0.get() + 1);
@@ -415,26 +416,24 @@ mod tests {
         ),
     ];
 
-    const RECORDED: &str = include_str!("../testdata/code-versions.txt");
-
-    fn recorded(name: &str) -> &'static str {
-        RECORDED.lines().find(|line| line.starts_with(&format!("{name} "))).unwrap_or("nothing")
+    /// A hash's first 8 hex digits, as a fingerprint.
+    fn fingerprint(bytes: &[u8]) -> u32 {
+        u32::from_str_radix(&hash(bytes)[..8], 16).expect("a hash is hex")
     }
+
+    /// `glassdeck.slang`'s fingerprint when the code fingerprints were last checked
+    const SLANG_MODULE: u32 = 0xb954_b4a7;
 
     /// Changing it can change every canvas's code, and the built-in gradient's.
     #[test]
-    fn the_slang_api_was_checked_since_it_last_changed() {
-        let module = include_str!("../slang/glassdeck.slang").replace("\r\n", "\n");
-        assert_eq!(
-            format!("slang-api {}", hash(module.as_bytes())),
-            recorded("slang-api"),
-            "run cargo test -p glassdeck-slang -- --ignored, do what it says, then put the new line in testdata/code-versions.txt"
-        );
+    fn the_slang_module_was_checked_since_it_last_changed() {
+        let now = fingerprint(include_str!("../slang/glassdeck.slang").replace("\r\n", "\n").as_bytes());
+        assert_eq!(SLANG_MODULE, now, "run cargo test -p glassdeck-slang -- --ignored, do what it says, then set SLANG_MODULE to {now:#010x}");
     }
 
     /// It can't tell what a change means, or see one that isn't in the text, so it only asks.
     #[test]
-    fn the_api_version_was_chosen_since_the_api_last_changed() {
+    fn the_api_fingerprint_is_recorded() {
         use glassdeck_luau::standard::Standard;
         use glassdeck_luau_check::definitions;
         let standard = [Standard::All, Standard::Repeatable].map(Standard::definitions);
@@ -453,11 +452,11 @@ mod tests {
             definitions::CURRENT,
             glassdeck_messages::wrapper_definitions(),
         ];
-        let now = format!("{} {}", glassdeck_package::API, hash(api.join("\0").replace("\r\n", "\n").as_bytes()));
+        let now = fingerprint(api.join("\0").replace("\r\n", "\n").as_bytes());
         assert_eq!(
+            glassdeck_package::API_FINGERPRINT,
             now,
-            include_str!("../testdata/api-version.txt").trim_end(),
-            "the API or its version changed. Choose its version as the README says (API in glassdeck-package), then put this line in testdata/api-version.txt"
+            "the API changed: set API_FINGERPRINT in glassdeck-package to {now:#010x}. Change API itself only at a release, as its README says"
         );
     }
 
@@ -474,30 +473,25 @@ mod tests {
         assert!(now == before, "build it again: glassdeck board canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board");
     }
 
-    fn check_version<C: ShaderCompiler>(compiler: &C, sources: &[C::Source]) {
+    fn check_code<C: ShaderCompiler>(compiler: &C, sources: &[C::Source]) {
         let codes: Vec<_> = sources.iter().map(|source| compiler.compile(source).unwrap()).collect();
-        let now = format!("{} {} {}", C::NAME, C::CODE_VERSION, hash(&serde_json::to_vec(&codes).unwrap()));
-        let before = recorded(C::NAME);
-        assert_eq!(
-            now, before,
-            "if only the code changed, raise {}'s CODE_VERSION. Once it's raised, put the new line in testdata/code-versions.txt",
-            C::NAME
-        );
+        let now = fingerprint(&serde_json::to_vec(&codes).unwrap());
+        assert_eq!(C::CODE, now, "{}'s code changed: set its CODE to {now:#010x}", C::NAME);
     }
 
     #[test]
     #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
-    fn code_versions_match_the_code() {
+    fn code_fingerprints_are_recorded() {
         let native = crate::test_native();
         let (slang, shaderc) = (Slang::load(&native).unwrap(), Shaderc::in_folder(&native));
         let canvases: Vec<_> = CANVASES.iter().map(|&(shader, scripted)| source(shader, scripted)).collect();
-        check_version(&ArmCompiler { slang: &slang }, &canvases);
+        check_code(&ArmCompiler { slang: &slang }, &canvases);
         let murrine = MurrineCompiler { slang: &slang, shaderc: &shaderc };
-        check_version(&murrine, &canvases);
+        check_code(&murrine, &canvases);
         let effects: Vec<_> = EFFECTS.iter().map(|&(shader, scripted)| EffectSource { shader: shader.into(), scripted }).collect();
-        check_version(&ArmEffectCompiler { slang: &slang }, &effects);
+        check_code(&ArmEffectCompiler { slang: &slang }, &effects);
         let murrine_effects = MurrineEffectCompiler { slang: &slang, shaderc: &shaderc };
-        check_version(&murrine_effects, &effects);
+        check_code(&murrine_effects, &effects);
         let pilots = effects.iter().filter(|effect| murrine_effects.compile(effect).unwrap().pilot.is_some()).count();
         assert_eq!(pilots, 0, "an effect draws once for each press, so it can't have a pilot");
         for effect in &effects {
