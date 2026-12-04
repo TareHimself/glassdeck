@@ -3607,6 +3607,7 @@ dependencies = [
  "drm-fourcc",
  "glassdeck-draw",
  "glassdeck-gpu",
+ "glassdeck-layout",
  "glassdeck-package",
  "glassdeck-proto",
  "glassdeck-widget",

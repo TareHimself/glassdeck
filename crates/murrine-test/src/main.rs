@@ -3,7 +3,7 @@
 //! and with `--counters`, counts what the GPU does for them. Both can take another folder of canvases.
 //! With `--exact` and a folder, compares the square roots its canvases draw with the CPU's.
 //! With `--canvases`, only checks the canvases, and with `--before`, compares them with older packages'.
-//! With `--images`, checks image backgrounds. With `--widgets`, only runs the checks up to the widgets, for a shader compiler change.
+//! With `--images`, checks image backgrounds. With `--effects`, times key effects at half and full size. With `--widgets`, only runs the checks up to the widgets, for a shader compiler change.
 
 #[cfg(target_os = "linux")]
 mod arm;
@@ -19,6 +19,8 @@ mod compare;
 mod counted;
 #[cfg(any(target_os = "linux", test))]
 mod exact;
+#[cfg(target_os = "linux")]
+mod effects;
 #[cfg(target_os = "linux")]
 mod half_floats;
 #[cfg(target_os = "linux")]
@@ -57,9 +59,11 @@ fn main() -> anyhow::Result<()> {
         [mode] if mode == "--canvases" => canvases::run(&checks::heap()?),
         [mode] if mode == "--before" => canvases::run_before(&checks::heap()?),
         [mode] if mode == "--images" => images::run(),
+        [mode] if mode == "--effects" => effects::run(effects::FOLDER.as_ref()),
+        [mode, folder] if mode == "--effects" => effects::run(folder.as_ref()),
         [mode] if mode == "--astc" => astc::run(&murrine::Kbase::open()?),
         [mode] if mode == "--widgets" => checks::run_widgets().map(drop),
-        _ => anyhow::bail!("usage: murrine-test [--arm | --bench [folder] | --counters [folder] | --exact folder | --canvases | --before | --images | --widgets]"),
+        _ => anyhow::bail!("usage: murrine-test [--arm | --bench [folder] | --counters [folder] | --exact folder | --canvases | --before | --images | --effects [folder] | --widgets]"),
     }
 }
 

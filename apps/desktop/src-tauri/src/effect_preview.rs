@@ -209,7 +209,7 @@ impl PreviewEffect {
                 for layer in finished {
                     screen.remove(layer);
                 }
-                draw_presses(effect, presses, screen, now, layer_size())?;
+                draw_presses(effect, presses, screen, now, layer_size(), EFFECT_SCALE)?;
                 canvas.paint(screen)
             }
             Self::Shader(shader) => {

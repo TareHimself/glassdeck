@@ -121,7 +121,7 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use anyhow::{Context, Result, bail, ensure};
-    use glassdeck_package::{Board, Content, EffectArea, EffectProgram, EffectShaderFiles, Kind};
+    use glassdeck_package::{Board, Content, Kind};
     use glassdeck_proto::compositor::FromCompositor;
 
     use super::{Cli, Driver, PanelRotation};
@@ -129,17 +129,9 @@ mod linux {
     use glassdeck_gpu::gpu::{BufferFormat, DisplayBuffer, Gpu};
     use glassdeck_gpu::image::Picture;
     use glassdeck_gpu::live::{self, Buffers, GpuDriver, LiveCanvas};
-    use glassdeck_gpu::key_effects::{
-        EFFECT_SCALE, KEEP_ON, KeyEffect, Layer, LayerAction, LayerEvent, Lifetime, Presses, draw_presses, drawing_area, layer_step, press_values, shader_lifetime,
-    };
-    use glassdeck_gpu::murrine_effect::MurrineEffect;
-    use glassdeck_draw::Clock;
-    use glassdeck_gpu::state::{CanvasState, ScriptCrashed};
-    use glassdeck_gpu::widgets::murrine_display::MurrineDisplay;
-    use glassdeck_proto::compositor::BufferLayout;
-    use glassdeck_widget::Drawn;
-    use std::os::fd::BorrowedFd;
-    use glassdeck_gpu::widgets::rect::Rect;
+    use glassdeck_gpu::key_effects::{EFFECT_SCALE, KEEP_ON, Layer, LayerAction, LayerEvent, Presses, layer_step};
+    use glassdeck_gpu::effect_layer::{LayerEffect, Painter};
+    use glassdeck_gpu::state::ScriptCrashed;
     use glassdeck_gpu::widgets::screen::Screen;
     use glassdeck_package::PANEL;
 
@@ -147,11 +139,8 @@ mod linux {
     const BUFFERS: usize = 3;
     /// The most key effect frames a second
     const EFFECT_FRAME: Duration = Duration::from_micros(16_667);
-    /// Key effects are drawn at this times the panel's size, and the display scales them up.
     /// One on screen, one waiting for the flip, and one to draw a new press into at once
     const EFFECT_BUFFERS: usize = 3;
-    /// Longer than any key effect frame takes to draw
-    const EFFECT_FENCE_WAIT: Duration = Duration::from_secs(1);
     const EFFECT_STATS_EVERY: Duration = Duration::from_secs(10);
 
     /// Some durations' count, average and worst.
@@ -184,8 +173,8 @@ mod linux {
             Driver::Murrine => GpuDriver::Murrine,
         };
         let effect = match (&cli.effect, cli.built_in_effect) {
-            (Some(board), _) => Some(open_effect(board, cli.layout.into())?),
-            (None, true) => Some(LayerEffect::Shapes(KeyEffect::BuiltIn)),
+            (Some(board), _) => Some(LayerEffect::open(board, cli.layout.into(), EFFECT_SCALE)?),
+            (None, true) => Some(LayerEffect::built_in(EFFECT_SCALE)),
             (None, false) => None,
         };
         if let Some(effect) = effect {
@@ -308,126 +297,12 @@ mod linux {
         }
     }
 
-    /// What draws the key effect layer: shapes for the ring and scripts, or a shader.
-    enum LayerEffect {
-        Shapes(KeyEffect),
-        Shader(EffectShaderFiles),
-    }
-
-    fn open_effect(board: &std::path::Path, layout: glassdeck_layout::Variant) -> Result<LayerEffect> {
-        let package = Board::open(board)?;
-        if package.manifest().effect().map(|details| details.program) == Some(EffectProgram::Shader) {
-            return Ok(LayerEffect::Shader(EffectShaderFiles::read(&package)?));
+    /// Sends what the effect's script sent its host half since the last call.
+    fn send_messages(painter: &Painter, compositor: &Compositor) -> Result<()> {
+        for sent in painter.take_messages() {
+            compositor.send_script_message(sent.message, sent.payload)?;
         }
-        drop(package);
-        Ok(LayerEffect::Shapes(KeyEffect::scripted(board, layout, EFFECT_SCALE, None)?))
-    }
-
-    /// What draws the layer, and the GPU work it does that with. Each Murrine one is taken while it
-    /// redraws and put back once that's worked.
-    enum Painter {
-        Shapes { effect: KeyEffect, murrine: Option<&'static mut MurrineDisplay> },
-        Shader { area: EffectArea, linger: f32, state: CanvasState, started: Instant, clock: Clock, murrine: Option<&'static mut MurrineEffect> },
-    }
-
-    impl Painter {
-        fn open<const N: usize>(effect: LayerEffect, buffers: [(BorrowedFd, BufferLayout); N], size: (u32, u32)) -> Result<Self> {
-            Ok(match effect {
-                LayerEffect::Shapes(effect) => Self::Shapes { effect, murrine: Some(MurrineDisplay::open(buffers, Rect::of_size(size))?) },
-                LayerEffect::Shader(files) => Self::Shader {
-                    area: files.details.area,
-                    linger: files.details.linger,
-                    state: CanvasState::for_effect(&files, None)?,
-                    started: Instant::now(),
-                    clock: Clock { seconds: 0.0, delta: 0.0, index: 0 },
-                    murrine: Some(MurrineEffect::open(&files, buffers, Rect::of_size(size))?),
-                },
-            })
-        }
-
-        fn lifetime(&self) -> Lifetime {
-            match self {
-                Self::Shapes { effect, .. } => effect.lifetime(),
-                Self::Shader { linger, .. } => shader_lifetime(*linger),
-            }
-        }
-
-        /// Options from the effect's host half, for its script.
-        fn deliver_options(&self, payload: &[u8]) -> Result<()> {
-            match self {
-                Self::Shapes { effect, .. } => effect.deliver_options(payload),
-                Self::Shader { state, .. } => state.deliver_options(payload),
-            }
-        }
-
-        /// A message from the effect's host half, for its script.
-        fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
-            match self {
-                Self::Shapes { effect, .. } => effect.deliver_message(message, payload),
-                Self::Shader { state, .. } => state.deliver_message(message, payload),
-            }
-        }
-
-        /// Sends what the effect's script sent its host half since the last call.
-        fn send_messages(&self, compositor: &Compositor) -> Result<()> {
-            let sent = match self {
-                Self::Shapes { effect, .. } => effect.take_messages(),
-                Self::Shader { state, .. } => state.take_messages(),
-            };
-            for sent in sent {
-                compositor.send_script_message(sent.message, sent.payload)?;
-            }
-            Ok(())
-        }
-
-        fn kind(&self) -> &'static str {
-            match self {
-                Self::Shapes { effect: KeyEffect::BuiltIn, .. } => "the built-in key effect",
-                Self::Shapes { effect: KeyEffect::Scripted { .. }, .. } => "a scripted key effect",
-                Self::Shader { .. } => "a shader key effect",
-            }
-        }
-
-        /// Puts each live press on its layer of `screen`, so what changed is redrawn, and lets go of
-        /// presses whose effect has finished.
-        fn place(&mut self, presses: &mut Presses, screen: &mut Screen, now: Instant, size: (u32, u32)) -> Result<()> {
-            match self {
-                Self::Shapes { effect, .. } => draw_presses(effect, presses, screen, now, size),
-                Self::Shader { area, .. } => {
-                    for (layer, press) in presses.iter() {
-                        match drawing_area(*area, press, size, EFFECT_SCALE) {
-                            Some((at, _)) => screen.put(layer, at, Drawn::Scene(Vec::new()))?,
-                            None => screen.remove(layer),
-                        }
-                    }
-                    Ok(())
-                }
-            }
-        }
-
-        /// Redraws `stale` parts of buffer `index`, and waits for the GPU.
-        #[allow(clippy::too_many_arguments)]
-        fn redraw(&mut self, screen: &mut Screen, presses: &Presses, index: usize, stale: &[Rect], now: Instant, size: (u32, u32), turned: bool) -> Result<()> {
-            const PUT_BACK: &str = "the painter is put back after every redraw that works";
-            match self {
-                Self::Shapes { murrine, .. } => {
-                    let unused = screen.take_unused();
-                    let (drawn, fence) = murrine.take().expect(PUT_BACK).redraw(index, &screen.scenes(), stale, &unused, turned)?;
-                    fence.wait(EFFECT_FENCE_WAIT).context("waiting for a key effect frame")?;
-                    *murrine = Some(drawn.finish()?);
-                }
-                Self::Shader { area, state, started, clock, murrine, .. } => {
-                    if let Some(step) = state.step(now.saturating_duration_since(*started).as_secs_f32())? {
-                        *clock = step.clock;
-                    }
-                    let drawn: Vec<_> = presses.iter().filter_map(|(_, press)| drawing_area(*area, press, size, EFFECT_SCALE).map(|(at, _)| (at, press_values(press, now)))).collect();
-                    let (done, fence) = murrine.take().expect(PUT_BACK).redraw(index, &drawn, stale, *clock, state.inputs(), turned)?;
-                    fence.wait(EFFECT_FENCE_WAIT).context("waiting for a key effect frame")?;
-                    *murrine = Some(done.finish()?);
-                }
-            }
-            Ok(())
-        }
+        Ok(())
     }
 
     /// Draws `effect` for every press the receiver sends, on the key effect layer, and clears the layer
@@ -473,12 +348,12 @@ mod linux {
                 }
                 Received::Message(FromCompositor::Data(payload)) => {
                     painter.deliver_options(&payload)?;
-                    painter.send_messages(compositor)?;
+                    send_messages(&painter, compositor)?;
                     continue;
                 }
                 Received::Message(FromCompositor::ScriptMessage { message, payload, .. }) => {
                     painter.deliver_message(message, &payload)?;
-                    painter.send_messages(compositor)?;
+                    send_messages(&painter, compositor)?;
                     continue;
                 }
                 Received::Message(other) => bail!("the receiver sent {other:?} to a key effect"),
@@ -521,7 +396,7 @@ mod linux {
                 continue;
             }
             painter.redraw(&mut screen, &presses, index, &stale, now, size, turned)?;
-            painter.send_messages(compositor)?;
+            send_messages(&painter, compositor)?;
             drawing.record(now.elapsed());
             compositor.present(ids[index])?;
             if let Some(key_at) = key_at.take() {

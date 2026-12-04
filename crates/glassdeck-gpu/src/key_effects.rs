@@ -355,11 +355,11 @@ impl KeyEffect {
 }
 
 /// Puts what `effect` draws at `now` for each live press on its layer of `screen`, an effect layer
-/// `size` big; presses whose effect has finished leave both.
-pub fn draw_presses(effect: &mut KeyEffect, presses: &mut Presses, screen: &mut Screen, now: Instant, size: (u32, u32)) -> Result<()> {
+/// `size` big at `scale` times the panel's; presses whose effect has finished leave both.
+pub fn draw_presses(effect: &mut KeyEffect, presses: &mut Presses, screen: &mut Screen, now: Instant, size: (u32, u32), scale: f32) -> Result<()> {
     let mut finished = Vec::new();
     for (layer, press) in presses.iter() {
-        match effect.draw(press, now, size, EFFECT_SCALE)? {
+        match effect.draw(press, now, size, scale)? {
             Some(PressLook { done: true, .. }) => finished.push(layer),
             Some(PressLook { at, shapes, done: false }) => screen.put(layer, at, Drawn::Scene(shapes))?,
             None => screen.remove(layer),
