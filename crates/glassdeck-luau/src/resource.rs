@@ -1,6 +1,6 @@
-//! Resource handles. A script's own files are `script.resources.<path>` and `script.resource(name)`;
-//! `host.luau` names the keyboard half's as `keyboard.resources` and `keyboard.resource`. On the
-//! keyboard, `live.resource(name)` names what the host half sent. Each handle is an opaque `Resource`,
+//! Resource handles. A script's own files are `script.resources.<path>`; `host.luau` names the keyboard
+//! half's as `keyboard.resources.<path>`. On the keyboard, `live.resource(name)` names what the host
+//! half sent. Each handle is an opaque `Resource`,
 //! made only for a file the package has, so `keyboard.luau` can't even name a host resource.
 
 use std::fmt;
@@ -93,12 +93,12 @@ impl UserData for Handle {
 pub fn resource_of(value: &AnyUserData) -> mlua::Result<ResourceRef> {
     match value.borrow::<Handle>() {
         Ok(handle) => Ok(handle.0.clone()),
-        Err(_) => Err(mlua::Error::runtime("expected a resource from script.resources, script.resource(...) or live.resource(...)")),
+        Err(_) => Err(mlua::Error::runtime("expected a resource from script.resources or live.resource(...)")),
     }
 }
 
 impl Vm {
-    /// Puts `own`'s files on `script` as `resource(name)` and the `resources` tree, and each of `others`
+    /// Puts `own`'s files on `script` as the `resources` tree, and each of `others`
     /// on its own global table the same way, with the reader behind `:read()`.
     pub fn install_resources(&self, script: &Table, own: ResourceKind, others: &[ResourceKind], resources: &PackageResources) -> Result<()> {
         let lua = self.lua();
@@ -133,20 +133,9 @@ impl Vm {
     }
 }
 
-/// `<table>.resource(name)`, refusing names the package doesn't have, and `<table>.resources`.
+/// `<table>.resources`.
 fn fill_resources(lua: &Lua, table: &Table, label: &'static str, kind: ResourceKind, resources: &PackageResources) -> Result<()> {
-    let names = resources.names(kind);
-    let tree = ResourceTree::of(&names).with_context(|| format!("assets/{}", kind.folder()))?;
-    let resource = lua
-        .create_function(move |_, name: String| {
-            let name = ResourceName::parse(&name).map_err(|e| mlua::Error::runtime(format!("{label}.resource: {e:#}")))?;
-            if !names.contains(&name) {
-                return Err(mlua::Error::runtime(format!("{label}.resource: assets/{}/{} isn't in this package", kind.folder(), name.as_str())));
-            }
-            Ok(Handle(ResourceRef::Packaged(Resource { kind, name })))
-        })
-        .lua_context("creating resource")?;
-    table.set("resource", resource).lua_context("filling a resource table")?;
+    let tree = ResourceTree::of(&resources.names(kind)).with_context(|| format!("assets/{}", kind.folder()))?;
     table.set("resources", tree_table(lua, &tree, kind, &format!("{label}.resources"))?).lua_context("filling a resource table")
 }
 
@@ -197,8 +186,6 @@ mod tests {
     #[test]
     fn a_handle_reads_its_own_file() {
         let vm = vm(ResourceKind::Host, &[ResourceKind::Keyboard]);
-        let text: String = vm.load(r#"return script.resource("limits.json"):read()"#, "t").unwrap();
-        assert_eq!(text, "bytes of assets/host/limits.json");
         let text: String = vm.load(r#"return script.resources.limits:read()"#, "t").unwrap();
         assert_eq!(text, "bytes of assets/host/limits.json");
         let shown: String = vm.load(r#"return tostring(keyboard.resources.pet.idle)"#, "t").unwrap();
@@ -206,13 +193,11 @@ mod tests {
     }
 
     #[test]
-    fn the_keyboard_has_no_host_table_and_names_are_checked() {
+    fn the_keyboard_has_no_host_table_and_no_lookup_by_name() {
         let vm = vm(ResourceKind::Keyboard, &[]);
-        assert!(vm.load::<Value>(r#"return host.resource("limits.json")"#, "t").is_err());
-        assert!(vm.load::<Value>(r#"return script.resource("limits.json")"#, "t").is_err());
-        assert!(vm.load::<Value>(r#"return script.resource("../secret")"#, "t").is_err());
-        let missing = vm.load::<Value>(r#"return script.resource("pet/gone.png")"#, "t").unwrap_err();
-        assert!(format!("{missing:#}").contains("isn't in this package"), "{missing:#}");
+        assert!(vm.load::<Value>(r#"return host.resources.limits"#, "t").is_err());
+        assert!(vm.load::<Value>(r#"return script.resources.limits"#, "t").is_err());
+        assert!(vm.load::<Value>(r#"return script.resource("pet/idle.png")"#, "t").is_err());
         let handle: AnyUserData = vm.load(r#"return script.resources.pet.idle"#, "t").unwrap();
         let ResourceRef::Packaged(resource) = resource_of(&handle).unwrap() else { panic!("a packaged resource") };
         assert_eq!(resource.entry(), "assets/keyboard/pet/idle.png");

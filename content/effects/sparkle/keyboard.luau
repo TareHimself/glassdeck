@@ -1,4 +1,4 @@
-local burst = sprite.new(script.resource("sparkle.png"), { cell = { w = 96, h = 96 }, cells = 16 })
+local burst = sprite.new(script.resources.sparkle, { cell = { w = 96, h = 96 }, cells = 16 })
 local FRAMES_PER_SECOND = 30
 local SIZE_IN_KEY_HEIGHTS = 3
 

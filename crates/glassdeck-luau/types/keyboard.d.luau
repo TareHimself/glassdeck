@@ -20,8 +20,6 @@ export type Widget = OptionsEvent & {
     request_frame: (callback: (dt: number) -> ()) -> (),
     -- assets/keyboard/ as tables: script.resources.icons.rain is icons/rain.svg (see resources.d.luau)
     resources: KeyboardResources,
-    -- a file in assets/keyboard/ by a path built while running, like "icons/" .. name .. ".svg"
-    resource: (name: string) -> Resource,
 }
 
 -- This script: its callbacks and its files

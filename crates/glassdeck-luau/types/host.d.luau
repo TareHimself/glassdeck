@@ -4,8 +4,6 @@
 declare script: {
     -- assets/host/ as tables: script.resources.codes is codes.json (see resources.d.luau); stays on the host
     resources: HostResources,
-    -- a file in assets/host/ by a path built while running
-    resource: (name: string) -> Resource,
     -- Called when the package starts and whenever the user changes an option. Options and Changed
     -- come from options.luau (empty when the package has none); see options.d.luau.
     on_options: (callback: (options: Options, changed: Changed) -> ()) -> (),
@@ -22,7 +20,6 @@ declare bridge: MessagesHeard
 -- and whether it's there now (sends while it's away are dropped, except each message's latest state)
 declare keyboard: {
     resources: KeyboardResources,
-    resource: (name: string) -> Resource,
     bridge: MessagesSent,
     connected: () -> boolean,
 }

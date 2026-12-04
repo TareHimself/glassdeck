@@ -31,8 +31,6 @@ export type Effect = OptionsEvent & {
     keys: { Key },
     -- assets/keyboard/ as tables: script.resources.sparkle is sparkle.png (see resources.d.luau)
     resources: KeyboardResources,
-    -- a file in assets/keyboard/ by a path built while running
-    resource: (name: string) -> Resource,
 }
 
 -- This script: its callbacks, the keys and its files

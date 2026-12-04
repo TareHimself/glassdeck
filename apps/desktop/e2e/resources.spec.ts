@@ -67,7 +67,7 @@ test("dragging a file onto a folder moves it, rewrites the scripts and can be un
   expect(await scriptText(page, "keyboard.luau")).toContain("play = script.resources.icons.play,");
 });
 
-test("renaming a file updates both ways the scripts name it", async ({ page }) => {
+test("renaming a file updates every line that names it", async ({ page }) => {
   await openGallery(page);
   await page.getByRole("button", { name: "Folder icons" }).click();
   await page.getByRole("button", { name: "icons/pause.svg" }).click();
@@ -78,7 +78,7 @@ test("renaming a file updates both ways the scripts name it", async ({ page }) =
   await expect(page.getByRole("status")).toContainText("Renamed pause.svg to hold.svg, and updated 2 lines in keyboard.luau");
   const text = await scriptText(page, "keyboard.luau");
   expect(text).toContain("pause = script.resources.icons.hold,");
-  expect(text).toContain('script.resource("icons/hold.svg")');
+  expect(text).toContain("ui:image(script.resources.icons.hold, {");
 });
 
 test("a new folder, a delete with undo, and files dropped in", async ({ page }) => {

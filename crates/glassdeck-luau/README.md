@@ -24,7 +24,7 @@ flowchart LR
 | `options` | `options.luau`: `OptionsScript` (`first_pass`, `run`), `Panel`, `Item`, `OptionItem`, `Kind`, `OptionValue`, `Values`, `Resolved` |
 | `Panel::definitions` | Makes the definitions that type `current` and `script.on_options` for the checker |
 | `placement` | Where widgets sit: `WidgetArea`, `Placement`, `PlacedWidget`, `GRID`, and `check_widgets` for the rules a layout must keep. An instance's number is its place in the list, on both sides |
-| Resource handles | `script.resources.<path>`, `script.resource(name)`, `keyboard.resources` (on the host) and `live.resource(name)` give an opaque handle: `PackageResources`, `ResourceRef`, `LiveName`, `resource_of`, `MAX_LIVE_RESOURCE_BYTES` |
+| Resource handles | `script.resources.<path>`, `keyboard.resources` (on the host) and `live.resource(name)` give an opaque handle: `PackageResources`, `ResourceRef`, `LiveName`, `resource_of`, `MAX_LIVE_RESOURCE_BYTES` |
 | `system` | The machine the script runs on, in both halves: `system.cpu()`, `memory()`, `uptime()`, `disks()`, `network()`, `gpu()`, `battery()`, `temperatures()` and `info()`, read through glassdeck-platform: `system_api` |
 
 `types/` holds the Luau type definitions for the script APIs (`shared`, `common`, `host`, `keyboard`, `canvas`, `forwarded-options`, `options-api`). glassdeck-luau-check includes them.

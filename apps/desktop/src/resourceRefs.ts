@@ -19,23 +19,16 @@ const tableIn = (script: string, half: Half) => NAMERS.find((n) => n.script === 
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** `<table>.resources.<key>`, not followed by more of a name, and `<table>.resource("<path>")`. */
-function forms(table: string, at: ResourceAt) {
-  return {
-    keyed: new RegExp(`${escaped(`${table}.resources.${at.key}`)}(?![A-Za-z0-9_])`, "g"),
-    called: new RegExp(`${escaped(`${table}.resource(`)}(\\s*)(["'])${escaped(at.path)}\\2`, "g"),
-  };
-}
+/** `<table>.resources.<key>`, not followed by more of a name. */
+const keyedName = (table: string, at: ResourceAt) => new RegExp(`${escaped(`${table}.resources.${at.key}`)}(?![A-Za-z0-9_])`, "g");
 
 /** The lines (from 1) of each script that name `at`. */
 export function usages(files: Files, at: ResourceAt): { script: string; lines: number[] }[] {
   const found: { script: string; lines: number[] }[] = [];
   for (const { script, half, table } of NAMERS) {
     if (half !== at.half || files[script] === undefined) continue;
-    const { keyed, called } = forms(table, at);
-    const lines = (files[script] ?? "")
-      .split("\n")
-      .flatMap((line, i) => (new RegExp(keyed).test(line) || new RegExp(called).test(line) ? [i + 1] : []));
+    const keyed = keyedName(table, at);
+    const lines = (files[script] ?? "").split("\n").flatMap((line, i) => (new RegExp(keyed).test(line) ? [i + 1] : []));
     if (lines.length > 0) found.push({ script, lines });
   }
   return found;
@@ -65,8 +58,7 @@ export function rewrite(files: Files, moves: ResourceMove[]): { files: Files; ch
         const fromTable = tableIn(script, from.half);
         const toTable = tableIn(script, to.half);
         if (!fromTable || !toTable) continue;
-        const { keyed, called } = forms(fromTable, from);
-        out = out.replace(keyed, `${toTable}.resources.${to.key}`).replace(called, (_m, space: string, quote: string) => `${toTable}.resource(${space}${quote}${to.path}${quote}`);
+        out = out.replace(keyedName(fromTable, from), `${toTable}.resources.${to.key}`);
       }
       if (out !== line) touched.add(i);
       return out;

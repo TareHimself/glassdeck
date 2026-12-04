@@ -664,7 +664,7 @@ mod tests {
     fn draws_an_image_from_a_keyboard_resource() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#00ff00"/></svg>"##;
         let script = r##"
-            local dot = script.resource("icons/dot.svg")
+            local dot = script.resources.icons.dot
             script.on_draw(function(ui) ui:image(dot, { x = 0, y = 0, w = 16, h = 16 }) end)
         "##;
         let (_scratch, installed) = module_with("image", script, &[("keyboard/icons/dot.svg", svg.as_bytes())]);
@@ -706,7 +706,7 @@ mod tests {
     #[test]
     fn a_sprite_draws_only_its_cell_scaled_up() {
         let script = r#"
-            local cells = sprite.new(script.resource("cells.png"), { cell = { w = 8, h = 8 }, cells = 6 })
+            local cells = sprite.new(script.resources.cells, { cell = { w = 8, h = 8 }, cells = 6 })
             assert(cells.cells == 6)
             script.on_draw(function(ui)
                 ui:sprite(cells, { cell = 3, x = 0, y = 0, w = 24, h = 24 })
@@ -730,7 +730,7 @@ mod tests {
     #[test]
     fn a_sprites_cell_is_padded_with_its_own_edge_for_the_gpu() {
         let script = r#"
-            local cells = sprite.new(script.resource("cells.png"), { cell = { w = 8, h = 8 } })
+            local cells = sprite.new(script.resources.cells, { cell = { w = 8, h = 8 } })
             assert(cells.cells == 8)
             script.on_draw(function(ui) ui:sprite(cells, { cell = 7, x = 0, y = 0, w = 24, h = 24 }) end)
         "#;
@@ -754,7 +754,7 @@ mod tests {
     #[test]
     fn a_sprite_in_a_row_is_its_cells_size() {
         let script = r#"
-            local cells = sprite.new(script.resource("cells.png"), { cell = { w = 8, h = 8 } })
+            local cells = sprite.new(script.resources.cells, { cell = { w = 8, h = 8 } })
             script.on_draw(function(ui) ui:row({ align = "start" }, function() ui:sprite(cells, { cell = 2 }) end) end)
         "#;
         let (_scratch, mut instance) = sprite_instance("sprite-row", script);
@@ -767,11 +767,11 @@ mod tests {
 
     #[test]
     fn a_sprite_that_cant_be_cut_or_drawn_is_an_error() {
-        let new = |options: &str| format!(r#"sprite.new(script.resource("cells.png"), {options})"#);
+        let new = |options: &str| format!(r#"sprite.new(script.resources.cells, {options})"#);
         let at_start = [
             (r#"sprite.new(live.resource("cover"), { cell = { w = 8, h = 8 } })"#.to_owned(), "live resource"),
-            (r#"sprite.new(script.resource("dot.svg"), { cell = { w = 8, h = 8 } })"#.to_owned(), "isn't a .png"),
-            (r#"sprite.new(script.resource("fake.png"), { cell = { w = 8, h = 8 } })"#.to_owned(), "isn't a PNG"),
+            (r#"sprite.new(script.resources.dot, { cell = { w = 8, h = 8 } })"#.to_owned(), "isn't a .png"),
+            (r#"sprite.new(script.resources.fake, { cell = { w = 8, h = 8 } })"#.to_owned(), "isn't a PNG"),
             (new("{}"), "give it the cell size"),
             (new("{ cell = { w = 0, h = 8 } }"), "cell.w should be a whole number of at least 1, not 0"),
             (new("{ cell = { w = 8, h = 2.5 } }"), "cell.h should be a whole number of at least 1, not 2.5"),
@@ -783,7 +783,7 @@ mod tests {
             (new("{ cell = { w = 8, h = 8 }, cells = 0 }"), "cells should be a whole number of at least 1, not 0"),
         ];
         let when_drawn = [
-            (r#"ui:sprite(script.resource("cells.png"))"#, "expected a sprite from sprite.new"),
+            (r#"ui:sprite(script.resources.cells)"#, "expected a sprite from sprite.new"),
             ("ui:sprite(cells, { cell = 0/0 })", "isn't a number it can use"),
             ("ui:sprite(cells, { frame = 2 })", "frame"),
         ];
@@ -801,7 +801,7 @@ mod tests {
     #[test]
     fn draws_text_in_a_font_the_module_bundles() {
         let script = r##"
-            local noto = script.resource("fonts/noto.otf")
+            local noto = script.resources.fonts.noto
             script.on_draw(function(ui) ui:text("漢A", { size = 24, font = noto }) end)
         "##;
         let noto = include_bytes!("../fonts/NotoSansJP-Bold.otf");
@@ -815,7 +815,7 @@ mod tests {
     #[test]
     fn a_font_that_isnt_one_becomes_an_error_tile() {
         let script = r##"
-            local bad = script.resource("fonts/bad.ttf")
+            local bad = script.resources.fonts.bad
             script.on_draw(function(ui) ui:text("A", { font = bad }) end)
         "##;
         let (_scratch, installed) = module_with("bad-font", script, &[("keyboard/fonts/bad.ttf", b"not a font")]);
@@ -1037,7 +1037,7 @@ mod tests {
         png[16..24].copy_from_slice(&[0, 0, 0x4e, 0x20, 0, 0, 0x4e, 0x20]);
         let crc = png_crc(&png[12..29]);
         png[29..33].copy_from_slice(&crc.to_be_bytes());
-        let script = "script.on_draw(function(ui) ui:image(script.resource('big.png'), { x = 0, y = 0, w = 16, h = 16 }) end)";
+        let script = "script.on_draw(function(ui) ui:image(script.resources.big, { x = 0, y = 0, w = 16, h = 16 }) end)";
         for drawing in [Drawing::Cpu, Drawing::Gpu] {
             let (_scratch, installed) = module_with(&format!("big-{drawing:?}"), script, &[("keyboard/big.png", &png)]);
             let mut instance = Instance::start(0, &widget(), installed, None, None);

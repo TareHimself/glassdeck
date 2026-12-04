@@ -36,7 +36,7 @@ pub use manifest::{
     Content, EffectArea, EffectDetails, EffectProgram, FrameRate, Kind, Manifest, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
     WidgetSize, check, write_details,
 };
-pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, literal_resources, resource_definitions, resource_key};
+pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, resource_definitions, resource_key};
 pub use zip::{ALIGNMENT, Entry, check_name};
 
 use format::BoardManifest;

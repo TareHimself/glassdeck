@@ -9,10 +9,9 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::resource::{Resource, ResourceKind, ResourceName, ResourceTree, literal_resources};
+use crate::resource::{Resource, ResourceKind, ResourceName, ResourceTree};
 use crate::{
-    ASSETS_FOLDER, ApiVersion, BRIDGE_SCRIPT, Deck, DeckFormat, EntryReader, Format, HOST_SCRIPT, KEYBOARD_SCRIPT, MANIFEST, Manifest, OPTIONS_SCRIPT, PackageId,
-    PackageType, PackageWriter, SourceCanvas, Version, format,
+    ASSETS_FOLDER, ApiVersion, Deck, DeckFormat, EntryReader, Format, MANIFEST, Manifest, PackageId, PackageType, PackageWriter, SourceCanvas, Version, format,
 };
 use crate::manifest::read_details;
 
@@ -171,11 +170,6 @@ fn check_resources(folder: &Path) -> Result<()> {
         ResourceTree::of(resources.iter().filter(|(r, _)| r.kind == kind).map(|(r, _)| &r.name))
             .with_context(|| format!("{ASSETS_FOLDER}/{}", kind.folder()))?;
     }
-    for script in [KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT] {
-        if let Some(source) = read_script(folder, script)? {
-            check_literal_resources(script, &source, &resources)?;
-        }
-    }
     Ok(())
 }
 
@@ -251,20 +245,13 @@ fn collect_files(folder: &Path, prefix: &str, kind: ResourceKind, found: &mut Ve
     Ok(())
 }
 
-fn check_literal_resources(script: &str, source: &str, resources: &[(Resource, PathBuf)]) -> Result<()> {
-    for (kind, name) in literal_resources(script, source) {
-        let resource = Resource { kind, name: ResourceName::parse(&name).with_context(|| format!("{script} names {name:?}"))? };
-        ensure!(resources.iter().any(|(r, _)| *r == resource), "{script} names {name:?}, but {resource} isn't in the folder");
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs::File;
 
     use super::*;
     use crate::tests::Scratch;
+    use crate::{HOST_SCRIPT, KEYBOARD_SCRIPT, OPTIONS_SCRIPT};
     use crate::{Board, CANVAS_SOURCE, LICENSE};
     use crate::zip;
 
@@ -309,7 +296,7 @@ mod tests {
     #[test]
     fn packs_and_opens_a_widget_folder() {
         let scratch = Scratch::new("widget-pack");
-        let script = r#"local face = script.resource("dial/face.svg") return {}"#;
+        let script = r#"local face = script.resources.dial.face return {}"#;
         let folder = clock_folder(&scratch, script, &[("keyboard/dial/face.svg", "<svg/>"), ("host/zones.json", "{}")]);
         let package = pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck")).unwrap();
         assert_eq!(package.id().as_str(), "widget.local.user.clock");
@@ -323,7 +310,7 @@ mod tests {
     }
 
     #[test]
-    fn packing_refuses_misplaced_or_missing_resources() {
+    fn packing_refuses_misplaced_or_clashing_resources() {
         let refused = |name: &str, script: &str, files: &[(&str, &str)]| {
             let scratch = Scratch::new(name);
             let folder = clock_folder(&scratch, script, files);
@@ -331,7 +318,6 @@ mod tests {
         };
         assert!(refused("widget-flat-asset", "return {}", &[("face.svg", "<svg/>")]).contains("holds only the keyboard/ and host/"));
         assert!(refused("widget-bad-name", "return {}", &[("keyboard/Face.svg", "<svg/>")]).contains("isn't a resource name"));
-        assert!(refused("widget-missing", r#"script.resource("face.svg")"#, &[]).contains("isn't in the folder"));
         let clash = refused("widget-clash", "return {}", &[("keyboard/rain.svg", "<svg/>"), ("keyboard/rain.png", "png")]);
         assert!(clash.contains("rename one"), "{clash}");
     }
@@ -457,7 +443,7 @@ mod tests {
         let manifest = |linger: &str| {
             format!(r#"{{ "format": 1, "api": "{api}", "id": "local.user.sparkle", "title": "Sparkle", "version": "1.0.0", "type": "effect", "details": {{ "format": 1, "area": "board", "linger": {linger} }} }}"#)
         };
-        let script = r#"local burst = sprite.new(script.resource("sparkle.png"), { cell = { w = 96, h = 96 } })"#;
+        let script = r#"local burst = sprite.new(script.resources.sparkle, { cell = { w = 96, h = 96 } })"#;
         write(&folder, &[(MANIFEST, &manifest("0.6")), ("keyboard.luau", script), ("assets/keyboard/sparkle.png", "png")]);
         let deck = pack_folder(&folder, &scratch.0.join("sparkle.deck")).unwrap();
         assert_eq!(deck.manifest().effect(), Some(&crate::EffectDetails { program: crate::EffectProgram::Script, area: crate::EffectArea::Board, linger: 0.6 }));

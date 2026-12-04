@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Result, bail, ensure};
 
-use crate::{ASSETS_FOLDER, HOST_SCRIPT, KEYBOARD_SCRIPT};
+use crate::ASSETS_FOLDER;
 
 /// Which side a resource ships to; the kind picks its folder under `assets/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -69,34 +69,6 @@ impl fmt::Display for Resource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.entry())
     }
-}
-
-/// The calls that name a resource in a script, each with the kind it names: a script's own files are
-/// `script.resource`, and `host.luau` also names the keyboard half's as `keyboard.resource`.
-fn resource_calls(script: &str) -> &'static [(&'static str, ResourceKind)] {
-    match script {
-        KEYBOARD_SCRIPT => &[("script.resource(", ResourceKind::Keyboard)],
-        HOST_SCRIPT => &[("script.resource(", ResourceKind::Host), ("keyboard.resource(", ResourceKind::Keyboard)],
-        _ => &[],
-    }
-}
-
-/// The resources `script` names as string literals, so packing can check they exist. Names built at
-/// run time are checked when the script runs; `script.resources.<path>` is checked by its types.
-pub fn literal_resources(script: &str, source: &str) -> Vec<(ResourceKind, String)> {
-    let mut found = Vec::new();
-    for &(call, kind) in resource_calls(script) {
-        let mut rest = source;
-        while let Some(at) = rest.find(call) {
-            rest = &rest[at + call.len()..];
-            let quoted = rest.trim_start();
-            let Some(quote) = quoted.chars().next().filter(|c| *c == '"' || *c == '\'') else { continue };
-            if let Some(end) = quoted[1..].find(quote) {
-                found.push((kind, quoted[1..1 + end].to_owned()));
-            }
-        }
-    }
-    found
 }
 
 /// Luau's reserved words, which can't follow a `.`.
@@ -219,17 +191,6 @@ mod tests {
         for bad in ["", "/bar.svg", "pet//idle.png", "../x.png", "pet/../x.png", "./x.png", "Bar.svg", "a b.png", "c:x.png", "a\\b.png"] {
             assert!(ResourceName::parse(bad).is_err(), "{bad:?}");
         }
-    }
-
-    #[test]
-    fn finds_literal_names_with_either_quote() {
-        let host = r#"local a = keyboard.resource("pet/idle.png") local b = script.resource( 'limits.json' ) local c = keyboard.resource(name)"#;
-        assert_eq!(
-            literal_resources(HOST_SCRIPT, host),
-            vec![(ResourceKind::Host, "limits.json".to_owned()), (ResourceKind::Keyboard, "pet/idle.png".to_owned())]
-        );
-        assert_eq!(literal_resources(KEYBOARD_SCRIPT, r#"script.resource("a.svg")"#), vec![(ResourceKind::Keyboard, "a.svg".to_owned())]);
-        assert!(literal_resources(KEYBOARD_SCRIPT, r#"keyboard.resource("a.svg")"#).is_empty());
     }
 
     fn names(paths: &[&str]) -> Vec<ResourceName> {

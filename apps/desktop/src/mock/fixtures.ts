@@ -21,7 +21,7 @@ half4 ripple(Press press, float2 local) {
 }
 `;
 
-export const SPARKLE_KEYBOARD = `local burst = sprite.new(script.resource("sparkle.png"), { cell = { w = 96, h = 96 }, cells = 16 })
+export const SPARKLE_KEYBOARD = `local burst = sprite.new(script.resources.sparkle, { cell = { w = 96, h = 96 }, cells = 16 })
 local FRAMES_PER_SECOND = 30
 local SIZE_IN_KEY_HEIGHTS = 3
 
@@ -52,7 +52,7 @@ export const THEME: Theme = {
 };
 
 export const STATUS: Status = {
-  versions: { link: "0.1.0+ebfe497b", board: 1, canvas: 1, murrine: 297997464, api: "0.3.4+832e563a" },
+  versions: { link: "0.1.0+ebfe497b", board: 1, canvas: 1, murrine: 297997464, api: "0.3.4+46eddc1b" },
   link: { keyboard: "10.0.0.186:7878", connection: { state: "connected" } },
   stream: { state: "idle", playing: null, worker: null, streaming: false, last_ended: null },
   theme_problem: null,
@@ -85,7 +85,7 @@ export const NOW_PLAYING_KEYBOARD = `local icons = {
 
 script.on_draw(function(ui: Ui)
     ui:image(icons.play, { w = 48, h = 48 })
-    ui:image(script.resource("icons/pause.svg"), { w = 48, h = 48 })
+    ui:image(script.resources.icons.pause, { w = 48, h = 48 })
 end)
 `;
 

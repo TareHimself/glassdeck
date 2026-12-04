@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn each_press_draws_its_sprite_cell_in_its_box() {
         let script = r#"
-            local cells = sprite.new(script.resource("cells.png"), { cell = { w = 8, h = 8 }, cells = 2 })
+            local cells = sprite.new(script.resources.cells, { cell = { w = 8, h = 8 }, cells = 2 })
             script.on_draw_press(function(ui, press)
                 assert(press.key.index == 5 and press.key.w == 40)
                 local cell = if press.released then 2 else 1
