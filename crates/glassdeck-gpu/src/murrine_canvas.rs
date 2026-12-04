@@ -14,11 +14,10 @@ use murrine::pipeline::Blending;
 use murrine::program::Program;
 use murrine::texture::{self, Tables};
 use murrine::{Frame, Imported, Kbase, Memory, Work};
+use glassdeck_draw::{Clock, PANEL, Values, input_word_count, input_words, render_size};
 use glassdeck_package::{Canvas, MurrineCode, TargetFormat};
 use glassdeck_proto::compositor::BufferLayout;
 
-use crate::program::{PANEL, input_word_count, input_words, render_size};
-use crate::state::{Clock, Values};
 
 pub(crate) const PAGE: usize = 4096;
 pub(crate) const ROW_ALIGN: u32 = 64;

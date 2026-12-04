@@ -2,10 +2,9 @@
 //! after that, so there's no frame loop.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use glassdeck_draw::gl::FullScreen;
 use glassdeck_package::{Content, Kind, Board};
 use glow::HasContext;
-
-use crate::program::FullScreen;
 
 /// Fragment row 0 is the first row of the buffer, which the keyboard scans out at the top, and the
 /// texture's row 0 is the picture's top row; so the picture is sampled as it is, unflipped.

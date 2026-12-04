@@ -7,7 +7,8 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, ensure};
 use glassdeck_gpu::gpu::{BufferFormat, Gpu, Target};
 use glassdeck_proto::compositor::BufferLayout;
-use glassdeck_gpu::program::{CanvasProgram, input_words};
+use glassdeck_draw::input_words;
+use glassdeck_gpu::program::CanvasProgram;
 use glow::HasContext;
 
 use crate::canvases::{self, FOLDER, Replay};

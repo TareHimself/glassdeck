@@ -15,7 +15,7 @@ use anyhow::{Context, Result, ensure};
 use drm_fourcc::{DrmFourcc, DrmModifier};
 use glassdeck_gpu::murrine_canvas::MurrineCanvas;
 use murrine::framebuffer::{AFBC_MODIFIER, AfbcLayout};
-use glassdeck_gpu::program::{input_words, render_size};
+use glassdeck_draw::{input_words, render_size};
 use glassdeck_gpu::state::CanvasState;
 use glassdeck_package::{CanvasFiles, MurrineCode, Board};
 use glassdeck_proto::compositor::BufferLayout;

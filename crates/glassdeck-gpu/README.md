@@ -13,12 +13,12 @@ flowchart LR
 
 ## Library
 
+The frame values (`InputValue`, `Clock`, `Step`, `Values`), `render_size` and the GL drawing (`GlCanvas`, `GlEffect`) are in [glassdeck-draw](../glassdeck-draw), shared with the Murrine backend here.
+
 | Item | Role |
 |---|---|
-| `program::CanvasProgram` | A canvas's GLSL ES shaders and its script. `new(gl, files, print)`; its `state` has `deliver_options`, `deliver_message` and `take_messages` for `bridge`, and `inputs()`; `draw(gl, framebuffer, size, seconds)` returns the frame's cost, or `None` when nothing was drawn |
-| `program::render_size(scale)` | Render size for a canvas's scale |
+| `program::CanvasProgram` | A canvas's script and state (`CanvasState`) with glassdeck-draw's `GlCanvas`, which draws its GLSL ES shaders. `new(gl, files, print)`; its `state` has `deliver_options`, `deliver_message` and `take_messages` for `bridge`, and `inputs()`; `draw(gl, framebuffer, size, seconds)` returns the frame's cost, or `None` when nothing was drawn |
 | `script::CanvasScript` | `keyboard.luau`: `load(source, messages, inputs, print)`, `deliver_options` (to `script.on_options`), `deliver_message`, `take_messages`, `frame`, `take_changes`, `unwritten` (inputs the script never set) |
-| `script::InputValue` | A written input value |
 | `image::Picture`, `image::ImageProgram` | An image background: decoded once, drawn once |
 | `offscreen::Offscreen` | Windows only: a hidden WGL context (GL 4.3 core, which takes GLSL ES 3.00) and a framebuffer to read back, fragment row 0 first |
 | `BUILT_IN`, `built_in()` | `content/canvases/gradient`, as the board `builtin/gradient.board` (id `core.glassdeck.gradient`), and the same opened as `CanvasFiles` |

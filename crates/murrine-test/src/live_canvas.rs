@@ -3,7 +3,7 @@
 use anyhow::Result;
 use glassdeck_gpu::gpu::{BufferFormat, Gpu};
 use glassdeck_gpu::live::{Buffers, GpuDriver, LiveCanvas};
-use glassdeck_gpu::program::render_size;
+use glassdeck_draw::render_size;
 use glassdeck_package::{Board, CanvasFiles};
 use glow::HasContext;
 

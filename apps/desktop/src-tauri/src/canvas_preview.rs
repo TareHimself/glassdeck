@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use glassdeck_gpu::offscreen::Offscreen;
-use glassdeck_gpu::program::{CanvasProgram, render_size};
-use glassdeck_gpu::script::{CanvasScript, InputValue};
+use glassdeck_draw::{InputValue, render_size};
+use glassdeck_gpu::program::CanvasProgram;
+use glassdeck_gpu::script::CanvasScript;
 use glassdeck_gpu::state::ScriptCrashed;
 use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
 use glassdeck_luau::Print;

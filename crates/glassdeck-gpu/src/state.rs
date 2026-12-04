@@ -3,28 +3,12 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow, bail};
+use glassdeck_draw::{Clock, Step, Values};
 use glassdeck_luau::Print;
 use glassdeck_luau::messages::Sent;
 use glassdeck_package::{Canvas, CanvasFiles, EffectShaderFiles};
 
-use crate::script::{CanvasScript, InputValue};
-
-pub type Values = BTreeMap<String, InputValue>;
-
-/// What every stage of one frame is told about time.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Clock {
-    pub seconds: f32,
-    pub delta: f32,
-    pub index: u32,
-}
-
-/// A frame to draw, with the inputs its script changed.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Step {
-    pub clock: Clock,
-    pub changes: Values,
-}
+use crate::script::CanvasScript;
 
 pub struct CanvasState {
     pub canvas: Canvas,
@@ -153,6 +137,7 @@ fn may_read_clock(essl: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use glassdeck_draw::InputValue;
     use glassdeck_package::{InputField, InputKind};
 
     use super::*;
@@ -214,7 +199,7 @@ mod tests {
 
     #[test]
     fn inputs_our_driver_cant_take_are_refused_before_drawing() {
-        use crate::program::input_word_count;
+        use glassdeck_draw::input_word_count;
         use glassdeck_package::{InputField, InputKind};
         let mut canvas = files("", None).canvas;
         let mut with = |lens: &[u32], scripted| {

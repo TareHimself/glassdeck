@@ -5,6 +5,7 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use glassdeck_draw::gl::GlCanvas;
 use glassdeck_package::{CanvasFiles, MurrineCode, Board};
 use glassdeck_proto::compositor::BufferLayout;
 
@@ -12,7 +13,6 @@ use crate::gpu::{DisplayBuffer, Gpu, Target};
 use crate::image::{ImageProgram, Picture};
 use crate::murrine_canvas::MurrineCanvas;
 use crate::murrine_image;
-use crate::program::GlCanvas;
 use crate::state::CanvasState;
 use crate::turn::Turn;
 

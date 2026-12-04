@@ -2075,6 +2075,7 @@ dependencies = [
  "futures-util",
  "glassdeck-api",
  "glassdeck-convert",
+ "glassdeck-draw",
  "glassdeck-gpu",
  "glassdeck-host",
  "glassdeck-layout",
@@ -2108,6 +2109,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "glassdeck-draw"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glassdeck-package",
+ "glow",
+]
+
+[[package]]
 name = "glassdeck-gpu"
 version = "0.1.0"
 dependencies = [
@@ -2116,6 +2126,7 @@ dependencies = [
  "drm",
  "etagere",
  "fontdue",
+ "glassdeck-draw",
  "glassdeck-layout",
  "glassdeck-luau",
  "glassdeck-messages",
@@ -2233,6 +2244,7 @@ dependencies = [
  "drm",
  "drm-ffi",
  "fontdue",
+ "glassdeck-draw",
  "glassdeck-gpu",
  "glassdeck-layout",
  "glassdeck-luau",
@@ -3565,6 +3577,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "drm-fourcc",
+ "glassdeck-draw",
  "glassdeck-gpu",
  "glassdeck-package",
  "glassdeck-proto",

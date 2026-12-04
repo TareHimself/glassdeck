@@ -11,6 +11,7 @@ serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 drm-fourcc = "2"
+glassdeck-draw.workspace = true
 glassdeck-gpu.workspace = true
 murrine.workspace = true
 glassdeck-package.workspace = true

@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use fontdue::Font;
+use glassdeck_draw::gl::PressValues;
 use glassdeck_layout::{KEY_RADIUS, Layout, Variant};
 use glassdeck_luau::{PackageResources, Print};
 use glassdeck_package::{Board, EffectArea};
 use glassdeck_widget::{Area, Color, Drawn, EffectScript, Paint, PressView, Shape, load_font};
 
-use crate::program::PressValues;
 use crate::widgets::rect::Rect;
 use crate::widgets::screen::Screen;
 

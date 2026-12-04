@@ -6,6 +6,8 @@ use std::os::fd::BorrowedFd;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
+use glassdeck_draw::gl::PressValues;
+use glassdeck_draw::{Clock, PANEL, Values, words_of};
 use glassdeck_package::{EFFECT_ROOT_WORDS, EffectShaderFiles, InputField};
 use glassdeck_proto::compositor::BufferLayout;
 use murrine::abi::EventCode;
@@ -16,8 +18,6 @@ use murrine::program::Program;
 use murrine::{Fence, Frame, Kbase};
 
 use crate::murrine_canvas::{FIRST_ATOM, PAGE, STAGE_PAGES, TRANSPARENT};
-use crate::program::{PANEL, PressValues, words_of};
-use crate::state::{Clock, Values};
 use crate::widgets::murrine::area_of;
 use crate::widgets::murrine_display::{Buffer, import};
 use crate::widgets::rect::Rect;

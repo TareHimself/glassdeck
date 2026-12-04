@@ -96,7 +96,7 @@ fn main() -> anyhow::Result<()> {
         Some(canvas) => CanvasFiles::read(&Board::open(canvas)?)?,
         None => glassdeck_gpu::built_in()?,
     };
-    let size = glassdeck_gpu::program::render_size(files.canvas.scale);
+    let size = glassdeck_draw::render_size(files.canvas.scale);
     let offscreen = Offscreen::new(size)?;
     println!("glassdeck-gpu: {} at {}x{}", offscreen.renderer_name(), size.0, size.1);
     let mut canvas = CanvasProgram::new(&offscreen.gl, files, None)?;
@@ -133,7 +133,8 @@ mod linux {
         EFFECT_SCALE, KEEP_ON, KeyEffect, Layer, LayerAction, LayerEvent, Lifetime, Presses, draw_presses, drawing_area, layer_step, press_values, shader_lifetime,
     };
     use glassdeck_gpu::murrine_effect::MurrineEffect;
-    use glassdeck_gpu::state::{CanvasState, Clock, ScriptCrashed};
+    use glassdeck_draw::Clock;
+    use glassdeck_gpu::state::{CanvasState, ScriptCrashed};
     use glassdeck_gpu::widgets::murrine_display::MurrineDisplay;
     use glassdeck_proto::compositor::BufferLayout;
     use glassdeck_widget::Drawn;
@@ -219,7 +220,7 @@ mod linux {
         };
         let Kind::Background(Content::Canvas(details)) = &package.manifest().kind else { bail!("{} isn't a canvas", package.id()) };
         let fps = details.frame_rate;
-        let size = glassdeck_gpu::program::render_size(details.scale);
+        let size = glassdeck_draw::render_size(details.scale);
         let buffers = match compositor {
             Some(_) => {
                 ensure!(driver == GpuDriver::Murrine, DISPLAY_NEEDS_MURRINE);

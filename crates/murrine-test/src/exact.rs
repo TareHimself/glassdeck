@@ -126,7 +126,7 @@ pub fn run(folder: &std::path::Path) -> Result<()> {
     use anyhow::Context;
     use glassdeck_gpu::gpu::Gpu;
     use glassdeck_gpu::live::GpuDriver;
-    use glassdeck_gpu::program::render_size;
+    use glassdeck_draw::render_size;
     use glassdeck_package::{CanvasFiles, Board};
 
     use crate::bench::decks;

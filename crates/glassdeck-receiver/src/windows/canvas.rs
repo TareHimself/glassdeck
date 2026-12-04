@@ -12,7 +12,8 @@ use anyhow::{Result, anyhow};
 use glassdeck_package::{CanvasFiles, Board};
 use glassdeck_proto::unix_micros;
 use glassdeck_gpu::offscreen::Offscreen;
-use glassdeck_gpu::program::{CanvasProgram, render_size};
+use glassdeck_draw::render_size;
+use glassdeck_gpu::program::CanvasProgram;
 
 use super::Registrar;
 use super::decode::Picture;

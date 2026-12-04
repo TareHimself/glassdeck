@@ -21,8 +21,8 @@ mod windows {
 
     use anyhow::{Result, bail, ensure};
     use glassdeck_gpu::offscreen::Offscreen;
-    use glassdeck_gpu::program::{CanvasProgram, input_words, render_size};
-    use glassdeck_gpu::script::InputValue;
+    use glassdeck_draw::{InputValue, input_words, render_size};
+    use glassdeck_gpu::program::CanvasProgram;
     use glassdeck_package::{Canvas, CanvasFiles, Board};
     use serde_json::{Value, json};
 

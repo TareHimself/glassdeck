@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use anyhow::{Context, Result, bail, ensure};
+use glassdeck_draw::InputValue;
 use glassdeck_luau::events::{Event, deliver_options, install_events};
 use glassdeck_luau::messages::{ScriptMessages, Sent, read_messages};
 use glassdeck_luau::{LuaResultExt, Print, Vm};
@@ -14,14 +15,6 @@ use glassdeck_messages::Half;
 use glassdeck_package::{InputField, InputKind};
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 use mlua::{Lua, Table, Value, Vector};
-
-/// A value the script wrote to one input, ready to upload.
-#[derive(Clone, Debug, PartialEq)]
-pub enum InputValue {
-    Float(Vec<f32>),
-    Uint(u32),
-    Array(Vec<f32>),
-}
 
 pub struct CanvasScript {
     messages: ScriptMessages,
