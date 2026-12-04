@@ -6,7 +6,7 @@ declare extern type Resource with
     function read(self): string
 end
 
--- A sprite: script.resources.run for assets/<half>/run.sprite.json and its parts, for sprite.new or sprite.manual.
+-- A sprite: script.resources.run for assets/<half>/run.sprite.json and its parts, for sprite.auto or sprite.manual.
 declare extern type SpriteResource with
     function read(self): string
 end

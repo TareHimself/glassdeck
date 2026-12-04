@@ -250,7 +250,7 @@ mod tests {
         fs::write(folder.join("assets/keyboard/dot.png"), "png").unwrap();
         let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();
         fs::remove_dir_all(&folder).unwrap();
-        let made = "local flame = sprite.new(script.resources.flame)
+        let made = "local flame = sprite.auto(script.resources.flame)
 local walk = sprite.manual(script.resources.flame)
 ";
         let problems = |line: &str| {
@@ -271,8 +271,8 @@ local walk = sprite.manual(script.resources.flame)
             assert_eq!(problems(line), [""; 0], "{line}");
         }
         let wrong = [
-            "local s = sprite.new(script.resources.dot)",
-            "local s = sprite.new(script.resources.flame, { cell = { w = 8, h = 8 } })",
+            "local s = sprite.auto(script.resources.dot)",
+            "local s = sprite.auto(script.resources.flame, { cell = { w = 8, h = 8 } })",
             "script.on_draw(function(ui) ui:sprite(script.resources.flame) end)",
             "script.on_draw(function(ui) ui:sprite(walk, { frame = 'two' }) end)",
             "script.on_draw(function(ui) ui:sprite(flame, { time = 'now' }) end)",
@@ -361,7 +361,7 @@ local walk = sprite.manual(script.resources.flame)
         let types = ScriptTypes::untyped(PackageType::Effect, &folder).unwrap();
         fs::remove_dir_all(&folder).unwrap();
         let script = r##"--!strict
-local burst = sprite.new(script.resources.sparkle)
+local burst = sprite.auto(script.resources.sparkle)
 script.on_draw_press(function(ui: Ui, press: Press)
     if press.age >= burst.duration or (press.released and press.released > 1) then
         press.done()

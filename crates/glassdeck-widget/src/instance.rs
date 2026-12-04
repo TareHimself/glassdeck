@@ -732,7 +732,7 @@ mod tests {
     #[test]
     fn a_sprites_cell_is_padded_with_its_own_edge_for_the_gpu() {
         let script = r#"
-            local cells = sprite.new(script.resources.cells)
+            local cells = sprite.auto(script.resources.cells)
             assert(cells.frames == 8 and cells:frame(0.45) == 3)
             script.on_draw(function(ui) ui:sprite(cells, { time = 0.85, x = 0, y = 0, w = 24, h = 24 }) end)
         "#;
@@ -770,18 +770,18 @@ mod tests {
     #[test]
     fn a_sprite_that_cant_be_cut_or_drawn_is_an_error() {
         let at_start = [
-            (r#"sprite.new(live.resource("cover"))"#, "live resource"),
-            ("sprite.new(script.resources.dot)", "isn't a .sprite.json"),
+            (r#"sprite.auto(live.resource("cover"))"#, "live resource"),
+            ("sprite.auto(script.resources.dot)", "isn't a .sprite.json"),
         ];
         let when_drawn = [
-            ("ui:sprite(script.resources.cells)", "expected a sprite from sprite.new or sprite.manual"),
+            ("ui:sprite(script.resources.cells)", "expected a sprite from sprite.auto or sprite.manual"),
             ("ui:sprite(manual, { frame = 0/0 })", "isn't a number it can use"),
             ("ui:sprite(manual, { time = 2 })", "time"),
             ("ui:sprite(auto, { frame = 2 })", "frame"),
             ("ui:sprite(auto, {})", "needs time = seconds"),
             ("ui:sprite(auto, { time = 1/0 })", "isn't a number it can use"),
         ];
-        let made = "local auto = sprite.new(script.resources.cells)
+        let made = "local auto = sprite.auto(script.resources.cells)
 local manual = sprite.manual(script.resources.cells)";
         let scripts = at_start
             .iter()
@@ -800,7 +800,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
     #[test]
     fn a_playing_sprite_asks_for_a_redraw_when_its_frame_ends() {
         let script = r#"
-            local cells = sprite.new(script.resources.cells)
+            local cells = sprite.auto(script.resources.cells)
             script.on_draw(function(ui) ui:sprite(cells, { time = 0.15, x = 0, y = 0, w = 8, h = 8 }) end)
         "#;
         let (_scratch, mut instance) = sprite_instance("sprite-redraw", script);

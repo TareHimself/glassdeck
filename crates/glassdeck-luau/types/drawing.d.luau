@@ -73,7 +73,7 @@ export type Placement = {
 -- At the top level x, y, w and h default to the whole widget or drawing area
 export type ImageOptions = Placement & { radius: number? }
 
--- time: for sprite.new's, seconds into the animation, which loops; ui:sprite redraws when that frame ends.
+-- time: for sprite.auto's, seconds into the animation, which loops; ui:sprite redraws when that frame ends.
 -- frame: for sprite.manual's, which frame, counting from 1; it wraps, so a counter that keeps going up loops
 export type SpriteOptions = ImageOptions & { time: number?, frame: number? }
 
@@ -153,7 +153,7 @@ declare extern type ManualSprite with
 end
 
 declare sprite: {
-    new: (sprite: SpriteResource) -> Sprite,
+    auto: (sprite: SpriteResource) -> Sprite,
     manual: (sprite: SpriteResource) -> ManualSprite,
 }
 

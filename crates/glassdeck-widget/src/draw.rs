@@ -390,7 +390,7 @@ enum Image {
     Vector(Box<Svg>),
 }
 
-/// The decoded sheet, if it's there yet, after checking it's the size `sprite.new` read from its header.
+/// The decoded sheet, if it's there yet, after checking it's the size `sprite.auto` read from its header.
 fn sheet_pixels<'a>(images: &'a mut ResourceCache, sheet: &Sheet, read_resource: ReadResource) -> Result<Option<&'a Pixmap>> {
     match images.get(&sheet.resource, read_resource)? {
         None => Ok(None),

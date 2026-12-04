@@ -661,7 +661,7 @@ impl UserData for Ui {
             };
             let (frames, frame) = match &sprite {
                 Ok(auto) => {
-                    let seconds = o.get::<f64>("time")?.ok_or_else(|| o.error("a sprite from sprite.new needs time = seconds".into()))?;
+                    let seconds = o.get::<f64>("time")?.ok_or_else(|| o.error("a sprite from sprite.auto needs time = seconds".into()))?;
                     let (frame, left) = auto.at(seconds).map_err(|e| o.error(e))?;
                     ui.redraw_after(left);
                     (&auto.frames, frame)

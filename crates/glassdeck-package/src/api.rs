@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 /// README says.
 pub const API: ApiVersion = ApiVersion { major: 0, minor: 3, patch: 4 };
 /// The API's fingerprint between releases, which glassdeck-slang's `the_api_fingerprint_is_recorded`
-/// keeps up to date. A build's API is `API+API_FINGERPRINT`, as in `0.3.4+c34bf0a4`.
-pub const API_FINGERPRINT: u32 = 0xc34b_f0a4;
+/// keeps up to date. A build's API is `API+API_FINGERPRINT`, as in `0.3.4+deda7d89`.
+pub const API_FINGERPRINT: u32 = 0xdeda_7d89;
 
 /// A semver version, `major.minor.patch`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-local burst = sprite.new(script.resources.sparkle)
+local burst = sprite.auto(script.resources.sparkle)
 local SIZE_IN_KEY_HEIGHTS = 3
 
 script.on_draw_press(function(ui, press)

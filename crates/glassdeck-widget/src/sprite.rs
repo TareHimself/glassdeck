@@ -1,4 +1,4 @@
-//! `sprite`: a `.sprite.json` resource's frames. `sprite.new` plays them by their delays at the time the
+//! `sprite`: a `.sprite.json` resource's frames. `sprite.auto` plays them by their delays at the time the
 //! script gives; `sprite.manual` leaves picking a frame, and asking for redraws, to the script. Frames
 //! count from 1, and times are in seconds.
 
@@ -101,7 +101,7 @@ impl Frames {
     }
 }
 
-/// What `sprite.new` makes: it plays by its delays.
+/// What `sprite.auto` makes: it plays by its delays.
 pub struct Sprite {
     pub frames: Rc<Frames>,
     /// The frame the last lookup found, tried first by the next
@@ -191,24 +191,24 @@ fn read_frames(resources: &PackageResources, handle: &AnyUserData) -> Result<Fra
     Ok(Frames::new(sheets, layout))
 }
 
-/// The `sprite` table: `sprite.new(resource)` and `sprite.manual(resource)`.
+/// The `sprite` table: `sprite.auto(resource)` and `sprite.manual(resource)`.
 pub fn sprite_api(lua: &Lua, resources: PackageResources) -> Result<Table> {
     let resources = Rc::new(resources);
     let api = lua.create_table().lua_context("creating sprite")?;
     let read = Rc::clone(&resources);
-    let new = lua
+    let auto = lua
         .create_function(move |_, handle: AnyUserData| {
-            let frames = read_frames(&read, &handle).map_err(|e| mlua::Error::runtime(format!("sprite.new: {e:#}")))?;
+            let frames = read_frames(&read, &handle).map_err(|e| mlua::Error::runtime(format!("sprite.auto: {e:#}")))?;
             Ok(Sprite { frames: Rc::new(frames), cursor: Cell::new(0) })
         })
-        .lua_context("creating sprite.new")?;
+        .lua_context("creating sprite.auto")?;
     let manual = lua
         .create_function(move |_, handle: AnyUserData| {
             let frames = read_frames(&resources, &handle).map_err(|e| mlua::Error::runtime(format!("sprite.manual: {e:#}")))?;
             Ok(ManualSprite { frames: Rc::new(frames) })
         })
         .lua_context("creating sprite.manual")?;
-    api.set("new", new).lua_context("installing sprite.new")?;
+    api.set("auto", auto).lua_context("installing sprite.auto")?;
     api.set("manual", manual).lua_context("installing sprite.manual")?;
     Ok(api)
 }
@@ -218,7 +218,7 @@ pub fn which(handle: &AnyUserData) -> mlua::Result<Result<mlua::UserDataRef<Spri
     if let Ok(auto) = handle.borrow::<Sprite>() {
         return Ok(Ok(auto));
     }
-    handle.borrow::<ManualSprite>().map(Err).map_err(|_| mlua::Error::runtime("ui:sprite: expected a sprite from sprite.new or sprite.manual"))
+    handle.borrow::<ManualSprite>().map(Err).map_err(|_| mlua::Error::runtime("ui:sprite: expected a sprite from sprite.auto or sprite.manual"))
 }
 
 #[cfg(test)]

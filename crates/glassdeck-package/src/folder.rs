@@ -524,7 +524,7 @@ mod tests {
         let manifest = |linger: &str| {
             format!(r#"{{ "format": 1, "api": "{api}", "id": "local.user.sparkle", "title": "Sparkle", "version": "1.0.0", "type": "effect", "details": {{ "format": 1, "area": "board", "linger": {linger} }} }}"#)
         };
-        let script = r#"local burst = sprite.new(script.resources.sparkle)"#;
+        let script = r#"local burst = sprite.auto(script.resources.sparkle)"#;
         let sheet = r#"{ "cell": { "w": 96, "h": 96 } }"#;
         write(&folder, &[(MANIFEST, &manifest("0.6")), ("keyboard.luau", script), ("assets/keyboard/sparkle.sprite.json", sheet)]);
         fs::write(folder.join("assets/keyboard/sparkle.sprite.1.png"), png(96, 96)).unwrap();
