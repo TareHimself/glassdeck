@@ -9,14 +9,14 @@ async function openGallery(page: Page) {
   await expect(page.getByRole("button", { name: "Folder icons" })).toBeVisible();
 }
 
-/** A script's text as its tab shows it, coming back to the gallery after. */
-async function scriptText(page: Page, name: string): Promise<string> {
+/** Waits until a script's tab shows every one of `lines`, coming back to the gallery after. */
+async function expectScriptHas(page: Page, name: string, ...lines: string[]) {
   await page.getByRole("tab", { name }).click();
-  const lines = page.locator(".monaco-editor .view-lines");
-  await expect(lines).toBeVisible();
-  const text = (await lines.innerText()).replace(/ /g, " ");
+  const view = page.locator(".monaco-editor .view-lines");
+  for (const line of lines) {
+    await expect.poll(async () => (await view.innerText()).replace(/ /g, " ")).toContain(line);
+  }
   await page.getByRole("tab", { name: "Resources" }).click();
-  return text;
 }
 
 test("the gallery shows a half's folders and files, and a file's details", async ({ page }) => {
@@ -60,11 +60,11 @@ test("dragging a file onto a folder moves it, rewrites the scripts and can be un
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 2 });
   await page.mouse.up();
   await expect(page.getByRole("status")).toContainText("Moved play.svg to icons/night, and updated 1 line in keyboard.luau");
-  expect(await scriptText(page, "keyboard.luau")).toContain("play = script.resources.icons.night.play,");
+  await expectScriptHas(page, "keyboard.luau", "play = script.resources.icons.night.play,");
   await expect(page.getByRole("button", { name: "icons/play.svg" })).toBeHidden();
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByRole("button", { name: "icons/play.svg" })).toBeVisible();
-  expect(await scriptText(page, "keyboard.luau")).toContain("play = script.resources.icons.play,");
+  await expectScriptHas(page, "keyboard.luau", "play = script.resources.icons.play,");
 });
 
 test("renaming a file updates every line that names it", async ({ page }) => {
@@ -76,9 +76,7 @@ test("renaming a file updates every line that names it", async ({ page }) => {
   await field.fill("Hold.svg");
   await field.press("Enter");
   await expect(page.getByRole("status")).toContainText("Renamed pause.svg to hold.svg, and updated 2 lines in keyboard.luau");
-  const text = await scriptText(page, "keyboard.luau");
-  expect(text).toContain("pause = script.resources.icons.hold,");
-  expect(text).toContain("ui:image(script.resources.icons.hold, {");
+  await expectScriptHas(page, "keyboard.luau", "pause = script.resources.icons.hold,", "ui:image(script.resources.icons.hold, {");
 });
 
 test("a new folder, a delete with undo, and files dropped in", async ({ page }) => {
