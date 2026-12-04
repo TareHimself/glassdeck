@@ -18,7 +18,7 @@ flowchart LR
 - `upstream`: queues what goes to the host, up to 4 MiB, so nothing waits for the host to read. One thread sends it, clock replies first. If it's full, the session is closed.
 - Decodes `Live` frames on arrival (dropping stale ones) and `Paced` frames at their time (`playout`, `PACED_PLAYOUT_DELAY_US` behind).
 - `screen`: which source owns the screen. A host stream first, then the chosen local background, then the built-in canvas. `Screen`, `Event` and `Effect` form one table, and `director::Director` carries out the effects.
-- `local`: backgrounds played with no host. Video through its own decoder (`mp4` parses the MP4), canvases and images through glassdeck-gpu. A web background only plays streamed from the host.
+- `local`: backgrounds played with no host. Video through its own decoder (`mp4` parses the MP4), canvases and images through glassdeck-gpu.
 - `put`: installs the `.board`s the host sends through `<name>.tmp` and a rename. It refuses `.deck`s. An upload must open as the board its file name says before it replaces anything.
 - `widgets`: runs each placed widget's `keyboard.luau` through glassdeck-widget (its own VM) and sends its looks to the compositor as scenes for the GPU, or as pixels without one. Each widget has its own layer, later ones in the layout go on top, and they can overlap.
 - `switching`: what's on screen keeps playing until the next background's first picture replaces it, and only once that picture is up does the old one stop. `indicator` draws a line along the bottom edge while an upload or a slow start takes a while.
@@ -36,7 +36,7 @@ flowchart LR
 |---|---|---|
 | Decoder | Rockchip MPP (`linux/mpp.rs`, `mpp_shim.c`), pictures stay in DMA buffers | Media Foundation (`windows/decode.rs`) |
 | Compositor | DRM/KMS atomic commits: every background on `Cluster0`, compressed (AFBC). Decoded video is turned by the display, and canvases and images are drawn turned by Murrine. The key layer is on the primary plane above it. `Esmart0` is free | `minifb` window, blended on the CPU |
-| Renderers | Separate processes over the compositor socket (`linux/renderer.rs`) | Canvases and images drawn in-process with glassdeck-gpu's library. Web backgrounds are not drawn (the host renders them with CEF instead) |
+| Renderers | Separate processes over the compositor socket (`linux/renderer.rs`) | Canvases and images drawn in-process with glassdeck-gpu's library. |
 | Default `--listen` (TCP) | `0.0.0.0:7878` | `127.0.0.1:7878` |
 | Data folder | `/var/lib/glassdeck/` | `C:\ProgramData\Glassdeck\` |
 

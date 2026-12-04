@@ -29,7 +29,7 @@ pub use canvas::{
 };
 pub use content::content_hash;
 pub use effect::{EFFECT_ROOT_WORDS, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectShaderFiles, EffectSource};
-pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFrom, SourceCanvas, WEB_ROOT};
+pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFrom, SourceCanvas};
 pub use folder::{DeckManifest, folder_resources, is_blank_script, new_manifest, pack_folder, read_script};
 pub use murrine::{MURRINE_CANVAS_CODE, MURRINE_CODE, MURRINE_EFFECT_CODE, MurrineCode, MurrineFunction};
 pub use manifest::{
@@ -485,7 +485,6 @@ pub(crate) mod tests {
     use std::io::Write;
 
     use glassdeck_proto::Codec;
-    use serde_json::json;
 
     use super::*;
 
@@ -532,12 +531,8 @@ pub(crate) mod tests {
         manifest("com.wallpaperengine.1184945377", Kind::Background(video))
     }
 
-    fn web_manifest() -> Manifest<SourceCanvas> {
-        let web = Content::Web {
-            entry: "web/index.html".into(),
-            properties: json!({ "speed": { "type": "slider", "value": 3 } }).as_object().unwrap().clone(),
-        };
-        manifest("com.wallpaperengine.1129194457", Kind::Background(web))
+    fn widget_manifest() -> Manifest<SourceCanvas> {
+        manifest("local.user.clock", Kind::Widget(WidgetSize { size: Size { w: 64, h: 32 }, resize: Resize::Fixed }))
     }
 
     #[test]
@@ -564,13 +559,13 @@ pub(crate) mod tests {
     #[test]
     fn range_reads_stop_at_the_entry_end() {
         let scratch = Scratch::new("range");
-        let path = scratch.0.join("web.deck");
-        let mut w = PackageWriter::<DeckFormat>::create(&path, &manifest_json(&web_manifest())).unwrap();
-        w.add_bytes("web/index.html", b"<html>hello</html>").unwrap();
-        w.add_bytes("web/next.txt", b"NEXT").unwrap();
+        let path = scratch.0.join("clock.deck");
+        let mut w = PackageWriter::<DeckFormat>::create(&path, &manifest_json(&widget_manifest())).unwrap();
+        w.add_bytes(KEYBOARD_SCRIPT, b"<html>hello</html>").unwrap();
+        w.add_bytes("assets/keyboard/next.txt", b"NEXT").unwrap();
         let package = w.finish().unwrap();
 
-        let page = package.entry("web/index.html").unwrap();
+        let page = package.entry(KEYBOARD_SCRIPT).unwrap();
         let mut buf = [0u8; 64];
         let n = package.read_range(page, 6, &mut buf).unwrap();
         assert_eq!(&buf[..n], b"hello</html>");
@@ -592,9 +587,9 @@ pub(crate) mod tests {
     #[test]
     fn a_deflated_entry_is_refused_by_name() {
         let scratch = Scratch::new("deflated");
-        let path = scratch.0.join("web.deck");
-        let mut w = PackageWriter::<DeckFormat>::create(&path, &manifest_json(&web_manifest())).unwrap();
-        w.add_bytes("web/index.html", b"<html></html>").unwrap();
+        let path = scratch.0.join("clock.deck");
+        let mut w = PackageWriter::<DeckFormat>::create(&path, &manifest_json(&widget_manifest())).unwrap();
+        w.add_bytes(KEYBOARD_SCRIPT, b"return 1").unwrap();
         w.finish().unwrap();
 
         let mut bytes = fs::read(&path).unwrap();
@@ -603,7 +598,7 @@ pub(crate) mod tests {
         File::create(&path).unwrap().write_all(&bytes).unwrap();
 
         let error = format!("{:#}", Deck::open(&path).err().unwrap());
-        assert!(error.contains("web/index.html") && error.contains("compressed"), "{error}");
+        assert!(error.contains(KEYBOARD_SCRIPT) && error.contains("compressed"), "{error}");
     }
 
     #[test]
@@ -786,23 +781,6 @@ pub(crate) mod tests {
         let error = newer(&manifest, true).err().unwrap();
         assert!(error.contains("needs a newer Glassdeck, with API 99.0.0"), "{error}");
         newer(&manifest, false).expect("compiled code doesn't use the API");
-    }
-
-    #[test]
-    fn a_web_background_only_holds_its_web_folder() {
-        let scratch = Scratch::new("web-folder");
-        let deck = |entry: &str, extra: &str| {
-            let web = Content::Web { entry: entry.into(), properties: Default::default() };
-            let manifest = manifest("local.converted.page", Kind::Background(web));
-            let mut writer = PackageWriter::<DeckFormat>::create(&scratch.0.join("page.deck"), &manifest_json(&manifest))?;
-            writer.add_bytes(entry, b"<html>")?;
-            writer.add_bytes(extra, b"extra")?;
-            writer.finish()
-        };
-        let board = deck("web/index.html", "web/style/a.css").unwrap().write_board(&scratch.0.join("page.board"), |_| panic!("it's a page")).unwrap();
-        assert_eq!(board.bytes("web/style/a.css").unwrap(), b"extra");
-        assert!(deck("web/index.html", "website/a.css").is_err());
-        assert!(deck("index.html", "web/a.css").is_err());
     }
 
     #[test]

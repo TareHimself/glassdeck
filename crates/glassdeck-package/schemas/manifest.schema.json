@@ -68,17 +68,7 @@
         {
           "additionalProperties": false,
           "required": ["file"],
-          "properties": { "format": { "const": 1 }, "content": { "const": "image" }, "file": { "description": "A JPEG at 1920x1080", "type": "string" } }
-        },
-        {
-          "additionalProperties": false,
-          "required": ["entry", "properties"],
-          "properties": {
-            "format": { "const": 1 },
-            "content": { "const": "web" },
-            "entry": { "description": "The page to load, like web/index.html", "type": "string" },
-            "properties": { "description": "Wallpaper Engine's user properties, with their defaults", "type": "object" }
-          }
+          "properties": { "format": { "const": 2 }, "content": { "const": "image" }, "file": { "description": "A PNG at 1920x1080", "type": "string" } }
         }
       ]
     },

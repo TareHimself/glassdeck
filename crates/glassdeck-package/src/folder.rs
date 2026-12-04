@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use crate::resource::{Resource, ResourceKind, ResourceName, ResourceTree, literal_resources};
 use crate::{
     ASSETS_FOLDER, ApiVersion, BRIDGE_SCRIPT, Deck, DeckFormat, EntryReader, Format, HOST_SCRIPT, KEYBOARD_SCRIPT, MANIFEST, Manifest, OPTIONS_SCRIPT, PackageId,
-    PackageType, PackageWriter, SourceCanvas, Version, WEB_ROOT, format,
+    PackageType, PackageWriter, SourceCanvas, Version, format,
 };
 use crate::manifest::read_details;
 
@@ -154,7 +154,7 @@ fn package_files(folder: &Path) -> Result<Vec<(String, PathBuf)>> {
             let entry = entry?;
             let Some(name) = entry.file_name().to_str().map(|name| format!("{prefix}{name}")) else { continue };
             let file_type = entry.file_type()?;
-            if file_type.is_dir() && (!prefix.is_empty() || [ASSETS_FOLDER, WEB_ROOT].contains(&name.as_str())) {
+            if file_type.is_dir() && (!prefix.is_empty() || name == ASSETS_FOLDER) {
                 pending.push((format!("{name}/"), entry.path()));
             } else if file_type.is_file() {
                 files.push((name, entry.path()));
@@ -382,12 +382,11 @@ mod tests {
     fn every_kind_unpacks_as_the_folder_it_was_packed_from() {
         let widget = r#"{ "format": 1, "size": { "w": 64, "h": 32 } }"#;
         type Files = &'static [(&'static str, &'static str)];
-        let kinds: [(&str, &str, Files); 5] = [
+        let kinds: [(&str, &str, Files); 4] = [
             ("widget", widget, &[("keyboard.luau", "return 1"), ("host.luau", "return 2"), ("assets/keyboard/a/b.svg", "<svg/>"), ("assets/host/c.json", "{}")]),
             ("background", r#"{ "format": 1, "content": "canvas" }"#, &[(CANVAS_SOURCE, "slang"), ("options.luau", "return 1"), ("bridge.luau", "type a = 1")]),
             ("background", VIDEO, &[("video.mp4", "video")]),
             ("background", r#"{ "format": 2, "content": "image", "file": "image.png" }"#, &[("image.png", "png")]),
-            ("background", r#"{ "format": 1, "content": "web", "entry": "web/index.html", "properties": {} }"#, &[("web/index.html", "<html>"), ("web/js/app.js", "1")]),
         ];
         for (n, (kind, details, files)) in kinds.into_iter().enumerate() {
             let scratch = Scratch::new(&format!("same-folder-{n}"));
@@ -549,27 +548,20 @@ mod tests {
 
     #[test]
     fn it_only_unpacks_plain_files() {
-        for name in ["web/js/app.js", "web/console.js", "web/com10", "web/.hidden", "web/a b.js", "LICENSE"] {
+        for name in ["assets/js/app.js", "assets/console.js", "assets/com10", "assets/.hidden", "assets/a b.js", "LICENSE"] {
             assert!(check_file_path(name).is_ok(), "{name}");
         }
-        let bad = ["web/a:b", "web/CON", "web/nul.txt", "web/com1.js", "web/LPT².js", "web/a.", "web/a ", "web/a?.js", "web/con/a.js", "web/NUL .txt", "web/../a", "C:/a", "/a", "web\\a", "web/a\n"];
+        let bad = ["assets/a:b", "assets/CON", "assets/nul.txt", "assets/com1.js", "assets/LPT².js", "assets/a.", "assets/a ", "assets/a?.js", "assets/con/a.js", "assets/NUL .txt", "assets/../a", "C:/a", "/a", "assets\\a", "assets/a\n"];
         for name in bad {
             assert!(check_file_path(name).is_err(), "{name}");
         }
 
         let scratch = Scratch::new("bad-unpack");
-        let folder = scratch.0.join("source");
-        write(&folder, &[(MANIFEST, r#"{ "format": 1, "id": "a.b.c", "title": "T", "version": "1.0.0", "type": "background",
-            "details": { "format": 1, "content": "web", "entry": "web/index.html", "properties": {} } }"#), ("web/index.html", "<html>")]);
-        let text = fs::read(folder.join(MANIFEST)).unwrap();
-        for (n, extra) in ["web/a:b", "web/INDEX.html"].into_iter().enumerate() {
-            let mut writer = PackageWriter::<DeckFormat>::create(&scratch.0.join("page.deck"), &text).unwrap();
-            writer.add_bytes("web/index.html", b"<html>").unwrap();
+        for (n, extra) in ["assets/keyboard/con.svg", "assets/keyboard/a."].into_iter().enumerate() {
+            let mut writer = PackageWriter::<DeckFormat>::create(&scratch.0.join("clock.deck"), CLOCK.as_bytes()).unwrap();
+            writer.add_bytes(KEYBOARD_SCRIPT, b"return 1").unwrap();
             writer.add_bytes(extra, b"other").unwrap();
-            let unpacked = writer.finish().unwrap().unpack(&scratch.0.join(format!("out-{n}")));
-            if extra.contains(':') || cfg!(windows) {
-                assert!(unpacked.is_err(), "{extra}");
-            }
+            assert!(writer.finish().unwrap().unpack(&scratch.0.join(format!("out-{n}"))).is_err(), "{extra}");
         }
     }
 

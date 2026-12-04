@@ -71,9 +71,6 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    if let Some(code) = glassdeck_capture::helper_process_exit_code() {
-        std::process::exit(code);
-    }
     let result = match Cli::parse().command {
         Command::Run { keyboard, log } => run(keyboard, log),
         Command::Install => system::install(),

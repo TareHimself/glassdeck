@@ -1,23 +1,22 @@
 use std::path::Path;
-use std::time::Duration;
 
 use anyhow::{Result, bail};
 use glassdeck_package::Deck;
 use glassdeck_convert::EncodeSettings;
 use glassdeck_wallpaper_engine::{self as we, Item, Project};
 
-use crate::background_source::{self, WebEncoding};
+use crate::background_source;
 use crate::pipeline::Source;
 
-/// What streaming a wallpaper plays: video and web on a loop from their .deck (built on first use).
-pub fn source(item: &str, rebuild: bool, mbps: u32, fps: u32, duration: Option<Duration>) -> Result<Source> {
+/// What streaming a wallpaper plays: its video on a loop, from its .deck (built on first use).
+pub fn source(item: &str, rebuild: bool, mbps: u32) -> Result<Source> {
     let item = we::find(item)?;
     let project = item.project()?;
     println!("{} ({}, {})", project.title, item.id, project.kind);
     let path = we::package_path(&glassdeck_convert::cache_dir()?, &item)?;
     let cached = if rebuild { None } else { cached(&path) };
     let background = cached.map_or_else(|| convert(&item, &project, &path, mbps), Ok)?;
-    background_source::open(background, true, WebEncoding { fps, bitrate: mbps * 1_000_000, duration })
+    background_source::open(background, true)
 }
 
 /// The .deck built before, unless it can't be used now, such as after an update.

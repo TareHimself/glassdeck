@@ -1,3 +1,6 @@
+//! CEF glue, used by nothing since web backgrounds were removed; kept so a web source can come back. Renders a
+//! page offscreen with Chromium into shared GPU textures and encodes them like any `FrameSource`.
+
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -20,12 +23,44 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::core::{BOOL, Interface};
 
-use crate::gpu::GpuEncoder;
-use crate::pipeline::{EncodedFrame, EncoderSettings, FrameSource, Timing, VideoFormat, request_stop, stop_requested};
+use glassdeck_capture::GpuEncoder;
+use glassdeck_capture::pipeline::{EncodedFrame, EncoderSettings, FrameSource, Timing, VideoFormat, request_stop, stop_requested};
+use serde_json::{Map, Value};
 
 const POLL: Duration = Duration::from_millis(50);
 /// Pages inside a background load from here; the shim serves each path from the background's entry of that name.
 pub const BACKGROUND_ORIGIN: &str = "background://wallpaper/";
+
+/// The URL that opens `entry` of the background given to `WebSource::with_background`.
+pub fn background_url(entry: &str) -> String {
+    let mut url = String::from(BACKGROUND_ORIGIN);
+    for byte in entry.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => url.push(byte as char),
+            other => url.push_str(&format!("%{other:02X}")),
+        }
+    }
+    url
+}
+
+/// Stands in for Wallpaper Engine's JS hooks: user properties get their defaults, audio and media stay silent.
+pub fn wallpaper_engine_init_script(properties: &Map<String, Value>) -> String {
+    let properties = Value::Object(properties.clone());
+    format!(
+        r#"(() => {{
+  const userProperties = {properties};
+  for (const name of ["wallpaperRegisterAudioListener", "wallpaperRegisterMediaStatusListener",
+      "wallpaperRegisterMediaPropertiesListener", "wallpaperRegisterMediaThumbnailListener",
+      "wallpaperRegisterMediaPlaybackListener", "wallpaperRegisterMediaTimelineListener"]) {{
+    window[name] = () => {{}};
+  }}
+  window.addEventListener("load", () => setTimeout(() => {{
+    const listener = window.wallpaperPropertyListener;
+    if (listener && typeof listener.applyUserProperties === "function") listener.applyUserProperties(userProperties);
+  }}, 0));
+}})();"#
+    )
+}
 
 type FrameFn = extern "C" fn(user: *mut c_void, shared_handle: *mut c_void, width: u32, height: u32, timestamp_us: u64);
 
@@ -358,4 +393,24 @@ fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
         .context("creating a D3D11 device")?;
     }
     Ok((device.context("no device")?, context.context("no device context")?))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn entry_paths_escape_spaces_and_unicode() {
+        assert_eq!(background_url("web/my page/VíDEO.html"), "background://wallpaper/web/my%20page/V%C3%ADDEO.html");
+    }
+
+    #[test]
+    fn the_init_script_embeds_property_defaults() {
+        let properties = json!({ "speed": { "type": "slider", "value": 3 } });
+        let script = wallpaper_engine_init_script(properties.as_object().unwrap());
+        assert!(script.contains(r#"{"speed":{"type":"slider","value":3}}"#), "{script}");
+        assert!(script.contains("wallpaperRegisterAudioListener"));
+    }
 }

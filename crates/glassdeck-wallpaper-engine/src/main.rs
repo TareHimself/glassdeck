@@ -66,7 +66,7 @@ fn list() -> Result<()> {
         match item.project() {
             Ok(project) => {
                 let note = match (&project.kind, we::why_unsupported(&project.kind)) {
-                    (Kind::Video { file } | Kind::Web { file }, _) => file.clone(),
+                    (Kind::Video { file }, _) => file.clone(),
                     (_, why) => format!("unsupported: {}", why.unwrap_or_default()),
                 };
                 println!("{:>10}  {:<11}  {}  [{note}]", item.id, project.kind.name(), project.title);

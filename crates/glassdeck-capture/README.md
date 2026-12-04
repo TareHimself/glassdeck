@@ -15,10 +15,9 @@ flowchart LR
 | `Play` | What | Timing | Encoder |
 |---|---|---|---|
 | `Monitor` | Mirror a monitor (Windows.Graphics.Capture) | Live | GPU (Media Foundation) or software (openh264) |
-| `Web` | Render a URL offscreen with CEF | Paced | GPU |
 | `File` | An H.264 or HEVC MP4 | Paced | None, sent as it is |
-| `Background` | A background `.deck`: video sent as it is, web rendered with CEF | Paced | None, or GPU for web |
-| `Wallpaper` | A Wallpaper Engine video or web item, via its `.deck` (built on first use) | Paced | As above |
+| `Background` | A video background `.deck`, sent as it is | Paced | None |
+| `Wallpaper` | A Wallpaper Engine video item, via its `.deck` (built on first use) | Paced | None, unless it has to be re-encoded first |
 
 Canvas backgrounds can't be streamed. The keyboard draws them itself.
 
@@ -32,13 +31,11 @@ Canvas backgrounds can't be streamed. The keyboard draws them itself.
 - `clock::{ClockSample, best_sample}`: clock offset from probes.
 - `monitors::{enumerate, find, select, MonitorQuery}`: pick a monitor by index or name.
 - `record::run`: record a monitor to a local file.
-- `helper_process_exit_code()`: call first in `main`. CEF relaunches the program for its own subprocesses.
+- `GpuEncoder`: encodes D3D11 textures, for frame sources outside this crate such as glassdeck-cef's.
 
 ## Platform
 
 - Windows only: Direct3D 11, Media Foundation and Windows.Graphics.Capture. Scene sources mute Wallpaper Engine in the volume mixer while they run.
-- The build script builds CEF with silo through `uv`, using the silo that `native/pyproject.toml` pins (or a silo checkout named by `SILO`, to work on silo itself). It copies the CEF runtime into `target/<profile>/`.
-- Binaries that link it add `/DELAYLOAD:libcef.dll`, so only web sources need `libcef.dll`.
 
 ## Test
 

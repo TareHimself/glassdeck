@@ -1,6 +1,6 @@
 # glassdeck-package
 
-The two package formats, for backgrounds (video, web, canvas or image) and widgets. Used on both sides.
+The two package formats, for backgrounds (video, canvas or image) and widgets. Used on both sides.
 
 | | `.deck` (`Deck`) | `.board` (`Board`) |
 |---|---|---|
@@ -28,7 +28,7 @@ Both are a ZIP of stored entries only, each aligned to 4 KB (`ALIGNMENT`), no ZI
 | `EntryReader` | `Read` over one entry |
 | `Manifest` | What both formats say: `id` (`PackageId`), `title`, `version`, and `type` with its `details` (`Kind`). `about()` has what only one says: a deck's `DeckManifest`, or a board's `MadeFrom` |
 | `Kind` | `Background(Content)` or `Widget(WidgetSize)` |
-| `Content` | `Video` (`file` and its `VideoFormat`: H.264 or HEVC at 1920x1080), `Web` (`entry` plus `properties`), `Canvas` (`SourceCanvas`, with nothing more to say, in a `.deck`, and `Canvas` in a `.board`), `Image` (`file`, a PNG at the panel's size) |
+| `Content` | `Video` (`file` and its `VideoFormat`: H.264 or HEVC at 1920x1080), `Canvas` (`SourceCanvas`, with nothing more to say, in a `.deck`, and `Canvas` in a `.board`), `Image` (`file`, a PNG at the panel's size) |
 | `WidgetSize` | `size`, plus optional `min` and `max` (`Resize`) |
 | `PackageId` | `{tld}.{entity}.{name}` in lowercase, such as `local.user.clock`: what a package calls itself. Unique within its type |
 | `QualifiedId` | `{type}.{id}`, such as `widget.local.user.clock`: what Glassdeck keys packages by, and their file names |
@@ -65,7 +65,7 @@ A canvas's `.deck` holds `canvas.slang` and its scripts. Its `.board` holds what
 | `api` | The API version it's made for, such as `0.1.0`. Only needed with a script or shader. Saving a package that works in its editor sets this to the app's version |
 | `id`, `title`, `version` | |
 | `author`, `description`, `license` | Optional. `license` is a name, such as `MIT`, and `LICENSE` can have the full text |
-| `type`, `details` | A widget's sizes, or a background's `content`: `canvas`, `video`, `image` or `web`, with its fields. Each kind's `details` have their own `format` (all 1), and a canvas's is separate in a `.board` |
+| `type`, `details` | A widget's sizes, or a background's `content`: `canvas`, `video` or `image`, with its fields. Each kind's `details` have their own `format` (an image's is 2, the rest 1), and a canvas's is separate in a `.board` |
 | `preview_at` | Optional: seconds into a canvas or video for the app's still |
 
 ### Changing a `format`

@@ -266,7 +266,7 @@ pub enum ShowState {
     WaitingForKeyboard,
     /// A stream starts once a large upload is answered
     AfterUpload,
-    /// A stream is taking a while to start (web pages are the slow ones)
+    /// A stream is taking a while to start
     Starting,
     /// The stream isn't there now, such as an unplugged monitor; the theme keeps it for when it is
     Unavailable,

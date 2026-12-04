@@ -1,4 +1,4 @@
-//! Glassdeck sources: mirror a monitor, render a web page, play a file or a background,
+//! Glassdeck sources: mirror a monitor, play a file or a background,
 //! encoded for the Link. glassdeckd runs them; the CLI uses the local tools.
 
 pub mod audio_mute;
@@ -15,7 +15,6 @@ pub mod record;
 mod software;
 pub mod sources;
 pub mod wallpaper;
-mod web;
 
 pub use desktop::{EncoderKind, capture_live, capture_still};
-pub use web::helper_process_exit_code;
+pub use gpu::GpuEncoder;

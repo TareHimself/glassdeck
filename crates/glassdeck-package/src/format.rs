@@ -22,8 +22,6 @@ use crate::manifest::{check_format, read_details
 pub const CANVAS_SOURCE: &str = "canvas.slang";
 /// The full text of a package's licence
 pub const LICENSE: &str = "LICENSE";
-/// Every file of a web background is in here.
-pub const WEB_ROOT: &str = "web";
 
 mod sealed {
     pub trait Sealed {}
@@ -178,10 +176,6 @@ pub(crate) fn needed<F: Format>(kind: &Kind<F::Canvas>) -> Result<Vec<String>> {
             }
             vec![file.clone()]
         }
-        Kind::Background(Content::Web { entry, .. }) => {
-            ensure!(in_web_root(entry), "a web background's page must be in {WEB_ROOT}/, not {entry:?}");
-            vec![entry.clone()]
-        }
         Kind::Background(Content::Image { file }) => vec![file.clone()],
         Kind::Background(Content::Canvas(canvas)) => F::canvas_needs(canvas)?,
         Kind::Widget(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => vec![KEYBOARD_SCRIPT.into()],
@@ -198,16 +192,11 @@ pub(crate) fn may_hold<F: Format>(kind: &Kind<F::Canvas>, name: &str) -> bool {
     F::SCRIPTS.contains(&name)
         || F::EXTRAS.contains(&name)
         || match kind {
-            Kind::Background(Content::Web { .. }) => in_web_root(name),
             Kind::Background(Content::Canvas(canvas)) => F::canvas_may_hold(canvas, name),
             Kind::Background(Content::Video { .. } | Content::Image { .. }) => false,
             Kind::Widget(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => F::RESOURCES.iter().any(|kind| resource(&kind)),
             Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. }) => F::shader_effect_may_hold(name),
         }
-}
-
-fn in_web_root(name: &str) -> bool {
-    name.strip_prefix(WEB_ROOT).is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// What's written for an API version. A board's canvas is already compiled, so only its script is.

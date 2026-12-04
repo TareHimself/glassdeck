@@ -20,8 +20,7 @@ The default output is `background.com.wallpaperengine.<id>.deck` in the current 
 | `library::{subscribed, find, workshop_dirs}`, `Item` | Workshop items for app `431960` |
 | `project::{read, parse}`, `Project`, `Kind` | An item's `project.json`. `Kind` is `Video`, `Web`, `Scene`, `Application`, `Preset` or `Unknown` |
 | `why_unsupported(kind)` | Why a kind can't become a background |
-| `convert(item, project, out, settings)` | Video and web items to a `.deck`, through glassdeck-convert |
-| `init_script(properties)` | JavaScript standing in for Wallpaper Engine's hooks: user property defaults go to `applyUserProperties`, audio and media listeners stay silent |
+| `convert(item, project, out, settings)` | Video items to a `.deck`, through glassdeck-convert. Web items are refused: the wallpaper-engine stream shows them live |
 | `package_id(item)`, `package_path(dir, item)` | An item's id, `com.wallpaperengine.<workshop id>`, and where its package goes |
 | `steam::{steam_root, library_folders, parse_vdf}` | Finds Steam and its library folders |
 

@@ -86,7 +86,7 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
-    /// Turn a video file, or a web page (a folder with index.html, or an .html file), into a background .deck
+    /// Turn a video file into a background .deck
     Convert {
         input: PathBuf,
         /// Defaults to background.local.converted.<name>.deck in the current folder
@@ -249,24 +249,9 @@ fn convert(input: &Path, out: Option<PathBuf>, mbps: u32) -> Result<()> {
         None => PathBuf::from(Deck::file_name(&QualifiedId::new(PackageType::Background, &id))),
     };
     let details = Details { id, title };
-    let is_html = input.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
-    if input.is_dir() {
-        if !input.join("index.html").is_file() {
-            bail!("{} has no index.html; give the page's .html file instead", input.display());
-        }
-        glassdeck_convert::web(input, "index.html", Default::default(), &out, details)?
-    } else if is_html {
-        let folder = input.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        glassdeck_convert::web(folder, &file_name(input)?, Default::default(), &out, details)?
-    } else {
-        glassdeck_convert::video(input, &out, details, EncodeSettings { bitrate: mbps * 1_000_000 })?
-    };
+    glassdeck_convert::video(input, &out, details, EncodeSettings { bitrate: mbps * 1_000_000 })?;
     println!("Wrote {}; show it with `glassdeck bg {}`", out.display(), out.display());
     Ok(())
-}
-
-fn file_name(path: &Path) -> Result<String> {
-    Ok(path.file_name().with_context(|| format!("{} has no file name", path.display()))?.to_string_lossy().into_owned())
 }
 
 fn status() -> Result<()> {

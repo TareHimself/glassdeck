@@ -1,5 +1,5 @@
 //! Backgrounds played on the keyboard itself, with no PC: video through our own decoder, canvases and images
-//! through glassdeck-gpu. Web backgrounds only stream from the PC.
+//! through glassdeck-gpu.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -43,7 +43,6 @@ impl LocalBackground {
             Kind::Widget(_) => bail!("{} is a widget, not a background", background.id()),
             Kind::Effect(_) => bail!("{} is a key effect, not a background", background.id()),
             Kind::Background(Content::Video { file, .. }) => background.entry(file).context("the background's video is missing")?,
-            Kind::Background(Content::Web { .. }) => bail!("{} is a web page, which only plays streamed from the PC", background.id()),
             Kind::Background(Content::Canvas(_)) => return CanvasBackground::start(path, registrar, mailbox, upstream, stopped).map(Self::Canvas),
             Kind::Background(Content::Image { .. }) => return ImageBackground::start(path, registrar, mailbox, stopped).map(Self::Image),
         };

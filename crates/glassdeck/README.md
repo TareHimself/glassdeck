@@ -13,7 +13,7 @@ The CLI. Most of what reaches the keyboard goes through [glassdeckd](../glassdec
 | `options [--widget N] [path value \| path --reset]` | Shows or sets the theme's background options, or a widget's. It runs the package's `options.luau` here and pushes the theme. Values are typed as you'd say them: `on`, `0.5`, `#ff8000`, `ember` |
 | `pack <folder> [--out] [--watch]` | Packs a source folder (with its `manifest.json`) into a `.deck`. Scripts and shaders are checked first, and `--watch` repacks a canvas on every change. A canvas's `.deck` has its Slang source and no compiled code. |
 | `board <deck or folder> --out <file>` | Makes the keyboard's `.board`, for what's built into programs and for tests. Nothing imports one |
-| `convert <input>` | Turns a video, or a web page folder or `.html`, into a background `.deck`, written as `background.local.converted.<name>.deck` in the current folder |
+| `convert <input>` | Turns a video into a background `.deck`, written as `background.local.converted.<name>.deck` in the current folder |
 | `monitors` | Lists monitors with their index and EDID name |
 | `record <monitor>` | Records a monitor to an MP4 |
 

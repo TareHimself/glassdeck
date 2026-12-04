@@ -2026,7 +2026,6 @@ name = "glassdeck-capture"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "cc",
  "clap 4.6.9",
  "glassdeck-convert",
  "glassdeck-package",
@@ -2038,6 +2037,19 @@ dependencies = [
  "windows",
  "windows-capture",
  "windows-core",
+]
+
+[[package]]
+name = "glassdeck-cef"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cc",
+ "glassdeck-capture",
+ "glassdeck-package",
+ "glassdeck-proto",
+ "serde_json",
+ "windows",
 ]
 
 [[package]]

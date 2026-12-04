@@ -8,7 +8,7 @@ use std::fmt;
 use anyhow::{Context, Result, bail, ensure};
 use glassdeck_proto::Codec;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::{Format, PANEL};
 
@@ -39,8 +39,7 @@ fn details_format<F: Format>(kind: PackageType, content: Option<&str>) -> Result
         (PackageType::Background, Some("canvas")) => F::CANVAS_DETAILS,
         (PackageType::Background, Some("video")) => 1,
         (PackageType::Background, Some("image")) => 2,
-        (PackageType::Background, Some("web")) => 1,
-        (PackageType::Background, other) => bail!("a background's content is canvas, video, image or web, not {other:?}"),
+        (PackageType::Background, other) => bail!("a background's content is canvas, video or image, not {other:?}"),
     })
 }
 
@@ -85,7 +84,6 @@ impl<C> Kind<C> {
             Kind::Effect(details) => Kind::Effect(*details),
             Kind::Background(content) => Kind::Background(match content {
                 Content::Video { file, format } => Content::Video { file: file.clone(), format: *format },
-                Content::Web { entry, properties } => Content::Web { entry: entry.clone(), properties: properties.clone() },
                 Content::Canvas(details) => Content::Canvas(canvas(details)?),
                 Content::Image { file } => Content::Image { file: file.clone() },
             }),
@@ -136,12 +134,6 @@ pub enum Content<C> {
         file: String,
         #[serde(flatten)]
         format: VideoFormat,
-    },
-    Web {
-        /// The page to load, such as `web/index.html`
-        entry: String,
-        /// Wallpaper Engine's user properties with their defaults, as `applyUserProperties` receives them
-        properties: Map<String, Value>,
     },
     /// Drawn on the keyboard's GPU by glassdeck-gpu. A `.deck` has its Slang, and a `.board` what that compiles to.
     Canvas(C),
@@ -570,7 +562,6 @@ mod tests {
             (PackageType::Widget, json!({ "size": { "w": 8, "h": 8 } }), 1),
             (PackageType::Background, json!({ "content": "canvas" }), 1),
             (PackageType::Background, json!({ "content": "image", "file": "image.png" }), 2),
-            (PackageType::Background, json!({ "content": "web", "entry": "web/index.html", "properties": {} }), 1),
         ];
         for (kind, details, ours) in kinds {
             let read = |format: Value| {
@@ -587,7 +578,7 @@ mod tests {
             }
         }
         let error = format!("{:#}", read_details::<DeckFormat>(PackageType::Background, &json!({ "format": 1, "content": "song" })).unwrap_err());
-        assert!(error.contains("canvas, video, image or web"), "{error}");
+        assert!(error.contains("canvas, video or image"), "{error}");
     }
 
     #[test]

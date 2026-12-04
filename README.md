@@ -12,7 +12,7 @@ Pre-release. Package formats and the protocol are versioned, and a build refuses
 | host | The Windows PC that runs glassdeckd and streams to the keyboard |
 | keyboard | The RK3566 board, running Linux |
 | stream | A named feed, such as `monitor-q27g4zd` |
-| package | A `.deck` to share, or the `.board` made from it for the keyboard: a background (video, web, canvas or image) or a widget. Its id is `{tld}.{entity}.{name}`, such as `local.user.clock`, unique within its type; Glassdeck keys it by its qualified id, `{type}.{id}`, such as `widget.local.user.clock` |
+| package | A `.deck` to share, or the `.board` made from it for the keyboard: a background (video, canvas or image) or a widget. Its id is `{tld}.{entity}.{name}`, such as `local.user.clock`, unique within its type; Glassdeck keys it by its qualified id, `{type}.{id}`, such as `widget.local.user.clock` |
 | canvas | A Slang `[Canvas]` shader, with optional passes into render targets (feedback included), plus optional `keyboard.luau`, `options.luau`, `host.luau` and `bridge.luau`, packed as a background `.deck` with its source. Only its `.board` has compiled code |
 | widget | A widget package with a keyboard half and an optional host half |
 | bridge | The messages between a package's two halves, declared in `bridge.luau`: `bridge.on_<msg>` hears one, `host.bridge.<msg>` or `keyboard.bridge.<msg>` sends one |
@@ -35,7 +35,7 @@ flowchart LR
   d -- Link, over USB --> r
 ```
 
-- Source and Encoder run in a source worker (one process per source, because CEF starts once per process).
+- Source and Encoder run in a source worker, one process per source.
 - glassdeckd owns the Link, keeps the active theme, runs the host halves of its background and widgets, and serves stream previews to the app (WHEP). The app owns the library, themes and options; glassdeckd only bridges.
 - glassdeck-receiver decodes (Rockchip MPP) and composites (DRM/KMS planes). With nothing streaming it starts a renderer process for the chosen background.
 
@@ -46,7 +46,7 @@ flowchart LR
 | Tool | For |
 |---|---|
 | Windows, Rust (stable) | everything on the host |
-| `uv` (Python 3.13+) | silo, which builds CEF during `cargo build` and the native libraries. uv fetches the silo that `native/pyproject.toml` pins |
+| `uv` (Python 3.13+) | silo, which builds the native libraries, and CEF for glassdeck-cef (which nothing uses). uv fetches the silo that `native/pyproject.toml` pins |
 | Node 22+ and pnpm | the desktop app |
 | Docker | building the keyboard's programs |
 | Rockchip MPP headers, copied once over SSH from a board that has MPP (an Orange Pi 3B works; the keyboard itself has no SSH) | building the receiver |
@@ -114,7 +114,7 @@ It waits until the new build has been up for a minute, and says if the keyboard 
 cargo build
 ```
 
-glassdeck-capture's build script builds CEF with silo; see [its README](crates/glassdeck-capture/README.md).
+glassdeck-cef's build script builds CEF with silo. Nothing uses that crate; see [its README](crates/glassdeck-cef/README.md).
 
 ### Native libraries
 

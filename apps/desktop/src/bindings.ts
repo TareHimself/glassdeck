@@ -862,7 +862,7 @@ export type ShowState = "shown" |
 "waiting_for_keyboard" | 
 /**  A stream starts once a large upload is answered */
 "after_upload" | 
-/**  A stream is taking a while to start (web pages are the slow ones) */
+/**  A stream is taking a while to start */
 "starting" | 
 /**  The stream isn't there now, such as an unplugged monitor; the theme keeps it for when it is */
 "unavailable";
