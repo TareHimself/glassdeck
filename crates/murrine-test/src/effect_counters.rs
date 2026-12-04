@@ -21,10 +21,10 @@ use glow::HasContext;
 use murrine::counters::{G52, Sample};
 
 use crate::arm::read_rgb;
-use crate::bench::middle;
+use crate::bench::{boards, middle};
 use crate::compare::Differences;
 use crate::counted::columns;
-use crate::effects::{Watch, boards};
+use crate::effects::Watch;
 
 const SCALES: [f32; 2] = [0.5, 1.0];
 const PRESSES: [usize; 2] = [1, 8];

@@ -4,11 +4,11 @@
 //! cover the whole GPU, so the live display's work is in them too: "idle" measures that on its own.
 
 use std::os::fd::AsFd;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use glassdeck_gpu::effect_layer::{LayerEffect, Painter};
 use glassdeck_gpu::gpu::{BufferFormat, DisplayBuffer, Gpu};
 use glassdeck_gpu::key_effects::{Presses, board_keys};
@@ -19,7 +19,7 @@ use glassdeck_platform::{LocalMachine, Machine};
 use murrine::CounterReader;
 use murrine::counters::{Counter, G52, Sample};
 
-use crate::bench::middle;
+use crate::bench::{boards, middle};
 
 pub const FOLDER: &str = "/usr/lib/murrine-test/effects";
 const SCALES: [f32; 2] = [0.5, 1.0];
@@ -85,15 +85,6 @@ pub fn run(folder: &Path) -> Result<()> {
         }
     }
     idle(&mut watch)
-}
-
-pub(crate) fn boards(folder: &Path) -> Result<Vec<PathBuf>> {
-    let entries = std::fs::read_dir(folder).with_context(|| format!("reading {}", folder.display()))?;
-    let mut boards: Vec<PathBuf> = entries.map(|entry| Ok(entry?.path())).collect::<Result<_>>()?;
-    boards.retain(|path| path.extension().is_some_and(|extension| extension == "board"));
-    boards.sort();
-    ensure!(!boards.is_empty(), "there are no key effects in {}", folder.display());
-    Ok(boards)
 }
 
 fn bench(gpu: &Gpu, watch: &mut Watch, board: &Path, name: &str, area: Option<EffectArea>) -> Result<()> {
