@@ -822,7 +822,7 @@ pub fn run(uplink: &Arc<Uplink>, to: KeyboardAddress, link_bytes_per_sec: Option
     };
     let mut state = LinkState::Disconnected { retry_at: Instant::now(), backoff: FIRST_BACKOFF };
     let mut session: Option<Session> = None;
-    let mut failing_since_connected = false;
+    let mut last_failure: Option<String> = None;
     loop {
         let event = match state {
             LinkState::Disconnected { retry_at, .. } => wait_to_retry(plugs.as_ref(), retry_at),
@@ -830,7 +830,7 @@ pub fn run(uplink: &Arc<Uplink>, to: KeyboardAddress, link_bytes_per_sec: Option
                 Ok(started) => {
                     println!("{} Link: connected to {to}", time_of_day());
                     session = Some(started);
-                    failing_since_connected = false;
+                    last_failure = None;
                     LinkEvent::Connected
                 }
                 Err(e) => {
@@ -838,10 +838,12 @@ pub fn run(uplink: &Arc<Uplink>, to: KeyboardAddress, link_bytes_per_sec: Option
                         Some(receiver) => incompatible(receiver.version),
                         None => KeyboardLink::Unreachable,
                     };
-                    if uplink.report_not_connected(why) || !failing_since_connected {
-                        eprintln!("{} Link: can't use the keyboard ({e:#}); retrying until it answers", time_of_day());
-                        failing_since_connected = true;
+                    let failure = format!("{e:#}");
+                    let reported = uplink.report_not_connected(why);
+                    if reported || last_failure.as_ref() != Some(&failure) {
+                        eprintln!("{} Link: can't use the keyboard ({failure}); retrying until it answers", time_of_day());
                     }
+                    last_failure = Some(failure);
                     LinkEvent::ConnectFailed
                 }
             },
