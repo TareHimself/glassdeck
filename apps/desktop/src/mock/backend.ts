@@ -42,7 +42,7 @@ import type {
   WidgetSummary,
 } from "../bindings";
 import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, RIPPLE_SHADER, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WIDGETS } from "./fixtures";
-import { canvasFrame, effectRing, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
+import { canvasFrame, effectRing, equalizerPart, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
 
 const STALE_FRAME = staleFrame();
 /** How long the mock takes to fit a picked picture, as a big photo might. */
@@ -353,7 +353,9 @@ function widgetFiles(id: string): SourceFile[] {
   ];
 }
 
-type MockResource = { half: Half; path: string; text: string };
+/** A sheet's cells, laid out in its one part */
+type MockSprite = { w: number; h: number; columns: number; rows: number; delays: number[] };
+type MockResource = { half: Half; path: string; text: string; bytes?: number[]; sprite?: MockSprite };
 type MockResources = { files: MockResource[]; folders: { half: Half; path: string }[]; deleted: Map<string, MockResources> };
 
 /** Each widget's resources: Now playing has some, the rest none. */
@@ -385,11 +387,28 @@ function resourceKey(path: string): string {
     .join(".");
 }
 
+const SHEET = ".sprite.json";
+const isPart = (path: string) => /\.sprite\.\d+\.png$/.test(path);
+const partOf = (sheet: string) => `${sheet.slice(0, -SHEET.length)}.sprite.1.png`;
+
+function mostCommon(delays: number[]): number {
+  const counts = new Map<number, number>();
+  for (const ms of delays) counts.set(ms, (counts.get(ms) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? 100;
+}
+
 function resourceList(id: string): ResourceList {
   const r = resourcesOf(id);
   const sorted = <T extends { path: string }>(xs: T[]) => [...xs].sort((a, b) => a.path.localeCompare(b.path));
+  const sizeOf = (f: MockResource) => f.bytes?.length ?? f.text.length;
   return {
-    files: sorted(r.files).map((f) => ({ half: f.half, path: f.path, key: resourceKey(f.path), bytes: f.text.length })),
+    files: sorted(r.files.filter((f) => !isPart(f.path))).map((f) => {
+      const part = f.sprite && r.files.find((p) => p.half === f.half && p.path === partOf(f.path));
+      const sprite = f.sprite
+        ? { state: "ready" as const, cell_w: f.sprite.w, cell_h: f.sprite.h, parts: [{ path: partOf(f.path), columns: f.sprite.columns, rows: f.sprite.rows }], delays: f.sprite.delays, delay: mostCommon(f.sprite.delays) }
+        : null;
+      return { half: f.half, path: f.path, key: resourceKey(f.path.endsWith(SHEET) ? f.path.slice(0, -SHEET.length) : f.path), bytes: sizeOf(f) + (part ? sizeOf(part) : 0), sprite };
+    }),
     folders: sorted(r.folders),
     problems: [],
   };
@@ -409,12 +428,16 @@ function moveResource(id: string, fromHalf: Half, from: string, toHalf: Half, to
   const taken = r.files.some((f) => f.half === toHalf && f.path === to) || r.folders.some((f) => f.half === toHalf && f.path === to);
   if (taken) throw { kind: "invalid_resource", reason: `${to} is already there` } satisfies LibraryError;
   const shift = <T extends { half: Half; path: string }>(x: T): T => (x.half === fromHalf && under(x.path, from) ? { ...x, half: toHalf, path: to + x.path.slice(from.length) } : x);
-  r.files = r.files.map(shift);
+  const shiftPart = (x: MockResource): MockResource => (from.endsWith(SHEET) && x.half === fromHalf && x.path === partOf(from) ? { ...x, half: toHalf, path: partOf(to) } : x);
+  r.files = r.files.map(shift).map(shiftPart);
   r.folders = r.folders.map(shift);
   const parent = to.includes("/") ? to.slice(0, to.lastIndexOf("/")) : "";
   if (parent && !r.folders.some((f) => f.half === toHalf && f.path === parent)) r.folders.push({ half: toHalf, path: parent });
   return resourceList(id);
 }
+
+/** The mock's GIFs all have this many frames, after runs are merged */
+const MOCK_GIF_FRAMES = 12;
 
 const MOCK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="20" fill="#ffd166"/></svg>';
 
@@ -666,7 +689,31 @@ const handlers: Record<string, (args: Args) => unknown> = {
   list_resources: ({ id }) => resourceList(id as string),
   read_resource: ({ id, half, path }) => {
     const file = resourcesOf(id as string).files.find((f) => f.half === half && f.path === path);
-    return Array.from(new TextEncoder().encode(file?.text ?? ""));
+    return file?.bytes ?? Array.from(new TextEncoder().encode(file?.text ?? ""));
+  },
+  gif_facts: ({ source }) => {
+    const name = plainName((source as string).split(/[\\/]/).pop()?.replace(/\.gif$/i, "") ?? "");
+    return { name, width: 96, height: 64, frames: MOCK_GIF_FRAMES, first_frame_bytes: 9 * 1024, bytes: equalizerPart(96, 64, 1, 1) };
+  },
+  add_gif: ({ id, half, folder, source, how }) => {
+    const r = resourcesOf(id as string);
+    const stem = plainName((source as string).split(/[\\/]/).pop()?.replace(/\.gif$/i, "") ?? "");
+    const at = (name: string) => (folder ? `${folder as string}/${name}` : name);
+    const picked = how as { as: "sprite"; width: number; height: number } | { as: "first_frame" };
+    if (picked.as === "first_frame") {
+      r.files.push({ half: half as Half, path: at(`${stem}.png`), text: "", bytes: equalizerPart(96, 64, 1, 1) });
+      return { path: at(`${stem}.png`), list: resourceList(id as string) };
+    }
+    const columns = 4;
+    const delays = Array.from({ length: MOCK_GIF_FRAMES }, (_, i) => (i === 0 ? 600 : 40));
+    r.files.push({ half: half as Half, path: at(`${stem}${SHEET}`), text: "{}", sprite: { w: picked.width, h: picked.height, columns, rows: Math.ceil(MOCK_GIF_FRAMES / columns), delays } });
+    r.files.push({ half: half as Half, path: at(`${stem}.sprite.1.png`), text: "", bytes: equalizerPart(picked.width, picked.height, columns, MOCK_GIF_FRAMES) });
+    return { path: at(`${stem}${SHEET}`), list: resourceList(id as string) };
+  },
+  set_sprite_timing: ({ id, half, path, delays }) => {
+    const sheet = resourcesOf(id as string).files.find((f) => f.half === half && f.path === path);
+    if (sheet?.sprite) sheet.sprite.delays = delays as number[];
+    return resourceList(id as string);
   },
   pick_resource_files: () => ["C:\\Pictures\\sunrise.svg"],
   add_resource_files: ({ id, half, folder, sources }) => {
@@ -685,14 +732,15 @@ const handlers: Record<string, (args: Args) => unknown> = {
   },
   rename_resource: ({ id, half, path, name }) => {
     const parent = (path as string).includes("/") ? (path as string).slice(0, (path as string).lastIndexOf("/")) : "";
-    const to = parent ? `${parent}/${plainName(name as string)}` : plainName(name as string);
+    const plain = (path as string).endsWith(SHEET) && !plainName(name as string).endsWith(SHEET) ? `${plainName(name as string)}${SHEET}` : plainName(name as string);
+    const to = parent ? `${parent}/${plain}` : plain;
     return { path: to, list: moveResource(id as string, half as Half, path as string, half as Half, to) };
   },
   move_resource: ({ id, fromHalf, from, toHalf, to }) => moveResource(id as string, fromHalf as Half, from as string, toHalf as Half, to as string),
   delete_resource: ({ id, half, path }) => {
     const r = resourcesOf(id as string);
     const token = String(r.deleted.size + 1);
-    const gone = (x: { half: Half; path: string }) => x.half === half && under(x.path, path as string);
+    const gone = (x: { half: Half; path: string }) => x.half === half && (under(x.path, path as string) || ((path as string).endsWith(SHEET) && x.path === partOf(path as string)));
     r.deleted.set(token, { files: r.files.filter(gone), folders: r.folders.filter(gone), deleted: new Map() });
     r.files = r.files.filter((f) => !gone(f));
     r.folders = r.folders.filter((f) => !gone(f));

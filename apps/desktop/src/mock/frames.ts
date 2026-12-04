@@ -96,3 +96,19 @@ export function pictureFrame(): string {
   g.fill();
   return base64Of(canvas, "image/jpeg");
 }
+
+/** A sprite part of `cells` equalizer frames of `w` × `h`, `columns` across, as PNG bytes. */
+export function equalizerPart(w: number, h: number, columns: number, cells: number): number[] {
+  const rows = Math.ceil(cells / columns);
+  const [canvas, context] = canvasOf(columns * w, rows * h);
+  context.fillStyle = "#8dbcff";
+  for (let cell = 0; cell < cells; cell++) {
+    const x = (cell % columns) * w;
+    const y = Math.floor(cell / columns) * h;
+    for (let bar = 0; bar < 5; bar++) {
+      const height = h * (0.15 + 0.7 * (0.5 + 0.5 * Math.sin((cell / cells) * Math.PI * 4 + bar * 1.3)));
+      context.fillRect(x + w * (0.12 + bar * 0.16), y + h - height, w * 0.1, height);
+    }
+  }
+  return Array.from(atob(base64Of(canvas, "image/png")), (c) => c.charCodeAt(0));
+}

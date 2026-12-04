@@ -115,6 +115,12 @@ export const commands = {
 	deleteResource: (id: string, half: Half, path: string, options?: InvokeOptions) => typedError<DeletedResource, LibraryError>(__TAURI_INVOKE("delete_resource", { id, half, path }, options)),
 	/**  Undoes a delete. */
 	restoreResource: (id: string, token: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("restore_resource", { id, token }, options)),
+	/**  What the add-GIF dialog shows of the GIF at `source`, added to `folder`. */
+	gifFacts: (id: string, half: Half, folder: string, source: string, options?: InvokeOptions) => typedError<GifFacts, LibraryError>(__TAURI_INVOKE("gif_facts", { id, half, folder, source }, options)),
+	/**  Adds a GIF to `folder` as a sprite or as its first frame. */
+	addGif: (id: string, half: Half, folder: string, source: string, how: GifAs, options?: InvokeOptions) => typedError<Renamed, LibraryError>(__TAURI_INVOKE("add_gif", { id, half, folder, source, how }, options)),
+	/**  Sets each frame's delay, in ms, of the sprite at `path`. */
+	setSpriteTiming: (id: string, half: Half, path: string, delays: number[], options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("set_sprite_timing", { id, half, path, delays }, options)),
 	/**  Type-checks the widget's `options.luau` and `host.luau` as saved, skipping blank ones. */
 	checkWidget: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_widget", { id }, options)),
 	/**  A Luau script formatted the repo's way, for the editors to save. */
@@ -454,6 +460,26 @@ export type Event =
 export type FormatError = 
 /**  The script doesn't parse, so it can't be formatted */
 { kind: "unparsed"; reason: string };
+
+/**  How a GIF goes in. */
+export type GifAs = 
+/**  Every frame, at this size, with the GIF's timing */
+{ as: "sprite"; width: number; height: number } | 
+/**  Only the first frame, as a PNG */
+{ as: "first_frame" };
+
+/**  What the add-GIF dialog shows. */
+export type GifFacts = {
+	/**  The name it gets, without an extension */
+	name: string,
+	width: number,
+	height: number,
+	/**  After runs of the same picture are made one */
+	frames: number,
+	first_frame_bytes: number,
+	/**  The GIF itself, for the dialog to play */
+	bytes: number[],
+};
 
 /**  A build of Glassdeck for the keyboard, as the page shows it. */
 export type GlassdeckBuild = {
@@ -814,7 +840,10 @@ export type ResourceFile = {
 	path: string,
 	/**  Where it sits in `script.resources`, like `icons.rain` */
 	key: string,
+	/**  With its parts' bytes, for a sprite */
 	bytes: number,
+	/**  For a `.sprite.json`, whose parts aren't listed on their own */
+	sprite: SpriteView | null,
 };
 
 export type ResourceFolder = {
@@ -892,6 +921,20 @@ export type SourceFile = {
 	name: string,
 	text: string,
 };
+
+/**  One part of a sprite, as the gallery draws it: `columns` by `rows` cells. */
+export type SpritePart = {
+	path: string,
+	columns: number,
+	rows: number,
+};
+
+/**  What a `.sprite.json` and its parts say, or why they can't be read. */
+export type SpriteView = { state: "ready"; cell_w: number; cell_h: number; parts: SpritePart[]; 
+/**  Every frame's delay, in ms */
+delays: number[]; 
+/**  The delay most frames have, which the timing dialog edits as one */
+delay: number } | { state: "broken"; reason: string };
 
 export type Status = {
 	/**  The running glassdeckd's */

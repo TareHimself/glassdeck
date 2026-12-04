@@ -442,6 +442,19 @@
   cursor: pointer;
 }
 
+.primary {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-small);
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .danger {
   min-height: 36px;
   padding: 0 14px;

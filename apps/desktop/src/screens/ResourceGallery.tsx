@@ -4,6 +4,7 @@ import { usePathDrop } from "../fileDrop";
 import { describeLibraryError } from "../library";
 import { changedLine, movesFor, rewrite, usageLine, usages, type ResourceMove } from "../resourceRefs";
 import styles from "./ResourceGallery.module.css";
+import { AddGifDialog, SHEET_SUFFIX, SpritePlayer, TimingDialog, sizeText, spriteFacts } from "./Sprites";
 
 type Files = Record<string, string>;
 type Result<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
@@ -13,6 +14,7 @@ const HALVES: { half: Half; name: string }[] = [
   { half: "host", name: "Host" },
 ];
 const IMAGE = /\.(svg|png|jpe?g|gif|webp)$/i;
+const GIF = /\.gif$/i;
 const FONT = /\.(ttf|otf)$/i;
 const TOAST_MS = 6000;
 /** How far the pointer goes before a press on a tile becomes a drag */
@@ -31,21 +33,21 @@ const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.last
 const joined = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 const halfName = (half: Half) => HALVES.find((h) => h.half === half)?.name ?? half;
 
-function kindOf(path: string): "image" | "font" | "data" {
+function kindOf(path: string): "sprite" | "image" | "font" | "data" {
+  if (path.endsWith(SHEET_SUFFIX)) return "sprite";
   if (IMAGE.test(path)) return "image";
   if (FONT.test(path)) return "font";
   return "data";
 }
 
-function sizeText(bytes: number): string {
-  if (bytes < 1024 * 1024) {
-    const kb = bytes / 1024;
-    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
-  }
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+/** A file's name as its tile shows it: a sprite without `.sprite.json` */
+function shownName(path: string): string {
+  const name = baseName(path);
+  return name.endsWith(SHEET_SUFFIX) ? name.slice(0, -SHEET_SUFFIX.length) : name;
 }
 
 function factsOf(file: ResourceFile, thumb: Thumb | undefined): string {
+  if (file.sprite) return spriteFacts(file, file.sprite);
   const ext = file.path.split(".").pop()?.toUpperCase() ?? "";
   const kind = ext === "JPG" ? "JPEG" : ext;
   const dims = thumb && thumb.w > 0 ? `${thumb.w} × ${thumb.h}, ` : "";
@@ -89,8 +91,10 @@ function useThumbs(id: string, files: ResourceFile[]) {
   return thumbs;
 }
 
-function Preview({ file, thumb, size }: { file: ResourceFile; thumb: Thumb | undefined; size: number }) {
+function Preview({ id, file, thumb, size }: { id: string; file: ResourceFile; thumb: Thumb | undefined; size: number }) {
   switch (kindOf(file.path)) {
+    case "sprite":
+      return file.sprite?.state === "ready" ? <SpritePlayer id={id} half={file.half} sprite={file.sprite} version={file.bytes} box={size} /> : <span className={styles.dataMark}>{"{ }"}</span>;
     case "image":
       return thumb ? <img className={styles.image} style={{ maxWidth: size, maxHeight: size }} src={thumb.url} alt="" /> : null;
     case "font":
@@ -139,6 +143,8 @@ export function ResourceGallery({
   /** A drag ends in a click on the tile it started on, which mustn't open or pick it */
   const justDragged = useRef(false);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [gifs, setGifs] = useState<{ folder: string; half: Half; sources: string[] } | null>(null);
+  const [timing, setTiming] = useState<ResourceFile | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const filesRef = useRef(files);
   filesRef.current = files;
@@ -211,7 +217,7 @@ export function ResourceGallery({
     if (!renaming) return;
     const { path, name } = renaming;
     setRenaming(null);
-    if (!name.trim() || name === baseName(path)) return;
+    if (!name.trim() || name === shownName(path)) return;
     const before = listRef.current?.files ?? [];
     const renamed = await change(commands.renameResource(id, half, path, name), (r) => r.list);
     if (!renamed) return;
@@ -242,7 +248,27 @@ export function ResourceGallery({
   };
 
   const addFrom = async (sources: string[]) => {
-    if (sources.length > 0) await change(commands.addResourceFiles(id, half, folder, sources), same);
+    const others = sources.filter((s) => !GIF.test(s));
+    const gifSources = sources.filter((s) => GIF.test(s));
+    if (others.length > 0) await change(commands.addResourceFiles(id, half, folder, others), same);
+    if (gifSources.length > 0) setGifs({ folder, half, sources: gifSources });
+  };
+
+  const gifDone = (added: { path: string; list: ResourceList } | null) => {
+    if (added) {
+      setProblem(null);
+      setList(added.list);
+      onChanged();
+      setPicked(added.path);
+    }
+    setGifs((g) => (g && g.sources.length > 1 ? { ...g, sources: g.sources.slice(1) } : null));
+  };
+
+  const timingDone = (next: ResourceList | null) => {
+    setTiming(null);
+    if (!next) return;
+    setList(next);
+    onChanged();
   };
 
   const dropping = usePathDrop((paths) => void addFrom(paths), shown);
@@ -297,7 +323,8 @@ export function ResourceGallery({
     if (!justDragged.current) open();
   };
 
-  const snippet = selected ? `script.resources.${selected.key}` : "";
+  const snippet = !selected ? "" : selected.sprite ? `sprite.auto(script.resources.${selected.key})` : `script.resources.${selected.key}`;
+  const selectedSprite = selected?.sprite?.state === "ready" ? selected.sprite : null;
 
   return (
     <div className={styles.gallery} data-dragging={dragging ? "" : undefined}>
@@ -435,12 +462,12 @@ export function ResourceGallery({
             onClick={openTile(() => setPicked(f.path))}
           >
             <span className={styles.well}>
-              <Preview file={f} thumb={thumbs.get(`${f.half}:${f.path}`)} size={64} />
+              <Preview id={id} file={f} thumb={thumbs.get(`${f.half}:${f.path}`)} size={64} />
             </span>
             {renaming?.path === f.path ? (
               <RenameField value={renaming.name} label="Name" onChange={(name) => setRenaming({ path: f.path, name })} onDone={(keep) => (keep ? void commitRename() : setRenaming(null))} />
             ) : (
-              <span className={styles.name}>{baseName(f.path)}</span>
+              <span className={styles.name}>{shownName(f.path)}</span>
             )}
           </Tile>
           );
@@ -506,21 +533,26 @@ export function ResourceGallery({
       {selected && !empty && (
         <div className={styles.drawer} aria-label="Selected resource">
           <span className={styles.drawerThumb}>
-            <Preview file={selected} thumb={thumbs.get(`${selected.half}:${selected.path}`)} size={56} />
+            <Preview id={id} file={selected} thumb={thumbs.get(`${selected.half}:${selected.path}`)} size={56} />
           </span>
           <div className={styles.drawerText}>
             <div className={styles.drawerHead}>
-              <span className={styles.drawerName}>{selected.path}</span>
+              <span className={styles.drawerName}>{selected.sprite ? selected.path.slice(0, -SHEET_SUFFIX.length) : selected.path}</span>
               <span className={styles.facts}>{factsOf(selected, thumbs.get(`${selected.half}:${selected.path}`))}</span>
             </div>
             <code className={styles.snippet}>{snippet}</code>
             <span className={styles.facts}>{usageLine(usages(files, selected))}</span>
           </div>
           <div className={styles.drawerActions}>
+            {selectedSprite && (
+              <button type="button" className={styles.primary} onClick={() => setTiming(selected)}>
+                Edit timing
+              </button>
+            )}
             <button type="button" className={styles.action} onClick={() => void navigator.clipboard.writeText(snippet)}>
               Copy
             </button>
-            <button type="button" className={styles.action} onClick={() => setRenaming({ path: selected.path, name: baseName(selected.path) })}>
+            <button type="button" className={styles.action} onClick={() => setRenaming({ path: selected.path, name: shownName(selected.path) })}>
               Rename
             </button>
             <button type="button" className={styles.danger} onClick={() => void remove(selected.path)}>
@@ -532,10 +564,13 @@ export function ResourceGallery({
 
       {dragging && (
         <div className={styles.ghost} style={{ left: dragging.x + GHOST_OFFSET_PX, top: dragging.y + GHOST_OFFSET_PX }} aria-hidden="true">
-          <span className={styles.ghostWell}>{draggedFile ? <Preview file={draggedFile} thumb={thumbs.get(`${draggedFile.half}:${draggedFile.path}`)} size={48} /> : <FolderIcon />}</span>
-          <div className={styles.ghostName}>{baseName(dragging.path)}</div>
+          <span className={styles.ghostWell}>{draggedFile ? <Preview id={id} file={draggedFile} thumb={thumbs.get(`${draggedFile.half}:${draggedFile.path}`)} size={48} /> : <FolderIcon />}</span>
+          <div className={styles.ghostName}>{shownName(dragging.path)}</div>
         </div>
       )}
+
+      {gifs && <AddGifDialog key={`${gifs.half}:${gifs.folder}:${gifs.sources[0]}`} id={id} half={gifs.half} folder={gifs.folder} source={gifs.sources[0] ?? ""} onDone={gifDone} />}
+      {timing?.sprite?.state === "ready" && <TimingDialog id={id} file={timing} sprite={timing.sprite} version={timing.bytes} onDone={timingDone} />}
     </div>
   );
 }

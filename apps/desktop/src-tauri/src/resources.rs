@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::library::{LibraryError, io};
+use crate::sprites::{self, SpriteView};
 
 /// Thumbnails read the file whole, so anything bigger shows its kind instead.
 const MAX_READ_BYTES: u64 = 4 * 1024 * 1024;
@@ -40,7 +41,10 @@ pub struct ResourceFile {
     pub path: String,
     /// Where it sits in `script.resources`, like `icons.rain`
     pub key: String,
+    /// With its parts' bytes, for a sprite
     pub bytes: u32,
+    /// For a `.sprite.json`, whose parts aren't listed on their own
+    pub sprite: Option<SpriteView>,
 }
 
 #[derive(Clone, Debug, Serialize, Type)]
@@ -75,12 +79,12 @@ fn invalid(reason: impl Into<String>) -> LibraryError {
     LibraryError::InvalidResource { reason: reason.into() }
 }
 
-fn half_folder(folder: &Path, half: Half) -> PathBuf {
+pub fn half_folder(folder: &Path, half: Half) -> PathBuf {
     folder.join(ASSETS_FOLDER).join(half.kind().folder())
 }
 
 /// A path in a half that the gallery may touch: a checked resource name, so it stays inside the half.
-fn checked_path(path: &str) -> Result<String, LibraryError> {
+pub fn checked_path(path: &str) -> Result<String, LibraryError> {
     ResourceName::parse(path).map(|name| name.as_str().to_owned()).map_err(|e| invalid(format!("{e:#}")))
 }
 
@@ -107,11 +111,27 @@ pub fn list(folder: &Path) -> Result<ResourceList, LibraryError> {
         let root = half_folder(folder, half);
         if root.is_dir() {
             walk(&root, "", half, &mut files, &mut folders)?;
+            gather_sprites(&root, half, &mut files)?;
         }
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     folders.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(ResourceList { files, folders, problems: resource_problems(folder) })
+}
+
+/// A sheet takes in its parts: their bytes count as its own, and they leave the list.
+fn gather_sprites(root: &Path, half: Half, files: &mut Vec<ResourceFile>) -> Result<(), LibraryError> {
+    let mut parts = Vec::new();
+    for file in files.iter_mut().filter(|f| f.half == half && sprites::is_sheet(&f.path)) {
+        for part in sprites::part_paths(root, &file.path)? {
+            let bytes = fs::metadata(root.join(&part)).map_err(io(format!("reading {part}")))?.len();
+            file.bytes = file.bytes.saturating_add(u32::try_from(bytes).unwrap_or(u32::MAX));
+            parts.push(part);
+        }
+        file.sprite = Some(sprites::view(root, &file.path));
+    }
+    files.retain(|f| f.half != half || !parts.contains(&f.path));
+    Ok(())
 }
 
 fn walk(dir: &Path, prefix: &str, half: Half, files: &mut Vec<ResourceFile>, folders: &mut Vec<ResourceFolder>) -> Result<(), LibraryError> {
@@ -124,7 +144,7 @@ fn walk(dir: &Path, prefix: &str, half: Half, files: &mut Vec<ResourceFile>, fol
             walk(&entry.path(), &format!("{path}/"), half, files, folders)?;
         } else {
             let bytes = u32::try_from(meta.len()).unwrap_or(u32::MAX);
-            files.push(ResourceFile { half, key: path_key(&path), path, bytes });
+            files.push(ResourceFile { half, key: path_key(&path), path, bytes, sprite: None });
         }
     }
     Ok(())
@@ -190,8 +210,33 @@ pub fn move_to(folder: &Path, from_half: Half, from: &str, to_half: Half, to: &s
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(io(format!("creating {}", parent.display())))?;
     }
+    let parts = moved_parts(&half_folder(folder, from_half), from, to)?;
+    for (_, part_to) in &parts {
+        if half_folder(folder, to_half).join(part_to).exists() {
+            return Err(invalid(format!("{part_to} is already there")));
+        }
+    }
     fs::rename(&source, &target).map_err(io(format!("moving {} to {}", source.display(), target.display())))?;
+    for (part_from, part_to) in parts {
+        let (a, b) = (half_folder(folder, from_half).join(&part_from), half_folder(folder, to_half).join(&part_to));
+        fs::rename(&a, &b).map_err(io(format!("moving {} to {}", a.display(), b.display())))?;
+    }
     list(folder)
+}
+
+/// A sprite's parts go where its sheet goes, renamed along with it.
+fn moved_parts(from_root: &Path, from: &str, to: &str) -> Result<Vec<(String, String)>, LibraryError> {
+    if !sprites::is_sheet(from) {
+        return Ok(Vec::new());
+    }
+    if !sprites::is_sheet(to) {
+        return Err(invalid(format!("{to} has to end in .sprite.json, as {from} is a sprite")));
+    }
+    let (from_stem, to_stem) = (from.trim_end_matches(".sprite.json"), to.trim_end_matches(".sprite.json"));
+    Ok(sprites::part_paths(from_root, from)?.into_iter().map(|part| {
+        let renamed = format!("{to_stem}{}", &part[from_stem.len()..]);
+        (part, renamed)
+    }).collect())
 }
 
 /// Moves a file or folder into `deleted`, where `restore` finds it by the token, until the editor next opens.
@@ -206,7 +251,13 @@ pub fn delete(folder: &Path, deleted: &Path, half: Half, path: &str) -> Result<D
     if let Some(parent) = aside.parent() {
         fs::create_dir_all(parent).map_err(io(format!("creating {}", parent.display())))?;
     }
+    let parts = if sprites::is_sheet(path) { sprites::part_paths(&half_folder(folder, half), path)? } else { Vec::new() };
     fs::rename(&source, &aside).map_err(io(format!("moving {} aside", source.display())))?;
+    for part in parts {
+        let part_aside = deleted.join(&token).join(half.kind().folder()).join(&part);
+        let part_source = half_folder(folder, half).join(&part);
+        fs::rename(&part_source, &part_aside).map_err(io(format!("moving {} aside", part_source.display())))?;
+    }
     Ok(DeletedResource { token, list: list(folder)? })
 }
 
@@ -252,6 +303,7 @@ pub fn forget_deleted(deleted: &Path) -> Result<(), LibraryError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::ImageEncoder;
 
     struct Scratch(PathBuf);
 
@@ -273,6 +325,29 @@ mod tests {
 
     fn paths(list: &ResourceList) -> Vec<(Half, &str, &str)> {
         list.files.iter().map(|f| (f.half, f.path.as_str(), f.key.as_str())).collect()
+    }
+
+    #[test]
+    fn a_sprites_parts_go_with_it() {
+        let scratch = Scratch::new("sprite");
+        let root = scratch.0.join("assets/keyboard");
+        fs::write(root.join("run.sprite.json"), r#"{ "cell": { "w": 2, "h": 2 }, "delay": 50 }"#).unwrap();
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png).write_image(&[0; 4 * 2 * 2 * 3], 2 * 3, 2, image::ExtendedColorType::Rgba8).unwrap();
+        fs::write(root.join("run.sprite.1.png"), &png).unwrap();
+        let listed = list(&scratch.0).unwrap();
+        assert_eq!(paths(&listed), [(Half::Keyboard, "icons/rain.svg", "icons.rain"), (Half::Keyboard, "run.sprite.json", "run")]);
+        assert!(matches!(listed.files[1].sprite, Some(SpriteView::Ready { cell_w: 2, ref delays, .. }) if delays.len() == 3));
+
+        assert!(move_to(&scratch.0, Half::Keyboard, "run.sprite.json", Half::Keyboard, "walk.json").is_err(), "a sprite stays a sprite");
+        move_to(&scratch.0, Half::Keyboard, "run.sprite.json", Half::Keyboard, "pets/walk.sprite.json").unwrap();
+        assert!(root.join("pets/walk.sprite.1.png").is_file() && !root.join("run.sprite.1.png").exists());
+
+        let deleted = scratch.0.join("deleted");
+        let gone = delete(&scratch.0, &deleted, Half::Keyboard, "pets/walk.sprite.json").unwrap();
+        assert!(!root.join("pets/walk.sprite.1.png").exists());
+        restore(&scratch.0, &deleted, &gone.token).unwrap();
+        assert!(root.join("pets/walk.sprite.1.png").is_file());
     }
 
     #[test]

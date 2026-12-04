@@ -109,3 +109,45 @@ test("a widget without resources shows where to drop them", async ({ page }) => 
   await expect(page.getByText("No resources yet")).toBeVisible();
   await expect(page.getByLabel("Selected resource")).toBeHidden();
 });
+
+test("a GIF dropped in becomes a sprite at a picked size, and its timing can be edited", async ({ page }) => {
+  await openGallery(page);
+  await page.evaluate(() => window.glassdeckMock?.dragFiles("drop", ["C:\\Pictures\\Equalizer.gif", "C:\\Pictures\\Sun Rise.svg"]));
+  const adding = page.getByRole("dialog", { name: "Add Equalizer.gif" });
+  await expect(adding.getByRole("radio", { name: /Sprite/ })).toHaveAttribute("aria-checked", "true");
+  await adding.getByRole("button", { name: "48 × 32" }).click();
+  await expect(adding.getByRole("radio", { name: /Sprite/ })).toContainText("Animated, 48 × 32, with the GIF's timing");
+  await expect(adding).toContainText("equalizer");
+  await adding.getByRole("button", { name: "Add" }).click();
+  await expect(adding).toBeHidden();
+  await expect(page.getByRole("button", { name: "sun-rise.svg" })).toBeVisible();
+
+  const details = page.getByLabel("Selected resource");
+  await expect(details).toContainText("Sprite, 12 frames of 48 × 32, 1 part");
+  await expect(details).toContainText("sprite.auto(script.resources.equalizer)");
+  await expect(page.getByRole("button", { name: "equalizer.sprite.json" })).toContainText("equalizer");
+
+  await details.getByRole("button", { name: "Edit timing" }).click();
+  const timing = page.getByRole("dialog", { name: "equalizer" });
+  await expect(timing.getByLabel("Delay, every frame")).toHaveValue("40");
+  await expect(timing).toContainText("1.04 s a loop");
+  await timing.getByRole("button", { name: "24 fps" }).click();
+  await timing.getByRole("option", { name: /^1\b/ }).click();
+  await timing.getByRole("button", { name: "Use 42 ms" }).click();
+  await expect(timing).toContainText("0.50 s a loop");
+  await timing.getByRole("button", { name: "Done" }).click();
+  await expect(timing).toBeHidden();
+  await details.getByRole("button", { name: "Edit timing" }).click();
+  await expect(page.getByRole("dialog", { name: "equalizer" }).getByLabel("Delay, every frame")).toHaveValue("42");
+});
+
+test("a GIF can go in as its first frame", async ({ page }) => {
+  await openGallery(page);
+  await page.evaluate(() => window.glassdeckMock?.dragFiles("drop", ["C:\\Pictures\\Equalizer.gif"]));
+  const adding = page.getByRole("dialog", { name: "Add Equalizer.gif" });
+  await adding.getByRole("radio", { name: /First frame/ }).click();
+  await expect(adding.getByRole("button", { name: "48 × 32" })).toBeHidden();
+  await adding.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByLabel("Selected resource")).toContainText("script.resources.equalizer");
+  await expect(page.getByRole("button", { name: "equalizer.png" })).toBeVisible();
+});

@@ -20,6 +20,7 @@ mod quit;
 mod resources;
 mod script_errors;
 mod settings;
+mod sprites;
 mod stills;
 mod tray;
 mod trial;
@@ -774,6 +775,41 @@ async fn add_resource_files(id: String, half: resources::Half, folder: String, s
     in_resources(id, move |widget| resources::add_files(widget, half, &folder, &sources)).await
 }
 
+fn folder_in_half(widget: &Path, half: resources::Half, folder: &str) -> Result<PathBuf, LibraryError> {
+    let root = resources::half_folder(widget, half);
+    Ok(if folder.is_empty() { root } else { root.join(resources::checked_path(folder)?) })
+}
+
+/// What the add-GIF dialog shows of the GIF at `source`, added to `folder`.
+#[tauri::command]
+#[specta::specta]
+async fn gif_facts(id: String, half: resources::Half, folder: String, source: String) -> Result<sprites::GifFacts, LibraryError> {
+    in_resources(id, move |widget| sprites::gif_facts(&folder_in_half(widget, half, &folder)?, Path::new(&source))).await
+}
+
+/// Adds a GIF to `folder` as a sprite or as its first frame.
+#[tauri::command]
+#[specta::specta]
+async fn add_gif(id: String, half: resources::Half, folder: String, source: String, how: sprites::GifAs) -> Result<resources::Renamed, LibraryError> {
+    in_resources(id, move |widget| {
+        let prefix = if folder.is_empty() { String::new() } else { format!("{folder}/") };
+        let path = sprites::add_gif(&folder_in_half(widget, half, &folder)?, &prefix, Path::new(&source), how)?;
+        Ok(resources::Renamed { path, list: resources::list(widget)? })
+    })
+    .await
+}
+
+/// Sets each frame's delay, in ms, of the sprite at `path`.
+#[tauri::command]
+#[specta::specta]
+async fn set_sprite_timing(id: String, half: resources::Half, path: String, delays: Vec<u32>) -> Result<resources::ResourceList, LibraryError> {
+    in_resources(id, move |widget| {
+        sprites::set_timing(&resources::half_folder(widget, half), &resources::checked_path(&path)?, &delays)?;
+        resources::list(widget)
+    })
+    .await
+}
+
 /// Asks for files to add as resources; empty when the dialog is cancelled.
 #[tauri::command]
 #[specta::specta]
@@ -799,7 +835,9 @@ async fn make_resource_folder(id: String, half: resources::Half, parent: String,
 async fn rename_resource(id: String, half: resources::Half, path: String, name: String) -> Result<resources::Renamed, LibraryError> {
     in_resources(id, move |folder| {
         let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
-        let to = joined(parent, &resources::plain_name(&name)?);
+        let plain = resources::plain_name(&name)?;
+        let plain = if sprites::is_sheet(&path) && !sprites::is_sheet(&plain) { format!("{plain}.sprite.json") } else { plain };
+        let to = joined(parent, &plain);
         let list = resources::move_to(folder, half, &path, half, &to)?;
         Ok(resources::Renamed { path: to, list })
     })
@@ -1139,6 +1177,9 @@ fn bindings() -> Builder<tauri::Wry> {
             move_resource,
             delete_resource,
             restore_resource,
+            gif_facts,
+            add_gif,
+            set_sprite_timing,
             check_widget,
             format_luau,
             refresh_half_types,
