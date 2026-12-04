@@ -1,0 +1,120 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  RUST_BACKTRACE: "1"
+  RUST_VERSION: 1.100.0
+
+jobs:
+  windows:
+    # Pull requests from this repo already ran on push.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal --no-self-update
+          rustup default $env:RUST_VERSION
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Everything but the crates below
+        run: cargo test --workspace --exclude glassdeck-cef --exclude glassdeck-gpu --exclude glassdeck-desktop --no-fail-fast
+      # These need OpenGL 4.3, and the runners have no GPU (plan step 4: software OpenGL).
+      - name: glassdeck-gpu, without its OpenGL tests
+        run: |
+          cargo test -p glassdeck-gpu --no-fail-fast -- --skip image::tests:: --skip widgets::scenes:: --skip widgets::captures:: --skip widgets::tests::
+      - name: The app, without its OpenGL tests
+        run: |
+          cargo test -p glassdeck-desktop --no-fail-fast -- --skip effect_preview::tests::
+
+  linux-arm:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The crates that build on Linux. The receiver and display-test need Rockchip MPP (plan step 5).
+      - name: Shared and keyboard crates
+        run: >
+          cargo test --no-fail-fast
+          -p glassdeck-api -p glassdeck-layout -p glassdeck-luau -p glassdeck-luau-check -p glassdeck-messages
+          -p glassdeck-package -p glassdeck-paths -p glassdeck-platform -p glassdeck-proto -p glassdeck-scanner-dsp
+          -p glassdeck-scanner-proto -p glassdeck-setup -p glassdeck-slang -p glassdeck-stream -p glassdeck-widget
+          -p glassdeck-host -p glassdeck-gpu -p murrine -p murrine-test
+
+  frontend:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: apps/desktop/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      # Against the mock backend, in the runner's own Edge.
+      - run: pnpm exec playwright test
+
+  firmware:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust, for the RP2040
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update --target thumbv6m-none-eabi
+          rustup default "$RUST_VERSION"
+      - name: C for littlefs
+        run: sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi libudev-dev pkg-config
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: firmware
+      - name: flip-link, the firmware's linker
+        run: cargo install flip-link --version 0.1.12 --locked
+      - name: Build
+        working-directory: firmware
+        run: GLASSDECK_COMMIT=$(git rev-parse --short=7 HEAD) cargo build --release
+
+  # The one required check: it fails unless every job above passed.
+  ci:
+    if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository)
+    needs: [windows, linux-arm, frontend, firmware]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
