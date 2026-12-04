@@ -1,0 +1,31 @@
+Let a 32-bit integer add use the FMA unit.
+
+The scheduler only moved unsigned adds to the FMA unit, as IADDC, but NIR's adds come out signed, so
+every add took the ADD unit's slot. Without saturation, both add the same bits.
+
+--- a/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
++++ b/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
+@@ -548,11 +548,12 @@ bi_update_worklist(struct bi_worklist st, unsigned idx)
+ 
+ /* Scheduler predicates */
+ 
+-/* IADDC.i32 can implement IADD.u32 if no saturation or swizzling is in use */
++/* IADDC.i32 can implement IADD.u32 or IADD.s32 if no saturation or swizzling is in use: without
++ * saturation, both add the same bits. */
+ static bool
+ bi_can_iaddc(bi_instr *ins)
+ {
+-   return (ins->op == BI_OPCODE_IADD_U32 && !ins->saturate &&
++   return ((ins->op == BI_OPCODE_IADD_U32 || ins->op == BI_OPCODE_IADD_S32) && !ins->saturate &&
+            ins->src[0].swizzle == BI_SWIZZLE_H01 &&
+            ins->src[1].swizzle == BI_SWIZZLE_H01);
+ }
+@@ -1481,7 +1482,7 @@ bi_take_instr(bi_context *ctx, struct bi_worklist st,
+    /* Fixups */
+    bi_builder b = bi_init_builder(ctx, bi_before_instr(instr));
+ 
+-   if (instr->op == BI_OPCODE_IADD_U32 && fma) {
++   if ((instr->op == BI_OPCODE_IADD_U32 || instr->op == BI_OPCODE_IADD_S32) && fma) {
+       assert(bi_can_iaddc(instr));
+       bi_instr *iaddc = bi_iaddc_i32_to(&b, instr->dest[0], instr->src[0],
+                                         instr->src[1], bi_zero());

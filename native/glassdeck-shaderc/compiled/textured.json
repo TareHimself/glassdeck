@@ -4,7 +4,7 @@
   "viewport_offset": 24,
   "varying_stride": 16,
   "vertex": {
-    "code_bytes": 1712,
+    "code_bytes": 1536,
     "work_registers": 32, "preload": [58, 59, 61],
     "push_uniforms": 6,
     "textures": {"count": 0, "dynamic": false},
@@ -17,7 +17,7 @@
       {"buffer": "general", "location": 1, "offset": 8, "type": "u32", "components": 1},
       {"buffer": "general", "location": 2, "offset": 12, "type": "u32", "components": 1}
     ],
-    "varying_shader": {"offset": 768, "work_registers": 32, "preload": [61, 62]}
+    "varying_shader": {"offset": 688, "work_registers": 32, "preload": [61, 62]}
   },
   "fragment": {
     "code_bytes": 496,

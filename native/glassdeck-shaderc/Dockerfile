@@ -10,12 +10,13 @@ RUN apt-get update \
 ADD --checksum=sha256:4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961 \
     https://archive.mesa3d.org/mesa-26.3.1.tar.xz /mesa.tar.xz
 COPY meson.build /mesa/src/panfrost/glassdeck/
-COPY pin-bifrost-textures.patch fuse-bifrost-shifts.patch schedule-bifrost-long-chains.patch pair-bifrost-instructions.patch /
+COPY pin-bifrost-textures.patch fuse-bifrost-shifts.patch schedule-bifrost-long-chains.patch pair-bifrost-instructions.patch iadd-on-bifrost-fma.patch /
 RUN tar -xf /mesa.tar.xz -C /mesa --strip-components=1 \
  && patch -d /mesa -p1 --fuzz=0 < /pin-bifrost-textures.patch \
  && patch -d /mesa -p1 --fuzz=0 < /fuse-bifrost-shifts.patch \
  && patch -d /mesa -p1 --fuzz=0 < /schedule-bifrost-long-chains.patch \
  && patch -d /mesa -p1 --fuzz=0 < /pair-bifrost-instructions.patch \
+ && patch -d /mesa -p1 --fuzz=0 < /iadd-on-bifrost-fma.patch \
  && echo "subdir('glassdeck')" >> /mesa/src/panfrost/meson.build \
  && sed -i 's/^with_gfx_compute = \[$/with_gfx_compute = [true,/' /mesa/meson.build \
  && grep -q '^with_gfx_compute = \[true,$' /mesa/meson.build \
