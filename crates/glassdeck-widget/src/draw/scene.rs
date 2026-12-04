@@ -34,6 +34,31 @@ pub struct Bitmap {
     pub pixels: Pixels,
 }
 
+/// How a bitmap's pixels are spread over the screen's when it's scaled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Filter {
+    /// Blended with their neighbours
+    #[default]
+    Linear,
+    /// Each screen pixel takes the nearest one
+    Nearest,
+    /// As `Nearest`, with the edges between them blended over one screen pixel: pixel art without
+    /// uneven pixels at any scale
+    Pixel,
+}
+
+impl Filter {
+    pub fn parse(name: &str) -> anyhow::Result<Self> {
+        Ok(match name {
+            "linear" => Self::Linear,
+            "nearest" => Self::Nearest,
+            "pixel" => Self::Pixel,
+            _ => anyhow::bail!("filter is \"linear\", \"nearest\" or \"pixel\", not {name:?}"),
+        })
+    }
+}
+
 /// Premultiplied RGBA, as it's kept.
 #[derive(Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -77,13 +102,13 @@ pub enum Shape {
     /// A line through `points` (left to right) `width` wide, with round joins; `fill` paints down to
     /// `bottom` under it.
     Graph { points: Vec<(f32, f32)>, bottom: f32, width: f32, color: Color, fill: Option<Color> },
-    /// `bitmap`, or only `part` of it, stretched over `area`; `smooth` filters it, else it's drawn pixel
-    /// for pixel. `clip` keeps only what's between two x positions.
+    /// `bitmap`, or only `part` of it, stretched over `area` as `filter` says. `clip` keeps only what's
+    /// between two x positions.
     Bitmap {
         bitmap: Arc<Bitmap>,
         area: Area,
         radius: f32,
-        smooth: bool,
+        filter: Filter,
         clip: Option<(f32, f32)>,
         /// Last, and none when missing, so shapes saved before it still read
         #[cfg_attr(feature = "serde", serde(default))]
@@ -159,7 +184,7 @@ fn shapes_of(
                     let at = (x + line.x - pan, y + line.y);
                     if let Some((bitmap, left, top)) = text_bitmap(cache, &mut face, &line.text, at, laid.px, *color)? {
                         let area = Area { x: left, y: top, w: bitmap.width as f32, h: bitmap.height as f32 };
-                        shapes.push(Shape::Bitmap { bitmap, part: None, area, radius: 0.0, smooth: false, clip });
+                        shapes.push(Shape::Bitmap { bitmap, part: None, area, radius: 0.0, filter: Filter::Linear, clip });
                     }
                 }
             }
@@ -187,22 +212,22 @@ fn shapes_of(
                     shapes.push(Shape::Graph { points, bottom: area.y + area.h, width: 2.0, color: *color, fill: *fill });
                 }
             }
-            Command::Image { resource, area, radius } => {
+            Command::Image { resource, area, radius, filter } => {
                 if let Some(bitmap) = image_bitmap(cache, images, resource, *area, read_resource)? {
-                    shapes.push(Shape::Bitmap { bitmap, part: None, area: *area, radius: *radius, smooth: true, clip: None });
+                    shapes.push(Shape::Bitmap { bitmap, part: None, area: *area, radius: *radius, filter: *filter, clip: None });
                 }
             }
-            Command::Sprite { sheet, index, area, radius } if sheet.slot.is_some() => {
+            Command::Sprite { sheet, index, area, radius, filter } if sheet.slot.is_some() => {
                 if let Some(bitmap) = image_bitmap(cache, images, &sheet.resource, *area, read_resource)? {
                     let (x, y) = sheet.cell_at(*index);
                     let part = BitmapPart { x, y, w: sheet.cell.0, h: sheet.cell.1 };
-                    shapes.push(Shape::Bitmap { bitmap, part: Some(part), area: *area, radius: *radius, smooth: true, clip: None });
+                    shapes.push(Shape::Bitmap { bitmap, part: Some(part), area: *area, radius: *radius, filter: *filter, clip: None });
                 }
             }
-            Command::Sprite { sheet, index, area, radius } => {
+            Command::Sprite { sheet, index, area, radius, filter } => {
                 if let Some(bitmap) = sheet_bitmap(cache, images, sheet, read_resource)? {
                     let part = padded_cell(sheet, *index);
-                    shapes.push(Shape::Bitmap { bitmap, part: Some(part), area: *area, radius: *radius, smooth: true, clip: None });
+                    shapes.push(Shape::Bitmap { bitmap, part: Some(part), area: *area, radius: *radius, filter: *filter, clip: None });
                 }
             }
             Command::Arc { cx, cy, r, from, to, width, color } => {

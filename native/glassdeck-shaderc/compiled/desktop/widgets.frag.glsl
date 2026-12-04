@@ -313,29 +313,47 @@ vec4 shadePath_0(BufferedShape_0 shape_5, vec2 p_3)
     return fillAt_0(shape_5, p_3) * clamp(max(abs(_S23 * _S24 + _S25 * _S26) / max(_S24 + _S26, 0.0000152587890625), min(abs(_S23), abs(_S25))), 0.0, 1.0);
 }
 
+vec2 filtered_0(vec2 q_1, vec2 texels_0, vec2 pixelsPerTexel_0, float mode_0)
+{
+    if(mode_0 < 0.5)
+    {
+        return q_1;
+    }
+    vec2 inside_0 = floor(q_1);
+    if(mode_0 < 1.5)
+    {
+        return inside_0 + 0.5;
+    }
+    vec2 edge_0 = floor(q_1 + 0.5);
+    return clamp(edge_0 - 0.5 + clamp((q_1 - edge_0) * pixelsPerTexel_0 + 0.5, vec2(0.0), vec2(1.0)), vec2(0.5), texels_0 - 0.5);
+}
+
 vec4 shadeBitmap_0(BufferedShape_0 shape_6, vec2 p_4)
 {
     vec4 a_4 = BufferedShape_a_get_0(shape_6);
-    float radius_1 = BufferedShape_b_get_0(shape_6).x;
+    vec4 b_3 = BufferedShape_b_get_0(shape_6);
     vec4 at_4 = BufferedShape_colour_at_get_0(shape_6);
+    float _S27 = b_3.x;
     float mask_0;
-    if(radius_1 > 0.0)
+    if(_S27 > 0.0)
     {
-        vec2 _S27 = a_4.zw * 0.5;
-        mask_0 = coverage_0(roundBox_0(p_4 - a_4.xy - _S27, _S27, radius_1));
+        vec2 _S28 = a_4.zw * 0.5;
+        mask_0 = coverage_0(roundBox_0(p_4 - a_4.xy - _S28, _S28, _S27));
     }
     else
     {
         mask_0 = 1.0;
     }
-    return BufferedShape_sampleImage_0(shape_6, mix(at_4.xy, at_4.zw, (p_4 - a_4.xy) / a_4.zw)) * mask_0;
+    vec2 _S29 = a_4.zw;
+    vec2 _S30 = b_3.yz;
+    return BufferedShape_sampleImage_0(shape_6, mix(at_4.xy, at_4.zw, filtered_0((p_4 - a_4.xy) / _S29 * _S30, _S30, _S29 / _S30, b_3.w) / _S30)) * mask_0;
 }
 
 float segment_0(vec2 at_5, vec2 from_0, vec2 to_0)
 {
     vec2 along_1 = to_0 - from_0;
-    vec2 _S28 = at_5 - from_0;
-    return length(_S28 - along_1 * clamp(dot(_S28, along_1) / max(dot(along_1, along_1), 9.99999997475242708e-07), 0.0, 1.0));
+    vec2 _S31 = at_5 - from_0;
+    return length(_S31 - along_1 * clamp(dot(_S31, along_1) / max(dot(along_1, along_1), 9.99999997475242708e-07), 0.0, 1.0));
 }
 
 vec4 over_0(vec4 top_0, vec4 below_0)
@@ -351,17 +369,17 @@ vec4 BufferedShape_second_get_0(BufferedShape_0 this_8)
 vec4 shadeGraph_0(BufferedShape_0 shape_7, vec2 p_5)
 {
     vec4 a_5 = BufferedShape_a_get_0(shape_7);
-    vec2 b_3 = BufferedShape_b_get_0(shape_7).xy;
+    vec2 b_4 = BufferedShape_b_get_0(shape_7).xy;
     int last_0 = int(a_5.z) - 2;
     if(last_0 < 0)
     {
         return vec4(0.0);
     }
     uint data_2 = BufferedShape_data_get_0(shape_7);
-    float _S29 = p_5.x;
-    float _S30 = a_5.x;
-    float _S31 = a_5.y;
-    float steps_0 = (_S29 - _S30) / _S31;
+    float _S32 = p_5.x;
+    float _S33 = a_5.x;
+    float _S34 = a_5.y;
+    float steps_0 = (_S32 - _S33) / _S34;
     int i_1;
     if(steps_0 > 0.0)
     {
@@ -383,22 +401,22 @@ vec4 shadeGraph_0(BufferedShape_0 shape_7, vec2 p_5)
             break;
         }
         int s_0 = clamp(i_1 + k_0, 0, last_0);
-        float _S32 = min(d_2, segment_0(p_5, BufferedShape_texel_0(data_2, s_0).xy, BufferedShape_texel_0(data_2, s_0 + 1).xy));
-        int _S33 = k_0 + 1;
-        d_2 = _S32;
-        k_0 = _S33;
+        float _S35 = min(d_2, segment_0(p_5, BufferedShape_texel_0(data_2, s_0).xy, BufferedShape_texel_0(data_2, s_0 + 1).xy));
+        int _S36 = k_0 + 1;
+        d_2 = _S35;
+        k_0 = _S36;
     }
     vec4 line_0 = BufferedShape_first_get_0(shape_7) * coverage_0(d_2 - a_5.w);
-    if((b_3.y) <= 0.5)
+    if((b_4.y) <= 0.5)
     {
         return line_0;
     }
     vec2 left_0 = BufferedShape_texel_0(data_2, i_1).xy;
     vec2 right_0 = BufferedShape_texel_0(data_2, i_1 + 1).xy;
-    float _S34 = left_0.x;
-    float _S35 = right_0.x;
-    float _S36 = p_5.y;
-    return over_0(line_0, BufferedShape_second_get_0(shape_7) * (coverage_0(mix(left_0.y, right_0.y, (clamp(_S29, _S34, _S35) - _S34) / max(_S35 - _S34, 9.99999997475242708e-07)) - _S36) * coverage_0(_S36 - b_3.x) * coverage_0(_S30 - _S29) * coverage_0(_S29 - (_S30 + _S31 * float(last_0 + 1)))));
+    float _S37 = left_0.x;
+    float _S38 = right_0.x;
+    float _S39 = p_5.y;
+    return over_0(line_0, BufferedShape_second_get_0(shape_7) * (coverage_0(mix(left_0.y, right_0.y, (clamp(_S32, _S37, _S38) - _S37) / max(_S38 - _S37, 9.99999997475242708e-07)) - _S39) * coverage_0(_S39 - b_4.x) * coverage_0(_S33 - _S32) * coverage_0(_S32 - (_S33 + _S34 * float(last_0 + 1)))));
 }
 
 float floorMod_0(float x_1, float y_1)
@@ -409,30 +427,30 @@ float floorMod_0(float x_1, float y_1)
 vec4 shadeArc_0(BufferedShape_0 shape_8, vec2 p_6)
 {
     vec4 a_6 = BufferedShape_a_get_0(shape_8);
-    vec2 b_4 = BufferedShape_b_get_0(shape_8).xy;
+    vec2 b_5 = BufferedShape_b_get_0(shape_8).xy;
     vec2 at_6 = p_6 - a_6.xy;
     float angle_0 = (atan((at_6.x),(- at_6.y)));
-    float _S37 = b_4.y;
-    bool _S38;
-    if(_S37 >= 6.28318548202514648)
+    float _S40 = b_5.y;
+    bool _S41;
+    if(_S40 >= 6.28318548202514648)
     {
-        _S38 = true;
+        _S41 = true;
     }
     else
     {
-        _S38 = (floorMod_0(angle_0 - b_4.x, 6.28318548202514648)) <= _S37;
+        _S41 = (floorMod_0(angle_0 - b_5.x, 6.28318548202514648)) <= _S40;
     }
     float d_3;
-    if(_S38)
+    if(_S41)
     {
         d_3 = abs(length(at_6) - a_6.z);
     }
     else
     {
-        float _S39 = a_6.z;
-        float _S40 = b_4.x;
-        float _S41 = _S40 + _S37;
-        d_3 = min(length(at_6 - _S39 * vec2(sin(_S40), - cos(_S40))), length(at_6 - _S39 * vec2(sin(_S41), - cos(_S41))));
+        float _S42 = a_6.z;
+        float _S43 = b_5.x;
+        float _S44 = _S43 + _S40;
+        d_3 = min(length(at_6 - _S42 * vec2(sin(_S43), - cos(_S43))), length(at_6 - _S42 * vec2(sin(_S44), - cos(_S44))));
     }
     return BufferedShape_first_get_0(shape_8) * coverage_0(d_3 - a_6.w);
 }
@@ -440,15 +458,15 @@ vec4 shadeArc_0(BufferedShape_0 shape_8, vec2 p_6)
 vec4 shadeRect_0(BufferedShape_0 shape_9, vec2 p_7)
 {
     vec4 a_7 = BufferedShape_a_get_0(shape_9);
-    vec2 b_5 = BufferedShape_b_get_0(shape_9).xy;
-    float d_4 = roundBox_0(p_7 - a_7.xy, a_7.zw, b_5.x);
+    vec2 b_6 = BufferedShape_b_get_0(shape_9).xy;
+    float d_4 = roundBox_0(p_7 - a_7.xy, a_7.zw, b_6.x);
     vec4 fill_0 = fillAt_0(shape_9, p_7) * coverage_0(d_4);
-    float _S42 = b_5.y;
-    if(_S42 <= 0.0)
+    float _S45 = b_6.y;
+    if(_S45 <= 0.0)
     {
         return fill_0;
     }
-    return over_0(BufferedShape_second_get_0(shape_9) * coverage_0(abs(d_4) - _S42 * 0.5), fill_0);
+    return over_0(BufferedShape_second_get_0(shape_9) * coverage_0(abs(d_4) - _S45 * 0.5), fill_0);
 }
 
 uint BufferedShape_kind_get_0(BufferedShape_0 this_9)
@@ -506,9 +524,9 @@ in uint in_shape_0;
 
 void main()
 {
-    uint _S43 = in_shape_0 * 160U;
-    SceneShape_0 _S44 = { vec4(scene_0._data[uint(_S43 / 4U)], scene_0._data[uint((_S43 + 4U) / 4U)], scene_0._data[uint((_S43 + 8U) / 4U)], scene_0._data[uint((_S43 + 12U) / 4U)]), vec4(scene_0._data[uint((_S43 + 16U) / 4U)], scene_0._data[uint((_S43 + 20U) / 4U)], scene_0._data[uint((_S43 + 24U) / 4U)], scene_0._data[uint((_S43 + 28U) / 4U)]), vec2(scene_0._data[uint((_S43 + 32U) / 4U)], scene_0._data[uint((_S43 + 36U) / 4U)]), scene_1._data[uint((_S43 + 40U) / 4U)], scene_1._data[uint((_S43 + 44U) / 4U)], vec4(scene_0._data[uint((_S43 + 48U) / 4U)], scene_0._data[uint((_S43 + 52U) / 4U)], scene_0._data[uint((_S43 + 56U) / 4U)], scene_0._data[uint((_S43 + 60U) / 4U)]), vec4(scene_0._data[uint((_S43 + 64U) / 4U)], scene_0._data[uint((_S43 + 68U) / 4U)], scene_0._data[uint((_S43 + 72U) / 4U)], scene_0._data[uint((_S43 + 76U) / 4U)]), vec4(scene_0._data[uint((_S43 + 80U) / 4U)], scene_0._data[uint((_S43 + 84U) / 4U)], scene_0._data[uint((_S43 + 88U) / 4U)], scene_0._data[uint((_S43 + 92U) / 4U)]), vec4(scene_0._data[uint((_S43 + 96U) / 4U)], scene_0._data[uint((_S43 + 100U) / 4U)], scene_0._data[uint((_S43 + 104U) / 4U)], scene_0._data[uint((_S43 + 108U) / 4U)]), vec4(scene_0._data[uint((_S43 + 112U) / 4U)], scene_0._data[uint((_S43 + 116U) / 4U)], scene_0._data[uint((_S43 + 120U) / 4U)], scene_0._data[uint((_S43 + 124U) / 4U)]), vec4(scene_0._data[uint((_S43 + 128U) / 4U)], scene_0._data[uint((_S43 + 132U) / 4U)], scene_0._data[uint((_S43 + 136U) / 4U)], scene_0._data[uint((_S43 + 140U) / 4U)]), uvec2(scene_1._data[uint((_S43 + 144U) / 4U)], scene_1._data[uint((_S43 + 148U) / 4U)]), scene_1._data[uint((_S43 + 152U) / 4U)], scene_1._data[uint((_S43 + 156U) / 4U)] };
-    entryPointParam_fragmentMain_0 = shade_0(BufferedShape_x24init_0(_S44), in_p_0);
+    uint _S46 = in_shape_0 * 160U;
+    SceneShape_0 _S47 = { vec4(scene_0._data[uint(_S46 / 4U)], scene_0._data[uint((_S46 + 4U) / 4U)], scene_0._data[uint((_S46 + 8U) / 4U)], scene_0._data[uint((_S46 + 12U) / 4U)]), vec4(scene_0._data[uint((_S46 + 16U) / 4U)], scene_0._data[uint((_S46 + 20U) / 4U)], scene_0._data[uint((_S46 + 24U) / 4U)], scene_0._data[uint((_S46 + 28U) / 4U)]), vec2(scene_0._data[uint((_S46 + 32U) / 4U)], scene_0._data[uint((_S46 + 36U) / 4U)]), scene_1._data[uint((_S46 + 40U) / 4U)], scene_1._data[uint((_S46 + 44U) / 4U)], vec4(scene_0._data[uint((_S46 + 48U) / 4U)], scene_0._data[uint((_S46 + 52U) / 4U)], scene_0._data[uint((_S46 + 56U) / 4U)], scene_0._data[uint((_S46 + 60U) / 4U)]), vec4(scene_0._data[uint((_S46 + 64U) / 4U)], scene_0._data[uint((_S46 + 68U) / 4U)], scene_0._data[uint((_S46 + 72U) / 4U)], scene_0._data[uint((_S46 + 76U) / 4U)]), vec4(scene_0._data[uint((_S46 + 80U) / 4U)], scene_0._data[uint((_S46 + 84U) / 4U)], scene_0._data[uint((_S46 + 88U) / 4U)], scene_0._data[uint((_S46 + 92U) / 4U)]), vec4(scene_0._data[uint((_S46 + 96U) / 4U)], scene_0._data[uint((_S46 + 100U) / 4U)], scene_0._data[uint((_S46 + 104U) / 4U)], scene_0._data[uint((_S46 + 108U) / 4U)]), vec4(scene_0._data[uint((_S46 + 112U) / 4U)], scene_0._data[uint((_S46 + 116U) / 4U)], scene_0._data[uint((_S46 + 120U) / 4U)], scene_0._data[uint((_S46 + 124U) / 4U)]), vec4(scene_0._data[uint((_S46 + 128U) / 4U)], scene_0._data[uint((_S46 + 132U) / 4U)], scene_0._data[uint((_S46 + 136U) / 4U)], scene_0._data[uint((_S46 + 140U) / 4U)]), uvec2(scene_1._data[uint((_S46 + 144U) / 4U)], scene_1._data[uint((_S46 + 148U) / 4U)]), scene_1._data[uint((_S46 + 152U) / 4U)], scene_1._data[uint((_S46 + 156U) / 4U)] };
+    entryPointParam_fragmentMain_0 = shade_0(BufferedShape_x24init_0(_S47), in_p_0);
     return;
 }
 

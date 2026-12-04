@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, ensure};
-use glassdeck_widget::{Area, Bitmap, BitmapPart, Color, Effect, Paint, Pixels, RAMP_SAMPLES, Shape, Spread};
+use glassdeck_widget::{Area, Bitmap, BitmapPart, Color, Effect, Filter, Paint, Pixels, RAMP_SAMPLES, Shape, Spread};
 
 use crate::atlas::{Atlas, Texels};
 use crate::gpu_shape::{PaintKind, ShapeKind};
@@ -152,6 +152,18 @@ float coverage(float distance) {
     return clamp(0.5 - distance, 0.0, 1.0);
 }
 
+// 0 linear, 1 nearest, 2 pixel: nearest, with the edges between texels blended over one screen pixel
+vec2 filtered(vec2 q, vec2 texels, vec2 pixels_per_texel, float mode) {
+    if (mode < 0.5) {
+        return q;
+    }
+    if (mode < 1.5) {
+        return floor(q) + 0.5;
+    }
+    vec2 edge = floor(q + 0.5);
+    return clamp(edge - 0.5 + clamp((q - edge) * pixels_per_texel + 0.5, 0.0, 1.0), vec2(0.5), texels - 0.5);
+}
+
 vec4 over(vec4 top, vec4 below) {
     return top + below * (1.0 - top.a);
 }
@@ -258,10 +270,10 @@ void main() {
         float weighted = abs(xcov * xwgt + ycov * ywgt) / max(xwgt + ywgt, 1.0 / 65536.0);
         color = fill_at(first) * clamp(max(weighted, min(abs(xcov), abs(ycov))), 0.0, 1.0);
     } else {
-        // a: where the bitmap goes; b.x: corner radius
-        vec2 uv = (p - a.xy) / a.zw;
+        // a: where the bitmap goes; b.x: corner radius, b.yz: the part's size in texels, b.w: its filter
+        vec2 q = filtered((p - a.xy) / a.zw * b.yz, b.yz, a.zw / b.yz, b.w);
         float mask = b.x > 0.0 ? coverage(round_box(p - a.xy - a.zw * 0.5, a.zw * 0.5, b.x)) : 1.0;
-        color = texture(image, mix(colour_at.xy, colour_at.zw, uv)) * mask;
+        color = texture(image, mix(colour_at.xy, colour_at.zw, q / b.yz)) * mask;
     }
 }
 ";
@@ -827,7 +839,7 @@ impl ShapePainter {
                 };
                 (draw, Needs { data: Some((Data::Points, texels)), ..Needs::default() })
             }
-            Shape::Bitmap { bitmap, part, area, radius, smooth, clip } => {
+            Shape::Bitmap { bitmap, part, area, radius, filter, clip } => {
                 let (x, y) = (ox + area.x, oy + area.y);
                 let (mut left, mut right) = (x, x + area.w);
                 if let Some((from, to)) = clip {
@@ -837,11 +849,12 @@ impl ShapePainter {
                 if right <= left || area.h <= 0.0 {
                     return None;
                 }
+                let texels = part.map_or((bitmap.width, bitmap.height), |part| (part.w, part.h));
                 let draw = Draw {
                     kind: ShapeKind::Bitmap,
                     quad: [left, y, right - left, area.h],
                     a: [x, y, area.w, area.h],
-                    b: [*radius, 0.0, 0.0, 0.0],
+                    b: [*radius, texels.0 as f32, texels.1 as f32, filter_code(*filter)],
                     first: none,
                     second: none,
                     paint_kind: PaintKind::Solid,
@@ -849,7 +862,6 @@ impl ShapePainter {
                     colour_at: [0.0; 4],
                     data_at: [0.0; 4],
                 };
-                let _ = smooth;
                 (draw, Needs { bitmap: Some(Arc::clone(bitmap)), part: *part, ..Needs::default() })
             }
             Shape::Path { curves, bounds, area, paint } => {
@@ -1095,6 +1107,15 @@ pub(crate) unsafe fn link(gl: &glow::Context, vertex: &str, fragment: &str) -> R
     }
 }
 
+/// What the widget shader's `shadeBitmap` reads from `b.w`
+fn filter_code(filter: Filter) -> f32 {
+    match filter {
+        Filter::Linear => 0.0,
+        Filter::Nearest => 1.0,
+        Filter::Pixel => 2.0,
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub mod murrine;
 #[cfg(target_os = "linux")]
@@ -1332,11 +1353,36 @@ mod tests {
         Arc::new(Bitmap { key: 77, width, height, pixels: Pixels::Rgba(rgba) })
     }
 
+    /// One row of a red and a blue pixel stretched `width` wide by each filter, from x = 10
+    fn red_then_blue(width: f32, filter: Filter) -> Vec<u32> {
+        let bitmap = Arc::new(Bitmap { key: 78, width: 2, height: 1, pixels: Pixels::Rgba(vec![255, 0, 0, 255, 0, 0, 255, 255]) });
+        let area = Area { x: 10.0, y: 10.0, w: width, h: 4.0 };
+        let drawn = gpu_drawing(&[Shape::Bitmap { bitmap, part: None, area, radius: 0.0, filter, clip: None }], false);
+        let row = 11 * SIZE.0 as usize;
+        drawn[row + 10..row + 10 + width.ceil() as usize].to_vec()
+    }
+
+    const RED: u32 = 0x00ff_0000;
+    const BLUE: u32 = 0x0000_00ff;
+
+    #[test]
+    fn filters_spread_a_bitmaps_pixels_as_they_say() {
+        let pure = |row: &[u32]| row.iter().filter(|&&p| p == RED || p == BLUE).count();
+        assert_eq!(red_then_blue(8.0, Filter::Nearest), [RED, RED, RED, RED, BLUE, BLUE, BLUE, BLUE]);
+        assert_eq!(red_then_blue(8.0, Filter::Pixel), red_then_blue(8.0, Filter::Nearest), "at a whole scale, pixel is nearest");
+        assert!(pure(&red_then_blue(8.0, Filter::Linear)) < 6, "linear blends: {:x?}", red_then_blue(8.0, Filter::Linear));
+        let nearest = red_then_blue(7.0, Filter::Nearest);
+        assert_eq!(pure(&nearest), 7, "{nearest:x?}");
+        let pixel = red_then_blue(7.0, Filter::Pixel);
+        assert_eq!(pure(&pixel), 6, "only the pixel the edge crosses is blended: {pixel:x?}");
+        assert_eq!((pixel[0], pixel[6]), (RED, BLUE));
+    }
+
     #[test]
     fn part_of_a_bitmap_is_drawn_without_the_rest() {
         let blue = BitmapPart { x: 7, y: 1, w: 4, h: 4 };
         for (area, pixels) in [(Area { x: 10.0, y: 10.0, w: 48.0, h: 48.0 }, Some(48 * 48)), (Area { x: 70.25, y: 10.25, w: 13.0, h: 30.0 }, None)] {
-            let shapes = [Shape::Bitmap { bitmap: red_and_blue_cells(), part: Some(blue), area, radius: 0.0, smooth: true, clip: None }];
+            let shapes = [Shape::Bitmap { bitmap: red_and_blue_cells(), part: Some(blue), area, radius: 0.0, filter: Filter::Linear, clip: None }];
             for turned in [false, true] {
                 let drawn = gpu_drawing(&shapes, turned);
                 assert!(drawn.iter().all(|p| p >> 16 & 0xff == 0), "some of the red cell was drawn");

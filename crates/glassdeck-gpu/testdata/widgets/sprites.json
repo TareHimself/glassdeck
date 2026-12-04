@@ -3,10 +3,10 @@
     160,
     120
   ],
-  "buffer_bytes": 800,
+  "buffer_bytes": 1120,
   "images": [
     {
-      "offset": 800,
+      "offset": 1120,
       "size": [
         32,
         32
@@ -22,10 +22,10 @@
         160,
         120
       ],
-      "shapes": 5,
+      "shapes": 7,
       "target": null,
       "turned": false
     }
   ],
-  "reference_offset": 4896
+  "reference_offset": 5216
 }

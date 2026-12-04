@@ -70,8 +70,12 @@ export type Placement = {
     bottom: number?,
 }
 
--- At the top level x, y, w and h default to the whole widget or drawing area
-export type ImageOptions = Placement & { radius: number? }
+-- How a picture's pixels spread when it's scaled: "linear" (the default) blends them, "nearest" keeps
+-- them hard, and "pixel" keeps them hard but even, blending only along their edges: for pixel art
+export type Filter = "linear" | "nearest" | "pixel"
+
+-- At the top level x, y, w and h default to the whole widget or drawing area. filter is for PNGs and sprites
+export type ImageOptions = Placement & { radius: number?, filter: Filter? }
 
 -- time: for sprite.auto's, seconds into the animation, which loops; ui:sprite redraws when that frame ends.
 -- frame: for sprite.manual's, which frame, counting from 1; it wraps, so a counter that keeps going up loops

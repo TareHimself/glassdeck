@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, ensure};
-use glassdeck_widget::{Area, Bitmap, Drawn, Shape};
+use glassdeck_widget::{Area, Bitmap, Drawn, Filter, Shape};
 
 use super::plan::Scene;
 use super::rect::Rect;
@@ -53,7 +53,7 @@ impl Screen {
                 let bitmap = bitmap_of(&pixels, at);
                 let area = Area { x: 0.0, y: 0.0, w: at.w as f32, h: at.h as f32 };
                 let key = bitmap.key;
-                let shape = Shape::Bitmap { bitmap: Arc::new(bitmap), part: None, area, radius: 0.0, smooth: false, clip: None };
+                let shape = Shape::Bitmap { bitmap: Arc::new(bitmap), part: None, area, radius: 0.0, filter: Filter::Nearest, clip: None };
                 Widget { at, shapes: vec![shape], bitmap: Some(key) }
             }
         };
@@ -262,7 +262,7 @@ mod tests {
         let keys: Vec<u64> = (0..3)
             .map(|_| {
                 screen.put(1, at, Drawn::Pixels(vec![0x8011_2233, 0xff44_5566])).unwrap();
-                let [Scene { shapes: [Shape::Bitmap { bitmap, area, smooth: false, .. }], origin: (5.0, 6.0), .. }] = screen.scenes()[..] else { panic!("it isn't one bitmap") };
+                let [Scene { shapes: [Shape::Bitmap { bitmap, area, filter: Filter::Nearest, .. }], origin: (5.0, 6.0), .. }] = screen.scenes()[..] else { panic!("it isn't one bitmap") };
                 assert_eq!((bitmap.width, bitmap.height, &bitmap.pixels), (2, 1, &glassdeck_widget::Pixels::Rgba(vec![0x11, 0x22, 0x33, 0x80, 0x44, 0x55, 0x66, 0xff])));
                 assert_eq!(*area, Area { x: 0.0, y: 0.0, w: 2.0, h: 1.0 });
                 bitmap.key

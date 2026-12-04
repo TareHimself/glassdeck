@@ -13,7 +13,7 @@ use glassdeck_package::Resource;
 use mlua::{AnyUserData, FromLua, Function, MultiValue, Table, UserData, UserDataFields, UserDataMethods, Value};
 use taffy::prelude::{AvailableSpace, Size};
 
-use crate::draw::{Align, Area, Color, Command, Effect, MAX_TEXT_PX, Measure, Paint, Shadow, VectorPath};
+use crate::draw::{Align, Area, Color, Command, Effect, Filter, MAX_TEXT_PX, Measure, Paint, Shadow, VectorPath};
 use crate::layout::{self, Arrange, Inset, Kind, Length, Node, Placement, Rect};
 use crate::path::{LuaPath, MAX_REACH};
 use crate::sprite::{Sheet, which};
@@ -108,9 +108,9 @@ pub struct Decor {
 /// Something a container lays out.
 pub enum Leaf {
     Text(FlowText),
-    Image { resource: ResourceRef, radius: f32 },
+    Image { resource: ResourceRef, radius: f32, filter: Filter },
     /// Cell `index` of `sheet`, counting from 0
-    Sprite { sheet: Sheet, index: u32, radius: f32 },
+    Sprite { sheet: Sheet, index: u32, radius: f32, filter: Filter },
     Bar { fraction: f32, color: Color },
     Graph { values: Vec<f32>, color: Color, fill: Option<Color>, min: Option<f32>, max: Option<f32> },
     Rect(Decor),
@@ -292,8 +292,8 @@ impl Ui {
             }
             Node::Leaf { leaf, .. } => match leaf {
                 Leaf::Text(text) => out.push(text_in(text, r, measure)?),
-                Leaf::Image { resource, radius } => out.push(Command::Image { resource: resource.clone(), area, radius: *radius }),
-                Leaf::Sprite { sheet, index, radius } => out.push(Command::Sprite { sheet: sheet.clone(), index: *index, area, radius: *radius }),
+                Leaf::Image { resource, radius, filter } => out.push(Command::Image { resource: resource.clone(), area, radius: *radius, filter: *filter }),
+                Leaf::Sprite { sheet, index, radius, filter } => out.push(Command::Sprite { sheet: sheet.clone(), index: *index, area, radius: *radius, filter: *filter }),
                 Leaf::Bar { fraction, color } => out.push(Command::Bar { fraction: *fraction, area, color: *color }),
                 Leaf::Graph { values, color, fill, min, max } => {
                     out.push(Command::Graph { values: values.clone(), area, color: *color, fill: *fill, min: *min, max: *max })
@@ -642,12 +642,12 @@ impl UserData for Ui {
         });
         methods.add_method("image", |_, ui, (handle, opts): (AnyUserData, Option<Table>)| match ui.place("image")? {
             Where::Top { size } => {
-                let o = Opts::new("image", opts, &["x", "y", "w", "h", "radius"])?;
-                ui.record("image", Command::Image { resource: resource_of(&handle)?, area: o.area(size)?, radius: o.number("radius", 0.0)? })
+                let o = Opts::new("image", opts, &["x", "y", "w", "h", "radius", "filter"])?;
+                ui.record("image", Command::Image { resource: resource_of(&handle)?, area: o.area(size)?, radius: o.number("radius", 0.0)?, filter: o.filter()? })
             }
             Where::Flow => {
-                let o = Opts::new("image", opts, &with_placement(&["radius"]))?;
-                let leaf = Leaf::Image { resource: resource_of(&handle)?, radius: o.number("radius", 0.0)? };
+                let o = Opts::new("image", opts, &with_placement(&["radius", "filter"]))?;
+                let leaf = Leaf::Image { resource: resource_of(&handle)?, radius: o.number("radius", 0.0)?, filter: o.filter()? };
                 ui.add_leaf("image", o.placement()?, leaf)
             }
         });
@@ -656,8 +656,8 @@ impl UserData for Ui {
             let picks = if sprite.is_ok() { "time" } else { "frame" };
             let top = ui.place("sprite")?;
             let o = match top {
-                Where::Top { .. } => Opts::new("sprite", opts, &["x", "y", "w", "h", "radius", picks])?,
-                Where::Flow => Opts::new("sprite", opts, &with_placement(&["radius", picks]))?,
+                Where::Top { .. } => Opts::new("sprite", opts, &["x", "y", "w", "h", "radius", "filter", picks])?,
+                Where::Flow => Opts::new("sprite", opts, &with_placement(&["radius", "filter", picks]))?,
             };
             let (frames, frame) = match &sprite {
                 Ok(auto) => {
@@ -670,9 +670,10 @@ impl UserData for Ui {
             };
             let (sheet, index) = frames.cell(frame);
             let radius = o.number("radius", 0.0)?;
+            let filter = o.filter()?;
             match top {
-                Where::Top { size } => ui.record("sprite", Command::Sprite { sheet, index, area: o.area(size)?, radius }),
-                Where::Flow => ui.add_leaf("sprite", o.placement()?, Leaf::Sprite { sheet, index, radius }),
+                Where::Top { size } => ui.record("sprite", Command::Sprite { sheet, index, area: o.area(size)?, radius, filter }),
+                Where::Flow => ui.add_leaf("sprite", o.placement()?, Leaf::Sprite { sheet, index, radius, filter }),
             }
         });
         methods.add_method("path", |_, ui, (shape, opts): (Value, Option<Table>)| {
@@ -808,6 +809,10 @@ impl Opts {
 
     fn number(&self, key: &str, default: f32) -> mlua::Result<f32> {
         Ok(self.optional_number(key)?.unwrap_or(default))
+    }
+
+    fn filter(&self) -> mlua::Result<Filter> {
+        Ok(self.string("filter")?.map(|name| Filter::parse(&name)).transpose().map_err(self.wrap())?.unwrap_or_default())
     }
 
     fn string(&self, key: &str) -> mlua::Result<Option<String>> {

@@ -348,7 +348,7 @@ mod tests {
     fn bitmap(key: u64, (width, height): (u32, u32)) -> Shape {
         let rgba = vec![255; (width * height * 4) as usize];
         let area = Area { x: 0.0, y: 0.0, w: width as f32, h: height as f32 };
-        Shape::Bitmap { bitmap: Arc::new(Bitmap { key, width, height, pixels: Pixels::Rgba(rgba) }), part: None, area, radius: 0.0, smooth: true, clip: None }
+        Shape::Bitmap { bitmap: Arc::new(Bitmap { key, width, height, pixels: Pixels::Rgba(rgba) }), part: None, area, radius: 0.0, filter: Filter::Linear, clip: None }
     }
 
     fn group(area: Area, clip: bool, shapes: Vec<Shape>) -> Shape {
@@ -502,7 +502,7 @@ mod tests {
     fn part_of_a_bitmap_reads_only_that_part_of_its_one_upload() {
         let Shape::Bitmap { bitmap, area, .. } = bitmap(3, (12, 6)) else { unreachable!() };
         let part = BitmapPart { x: 7, y: 1, w: 4, h: 4 };
-        let drawn = |part| Shape::Bitmap { bitmap: Arc::clone(&bitmap), part, area, radius: 0.0, smooth: true, clip: None };
+        let drawn = |part| Shape::Bitmap { bitmap: Arc::clone(&bitmap), part, area, radius: 0.0, filter: Filter::Linear, clip: None };
         let planned = plan(&mut Planner::with_colour_atlas((32, 32)), &[drawn(None), drawn(Some(part))]);
         assert_eq!(planned.uploads.len(), 1);
         let [whole, cell] = [0, 1].map(|n| planned.shapes[n].colour_at.map(|at| at * 32.0));

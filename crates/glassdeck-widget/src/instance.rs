@@ -551,7 +551,7 @@ mod tests {
             assert(cells.frames == 8)
             script.on_draw(function(ui)
                 ui:image(script.resources.logo, { x = 0, y = 0, w = 8, h = 8 })
-                ui:sprite(cells, { frame = 6, x = 8, y = 0, w = 16, h = 16 })
+                ui:sprite(cells, { frame = 6, x = 8, y = 0, w = 16, h = 16, filter = "pixel" })
             end)
         "#;
         let json = br#"{ "cell": { "w": 8, "h": 8 }, "delay": 100 }"#;
@@ -561,7 +561,9 @@ mod tests {
         let drawn = instance.draw(&font(), &LiveCache::default(), Drawing::Gpu).expect("the first draw");
         assert_eq!(instance.error(), None);
         let Drawn::Scene(shapes) = drawn else { panic!("drawn for the GPU, so a scene") };
-        let [Shape::Bitmap { bitmap: logo, part: None, .. }, Shape::Bitmap { bitmap: cells, part: Some(part), .. }] = shapes.as_slice() else { panic!("two bitmaps, not {shapes:?}") };
+        let [Shape::Bitmap { bitmap: logo, part: None, filter: crate::Filter::Linear, .. }, Shape::Bitmap { bitmap: cells, part: Some(part), filter: crate::Filter::Pixel, .. }] = shapes.as_slice() else {
+            panic!("a linear and a pixel bitmap, not {shapes:?}")
+        };
         assert!(matches!(logo.pixels, crate::Pixels::Astc4x4(_)) && (logo.width, logo.height) == (8, 8));
         assert!(matches!(cells.pixels, crate::Pixels::Astc4x4(_)));
         assert_eq!((cells.width, cells.height), (96, 12), "8 slots of 12x12 for 8x8 cells, in one row as they fit");
@@ -771,6 +773,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_filter_is_one_of_three() {
+        let script = r#"script.on_draw(function(ui) ui:sprite(sprite.manual(script.resources.cells), { frame = 1, filter = "smooth" }) end)"#;
+        let (_scratch, mut instance) = sprite_instance("sprite-filter", script);
+        drop(instance.draw(&font(), &LiveCache::default(), Drawing::Gpu));
+        assert!(instance.error().is_some_and(|e| e.contains(r#"filter is "linear", "nearest" or "pixel""#)), "{:?}", instance.error());
     }
 
     #[test]

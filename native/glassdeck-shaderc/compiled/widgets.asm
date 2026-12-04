@@ -1351,7 +1351,7 @@ ds(0) nbb r_uncond ncph dwb(0)
     *MOV.i32 r8:t0, r9
     +ICMP.i32.m1.eq t1, r4, 0x00000003 /* 0.000000 */
     *NOP t0
-    +BRANCHZ.i16.eq t1, t1.h0, clause_376
+    +BRANCHZ.i16.eq t1, t1.h0, clause_386
 }
 
 clause_331:
@@ -1364,128 +1364,169 @@ ds(0) nbb load ncph next_load dwb(0)
     *NOP t0
     +IADD.s32 t1, t1, r3
     *NOP t0
-    +LOAD.i128 t1, r5, t1, @r9
+    +LOAD.i128 t1, r5, t1, @r5
 }
 
 clause_335:
-ds(0) nbb load ncph next_load dwb(0) 
-{
-    *NOP t0
-    +IADD.s32 r7:t1, r2, 0x00000040 /* 0.000000 */
-    *NOP t0
-    +ICMP.u32.gt t1, r2, t1
-    *NOP t0
-    +IADD.s32 t1, t1, r3
-    *NOP t0
-    +LOAD.i32 t1, r7, t1, @r5
-}
-
-clause_339:
 ds(0) nbb load ncph dwb(0) 
 {
     *NOP t0
-    +IADD.s32 r6:t1, r2, 0x00000080 /* 0.000000 */
+    +IADD.s32 r9:t1, r2, 0x00000040 /* 0.000000 */
     *NOP t0
     +ICMP.u32.gt t1, r2, t1
     *NOP t0
-    +IADD.s32 t1, t1, r3
-    *NOP t0
-    +LOAD.i128 t1, r6, t1, @r48
+    +IADD.s32 r10:t1, t1, r3
+    *FADD.f32 r6:t0, r1, r6.neg
+    +FRCP.f32 t1, r8
+    *FMA.f32 r13:t0, t0, t1, #0.neg
+    +LOAD.i128 t1, r9, r10, @r9
 }
 
-clause_343:
+clause_339:
 ds(0) nbb ncph 
 {
-    *FADD.f32 r6:t0, r1, r10.neg
-    +FRCP.f32 t1, r12
-    *FMA.f32 t0, t0, t1, #0.neg
-    +FADD.f32 t1, r51, r49.neg
-    *FMA.f32 r7:t0, t0, t1, r49
+    *FMA.f32 r13:t0, r13, r11, #0.neg
+    +FRCP.f32 r15:t1, r11
+    *FMA.f32 r48:t0, r8, t1, #0.neg
     +NOP t1
-    *FMA.f32 r6:t0, r12, 0x3f000000 /* 0.500000 */.neg, r6
-    +NOP t1
+    *NOP t0
+    +FRCP.f32 r51:t1, r10
+    *FMA.f32 r52:t0, r7, t1, #0.neg
+    +FADD.f32 r5:t1, r0, r5.neg
+    *FADD.f32 t0, r13, 0x3f000000 /* 0.500000 */
+    +FADD.f32 r11:t1, r11, 0xbf000000 /* -0.500000 */
+    *FMA.f32 t0, r8, 0x3f000000 /* 0.500000 */.neg, r6
+    +FROUND.f32.rtn r14:t1, t0
+    *FMA.f32 t0, r8, 0x3f000000 /* 0.500000 */.neg, t0.abs
+    +FADD.f32 r6:t1, t, r9
+    *NOP t0
+    +FADD.f32 r49:t1, r13, r14.neg
 }
 
-clause_347:
+clause_345:
+ds(0) nbb ncph 
+{
+    *FMA.f32.clamp_0_1 r48:t0, r49, r48, 0x3f000000 /* 0.500000 */
+    +FRCP.f32 t1, r7
+    *FMA.f32 t0, r5, t1, #0.neg
+    +FADD.f32 t1, r14, 0xbf000000 /* -0.500000 */
+    *FMA.f32 r49:t0, t0, r10, #0.neg
+    +FADD.f32 r14:t1, t1, r48
+    *FMA.f32 t0, r7, 0x3f000000 /* 0.500000 */.neg, r5
+    +FADD.f32 r50:t1, t0, 0x3f000000 /* 0.500000 */
+    *FMA.f32 t0, r7, 0x3f000000 /* 0.500000 */.neg, t0.abs
+    +FADD.f32 r10:t1, r10, 0xbf000000 /* -0.500000 */
+    *FROUND.f32.rtn r50:t0, r50
+    +FADD.f32 r5:t1, t0, r9
+    *FADD.f32.clamp_0_inf r7:t0, r6, #0.neg
+    +FADD.f32 r53:t1, r49, t0.neg
+    *NOP t0
+    +FADD.f32 r48:t1, r50, 0xbf000000 /* -0.500000 */
+}
+
+clause_351:
 ds(0) nbb ncph next_load dwb(0) 
 {
-    *FADD.f32 r8:t0, r0, r9.neg
-    +FRCP.f32 t1, r11
-    *FMA.f32 t0, t0, t1, #0.neg
-    +FADD.f32 t1, r50, r48.neg
-    *FMA.f32 r9:t0, t0, t1, r48
-    +NOP t1
-    *FMA.f32 t0, r12, 0x3f000000 /* 0.500000 */.neg, r6.abs
-    +FADD.f32 r6:t1, t, r5
-    *FMA.f32 t0, r11, 0x3f000000 /* 0.500000 */.neg, r8
-    +FADD.f32.clamp_0_inf r10:t1, t1, 0x00000000 /* 0.000000 */.neg
-    *FMA.f32 t0, r11, 0x3f000000 /* 0.500000 */.neg, t0.abs
-    +FADD.f32 r8:t1, t, r5
-    *FMA.f32 r10:t0, r10, r10, #0.neg
-    +FADD.f32.clamp_0_inf r11:t1, t1, #0.x.neg
+    *FADD.f32.clamp_0_inf r8:t0, r5, #0.neg
+    +FMAX.f32 t1, r14, 0x3f000000 /* 0.500000 */
+    *FMA.f32.clamp_0_1 t0, r53, r52, 0x3f000000 /* 0.500000 */
+    +FMIN.f32 r11:t1, t1, r11
+    *FADD.f32 t0, r48, t0
+    +FMAX.f32 t1, t, 0x3f000000 /* 0.500000 */
+    *FCMP.f32.lt.m1 r48:t0, r12, 0x3fc00000 /* 1.500000 */
+    +FMIN.f32 r10:t1, t1, r10
+    *FROUND.f32.rtn t0, r13
+    +FADD.f32 t1, t, 0x3f000000 /* 0.500000 */
+    *FCMP.f32.lt.m1 r12:t0, r12, 0x3f000000 /* 0.500000 */
+    +MUX.i32 t1, r11, t1, r48
+    *FROUND.f32.rtn r14:t0, r49
+    +MUX.i32 r11:t1, t1, r13, t0
     *NOP t0
-    +FMAX.f32 r6:t1, r8, r6
+    +FMAX.f32 r5:t1, r5, r6
 }
 
-clause_353:
+clause_357:
+ds(0) nbb load ncph next_load dwb(0) 
+{
+    *FMA.f32 t0, r7, r7, #0.neg
+    +FMIN.f32 r5:t1, r5, #0.x
+    *FMA.f32 t0, r8, r8, t0
+    +FADD.f32 t1, r14, 0x3f000000 /* 0.500000 */
+    *CSEL.i32.eq t0, r48, #0, r10, t1
+    +FRSQ.f32 t1, t0
+    *CSEL.i32.eq r10:t0, r12, #0, t0, r49
+    +FRCP.f32 r6:t1, t1
+    *NOP t0
+    +IADD.s32 r12:t1, r2, 0x00000080 /* 0.000000 */
+    *FADD.f32 r5:t0, r6, r5
+    +ICMP.u32.gt t1, r2, t1
+    *NOP t0
+    +IADD.s32 t1, t1, r3
+    *FMA.f32 r11:t0, r11, r15, #0.neg
+    +LOAD.i128 t1, r12, t1, @r12
+}
+
+clause_363:
 ds(0) nbb r_uncond load ncph dwb(0) 
 {
-    *FMA.f32 t0, r11, r11, r10
-    +FMIN.f32 r6:t1, r6, #0.x
     *NOP t0
-    +FRSQ.f32 t1, t0
+    +FADD.f32 t1, r15, r13.neg
+    *FMA.f32 r11:t0, r11, t1, r13
+    +MOV.i32 t1, r14
+    *FMA.f32 t0, r10, r51, #0.neg
+    +FADD.f32 t1, t1, r12.neg
+    *FMA.f32 r10:t0, t0, t1, r12
+    +IADD.s32 r6:t1, r2, 0x00000098 /* 0.000000 */
     *NOP t0
-    +FRCP.f32 t1, t1
-    *NOP t0
-    +FADD.f32 t1, t1, r6
-    *FADD.f32 r6:t0, t1, r5.neg
-    +IADD.s32 r8:t1, r2, 0x00000098 /* 0.000000 */
-    *FCMP.f32.lt.m1 r5:t0, #0, r5
     +ICMP.u32.gt t1, r2, t1
-    *FADD.f32.clamp_0_1 t0, 0x3f000000 /* 0.500000 */, r6.neg
+    *FADD.f32 t0, r5, r9.neg
     +IADD.s32 t1, t1, r3
-    *CSEL.i32.eq r5:t0, r5, #0, 0x3f800000 /* 1.000000 */, t0
-    +LOAD.i32 t1, r8, t1, @r8
+    *FADD.f32.clamp_0_1 t0, 0x3f000000 /* 0.500000 */, t0.neg
+    +LOAD.i32 t1, r6, t1, @r6
+    *FCMP.f32.lt.m1 t0, #0, r9
+    +MUX.i32 r5:t1, 0x3f800000 /* 1.000000 */, t0, t
 }
 
-clause_360:
+clause_370:
 ds(0) nbb r_uncond ncph 
 {
     *NOP t0
-    +WMASK.subgroup8 r6:t1, 0xffffffff /* -nan */, fill:0
+    +WMASK.subgroup8 r7:t1, 0xffffffff /* -nan */, fill:0
     *NOP t0
     +ISUB.s32 t1, #0.x, t1
-    *LSHIFT_AND.i32 t0, r6, t1, #0
+    *LSHIFT_AND.i32 t0, r7, t1, #0
     +NOP t1
     *CLZ.u32 t0, t0
     +ISUB.s32 t1, 0x0000001f /* 0.000000 */, t
     *NOP t0
     +SWZ.v4i8 t1, t1.b0000
     *NOP t0
-    +CLPER.i32.subgroup8.zero r6:t1, r8, t1
+    +CLPER.i32.subgroup8.zero r7:t1, r6, t1
     *NOP t0
-    +ICMP.i32.m1.eq t1, t1, r8
+    +ICMP.i32.m1.eq t1, t1, r6
     *NOP t0
-    +BRANCHZ.i16.eq t1, t1.h0, clause_370
+    +BRANCHZ.i16.eq t1, t1.h0, clause_380
 }
 
-clause_367:
+clause_377:
 ds(0) nbb r_uncond tex dwb(0) 
 {
     *NOP t0
-    +TEXC.skip t1, r9, r7, 0xf468700d /* -73662446961779887838314572546048.000000 */, @r6
+    +MOV.i32 r6:t1, r7
     *NOP t0
-    +JUMP t1, clause_372
+    +TEXC.skip t1, r10, r11, 0xf468700d /* -73662446961779887838314572546048.000000 */, @r6
+    *NOP t0
+    +JUMP t1, clause_382
 }
 
-clause_370:
+clause_380:
 ds(0) nbb r_uncond dwb(0) 
 {
     *NOP t0
-    +JUMP t1, clause_360
+    +JUMP t1, clause_370
 }
 
-clause_372:
+clause_382:
 ds(0) nbb r_uncond 
 {
     *FMA.f32 r10:t0, r6, r5, #0.neg
@@ -1495,26 +1536,26 @@ ds(0) nbb r_uncond
     *FMA.f32 r7:t0, r8, r5, #0.neg
     +NOP t1
     *FMA.f32 r5:t0, r9, r5, #0.neg
-    +JUMP t1, clause_377
+    +JUMP t1, clause_387
 }
 
-clause_376:
+clause_386:
 ds(0) nbb r_uncond ncph 
 {
     *NOP t0
     +MOV.i32 r10:t1, r8
 }
 
-clause_377:
+clause_387:
 ds(0) nbb r_uncond ncph dwb(0) 
 {
     *NOP t0
     +ICMP.i32.m1.eq t1, r4, 0x00000004 /* 0.000000 */
     *MOV.i32 r8:t0, r10
-    +BRANCHZ.i16.eq t1, t1.h0, clause_534
+    +BRANCHZ.i16.eq t1, t1.h0, clause_544
 }
 
-clause_380:
+clause_390:
 ds(0) nbb load ncph next_load dwb(0) 
 {
     *NOP t0
@@ -1527,7 +1568,7 @@ ds(0) nbb load ncph next_load dwb(0)
     +LOAD.i64 t1, r5, t1, @r5
 }
 
-clause_384:
+clause_394:
 ds(0) nbb r_uncond load ncph 
 {
     *NOP t0
@@ -1544,30 +1585,30 @@ ds(0) nbb r_uncond load ncph
     +MOV.i32 r6:t1, #0.x
 }
 
-clause_389:
+clause_399:
 ds(0) nbb r_uncond ncph 
 {
     *NOP t0
     +ICMP.s32.m1.gt t1, r5, r6
     *NOP t0
-    +BRANCHZ.i16.eq t1, t1.h0, clause_394
+    +BRANCHZ.i16.eq t1, t1.h0, clause_404
 }
 
-clause_392:
+clause_402:
 ds(0) nbb next_load dwb(0) 
 {
     *NOP t0
-    +JUMP t1, clause_396
+    +JUMP t1, clause_406
 }
 
-clause_394:
+clause_404:
 ds(0) nbb r_uncond next_load dwb(0) 
 {
     *NOP t0
-    +JUMP t1, clause_473
+    +JUMP t1, clause_483
 }
 
-clause_396:
+clause_406:
 ds(0) nbb load ncph dwb(0) 
 {
     *LSHIFT_OR.i32 r13:t0, r6, #0, 0x00000001 /* 0.000000 */
@@ -1588,7 +1629,7 @@ ds(0) nbb load ncph dwb(0)
     +LOAD.i128 t1, r48, t1, @r48
 }
 
-clause_403:
+clause_413:
 ds(0) nbb ncph next_load dwb(0) 
 {
     *NOP t0
@@ -1597,7 +1638,7 @@ ds(0) nbb ncph next_load dwb(0)
     +IADD.s32 r13:t1, r13, 0x00000001 /* 0.000000 */
 }
 
-clause_406:
+clause_416:
 ds(0) nbb load ncph dwb(0) 
 {
     *FADD.f32 r48:t0, r49, r1.neg
@@ -1618,7 +1659,7 @@ ds(0) nbb load ncph dwb(0)
     +LOAD.i64 t1, r15, t1, @r51
 }
 
-clause_413:
+clause_423:
 ds(0) nbb ncph 
 {
     *NOP t0
@@ -1633,7 +1674,7 @@ ds(0) nbb ncph
     +FCMP.f32.lt.m1 r52:t1, #0.x, r15
 }
 
-clause_418:
+clause_428:
 ds(0) nbb ncph 
 {
     *CSEL.i32.eq t0, r52, #0, #0, 0x00000008 /* 0.000000 */
@@ -1654,7 +1695,7 @@ ds(0) nbb ncph
     +NOP t1
 }
 
-clause_425:
+clause_435:
 ds(0) nbb ncph 
 {
     *RSHIFT_OR.i32 r51:t0, 0x00002e74 /* 0.000000 */, #0, r51
@@ -1675,7 +1716,7 @@ ds(0) nbb ncph
     +FADD.f32 r55:t1, r14, r49.neg
 }
 
-clause_432:
+clause_442:
 ds(0) nbb ncph 
 {
     *FADD.f32 r53:t0, r53, r13
@@ -1696,7 +1737,7 @@ ds(0) nbb ncph
     +MUX.i32 r49:t1, 0x00000000 /* 0.000000 */, 0x00000004 /* 0.000000 */, t1
 }
 
-clause_439:
+clause_449:
 ds(0) nbb ncph 
 {
     *NOP t0
@@ -1717,7 +1758,7 @@ ds(0) nbb ncph
     +IADD.s32 r49:t1, t, r49
 }
 
-clause_446:
+clause_456:
 ds(0) nbb ncph 
 {
     *FMA.f32.clamp_0_1 r52:t0, r52.abs, 0x40000000 /* 2.000000 */.neg, 0x3f800000 /* 1.000000 */
@@ -1738,7 +1779,7 @@ ds(0) nbb ncph
     +FADD.f32 r56:t1, r55, t1.neg
 }
 
-clause_453:
+clause_463:
 ds(0) nbb ncph 
 {
     *FADD.f32 t0, r55, r14
@@ -1759,7 +1800,7 @@ ds(0) nbb ncph
     +MUX.i32 r54:t1, r54, #0.x, t1
 }
 
-clause_459:
+clause_469:
 ds(0) nbb ncph 
 {
     *NOP t0
@@ -1780,7 +1821,7 @@ ds(0) nbb ncph
     +ICMP.i32.m1.ne r55:t1, r55, #0.x
 }
 
-clause_466:
+clause_476:
 ds(0) nbb r_uncond 
 {
     *CSEL.i32.eq r50:t0, r55, #0, #0, r50
@@ -1798,10 +1839,10 @@ ds(0) nbb r_uncond
     *CSEL.i32.eq t0, t1, #0, r15, #0
     +MUX.i32 r10:t1, t0, r10, t1
     *FADD.f32 r9:t0, r9, t0.neg
-    +JUMP t1, clause_389
+    +JUMP t1, clause_399
 }
 
-clause_473:
+clause_483:
 ds(0) nbb load ncph dwb(0) 
 {
     *NOP t0
@@ -1820,16 +1861,16 @@ ds(0) nbb load ncph dwb(0)
     +LOAD.i32 t1, r6, t1, @r6
 }
 
-clause_479:
+clause_489:
 ds(0) nbb r_uncond ncph next_load dwb(0) 
 {
     *NOP t0
     +ICMP.i32.m1.eq t1, r6, #0.x
     *NOP t0
-    +BRANCHZ.i16.eq t1, t1.h0, clause_489
+    +BRANCHZ.i16.eq t1, t1.h0, clause_499
 }
 
-clause_482:
+clause_492:
 ds(0) nbb load ncph dwb(0) 
 {
     *NOP t0
@@ -1842,7 +1883,7 @@ ds(0) nbb load ncph dwb(0)
     +LOAD.i128 t1, r6, t1, @r12
 }
 
-clause_486:
+clause_496:
 ds(0) nbb r_uncond 
 {
     *NOP t0
@@ -1850,10 +1891,10 @@ ds(0) nbb r_uncond
     *MOV.i32 r7:t0, r13
     +MOV.i32 r8:t1, r14
     *MOV.i32 r10:t0, r15
-    +JUMP t1, clause_529
+    +JUMP t1, clause_539
 }
 
-clause_489:
+clause_499:
 ds(0) nbb load ncph dwb(0) 
 {
     *NOP t0
@@ -1866,7 +1907,7 @@ ds(0) nbb load ncph dwb(0)
     +LOAD.i128 t1, r7, t1, @r12
 }
 
-clause_493:
+clause_503:
 ds(0) nbb ncph 
 {
     *NOP t0
@@ -1875,7 +1916,7 @@ ds(0) nbb ncph
     +FADD.f32 r10:t1, r0, r12.neg
 }
 
-clause_495:
+clause_505:
 ds(0) nbb ncph next_load dwb(0) 
 {
     *FADD.f32 r8:t0, r15, r13.neg
@@ -1896,7 +1937,7 @@ ds(0) nbb ncph next_load dwb(0)
     +FRSQ.f32 r8:t1, t0
 }
 
-clause_501:
+clause_511:
 ds(0) nbb load ncph next_load dwb(0) 
 {
     *NOP t0
@@ -1917,7 +1958,7 @@ ds(0) nbb load ncph next_load dwb(0)
     +LOAD.i128 t1, r7, t1, @r12
 }
 
-clause_508:
+clause_518:
 ds(0) nbb r_uncond load ncph dwb(0) 
 {
     *FADD.f32.clamp_0_1 r6:t0, r6, #0.neg
@@ -1936,7 +1977,7 @@ ds(0) nbb r_uncond load ncph dwb(0)
     +LOAD.i32 t1, r8, t1, @r8
 }
 
-clause_514:
+clause_524:
 ds(0) nbb r_uncond ncph 
 {
     *NOP t0
@@ -1954,10 +1995,10 @@ ds(0) nbb r_uncond ncph
     *NOP t0
     +ICMP.i32.m1.eq t1, t1, r8
     *NOP t0
-    +BRANCHZ.i16.eq t1, t1.h0, clause_524
+    +BRANCHZ.i16.eq t1, t1.h0, clause_534
 }
 
-clause_521:
+clause_531:
 ds(0) nbb r_uncond tex dwb(0) 
 {
     *NOP t0
@@ -1965,17 +2006,17 @@ ds(0) nbb r_uncond tex dwb(0)
     *NOP t0
     +TEXC.skip t1, r7, r6, 0xf468700d /* -73662446961779887838314572546048.000000 */, @r12
     *NOP t0
-    +JUMP t1, clause_526
+    +JUMP t1, clause_536
 }
 
-clause_524:
+clause_534:
 ds(0) nbb r_uncond dwb(0) 
 {
     *NOP t0
-    +JUMP t1, clause_514
+    +JUMP t1, clause_524
 }
 
-clause_526:
+clause_536:
 ds(0) nbb r_uncond ncph 
 {
     *NOP t0
@@ -1986,7 +2027,7 @@ ds(0) nbb r_uncond ncph
     +MOV.i32 r10:t1, r15
 }
 
-clause_529:
+clause_539:
 ds(0) nbb r_uncond 
 {
     *NOP t0
@@ -2000,26 +2041,26 @@ ds(0) nbb r_uncond
     *FMA.f32 r7:t0, r8, r5, #0.neg
     +NOP t1
     *FMA.f32 r5:t0, r10, r5, #0.neg
-    +JUMP t1, clause_535
+    +JUMP t1, clause_545
 }
 
-clause_534:
+clause_544:
 ds(0) nbb r_uncond ncph 
 {
     *NOP t0
     +MOV.i32 r9:t1, r8
 }
 
-clause_535:
+clause_545:
 ds(0) nbb r_uncond ncph dwb(0) 
 {
     *MOV.i32 r8:t0, r9
     +ICMP.i32.m1.eq t1, r4, 0x00000005 /* 0.000000 */
     *NOP t0
-    +BRANCHZ.i16.eq t1, t1.h0, clause_566
+    +BRANCHZ.i16.eq t1, t1.h0, clause_576
 }
 
-clause_538:
+clause_548:
 ds(0) nbb load ncph next_load dwb(0) 
 {
     *NOP t0
@@ -2032,7 +2073,7 @@ ds(0) nbb load ncph next_load dwb(0)
     +LOAD.i128 t1, r5, t1, @r5
 }
 
-clause_542:
+clause_552:
 ds(0) nbb load ncph dwb(0) 
 {
     *NOP t0
@@ -2049,7 +2090,7 @@ ds(0) nbb load ncph dwb(0)
     +LOAD.i64 t1, r7, t1, @r7
 }
 
-clause_547:
+clause_557:
 ds(0) nbb ncph 
 {
     *NOP t0
@@ -2058,7 +2099,7 @@ ds(0) nbb ncph
     +FADD.f32 r5:t1, r5, r7
 }
 
-clause_549:
+clause_559:
 ds(0) nbb ncph next_load dwb(0) 
 {
     *FADD.f32.clamp_0_inf t0, r6, #0.neg
@@ -2079,7 +2120,7 @@ ds(0) nbb ncph next_load dwb(0)
     +FRCP.f32 r6:t1, t1
 }
 
-clause_555:
+clause_565:
 ds(0) nbb load ncph dwb(0) 
 {
     *FMA.f32.clamp_0_1 r6:t0, r5, r6.neg, 0x3f000000 /* 0.500000 */
@@ -2100,7 +2141,7 @@ ds(0) nbb load ncph dwb(0)
     +LOAD.i128 t1, r6, t1, @r6
 }
 
-clause_562:
+clause_572:
 ds(0) nbb r_uncond 
 {
     *FMA.f32 r9:t0, r9, r5, #0.neg
@@ -2110,10 +2151,10 @@ ds(0) nbb r_uncond
     *FMA.f32 r10:t0, r7, r5, #0.neg
     +NOP t1
     *FMA.f32 r11:t0, r6, r5, #0.neg
-    +JUMP t1, clause_569
+    +JUMP t1, clause_579
 }
 
-clause_566:
+clause_576:
 ds(0) nbb r_uncond ncph 
 {
     *NOP t0
@@ -2124,7 +2165,7 @@ ds(0) nbb r_uncond ncph
     +MOV.i32 r8:t1, r7
 }
 
-clause_569:
+clause_579:
 ds(0) nbb r_uncond ncph dwb(0) 
 {
     *MOV.i32 r5:t0, r11
@@ -2132,10 +2173,10 @@ ds(0) nbb r_uncond ncph dwb(0)
     *MOV.i32 r7:t0, r8
     +ICMP.i32.m1.eq t1, r4, 0x00000006 /* 0.000000 */
     *MOV.i32 r8:t0, r9
-    +BRANCHZ.i16.eq t1, t1.h0, clause_606
+    +BRANCHZ.i16.eq t1, t1.h0, clause_616
 }
 
-clause_572:
+clause_582:
 ds(0) nbb load ncph next_load dwb(0) 
 {
     *NOP t0
@@ -2148,7 +2189,7 @@ ds(0) nbb load ncph next_load dwb(0)
     +LOAD.i128 t1, r4, t1, @r4
 }
 
-clause_576:
+clause_586:
 ds(0) nbb load ncph next_load dwb(0) 
 {
     *FADD.f32 t0, r1, r5.neg
@@ -2163,7 +2204,7 @@ ds(0) nbb load ncph next_load dwb(0)
     +LOAD.i128 t1, r5, t1, @r7
 }
 
-clause_580:
+clause_590:
 ds(0) nbb r_uncond load ncph dwb(0) 
 {
     *NOP t0
@@ -2184,7 +2225,7 @@ ds(0) nbb r_uncond load ncph dwb(0)
     +LOAD.i32 t1, r4, t1, @r4
 }
 
-clause_586:
+clause_596:
 ds(0) nbb r_uncond ncph 
 {
     *NOP t0
@@ -2202,10 +2243,10 @@ ds(0) nbb r_uncond ncph
     *NOP t0
     +ICMP.i32.m1.eq t1, t1, r4
     *NOP t0
-    +BRANCHZ.i16.eq t1, t1.h0, clause_596
+    +BRANCHZ.i16.eq t1, t1.h0, clause_606
 }
 
-clause_593:
+clause_603:
 ds(0) nbb r_uncond tex td next_load dwb(0) 
 {
     *NOP t0
@@ -2213,17 +2254,17 @@ ds(0) nbb r_uncond tex td next_load dwb(0)
     *NOP t0
     +TEXC.skip t1, r0, r1, 0xf468700d /* -73662446961779887838314572546048.000000 */, @r4
     *NOP t0
-    +JUMP t1, clause_598
+    +JUMP t1, clause_608
 }
 
-clause_596:
+clause_606:
 ds(0) nbb r_uncond dwb(0) 
 {
     *NOP t0
-    +JUMP t1, clause_586
+    +JUMP t1, clause_596
 }
 
-clause_598:
+clause_608:
 ds(0) nbb load td ncph dwb(0) 
 {
     *NOP t0
@@ -2236,7 +2277,7 @@ ds(0) nbb load td ncph dwb(0)
     +LOAD.i32 t1, r0, t1, @r0
 }
 
-clause_602:
+clause_612:
 ds(0) nbb r_uncond td next_atest dwb(6) 
 {
     *FMA.f32 r1:t0, r4, r0, #0.neg
@@ -2246,10 +2287,10 @@ ds(0) nbb r_uncond td next_atest dwb(6)
     *FMA.f32 r3:t0, r6, r0, #0.neg
     +NOP t1
     *FMA.f32 r4:t0, r7, r0, #0.neg
-    +JUMP t1, clause_609
+    +JUMP t1, clause_619
 }
 
-clause_606:
+clause_616:
 ds(0) nbb r_uncond td ncph next_atest dwb(6) 
 {
     *NOP t0
@@ -2260,14 +2301,14 @@ ds(0) nbb r_uncond td ncph next_atest dwb(6)
     +MOV.i32 r4:t1, r8
 }
 
-clause_609:
+clause_619:
 ds(0) nbb atest td ncph next_blend dwb(0, 6, 7) 
 {
     *NOP t0
     +ATEST r60:t1, r60, r4, @r60
 }
 
-clause_610:
+clause_620:
 ds(0) eos blend td 
 {
     *MOV.i32 r0:t0, r1

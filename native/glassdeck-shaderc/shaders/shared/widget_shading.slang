@@ -206,13 +206,28 @@ float4 shadeGraph<S : IShape>(S shape, float2 p)
     return over(line, shape.second * inside);
 }
 
+// Where in the bitmap's part to sample, in texels, for b.w's filter: 0 linear, 1 nearest, 2 pixel
+// (nearest, with the edges between texels blended over one screen pixel). `texels` is the part's size.
+float2 filtered(float2 q, float2 texels, float2 pixelsPerTexel, float mode)
+{
+    if (mode < 0.5)
+        return q;
+    float2 inside = floor(q);
+    if (mode < 1.5)
+        return inside + 0.5;
+    float2 edge = floor(q + 0.5);
+    float2 blended = edge - 0.5 + clamp((q - edge) * pixelsPerTexel + 0.5, 0.0, 1.0);
+    return clamp(blended, 0.5, texels - 0.5);
+}
+
 float4 shadeBitmap<S : IShape>(S shape, float2 p)
 {
     float4 a = shape.a;
-    float radius = shape.b.x;
+    float4 b = shape.b;
     float4 at = shape.colour_at;
-    float mask = radius > 0.0 ? coverage(roundBox(p - a.xy - a.zw * 0.5, a.zw * 0.5, radius)) : 1.0;
-    return shape.sampleImage(lerp(at.xy, at.zw, (p - a.xy) / a.zw)) * mask;
+    float mask = b.x > 0.0 ? coverage(roundBox(p - a.xy - a.zw * 0.5, a.zw * 0.5, b.x)) : 1.0;
+    float2 q = filtered((p - a.xy) / a.zw * b.yz, b.yz, a.zw / b.yz, b.w);
+    return shape.sampleImage(lerp(at.xy, at.zw, q / b.yz)) * mask;
 }
 
 // Rays from the pixel toward +x and +y count signed crossings (nonzero winding), each softened by how

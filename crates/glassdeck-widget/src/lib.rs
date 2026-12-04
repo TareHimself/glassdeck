@@ -21,7 +21,7 @@ use anyhow::{Context, Result, anyhow};
 use fontdue::{Font, FontSettings};
 use glassdeck_package::Board;
 
-pub use draw::{Align, Area, Bitmap, BitmapPart, Pixels, Color, Command, Effect, Paint, RAMP_SAMPLES, Shadow, Shape, Spread, VectorPath, rasterised_and_scene};
+pub use draw::{Align, Area, Bitmap, BitmapPart, Filter, Pixels, Color, Command, Effect, Paint, RAMP_SAMPLES, Shadow, Shape, Spread, VectorPath, rasterised_and_scene};
 pub use effect::{EffectScript, PressDrawn, PressView};
 pub use instance::{Drawing, Drawn, Instance};
 pub use live::LiveCache;

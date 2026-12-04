@@ -21,7 +21,7 @@ use crate::svg::Svg;
 use crate::text::{self, Fit, Scrolls};
 
 mod scene;
-pub use scene::{Bitmap, BitmapPart, Pixels, SceneCache, Shape, scene};
+pub use scene::{Bitmap, BitmapPart, Filter, Pixels, SceneCache, Shape, scene};
 
 /// Text keeps the key labels' shadow, so it reads over any wallpaper or effect.
 const SHADOW_OFFSET: f32 = 2.0;
@@ -319,9 +319,9 @@ pub enum Command {
     /// `fill` paints the area under the line.
     Graph { values: Vec<f32>, area: Area, color: Color, fill: Option<Color>, min: Option<f32>, max: Option<f32> },
     /// `radius` rounds the image's corners.
-    Image { resource: ResourceRef, area: Area, radius: f32 },
+    Image { resource: ResourceRef, area: Area, radius: f32, filter: Filter },
     /// Cell `index` of `sheet`, counting from 0, stretched over `area` like an image.
-    Sprite { sheet: Sheet, index: u32, area: Area, radius: f32 },
+    Sprite { sheet: Sheet, index: u32, area: Area, radius: f32, filter: Filter },
     /// Degrees, clockwise from 12 o'clock.
     Arc { cx: f32, cy: f32, r: f32, from: f32, to: f32, width: f32, color: Color },
     /// Filled with the nonzero rule; the stroke has round joins and caps, `width` in pixels.
@@ -339,8 +339,8 @@ impl Command {
             Self::Rect { area, fill, stroke, radius, shadow } => Self::Rect { area: moved(area), fill, stroke, radius, shadow },
             Self::Bar { fraction, area, color } => Self::Bar { fraction, area: moved(area), color },
             Self::Graph { values, area, color, fill, min, max } => Self::Graph { values, area: moved(area), color, fill, min, max },
-            Self::Image { resource, area, radius } => Self::Image { resource, area: moved(area), radius },
-            Self::Sprite { sheet, index, area, radius } => Self::Sprite { sheet, index, area: moved(area), radius },
+            Self::Image { resource, area, radius, filter } => Self::Image { resource, area: moved(area), radius, filter },
+            Self::Sprite { sheet, index, area, radius, filter } => Self::Sprite { sheet, index, area: moved(area), radius, filter },
             Self::Arc { cx, cy, r, from, to, width, color } => Self::Arc { cx: cx + dx, cy: cy + dy, r, from, to, width, color },
             Self::Path { path, area, fill, stroke } => Self::Path { path, area: moved(area), fill, stroke },
             Self::Group { area, effect, commands } => Self::Group { area: moved(area), effect, commands: commands.into_iter().map(|c| c.translated((dx, dy))).collect() },
@@ -437,6 +437,14 @@ fn sheet_pixels<'a>(images: &'a mut ResourceCache, sheet: &Sheet, read_resource:
         }
         Some(Image::Vector(_)) => bail!("{} isn't a PNG", sheet.resource),
         Some(Image::Astc { .. }) => bail!("{} is ASTC, which only the GPU draws", sheet.resource),
+    }
+}
+
+/// tiny-skia has no `Pixel`, so the CPU draws it as `Nearest`.
+fn cpu_quality(filter: Filter) -> tiny_skia::FilterQuality {
+    match filter {
+        Filter::Linear => tiny_skia::FilterQuality::Bilinear,
+        Filter::Nearest | Filter::Pixel => tiny_skia::FilterQuality::Nearest,
     }
 }
 
@@ -611,12 +619,12 @@ pub fn render(
                     pixmap.stroke_path(&path, &color.paint(), &stroke, Transform::identity(), None);
                 }
             }
-            Command::Image { resource, area, radius } => {
+            Command::Image { resource, area, radius, filter } => {
                 let corners = rounded_corners(&pixmap, *area, *radius);
                 match images.get(resource, read_resource)? {
                     Some(Image::Raster(image)) => {
                         let scale = Transform::from_row(area.w / image.width() as f32, 0.0, 0.0, area.h / image.height() as f32, area.x, area.y);
-                        let paint = PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..PixmapPaint::default() };
+                        let paint = PixmapPaint { quality: cpu_quality(*filter), ..PixmapPaint::default() };
                         pixmap.draw_pixmap(0, 0, image.as_ref(), &paint, scale, corners.as_ref());
                     }
                     Some(Image::Astc { .. }) => bail!("{resource} is ASTC, which only the GPU draws"),
@@ -635,11 +643,11 @@ pub fn render(
                     None => {}
                 }
             }
-            Command::Sprite { sheet, index, area, radius } => {
+            Command::Sprite { sheet, index, area, radius, filter } => {
                 if let Some(cell) = sheet_cell(images, sheet, *index, read_resource)? {
                     let corners = rounded_corners(&pixmap, *area, *radius);
                     let scale = Transform::from_row(area.w / cell.width() as f32, 0.0, 0.0, area.h / cell.height() as f32, area.x, area.y);
-                    let paint = PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..PixmapPaint::default() };
+                    let paint = PixmapPaint { quality: cpu_quality(*filter), ..PixmapPaint::default() };
                     pixmap.draw_pixmap(0, 0, cell.as_ref(), &paint, scale, corners.as_ref());
                 }
             }
@@ -930,7 +938,7 @@ mod tests {
     fn a_missing_resource_fails_loudly() {
         let name = glassdeck_package::ResourceName::parse("missing.png").unwrap();
         let missing = ResourceRef::Packaged(glassdeck_package::Resource { kind: glassdeck_package::ResourceKind::Keyboard, name });
-        let commands = [Command::Image { resource: missing, area: Area { x: 0.0, y: 0.0, w: 4.0, h: 4.0 }, radius: 0.0 }];
+        let commands = [Command::Image { resource: missing, area: Area { x: 0.0, y: 0.0, w: 4.0, h: 4.0 }, radius: 0.0, filter: Filter::Linear }];
         let no_assets = |resource: &ResourceRef| -> Result<Option<Vec<u8>>> { bail!("no {resource}") };
         assert!(render(&commands, (8, 8), &test_font(), &mut ResourceCache::new(), &no_assets, &mut Scrolls::default(), Instant::now()).is_err());
     }
@@ -938,7 +946,7 @@ mod tests {
     #[test]
     fn a_live_resource_not_sent_yet_draws_nothing() {
         let cover = ResourceRef::Live(glassdeck_luau::LiveName::parse("cover").unwrap());
-        let commands = [Command::Image { resource: cover, area: Area { x: 0.0, y: 0.0, w: 4.0, h: 4.0 }, radius: 0.0 }];
+        let commands = [Command::Image { resource: cover, area: Area { x: 0.0, y: 0.0, w: 4.0, h: 4.0 }, radius: 0.0, filter: Filter::Linear }];
         let not_yet = |_: &ResourceRef| -> Result<Option<Vec<u8>>> { Ok(None) };
         let tile = render(&commands, (8, 8), &test_font(), &mut ResourceCache::new(), &not_yet, &mut Scrolls::default(), Instant::now()).unwrap();
         assert!(tile.pixels().iter().all(|p| p.alpha() == 0));
