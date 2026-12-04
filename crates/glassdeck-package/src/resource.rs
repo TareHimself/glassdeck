@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use anyhow::{Result, bail, ensure};
 
 use crate::ASSETS_FOLDER;
+use crate::sprite::SpriteFile;
 
 /// Which side a resource ships to; the kind picks its folder under `assets/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -94,6 +95,17 @@ pub fn resource_key(segment: &str, is_file: bool) -> String {
     key
 }
 
+/// The key path a file is under in `script.resources`, such as `icons.partly_cloudy`. A sprite's parts
+/// are under their sprite's.
+pub fn path_key(name: &str) -> String {
+    let (shown, is_sprite) = match SpriteFile::of(name) {
+        Some(SpriteFile::Sheet { stem } | SpriteFile::Part { stem, .. }) => (stem, true),
+        None => (name, false),
+    };
+    let segments: Vec<&str> = shown.split('/').collect();
+    segments.iter().enumerate().map(|(i, s)| resource_key(s, i + 1 == segments.len() && !is_sprite)).collect::<Vec<_>>().join(".")
+}
+
 /// One half's resources as `script.resources` holds them: folders are tables and files are handles.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResourceTree {
@@ -112,12 +124,20 @@ impl ResourceTree {
         let mut tree = Self::default();
         let mut claimed: BTreeMap<String, String> = BTreeMap::new();
         for name in names {
-            let segments: Vec<&str> = name.as_str().split('/').collect();
+            let sprite = SpriteFile::of(name.as_str());
+            if let Some(SpriteFile::Part { .. }) = sprite {
+                continue;
+            }
+            let shown = match sprite {
+                Some(SpriteFile::Sheet { stem }) => stem,
+                _ => name.as_str(),
+            };
+            let segments: Vec<&str> = shown.split('/').collect();
             let mut folder = &mut tree;
             let mut key_path = String::new();
             for (i, segment) in segments.iter().enumerate() {
                 let is_file = i + 1 == segments.len();
-                let key = resource_key(segment, is_file);
+                let key = resource_key(segment, is_file && sprite.is_none());
                 key_path = if key_path.is_empty() { key.clone() } else { format!("{key_path}.{key}") };
                 let path = segments[..=i].join("/");
                 let owner = claimed.entry(key_path.clone()).or_insert_with(|| path.clone());
@@ -138,15 +158,16 @@ impl ResourceTree {
         self.entries.iter().map(|(key, entry)| (key.as_str(), entry))
     }
 
-    /// `export type <name> = { ... }`, for the generated `resources.d.luau`.
-    pub fn definition(&self, name: &str) -> String {
+    /// `export type <name> = { ... }`, for the generated `resources.d.luau`. `note` adds to a file's
+    /// comment, such as a sprite's frames and length.
+    pub fn definition(&self, name: &str, note: &dyn Fn(&ResourceName) -> Option<String>) -> String {
         let mut text = format!("export type {name} = ");
-        self.write_type(&mut text, 0);
+        self.write_type(&mut text, 0, note);
         text.push('\n');
         text
     }
 
-    fn write_type(&self, text: &mut String, depth: usize) {
+    fn write_type(&self, text: &mut String, depth: usize, note: &dyn Fn(&ResourceName) -> Option<String>) {
         if self.entries.is_empty() {
             text.push_str("{}");
             return;
@@ -157,9 +178,15 @@ impl ResourceTree {
             text.push_str(key);
             text.push_str(": ");
             match entry {
-                TreeEntry::File(name) => text.push_str(&format!("Resource, -- {}", name.as_str())),
+                TreeEntry::File(name) => {
+                    let kind = if matches!(SpriteFile::of(name.as_str()), Some(SpriteFile::Sheet { .. })) { "SpriteResource" } else { "Resource" };
+                    text.push_str(&format!("{kind}, -- {}", name.as_str()));
+                    if let Some(note) = note(name) {
+                        text.push_str(&format!(": {note}"));
+                    }
+                }
                 TreeEntry::Folder(inner) => {
-                    inner.write_type(text, depth + 1);
+                    inner.write_type(text, depth + 1, note);
                     text.push(',');
                 }
             }
@@ -171,12 +198,9 @@ impl ResourceTree {
 }
 
 /// The types of a widget's files: each half's tree as `KeyboardResources` and `HostResources`.
-pub fn resource_definitions(keyboard: &ResourceTree, host: &ResourceTree) -> String {
-    format!(
-        "{}{}",
-        keyboard.definition("KeyboardResources"),
-        host.definition("HostResources")
-    )
+pub fn resource_definitions(keyboard: &ResourceTree, host: &ResourceTree, note: &dyn Fn(&Resource) -> Option<String>) -> String {
+    let in_half = |kind: ResourceKind| move |name: &ResourceName| note(&Resource { kind, name: name.clone() });
+    format!("{}{}", keyboard.definition("KeyboardResources", &in_half(ResourceKind::Keyboard)), host.definition("HostResources", &in_half(ResourceKind::Host)))
 }
 
 #[cfg(test)]
@@ -212,10 +236,26 @@ mod tests {
     fn folders_nest_and_files_keep_their_paths() {
         let tree = ResourceTree::of(&names(&["icons/night/rain.svg", "icons/clear.svg", "codes.json"])).unwrap();
         assert_eq!(
-            tree.definition("T"),
+            tree.definition("T", &|_| None),
             "export type T = {\n    codes: Resource, -- codes.json\n    icons: {\n        clear: Resource, -- icons/clear.svg\n        night: {\n            rain: Resource, -- icons/night/rain.svg\n        },\n    },\n}\n"
         );
-        assert_eq!(ResourceTree::of(&[]).unwrap().definition("T"), "export type T = {}\n");
+        assert_eq!(ResourceTree::of(&[]).unwrap().definition("T", &|_| None), "export type T = {}\n");
+    }
+
+    #[test]
+    fn a_sprite_is_one_key_and_its_parts_have_none() {
+        let tree = ResourceTree::of(&names(&["pets/run.sprite.json", "pets/run.sprite.1.png", "pets/run.sprite.2.png"])).unwrap();
+        let note = |name: &ResourceName| (name.as_str() == "pets/run.sprite.json").then(|| "18 frames".to_owned());
+        assert_eq!(tree.definition("T", &note), "export type T = {\n    pets: {\n        run: SpriteResource, -- pets/run.sprite.json: 18 frames\n    },\n}\n");
+        let error = ResourceTree::of(&names(&["run.png", "run.sprite.json"])).unwrap_err().to_string();
+        assert!(error.contains("rename one"), "{error}");
+    }
+
+    #[test]
+    fn a_path_has_the_key_its_tree_gives() {
+        assert_eq!(path_key("icons/partly-cloudy.svg"), "icons.partly_cloudy");
+        assert_eq!(path_key("pets/run.sprite.json"), "pets.run");
+        assert_eq!(path_key("pets/run.sprite.2.png"), "pets.run");
     }
 
     #[test]

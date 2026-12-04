@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use glassdeck_luau::{ResourceRef, resource_of};
@@ -15,7 +16,7 @@ use taffy::prelude::{AvailableSpace, Size};
 use crate::draw::{Align, Area, Color, Command, Effect, MAX_TEXT_PX, Measure, Paint, Shadow, VectorPath};
 use crate::layout::{self, Arrange, Inset, Kind, Length, Node, Placement, Rect};
 use crate::path::{LuaPath, MAX_REACH};
-use crate::sprite::{Sheet, Sprite};
+use crate::sprite::{Sheet, which};
 use crate::text::{self, Fit, Overflow};
 
 /// How deep `ui:box`es, and the containers in each, can go. Each level uses more of the stack, which
@@ -51,6 +52,8 @@ struct UiState {
     /// What this draw has recorded so far, out of `MAX_DRAW_COST`
     cost: usize,
     redraw: bool,
+    /// When a playing sprite drawn last time shows its next frame
+    redraw_at: Option<Instant>,
     frames: Vec<Function>,
 }
 
@@ -165,7 +168,7 @@ enum Where {
 
 impl Ui {
     pub fn new(width: u32, height: u32) -> Self {
-        Self(Rc::new(RefCell::new(UiState { width, height, scopes: None, cost: 0, redraw: true, frames: Vec::new() })))
+        Self(Rc::new(RefCell::new(UiState { width, height, scopes: None, cost: 0, redraw: true, redraw_at: None, frames: Vec::new() })))
     }
 
     /// Runs `callback` once at the next screen refresh, then redraws.
@@ -187,6 +190,26 @@ impl Ui {
         std::mem::take(&mut self.0.borrow_mut().redraw)
     }
 
+    /// Redraws `after` from now, or sooner if something else already asked to.
+    fn redraw_after(&self, after: Duration) {
+        let at = Instant::now() + after;
+        let mut state = self.0.borrow_mut();
+        state.redraw_at = Some(state.redraw_at.map_or(at, |earlier| earlier.min(at)));
+    }
+
+    pub fn redraw_at(&self) -> Option<Instant> {
+        self.0.borrow().redraw_at
+    }
+
+    /// Asks for a redraw if a playing sprite's next frame is due by `now`.
+    pub fn redraw_if_due(&self, now: Instant) {
+        let mut state = self.0.borrow_mut();
+        if state.redraw_at.is_some_and(|at| at <= now) {
+            state.redraw_at = None;
+            state.redraw = true;
+        }
+    }
+
     pub fn wants_frame(&self) -> bool {
         !self.0.borrow().frames.is_empty()
     }
@@ -200,6 +223,7 @@ impl Ui {
         let size = (state.width as f32, state.height as f32);
         state.scopes = Some(vec![Scope { size, items: Vec::new(), open: Vec::new() }]);
         state.cost = 0;
+        state.redraw_at = None;
     }
 
     /// Lays out what `on_draw` drew and turns it into drawing, calling each `ui:box`'s callback with
@@ -628,20 +652,27 @@ impl UserData for Ui {
             }
         });
         methods.add_method("sprite", |_, ui, (handle, opts): (AnyUserData, Option<Table>)| {
-            let sprite = handle.borrow::<Sprite>().map_err(|_| mlua::Error::runtime("ui:sprite: expected a sprite from sprite.new"))?;
-            let sheet = sprite.sheet.clone();
-            match ui.place("sprite")? {
-                Where::Top { size } => {
-                    let o = Opts::new("sprite", opts, &["x", "y", "w", "h", "radius", "cell"])?;
-                    let index = sprite.index(f64::from(o.number("cell", 1.0)?)).map_err(|e| o.error(e))?;
-                    ui.record("sprite", Command::Sprite { sheet, index, area: o.area(size)?, radius: o.number("radius", 0.0)? })
+            let sprite = which(&handle)?;
+            let picks = if sprite.is_ok() { "time" } else { "frame" };
+            let top = ui.place("sprite")?;
+            let o = match top {
+                Where::Top { .. } => Opts::new("sprite", opts, &["x", "y", "w", "h", "radius", picks])?,
+                Where::Flow => Opts::new("sprite", opts, &with_placement(&["radius", picks]))?,
+            };
+            let (frames, frame) = match &sprite {
+                Ok(auto) => {
+                    let seconds = o.get::<f64>("time")?.ok_or_else(|| o.error("a sprite from sprite.new needs time = seconds".into()))?;
+                    let (frame, left) = auto.at(seconds).map_err(|e| o.error(e))?;
+                    ui.redraw_after(left);
+                    (&auto.frames, frame)
                 }
-                Where::Flow => {
-                    let o = Opts::new("sprite", opts, &with_placement(&["radius", "cell"]))?;
-                    let index = sprite.index(f64::from(o.number("cell", 1.0)?)).map_err(|e| o.error(e))?;
-                    let leaf = Leaf::Sprite { sheet, index, radius: o.number("radius", 0.0)? };
-                    ui.add_leaf("sprite", o.placement()?, leaf)
-                }
+                Err(manual) => (&manual.frames, manual.index(f64::from(o.number("frame", 1.0)?)).map_err(|e| o.error(e))?),
+            };
+            let (sheet, index) = frames.cell(frame);
+            let radius = o.number("radius", 0.0)?;
+            match top {
+                Where::Top { size } => ui.record("sprite", Command::Sprite { sheet, index, area: o.area(size)?, radius }),
+                Where::Flow => ui.add_leaf("sprite", o.placement()?, Leaf::Sprite { sheet, index, radius }),
             }
         });
         methods.add_method("path", |_, ui, (shape, opts): (Value, Option<Table>)| {

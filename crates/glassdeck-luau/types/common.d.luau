@@ -6,6 +6,11 @@ declare extern type Resource with
     function read(self): string
 end
 
+-- A sprite: script.resources.run for assets/<half>/run.sprite.json and its parts, for sprite.new or sprite.manual.
+declare extern type SpriteResource with
+    function read(self): string
+end
+
 -- The machine this script runs on: the PC in host.luau, the keyboard in keyboard.luau. Sizes are in
 -- bytes (format.bytes writes them for people). What a machine doesn't report is nil or empty.
 declare system: {

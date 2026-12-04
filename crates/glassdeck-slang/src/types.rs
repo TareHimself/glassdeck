@@ -183,7 +183,11 @@ fn widget_resources(folder: &Path) -> (String, Vec<String>) {
         })
     };
     let (keyboard, host) = (tree(ResourceKind::Keyboard), tree(ResourceKind::Host));
-    (resource_definitions(&keyboard, &host), problems)
+    let note = |resource: &glassdeck_package::Resource| match glassdeck_package::SpriteFile::of(resource.name.as_str()) {
+        Some(glassdeck_package::SpriteFile::Sheet { .. }) => glassdeck_package::sprite_note(folder, resource).ok(),
+        _ => None,
+    };
+    (resource_definitions(&keyboard, &host, &note), problems)
 }
 
 #[cfg(test)]
@@ -241,29 +245,40 @@ mod tests {
         let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
         let folder = std::env::temp_dir().join(format!("glassdeck-sprite-types-{}", std::process::id()));
         fs::create_dir_all(folder.join("assets/keyboard")).unwrap();
-        fs::write(folder.join("assets/keyboard/flame.png"), "png").unwrap();
+        fs::write(folder.join("assets/keyboard/flame.sprite.json"), r#"{ "cell": { "w": 8, "h": 8 } }"#).unwrap();
+        fs::write(folder.join("assets/keyboard/flame.sprite.1.png"), "png").unwrap();
+        fs::write(folder.join("assets/keyboard/dot.png"), "png").unwrap();
         let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();
         fs::remove_dir_all(&folder).unwrap();
-        let made = "local flame = sprite.new(script.resources.flame, { cell = { w = 8, h = 8 }, cells = 4 })\n";
+        let made = "local flame = sprite.new(script.resources.flame)
+local walk = sprite.manual(script.resources.flame)
+";
         let problems = |line: &str| {
-            let text = format!("--!strict\n{made}{line}\n");
+            let text = format!("--!strict
+{made}{line}
+");
             luau.check(&types.definitions(Script::Keyboard), LuauFile { name: "keyboard.luau", text: &text }).unwrap()
         };
         let right = [
-            "local count: number = flame.cells",
-            "script.on_draw(function(ui) ui:sprite(flame, { cell = 2, x = 0, y = 0, w = 16, h = 16, radius = 2 }) end)",
-            "script.on_draw(function(ui) ui:row({}, function() ui:sprite(flame) end) end)",
-            "local plain = sprite.new(script.resources.flame, { cell = { w = 8, h = 8 } })",
+            "local count: number, seconds: number = flame.frames, flame.duration",
+            "local n: number, d: number = flame:frame(1.5), walk:delay(2)",
+            "flame:reset() flame:reset(0.5)",
+            "script.on_draw(function(ui) ui:sprite(flame, { time = 1.5, x = 0, y = 0, w = 16, h = 16, radius = 2 }) end)",
+            "script.on_draw(function(ui) ui:sprite(walk, { frame = 2, x = 0, y = 0, w = 16, h = 16 }) end)",
+            "script.on_draw(function(ui) ui:row({}, function() ui:sprite(walk) end) end)",
         ];
         for line in right {
             assert_eq!(problems(line), [""; 0], "{line}");
         }
         let wrong = [
-            "local s = sprite.new(script.resources.flame)",
-            "local s = sprite.new(script.resources.flame, { cell = { w = '8', h = 8 } })",
+            "local s = sprite.new(script.resources.dot)",
+            "local s = sprite.new(script.resources.flame, { cell = { w = 8, h = 8 } })",
             "script.on_draw(function(ui) ui:sprite(script.resources.flame) end)",
-            "script.on_draw(function(ui) ui:sprite(flame, { cell = 'two' }) end)",
-            "local name: string = flame.cells",
+            "script.on_draw(function(ui) ui:sprite(walk, { frame = 'two' }) end)",
+            "script.on_draw(function(ui) ui:sprite(flame, { time = 'now' }) end)",
+            "script.on_draw(function(ui) ui:image(script.resources.flame) end)",
+            "local name: string = flame.frames",
+            "local p = script.resources.flame_sprite_1",
         ];
         for line in wrong {
             assert!(!problems(line).is_empty(), "{line}");
@@ -341,19 +356,19 @@ mod tests {
         let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
         let folder = std::env::temp_dir().join(format!("glassdeck-effect-types-{}", std::process::id()));
         fs::create_dir_all(folder.join("assets/keyboard")).unwrap();
-        fs::write(folder.join("assets/keyboard/sparkle.png"), "png").unwrap();
+        fs::write(folder.join("assets/keyboard/sparkle.sprite.json"), r#"{ "cell": { "w": 96, "h": 96 } }"#).unwrap();
+        fs::write(folder.join("assets/keyboard/sparkle.sprite.1.png"), "png").unwrap();
         let types = ScriptTypes::untyped(PackageType::Effect, &folder).unwrap();
         fs::remove_dir_all(&folder).unwrap();
         let script = r##"--!strict
-local burst = sprite.new(script.resources.sparkle, { cell = { w = 96, h = 96 }, cells = 16 })
+local burst = sprite.new(script.resources.sparkle)
 script.on_draw_press(function(ui: Ui, press: Press)
-    local cell = math.floor(press.age * 30) + 1
-    if cell > burst.cells or (press.released and press.released > 1) then
+    if press.age >= burst.duration or (press.released and press.released > 1) then
         press.done()
         return
     end
     local key = press.key
-    ui:sprite(burst, { cell = cell, x = key.x, y = key.y, w = key.w * 3, h = key.h * 3 })
+    ui:sprite(burst, { time = press.age, x = key.x, y = key.y, w = key.w * 3, h = key.h * 3 })
     local neighbour = script.keys[key.index + 1]
     ui:rect(neighbour.x - press.area.x, neighbour.y - press.area.y, neighbour.w, neighbour.h, { radius = neighbour.radius, fill = "#ffffff40" })
 end)

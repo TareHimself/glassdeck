@@ -1,21 +1,19 @@
-//! `sprite`: a PNG sheet cut into equal cells, made once with `sprite.new` and drawn a cell at a time
-//! with `ui:sprite`. Cells are read left to right, then top to bottom, and counted from 1.
+//! `sprite`: a `.sprite.json` resource's frames. `sprite.new` plays them by their delays at the time the
+//! script gives; `sprite.manual` leaves picking a frame, and asking for redraws, to the script. Frames
+//! count from 1, and times are in seconds.
 
+use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
-use anyhow::Result;
-use glassdeck_luau::{LuaResultExt, ResourceRef, resource_of};
-use glassdeck_package::Resource;
-use mlua::{AnyUserData, Lua, Table, UserData, UserDataFields, Value};
+use anyhow::{Context, Result};
+use glassdeck_luau::{LuaResultExt, PackageResources, ResourceRef, resource_of};
+use glassdeck_package::{Resource, SpriteFile, SpriteLayout, SpriteSheet, png_size, sprite_part};
+use mlua::{AnyUserData, Lua, Table, UserData, UserDataFields, UserDataMethods};
 
 use crate::draw::check_picture_size;
 
-const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
-
-/// Reads a packaged resource's bytes.
-pub type ReadPackaged = Rc<dyn Fn(&Resource) -> Result<Vec<u8>>>;
-
-/// A packaged PNG, `columns` by `rows` cells of `cell` pixels.
+/// One part of a sprite: a packaged PNG of `columns` by `rows` cells of `cell` pixels.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Sheet {
     pub resource: ResourceRef,
@@ -35,158 +33,257 @@ impl Sheet {
     }
 }
 
-/// What `sprite.new` makes: its sheet, of which only the first `cells` cells are drawn.
+/// A sprite's parts, and when each frame ends.
+pub struct Frames {
+    parts: Vec<Sheet>,
+    layout: SpriteLayout,
+    /// In ms from the start of a loop, one for each frame
+    ends: Vec<u64>,
+}
+
+impl Frames {
+    fn new(parts: Vec<Sheet>, layout: SpriteLayout) -> Self {
+        let ends = layout.delays.iter().scan(0, |end, &ms| {
+            *end += u64::from(ms);
+            Some(*end)
+        });
+        Self { ends: ends.collect(), parts, layout }
+    }
+
+    fn count(&self) -> u32 {
+        self.layout.frames()
+    }
+
+    fn duration_ms(&self) -> u64 {
+        *self.ends.last().expect("a sprite has a frame")
+    }
+
+    /// The part frame `index` (from 0) is in, and its cell there.
+    pub fn cell(&self, index: u32) -> (Sheet, u32) {
+        let (part, column, row) = self.layout.place_of(index);
+        let sheet = &self.parts[part];
+        (sheet.clone(), row * sheet.columns + column)
+    }
+
+    /// Frame `n` (from 1), wrapped so a counter that keeps going up loops, as an index from 0.
+    fn index(&self, n: f64) -> Result<u32, String> {
+        if !n.is_finite() {
+            return Err(format!("frame {n} isn't a number it can use"));
+        }
+        let count = self.count();
+        Ok((n.floor() - 1.0).rem_euclid(f64::from(count)) as u32 % count)
+    }
+
+    fn delay_seconds(&self, n: f64) -> Result<f64, String> {
+        Ok(f64::from(self.layout.delays[self.index(n)? as usize]) / 1000.0)
+    }
+
+    /// Where `seconds` falls in a loop, in ms.
+    fn into_loop(&self, seconds: f64) -> Result<f64, String> {
+        if !seconds.is_finite() {
+            return Err(format!("time {seconds} isn't a number it can use"));
+        }
+        Ok((seconds * 1000.0).rem_euclid(self.duration_ms() as f64))
+    }
+
+    /// The frame (from 0) shown at `at` ms into a loop. `hint` is tried first, then the frame after it.
+    fn frame_at(&self, at: f64, hint: usize) -> usize {
+        let start = |frame: usize| if frame == 0 { 0.0 } else { self.ends[frame - 1] as f64 };
+        let holds = |frame: usize| start(frame) <= at && at < self.ends[frame] as f64;
+        let next = (hint + 1) % self.ends.len();
+        if holds(hint) {
+            hint
+        } else if holds(next) {
+            next
+        } else {
+            self.ends.partition_point(|&end| end as f64 <= at).min(self.ends.len() - 1)
+        }
+    }
+}
+
+/// What `sprite.new` makes: it plays by its delays.
 pub struct Sprite {
-    pub sheet: Sheet,
-    cells: u32,
+    pub frames: Rc<Frames>,
+    /// The frame the last lookup found, tried first by the next
+    cursor: Cell<usize>,
 }
 
 impl Sprite {
-    /// The cell to draw, counting from 0, for `cell` counting from 1: floored, and wrapped so a counter
-    /// that keeps going up loops.
-    pub fn index(&self, cell: f64) -> Result<u32, String> {
-        if !cell.is_finite() {
-            return Err(format!("cell {cell} isn't a number it can use"));
-        }
-        Ok((cell.floor() - 1.0).rem_euclid(f64::from(self.cells)) as u32 % self.cells)
+    /// The frame (from 0) shown `seconds` in, and how long until the next one.
+    pub fn at(&self, seconds: f64) -> Result<(u32, Duration), String> {
+        let at = self.frames.into_loop(seconds)?;
+        let frame = self.frames.frame_at(at, self.cursor.get());
+        self.cursor.set(frame);
+        let left = (self.frames.ends[frame] as f64 - at).max(0.0);
+        Ok((frame as u32, Duration::from_secs_f64(left / 1000.0)))
     }
+}
+
+/// What `sprite.manual` makes: the script picks each frame.
+pub struct ManualSprite {
+    pub frames: Rc<Frames>,
+}
+
+impl ManualSprite {
+    pub fn index(&self, frame: f64) -> Result<u32, String> {
+        self.frames.index(frame)
+    }
+}
+
+fn add_common<T: 'static, M: UserDataMethods<T>>(methods: &mut M, frames: fn(&T) -> &Frames) {
+    methods.add_method("delay", move |_, sprite, n: f64| frames(sprite).delay_seconds(n).map_err(mlua::Error::runtime));
+}
+
+fn add_common_fields<T: 'static, F: UserDataFields<T>>(fields: &mut F, frames: fn(&T) -> &Frames) {
+    fields.add_field_method_get("frames", move |_, sprite| Ok(frames(sprite).count()));
+    fields.add_field_method_get("duration", move |_, sprite| Ok(frames(sprite).duration_ms() as f64 / 1000.0));
 }
 
 impl UserData for Sprite {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        fields.add_field_method_get("cells", |_, sprite| Ok(sprite.cells));
+        add_common_fields(fields, |sprite: &Self| &sprite.frames);
+    }
+
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        add_common(methods, |sprite: &Self| &sprite.frames);
+        methods.add_method("frame", |_, sprite, seconds: f64| sprite.at(seconds).map(|(frame, _)| frame + 1).map_err(mlua::Error::runtime));
+        methods.add_method("reset", |_, sprite, seconds: Option<f64>| {
+            let at = sprite.frames.into_loop(seconds.unwrap_or(0.0)).map_err(mlua::Error::runtime)?;
+            let frame = sprite.frames.ends.partition_point(|&end| end as f64 <= at).min(sprite.frames.ends.len() - 1);
+            sprite.cursor.set(frame);
+            Ok(())
+        });
     }
 }
 
-/// The width and height a PNG's header gives, if it's a PNG.
-fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    let header = bytes.strip_prefix(PNG_SIGNATURE)?;
-    let field = |at: usize| Some(u32::from_be_bytes(header.get(at..at + 4)?.try_into().ok()?));
-    (header.get(4..8)? == b"IHDR").then_some(())?;
-    Some((field(8)?, field(12)?))
-}
-
-/// A number from a script that's a whole number of at least 1.
-fn count(value: Value, what: &str) -> mlua::Result<u32> {
-    let number = match value {
-        Value::Integer(n) => n as f64,
-        Value::Number(n) => n,
-        other => return Err(mlua::Error::runtime(format!("sprite.new: {what} should be a number, not {}", other.type_name()))),
-    };
-    if number.fract() != 0.0 || !(1.0..=f64::from(u32::MAX)).contains(&number) {
-        return Err(mlua::Error::runtime(format!("sprite.new: {what} should be a whole number of at least 1, not {number}")));
+impl UserData for ManualSprite {
+    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
+        add_common_fields(fields, |sprite: &Self| &sprite.frames);
     }
-    Ok(number as u32)
+
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        add_common(methods, |sprite: &Self| &sprite.frames);
+    }
 }
 
-/// Refuses keys of `table` that aren't `allowed`, so a misspelt option isn't silently ignored.
-fn only(table: &Table, what: &str, allowed: &[&str]) -> mlua::Result<()> {
-    for pair in table.pairs::<Value, Value>() {
-        let (key, _) = pair?;
-        let named = match &key {
-            Value::String(name) => name.to_str().ok().map(|name| name.to_owned()),
-            _ => None,
-        };
-        if !named.as_deref().is_some_and(|name| allowed.contains(&name)) {
-            let shown = named.unwrap_or_else(|| format!("{key:?}"));
-            return Err(mlua::Error::runtime(format!("sprite.new: {what} has no option {shown}; it takes {}", allowed.join(", "))));
+/// Reads a `.sprite.json` and its parts' headers.
+fn read_frames(resources: &PackageResources, handle: &AnyUserData) -> Result<Frames> {
+    let resource = resource_of(handle).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let ResourceRef::Packaged(packaged) = &resource else { anyhow::bail!("{resource} is a live resource, not a sprite") };
+    let Some(SpriteFile::Sheet { .. }) = SpriteFile::of(packaged.name.as_str()) else { anyhow::bail!("{resource} isn't a .sprite.json") };
+    let sheet = SpriteSheet::parse(&(resources.reader)(packaged)?).with_context(|| resource.to_string())?;
+    let mut parts = Vec::new();
+    for number in 1.. {
+        let part = Resource { kind: packaged.kind, name: sprite_part(&packaged.name, number)? };
+        if !resources.files.contains(&part) {
+            break;
         }
+        let (width, height) = png_size(&(resources.reader)(&part)?).with_context(|| format!("{part} isn't a PNG"))?;
+        check_picture_size(width, height).with_context(|| part.to_string())?;
+        parts.push((part, (width, height)));
     }
-    Ok(())
+    let layout = sheet.layout(&parts.iter().map(|(_, size)| *size).collect::<Vec<_>>()).with_context(|| resource.to_string())?;
+    let sheets = parts
+        .into_iter()
+        .zip(&layout.grids)
+        .map(|((part, _), &(columns, rows))| Sheet { resource: ResourceRef::Packaged(part), cell: layout.cell, columns, rows })
+        .collect();
+    Ok(Frames::new(sheets, layout))
 }
 
-fn new_sprite(read: &ReadPackaged, sheet: &AnyUserData, options: &Table) -> mlua::Result<Sprite> {
-    let fail = |why: String| mlua::Error::runtime(format!("sprite.new: {why}"));
-    let resource = resource_of(sheet)?;
-    let ResourceRef::Packaged(packaged) = &resource else {
-        return Err(fail(format!("{resource} is a live resource, which can't be a sprite sheet")));
-    };
-    if !packaged.name.as_str().to_ascii_lowercase().ends_with(".png") {
-        return Err(fail(format!("{resource} isn't a .png")));
-    }
-    let bytes = read(packaged).map_err(|e| fail(format!("reading {resource}: {e:#}")))?;
-    let (width, height) = png_size(&bytes).ok_or_else(|| fail(format!("{resource} isn't a PNG")))?;
-    check_picture_size(width, height).map_err(|e| fail(format!("{resource}: {e:#}")))?;
-
-    only(options, "its options", &["cell", "cells"])?;
-    let cell: Table = match options.get::<Value>("cell")? {
-        Value::Table(cell) => cell,
-        _ => return Err(fail("give it the cell size, as { cell = { w = 64, h = 64 } }".into())),
-    };
-    only(&cell, "cell", &["w", "h"])?;
-    let (w, h) = (count(cell.get("w")?, "cell.w")?, count(cell.get("h")?, "cell.h")?);
-    if width % w != 0 || height % h != 0 {
-        return Err(fail(format!("{resource} is {width}x{height}, which isn't a whole number of {w}x{h} cells")));
-    }
-    let (columns, rows) = (width / w, height / h);
-    let all = columns * rows;
-    let cells = match options.get::<Value>("cells")? {
-        Value::Nil => all,
-        given => count(given, "cells")?,
-    };
-    if cells > all {
-        return Err(fail(format!("{resource} has room for {all} cells, not {cells}")));
-    }
-    Ok(Sprite { sheet: Sheet { resource, cell: (w, h), columns, rows }, cells })
-}
-
-/// The `sprite` table: `sprite.new(sheet, options)`, reading sheets with `read`.
-pub fn sprite_api(lua: &Lua, read: ReadPackaged) -> Result<Table> {
+/// The `sprite` table: `sprite.new(resource)` and `sprite.manual(resource)`.
+pub fn sprite_api(lua: &Lua, resources: PackageResources) -> Result<Table> {
+    let resources = Rc::new(resources);
     let api = lua.create_table().lua_context("creating sprite")?;
+    let read = Rc::clone(&resources);
     let new = lua
-        .create_function(move |_, (sheet, options): (AnyUserData, Table)| new_sprite(&read, &sheet, &options))
+        .create_function(move |_, handle: AnyUserData| {
+            let frames = read_frames(&read, &handle).map_err(|e| mlua::Error::runtime(format!("sprite.new: {e:#}")))?;
+            Ok(Sprite { frames: Rc::new(frames), cursor: Cell::new(0) })
+        })
         .lua_context("creating sprite.new")?;
+    let manual = lua
+        .create_function(move |_, handle: AnyUserData| {
+            let frames = read_frames(&resources, &handle).map_err(|e| mlua::Error::runtime(format!("sprite.manual: {e:#}")))?;
+            Ok(ManualSprite { frames: Rc::new(frames) })
+        })
+        .lua_context("creating sprite.manual")?;
     api.set("new", new).lua_context("installing sprite.new")?;
+    api.set("manual", manual).lua_context("installing sprite.manual")?;
     Ok(api)
+}
+
+/// The sprite a script handed `ui:sprite`: `Ok` for an auto one, `Err` for a manual one.
+pub fn which(handle: &AnyUserData) -> mlua::Result<Result<mlua::UserDataRef<Sprite>, mlua::UserDataRef<ManualSprite>>> {
+    if let Ok(auto) = handle.borrow::<Sprite>() {
+        return Ok(Ok(auto));
+    }
+    handle.borrow::<ManualSprite>().map(Err).map_err(|_| mlua::Error::runtime("ui:sprite: expected a sprite from sprite.new or sprite.manual"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sheet_png(width: u32, height: u32) -> Vec<u8> {
-        let mut bytes = PNG_SIGNATURE.to_vec();
-        bytes.extend([0, 0, 0, 13]);
-        bytes.extend(b"IHDR");
-        bytes.extend(width.to_be_bytes());
-        bytes.extend(height.to_be_bytes());
-        bytes
-    }
-
-    #[test]
-    fn a_png_header_gives_its_size() {
-        assert_eq!(png_size(&sheet_png(256, 64)), Some((256, 64)));
-        assert_eq!(png_size(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0"), None);
-        assert_eq!(png_size(b"GIF89a"), None);
-        let mut not_first = sheet_png(1, 1);
-        not_first[12..16].copy_from_slice(b"IDAT");
-        assert_eq!(png_size(&not_first), None);
-    }
-
-    fn sprite(cells: u32) -> Sprite {
+    fn frames(delays: &[u32]) -> Frames {
         let resource = ResourceRef::Live(glassdeck_luau::LiveName::parse("sheet").unwrap());
-        Sprite { sheet: Sheet { resource, cell: (8, 8), columns: 4, rows: 2 }, cells }
+        let count = delays.len() as u32;
+        let layout = SpriteLayout { cell: (8, 8), grids: vec![(count, 1)], delays: delays.to_vec() };
+        Frames::new(vec![Sheet { resource, cell: (8, 8), columns: count, rows: 1 }], layout)
     }
 
     #[test]
-    fn cells_count_from_1_and_wrap() {
-        let six = sprite(6);
-        for (cell, index) in [(1.0, 0), (6.0, 5), (7.0, 0), (0.0, 5), (-1.0, 4), (2.9, 1), (13.0, 0), (1e300, 0)] {
-            let got = six.index(cell).unwrap();
-            assert!(got < 6, "{cell} gave {got}");
-            if cell < 1e300 {
-                assert_eq!(got, index, "{cell}");
-            }
+    fn frames_count_from_1_and_wrap() {
+        let six = frames(&[10; 6]);
+        for (n, index) in [(1.0, 0), (6.0, 5), (7.0, 0), (0.0, 5), (-1.0, 4), (2.9, 1), (13.0, 0)] {
+            assert_eq!(six.index(n).unwrap(), index, "{n}");
         }
+        assert!(six.index(1e300).unwrap() < 6);
         for unusable in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert!(six.index(unusable).is_err(), "{unusable}");
         }
     }
 
     #[test]
-    fn a_cell_is_found_left_to_right_then_down() {
-        let sheet = sprite(8).sheet;
-        assert_eq!(sheet.size(), (32, 16));
-        assert_eq!([0, 3, 4, 7].map(|index| sheet.place_of(index)), [(0, 0), (3, 0), (0, 1), (3, 1)]);
+    fn a_time_finds_its_frame_and_how_long_it_has_left() {
+        let sprite = Sprite { frames: Rc::new(frames(&[100, 40, 40, 1000])), cursor: Cell::new(0) };
+        let at = |seconds: f64| sprite.at(seconds).map(|(frame, left)| (frame, (left.as_secs_f64() * 1000.0).round() as u32)).unwrap();
+        assert_eq!(at(0.0), (0, 100));
+        assert_eq!(at(0.1), (1, 40));
+        assert_eq!(at(0.15), (2, 30));
+        assert_eq!(at(0.5), (3, 680));
+        assert_eq!(at(1.18), (0, 100), "loops");
+        assert_eq!(at(-0.03), (3, 30), "before the start is the end of a loop");
+        assert_eq!(at(0.139), (1, 1), "a jump back still finds it");
+        assert!(sprite.at(f64::NAN).is_err());
+    }
+
+    #[test]
+    fn the_cursor_only_speeds_lookups_up() {
+        let frames = frames(&[30, 10, 50, 10, 20]);
+        let ends = frames.ends.clone();
+        for hint in 0..ends.len() {
+            for at in 0..frames.duration_ms() {
+                let at = at as f64;
+                let expected = ends.iter().position(|&end| end as f64 > at).unwrap();
+                assert_eq!(frames.frame_at(at, hint), expected, "{at} ms from {hint}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_is_found_in_its_part() {
+        let resource = |n: &str| ResourceRef::Live(glassdeck_luau::LiveName::parse(n).unwrap());
+        let layout = SpriteLayout { cell: (8, 8), grids: vec![(2, 2), (2, 1)], delays: vec![10; 6] };
+        let parts = vec![
+            Sheet { resource: resource("a"), cell: (8, 8), columns: 2, rows: 2 },
+            Sheet { resource: resource("b"), cell: (8, 8), columns: 2, rows: 1 },
+        ];
+        let frames = Frames::new(parts, layout);
+        let found = [0, 3, 4, 5].map(|i| {
+            let (sheet, cell) = frames.cell(i);
+            (sheet.resource == resource("a"), cell)
+        });
+        assert_eq!(found, [(true, 0), (true, 3), (false, 0), (false, 1)]);
     }
 }

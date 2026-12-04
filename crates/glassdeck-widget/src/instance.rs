@@ -259,6 +259,7 @@ impl Instance {
 
     pub fn tick(&mut self, now: Instant, frame_dt: Option<Duration>) {
         self.with_live(|live| {
+            live.ui.redraw_if_due(now);
             live.vm.run_due_timers(now)?;
             if let Some(dt) = frame_dt {
                 for frame in live.ui.take_frames() {
@@ -272,7 +273,7 @@ impl Instance {
 
     pub fn next_timer(&self) -> Option<Instant> {
         match &self.run {
-            Run::Running(live) => live.vm.next_timer(),
+            Run::Running(live) => [live.vm.next_timer(), live.ui.redraw_at()].into_iter().flatten().min(),
             Run::Failed { .. } => None,
         }
     }
@@ -380,11 +381,7 @@ impl Live {
         vm.seal()?;
         glassdeck_luau::install_shared(vm.lua())?;
         vm.lua().globals().set("path", crate::path::path_api(vm.lua())?).lua_context("installing path")?;
-        let read_sheet: crate::sprite::ReadPackaged = {
-            let package = Rc::clone(package);
-            Rc::new(move |resource| package.resource(resource))
-        };
-        vm.lua().globals().set("sprite", crate::sprite::sprite_api(vm.lua(), read_sheet)?).lua_context("installing sprite")?;
+        vm.lua().globals().set("sprite", crate::sprite::sprite_api(vm.lua(), PackageResources::of(package))?).lua_context("installing sprite")?;
         let saved = saved.map(|bytes| decode(vm.lua(), &bytes)).transpose()?.unwrap_or(Value::Nil);
         let events = Events::new();
         let api = widget_api(&vm, &ui, &events, saved)?;
@@ -698,7 +695,12 @@ mod tests {
 
     fn sprite_instance(name: &str, script: &str) -> (Scratch, Instance) {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>"#;
-        let files: [(&str, &[u8]); 3] = [("keyboard/cells.png", &cell_sheet(4, 2)), ("keyboard/dot.svg", svg.as_bytes()), ("keyboard/fake.png", b"not a png")];
+        let json = br#"{ "cell": { "w": 8, "h": 8 }, "delay": 100, "delays": { "2": 300 } }"#;
+        let files: [(&str, &[u8]); 3] = [
+            ("keyboard/cells.sprite.json", json),
+            ("keyboard/cells.sprite.1.png", &cell_sheet(4, 2)),
+            ("keyboard/dot.svg", svg.as_bytes()),
+        ];
         let (scratch, installed) = module_with(name, script, &files);
         (scratch, Instance::start(0, &widget(), installed, None, None))
     }
@@ -706,12 +708,12 @@ mod tests {
     #[test]
     fn a_sprite_draws_only_its_cell_scaled_up() {
         let script = r#"
-            local cells = sprite.new(script.resources.cells, { cell = { w = 8, h = 8 }, cells = 6 })
-            assert(cells.cells == 6)
+            local cells = sprite.manual(script.resources.cells)
+            assert(cells.frames == 8 and cells.duration == 1.0 and cells:delay(2) == 0.3)
             script.on_draw(function(ui)
-                ui:sprite(cells, { cell = 3, x = 0, y = 0, w = 24, h = 24 })
-                -- 8 wraps around 6 cells to the second
-                ui:sprite(cells, { cell = 8, x = 32, y = 0, w = 24, h = 24 })
+                ui:sprite(cells, { frame = 3, x = 0, y = 0, w = 24, h = 24 })
+                -- 10 wraps around 8 frames to the second
+                ui:sprite(cells, { frame = 10, x = 32, y = 0, w = 24, h = 24 })
             end)
         "#;
         let (_scratch, mut instance) = sprite_instance("sprite-cpu", script);
@@ -730,9 +732,9 @@ mod tests {
     #[test]
     fn a_sprites_cell_is_padded_with_its_own_edge_for_the_gpu() {
         let script = r#"
-            local cells = sprite.new(script.resources.cells, { cell = { w = 8, h = 8 } })
-            assert(cells.cells == 8)
-            script.on_draw(function(ui) ui:sprite(cells, { cell = 7, x = 0, y = 0, w = 24, h = 24 }) end)
+            local cells = sprite.new(script.resources.cells)
+            assert(cells.frames == 8 and cells:frame(0.45) == 3)
+            script.on_draw(function(ui) ui:sprite(cells, { time = 0.85, x = 0, y = 0, w = 24, h = 24 }) end)
         "#;
         let (_scratch, mut instance) = sprite_instance("sprite-gpu", script);
         let drawn = instance.draw(&font(), &LiveCache::default(), Drawing::Gpu).expect("the first draw");
@@ -754,8 +756,8 @@ mod tests {
     #[test]
     fn a_sprite_in_a_row_is_its_cells_size() {
         let script = r#"
-            local cells = sprite.new(script.resources.cells, { cell = { w = 8, h = 8 } })
-            script.on_draw(function(ui) ui:row({ align = "start" }, function() ui:sprite(cells, { cell = 2 }) end) end)
+            local cells = sprite.manual(script.resources.cells)
+            script.on_draw(function(ui) ui:row({ align = "start" }, function() ui:sprite(cells, { frame = 2 }) end) end)
         "#;
         let (_scratch, mut instance) = sprite_instance("sprite-row", script);
         let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
@@ -767,35 +769,52 @@ mod tests {
 
     #[test]
     fn a_sprite_that_cant_be_cut_or_drawn_is_an_error() {
-        let new = |options: &str| format!(r#"sprite.new(script.resources.cells, {options})"#);
         let at_start = [
-            (r#"sprite.new(live.resource("cover"), { cell = { w = 8, h = 8 } })"#.to_owned(), "live resource"),
-            (r#"sprite.new(script.resources.dot, { cell = { w = 8, h = 8 } })"#.to_owned(), "isn't a .png"),
-            (r#"sprite.new(script.resources.fake, { cell = { w = 8, h = 8 } })"#.to_owned(), "isn't a PNG"),
-            (new("{}"), "give it the cell size"),
-            (new("{ cell = { w = 0, h = 8 } }"), "cell.w should be a whole number of at least 1, not 0"),
-            (new("{ cell = { w = 8, h = 2.5 } }"), "cell.h should be a whole number of at least 1, not 2.5"),
-            (new(r#"{ cell = { w = "8", h = 8 } }"#), "cell.w should be a number, not string"),
-            (new("{ cell = { w = 8, h = 8, x = 0 } }"), "cell has no option x"),
-            (new("{ cell = { w = 8, h = 8 }, fps = 24 }"), "its options has no option fps"),
-            (new("{ cell = { w = 5, h = 8 } }"), "is 32x16, which isn't a whole number of 5x8 cells"),
-            (new("{ cell = { w = 8, h = 8 }, cells = 9 }"), "has room for 8 cells, not 9"),
-            (new("{ cell = { w = 8, h = 8 }, cells = 0 }"), "cells should be a whole number of at least 1, not 0"),
+            (r#"sprite.new(live.resource("cover"))"#, "live resource"),
+            ("sprite.new(script.resources.dot)", "isn't a .sprite.json"),
         ];
         let when_drawn = [
-            (r#"ui:sprite(script.resources.cells)"#, "expected a sprite from sprite.new"),
-            ("ui:sprite(cells, { cell = 0/0 })", "isn't a number it can use"),
-            ("ui:sprite(cells, { frame = 2 })", "frame"),
+            ("ui:sprite(script.resources.cells)", "expected a sprite from sprite.new or sprite.manual"),
+            ("ui:sprite(manual, { frame = 0/0 })", "isn't a number it can use"),
+            ("ui:sprite(manual, { time = 2 })", "time"),
+            ("ui:sprite(auto, { frame = 2 })", "frame"),
+            ("ui:sprite(auto, {})", "needs time = seconds"),
+            ("ui:sprite(auto, { time = 1/0 })", "isn't a number it can use"),
         ];
-        let scripts = at_start.iter().map(|(call, error)| (format!("local s = {call}\nscript.on_draw(function(ui) end)"), *error)).chain(when_drawn.iter().map(|(call, error)| {
-            (format!("local cells = {}\nscript.on_draw(function(ui) {call} end)", new("{ cell = { w = 8, h = 8 } }")), *error)
-        }));
+        let made = "local auto = sprite.new(script.resources.cells)
+local manual = sprite.manual(script.resources.cells)";
+        let scripts = at_start
+            .iter()
+            .map(|(call, error)| (format!("local s = {call}
+script.on_draw(function(ui) end)"), *error))
+            .chain(when_drawn.iter().map(|(call, error)| (format!("{made}
+script.on_draw(function(ui) {call} end)"), *error)));
         for (n, (script, error)) in scripts.enumerate() {
             let (_scratch, mut instance) = sprite_instance(&format!("sprite-refused-{n}"), &script);
             instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
             let said = instance.error().unwrap_or("no error");
             assert!(said.contains(error), "{script}\nsaid: {said}");
         }
+    }
+
+    #[test]
+    fn a_playing_sprite_asks_for_a_redraw_when_its_frame_ends() {
+        let script = r#"
+            local cells = sprite.new(script.resources.cells)
+            script.on_draw(function(ui) ui:sprite(cells, { time = 0.15, x = 0, y = 0, w = 8, h = 8 }) end)
+        "#;
+        let (_scratch, mut instance) = sprite_instance("sprite-redraw", script);
+        let before = Instant::now();
+        instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
+        let drawn = Instant::now();
+        assert_eq!(instance.error(), None);
+        let due = instance.next_timer().expect("a redraw when frame 2 ends");
+        let left = Duration::from_millis(250);
+        assert!(before + left <= due && due <= drawn + left, "{:?} after the draw started", due - before);
+        instance.tick(due - Duration::from_millis(1), None);
+        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none(), "not due yet");
+        instance.tick(due, None);
+        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_some(), "due");
     }
 
     #[test]

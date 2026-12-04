@@ -13,6 +13,7 @@ mod murrine;
 pub mod keyboard_build;
 mod manifest;
 mod resource;
+mod sprite;
 mod zip;
 
 use std::collections::HashMap;
@@ -30,13 +31,14 @@ pub use canvas::{
 pub use content::content_hash;
 pub use effect::{EFFECT_ROOT_WORDS, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectShaderFiles, EffectSource};
 pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFrom, SourceCanvas};
-pub use folder::{DeckManifest, folder_resources, is_blank_script, new_manifest, pack_folder, read_script};
+pub use folder::{DeckManifest, folder_resources, sprite_note, is_blank_script, new_manifest, pack_folder, read_script};
 pub use murrine::{MURRINE_CANVAS_CODE, MURRINE_CODE, MURRINE_EFFECT_CODE, MurrineCode, MurrineFunction};
 pub use manifest::{
     Content, EffectArea, EffectDetails, EffectProgram, FrameRate, Kind, Manifest, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
     WidgetSize, check, write_details,
 };
-pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, resource_definitions, resource_key};
+pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, path_key, resource_definitions, resource_key};
+pub use sprite::{DEFAULT_DELAY_MS, MAX_CELL_SIDE, SpriteFile, SpriteLayout, SpriteSheet, png_size, sprite_part};
 pub use zip::{ALIGNMENT, Entry, check_name};
 
 use format::BoardManifest;

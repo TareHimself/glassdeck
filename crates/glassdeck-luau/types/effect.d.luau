@@ -29,7 +29,7 @@ export type Effect = OptionsEvent & {
     on_draw_press: (callback: (ui: Ui, press: Press) -> ()) -> (),
     -- Every key on the board: script.keys[n].x - press.area.x places key n in the drawing area
     keys: { Key },
-    -- assets/keyboard/ as tables: script.resources.sparkle is sparkle.png (see resources.d.luau)
+    -- assets/keyboard/ as tables: script.resources.sparkle is sparkle.sprite.json (see resources.d.luau)
     resources: KeyboardResources,
 }
 

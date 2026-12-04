@@ -90,7 +90,7 @@ A board without scripts doesn't use the API, as its shaders are already compiled
 | Adds something | `0.1.0` to `0.1.1` | `1.2.0` to `1.3.0` |
 | Only fixes a bug | `0.1.0` to `0.1.1` | `1.2.0` to `1.2.1` |
 
-**`API` changes only at a release**, by the table above; packages declare a release. Between releases, a build's API is `API+API_FINGERPRINT` (`0.3.4+46eddc1b`), and a test in glassdeck-slang fails when the Slang module or the Luau API types change, saying the new `API_FINGERPRINT` to record. **It can't tell what a change means, or notice one that isn't in those files**, such as a function that starts working differently, so at a release, choose the version yourself, check the repo's packages, update their `api` if the change could break them, and build the gradient again.
+**`API` changes only at a release**, by the table above; packages declare a release. Between releases, a build's API is `API+API_FINGERPRINT` (`0.3.4+c34bf0a4`), and a test in glassdeck-slang fails when the Slang module or the Luau API types change, saying the new `API_FINGERPRINT` to record. **It can't tell what a change means, or notice one that isn't in those files**, such as a function that starts working differently, so at a release, choose the version yourself, check the repo's packages, update their `api` if the change could break them, and build the gradient again.
 
 Its JSON schema is `schemas/manifest.schema.json`. Nothing in a `.deck` says what file or folder it was made from.
 

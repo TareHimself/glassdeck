@@ -73,8 +73,9 @@ export type Placement = {
 -- At the top level x, y, w and h default to the whole widget or drawing area
 export type ImageOptions = Placement & { radius: number? }
 
--- cell: which cell to draw, counting from 1; it wraps, so a counter that keeps going up loops
-export type SpriteOptions = ImageOptions & { cell: number? }
+-- time: for sprite.new's, seconds into the animation, which loops; ui:sprite redraws when that frame ends.
+-- frame: for sprite.manual's, which frame, counting from 1; it wraps, so a counter that keeps going up loops
+export type SpriteOptions = ImageOptions & { time: number?, frame: number? }
 
 export type BarOptions = Placement & { color: string? }
 
@@ -131,15 +132,29 @@ declare path: {
     svg: (data: string) -> Path,
 }
 
--- A .png cut into equal cells, read left to right, then top to bottom. Drawn a cell at a time with ui:sprite.
+-- An animation from a .sprite.json, played by its frames' delays: ui:sprite(run, { time = t })
 declare extern type Sprite with
-    cells: number
+    frames: number
+    -- seconds for one loop
+    duration: number
+    -- frame n's delay in seconds
+    function delay(self, n: number): number
+    -- the frame shown t seconds in
+    function frame(self, t: number): number
+    -- starts the next lookup at the frame shown t seconds in (default 0), such as when it restarts
+    function reset(self, t: number?): ()
+end
+
+-- A .sprite.json's frames, drawn one at a time as the script picks: ui:sprite(walk, { frame = n })
+declare extern type ManualSprite with
+    frames: number
+    duration: number
+    function delay(self, n: number): number
 end
 
 declare sprite: {
-    -- cell: each cell's size in pixels, which the sheet's size must be a whole number of; cells: how many
-    -- are used, when the last row isn't full
-    new: (sheet: Resource, options: { cell: { w: number, h: number }, cells: number? }) -> Sprite,
+    new: (sprite: SpriteResource) -> Sprite,
+    manual: (sprite: SpriteResource) -> ManualSprite,
 }
 
 -- viewbox: { x, y, w, h }, the coordinates the path is in, fitted to its box; without one, the box's
@@ -163,8 +178,8 @@ declare extern type Ui with
     function graph(self, values: { number }, options: GraphOptions?): ()
     -- an .svg or .png: ui:image(script.resources.icons.dot, ...)
     function image(self, image: Resource, options: ImageOptions?): ()
-    -- one cell of a sprite, placed and sized like an image: ui:sprite(flame, { cell = step })
-    function sprite(self, sprite: Sprite, options: SpriteOptions?): ()
+    -- a sprite's frame, placed and sized like an image: ui:sprite(run, { time = t }) or ui:sprite(walk, { frame = n })
+    function sprite(self, sprite: Sprite | ManualSprite, options: SpriteOptions?): ()
     -- degrees, clockwise from 12 o'clock
     function arc(self, cx: number, cy: number, r: number, from: number, to: number, options: ArcOptions?): ()
     -- a path from the path table, filled with the nonzero rule, stroked, or both

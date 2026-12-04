@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::resource::{Resource, ResourceKind, ResourceName, ResourceTree};
+use crate::sprite::{SpriteFile, SpriteSheet, png_size, sprite_part};
 use crate::{
     ASSETS_FOLDER, ApiVersion, Deck, DeckFormat, EntryReader, Format, MANIFEST, Manifest, PackageId, PackageType, PackageWriter, SourceCanvas, Version, format,
 };
@@ -170,6 +171,54 @@ fn check_resources(folder: &Path) -> Result<()> {
         ResourceTree::of(resources.iter().filter(|(r, _)| r.kind == kind).map(|(r, _)| &r.name))
             .with_context(|| format!("{ASSETS_FOLDER}/{}", kind.folder()))?;
     }
+    check_sprites(&resources)
+}
+
+/// A sprite's frames, size and length, as its type's comment shows them: "18 frames of 64 x 64, 0.72 s".
+pub fn sprite_note(folder: &Path, sprite: &Resource) -> Result<String> {
+    let read = |resource: &Resource| fs::read(folder.join(resource.entry())).with_context(|| format!("reading {resource}"));
+    let sheet = SpriteSheet::parse(&read(sprite)?)?;
+    let mut sizes = Vec::new();
+    for number in 1.. {
+        let part = Resource { kind: sprite.kind, name: sprite_part(&sprite.name, number)? };
+        if !folder.join(part.entry()).is_file() {
+            break;
+        }
+        sizes.push(png_size(&read(&part)?).with_context(|| format!("{part} isn't a PNG"))?);
+    }
+    let layout = sheet.layout(&sizes)?;
+    let (w, h) = layout.cell;
+    let seconds = format!("{:.3}", layout.duration_ms() as f64 / 1000.0);
+    let seconds = seconds.trim_end_matches('0').trim_end_matches('.');
+    Ok(format!("{} frames of {w} x {h}, {seconds} s", layout.frames()))
+}
+
+/// Each sprite's parts are numbered from 1 with no gaps and hold its frames, and every part has its sheet.
+fn check_sprites(resources: &[(Resource, PathBuf)]) -> Result<()> {
+    let has = |resource: &Resource| resources.iter().any(|(r, _)| r == resource);
+    for (resource, path) in resources {
+        match SpriteFile::of(resource.name.as_str()) {
+            Some(SpriteFile::Sheet { .. }) => {
+                let sheet = SpriteSheet::parse(&fs::read(path).with_context(|| format!("reading {}", path.display()))?).with_context(|| resource.to_string())?;
+                let mut sizes = Vec::new();
+                for number in 1.. {
+                    let part = Resource { kind: resource.kind, name: sprite_part(&resource.name, number)? };
+                    let Some((_, part_path)) = resources.iter().find(|(r, _)| *r == part) else { break };
+                    let bytes = fs::read(part_path).with_context(|| format!("reading {}", part_path.display()))?;
+                    sizes.push(png_size(&bytes).with_context(|| format!("{part} isn't a PNG"))?);
+                }
+                ensure!(!sizes.is_empty(), "{resource} has no parts: its first is {}", Resource { kind: resource.kind, name: sprite_part(&resource.name, 1)? });
+                sheet.layout(&sizes).with_context(|| resource.to_string())?;
+            }
+            Some(SpriteFile::Part { stem, number }) => {
+                let sheet = Resource { kind: resource.kind, name: ResourceName::parse(&format!("{stem}.sprite.json"))? };
+                ensure!(has(&sheet), "{resource} is a sprite's part, but there's no {sheet}");
+                let before = Resource { kind: resource.kind, name: sprite_part(&sheet.name, number.max(2) - 1)? };
+                ensure!(number == 1 || has(&before), "{resource} has no {before} before it");
+            }
+            None => {}
+        }
+    }
     Ok(())
 }
 
@@ -322,6 +371,38 @@ mod tests {
         assert!(clash.contains("rename one"), "{clash}");
     }
 
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        bytes.extend(width.to_be_bytes());
+        bytes.extend(height.to_be_bytes());
+        bytes
+    }
+
+    #[test]
+    fn packing_checks_each_sprite_and_its_parts() {
+        let packed = |name: &str, json: Option<&str>, parts: &[(&str, (u32, u32))]| {
+            let scratch = Scratch::new(name);
+            let files: Vec<(&str, &str)> = json.map(|json| ("keyboard/run.sprite.json", json)).into_iter().collect();
+            let folder = clock_folder(&scratch, "return {}", &files);
+            fs::create_dir_all(folder.join("assets/keyboard")).unwrap();
+            for (part, (w, h)) in parts {
+                fs::write(folder.join("assets/keyboard").join(part), png(*w, *h)).unwrap();
+            }
+            pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck")).map(drop).map_err(|e| format!("{e:#}"))
+        };
+        let cells = r#"{ "cell": { "w": 8, "h": 8 }, "cells": 3 }"#;
+        assert_eq!(packed("sprite-ok", Some(cells), &[("run.sprite.1.png", (16, 8)), ("run.sprite.2.png", (8, 8))]), Ok(()));
+        for (name, json, parts, says) in [
+            ("sprite-no-parts", Some(cells), &[][..], "has no parts"),
+            ("sprite-gap", Some(cells), &[("run.sprite.1.png", (16, 8)), ("run.sprite.3.png", (8, 8))], "before it"),
+            ("sprite-uneven", Some(cells), &[("run.sprite.1.png", (12, 8))], "whole number"),
+            ("sprite-orphan", None, &[("run.sprite.1.png", (8, 8))], "no assets/keyboard/run.sprite.json"),
+        ] {
+            let error = packed(name, json, parts).unwrap_err();
+            assert!(error.contains(says), "{name}: {error}");
+        }
+    }
+
     #[test]
     fn a_widget_needs_its_keyboard_script() {
         let scratch = Scratch::new("widget-no-script");
@@ -443,11 +524,13 @@ mod tests {
         let manifest = |linger: &str| {
             format!(r#"{{ "format": 1, "api": "{api}", "id": "local.user.sparkle", "title": "Sparkle", "version": "1.0.0", "type": "effect", "details": {{ "format": 1, "area": "board", "linger": {linger} }} }}"#)
         };
-        let script = r#"local burst = sprite.new(script.resources.sparkle, { cell = { w = 96, h = 96 } })"#;
-        write(&folder, &[(MANIFEST, &manifest("0.6")), ("keyboard.luau", script), ("assets/keyboard/sparkle.png", "png")]);
+        let script = r#"local burst = sprite.new(script.resources.sparkle)"#;
+        let sheet = r#"{ "cell": { "w": 96, "h": 96 } }"#;
+        write(&folder, &[(MANIFEST, &manifest("0.6")), ("keyboard.luau", script), ("assets/keyboard/sparkle.sprite.json", sheet)]);
+        fs::write(folder.join("assets/keyboard/sparkle.sprite.1.png"), png(96, 96)).unwrap();
         let deck = pack_folder(&folder, &scratch.0.join("sparkle.deck")).unwrap();
         assert_eq!(deck.manifest().effect(), Some(&crate::EffectDetails { program: crate::EffectProgram::Script, area: crate::EffectArea::Board, linger: 0.6 }));
-        assert!(deck.entry("assets/keyboard/sparkle.png").is_some() && deck.entry(KEYBOARD_SCRIPT).is_some());
+        assert!(deck.entry("assets/keyboard/sparkle.sprite.1.png").is_some() && deck.entry(KEYBOARD_SCRIPT).is_some());
 
         write(&folder, &[(MANIFEST, &manifest("11"))]);
         let error = format!("{:#}", pack_folder(&folder, &scratch.0.join("long.deck")).err().expect("refused"));

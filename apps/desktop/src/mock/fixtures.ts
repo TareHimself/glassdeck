@@ -21,19 +21,17 @@ half4 ripple(Press press, float2 local) {
 }
 `;
 
-export const SPARKLE_KEYBOARD = `local burst = sprite.new(script.resources.sparkle, { cell = { w = 96, h = 96 }, cells = 16 })
-local FRAMES_PER_SECOND = 30
+export const SPARKLE_KEYBOARD = `local burst = sprite.new(script.resources.sparkle)
 local SIZE_IN_KEY_HEIGHTS = 3
 
 script.on_draw_press(function(ui, press)
-    local cell = math.floor(press.age * FRAMES_PER_SECOND) + 1
-    if cell > burst.cells then
+    if press.age >= burst.duration then
         press.done()
         return
     end
     local key = press.key
     local size = key.h * SIZE_IN_KEY_HEIGHTS
-    ui:sprite(burst, { cell = cell, x = key.x + (key.w - size) / 2, y = key.y + (key.h - size) / 2, w = size, h = size })
+    ui:sprite(burst, { time = press.age, x = key.x + (key.w - size) / 2, y = key.y + (key.h - size) / 2, w = size, h = size })
 end)
 `;
 
@@ -52,7 +50,7 @@ export const THEME: Theme = {
 };
 
 export const STATUS: Status = {
-  versions: { link: "0.1.0+ebfe497b", board: 1, canvas: 1, murrine: 297997464, api: "0.3.4+46eddc1b" },
+  versions: { link: "0.1.0+ebfe497b", board: 1, canvas: 1, murrine: 297997464, api: "0.3.4+c34bf0a4" },
   link: { keyboard: "10.0.0.186:7878", connection: { state: "connected" } },
   stream: { state: "idle", playing: null, worker: null, streaming: false, last_ended: null },
   theme_problem: null,

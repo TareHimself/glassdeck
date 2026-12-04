@@ -79,8 +79,8 @@ impl EffectScript {
             vm.seal()?;
             glassdeck_luau::install_shared(vm.lua())?;
             vm.lua().globals().set("path", crate::path::path_api(vm.lua())?).lua_context("installing path")?;
-            let sheets = Rc::clone(&resources.reader);
-            vm.lua().globals().set("sprite", crate::sprite::sprite_api(vm.lua(), sheets)?).lua_context("installing sprite")?;
+            let sprites = PackageResources { files: resources.files.clone(), reader: Rc::clone(&resources.reader) };
+            vm.lua().globals().set("sprite", crate::sprite::sprite_api(vm.lua(), sprites)?).lua_context("installing sprite")?;
             let (draw_press, on_options) = (Event::new("draw_press"), Event::new("options"));
             let api = vm.lua().create_table().lua_context("creating script")?;
             install_events(vm.lua(), &api, &[&draw_press, &on_options])?;
@@ -211,8 +211,10 @@ mod tests {
 
     fn resources() -> PackageResources {
         let sheet = two_cells();
-        let files = vec![Resource { kind: ResourceKind::Keyboard, name: ResourceName::parse("cells.png").unwrap() }];
-        PackageResources { files, reader: Rc::new(move |_| Ok(sheet.clone())) }
+        let named = |name: &str| Resource { kind: ResourceKind::Keyboard, name: ResourceName::parse(name).unwrap() };
+        let files = vec![named("cells.sprite.json"), named("cells.sprite.1.png")];
+        let json = br#"{ "cell": { "w": 8, "h": 8 }, "cells": 2 }"#.to_vec();
+        PackageResources { files, reader: Rc::new(move |r| Ok(if r.name.as_str().ends_with(".json") { json.clone() } else { sheet.clone() })) }
     }
 
     const KEYS: [Area; 2] = [Area { x: 0.0, y: 100.0, w: 50.0, h: 50.0 }, Area { x: 60.0, y: 0.0, w: 50.0, h: 50.0 }];
@@ -225,11 +227,11 @@ mod tests {
     #[test]
     fn each_press_draws_its_sprite_cell_in_its_box() {
         let script = r#"
-            local cells = sprite.new(script.resources.cells, { cell = { w = 8, h = 8 }, cells = 2 })
+            local cells = sprite.manual(script.resources.cells)
             script.on_draw_press(function(ui, press)
                 assert(press.key.index == 5 and press.key.w == 40)
                 local cell = if press.released then 2 else 1
-                ui:sprite(cells, { cell = cell, x = press.key.x, y = press.key.y, w = press.key.w, h = press.key.h })
+                ui:sprite(cells, { frame = cell, x = press.key.x, y = press.key.y, w = press.key.w, h = press.key.h })
                 if press.age > 1 then press.done() end
             end)
         "#;

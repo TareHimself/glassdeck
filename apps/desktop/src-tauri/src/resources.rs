@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use glassdeck_package::{ASSETS_FOLDER, ResourceKind, ResourceName, resource_key};
+use glassdeck_package::{ASSETS_FOLDER, ResourceKind, ResourceName, path_key};
 use glassdeck_slang::types::resource_problems;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -100,12 +100,6 @@ pub fn plain_name(name: &str) -> Result<String, LibraryError> {
     Ok(plain)
 }
 
-/// `path`'s key in `script.resources`, segment by segment.
-fn key_of(path: &str) -> String {
-    let segments: Vec<&str> = path.split('/').collect();
-    segments.iter().enumerate().map(|(i, s)| resource_key(s, i + 1 == segments.len())).collect::<Vec<_>>().join(".")
-}
-
 pub fn list(folder: &Path) -> Result<ResourceList, LibraryError> {
     let mut files = Vec::new();
     let mut folders = Vec::new();
@@ -130,7 +124,7 @@ fn walk(dir: &Path, prefix: &str, half: Half, files: &mut Vec<ResourceFile>, fol
             walk(&entry.path(), &format!("{path}/"), half, files, folders)?;
         } else {
             let bytes = u32::try_from(meta.len()).unwrap_or(u32::MAX);
-            files.push(ResourceFile { half, key: key_of(&path), path, bytes });
+            files.push(ResourceFile { half, key: path_key(&path), path, bytes });
         }
     }
     Ok(())
