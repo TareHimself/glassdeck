@@ -62,9 +62,12 @@ test("the editor plays a pressed key, outlines where it draws, and marks empty s
   await expect(page.getByRole("tab", { name: /options\.luau/ }).getByRole("img", { name: "Empty, so it doesn't run" })).toBeVisible();
 
   const keys = page.getByRole("group", { name: "Keys" });
-  await keys.getByRole("button", { name: "J" }).click();
   const preview = page.getByRole("region", { name: "Preview" });
-  await expect(preview.locator("img")).toBeVisible();
+  // The preview starts once the editor has read the effect, which can be after the keys show.
+  await expect(async () => {
+    await keys.getByRole("button", { name: "J" }).click();
+    await expect(preview.locator("img")).toBeVisible({ timeout: 1_000 });
+  }).toPass();
 
   const settings = page.getByRole("region", { name: "Settings" });
   await settings.getByRole("radio", { name: "Whole board" }).click();
