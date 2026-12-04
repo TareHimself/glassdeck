@@ -1,7 +1,7 @@
 //! Counts what the GPU does for the same shader effect presses with Murrine and ARM's driver. Each frame
 //! is one cleared pass over the whole layer, with every press drawn over all of it, as an effect whose
 //! area is the whole board draws them. The counters cover the whole GPU, so "idle" measures the live
-//! display's work over a typical frame.
+//! display's work over a typical frame. Each case's last frame is also compared, pixel by pixel.
 
 use std::os::fd::AsFd;
 use std::path::Path;
@@ -20,7 +20,9 @@ use glassdeck_package::{Board, EffectShaderFiles, PANEL};
 use glow::HasContext;
 use murrine::counters::{G52, Sample};
 
+use crate::arm::read_rgb;
 use crate::bench::middle;
+use crate::compare::Differences;
 use crate::counted::columns;
 use crate::effects::{Watch, boards};
 
@@ -60,6 +62,8 @@ pub fn run(folder: &Path) -> Result<()> {
 struct Layer {
     size: (u32, u32),
     plain: [DisplayBuffer; BUFFERS],
+    /// The plain buffers, for GL to read
+    views: Vec<Target>,
     targets: Vec<Target>,
 }
 
@@ -67,9 +71,15 @@ impl Layer {
     fn new(gpu: &Gpu, scale: f32) -> Result<Self> {
         let size = ((f32::from(PANEL.0) * scale).round() as u32, (f32::from(PANEL.1) * scale).round() as u32);
         let plain = (0..BUFFERS).map(|_| gpu.plain(size.0, size.1, BufferFormat::Argb8888)).collect::<Result<Vec<_>>>()?;
+        let views = plain.iter().map(|buffer| gpu.import(buffer.dma_buf.try_clone()?, buffer.layout)).collect::<Result<Vec<_>>>()?;
         let plain = plain.try_into().map_err(|_| anyhow!("there aren't {BUFFERS} buffers"))?;
         let targets = (0..BUFFERS).map(|_| gpu.target(size.0, size.1, BufferFormat::Argb8888)).collect::<Result<Vec<_>>>()?;
-        Ok(Self { size, plain, targets })
+        Ok(Self { size, plain, views, targets })
+    }
+
+    fn compare(&self, gpu: &Gpu, index: usize) -> Result<Differences> {
+        let read = |targets: &[Target]| read_rgb(&gpu.gl, targets.get(index).with_context(|| format!("there's no buffer {index}"))?.framebuffer, self.size);
+        Differences::between(&read(&self.views)?, &read(&self.targets)?)
     }
 }
 
@@ -124,6 +134,10 @@ fn count(gpu: &Gpu, watch: &mut Watch, layer: &Layer, drawers: &mut Drawers, pre
             }
         }
     }
+    let last = (WARM_UP + COUNTED - 1) as usize % BUFFERS;
+    let found = layer.compare(gpu, last)?;
+    let (x, y) = found.at(layer.size.0);
+    println!("{case}, pixels against ARM's: {found}, at {x},{y}");
     let frame = middle(ours.times.clone()).context("nothing was counted")?;
     let mut idle = Run::default();
     for _ in 0..COUNTED {
