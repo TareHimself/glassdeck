@@ -128,19 +128,19 @@ impl GlCanvas {
         Ok(Self { passes, screen: Stage::new(gl, fragment)?, surfaces, uploaded: false })
     }
 
-    /// Draws `step` and waits for the GPU. `values` is every input's latest value, the step's changes included.
-    pub fn draw(&mut self, gl: &glow::Context, framebuffer: glow::Framebuffer, size: (u32, u32), step: &Step, values: &Values) -> Result<()> {
+    /// Draws `step`, without waiting for the GPU. `values` is every input's latest value, the step's changes included.
+    /// `None` draws to the screen, as WebGL's canvas has no framebuffer object.
+    pub fn draw(&mut self, gl: &glow::Context, framebuffer: Option<glow::Framebuffer>, size: (u32, u32), step: &Step, values: &Values) -> Result<()> {
         let inputs = if self.uploaded { &step.changes } else { values };
         // SAFETY: the context is current and every object here is live.
         unsafe {
             for (pass, surface) in &self.passes {
                 let drawing = self.surfaces[*surface].drawing();
                 let size = self.surfaces[*surface].size;
-                self.draw_stage(gl, pass, self.surfaces[*surface].framebuffers[drawing], size, step.clock, inputs)?;
+                self.draw_stage(gl, pass, Some(self.surfaces[*surface].framebuffers[drawing]), size, step.clock, inputs)?;
                 self.surfaces[*surface].shown = drawing;
             }
             self.draw_stage(gl, &self.screen, framebuffer, size, step.clock, inputs)?;
-            gl.finish();
         }
         self.uploaded = true;
         Ok(())
@@ -162,12 +162,12 @@ impl GlCanvas {
     /// every target bound to the texture unit of its place in the list.
     ///
     /// # Safety
-    /// The context is current, and `framebuffer` is live and `size`.
+    /// The context is current, and `framebuffer` (or the screen) is live and `size`.
     unsafe fn draw_stage(
         &self,
         gl: &glow::Context,
         stage: &Stage,
-        framebuffer: glow::Framebuffer,
+        framebuffer: Option<glow::Framebuffer>,
         size: (u32, u32),
         clock: Clock,
         inputs: &Values,
@@ -175,7 +175,7 @@ impl GlCanvas {
         let (w, h) = (size.0 as f32, size.1 as f32);
         // SAFETY: as the caller promised.
         unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
+            gl.bind_framebuffer(glow::FRAMEBUFFER, framebuffer);
             gl.viewport(0, 0, w as i32, h as i32);
             stage.shader.bind(gl);
             let uniform = |name: &str| stage.uniforms.get(name);

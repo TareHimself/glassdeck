@@ -6,6 +6,7 @@ use anyhow::Result;
 use glassdeck_draw::gl::GlCanvas;
 use glassdeck_luau::Print;
 use glassdeck_package::CanvasFiles;
+use glow::HasContext;
 
 use crate::state::CanvasState;
 
@@ -25,7 +26,9 @@ impl CanvasProgram {
     pub fn draw(&mut self, gl: &glow::Context, framebuffer: glow::Framebuffer, size: (u32, u32), seconds: f32) -> Result<Option<Duration>> {
         let started = Instant::now();
         let Some(step) = self.state.step(seconds)? else { return Ok(None) };
-        self.gl.draw(gl, framebuffer, size, &step, self.state.inputs())?;
+        self.gl.draw(gl, Some(framebuffer), size, &step, self.state.inputs())?;
+        // SAFETY: the context is current.
+        unsafe { gl.finish() };
         Ok(Some(started.elapsed()))
     }
 

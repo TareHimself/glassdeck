@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use glassdeck_draw::gl::GlCanvas;
 use glassdeck_package::{CanvasFiles, MurrineCode, Board};
 use glassdeck_proto::compositor::BufferLayout;
+use glow::HasContext;
 
 use crate::gpu::{DisplayBuffer, Gpu, Target};
 use crate::image::{ImageProgram, Picture};
@@ -133,7 +134,9 @@ impl LiveCanvas {
             Driver::Arms { mut canvas, turn, framebuffers } => {
                 let shown = *framebuffers.get(index).with_context(|| format!("there's no target {index}"))?;
                 let into = turn.as_ref().map_or(shown, Turn::framebuffer);
-                canvas.draw(&gpu.gl, into, self.size, &step, values)?;
+                canvas.draw(&gpu.gl, Some(into), self.size, &step, values)?;
+                // SAFETY: the context is current.
+                unsafe { gpu.gl.finish() };
                 if let Some(turn) = &turn {
                     turn.onto(&gpu.gl, shown);
                 }

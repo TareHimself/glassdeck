@@ -2228,6 +2228,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "glassdeck-preview"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glassdeck-draw",
+ "glassdeck-package",
+ "glow",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "glassdeck-proto"
 version = "0.1.0"
 dependencies = [

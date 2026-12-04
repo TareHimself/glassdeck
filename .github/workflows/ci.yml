@@ -60,6 +60,10 @@ jobs:
           -p glassdeck-package -p glassdeck-paths -p glassdeck-platform -p glassdeck-proto -p glassdeck-scanner-dsp
           -p glassdeck-scanner-proto -p glassdeck-setup -p glassdeck-slang -p glassdeck-stream -p glassdeck-widget
           -p glassdeck-host -p glassdeck-gpu -p murrine -p murrine-test
+      - name: The app's preview, as WebAssembly
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo check --target wasm32-unknown-unknown -p glassdeck-preview
 
   frontend:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository

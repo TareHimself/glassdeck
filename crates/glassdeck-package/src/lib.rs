@@ -459,6 +459,12 @@ fn read_at(file: &File, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
     std::os::unix::fs::FileExt::read_at(file, buf, offset)
 }
 
+/// Elsewhere, such as WebAssembly, a package's files can't be read in place; built-in packages still work.
+#[cfg(not(any(windows, unix)))]
+fn read_at(_: &File, _: u64, _: &mut [u8]) -> std::io::Result<usize> {
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "reading a package file in place needs Windows or Unix"))
+}
+
 /// Reads all of `entry` through `read_range`, in pieces, for callers holding only a reader.
 pub struct EntryReader<'a, F: Format> {
     package: &'a Package<F>,
