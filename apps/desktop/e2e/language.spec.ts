@@ -14,6 +14,9 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByText(/no problems/)).toBeVisible();
 });
 
+/** luau-lsp on CI can take longer than an expectation's usual 5 s to check a file again */
+const LANGUAGE_SERVER_MS = 20_000;
+
 test("errors show as you type, before saving", async ({ page }) => {
   await typeAtEnd(page, 'local count: number = "three"');
   await expect(page.locator(".monaco-editor .squiggly-error")).toBeVisible();
@@ -56,7 +59,7 @@ test("bridge.luau has its own tab, and a kind that isn't one is marked at its pl
   await page.locator(".monaco-editor .view-lines").click();
   await page.keyboard.press("Control+A");
   await page.keyboard.type("export type tapped = HostEvent<{ key: number }>", { delay: 20 });
-  await expect(page.locator(".monaco-editor .squiggly-error")).toHaveCount(0);
+  await expect(page.locator(".monaco-editor .squiggly-error")).toHaveCount(0, { timeout: LANGUAGE_SERVER_MS });
 });
 
 test("Ctrl+S saves from the editor", async ({ page }) => {
