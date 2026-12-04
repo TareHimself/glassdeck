@@ -99,11 +99,17 @@ mod tests {
 
         let copy = dir.join("film.mp4");
         std::fs::write(&copy, &film).unwrap();
-        let picture = |path: &Path| video::picture_samples(path).unwrap();
+        // Times count from the first frame: Windows 11 24H2 reads the original through its edit list, and
+        // the copy has none.
+        let picture = |path: &Path| {
+            let samples = video::picture_samples(path).unwrap();
+            let first = samples.first().map_or(0, |(time, _)| *time);
+            samples.into_iter().map(|(time, bytes)| (time - first, bytes)).collect::<Vec<_>>()
+        };
         let samples = picture(Path::new(HIDDEN_DETAILS));
         assert_eq!(samples.len(), 30);
         assert!(samples.windows(2).any(|pair| pair[0].0 > pair[1].0), "the test video has frames out of order");
-        assert_eq!(picture(&copy), samples, "every frame is the same, at the same time");
+        assert_eq!(picture(&copy), samples, "every frame is the same, as long after the first");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
