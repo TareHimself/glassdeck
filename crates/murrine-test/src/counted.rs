@@ -82,6 +82,6 @@ fn count(gpu: &Gpu, counters: &mut CounterReader, deck: &Path) -> Result<()> {
     Ok(())
 }
 
-fn columns<T: std::fmt::Display>(values: [Option<T>; 3]) -> String {
+pub(crate) fn columns<T: std::fmt::Display>(values: [Option<T>; 3]) -> String {
     values.map(|value| value.map_or("none".into(), |value| value.to_string())).join("; ")
 }

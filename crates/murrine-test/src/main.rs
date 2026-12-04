@@ -20,6 +20,8 @@ mod counted;
 #[cfg(any(target_os = "linux", test))]
 mod exact;
 #[cfg(target_os = "linux")]
+mod effect_counters;
+#[cfg(target_os = "linux")]
 mod effects;
 #[cfg(target_os = "linux")]
 mod half_floats;
@@ -61,9 +63,11 @@ fn main() -> anyhow::Result<()> {
         [mode] if mode == "--images" => images::run(),
         [mode] if mode == "--effects" => effects::run(effects::FOLDER.as_ref()),
         [mode, folder] if mode == "--effects" => effects::run(folder.as_ref()),
+        [mode] if mode == "--effect-counters" => effect_counters::run(effects::FOLDER.as_ref()),
+        [mode, folder] if mode == "--effect-counters" => effect_counters::run(folder.as_ref()),
         [mode] if mode == "--astc" => astc::run(&murrine::Kbase::open()?),
         [mode] if mode == "--widgets" => checks::run_widgets().map(drop),
-        _ => anyhow::bail!("usage: murrine-test [--arm | --bench [folder] | --counters [folder] | --exact folder | --canvases | --before | --images | --effects [folder] | --widgets]"),
+        _ => anyhow::bail!("usage: murrine-test [--arm | --bench [folder] | --counters [folder] | --exact folder | --canvases | --before | --images | --effects [folder] | --effect-counters [folder] | --widgets]"),
     }
 }
 

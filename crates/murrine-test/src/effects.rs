@@ -53,13 +53,17 @@ struct Timed {
 }
 
 /// What the bench reads beside the time.
-struct Watch {
-    counters: CounterReader,
+pub(crate) struct Watch {
+    pub(crate) counters: CounterReader,
     machine: LocalMachine,
 }
 
 impl Watch {
-    fn clock_mhz(&mut self) -> Result<u32> {
+    pub(crate) fn start() -> Result<Self> {
+        Ok(Self { counters: CounterReader::start()?, machine: LocalMachine::new()? })
+    }
+
+    pub(crate) fn clock_mhz(&mut self) -> Result<u32> {
         let gpu = self.machine.gpu().context("this machine reports no GPU")?;
         Ok(gpu.clock_mhz.context("the GPU's devfreq has no clock")?.round() as u32)
     }
@@ -71,7 +75,7 @@ fn counter(name: &str) -> Result<Counter> {
 
 pub fn run(folder: &Path) -> Result<()> {
     let gpu = Gpu::open()?;
-    let mut watch = Watch { counters: CounterReader::start()?, machine: LocalMachine::new()? };
+    let mut watch = Watch::start()?;
     println!("Per drawn frame, medians: time (worst), the time before drawing, GPU busy (GPU_ACTIVE at the clock), clock, shader instructions, memory beats read and written");
     for board in boards(folder)? {
         let name = board.file_stem().context("an effect has no name")?.to_string_lossy().into_owned();
@@ -83,7 +87,7 @@ pub fn run(folder: &Path) -> Result<()> {
     idle(&mut watch)
 }
 
-fn boards(folder: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn boards(folder: &Path) -> Result<Vec<PathBuf>> {
     let entries = std::fs::read_dir(folder).with_context(|| format!("reading {}", folder.display()))?;
     let mut boards: Vec<PathBuf> = entries.map(|entry| Ok(entry?.path())).collect::<Result<_>>()?;
     boards.retain(|path| path.extension().is_some_and(|extension| extension == "board"));
