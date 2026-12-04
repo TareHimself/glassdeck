@@ -4,7 +4,7 @@ use std::mem::ManuallyDrop;
 use std::path::Path;
 use std::time::Instant;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use glassdeck_package::{FrameRate, PANEL, ProbedCodec, ProbedVideo};
 use glassdeck_proto::Codec;
 use windows::Win32::Foundation::RECT;
@@ -19,7 +19,7 @@ use windows::Win32::Media::MediaFoundation::{
     MFCreateSourceReaderFromURL, MFMediaType_Video, MFSTARTUP_FULL, MFStartup, MFT_MESSAGE_COMMAND_DRAIN,
     MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_OUTPUT_DATA_BUFFER,
     MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoFormat_RGB32,
-    MF_MT_DEFAULT_STRIDE, MF_PD_DURATION, MF_SOURCE_READER_MEDIASOURCE,
+    MF_MT_DEFAULT_STRIDE, MF_PD_DURATION, MF_SOURCE_READER_MEDIASOURCE, MFSampleExtension_DecodeTimestamp,
     MFVideoArea, MFVideoInterlace_Progressive,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
@@ -237,9 +237,12 @@ pub fn transcode(src: &Path, dst: &Path, settings: EncodeSettings, cut: Cut, pro
 }
 
 /// Copies `src`'s picture into the MP4 `dst` without encoding it again. Its sound, its other tracks and
-/// its details, such as where it was filmed, are left behind.
+/// its details, such as where it was filmed, are left behind. Each frame's times are worked out here, not
+/// passed on as read: Windows 11 24H2 reads an MP4's times through its edit list and 25H2 doesn't, and
+/// the MP4 sink drops frames whose decode time it can't trust.
 pub fn copy_picture(src: &Path, dst: &Path) -> Result<()> {
     unsafe {
+        let mut times = timeline(&presentation_times(src)?).into_iter();
         let reader = open_reader(src, None)?;
         let picture = reader.GetNativeMediaType(VIDEO, 0).context("the file has no video stream")?;
         reader.SetCurrentMediaType(VIDEO, None, &picture)?;
@@ -253,14 +256,48 @@ pub fn copy_picture(src: &Path, dst: &Path) -> Result<()> {
             let mut sample = None;
             reader.ReadSample(VIDEO, 0, None, Some(&mut flags), None, Some(&mut sample))?;
             if let Some(sample) = sample {
+                let (shown, decoded) = times.next().context("the video has more frames than it had a moment ago")?;
+                sample.SetSampleTime(shown)?;
+                sample.SetUINT64(&MFSampleExtension_DecodeTimestamp, decoded as u64)?;
                 writer.WriteSample(stream, &sample)?;
             }
             if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
                 break;
             }
         }
+        ensure!(times.next().is_none(), "the video has fewer frames than it had a moment ago");
         writer.Finalize().context("finishing the MP4")
     }
+}
+
+/// Each frame's presentation time, in the order the frames are stored.
+unsafe fn presentation_times(src: &Path) -> Result<Vec<i64>> {
+    unsafe {
+        let reader = open_reader(src, None)?;
+        reader.SetCurrentMediaType(VIDEO, None, &reader.GetNativeMediaType(VIDEO, 0).context("the file has no video stream")?)?;
+        let mut times = Vec::new();
+        loop {
+            let (mut flags, mut time, mut sample) = (0, 0, None);
+            reader.ReadSample(VIDEO, 0, None, Some(&mut flags), Some(&mut time), Some(&mut sample))?;
+            if sample.is_some() {
+                times.push(time);
+            }
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                return Ok(times);
+            }
+        }
+    }
+}
+
+/// When to show and when to decode each frame, in storage order, from when each is shown. Decoding starts
+/// at 0 and steps through the shown times in order; showing moves later just enough that no frame is
+/// shown before it's decoded. However a reader shifted the times, the result is the same.
+fn timeline(shown: &[i64]) -> Vec<(i64, i64)> {
+    let mut decoded = shown.to_vec();
+    decoded.sort_unstable();
+    let Some(&first) = decoded.first() else { return Vec::new() };
+    let delay = decoded.iter().zip(shown).map(|(d, s)| d - s).max().unwrap_or(0).max(0);
+    shown.iter().zip(&decoded).map(|(&s, &d)| (s - first + delay, d - first)).collect()
 }
 
 /// The video processor MFT, cropping to `source` and scaling to `out`, in system memory.
@@ -456,6 +493,18 @@ pub(crate) fn picture_samples(path: &Path) -> Result<Vec<(i64, Vec<u8>)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoding_starts_at_zero_and_never_comes_after_showing() {
+        // Five frames stored as shown frames 0, 4, 2, 1 and 3: read late by two frames (25H2) or not (24H2)
+        let stored = [0, 4, 2, 1, 3];
+        let expected = [(20, 0), (60, 10), (40, 20), (30, 30), (50, 40)];
+        for start in [20, 0] {
+            let shown: Vec<i64> = stored.iter().map(|frame| frame * 10 + start).collect();
+            assert_eq!(timeline(&shown), expected, "read from {start}");
+        }
+        assert_eq!(timeline(&[]), []);
+    }
 
     #[test]
     fn same_aspect_keeps_everything() {

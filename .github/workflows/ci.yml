@@ -31,10 +31,8 @@ jobs:
           rustup toolchain install $env:RUST_VERSION --profile minimal --no-self-update
           rustup default $env:RUST_VERSION
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # The skipped test fails on Windows Server 2025 (Windows 11 24H2's media stack): copying the
-      # picture drops two frames. It passes on 25H2. Being looked into.
       - name: Everything but the crates below
-        run: cargo test --workspace --exclude glassdeck-cef --exclude glassdeck-gpu --exclude glassdeck-desktop --no-fail-fast -- --skip a_video_background_only_has_its_picture
+        run: cargo test --workspace --exclude glassdeck-cef --exclude glassdeck-gpu --exclude glassdeck-desktop --no-fail-fast
       # These need OpenGL 4.3, and the runners have no GPU (plan step 4: software OpenGL).
       - name: glassdeck-gpu, without its OpenGL tests
         run: |
