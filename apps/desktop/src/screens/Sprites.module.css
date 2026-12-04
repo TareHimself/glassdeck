@@ -301,3 +301,86 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+.sheetSide {
+  flex: 999 1 400px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sheetWell {
+  padding: 12px;
+  border-radius: 10px;
+  background: repeating-conic-gradient(#171b22 0 25%, #12151b 0 50%) 0 0 / 20px 20px;
+  display: flex;
+  justify-content: center;
+}
+
+.sheet {
+  position: relative;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+
+.cuts {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  border-top: 1px dashed var(--accent);
+  border-left: 1px dashed var(--accent);
+}
+
+.cut {
+  position: relative;
+  border-right: 1px dashed var(--accent);
+  border-bottom: 1px dashed var(--accent);
+}
+
+.cut[data-unused] {
+  background: rgba(13, 15, 19, 0.7);
+}
+
+.cut[data-now] {
+  background: rgba(106, 168, 255, 0.18);
+}
+
+.cutNumber {
+  position: absolute;
+  left: 4px;
+  top: 2px;
+  font-size: 11px;
+  color: var(--ink);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.cutFields {
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.stage[data-wide] {
+  width: auto;
+  height: 132px;
+}
+
+.threeFields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.threeFields .number {
+  width: 100%;
+}
+
+.number[data-wrong] {
+  border-color: #ff9a9a;
+}
+
+.facts[data-wrong] {
+  color: #ff9a9a;
+}

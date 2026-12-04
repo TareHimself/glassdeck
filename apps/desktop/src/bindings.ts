@@ -121,6 +121,8 @@ export const commands = {
 	addGif: (id: string, half: Half, folder: string, source: string, how: GifAs, options?: InvokeOptions) => typedError<Renamed, LibraryError>(__TAURI_INVOKE("add_gif", { id, half, folder, source, how }, options)),
 	/**  Sets each frame's delay, in ms, of the sprite at `path`. */
 	setSpriteTiming: (id: string, half: Half, path: string, delays: number[], options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("set_sprite_timing", { id, half, path, delays }, options)),
+	/**  Makes the PNG at `path` a sprite, cut as `cutting` says. */
+	useAsSprite: (id: string, half: Half, path: string, cutting: Cutting, options?: InvokeOptions) => typedError<Renamed, LibraryError>(__TAURI_INVOKE("use_as_sprite", { id, half, path, cutting }, options)),
 	/**  Type-checks the widget's `options.luau` and `host.luau` as saved, skipping blank ones. */
 	checkWidget: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_widget", { id }, options)),
 	/**  A Luau script formatted the repo's way, for the editors to save. */
@@ -343,6 +345,15 @@ export type ConvertedVideo = {
 	facts: VideoFacts,
 	/**  Base64 JPEG */
 	preview: string | null,
+};
+
+/**  How a PNG is cut into frames: `across` by `down` cells, of which the first `frames` play. */
+export type Cutting = {
+	across: number,
+	down: number,
+	frames: number,
+	/**  ms, every frame */
+	delay: number,
 };
 
 export type DeletedResource = {

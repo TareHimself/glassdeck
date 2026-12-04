@@ -4,7 +4,7 @@ import { usePathDrop } from "../fileDrop";
 import { describeLibraryError } from "../library";
 import { changedLine, movesFor, rewrite, usageLine, usages, type ResourceMove } from "../resourceRefs";
 import styles from "./ResourceGallery.module.css";
-import { AddGifDialog, SHEET_SUFFIX, SpritePlayer, TimingDialog, sizeText, spriteFacts } from "./Sprites";
+import { AddGifDialog, SHEET_SUFFIX, SpritePlayer, TimingDialog, UseAsSpriteDialog, sizeText, spriteFacts } from "./Sprites";
 
 type Files = Record<string, string>;
 type Result<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
@@ -145,6 +145,7 @@ export function ResourceGallery({
   const [toast, setToast] = useState<Toast | null>(null);
   const [gifs, setGifs] = useState<{ folder: string; half: Half; sources: string[] } | null>(null);
   const [timing, setTiming] = useState<ResourceFile | null>(null);
+  const [cutting, setCutting] = useState<ResourceFile | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const filesRef = useRef(files);
   filesRef.current = files;
@@ -264,6 +265,15 @@ export function ResourceGallery({
     setGifs((g) => (g && g.sources.length > 1 ? { ...g, sources: g.sources.slice(1) } : null));
   };
 
+  const cuttingDone = (made: { path: string; list: ResourceList } | null) => {
+    setCutting(null);
+    if (!made) return;
+    setProblem(null);
+    setList(made.list);
+    onChanged();
+    setPicked(made.path);
+  };
+
   const timingDone = (next: ResourceList | null) => {
     setTiming(null);
     if (!next) return;
@@ -325,6 +335,9 @@ export function ResourceGallery({
 
   const snippet = !selected ? "" : selected.sprite ? `sprite.auto(script.resources.${selected.key})` : `script.resources.${selected.key}`;
   const selectedSprite = selected?.sprite?.state === "ready" ? selected.sprite : null;
+  const selectedThumb = selected ? thumbs.get(`${selected.half}:${selected.path}`) : undefined;
+  const cuttable = selected && /\.png$/i.test(selected.path) && selectedThumb && selectedThumb.w > 0;
+  const cuttingThumb = cutting ? thumbs.get(`${cutting.half}:${cutting.path}`) : undefined;
 
   return (
     <div className={styles.gallery} data-dragging={dragging ? "" : undefined}>
@@ -544,6 +557,11 @@ export function ResourceGallery({
             <span className={styles.facts}>{usageLine(usages(files, selected))}</span>
           </div>
           <div className={styles.drawerActions}>
+            {cuttable && (
+              <button type="button" className={styles.primary} onClick={() => setCutting(selected)}>
+                Use as sprite
+              </button>
+            )}
             {selectedSprite && (
               <button type="button" className={styles.primary} onClick={() => setTiming(selected)}>
                 Edit timing
@@ -570,6 +588,7 @@ export function ResourceGallery({
       )}
 
       {gifs && <AddGifDialog key={`${gifs.half}:${gifs.folder}:${gifs.sources[0]}`} id={id} half={gifs.half} folder={gifs.folder} source={gifs.sources[0] ?? ""} onDone={gifDone} />}
+      {cutting && cuttingThumb && <UseAsSpriteDialog id={id} file={cutting} picture={cuttingThumb} onDone={cuttingDone} />}
       {timing?.sprite?.state === "ready" && <TimingDialog id={id} file={timing} sprite={timing.sprite} version={timing.bytes} onDone={timingDone} />}
     </div>
   );

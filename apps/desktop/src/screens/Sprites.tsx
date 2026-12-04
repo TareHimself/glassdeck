@@ -331,3 +331,138 @@ export function TimingDialog({
     </Dialog>
   );
 }
+
+/** A first guess at how a picture is cut: square frames in one row or column, else one frame. */
+function guessCutting(w: number, h: number): { across: number; down: number } {
+  if (w % h === 0) return { across: w / h, down: 1 };
+  if (h % w === 0) return { across: 1, down: h / w };
+  return { across: 1, down: 1 };
+}
+
+const FRAMES_BOX = { w: 440, h: 300 };
+const DEFAULT_DELAY_MS = 83;
+
+/** Making a PNG a sprite: how many frames across and down, how many of them play, and their delay. */
+export function UseAsSpriteDialog({
+  id,
+  file,
+  picture,
+  onDone,
+}: {
+  id: string;
+  file: ResourceFile;
+  picture: { url: string; w: number; h: number };
+  onDone: (made: { path: string; list: ResourceList } | null) => void;
+}) {
+  const guess = guessCutting(picture.w, picture.h);
+  const [across, setAcross] = useState(guess.across);
+  const [down, setDown] = useState(guess.down);
+  const [frames, setFrames] = useState(guess.across * guess.down);
+  const [delay, setDelay] = useState(DEFAULT_DELAY_MS);
+  const [problem, setProblem] = useState<LibraryError | null>(null);
+  const [saving, setSaving] = useState(false);
+  const fitsAcross = picture.w % across === 0;
+  const fitsDown = picture.h % down === 0;
+  const cells = across * down;
+  const fitsFrames = frames >= 1 && frames <= cells;
+  const fits = fitsAcross && fitsDown && fitsFrames;
+  const cellW = picture.w / across;
+  const cellH = picture.h / down;
+  const delays = Array.from({ length: fits ? frames : 0 }, () => delay);
+  const [frame] = useSpriteClock(delays, true);
+  const sprite: ReadySprite = { state: "ready", cell_w: cellW, cell_h: cellH, parts: [{ path: "", columns: across, rows: down }], delays, delay };
+  const scale = Math.min(1, FRAMES_BOX.w / picture.w, FRAMES_BOX.h / picture.h);
+  const name = baseName(file.path).replace(/\.png$/i, "");
+  const whole = (text: string) => Math.max(1, Math.round(Number(text) || 0));
+  const facts = !fitsAcross
+    ? `${picture.w} px doesn't split into ${across} frames across`
+    : !fitsDown
+      ? `${picture.h} px doesn't split into ${down} frames down`
+      : !fitsFrames
+        ? `${cells} cells hold at most ${cells} frames`
+        : `${frames === 1 ? "1 frame" : `${frames} frames`} of ${cellW} × ${cellH}${frames < cells ? `, the last ${cells - frames === 1 ? "cell" : `${cells - frames} cells`} left out` : ""}`;
+
+  const save = async () => {
+    setSaving(true);
+    const result = await commands.useAsSprite(id, file.half, file.path, { across, down, frames, delay });
+    setSaving(false);
+    if (result.status === "ok") onDone(result.data);
+    else setProblem(result.error);
+  };
+
+  return (
+    <Dialog title={`Use ${baseName(file.path)} as a sprite`} width={880} onClose={() => onDone(null)}>
+      <div className={styles.timing}>
+        <div className={styles.sheetSide}>
+          <span className={styles.label}>Frames</span>
+          <div className={styles.sheetWell}>
+            <div className={styles.sheet} style={{ width: picture.w * scale, height: picture.h * scale, backgroundImage: `url(${picture.url})` }}>
+              {fitsAcross && fitsDown && (
+                <div className={styles.cuts} style={{ gridTemplateColumns: `repeat(${across}, 1fr)`, gridTemplateRows: `repeat(${down}, 1fr)` }}>
+                  {Array.from({ length: cells }, (_, i) => (
+                    <span key={i} className={styles.cut} data-unused={i >= frames ? "" : undefined} data-now={fits && i === frame ? "" : undefined}>
+                      {i < frames && <span className={styles.cutNumber}>{i + 1}</span>}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+        <div className={styles.cutFields}>
+          <span className={styles.stage} data-wide="">
+            {fits && <SpriteFrame sprite={sprite} urls={[picture.url]} frame={frame} box={112} />}
+          </span>
+          <div className={styles.threeFields}>
+            <div className={styles.field}>
+              <label htmlFor="us-across" className={styles.label}>
+                Across
+              </label>
+              <input id="us-across" type="number" min={1} className={styles.number} data-wrong={fitsAcross ? undefined : ""} value={across} onChange={(e) => {
+                  setAcross(whole(e.target.value));
+                  setFrames(whole(e.target.value) * down);
+                }} />
+            </div>
+            <div className={styles.field}>
+              <label htmlFor="us-down" className={styles.label}>
+                Down
+              </label>
+              <input id="us-down" type="number" min={1} className={styles.number} data-wrong={fitsDown ? undefined : ""} value={down} onChange={(e) => {
+                  setDown(whole(e.target.value));
+                  setFrames(across * whole(e.target.value));
+                }} />
+            </div>
+            <div className={styles.field}>
+              <label htmlFor="us-frames" className={styles.label}>
+                Frames
+              </label>
+              <input id="us-frames" type="number" min={1} className={styles.number} data-wrong={fitsFrames ? undefined : ""} value={frames} onChange={(e) => setFrames(whole(e.target.value))} />
+            </div>
+          </div>
+          <span className={styles.facts} data-wrong={fits ? undefined : ""}>
+            {facts}
+          </span>
+          <div className={styles.field}>
+            <label htmlFor="us-delay" className={styles.label}>
+              Delay, every frame
+            </label>
+            <div className={styles.inline}>
+              <input id="us-delay" type="number" min={1} className={styles.number} value={delay} onChange={(e) => setDelay(whole(e.target.value))} />
+              <span className={styles.facts}>{`ms, ${Math.round((1000 / delay) * 10) / 10} fps`}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      {problem && <Problem>{describeLibraryError(problem)}</Problem>}
+      <div className={styles.footer}>
+        <span className={styles.addedName}>{name}</span>
+        <Button variant="quiet" onClick={() => onDone(null)}>
+          Cancel
+        </Button>
+        <Button variant="primary" disabled={!fits || saving} onClick={() => void save()}>
+          Use as sprite
+        </Button>
+      </div>
+    </Dialog>
+  );
+}

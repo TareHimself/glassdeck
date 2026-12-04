@@ -710,6 +710,17 @@ const handlers: Record<string, (args: Args) => unknown> = {
     r.files.push({ half: half as Half, path: at(`${stem}.sprite.1.png`), text: "", bytes: equalizerPart(picked.width, picked.height, columns, MOCK_GIF_FRAMES) });
     return { path: at(`${stem}${SHEET}`), list: resourceList(id as string) };
   },
+  use_as_sprite: ({ id, half, path, cutting }) => {
+    const r = resourcesOf(id as string);
+    const png = r.files.find((f) => f.half === half && f.path === path);
+    const cut = cutting as { across: number; down: number; frames: number; delay: number };
+    if (!png) throw { kind: "invalid_resource", reason: `${path as string} isn't there` } satisfies LibraryError;
+    const stem = (path as string).replace(/\.png$/, "");
+    png.path = `${stem}.sprite.1.png`;
+    const sprite = { w: 384 / cut.across, h: 192 / cut.down, columns: cut.across, rows: cut.down, delays: Array.from({ length: cut.frames }, () => cut.delay) };
+    r.files.push({ half: half as Half, path: `${stem}${SHEET}`, text: "{}", sprite });
+    return { path: `${stem}${SHEET}`, list: resourceList(id as string) };
+  },
   set_sprite_timing: ({ id, half, path, delays }) => {
     const sheet = resourcesOf(id as string).files.find((f) => f.half === half && f.path === path);
     if (sheet?.sprite) sheet.sprite.delays = delays as number[];
@@ -721,7 +732,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     for (const source of sources as string[]) {
       const name = plainName(source.split(/[\\/]/).pop() ?? "");
       const path = folder ? `${folder as string}/${name}` : name;
-      r.files.push({ half: half as Half, path, text: MOCK_SVG });
+      r.files.push(path.endsWith(".png") ? { half: half as Half, path, text: "", bytes: equalizerPart(96, 64, 4, 12) } : { half: half as Half, path, text: MOCK_SVG });
     }
     return resourceList(id as string);
   },

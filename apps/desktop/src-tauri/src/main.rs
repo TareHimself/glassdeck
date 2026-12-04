@@ -810,6 +810,17 @@ async fn set_sprite_timing(id: String, half: resources::Half, path: String, dela
     .await
 }
 
+/// Makes the PNG at `path` a sprite, cut as `cutting` says.
+#[tauri::command]
+#[specta::specta]
+async fn use_as_sprite(id: String, half: resources::Half, path: String, cutting: sprites::Cutting) -> Result<resources::Renamed, LibraryError> {
+    in_resources(id, move |widget| {
+        let path = sprites::use_as_sprite(&resources::half_folder(widget, half), &resources::checked_path(&path)?, cutting)?;
+        Ok(resources::Renamed { path, list: resources::list(widget)? })
+    })
+    .await
+}
+
 /// Asks for files to add as resources; empty when the dialog is cancelled.
 #[tauri::command]
 #[specta::specta]
@@ -1180,6 +1191,7 @@ fn bindings() -> Builder<tauri::Wry> {
             gif_facts,
             add_gif,
             set_sprite_timing,
+            use_as_sprite,
             check_widget,
             format_luau,
             refresh_half_types,

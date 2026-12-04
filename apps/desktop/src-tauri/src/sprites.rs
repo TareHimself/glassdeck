@@ -275,6 +275,56 @@ pub fn set_timing(half_root: &Path, path: &str, delays: &[u32]) -> Result<(), Li
     fs::write(&file, serde_json::to_vec_pretty(&Value::Object(json)).expect("JSON")).map_err(io(format!("writing {path}")))
 }
 
+/// How a PNG is cut into frames: `across` by `down` cells, of which the first `frames` play.
+#[derive(Clone, Copy, Debug, Deserialize, Type)]
+pub struct Cutting {
+    pub across: u32,
+    pub down: u32,
+    pub frames: u32,
+    /// ms, every frame
+    pub delay: u32,
+}
+
+/// Makes the PNG at `path` a sprite: it becomes `<stem>.sprite.1.png`, beside a new `<stem>.sprite.json`.
+/// Gives back the sheet's path.
+pub fn use_as_sprite(half_root: &Path, path: &str, cutting: Cutting) -> Result<String, LibraryError> {
+    let stem = path.strip_suffix(".png").filter(|_| SpriteFile::of(path).is_none()).ok_or_else(|| invalid(format!("{path} isn't a PNG of its own")))?;
+    let Cutting { across, down, frames, delay } = cutting;
+    let source = half_root.join(path);
+    let bytes = fs::read(&source).map_err(io(format!("reading {path}")))?;
+    let (w, h) = png_size(&bytes).ok_or_else(|| invalid(format!("{path} isn't a PNG")))?;
+    if across == 0 || down == 0 || w % across != 0 || h % down != 0 {
+        return Err(invalid(format!("{w} × {h} doesn't split into {across} across and {down} down")));
+    }
+    let cells = across * down;
+    if !(1..=cells).contains(&frames) {
+        return Err(invalid(format!("{frames} frames don't fit in {cells} cells")));
+    }
+    if delay == 0 {
+        return Err(invalid("a frame's delay is at least 1 ms"));
+    }
+    let (sheet, part) = (format!("{stem}{SHEET_SUFFIX}"), format!("{stem}.sprite.1.png"));
+    for taken in [&sheet, &part] {
+        if half_root.join(taken).exists() {
+            return Err(invalid(format!("{taken} is already there")));
+        }
+    }
+    let mut json = Map::new();
+    json.insert("cell".into(), json!({ "w": w / across, "h": h / down }));
+    if frames != cells {
+        json.insert("cells".into(), json!(frames));
+    }
+    json.insert("delay".into(), json!(delay));
+    fs::rename(&source, half_root.join(&part)).map_err(io(format!("renaming {path}")))?;
+    fs::write(half_root.join(&sheet), serde_json::to_vec_pretty(&Value::Object(json)).expect("JSON of numbers")).map_err(io(format!("writing {sheet}")))?;
+    if let SpriteView::Broken { reason } = view(half_root, &sheet) {
+        fs::remove_file(half_root.join(&sheet)).map_err(io(format!("removing {sheet}")))?;
+        fs::rename(half_root.join(&part), &source).map_err(io(format!("renaming {part} back")))?;
+        return Err(invalid(reason));
+    }
+    Ok(sheet)
+}
+
 fn stem_of(source: &Path) -> Result<String, LibraryError> {
     let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     crate::resources::plain_name(&stem)
@@ -349,6 +399,24 @@ mod tests {
         let again = add_gif(&half, "", &source, GifAs::FirstFrame).unwrap();
         assert_eq!(again, "equalizer-bars-2.png", "the first name's key is taken");
         assert_eq!(image::open(half.join(&again)).unwrap().to_rgba8().get_pixel(0, 0), &Rgba([255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn a_png_becomes_a_sprite_when_it_splits_evenly() {
+        let dir = scratch("png");
+        let half = dir.0.join("keyboard");
+        fs::create_dir_all(half.join("fx")).unwrap();
+        fs::write(half.join("fx/run.png"), png_bytes(&RgbaImage::new(384, 192)).unwrap()).unwrap();
+        let cut = |across, down, frames| Cutting { across, down, frames, delay: 83 };
+        assert!(use_as_sprite(&half, "fx/run.png", cut(5, 3, 15)).is_err(), "384 doesn't split into 5");
+        assert!(use_as_sprite(&half, "fx/run.png", cut(4, 3, 13)).is_err(), "13 frames in 12 cells");
+        assert!(half.join("fx/run.png").is_file(), "a refused cut changes nothing");
+        assert_eq!(use_as_sprite(&half, "fx/run.png", cut(4, 3, 10)).unwrap(), "fx/run.sprite.json");
+        let SpriteView::Ready { cell_w, cell_h, parts, delays, delay } = view(&half, "fx/run.sprite.json") else { panic!() };
+        assert_eq!((cell_w, cell_h, delays.len(), delay), (96, 64, 10, 83));
+        assert_eq!(parts.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), ["fx/run.sprite.1.png"]);
+        assert!(!half.join("fx/run.png").exists());
+        assert!(use_as_sprite(&half, "fx/run.sprite.1.png", cut(4, 3, 12)).is_err(), "a part is already a sprite's");
     }
 
     #[test]

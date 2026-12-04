@@ -151,3 +151,25 @@ test("a GIF can go in as its first frame", async ({ page }) => {
   await expect(page.getByLabel("Selected resource")).toContainText("script.resources.equalizer");
   await expect(page.getByRole("button", { name: "equalizer.png" })).toBeVisible();
 });
+
+test("a PNG becomes a sprite once it splits evenly", async ({ page }) => {
+  await openGallery(page);
+  await page.evaluate(() => window.glassdeckMock?.dragFiles("drop", ["C:\\Pictures\\Run.png"]));
+  await page.getByRole("button", { name: "run.png" }).click();
+  const details = page.getByLabel("Selected resource");
+  await details.getByRole("button", { name: "Use as sprite" }).click();
+  const dialog = page.getByRole("dialog", { name: "Use run.png as a sprite" });
+  await expect(dialog).toContainText("2 frames of 192 × 192");
+  await dialog.getByLabel("Across").fill("5");
+  await expect(dialog).toContainText("384 px doesn't split into 5 frames across");
+  await expect(dialog.getByRole("button", { name: "Use as sprite" })).toBeDisabled();
+  await dialog.getByLabel("Across").fill("4");
+  await dialog.getByLabel("Down").fill("3");
+  await dialog.getByLabel("Frames").fill("10");
+  await expect(dialog).toContainText("10 frames of 96 × 64, the last 2 cells left out");
+  await dialog.getByRole("button", { name: "Use as sprite" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(details).toContainText("Sprite, 10 frames of 96 × 64, 1 part");
+  await expect(details).toContainText("sprite.auto(script.resources.run)");
+  await expect(page.getByRole("button", { name: "run.png" })).toBeHidden();
+});
