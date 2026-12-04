@@ -19,6 +19,8 @@ mod os;
 mod os;
 #[cfg(not(windows))]
 mod unsupported;
+#[cfg(unix)]
+mod unix;
 
 pub mod audio;
 pub mod media;
@@ -26,6 +28,16 @@ pub mod preferences;
 
 #[allow(dead_code, reason = "each OS uses its own parsers, but all are built everywhere so their tests run on any machine")]
 mod parse;
+
+/// The CPU time the calling thread has used, user and kernel together. Time it spent waiting doesn't count.
+pub fn thread_cpu_time() -> Result<Duration> {
+    #[cfg(unix)]
+    return unix::thread_cpu_time();
+    #[cfg(windows)]
+    return os::thread_cpu_time();
+    #[cfg(not(any(unix, windows)))]
+    anyhow::bail!("this OS can't measure a thread's CPU time yet")
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cpu {
@@ -189,6 +201,18 @@ impl Machine for LocalMachine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_thread_is_charged_for_work_and_not_for_waiting() {
+        let start = thread_cpu_time().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let slept = thread_cpu_time().unwrap().saturating_sub(start);
+        assert!(slept < Duration::from_millis(50), "{slept:?}");
+        let gave_up = Instant::now() + Duration::from_secs(10);
+        while thread_cpu_time().unwrap().saturating_sub(start) < Duration::from_millis(100) {
+            assert!(Instant::now() < gave_up, "busy work never counted");
+        }
+    }
 
     #[test]
     fn this_machine_reports_sensible_numbers() {

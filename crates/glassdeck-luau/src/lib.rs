@@ -28,11 +28,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use glassdeck_platform::thread_cpu_time;
+
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use standard::Standard;
 use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, RegistryKey, Value, VmState};
 
-/// Any single call into a script must return within this, or it is stopped with an error.
+/// The CPU time any single call into a script may use before it is stopped with an error. Time the
+/// thread spends waiting for a busy machine doesn't count.
 pub const CALL_LIMIT: Duration = Duration::from_millis(100);
 /// Each script's memory. Our widgets use under 1 MB. Going over it is an error in that script.
 pub const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
@@ -73,7 +76,7 @@ fn strict_prefix(lua: &Lua, table: &mlua::Table, prefix: &'static str, names: Ve
     table.set_metatable(Some(meta)).lua_context("creating a table of names")
 }
 
-/// A call went over `CALL_LIMIT`. Often that only means the machine was busy, so it doesn't count as a crash.
+/// A call went over `CALL_LIMIT`. A slower machine can do that to a sound script, so it doesn't count as a crash.
 #[derive(Debug)]
 struct TookTooLong(String);
 
@@ -90,10 +93,23 @@ pub fn is_crash(error: &anyhow::Error) -> bool {
     !error.is::<TookTooLong>()
 }
 
+/// The running call's wall-clock deadline, and the thread's CPU time when it began. Past the deadline,
+/// the CPU time it really used decides.
+#[derive(Clone, Copy)]
+struct Budget {
+    deadline: Instant,
+    cpu_at_start: Duration,
+}
+
+/// The CPU time a call that has used `used` may still use, or `None` once it has used `CALL_LIMIT`.
+fn cpu_left(used: Duration) -> Option<Duration> {
+    CALL_LIMIT.checked_sub(used).filter(|left| !left.is_zero())
+}
+
 /// One module instance's VM. Hosts install their API, then `seal` it before loading the script.
 pub struct Vm {
     lua: Lua,
-    deadline: Rc<Cell<Option<Instant>>>,
+    budget: Rc<Cell<Option<Budget>>>,
     /// Whether the running call has gone over it
     late: Rc<Cell<bool>>,
     timers: Rc<RefCell<Vec<Timer>>>,
@@ -122,20 +138,28 @@ impl Vm {
         let coroutine: mlua::Table = lua.globals().get("coroutine").lua_context("finding coroutine")?;
         let yield_function = coroutine.get("yield").lua_context("finding coroutine.yield")?;
         lua.set_memory_limit(MEMORY_LIMIT).lua_context("limiting the script's memory")?;
-        let deadline = Rc::new(Cell::new(None::<Instant>));
+        let budget = Rc::new(Cell::new(None::<Budget>));
         let late = Rc::new(Cell::new(false));
-        let (watched, found_late) = (Rc::clone(&deadline), Rc::clone(&late));
-        lua.set_interrupt(move |_| match watched.get() {
-            Some(deadline) if Instant::now() > deadline => {
-                found_late.set(true);
-                Err(mlua::Error::runtime(format!("took longer than {} ms", CALL_LIMIT.as_millis())))
+        let (watched, found_late) = (Rc::clone(&budget), Rc::clone(&late));
+        lua.set_interrupt(move |_| {
+            let now = Instant::now();
+            let Some(running) = watched.get().filter(|running| now > running.deadline) else { return Ok(VmState::Continue) };
+            let used = thread_cpu_time().map_err(|e| mlua::Error::runtime(format!("measuring the script's time: {e:#}")))?.saturating_sub(running.cpu_at_start);
+            match cpu_left(used) {
+                Some(left) => {
+                    watched.set(Some(Budget { deadline: now + left, ..running }));
+                    Ok(VmState::Continue)
+                }
+                None => {
+                    found_late.set(true);
+                    Err(mlua::Error::runtime(format!("used more than {} ms of CPU time", CALL_LIMIT.as_millis())))
+                }
             }
-            _ => Ok(VmState::Continue),
         });
         host_time::install(&lua).lua_context("putting os.time and os.date on the host's time")?;
         standard::replace_slow(&lua)?;
         standard.keep_only(&lua)?;
-        Ok(Self { yield_function, lua, deadline, late, timers: Rc::new(RefCell::new(Vec::new())), waiting: None })
+        Ok(Self { yield_function, lua, budget, late, timers: Rc::new(RefCell::new(Vec::new())), waiting: None })
     }
 
     pub fn lua(&self) -> &Lua {
@@ -218,10 +242,11 @@ impl Vm {
     }
 
     fn guarded<R>(&self, run: impl FnOnce() -> mlua::Result<R>) -> Result<R> {
-        self.deadline.set(Some(Instant::now() + CALL_LIMIT));
+        let cpu_at_start = thread_cpu_time().context("measuring the script's time")?;
+        self.budget.set(Some(Budget { deadline: Instant::now() + CALL_LIMIT, cpu_at_start }));
         self.late.set(false);
         let result = run();
-        self.deadline.set(None);
+        self.budget.set(None);
         result.map_err(|e| if self.late.get() { TookTooLong(e.to_string()).into() } else { anyhow!("{e}") })
     }
 }
@@ -402,12 +427,33 @@ mod tests {
         let spin: Function = vm.load("return function() while true do end end", "t").unwrap();
         let started = Instant::now();
         let error = vm.call::<()>(&spin, ()).unwrap_err();
-        assert!(error.to_string().contains("took longer than"), "{error}");
+        assert!(error.to_string().contains("used more than 100 ms of CPU time"), "{error}");
         assert!(!is_crash(&error) && !is_crash(&error.context("in a callback").context("somewhere")));
         assert!(started.elapsed() < CALL_LIMIT * 5);
-        let broken = vm.load::<()>("error('took longer than 100 ms')", "t").unwrap_err();
+        let broken = vm.load::<()>("error('used more than 100 ms of CPU time')", "t").unwrap_err();
         assert!(is_crash(&broken), "its own error, whatever it says");
         assert_eq!(vm.call::<f64>(&vm.load::<Function>("return function() return 1 end", "t").unwrap(), ()).unwrap(), 1.0);
+    }
+
+    #[test]
+    fn waiting_for_a_busy_machine_isnt_held_against_a_call() {
+        let vm = Vm::new().unwrap();
+        let stalled = vm.lua().create_function(|_, ()| {
+            std::thread::sleep(CALL_LIMIT * 2);
+            Ok(())
+        });
+        vm.lua().globals().set("stalled", stalled.unwrap()).unwrap();
+        vm.seal().unwrap();
+        let call: Function = vm.load("return function() stalled() local n = 0 for i = 1, 1000 do n += i end return n end", "t").unwrap();
+        assert_eq!(vm.call::<f64>(&call, ()).unwrap(), 500_500.0);
+    }
+
+    #[test]
+    fn a_call_may_use_the_rest_of_its_cpu_time_and_no_more() {
+        assert_eq!(cpu_left(Duration::ZERO), Some(CALL_LIMIT));
+        assert_eq!(cpu_left(CALL_LIMIT / 4), Some(CALL_LIMIT * 3 / 4));
+        assert_eq!(cpu_left(CALL_LIMIT), None);
+        assert_eq!(cpu_left(CALL_LIMIT * 2), None);
     }
 
     #[test]

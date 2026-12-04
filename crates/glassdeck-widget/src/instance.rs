@@ -870,7 +870,7 @@ mod tests {
         let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
         assert!(pixels(&tile).iter().any(|p| *p != 0));
         assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none());
-        assert!(matches!(instance.run, Run::Failed { error: ref m, .. } if m.contains("took longer than")));
+        assert!(matches!(instance.run, Run::Failed { error: ref m, .. } if m.contains("used more than 100 ms of CPU time")));
         assert_eq!(instance.crash(), None, "it may only mean the machine was busy");
     }
 

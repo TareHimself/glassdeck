@@ -2,7 +2,11 @@
 //! memory of its own; that memory's size from DXGI; the battery from the power status. Windows only
 //! reports temperatures to programs running as administrator, so there are none.
 
+use std::time::Duration;
+
 use anyhow::{Context, Result, bail};
+use windows::Win32::Foundation::FILETIME;
+use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
 use windows::Win32::System::Performance::{
     PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery,
@@ -118,6 +122,17 @@ fn pdh(status: u32, doing: &str) -> Result<()> {
         bail!("{doing}: PDH error {status:#010x}");
     }
     Ok(())
+}
+
+pub fn thread_cpu_time() -> Result<Duration> {
+    let (mut created, mut exited, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    // SAFETY: GetCurrentThread's pseudo handle needs no closing, and each FILETIME is valid to fill.
+    unsafe { GetThreadTimes(GetCurrentThread(), &raw mut created, &raw mut exited, &raw mut kernel, &raw mut user) }.context("reading the thread's CPU time")?;
+    Ok(Duration::from_nanos((hundred_nanoseconds(kernel) + hundred_nanoseconds(user)) * 100))
+}
+
+fn hundred_nanoseconds(time: FILETIME) -> u64 {
+    (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
 }
 
 pub fn battery() -> Option<Battery> {
