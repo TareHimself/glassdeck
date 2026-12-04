@@ -101,7 +101,7 @@ impl ShaderCompiler for ArmEffectCompiler<'_> {
     type Source = EffectSource;
     type Code = EffectArmCode;
     const NAME: &'static str = "arm-effect";
-    const CODE: u32 = 0x883f_7fe6;
+    const CODE: u32 = 0x81af_8f06;
 
     fn compile(&self, source: &EffectSource) -> Result<EffectArmCode> {
         compile_effect_arm(self.slang, source, EFFECT_SOURCE)
@@ -414,7 +414,7 @@ mod tests {
     ];
 
     /// A ring from its inputs, and a glow from its initializers.
-    const EFFECTS: [(&str, bool); 2] = [
+    const EFFECTS: [(&str, bool); 3] = [
         (
             "import glassdeck;
             [Inputs] struct Inputs { half3 colour; float speed; }
@@ -433,6 +433,20 @@ mod tests {
                 half held = press.released < 0.0 ? 1.0h : half(saturate(1.0 - press.released / 0.3));
                 half light = bump(local, float2(0.0), max(press.key.size.x, press.key.size.y)) * held;
                 return float4(float3(i.colour * light), float(light));
+            }",
+            false,
+        ),
+        (
+            "import glassdeck;
+            [Effect] half4 rings(Press press, float2 local) {
+                half4 colour = half4(0.0h);
+                for (int n = 0; n < 2; n++) {
+                    float t = press.age - float(n) * 0.1;
+                    if (t < 0.0) continue;
+                    half edge = half(1.0 - smoothstep(0.0, 4.0, abs(length(local) - t * 60.0)));
+                    colour += half4(edge, edge, edge, edge);
+                }
+                return colour;
             }",
             false,
         ),

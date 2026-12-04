@@ -429,6 +429,55 @@ read_copies_in_place(nir_shader *nir)
    return progress;
 }
 
+static nir_def *
+decided_condition(nir_builder *b, nir_def *def, nir_block *block)
+{
+   if (def->bit_size != 1 || def->num_components != 1)
+      return NULL;
+   nir_foreach_use_including_if(use, def) {
+      if (!nir_src_is_if(use))
+         continue;
+      nir_if *nif = nir_src_use_if(use);
+      if (nir_block_dominates(nir_if_first_then_block(nif), block))
+         return nir_imm_true(b);
+      if (nir_block_dominates(nir_if_first_else_block(nif), block))
+         return nir_imm_false(b);
+   }
+   return NULL;
+}
+
+/* Slang compiles continue to a one-case switch, so a loop carries a "left the loop" flag that is
+ * always false on its back edge. Only nir_opt_if proves it, which Bifrost skips on G52, and an
+ * unproved flag hides the loop's pass count from Mesa's unroller. */
+static bool
+fold_back_edge_conditions(nir_shader *nir)
+{
+   bool progress = false;
+   nir_foreach_function_impl(impl, nir) {
+      nir_metadata_require(impl, nir_metadata_control_flow);
+      nir_builder b = nir_builder_at(nir_before_impl(impl));
+      bool changed = false;
+      nir_foreach_block(block, impl) {
+         nir_cf_node *parent = block->cf_node.parent;
+         if (parent->type != nir_cf_node_loop || block != nir_loop_first_block(nir_cf_node_as_loop(parent)))
+            continue;
+         nir_foreach_phi(phi, block) {
+            nir_foreach_phi_src(src, phi) {
+               if (!nir_block_dominates(block, src->pred))
+                  continue;
+               nir_def *value = decided_condition(&b, src->src.ssa, src->pred);
+               if (value) {
+                  nir_src_rewrite(&src->src, value);
+                  changed = true;
+               }
+            }
+         }
+      }
+      progress |= nir_progress(changed, impl, nir_metadata_control_flow);
+   }
+   return progress;
+}
+
 static void
 preprocess(nir_shader *nir)
 {
@@ -445,6 +494,7 @@ preprocess(nir_shader *nir)
    NIR_PASS(_, nir, nir_opt_deref);
    NIR_PASS(_, nir, read_copies_in_place);
    pan_preprocess_nir(nir, ARCH);
+   NIR_PASS(_, nir, fold_back_edge_conditions);
 }
 
 static unsigned

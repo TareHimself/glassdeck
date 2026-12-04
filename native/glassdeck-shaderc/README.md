@@ -129,6 +129,14 @@ For straight-line multiply-adds, these are core cycles for each instruction the 
 
 **A canvas can keep a loop with `[loop]`, or ask Mesa to unroll one with `[unroll]`.** Other loops still follow Mesa's rules. With `[loop]`, aurora's main code goes from 4,896 bytes to 2,176. It issues 12% more instructions but takes 15% fewer cycles (14.1 million instead of 16.5, where ARM's takes 13.3). Its median frame went from 26.8 ms to 23.7 ms, where ARM's took 21.8 to 21.9 ms. In report 45, no pixel was more than 1 level from the unrolled one's or from ARM's. `content/canvases/aurora` now uses `[loop]`. **Don't keep every loop.** With `[loop]`, lava-lamp loses its pilot and works out 21 sines for each pixel instead of none. Time both.
 
+**A loop with `continue` unrolls like any other.** Slang compiles `continue` to a one-case `switch`, so Mesa carries a "left the loop" flag round the loop. It's always false on the way back, or the loop would have ended, but only `nir_opt_if` proves that, and Bifrost doesn't run it on G52. So Mesa couldn't count the loop's passes and never unrolled it, however small. `fold_back_edge_conditions` puts in the value an `if` on the way back has already decided, and Mesa's own limits still decide what to unroll. Of all the canvases, effects and `compiled/`, only ripple's code changed: from 992 bytes, 65 tuples and a loop to 768 bytes and 54 tuples, which is what Mesa makes of the same loop written with `if (t >= 0.0) { ... }`. With 64 passes instead of 2, it stays a loop. It's byte for byte the code `[unroll]` gave, which on the keyboard took, in ms:
+
+| Ripple, over the whole layer | With the loop | Unrolled | ARM's |
+|---|---|---|---|
+| 8 presses, full size | 124.4 | 77.5 | 75.1 |
+| 1 press, full size | 17.1 | 10.6 | 11.2 to 11.8 |
+| 8 presses, half size | 33.3 | 21.2 | 22.0 to 22.2 |
+
 These are each pixel's tuples, with pilots, before and after the first two patches:
 
 | Function | Before | After |
