@@ -506,6 +506,10 @@ mod tests {
     }
 
     fn module_in(name: &str, script: &str, bridge: Option<&str>, files: &[(&str, &[u8])]) -> (Scratch, Installed) {
+        module_with_pictures(name, script, bridge, files, glassdeck_package::BoardPictures::AsTheyAre)
+    }
+
+    fn module_with_pictures(name: &str, script: &str, bridge: Option<&str>, files: &[(&str, &[u8])], pictures: glassdeck_package::BoardPictures) -> (Scratch, Installed) {
         let dir = std::env::temp_dir().join(format!("glassdeck-widget-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("src")).unwrap();
@@ -524,9 +528,49 @@ mod tests {
         .unwrap();
         fs::write(dir.join("src/keyboard.luau"), script).unwrap();
         let package = pack_folder(&dir.join("src"), &dir.join("widget.deck")).unwrap();
-        let package = package.write_board(&dir.join("widget.board"), |_| unreachable!("it's a widget")).unwrap();
+        let package = package.write_board(&dir.join("widget.board"), |_| unreachable!("it's a widget"), pictures).unwrap();
         let modified = fs::metadata(package.path().unwrap()).unwrap().modified().unwrap();
         (Scratch(dir), Installed { package: Rc::new(package), modified })
+    }
+
+    /// Blank ASTC blocks of the right size, squeezed as a board's are
+    struct BlankAstc;
+
+    impl glassdeck_package::PictureEncoder for BlankAstc {
+        fn encode(&self, _: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
+            let blocks = vec![0; (width.div_ceil(4) * height.div_ceil(4) * 16) as usize];
+            let file = glassdeck_astc::AstcImage::new(glassdeck_astc::Block::FOUR, width, height, blocks)?.to_file();
+            Ok(zstd::bulk::compress(&file, 3)?)
+        }
+    }
+
+    #[test]
+    fn a_boards_pictures_are_astc_and_its_sprites_cells_are_in_slots() {
+        let script = r#"
+            local cells = sprite.manual(script.resources.cells)
+            assert(cells.frames == 8)
+            script.on_draw(function(ui)
+                ui:image(script.resources.logo, { x = 0, y = 0, w = 8, h = 8 })
+                ui:sprite(cells, { frame = 6, x = 8, y = 0, w = 16, h = 16 })
+            end)
+        "#;
+        let json = br#"{ "cell": { "w": 8, "h": 8 }, "delay": 100 }"#;
+        let files: [(&str, &[u8]); 3] = [("keyboard/cells.sprite.json", json), ("keyboard/cells.sprite.1.png", &cell_sheet(4, 2)), ("keyboard/logo.png", &cell_sheet(1, 1))];
+        let (_scratch, installed) = module_with_pictures("astc-board", script, None, &files, glassdeck_package::BoardPictures::ForTheKeyboard(&BlankAstc));
+        let mut instance = Instance::start(0, &widget(), installed, None, None);
+        let drawn = instance.draw(&font(), &LiveCache::default(), Drawing::Gpu).expect("the first draw");
+        assert_eq!(instance.error(), None);
+        let Drawn::Scene(shapes) = drawn else { panic!("drawn for the GPU, so a scene") };
+        let [Shape::Bitmap { bitmap: logo, part: None, .. }, Shape::Bitmap { bitmap: cells, part: Some(part), .. }] = shapes.as_slice() else { panic!("two bitmaps, not {shapes:?}") };
+        assert!(matches!(logo.pixels, crate::Pixels::Astc4x4(_)) && (logo.width, logo.height) == (8, 8));
+        assert!(matches!(cells.pixels, crate::Pixels::Astc4x4(_)));
+        assert_eq!((cells.width, cells.height), (96, 12), "8 slots of 12x12 for 8x8 cells, in one row as they fit");
+        assert_eq!(*part, crate::BitmapPart { x: 5 * 12 + 1, y: 1, w: 8, h: 8 }, "frame 6 is the sixth slot");
+
+        let (_scratch, installed) = module_with_pictures("astc-cpu", script, None, &files, glassdeck_package::BoardPictures::ForTheKeyboard(&BlankAstc));
+        let mut instance = Instance::start(0, &widget(), installed, None, None);
+        instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
+        assert!(instance.error().is_some_and(|e| e.contains("only the GPU draws")), "{:?}", instance.error());
     }
 
     fn widget() -> PlacedWidget {
@@ -748,7 +792,8 @@ mod tests {
         for y in part.y - 1..part.y + part.h + 1 {
             for x in part.x - 1..part.x + part.w + 1 {
                 let at = ((y * bitmap.width + x) * 4) as usize;
-                assert_eq!(bitmap.rgba[at..at + 4], [r, g, b, 255], "({x}, {y})");
+                let crate::Pixels::Rgba(rgba) = &bitmap.pixels else { panic!("a deck's sprite is RGBA") };
+                assert_eq!(rgba[at..at + 4], [r, g, b, 255], "({x}, {y})");
             }
         }
     }
@@ -1091,7 +1136,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
             fs::create_dir_all(&dir).unwrap();
             let _scratch = Scratch(dir.clone());
             let package = pack_folder(&widgets.join(name), &dir.join("widget.deck")).unwrap();
-            let package = Rc::new(package.write_board(&dir.join("widget.board"), |_| unreachable!("it's a widget")).unwrap());
+            let package = Rc::new(package.write_board(&dir.join("widget.board"), |_| unreachable!("it's a widget"), glassdeck_package::BoardPictures::AsTheyAre).unwrap());
             let modified = fs::metadata(package.path().unwrap()).unwrap().modified().unwrap();
             for (w, h) in [(120, 60), (240, 100), (480, 120)] {
                 let installed = Installed { package: Rc::clone(&package), modified };
@@ -1213,7 +1258,7 @@ script.on_draw(function() error('boom') end)";
                 continue;
             }
             let out = std::env::temp_dir().join(format!("glassdeck-example-{}-{}.deck", seen, std::process::id()));
-            let package = pack_folder(&folder, &out).unwrap().write_board(&out.with_extension("board"), |_| unreachable!("it's a widget")).unwrap();
+            let package = pack_folder(&folder, &out).unwrap().write_board(&out.with_extension("board"), |_| unreachable!("it's a widget"), glassdeck_package::BoardPictures::AsTheyAre).unwrap();
             let id = package.id().clone();
             let modified = fs::metadata(&out).unwrap().modified().unwrap();
             let placed = PlacedWidget { package: id, placement: Placement { x: 0, y: 0, w: 320, h: 160 } };

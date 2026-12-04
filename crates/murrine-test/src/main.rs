@@ -8,6 +8,8 @@
 #[cfg(target_os = "linux")]
 mod arm;
 #[cfg(target_os = "linux")]
+mod astc;
+#[cfg(target_os = "linux")]
 mod bench;
 #[cfg(target_os = "linux")]
 mod canvases;
@@ -55,6 +57,7 @@ fn main() -> anyhow::Result<()> {
         [mode] if mode == "--canvases" => canvases::run(&checks::heap()?),
         [mode] if mode == "--before" => canvases::run_before(&checks::heap()?),
         [mode] if mode == "--images" => images::run(),
+        [mode] if mode == "--astc" => astc::run(&murrine::Kbase::open()?),
         [mode] if mode == "--widgets" => checks::run_widgets().map(drop),
         _ => anyhow::bail!("usage: murrine-test [--arm | --bench [folder] | --counters [folder] | --exact folder | --canvases | --before | --images | --widgets]"),
     }

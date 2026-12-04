@@ -298,7 +298,7 @@ impl Boards {
         }
         let board = slot.join("preview.board");
         let deck = pack_folder(&copy, &slot.join("preview.deck"))?;
-        drop(deck.write_board(&board, |compile| compile_code(self.compilers()?, compile))?);
+        drop(deck.write_board(&board, |compile| compile_code(self.compilers()?, compile), glassdeck_package::BoardPictures::AsTheyAre)?);
         Ok(Some(board))
     }
 

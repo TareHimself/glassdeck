@@ -138,7 +138,7 @@ fn sprites() -> Vec<Shape> {
     };
     let premultiplied = |[r, g, b, a]: [u8; 4]| [r, g, b].map(|c| (u32::from(c) * u32::from(a) / 255) as u8).into_iter().chain([a]);
     let rgba = (0..2 * step).flat_map(|y| (0..2 * step).flat_map(move |x| premultiplied(texel(x, y)))).collect();
-    let sheet = Arc::new(Bitmap { key: 5, width: 2 * step, height: 2 * step, rgba });
+    let sheet = Arc::new(Bitmap { key: 5, width: 2 * step, height: 2 * step, pixels: Pixels::Rgba(rgba) });
     let sprite = |index: u32, area, radius, clip| {
         let part = BitmapPart { x: index % 2 * step + 1, y: index / 2 * step + 1, w: cell, h: cell };
         Shape::Bitmap { bitmap: Arc::clone(&sheet), part: Some(part), area, radius, smooth: true, clip }
@@ -160,7 +160,7 @@ pub(super) fn picture(key: u64, (width, height): (u32, u32), area: Area, radius:
         [colour[0] * alpha / 255, colour[1] * alpha / 255, colour[2] * alpha / 255, alpha].map(|c| c as u8)
     };
     let rgba = (0..height).flat_map(|y| (0..width).flat_map(move |x| texel(x, y))).collect();
-    Shape::Bitmap { bitmap: Arc::new(Bitmap { key, width, height, rgba }), part: None, area, radius, smooth: true, clip }
+    Shape::Bitmap { bitmap: Arc::new(Bitmap { key, width, height, pixels: Pixels::Rgba(rgba) }), part: None, area, radius, smooth: true, clip }
 }
 
 /// What `testdata/widgets` holds for one scene: NAME.json and NAME.bin.
@@ -217,9 +217,10 @@ pub(super) fn files(plan: &Plan, atlas: (u32, u32), reference: &[u8]) -> Files {
         .map(|image| {
             let ((w, h), pixels) = match *image {
                 Image::Atlas => (atlas, Some(atlas_pixels(plan, atlas))),
-                Image::Own { key, size } => {
+                Image::Own { key, size, .. } => {
                     let upload = plan.uploads.iter().find(|upload| upload.into == Destination::Own { key }).unwrap();
-                    (size, Some(upload.rgba.clone()))
+                    let Pixels::Rgba(rgba) = &upload.pixels else { panic!("the files only have RGBA pictures") };
+                    (size, Some(rgba.clone()))
                 }
                 Image::Layer => (plan.area, None),
             };
@@ -254,7 +255,8 @@ fn atlas_pixels(plan: &Plan, (width, height): (u32, u32)) -> Vec<u8> {
     for upload in &plan.uploads {
         let Destination::Atlas { x, y } = upload.into else { continue };
         let row = upload.size.0 as usize * 4;
-        for (line, pixels) in (y..).zip(upload.rgba.chunks(row)) {
+        let Pixels::Rgba(rgba_in) = &upload.pixels else { panic!("the atlas only holds RGBA") };
+        for (line, pixels) in (y..).zip(rgba_in.chunks(row)) {
             let start = ((line * width + x) * 4) as usize;
             rgba[start..start + row].copy_from_slice(pixels);
         }

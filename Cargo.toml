@@ -10,6 +10,8 @@ license = "MIT"
 anyhow = "1.0.105"
 clap = { version = "4.6.9", features = ["derive"] }
 glassdeck-api = { path = "crates/glassdeck-api" }
+glassdeck-astc = { path = "crates/glassdeck-astc" }
+zstd = "0.13"
 glassdeck-package = { path = "crates/glassdeck-package" }
 glassdeck-paths = { path = "crates/glassdeck-paths" }
 glassdeck-platform = { path = "crates/glassdeck-platform" }

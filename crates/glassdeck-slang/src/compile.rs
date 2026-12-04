@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use glassdeck_package::{
-    ArmCode, Board, CanvasCode, CanvasSource, Compile, Compiled, Deck, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectSource, MurrineCode, MurrineFunction,
+    ArmCode, Board, BoardPictures, PictureEncoder, CanvasCode, CanvasSource, Compile, Compiled, Deck, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectSource, MurrineCode, MurrineFunction,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -228,8 +228,30 @@ impl Compilers {
 
 /// Makes the keyboard's `.board` from a `.deck`. `compilers` are only loaded for a canvas or a shader
 /// effect, which are compiled for both drivers.
-pub fn build_board(deck: &Deck, out: &Path, compilers: impl FnOnce() -> Result<Compilers>) -> Result<Board> {
-    deck.write_board(out, |compile| compile_code(&compilers()?, compile))
+pub fn build_board(deck: &Deck, out: &Path, compilers: impl FnOnce() -> Result<Compilers>, pictures: &AstcPictures) -> Result<Board> {
+    deck.write_board(out, |compile| compile_code(&compilers()?, compile), BoardPictures::ForTheKeyboard(pictures))
+}
+
+/// A board's pictures as the keyboard's GPU reads them: an ASTC 4x4 `.astc` file, squeezed by zstd.
+pub struct AstcPictures {
+    encoder: glassdeck_astc::Encoder,
+}
+
+/// zstd's level for pictures: slow to squeeze, as quick as any to unpack
+const PICTURE_ZSTD_LEVEL: i32 = 19;
+
+impl AstcPictures {
+    /// `native`: the folder glassdeck_astc is in.
+    pub fn load(native: &Path) -> Result<Self> {
+        Ok(Self { encoder: glassdeck_astc::Encoder::load(native)? })
+    }
+}
+
+impl PictureEncoder for AstcPictures {
+    fn encode(&self, rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
+        let image = self.encoder.encode(rgba, width, height, glassdeck_astc::Block::FOUR, glassdeck_astc::Quality::Medium)?;
+        Ok(zstd::bulk::compress(&image.to_file(), PICTURE_ZSTD_LEVEL)?)
+    }
 }
 
 /// A canvas's or shader effect's code for both drivers, for `Deck::write_board`.
@@ -468,7 +490,7 @@ mod tests {
         let native = crate::test_native();
         let scratch = Scratch::new("gradient");
         let deck = glassdeck_package::pack_folder(&folder, &scratch.0.join("gradient.deck")).unwrap();
-        let board = build_board(&deck, &scratch.0.join("gradient.board"), || Compilers::load(&native)).unwrap();
+        let board = build_board(&deck, &scratch.0.join("gradient.board"), || Compilers::load(&native), &AstcPictures::load(&native).unwrap()).unwrap();
         let now = fs::read(board.path().unwrap()).unwrap();
         let before = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../glassdeck-gpu/builtin/gradient.board")).unwrap();
         assert!(now == before, "build it again: glassdeck board content/canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board");

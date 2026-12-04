@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 glassdeck-paths.workspace = true
+glassdeck-astc.workspace = true
+zstd.workspace = true
 anyhow.workspace = true
 glassdeck-luau.workspace = true
 glassdeck-luau-check.workspace = true

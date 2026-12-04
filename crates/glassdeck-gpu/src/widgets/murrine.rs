@@ -7,7 +7,8 @@ use murrine::framebuffer::{Area, Image};
 use murrine::pass::{Draw, Pass, Recorder};
 use murrine::pipeline::Blending;
 use murrine::program::Program;
-use murrine::texture::{self, Tables, TextureWords};
+use murrine::texture::{self, AstcImage, Tables, TextureWords};
+use glassdeck_widget::Pixels;
 use murrine::{Frame, Kbase, Memory, Work};
 
 use super::plan::{self, Destination, PassShapes, Plan, Planner, Scene, Upload};
@@ -48,12 +49,47 @@ impl<'a> Texture<'a> {
         let (width, height) = upload.size;
         let (across, down) = self.size();
         ensure!(x + width <= across && y + height <= down, "a {width}x{height} upload at ({x}, {y}) is outside its {across}x{down} image");
-        let pixels: Vec<u32> = upload.rgba.as_chunks::<4>().0.iter().copied().map(u32::from_le_bytes).collect();
+        let Pixels::Rgba(rgba) = &upload.pixels else { anyhow::bail!("an RGBA image can't take ASTC blocks") };
+        let pixels: Vec<u32> = rgba.as_chunks::<4>().0.iter().copied().map(u32::from_le_bytes).collect();
         for (row, pixels) in (y..).zip(pixels.chunks(width as usize)) {
             self.memory.write_u32s(row as usize * self.stride as usize + x as usize * 4, pixels);
         }
         Ok(())
     }
+}
+
+/// An ASTC 4x4 picture, and the memory its blocks are in
+struct AstcTexture<'a> {
+    memory: Memory<'a>,
+    image: AstcImage,
+    stride: u32,
+}
+
+impl<'a> AstcTexture<'a> {
+    fn new(gpu: &'a Kbase, (width, height): (u32, u32)) -> Result<Self> {
+        let stride = AstcImage::stride_for(width);
+        let memory = gpu.alloc((stride as usize * AstcImage::rows(height) as usize).div_ceil(PAGE))?;
+        let image = AstcImage::new(memory.gpu_address(0), width, height, stride)?;
+        Ok(Self { memory, image, stride })
+    }
+
+    fn write(&mut self, upload: &Upload) -> Result<()> {
+        let Pixels::Astc4x4(blocks) = &upload.pixels else { anyhow::bail!("an ASTC image can't take RGBA") };
+        let (width, height) = upload.size;
+        let row = AstcImage::row_bytes(width) as usize;
+        ensure!(blocks.len() == row * AstcImage::rows(height) as usize, "{} bytes aren't a {width}x{height} picture's ASTC 4x4 blocks", blocks.len());
+        for (line, blocks) in blocks.chunks(row).enumerate() {
+            let words: Vec<u32> = blocks.as_chunks::<4>().0.iter().copied().map(u32::from_le_bytes).collect();
+            self.memory.write_u32s(line * self.stride as usize, &words);
+        }
+        Ok(())
+    }
+}
+
+/// A picture with an image of its own
+enum Own<'a> {
+    Rgba(Texture<'a>),
+    Astc(AstcTexture<'a>),
 }
 
 pub(crate) fn area_of(image: &Image, Rect { x, y, w, h }: Rect) -> Result<Area> {
@@ -74,7 +110,7 @@ pub struct MurrinePainter<'a> {
     recorder: Recorder<'a>,
     planner: Planner,
     atlas: Texture<'a>,
-    own: HashMap<u64, Texture<'a>>,
+    own: HashMap<u64, Own<'a>>,
     /// Groups' layers, reused from frame to frame in the order they're drawn
     layers: Vec<Texture<'a>>,
     shapes: Memory<'a>,
@@ -160,10 +196,11 @@ impl<'a> MurrinePainter<'a> {
             self.own.remove(key);
         }
         for image in &plan.images {
-            if let plan::Image::Own { key, size } = *image
+            if let plan::Image::Own { key, size, astc } = *image
                 && !self.own.contains_key(&key)
             {
-                self.own.insert(key, Texture::new(self.gpu, size)?);
+                let own = if astc { Own::Astc(AstcTexture::new(self.gpu, size)?) } else { Own::Rgba(Texture::new(self.gpu, size)?) };
+                self.own.insert(key, own);
             }
         }
         self.layers.retain(|layer| layer.size() == plan.area);
@@ -198,7 +235,10 @@ impl<'a> MurrinePainter<'a> {
         for upload in &plan.uploads {
             match upload.into {
                 Destination::Atlas { x, y } => self.atlas.write((x, y), upload)?,
-                Destination::Own { key } => self.own.get_mut(&key).context("an upload's image wasn't made")?.write((0, 0), upload)?,
+                Destination::Own { key } => match self.own.get_mut(&key).context("an upload's image wasn't made")? {
+                    Own::Rgba(texture) => texture.write((0, 0), upload)?,
+                    Own::Astc(texture) => texture.write(upload)?,
+                },
             }
         }
         Ok(())
@@ -229,6 +269,12 @@ impl<'a> MurrinePainter<'a> {
     fn tables(&mut self, plan: &Plan) -> Result<Tables> {
         let mut textures: Vec<TextureWords> = Vec::new();
         for index in 0..plan.images.len() {
+            if let plan::Image::Own { key, astc: true, .. } = plan.images[index] {
+                let Some(Own::Astc(astc)) = self.own.get(&key) else { anyhow::bail!("an ASTC texture wasn't made") };
+                let surface = self.frame.push(&texture::astc_surface(&astc.image)?)?;
+                textures.push(texture::astc_texture(&astc.image, surface)?);
+                continue;
+            }
             let image = self.image(plan, index)?;
             let surface = self.frame.push(&texture::surface(&image)?)?;
             textures.push(texture::texture(&image, surface)?);
@@ -245,7 +291,10 @@ impl<'a> MurrinePainter<'a> {
     fn image(&self, plan: &Plan, index: usize) -> Result<Image> {
         let texture = match *plan.images.get(index).context("a pass's layer isn't in the texture table")? {
             plan::Image::Atlas => &self.atlas,
-            plan::Image::Own { key, .. } => self.own.get(&key).context("a texture wasn't made")?,
+            plan::Image::Own { key, .. } => match self.own.get(&key).context("a texture wasn't made")? {
+                Own::Rgba(texture) => texture,
+                Own::Astc(_) => anyhow::bail!("an ASTC picture is only sampled"),
+            },
             plan::Image::Layer => {
                 let before = plan.images[..index].iter().filter(|image| **image == plan::Image::Layer).count();
                 self.layers.get(before).context("a layer wasn't made")?

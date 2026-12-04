@@ -72,6 +72,61 @@ pub fn texture(image: &Image, surface: GpuPtr<Surface>) -> Result<TextureWords> 
     Ok(texture.pack()?)
 }
 
+/// An ASTC 4x4 LDR picture's blocks: rows of 16-byte blocks, `stride` bytes apart. Shaders sample it
+/// as RGBA; nothing can draw into it.
+#[derive(Clone, Copy, Debug)]
+pub struct AstcImage {
+    base: u64,
+    width: u32,
+    height: u32,
+    stride: u32,
+}
+
+impl AstcImage {
+    /// The address's low bits say the block size, and 4x4's are 0, so it only needs the row alignment.
+    const ALIGN: u32 = 64;
+
+    pub fn new(base: u64, width: u32, height: u32, stride: u32) -> Result<Self> {
+        let sides = 1..=1 << 16;
+        ensure!(sides.contains(&width) && sides.contains(&height), "an image can't be {width}x{height}");
+        ensure!(base.is_multiple_of(Self::ALIGN.into()), "ASTC blocks at {base:#x} aren't {}-byte aligned", Self::ALIGN);
+        ensure!(stride.is_multiple_of(Self::ALIGN), "a stride of {stride} isn't a multiple of {}", Self::ALIGN);
+        ensure!(stride >= Self::row_bytes(width), "a stride of {stride} is too short for {width} pixels of blocks");
+        Ok(Self { base, width, height, stride })
+    }
+
+    /// A row of blocks without padding
+    pub fn row_bytes(width: u32) -> u32 {
+        width.div_ceil(4) * 16
+    }
+
+    /// The shortest stride a row of blocks can have
+    pub fn stride_for(width: u32) -> u32 {
+        Self::row_bytes(width).next_multiple_of(Self::ALIGN)
+    }
+
+    pub fn rows(height: u32) -> u32 {
+        height.div_ceil(4)
+    }
+}
+
+pub fn astc_surface(image: &AstcImage) -> Result<Surface> {
+    Ok(SurfaceWithStride { pointer: image.base, row_stride: i32::try_from(image.stride)?, surface_stride: 0 }.pack()?)
+}
+
+/// `surface` must be `image`'s own.
+pub fn astc_texture(image: &AstcImage, surface: GpuPtr<Surface>) -> Result<TextureWords> {
+    let format = PixelFormat { format: Format::Astc2DLdr, order: RgbComponentOrder::Rgba, srgb: false };
+    let texture = Texture {
+        dimension: TextureDimension::_2D,
+        width: image.width,
+        height: image.height,
+        surfaces: surface.address(),
+        ..Texture::new(format, [Channel::R, Channel::G, Channel::B, Channel::A], TextureLayout::Linear)
+    };
+    Ok(texture.pack()?)
+}
+
 /// Blends neighbouring pixels, and repeats the edge ones outside the image.
 pub fn linear_sampler() -> Result<SamplerWords> {
     Ok(Sampler { clamp_integer_array_indices: false, ..Sampler::default() }.pack()?)
@@ -110,6 +165,18 @@ mod tests {
     fn bgra_images_cant_be_textures() {
         let image = Image::new(ImageFormat::Bgra8, 0x1000, 40, 30, 192).unwrap();
         assert!(texture(&image, GpuPtr::new(0x40)).is_err());
+    }
+
+    #[test]
+    fn an_astc_texture_only_differs_in_its_format() {
+        let rgba8 = texture(&Image::rgba8(0x1000, 24, 30, 128).unwrap(), GpuPtr::new(0x40)).unwrap();
+        let image = AstcImage::new(0x1000, 24, 30, AstcImage::stride_for(24)).unwrap();
+        let astc = astc_texture(&image, GpuPtr::new(0x40)).unwrap();
+        assert_eq!(rgba8[1..], astc[1..]);
+        assert_eq!(astc[0] >> 22, Format::Astc2DLdr as u32);
+        assert_eq!(astc_surface(&image).unwrap(), [0x1000, 0, 128, 0]);
+        assert!(AstcImage::new(0x1010, 24, 30, 128).is_err(), "not 64-byte aligned");
+        assert!(AstcImage::new(0x1000, 32, 30, 128).is_ok() && AstcImage::new(0x1000, 33, 30, 128).is_err(), "8 blocks of 16 bytes fit in 128");
     }
 
     #[test]

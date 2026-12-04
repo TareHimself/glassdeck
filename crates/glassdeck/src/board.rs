@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use glassdeck_luau_check::LuauChecker;
 use glassdeck_package::{Board, Deck, pack_folder};
-use glassdeck_slang::compile::{Compilers, build_board};
+use glassdeck_slang::compile::{AstcPictures, Compilers, build_board};
 use glassdeck_slang::pack::{is_canvas_folder, is_shader_effect_folder, pack_canvas, pack_shader_effect};
 
 use crate::{native_libraries, native_missing};
@@ -34,7 +34,9 @@ pub fn pack(folder: &Path, out: &Path) -> Result<Deck> {
 }
 
 pub fn build(deck: &Deck, out: &Path) -> Result<Board> {
-    build_board(deck, out, compilers)
+    let native = native_libraries()?;
+    let pictures = AstcPictures::load(&native).with_context(|| native_missing(&native))?;
+    build_board(deck, out, compilers, &pictures)
 }
 
 /// `glassdeck board`: for what's built into programs and for tests, as nothing imports a board.

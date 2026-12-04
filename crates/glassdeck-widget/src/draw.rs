@@ -21,7 +21,7 @@ use crate::svg::Svg;
 use crate::text::{self, Fit, Scrolls};
 
 mod scene;
-pub use scene::{Bitmap, BitmapPart, SceneCache, Shape, scene};
+pub use scene::{Bitmap, BitmapPart, Pixels, SceneCache, Shape, scene};
 
 /// Text keeps the key labels' shadow, so it reads over any wallpaper or effect.
 const SHADOW_OFFSET: f32 = 2.0;
@@ -381,6 +381,7 @@ impl Measure for Measurer<'_, '_> {
         Ok(self.images.get(resource, self.read)?.map(|image| match image {
             Image::Raster(pixmap) => (pixmap.width() as f32, pixmap.height() as f32),
             Image::Vector(svg) => svg.size(),
+            Image::Astc { width, height, .. } => (*width as f32, *height as f32),
         }))
     }
 }
@@ -388,6 +389,35 @@ impl Measure for Measurer<'_, '_> {
 enum Image {
     Raster(Pixmap),
     Vector(Box<Svg>),
+    /// A board's picture: ASTC 4x4 blocks of premultiplied RGBA, which only the GPU draws
+    Astc { width: u32, height: u32, blocks: Vec<u8> },
+}
+
+/// The start of a zstd frame, which a board's pictures are in
+const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+
+/// A board's picture, unpacked.
+fn astc(bytes: &[u8], resource: &ResourceRef) -> Result<Image> {
+    let file = zstd::stream::decode_all(bytes).with_context(|| format!("unpacking {resource}"))?;
+    let image = glassdeck_astc::AstcImage::parse(&file).with_context(|| format!("reading {resource}"))?;
+    ensure!(image.block() == glassdeck_astc::Block::FOUR, "{resource} isn't in 4x4 ASTC blocks");
+    let (width, height) = image.size();
+    check_picture_size(width, height).with_context(|| format!("reading {resource}"))?;
+    Ok(Image::Astc { width, height, blocks: image.blocks().to_vec() })
+}
+
+/// A picture's size from the start of its bytes: a PNG's header, or a board's ASTC header.
+pub fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if let Some(size) = glassdeck_package::png_size(bytes) {
+        return Some(size);
+    }
+    if !bytes.starts_with(&ZSTD_MAGIC) {
+        return None;
+    }
+    let mut header = [0u8; 16];
+    std::io::Read::read_exact(&mut zstd::stream::Decoder::new(bytes).ok()?, &mut header).ok()?;
+    let side = |at: usize| u32::from_le_bytes([header[at], header[at + 1], header[at + 2], 0]);
+    (header[..4] == [0x13, 0xab, 0xa1, 0x5c]).then(|| (side(7), side(10)))
 }
 
 /// The decoded sheet, if it's there yet, after checking it's the size `sprite.auto` read from its header.
@@ -406,15 +436,16 @@ fn sheet_pixels<'a>(images: &'a mut ResourceCache, sheet: &Sheet, read_resource:
             Ok(Some(pixels))
         }
         Some(Image::Vector(_)) => bail!("{} isn't a PNG", sheet.resource),
+        Some(Image::Astc { .. }) => bail!("{} is ASTC, which only the GPU draws", sheet.resource),
     }
 }
 
 /// Cell `index` of `sheet`, on its own, so drawing it smoothly can't reach into the cells around it.
 fn sheet_cell(images: &mut ResourceCache, sheet: &Sheet, index: u32, read_resource: ReadResource) -> Result<Option<Pixmap>> {
     let Some(pixels) = sheet_pixels(images, sheet, read_resource)? else { return Ok(None) };
-    let (column, row) = sheet.place_of(index);
+    let (x, y) = sheet.cell_at(index);
     let (w, h) = sheet.cell;
-    let cell = IntRect::from_xywh((column * w) as i32, (row * h) as i32, w, h).context("a cell outside its sheet")?;
+    let cell = IntRect::from_xywh(x as i32, y as i32, w, h).context("a cell outside its sheet")?;
     Ok(Some(pixels.clone_rect(cell).context("a cell outside its sheet")?))
 }
 
@@ -423,6 +454,7 @@ impl Image {
         match self {
             Self::Raster(pixmap) => pixmap.data().len(),
             Self::Vector(_) => 0,
+            Self::Astc { blocks, .. } => blocks.len(),
         }
     }
 }
@@ -469,6 +501,7 @@ impl ResourceCache {
                 ResourceRef::Live(_) => bail!("{resource} isn't a PNG"),
                 ResourceRef::Packaged(packaged) => {
                     match packaged.name.as_str().rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).as_deref() {
+                        Some("png") if bytes.starts_with(&ZSTD_MAGIC) => astc(&bytes, resource)?,
                         Some("png") => raster(&bytes, resource)?,
                         Some("svg") => Image::Vector(Box::new(Svg::read(&bytes).with_context(|| format!("reading {resource}"))?)),
                         _ => bail!("{resource} is not a .png or .svg"),
@@ -586,6 +619,7 @@ pub fn render(
                         let paint = PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..PixmapPaint::default() };
                         pixmap.draw_pixmap(0, 0, image.as_ref(), &paint, scale, corners.as_ref());
                     }
+                    Some(Image::Astc { .. }) => bail!("{resource} is ASTC, which only the GPU draws"),
                     Some(Image::Vector(svg)) => {
                         let (width, height) = svg.size();
                         let scale = Transform::from_row(area.w / width, 0.0, 0.0, area.h / height, area.x, area.y);

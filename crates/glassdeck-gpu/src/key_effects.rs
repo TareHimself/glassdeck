@@ -504,7 +504,7 @@ mod tests {
         let scratch = std::env::temp_dir().join(format!("glassdeck-sparkle-{}", std::process::id()));
         std::fs::create_dir_all(&scratch).unwrap();
         let deck = glassdeck_package::pack_folder(&folder, &scratch.join("sparkle.deck")).unwrap();
-        deck.write_board(&scratch.join("sparkle.board"), |_| unreachable!("an effect has no canvas")).unwrap();
+        deck.write_board(&scratch.join("sparkle.board"), |_| unreachable!("an effect has no canvas"), glassdeck_package::BoardPictures::AsTheyAre).unwrap();
         let mut effect = KeyEffect::scripted(&scratch.join("sparkle.board"), Variant::Ansi, EFFECT_SCALE, None).unwrap();
         assert_eq!(effect.lifetime(), Lifetime { at_least: Duration::ZERO, linger: Duration::from_secs_f32(0.6) }, "from its manifest");
         let since = Instant::now();

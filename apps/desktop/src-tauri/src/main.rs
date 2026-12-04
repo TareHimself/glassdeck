@@ -31,7 +31,7 @@ use layout_preview::{LayoutPreview, LayoutUpdate, PlacedSource};
 use videos::{ConversionState, Conversions, VideoBackground, VideoCut, VideoFacts, VideoUpdate};
 use glassdeck_api::{PushedPackage, Status, Streams, Theme, ThemeApplied, ThemePush};
 use glassdeck_paths::DataFolder;
-use glassdeck_slang::compile::{Compilers, build_board};
+use glassdeck_slang::compile::{AstcPictures, Compilers, build_board};
 use glassdeck_slang::types::{HalfTypes, message_problems};
 use glassdeck_package::{Board, Deck, PackageType};
 use glassdeckd::{Glassdeckd, GlassdeckdError, GlassdeckdUpdate};
@@ -311,13 +311,14 @@ async fn apply_theme(app: AppHandle, glassdeckd: State<'_, Glassdeckd>, conversi
     let packages = in_library(move |root| {
         let outbox = outbox()?;
         let native = native_libraries()?;
+        let pictures = AstcPictures::load(&native).map_err(|e| LibraryError::Io { reason: format!("loading the picture encoder: {e:#}") })?;
         let mut paths = std::collections::BTreeMap::new();
         for id in used {
             let (qualified, _) = library::package_folder(root, &id)?;
             let deck = export(root, &id, &outbox.join(Deck::file_name(&qualified)), &native)?;
             let board = outbox.join(Board::file_name(&qualified));
             let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
-            build_board(&deck, &board, || Compilers::load(&native)).map_err(failed)?;
+            build_board(&deck, &board, || Compilers::load(&native), &pictures).map_err(failed)?;
             let deck = deck.path().expect("it was just packed").display().to_string();
             paths.insert(id, PushedPackage { deck, board: board.display().to_string() });
         }

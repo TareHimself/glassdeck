@@ -14,6 +14,7 @@ pub mod keyboard_build;
 mod manifest;
 mod resource;
 mod sprite;
+mod pictures;
 mod zip;
 
 use std::collections::HashMap;
@@ -38,6 +39,7 @@ pub use manifest::{
     WidgetSize, check, write_details,
 };
 pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, path_key, resource_definitions, resource_key};
+pub use pictures::{BoardPictures, PART_SIDE, Picture, PictureEncoder, recut_sprite, slot_of};
 pub use sprite::{DEFAULT_DELAY_MS, MAX_CELL_SIDE, SpriteFile, SpriteLayout, SpriteSheet, png_size, sprite_part};
 pub use zip::{ALIGNMENT, Entry, check_name};
 
@@ -268,8 +270,9 @@ impl Deck {
 
     /// Writes the `.board` the keyboard gets: what it runs, without what only the host uses. `compile`
     /// is only called for a canvas or a shader effect, and the keyboard gets its code in place of its
-    /// source.
-    pub fn write_board(&self, out: &Path, compile: impl FnOnce(Compile) -> Result<Compiled>) -> Result<Board> {
+    /// source. The keyboard's PNGs go in as `pictures` makes them, under the same names, and sprites
+    /// are cut again into slots.
+    pub fn write_board(&self, out: &Path, compile: impl FnOnce(Compile) -> Result<Compiled>, pictures: BoardPictures) -> Result<Board> {
         let mut compile = Some(compile);
         let scripted = self.entries.contains_key(KEYBOARD_SCRIPT);
         let mut code = None;
@@ -306,8 +309,22 @@ impl Deck {
             details: write_details::<BoardFormat>(&kind)?,
         };
         let mut writer = PackageWriter::<BoardFormat>::create(out, &serde_json::to_vec_pretty(&manifest)?)?;
+        let keyboard_assets = format!("{ASSETS_FOLDER}/{}/", ResourceKind::Keyboard.folder());
         for name in names {
-            writer.add_entry(name, self, self.entries[name]).with_context(|| format!("copying {name}"))?;
+            let (BoardPictures::ForTheKeyboard(pictures), Some(file)) = (pictures, name.strip_prefix(&keyboard_assets)) else {
+                writer.add_entry(name, self, self.entries[name]).with_context(|| format!("copying {name}"))?;
+                continue;
+            };
+            match SpriteFile::of(file) {
+                Some(SpriteFile::Part { .. }) => {}
+                Some(SpriteFile::Sheet { .. }) => self.write_sprite(&mut writer, file, pictures).with_context(|| format!("cutting {name} into slots"))?,
+                None if file.ends_with(".png") => {
+                    let picture = Picture::decode_png(&self.bytes(name)?).with_context(|| format!("reading {name}"))?;
+                    let encoded = pictures.encode(&picture.rgba, picture.width, picture.height).with_context(|| format!("encoding {name}"))?;
+                    writer.add_bytes(name, &encoded)?;
+                }
+                None => writer.add_entry(name, self, self.entries[name]).with_context(|| format!("copying {name}"))?,
+            }
         }
         match &code {
             Some(Compiled::Canvas(canvas)) => canvas.write(&mut writer)?,
@@ -315,6 +332,30 @@ impl Deck {
             None => {}
         }
         writer.finish()
+    }
+}
+
+impl Deck {
+    fn write_sprite(&self, writer: &mut PackageWriter<BoardFormat>, file: &str, pictures: &dyn PictureEncoder) -> Result<()> {
+        let sheet_name = ResourceName::parse(file)?;
+        let entry = |name: &ResourceName| format!("{ASSETS_FOLDER}/{}/{}", ResourceKind::Keyboard.folder(), name.as_str());
+        let sheet = SpriteSheet::parse(&self.bytes(&entry(&sheet_name))?)?;
+        let mut parts = Vec::new();
+        for number in 1.. {
+            let part = entry(&sprite_part(&sheet_name, number)?);
+            if !self.entries.contains_key(&part) {
+                break;
+            }
+            parts.push(Picture::decode_png(&self.bytes(&part)?).with_context(|| format!("reading {part}"))?);
+        }
+        let layout = sheet.layout(&parts.iter().map(|p| (p.width, p.height)).collect::<Vec<_>>())?;
+        let (json, cut) = recut_sprite(&sheet, &layout, &parts)?;
+        writer.add_bytes(&entry(&sheet_name), &json)?;
+        for (number, part) in (1..).zip(&cut) {
+            let name = entry(&sprite_part(&sheet_name, number)?);
+            writer.add_bytes(&name, &pictures.encode(&part.rgba, part.width, part.height).with_context(|| format!("encoding {name}"))?)?;
+        }
+        Ok(())
     }
 }
 
@@ -690,7 +731,7 @@ pub(crate) mod tests {
     fn a_shader_effects_board_has_its_code_and_a_script_effect_isnt_compiled() {
         let scratch = Scratch::new("effect-board");
         let deck = effect_deck(&scratch, "shader", &[KEYBOARD_SCRIPT, OPTIONS_SCRIPT]).unwrap();
-        let board = deck.write_board(&scratch.0.join("glow.board"), effect_code).unwrap();
+        let board = deck.write_board(&scratch.0.join("glow.board"), effect_code, crate::BoardPictures::AsTheyAre).unwrap();
         let mut names: Vec<&str> = board.entry_names().collect();
         names.sort();
         assert_eq!(names, ["effect.json", KEYBOARD_SCRIPT, MANIFEST, "murrine/0.frag.bin", "murrine/0.json", "murrine/0.vert.bin", "murrine/info.json", SHADER]);
@@ -704,7 +745,7 @@ pub(crate) mod tests {
 
         let script = Scratch::new("script-effect-board");
         let deck = effect_deck(&script, "script", &[KEYBOARD_SCRIPT]).unwrap();
-        let board = deck.write_board(&script.0.join("sparkle.board"), |_| panic!("a script effect isn't compiled")).unwrap();
+        let board = deck.write_board(&script.0.join("sparkle.board"), |_| panic!("a script effect isn't compiled"), crate::BoardPictures::AsTheyAre).unwrap();
         assert!(EffectShaderFiles::read(&board).is_err(), "it isn't a shader effect");
     }
 
@@ -736,7 +777,7 @@ pub(crate) mod tests {
         let board = deck.write_board(&scratch.0.join("glow.board"), |compile| {
             assert!(matches!(compile, Compile::Canvas(CanvasSource { scripted: true, .. })));
             code(compile)
-        });
+        }, crate::BoardPictures::AsTheyAre);
         let board = board.unwrap();
         let mut names: Vec<&str> = board.entry_names().collect();
         names.sort();
@@ -756,7 +797,7 @@ pub(crate) mod tests {
     fn renaming_a_package_doesnt_change_its_format() {
         let scratch = Scratch::new("renamed");
         let deck = canvas_deck(&scratch, &[]).unwrap();
-        let board = deck.write_board(&scratch.0.join("glow.board"), code).unwrap();
+        let board = deck.write_board(&scratch.0.join("glow.board"), code, crate::BoardPictures::AsTheyAre).unwrap();
         let (as_board, as_deck) = (scratch.0.join("deck.board"), scratch.0.join("board.deck"));
         fs::copy(deck.path().unwrap(), &as_board).unwrap();
         fs::copy(board.path().unwrap(), &as_deck).unwrap();
@@ -771,7 +812,7 @@ pub(crate) mod tests {
         let scratch = Scratch::new("board-api");
         let deck = canvas_deck(&scratch, &[KEYBOARD_SCRIPT]).unwrap();
         let path = scratch.0.join("glow.board");
-        let board = deck.write_board(&path, code).unwrap();
+        let board = deck.write_board(&path, code, crate::BoardPictures::AsTheyAre).unwrap();
         assert_eq!(board.about().api, Some(API));
         let mut manifest: serde_json::Value = serde_json::from_slice(&board.bytes(MANIFEST).unwrap()).unwrap();
 

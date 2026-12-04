@@ -11,7 +11,7 @@ use crate::painter::{Expected, Painter, Scene};
 
 const ATOM: u8 = 160;
 const ASSET_PAGES: usize = 8;
-const MASK: u32 = 0;
+pub(crate) const MASK: u32 = 0;
 const PATTERN: u32 = 1;
 const SMALL: u32 = 2;
 /// The first of three images of one colour each
@@ -19,14 +19,14 @@ const SOLID: u32 = 3;
 /// Squares this many pixels wide: odd, so they don't line up with the GPU's 2x2 pixel quads.
 const SQUARE: u32 = 5;
 
-struct Pixels {
-    width: u32,
-    height: u32,
-    rgba: Vec<[u8; 4]>,
+pub(crate) struct Pixels {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) rgba: Vec<[u8; 4]>,
 }
 
 impl Pixels {
-    fn new(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Self {
+    pub(crate) fn new(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Self {
         let rgba = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
         Self { width, height, rgba: rgba.map(|(x, y)| pixel(x, y)).collect() }
     }
@@ -51,11 +51,11 @@ impl Pixels {
 }
 
 /// A `Quad` in `textured.slang`, showing all of its image
-struct Quad {
-    min: [u32; 2],
-    max: [u32; 2],
-    image: u32,
-    tolerance: f32,
+pub(crate) struct Quad {
+    pub(crate) min: [u32; 2],
+    pub(crate) max: [u32; 2],
+    pub(crate) image: u32,
+    pub(crate) tolerance: f32,
 }
 
 impl Quad {
@@ -149,7 +149,7 @@ pub fn upload(
     texture::texture(&image, surface)
 }
 
-fn draw(painter: &mut Painter, images: &[Pixels], quads: &[Quad], atom: u8) -> Result<()> {
+pub(crate) fn draw(painter: &mut Painter, images: &[Pixels], quads: &[Quad], atom: u8) -> Result<()> {
     let pixel_to_clip = [WIDTH, HEIGHT].map(|side| (2.0 / side as f32).to_bits());
     let scene = Scene {
         vertices: quads.len() as u32 * 6,

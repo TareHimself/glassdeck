@@ -23,15 +23,33 @@ use crate::text::{self, Scrolls};
 /// Text bitmaps kept per module before the cache starts over.
 const MAX_CACHED_TEXT: usize = 256;
 
-/// Premultiplied RGBA, row by row. `key` names the content: the same key is the same pixels, so a GPU
-/// uploads it once.
+/// A picture for a GPU. `key` names the content: the same key is the same pixels, so a GPU uploads it
+/// once.
 #[derive(Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Bitmap {
     pub key: u64,
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
+    pub pixels: Pixels,
+}
+
+/// Premultiplied RGBA, as it's kept.
+#[derive(Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Pixels {
+    /// Row by row
+    Rgba(Vec<u8>),
+    /// ASTC 4x4 LDR blocks, row by row, as a board's images are. Only Murrine samples them.
+    Astc4x4(Vec<u8>),
+}
+
+impl Pixels {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Rgba(bytes) | Self::Astc4x4(bytes) => bytes.len(),
+        }
+    }
 }
 
 /// Part of a bitmap, in its pixels.
@@ -174,6 +192,13 @@ fn shapes_of(
                     shapes.push(Shape::Bitmap { bitmap, part: None, area: *area, radius: *radius, smooth: true, clip: None });
                 }
             }
+            Command::Sprite { sheet, index, area, radius } if sheet.slot.is_some() => {
+                if let Some(bitmap) = image_bitmap(cache, images, &sheet.resource, *area, read_resource)? {
+                    let (x, y) = sheet.cell_at(*index);
+                    let part = BitmapPart { x, y, w: sheet.cell.0, h: sheet.cell.1 };
+                    shapes.push(Shape::Bitmap { bitmap, part: Some(part), area: *area, radius: *radius, smooth: true, clip: None });
+                }
+            }
             Command::Sprite { sheet, index, area, radius } => {
                 if let Some(bitmap) = sheet_bitmap(cache, images, sheet, read_resource)? {
                     let part = padded_cell(sheet, *index);
@@ -236,7 +261,7 @@ fn text_bitmap(
     if cache.text.len() >= MAX_CACHED_TEXT {
         cache.text.clear();
     }
-    let bitmap = Arc::new(Bitmap { key, width: w, height: h, rgba: pixmap.take() });
+    let bitmap = Arc::new(Bitmap { key, width: w, height: h, pixels: Pixels::Rgba(pixmap.take()) });
     keep(&mut cache.text, key, &bitmap);
     Ok(Some((bitmap, whole_x + left as f32, whole_y + top as f32)))
 }
@@ -274,13 +299,20 @@ fn image_bitmap(
     let decoded = images.get(resource, read_resource)?;
     let Some(image) = decoded else { return Ok(None) };
     let cache_key = match image {
-        Image::Raster(_) => (resource.clone(), 0, 0),
+        Image::Raster(_) | Image::Astc { .. } => (resource.clone(), 0, 0),
         Image::Vector(_) => (resource.clone(), size.0, size.1),
     };
     if let Some(bitmap) = cache.images.get(&cache_key) {
         return Ok(Some(Arc::clone(bitmap)));
     }
     let pixmap = match image {
+        Image::Astc { width, height, blocks } => {
+            static UNPACKED: AtomicU64 = AtomicU64::new(0);
+            let key = key_of(("astc", UNPACKED.fetch_add(1, Ordering::Relaxed)));
+            let bitmap = Arc::new(Bitmap { key, width: *width, height: *height, pixels: Pixels::Astc4x4(blocks.clone()) });
+            keep(&mut cache.images, cache_key, &bitmap);
+            return Ok(Some(bitmap));
+        }
         Image::Raster(pixmap) => {
             count_made(&mut cache.made, pixmap.width(), pixmap.height())?;
             pixmap.clone()
@@ -297,7 +329,7 @@ fn image_bitmap(
     // Each decode is new pixels, even of the same resource (a live one that changed)
     static DECODED: AtomicU64 = AtomicU64::new(0);
     let key = key_of(("image", DECODED.fetch_add(1, Ordering::Relaxed)));
-    let bitmap = Arc::new(Bitmap { key, width: pixmap.width(), height: pixmap.height(), rgba: pixmap.take() });
+    let bitmap = Arc::new(Bitmap { key, width: pixmap.width(), height: pixmap.height(), pixels: Pixels::Rgba(pixmap.take()) });
     keep(&mut cache.images, cache_key, &bitmap);
     Ok(Some(bitmap))
 }
@@ -341,15 +373,15 @@ fn sheet_bitmap(cache: &mut SceneCache, images: &mut ResourceCache, sheet: &Shee
     let (width, height, rgba) = padded(pixels.data(), sheet);
     count_made(&mut cache.made, width, height)?;
     let key = key_of(("sheet", sheet, &rgba));
-    let bitmap = Arc::new(Bitmap { key, width, height, rgba });
+    let bitmap = Arc::new(Bitmap { key, width, height, pixels: Pixels::Rgba(rgba) });
     keep(&mut cache.sheets, sheet.clone(), &bitmap);
     Ok(Some(bitmap))
 }
 
 /// Adds `bitmap` to `cache`, which starts over if it would hold too much.
 fn keep<K: Eq + Hash>(cache: &mut HashMap<K, Arc<Bitmap>>, key: K, bitmap: &Arc<Bitmap>) {
-    let held: usize = cache.values().map(|held| held.rgba.len()).sum();
-    if held + bitmap.rgba.len() > MAX_CACHED_BYTES {
+    let held: usize = cache.values().map(|held| held.pixels.len()).sum();
+    if held + bitmap.pixels.len() > MAX_CACHED_BYTES {
         cache.clear();
     }
     cache.insert(key, Arc::clone(bitmap));
@@ -420,7 +452,7 @@ mod tests {
 
     #[test]
     fn padding_copies_each_cells_own_edge() {
-        let sheet = Sheet { resource: ResourceRef::Live(LiveName::parse("sheet").unwrap()), cell: (2, 1), columns: 2, rows: 2 };
+        let sheet = Sheet { resource: ResourceRef::Live(LiveName::parse("sheet").unwrap()), cell: (2, 1), columns: 2, rows: 2, slot: None };
         // Following each pixel's first byte: cells (1, 2) and (3, 4) on top, (9, 10) and (11, 12) below.
         let rgba: Vec<u8> = [1, 2, 3, 4, 9, 10, 11, 12].into_iter().flat_map(|v| [v, 0, 0, 0]).collect();
         let (width, height, padded) = padded(&rgba, &sheet);

@@ -113,7 +113,7 @@ fn bitmap_of(pixels: &[u32], at: Rect) -> Bitmap {
         let [b, g, r, a] = pixel.to_le_bytes();
         [r, g, b, a]
     });
-    Bitmap { key: hasher.finish(), width: at.w, height: at.h, rgba: rgba.collect() }
+    Bitmap { key: hasher.finish(), width: at.w, height: at.h, pixels: glassdeck_widget::Pixels::Rgba(rgba.collect()) }
 }
 
 /// Adds `rect` to `stale`, merged with those it can be without redrawing more pixels.
@@ -263,7 +263,7 @@ mod tests {
             .map(|_| {
                 screen.put(1, at, Drawn::Pixels(vec![0x8011_2233, 0xff44_5566])).unwrap();
                 let [Scene { shapes: [Shape::Bitmap { bitmap, area, smooth: false, .. }], origin: (5.0, 6.0), .. }] = screen.scenes()[..] else { panic!("it isn't one bitmap") };
-                assert_eq!((bitmap.width, bitmap.height, &bitmap.rgba[..]), (2, 1, &[0x11, 0x22, 0x33, 0x80, 0x44, 0x55, 0x66, 0xff][..]));
+                assert_eq!((bitmap.width, bitmap.height, &bitmap.pixels), (2, 1, &glassdeck_widget::Pixels::Rgba(vec![0x11, 0x22, 0x33, 0x80, 0x44, 0x55, 0x66, 0xff])));
                 assert_eq!(*area, Area { x: 0.0, y: 0.0, w: 2.0, h: 1.0 });
                 bitmap.key
             })

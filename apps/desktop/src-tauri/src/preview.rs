@@ -331,7 +331,7 @@ pub(crate) fn show(
     }
     let scratch = cx.scratch.join(slot);
     let package = Rc::new(pack_folder(&source, &scratch.join("preview.deck"))?);
-    let board = package.write_board(&scratch.join("preview.board"), |_| unreachable!("it's a widget"))?;
+    let board = package.write_board(&scratch.join("preview.board"), |_| unreachable!("it's a widget"), glassdeck_package::BoardPictures::AsTheyAre)?;
     let id: QualifiedId = package.id().clone();
     let sources = Sources {
         label: "host.luau".into(),

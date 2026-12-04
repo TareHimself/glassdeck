@@ -8,23 +8,35 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use glassdeck_luau::{LuaResultExt, PackageResources, ResourceRef, resource_of};
-use glassdeck_package::{Resource, SpriteFile, SpriteLayout, SpriteSheet, png_size, sprite_part};
+use glassdeck_package::{Resource, SpriteFile, SpriteLayout, SpriteSheet, sprite_part};
 use mlua::{AnyUserData, Lua, Table, UserData, UserDataFields, UserDataMethods};
 
-use crate::draw::check_picture_size;
+use crate::draw::{check_picture_size, picture_size};
 
-/// One part of a sprite: a packaged PNG of `columns` by `rows` cells of `cell` pixels.
+/// One part of a sprite: a packaged picture of `columns` by `rows` cells of `cell` pixels.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Sheet {
     pub resource: ResourceRef,
     pub cell: (u32, u32),
     pub columns: u32,
     pub rows: u32,
+    /// A board's: each cell is a pixel in from the corner of a slot this big, its edge copied round it
+    pub slot: Option<(u32, u32)>,
 }
 
 impl Sheet {
     pub fn size(&self) -> (u32, u32) {
-        (self.columns * self.cell.0, self.rows * self.cell.1)
+        let (w, h) = self.slot.unwrap_or(self.cell);
+        (self.columns * w, self.rows * h)
+    }
+
+    /// Where cell `index`'s top left is in the picture.
+    pub fn cell_at(&self, index: u32) -> (u32, u32) {
+        let (column, row) = self.place_of(index);
+        match self.slot {
+            Some((w, h)) => (column * w + 1, row * h + 1),
+            None => (column * self.cell.0, row * self.cell.1),
+        }
     }
 
     /// Which column and row cell `index` is in, counting from 0.
@@ -178,7 +190,7 @@ fn read_frames(resources: &PackageResources, handle: &AnyUserData) -> Result<Fra
         if !resources.files.contains(&part) {
             break;
         }
-        let (width, height) = png_size(&(resources.reader)(&part)?).with_context(|| format!("{part} isn't a PNG"))?;
+        let (width, height) = picture_size(&(resources.reader)(&part)?).with_context(|| format!("{part} isn't a PNG"))?;
         check_picture_size(width, height).with_context(|| part.to_string())?;
         parts.push((part, (width, height)));
     }
@@ -186,7 +198,7 @@ fn read_frames(resources: &PackageResources, handle: &AnyUserData) -> Result<Fra
     let sheets = parts
         .into_iter()
         .zip(&layout.grids)
-        .map(|((part, _), &(columns, rows))| Sheet { resource: ResourceRef::Packaged(part), cell: layout.cell, columns, rows })
+        .map(|((part, _), &(columns, rows))| Sheet { resource: ResourceRef::Packaged(part), cell: layout.cell, columns, rows, slot: sheet.slot })
         .collect();
     Ok(Frames::new(sheets, layout))
 }
@@ -229,7 +241,7 @@ mod tests {
         let resource = ResourceRef::Live(glassdeck_luau::LiveName::parse("sheet").unwrap());
         let count = delays.len() as u32;
         let layout = SpriteLayout { cell: (8, 8), grids: vec![(count, 1)], delays: delays.to_vec() };
-        Frames::new(vec![Sheet { resource, cell: (8, 8), columns: count, rows: 1 }], layout)
+        Frames::new(vec![Sheet { resource, cell: (8, 8), columns: count, rows: 1, slot: None }], layout)
     }
 
     #[test]
@@ -276,8 +288,8 @@ mod tests {
         let resource = |n: &str| ResourceRef::Live(glassdeck_luau::LiveName::parse(n).unwrap());
         let layout = SpriteLayout { cell: (8, 8), grids: vec![(2, 2), (2, 1)], delays: vec![10; 6] };
         let parts = vec![
-            Sheet { resource: resource("a"), cell: (8, 8), columns: 2, rows: 2 },
-            Sheet { resource: resource("b"), cell: (8, 8), columns: 2, rows: 1 },
+            Sheet { resource: resource("a"), cell: (8, 8), columns: 2, rows: 2, slot: None },
+            Sheet { resource: resource("b"), cell: (8, 8), columns: 2, rows: 1, slot: None },
         ];
         let frames = Frames::new(parts, layout);
         let found = [0, 3, 4, 5].map(|i| {

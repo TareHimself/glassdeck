@@ -242,7 +242,7 @@ pub fn start_host(deck: &Rc<Deck>, message_limit: Option<usize>) -> Result<Optio
 
 /// The outer error means it couldn't be tried.
 fn try_widget(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
-    let board = deck.write_board(&scratch.0.join("trial.board"), |_| unreachable!("it's a widget"))?;
+    let board = deck.write_board(&scratch.0.join("trial.board"), |_| unreachable!("it's a widget"), glassdeck_package::BoardPictures::AsTheyAre)?;
     let size = deck.manifest().widget().context("it isn't a widget")?.size;
     let font = glassdeck_widget::load_font(None)?;
     let host = match start_host(deck, None) {
@@ -284,7 +284,7 @@ fn try_widget(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
 /// Runs the effect's script on a press, as the keyboard would.
 fn try_effect(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
     let board = scratch.0.join("trial.board");
-    drop(deck.write_board(&board, |_| unreachable!("it's a key effect"))?);
+    drop(deck.write_board(&board, |_| unreachable!("it's a key effect"), glassdeck_package::BoardPictures::AsTheyAre)?);
     let mut effect = match KeyEffect::scripted(&board, glassdeck_layout::Variant::Ansi, EFFECT_SCALE, None) {
         Ok(effect) => effect,
         Err(e) => return Ok(Trial::failed(&e)),

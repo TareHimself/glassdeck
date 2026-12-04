@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, ensure};
-use glassdeck_widget::{Area, Bitmap, BitmapPart, Color, Effect, Paint, RAMP_SAMPLES, Shape, Spread};
+use glassdeck_widget::{Area, Bitmap, BitmapPart, Color, Effect, Paint, Pixels, RAMP_SAMPLES, Shape, Spread};
 
 use crate::atlas::{Atlas, Texels};
 use crate::gpu_shape::{PaintKind, ShapeKind};
@@ -876,7 +876,8 @@ impl ShapePainter {
     fn place(&mut self, gl: &glow::Context, mut draw: Draw, needs: &Needs) -> Result<(Draw, Bound)> {
         let mut reads = Bound::default();
         if let Some(bitmap) = &needs.bitmap {
-            let placed = self.place_colour(gl, bitmap_key(bitmap.key), (bitmap.width, bitmap.height), &bitmap.rgba)?;
+            let Pixels::Rgba(rgba) = &bitmap.pixels else { anyhow::bail!("only Murrine draws ASTC pictures") };
+            let placed = self.place_colour(gl, bitmap_key(bitmap.key), (bitmap.width, bitmap.height), rgba)?;
             draw.colour_at = corners(part_at(placed.at, needs.part), placed.size);
             reads.image = Some(placed.texture);
         }
@@ -1328,7 +1329,7 @@ mod tests {
     fn red_and_blue_cells() -> Arc<Bitmap> {
         let (width, height) = (12, 6);
         let rgba = (0..height).flat_map(|_| (0..width).flat_map(|x| if x < 6 { [255, 0, 0, 255] } else { [0, 0, 255, 255] })).collect();
-        Arc::new(Bitmap { key: 77, width, height, rgba })
+        Arc::new(Bitmap { key: 77, width, height, pixels: Pixels::Rgba(rgba) })
     }
 
     #[test]

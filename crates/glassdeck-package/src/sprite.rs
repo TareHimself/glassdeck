@@ -64,6 +64,7 @@ struct CellFile {
 #[serde(deny_unknown_fields)]
 struct SheetFile {
     cell: CellFile,
+    slot: Option<CellFile>,
     cells: Option<u32>,
     delay: Option<u32>,
     #[serde(default)]
@@ -74,6 +75,8 @@ struct SheetFile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpriteSheet {
     pub cell: (u32, u32),
+    /// Only in a board: each cell sits 1 pixel in from the corner of a slot this big
+    pub slot: Option<(u32, u32)>,
     /// `None`: every cell of every part
     pub cells: Option<u32>,
     pub delay_ms: u32,
@@ -87,6 +90,8 @@ impl SpriteSheet {
         let CellFile { w, h } = file.cell;
         ensure!((1..=MAX_CELL_SIDE).contains(&w) && (1..=MAX_CELL_SIDE).contains(&h), "a cell can't be {w}x{h}: each side is 1 to {MAX_CELL_SIDE}");
         ensure!(file.cells != Some(0), "a sprite needs at least one cell");
+        let slot = file.slot.map(|CellFile { w: sw, h: sh }| (sw, sh));
+        ensure!(slot.is_none_or(|(sw, sh)| sw >= w + 2 && sh >= h + 2), "a slot holds its cell and a pixel round it");
         let delay_ms = file.delay.unwrap_or(DEFAULT_DELAY_MS);
         ensure!(delay_ms >= 1, "a frame's delay is at least 1 ms");
         let mut delays = BTreeMap::new();
@@ -95,13 +100,13 @@ impl SpriteSheet {
             ensure!(ms >= 1, "delays: frame {number}'s delay is at least 1 ms");
             delays.insert(number, ms);
         }
-        Ok(Self { cell: (w, h), cells: file.cells, delay_ms, delays })
+        Ok(Self { cell: (w, h), slot, cells: file.cells, delay_ms, delays })
     }
 
     /// Lays its frames out over parts of these sizes, in order.
     pub fn layout(&self, parts: &[(u32, u32)]) -> Result<SpriteLayout> {
         ensure!(!parts.is_empty(), "a sprite has at least one part");
-        let (w, h) = self.cell;
+        let (w, h) = self.slot.unwrap_or(self.cell);
         let mut grids = Vec::new();
         for (index, &(width, height)) in parts.iter().enumerate() {
             ensure!(width % w == 0 && height % h == 0, "part {} is {width}x{height}, which isn't a whole number of {w}x{h} cells", index + 1);

@@ -27,17 +27,17 @@ pub struct Scene<'a> {
 pub enum Image {
     /// Always the first
     Atlas,
-    /// Too big for the atlas. The painter keeps it by key until `Plan::dropped` says to let it go.
-    Own { key: u64, size: (u32, u32) },
+    /// Too big for the atlas, or ASTC. The painter keeps it by key until `Plan::dropped` says to let it go.
+    Own { key: u64, size: (u32, u32), astc: bool },
     /// A group's, as big as the picture. Its pass comes before any that sample it.
     Layer,
 }
 
-/// Premultiplied RGBA8 to copy in before any pass, row by row
+/// Premultiplied pixels to copy in before any pass. The atlas only takes RGBA.
 pub struct Upload {
     pub into: Destination,
     pub size: (u32, u32),
-    pub rgba: Vec<u8>,
+    pub pixels: Pixels,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -227,12 +227,12 @@ impl Planning<'_> {
         let mut image = 0;
         if let Some(bitmap) = &needs.bitmap {
             let key = bitmap_key(bitmap.key);
-            let (index, at, size) = self.place(key, (bitmap.width, bitmap.height), &bitmap.rgba);
+            let (index, at, size) = self.place(key, (bitmap.width, bitmap.height), &bitmap.pixels);
             draw.colour_at = corners(part_at(at, needs.part), size);
             image = index;
         }
         if let Some(ramp) = &needs.ramp {
-            let (index, at, size) = self.place(key_of(Data::Ramp, ramp), (RAMP_SAMPLES as u32, 1), ramp);
+            let (index, at, size) = self.place_rgba(key_of(Data::Ramp, ramp), (RAMP_SAMPLES as u32, 1), ramp);
             draw.colour_at = ramp_ends(at, size);
             image = index;
         }
@@ -249,8 +249,16 @@ impl Planning<'_> {
         self.data_starts.push(data_start);
     }
 
+    /// The image a bitmap is in, where it is there, and that image's size. ASTC always has its own.
+    fn place(&mut self, key: u64, size: (u32, u32), pixels: &Pixels) -> (usize, [u32; 4], (u32, u32)) {
+        match pixels {
+            Pixels::Rgba(rgba) => self.place_rgba(key, size, rgba),
+            Pixels::Astc4x4(blocks) => self.place_own(key, size, true, || Pixels::Astc4x4(blocks.clone())),
+        }
+    }
+
     /// The image colour data `key` is in, where it is there, and that image's size.
-    fn place(&mut self, key: u64, size: (u32, u32), rgba: &[u8]) -> (usize, [u32; 4], (u32, u32)) {
+    fn place_rgba(&mut self, key: u64, size: (u32, u32), rgba: &[u8]) -> (usize, [u32; 4], (u32, u32)) {
         let frame = self.planner.frame;
         // Once it has an image of its own, it stays there while it's in use
         if !self.planner.own.contains_key(&key)
@@ -262,16 +270,20 @@ impl Planning<'_> {
                     let rgba = with_margin(rgba, size, MARGIN, 4);
                     let into = Destination::Atlas { x: at[0] - MARGIN, y: at[1] - MARGIN };
                     let size = (size.0 + 2 * MARGIN, size.1 + 2 * MARGIN);
-                    self.plan.uploads.push(Upload { into, size, rgba });
+                    self.plan.uploads.push(Upload { into, size, pixels: Pixels::Rgba(rgba) });
                     at
                 }
             };
             return (0, at, self.planner.colours.size());
         }
-        if self.planner.own.insert(key, frame).is_none() {
-            self.plan.uploads.push(Upload { into: Destination::Own { key }, size, rgba: rgba.to_vec() });
+        self.place_own(key, size, false, || Pixels::Rgba(rgba.to_vec()))
+    }
+
+    fn place_own(&mut self, key: u64, size: (u32, u32), astc: bool, pixels: impl FnOnce() -> Pixels) -> (usize, [u32; 4], (u32, u32)) {
+        if self.planner.own.insert(key, self.planner.frame).is_none() {
+            self.plan.uploads.push(Upload { into: Destination::Own { key }, size, pixels: pixels() });
         }
-        let own = Image::Own { key, size };
+        let own = Image::Own { key, size, astc };
         let index = self.plan.images.iter().position(|image| *image == own);
         let index = index.unwrap_or_else(|| self.image(own));
         (index, [0, 0, size.0, size.1], size)
@@ -336,7 +348,7 @@ mod tests {
     fn bitmap(key: u64, (width, height): (u32, u32)) -> Shape {
         let rgba = vec![255; (width * height * 4) as usize];
         let area = Area { x: 0.0, y: 0.0, w: width as f32, h: height as f32 };
-        Shape::Bitmap { bitmap: Arc::new(Bitmap { key, width, height, rgba }), part: None, area, radius: 0.0, smooth: true, clip: None }
+        Shape::Bitmap { bitmap: Arc::new(Bitmap { key, width, height, pixels: Pixels::Rgba(rgba) }), part: None, area, radius: 0.0, smooth: true, clip: None }
     }
 
     fn group(area: Area, clip: bool, shapes: Vec<Shape>) -> Shape {
