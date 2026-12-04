@@ -14,6 +14,7 @@ drm-fourcc = "2"
 glassdeck-draw.workspace = true
 glassdeck-gpu.workspace = true
 glassdeck-layout.workspace = true
+glassdeck-platform.workspace = true
 murrine.workspace = true
 glassdeck-package.workspace = true
 glassdeck-proto.workspace = true

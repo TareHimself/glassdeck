@@ -3609,6 +3609,7 @@ dependencies = [
  "glassdeck-gpu",
  "glassdeck-layout",
  "glassdeck-package",
+ "glassdeck-platform",
  "glassdeck-proto",
  "glassdeck-widget",
  "glow",
