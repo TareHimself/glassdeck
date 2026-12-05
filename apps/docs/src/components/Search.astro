@@ -29,6 +29,8 @@ const icon = "M20 20l-4-4";
 </gd-search>
 
 <script>
+  import { navigate } from "astro:transitions/client";
+
   type SubResult = { title: string; url: string; excerpt: string; locations: number[] };
   type Data = { url: string; excerpt: string; meta: { title: string; where?: string }; sub_results: SubResult[]; filters: { section?: string[] } };
   type Pagefind = {
@@ -48,16 +50,26 @@ const icon = "M20 20l-4-4";
     #active = 0;
     #pagefind: Promise<Pagefind> | undefined;
     #asked = 0;
+    #shortcut = new AbortController();
+
+    disconnectedCallback() {
+      this.#shortcut.abort();
+    }
 
     connectedCallback() {
+      this.#shortcut = new AbortController();
       this.querySelector(".gd-search-button")!.addEventListener("click", () => this.#open());
-      window.addEventListener("keydown", (event) => {
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-          event.preventDefault();
-          if (this.#dialog.open) this.#dialog.close();
-          else this.#open();
-        }
-      });
+      window.addEventListener(
+        "keydown",
+        (event) => {
+          if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+            event.preventDefault();
+            if (this.#dialog.open) this.#dialog.close();
+            else this.#open();
+          }
+        },
+        { signal: this.#shortcut.signal },
+      );
       this.#dialog.addEventListener("click", (event) => {
         if (event.target === this.#dialog) this.#dialog.close();
       });
@@ -149,7 +161,8 @@ const icon = "M20 20l-4-4";
         this.#highlight((this.#active + step + this.#rows.length) % this.#rows.length);
       } else if (event.key === "Enter" && this.#rows[this.#active]) {
         event.preventDefault();
-        window.location.href = this.#rows[this.#active].url;
+        this.#dialog.close();
+        void navigate(this.#rows[this.#active].url);
       }
     }
   }
