@@ -4,34 +4,34 @@ sidebar:
   order: 3
 ---
 
-The keyboard can't see your PC, so on its own it has no idea how busy the CPU is. The `cpu-meter` sample gets that across: its `host.luau` reads the numbers on the PC and sends them over, and its `keyboard.luau` draws them as two graphs.
+The keyboard can't read anything from your PC by itself, so it doesn't know how busy your CPU is. The `cpu-meter` sample shows how to get that information to it. Its `host.luau` reads the numbers on your PC and sends them to the keyboard, and its `keyboard.luau` draws them as two graphs.
 
 <!-- package content/widgets/cpu-meter cpu-meter.png bridge.luau -->
 
 ## Declaring the message
 
-Every message a package sends is declared in `bridge.luau`, one per line:
+Every message has to be declared in `bridge.luau`, one per line.
 
 <!-- sample content/widgets/cpu-meter/bridge.luau -->
 
-`usage` is the message's name, and both halves use it. `{ cpu: number, memory: number }` is what it carries. [`KeyboardState`](ref:KeyboardState) says it goes to the keyboard and only the newest one matters, so if the keyboard falls behind, it skips the old readings. That's what you want for a meter. When every message has to arrive, use [`KeyboardEvent`](ref:KeyboardEvent) instead, or [`HostEvent`](ref:HostEvent) for messages from the keyboard to the PC.
+`usage` is the message's name, and both scripts use it. `{ cpu: number, memory: number }` is the data it carries. [`KeyboardState`](ref:KeyboardState) means it goes to the keyboard and only the newest one matters. If the keyboard falls behind, it skips the old readings and draws the newest. Use [`KeyboardEvent`](ref:KeyboardEvent) when every message has to arrive, and [`HostEvent`](ref:HostEvent) for messages from the keyboard to your PC.
 
-## Sending from the PC
+## Sending from your PC
 
 <!-- sample content/widgets/cpu-meter/host.luau -->
 
-Once a second, `host.luau` reads [`system.cpu()`](ref:system.cpu) and [`system.memory()`](ref:system.memory) and sends both with `keyboard.bridge.usage(...)`. That function is there because `bridge.luau` declared `usage`.
+Once a second, `host.luau` reads [`system.cpu()`](ref:system.cpu) and [`system.memory()`](ref:system.memory) and sends both numbers with `keyboard.bridge.usage(...)`. That function exists because `bridge.luau` declares `usage`.
 
-The PC half can do a lot more than read the system. There's [`media`](ref:media) for what's playing, [`net`](ref:net) for web requests, and [`store`](ref:store) for keeping things between runs.
+`host.luau` can do much more than read the system. [`media`](ref:media) controls what's playing, [`net`](ref:net) makes web requests, and [`store`](ref:store) keeps data between runs.
 
-## Hearing it on the keyboard
+## Receiving it on the keyboard
 
 <!-- sample content/widgets/cpu-meter/keyboard.luau bridge.on_usage -->
 
-`bridge.on_usage` runs each time a `usage` message arrives. The widget adds both numbers to its history, keeps the last 60, and redraws. The drawing is mostly [`ui:graph`](ref:Ui:graph), once for each meter.
+`bridge.on_usage` runs each time a `usage` message arrives. The widget adds both numbers to its history, keeps the last 60, and redraws. Most of the drawing is two calls to [`ui:graph`](ref:Ui:graph), one for each meter.
 
-Sending the other way works the same. Declare a `HostEvent`, send it from `keyboard.luau` with `host.bridge.<name>(...)`, and hear it in `host.luau` with `bridge.on_<name>`.
+Sending from the keyboard to your PC works the same way. Declare a `HostEvent`, send it from `keyboard.luau` with `host.bridge.<name>(...)`, and receive it in `host.luau` with `bridge.on_<name>`.
 
 ## When the keyboard is unplugged
 
-Messages sent while the keyboard is away are dropped, except the newest value of each state, which arrives when it's back. If `host.luau` needs to know, [`script.on_keyboard`](ref:host/script.on_keyboard) tells it when the keyboard comes and goes.
+Messages sent while the keyboard is unplugged are lost, except for states. The newest value of each state arrives when the keyboard is plugged back in. If `host.luau` needs to know when the keyboard comes and goes, use [`script.on_keyboard`](ref:host/script.on_keyboard).

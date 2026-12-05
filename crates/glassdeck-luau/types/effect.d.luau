@@ -32,17 +32,17 @@ declare extern type Effect extends OptionsEvent with
     -- Every key on the board. `script.keys[n].center - press.area.offset` places key `n` in the drawing
     -- area.
     keys: { Key }
-    -- The files in the package's `assets/keyboard/` folder, as tables. `script.resources.sparkle` is
-    -- `sparkle.sprite.json`.
+    -- The package's files for the keyboard, from the Resources tab, as tables. `script.resources.sparkle`
+    -- is `sparkle.sprite.json`.
     resources: KeyboardResources
 end
 
 -- This script, with its callbacks, the keys and its files.
 declare script: Effect
 
--- Messages from the host half, declared in `bridge.luau`. Listen for one with
+-- Messages from `host.luau`, declared in `bridge.luau`. Listen for one with
 -- `bridge.on_<message>(callback)`.
 declare bridge: MessagesHeard
 
--- The host half. `host.bridge.<message>(value)` sends it one of the messages in `bridge.luau`.
+-- `host.bridge.<message>(value)` sends `host.luau` one of the messages in `bridge.luau`.
 declare host: { bridge: MessagesSent }

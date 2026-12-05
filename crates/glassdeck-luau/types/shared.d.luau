@@ -1,4 +1,4 @@
--- Every script gets these, in either half. For noise, use Luau's own `math.noise(x, y, z)`: it's Perlin
+-- Every script can use these, on the keyboard and on the host. For noise, use Luau's own `math.noise(x, y, z)`: it's Perlin
 -- noise from -1 to 1, the same on every machine.
 
 -- Writes numbers for people to read.
@@ -11,7 +11,7 @@ declare format: {
     percent: (n: number) -> string,
 }
 
--- The PC user's regional settings, in either half. A running script sees a change. A keyboard that has
+-- The PC user's regional settings, on the keyboard and on the host. A running script sees a change. A keyboard that has
 -- never been connected uses `"en"`, a 24-hour clock, `"C"` and `"."`.
 declare locale: {
     -- The user's language, such as `"en-GB"`.

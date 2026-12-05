@@ -834,20 +834,24 @@ fn statement(text: &str, from: &str) -> Option<String> {
     Some(lines[start..end].join("\n").trim_end().to_owned())
 }
 
+/// The scripts in the order the app's editor shows their tabs. A package's other files are left out of
+/// the docs, because the app writes them and people never see them.
+const EDITOR_TABS: [&str; 6] = ["canvas.slang", "effect.slang", "keyboard.luau", "options.luau", "host.luau", "bridge.luau"];
+
 /// `<!-- package content/widgets/clock clock.png keyboard.luau -->`: a picture of what the sample
-/// draws, from docs/pictures/, beside its files, with the one the page is showing marked
+/// draws, from docs/pictures/, beside its scripts, with the one the page is showing marked
 fn package(from: &str, args: &str, repo: &impl Repo) -> Result<String> {
     let args: Vec<&str> = args.split_whitespace().collect();
     let [folder, picture, marked] = args.as_slice() else { bail!("a package line is `<!-- package <folder> <picture> <file> -->`") };
     let picture_path = format!("docs/pictures/{picture}");
     ensure!(repo.exists(&picture_path), "{picture_path} doesn't exist");
     let name = folder.rsplit('/').next().unwrap_or(folder);
-    let mut files = repo.list(folder)?;
-    files.sort_by_key(|file| (file.ends_with('/'), file != "manifest.json", file.clone()));
+    let files = repo.list(folder)?;
+    let files = EDITOR_TABS.iter().filter(|tab| files.iter().any(|file| file == *tab));
     let up = "../".repeat(from.matches('/').count());
     let mut out = format!("<aside class=\"package\">\n<p class=\"package-label\">On the keyboard</p>\n\n![The {name} sample on the keyboard]({up}pictures/{picture})\n\n<pre class=\"package-files\">{name}/");
-    for file in &files {
-        if file.as_str() == *marked {
+    for file in files {
+        if file == marked {
             write!(out, "\n<span class=\"marked\">{}</span>", escape(file))?;
         } else {
             write!(out, "\n{}", escape(file))?;
@@ -1092,7 +1096,7 @@ end
         let pages = built(&written("guides/clock.md", "<!-- sample content/widgets/clock/keyboard.luau script.on_draw -->\n<!-- sample content/widgets/clock/keyboard.luau script.every -->\n<!-- package content/widgets/clock clock.png keyboard.luau -->\n<!-- luau -->\n")).unwrap();
         let clock = page_text(&pages, "guides/clock.md");
         assert!(clock.starts_with("```luau title=\"keyboard.luau\"\nscript.on_draw(function(ui)\n    -- content/widgets/clock/keyboard.luau\n    ui:text(\"hi\")\nend)\n```\n```luau title=\"keyboard.luau\"\nscript.every(1, script.redraw)\n```\n"), "{clock}");
-        assert!(clock.contains("![The clock sample on the keyboard](../pictures/clock.png)\n\n<pre class=\"package-files\">clock/\nmanifest.json\n<span class=\"marked\">keyboard.luau</span>\noptions.luau\nassets/</pre>\n</aside>"), "{clock}");
+        assert!(clock.contains("![The clock sample on the keyboard](../pictures/clock.png)\n\n<pre class=\"package-files\">clock/\n<span class=\"marked\">keyboard.luau</span>\noptions.luau</pre>\n</aside>"), "{clock}");
         assert!(clock.contains("| `math` | `abs`, "), "{clock}");
         assert!(clock.contains("In `options.luau` there's no `math.random`, `math.randomseed` or `os`."), "{clock}");
         assert!(built(&written("index.md", "<!-- sample content/x.png -->\n")).is_err());

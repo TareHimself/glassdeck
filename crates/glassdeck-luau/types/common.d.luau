@@ -1,14 +1,14 @@
--- Types that `keyboard.luau` and `host.luau` share. Load them along with the types for the half you're
+-- Types that `keyboard.luau` and `host.luau` share. Load them along with the types for the script you're
 -- editing.
 
--- A file in this package, such as `script.resources.icons.rain` for `assets/<half>/icons/rain.svg`.
+-- A file in this package, such as `script.resources.icons.rain` for `rain.svg` in an `icons` folder.
 declare extern type Resource with
     -- The file's bytes, as a string.
     function read(self): string
 end
 
--- A sprite in this package, such as `script.resources.run` for `assets/<half>/run.sprite.json` and its
--- parts. Give it to `sprite.auto` or `sprite.manual`.
+-- A sprite in this package, such as `script.resources.run` for `run.sprite.json` and its sheets. Give it
+-- to `sprite.auto` or `sprite.manual`.
 declare extern type SpriteResource with
     -- The `.sprite.json` file's bytes, as a string.
     function read(self): string

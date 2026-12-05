@@ -1,5 +1,5 @@
--- A package's `bridge.luau` declares the messages between its two halves, one per line:
--- `export type name = Kind<shape>`. The name is the message's name. Plain `type` lines, without
+-- `bridge.luau` has one line for each message `keyboard.luau` and `host.luau` send each other,
+-- written as `export type name = Kind<shape>`. The name is the message's name. Plain `type` lines, without
 -- `export`, name shapes to reuse. A message can carry numbers, booleans, strings, `Color`, `vector`,
 -- lists `{ T }`, tables of those, and `?` for optional values.
 

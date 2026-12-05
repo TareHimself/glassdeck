@@ -1,9 +1,9 @@
--- A package's `host.luau` runs on the host (the machine running glassdeckd) and talks to its keyboard
--- half over `bridge`.
+-- A package's `host.luau` runs on the host (the machine running glassdeckd). It and `keyboard.luau`
+-- send each other messages over `bridge`.
 
 -- This script: what it does when things happen to it, and its files.
 declare script: {
-    -- The files in the package's `assets/host/` folder, as tables. `script.resources.codes` is
+    -- The package's files for the host, from the Resources tab, as tables. `script.resources.codes` is
     -- `codes.json`. These files stay on the host.
     resources: HostResources,
     -- Calls `callback` when the package starts and whenever the user changes an option. `Options` and
@@ -18,13 +18,13 @@ declare script: {
     every: (seconds: number, callback: () -> ()) -> (),
 }
 
--- Messages from the keyboard half, declared in `bridge.luau`. Listen for one with
+-- Messages from `keyboard.luau`, declared in `bridge.luau`. Listen for one with
 -- `bridge.on_<message>(callback)`.
 declare bridge: MessagesHeard
 
--- The keyboard half of this package.
+-- This package on the keyboard.
 declare keyboard: {
-    -- Its files, from the package's `assets/keyboard/` folder, as tables.
+    -- The package's files for the keyboard, from the Resources tab, as tables.
     resources: KeyboardResources,
     -- Sends it a message: `keyboard.bridge.<message>(value)`.
     bridge: MessagesSent,
@@ -36,8 +36,8 @@ declare keyboard: {
 -- Whether anything in a section of `changed` is `true`, as in `if any(changed.colours) then ... end`.
 declare function any<T>(section: T): boolean
 
--- Resources for the keyboard half, which draws them with `live.resource(name)`. For each name, the
--- latest one wins.
+-- Pictures for `keyboard.luau`, which draws them with `live.resource(name)`. Each name shows the
+-- newest picture sent under it.
 declare live: {
     -- Sends a PNG of at most 1 MB under `name`. `image.fit` and `image.fill` make one.
     put: (name: string, png: string) -> (),
@@ -169,7 +169,7 @@ declare net: {
     -- Sends all the requests at once, and gives the responses in the same order.
     all: (requests: { string | Request }) -> { Response },
     -- Opens a WebSocket to a `ws://` or `wss://` address. Up to 8 can be open at once, and they close when
-    -- the host half stops. Reconnecting is the script's job.
+    -- `host.luau` stops. Reconnecting is the script's job.
     websocket: (url: string, options: { headers: { [string]: string }? }?) -> Socket,
 }
 

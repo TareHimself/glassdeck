@@ -4,46 +4,46 @@ sidebar:
   order: 5
 ---
 
-Packages can bring their own files: icons, pictures, sprite sheets, data. Put them in `assets/keyboard/` for the keyboard half or `assets/host/` for the PC half, and each script finds its own in `script.resources`.
+Widgets and effects can use their own files, like icons, pictures, sprite sheets and data. You add them in the editor's Resources tab, with Add files or by dropping them in. Keyboard shows the files `keyboard.luau` can use, and Host shows the ones for `host.luau`. Each script finds its files in `script.resources`.
 
-## Files in the package
+## Using a file
 
-Folders turn into tables, and names lose their extension, with dashes turned into underscores. The weather widget's `assets/keyboard/icons/partly-cloudy.svg` is:
+Folders become tables, and file names lose their extension, with dashes turned into underscores. The weather widget has `partly-cloudy.svg` in an `icons` folder under Keyboard, and its `keyboard.luau` reaches it like this.
 
 ```luau
 script.resources.icons.partly_cloudy
 ```
 
-[`ui:image`](ref:Ui:image) draws an SVG or a PNG. If you want a file's bytes instead, say a JSON table of codes, [`Resource:read`](ref:Resource:read) gives you them. Files in `assets/host/` stay on your PC and never go to the keyboard.
+[`ui:image`](ref:Ui:image) draws an SVG or a PNG. If you want a file's bytes instead, for a JSON table of codes for example, use [`Resource:read`](ref:Resource:read). Files under Host stay on your PC and never go to the keyboard.
 
 ## Sprites
 
-A sprite is an animation: a `.sprite.json` file and the sheets of frames next to it. The sparkle effect has one:
+A sprite is an animation. It's a `.sprite.json` file plus the sheets of frames next to it. The sparkle effect has one, in two files.
 
 ```text
-assets/keyboard/sparkle.sprite.json
-assets/keyboard/sparkle.sprite.1.png
+sparkle.sprite.json
+sparkle.sprite.1.png
 ```
 
 <!-- sample content/effects/sparkle/assets/keyboard/sparkle.sprite.json -->
 
-`cell` is the size of one frame in pixels, and `delay` is how many milliseconds each frame stays up. The editor's Resources tab can turn a GIF into one for you.
+`cell` is the size of one frame in pixels, and `delay` is how many milliseconds each frame stays on screen. You don't have to write this by hand, because the Resources tab can turn a GIF into a sprite.
 
-The effect draws one burst for each key press:
+The effect draws one burst for each key press.
 
 <!-- sample content/effects/sparkle/keyboard.luau -->
 
-[`sprite.auto`](ref:sprite.auto) plays the animation by itself. You tell [`ui:sprite`](ref:Ui:sprite) how far in it is with `time`, here the press's age, and it picks the right frame and redraws when the next one is due. If you'd rather choose each frame yourself, [`sprite.manual`](ref:sprite.manual) shows whichever one you pass as `frame`.
+[`sprite.auto`](ref:sprite.auto) plays the animation on its own. You pass [`ui:sprite`](ref:Ui:sprite) how far into the animation you are as `time`, here the press's age, and it draws the right frame and redraws when the next one is due. If you'd rather pick each frame yourself, use [`sprite.manual`](ref:sprite.manual) and pass the frame you want as `frame`.
 
 ## Pictures made while it runs
 
-Some pictures don't exist until the package runs, like the cover of the song that's playing. The PC half shrinks those and sends them to the keyboard by name. From the now-playing widget's `host.luau`:
+Some pictures only exist while the widget runs, like the cover of the song that's playing. `host.luau` shrinks them and sends them to the keyboard by name. This line is from the now-playing widget's `host.luau`.
 
 ```luau
 live.put("cover", image.fill(now.cover, COVER_SIDE, COVER_SIDE))
 ```
 
-[`image.fill`](ref:image.fill) scales and crops the cover to a square, and [`live.put`](ref:live.put) sends it. On the keyboard, [`live.resource`](ref:keyboard/live) finds it by the same name:
+[`image.fill`](ref:image.fill) scales and crops the cover to a square, and [`live.put`](ref:live.put) sends it. In `keyboard.luau`, [`live.resource`](ref:keyboard/live) finds it by the same name.
 
 ```luau
 local cover = live.resource("cover")
@@ -51,4 +51,4 @@ local cover = live.resource("cover")
 ui:image(cover, { w = "100%", h = "100%", radius = 12 * s })
 ```
 
-It draws nothing until the first picture arrives, and [`live.clear`](ref:live.clear) takes it away again.
+It draws nothing until the first picture arrives. [`live.clear`](ref:live.clear) removes the picture again.

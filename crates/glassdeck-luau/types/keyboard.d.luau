@@ -22,21 +22,21 @@ declare extern type Widget extends OptionsEvent with
     -- Calls `callback` once at the next screen refresh, then runs `script.on_draw`'s callback. Ask again
     -- to keep animating.
     request_frame: (callback: (dt: number) -> ()) -> ()
-    -- The files in the package's `assets/keyboard/` folder, as tables. `script.resources.icons.rain` is
-    -- `icons/rain.svg`.
+    -- The package's files for the keyboard, from the Resources tab, as tables.
+    -- `script.resources.icons.rain` is `icons/rain.svg`.
     resources: KeyboardResources
 end
 
 -- This script, with its callbacks and its files.
 declare script: Widget
 
--- Messages from the host half, declared in `bridge.luau`. Listen for one with
+-- Messages from `host.luau`, declared in `bridge.luau`. Listen for one with
 -- `bridge.on_<message>(callback)`.
 declare bridge: MessagesHeard
 
--- The host half. `host.bridge.<message>(value)` sends it one of the messages in `bridge.luau`.
+-- `host.bridge.<message>(value)` sends `host.luau` one of the messages in `bridge.luau`.
 declare host: { bridge: MessagesSent }
 
--- What the host half sent with `live.put`. `live.resource(name)` draws nothing until it arrives. Names
+-- Pictures `host.luau` sent with `live.put`. `live.resource(name)` draws nothing until it arrives. Names
 -- are one word.
 declare live: { resource: (name: string) -> Resource }

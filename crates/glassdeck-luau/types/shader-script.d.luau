@@ -1,5 +1,5 @@
 -- The `keyboard.luau` beside a shader, in a canvas or a shader key effect. It keeps the state and writes the
--- shader's inputs. What the user can set lives in `options.luau`, and the host half sends what it needs
+-- shader's inputs. What the user can set is in `options.luau`, and `host.luau` sends what it needs
 -- over `bridge`.
 -- You register callbacks with a call, as in `script.on_frame(function(frame) ... end)`, so their
 -- parameters are typed.
@@ -27,9 +27,9 @@ declare extern type ShaderScript extends OptionsEvent with
     on_frame: (callback: (frame: Frame) -> ()) -> ()
 end
 
--- Messages from the host half, declared in `bridge.luau`. Listen for one with
+-- Messages from `host.luau`, declared in `bridge.luau`. Listen for one with
 -- `bridge.on_<message>(callback)`.
 declare bridge: MessagesHeard
 
--- The host half. `host.bridge.<message>(value)` sends it one of the messages in `bridge.luau`.
+-- `host.bridge.<message>(value)` sends `host.luau` one of the messages in `bridge.luau`.
 declare host: { bridge: MessagesSent }

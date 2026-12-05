@@ -4,13 +4,13 @@ sidebar:
   order: 1
 ---
 
-Everything you add to the keyboard is a package: a folder with a manifest and a few scripts. There are three kinds. A widget draws in a box on the strip above the F-row. A key effect draws around a key each time you press it. A background fills the screen behind the keys, and it can be a video, a picture or a canvas, which is a Slang shader you write yourself.
+There are three kinds of thing you can add to the keyboard's screen. A widget draws in a box on the strip above the F-row. A key effect draws each time you press a key. A background fills the screen behind the keys, and it can be a video, a picture, or a canvas, which is a Slang shader you write yourself. These docs call all three packages, because they're made the same way.
 
 You make them in the Glassdeck app with New widget, New effect or New background. The app previews your changes as you type, and nothing reaches the keyboard until you press Apply to keyboard.
 
 ## The keyboard and your PC
 
-A package can run on two machines at once. The keyboard has a small computer of its own, and that's where all the drawing happens. Your PC runs glassdeckd, the part of Glassdeck that talks to the keyboard over USB. Some things only the PC knows, like how busy its CPU is or which song is playing, so a package can have a second script that runs there.
+A package can run on two machines at once. The keyboard has a small computer of its own, and all the drawing happens there. Your PC runs glassdeckd, the part of Glassdeck that talks to the keyboard over USB. The keyboard can't see things like how busy your CPU is or which song is playing, so a package can have a second script that runs on your PC and sends them over.
 
 <svg viewBox="0 0 720 190" role="img" aria-label="host.luau runs on your PC, keyboard.luau on the keyboard, and they send each other the messages in bridge.luau, over USB" style="width:100%;max-width:720px;font-family:var(--sl-font);font-size:15px">
   <defs>
@@ -31,29 +31,25 @@ A package can run on two machines at once. The keyboard has a small computer of 
   <text x="360" y="118" text-anchor="middle" style="fill:#a1abb9">over USB</text>
 </svg>
 
-So a package has up to two halves. `keyboard.luau` runs on the keyboard and draws. `host.luau` runs on your PC, where it can't draw but can read the system, control media and reach the internet. The halves can't call each other's functions, so they send messages instead, and `bridge.luau` lists the messages a package uses. [Talking to the PC](page:guides/host) walks through one.
+`keyboard.luau` runs on the keyboard and draws. `host.luau` runs on your PC. It can't draw, but it can read the system, control media and use the internet. The two scripts can't call each other's functions, so they send messages instead, and `bridge.luau` lists the messages. [Talking to the PC](page:guides/host) goes through an example.
 
-## The files
+## The scripts
 
-| File | What it's for |
+Each script has a tab in the editor.
+
+| Script | What it's for |
 | --- | --- |
-| `manifest.json` | The package's id, title, kind and size |
 | `keyboard.luau` | Draws on the keyboard |
 | `host.luau` | Runs on your PC, when the package needs it |
-| `bridge.luau` | The messages the two halves send each other |
-| `options.luau` | What people can change in the app, like a colour or a city |
-| `assets/keyboard/`, `assets/host/` | Pictures and other files for each half |
+| `bridge.luau` | The messages `keyboard.luau` and `host.luau` send each other |
+| `options.luau` | Settings people can change in the app, like a colour or a city |
+| `canvas.slang` | The shader that draws a canvas background |
+| `effect.slang` | The shader that draws a shader key effect |
 
-Each script only gets what makes sense where it runs. On every reference page, the labels next to the title say which scripts have it.
+Pictures and other files go in the editor's Resources tab, which [Resources and sprites](page:guides/resources) covers.
 
-## The manifest
-
-Here's the clock's:
-
-<!-- sample content/widgets/clock/manifest.json -->
-
-The `id` looks like `tld.entity.name`, and no two packages of the same kind can share one. `api` is the version of the scripting API the package was written for, and Glassdeck keeps running packages written for older versions. For a widget, `details.size` is how big it starts, in pixels, and `min` and `max` stop people resizing it too far either way.
+Each script can only use the functions that work where it runs. On every reference page, the labels next to the title show which scripts can use it.
 
 ## Types made from your own files
 
-A few types come from the package itself, so they aren't in the reference. `Options` has a field for each option in `options.luau`. `MessagesHeard` and `MessagesSent` come from `bridge.luau`. `KeyboardResources` and `HostResources` follow the files under `assets/`. In a canvas or a shader effect, `inputs` matches the shader's `[Inputs]`. The app's editor knows all of them, so they show up in its completions as you type.
+A few types come from your package itself, so they aren't in the reference. `Options` has a field for each option in `options.luau`. `MessagesHeard` and `MessagesSent` come from `bridge.luau`. `KeyboardResources` and `HostResources` match the files in the Resources tab. In a canvas or a shader effect, `inputs` matches the shader's `[Inputs]`. The editor updates these types as you edit, so they show up in its completions.
