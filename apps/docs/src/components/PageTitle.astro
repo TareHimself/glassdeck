@@ -1,0 +1,26 @@
+---
+import { crumb, trail } from "../trail";
+
+const { entry, sidebar } = Astro.locals.starlightRoute;
+const here = trail(sidebar);
+const labels = here?.groups.map((group) => group.label) ?? [];
+const version = entry.id.split("/")[0];
+const chips = entry.data.scripts.filter((script) => script !== entry.data.title);
+---
+
+<div class="gd-title">
+  {crumb(here) && <div class="gd-crumb" data-pagefind-ignore>{crumb(here)}</div>}
+  <div class="gd-title-row">
+    <h1 id="_top" class:list={{ "gd-code": entry.data.code }}>{entry.data.title}</h1>
+    {chips.length > 0 && (
+      <span class="gd-chips" data-pagefind-ignore>
+        {chips.map((script) => <span class="gd-chip">{script}</span>)}
+      </span>
+    )}
+  </div>
+  <div hidden>
+    <span data-pagefind-filter={`version:${version}`}></span>
+    <span data-pagefind-filter={`section:${labels[0] ?? ""}`}></span>
+    <span data-pagefind-meta={`where:${labels.join(" › ")}`}></span>
+  </div>
+</div>

@@ -1,39 +1,37 @@
 ---
-title: Talking to the host
+title: Talking to the PC
 sidebar:
   order: 3
 ---
 
-The keyboard can't see the PC. The cpu-meter sample reads the PC's CPU and memory use in `host.luau`, and sends them to `keyboard.luau`, which draws two graphs.
+The keyboard can't see your PC, so on its own it has no idea how busy the CPU is. The `cpu-meter` sample gets that across: its `host.luau` reads the numbers on the PC and sends them over, and its `keyboard.luau` draws them as two graphs.
 
-## 1. Declare the message
+<!-- package content/widgets/cpu-meter cpu-meter.png bridge.luau -->
+
+## Declaring the message
+
+Every message a package sends is declared in `bridge.luau`, one per line:
 
 <!-- sample content/widgets/cpu-meter/bridge.luau -->
 
-Each line of `bridge.luau` is one message: its name, and what it carries. The kind says how it travels:
+`usage` is the message's name, and both halves use it. `{ cpu: number, memory: number }` is what it carries. [`KeyboardState`](ref:KeyboardState) says it goes to the keyboard and only the newest one matters, so if the keyboard falls behind, it skips the old readings. That's what you want for a meter. When every message has to arrive, use [`KeyboardEvent`](ref:KeyboardEvent) instead, or [`HostEvent`](ref:HostEvent) for messages from the keyboard to the PC.
 
-| Kind | Goes to | When messages queue up |
-| --- | --- | --- |
-| [`KeyboardState`](ref:KeyboardState) | the keyboard | Only the latest is sent. |
-| [`KeyboardEvent`](ref:KeyboardEvent) | the keyboard | Every one arrives, in order. |
-| [`HostEvent`](ref:HostEvent) | the host | Every one arrives, in order. |
-
-CPU use is a state: if the keyboard falls behind, only the newest reading matters.
-
-## 2. Send it from the host
+## Sending from the PC
 
 <!-- sample content/widgets/cpu-meter/host.luau -->
 
-[`system.cpu()`](ref:system.cpu) and [`system.memory()`](ref:system.memory) read the PC. `keyboard.bridge.usage(...)` sends the message, named after the line in `bridge.luau`. [`host.luau`](page:reference/host) has the rest of what the host can do: the song playing, sound levels, web requests, and saved values.
+Once a second, `host.luau` reads [`system.cpu()`](ref:system.cpu) and [`system.memory()`](ref:system.memory) and sends both with `keyboard.bridge.usage(...)`. That function is there because `bridge.luau` declared `usage`.
 
-## 3. Hear it on the keyboard
+The PC half can do a lot more than read the system. There's [`media`](ref:media) for what's playing, [`net`](ref:net) for web requests, and [`store`](ref:store) for keeping things between runs.
 
-<!-- sample content/widgets/cpu-meter/keyboard.luau -->
+## Hearing it on the keyboard
 
-`bridge.on_usage` hears the message. The keyboard keeps the last 60 readings and redraws with [`ui:graph`](ref:Ui:graph).
+<!-- sample content/widgets/cpu-meter/keyboard.luau bridge.on_usage -->
 
-The other way works the same: declare a `HostEvent`, send it with `host.bridge.<name>(...)` from `keyboard.luau`, and hear it with `bridge.on_<name>` in `host.luau`.
+`bridge.on_usage` runs each time a `usage` message arrives. The widget adds both numbers to its history, keeps the last 60, and redraws. The drawing is mostly [`ui:graph`](ref:Ui:graph), once for each meter.
 
-## When the keyboard is away
+Sending the other way works the same. Declare a `HostEvent`, send it from `keyboard.luau` with `host.bridge.<name>(...)`, and hear it in `host.luau` with `bridge.on_<name>`.
 
-When the keyboard is unplugged, messages sent meanwhile are dropped, except each state's latest, which arrives when it's back. [`script.on_keyboard`](ref:host/script.on_keyboard) tells `host.luau` when it comes and goes.
+## When the keyboard is unplugged
+
+Messages sent while the keyboard is away are dropped, except the newest value of each state, which arrives when it's back. If `host.luau` needs to know, [`script.on_keyboard`](ref:host/script.on_keyboard) tells it when the keyboard comes and goes.

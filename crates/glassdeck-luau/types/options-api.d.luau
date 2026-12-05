@@ -1,78 +1,80 @@
--- options.luau: what the user can set for a package. It runs again whenever a value changes, with
--- `current` holding the values; every run must declare the same options, and values only change what's shown.
+-- A package's `options.luau` says what the user can set for the package. It runs again whenever a value
+-- changes, with `current` holding the values. Every run must declare the same options, and values only
+-- change what's shown.
 
--- From field.color(default): a colour picker
+-- A colour picker, made by `field.color(default)`.
 declare extern type ColorField with
-    -- false hides the alpha slider
+    -- Whether the alpha slider shows. `false` hides it.
     function alpha(self, shown: boolean): ColorField
 end
 
--- From field.range(default, min, max): a slider
+-- A slider, made by `field.range(default, min, max)`.
 declare extern type RangeField with
-    -- the gap between the values it stops at; above 0
+    -- The gap between the values it stops at, which must be above 0.
     function step(self, step: number): RangeField
-    -- shown after the value, such as "%"
+    -- Text shown after the value, such as `"%"`.
     function unit(self, unit: string): RangeField
 end
 
--- From field.number(default): a number box
+-- A number box, made by `field.number(default)`.
 declare extern type NumberField with
-    -- the smallest value it takes
+    -- The smallest value it takes.
     function min(self, min: number): NumberField
-    -- the largest value it takes
+    -- The largest value it takes.
     function max(self, max: number): NumberField
-    -- the gap between the values it steps through; above 0
+    -- The gap between the values it steps through, which must be above 0.
     function step(self, step: number): NumberField
-    -- shown after the value, such as "px"
+    -- Text shown after the value, such as `"px"`.
     function unit(self, unit: string): NumberField
 end
 
--- From field.toggle(default): a switch
+-- A switch, made by `field.toggle(default)`.
 declare extern type ToggleField with
 end
 
--- From field.text(default): a text box
+-- A text box, made by `field.text(default)`.
 declare extern type TextField with
-    -- shown while it's empty
+    -- Text shown while the box is empty.
     function placeholder(self, text: string): TextField
-    -- the most characters it takes, a whole number above 0
+    -- The most characters it takes, which must be a whole number above 0.
     function max_length(self, length: number): TextField
 end
 
--- From field.choice(default, values): one of values, picked from a list
+-- A list to pick one of `values` from, made by `field.choice(default, values)`.
 declare extern type ChoiceField with
 end
 
--- Any option's field, for option
+-- Any kind of field, to give to `option`.
 export type Field = ColorField | RangeField | NumberField | ToggleField | TextField | ChoiceField
 
--- What option gives back, to change how the option shows
+-- What `option` gives back, to change how the option shows.
 declare extern type OptionHandle with
-    -- purely visual: the option exists and keeps its value either way
+    -- Shows or hides the option. This is purely visual: the option exists and keeps its value either way.
     function visible(self, shown: boolean): OptionHandle
-    -- help text shown with the option
+    -- Help text shown with the option.
     function hint(self, text: string): OptionHandle
 end
 
--- What kind each option is: option("speed", field.range(1, 0.25, 2))
+-- What kind each option is, as in `option("speed", field.range(1, 0.25, 2))`.
 declare field: {
-    -- a colour picker
+    -- A colour picker.
     color: (default: Color) -> ColorField,
-    -- a slider from min to max
+    -- A slider from `min` to `max`.
     range: (default: number, min: number, max: number) -> RangeField,
-    -- a number box
+    -- A number box.
     number: (default: number) -> NumberField,
-    -- a switch, on or off
+    -- A switch, on or off.
     toggle: (default: boolean) -> ToggleField,
-    -- a line of text
+    -- A line of text.
     text: (default: string) -> TextField,
-    -- one of values; default is the one picked at first
+    -- One of `values`, picked from a list. `default` is the one picked at first.
     choice: (default: string, values: { string }) -> ChoiceField,
 }
 
--- The label defaults from the key: "drift_speed" reads "Drift speed"
+-- Declares an option. The label defaults from the key: `"drift_speed"` reads "Drift speed".
 declare option: ((key: string, field: Field) -> OptionHandle) & ((key: string, label: string, field: Field) -> OptionHandle)
--- Options grouped under a heading, read as current.<section>.<option>. The label defaults from the key
+-- Groups options under a heading. Read them as `current.<section>.<option>`. The label defaults from the
+-- key.
 declare section: ((key: string, body: () -> ()) -> ()) & ((key: string, label: string, body: () -> ()) -> ())
--- A heading between options; it holds no value
+-- A heading between options. It holds no value.
 declare function heading(text: string): ()

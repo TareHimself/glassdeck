@@ -6,7 +6,7 @@
   "scripts": {
     "pages": "cargo run -q --manifest-path ../../Cargo.toml -p glassdeck-docs -- site --root ../.. --out src/content/docs/main",
     "dev": "pnpm pages && astro dev",
-    "build": "pnpm pages && astro build",
+    "build": "pnpm pages && astro build --force",
     "preview": "astro preview"
   },
   "dependencies": {

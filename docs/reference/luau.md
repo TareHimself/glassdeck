@@ -1,9 +1,7 @@
 ---
-title: Luau's library
-sidebar:
-  order: 20
+title: Luau built-ins
 ---
 
-Scripts keep these parts of Luau's own library, as [Luau's docs](https://luau.org/library) describe them. Everything else is removed.
+Scripts are written in [Luau](https://luau.org), and they keep most of its standard library. Luau's own docs explain each function at [luau.org/library](https://luau.org/library). Here's what's left in.
 
 <!-- luau -->

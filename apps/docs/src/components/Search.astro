@@ -1,0 +1,198 @@
+---
+const version = Astro.locals.starlightRoute.entry.id.split("/")[0];
+const icon = "M20 20l-4-4";
+---
+
+<gd-search data-version={version} data-base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
+  <button class="gd-search-button" type="button" aria-keyshortcuts="Control+K">
+    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d={icon}></path></svg>
+    <span class="gd-search-word">Search</span>
+    <kbd>Ctrl K</kbd>
+  </button>
+  <dialog class="gd-search-dialog" aria-label="Search">
+    <div class="gd-search-panel">
+      <div class="gd-search-input">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d={icon}></path></svg>
+        <input type="search" placeholder="Search" autocomplete="off" spellcheck="false" aria-controls="gd-search-results" />
+        <span class="gd-search-scope">in {version}</span>
+        <kbd>Esc</kbd>
+      </div>
+      <div class="gd-search-filters" role="group" aria-label="Search in">
+        <button type="button" data-section="" aria-pressed="true">All</button>
+        <button type="button" data-section="Reference" aria-pressed="false">Reference</button>
+        <button type="button" data-section="Guides" aria-pressed="false">Guides</button>
+      </div>
+      <div class="gd-search-results" id="gd-search-results" role="listbox" aria-label="Results"></div>
+      <div class="gd-search-keys" aria-hidden="true"><span>↑ ↓ move</span><span>Enter open</span></div>
+    </div>
+  </dialog>
+</gd-search>
+
+<script>
+  type SubResult = { title: string; url: string; excerpt: string; locations: number[] };
+  type Data = { url: string; excerpt: string; meta: { title: string; where?: string }; sub_results: SubResult[]; filters: { section?: string[] } };
+  type Pagefind = {
+    search: (term: string, options: { filters: Record<string, string> }) => Promise<{ results: { data: () => Promise<Data> }[] } | null>;
+  };
+  type Row = { title: string; where: string; excerpt: string; url: string; reference: boolean };
+
+  const MOST_ROWS = 8;
+  const ROWS_PER_PAGE = 3;
+
+  class GdSearch extends HTMLElement {
+    #dialog = this.querySelector("dialog")!;
+    #input = this.querySelector("input")!;
+    #results = this.querySelector<HTMLElement>(".gd-search-results")!;
+    #section = "";
+    #rows: Row[] = [];
+    #active = 0;
+    #pagefind: Promise<Pagefind> | undefined;
+    #asked = 0;
+
+    connectedCallback() {
+      this.querySelector(".gd-search-button")!.addEventListener("click", () => this.#open());
+      window.addEventListener("keydown", (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+          event.preventDefault();
+          if (this.#dialog.open) this.#dialog.close();
+          else this.#open();
+        }
+      });
+      this.#dialog.addEventListener("click", (event) => {
+        if (event.target === this.#dialog) this.#dialog.close();
+      });
+      this.#input.addEventListener("input", () => void this.#search());
+      this.#input.addEventListener("keydown", (event) => this.#key(event));
+      for (const button of this.querySelectorAll<HTMLButtonElement>(".gd-search-filters button")) {
+        button.addEventListener("click", () => {
+          this.#section = button.dataset.section ?? "";
+          for (const other of this.querySelectorAll(".gd-search-filters button")) other.setAttribute("aria-pressed", String(other === button));
+          this.#input.focus();
+          void this.#search();
+        });
+      }
+    }
+
+    #open() {
+      this.#dialog.showModal();
+      this.#input.select();
+    }
+
+    #load(): Promise<Pagefind> {
+      this.#pagefind ??= import(/* @vite-ignore */ `${this.dataset.base}/pagefind/pagefind.js`);
+      return this.#pagefind;
+    }
+
+    async #search() {
+      const term = this.#input.value.trim();
+      const asked = ++this.#asked;
+      if (!term) return this.#show([]);
+      let pagefind: Pagefind;
+      try {
+        pagefind = await this.#load();
+      } catch {
+        this.#results.innerHTML = '<p class="gd-search-note">Search is made when the site is built: run pnpm build, then pnpm preview.</p>';
+        return;
+      }
+      const filters: Record<string, string> = { version: this.dataset.version ?? "main" };
+      if (this.#section) filters.section = this.#section;
+      const found = await pagefind.search(term, { filters });
+      const pages = await Promise.all((found?.results ?? []).slice(0, MOST_ROWS).map((result) => result.data()));
+      if (asked === this.#asked) this.#show(pages.flatMap((page) => rows(page)).slice(0, MOST_ROWS));
+    }
+
+    #show(rows: Row[]) {
+      this.#rows = rows;
+      this.#active = 0;
+      this.#results.replaceChildren(
+        ...rows.map((row, index) => {
+          const link = document.createElement("a");
+          link.className = "gd-search-row";
+          link.href = row.url;
+          link.id = `gd-search-row-${index}`;
+          link.setAttribute("role", "option");
+          link.dataset.reference = String(row.reference);
+          const head = document.createElement("span");
+          head.className = "gd-search-head";
+          const title = document.createElement("span");
+          title.className = "gd-search-title";
+          title.textContent = row.title;
+          const where = document.createElement("span");
+          where.className = "gd-search-where";
+          where.textContent = row.where;
+          head.append(title, where);
+          const excerpt = document.createElement("span");
+          excerpt.className = "gd-search-excerpt";
+          excerpt.append(...marked(row.excerpt, this.#input.value));
+          link.append(head, excerpt);
+          link.addEventListener("mousemove", () => this.#highlight(index));
+          return link;
+        }),
+      );
+      if (rows.length === 0 && this.#input.value.trim()) {
+        this.#results.innerHTML = '<p class="gd-search-note">Nothing matches.</p>';
+      }
+      this.#highlight(0);
+    }
+
+    #highlight(index: number) {
+      this.#active = index;
+      this.#results.querySelectorAll(".gd-search-row").forEach((row, at) => row.setAttribute("aria-selected", String(at === index)));
+      this.#results.querySelector(`#gd-search-row-${index}`)?.scrollIntoView({ block: "nearest" });
+    }
+
+    #key(event: KeyboardEvent) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (this.#rows.length === 0) return;
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        this.#highlight((this.#active + step + this.#rows.length) % this.#rows.length);
+      } else if (event.key === "Enter" && this.#rows[this.#active]) {
+        event.preventDefault();
+        window.location.href = this.#rows[this.#active].url;
+      }
+    }
+  }
+
+  /** A page's best headings as rows: a reference page's items, or a guide's sections */
+  function rows(page: Data): Row[] {
+    const reference = page.filters.section?.includes("Reference") ?? false;
+    const where = page.meta.where ?? "";
+    const best = [...page.sub_results].sort((a, b) => b.locations.length - a.locations.length).slice(0, ROWS_PER_PAGE);
+    return best.map((sub) => {
+      const top = sub.title === page.meta.title;
+      return {
+        title: sub.title.replace(/\(\)$/, ""),
+        where: top || !where ? where : `${where} › ${page.meta.title}`,
+        excerpt: withoutTitle(plain(sub.excerpt), sub.title),
+        url: sub.url,
+        reference,
+      };
+    });
+  }
+
+  function plain(html: string): string {
+    const holder = document.createElement("div");
+    holder.innerHTML = html;
+    return holder.textContent ?? "";
+  }
+
+  /** Pagefind starts a heading's excerpt with the heading, which the row already shows. */
+  function withoutTitle(text: string, title: string): string {
+    return text.startsWith(title) ? text.slice(title.length).replace(/^[.\s]+/, "") : text;
+  }
+
+  /** The text, with each word that was searched for marked */
+  function marked(text: string, term: string): Node[] {
+    const words = term.trim().split(/\s+/).filter(Boolean).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (words.length === 0) return [document.createTextNode(text)];
+    return text.split(new RegExp(`(${words.join("|")})`, "gi")).map((part, index) => {
+      if (index % 2 === 0) return document.createTextNode(part);
+      const mark = document.createElement("mark");
+      mark.textContent = part;
+      return mark;
+    });
+  }
+
+  customElements.define("gd-search", GdSearch);
+</script>

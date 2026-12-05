@@ -1,36 +1,42 @@
--- keyboard.luau: runs on the keyboard, draws in the widget's own rectangle.
--- Callbacks are registered on the injected `script` table, script.on_draw(function(ui) ... end), and the
--- script keeps its state in its own locals.
--- It draws with drawing.d.luau's ui.
+-- A widget's `keyboard.luau`. It runs on the keyboard and draws in the widget's own rectangle.
+-- You register callbacks on the `script` table it's given, as in `script.on_draw(function(ui) ... end)`,
+-- and the script keeps its state in its own locals.
+-- It draws with the `Ui` that `script.on_draw`'s callback gets.
 
--- Each callback is registered once; a second call is an error.
+-- The `script` table of a widget. Register each callback once: a second call is an error.
 declare extern type Widget extends OptionsEvent with
-    -- Draws the widget, with the only Ui there is; required
+    -- Draws the widget, with the only `Ui` there is. Every widget must register one.
     on_draw: (callback: (ui: Ui) -> ()) -> ()
-    -- The widget was resized; it redraws after
+    -- Calls `callback` with the new `size` when the widget is resized. The widget redraws after.
     on_resize: (callback: (size: vector) -> ()) -> ()
-    -- Before a hot reload; what it returns is script.saved in the next run
+    -- Calls `callback` before a hot reload. What it returns is `script.saved` in the next run.
     on_unload: (callback: () -> any) -> ()
-    -- What script.on_unload's returned before a hot reload; nil on a fresh start
+    -- What `script.on_unload` returned before the last hot reload, or `nil` on a fresh start.
     saved: any
-    -- calls callback each time that many seconds pass, the first time one interval from now, until the script stops; up to 64 timers
+    -- Calls `callback` every `seconds` seconds until the script stops, starting one interval from now.
+    -- A script can have up to 64 timers.
     every: (seconds: number, callback: () -> ()) -> ()
-    -- runs script.on_draw's again; apart from starting and resizing, only this and request_frame do
+    -- Runs `script.on_draw`'s callback again. Apart from starting and resizing, only this and
+    -- `request_frame` do.
     redraw: () -> ()
-    -- runs once at the next screen refresh, then script.on_draw's runs; ask again to keep animating
+    -- Calls `callback` once at the next screen refresh, then runs `script.on_draw`'s callback. Ask again
+    -- to keep animating.
     request_frame: (callback: (dt: number) -> ()) -> ()
-    -- assets/keyboard/ as tables: script.resources.icons.rain is icons/rain.svg (see resources.d.luau)
+    -- The files in the package's `assets/keyboard/` folder, as tables. `script.resources.icons.rain` is
+    -- `icons/rain.svg`.
     resources: KeyboardResources
 end
 
--- This script: its callbacks and its files
+-- This script, with its callbacks and its files.
 declare script: Widget
 
--- Messages from the host half (bridge.luau): bridge.on_<message>(callback)
+-- Messages from the host half, declared in `bridge.luau`. Listen for one with
+-- `bridge.on_<message>(callback)`.
 declare bridge: MessagesHeard
 
--- The host half: host.bridge.<message>(value) sends it one (bridge.luau)
+-- The host half. `host.bridge.<message>(value)` sends it one of the messages in `bridge.luau`.
 declare host: { bridge: MessagesSent }
 
--- What the host half sent with live.put; draws nothing until it arrives. Names are one word.
+-- What the host half sent with `live.put`. `live.resource(name)` draws nothing until it arrives. Names
+-- are one word.
 declare live: { resource: (name: string) -> Resource }

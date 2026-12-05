@@ -1,0 +1,12 @@
+---
+const { entry } = Astro.locals.starlightRoute;
+const version = entry.id.split("/")[0];
+---
+
+{
+  version === "main" && !entry.data.hero && (
+    <div class="gd-banner" data-pagefind-ignore>
+      You're reading <strong>main</strong>, which has unreleased changes.
+    </div>
+  )
+}

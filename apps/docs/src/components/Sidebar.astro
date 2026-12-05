@@ -1,0 +1,46 @@
+---
+import { firstLink, trail } from "../trail";
+
+const { sidebar } = Astro.locals.starlightRoute;
+const here = trail(sidebar);
+// Reference's groups open while you're reading the reference, and stay closed from the guides.
+const inReference = here?.groups[0]?.label === "Reference";
+---
+
+<div class="gd-sidebar" data-in-reference={inReference ? "" : undefined}>
+  {
+    sidebar.map((section) =>
+      section.type === "group" ? (
+        <div class="gd-sidebar-section">
+          <div class="gd-sidebar-label">{section.label}</div>
+          {section.entries.map((entry) =>
+            entry.type === "link" ? (
+              <a class="gd-row" data-top={section.label === "Reference" ? "" : undefined} href={entry.href} aria-current={entry.isCurrent ? "page" : undefined}>
+                {entry.label}
+              </a>
+            ) : (
+              <>
+                <a class="gd-row" data-top="" href={firstLink(entry)?.href}>
+                  {entry.label}
+                </a>
+                {inReference &&
+                  entry.entries.map(
+                    (inner) =>
+                      inner.type === "link" && (
+                        <a class="gd-row" data-inner="" href={inner.href} aria-current={inner.isCurrent ? "page" : undefined}>
+                          {inner.label}
+                        </a>
+                      ),
+                  )}
+              </>
+            ),
+          )}
+        </div>
+      ) : (
+        <a class="gd-row" href={section.href} aria-current={section.isCurrent ? "page" : undefined}>
+          {section.label}
+        </a>
+      ),
+    )
+  }
+</div>

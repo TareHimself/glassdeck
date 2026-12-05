@@ -1,7 +1,7 @@
-//! The docs site's Markdown: a reference page for each type file, and the hand-written pages from
-//! docs/ with their samples, tables and links filled in.
+//! The docs site's Markdown: a reference page for each global or type in the type files, and the
+//! hand-written pages from docs/ with their samples, pictures and links filled in.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -17,129 +17,512 @@ pub struct Page {
     pub text: String,
 }
 
-pub struct Version<'a> {
-    pub api: &'a str,
-    pub released: bool,
+/// What the hand-written pages show from the repo, by paths from its root.
+pub trait Repo {
+    fn read(&self, path: &str) -> Result<String>;
+    /// The names in a folder, with `/` after each folder's
+    fn list(&self, folder: &str) -> Result<Vec<String>>;
+    fn exists(&self, path: &str) -> bool;
 }
 
-struct About {
-    file: &'static str,
+/// A folder of reference pages; apps/docs's sidebar names each one.
+pub struct Group {
+    folder: &'static str,
+}
+
+const KEYBOARD: Group = Group { folder: "keyboard" };
+const EFFECTS: Group = Group { folder: "effects" };
+const SHADERS: Group = Group { folder: "shaders" };
+const HOST: Group = Group { folder: "host" };
+const EVERYWHERE: Group = Group { folder: "everywhere" };
+
+const KB: &str = "keyboard.d.luau";
+const EF: &str = "effect.d.luau";
+const SE: &str = "shader-effect.d.luau";
+const CV: &str = "canvas.d.luau";
+const SS: &str = "shader-script.d.luau";
+const HO: &str = "host.d.luau";
+const OA: &str = "options-api.d.luau";
+const BR: &str = "bridge-api.d.luau";
+const DR: &str = "drawing.d.luau";
+const CO: &str = "color.d.luau";
+const SH: &str = "shared.d.luau";
+const CM: &str = "common.d.luau";
+const FO: &str = "forwarded-options.d.luau";
+
+/// One reference page.
+pub struct Spec {
+    /// None for a page right under Reference
+    group: Option<&'static Group>,
     slug: &'static str,
     title: &'static str,
-    order: u32,
+    /// The sidebar's name for it, when it isn't the title
+    label: Option<&'static str>,
+    /// What it shows, in order, as (type file, global or type). The first is the page's own: when it's
+    /// a table, or a global like `script: Widget` whose type is shown too, its fields are the page's
+    /// sections.
+    shows: &'static [(&'static str, &'static str)],
+    /// The same things declared again in other files, or types the page shows inside its own
+    covers: &'static [(&'static str, &'static str)],
 }
 
-const ABOUT: &[About] = &[
-    About { file: "keyboard.d.luau", slug: "widget", title: "Widget keyboard.luau", order: 1 },
-    About { file: "effect.d.luau", slug: "effect", title: "Key effect keyboard.luau", order: 2 },
-    About { file: "shader-effect.d.luau", slug: "shader-effect", title: "Shader key effect keyboard.luau", order: 3 },
-    About { file: "canvas.d.luau", slug: "canvas", title: "Canvas keyboard.luau", order: 4 },
-    About { file: "shader-script.d.luau", slug: "shader-script", title: "Shader scripts", order: 5 },
-    About { file: "host.d.luau", slug: "host", title: "host.luau", order: 6 },
-    About { file: "options-api.d.luau", slug: "options", title: "options.luau", order: 7 },
-    About { file: "bridge-api.d.luau", slug: "bridge", title: "bridge.luau", order: 8 },
-    About { file: "drawing.d.luau", slug: "drawing", title: "Drawing", order: 10 },
-    About { file: "color.d.luau", slug: "color", title: "Colours", order: 11 },
-    About { file: "shared.d.luau", slug: "shared", title: "format, locale and ease", order: 12 },
-    About { file: "common.d.luau", slug: "common", title: "system and files", order: 13 },
-    About { file: "forwarded-options.d.luau", slug: "forwarded-options", title: "Options in keyboard.luau", order: 14 },
+const fn page(group: &'static Group, slug: &'static str, title: &'static str, shows: &'static [(&'static str, &'static str)]) -> Spec {
+    Spec { group: Some(group), slug, title, label: None, shows, covers: &[] }
+}
+
+pub const PAGES: &[Spec] = &[
+    Spec { covers: &[(FO, "OptionsEvent")], ..page(&KEYBOARD, "script", "script", &[(KB, "script"), (KB, "Widget")]) },
+    page(
+        &KEYBOARD,
+        "ui",
+        "Ui",
+        &[
+            (DR, "Ui"),
+            (DR, "TextOptions"),
+            (DR, "RectOptions"),
+            (DR, "ImageOptions"),
+            (DR, "SpriteOptions"),
+            (DR, "BarOptions"),
+            (DR, "GraphOptions"),
+            (DR, "ArcOptions"),
+            (DR, "ContainerOptions"),
+            (DR, "GroupOptions"),
+            (DR, "Box"),
+            (DR, "Placement"),
+            (DR, "Pinned"),
+            (DR, "Boxed"),
+            (DR, "Length"),
+            (DR, "Shadow"),
+            (DR, "Filter"),
+        ],
+    ),
+    page(&KEYBOARD, "path", "path", &[(DR, "path"), (DR, "Path"), (DR, "PathOptions")]),
+    page(&KEYBOARD, "sprite", "sprite", &[(DR, "sprite"), (DR, "Sprite"), (DR, "ManualSprite")]),
+    Spec { covers: &[(EF, "bridge"), (SS, "bridge")], ..page(&KEYBOARD, "bridge", "bridge", &[(KB, "bridge")]) },
+    Spec { covers: &[(EF, "host"), (SS, "host")], ..page(&KEYBOARD, "host", "host", &[(KB, "host")]) },
+    page(&KEYBOARD, "live", "live", &[(KB, "live")]),
+    page(&EFFECTS, "script", "script", &[(EF, "script"), (EF, "Effect"), (EF, "Press"), (EF, "Key"), (EF, "Area")]),
+    Spec {
+        covers: &[(SE, "script"), (SS, "ShaderScript")],
+        ..page(&SHADERS, "script", "script", &[(CV, "script"), (CV, "Canvas"), (SS, "Frame"), (SS, "drift")])
+    },
+    Spec { shows: &[(HO, "script"), (HO, "any")], ..page(&HOST, "script", "script", &[]) },
+    page(&HOST, "net", "net", &[(HO, "net"), (HO, "Request"), (HO, "Response"), (HO, "Socket")]),
+    page(&HOST, "store", "store", &[(HO, "store")]),
+    page(&HOST, "media", "media", &[(HO, "media"), (HO, "NowPlaying")]),
+    page(&HOST, "audio", "audio", &[(HO, "audio")]),
+    page(&HOST, "image", "image", &[(HO, "image")]),
+    page(&HOST, "json", "json", &[(HO, "json")]),
+    page(&HOST, "live", "live", &[(HO, "live")]),
+    page(&HOST, "keyboard", "keyboard", &[(HO, "keyboard")]),
+    page(&HOST, "bridge", "bridge", &[(HO, "bridge")]),
+    page(&HOST, "bridge-luau", "bridge.luau", &[(BR, "KeyboardState"), (BR, "KeyboardEvent"), (BR, "HostEvent"), (BR, "Color")]),
+    page(&EVERYWHERE, "system", "system", &[(CM, "system"), (CM, "Cpu"), (CM, "Memory"), (CM, "Disk"), (CM, "Network"), (CM, "Gpu"), (CM, "Battery"), (CM, "Temperature"), (CM, "MachineInfo")]),
+    page(&EVERYWHERE, "format", "format", &[(SH, "format")]),
+    page(&EVERYWHERE, "ease", "ease", &[(SH, "ease")]),
+    page(&EVERYWHERE, "locale", "locale", &[(SH, "locale")]),
+    page(&EVERYWHERE, "color", "color", &[(CO, "color"), (CO, "Color"), (CO, "Gradient"), (CM, "Paint")]),
+    page(&EVERYWHERE, "resource", "Resource", &[(CM, "Resource"), (CM, "SpriteResource")]),
+    Spec {
+        group: None,
+        slug: "options",
+        title: "options.luau",
+        label: Some("Options"),
+        shows: &[
+            (OA, "option"),
+            (OA, "field"),
+            (OA, "section"),
+            (OA, "heading"),
+            (OA, "OptionHandle"),
+            (OA, "Field"),
+            (OA, "ColorField"),
+            (OA, "RangeField"),
+            (OA, "NumberField"),
+            (OA, "ToggleField"),
+            (OA, "TextField"),
+            (OA, "ChoiceField"),
+        ],
+        covers: &[],
+    },
 ];
 
-fn about(file: &str) -> Result<&'static About> {
-    ABOUT
-        .iter()
-        .find(|about| about.file == file)
-        .with_context(|| format!("{file} has no page: add it to ABOUT in glassdeck-docs's site.rs"))
-}
-
-fn own_file(script: Script) -> &'static str {
+/// The name on a page's chips for each script that gets it.
+fn chip(script: Script) -> &'static str {
     match script {
-        Script::Widget => "keyboard.d.luau",
-        Script::Effect => "effect.d.luau",
-        Script::ShaderEffect => "shader-effect.d.luau",
-        Script::Canvas => "canvas.d.luau",
-        Script::Host => "host.d.luau",
-        Script::Options => "options-api.d.luau",
-        Script::Bridge => "bridge-api.d.luau",
-    }
-}
-
-fn script_name(script: Script) -> &'static str {
-    match script {
-        Script::Widget => "a widget's keyboard.luau",
-        Script::Effect => "a key effect's keyboard.luau",
-        Script::ShaderEffect => "a shader key effect's keyboard.luau",
-        Script::Canvas => "a canvas's keyboard.luau",
+        Script::Widget => "keyboard.luau",
+        Script::Effect => "effect",
+        Script::ShaderEffect => "shader effect",
+        Script::Canvas => "canvas",
         Script::Host => "host.luau",
         Script::Options => "options.luau",
         Script::Bridge => "bridge.luau",
     }
 }
 
-pub fn pages(reference: &Reference, written: &[Page], read_sample: impl Fn(&str) -> Result<String>, version: &Version) -> Result<Vec<Page>> {
-    let links = Links::new(reference, written)?;
+pub fn pages(reference: &Reference, written: &[Page], repo: &impl Repo) -> Result<Vec<Page>> {
+    build(PAGES, reference, written, repo)
+}
+
+fn build(specs: &'static [Spec], reference: &Reference, written: &[Page], repo: &impl Repo) -> Result<Vec<Page>> {
+    let plans: Vec<Plan> = specs.iter().map(|spec| plan(spec, reference).with_context(|| format!("planning {}", spec.path()))).collect::<Result<_>>()?;
+    check_every_item_is_on_a_page(reference, &plans)?;
+    let links = Links::new(&plans, written)?;
     let mut pages = Vec::new();
-    for file in &reference.files {
-        let path = format!("reference/{}.md", about(&file.name)?.slug);
-        let text = reference_page(file, &links, &path)?;
-        pages.push(Page { path, text });
+    for (order, plan) in plans.iter().enumerate() {
+        let path = plan.spec.path();
+        pages.push(Page { text: reference_page(plan, order, &links, &path)?, path });
     }
     for page in written {
-        let text = written_page(page, &links, &read_sample, version).with_context(|| format!("in docs/{}", page.path))?;
+        let text = written_page(page, &links, repo).with_context(|| format!("in docs/{}", page.path))?;
         pages.push(Page { path: page.path.clone(), text });
     }
     Ok(pages)
 }
 
-struct Target {
-    page: String,
+impl Spec {
+    fn folder(&self) -> &'static str {
+        self.group.map_or(self.slug, |group| group.folder)
+    }
+
+    fn path(&self) -> String {
+        match self.group {
+            Some(group) => format!("reference/{}/{}.md", group.folder, self.slug),
+            None => format!("reference/{}.md", self.slug),
+        }
+    }
+}
+
+/// How a page has an item: shown, shown as part of a type that extends its own, or standing for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Reach {
+    Shown,
+    Inherited,
+    Covered,
+}
+
+struct Target<'a> {
+    file: &'a str,
+    path: String,
+    /// None for the top of the page
+    anchor: Option<String>,
+    reach: Reach,
+}
+
+struct Plan<'a> {
+    spec: &'static Spec,
+    scripts: Vec<Script>,
+    intro: Vec<&'a str>,
+    /// For a page that's one value, shown under the intro
+    signature: Option<String>,
+    sections: Vec<Section<'a>>,
+    targets: Vec<Target<'a>>,
+}
+
+struct Section<'a> {
+    heading: String,
     anchor: String,
+    doc: Option<&'a str>,
+    /// On one line: it's wrapped when written out
+    signature: Option<String>,
+    /// For a function, what it gives back, split from its signature so a type's fields can be put in its place
+    call: Option<Call>,
+    fields: Vec<Row<'a>>,
+    extends: Vec<String>,
+}
+
+struct Call {
+    name: String,
+    params: String,
+    result: String,
+}
+
+struct Row<'a> {
+    owner: String,
+    name: String,
+    anchor: String,
+    ty: String,
+    doc: Option<&'a str>,
+}
+
+struct Declaration<'a> {
+    file: &'a File,
+    root: &'a Item,
+    members: Vec<&'a Item>,
+}
+
+fn root_name(item: &Item) -> &str {
+    match &item.name {
+        Name::Global(name) | Name::Type { name, .. } => name,
+        Name::Field { owner, .. } | Name::Method { owner, .. } => owner,
+    }
+}
+
+fn declaration<'a>(reference: &'a Reference, file: &str, name: &str) -> Result<Declaration<'a>> {
+    let file = reference.files.iter().find(|found| found.name == file).with_context(|| format!("there's no {file}"))?;
+    let root = file
+        .items
+        .iter()
+        .find(|item| matches!(&item.name, Name::Global(found) | Name::Type { name: found, .. } if found == name))
+        .with_context(|| format!("{} declares no {name}", file.name))?;
+    let members = file
+        .items
+        .iter()
+        .filter(|item| matches!(&item.name, Name::Field { owner, .. } | Name::Method { owner, .. } if owner == name))
+        .collect();
+    Ok(Declaration { file, root, members })
+}
+
+fn type_named<'a>(reference: &'a Reference, name: &str) -> Result<Declaration<'a>> {
+    let file = reference
+        .files
+        .iter()
+        .find(|file| file.items.iter().any(|item| matches!(&item.name, Name::Type { name: found, .. } if found == name)))
+        .with_context(|| format!("no type file declares {name}"))?;
+    declaration(reference, &file.name, name)
+}
+
+/// What a type's parents add to it, nearest first.
+fn inherited<'a>(reference: &'a Reference, root: &Item) -> Result<Vec<Declaration<'a>>> {
+    let mut found = Vec::new();
+    if let Kind::Table { extends } = &root.kind {
+        for parent in extends {
+            let parent = type_named(reference, parent)?;
+            let above = inherited(reference, parent.root)?;
+            found.push(parent);
+            found.extend(above);
+        }
+    }
+    Ok(found)
+}
+
+fn plan<'a>(spec: &'static Spec, reference: &'a Reference) -> Result<Plan<'a>> {
+    let shown: Vec<Declaration> = spec.shows.iter().map(|(file, name)| declaration(reference, file, name)).collect::<Result<_>>()?;
+    let covered: Vec<Declaration> = spec.covers.iter().map(|(file, name)| declaration(reference, file, name)).collect::<Result<_>>()?;
+    let mut scripts: Vec<Script> = shown.iter().chain(&covered).flat_map(|declaration| declaration.file.scripts()).collect();
+    scripts.sort();
+    scripts.dedup();
+    let mut plan = Plan { spec, scripts, intro: Vec::new(), signature: None, sections: Vec::new(), targets: Vec::new() };
+    let mut headings = Anchors::default();
+    let first = shown.first().context("a page that shows nothing")?;
+    let alias = match (&first.root.name, &first.root.kind) {
+        (Name::Global(_), Kind::Value(ty)) => shown.iter().position(|declaration| matches!(&declaration.root.name, Name::Type { name, .. } if name == ty)),
+        _ => None,
+    };
+    let mut rest: Vec<&Declaration> = shown.iter().skip(1).collect();
+    plan.targets.push(Target { file: &first.file.name, path: first.root.name.path(), anchor: None, reach: Reach::Shown });
+    match (alias, &first.root.kind) {
+        (Some(index), _) => {
+            let own = &shown[index];
+            rest.retain(|declaration| !std::ptr::eq(*declaration, own));
+            plan.intro.extend(first.root.doc.as_deref());
+            plan.intro.extend(own.root.doc.as_deref());
+            plan.targets.push(Target { file: &own.file.name, path: own.root.name.path(), anchor: None, reach: Reach::Shown });
+            let owner = root_name(first.root);
+            add_members(&mut plan, &mut headings, owner, own, Reach::Shown);
+            for parent in inherited(reference, own.root)? {
+                add_members(&mut plan, &mut headings, owner, &parent, Reach::Inherited);
+            }
+        }
+        (None, Kind::Table { .. }) => {
+            plan.intro.extend(first.root.doc.as_deref());
+            add_members(&mut plan, &mut headings, root_name(first.root), first, Reach::Shown);
+        }
+        (None, Kind::Value(_)) if matches!(first.root.name, Name::Global(_)) => {
+            plan.intro.extend(first.root.doc.as_deref());
+            plan.signature = signature(first.root);
+        }
+        (None, _) => {
+            plan.targets.pop();
+            plan.intro.extend(first.file.doc.as_deref());
+            rest.insert(0, first);
+        }
+    }
+    for declaration in rest {
+        if !add_as_result(&mut plan, declaration) {
+            add_declaration(&mut plan, &mut headings, declaration);
+        }
+    }
+    for declaration in &covered {
+        for item in [declaration.root].into_iter().chain(declaration.members.iter().copied()) {
+            plan.targets.push(Target { file: &declaration.file.name, path: item.name.path(), anchor: None, reach: Reach::Covered });
+        }
+    }
+    Ok(plan)
+}
+
+/// A type of fields alone, which reads best as a table.
+fn is_record(declaration: &Declaration) -> bool {
+    matches!(declaration.root.kind, Kind::Table { .. }) && declaration.members.iter().all(|item| matches!(item.name, Name::Field { .. }))
+}
+
+/// The table rows for a record's fields, each with an anchor of its own.
+fn record_rows<'a>(plan: &mut Plan<'a>, declaration: &Declaration<'a>) -> Vec<Row<'a>> {
+    let name = root_name(declaration.root);
+    let owner = Anchors::default().add(name);
+    let mut rows = Vec::new();
+    for item in &declaration.members {
+        let Name::Field { name: field, .. } = &item.name else { unreachable!("a record has only fields") };
+        let anchor = format!("{owner}-{}", Anchors::default().add(field));
+        plan.targets.push(Target { file: &declaration.file.name, path: item.name.path(), anchor: Some(anchor.clone()), reach: Reach::Shown });
+        let ty = match &item.kind {
+            Kind::Function(ty) | Kind::Value(ty) => ty.clone(),
+            Kind::Table { .. } => "{ ... }".into(),
+        };
+        rows.push(Row { owner: name.to_owned(), name: field.clone(), anchor, ty, doc: item.doc.as_deref() });
+    }
+    rows
+}
+
+/// A record that one function on the page gives back goes under that function, its fields in place of its name, as
+/// `system.gpu()` shows `Gpu`. Says whether it did.
+fn add_as_result<'a>(plan: &mut Plan<'a>, declaration: &Declaration<'a>) -> bool {
+    let name = root_name(declaration.root);
+    if !is_record(declaration) || matches!(&declaration.root.kind, Kind::Table { extends } if !extends.is_empty()) {
+        return false;
+    }
+    let mut giving_it = plan.sections.iter().enumerate().filter(|(_, section)| section.call.as_ref().is_some_and(|call| result_name(&call.result) == Some(name)));
+    let (Some((index, _)), None) = (giving_it.next(), giving_it.next()) else { return false };
+    let anchor = plan.sections[index].anchor.clone();
+    plan.targets.push(Target { file: &declaration.file.name, path: declaration.root.name.path(), anchor: Some(anchor), reach: Reach::Shown });
+    let rows = record_rows(plan, declaration);
+    let inline = format!("{{ {} }}", rows.iter().map(|row| format!("{}: {}", row.name, row.ty)).collect::<Vec<_>>().join(", "));
+    let section = &mut plan.sections[index];
+    let call = section.call.as_ref().expect("found by its call");
+    section.signature = Some(format!("{}{}: {}", call.name, call.params, call.result.replacen(name, &inline, 1)));
+    section.fields = rows;
+    true
+}
+
+/// `Gpu` for a function that gives back `Gpu`, `Gpu?` or `{ Gpu }`
+fn result_name(result: &str) -> Option<&str> {
+    let name = result.strip_suffix('?').unwrap_or(result);
+    let name = name.strip_prefix("{ ").and_then(|inner| inner.strip_suffix(" }")).unwrap_or(name);
+    name.chars().all(|c| c.is_alphanumeric() || c == '_').then_some(name)
+}
+
+/// A declaration that isn't the page's own: a heading, and its fields as a table or as headings of their own.
+fn add_declaration<'a>(plan: &mut Plan<'a>, headings: &mut Anchors, declaration: &Declaration<'a>) {
+    let root = declaration.root;
+    let name = root_name(root).to_owned();
+    let is_function = matches!(root.kind, Kind::Function(_));
+    let heading = if is_function { format!("{name}()") } else { name.clone() };
+    let anchor = headings.add(&heading);
+    plan.targets.push(Target { file: &declaration.file.name, path: root.name.path(), anchor: Some(anchor.clone()), reach: Reach::Shown });
+    let mut section =
+        Section { heading, anchor, doc: root.doc.as_deref(), signature: signature(root), call: None, fields: Vec::new(), extends: Vec::new() };
+    if is_record(declaration) {
+        if let Kind::Table { extends } = &root.kind {
+            section.extends.clone_from(extends);
+        }
+        section.fields = record_rows(plan, declaration);
+        plan.sections.push(section);
+    } else {
+        plan.sections.push(section);
+        add_members(plan, headings, &name, declaration, Reach::Shown);
+    }
+}
+
+/// Each field or method as a heading, under `owner`: `script` for Widget's, as scripts write them.
+fn add_members<'a>(plan: &mut Plan<'a>, headings: &mut Anchors, owner: &str, declaration: &Declaration<'a>, reach: Reach) {
+    for item in &declaration.members {
+        let (separator, name) = match &item.name {
+            Name::Field { name, .. } => (".", name),
+            Name::Method { name, .. } => (":", name),
+            Name::Global(_) | Name::Type { .. } => unreachable!("members are fields and methods"),
+        };
+        let shown_as = format!("{owner}{separator}{name}");
+        let call = if matches!(item.kind, Kind::Function(_)) { "()" } else { "" };
+        let heading = format!("{shown_as}{call}");
+        let anchor = headings.add(&heading);
+        plan.targets.push(Target { file: &declaration.file.name, path: item.name.path(), anchor: Some(anchor.clone()), reach });
+        let call = match &item.kind {
+            Kind::Function(ty) => split_call(ty).and_then(|(params, result)| {
+                Some(Call { name: shown_as.clone(), params: params.to_owned(), result: result?.to_owned() })
+            }),
+            _ => None,
+        };
+        plan.sections.push(Section {
+            heading,
+            anchor,
+            doc: item.doc.as_deref(),
+            signature: member_signature(&shown_as, &item.kind),
+            call,
+            fields: Vec::new(),
+            extends: Vec::new(),
+        });
+    }
+}
+
+fn check_every_item_is_on_a_page(reference: &Reference, plans: &[Plan]) -> Result<()> {
+    let mut missing = Vec::new();
+    for file in &reference.files {
+        for item in &file.items {
+            let path = item.name.path();
+            let on_a_page = plans.iter().flat_map(|plan| &plan.targets).any(|target| target.file == file.name && target.path == path && target.reach != Reach::Inherited);
+            if !on_a_page {
+                missing.push(format!("{}: {path}", file.name));
+            }
+        }
+    }
+    ensure!(missing.is_empty(), "no page shows these, so add them to PAGES in glassdeck-docs's site.rs:\n{}", missing.join("\n"));
+    Ok(())
+}
+
+struct Link {
+    folder: &'static str,
+    path: String,
+    page: String,
+    anchor: Option<String>,
+    reach: Reach,
 }
 
 struct Links {
-    /// (page slug, item path, where it is)
-    items: Vec<(&'static str, String, Target)>,
-    pages: BTreeSet<String>,
-    /// Each type file's page, by file name
+    /// In page order, so the first page wins among those that inherit an item
+    items: Vec<Link>,
+    pages: Vec<String>,
+    /// The first page showing something from each type file, by file name
     files: BTreeMap<String, String>,
 }
 
 impl Links {
-    fn new(reference: &Reference, written: &[Page]) -> Result<Self> {
+    fn new(plans: &[Plan], written: &[Page]) -> Result<Self> {
         let mut items = Vec::new();
-        let mut pages = BTreeSet::new();
+        let mut pages = Vec::new();
         let mut files = BTreeMap::new();
-        for file in &reference.files {
-            let about = about(&file.name)?;
-            let page = url(&format!("reference/{}.md", about.slug));
-            let mut anchors = Anchors::default();
-            for item in &file.items {
-                let path = item.name.path();
-                let anchor = anchors.add(&path);
-                items.push((about.slug, path, Target { page: page.clone(), anchor }));
+        for plan in plans {
+            let page = url(&plan.spec.path());
+            for target in &plan.targets {
+                if target.reach == Reach::Shown {
+                    files.entry(target.file.to_owned()).or_insert_with(|| page.clone());
+                }
+                items.push(Link { folder: plan.spec.folder(), path: target.path.clone(), page: page.clone(), anchor: target.anchor.clone(), reach: target.reach });
             }
-            files.insert(file.name.clone(), page.clone());
-            ensure!(pages.insert(page.clone()), "two pages at {page}");
+            ensure!(!pages.contains(&page), "two pages at {page}");
+            pages.push(page);
         }
         for written in written {
             let page = url(&written.path);
-            ensure!(pages.insert(page.clone()), "docs/{} is where a type file's page goes", written.path);
+            ensure!(!pages.contains(&page), "docs/{} is where a reference page goes", written.path);
+            pages.push(page);
         }
         Ok(Self { items, pages, files })
     }
 
-    /// `Ui:text`, or `host/script.every` when more than one page has the name
-    fn item(&self, name: &str) -> Result<&Target> {
-        let (page, path) = match name.split_once('/') {
-            Some((page, path)) => (Some(page), path),
+    /// `Ui:text`, or `host/script.every` when the name is on more than one page
+    fn item(&self, name: &str) -> Result<&Link> {
+        let (folder, path) = match name.split_once('/') {
+            Some((folder, path)) => (Some(folder), path),
             None => (None, name),
         };
-        let found: Vec<_> = self.items.iter().filter(|(slug, item, _)| item == path && page.is_none_or(|page| page == *slug)).collect();
+        let found: Vec<&Link> = self.items.iter().filter(|link| link.path == path && folder.is_none_or(|folder| folder == link.folder)).collect();
+        let best = found.iter().map(|link| link.reach).min().with_context(|| format!("no item is called {name}"))?;
+        let found: Vec<&Link> = found.into_iter().filter(|link| link.reach == best).collect();
         match found.as_slice() {
-            [(_, _, target)] => Ok(target),
-            [] => bail!("no item is called {name}"),
+            [link] => Ok(link),
+            [first, ..] if best == Reach::Inherited => Ok(first),
             more => {
-                let names: Vec<String> = more.iter().map(|(slug, item, _)| format!("{slug}/{item}")).collect();
+                let mut names: Vec<String> = more.iter().map(|link| format!("{}/{path}", link.folder)).collect();
+                names.dedup();
                 bail!("{name} could be {}", names.join(" or "))
             }
         }
@@ -190,81 +573,172 @@ fn href(from: &str, page: &str, anchor: Option<&str>) -> String {
     }
 }
 
-fn reference_page(file: &File, links: &Links, path: &str) -> Result<String> {
-    let about = about(&file.name)?;
-    let mut out = format!(
-        "---\ntitle: {}\nsidebar:\n  order: {}\ntableOfContents:\n  maxHeadingLevel: 2\n---\n\n",
-        quoted(about.title),
-        about.order
-    );
-    let scripts: Vec<String> = file
-        .scripts()
-        .into_iter()
-        .map(|script| Ok(format!("[{}]({})", script_name(script), href(path, &file_page(own_file(script))?, None))))
-        .collect::<Result<_>>()?;
-    writeln!(out, "In {}. Type file: `{}`.\n", and_list(&scripts), file.name)?;
-    if let Some(doc) = &file.doc {
+fn reference_page(plan: &Plan, order: usize, links: &Links, path: &str) -> Result<String> {
+    let spec = plan.spec;
+    let mut out = format!("---\ntitle: {}\ncode: true\n", quoted(spec.title));
+    let chips: Vec<&str> = plan.scripts.iter().map(|script| chip(*script)).collect();
+    writeln!(out, "scripts: {}", serde_json::to_string(&chips)?)?;
+    writeln!(out, "sidebar:\n  order: {order}")?;
+    if let Some(label) = spec.label {
+        writeln!(out, "  label: {}", quoted(label))?;
+    }
+    out.push_str("tableOfContents:\n  maxHeadingLevel: 2\n---\n\n");
+    for doc in &plan.intro {
         writeln!(out, "{}\n", prose(doc, links, path))?;
     }
-    for item in &file.items {
-        let level = match item.name {
-            Name::Field { .. } | Name::Method { .. } => "###",
-            Name::Global(_) | Name::Type { .. } => "##",
-        };
-        writeln!(out, "{level} `{}`\n", item.name.path())?;
-        if let Some(signature) = signature(item) {
-            writeln!(out, "```luau\n{signature}\n```\n")?;
+    if let Some(signature) = &plan.signature {
+        writeln!(out, "```luau\n{}\n```\n", wrap(signature))?;
+    }
+    for section in &plan.sections {
+        writeln!(out, "## {}\n", section.heading)?;
+        if let Some(doc) = section.doc {
+            writeln!(out, "{}\n", prose(doc, links, path))?;
         }
-        if let Kind::Table { extends } = &item.kind
-            && !extends.is_empty()
-        {
-            let parents: Vec<String> = extends
+        if let Some(signature) = &section.signature {
+            writeln!(out, "```luau\n{}\n```\n", wrap(signature))?;
+        }
+        if !section.fields.is_empty() {
+            out.push_str("<div class=\"fields\">\n");
+            for row in &section.fields {
+                writeln!(
+                    out,
+                    "<div class=\"field\"><h4 id=\"{}\"><span class=\"sr-only\">{}.</span>{}</h4> <code>{}</code> <span>{}</span></div>",
+                    row.anchor,
+                    row.owner,
+                    row.name,
+                    escape(&row.ty),
+                    row.doc.map(|doc| prose_html(doc, links, path)).unwrap_or_default()
+                )?;
+            }
+            out.push_str("</div>\n\n");
+        }
+        if !section.extends.is_empty() {
+            let parents: Vec<String> = section
+                .extends
                 .iter()
                 .map(|parent| match links.item(parent) {
-                    Ok(target) => format!("[`{parent}`]({})", href(path, &target.page, Some(&target.anchor))),
+                    Ok(link) => format!("[`{parent}`]({})", href(path, &link.page, link.anchor.as_deref())),
                     Err(_) => format!("`{parent}`"),
                 })
                 .collect();
-            writeln!(out, "Also has everything {} has.\n", and_list(&parents))?;
-        }
-        if let Some(doc) = &item.doc {
-            writeln!(out, "{}\n", prose(doc, links, path))?;
+            writeln!(out, "It takes {}'s fields too.\n", and_list(&parents))?;
         }
     }
     Ok(out)
 }
 
-fn file_page(file: &str) -> Result<String> {
-    Ok(url(&format!("reference/{}.md", about(file)?.slug)))
-}
-
 fn signature(item: &Item) -> Option<String> {
-    let path = item.name.path();
     match (&item.name, &item.kind) {
         (_, Kind::Table { .. }) => None,
-        (Name::Type { name, generics }, Kind::Value(ty) | Kind::Function(ty)) => {
-            Some(format!("type {name}{} = {ty}", generics.as_deref().unwrap_or("")))
-        }
-        (_, Kind::Function(ty)) if reads_as_a_call(ty) => Some(format!("{path}{ty}")),
-        (_, Kind::Function(ty) | Kind::Value(ty)) => Some(format!("{path}: {ty}")),
+        (Name::Type { name, generics }, Kind::Value(ty) | Kind::Function(ty)) => Some(format!("type {name}{} = {ty}", generics.as_deref().unwrap_or(""))),
+        (name, kind) => member_signature(&name.path(), kind),
     }
 }
 
-/// `(x: number) -> string` reads well after the name; overloads and optional functions don't.
-fn reads_as_a_call(ty: &str) -> bool {
-    (ty.starts_with('(') || ty.starts_with('<')) && !ty.ends_with('?') && split_top(ty, '&').len() == 1 && split_top(ty, '|').len() == 1
+/// `name(x: number): string` when the type reads well as a call; overloads and optional functions don't.
+fn member_signature(name: &str, kind: &Kind) -> Option<String> {
+    Some(match kind {
+        Kind::Table { .. } => return None,
+        Kind::Function(ty) => match split_call(ty) {
+            Some((params, Some(result))) => format!("{name}{params}: {result}"),
+            Some((params, None)) => format!("{name}{params}"),
+            None => format!("{name}: {ty}"),
+        },
+        Kind::Value(ty) => format!("{name}: {ty}"),
+    })
+}
+
+/// `(x: number) -> string` as `(x: number)` and `string`, with no result when it gives nothing back.
+/// None for overloads and optional functions, whose first brackets aren't followed by `->`.
+fn split_call(ty: &str) -> Option<(&str, Option<&str>)> {
+    if !(ty.starts_with('(') || ty.starts_with('<')) {
+        return None;
+    }
+    let mut depth = 0;
+    let mut previous = ' ';
+    for (at, c) in ty.char_indices() {
+        match c {
+            '(' | '{' | '<' => depth += 1,
+            '>' if previous == '-' => {}
+            ')' | '}' | '>' => {
+                depth -= 1;
+                if depth == 0 && c == ')' {
+                    let result = ty[at + 1..].trim().strip_prefix("->")?.trim();
+                    return Some((&ty[..=at], (result != "()").then_some(result)));
+                }
+            }
+            _ => {}
+        }
+        previous = c;
+    }
+    None
+}
+
+/// A long line's last table over the lines after it, as many fields to a line as fit
+fn wrap(line: &str) -> String {
+    const LONG: usize = 88;
+    const FIELDS_WIDE: usize = 60;
+    const INDENT: &str = "    ";
+    if line.len() <= LONG {
+        return line.to_owned();
+    }
+    let Some(open) = line.rfind("{ ") else { return line.to_owned() };
+    let mut depth = 0;
+    let close = line[open..].char_indices().find_map(|(at, c)| {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open + at);
+                }
+            }
+            _ => {}
+        }
+        None
+    });
+    let Some(close) = close else { return line.to_owned() };
+    let inner = line[open + 1..close].trim();
+    if inner.contains('{') {
+        return line.to_owned();
+    }
+    let fields: Vec<&str> = split_top(inner, ',').into_iter().map(str::trim).filter(|field| !field.is_empty()).collect();
+    let mut lines: Vec<String> = Vec::new();
+    for (index, field) in fields.iter().enumerate() {
+        let field = if index + 1 < fields.len() { format!("{field},") } else { (*field).to_owned() };
+        match lines.last_mut() {
+            Some(last) if last.len() + 1 + field.len() <= FIELDS_WIDE => {
+                last.push(' ');
+                last.push_str(&field);
+            }
+            _ => lines.push(format!("{INDENT}{field}")),
+        }
+    }
+    format!("{}{{\n{}\n}}{}", &line[..open], lines.join("\n"), &line[close + 1..])
 }
 
 /// A doc comment as Markdown: outside `code`, `<` is shown as itself and type files' names link to their pages.
 fn prose(doc: &str, links: &Links, from: &str) -> String {
     doc.split('`')
         .enumerate()
-        .map(|(i, part)| if i % 2 == 1 { part.to_owned() } else { file_links(&part.replace('<', "&lt;"), links, from) })
+        .map(|(i, part)| if i % 2 == 1 { part.to_owned() } else { file_links(&part.replace('<', "&lt;"), links, from, false) })
         .collect::<Vec<_>>()
         .join("`")
 }
 
-fn file_links(text: &str, links: &Links, from: &str) -> String {
+/// A doc comment as HTML, for a table's rows
+fn prose_html(doc: &str, links: &Links, from: &str) -> String {
+    doc.split('`')
+        .enumerate()
+        .map(|(i, part)| if i % 2 == 1 { format!("<code>{}</code>", escape(part)) } else { file_links(&escape(part), links, from, true) })
+        .collect()
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn file_links(text: &str, links: &Links, from: &str, html: bool) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(at) = rest.find(".d.luau") {
@@ -273,6 +747,7 @@ fn file_links(text: &str, links: &Links, from: &str) -> String {
         let name = &rest[start..end];
         out.push_str(&rest[..start]);
         match links.files.get(name) {
+            Some(page) if html => write!(out, "<a href=\"{}\">{name}</a>", href(from, page, None)).expect("writing to a String"),
             Some(page) => write!(out, "[{name}]({})", href(from, page, None)).expect("writing to a String"),
             None => out.push_str(name),
         }
@@ -282,17 +757,17 @@ fn file_links(text: &str, links: &Links, from: &str) -> String {
     out
 }
 
-fn written_page(page: &Page, links: &Links, read_sample: &impl Fn(&str) -> Result<String>, version: &Version) -> Result<String> {
+fn written_page(page: &Page, links: &Links, repo: &impl Repo) -> Result<String> {
     let mut out = String::new();
     for line in page.text.lines() {
         let filled = match line.trim().strip_prefix("<!-- ").and_then(|marker| marker.strip_suffix(" -->")) {
-            Some("version") => version_line(version),
-            Some("scripts") => scripts_table(&page.path)?,
             Some("luau") => luau_library(),
             Some(marker) if marker.starts_with("sample ") => {
-                let path = &marker["sample ".len()..];
-                sample(path, &read_sample(path).with_context(|| format!("reading the sample {path}"))?)?
+                let (path, from) = marker["sample ".len()..].split_once(' ').map_or((&marker["sample ".len()..], None), |(path, from)| (path, Some(from)));
+                let text = repo.read(path).with_context(|| format!("reading the sample {path}"))?;
+                sample(path, &text, from)?
             }
+            Some(marker) if marker.starts_with("package ") => package(&page.path, &marker["package ".len()..], repo)?,
             _ => line.to_owned(),
         };
         writeln!(out, "{filled}")?;
@@ -300,19 +775,20 @@ fn written_page(page: &Page, links: &Links, read_sample: &impl Fn(&str) -> Resul
     resolve_links(&out, links, &page.path)
 }
 
-/// `[text](ref:Ui:text)` links an item and `[text](page:guides/options)` a page.
+/// `[text](ref:Ui:text)` and `href="ref:Ui:text"` link an item, `page:guides/options` a page.
 fn resolve_links(text: &str, links: &Links, from: &str) -> Result<String> {
     let mut out = String::new();
     let mut rest = text;
-    while let Some(at) = rest.find("](") {
-        let target_at = at + 2;
+    loop {
+        let next = [("](", ')'), ("href=\"", '"')].into_iter().filter_map(|(open, close)| rest.find(open).map(|at| (at + open.len(), close))).min();
+        let Some((target_at, close)) = next else { break };
         out.push_str(&rest[..target_at]);
         rest = &rest[target_at..];
-        let end = rest.find(')').context("a link that never closes")?;
+        let end = rest.find(close).context("a link that never closes")?;
         let target = &rest[..end];
         if let Some(name) = target.strip_prefix("ref:") {
             let item = links.item(name)?;
-            out.push_str(&href(from, &item.page, Some(&item.anchor)));
+            out.push_str(&href(from, &item.page, item.anchor.as_deref()));
         } else if let Some(path) = target.strip_prefix("page:") {
             out.push_str(&href(from, &links.page(path)?, None));
         } else {
@@ -324,42 +800,66 @@ fn resolve_links(text: &str, links: &Links, from: &str) -> Result<String> {
     Ok(out)
 }
 
-fn version_line(version: &Version) -> String {
-    if version.released {
-        format!("These pages are for API {}.", version.api)
-    } else {
-        format!("These pages are for API {}, on `main`: it isn't released yet.", version.api)
-    }
-}
-
-fn sample(path: &str, text: &str) -> Result<String> {
+/// A sample from content/, whole or from the top-level statement that starts with `from`
+fn sample(path: &str, text: &str, from: Option<&str>) -> Result<String> {
     let language = match path.rsplit_once('.').map(|(_, extension)| extension) {
         Some("luau") => "luau",
         Some("json") => "json",
         Some("slang") => "hlsl", // Shiki has no Slang grammar, and Slang grew out of HLSL
         _ => bail!("{path}: samples are .luau, .json or .slang"),
     };
-    ensure!(!text.contains("```"), "{path} has ``` in it, which would end its code block");
-    Ok(format!("```{language} title={}\n{}\n```", quoted(path), text.replace("\r\n", "\n").trim_end()))
+    let text = text.replace("\r\n", "\n");
+    let code = match from {
+        Some(from) => statement(&text, from).with_context(|| format!("{path} has no line that starts with {from:?}"))?,
+        None => text.trim_end().to_owned(),
+    };
+    ensure!(!code.contains("```"), "{path} has ``` in it, which would end its code block");
+    let title = path.strip_prefix("content/").map_or(path, |inside| inside.splitn(3, '/').nth(2).unwrap_or(inside));
+    Ok(format!("```{language} title={}\n{code}\n```", quoted(title)))
 }
 
-fn scripts_table(from: &str) -> Result<String> {
-    let mut out = String::from("| Script | Its other pages |\n| --- | --- |\n");
-    for script in Script::ALL {
-        let own = about(own_file(script))?;
-        let mut others: Vec<&About> = script.files().iter().map(|file| about(file)).collect::<Result<_>>()?;
-        others.retain(|about| about.file != own.file);
-        others.sort_by_key(|about| about.order);
-        let others: Vec<String> = others.iter().map(|about| Ok(format!("[{}]({})", about.title, href(from, &file_page(about.file)?, None)))).collect::<Result<_>>()?;
-        let others = if others.is_empty() { "None".to_owned() } else { others.join(", ") };
-        writeln!(out, "| [{}]({}) | {others} |", script_name(script), href(from, &file_page(own.file)?, None))?;
+/// The top-level statement that starts with `from`: its first line, the indented lines after it, and
+/// the `end` or bracket that closes them
+fn statement(text: &str, from: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.iter().position(|line| line.starts_with(from))?;
+    let mut end = start + 1;
+    while end < lines.len() && (lines[end].trim().is_empty() || lines[end].starts_with(char::is_whitespace)) {
+        end += 1;
     }
+    let indented = lines[start + 1..end].iter().any(|line| !line.trim().is_empty());
+    if indented && end < lines.len() && ["end", "}", ")"].iter().any(|closer| lines[end].starts_with(closer)) {
+        end += 1;
+    }
+    Some(lines[start..end].join("\n").trim_end().to_owned())
+}
+
+/// `<!-- package content/widgets/clock clock.png keyboard.luau -->`: a picture of what the sample
+/// draws, from docs/pictures/, beside its files, with the one the page is showing marked
+fn package(from: &str, args: &str, repo: &impl Repo) -> Result<String> {
+    let args: Vec<&str> = args.split_whitespace().collect();
+    let [folder, picture, marked] = args.as_slice() else { bail!("a package line is `<!-- package <folder> <picture> <file> -->`") };
+    let picture_path = format!("docs/pictures/{picture}");
+    ensure!(repo.exists(&picture_path), "{picture_path} doesn't exist");
+    let name = folder.rsplit('/').next().unwrap_or(folder);
+    let mut files = repo.list(folder)?;
+    files.sort_by_key(|file| (file.ends_with('/'), file != "manifest.json", file.clone()));
+    let up = "../".repeat(from.matches('/').count());
+    let mut out = format!("<aside class=\"package\">\n<p class=\"package-label\">On the keyboard</p>\n\n![The {name} sample on the keyboard]({up}pictures/{picture})\n\n<pre class=\"package-files\">{name}/");
+    for file in &files {
+        if file.as_str() == *marked {
+            write!(out, "\n<span class=\"marked\">{}</span>", escape(file))?;
+        } else {
+            write!(out, "\n{}", escape(file))?;
+        }
+    }
+    out.push_str("</pre>\n</aside>");
     Ok(out)
 }
 
 fn luau_library() -> String {
     let code = |names: &mut dyn Iterator<Item = String>| names.map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
-    let mut out = format!("**Functions:** {}\n\n| Library | What scripts keep |\n| --- | --- |\n", code(&mut FUNCTIONS.iter().map(|name| name.to_string())));
+    let mut out = format!("You can call {} anywhere.\n\n| Library | What's there |\n| --- | --- |\n", code(&mut FUNCTIONS.iter().map(|name| name.to_string())));
     let repeatable: BTreeMap<&str, Vec<&str>> = Standard::Repeatable.libraries().collect();
     let mut missing_in_options = Vec::new();
     for (library, names) in Standard::All.libraries() {
@@ -371,8 +871,8 @@ fn luau_library() -> String {
     }
     write!(
         out,
-        "\noptions.luau doesn't get {}, as each run has to give the same options.\n\n**Removed:** {}",
-        and_list(&missing_in_options.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>()),
+        "\nIn `options.luau` there's no {}. It runs again every time a value changes, and it has to declare the same options each time, so nothing in it can depend on the clock or on chance.\n\nThese are gone everywhere: {}.",
+        or_list(&missing_in_options.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>()),
         code(&mut REMOVED.iter().map(|name| name.to_string()))
     )
     .expect("writing to a String");
@@ -380,10 +880,18 @@ fn luau_library() -> String {
 }
 
 fn and_list(items: &[String]) -> String {
+    joined(items, "and")
+}
+
+fn or_list(items: &[String]) -> String {
+    joined(items, "or")
+}
+
+fn joined(items: &[String], word: &str) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => format!("{} {word} {last}", rest.join(", ")),
     }
 }
 
@@ -398,72 +906,220 @@ mod tests {
     use super::*;
     use crate::parse;
 
-    const TYPES: &str = "-- what ui draws with, from shared.d.luau
-declare extern type Ui with
-    -- a line of `text<T>`, drawn at <x>
-    function text(self, text: string): ()
-end
+    const COMMON: &str = "-- shared
 
--- many or one
-declare option: ((key: string) -> ()) & ((key: string, label: string) -> ())
+-- A GPU
+export type Gpu = {
+    -- Such as \"Mali-G52\"
+    name: string?,
+    -- Load, 0 to 100
+    percent: number?,
+    -- The keyboard only
+    clock_mhz: number?,
+    -- The PC only
+    memory_used: number?,
+    -- The PC only
+    memory_total: number?,
+}
+
+-- The machine this runs on
+declare system: {
+    -- the GPU, or nil
+    gpu: () -> Gpu?,
+    -- seconds since it started
+    uptime: () -> number,
+}
 ";
 
+    const OPTIONS_EVENT: &str = "-- forwarded
+
+-- What keyboard scripts share
+declare extern type OptionsEvent with
+    -- Called when an option changes
+    on_options: (callback: (options: Options) -> ()) -> ()
+end
+";
+
+    const KEYBOARD: &str = "-- keyboard
+
+-- The widget's table
+declare extern type Widget extends OptionsEvent with
+    -- Draws it, see drawing.d.luau
+    on_draw: (callback: (ui: Ui) -> ()) -> ()
+end
+
+-- This script
+declare script: Widget
+";
+
+    const DRAWING: &str = "-- drawing
+
+-- Where things go
+export type Placement = {
+    -- shares the `spare` room
+    grow: number?,
+}
+
+-- How text looks, at <x>
+export type TextOptions = Placement & {
+    -- in pixels, or \"fill\"
+    font_size: (number | \"fill\")?,
+}
+
+-- What draws
+declare extern type Ui with
+    -- a line of `text<T>`
+    function text(self, text: string, options: TextOptions?): ()
+end
+";
+
+    static TEST_PAGES: &[Spec] = &[
+        Spec { covers: &[("forwarded-options.d.luau", "OptionsEvent")], ..page(&super::KEYBOARD, "script", "script", &[("keyboard.d.luau", "script"), ("keyboard.d.luau", "Widget")]) },
+        page(&super::KEYBOARD, "ui", "Ui", &[("drawing.d.luau", "Ui"), ("drawing.d.luau", "TextOptions"), ("drawing.d.luau", "Placement")]),
+        page(&EVERYWHERE, "system", "system", &[("common.d.luau", "system"), ("common.d.luau", "Gpu")]),
+    ];
+
     fn reference() -> Reference {
-        Reference { files: vec![parse("drawing.d.luau", TYPES).unwrap(), parse("shared.d.luau", "-- a\ndeclare script: number\n").unwrap(), parse("host.d.luau", "-- b\ndeclare script: string\n").unwrap()] }
+        Reference {
+            files: vec![
+                parse("common.d.luau", COMMON).unwrap(),
+                parse("forwarded-options.d.luau", OPTIONS_EVENT).unwrap(),
+                parse("keyboard.d.luau", KEYBOARD).unwrap(),
+                parse("drawing.d.luau", DRAWING).unwrap(),
+            ],
+        }
+    }
+
+    struct FakeRepo;
+
+    impl Repo for FakeRepo {
+        fn read(&self, path: &str) -> Result<String> {
+            Ok(format!("local seconds = false\r\n\r\nscript.on_draw(function(ui)\r\n    -- {path}\r\n    ui:text(\"hi\")\r\nend)\r\n\r\nscript.every(1, script.redraw)\r\n"))
+        }
+
+        fn list(&self, _folder: &str) -> Result<Vec<String>> {
+            Ok(vec!["options.luau".into(), "keyboard.luau".into(), "assets/".into(), "manifest.json".into()])
+        }
+
+        fn exists(&self, path: &str) -> bool {
+            path == "docs/pictures/clock.png"
+        }
     }
 
     fn written(path: &str, text: &str) -> Vec<Page> {
         vec![Page { path: path.into(), text: text.into() }]
     }
 
-    fn build(written: &[Page]) -> Result<Vec<Page>> {
-        let version = Version { api: "0.3.4+b91cb327", released: false };
-        pages(&reference(), written, |path| Ok(format!("-- {path}\r\nprint(1)\r\n")), &version)
+    fn built(written: &[Page]) -> Result<Vec<Page>> {
+        build(TEST_PAGES, &reference(), written, &FakeRepo)
     }
 
-    fn page<'a>(pages: &'a [Page], path: &str) -> &'a str {
+    fn page_text<'a>(pages: &'a [Page], path: &str) -> &'a str {
         &pages.iter().find(|page| page.path == path).unwrap().text
     }
 
     #[test]
-    fn a_type_file_becomes_a_page_of_items() {
-        let pages = build(&[]).unwrap();
-        let drawing = page(&pages, "reference/drawing.md");
-        assert!(drawing.starts_with("---\ntitle: \"Drawing\"\nsidebar:\n  order: 10\ntableOfContents:\n  maxHeadingLevel: 2\n---\n"), "{drawing}");
-        assert!(drawing.contains("In [a widget's keyboard.luau](../../reference/widget/) and [a key effect's keyboard.luau](../../reference/effect/)."), "{drawing}");
-        assert!(drawing.contains("what ui draws with, from [shared.d.luau](../../reference/shared/)"), "{drawing}");
-        assert!(drawing.contains("### `Ui:text`\n\n```luau\nUi:text(text: string) -> ()\n```\n\na line of `text<T>`, drawn at &lt;x>"), "{drawing}");
-        assert!(drawing.contains("## `option`\n\n```luau\noption: ((key: string) -> ()) & ((key: string, label: string) -> ())\n```"), "{drawing}");
+    fn a_global_table_is_a_page_of_its_fields() {
+        let pages = built(&[]).unwrap();
+        let system = page_text(&pages, "reference/everywhere/system.md");
+        assert!(system.starts_with("---\ntitle: \"system\"\ncode: true\nscripts: [\"keyboard.luau\",\"effect\",\"host.luau\"]\nsidebar:\n  order: 2\ntableOfContents:\n  maxHeadingLevel: 2\n---\n\nThe machine this runs on\n\n"), "{system}");
+        assert!(system.contains("## system.uptime()\n\nseconds since it started\n\n```luau\nsystem.uptime(): number\n```\n"), "{system}");
+    }
+
+    #[test]
+    fn a_type_a_function_gives_back_is_shown_under_it() {
+        let pages = built(&written("guides/start.md", "See [Gpu](ref:Gpu) and [its name](ref:Gpu.name).\n")).unwrap();
+        let system = page_text(&pages, "reference/everywhere/system.md");
+        assert!(
+            system.contains(concat!(
+                "## system.gpu()\n\nthe GPU, or nil\n\n```luau\nsystem.gpu(): {\n",
+                "    name: string?, percent: number?, clock_mhz: number?,\n",
+                "    memory_used: number?, memory_total: number?\n}?\n```\n\n<div class=\"fields\">\n",
+                "<div class=\"field\"><h4 id=\"gpu-name\"><span class=\"sr-only\">Gpu.</span>name</h4> <code>string?</code> <span>Such as &quot;Mali-G52&quot;</span></div>\n",
+            )),
+            "{system}"
+        );
+        assert!(!system.contains("## Gpu"), "{system}");
+        assert_eq!(
+            page_text(&pages, "guides/start.md"),
+            "See [Gpu](../../reference/everywhere/system/#systemgpu) and [its name](../../reference/everywhere/system/#gpu-name).\n"
+        );
+    }
+
+    #[test]
+    fn a_script_table_is_shown_as_scripts_write_it() {
+        let pages = built(&[]).unwrap();
+        let script = page_text(&pages, "reference/keyboard/script.md");
+        assert!(script.contains("---\n\nThis script\n\nThe widget's table\n\n## script.on_draw()\n\nDraws it, see [drawing.d.luau](../../../reference/keyboard/ui/)\n\n```luau\nscript.on_draw(callback: (ui: Ui) -> ())\n```"), "{script}");
+        assert!(script.contains("## script.on_options()\n\nCalled when an option changes"), "{script}");
+    }
+
+    #[test]
+    fn a_type_of_fields_is_a_table() {
+        let pages = built(&[]).unwrap();
+        let ui = page_text(&pages, "reference/keyboard/ui.md");
+        assert!(ui.contains("## Ui:text()\n\na line of `text<T>`\n\n```luau\nUi:text(text: string, options: TextOptions?)\n```"), "{ui}");
+        assert!(
+            ui.contains("## TextOptions\n\nHow text looks, at &lt;x>\n\n<div class=\"fields\">\n<div class=\"field\"><h4 id=\"textoptions-font_size\"><span class=\"sr-only\">TextOptions.</span>font_size</h4> <code>(number | &quot;fill&quot;)?</code> <span>in pixels, or &quot;fill&quot;</span></div>\n</div>\n\nIt takes [`Placement`](../../../reference/keyboard/ui/#placement)'s fields too."),
+            "{ui}"
+        );
+        assert!(ui.contains("<span>shares the <code>spare</code> room</span>"), "{ui}");
     }
 
     #[test]
     fn links_name_an_item_or_a_page() {
-        let pages = build(&written("guides/start.md", "See [text](ref:Ui:text), [host's](ref:host/script) and [it](page:reference/drawing).\n")).unwrap();
-        assert_eq!(page(&pages, "guides/start.md"), "See [text](../../reference/drawing/#uitext), [host's](../../reference/host/#script) and [it](../../reference/drawing/).\n");
-        for (text, problem) in [
-            ("[x](ref:Ui:nothing)", "no item is called Ui:nothing"),
-            ("[x](ref:script)", "script could be shared/script or host/script"),
-            ("[x](page:guides/none)", "no page is at guides/none"),
-        ] {
-            let error = build(&written("index.md", text)).unwrap_err();
+        let pages = built(&written("guides/start.md", "See [text](ref:Ui:text), [it](ref:OptionsEvent.on_options), <a href=\"ref:TextOptions.font_size\">x</a> and [this](page:reference/keyboard/ui).\n")).unwrap();
+        assert_eq!(
+            page_text(&pages, "guides/start.md"),
+            "See [text](../../reference/keyboard/ui/#uitext), [it](../../reference/keyboard/script/#scripton_options), <a href=\"../../reference/keyboard/ui/#textoptions-font_size\">x</a> and [this](../../reference/keyboard/ui/).\n"
+        );
+        for (text, problem) in [("[x](ref:Ui:nothing)", "no item is called Ui:nothing"), ("[x](page:guides/none)", "no page is at guides/none")] {
+            let error = built(&written("index.md", text)).unwrap_err();
             assert_eq!(format!("{:#}", error), format!("in docs/index.md: {problem}"));
         }
     }
 
     #[test]
-    fn markers_fill_in_samples_tables_and_the_version() {
-        let pages = build(&written("index.md", "<!-- version -->\n<!-- sample content/x.luau -->\n<!-- luau -->\n")).unwrap();
-        let index = page(&pages, "index.md");
-        assert!(index.starts_with("These pages are for API 0.3.4+b91cb327, on `main`: it isn't released yet.\n```luau title=\"content/x.luau\"\n-- content/x.luau\nprint(1)\n```\n"), "{index}");
-        assert!(index.contains("| `math` | `abs`, "), "{index}");
-        assert!(index.contains("options.luau doesn't get `math.random`, `math.randomseed` and `os`"), "{index}");
-        assert!(build(&written("index.md", "<!-- sample content/x.png -->\n")).is_err());
+    fn an_item_no_page_shows_is_an_error() {
+        let mut reference = reference();
+        reference.files.push(parse("host.d.luau", "-- host\n\n-- what's playing\ndeclare media: number\n").unwrap());
+        let error = build(TEST_PAGES, &reference, &[], &FakeRepo).unwrap_err();
+        assert!(format!("{error:#}").ends_with("site.rs:\nhost.d.luau: media"), "{error:#}");
+    }
+
+    #[test]
+    fn samples_and_packages_are_filled_in() {
+        let pages = built(&written("guides/clock.md", "<!-- sample content/widgets/clock/keyboard.luau script.on_draw -->\n<!-- sample content/widgets/clock/keyboard.luau script.every -->\n<!-- package content/widgets/clock clock.png keyboard.luau -->\n<!-- luau -->\n")).unwrap();
+        let clock = page_text(&pages, "guides/clock.md");
+        assert!(clock.starts_with("```luau title=\"keyboard.luau\"\nscript.on_draw(function(ui)\n    -- content/widgets/clock/keyboard.luau\n    ui:text(\"hi\")\nend)\n```\n```luau title=\"keyboard.luau\"\nscript.every(1, script.redraw)\n```\n"), "{clock}");
+        assert!(clock.contains("![The clock sample on the keyboard](../pictures/clock.png)\n\n<pre class=\"package-files\">clock/\nmanifest.json\n<span class=\"marked\">keyboard.luau</span>\noptions.luau\nassets/</pre>\n</aside>"), "{clock}");
+        assert!(clock.contains("| `math` | `abs`, "), "{clock}");
+        assert!(clock.contains("In `options.luau` there's no `math.random`, `math.randomseed` or `os`."), "{clock}");
+        assert!(built(&written("index.md", "<!-- sample content/x.png -->\n")).is_err());
+        assert!(built(&written("index.md", "<!-- sample content/x.luau nothing -->\n")).is_err());
+        assert!(built(&written("index.md", "<!-- package content/widgets/clock none.png keyboard.luau -->\n")).is_err());
     }
 
     #[test]
     fn repeated_headings_get_numbered_anchors() {
         let mut anchors = Anchors::default();
-        assert_eq!([anchors.add("Ui:text"), anchors.add("script.on_draw"), anchors.add("Ui:text")], ["uitext", "scripton_draw", "uitext-1"]);
+        assert_eq!([anchors.add("Ui:text()"), anchors.add("script.on_draw()"), anchors.add("Ui:text()")], ["uitext", "scripton_draw", "uitext-1"]);
+    }
+
+    struct RepoFolder<'a>(&'a Path);
+
+    impl Repo for RepoFolder<'_> {
+        fn read(&self, path: &str) -> Result<String> {
+            Ok(std::fs::read_to_string(self.0.join(path))?)
+        }
+
+        fn list(&self, folder: &str) -> Result<Vec<String>> {
+            Ok(std::fs::read_dir(self.0.join(folder))?.map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect())
+        }
+
+        fn exists(&self, path: &str) -> bool {
+            self.0.join(path).exists()
+        }
     }
 
     #[test]
@@ -472,10 +1128,9 @@ declare option: ((key: string) -> ()) & ((key: string, label: string) -> ())
         let reference = Reference::read(&root.join("crates/glassdeck-luau/types")).unwrap();
         let written = crate::written_pages(&root.join("docs")).unwrap();
         assert!(!written.is_empty());
-        let version = Version { api: "0.0.0", released: true };
-        let pages = pages(&reference, &written, |path| Ok(std::fs::read_to_string(root.join(path))?), &version).unwrap();
-        for file in &reference.files {
-            assert!(pages.iter().any(|page| page.path == format!("reference/{}.md", about(&file.name).unwrap().slug)));
+        let pages = pages(&reference, &written, &RepoFolder(&root)).unwrap();
+        for spec in PAGES {
+            assert!(pages.iter().any(|page| page.path == spec.path()));
         }
     }
 }
