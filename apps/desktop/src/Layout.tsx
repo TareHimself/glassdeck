@@ -109,13 +109,13 @@ export function Layout() {
           {WIDGETS_ICON}
           Widgets
         </NavLink>
-        <NavLink className={styles.item} to="/backgrounds">
-          {BACKGROUNDS_ICON}
-          Backgrounds
-        </NavLink>
         <NavLink className={styles.item} to="/effects">
           {EFFECTS_ICON}
           Effects
+        </NavLink>
+        <NavLink className={styles.item} to="/backgrounds">
+          {BACKGROUNDS_ICON}
+          Backgrounds
         </NavLink>
         <NavLink className={styles.item} to="/keyboard">
           {KEYBOARD_ICON}
