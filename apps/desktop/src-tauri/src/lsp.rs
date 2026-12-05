@@ -18,6 +18,8 @@ use glassdeck_slang::types::{HalfTypes, Script, ScriptTypes};
 
 use crate::library::LibraryError;
 
+const DEFINITIONS: &str = "@glassdeck";
+
 /// Which server an editor tab talks to. Each Luau script kind has its own, because each runs with
 /// different globals and luau-lsp takes definition files per server, not per file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -199,9 +201,13 @@ pub fn launch(server: LspServer, types: &ScriptTypes, folder: &Path, native: &Pa
     let mut settings = serde_json::Map::new();
     match script {
         Some(script) => {
-            let mut definitions = OsString::from("--definitions:@glassdeck=");
+            let mut definitions = OsString::from(format!("--definitions:{DEFINITIONS}="));
             definitions.push(files.write("types.d.luau", &joined_definitions(types, script)).map_err(io)?);
-            args.extend(["lsp".into(), "--stdio".into(), definitions]);
+            let docs = glassdeck_docs::luau_lsp_docs(DEFINITIONS, types.definitions(script).iter().map(|file| (file.name, file.text)))
+                .map_err(|e| LspError::Unavailable { reason: format!("reading the API's docs: {e:#}") })?;
+            let mut docs_file = OsString::from("--docs=");
+            docs_file.push(files.write("docs.json", &docs).map_err(io)?);
+            args.extend(["lsp".into(), "--stdio".into(), definitions, docs_file]);
         }
         None => {
             for (name, text) in API_FILES {
@@ -473,6 +479,42 @@ mod tests {
 
     fn next(rx: &mpsc::Receiver<Output>) -> Output {
         rx.recv_timeout(Duration::from_secs(10)).expect("the server answered")
+    }
+
+    #[test]
+    #[ignore = "needs luau-lsp in GLASSDECK_NATIVE or target/native"]
+    fn hovering_a_built_in_shows_the_comment_above_it_in_the_type_files() {
+        let native = std::env::var_os("GLASSDECK_NATIVE").map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"), PathBuf::from);
+        let folder = std::env::temp_dir().join(format!("glassdeck-lsp-hover-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();
+        let launch = launch(LspServer::LuauKeyboard, &types, &folder, &native, &folder.join("servers")).unwrap();
+        let (sessions, rx) = sessions();
+        let session = sessions.start(launch).unwrap();
+        let answer = |id: u64| loop {
+            let Output::Message(message) = next(&rx) else { panic!("luau-lsp stopped") };
+            let message: serde_json::Value = serde_json::from_str(&message.message).unwrap();
+            if message["id"] == id && message.get("method").is_none() {
+                return message;
+            }
+        };
+        let send = |message: serde_json::Value| sessions.send(session, &message.to_string()).unwrap();
+        send(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "processId": null, "rootUri": file_uri(&folder), "capabilities": {} } }));
+        answer(1);
+        send(serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+        let uri = file_uri(&folder.join("keyboard.luau"));
+        let lines = ["system.cpu()", "script.redraw()", "script.on_draw(function(ui) ui:rect() end)"];
+        let document = serde_json::json!({ "uri": uri, "languageId": "luau", "version": 1, "text": lines.join("\n") });
+        send(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": document } }));
+        let hovers = [(0, "cpu", "usage since the last call"), (1, "redraw", "runs script.on_draw's again"), (2, "rect", "a box, filled white")];
+        for (id, (line, word, comment)) in (10..).zip(hovers) {
+            let position = serde_json::json!({ "line": line, "character": lines[line].find(word).unwrap() + 1 });
+            send(serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": "textDocument/hover", "params": { "textDocument": { "uri": uri }, "position": position } }));
+            let shown = answer(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_owned();
+            assert!(shown.contains(comment), "hovering {word} showed {shown:?}");
+        }
+        sessions.stop(session).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

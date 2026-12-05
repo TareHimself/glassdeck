@@ -1,3 +1,4 @@
+mod lsp;
 mod parse;
 
 use std::collections::BTreeSet;
@@ -6,6 +7,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 
+pub use lsp::luau_lsp_docs;
 pub use parse::parse;
 
 /// Widget, Effect and Canvas are all `keyboard.luau`, with different APIs.

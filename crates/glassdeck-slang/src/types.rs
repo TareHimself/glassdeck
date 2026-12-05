@@ -14,7 +14,7 @@ static REPEATABLE: LazyLock<String> = LazyLock::new(|| Standard::Repeatable.defi
 
 /// A background's: it has no files of its own.
 const NO_RESOURCES: &str = "export type KeyboardResources = {}\nexport type HostResources = {}\n";
-const NO_FORWARDED_OPTIONS: &str = "export type OptionsEvent = {}\n";
+const NO_FORWARDED_OPTIONS: &str = "declare extern type OptionsEvent with\nend\n";
 const ANY_INPUTS: &str = "declare inputs: any\n";
 const ANY_OPTIONS: &str = "export type Color = vector\n\nexport type Options = any\n\nexport type Changed = any\n";
 

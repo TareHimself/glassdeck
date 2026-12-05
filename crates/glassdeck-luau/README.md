@@ -27,7 +27,7 @@ flowchart LR
 | Resource handles | `script.resources.<path>`, `keyboard.resources` (on the host) and `live.resource(name)` give an opaque handle: `PackageResources`, `ResourceRef`, `LiveName`, `resource_of`, `MAX_LIVE_RESOURCE_BYTES` |
 | `system` | The machine the script runs on, in both halves: `system.cpu()`, `memory()`, `uptime()`, `disks()`, `network()`, `gpu()`, `battery()`, `temperatures()` and `info()`, read through glassdeck-platform: `system_api` |
 
-`types/` holds the Luau type definitions for the script APIs (`shared`, `common`, `drawing`, `host`, `keyboard`, `effect`, `canvas`, `forwarded-options`, `options-api`, `bridge-api`). glassdeck-luau-check and glassdeck-messages include them, and glassdeck-docs reads them for the API reference, which needs a comment above every item.
+`types/` holds the Luau type definitions for the script APIs (`shared`, `common`, `drawing`, `host`, `keyboard`, `effect`, `canvas`, `forwarded-options`, `options-api`, `bridge-api`). glassdeck-luau-check and glassdeck-messages include them, and glassdeck-docs reads them for the API reference, which needs a comment above every item. The script tables (`Widget`, `Effect`, `Canvas`) are extern types that extend `OptionsEvent` rather than `OptionsEvent & { ... }`, because luau-lsp drops the docs of fields reached through `&`.
 
 ## Platform
 

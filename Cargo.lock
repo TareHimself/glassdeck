@@ -2083,6 +2083,7 @@ dependencies = [
  "futures-util",
  "glassdeck-api",
  "glassdeck-convert",
+ "glassdeck-docs",
  "glassdeck-draw",
  "glassdeck-gpu",
  "glassdeck-host",
@@ -2121,6 +2122,8 @@ name = "glassdeck-docs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

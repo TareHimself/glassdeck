@@ -4,24 +4,24 @@
 -- It draws with drawing.d.luau's ui.
 
 -- Each callback is registered once; a second call is an error.
-export type Widget = OptionsEvent & {
+declare extern type Widget extends OptionsEvent with
     -- Draws the widget, with the only Ui there is; required
-    on_draw: (callback: (ui: Ui) -> ()) -> (),
+    on_draw: (callback: (ui: Ui) -> ()) -> ()
     -- The widget was resized; it redraws after
-    on_resize: (callback: (size: vector) -> ()) -> (),
+    on_resize: (callback: (size: vector) -> ()) -> ()
     -- Before a hot reload; what it returns is script.saved in the next run
-    on_unload: (callback: () -> any) -> (),
+    on_unload: (callback: () -> any) -> ()
     -- What script.on_unload's returned before a hot reload; nil on a fresh start
-    saved: any,
+    saved: any
     -- calls callback each time that many seconds pass, the first time one interval from now, until the script stops; up to 64 timers
-    every: (seconds: number, callback: () -> ()) -> (),
+    every: (seconds: number, callback: () -> ()) -> ()
     -- runs script.on_draw's again; apart from starting and resizing, only this and request_frame do
-    redraw: () -> (),
+    redraw: () -> ()
     -- runs once at the next screen refresh, then script.on_draw's runs; ask again to keep animating
-    request_frame: (callback: (dt: number) -> ()) -> (),
+    request_frame: (callback: (dt: number) -> ()) -> ()
     -- assets/keyboard/ as tables: script.resources.icons.rain is icons/rain.svg (see resources.d.luau)
-    resources: KeyboardResources,
-}
+    resources: KeyboardResources
+end
 
 -- This script: its callbacks and its files
 declare script: Widget

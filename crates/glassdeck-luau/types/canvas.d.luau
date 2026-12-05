@@ -31,10 +31,10 @@ declare color: {
 declare function drift(t: number, centre: vector, amount: vector, speed: vector, phase: vector?): vector
 
 -- The script table of a canvas's keyboard.luau
-export type Canvas = OptionsEvent & {
+declare extern type Canvas extends OptionsEvent with
     -- Called every frame; a canvas that never registers one does nothing per frame
-    on_frame: (callback: (frame: Frame) -> ()) -> (),
-}
+    on_frame: (callback: (frame: Frame) -> ()) -> ()
+end
 
 -- This script: its callbacks
 declare script: Canvas
