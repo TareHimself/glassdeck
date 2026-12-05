@@ -56,7 +56,8 @@ test("on Glassdeck, the page shows the keyboard and asks before restoring", asyn
   await expect(section(page, "Software").getByRole("status")).toHaveText("Up to date");
   await expect(section(page, "Software").getByRole("button")).toHaveCount(0);
   await expect(section(page, "Details").getByText("glassdeck-scanner 0.0.1")).toBeVisible();
-  await expect(section(page, "Details").getByText("Flux OS 0.0.9")).toBeVisible();
+  await expect(section(page, "Details").getByText("5.5 GB")).toBeVisible();
+  await expect(section(page, "Details").getByText("System")).toHaveCount(0);
   const order = await page.getByRole("region").evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")));
   expect(order).toEqual(["Software", "Details", "Backups", "Restore Flux software"]);
   await expect(page.getByRole("button", { name: "Back up" })).toHaveCount(0);

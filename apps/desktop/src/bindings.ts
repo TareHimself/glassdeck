@@ -338,7 +338,6 @@ export type CanvasUpdate = {
 export type Computer = {
 	bridge: string,
 	display: string,
-	os: string,
 	free_bytes: number,
 };
 

@@ -178,7 +178,7 @@ function Details({ keyboard }: { keyboard: KeyboardInfo }) {
   if (software === "glassdeck") facts.push(["Glassdeck", glassdeck?.build ? describeBuild(glassdeck.build) : "Unknown"]);
   if (serial) facts.push(["Serial", serial]);
   facts.push(["Key scanner firmware", firmware ?? "Not answering"]);
-  if (computer) facts.push(["System", `Flux OS ${computer.os}`], ["Free space", `${(computer.free_bytes / GIB).toFixed(1)} GB`]);
+  if (computer) facts.push(["Free space", `${(computer.free_bytes / GIB).toFixed(1)} GB`]);
   return (
     <Group name="Details">
       <dl className={styles.facts}>
