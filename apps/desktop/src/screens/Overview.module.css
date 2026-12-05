@@ -75,7 +75,18 @@
 
 .widget[aria-pressed="true"] {
   cursor: move;
-  border: 2px solid var(--accent-soft);
+  border-color: var(--accent-soft);
+}
+
+/* The ring's second pixel, over the tile, so selecting doesn't shrink the tile */
+.widget[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 1px solid var(--accent-soft);
+  border-radius: calc(1cqw - 1px);
+  pointer-events: none;
 }
 
 .geom {
