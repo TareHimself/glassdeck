@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
 use crate::pack::{CANVAS_SOURCE, compile_arm, compile_effect_arm, compile_effect_murrine, compile_murrine};
-use crate::shaderc::{DrawsPerPass, Shaderc};
+use crate::shaderc::Shaderc;
 use crate::{Slang, Source};
 
 /// Compiles one kind of shader, canvases or effects, for one GPU driver.
@@ -86,7 +86,7 @@ impl ShaderCompiler for MurrineCompiler<'_> {
         let shader = Source { name: "canvas", path: CANVAS_SOURCE, text: &source.shader };
         let functions = compile_murrine(self.slang, shader, source.scripted)?
             .iter()
-            .map(|function| self.shaderc.compile(function, DrawsPerPass::One).with_context(|| format!("compiling {} for the keyboard's GPU", function.name)))
+            .map(|function| self.shaderc.compile(function).with_context(|| format!("compiling {} for the keyboard's GPU", function.name)))
             .collect::<Result<_>>()?;
         Ok(MurrineCode::new(functions))
     }
@@ -123,7 +123,7 @@ impl ShaderCompiler for MurrineEffectCompiler<'_> {
     fn compile(&self, source: &EffectSource) -> Result<MurrineFunction> {
         let shader = Source { name: "effect", path: EFFECT_SOURCE, text: &source.shader };
         let function = compile_effect_murrine(self.slang, shader, source.scripted)?;
-        self.shaderc.compile(&function, DrawsPerPass::Several).with_context(|| format!("compiling {} for the keyboard's GPU", function.name))
+        self.shaderc.compile(&function).with_context(|| format!("compiling {} for the keyboard's GPU", function.name))
     }
 }
 
@@ -531,8 +531,7 @@ mod tests {
         check_code(&ArmEffectCompiler { slang: &slang }, &effects);
         let murrine_effects = MurrineEffectCompiler { slang: &slang, shaderc: &shaderc };
         check_code(&murrine_effects, &effects);
-        let pilots = effects.iter().filter(|effect| murrine_effects.compile(effect).unwrap().pilot.is_some()).count();
-        assert_eq!(pilots, 0, "an effect draws once for each press, so it can't have a pilot");
+        assert!(effects.iter().any(|effect| murrine_effects.compile(effect).unwrap().pilot.is_some()), "they should cover pilots");
         for effect in &effects {
             let info: serde_json::Value = serde_json::from_str(&murrine_effects.compile(effect).unwrap().json).unwrap();
             assert_eq!(info["root_bytes"], 4 * glassdeck_package::EFFECT_ROOT_WORDS, "the keyboard's root is the size the program reads");

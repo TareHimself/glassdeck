@@ -44,7 +44,7 @@ pub struct Draw<'a> {
 
 /// A pass's jobs. Each needs the ones before it, if there are any, to have finished.
 pub struct Recorded {
-    /// Only if the program has one, and the pass has a draw
+    /// Only if the program has one, and the pass has a draw: the first of a chain with one for each draw
     pub pilot: Option<GpuPtr<PilotJob>>,
     /// Vertex shading and tiling: the first of a chain with a job for each draw
     pub geometry: Option<GpuPtr<DrawJob>>,
@@ -132,7 +132,6 @@ impl<'a> Recorder<'a> {
     }
 
     pub fn record(&self, frame: &mut Frame, pass: &Pass) -> Result<Recorded> {
-        ensure!(self.program.pilot.is_none() || pass.draws.len() <= 1, "a pass with a pilot can only have one draw");
         let image = &pass.image;
         let mut pilot = None;
         let tiler = match pass.draws {
@@ -143,8 +142,9 @@ impl<'a> Recorder<'a> {
         if let Some(tiler) = tiler {
             // Backwards, as each job needs the next one's address
             for (position, draw) in pass.draws.iter().enumerate().rev() {
-                let link = Link { position: u16::try_from(position)?, next: geometry };
-                let recorded = self.draw(frame, image.format(), draw, tiler, link)?;
+                let position = u16::try_from(position)?;
+                let links = (Link { position, next: geometry }, Link { position, next: pilot });
+                let recorded = self.draw(frame, image.format(), draw, tiler, links)?;
                 geometry = Some(recorded.geometry);
                 pilot = recorded.pilot;
             }
@@ -171,7 +171,7 @@ impl<'a> Recorder<'a> {
         target: ImageFormat,
         draw: &Draw,
         tiler: GpuPtr<tiler::Context>,
-        link: Link,
+        (link, pilot_link): (Link<DrawJob>, Link<PilotJob>),
     ) -> Result<RecordedDraw> {
         let program = &self.program;
         let vertices = draw.vertices;
@@ -179,7 +179,7 @@ impl<'a> Recorder<'a> {
         let size = std::array::from_fn(|i| max[i] - min[i] + 1);
         let root = program.root(draw.root)?;
         let push_uniforms = frame.push_slice(&program.push_uniforms(root, min, size))?;
-        let pilot = program.pilot.as_ref().map(|pilot| self.pilot(frame, pilot, root, push_uniforms)).transpose()?;
+        let pilot = program.pilot.as_ref().map(|pilot| self.pilot(frame, pilot, root, push_uniforms, pilot_link)).transpose()?;
 
         let [vertex_code, fragment_code] = self.code.addresses();
         let general = frame.reserve(program.info.varying_stride * vertices)?;
@@ -209,7 +209,7 @@ impl<'a> Recorder<'a> {
     }
 
     /// `uniforms` is the block the draw reads, which has room for the results.
-    fn pilot(&self, frame: &mut Frame, pilot: &Pilot, root: Root, uniforms: GpuPtr<[u32]>) -> Result<GpuPtr<PilotJob>> {
+    fn pilot(&self, frame: &mut Frame, pilot: &Pilot, root: Root, uniforms: GpuPtr<[u32]>, link: Link<PilotJob>) -> Result<GpuPtr<PilotJob>> {
         let code = self.pilot_code.as_ref().context("the pilot's code isn't loaded")?;
         let [code] = code.addresses();
         let results = uniforms.address() + u64::from(pilot.info.results_offset);
@@ -218,6 +218,6 @@ impl<'a> Recorder<'a> {
             push_uniforms: frame.push_slice(&pilot.push_uniforms(root, results))?,
             thread_storage: frame.push(&stack::no_storage()?)?,
         };
-        frame.push(&draw::pilot_job(&run)?)
+        frame.push(&draw::pilot_job(&run, link)?)
     }
 }

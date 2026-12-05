@@ -41,16 +41,16 @@ pub struct Triangles {
     pub tables: Option<Tables>,
 }
 
-/// Where a job is in its chain, which the GPU runs in order: the tiler needs that.
+/// Where a job is in its chain.
 #[derive(Clone, Copy, Debug)]
-pub struct Link {
+pub struct Link<J> {
     /// From 0
     pub position: u16,
-    pub next: Option<GpuPtr<DrawJob>>,
+    pub next: Option<GpuPtr<J>>,
 }
 
-/// A job that shades and bins `triangles`, after the one before it in its chain.
-pub fn job(program: &Program, triangles: &Triangles, link: Link) -> Result<DrawJob> {
+/// A job that shades and bins `triangles`, after the one before it in its chain, as the tiler needs.
+pub fn job(program: &Program, triangles: &Triangles, link: Link<DrawJob>) -> Result<DrawJob> {
     const TASK_SPLIT: u32 = 6;
     /// What ARM's driver sets without instancing, as Mesa does too.
     const NO_INSTANCES_SHIFT: u32 = 32;
@@ -117,13 +117,20 @@ pub struct PilotRun {
     pub thread_storage: GpuPtr<ThreadStorage>,
 }
 
-/// A chain's only job: a pilot, as one workgroup of one thread, filled in as PanVK does.
-pub fn pilot_job(run: &PilotRun) -> Result<PilotJob> {
+/// A pilot, as one workgroup of one thread, filled in as PanVK does. Each draw's pilot writes only its
+/// own draw's uniforms, so the pilots in a chain don't wait for each other.
+pub fn pilot_job(run: &PilotRun, link: Link<PilotJob>) -> Result<PilotJob> {
     /// 1 for each dimension of a workgroup that's one thread
     const TASK_SPLIT: u32 = 3;
 
+    ensure!(link.position < u16::MAX, "a chain can't have more than {} jobs", u16::MAX);
     let job = ComputeJob {
-        header: JobHeader { r#type: JobType::Compute, index: 1, ..JobHeader::default() },
+        header: JobHeader {
+            r#type: JobType::Compute,
+            index: u32::from(link.position) + 1,
+            next: link.next.map_or(0, GpuPtr::address),
+            ..JobHeader::default()
+        },
         // Every size and count is stored less 1, so in no bits.
         invocation: Invocation::default(),
         parameters: ComputeJobParameters { job_task_split: TASK_SPLIT },
@@ -178,7 +185,7 @@ mod tests {
     use super::*;
     use crate::program::tests::triangle;
 
-    const ALONE: Link = Link { position: 0, next: None };
+    const ALONE: Link<DrawJob> = Link { position: 0, next: None };
 
     fn triangles(vertices: u32) -> Triangles {
         Triangles {
@@ -233,12 +240,7 @@ mod tests {
 
     #[test]
     fn a_pilot_is_one_thread_that_points_at_its_own_descriptors() {
-        let job = pilot_job(&PilotRun {
-            state: GpuPtr::new(0x1000),
-            push_uniforms: GpuPtr::new(0x2000),
-            thread_storage: GpuPtr::new(0x3000),
-        })
-        .unwrap();
+        let job = pilot_job(&run(), Link { position: 0, next: None }).unwrap();
         let (is_64b, compute, first) = (1, 4 << 1, 1 << 16);
         assert_eq!(job[..8], [0, 0, 0, 0, is_64b | compute | first, 0, 0, 0]);
         assert_eq!(job[8..11], [0, 0, 3 << 26]);
@@ -246,6 +248,23 @@ mod tests {
         let draw = &job[16..];
         assert_eq!([12, 14, 28].map(|word| draw[word]), [0x2000, 0x1000, 0x3000]);
         assert_eq!([4, 20, 22, 24].map(|word| draw[word]), [0; 4]);
+    }
+
+    fn run() -> PilotRun {
+        PilotRun { state: GpuPtr::new(0x1000), push_uniforms: GpuPtr::new(0x2000), thread_storage: GpuPtr::new(0x3000) }
+    }
+
+    #[test]
+    fn pilots_in_a_chain_are_numbered_and_wait_for_nothing() {
+        let header = |position, next| {
+            let job = pilot_job(&run(), Link { position, next }).unwrap();
+            [job[4] >> 16, job[5] & 0xffff, job[5] >> 16, job[6], job[7]]
+        };
+        let next = Some(GpuPtr::new(0x7_0000_1000));
+        assert_eq!(header(0, next), [1, 0, 0, 0x1000, 7]);
+        assert_eq!(header(1, next), [2, 0, 0, 0x1000, 7]);
+        assert_eq!(header(2, None), [3, 0, 0, 0, 0]);
+        assert!(pilot_job(&run(), Link { position: u16::MAX, next: None }).is_err());
     }
 
     #[test]

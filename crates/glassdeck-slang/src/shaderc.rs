@@ -28,14 +28,6 @@ pub struct Shaderc {
     program: PathBuf,
 }
 
-/// How many draws a pass makes with a function's code. A pilot runs once per pass, so only a function
-/// drawn once per pass, as a canvas's are, may have one; an effect draws once per press.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DrawsPerPass {
-    One,
-    Several,
-}
-
 impl Shaderc {
     /// The one in `native`, the folder Slang is in.
     pub fn in_folder(native: &Path) -> Self {
@@ -43,7 +35,7 @@ impl Shaderc {
     }
 
     /// Also checks that the driver can run the result.
-    pub fn compile(&self, function: &Function, draws: DrawsPerPass) -> Result<MurrineFunction> {
+    pub fn compile(&self, function: &Function) -> Result<MurrineFunction> {
         ensure!(self.program.is_file(), "{} isn't there; build the native modules", self.program.display());
         let scratch = Scratch::new()?;
         let file = |name: &str| scratch.0.join(name);
@@ -51,10 +43,7 @@ impl Shaderc {
             fs::write(file(name), spirv).with_context(|| format!("writing {name}"))?;
         }
         let mut command = Command::new(&self.program);
-        command.current_dir(&scratch.0).args(["--vertex", &format!("vertex.spv:{ENTRY}"), "--fragment", &format!("fragment.spv:{ENTRY}"), "--out", "out", "--aligned-pointers"]);
-        if draws == DrawsPerPass::One {
-            command.arg("--pilot");
-        }
+        command.current_dir(&scratch.0).args(["--vertex", &format!("vertex.spv:{ENTRY}"), "--fragment", &format!("fragment.spv:{ENTRY}"), "--out", "out", "--aligned-pointers", "--pilot"]);
         let status = run(command, &file(MESSAGES), TIME_LIMIT)?;
         if !status.success() {
             let messages = fs::read(file(MESSAGES)).with_context(|| format!("reading {MESSAGES}"))?;
@@ -136,7 +125,7 @@ mod tests {
 
     #[test]
     fn a_missing_compiler_says_where_it_should_be() {
-        let error = Shaderc::in_folder(Path::new("no-such-folder")).compile(&function(), DrawsPerPass::One).unwrap_err().to_string();
+        let error = Shaderc::in_folder(Path::new("no-such-folder")).compile(&function()).unwrap_err().to_string();
         assert!(error.contains("no-such-folder") && error.contains("glassdeck-shaderc"), "{error}");
     }
 
@@ -158,7 +147,7 @@ mod tests {
             );
             let shader = crate::Source { name: "canvas", path: "canvas.slang", text: &text };
             let functions = crate::pack::compile_murrine(&slang, shader, false).unwrap();
-            functions.iter().map(|function| shaderc.compile(function, DrawsPerPass::One).unwrap().pilot.is_some()).collect::<Vec<_>>()
+            functions.iter().map(|function| shaderc.compile(function).unwrap().pilot.is_some()).collect::<Vec<_>>()
         };
         assert_eq!(pilots("frame.time"), [false, true], "there's enough for a pilot");
         for read in ["state.SampleLevel(float2(0.5), 0).r", "state.Sample(float2(0.5)).r", "state.Load(int3(0)).r"] {

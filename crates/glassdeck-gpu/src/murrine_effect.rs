@@ -41,8 +41,8 @@ impl MurrineEffect {
     /// Draws into `buffers`, with the layer `at` a place in each.
     pub fn open<const N: usize>(files: &EffectShaderFiles, buffers: [(BorrowedFd, BufferLayout); N], at: Rect) -> Result<&'static mut Self> {
         let function = &files.murrine;
-        ensure!(function.pilot.is_none(), "an effect's code can't have a pilot, as it draws once for each press");
-        let program = Program::parse_with_pilot(&function.json, &function.vertex, &function.fragment, None).context("the effect's code")?;
+        let program = Program::parse_with_pilot(&function.json, &function.vertex, &function.fragment, function.pilot.as_deref())
+            .context("the effect's code")?;
         let gpu: &'static Kbase = Box::leak(Box::new(Kbase::open()?));
         let recorder = Recorder::new(gpu, program)?;
         let buffers = buffers.into_iter().map(|buffer| import(gpu, buffer, at)).collect::<Result<Vec<_>>>()?;
