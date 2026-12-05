@@ -2117,6 +2117,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "glassdeck-docs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "glassdeck-draw"
 version = "0.1.0"
 dependencies = [
@@ -2323,6 +2330,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "glassdeck-astc",
+ "glassdeck-docs",
  "glassdeck-luau",
  "glassdeck-luau-check",
  "glassdeck-messages",

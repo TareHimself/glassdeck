@@ -7,14 +7,17 @@
 -- sRGB from 0 to 1, as r, g, b, a in a vector
 export type Color = vector
 
+-- What script.on_frame's callback gets
 export type Frame = {
     -- seconds since the canvas started
     time: number,
     -- seconds since the last frame
     delta: number,
+    -- frames since the canvas started, from 0
     index: number,
 }
 
+-- Colours for the shader's inputs
 declare color: {
     -- "#rgb", "#rrggbb" or "#rrggbbaa"
     hex: (text: string) -> Color,
@@ -27,6 +30,7 @@ declare color: {
 -- Wanders around centre by up to amount: x follows sin(t * speed.x + phase.x), y cos(t * speed.y + phase.y)
 declare function drift(t: number, centre: vector, amount: vector, speed: vector, phase: vector?): vector
 
+-- The script table of a canvas's keyboard.luau
 export type Canvas = OptionsEvent & {
     -- Called every frame; a canvas that never registers one does nothing per frame
     on_frame: (callback: (frame: Frame) -> ()) -> (),

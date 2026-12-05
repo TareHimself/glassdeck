@@ -8,6 +8,7 @@ end
 
 -- A sprite: script.resources.run for assets/<half>/run.sprite.json and its parts, for sprite.auto or sprite.manual.
 declare extern type SpriteResource with
+    -- the .sprite.json's bytes
     function read(self): string
 end
 
@@ -16,6 +17,7 @@ end
 declare system: {
     -- usage since the last call, 0 to 100; the first call gives 0. cores counts logical cores
     cpu: () -> { name: string, cores: number, percent: number, per_core: { number } },
+    -- in bytes; percent is how much is used, 0 to 100
     memory: () -> { used: number, available: number, total: number, percent: number },
     -- seconds since the machine started
     uptime: () -> number,
@@ -40,6 +42,7 @@ export type Gradient = { kind: "linear", colors: { vector }, angle: number } | {
 -- What fills a shape: a hex string, a colour, or a gradient.
 export type Paint = string | vector | Gradient
 
+-- Colours as vectors, and gradients to fill shapes with
 declare color: {
     -- "#rgb", "#rrggbb" or "#rrggbbaa"
     hex: (text: string) -> vector,
@@ -47,6 +50,8 @@ declare color: {
     rgb: (r: number, g: number, b: number, a: number?) -> vector,
     -- hue in degrees, saturation and value 0 to 1; alpha defaults to 1
     hsv: (h: number, s: number, v: number, a: number?) -> vector,
+    -- two colours or more, spread at an angle; 180 by default, top to bottom
     linear: (colors: { string | vector }, angle: number?) -> Gradient,
+    -- two colours or more, spread from the box's centre out to its corners
     radial: (colors: { string | vector }) -> Gradient,
 }

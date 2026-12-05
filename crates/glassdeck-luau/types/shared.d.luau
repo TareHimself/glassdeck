@@ -16,7 +16,9 @@ declare format: {
 declare locale: {
     -- such as "en-GB"
     language: string,
+    -- true for a 24-hour clock
     hour24: boolean,
+    -- Celsius or Fahrenheit, as the user reads temperatures; system.temperatures is always in °C
     temperature: "C" | "F",
     -- what separates a number's whole part from its fraction
     decimal: string,
@@ -24,10 +26,16 @@ declare locale: {
 
 -- Curves for animation: t from 0 to 1 (kept in that range) gives 0 to 1; out_back and out_elastic go past 1 on the way
 declare ease: {
+    -- t as it is
     linear: (t: number) -> number,
+    -- starts slow and ends fast
     in_cubic: (t: number) -> number,
+    -- starts fast and ends slow
     out_cubic: (t: number) -> number,
+    -- slow at both ends
     in_out_cubic: (t: number) -> number,
+    -- goes a little past 1, then settles back
     out_back: (t: number) -> number,
+    -- goes past 1 and wobbles before it settles
     out_elastic: (t: number) -> number,
 }
