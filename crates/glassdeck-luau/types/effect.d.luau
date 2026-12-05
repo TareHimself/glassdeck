@@ -11,6 +11,7 @@ export type Key = { index: number, center: vector, size: vector, radius: number 
 -- offset is the top-left
 export type Area = { offset: vector, size: vector }
 
+-- One key press, as script.on_draw_press's callback gets it
 export type Press = {
     -- The key, where it is in the drawing area
     key: Key,

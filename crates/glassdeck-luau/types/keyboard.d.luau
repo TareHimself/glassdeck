@@ -13,6 +13,7 @@ export type Widget = OptionsEvent & {
     on_unload: (callback: () -> any) -> (),
     -- What script.on_unload's returned before a hot reload; nil on a fresh start
     saved: any,
+    -- calls callback each time that many seconds pass, the first time one interval from now, until the script stops; up to 64 timers
     every: (seconds: number, callback: () -> ()) -> (),
     -- runs script.on_draw's again; apart from starting and resizing, only this and request_frame do
     redraw: () -> (),

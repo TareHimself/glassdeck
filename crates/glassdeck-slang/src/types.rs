@@ -199,6 +199,26 @@ mod tests {
     const SCRIPTS: [Script; 4] = [Script::Keyboard, Script::Host, Script::Options, Script::Bridge];
 
     #[test]
+    fn the_docs_know_which_type_files_each_script_gets() {
+        use glassdeck_docs::Script as Documented;
+        const MADE_FOR_EACH_PACKAGE: [&str; 7] =
+            ["standard.d.luau", "options.d.luau", "keyboard-bridge.d.luau", "host-bridge.d.luau", "resources.d.luau", "inputs.d.luau", "current.d.luau"];
+        for documented in Documented::ALL {
+            let (package, script) = match documented {
+                Documented::Widget => (PackageType::Widget, Script::Keyboard),
+                Documented::Effect => (PackageType::Effect, Script::Keyboard),
+                Documented::Canvas => (PackageType::Background, Script::Keyboard),
+                Documented::Host => (PackageType::Widget, Script::Host),
+                Documented::Options => (PackageType::Widget, Script::Options),
+                Documented::Bridge => (PackageType::Widget, Script::Bridge),
+            };
+            let types = ScriptTypes::untyped(package, Path::new("no-such-folder")).unwrap();
+            let loaded: Vec<&str> = types.definitions(script).iter().map(|file| file.name).filter(|name| !MADE_FOR_EACH_PACKAGE.contains(name)).collect();
+            assert_eq!(loaded, documented.files(), "{documented:?}: change Script::files in glassdeck-docs to match");
+        }
+    }
+
+    #[test]
     fn a_widgets_files_are_typed_and_a_canvas_has_none() {
         let folder = std::env::temp_dir().join(format!("glassdeck-types-{}", std::process::id()));
         fs::create_dir_all(folder.join("assets/keyboard/icons")).unwrap();

@@ -10,17 +10,20 @@ declare script: {
     -- Called when the keyboard comes or goes: unplugged, back, or glassdeckd restarted. Not called
     -- at start; a script starts as if the keyboard were there and hears false at once if it isn't.
     on_keyboard: (callback: (connected: boolean) -> ()) -> (),
+    -- calls callback each time that many seconds pass, the first time one interval from now, until the script stops; up to 64 timers
     every: (seconds: number, callback: () -> ()) -> (),
 }
 
 -- Messages from the keyboard half (bridge.luau): bridge.on_<message>(callback)
 declare bridge: MessagesHeard
 
--- The keyboard half: its files (assets/keyboard/), keyboard.bridge.<message>(value) to send it one,
--- and whether it's there now (sends while it's away are dropped, except each message's latest state)
+-- The keyboard half
 declare keyboard: {
+    -- its files, assets/keyboard/, as tables
     resources: KeyboardResources,
+    -- keyboard.bridge.<message>(value) sends it a message
     bridge: MessagesSent,
+    -- whether it's there now; sends while it's away are dropped, except each message's latest state
     connected: () -> boolean,
 }
 
@@ -34,9 +37,12 @@ export type Color = vector
 declare live: {
     -- a PNG of at most 1 MB; image.fit and image.fill make one
     put: (name: string, png: string) -> (),
+    -- takes it off the keyboard, so live.resource(name) draws nothing until the next put
     clear: (name: string) -> (),
 }
 
+-- Pictures made small for live.put, so the keyboard only reads small PNGs. w and h go up to 2048, and
+-- pictures up to 4096 on each side are read
 declare image: {
     -- a PNG or JPEG scaled to fit within w x h, keeping its shape, as a PNG
     fit: (bytes: string, w: number, h: number) -> string,
@@ -44,17 +50,23 @@ declare image: {
     fill: (bytes: string, w: number, h: number) -> string,
 }
 
+-- What media.current gives
 export type NowPlaying = {
+    -- the track's name, as the player gives it
     title: string,
+    -- who made it
     artist: string,
+    -- the album it's from
     album: string,
+    -- false while it's paused
     playing: boolean,
     -- changes whenever the track does
     track: number,
     -- the cover as the player gave it (usually JPEG or PNG); image.fit makes it fit for live.put
     cover: string?,
-    -- seconds into the track, and its length, when the player says
+    -- seconds into the track, when the player says
     position: number?,
+    -- the track's length in seconds, when the player says
     duration: number?,
 }
 
@@ -65,8 +77,11 @@ declare audio: {
     bands: (count: number) -> { number },
     -- from 0 to 1
     volume: () -> number,
+    -- from 0 to 1; anything else is an error
     set_volume: (level: number) -> (),
+    -- whether they're muted
     muted: () -> boolean,
+    -- mutes or unmutes them
     set_muted: (muted: boolean) -> (),
 }
 
@@ -74,29 +89,40 @@ declare audio: {
 -- share one store. glassdeckd saves it a moment after it changes; the app's previews keep it only while
 -- they run.
 declare store: {
+    -- what was set under key, or nil
     get: (key: string) -> any,
     -- nil deletes
     set: (key: string, value: any) -> (),
 }
 
+-- What the PC is playing, from Windows' media controls. play_pause, next and previous ask the player:
+-- each is an error when nothing is playing, and a player that refuses says so in the log
 declare media: {
     -- nil when nothing is playing or paused
     current: () -> NowPlaying?,
-    -- ask the player; an error when nothing is playing. A player that refuses says so in the log
+    -- plays or pauses
     play_pause: () -> (),
+    -- skips to the next track
     next: () -> (),
+    -- goes back a track
     previous: () -> (),
 }
 
--- A request: method defaults to GET; timeout is in seconds (10 when left out, at most 30)
+-- What net.request and net.all send
 export type Request = {
+    -- GET by default
     method: ("GET" | "POST" | "PUT" | "PATCH" | "DELETE")?,
+    -- http:// or https://
     url: string,
+    -- names and values as strings
     headers: { [string]: string }?,
+    -- up to 1 MB; a GET or DELETE has none
     body: string?,
+    -- in seconds, 10 by default, at most 30
     timeout: number?,
 }
 
+-- What came back, up to 4 MB
 export type Response = {
     -- a 2xx status
     ok: boolean,
@@ -110,10 +136,6 @@ export type Response = {
     error: string?,
 }
 
--- HTTP and HTTPS. HTTP isn't encrypted, so others on the network can read it. Up to 10 redirects are
--- followed; to another site, they leave out every header that could be a password or key, and never
--- resend a body: that response comes back as it is. Each call waits, so use it inside every,
--- bridge.on_<message> and script.on_options; other callbacks keep running meanwhile.
 -- A live connection from net.websocket. Register with socket.on_message(fn); send with socket:send(text).
 export type Socket = {
     -- each message as text (a binary one's bytes as a string), up to 4 MB
@@ -122,11 +144,18 @@ export type Socket = {
     on_close: (callback: (code: number, reason: string) -> ()) -> (),
     -- a text message, up to 1 MB
     send: (self: Socket, text: string) -> (),
+    -- closes the connection
     close: (self: Socket) -> (),
 }
 
+-- HTTP and HTTPS. HTTP isn't encrypted, so others on the network can read it. Up to 10 redirects are
+-- followed; to another site, they leave out every header that could be a password or key, and never
+-- resend a body: that response comes back as it is. Each call waits, so use it inside every,
+-- bridge.on_<message> and script.on_options; other callbacks keep running meanwhile.
 declare net: {
+    -- a GET request to url
     get: (url: string) -> Response,
+    -- sends the request and waits for the answer
     request: (request: Request) -> Response,
     -- all at once; the responses in the same order
     all: (requests: { string | Request }) -> { Response },
@@ -134,6 +163,7 @@ declare net: {
     websocket: (url: string, options: { headers: { [string]: string }? }?) -> Socket,
 }
 
+-- JSON text to Luau values and back
 declare json: {
     -- null reads as nil
     decode: (text: string) -> any,
