@@ -14,11 +14,13 @@ impl GpuReader {
         Self
     }
 
-    /// The load and clock the GPU's devfreq governor measures, for every program using the GPU. Its
-    /// memory is the machine's own, so there's no GPU memory apart.
+    /// The load and clock the GPU's devfreq governor measures, for every program using the GPU, and its
+    /// name from Arm's kbase driver where that runs it. Its memory is the machine's own, so there's no
+    /// GPU memory apart.
     pub fn read(&mut self) -> Option<Gpu> {
         let device = entries("/sys/class/devfreq").into_iter().find(|path| path.file_name().is_some_and(|name| name.to_string_lossy().contains("gpu")))?;
         Some(Gpu {
+            name: read(&device.join("device/gpuinfo")).as_deref().and_then(parse::kbase_gpu_name),
             percent: read(&device.join("load")).as_deref().and_then(parse::devfreq_load),
             clock_mhz: read(&device.join("cur_freq")).as_deref().and_then(parse::hz_as_mhz),
             memory_used: None,

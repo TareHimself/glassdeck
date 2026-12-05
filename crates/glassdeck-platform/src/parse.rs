@@ -54,6 +54,22 @@ pub fn adapter_instance(high: i32, low: u32) -> String {
     format!("luid_0x{:08x}_0x{low:08x}_phys_0", high as u32)
 }
 
+/// A name Windows hands back in a fixed-size UTF-16 buffer, ending at the first NUL.
+pub fn utf16_name(buffer: &[u16]) -> Option<String> {
+    let end = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
+    let name = String::from_utf16_lossy(&buffer[..end]).trim().to_owned();
+    (!name.is_empty()).then_some(name)
+}
+
+/// The GPU's name from kbase's `gpuinfo`, such as "Mali-G52 2 cores r1p0 0x7402": the words before the
+/// core count. kbase calls a GPU it doesn't know "(Unknown Mali GPU)", which is no name.
+pub fn kbase_gpu_name(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.lines().next()?.split_whitespace().collect();
+    let count = words.windows(2).position(|pair| pair[0].parse::<u32>().is_ok() && pair[1].starts_with("core"))?;
+    let name = words[..count].join(" ");
+    (!name.is_empty() && !name.starts_with('(')).then_some(name)
+}
+
 /// Linux's `power_supply`: `capacity` in percent and `status`, such as "Charging".
 pub fn linux_battery(capacity: &str, status: &str) -> Option<Battery> {
     let percent: f64 = capacity.trim().parse().ok()?;
@@ -118,6 +134,20 @@ mod tests {
         assert_eq!(busiest_engine(&instances, &adapter), Some(55.0));
         assert_eq!(busiest_engine(&instances[..1], "luid_0x00000000_0x00000001_phys_0"), None);
         assert_eq!(busiest_engine(&[(format!("pid_1_{adapter}_eng_0_engtype_3D"), 70.0), (format!("pid_2_{adapter}_eng_0_engtype_3D"), 60.0)], &adapter), Some(100.0));
+    }
+
+    #[test]
+    fn gpu_names_are_read_or_absent() {
+        let mut buffer = [0u16; 128];
+        for (unit, slot) in "NVIDIA GeForce RTX 4070".encode_utf16().zip(&mut buffer) {
+            *slot = unit;
+        }
+        assert_eq!(utf16_name(&buffer).as_deref(), Some("NVIDIA GeForce RTX 4070"));
+        assert_eq!(utf16_name(&[0; 128]), None);
+        assert_eq!(kbase_gpu_name("Mali-G52 2 cores r1p0 0x7402\n").as_deref(), Some("Mali-G52"));
+        assert_eq!(kbase_gpu_name("Mali-G610 4 cores 2EE r0p0 0xA867").as_deref(), Some("Mali-G610"));
+        assert_eq!(kbase_gpu_name("(Unknown Mali GPU) 1 cores r0p0 0x0000"), None);
+        assert_eq!(kbase_gpu_name("busy"), None);
     }
 
     #[test]
