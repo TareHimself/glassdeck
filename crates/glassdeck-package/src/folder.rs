@@ -418,7 +418,7 @@ mod tests {
         let scratch = Scratch::new("widget-keyboard-copy");
         let folder = clock_folder(&scratch, "return {}", &[("keyboard/face.svg", "<svg/>"), ("host/zones.json", "{}")]);
         fs::write(folder.join(HOST_SCRIPT), "script.every(1, function() end)").unwrap();
-        fs::write(folder.join(OPTIONS_SCRIPT), r#"option("seconds", toggle(true))"#).unwrap();
+        fs::write(folder.join(OPTIONS_SCRIPT), r#"option("seconds", field.toggle(true))"#).unwrap();
         let package = pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck")).unwrap();
         assert!(package.runs_on_host());
         let copy = package.write_board(&scratch.0.join("clock.board"), |_| panic!("it's a widget"), crate::BoardPictures::AsTheyAre).unwrap();

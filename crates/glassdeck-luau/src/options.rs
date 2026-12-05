@@ -1,5 +1,5 @@
 //! `options.luau`: what the user can set for a package, declared with calls like
-//! `option("speed", range(0.08, 0, 0.5))`. It runs in a VM holding only the builders and `current`
+//! `option("speed", field.range(0.08, 0, 0.5))`. It runs in a VM holding only `field`, `color` and `current`
 //! (the values so far), first with no stored values to learn the defaults, then again whenever a
 //! value changes. Every run must declare the same options; values only change what's shown.
 
@@ -184,7 +184,7 @@ impl Panel {
             Kind::Text { .. } => "string".to_owned(),
             Kind::Choice { values, .. } => values.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(" | "),
         };
-        let mut out = String::from("export type Color = vector\n\nexport type Options = {\n");
+        let mut out = String::from("export type Options = {\n");
         fields(&self.items, 1, &value, &mut out);
         out.push_str("}\n\nexport type Changed = {\n");
         fields(&self.items, 1, &|_| "boolean".to_owned(), &mut out);
@@ -373,19 +373,19 @@ pub fn any_function(lua: &Lua) -> Result<Function> {
     .lua_context("creating any")
 }
 
-/// A builder: the kind of an option, made by `color(...)`, `range(...)` and the rest.
+/// The kind of an option, made by `field.color(...)`, `field.range(...)` and the rest.
 #[derive(Clone)]
-struct Builder(Kind);
+struct Field(Kind);
 
-impl UserData for Builder {
+impl UserData for Field {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         fn chain(
             name: &'static str,
             apply: fn(&mut Kind, Value) -> Result<(), String>,
         ) -> impl Fn(&Lua, (AnyUserData, Value)) -> mlua::Result<AnyUserData> {
-            move |_, (builder, value): (AnyUserData, Value)| {
-                apply(&mut builder.borrow_mut::<Builder>()?.0, value).map_err(|why| mlua::Error::runtime(format!(":{name}: {why}")))?;
-                Ok(builder)
+            move |_, (field, value): (AnyUserData, Value)| {
+                apply(&mut field.borrow_mut::<Field>()?.0, value).map_err(|why| mlua::Error::runtime(format!(":{name}: {why}")))?;
+                Ok(field)
             }
         }
         methods.add_function(
@@ -541,7 +541,8 @@ fn execute(source: &str, values: &Values) -> Result<Panel> {
         paths: BTreeSet::new(),
     }));
     let lua = vm.lua();
-    install_builders(lua)?;
+    install_fields(lua)?;
+    lua.globals().set("color", crate::color::color_api(lua)?).lua_context("installing color")?;
     vm.seal()?;
     let current = guarded_table(lua, "current")?;
     lua.globals().set("current", &current).lua_context("injecting current")?;
@@ -609,46 +610,45 @@ fn guarded_table(lua: &Lua, path: &str) -> Result<Table> {
     Ok(table)
 }
 
-fn install_builders(lua: &Lua) -> Result<()> {
-    let globals = lua.globals();
-    let builder = |kind: Kind| Builder(kind);
+fn install_fields(lua: &Lua) -> Result<()> {
+    let field = lua.create_table().lua_context("creating field")?;
     let functions: [(&str, Function); 6] = [
         (
             "color",
-            lua.create_function(move |_, value: Value| match value {
-                Value::String(s) => Ok(builder(Kind::Color { default: parse_color(&s.to_str()?).map_err(runtime)?, alpha: true })),
-                Value::Vector(v) => Ok(builder(Kind::Color { default: [v.x(), v.y(), v.z(), v.w()], alpha: true })),
-                other => Err(mlua::Error::runtime(format!("color takes \"#rrggbb\" or a vector, not a {}", other.type_name()))),
+            lua.create_function(|_, value: Value| {
+                let v = crate::color::colour("field.color", value).map_err(mlua::Error::runtime)?;
+                Ok(Field(Kind::Color { default: [v.x(), v.y(), v.z(), v.w()], alpha: true }))
             })
-            .lua_context("creating color")?,
+            .lua_context("creating field.color")?,
         ),
         (
             "range",
             lua.create_function(|_, (default, min, max): (f64, f64, f64)| {
-                Ok(Builder(Kind::Range { default, min, max, step: None, unit: None }))
+                Ok(Field(Kind::Range { default, min, max, step: None, unit: None }))
             })
-            .lua_context("creating range")?,
+            .lua_context("creating field.range")?,
         ),
         (
             "number",
-            lua.create_function(|_, default: f64| Ok(Builder(Kind::Number { default, min: None, max: None, step: None, unit: None })))
-                .lua_context("creating number")?,
+            lua.create_function(|_, default: f64| Ok(Field(Kind::Number { default, min: None, max: None, step: None, unit: None })))
+                .lua_context("creating field.number")?,
         ),
-        ("toggle", lua.create_function(|_, default: bool| Ok(Builder(Kind::Toggle { default }))).lua_context("creating toggle")?),
+        ("toggle", lua.create_function(|_, default: bool| Ok(Field(Kind::Toggle { default }))).lua_context("creating field.toggle")?),
         (
             "text",
-            lua.create_function(|_, default: String| Ok(Builder(Kind::Text { default, placeholder: None, max_length: None })))
-                .lua_context("creating text")?,
+            lua.create_function(|_, default: String| Ok(Field(Kind::Text { default, placeholder: None, max_length: None })))
+                .lua_context("creating field.text")?,
         ),
         (
             "choice",
-            lua.create_function(|_, (default, values): (String, Vec<String>)| Ok(Builder(Kind::Choice { default, values })))
-                .lua_context("creating choice")?,
+            lua.create_function(|_, (default, values): (String, Vec<String>)| Ok(Field(Kind::Choice { default, values })))
+                .lua_context("creating field.choice")?,
         ),
     ];
     for (name, function) in functions {
-        globals.set(name, function).lua_context("installing the option builders")?;
+        field.set(name, function).lua_context("installing the option fields")?;
     }
+    lua.globals().set("field", field).lua_context("installing field")?;
     Ok(())
 }
 
@@ -667,16 +667,16 @@ fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, current: &Table, val
     let option = lua
         .create_function(move |lua, (key, second, third): (String, Value, Option<Value>)| {
             check_key(&key).map_err(runtime)?;
-            let (label, builder) = match third {
-                Some(builder) => (text(&second).map_err(|why| mlua::Error::runtime(format!("option {key}: the label {why}")))?, builder),
+            let (label, field) = match third {
+                Some(field) => (text(&second).map_err(|why| mlua::Error::runtime(format!("option {key}: the label {why}")))?, field),
                 None => (label_from_key(&key), second),
             };
-            let Value::UserData(builder) = builder else {
-                return Err(mlua::Error::runtime(format!("option {key} needs a builder such as range(...) or color(...)")));
+            let Value::UserData(field) = field else {
+                return Err(mlua::Error::runtime(format!("option {key} needs a field such as field.range(...) or field.color(...)")));
             };
-            let kind = builder
-                .borrow::<Builder>()
-                .map_err(|_| mlua::Error::runtime(format!("option {key} needs a builder such as range(...) or color(...)")))?
+            let kind = field
+                .borrow::<Field>()
+                .map_err(|_| mlua::Error::runtime(format!("option {key} needs a field such as field.range(...) or field.color(...)")))?
                 .0
                 .clone();
             let mut state = recording.borrow_mut();
@@ -745,16 +745,16 @@ mod tests {
 
     const GRADIENT: &str = r##"
         section("colours", function()
-            option("night", "Night sky", color("#0f0a29"))
-            option("palette", choice("dusk", { "dusk", "dawn", "custom" }))
-            option("accent", color("#d66b78")):visible(current.colours.palette == "custom")
+            option("night", "Night sky", field.color(color.hex("#0f0a29")))
+            option("palette", field.choice("dusk", { "dusk", "dawn", "custom" }))
+            option("accent", field.color(color.hex("#d66b78"))):visible(current.colours.palette == "custom")
         end)
         heading("Movement")
         section("motion", function()
-            option("drift_speed", range(0.08, 0, 0.5):step(0.01))
+            option("drift_speed", field.range(0.08, 0, 0.5):step(0.01))
             section("rings", "Ring effects", function()
-                option("on", toggle(true))
-                option("speed", range(1, 0, 4)):visible(current.motion.rings.on):hint("How fast rings grow")
+                option("on", field.toggle(true))
+                option("speed", field.range(1, 0, 4)):visible(current.motion.rings.on):hint("How fast rings grow")
             end)
         end)
     "##;
@@ -801,7 +801,7 @@ mod tests {
     #[test]
     fn a_run_that_declares_different_options_is_refused() {
         let script = OptionsScript::new(
-            r#"option("mode", choice("a", { "a", "b" })) if current.mode == "b" then option("extra", toggle(true)) end"#,
+            r#"option("mode", field.choice("a", { "a", "b" })) if current.mode == "b" then option("extra", field.toggle(true)) end"#,
         );
         let first = script.first_pass().unwrap();
         let values = first.resolve(&Values::from([("mode".to_owned(), OptionValue::Text("b".into()))])).values;
@@ -826,13 +826,14 @@ mod tests {
     #[test]
     fn mistakes_are_named() {
         let error = |source: &str| format!("{:#}", OptionsScript::new(source).first_pass().unwrap_err());
-        assert!(error(r#"option("a", range(5, 0, 1))"#).contains("default 5 is outside 0 to 1"));
-        assert!(error(r#"option("a", toggle(true):step(1))"#).contains(":step: doesn't apply to a toggle option"));
-        assert!(error(r#"option("a", toggle(true)) option("a", toggle(false))"#).contains("a is declared twice"));
-        assert!(error(r#"option("Bad", toggle(true))"#).contains("isn't a key"));
-        assert!(error(r#"option("a", toggle(current.b))"#).contains("current.b isn't declared yet"));
-        assert!(error(r#"option("c", choice("x", { "y" }))"#).contains("isn't one of y"));
-        assert!(error(r#"option("c", color("red"))"#).contains("must start with #"));
+        assert!(error(r#"option("a", field.range(5, 0, 1))"#).contains("default 5 is outside 0 to 1"));
+        assert!(error(r#"option("a", field.toggle(true):step(1))"#).contains(":step: doesn't apply to a toggle option"));
+        assert!(error(r#"option("a", field.toggle(true)) option("a", field.toggle(false))"#).contains("a is declared twice"));
+        assert!(error(r#"option("Bad", field.toggle(true))"#).contains("isn't a key"));
+        assert!(error(r#"option("a", field.toggle(current.b))"#).contains("current.b isn't declared yet"));
+        assert!(error(r#"option("c", field.choice("x", { "y" }))"#).contains("isn't one of y"));
+        assert!(error(r#"option("c", field.color("red"))"#).contains("field.color: a colour is a Color"));
+        assert!(error(r#"option("c", color("red"))"#).contains("attempt to call a table value"));
         let clock = error("local t = os.clock()");
         assert!(clock.contains("attempt to index nil"), "the VM has no clock: {clock}");
         let random = error("local n = math.random()");

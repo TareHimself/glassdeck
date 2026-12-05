@@ -1,3 +1,3 @@
-option("home", "Home", text("Lagos"))
-option("second", "Second city", text("London"))
-option("third", "Third city", text("Tokyo"))
+option("home", "Home", field.text("Lagos"))
+option("second", "Second city", field.text("London"))
+option("third", "Third city", field.text("Tokyo"))

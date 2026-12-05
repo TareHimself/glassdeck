@@ -96,6 +96,8 @@ impl LuauChecker {
 
 /// The canvas and widget script APIs, as the type checker reads them.
 pub mod definitions {
+    /// `Color` and the `color` helpers, which every script but bridge.luau gets
+    pub const COLOR: &str = include_str!("../../glassdeck-luau/types/color.d.luau");
     /// `format` and `ease`, which every script gets
     pub const SHARED: &str = include_str!("../../glassdeck-luau/types/shared.d.luau");
     pub const COMMON: &str = include_str!("../../glassdeck-luau/types/common.d.luau");

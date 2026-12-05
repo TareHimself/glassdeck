@@ -1,11 +1,11 @@
-//! `color.hex`, `color.rgb` and `color.hsv`, for every script that builds colours: Luau's checker
-//! knows only 3-wide `vector.create`, and colours carry alpha.
+//! `color`, for every script but bridge.luau: Luau's checker knows only 3-wide `vector.create`, and
+//! colours carry alpha.
 
 use anyhow::Result;
 use mlua::{Lua, Table, Value, Vector};
 
 use crate::LuaResultExt;
-use crate::options::parse_color;
+use crate::options::{format_color, parse_color};
 
 pub fn color_api(lua: &Lua) -> Result<Table> {
     let color = lua.create_table().lua_context("creating color")?;
@@ -20,6 +20,16 @@ pub fn color_api(lua: &Lua) -> Result<Table> {
     color.set("rgb", rgb.lua_context("creating color.rgb")?).lua_context("installing color.rgb")?;
     let hsv_of = lua.create_function(|_, (h, s, v, a): (f32, f32, f32, Option<f32>)| Ok(hsv(h, s, v, a.unwrap_or(1.0))));
     color.set("hsv", hsv_of.lua_context("creating color.hsv")?).lua_context("installing color.hsv")?;
+    let alpha = lua.create_function(|_, (c, a): (Value, f32)| {
+        let c = colour("color.alpha", c).map_err(mlua::Error::runtime)?;
+        Ok(Vector::new(c.x(), c.y(), c.z(), a))
+    });
+    color.set("alpha", alpha.lua_context("creating color.alpha")?).lua_context("installing color.alpha")?;
+    let to_hex = lua.create_function(|_, c: Value| {
+        let c = colour("color.to_hex", c).map_err(mlua::Error::runtime)?;
+        Ok(format_color([c.x(), c.y(), c.z(), c.w()]))
+    });
+    color.set("to_hex", to_hex.lua_context("creating color.to_hex")?).lua_context("installing color.to_hex")?;
     let linear = lua.create_function(|lua, (colors, angle): (Vec<Value>, Option<f32>)| {
         let gradient = gradient(lua, "linear", colors)?;
         gradient.set("angle", angle.unwrap_or(DEFAULT_LINEAR_ANGLE))?;
@@ -34,22 +44,24 @@ pub fn color_api(lua: &Lua) -> Result<Table> {
 /// As in CSS, a linear gradient with no angle runs top to bottom.
 const DEFAULT_LINEAR_ANGLE: f32 = 180.0;
 
-/// `{ kind = kind, colors = { ... } }`, each colour a vector, from colours given as hex or vectors.
+/// A colour argument, which only a vector is: a hex string goes through `color.hex` first.
+pub fn colour(name: &str, value: Value) -> Result<Vector, String> {
+    match value {
+        Value::Vector(vector) => Ok(vector),
+        Value::String(_) => Err(format!("{name}: a colour is a Color, such as color.hex(\"#ffffff\"), not a string")),
+        Value::Integer(_) | Value::Number(_) => Err(format!("{name}: a colour is a Color, not a number")),
+        other => Err(format!("{name}: a colour is a Color, not a {}", other.type_name())),
+    }
+}
+
+/// `{ kind = kind, colors = { ... } }`.
 fn gradient(lua: &Lua, kind: &str, colors: Vec<Value>) -> mlua::Result<Table> {
     if colors.len() < 2 {
         return Err(mlua::Error::runtime(format!("color.{kind}: give it two colours or more")));
     }
     let vectors = lua.create_table()?;
     for (i, color) in colors.into_iter().enumerate() {
-        let vector = match color {
-            Value::Vector(vector) => vector,
-            Value::String(hex) => {
-                let [r, g, b, a] = parse_color(&hex.to_str()?).map_err(|e| mlua::Error::runtime(format!("color.{kind}: {e:#}")))?;
-                Vector::new(r, g, b, a)
-            }
-            other => return Err(mlua::Error::runtime(format!("color.{kind}: colour {} is a {}, not a hex string or a colour", i + 1, other.type_name()))),
-        };
-        vectors.raw_push(vector)?;
+        vectors.raw_push(colour(&format!("color.{kind}, colour {}", i + 1), color).map_err(mlua::Error::runtime)?)?;
     }
     let gradient = lua.create_table()?;
     gradient.set("kind", kind)?;
@@ -77,6 +89,24 @@ pub fn hsv(h: f32, s: f32, v: f32, a: f32) -> Vector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alpha_and_to_hex_round_trip_a_colour() {
+        let lua = Lua::new();
+        lua.globals().set("color", color_api(&lua).unwrap()).unwrap();
+        let hex: String = lua.load(r##"return color.to_hex(color.alpha(color.hex("#7ca9ff"), 0.5))"##).eval().unwrap();
+        assert_eq!(hex, "#7ca9ff80");
+    }
+
+    #[test]
+    fn hex_strings_are_not_colours() {
+        let lua = Lua::new();
+        lua.globals().set("color", color_api(&lua).unwrap()).unwrap();
+        for call in [r##"color.alpha("#ffffff", 1)"##, r##"color.linear({ "#000000", color.hex("#ffffff") })"##] {
+            let error = lua.load(call).exec().unwrap_err().to_string();
+            assert!(error.contains("not a string"), "{call}: {error}");
+        }
+    }
 
     #[test]
     fn hues_land_on_their_primaries() {

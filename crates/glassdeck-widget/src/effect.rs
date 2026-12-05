@@ -258,7 +258,7 @@ mod tests {
             script.on_draw_press(function(ui, press)
                 assert(press.area.offset == vector.create(100, 100) and press.area.size.x == 80 and press.key.radius == 6.5)
                 local neighbour = script.keys[2]
-                ui:rect({ offset = neighbour.center - press.area.offset, pivot = 0.5, size = neighbour.size, fill = "#ffffff" })
+                ui:rect({ offset = neighbour.center - press.area.offset, pivot = 0.5, size = neighbour.size, fill = color.hex("#ffffff") })
             end)
         "##;
         let mut effect = EffectScript::start(script, None, None, resources(), &KEYS, 6.5, None).unwrap();

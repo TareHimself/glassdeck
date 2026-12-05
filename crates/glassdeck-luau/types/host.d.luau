@@ -30,9 +30,6 @@ declare keyboard: {
 -- Whether anything in a section of changed is true: if any(changed.colours) then ... end
 declare function any<T>(section: T): boolean
 
--- sRGB from 0 to 1, as r, g, b, a in a vector (Luau's checker knows only 3-wide vector.create, so build colours here)
-export type Color = vector
-
 -- Resources for the keyboard half, drawn there with live.resource(name). Latest wins per name.
 declare live: {
     -- a PNG of at most 1 MB; image.fit and image.fill make one

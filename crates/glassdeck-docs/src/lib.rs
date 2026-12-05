@@ -38,6 +38,7 @@ impl Script {
     pub fn files(self) -> &'static [&'static str] {
         match self {
             Script::Widget => &[
+                "color.d.luau",
                 "shared.d.luau",
                 "forwarded-options.d.luau",
                 "common.d.luau",
@@ -45,6 +46,7 @@ impl Script {
                 "keyboard.d.luau",
             ],
             Script::Effect => &[
+                "color.d.luau",
                 "shared.d.luau",
                 "forwarded-options.d.luau",
                 "common.d.luau",
@@ -52,19 +54,21 @@ impl Script {
                 "effect.d.luau",
             ],
             Script::ShaderEffect => &[
+                "color.d.luau",
                 "shared.d.luau",
                 "forwarded-options.d.luau",
                 "shader-script.d.luau",
                 "shader-effect.d.luau",
             ],
             Script::Canvas => &[
+                "color.d.luau",
                 "shared.d.luau",
                 "forwarded-options.d.luau",
                 "shader-script.d.luau",
                 "canvas.d.luau",
             ],
-            Script::Host => &["shared.d.luau", "common.d.luau", "host.d.luau"],
-            Script::Options => &["options-api.d.luau"],
+            Script::Host => &["color.d.luau", "shared.d.luau", "common.d.luau", "host.d.luau"],
+            Script::Options => &["color.d.luau", "options-api.d.luau"],
             Script::Bridge => &["bridge-api.d.luau"],
         }
     }
@@ -217,6 +221,10 @@ mod tests {
         assert_eq!(
             scripts("shared.d.luau"),
             [Script::Widget, Script::Effect, Script::ShaderEffect, Script::Canvas, Script::Host]
+        );
+        assert_eq!(
+            scripts("color.d.luau"),
+            [Script::Widget, Script::Effect, Script::ShaderEffect, Script::Canvas, Script::Host, Script::Options]
         );
         assert_eq!(scripts("drawing.d.luau"), [Script::Widget, Script::Effect]);
         assert_eq!(scripts("shader-script.d.luau"), [Script::ShaderEffect, Script::Canvas]);

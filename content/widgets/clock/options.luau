@@ -1,1 +1,1 @@
-option("seconds", "Show seconds", toggle(false))
+option("seconds", "Show seconds", field.toggle(false))

@@ -167,6 +167,7 @@ half4 ring(Press press, float2 local) {
 const STARTING_SCRIPT: &str = "local GROW_SECONDS = 0.15
 local FADE_SECONDS = 0.3
 local OUTLINES = { { reach = 0.3, alpha = 0.9 }, { reach = 0.75, alpha = 0.45 } }
+local GREEN = color.hex(\"#7fe0a8\")
 
 script.on_draw_press(function(ui: Ui, press: Press)
     local fade = if press.released then 1 - press.released / FADE_SECONDS else 1
@@ -178,13 +179,12 @@ script.on_draw_press(function(ui: Ui, press: Press)
     local grown = math.min(press.age / GROW_SECONDS, 1)
     for _, outline in OUTLINES do
         local out = key.size.y * outline.reach * grown
-        local stroke = string.format(\"#7fe0a8%02x\", math.floor(outline.alpha * fade * 255))
         ui:rect({
             offset = key.center,
             pivot = 0.5,
             size = key.size + vector.one * out * 2,
             radius = key.radius + out / 2,
-            stroke = stroke,
+            stroke = color.alpha(GREEN, outline.alpha * fade),
             stroke_width = 2,
         })
     end

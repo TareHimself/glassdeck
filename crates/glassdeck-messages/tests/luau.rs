@@ -42,11 +42,12 @@ fn each_halfs_generated_types_check_as_scripts_use_them() {
 
 #[test]
 fn host_luau_is_checked_against_its_messages_through_the_real_host_api() {
-    use glassdeck_luau_check::definitions::{COMMON, HOST};
+    use glassdeck_luau_check::definitions::{COLOR, COMMON, HOST};
     let Some(checker) = checker() else { return };
     let messages = parse(MESSAGES).unwrap();
     let host_messages = definitions(&messages, Half::Host);
     let files = [
+        LuauFile { name: "color.d.luau", text: COLOR },
         LuauFile { name: "host-bridge.d.luau", text: &host_messages },
         LuauFile { name: "options.d.luau", text: "export type Options = {}\nexport type Changed = {}\n" },
         LuauFile { name: "common.d.luau", text: COMMON },

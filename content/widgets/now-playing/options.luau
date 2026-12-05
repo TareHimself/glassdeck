@@ -1,1 +1,1 @@
-option("smooth", "Smooth animation", toggle(false))
+option("smooth", "Smooth animation", field.toggle(false))
