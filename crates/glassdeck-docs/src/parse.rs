@@ -1,5 +1,4 @@
-//! The part of Luau's definition syntax the type files use. Any other line is an error, so nothing is
-//! left out of the reference without a word.
+//! Reads only the syntax our type files use. Anything else is an error, so nothing drops out of the docs silently.
 
 use std::fmt::Display;
 use std::iter::Peekable;
@@ -72,7 +71,6 @@ impl<'a> Parser<'a> {
         anyhow!("{}:{line}: {message}", self.file)
     }
 
-    /// The comment lines next, without their `--`
     fn comments(&mut self) -> Option<Comment> {
         let mut comment: Option<Comment> = None;
         while let Some(text) = self
@@ -314,7 +312,6 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// `name<generics>(params): result`, as `declare function` and extern types write functions
 struct Function<'a> {
     name: &'a str,
     generics: &'a str,
@@ -356,7 +353,7 @@ fn kind_of(ty: &str) -> Kind {
     }
 }
 
-/// `(params) -> result`, or overloads joined by `&`: `((a: string) -> ()) & ((a: number) -> ())`
+/// Overloads joined by `&` count too.
 fn is_function(ty: &str) -> bool {
     let ty = ty.trim();
     let ty = match ty.strip_prefix('<') {
@@ -380,7 +377,6 @@ fn is_function(ty: &str) -> bool {
         })
 }
 
-/// `A & B &` before a table's `{`: the types it's joined with
 fn extends(head: &str) -> Option<Vec<String>> {
     if head.is_empty() {
         return Some(Vec::new());
@@ -401,7 +397,7 @@ fn identifier(text: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Each bracket outside string literals, with the depth outside it
+/// Brackets inside string literals don't count.
 fn brackets(text: &str) -> Vec<(usize, char, i32)> {
     let mut depth = 0;
     let mut quoted = false;
@@ -434,7 +430,6 @@ fn balanced(text: &str) -> bool {
             == found.len()
 }
 
-/// Where the bracket that opens `text` closes
 fn closing(text: &str) -> Option<usize> {
     brackets(text)
         .into_iter()

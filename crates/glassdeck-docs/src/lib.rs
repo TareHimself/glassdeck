@@ -1,6 +1,3 @@
-//! The script API as data, read from the type files in `crates/glassdeck-luau/types`: every global,
-//! type, field and method, with its signature, its doc comment and the scripts that get it.
-
 mod parse;
 
 use std::collections::BTreeSet;
@@ -11,14 +8,11 @@ use anyhow::{Context, Result, ensure};
 
 pub use parse::parse;
 
-/// A kind of script, by the API it gets.
+/// Widget, Effect and Canvas are all `keyboard.luau`, with different APIs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Script {
-    /// A widget's `keyboard.luau`
     Widget,
-    /// A key effect's `keyboard.luau`
     Effect,
-    /// A canvas background's `keyboard.luau`
     Canvas,
     Host,
     Options,
@@ -35,9 +29,8 @@ impl Script {
         Script::Bridge,
     ];
 
-    /// The type files it gets, as glassdeck-slang's `ScriptTypes::definitions` loads them, which its
-    /// `the_docs_know_which_type_files_each_script_gets` checks. Not here: `standard.d.luau` and the
-    /// files made for each package, such as its options.
+    /// Has to match glassdeck-slang's `ScriptTypes::definitions`, which a test there checks. Files made
+    /// per package, like its options, aren't listed.
     pub fn files(self) -> &'static [&'static str] {
         match self {
             Script::Widget => &[
@@ -62,11 +55,9 @@ impl Script {
     }
 }
 
-/// One type file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct File {
     pub name: String,
-    /// The comment the file starts with, when a blank line follows it
     pub doc: Option<String>,
     pub items: Vec<Item>,
 }
@@ -84,28 +75,22 @@ impl File {
 pub struct Item {
     pub name: Name,
     pub kind: Kind,
-    /// The comment lines right above it, without their `--`
     pub doc: Option<String>,
     pub line: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Name {
-    /// `declare name: ...` or `declare function name(...)`
     Global(String),
-    /// `export type Name = ...` or `declare extern type Name with`; generics as written, such as `<T>`
     Type {
         name: String,
         generics: Option<String>,
     },
-    /// A field of a global or type written over several lines
     Field { owner: String, name: String },
-    /// A `function` in an extern type, called with `:`
     Method { owner: String, name: String },
 }
 
 impl Name {
-    /// `system.gpu`, `Path:move`, `Widget`
     pub fn path(&self) -> String {
         match self {
             Name::Global(name) | Name::Type { name, .. } => name.clone(),
@@ -117,24 +102,20 @@ impl Name {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
-    /// Written over several lines, so each field is an item of its own. `extends` are the types it's
-    /// joined with by `&`, as in `export type Widget = OptionsEvent & {`
+    /// Its fields are items of their own
     Table { extends: Vec<String> },
-    /// `(params) -> result`, with generics first when it has them; a method's leaves out `self`
+    /// Without a method's `self`
     Function(String),
-    /// Any other type, as written
     Value(String),
 }
 
-/// Every type file the scripts get.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reference {
     pub files: Vec<File>,
 }
 
 impl Reference {
-    /// Reads `dir`, laid out as `crates/glassdeck-luau/types` is. A type file that no script gets is
-    /// an error, as is one that's missing.
+    /// A type file no script gets is an error, so a new one can't go undocumented.
     pub fn read(dir: &Path) -> Result<Self> {
         let wanted: BTreeSet<&str> = Script::ALL
             .iter()
@@ -161,7 +142,6 @@ impl Reference {
         Ok(Self { files })
     }
 
-    /// Each item without a doc comment, as `file:line: path`
     pub fn undocumented(&self) -> Vec<String> {
         self.files
             .iter()
