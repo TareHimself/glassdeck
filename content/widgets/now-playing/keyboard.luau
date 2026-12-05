@@ -139,16 +139,17 @@ script.on_draw(function(ui: Ui)
                         })
                     end
                 end)
-                local at = elapsed()
-                if at and duration and duration > 0 then
+                local at, length = elapsed(), duration
+                if at and length and length > 0 then
+                    local done = at / length
                     ui:box({ h = 4 * s, w = "100%" }, function(box)
                         local track = box.size
                         ui:rect({ fill = "#ffffff26", radius = track.y / 2 })
-                        ui:rect({ size = vector.create(track.x * at / duration, track.y), fill = "#e9edf3", radius = track.y / 2 })
+                        ui:rect({ size = vector.create(track.x * done, track.y), fill = "#e9edf3", radius = track.y / 2 })
                     end)
                     ui:row({}, function()
                         ui:text(minutes(at), { font_size = 12 * s, color = "#ffffff8c", w = "50%" })
-                        ui:text(minutes(duration), { font_size = 12 * s, color = "#ffffff8c", w = "50%", align = "right" })
+                        ui:text(minutes(length), { font_size = 12 * s, color = "#ffffff8c", w = "50%", align = "right" })
                     end)
                 end
             end)
