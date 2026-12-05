@@ -85,7 +85,7 @@ test("a widget dragged near the widget area's edge snaps to it and shows the lin
   await expect(preview(page).locator("span[class*=guide]")).not.toHaveCount(0);
   await page.mouse.up();
   await expect(preview(page).locator("span[class*=guide]")).toHaveCount(0);
-  expect((await toolbarGeometry(page)).y).toBe(5);
+  expect((await toolbarGeometry(page)).y).toBe(0);
 });
 
 test("the widget area is only a guide: a widget can be dragged down over the keys", async ({ page }) => {

@@ -217,7 +217,7 @@ export const SMALLEST_WIDGET = 8 as const;
 
 export const VIDEO_EXTENSIONS = ["mp4","m4v","mov","mkv","webm","wmv"] as const;
 
-export const WIDGET_AREA = {"h":251,"w":1903} as const;
+export const WIDGET_AREA = {"h":336,"w":1920} as const;
 
 /* Types */
 export type ApiError = {

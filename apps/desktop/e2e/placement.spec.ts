@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { dragTo, freeSpot, guidesFor, nudged, slid, snapTargets, type Box, type Drag } from "../src/placement";
 
-const AREA: Box = { x: 8, y: 5, w: 1904, h: 251 };
+const AREA: Box = { x: 0, y: 0, w: 1920, h: 336 };
 const KEYS_TOP = 336;
 const MOVE: Drag = { kind: "move" };
 const ANY = { min: { w: 8, h: 8 }, max: { w: 1920, h: 1080 } };
@@ -10,9 +10,9 @@ const NO_SNAP = 0;
 test("a move near the widget area's edge snaps onto it, and the line shows", () => {
   const start = { x: 100, y: 100, w: 200, h: 100 };
   const targets = snapTargets(AREA, KEYS_TOP, []);
-  const { box, guides } = dragTo(MOVE, start, start, -88, 0, ANY, [], targets, 6, false);
-  expect(box).toEqual({ x: 8, y: 100, w: 200, h: 100 });
-  expect(guides).toEqual([{ axis: "x", at: 8, from: 0, to: 1080 }]);
+  const { box, guides } = dragTo(MOVE, start, start, -96, 0, ANY, [], targets, 6, false);
+  expect(box).toEqual({ x: 0, y: 100, w: 200, h: 100 });
+  expect(guides).toEqual([{ axis: "x", at: 0, from: 0, to: 1080 }]);
 });
 
 test("holding Alt moves freely, with no snapping and no lines", () => {
@@ -64,7 +64,7 @@ test("a resize snaps only its dragged edge, and keeps the widget's bounds", () =
   const start = { x: 100, y: 100, w: 200, h: 100 };
   const resize: Drag = { kind: "resize", grip: "w" };
   const targets = snapTargets(AREA, KEYS_TOP, []);
-  expect(dragTo(resize, start, start, -88, 0, ANY, [], targets, 6, false).box).toEqual({ x: 8, y: 100, w: 292, h: 100 });
+  expect(dragTo(resize, start, start, -96, 0, ANY, [], targets, 6, false).box).toEqual({ x: 0, y: 100, w: 300, h: 100 });
   const tight = { min: { w: 200, h: 100 }, max: { w: 250, h: 100 } };
   expect(dragTo(resize, start, start, -44, 0, tight, [], targets, 6, false).box).toEqual({ x: 56, y: 100, w: 244, h: 100 });
 });
@@ -89,7 +89,7 @@ test("arrow keys move 1 px at a time, slide along widgets, and stop at the panel
 });
 
 test("Add puts a widget in the widget area while there's room, then anywhere on the panel", () => {
-  expect(freeSpot({ w: 320, h: 160 }, [], AREA)).toEqual({ x: 8, y: 5, w: 320, h: 160 });
+  expect(freeSpot({ w: 320, h: 160 }, [], AREA)).toEqual({ x: 0, y: 0, w: 320, h: 160 });
   const full = [{ x: 0, y: 0, w: 1920, h: 300 }];
   expect(freeSpot({ w: 320, h: 160 }, full, AREA)).toEqual({ x: 0, y: 304, w: 320, h: 160 });
 });
