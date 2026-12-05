@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Link, useLocation } from "react-router";
 import {
   BUILT_IN_BACKGROUND,
@@ -34,6 +34,7 @@ import { pngUrl } from "../previews";
 import { overlaps, type Box } from "../widgetArea";
 import { BackgroundOptionsDrawer, useBackgroundOptionsSource } from "./BackgroundOptionsDrawer";
 import { SelectedWidget } from "./SelectedWidget";
+import { GRIP_SIDES, gripsFor, SelectionFrame, type Grip } from "./SelectionFrame";
 import { addedWidget } from "./Widgets";
 import styles from "./Overview.module.css";
 
@@ -83,16 +84,44 @@ function boundsOf(widget: WidgetSummary | undefined, placedSize: Size): { min: S
 const whole = Math.round;
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
+type Drag = { kind: "move" } | { kind: "resize"; grip: Grip };
+
+/** One axis of a resize: the dragged edge moves by delta and the other stays put, within the length bounds and the area. */
+function resizedSpan(start: number, length: number, delta: number, side: -1 | 0 | 1, min: number, max: number, room: number): [number, number] {
+  if (side === 1) return [start, clamp(whole(length + delta), min, Math.min(max, room - start))];
+  if (side === -1) {
+    const end = start + length;
+    const next = clamp(whole(length - delta), min, Math.min(max, end));
+    return [end - next, next];
+  }
+  return [start, length];
+}
+
 /** Where a move or resize by (dx, dy) panel pixels lands: on a whole pixel, inside the area and the widget's bounds. */
-function dragged(start: Box, mode: "move" | "resize", dx: number, dy: number, bounds: { min: Size; max: Size }): Box {
-  if (mode === "move") {
+function dragged(start: Box, drag: Drag, dx: number, dy: number, bounds: { min: Size; max: Size }): Box {
+  if (drag.kind === "move") {
     return { ...start, x: clamp(whole(start.x + dx), 0, WIDGET_AREA.w - start.w), y: clamp(whole(start.y + dy), 0, WIDGET_AREA.h - start.h) };
   }
-  return {
-    ...start,
-    w: clamp(whole(start.w + dx), bounds.min.w, Math.min(bounds.max.w, WIDGET_AREA.w - start.x)),
-    h: clamp(whole(start.h + dy), bounds.min.h, Math.min(bounds.max.h, WIDGET_AREA.h - start.y)),
-  };
+  const sides = GRIP_SIDES[drag.grip];
+  const [x, w] = resizedSpan(start.x, start.w, dx, sides.x, bounds.min.w, bounds.max.w, WIDGET_AREA.w);
+  const [y, h] = resizedSpan(start.y, start.h, dy, sides.y, bounds.min.h, bounds.max.h, WIDGET_AREA.h);
+  return { ...start, x, y, w, h };
+}
+
+/** The toolbar's height, its gap to the widget and a margin: less room than this above a widget puts it below. */
+const TOOLBAR_ROOM = 36;
+
+/** An element's laid-out width in screen pixels, and the ref that picks the element. */
+function useWidth(): [(element: HTMLElement | null) => void, number] {
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    if (!element) return;
+    const observer = new ResizeObserver((entries) => entries.forEach((entry) => setWidth(entry.contentRect.width)));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return [setElement, width];
 }
 
 function tileOf(tile: Tile | undefined, title: string) {
@@ -166,8 +195,16 @@ export function Overview() {
   const added = addedWidget(useLocation().state);
   const [selected, setSelected] = useState<number | null>(added);
   /** The widget being dragged, where it is now; the draft changes only when the drag ends. */
-  const [ghost, setGhost] = useState<{ index: number; box: Box } | null>(null);
+  const [ghost, setGhost] = useState<{ index: number; box: Box; drag: Drag } | null>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const [measurePanel, panelWidth] = useWidth();
+  const panelRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      panel.current = element;
+      measurePanel(element);
+    },
+    [measurePanel],
+  );
   const { apply: applyTheme, applying, problem } = useApplyTheme();
 
   useEffect(() => {
@@ -217,7 +254,7 @@ export function Overview() {
     setSelected(null);
   };
 
-  const startDrag = (e: ReactPointerEvent, index: number, mode: "move" | "resize") => {
+  const startDrag = (e: ReactPointerEvent, index: number, drag: Drag) => {
     e.stopPropagation();
     e.preventDefault();
     setSelected(index);
@@ -229,11 +266,12 @@ export function Overview() {
     const bounds = boundsOf(library.widgets.find((w) => w.id === widget.package), start);
     const others = placedWidgets.filter((_, i) => i !== index);
     let last = start;
+    setGhost({ index, box: start, drag });
     const move = (m: PointerEvent) => {
-      const next = dragged(start, mode, (m.clientX - e.clientX) * scale, (m.clientY - e.clientY) * scale, bounds);
+      const next = dragged(start, drag, (m.clientX - e.clientX) * scale, (m.clientY - e.clientY) * scale, bounds);
       if (others.some((o) => overlaps(next, o))) return;
       last = next;
-      setGhost({ index, box: next });
+      setGhost({ index, box: next, drag });
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -245,6 +283,25 @@ export function Overview() {
     window.addEventListener("pointerup", up);
   };
   const area = layout?.widget_area;
+  const selectionFrame = (() => {
+    if (!area || selected === null || !selectedWidget) return null;
+    const box = ghost?.index === selected ? ghost.box : selectedWidget;
+    const { min, max } = boundsOf(library.widgets.find((w) => w.id === selectedWidget.package), selectedWidget);
+    const topOnScreen = ((area.y ?? 0) + box.y) * (panelWidth / PANEL.w);
+    return (
+      <SelectionFrame
+        style={placed({ x: (area.x ?? 0) + box.x, y: (area.y ?? 0) + box.y, w: box.w, h: box.h })}
+        title={titleOf(selectedWidget.package)}
+        geometry={`${box.x}, ${box.y} ${box.w}×${box.h}`}
+        grips={gripsFor({ w: min.w !== max.w, h: min.h !== max.h })}
+        dragging={ghost?.index === selected && ghost.drag.kind === "resize" ? ghost.drag.grip : null}
+        toolbarAbove={topOnScreen >= TOOLBAR_ROOM}
+        toolbarRight={box.x + box.w / 2 > WIDGET_AREA.w / 2}
+        onGrip={(e, grip) => startDrag(e, selected, { kind: "resize", grip })}
+        onRemove={() => removeWidget(selected)}
+      />
+    );
+  })();
   const knownStream = !draft.stream || streams.some((s) => s.name === draft.stream);
   /** The chosen stream is attached right now, so the keyboard shows it instead of the background. */
   const live = streams.some((s) => s.name === draft.stream);
@@ -282,7 +339,7 @@ export function Overview() {
 
       <div className={styles.columns}>
         <section aria-label="Keyboard preview" className={styles.preview}>
-          <div className={styles.panel} ref={panel} onPointerDown={() => setSelected(null)}>
+          <div className={styles.panel} ref={panelRef} onPointerDown={() => setSelected(null)}>
             <BackgroundThumb className={styles.layer} background={background} values={draft.background.options ?? {}} live={!liveStream} />
             {liveStream && <StreamLayer key={liveStream} className={styles.layer} name={liveStream} />}
             {/* Over the background and under the widgets and keys, as on the keyboard */}
@@ -299,10 +356,6 @@ export function Overview() {
             {area &&
               placedWidgets.map((widget, i) => {
                 const box = ghost?.index === i ? ghost.box : widget;
-                const resizable = (() => {
-                  const { min, max } = boundsOf(library.widgets.find((w) => w.id === widget.package), widget);
-                  return min.w !== max.w || min.h !== max.h;
-                })();
                 return (
                   <div
                     key={i}
@@ -312,21 +365,13 @@ export function Overview() {
                     aria-pressed={selected === i}
                     className={styles.widget}
                     style={placed({ x: (area.x ?? 0) + box.x, y: (area.y ?? 0) + box.y, w: box.w, h: box.h })}
-                    onPointerDown={(e) => startDrag(e, i, "move")}
+                    onPointerDown={(e) => startDrag(e, i, { kind: "move" })}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") setSelected(i);
                       if (e.key === "Delete" || e.key === "Backspace") removeWidget(i);
                     }}
                   >
                     {tileOf(tiles[i], titleOf(widget.package))}
-                    {selected === i && (
-                      <>
-                        <span className={styles.geom}>
-                          {box.x}, {box.y} {box.w}×{box.h}
-                        </span>
-                        {resizable && <span className={styles.handle} aria-hidden="true" onPointerDown={(e) => startDrag(e, i, "resize")} />}
-                      </>
-                    )}
                   </div>
                 );
               })}
@@ -348,6 +393,7 @@ export function Overview() {
                   {layout.labels[i]}
                 </button>
               ))}
+            {selectionFrame}
           </div>
         </section>
 
