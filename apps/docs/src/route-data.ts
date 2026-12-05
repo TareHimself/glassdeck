@@ -9,10 +9,10 @@ function short(heading: string, page: string): string {
   return call;
 }
 
-/** The part of the site a page is in, such as `guides`, from `/glassdeck/main/guides/options/` */
+/** The part of the site a page is in, such as `guides`, from `/glassdeck/main/guides/options/`. The docs open on the first guide. */
 function part(href: string): string {
   const base = import.meta.env.BASE_URL.replace(/\/$/, "");
-  return href.slice(base.length).split("/").filter(Boolean)[1] ?? "";
+  return href.slice(base.length).split("/").filter(Boolean)[1] ?? "guides";
 }
 
 export const onRequest = defineRouteMiddleware((context) => {

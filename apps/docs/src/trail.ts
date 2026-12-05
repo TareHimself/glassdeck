@@ -33,7 +33,7 @@ export function crumb(found: Trail | undefined): string {
   const labels = found.groups.map((group) => group.label);
   if (found.groups.length > 1) return labels.join(" › ");
   const links = found.siblings.filter((entry): entry is Link => entry.type === "link");
-  if (links.every((link) => link.href.includes("/guides/"))) {
+  if (labels[0] === "Guides") {
     return `${labels[0]} › ${links.findIndex((link) => link.isCurrent) + 1} of ${links.length}`;
   }
   return labels[0];

@@ -65,7 +65,7 @@ export default defineConfig({
         },
       },
       sidebar: [
-        { label: "Guides", items: [{ autogenerate: { directory: "main/guides" } }] },
+        { label: "Guides", items: [{ label: "How it works", slug: "main" }, { autogenerate: { directory: "main/guides" } }] },
         {
           label: "Reference",
           items: [
