@@ -1,5 +1,5 @@
 ---
-title: What a package is
+title: How it works
 sidebar:
   order: 1
 ---
