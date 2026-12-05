@@ -123,6 +123,3 @@ declare system: {
     -- The machine's operating system, its version, and the machine's network name.
     info: () -> MachineInfo,
 }
-
--- What fills a shape: a colour or a gradient.
-export type Paint = Color | Gradient

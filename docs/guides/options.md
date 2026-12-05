@@ -28,7 +28,7 @@ If there's no `host.luau`, the values go straight to `keyboard.luau`, to [`scrip
 
 <!-- sample content/widgets/pomodoro/keyboard.luau script.on_options -->
 
-It runs when the widget starts and again after every change, so the timer uses new lengths as soon as someone sets them.
+It runs when the widget starts and again after every change. A work or break that's already running keeps its length, and new lengths apply from the next one.
 
 If there is a `host.luau`, the values go to your PC instead, to the [`script.on_options`](ref:host/script.on_options) in `host.luau`, along with which options changed. `host.luau` then sends the keyboard what it needs. The weather widget works like this. You type a place, `host.luau` looks up the weather there, and only the forecast goes to the keyboard.
 
@@ -38,4 +38,4 @@ When you update a widget, its scripts start again from the top. The pomodoro wou
 
 <!-- sample content/widgets/pomodoro/keyboard.luau script.on_unload -->
 
-Whatever [`script.on_unload`](ref:Widget.on_unload) returns comes back as [`script.saved`](ref:Widget.saved) the next time the script runs. The timer near the top of the file starts as `script.saved`, or as a new timer when nothing was saved.
+Whatever [`script.on_unload`](ref:Widget.on_unload) returns comes back as [`script.saved`](ref:Widget.saved) when the widget starts again after the update. After a fresh start, like when the keyboard restarts, `script.saved` is `nil`. The timer near the top of the file starts as `script.saved`, or as a new timer when nothing was saved.

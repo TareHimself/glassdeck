@@ -3,7 +3,7 @@ title: How it works
 description: Write widgets, key effects and backgrounds for the Flux keyboard's screen.
 ---
 
-There are three kinds of thing you can add to the keyboard's screen. A widget draws in a box on the strip above the function keys. A key effect draws each time you press a key. A background fills the screen behind the keys, and it can be a video, a picture, or a canvas, which is a Slang shader you write yourself. These docs call all three packages, because they're made the same way.
+There are three kinds of thing you can add to the keyboard's screen. A widget draws in a box you place on the screen, usually in the band above the function keys. A key effect draws each time you press a key. A background fills the screen behind the keys, and it can be a video, a picture, or a canvas, which is a Slang shader you write yourself. These docs call all three packages, because they're made the same way.
 
 You make them in the Glassdeck app with New widget, New effect or New background. The app previews your changes as you type, and nothing reaches the keyboard until you press Apply to keyboard.
 

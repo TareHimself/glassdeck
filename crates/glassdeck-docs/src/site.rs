@@ -1,5 +1,4 @@
-//! The docs site's Markdown: a reference page for each global or type in the type files, and the
-//! hand-written pages from docs/ with their samples, pictures and links filled in.
+//! The docs site's Markdown: a reference page per global or type, and docs/'s pages with their samples filled in.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -58,9 +57,7 @@ pub struct Spec {
     title: &'static str,
     /// The sidebar's name for it, when it isn't the title
     label: Option<&'static str>,
-    /// What it shows, in order, as (type file, global or type). The first is the page's own: when it's
-    /// a table, or a global like `script: Widget` whose type is shown too, its fields are the page's
-    /// sections.
+    /// What it shows, in order, as (type file, name). The first is the page's own, and its fields are the sections.
     shows: &'static [(&'static str, &'static str)],
     /// The same things declared again in other files, or types the page shows inside its own
     covers: &'static [(&'static str, &'static str)],
@@ -92,6 +89,7 @@ pub const PAGES: &[Spec] = &[
             (DR, "Pinned"),
             (DR, "Boxed"),
             (DR, "Length"),
+            (DR, "Paint"),
             (DR, "Shadow"),
             (DR, "Filter"),
         ],
@@ -121,7 +119,7 @@ pub const PAGES: &[Spec] = &[
     page(&EVERYWHERE, "format", "format", &[(SH, "format")]),
     page(&EVERYWHERE, "ease", "ease", &[(SH, "ease")]),
     page(&EVERYWHERE, "locale", "locale", &[(SH, "locale")]),
-    page(&EVERYWHERE, "color", "color", &[(CO, "color"), (CO, "Color"), (CO, "Gradient"), (CM, "Paint")]),
+    page(&EVERYWHERE, "color", "color", &[(CO, "color"), (CO, "Color"), (CO, "Gradient")]),
     page(&EVERYWHERE, "resource", "Resource", &[(CM, "Resource"), (CM, "SpriteResource")]),
     Spec {
         group: None,
@@ -298,7 +296,9 @@ fn inherited<'a>(reference: &'a Reference, root: &Item) -> Result<Vec<Declaratio
 fn plan<'a>(spec: &'static Spec, reference: &'a Reference) -> Result<Plan<'a>> {
     let shown: Vec<Declaration> = spec.shows.iter().map(|(file, name)| declaration(reference, file, name)).collect::<Result<_>>()?;
     let covered: Vec<Declaration> = spec.covers.iter().map(|(file, name)| declaration(reference, file, name)).collect::<Result<_>>()?;
-    let mut scripts: Vec<Script> = shown.iter().chain(&covered).flat_map(|declaration| declaration.file.scripts()).collect();
+    // Covering the same global for other scripts makes the page theirs too; covering a parent type, like OptionsEvent, doesn't.
+    let same_globals = covered.iter().filter(|other| shown.iter().any(|own| root_name(own.root) == root_name(other.root)));
+    let mut scripts: Vec<Script> = shown.iter().chain(same_globals).flat_map(|declaration| declaration.file.scripts()).collect();
     scripts.sort();
     scripts.dedup();
     let mut plan = Plan { spec, scripts, intro: Vec::new(), signature: None, sections: Vec::new(), targets: Vec::new() };
@@ -373,8 +373,7 @@ fn record_rows<'a>(plan: &mut Plan<'a>, declaration: &Declaration<'a>) -> Vec<Ro
     rows
 }
 
-/// A record that one function on the page gives back goes under that function, its fields in place of its name, as
-/// `system.gpu()` shows `Gpu`. Says whether it did.
+/// Puts a record one function on the page gives back under that function, as `system.gpu()` shows `Gpu`, and says whether it did.
 fn add_as_result<'a>(plan: &mut Plan<'a>, declaration: &Declaration<'a>) -> bool {
     let name = root_name(declaration.root);
     if !is_record(declaration) || matches!(&declaration.root.kind, Kind::Table { extends } if !extends.is_empty()) {
@@ -539,8 +538,7 @@ impl Links {
         }
     }
 
-    /// Where a type named in a page's code links: to a type the page's scripts can use, and the one in the page's
-    /// folder if that's still more than one. bridge.luau has a `Color` of its own, for example.
+    /// A type the page's scripts can use (bridge.luau has its own `Color`), the one in the page's folder if there are two.
     fn type_link(&self, name: &str, on: &Plan) -> Result<Option<&Link>> {
         let usable = |link: &&Link| link.is_type && link.path == name && link.scripts.iter().any(|script| on.scripts.contains(script));
         let found: Vec<&Link> = self.items.iter().filter(usable).collect();
@@ -586,7 +584,10 @@ impl Anchors {
 /// Where a page is served under its version folder: `guides/clock.md` is `guides/clock/`
 fn url(path: &str) -> String {
     let path = path.strip_suffix(".md").unwrap_or(path);
-    let path = path.strip_suffix("index").unwrap_or(path);
+    let path = match path.strip_suffix("index") {
+        Some(folder) if folder.is_empty() || folder.ends_with('/') => folder,
+        _ => path,
+    };
     if path.is_empty() || path.ends_with('/') { path.to_owned() } else { format!("{path}/") }
 }
 
@@ -643,11 +644,11 @@ fn reference_page(plan: &Plan, order: usize, links: &Links, path: &str) -> Resul
             let parents: Vec<String> = section
                 .extends
                 .iter()
-                .map(|parent| match links.item(parent) {
-                    Ok(link) => format!("[`{parent}`]({})", href(path, &link.page, link.anchor.as_deref())),
-                    Err(_) => format!("`{parent}`"),
+                .map(|parent| {
+                    let link = links.type_link(parent, plan)?.with_context(|| format!("{parent}, which {} extends, isn't on a page", section.heading))?;
+                    Ok(format!("[`{parent}`]({})", href(path, &link.page, link.anchor.as_deref())))
                 })
-                .collect();
+                .collect::<Result<_>>()?;
             writeln!(out, "It takes {}'s fields too.\n", and_list(&parents))?;
         }
     }
@@ -684,8 +685,7 @@ fn linked_type(ty: &str, links: &Links, from: &str, on: &Plan) -> Result<String>
     Ok(out)
 }
 
-/// Where the names in a line of Luau type a value: not a call's or a field's own name, and not in quotes.
-/// `type X = ...` starts after the `=`, so a type doesn't link to itself.
+/// Names where a type goes: not call, field or parameter names, quoted text, or the name `type X =` declares.
 fn type_names(line: &str) -> Vec<std::ops::Range<usize>> {
     let start = if line.starts_with("type ") { line.find('=').map_or(0, |at| at + 1) } else { 0 };
     let bytes = line.as_bytes();
@@ -742,8 +742,7 @@ fn member_signature(name: &str, kind: &Kind) -> Option<String> {
     })
 }
 
-/// `(x: number) -> string` as `(x: number)` and `string`, with no result when it gives nothing back.
-/// None for overloads and optional functions, whose first brackets aren't followed by `->`.
+/// `(x: number) -> string` as `(x: number)` and `string`; None for overloads and optional functions.
 fn split_call(ty: &str) -> Option<(&str, Option<&str>)> {
     if !(ty.starts_with('(') || ty.starts_with('<')) {
         return None;
@@ -853,8 +852,11 @@ fn file_links(text: &str, links: &Links, from: &str, html: bool) -> String {
 
 fn written_page(page: &Page, links: &Links, repo: &impl Repo) -> Result<String> {
     let mut out = String::new();
+    let mut in_code = false;
     for line in page.text.lines() {
+        let fence = line.trim_start().starts_with("```");
         let filled = match line.trim().strip_prefix("<!-- ").and_then(|marker| marker.strip_suffix(" -->")) {
+            _ if in_code || fence => line.to_owned(),
             Some("luau") => luau_library(),
             Some(marker) if marker.starts_with("sample ") => {
                 let (path, from) = marker["sample ".len()..].split_once(' ').map_or((&marker["sample ".len()..], None), |(path, from)| (path, Some(from)));
@@ -862,11 +864,12 @@ fn written_page(page: &Page, links: &Links, repo: &impl Repo) -> Result<String> 
                 sample(path, &text, from)?
             }
             Some(marker) if marker.starts_with("package ") => package(&page.path, &marker["package ".len()..], repo)?,
-            _ => line.to_owned(),
+            _ => resolve_links(line, links, &page.path)?,
         };
+        in_code ^= fence;
         writeln!(out, "{filled}")?;
     }
-    resolve_links(&out, links, &page.path)
+    Ok(out)
 }
 
 /// `[text](ref:Ui:text)` and `href="ref:Ui:text"` link an item, `page:guides/options` a page.
@@ -914,8 +917,7 @@ fn sample(path: &str, text: &str, from: Option<&str>) -> Result<String> {
     Ok(format!("```{language} title={}\n{code}\n```", quoted(title)))
 }
 
-/// The top-level statement that starts with `from`: its first line, the indented lines after it, and
-/// the `end` or bracket that closes them
+/// The top-level statement that starts with `from`, up to the `end` or bracket that closes it
 fn statement(text: &str, from: &str) -> Option<String> {
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.iter().position(|line| line.starts_with(from))?;
@@ -930,12 +932,10 @@ fn statement(text: &str, from: &str) -> Option<String> {
     Some(lines[start..end].join("\n").trim_end().to_owned())
 }
 
-/// The scripts in the order the app's editor shows their tabs. A package's other files are left out of
-/// the docs, because the app writes them and people never see them.
+/// The scripts in the editor's tab order; the app writes a package's other files, so the docs leave them out.
 const EDITOR_TABS: [&str; 6] = ["canvas.slang", "effect.slang", "keyboard.luau", "options.luau", "host.luau", "bridge.luau"];
 
-/// `<!-- package content/widgets/clock clock.png keyboard.luau -->`: a picture of what the sample
-/// draws, from docs/pictures/, beside its scripts, with the one the page is showing marked
+/// `<!-- package <folder> <picture> <file> -->`: the sample's picture beside its scripts, with `file` marked
 fn package(from: &str, args: &str, repo: &impl Repo) -> Result<String> {
     let args: Vec<&str> = args.split_whitespace().collect();
     let [folder, picture, marked] = args.as_slice() else { bail!("a package line is `<!-- package <folder> <picture> <file> -->`") };
@@ -943,11 +943,12 @@ fn package(from: &str, args: &str, repo: &impl Repo) -> Result<String> {
     ensure!(repo.exists(&picture_path), "{picture_path} doesn't exist");
     let name = folder.rsplit('/').next().unwrap_or(folder);
     let files = repo.list(folder)?;
-    let files = EDITOR_TABS.iter().filter(|tab| files.iter().any(|file| file == *tab));
+    let files: Vec<&str> = EDITOR_TABS.iter().copied().filter(|tab| files.iter().any(|file| file == tab)).collect();
+    ensure!(files.contains(marked), "{folder} has no {marked} tab to mark");
     let up = "../".repeat(from.matches('/').count());
     let mut out = format!("<aside class=\"package\">\n<p class=\"package-label\">On the keyboard</p>\n\n![The {name} sample on the keyboard]({up}pictures/{picture})\n\n<pre class=\"package-files\">{name}/");
     for file in files {
-        if file == marked {
+        if file == *marked {
             write!(out, "\n<span class=\"marked\">{}</span>", escape(file))?;
         } else {
             write!(out, "\n{}", escape(file))?;
@@ -1204,6 +1205,29 @@ end
     fn a_resource_sample_is_titled_as_the_resources_tab_shows_it() {
         let titled = sample("content/effects/sparkle/assets/keyboard/sparkle.sprite.json", "{}", None).unwrap();
         assert!(titled.starts_with("```json title=\"sparkle.sprite.json\"\n"), "{titled}");
+    }
+
+    #[test]
+    fn a_covered_parent_type_adds_no_scripts_to_a_page() {
+        let pages = built(&[]).unwrap();
+        assert!(page_text(&pages, "reference/keyboard/script.md").contains("\nscripts: [\"keyboard.luau\"]\n"));
+    }
+
+    #[test]
+    fn only_a_page_called_index_is_its_folder() {
+        assert_eq!([url("index.md"), url("guides/index.md"), url("guides/reindex.md")], ["", "guides/", "guides/reindex/"]);
+    }
+
+    #[test]
+    fn code_blocks_in_a_page_are_left_as_written() {
+        let text = "```md\n[x](ref:Nothing) <!-- sample content/x.luau -->\n```\n";
+        assert_eq!(page_text(&built(&written("guides/start.md", text)).unwrap(), "guides/start.md"), text);
+    }
+
+    #[test]
+    fn a_package_line_marks_a_tab_the_package_has() {
+        let error = built(&written("index.md", "<!-- package content/widgets/clock clock.png keybord.luau -->\n")).unwrap_err();
+        assert_eq!(format!("{error:#}"), "in docs/index.md: content/widgets/clock has no keybord.luau tab to mark");
     }
 
     #[test]

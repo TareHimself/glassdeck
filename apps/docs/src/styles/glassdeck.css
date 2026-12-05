@@ -1,8 +1,6 @@
-/* Glassdeck's docs, as the docs site mock draws them. Starlight's own styles sit in cascade layers, so
-   these plain rules win over them. */
+/* The docs site mock's look. Starlight's styles are in cascade layers, so these plain rules win. */
 
-/* Fontsource's faces swap fonts in after the first paint, so every page flashed in the fallback font. Blocking
-   instead keeps the last page on screen for the few ms a cached font takes. */
+/* Blocking, not swapping, so pages don't flash in the fallback font while a cached font loads. */
 @font-face {
   font-family: "Inter Variable";
   font-style: normal;

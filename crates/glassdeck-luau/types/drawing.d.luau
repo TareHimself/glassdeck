@@ -73,6 +73,9 @@ export type TextOptions = Placement & Pinned & {
     font: Resource?,
 }
 
+-- A colour or a gradient, to fill a shape with.
+export type Paint = Color | Gradient
+
 -- A soft shadow under the box. By default it's half-transparent black, with 8 pixels of blur and no
 -- offset.
 export type Shadow = { color: Color?, blur: number?, offset: vector? }

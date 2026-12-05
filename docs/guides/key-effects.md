@@ -28,7 +28,7 @@ The ring's colour comes from your PC. The hue-clock's `host.luau` moves the hue 
 
 <!-- sample content/effects/hue-clock/host.luau -->
 
-In `keyboard.luau`, `bridge.on_hue` saves the newest hue, and the next ring uses it.
+In `keyboard.luau`, `bridge.on_hue` saves the newest hue, and every ring on screen takes it on its next frame.
 
 ## As a shader
 
@@ -36,4 +36,4 @@ The ripple sample is a shader effect. Its `effect.slang` runs once for every pix
 
 <!-- sample content/effects/ripple/effect.slang -->
 
-A shader effect can have a `keyboard.luau` too, to set the shader's inputs while a key is held. The [shader scripts](page:reference/shaders/script) page lists what that script can call.
+A shader effect can have a `keyboard.luau` too, to set the shader's inputs while a key is held. The [shader scripts](page:reference/shaders/script) page lists what that script can call, except `script.every`, which only canvases have.

@@ -37,7 +37,6 @@ pub fn luau_lsp_docs<'a>(definitions: &str, files: impl IntoIterator<Item = (&'a
     Ok(serde_json::to_string(&entries)?)
 }
 
-/// Hover is markdown, where `<message>` in `bridge.on_<message>` would vanish as an HTML tag.
 /// A doc as hover Markdown: `<` outside `code` would start HTML, so it's escaped there and only there.
 fn markdown(doc: &str) -> String {
     doc.split('`').enumerate().map(|(i, part)| if i % 2 == 1 { part.to_owned() } else { part.replace('<', "\\<") }).collect::<Vec<_>>().join("`")

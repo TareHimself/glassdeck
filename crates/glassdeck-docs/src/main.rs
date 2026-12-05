@@ -53,10 +53,24 @@ impl Repo for Folder<'_> {
     }
 }
 
+/// Everything but the marker, so a clear that fails partway, like while `astro dev` holds a file, can run again
+fn clear(out: &Path) -> Result<()> {
+    for entry in fs::read_dir(out)? {
+        let entry = entry?;
+        if entry.file_name() == MADE_HERE {
+            continue;
+        }
+        let path = entry.path();
+        let removed = if entry.file_type()?.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+        removed.with_context(|| format!("clearing {}", path.display()))?;
+    }
+    Ok(())
+}
+
 fn write(out: &Path, pages: &[site::Page], pictures: &Path) -> Result<()> {
     if out.exists() {
         ensure!(out.join(MADE_HERE).exists(), "{} wasn't made by glassdeck-docs, so it's left alone", out.display());
-        fs::remove_dir_all(out).with_context(|| format!("clearing {}", out.display()))?;
+        clear(out)?;
     }
     fs::create_dir_all(out)?;
     fs::write(out.join(MADE_HERE), "")?;
