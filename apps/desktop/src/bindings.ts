@@ -21,8 +21,8 @@ export const commands = {
 	watchStream: (name: string, offer: string, options?: InvokeOptions) => typedError<Watching, GlassdeckdError>(__TAURI_INVOKE("watch_stream", { name, offer }, options)),
 	stopWatching: (stream: string, session: number, options?: InvokeOptions) => typedError<null, GlassdeckdError>(__TAURI_INVOKE("stop_watching", { stream, session }, options)),
 	/**
-	 *  Packs every package `theme` uses from the library, the built-in background aside, makes their boards,
-	 *  then makes it the active theme.
+	 *  Packs each package `theme` uses from the library, the built-in background aside, and makes its board,
+	 *  unless the outbox has them from the same content and app; then makes it the active theme.
 	 */
 	applyTheme: (theme: Theme, options?: InvokeOptions) => typedError<Applied, ApplyError>(__TAURI_INVOKE("apply_theme", { theme }, options)),
 	/**  What the library has of each of `ids`. */

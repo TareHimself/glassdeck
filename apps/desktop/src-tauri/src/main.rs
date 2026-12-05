@@ -15,6 +15,7 @@ mod layout_preview;
 mod library;
 mod lsp;
 mod options;
+mod outbox;
 mod preview;
 mod quit;
 mod resources;
@@ -38,6 +39,7 @@ use glassdeck_package::{Board, Deck, PackageType};
 use glassdeckd::{Glassdeckd, GlassdeckdError, GlassdeckdUpdate};
 use library::{Dims, LibraryError, NewWidget, SourceFile, SourceEdit, WidgetSource, WidgetSummary};
 use options::OptionsPanel;
+use outbox::{Inputs, Outbox};
 use effect_preview::{EffectPicture, EffectPreview, EffectPreviewUpdate, EffectSource, PreviewedEffect, StillError};
 use preview::{Preview, PreviewUpdate};
 use quit::{Busy, Quit, QuitState, Task};
@@ -294,11 +296,17 @@ struct Applied {
     theme: ThemeApplied,
 }
 
-/// Packs every package `theme` uses from the library, the built-in background aside, makes their boards,
-/// then makes it the active theme.
+/// Packs each package `theme` uses from the library, the built-in background aside, and makes its board,
+/// unless the outbox has them from the same content and app; then makes it the active theme.
 #[tauri::command]
 #[specta::specta]
-async fn apply_theme(app: AppHandle, glassdeckd: State<'_, Glassdeckd>, conversions: State<'_, Conversions>, theme: Theme) -> Result<Applied, ApplyError> {
+async fn apply_theme(
+    app: AppHandle,
+    glassdeckd: State<'_, Glassdeckd>,
+    conversions: State<'_, Conversions>,
+    copies: State<'_, LibraryCopies>,
+    theme: Theme,
+) -> Result<Applied, ApplyError> {
     let busy = Busy::start(&app, Task::Apply);
     let effect = theme.effect.as_ref().map(|effect| effect.package.clone()).filter(|id| id != glassdeck_proto::BUILT_IN_EFFECT);
     let used = std::iter::once(theme.background.package.clone())
@@ -309,20 +317,31 @@ async fn apply_theme(app: AppHandle, glassdeckd: State<'_, Glassdeckd>, conversi
     for id in &used {
         conversions.check_done(id).map_err(|error| ApplyError::Library { error })?;
     }
+    let copies = copies.inner().clone();
     let packages = in_library(move |root| {
-        let outbox = outbox()?;
+        let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
         let native = native_libraries()?;
-        let pictures = AstcPictures::load(&native).map_err(|e| LibraryError::Io { reason: format!("loading the picture encoder: {e:#}") })?;
+        let mut outbox = Outbox::open(outbox()?).map_err(failed)?;
+        let builder = outbox::builder(&native).map_err(failed)?;
+        let mut pictures = None;
         let mut paths = std::collections::BTreeMap::new();
         for id in used {
-            let (qualified, _) = library::package_folder(root, &id)?;
-            let deck = export(root, &id, &outbox.join(Deck::file_name(&qualified)), &native)?;
-            let board = outbox.join(Board::file_name(&qualified));
-            let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
-            build_board(&deck, &board, || Compilers::load(&native), &pictures).map_err(failed)?;
-            let deck = deck.path().expect("it was just packed").display().to_string();
-            paths.insert(id, PushedPackage { deck, board: board.display().to_string() });
+            let (qualified, folder) = library::package_folder(root, &id)?;
+            let deck = outbox.folder().join(Deck::file_name(&qualified));
+            let board = outbox.folder().join(Board::file_name(&qualified));
+            let inputs = Inputs { content_hash: copies.hash(&id, &folder).map_err(failed)?, builder: builder.clone() };
+            if !outbox.is_current(&id, &inputs, &deck, &board).map_err(failed)? {
+                let pictures = match &mut pictures {
+                    Some(loaded) => loaded,
+                    None => pictures.insert(AstcPictures::load(&native).map_err(|e| LibraryError::Io { reason: format!("loading the picture encoder: {e:#}") })?),
+                };
+                let packed = export(root, &id, &deck, &native)?;
+                build_board(&packed, &board, || Compilers::load(&native), pictures).map_err(failed)?;
+                outbox.record(&id, inputs, &deck, &board).map_err(failed)?;
+            }
+            paths.insert(id, PushedPackage { deck: deck.display().to_string(), board: board.display().to_string() });
         }
+        outbox.save().map_err(failed)?;
         Ok(paths)
     })
     .await
