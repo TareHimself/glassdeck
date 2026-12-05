@@ -1,5 +1,7 @@
 ---
-const version = Astro.locals.starlightRoute.entry.id.split("/")[0];
+import { versionOf } from "../versions";
+
+const version = versionOf(Astro.locals.starlightRoute.entry.id).name;
 const icon = "M20 20l-4-4";
 ---
 
@@ -91,7 +93,10 @@ const icon = "M20 20l-4-4";
     }
 
     #load(): Promise<Pagefind> {
-      this.#pagefind ??= import(/* @vite-ignore */ `${this.dataset.base}/pagefind/pagefind.js`);
+      this.#pagefind ??= import(/* @vite-ignore */ `${this.dataset.base}/pagefind/pagefind.js`).catch((error) => {
+        this.#pagefind = undefined;
+        throw error;
+      });
       return this.#pagefind;
     }
 
@@ -103,7 +108,9 @@ const icon = "M20 20l-4-4";
       try {
         pagefind = await this.#load();
       } catch {
-        this.#results.innerHTML = '<p class="gd-search-note">Search is made when the site is built: run pnpm build, then pnpm preview.</p>';
+        this.#results.innerHTML = import.meta.env.DEV
+          ? '<p class="gd-search-note">Search is made when the site is built: run pnpm build, then pnpm preview.</p>'
+          : "<p class=\"gd-search-note\">Search couldn't load. Try again.</p>";
         return;
       }
       const filters: Record<string, string> = { version: this.dataset.version ?? "main" };
@@ -138,6 +145,8 @@ const icon = "M20 20l-4-4";
           excerpt.append(...marked(row.excerpt, this.#input.value));
           link.append(head, excerpt);
           link.addEventListener("mousemove", () => this.#highlight(index));
+          // A result on this page only scrolls to it, without a swap that would take the dialog away.
+          link.addEventListener("click", () => this.#dialog.close());
           return link;
         }),
       );

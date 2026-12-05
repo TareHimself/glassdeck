@@ -1,8 +1,7 @@
 ---
-import { versions } from "../versions";
+import { versionOf, versions } from "../versions";
 
-const shown = Astro.locals.starlightRoute.entry.id.split("/")[0];
-const current = versions.find((version) => version.name === shown) ?? versions[0];
+const current = versionOf(Astro.locals.starlightRoute.entry.id);
 ---
 
 <details class="gd-version" data-unreleased={current.note === "unreleased" ? "" : undefined}>
