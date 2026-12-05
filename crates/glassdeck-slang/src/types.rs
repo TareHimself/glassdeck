@@ -7,7 +7,7 @@ use anyhow::Result;
 use glassdeck_luau::standard::Standard;
 use glassdeck_luau_check::{LuauFile, definitions};
 use glassdeck_messages::{Half, Problem};
-use glassdeck_package::{BRIDGE_SCRIPT, HOST_SCRIPT, OPTIONS_SCRIPT, PackageType, ResourceKind, ResourceTree, folder_resources, read_script, resource_definitions};
+use glassdeck_package::{BRIDGE_SCRIPT, EFFECT_SOURCE, HOST_SCRIPT, OPTIONS_SCRIPT, PackageType, ResourceKind, ResourceTree, folder_resources, read_script, resource_definitions};
 
 static STANDARD: LazyLock<String> = LazyLock::new(|| Standard::All.definitions());
 static REPEATABLE: LazyLock<String> = LazyLock::new(|| Standard::Repeatable.definitions());
@@ -94,6 +94,7 @@ impl ScriptTypes {
         let halves = HalfTypes::of(read(BRIDGE_SCRIPT)?.as_deref(), read(OPTIONS_SCRIPT)?.as_deref(), read(HOST_SCRIPT)?.as_deref());
         Ok(match package {
             PackageType::Widget => Self::widget(ANY_OPTIONS.into(), halves, folder),
+            PackageType::Effect if folder.join(EFFECT_SOURCE).is_file() => Self::shader_effect(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves),
             PackageType::Effect => Self::effect(ANY_OPTIONS.into(), halves, folder),
             PackageType::Background => Self::canvas(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves),
         })
@@ -233,6 +234,17 @@ mod tests {
             let loaded: Vec<&str> = types.definitions(script).iter().map(|file| file.name).filter(|name| !MADE_FOR_EACH_PACKAGE.contains(name)).collect();
             assert_eq!(loaded, documented.files(), "{documented:?}: change Script::files in glassdeck-docs to match");
         }
+    }
+
+    #[test]
+    fn an_effect_with_a_shader_gets_the_shader_script_api_before_it_compiles() {
+        let folder = std::env::temp_dir().join(format!("glassdeck-untyped-effect-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let names = |folder: &Path| ScriptTypes::untyped(PackageType::Effect, folder).unwrap().definitions(Script::Keyboard).iter().map(|f| f.name.to_owned()).collect::<Vec<_>>();
+        assert!(names(&folder).contains(&"effect.d.luau".to_owned()));
+        fs::write(folder.join(EFFECT_SOURCE), "").unwrap();
+        assert!(names(&folder).contains(&"shader-effect.d.luau".to_owned()));
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
