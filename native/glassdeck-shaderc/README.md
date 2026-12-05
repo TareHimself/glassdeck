@@ -23,7 +23,7 @@ Run it from the repo root, after building the [native modules](../README.md#buil
 | `build-shaders.sh` | Runs `glassdeck-shaderc` on each SPIR-V pair, in the container |
 | `pin-bifrost-textures.patch` | Keeps a texture read where it's safe, [below](#the-mesa-patches) |
 | `fuse-bifrost-shifts.patch`, `schedule-bifrost-long-chains.patch` | Make faster code, also below |
-| `pair-bifrost-instructions.patch` | The same |
+| `pair-bifrost-instructions.patch`, `iadd-on-bifrost-fma.patch` | The same |
 | `unused-unix-headers.patch` | Removes two unused includes that Windows doesn't have |
 | `silopkg.py` | Builds the tool for Windows, [below](#the-windows-build) |
 | `LICENSE.mesa` | Mesa's MIT notice |
@@ -107,6 +107,8 @@ Report 44 timed and counted it. These are core cycles for a frame, in millions, 
 
 The widget samples are rough. Chrome-silk's median frame went from 30.9 ms to 29.0 ms, where ARM's took 24.9 ms in both. Tesseract barely changed. Rain-on-glass was about 5% faster with both patches, but pairing alone only takes it from 380 tuples to 377, not 369, so that result doesn't apply to it.
 
+**`iadd-on-bifrost-fma.patch`:** Mesa's scheduler only put an unsigned 32-bit add in the `*` slot, as `IADDC` with no carry, but NIR's adds come out signed. Without saturation, both add the same bits, so now a signed one can go there too. Every 32-bit add had taken a `+` slot, so integer-heavy code, such as hashes and the pilots, ran with `*` slots empty. Over all the canvases, effects, probes and `compiled/`, tuples went from 6,446 to 5,775 and code from 93,712 bytes to 88,000. Pilots gained most (tesseract's from 662 tuples to 402), and `widgets`' fragment shader went from 692 to 629. Two pixel functions got slightly longer: sky-now's first from 163 to 167 and flow's from 136 to 138. Jumps and loops are the same in every shader. The same value-checking script passed all 68 stages and caught all 520 operands we broke, and the GCC build's 11 stages in `compiled/` passed too (160 of 160 caught). On the keyboard, every canvas drew exactly the pixels it drew before, upright and turned, and the full `murrine-test` gave the same 95 verdicts. Fewer tuples didn't mean much less work, as pilots run far less often than pixel functions: instructions run went down by 3.0% for tesseract, 1.8% for warp-field and 1.4% for audio-spectrum, and by less than 1% for the rest. Core cycles, taken against ARM's in the same run, went down about as much.
+
 #### A square root shortcut that gets subnormals wrong
 
 Mesa works out `sqrt(x)` as `1 / (1 / sqrt(x))`, which takes two special instructions. We tried `x * (1 / sqrt(x))`, with `FMA_RSCALE.left` for the multiply. For the 128,585 normal numbers in report 44, the totals were exactly the same as ARM's: 91,743 exact, 36,827 one float out and 15 further, and the same three worst results. Zero, infinity, negative numbers and NaN were right too. **But negative subnormals gave infinity.** All 506 positive ones were more than one float out too. The report doesn't show them, but the same maths would give infinity. `FRSQ` seems to treat a subnormal as 0, and the multiply doesn't. Mesa's way gives 0 for both, and ARM's gives the right answer for positive ones.
@@ -136,6 +138,8 @@ For straight-line multiply-adds, these are core cycles for each instruction the 
 | 8 presses, full size | 124.4 | 77.5 | 75.1 |
 | 1 press, full size | 17.1 | 10.6 | 11.2 to 11.8 |
 | 8 presses, half size | 33.3 | 21.2 | 22.0 to 22.2 |
+
+Unrolled, ripple's last frame is within 1 of ARM's at both sizes, with 1 and 8 presses.
 
 These are each pixel's tuples, with pilots, before and after the first two patches:
 

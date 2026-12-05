@@ -8,8 +8,8 @@ use crate::{Board, Canvas, PackageWriter};
 
 /// The fingerprints of what the Murrine compilers make from glassdeck-slang's sample canvases and
 /// effects, which its `code_fingerprints_are_recorded` keeps up to date
-pub const MURRINE_CANVAS_CODE: u32 = 0xe360_262a;
-pub const MURRINE_EFFECT_CODE: u32 = 0xcf9e_f7c9;
+pub const MURRINE_CANVAS_CODE: u32 = 0x49c1_62f5;
+pub const MURRINE_EFFECT_CODE: u32 = 0xed39_472b;
 /// Murrine code in a `.board` is from compilers with these fingerprints, which the keyboard's driver
 /// takes only if they're its own.
 pub const MURRINE_CODE: u32 = MURRINE_CANVAS_CODE ^ MURRINE_EFFECT_CODE.rotate_left(16);

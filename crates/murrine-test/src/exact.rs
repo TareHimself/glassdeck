@@ -129,13 +129,13 @@ pub fn run(folder: &std::path::Path) -> Result<()> {
     use glassdeck_draw::render_size;
     use glassdeck_package::{CanvasFiles, Board};
 
-    use crate::bench::decks;
+    use crate::bench::boards;
     use crate::live_canvas::{Reader, START, open};
 
     let gpu = Gpu::open()?;
-    for deck in decks(folder)? {
-        let name = deck.file_stem().context("a canvas has no name")?.to_string_lossy().into_owned();
-        let package = Board::open(&deck)?;
+    for board in boards(folder)? {
+        let name = board.file_stem().context("a canvas has no name")?.to_string_lossy().into_owned();
+        let package = Board::open(&board)?;
         let size = render_size(CanvasFiles::read(&package)?.canvas.scale);
         let reader = Reader::new(&gpu, size)?;
         for driver in [GpuDriver::Murrine, GpuDriver::Arms] {

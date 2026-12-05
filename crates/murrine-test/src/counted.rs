@@ -13,7 +13,7 @@ use murrine::CounterReader;
 use murrine::counters::{G52, Sample};
 use glassdeck_package::Board;
 
-use crate::bench::{decks, middle};
+use crate::bench::{boards, middle};
 use crate::live_canvas::{BUFFERS, FRAME_SECONDS, START, open};
 
 /// Not counted: the first frames compile shaders and fill caches.
@@ -24,8 +24,8 @@ pub fn run(folder: &Path) -> Result<()> {
     let gpu = Gpu::open()?;
     let mut counters = CounterReader::start()?;
     println!("canvas, counter: ours; ARM's; idle (medians of {COUNTED})");
-    for deck in decks(folder)? {
-        count(&gpu, &mut counters, &deck).with_context(|| format!("counting {}", deck.display()))?;
+    for board in boards(folder)? {
+        count(&gpu, &mut counters, &board).with_context(|| format!("counting {}", board.display()))?;
     }
     Ok(())
 }
@@ -36,8 +36,8 @@ struct Run {
     samples: Vec<Sample>,
 }
 
-fn count(gpu: &Gpu, counters: &mut CounterReader, deck: &Path) -> Result<()> {
-    let package = Board::open(deck)?;
+fn count(gpu: &Gpu, counters: &mut CounterReader, board: &Path) -> Result<()> {
+    let package = Board::open(board)?;
     let mut ours = open(gpu, &package, false, GpuDriver::Murrine)?;
     let mut arms = open(gpu, &package, false, GpuDriver::Arms)?;
     let (mut our_run, mut arms_run) = (Run::default(), Run::default());
@@ -61,7 +61,7 @@ fn count(gpu: &Gpu, counters: &mut CounterReader, deck: &Path) -> Result<()> {
         }
         ensure!((ours.driver(), arms.driver()) == (MURRINE, ARMS), "frame {n} was drawn with {} and {}", ours.driver(), arms.driver());
     }
-    let name = deck.file_stem().context("a canvas has no name")?.to_string_lossy();
+    let name = board.file_stem().context("a canvas has no name")?.to_string_lossy();
     let frame = middle(our_run.times.clone()).with_context(|| format!("{name} drew nothing after its first frames"))?;
     let mut idle = Vec::new();
     for _ in 0..COUNTED {

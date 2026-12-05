@@ -22,7 +22,7 @@ use glassdeck_proto::compositor::BufferLayout;
 use serde::Deserialize;
 
 use crate::arm::PICTURES;
-use crate::bench::decks;
+use crate::bench::boards;
 use crate::compare::{Differences, OddOneOut, TOLERANCE};
 use crate::imported::Buffer;
 
@@ -121,10 +121,10 @@ pub fn run_before(heap: &OwnedFd) -> Result<()> {
     ensure!(!olders.is_empty(), "there are no older packages to compare with in {}", folder.display());
     let mut failed = Vec::new();
     for (older, limit) in olders {
-        for deck in decks(&folder.join(older))? {
-            let name = deck.file_stem().context("a canvas has no name")?.to_string_lossy().into_owned();
+        for board in boards(&folder.join(older))? {
+            let name = board.file_stem().context("a canvas has no name")?.to_string_lossy().into_owned();
             let after = Replay::read(folder, &name)?;
-            let before = Replay { package: Board::open(&deck)?, ..Replay::read(folder, &name)? };
+            let before = Replay { package: Board::open(&board)?, ..Replay::read(folder, &name)? };
             let code = |replay: &Replay| MurrineCode::read(&replay.package, &replay.files.canvas);
             ensure!(code(&before)? != code(&after)?, "{name}'s code is the same as in {older}, so this wouldn't compare anything");
             for turned in [false, true] {

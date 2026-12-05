@@ -17,19 +17,19 @@ const TIMED: usize = 9;
 
 pub fn run(folder: &Path) -> Result<()> {
     let gpu = Gpu::open()?;
-    for deck in decks(folder)? {
-        bench(&gpu, &deck).with_context(|| format!("timing {}", deck.display()))?;
+    for board in boards(folder)? {
+        bench(&gpu, &board).with_context(|| format!("timing {}", board.display()))?;
     }
     Ok(())
 }
 
-pub fn decks(folder: &Path) -> Result<Vec<PathBuf>> {
+pub fn boards(folder: &Path) -> Result<Vec<PathBuf>> {
     let entries = std::fs::read_dir(folder).with_context(|| format!("reading {}", folder.display()))?;
-    let mut decks: Vec<PathBuf> = entries.map(|entry| Ok(entry?.path())).collect::<Result<_>>()?;
-    decks.retain(|path| path.extension().is_some_and(|extension| extension == "deck"));
-    decks.sort();
-    ensure!(!decks.is_empty(), "there are no canvases in {}", folder.display());
-    Ok(decks)
+    let mut boards: Vec<PathBuf> = entries.map(|entry| Ok(entry?.path())).collect::<Result<_>>()?;
+    boards.retain(|path| path.extension().is_some_and(|extension| extension == "board"));
+    boards.sort();
+    ensure!(!boards.is_empty(), "there are no boards in {}", folder.display());
+    Ok(boards)
 }
 
 pub fn middle<T: Ord + Copy>(mut values: Vec<T>) -> Option<T> {
@@ -37,8 +37,8 @@ pub fn middle<T: Ord + Copy>(mut values: Vec<T>) -> Option<T> {
     values.get(values.len() / 2).copied()
 }
 
-fn bench(gpu: &Gpu, deck: &Path) -> Result<()> {
-    let package = Board::open(deck)?;
+fn bench(gpu: &Gpu, board: &Path) -> Result<()> {
+    let package = Board::open(board)?;
     let mut ours = open(gpu, &package, false, GpuDriver::Murrine)?;
     let mut arms = open(gpu, &package, false, GpuDriver::Arms)?;
     let (mut our_times, mut arms_times) = (Vec::new(), Vec::new());
@@ -58,7 +58,7 @@ fn bench(gpu: &Gpu, deck: &Path) -> Result<()> {
         }
         ensure!((ours.driver(), arms.driver()) == (MURRINE, ARMS), "frame {n} was drawn with {} and {}", ours.driver(), arms.driver());
     }
-    let name = deck.file_stem().context("a canvas has no name")?.to_string_lossy();
+    let name = board.file_stem().context("a canvas has no name")?.to_string_lossy();
     println!("{name}: ours {}; ARM's {}", Summary::of(our_times), Summary::of(arms_times));
     Ok(())
 }
