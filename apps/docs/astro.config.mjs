@@ -32,6 +32,8 @@ export default defineConfig({
       expressiveCode: {
         themes: [codeTheme],
         useStarlightUiThemeColors: false,
+        // A linked stylesheet comes in a moment after a page swap, and until then the copy buttons show unstyled and fade out.
+        emitExternalStylesheet: false,
         defaultProps: { wrap: true },
         styleOverrides: {
           borderRadius: "12px",
