@@ -1,6 +1,7 @@
 //! `path`: shapes built once in `keyboard.luau` and drawn with `ui:path`. A `Path` is built with
 //! `move`, `line`, `quad`, `cubic`, `arc` and `close`, each returning the path so calls chain; or
-//! made whole by `path.circle`, `path.rect`, `path.polygon`, or `path.svg` for SVG path data.
+//! made whole by `path.circle`, `path.rect`, `path.polygon`, or `path.svg` for SVG path data. Points
+//! are vectors.
 
 use std::sync::Arc;
 
@@ -8,6 +9,8 @@ use anyhow::Result;
 use glassdeck_luau::LuaResultExt;
 use kurbo::{Arc as ArcSegment, BezPath, Circle, PathEl, Point, Rect, RoundedRect, Shape, Vec2};
 use mlua::{AnyUserData, Buffer, FromLua, Lua, Table, UserData, UserDataMethods, Value};
+
+use crate::vectors::{xy, xy_or_both};
 
 /// How closely an arc's curves follow the circle, in the path's own units.
 const ARC_TOLERANCE: f64 = 0.01;
@@ -26,6 +29,32 @@ impl FromLua for Reach {
     fn from_lua(value: Value, lua: &Lua) -> mlua::Result<Self> {
         let number = f64::from_lua(value, lua)?;
         if within_reach(number) { Ok(Self(number)) } else { Err(mlua::Error::runtime(format!("{number} isn't between -{MAX_REACH} and {MAX_REACH}"))) }
+    }
+}
+
+/// A point from a script: a vector within `MAX_REACH` of 0 both ways.
+struct At(Point);
+
+impl FromLua for At {
+    fn from_lua(value: Value, _: &Lua) -> mlua::Result<Self> {
+        let (x, y) = xy(&value).map_err(mlua::Error::runtime)?;
+        let point = Point::new(f64::from(x), f64::from(y));
+        if within_reach(point.x) && within_reach(point.y) {
+            Ok(Self(point))
+        } else {
+            Err(mlua::Error::runtime(format!("({x}, {y}) isn't within {MAX_REACH} of 0")))
+        }
+    }
+}
+
+/// A width and height from a script: a vector, or one number for both, within `MAX_REACH`.
+struct Extent(f64, f64);
+
+impl FromLua for Extent {
+    fn from_lua(value: Value, _: &Lua) -> mlua::Result<Self> {
+        let (w, h) = xy_or_both(&value).map_err(mlua::Error::runtime)?;
+        let (w, h) = (f64::from(w), f64::from(h));
+        if within_reach(w) && within_reach(h) { Ok(Self(w, h)) } else { Err(mlua::Error::runtime(format!("{w} by {h} isn't within {MAX_REACH}"))) }
     }
 }
 
@@ -142,42 +171,41 @@ fn on_circle(centre: Point, r: f64, degrees: f64) -> Point {
 
 impl UserData for LuaPath {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_function("move", |lua, (this, Reach(x), Reach(y)): (AnyUserData, Reach, Reach)| {
+        methods.add_function("move", |lua, (this, At(to)): (AnyUserData, At)| {
             let mut path = this.borrow_mut::<Self>()?;
             path.count(lua, 1)?;
-            path.edit().move_to((x, y));
+            path.edit().move_to(to);
             drop(path);
             Ok(this)
         });
-        methods.add_function("line", |lua, (this, Reach(x), Reach(y)): (AnyUserData, Reach, Reach)| {
+        methods.add_function("line", |lua, (this, At(to)): (AnyUserData, At)| {
             let mut path = this.borrow_mut::<Self>()?;
             path.needs_pen("line")?;
             path.count(lua, 1)?;
-            path.edit().line_to((x, y));
+            path.edit().line_to(to);
             drop(path);
             Ok(this)
         });
-        methods.add_function("quad", |lua, (this, Reach(cx), Reach(cy), Reach(x), Reach(y)): (AnyUserData, Reach, Reach, Reach, Reach)| {
+        methods.add_function("quad", |lua, (this, At(control), At(to)): (AnyUserData, At, At)| {
             let mut path = this.borrow_mut::<Self>()?;
             path.needs_pen("quad")?;
             path.count(lua, 1)?;
-            path.edit().quad_to((cx, cy), (x, y));
+            path.edit().quad_to(control, to);
             drop(path);
             Ok(this)
         });
-        methods.add_function("cubic", |lua, (this, Reach(ax), Reach(ay), Reach(bx), Reach(by), Reach(x), Reach(y)): (AnyUserData, Reach, Reach, Reach, Reach, Reach, Reach)| {
+        methods.add_function("cubic", |lua, (this, At(a), At(b), At(to)): (AnyUserData, At, At, At)| {
             let mut path = this.borrow_mut::<Self>()?;
             path.needs_pen("cubic")?;
             path.count(lua, 1)?;
-            path.edit().curve_to((ax, ay), (bx, by), (x, y));
+            path.edit().curve_to(a, b, to);
             drop(path);
             Ok(this)
         });
-        methods.add_function("arc", |lua, (this, Reach(cx), Reach(cy), Reach(r), Reach(from), Reach(to)): (AnyUserData, Reach, Reach, Reach, Reach, Reach)| {
+        methods.add_function("arc", |lua, (this, At(centre), Reach(r), Reach(from), Reach(to)): (AnyUserData, At, Reach, Reach, Reach)| {
             if r <= 0.0 {
                 return Err(mlua::Error::runtime(format!("path:arc: radius {r} isn't above 0")));
             }
-            let centre = Point::new(cx, cy);
             // kurbo measures from 3 o'clock, turning clockwise on a screen whose y runs down
             let sweep = without_extra_turns(to - from);
             let arc = ArcSegment::new(centre, Vec2::new(r, r), (from - 90.0).to_radians(), sweep.to_radians(), 0.0);
@@ -206,36 +234,35 @@ pub fn path_api(lua: &Lua) -> Result<Table> {
     let make = |f: mlua::Function, name: &str| api.set(name, f).lua_context(&format!("installing path.{name}"));
     make(lua.create_function(|_, ()| Ok(LuaPath::default())).lua_context("creating path.new")?, "new")?;
     make(
-        lua.create_function(|lua, (Reach(cx), Reach(cy), Reach(r)): (Reach, Reach, Reach)| {
+        lua.create_function(|lua, (At(centre), Reach(r)): (At, Reach)| {
             if r <= 0.0 {
                 return Err(mlua::Error::runtime(format!("path.circle: radius {r} isn't above 0")));
             }
-            LuaPath::new(lua, Circle::new((cx, cy), r).to_path(ARC_TOLERANCE))
+            LuaPath::new(lua, Circle::new(centre, r).to_path(ARC_TOLERANCE))
         })
         .lua_context("creating path.circle")?,
         "circle",
     )?;
     make(
-        lua.create_function(|lua, (Reach(x), Reach(y), Reach(w), Reach(h), radius): (Reach, Reach, Reach, Reach, Option<Reach>)| {
+        lua.create_function(|lua, (At(at), Extent(w, h), radius): (At, Extent, Option<Reach>)| {
             if w <= 0.0 || h <= 0.0 {
                 return Err(mlua::Error::runtime(format!("path.rect: {w} by {h} isn't above 0 both ways")));
             }
             let radius = radius.map_or(0.0, |Reach(radius)| radius).clamp(0.0, w.min(h) / 2.0);
-            LuaPath::new(lua, RoundedRect::from_rect(Rect::new(x, y, x + w, y + h), radius).to_path(ARC_TOLERANCE))
+            LuaPath::new(lua, RoundedRect::from_rect(Rect::new(at.x, at.y, at.x + w, at.y + h), radius).to_path(ARC_TOLERANCE))
         })
         .lua_context("creating path.rect")?,
         "rect",
     )?;
     make(
-        lua.create_function(|lua, points: Vec<Reach>| {
-            if points.len() < 6 || points.len() % 2 != 0 {
-                return Err(mlua::Error::runtime("path.polygon: give it x, y pairs for three points or more, as { x1, y1, x2, y2, x3, y3 }"));
+        lua.create_function(|lua, points: Vec<At>| {
+            if points.len() < 3 {
+                return Err(mlua::Error::runtime("path.polygon: give it three points or more, as { p1, p2, p3 }"));
             }
             let mut made = LuaPath::default();
-            made.count(lua, points.len() / 2 + 1)?;
+            made.count(lua, points.len() + 1)?;
             let path = made.edit();
-            for (i, xy) in points.chunks_exact(2).enumerate() {
-                let point = (xy[0].0, xy[1].0);
+            for (i, At(point)) in points.into_iter().enumerate() {
                 if i == 0 { path.move_to(point) } else { path.line_to(point) }
             }
             path.close_path();

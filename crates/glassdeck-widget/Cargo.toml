@@ -16,7 +16,7 @@ glassdeck-astc.workspace = true
 glassdeck-luau.workspace = true
 glassdeck-messages.workspace = true
 glassdeck-package.workspace = true
-mlua = { version = "0.12.3", features = ["luau", "serde"] }
+mlua = { version = "0.12.3", features = ["luau", "luau-vector4", "serde"] }
 png = "0.18"
 zstd.workspace = true
 serde = { workspace = true, features = ["rc"], optional = true }

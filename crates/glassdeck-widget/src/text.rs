@@ -12,8 +12,8 @@ const ELLIPSIS: &str = "…";
 pub enum Overflow {
     /// Cut where it stops fitting, ending in "…"
     Ellipsis,
-    /// Scaled down to fit; below `min_size` it is cut with "…" instead
-    Shrink { min_size: Option<f32> },
+    /// Scaled down to fit; below `min_font_size` it is cut with "…" instead
+    Shrink { min_font_size: Option<f32> },
     /// Broken at spaces onto more lines; the last line that fits ends in "…"
     Wrap { lines: Option<u32>, line_height: f32, height: Option<f32> },
     /// Pauses, pans to the end, pauses, and starts over
@@ -78,9 +78,9 @@ pub fn lay_out(text: &str, size: f32, align: Align, fit: Option<Fit>, measure: &
     }
     match overflow {
         Overflow::Ellipsis => single(ellipsize(text, size, width, measure), size, Some(width)),
-        Overflow::Shrink { min_size } => {
+        Overflow::Shrink { min_font_size } => {
             let px = size * width / natural;
-            match min_size {
+            match min_font_size {
                 Some(min) if px < min => single(ellipsize(text, min, width, measure), min, Some(width)),
                 _ => single(text.to_owned(), px, Some(width)),
             }
@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn text_that_fits_is_left_alone_in_every_mode() {
-        for overflow in [Overflow::Ellipsis, Overflow::Shrink { min_size: None }, Overflow::Clip, Overflow::Scroll { speed: 30.0, pause: 1.0 }] {
+        for overflow in [Overflow::Ellipsis, Overflow::Shrink { min_font_size: None }, Overflow::Clip, Overflow::Scroll { speed: 30.0, pause: 1.0 }] {
             let laid = lay_out("tide", 10.0, Align::Right, fit(100.0, overflow), &measure);
             assert_eq!((texts(&laid), laid.px, laid.lines[0].x, laid.pan), (vec!["tide"], 10.0, 60.0, None), "{overflow:?}");
         }
@@ -231,9 +231,9 @@ mod tests {
 
     #[test]
     fn shrink_scales_down_until_its_minimum_then_cuts() {
-        let laid = lay_out("abcdefghij", 10.0, Align::Left, fit(50.0, Overflow::Shrink { min_size: None }), &measure);
+        let laid = lay_out("abcdefghij", 10.0, Align::Left, fit(50.0, Overflow::Shrink { min_font_size: None }), &measure);
         assert_eq!((texts(&laid), laid.px), (vec!["abcdefghij"], 5.0));
-        let laid = lay_out("abcdefghij", 10.0, Align::Left, fit(50.0, Overflow::Shrink { min_size: Some(8.0) }), &measure);
+        let laid = lay_out("abcdefghij", 10.0, Align::Left, fit(50.0, Overflow::Shrink { min_font_size: Some(8.0) }), &measure);
         assert_eq!(laid.px, 8.0);
         assert!(texts(&laid)[0].ends_with('…') && measure(texts(&laid)[0], 8.0) <= 50.0);
     }

@@ -8,7 +8,7 @@ export type Widget = OptionsEvent & {
     -- Draws the widget, with the only Ui there is; required
     on_draw: (callback: (ui: Ui) -> ()) -> (),
     -- The widget was resized; it redraws after
-    on_resize: (callback: (w: number, h: number) -> ()) -> (),
+    on_resize: (callback: (size: vector) -> ()) -> (),
     -- Before a hot reload; what it returns is script.saved in the next run
     on_unload: (callback: () -> any) -> (),
     -- What script.on_unload's returned before a hot reload; nil on a fresh start

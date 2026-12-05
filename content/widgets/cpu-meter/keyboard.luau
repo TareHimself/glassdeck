@@ -22,17 +22,17 @@ bridge.on_usage(function(usage)
 end)
 
 script.on_draw(function(ui: Ui)
-    local s = math.min(ui.width / DESIGN_W, ui.height / DESIGN_H)
+    local s = math.min(ui.size.x / DESIGN_W, ui.size.y / DESIGN_H)
     local padding = { top = 16 * s, bottom = 16 * s, left = 18 * s, right = 18 * s }
     local card = { padding = padding, gap = 10 * s, align = "stretch", fill = "#0604146b", stroke = "#ffffff1f", stroke_width = 1, radius = 14 * s }
     ui:column(card, function()
-        ui:text("SYSTEM", { size = 12 * s, color = "#ffffff99" })
+        ui:text("SYSTEM", { font_size = 12 * s, color = "#ffffff99" })
         for _, meter in meters do
             local latest = meter.history[#meter.history]
             ui:column({ gap = 4 * s, align = "stretch" }, function()
                 ui:row({}, function()
-                    ui:text(meter.name, { size = 14 * s, color = "#ffffffbf", w = "50%" })
-                    ui:text(if latest then string.format("%d%%", math.round(latest)) else "--", { size = 14 * s, w = "50%", align = "right" })
+                    ui:text(meter.name, { font_size = 14 * s, color = "#ffffffbf", w = "50%" })
+                    ui:text(if latest then string.format("%d%%", math.round(latest)) else "--", { font_size = 14 * s, w = "50%", align = "right" })
                 end)
                 ui:graph(meter.history, { h = 34 * s, w = "100%", min = 0, max = 100, color = meter.color, fill = meter.fill })
             end)

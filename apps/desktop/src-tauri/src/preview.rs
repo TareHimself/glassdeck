@@ -456,7 +456,7 @@ bridge.on_drawn(function(d) print('keyboard drew at', d.width) end)
             name: "keyboard.luau".into(),
             text: "local text = ''
 bridge.on_label(function(l) text = l.text end)
-script.on_draw(function(ui) ui:text(text) host.bridge.drawn({ width = ui.width }) end)
+script.on_draw(function(ui) ui:text(text) host.bridge.drawn({ width = ui.size.x }) end)
 ".into(),
         };
         let options = SourceFile { name: "options.luau".into(), text: "option(\"label\", \"Label\", text(\"Sky\"))

@@ -20,6 +20,7 @@ use crate::draw::{self, Area, Measurer, ResourceCache, SceneCache, Shape};
 use crate::instance::contained;
 use crate::text::Scrolls;
 use crate::ui::Ui;
+use crate::vectors::vector;
 
 /// One live press, in the pixels of the box the script draws in.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -174,19 +175,22 @@ fn key_list(vm: &Vm, keys: &[Area], radius: f32) -> Result<Table> {
     Ok(list)
 }
 
-/// A key as scripts see it. Keys count from 1 there, as Lua does.
-fn key_table(vm: &Vm, index: usize, area: Area, radius: f32) -> Result<Table> {
-    let key = area_table(vm, area)?;
+/// A key as scripts see it: its centre and size, as shader effects have them. Keys count from 1 there,
+/// as Lua does.
+fn key_table(vm: &Vm, index: usize, Area { x, y, w, h }: Area, radius: f32) -> Result<Table> {
+    let key = vm.lua().create_table().lua_context("creating a key")?;
     key.raw_set("index", index + 1).lua_context("filling a key")?;
+    key.raw_set("center", vector((x + w / 2.0, y + h / 2.0))).lua_context("filling a key")?;
+    key.raw_set("size", vector((w, h))).lua_context("filling a key")?;
     key.raw_set("radius", radius).lua_context("filling a key")?;
     Ok(key)
 }
 
+/// An area as scripts see it: its top-left and size.
 fn area_table(vm: &Vm, Area { x, y, w, h }: Area) -> Result<Table> {
     let table = vm.lua().create_table().lua_context("creating an area")?;
-    for (field, value) in [("x", x), ("y", y), ("w", w), ("h", h)] {
-        table.raw_set(field, value).lua_context("filling an area")?;
-    }
+    table.raw_set("offset", vector((x, y))).lua_context("filling an area")?;
+    table.raw_set("size", vector((w, h))).lua_context("filling an area")?;
     Ok(table)
 }
 
@@ -229,9 +233,9 @@ mod tests {
         let script = r#"
             local cells = sprite.manual(script.resources.cells)
             script.on_draw_press(function(ui, press)
-                assert(press.key.index == 5 and press.key.w == 40)
+                assert(press.key.index == 5 and press.key.size == vector.create(40, 40) and press.key.center == vector.create(40, 40))
                 local cell = if press.released then 2 else 1
-                ui:sprite(cells, { frame = cell, x = press.key.x, y = press.key.y, w = press.key.w, h = press.key.h })
+                ui:sprite(cells, { frame = cell, offset = press.key.center, pivot = 0.5, size = press.key.size })
                 if press.age > 1 then press.done() end
             end)
         "#;
@@ -250,11 +254,11 @@ mod tests {
     #[test]
     fn scripts_see_every_key_and_where_they_draw() {
         let script = r##"
-            assert(#script.keys == 2 and script.keys[2].index == 2 and script.keys[2].x == 60 and script.keys[1].radius == 6.5)
+            assert(#script.keys == 2 and script.keys[2].index == 2 and script.keys[2].center == vector.create(85, 25) and script.keys[1].radius == 6.5)
             script.on_draw_press(function(ui, press)
-                assert(press.area.x == 100 and press.area.w == 80 and press.key.radius == 6.5)
+                assert(press.area.offset == vector.create(100, 100) and press.area.size.x == 80 and press.key.radius == 6.5)
                 local neighbour = script.keys[2]
-                ui:rect(neighbour.x - press.area.x, neighbour.y - press.area.y, neighbour.w, neighbour.h, { fill = "#ffffff" })
+                ui:rect({ offset = neighbour.center - press.area.offset, pivot = 0.5, size = neighbour.size, fill = "#ffffff" })
             end)
         "##;
         let mut effect = EffectScript::start(script, None, None, resources(), &KEYS, 6.5, None).unwrap();

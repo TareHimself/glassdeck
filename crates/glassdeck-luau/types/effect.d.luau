@@ -6,9 +6,10 @@
 -- panel's pixels, and so do ui, press and script.keys.
 
 -- A key; index counts from 1, in the keyboard layout's order: row by row, left to right
-export type Key = { index: number, x: number, y: number, w: number, h: number, radius: number }
+export type Key = { index: number, center: vector, size: vector, radius: number }
 
-export type Area = { x: number, y: number, w: number, h: number }
+-- offset is the top-left
+export type Area = { offset: vector, size: vector }
 
 export type Press = {
     -- The key, where it is in the drawing area
@@ -27,7 +28,7 @@ export type Press = {
 export type Effect = OptionsEvent & {
     -- Draws one press, each frame while it lasts; required
     on_draw_press: (callback: (ui: Ui, press: Press) -> ()) -> (),
-    -- Every key on the board: script.keys[n].x - press.area.x places key n in the drawing area
+    -- Every key on the board: script.keys[n].center - press.area.offset places key n in the drawing area
     keys: { Key },
     -- assets/keyboard/ as tables: script.resources.sparkle is sparkle.sprite.json (see resources.d.luau)
     resources: KeyboardResources,

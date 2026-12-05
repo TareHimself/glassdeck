@@ -390,7 +390,7 @@ mod tests {
     fn a_package_that_changes_while_its_tried_is_left_alone() {
         let library = Library::new("changed", "0.1.0");
         library.try_it(true, || {
-            library.write("keyboard.luau", "script.on_draw(function(ui) ui:rect(0, 0, 1, 1, {}) end)");
+            library.write("keyboard.luau", "script.on_draw(function(ui) ui:rect({ size = 1 }) end)");
             Ok(true)
         });
         assert_eq!(library.api(), "0.1.0");

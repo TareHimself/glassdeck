@@ -56,7 +56,7 @@ bridge.on_weather(function(weather)
 end)
 
 script.on_draw(function(ui: Ui)
-    local s = math.min(ui.width / DESIGN_W, ui.height / DESIGN_H)
+    local s = math.min(ui.size.x / DESIGN_W, ui.size.y / DESIGN_H)
     local padding = { top = 16 * s, bottom = 16 * s, left = 18 * s, right = 18 * s }
     local card = { padding = padding, gap = 10 * s, justify = "between", align = "stretch", fill = "#0604146b", stroke = "#ffffff1f", stroke_width = 1, radius = 14 * s }
     ui:column(card, function()
@@ -66,10 +66,10 @@ script.on_draw(function(ui: Ui)
                 ui:image(icon, { w = 64 * s, h = 64 * s })
             end
             ui:column({ grow = 1 }, function()
-                ui:text(if celsius then degrees(celsius) else "--", { size = 52 * s })
+                ui:text(if celsius then degrees(celsius) else "--", { font_size = 52 * s })
                 if celsius then
                     local where = if place ~= "" then `{sky}, {place}` else sky
-                    ui:text(where, { size = 15 * s, color = "#ffffffb3", w = "100%" })
+                    ui:text(where, { font_size = 15 * s, color = "#ffffffb3", w = "100%" })
                 end
             end)
         end)
@@ -77,9 +77,9 @@ script.on_draw(function(ui: Ui)
             for _, day in days do
                 local cell = { grow = 1, w = 0, padding = { top = 8 * s, bottom = 8 * s }, gap = 2 * s, align = "center", fill = "#ffffff0f", radius = 10 * s }
                 ui:column(cell, function()
-                    ui:text(day.day, { size = 12 * s, color = "#ffffff99", w = "100%", align = "center" })
-                    ui:text(degrees(day.high), { size = 17 * s, w = "100%", align = "center" })
-                    ui:text(degrees(day.low), { size = 12 * s, color = "#ffffff80", w = "100%", align = "center" })
+                    ui:text(day.day, { font_size = 12 * s, color = "#ffffff99", w = "100%", align = "center" })
+                    ui:text(degrees(day.high), { font_size = 17 * s, w = "100%", align = "center" })
+                    ui:text(degrees(day.low), { font_size = 12 * s, color = "#ffffff80", w = "100%", align = "center" })
                 end)
             end
         end)

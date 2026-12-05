@@ -12,6 +12,7 @@ mod sprite;
 mod svg;
 mod text;
 mod ui;
+mod vectors;
 
 use std::path::Path;
 use std::rc::Rc;

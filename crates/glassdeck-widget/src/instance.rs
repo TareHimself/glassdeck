@@ -20,6 +20,7 @@ use crate::draw::{self, Align, Area, Color, Command, Measure, Measurer, Resource
 use crate::text::{Fit, Overflow, Scrolls};
 use crate::live::LiveCache;
 use crate::ui::Ui;
+use crate::vectors::vector;
 
 const ERROR_FILL: &str = "#4a0d0de0";
 const ERROR_STROKE: &str = "#ff6b6b";
@@ -225,7 +226,7 @@ impl Instance {
             live.ui.resize(placement.w, placement.h);
             live.ui.request_redraw();
             match live.events.resize.callback() {
-                Some(on_resize) => live.vm.call::<()>(&on_resize, (placement.w, placement.h)).context("in script.on_resize"),
+                Some(on_resize) => live.vm.call::<()>(&on_resize, vector((placement.w as f32, placement.h as f32))).context("in script.on_resize"),
                 None => Ok(()),
             }
         });
@@ -550,8 +551,8 @@ mod tests {
             local cells = sprite.manual(script.resources.cells)
             assert(cells.frames == 8)
             script.on_draw(function(ui)
-                ui:image(script.resources.logo, { x = 0, y = 0, w = 8, h = 8 })
-                ui:sprite(cells, { frame = 6, x = 8, y = 0, w = 16, h = 16, filter = "pixel" })
+                ui:image(script.resources.logo, { size = 8 })
+                ui:sprite(cells, { frame = 6, offset = vector.create(8, 0), size = 16, filter = "pixel" })
             end)
         "#;
         let json = br#"{ "cell": { "w": 8, "h": 8 }, "delay": 100 }"#;
@@ -604,7 +605,7 @@ mod tests {
                     script.redraw()
                 end
             end)
-            script.on_draw(function(ui) ui:rect(0, 0, ui.width / 2, ui.height, { fill = "#ff0000" }) end)
+            script.on_draw(function(ui) ui:rect({ size = vector.create(ui.size.x / 2, ui.size.y), fill = "#ff0000" }) end)
         "##;
         let (_scratch, installed) = module("draws", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
@@ -629,7 +630,7 @@ mod tests {
                     script.redraw()
                 end
             end)
-            script.on_draw(function(ui) ui:rect(0, 0, n, 1, { fill = "#ffffff" }) end)
+            script.on_draw(function(ui) ui:rect({ size = vector.create(n, 1), fill = "#ffffff" }) end)
         "##;
         let (_scratch, installed) = module_in("messages", script, Some(bridge), &[]);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
@@ -656,7 +657,7 @@ mod tests {
             local draws = 0
             script.on_draw(function(ui)
                 draws += 1
-                ui:rect(0, 0, draws, 1, { fill = "#ffffff" })
+                ui:rect({ size = vector.create(draws, 1), fill = "#ffffff" })
             end)
         "##;
         let (_scratch, installed) = module("moves", script);
@@ -677,7 +678,7 @@ mod tests {
         let script = r##"
             local count = (script.saved or 0) + 1
             script.on_unload(function() return count end)
-            script.on_draw(function(ui) ui:rect(0, 0, count, 1, { fill = "#ffffff" }) end)
+            script.on_draw(function(ui) ui:rect({ size = vector.create(count, 1), fill = "#ffffff" }) end)
         "##;
         let (_scratch, installed) = module("saved", script);
         let first = Instance::start(0, &widget(), installed.clone(), None, None);
@@ -708,7 +709,7 @@ mod tests {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#00ff00"/></svg>"##;
         let script = r##"
             local dot = script.resources.icons.dot
-            script.on_draw(function(ui) ui:image(dot, { x = 0, y = 0, w = 16, h = 16 }) end)
+            script.on_draw(function(ui) ui:image(dot, { size = 16 }) end)
         "##;
         let (_scratch, installed) = module_with("image", script, &[("keyboard/icons/dot.svg", svg.as_bytes())]);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
@@ -757,9 +758,9 @@ mod tests {
             local cells = sprite.manual(script.resources.cells)
             assert(cells.frames == 8 and cells.duration == 1.0 and cells:delay(2) == 0.3)
             script.on_draw(function(ui)
-                ui:sprite(cells, { frame = 3, x = 0, y = 0, w = 24, h = 24 })
+                ui:sprite(cells, { frame = 3, size = 24 })
                 -- 10 wraps around 8 frames to the second
-                ui:sprite(cells, { frame = 10, x = 32, y = 0, w = 24, h = 24 })
+                ui:sprite(cells, { frame = 10, offset = vector.create(32, 0), size = 24 })
             end)
         "#;
         let (_scratch, mut instance) = sprite_instance("sprite-cpu", script);
@@ -788,7 +789,7 @@ mod tests {
         let script = r#"
             local cells = sprite.auto(script.resources.cells)
             assert(cells.frames == 8 and cells:frame(0.45) == 3)
-            script.on_draw(function(ui) ui:sprite(cells, { time = 0.85, x = 0, y = 0, w = 24, h = 24 }) end)
+            script.on_draw(function(ui) ui:sprite(cells, { time = 0.85, size = 24 }) end)
         "#;
         let (_scratch, mut instance) = sprite_instance("sprite-gpu", script);
         let drawn = instance.draw(&font(), &LiveCache::default(), Drawing::Gpu).expect("the first draw");
@@ -856,7 +857,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
     fn a_playing_sprite_asks_for_a_redraw_when_its_frame_ends() {
         let script = r#"
             local cells = sprite.auto(script.resources.cells)
-            script.on_draw(function(ui) ui:sprite(cells, { time = 0.15, x = 0, y = 0, w = 8, h = 8 }) end)
+            script.on_draw(function(ui) ui:sprite(cells, { time = 0.15, size = 8 }) end)
         "#;
         let (_scratch, mut instance) = sprite_instance("sprite-redraw", script);
         let before = Instant::now();
@@ -876,7 +877,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
     fn draws_text_in_a_font_the_module_bundles() {
         let script = r##"
             local noto = script.resources.fonts.noto
-            script.on_draw(function(ui) ui:text("漢A", { size = 24, font = noto }) end)
+            script.on_draw(function(ui) ui:text("漢A", { font_size = 24, font = noto }) end)
         "##;
         let noto = include_bytes!("../fonts/NotoSansJP-Bold.otf");
         let (_scratch, installed) = module_with("font", script, &[("keyboard/fonts/noto.otf", noto)]);
@@ -913,7 +914,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
             script.on_draw(function(ui)
                 draws += 1
                 if draws == 1 then
-                    ui:image(cover, { x = 0, y = 0, w = 16, h = 16 })
+                    ui:image(cover, { size = 16 })
                 end
             end)
         "##;
@@ -978,44 +979,44 @@ script.on_draw(function(ui) {call} end)"), *error)));
         for error in errors("table", table) {
             assert!(error.contains("memory"), "{error}");
         }
-        let text = "script.on_draw(function(ui) ui:text('0', { size = 200000 }) end)";
+        let text = "script.on_draw(function(ui) ui:text('0', { font_size = 200000 }) end)";
         assert!(errors("text", text).iter().all(|e| e.contains("200000 is more than 512")));
-        let least = "script.on_draw(function(ui) ui:text('00000', { w = 1, overflow = 'shrink', min_size = 200000 }) end)";
+        let least = "script.on_draw(function(ui) ui:text('00000', { size = 1, overflow = 'shrink', min_font_size = 200000 }) end)";
         assert!(errors("least", least).iter().all(|e| e.contains("200000 is more than 512")));
-        let fill = "script.on_draw(function(ui) ui:row({ w = 1e6, h = 1e6 }, function() ui:text('0', { size = 'fill' }) end) end)";
+        let fill = "script.on_draw(function(ui) ui:row({ size = 1e6 }, function() ui:text('0', { font_size = 'fill' }) end) end)";
         assert_eq!(errors("fill", fill), ["none", "none"]);
-        let line = "script.on_draw(function(ui) ui:text(string.rep('M', 1000), { size = 512 }) end)";
+        let line = "script.on_draw(function(ui) ui:text(string.rep('M', 1000), { font_size = 512 }) end)";
         assert!(errors("line", line)[1].contains("is too big to draw"));
     }
 
     #[test]
     fn values_that_arent_numbers_or_colours_are_errors() {
         for (name, draw) in [
-            ("accent", "ui:rect(0, 0, 4, 4, { fill = '#1\u{e9}234' })"),
-            ("nan-width", "ui:text('scrolls along', { w = 0/0, overflow = 'scroll' })"),
-            ("infinite", "ui:text('x', { x = math.huge })"),
-            ("nan-rect", "ui:rect(0, 0, 0/0, 4, {})"),
-            ("nan-share", "ui:row({ w = 'NaN%' }, function() end)"),
+            ("accent", "ui:rect({ size = 4, fill = '#1\u{e9}234' })"),
+            ("nan-width", "ui:text('scrolls along', { size = vector.create(0/0, 10), overflow = 'scroll' })"),
+            ("infinite", "ui:text('x', { offset = vector.create(math.huge, 0) })"),
+            ("nan-rect", "ui:rect({ size = vector.create(0/0, 4) })"),
+            ("nan-share", "ui:row({}, function() ui:row({ w = 'NaN%' }, function() end) end)"),
         ] {
             for error in errors(name, &format!("script.on_draw(function(ui) {draw} end)")) {
                 assert!(error != "none" && !error.contains("crashed"), "{name}: {error}");
             }
         }
-        let negative = "script.on_draw(function(ui) ui:rect(0, 0, -1, 10, { fill = '#ffffff', shadow = {} }) end)";
+        let negative = "script.on_draw(function(ui) ui:rect({ size = vector.create(-1, 10), fill = '#ffffff', shadow = {} }) end)";
         assert_eq!(errors("negative", negative), ["none", "none"]);
     }
 
     #[test]
     fn shapes_that_would_need_endless_curves_are_errors() {
-        let cubic = "path.new():move(0, 0):cubic(1e300, 0, 0, 1e300, 9, 9)";
+        let cubic = "path.new():move(vector.zero):cubic(vector.create(1e30, 0), vector.create(0, 1e30), vector.create(9, 9))";
         for (name, shape) in [
-            ("arc-radius", "path.new():arc(0, 0, 1e300, 0, 90)"),
-            ("arc-angle", "path.new():arc(0, 0, 10, 0, 1e12)"),
-            ("arc-nan", "path.new():arc(0, 0, 0/0, 0, 90)"),
-            ("circle", "path.circle(0, 0, 1e300)"),
-            ("round-rect", "path.rect(0, 0, 1e300, 1e300, 1e299)"),
+            ("arc-radius", "path.new():arc(vector.zero, 1e300, 0, 90)"),
+            ("arc-angle", "path.new():arc(vector.zero, 10, 0, 1e12)"),
+            ("arc-nan", "path.new():arc(vector.zero, 0/0, 0, 90)"),
+            ("circle", "path.circle(vector.zero, 1e300)"),
+            ("round-rect", "path.rect(vector.zero, 1e30, 1e299)"),
             ("cubic", cubic),
-            ("polygon", "path.polygon({ 0, 0, 1e300, 0, 5, 5 })"),
+            ("polygon", "path.polygon({ vector.zero, vector.create(1e30, 0), vector.create(5, 5) })"),
             ("svg-arc", "path.svg('M0 0A1e300 1e300 0 0 1 5 5')"),
             ("svg-steps", "path.svg('m0 0' .. string.rep('l900000 0', 2))"),
         ] {
@@ -1023,16 +1024,16 @@ script.on_draw(function(ui) {call} end)"), *error)));
                 assert!(error.contains("1000000"), "{name}: {error}");
             }
         }
-        let curve = "path.new():move(0, 0):cubic(1, 0, 0, 1, 9, 9)";
-        for (name, options) in [("scaled", "w = 1e30, h = 1e30, viewbox = { 0, 0, 10, 10 }, fill = '#ffffff'"), ("stroke", "stroke = '#ffffff', stroke_width = 1e30")] {
+        let curve = "path.new():move(vector.zero):cubic(vector.create(1, 0), vector.create(0, 1), vector.create(9, 9))";
+        for (name, options) in [("scaled", "size = 1e30, viewbox = { size = 10 }, fill = '#ffffff'"), ("stroke", "stroke = '#ffffff', stroke_width = 1e30")] {
             for error in errors(name, &format!("script.on_draw(function(ui) ui:path({curve}, {{ {options} }}) end)")) {
                 assert!(error.contains("1000000"), "{name}: {error}");
             }
         }
         for (name, angle) in [("ui-arc-infinite", "math.huge"), ("ui-arc-nan", "0/0")] {
-            assert!(errors(name, &format!("script.on_draw(function(ui) ui:arc(10, 10, 5, 0, {angle}) end)")).iter().all(|e| e.contains("ui:arc")), "{name}");
+            assert!(errors(name, &format!("script.on_draw(function(ui) ui:arc(vector.create(10, 10), 5, 0, {angle}) end)")).iter().all(|e| e.contains("ui:arc")), "{name}");
         }
-        let turns = "script.on_draw(function(ui) ui:arc(10, 10, 5, 0, 1e12) ui:path(path.new():arc(0, 0, 10, 0, 1e6), { fill = '#ffffff' }) end)";
+        let turns = "script.on_draw(function(ui) ui:arc(vector.create(10, 10), 5, 0, 1e12) ui:path(path.new():arc(vector.zero, 10, 0, 1e6), { fill = '#ffffff' }) end)";
         assert_eq!(errors("turns", turns), ["none", "none"]);
     }
 
@@ -1040,8 +1041,8 @@ script.on_draw(function(ui) {call} end)"), *error)));
     fn paths_count_towards_their_scripts_memory() {
         let (font, live) = (font(), LiveCache::default());
         for (name, each_draw, body) in [
-            ("grows", 50, "path.new():move(0, 0)\n local function add() p:line(1, 1) p:arc(0, 0, 1e6, 0, 720) end"),
-            ("many", 50, "{}\n local function add() p[#p + 1] = path.circle(0, 0, 1e6) end"),
+            ("grows", 50, "path.new():move(vector.zero)\n local function add() p:line(vector.one) p:arc(vector.zero, 1e6, 0, 720) end"),
+            ("many", 50, "{}\n local function add() p[#p + 1] = path.circle(vector.zero, 1e6) end"),
             ("svgs", 1, "{}\n local data = 'M0 0' .. string.rep('a9 9 0 0 1 9 9', 4000)\n local function add() p[#p + 1] = path.svg(data) end"),
         ] {
             let script = format!("local p = {body}\nscript.on_draw(function(ui) for i = 1, {each_draw} do add() end script.redraw() end)");
@@ -1061,8 +1062,8 @@ script.on_draw(function(ui) {call} end)"), *error)));
     fn a_widget_can_make_new_paths_for_every_draw() {
         let script = "script.on_draw(function(ui)
             for i = 1, 20 do
-                local p = path.new():move(0, 0)
-                for j = 1, 100 do p:line(j, i) end
+                local p = path.new():move(vector.zero)
+                for j = 1, 100 do p:line(vector.create(j, i)) end
                 ui:path(p:close(), { fill = '#ffffff' })
             end
             script.redraw()
@@ -1078,10 +1079,10 @@ script.on_draw(function(ui) {call} end)"), *error)));
 
     #[test]
     fn one_draw_can_only_record_so_much() {
-        let path = "local p = path.new():move(0, 0) for i = 1, 1000 do p:line(i, i) end";
+        let path = "local p = path.new():move(vector.zero) for i = 1, 1000 do p:line(vector.create(i, i)) end";
         let values = "local values = table.create(1000, 1)";
         for (name, before, call) in [
-            ("rects", "", "ui:rect(0, 0, 1, 1, {})"),
+            ("rects", "", "ui:rect({ size = 1 })"),
             ("text", "local text = string.rep('x', 10000)", "ui:text(text)"),
             ("graphs", values, "ui:graph(values, {})"),
             ("paths", path, "ui:path(p, { fill = '#ffffff' })"),
@@ -1098,7 +1099,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
 
     #[test]
     fn one_draw_can_only_make_so_many_pixels() {
-        let script = "script.on_draw(function(ui) for i = 1, 60 do ui:text(i .. string.rep('M', 30), { size = 512 }) end end)";
+        let script = "script.on_draw(function(ui) for i = 1, 60 do ui:text(i .. string.rep('M', 30), { font_size = 512 }) end end)";
         let (_scratch, installed) = module("pixels", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
         instance.draw(&font(), &LiveCache::default(), Drawing::Gpu);
@@ -1111,7 +1112,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         png[16..24].copy_from_slice(&[0, 0, 0x4e, 0x20, 0, 0, 0x4e, 0x20]);
         let crc = png_crc(&png[12..29]);
         png[29..33].copy_from_slice(&crc.to_be_bytes());
-        let script = "script.on_draw(function(ui) ui:image(script.resources.big, { x = 0, y = 0, w = 16, h = 16 }) end)";
+        let script = "script.on_draw(function(ui) ui:image(script.resources.big, { size = 16 }) end)";
         for drawing in [Drawing::Cpu, Drawing::Gpu] {
             let (_scratch, installed) = module_with(&format!("big-{drawing:?}"), script, &[("keyboard/big.png", &png)]);
             let mut instance = Instance::start(0, &widget(), installed, None, None);
@@ -1219,7 +1220,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
     #[test]
     fn scrolling_text_keeps_asking_for_frames_and_short_text_does_not() {
         for (title, scrolls) in [("a title far too long for a sixty four pixel tile", true), ("hi", false)] {
-            let script = format!("script.on_draw(function(ui) ui:text({title:?}, {{ w = 64, overflow = 'scroll' }}) end)");
+            let script = format!("script.on_draw(function(ui) ui:text({title:?}, {{ size = vector.create(64, 20), overflow = 'scroll' }}) end)");
             let (_scratch, installed) = module("scroll", &script);
             let mut instance = Instance::start(0, &widget(), installed, None, None);
             assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_some());
@@ -1230,10 +1231,10 @@ script.on_draw(function(ui) {call} end)"), *error)));
     #[test]
     fn text_options_that_dont_go_together_are_errors() {
         for (options, says) in [
-            ("{ overflow = 'wrap' }", "overflow needs w"),
-            ("{ w = 40, lines = 2 }", "lines only works with overflow = \"wrap\""),
-            ("{ w = 40, overflow = 'scroll', min_size = 8 }", "min_size only works with overflow = \"shrink\""),
-            ("{ w = 40, overflow = 'fade' }", "is not ellipsis, shrink, wrap, scroll or clip"),
+            ("{ overflow = 'wrap' }", "overflow needs size"),
+            ("{ size = 40, lines = 2 }", "lines only works with overflow = \"wrap\""),
+            ("{ size = 40, overflow = 'scroll', min_font_size = 8 }", "min_font_size only works with overflow = \"shrink\""),
+            ("{ size = 40, overflow = 'fade' }", "is not ellipsis, shrink, wrap, scroll or clip"),
         ] {
             let script = format!("script.on_draw(function(ui) ui:text('x', {options}) end)");
             let (_scratch, installed) = module("text-options", &script);
