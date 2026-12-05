@@ -1,4 +1,4 @@
--- A package's `options.luau` says what the user can set for the package. It runs again whenever a value
+-- In `options.luau` you declare what the user can set for the package. It runs again whenever a value
 -- changes, with `current` holding the values. Every run must declare the same options, and values only
 -- change what's shown.
 

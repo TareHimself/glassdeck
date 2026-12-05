@@ -43,7 +43,7 @@ export type Placement = {
 }
 
 -- Options for `ui:text`. At the top level, text without a `size` is as big as it measures, with its
--- pivot at `offset`. With a `size`, it fits in that box, and `align` and `overflow` say how.
+-- pivot at `offset`. With a `size`, it fits in that box, placed by `align` and `overflow`.
 export type TextOptions = Placement & Pinned & {
     -- The box the text fits in, which `align` and `overflow` need. One number makes a square.
     size: (number | vector)?,

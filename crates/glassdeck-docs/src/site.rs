@@ -814,7 +814,9 @@ fn sample(path: &str, text: &str, from: Option<&str>) -> Result<String> {
         None => text.trim_end().to_owned(),
     };
     ensure!(!code.contains("```"), "{path} has ``` in it, which would end its code block");
-    let title = path.strip_prefix("content/").map_or(path, |inside| inside.splitn(3, '/').nth(2).unwrap_or(inside));
+    let inside = path.strip_prefix("content/").map_or(path, |inside| inside.splitn(3, '/').nth(2).unwrap_or(inside));
+    // The Resources tab shows a file without the assets folder it's kept in.
+    let title = ["assets/keyboard/", "assets/host/"].iter().find_map(|folder| inside.strip_prefix(folder)).unwrap_or(inside);
     Ok(format!("```{language} title={}\n{code}\n```", quoted(title)))
 }
 
@@ -875,7 +877,7 @@ fn luau_library() -> String {
     }
     write!(
         out,
-        "\nIn `options.luau` there's no {}. It runs again every time a value changes, and it has to declare the same options each time, so nothing in it can depend on the clock or on chance.\n\nThese are gone everywhere: {}.",
+        "\nIn `options.luau` there's no {}. It runs again every time a value changes, and it has to declare the same options each time, so nothing in it can depend on the clock or on chance.\n\nNo script can use {}.",
         or_list(&missing_in_options.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>()),
         code(&mut REMOVED.iter().map(|name| name.to_string()))
     )
@@ -1102,6 +1104,12 @@ end
         assert!(built(&written("index.md", "<!-- sample content/x.png -->\n")).is_err());
         assert!(built(&written("index.md", "<!-- sample content/x.luau nothing -->\n")).is_err());
         assert!(built(&written("index.md", "<!-- package content/widgets/clock none.png keyboard.luau -->\n")).is_err());
+    }
+
+    #[test]
+    fn a_resource_sample_is_titled_as_the_resources_tab_shows_it() {
+        let titled = sample("content/effects/sparkle/assets/keyboard/sparkle.sprite.json", "{}", None).unwrap();
+        assert!(titled.starts_with("```json title=\"sparkle.sprite.json\"\n"), "{titled}");
     }
 
     #[test]

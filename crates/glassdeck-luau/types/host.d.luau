@@ -69,14 +69,14 @@ export type NowPlaying = {
     track: number,
     -- The cover as the player gave it, usually a JPEG or PNG. `image.fit` makes it fit for `live.put`.
     cover: string?,
-    -- Seconds into the track, when the player says.
+    -- Seconds into the track, when the player reports it.
     position: number?,
-    -- The track's length in seconds, when the player says.
+    -- The track's length in seconds, when the player reports it.
     duration: number?,
 }
 
 -- The PC's default speakers, and what they're playing. Listening starts the first time a script asks,
--- so the first answer is silence. On a machine without speakers, each call is an error that says so.
+-- so the first answer is silence. On a machine without speakers, each call is an error.
 declare audio: {
     -- Loudness from 0 to 1 in `count` bands (1 to 64), evenly spaced in pitch from 40 Hz to 16 kHz.
     bands: (count: number) -> { number },
@@ -101,7 +101,7 @@ declare store: {
 }
 
 -- What the PC is playing, from Windows' media controls. `play_pause`, `next` and `previous` ask the
--- player. Each is an error when nothing is playing, and a player that refuses says so in the log.
+-- player. Each is an error when nothing is playing, and when a player refuses, the log shows it.
 declare media: {
     -- The track that's playing or paused, or `nil` when nothing is.
     current: () -> NowPlaying?,

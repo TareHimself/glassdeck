@@ -77,7 +77,7 @@ export type Battery = {
     percent: number,
     -- Whether it's charging.
     charging: boolean,
-    -- Minutes of charge left, or `nil` when the machine doesn't say.
+    -- Minutes of charge left, or `nil` when the machine doesn't report it.
     minutes_left: number?,
 }
 
