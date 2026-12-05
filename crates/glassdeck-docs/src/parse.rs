@@ -94,11 +94,18 @@ impl<'a> Parser<'a> {
     fn statement(&mut self, line: Line, doc: Option<String>) -> Result<Vec<Item>> {
         let text = line.text;
         if let Some(rest) = text.strip_prefix("declare extern type ") {
-            let name = rest
+            let (name, base) = rest
                 .strip_suffix(" with")
-                .filter(|name| identifier(name))
+                .map(|head| match head.split_once(" extends ") {
+                    Some((name, base)) => (name, Some(base)),
+                    None => (head, None),
+                })
+                .filter(|(name, base)| identifier(name) && base.is_none_or(identifier))
                 .ok_or_else(|| {
-                    self.error(line.number, "expected `declare extern type Name with`")
+                    self.error(
+                        line.number,
+                        "expected `declare extern type Name with` or `declare extern type Name extends Base with`",
+                    )
                 })?;
             let head = Item {
                 name: Name::Type {
@@ -106,7 +113,7 @@ impl<'a> Parser<'a> {
                     generics: None,
                 },
                 kind: Kind::Table {
-                    extends: Vec::new(),
+                    extends: base.into_iter().map(str::to_owned).collect(),
                 },
                 doc,
                 line: line.number,
@@ -476,7 +483,7 @@ declare format: {
 declare function any<T>(section: T): boolean
 
 -- a shape
-declare extern type Path with
+declare extern type Path extends Shape with
     frames: number
     -- a line to the point
     function line(self, point: vector): Path
@@ -527,7 +534,7 @@ declare padding: (number | { top: number? })?
                     &function("<T>(section: T) -> boolean"),
                     Some("true when any is")
                 ),
-                ("Path".into(), &table(&[]), Some("a shape")),
+                ("Path".into(), &table(&["Shape"]), Some("a shape")),
                 ("Path.frames".into(), &value("number"), None),
                 (
                     "Path:line".into(),

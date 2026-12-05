@@ -26,14 +26,14 @@ export type Press = {
 }
 
 -- Each callback is registered once; a second call is an error.
-export type Effect = OptionsEvent & {
+declare extern type Effect extends OptionsEvent with
     -- Draws one press, each frame while it lasts; required
-    on_draw_press: (callback: (ui: Ui, press: Press) -> ()) -> (),
+    on_draw_press: (callback: (ui: Ui, press: Press) -> ()) -> ()
     -- Every key on the board: script.keys[n].center - press.area.offset places key n in the drawing area
-    keys: { Key },
+    keys: { Key }
     -- assets/keyboard/ as tables: script.resources.sparkle is sparkle.sprite.json (see resources.d.luau)
-    resources: KeyboardResources,
-}
+    resources: KeyboardResources
+end
 
 -- This script: its callbacks, the keys and its files
 declare script: Effect

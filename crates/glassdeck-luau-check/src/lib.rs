@@ -102,7 +102,10 @@ pub mod definitions {
     pub const HOST: &str = include_str!("../../glassdeck-luau/types/host.d.luau");
     pub const FORWARDED_OPTIONS: &str = include_str!("../../glassdeck-luau/types/forwarded-options.d.luau");
     pub const OPTIONS_API: &str = include_str!("../../glassdeck-luau/types/options-api.d.luau");
+    /// What a canvas's and a shader key effect's `keyboard.luau` share
+    pub const SHADER_SCRIPT: &str = include_str!("../../glassdeck-luau/types/shader-script.d.luau");
     pub const CANVAS: &str = include_str!("../../glassdeck-luau/types/canvas.d.luau");
+    pub const SHADER_EFFECT: &str = include_str!("../../glassdeck-luau/types/shader-effect.d.luau");
     /// The `ui`, paths and sprites a widget's or key effect's `keyboard.luau` draws with
     pub const DRAWING: &str = include_str!("../../glassdeck-luau/types/drawing.d.luau");
     /// A widget's `keyboard.luau`: its `script` table and the host half's messages

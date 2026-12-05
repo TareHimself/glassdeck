@@ -15,7 +15,7 @@ use anyhow::{Context, Result, ensure};
 use glassdeck_gpu::offscreen::Offscreen;
 use glassdeck_draw::{InputValue, render_size};
 use glassdeck_gpu::program::CanvasProgram;
-use glassdeck_gpu::script::CanvasScript;
+use glassdeck_gpu::script::{CanvasScript, ShaderScriptOf};
 use glassdeck_gpu::state::ScriptCrashed;
 use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
 use glassdeck_luau::Print;
@@ -325,9 +325,10 @@ impl Session {
 }
 
 fn wait_for(r: &Running, playing: bool, now: Instant) -> Duration {
-    let host = r.host.as_ref().and_then(HostSide::next_timer).map(|at| at.saturating_duration_since(now));
-    let frame = playing.then(|| r.next_frame.saturating_duration_since(now));
-    [host, frame, Some(IDLE)].into_iter().flatten().min().unwrap_or(IDLE)
+    let host = r.host.as_ref().and_then(HostSide::next_timer);
+    let timer = r.script.as_ref().and_then(CanvasScript::next_timer);
+    let frame = playing.then_some(r.next_frame);
+    [host, timer, frame].into_iter().flatten().map(|at| at.saturating_duration_since(now)).chain([IDLE]).min().unwrap_or(IDLE)
 }
 
 /// Runs the host half, hands what it sent to `keyboard.luau`, and draws a frame when one is due.
@@ -363,7 +364,7 @@ fn step(cx: &Session, r: &mut Running, playing: bool) -> Result<()> {
     let delta = r.last.map_or(0.0, |last| time - last);
     let changes = match &r.script {
         Some(script) => {
-            script.frame(time, delta, r.index)?;
+            script.frame(time, delta, r.index, now)?;
             if !r.started {
                 let unwritten = script.unwritten();
                 ensure!(unwritten.is_empty(), "keyboard.luau never wrote these inputs: {}", unwritten.join(", "));
@@ -614,7 +615,7 @@ fn show(cx: &mut Session, files: &[SourceFile], values: &serde_json::Map<String,
 /// `keyboard.luau`, ready for its first frame; a canvas without one has none.
 fn load_script(cx: &Session, files: &CanvasFiles) -> Result<Option<CanvasScript>> {
     match &files.script {
-        Some(source) => Ok(Some(CanvasScript::load(source, files.messages.as_deref(), &files.canvas.inputs, Some(cx.printer(LogSource::Keyboard)))?)),
+        Some(source) => Ok(Some(CanvasScript::load(source, files.messages.as_deref(), &files.canvas.inputs, Some(cx.printer(LogSource::Keyboard)), ShaderScriptOf::Canvas)?)),
         None => Ok(None),
     }
 }

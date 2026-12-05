@@ -22,6 +22,7 @@ glassdeck-luau-check.workspace = true
 glassdeck-platform.workspace = true
 glassdeck-messages.workspace = true
 glassdeck-package.workspace = true
+glassdeck-docs.workspace = true
 glassdeck-paths.workspace = true
 glassdeck-proto.workspace = true
 glassdeck-setup.workspace = true

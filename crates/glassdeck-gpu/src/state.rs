@@ -1,6 +1,7 @@
 //! A canvas's script, clock and inputs, whichever driver draws it.
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use anyhow::{Result, anyhow, bail};
 use glassdeck_draw::{Clock, Step, Values};
@@ -8,7 +9,7 @@ use glassdeck_luau::Print;
 use glassdeck_luau::messages::Sent;
 use glassdeck_package::{Canvas, CanvasFiles, EffectShaderFiles};
 
-use crate::script::CanvasScript;
+use crate::script::{CanvasScript, ShaderScriptOf};
 
 pub struct CanvasState {
     pub canvas: Canvas,
@@ -45,19 +46,19 @@ impl CanvasState {
     pub fn new(files: &CanvasFiles, print: Option<Print>) -> Result<Self> {
         let feedback = files.canvas.targets.iter().any(|target| target.feedback);
         let animated = feedback || files.passes.iter().chain([&files.fragment]).any(|essl| may_read_clock(essl));
-        Self::with(files.canvas.clone(), animated, files.script.as_deref(), files.messages.as_deref(), print)
+        Self::with(files.canvas.clone(), animated, files.script.as_deref(), files.messages.as_deref(), print, ShaderScriptOf::Canvas)
     }
 
     /// A shader effect's script and inputs, which it writes as a canvas's script does. It draws a
     /// frame whenever a press is live, so it always counts as animated.
     pub fn for_effect(files: &EffectShaderFiles, print: Option<Print>) -> Result<Self> {
         let canvas = Canvas { scale: crate::key_effects::EFFECT_SCALE, frame_rate: 60, inputs: files.inputs.clone(), targets: Vec::new(), passes: Vec::new() };
-        Self::with(canvas, true, files.script.as_deref(), files.messages.as_deref(), print)
+        Self::with(canvas, true, files.script.as_deref(), files.messages.as_deref(), print, ShaderScriptOf::KeyEffect)
     }
 
-    fn with(canvas: Canvas, animated: bool, script: Option<&str>, messages: Option<&str>, print: Option<Print>) -> Result<Self> {
+    fn with(canvas: Canvas, animated: bool, script: Option<&str>, messages: Option<&str>, print: Option<Print>, of: ShaderScriptOf) -> Result<Self> {
         let script = match script {
-            Some(source) => Some(CanvasScript::load(source, messages, &canvas.inputs, print).map_err(in_script)?),
+            Some(source) => Some(CanvasScript::load(source, messages, &canvas.inputs, print, of).map_err(in_script)?),
             None => None,
         };
         Ok(Self { canvas, animated, script, values: BTreeMap::new(), last: None, index: 0, begun: false })
@@ -70,7 +71,7 @@ impl CanvasState {
         self.last = Some(seconds);
         let changes = match &self.script {
             Some(script) => {
-                script.frame(seconds, delta, self.index).map_err(in_script)?;
+                script.frame(seconds, delta, self.index, Instant::now()).map_err(in_script)?;
                 let unwritten = if self.begun { Vec::new() } else { script.unwritten() };
                 if !unwritten.is_empty() {
                     return Err(in_script(anyhow!("keyboard.luau never wrote these inputs: {}", unwritten.join(", "))));
