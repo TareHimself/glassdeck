@@ -1,31 +1,14 @@
-//! Where widgets sit in the widget area, and the rules a layout must keep. An instance's number is its
+//! Where widgets sit on the panel, and the rules a layout must keep. An instance's number is its
 //! place in the list, on both host and keyboard.
 
 use anyhow::{Result, bail, ensure};
-use glassdeck_layout::{Layout, Variant};
+use glassdeck_layout::{PANEL_HEIGHT, PANEL_WIDTH};
 use glassdeck_package::{QualifiedId, Size, WidgetSize};
 
-/// The widget area in whole panel pixels: where widget (0, 0) sits, and how much room there is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WidgetArea {
-    pub x: u32,
-    pub y: u32,
-    pub size: Size,
-}
+/// The whole panel in pixels: widgets go anywhere on it, and the widget area is only a guide they snap to.
+pub const PANEL: Size = Size { w: PANEL_WIDTH as u32, h: PANEL_HEIGHT as u32 };
 
-impl WidgetArea {
-    /// The same on every layout: the F-row, which the area stops above, doesn't change.
-    pub fn of_panel() -> Self {
-        let area = Layout::new(Variant::Ansi).widget_area;
-        Self {
-            x: area.x.round() as u32,
-            y: area.y.round() as u32,
-            size: Size { w: area.width.floor() as u32, h: area.height.floor() as u32 },
-        }
-    }
-}
-
-/// Where an instance sits, relative to the widget area.
+/// Where an instance sits on the panel, from its top left corner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Placement {
     pub x: u32,
@@ -47,16 +30,16 @@ pub struct PlacedWidget {
     pub placement: Placement,
 }
 
-/// A layout fits the area, keeps each widget's allowed sizes and never overlaps.
+/// A layout stays on the panel, keeps each widget's allowed sizes and never overlaps.
 /// `size_of` gives an installed widget's sizes, and `None` for anything that isn't one.
-pub fn check_widgets(widgets: &[PlacedWidget], area: Size, size_of: impl Fn(&QualifiedId) -> Option<WidgetSize>) -> Result<()> {
+pub fn check_widgets(widgets: &[PlacedWidget], size_of: impl Fn(&QualifiedId) -> Option<WidgetSize>) -> Result<()> {
     ensure!(widgets.len() <= usize::from(u16::MAX), "a layout holds at most {} widgets", u16::MAX);
     for (index, widget) in widgets.iter().enumerate() {
         let Placement { x, y, w, h } = widget.placement;
         let name = format!("widget {index} ({})", widget.package);
         let Some(sizes) = size_of(&widget.package) else { bail!("{name}: no widget with that id is installed") };
         ensure!(sizes.resize.allows(sizes.size, Size { w, h }), "{name}: {w}x{h} is not a size this widget allows");
-        ensure!(x + w <= area.w && y + h <= area.h, "{name}: reaches outside the {}x{} widget area", area.w, area.h);
+        ensure!(x + w <= PANEL.w && y + h <= PANEL.h, "{name}: reaches off the {}x{} panel", PANEL.w, PANEL.h);
         if let Some(other) = widgets[..index].iter().position(|o| o.placement.overlaps(&widget.placement)) {
             bail!("{name}: overlaps widget {other} ({})", widgets[other].package);
         }
@@ -68,8 +51,6 @@ pub fn check_widgets(widgets: &[PlacedWidget], area: Size, size_of: impl Fn(&Qua
 mod tests {
     use super::*;
     use glassdeck_package::Resize;
-
-    const AREA: Size = Size { w: 1903, h: 256 };
 
     fn clock(id: &QualifiedId) -> Option<WidgetSize> {
         (id.as_str() == "widget.local.user.clock").then_some(WidgetSize {
@@ -83,19 +64,13 @@ mod tests {
     }
 
     #[test]
-    fn every_layout_has_the_same_widget_area() {
-        assert_eq!(Layout::new(Variant::Ansi).widget_area, Layout::new(Variant::Iso).widget_area);
-        assert_eq!(WidgetArea::of_panel(), WidgetArea { x: 8, y: 5, size: Size { w: 1903, h: 251 } });
-    }
-
-    #[test]
     fn accepts_widgets_side_by_side() {
-        check_widgets(&[widget(8, 0, 240, 120), widget(248, 0, 240, 120)], AREA, clock).unwrap();
+        check_widgets(&[widget(8, 0, 240, 120), widget(248, 0, 240, 120)], clock).unwrap();
     }
 
     #[test]
-    fn accepts_any_whole_pixel_position() {
-        check_widgets(&[widget(4, 3, 240, 120)], AREA, clock).unwrap();
+    fn accepts_any_whole_pixel_position_on_the_panel_keys_included() {
+        check_widgets(&[widget(4, 3, 240, 120), widget(1680, 960, 240, 120)], clock).unwrap();
     }
 
     #[test]
@@ -103,12 +78,13 @@ mod tests {
         let nope = PlacedWidget { package: QualifiedId::parse("widget.local.user.nope").unwrap(), placement: Placement { x: 0, y: 0, w: 8, h: 8 } };
         let cases = [
             (vec![widget(0, 0, 100, 120)], "not a size"),
-            (vec![widget(1800, 0, 240, 120)], "outside"),
+            (vec![widget(1800, 0, 240, 120)], "off the 1920x1080 panel"),
+            (vec![widget(0, 1000, 240, 120)], "off the 1920x1080 panel"),
             (vec![widget(0, 0, 240, 120), widget(232, 0, 240, 120)], "overlaps widget 0"),
             (vec![nope], "no widget"),
         ];
         for (widgets, reason) in cases {
-            let error = format!("{:#}", check_widgets(&widgets, AREA, clock).unwrap_err());
+            let error = format!("{:#}", check_widgets(&widgets, clock).unwrap_err());
             assert!(error.contains(reason), "{error}");
         }
     }

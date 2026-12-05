@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
-import { commands, events, WIDGET_AREA, type Dims, type LibraryError, type OptionsPanel, type PreviewRun, type Sizing, type SourceFile, type Value, type WidgetSource } from "../bindings";
+import { commands, events, PANEL_SIZE, type Dims, type LibraryError, type OptionsPanel, type PreviewRun, type Sizing, type SourceFile, type Value, type WidgetSource } from "../bindings";
 import { nextPreviewRun } from "../previews";
 import { Button } from "../components/Button";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
@@ -49,7 +49,7 @@ function sizesOf(sizing: Sizing): { name: string; dims: Dims }[] {
     case "any":
       return [
         { name: "Default", dims: sizing.size },
-        { name: "Max", dims: WIDGET_AREA },
+        { name: "Max", dims: PANEL_SIZE },
       ];
   }
 }

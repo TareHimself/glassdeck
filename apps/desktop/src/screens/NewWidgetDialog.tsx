@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { commands, SMALLEST_WIDGET, WIDGET_AREA, type Dims, type LibraryError, type Sizing } from "../bindings";
+import { commands, PANEL_SIZE, SMALLEST_WIDGET, WIDGET_AREA, type Dims, type LibraryError, type Sizing } from "../bindings";
 import { Button } from "../components/Button";
 import { Dialog, DialogActions } from "../components/Dialog";
 import { Field, Input } from "../components/Input";
@@ -87,9 +87,9 @@ function DimsInput({ name, dims, onChange }: { name: string; dims: Dims; onChang
   return (
     <div className={styles.row}>
       <span className={styles.rowName}>{name}</span>
-      {field("w", "width", WIDGET_AREA.w)}
+      {field("w", "width", PANEL_SIZE.w)}
       <span className={styles.times}>×</span>
-      {field("h", "height", WIDGET_AREA.h)}
+      {field("h", "height", PANEL_SIZE.h)}
     </div>
   );
 }

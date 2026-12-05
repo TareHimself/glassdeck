@@ -24,13 +24,9 @@ export function effectRing(size: number, spread: number): string {
   return base64Of(canvas, "image/png");
 }
 
-/** A widget's tile: its title on a translucent card, as base64 PNG. */
+/** A widget's tile: its title on transparent, as base64 PNG. */
 export function widgetTile(title: string, w: number, h: number, seconds: number): string {
   const [canvas, g] = canvasOf(w, h);
-  g.fillStyle = "rgba(8, 6, 24, 0.55)";
-  g.beginPath();
-  g.roundRect(0, 0, w, h, Math.min(w, h) * 0.12);
-  g.fill();
   g.fillStyle = "#ffffff";
   g.font = `600 ${Math.round(h * 0.18)}px Inter, sans-serif`;
   g.textAlign = "center";

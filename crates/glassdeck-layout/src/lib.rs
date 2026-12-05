@@ -19,10 +19,7 @@ const KEY_GAP_MM: f32 = 2.0;
 /// Gap under each row, top row first: the F-row sits apart from the rest.
 const GAP_BELOW_ROW_MM: [f32; ROWS] = [6.75, 2.0, 2.0, 2.0, 2.0, 3.07];
 const ROWS: usize = 6;
-
-const WIDGET_AREA_MARGIN_X: f32 = 8.1;
-const WIDGET_AREA_TOP: f32 = 5.0;
-/// Space left between the widget area and the F-row, as Keyglass leaves it.
+/// Where Keyglass divides the widget band from the keys.
 const WIDGET_AREA_GAP_ABOVE_KEYS: f32 = 80.0;
 
 const U: f32 = 17.0;
@@ -71,7 +68,7 @@ pub struct Layout {
     pub variant: Variant,
     /// Indexed like the firmware's pressed-key bitmap: row by row, left to right.
     pub keys: Vec<Rect>,
-    /// The band above the F-row where widgets go.
+    /// The band widgets snap to: the panel's width, from its top to Keyglass's divide above the F-row.
     pub widget_area: Rect,
 }
 
@@ -84,12 +81,7 @@ impl Layout {
         let tops = row_tops_mm();
         let keys = widths.iter().zip(tops).flat_map(|(row, top)| row_keys(row, top)).collect();
         let keys_top = tops[0] * PX_PER_MM;
-        let widget_area = Rect {
-            x: WIDGET_AREA_MARGIN_X,
-            y: WIDGET_AREA_TOP,
-            width: PANEL_WIDTH - 2.0 * WIDGET_AREA_MARGIN_X,
-            height: keys_top - WIDGET_AREA_GAP_ABOVE_KEYS - WIDGET_AREA_TOP,
-        };
+        let widget_area = Rect { x: 0.0, y: 0.0, width: PANEL_WIDTH, height: keys_top - WIDGET_AREA_GAP_ABOVE_KEYS };
         Self { variant, keys, widget_area }
     }
 
@@ -167,12 +159,12 @@ mod tests {
     }
 
     #[test]
-    fn widget_area_spans_the_top_and_stops_above_the_keys() {
+    fn widget_area_spans_the_panel_from_its_top_to_keyglass_divide() {
         let layout = Layout::new(Variant::Ansi);
         let area = layout.widget_area;
-        assert!(close(area.x, WIDGET_AREA_MARGIN_X) && close(area.x + area.width, PANEL_WIDTH - WIDGET_AREA_MARGIN_X));
-        assert!(close(area.y + area.height + WIDGET_AREA_GAP_ABOVE_KEYS, layout.keys[0].y));
-        assert!(area.height > 200.0);
+        assert!(close(area.x, 0.0) && close(area.y, 0.0) && close(area.width, PANEL_WIDTH));
+        assert!(close(area.height + WIDGET_AREA_GAP_ABOVE_KEYS, layout.keys[0].y));
+        assert_eq!(Layout::new(Variant::Iso).widget_area, area);
     }
 
     #[test]

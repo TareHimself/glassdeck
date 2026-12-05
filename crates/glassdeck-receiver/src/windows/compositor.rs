@@ -13,7 +13,6 @@ use crate::presentation::Outcome;
 use crate::widgets::Change;
 use crate::widgets::flat::{Flat, Look, over};
 use glassdeck_gpu::widgets::rect::Rect;
-use glassdeck_luau::placement::WidgetArea;
 use glassdeck_widget::{Drawing, Drawn};
 
 const UNTHROTTLED: usize = 0;
@@ -103,6 +102,9 @@ impl Compositor {
             Some(picture) => (picture.pixels.clone(), picture.width, picture.height),
             None => (vec![0; PANEL.0 * PANEL.1], PANEL.0, PANEL.1),
         };
+        for widget in self.widgets.looks() {
+            blend_onto(widget, &mut frame, width, height);
+        }
         if let Some(labels) = &self.labels {
             if !self.overlay.as_ref().is_some_and(|o| o.fits(width, height)) {
                 self.overlay = Some(Overlay::build(labels, width, height));
@@ -110,11 +112,7 @@ impl Compositor {
             self.overlay.as_ref().expect("overlay built").composite_onto(&mut frame);
         }
         for key in &self.keys {
-            blend_onto(key, (0, 0), &mut frame, width, height);
-        }
-        let area = WidgetArea::of_panel();
-        for widget in self.widgets.looks() {
-            blend_onto(widget, (area.x, area.y), &mut frame, width, height);
+            blend_onto(key, &mut frame, width, height);
         }
         self.window.update_with_buffer(&frame, width, height)?;
         Ok(())
@@ -156,9 +154,9 @@ impl Compositor {
     }
 }
 
-/// Blends a look, moved by `by`, over a frame. What's past the frame's edge is cut off.
-fn blend_onto(Look { at: Rect { x, y, w, .. }, pixels }: &Look, by: (u32, u32), frame: &mut [u32], width: usize, height: usize) {
-    let (left, top) = ((x + by.0) as usize, (y + by.1) as usize);
+/// Blends a look over a frame. What's past the frame's edge is cut off.
+fn blend_onto(Look { at: Rect { x, y, w, .. }, pixels }: &Look, frame: &mut [u32], width: usize, height: usize) {
+    let (left, top) = (*x as usize, *y as usize);
     for (row, pixels) in (top..height).zip(pixels.chunks_exact(*w as usize)) {
         for (column, &pixel) in (left..width).zip(pixels) {
             let below = &mut frame[row * width + column];

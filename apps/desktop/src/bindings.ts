@@ -21,8 +21,8 @@ export const commands = {
 	watchStream: (name: string, offer: string, options?: InvokeOptions) => typedError<Watching, GlassdeckdError>(__TAURI_INVOKE("watch_stream", { name, offer }, options)),
 	stopWatching: (stream: string, session: number, options?: InvokeOptions) => typedError<null, GlassdeckdError>(__TAURI_INVOKE("stop_watching", { stream, session }, options)),
 	/**
-	 *  Packs every package `theme` uses from the library, the built-in background aside, makes their boards,
-	 *  then makes it the active theme.
+	 *  Packs each package `theme` uses from the library, the built-in background aside, and makes its board,
+	 *  unless the outbox has them from the same content and app; then makes it the active theme.
 	 */
 	applyTheme: (theme: Theme, options?: InvokeOptions) => typedError<Applied, ApplyError>(__TAURI_INVOKE("apply_theme", { theme }, options)),
 	/**  What the library has of each of `ids`. */
@@ -211,11 +211,13 @@ export const EFFECT_SCALE = 0.5 as const;
 
 export const IMAGE_EXTENSIONS = ["jpg","jpeg","png","webp","gif","bmp","jfif"] as const;
 
+export const PANEL_SIZE = {"h":1080,"w":1920} as const;
+
 export const SMALLEST_WIDGET = 8 as const;
 
 export const VIDEO_EXTENSIONS = ["mp4","m4v","mov","mkv","webm","wmv"] as const;
 
-export const WIDGET_AREA = {"h":251,"w":1903} as const;
+export const WIDGET_AREA = {"h":256,"w":1920} as const;
 
 /* Types */
 export type ApiError = {
@@ -909,7 +911,7 @@ export type ShowState = "shown" |
 
 /**  How a widget may be sized when placed. */
 export type Sizing = { kind: "fixed"; size: Dims } | { kind: "range"; size: Dims; min: Dims; max: Dims } | 
-/**  Any size in the widget area; stored as the smallest widget up to the whole area */
+/**  Any size on the panel; stored as the smallest widget up to the whole panel */
 { kind: "any"; size: Dims };
 
 /**  What the keyboard runs, as far as the host can tell. */
@@ -1039,7 +1041,7 @@ export type ThemeEffect = {
 export type ThemeWidget = {
 	/**  A widget's qualified id, such as `widget.local.user.clock` */
 	package: string,
-	/**  Where it sits in the widget area, in panel pixels */
+	/**  Where it sits on the panel, from its top left corner, in panel pixels */
 	x: number,
 	y: number,
 	w: number,

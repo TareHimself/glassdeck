@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Link, useLocation } from "react-router";
 import {
   BUILT_IN_BACKGROUND,
@@ -6,8 +6,8 @@ import {
   commands,
   EFFECT_SCALE,
   events,
+  PANEL_SIZE,
   SMALLEST_WIDGET,
-  WIDGET_AREA,
   type BackgroundSummary,
   type EffectSummary,
   type PanelLayout,
@@ -31,13 +31,14 @@ import { useUpdating } from "../keyboardUpdate";
 import { BUILT_IN, useBuiltInBackground } from "../library";
 import { previewedOf, RING_TITLE, useEffectPreview, useEffectStill } from "../effects";
 import { pngUrl } from "../previews";
-import { overlaps, type Box } from "../widgetArea";
+import { dragTo, nudged, snapTargets, wholeArea, type Box, type Drag, type Guide } from "../placement";
 import { BackgroundOptionsDrawer, useBackgroundOptionsSource } from "./BackgroundOptionsDrawer";
 import { SelectedWidget } from "./SelectedWidget";
+import { gripsFor, SelectionFrame } from "./SelectionFrame";
 import { addedWidget } from "./Widgets";
 import styles from "./Overview.module.css";
 
-const PANEL = { w: 1920, h: 1080 };
+const PANEL = PANEL_SIZE;
 
 /** What the background card says when the theme names a background that isn't in the library. */
 const MISSING_BACKGROUND = "Missing background";
@@ -74,25 +75,53 @@ function boundsOf(widget: WidgetSummary | undefined, placedSize: Size): { min: S
     case "range":
       return { min: sizing.min, max: sizing.max };
     case "any":
-      return { min: { w: SMALLEST_WIDGET, h: SMALLEST_WIDGET }, max: WIDGET_AREA };
+      return { min: { w: SMALLEST_WIDGET, h: SMALLEST_WIDGET }, max: PANEL };
     default:
       return { min: placedSize, max: placedSize };
   }
 }
 
-const whole = Math.round;
-const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
+/** How near, in screen pixels, an edge or centre must come to a line to snap to it. */
+const SNAP_DISTANCE = 6;
+/** How far Shift+arrow moves the selected widget, in panel pixels; a plain arrow moves 1. */
+const BIG_NUDGE = 10;
 
-/** Where a move or resize by (dx, dy) panel pixels lands: on a whole pixel, inside the area and the widget's bounds. */
-function dragged(start: Box, mode: "move" | "resize", dx: number, dy: number, bounds: { min: Size; max: Size }): Box {
-  if (mode === "move") {
-    return { ...start, x: clamp(whole(start.x + dx), 0, WIDGET_AREA.w - start.w), y: clamp(whole(start.y + dy), 0, WIDGET_AREA.h - start.h) };
-  }
-  return {
-    ...start,
-    w: clamp(whole(start.w + dx), bounds.min.w, Math.min(bounds.max.w, WIDGET_AREA.w - start.x)),
-    h: clamp(whole(start.h + dy), bounds.min.h, Math.min(bounds.max.h, WIDGET_AREA.h - start.y)),
-  };
+const ARROWS: Record<string, { dx: number; dy: number }> = {
+  ArrowLeft: { dx: -1, dy: 0 },
+  ArrowRight: { dx: 1, dy: 0 },
+  ArrowUp: { dx: 0, dy: -1 },
+  ArrowDown: { dx: 0, dy: 1 },
+};
+
+const boxOf = (widget: ThemeWidget): Box => ({ x: widget.x, y: widget.y, w: widget.w, h: widget.h });
+const sameBox = (a: Box, b: Box) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+
+/** Where the keys start: the top of the highest key, on a whole pixel. */
+function keysTop(layout: PanelLayout): number {
+  return Math.round(Math.min(...layout.keys.map((key) => key.y ?? 0)));
+}
+
+/** The guide as a 1 px line on the preview, spanning its two ends. */
+function guideStyle(guide: Guide) {
+  const percent = (value: number, of: number) => `${(value / of) * 100}%`;
+  if (guide.axis === "x") return { left: percent(guide.at, PANEL.w), top: percent(guide.from, PANEL.h), width: "1px", height: percent(guide.to - guide.from, PANEL.h) };
+  return { left: percent(guide.from, PANEL.w), top: percent(guide.at, PANEL.h), width: percent(guide.to - guide.from, PANEL.w), height: "1px" };
+}
+
+/** The toolbar's height, its gap to the widget and a margin: less room than this above a widget puts it below. */
+const TOOLBAR_ROOM = 36;
+
+/** An element's laid-out width in screen pixels, and the ref that picks the element. */
+function useWidth(): [(element: HTMLElement | null) => void, number] {
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    if (!element) return;
+    const observer = new ResizeObserver((entries) => entries.forEach((entry) => setWidth(entry.contentRect.width)));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return [setElement, width];
 }
 
 function tileOf(tile: Tile | undefined, title: string) {
@@ -166,13 +195,41 @@ export function Overview() {
   const added = addedWidget(useLocation().state);
   const [selected, setSelected] = useState<number | null>(added);
   /** The widget being dragged, where it is now; the draft changes only when the drag ends. */
-  const [ghost, setGhost] = useState<{ index: number; box: Box } | null>(null);
+  const [ghost, setGhost] = useState<{ index: number; box: Box; drag: Drag; guides: Guide[] } | null>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const [measurePanel, panelWidth] = useWidth();
+  const panelRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      panel.current = element;
+      measurePanel(element);
+    },
+    [measurePanel],
+  );
   const { apply: applyTheme, applying, problem } = useApplyTheme();
 
   useEffect(() => {
     void commands.panelLayout().then(setLayout);
   }, []);
+
+  useEffect(() => {
+    if (selected === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      const arrow = ARROWS[e.key];
+      const inPreview = e.target === document.body || (e.target instanceof Node && !!panel.current?.parentElement?.contains(e.target));
+      if (!arrow || !inPreview) return;
+      e.preventDefault();
+      const step = e.shiftKey ? BIG_NUDGE : 1;
+      setDraft((d) => {
+        const widgets = d.widgets ?? [];
+        const widget = widgets[selected];
+        if (!widget) return d;
+        const box = nudged(boxOf(widget), arrow.dx * step, arrow.dy * step, widgets.filter((_, i) => i !== selected).map(boxOf));
+        return { ...d, widgets: widgets.map((w, i) => (i === selected ? { ...w, ...box } : w)) };
+      });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected]);
 
   const streamStatus = connection.state === "connected" ? connection.status.stream : null;
   useEffect(() => {
@@ -217,34 +274,54 @@ export function Overview() {
     setSelected(null);
   };
 
-  const startDrag = (e: ReactPointerEvent, index: number, mode: "move" | "resize") => {
+  const startDrag = (e: ReactPointerEvent, index: number, drag: Drag) => {
     e.stopPropagation();
     e.preventDefault();
     setSelected(index);
     const rect = panel.current?.getBoundingClientRect();
     const widget = placedWidgets[index];
-    if (!rect || !widget) return;
+    if (!rect || !widget || !layout) return;
     const scale = PANEL.w / rect.width;
-    const start: Box = { x: widget.x, y: widget.y, w: widget.w, h: widget.h };
+    const start = boxOf(widget);
     const bounds = boundsOf(library.widgets.find((w) => w.id === widget.package), start);
-    const others = placedWidgets.filter((_, i) => i !== index);
+    const others = placedWidgets.filter((_, i) => i !== index).map(boxOf);
+    const targets = snapTargets(wholeArea(layout.widget_area), keysTop(layout), others);
     let last = start;
+    setGhost({ index, box: start, drag, guides: [] });
     const move = (m: PointerEvent) => {
-      const next = dragged(start, mode, (m.clientX - e.clientX) * scale, (m.clientY - e.clientY) * scale, bounds);
-      if (others.some((o) => overlaps(next, o))) return;
-      last = next;
-      setGhost({ index, box: next });
+      const { box, guides } = dragTo(drag, start, last, (m.clientX - e.clientX) * scale, (m.clientY - e.clientY) * scale, bounds, others, targets, SNAP_DISTANCE * scale, m.altKey);
+      last = box;
+      setGhost({ index, box, drag, guides });
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       setGhost(null);
-      if (last !== start) setDraft((d) => ({ ...d, widgets: (d.widgets ?? []).map((w, i) => (i === index ? { ...w, ...last } : w)) }));
+      if (!sameBox(last, start)) setDraft((d) => ({ ...d, widgets: (d.widgets ?? []).map((w, i) => (i === index ? { ...w, ...last } : w)) }));
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
   const area = layout?.widget_area;
+  const selectionFrame = (() => {
+    if (selected === null || !selectedWidget) return null;
+    const box = ghost?.index === selected ? ghost.box : boxOf(selectedWidget);
+    const { min, max } = boundsOf(library.widgets.find((w) => w.id === selectedWidget.package), selectedWidget);
+    return (
+      <SelectionFrame
+        style={placed(box)}
+        title={titleOf(selectedWidget.package)}
+        geometry={`${box.x}, ${box.y} ${box.w}×${box.h}`}
+        grips={gripsFor({ w: min.w !== max.w, h: min.h !== max.h })}
+        dragging={ghost?.index === selected && ghost.drag.kind === "resize" ? ghost.drag.grip : null}
+        toolbarAbove={box.y * (panelWidth / PANEL.w) >= TOOLBAR_ROOM}
+        toolbarRight={box.x + box.w / 2 > PANEL.w / 2}
+        onMove={(e) => startDrag(e, selected, { kind: "move" })}
+        onGrip={(e, grip) => startDrag(e, selected, { kind: "resize", grip })}
+        onRemove={() => removeWidget(selected)}
+      />
+    );
+  })();
   const knownStream = !draft.stream || streams.some((s) => s.name === draft.stream);
   /** The chosen stream is attached right now, so the keyboard shows it instead of the background. */
   const live = streams.some((s) => s.name === draft.stream);
@@ -282,72 +359,66 @@ export function Overview() {
 
       <div className={styles.columns}>
         <section aria-label="Keyboard preview" className={styles.preview}>
-          <div className={styles.panel} ref={panel} onPointerDown={() => setSelected(null)}>
-            <BackgroundThumb className={styles.layer} background={background} values={draft.background.options ?? {}} live={!liveStream} />
-            {liveStream && <StreamLayer key={liveStream} className={styles.layer} name={liveStream} />}
-            {/* Over the background and under the widgets and keys, as on the keyboard */}
-            {effectPreview.picture && (
-              <img
-                className={styles.effect}
-                alt=""
-                data-layer="key-effect"
-                src={pngUrl(effectPreview.picture.png)}
-                style={onLayer({ x: effectPreview.picture.x, y: effectPreview.picture.y, w: effectPreview.picture.width, h: effectPreview.picture.height })}
-              />
-            )}
-            {area && <div className={styles.area} style={placed(area)} />}
-            {area &&
-              placedWidgets.map((widget, i) => {
-                const box = ghost?.index === i ? ghost.box : widget;
-                const resizable = (() => {
-                  const { min, max } = boundsOf(library.widgets.find((w) => w.id === widget.package), widget);
-                  return min.w !== max.w || min.h !== max.h;
-                })();
-                return (
-                  <div
+          <div className={styles.stage}>
+            <div className={styles.panel} ref={panelRef} onPointerDown={() => setSelected(null)}>
+              <BackgroundThumb className={styles.layer} background={background} values={draft.background.options ?? {}} live={!liveStream} />
+              {liveStream && <StreamLayer key={liveStream} className={styles.layer} name={liveStream} />}
+              {/* Over the background and under the widgets and keys, as on the keyboard */}
+              {effectPreview.picture && (
+                <img
+                  className={styles.effect}
+                  alt=""
+                  data-layer="key-effect"
+                  src={pngUrl(effectPreview.picture.png)}
+                  style={onLayer({ x: effectPreview.picture.x, y: effectPreview.picture.y, w: effectPreview.picture.width, h: effectPreview.picture.height })}
+                />
+              )}
+              {area && <div className={styles.area} style={placed(area)} />}
+              {layout &&
+                placedWidgets.map((widget, i) => {
+                  const box = ghost?.index === i ? ghost.box : widget;
+                  return (
+                    <div
+                      key={i}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Select ${titleOf(widget.package)}`}
+                      aria-pressed={selected === i}
+                      className={styles.widget}
+                      style={placed(box)}
+                      onPointerDown={(e) => startDrag(e, i, { kind: "move" })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") setSelected(i);
+                        if (e.key === "Delete" || e.key === "Backspace") removeWidget(i);
+                      }}
+                    >
+                      {tileOf(tiles[i], titleOf(widget.package))}
+                    </div>
+                  );
+                })}
+              {showKeys &&
+                layout?.keys.map((key, i) => (
+                  <button
                     key={i}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Select ${titleOf(widget.package)}`}
-                    aria-pressed={selected === i}
-                    className={styles.widget}
-                    style={placed({ x: (area.x ?? 0) + box.x, y: (area.y ?? 0) + box.y, w: box.w, h: box.h })}
-                    onPointerDown={(e) => startDrag(e, i, "move")}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") setSelected(i);
-                      if (e.key === "Delete" || e.key === "Backspace") removeWidget(i);
+                    type="button"
+                    className={styles.key}
+                    style={placed(key)}
+                    aria-label={`Press ${layout.labels[i] || "Space"}`}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      effectPreview.press(i, true);
                     }}
+                    onPointerUp={() => effectPreview.press(i, false)}
+                    onPointerLeave={(e) => e.buttons > 0 && effectPreview.press(i, false)}
                   >
-                    {tileOf(tiles[i], titleOf(widget.package))}
-                    {selected === i && (
-                      <>
-                        <span className={styles.geom}>
-                          {box.x}, {box.y} {box.w}×{box.h}
-                        </span>
-                        {resizable && <span className={styles.handle} aria-hidden="true" onPointerDown={(e) => startDrag(e, i, "resize")} />}
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-            {showKeys &&
-              layout?.keys.map((key, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  className={styles.key}
-                  style={placed(key)}
-                  aria-label={`Press ${layout.labels[i] || "Space"}`}
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    effectPreview.press(i, true);
-                  }}
-                  onPointerUp={() => effectPreview.press(i, false)}
-                  onPointerLeave={(e) => e.buttons > 0 && effectPreview.press(i, false)}
-                >
-                  {layout.labels[i]}
-                </button>
-              ))}
+                    {layout.labels[i]}
+                  </button>
+                ))}
+            </div>
+            <div className={styles.controls}>
+              {ghost?.guides.map((guide) => <span key={`${guide.axis}${guide.at}`} className={styles.guide} style={guideStyle(guide)} />)}
+              {selectionFrame}
+            </div>
           </div>
         </section>
 

@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use glassdeck_api::{THEME_FORMAT_VERSION, Theme};
-use glassdeck_luau::placement::{Placement, PlacedWidget, WidgetArea, check_widgets};
+use glassdeck_luau::placement::{Placement, PlacedWidget, check_widgets};
 use glassdeck_package::{Deck, PackageType, QualifiedId};
 use glassdeck_proto::{BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, WidgetSlot};
 use serde_json::{Map, Value as Json};
@@ -123,7 +123,7 @@ impl ActiveTheme {
             widgets.push((placement, Entry { package: id(&widget.package)?, options: widget.options.clone() }));
         }
         let layout: Vec<PlacedWidget> = widgets.iter().map(|(placement, e)| PlacedWidget { package: e.package.clone(), placement: *placement }).collect();
-        check_widgets(&layout, WidgetArea::of_panel().size, |id| packages.get(id).and_then(|i| i.package.manifest().widget().copied()))
+        check_widgets(&layout, |id| packages.get(id).and_then(|i| i.package.manifest().widget().copied()))
             .map_err(|e| bad_request(format!("{e:#}")))?;
         let effect = match &theme.effect {
             Some(effect) => {

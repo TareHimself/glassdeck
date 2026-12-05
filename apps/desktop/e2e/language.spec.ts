@@ -54,11 +54,11 @@ test("an error while typing is marked at its line, and logged once on save", asy
 test("bridge.luau has its own tab, and a kind that isn't one is marked at its place", async ({ page }) => {
   await page.getByRole("tab", { name: "bridge.luau" }).click();
   await page.locator(".monaco-editor .view-lines").click();
-  await page.keyboard.type("export type tapped = Signal<{ key: number }>", { delay: 20 });
+  await page.keyboard.insertText("export type tapped = Signal<{ key: number }>");
   await expect(page.locator(".monaco-editor .squiggly-error").first()).toBeVisible();
   await page.locator(".monaco-editor .view-lines").click();
   await page.keyboard.press("Control+A");
-  await page.keyboard.type("export type tapped = HostEvent<{ key: number }>", { delay: 20 });
+  await page.keyboard.insertText("export type tapped = HostEvent<{ key: number }>");
   await expect(page.locator(".monaco-editor .squiggly-error")).toHaveCount(0, { timeout: LANGUAGE_SERVER_MS });
 });
 

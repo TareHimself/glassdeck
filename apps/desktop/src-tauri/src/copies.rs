@@ -51,7 +51,7 @@ impl LibraryCopies {
     }
 
     /// Locked while it hashes, so two checks at once don't both hash a large video.
-    fn hash(&self, id: &str, folder: &Path) -> Result<String> {
+    pub fn hash(&self, id: &str, folder: &Path) -> Result<String> {
         let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         // Listed first, so an edit made while it hashes is noticed next time
         let files = source_files(folder)?;

@@ -80,6 +80,13 @@ impl Overlay {
         Self { width, height, pixels: canvas.pixels }
     }
 
+    /// Every key's cap with its label, each covering just that key, as the key layer's label layers start.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn all_key_labels(labels: &Labels, width: usize, height: usize) -> Vec<Change> {
+        let all: Vec<(usize, String)> = base_labels(&labels.keymap, labels.variant).into_iter().enumerate().collect();
+        Self::key_labels(labels, &all, width, height)
+    }
+
     /// Each changed key's cap redrawn with its new label, covering just that key.
     pub fn key_labels(labels: &Labels, changes: &[(usize, String)], width: usize, height: usize) -> Vec<Change> {
         let (scale_x, scale_y) = (width as f32 / PANEL_WIDTH, height as f32 / PANEL_HEIGHT);

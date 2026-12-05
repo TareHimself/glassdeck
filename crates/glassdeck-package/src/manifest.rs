@@ -70,7 +70,7 @@ impl<C> Manifest<C> {
 pub enum Kind<C> {
     /// Fills the panel behind everything
     Background(Content<C>),
-    /// Sits in the widget area
+    /// Sits anywhere on the panel, under the key labels
     Widget(WidgetSize),
     /// Draws around each key press, on the key effect layer
     Effect(EffectDetails),
