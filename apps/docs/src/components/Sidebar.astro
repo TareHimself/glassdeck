@@ -44,3 +44,25 @@ const inReference = here?.groups[0]?.label === "Reference";
     )
   }
 </div>
+
+<!-- Every link loads a new page, so the sidebar puts itself back where it was before it's first drawn. -->
+<script is:inline>
+  (() => {
+    const pane = document.currentScript?.closest(".sidebar-pane");
+    if (!pane) return;
+    const key = "gd-sidebar-scroll";
+    const saved = Number(sessionStorage.getItem(key)) || 0;
+    const place = () => {
+      pane.scrollTop = saved;
+      const current = pane.querySelector('[aria-current="page"]');
+      if (!current) return;
+      const row = current.getBoundingClientRect();
+      const shown = pane.getBoundingClientRect();
+      if (row.top < shown.top || row.bottom > shown.bottom) pane.scrollTop += row.top - shown.top - (shown.height - row.height) / 2;
+    };
+    place();
+    // The fonts arrive after this runs and change the rows' heights a little, so it's placed again then.
+    document.fonts.ready.then(place);
+    addEventListener("pagehide", () => sessionStorage.setItem(key, String(pane.scrollTop)));
+  })();
+</script>

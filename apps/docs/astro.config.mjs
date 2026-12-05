@@ -17,7 +17,7 @@ export default defineConfig({
       title: "Glassdeck Docs",
       favicon: "/favicon.svg",
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/TareHimself/glassdeck" }],
-      customCss: ["@fontsource-variable/inter", "@fontsource-variable/jetbrains-mono", "./src/styles/glassdeck.css"],
+      customCss: ["./src/styles/glassdeck.css"],
       markdown: { headingLinks: false },
       routeMiddleware: "./src/route-data.ts",
       components: {
