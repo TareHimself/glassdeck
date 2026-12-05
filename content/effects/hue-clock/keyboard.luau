@@ -5,12 +5,6 @@ local REACH = 0.5
 local hue = 200
 local heard = false
 
--- Drawing takes colours as "#rrggbbaa"
-local function hex(c: Color, alpha: number): string
-    local byte = function(value: number) return math.floor(math.clamp(value, 0, 1) * 255 + 0.5) end
-    return string.format("#%02x%02x%02x%02x", byte(c.x), byte(c.y), byte(c.z), byte(alpha))
-end
-
 bridge.on_hue(function(message)
     hue = message.degrees
     if not heard then
@@ -32,7 +26,7 @@ script.on_draw_press(function(ui: Ui, press: Press)
         pivot = 0.5,
         size = key.size + vector.one * out * 2,
         radius = key.radius + out / 2,
-        stroke = hex(color.hsv(hue, 0.7, 1), fade),
+        stroke = color.hsv(hue, 0.7, 1, fade),
         stroke_width = 3,
     })
 end)

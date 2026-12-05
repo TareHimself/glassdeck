@@ -964,18 +964,9 @@ impl Opts {
         Ok(Some([x, y, w, h].map(f64::from)))
     }
 
-    /// A hex string, a colour (a vector from `color`), or a gradient from `color.linear` or `color.radial`.
+    /// A colour, or a gradient from `color.linear` or `color.radial`.
     fn paint(&self, key: &str) -> mlua::Result<Option<Paint>> {
-        let colour = |value: Value| -> mlua::Result<Color> {
-            match value {
-                Value::String(hex) => Color::parse(&hex.to_str()?).map_err(self.wrap()),
-                Value::Vector(v) => {
-                    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
-                    Ok(Color { r: byte(v.x()), g: byte(v.y()), b: byte(v.z()), a: byte(v.w()) })
-                }
-                other => Err(self.error(format!("{key}: a colour is a hex string or a vector, not a {}", other.type_name()))),
-            }
-        };
+        let colour = |value: Value| self.colour_of(key, value);
         match self.get::<Value>(key)? {
             None | Some(Value::Nil) => Ok(None),
             Some(Value::Table(gradient)) => {
@@ -997,7 +988,16 @@ impl Opts {
     }
 
     fn color(&self, key: &str) -> mlua::Result<Option<Color>> {
-        self.string(key)?.map(|text| Color::parse(&text)).transpose().map_err(self.wrap())
+        match self.get::<Value>(key)? {
+            None | Some(Value::Nil) => Ok(None),
+            Some(value) => self.colour_of(key, value).map(Some),
+        }
+    }
+
+    fn colour_of(&self, key: &str, value: Value) -> mlua::Result<Color> {
+        let v = glassdeck_luau::color::colour(key, value).map_err(|e| self.error(e))?;
+        let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+        Ok(Color { r: byte(v.x()), g: byte(v.y()), b: byte(v.z()), a: byte(v.w()) })
     }
 
     /// A vector option's x and y.
@@ -1176,16 +1176,16 @@ mod tests {
 
     #[test]
     fn top_level_drawing_is_where_it_says() {
-        let commands = draw("ui:rect({ offset = vector.create(1, 2), size = vector.create(3, 4), fill = '#ff0000' }); ui:text('hi', { offset = vector.create(5, 6) })").unwrap();
+        let commands = draw("ui:rect({ offset = vector.create(1, 2), size = vector.create(3, 4), fill = color.hex('#ff0000') }); ui:text('hi', { offset = vector.create(5, 6) })").unwrap();
         assert_eq!(areas(&commands), [(1.0, 2.0, 3.0, 4.0), (5.0, 6.0, 0.0, 16.0)]);
     }
 
     #[test]
     fn a_pivot_puts_that_point_of_the_box_at_the_offset() {
         let commands = draw(
-            "ui:rect({ offset = ui.size / 2, pivot = 0.5, size = 10, fill = '#ff0000' })
-             ui:rect({ offset = ui.size, pivot = vector.create(1, 1), size = vector.create(20, 4), fill = '#ff0000' })
-             ui:rect({ fill = '#ff0000' })",
+            "ui:rect({ offset = ui.size / 2, pivot = 0.5, size = 10, fill = color.hex('#ff0000') })
+             ui:rect({ offset = ui.size, pivot = vector.create(1, 1), size = vector.create(20, 4), fill = color.hex('#ff0000') })
+             ui:rect({ fill = color.hex('#ff0000') })",
         )
         .unwrap();
         assert_eq!(areas(&commands), [(45.0, 15.0, 10.0, 10.0), (80.0, 36.0, 20.0, 4.0), (0.0, 0.0, 100.0, 40.0)]);
@@ -1211,7 +1211,7 @@ mod tests {
 
     #[test]
     fn text_that_fits_keeps_its_width_when_layout_rounds_its_box() {
-        let commands = draw("ui:row({}, function() ui:rect({ w = 0.6, fill = '#ffffff' }) ui:text('abc', { font_size = 3 }) end)").unwrap();
+        let commands = draw("ui:row({}, function() ui:rect({ w = 0.6, fill = color.hex('#ffffff') }) ui:text('abc', { font_size = 3 }) end)").unwrap();
         let Command::Text { fit: Some(fit), .. } = &commands[1] else { panic!("the text is fitted: {commands:?}") };
         assert!(fit.width >= 4.5, "three glyphs 1.5 wide get at least 4.5, not {}", fit.width);
     }
@@ -1238,7 +1238,7 @@ mod tests {
     #[test]
     fn a_stack_layers_its_children_over_its_background_in_call_order() {
         let commands = draw(
-            "ui:stack({ fill = '#000000', radius = 4 }, function()
+            "ui:stack({ fill = color.hex('#000000'), radius = 4 }, function()
                 ui:rect({ grow = 1 })
                 ui:rect({ position = 'absolute', right = 2, bottom = 3, w = 6, h = 6 })
                 ui:rect({ position = 'absolute', left = 1, top = 2, w = 6, h = 6 })
@@ -1265,7 +1265,7 @@ mod tests {
 
     #[test]
     fn a_shadow_moves_by_its_offset() {
-        let commands = draw("ui:rect({ fill = '#ffffff', shadow = { offset = vector.create(2, 3), blur = 4 } })").unwrap();
+        let commands = draw("ui:rect({ fill = color.hex('#ffffff'), shadow = { offset = vector.create(2, 3), blur = 4 } })").unwrap();
         assert!(matches!(&commands[0], Command::Rect { shadow: Some(Shadow { offset: (2.0, 3.0), blur: 4.0, .. }), .. }), "{commands:?}");
     }
 
@@ -1297,9 +1297,9 @@ mod tests {
 
     #[test]
     fn point_and_size_mistakes_fail_loudly() {
-        assert!(error("ui:rect({ offset = 3, fill = '#ff0000' })").contains("offset: give it a vector"));
-        assert!(error("ui:rect({ size = 'big', fill = '#ff0000' })").contains("size: give it a number or a vector"));
-        assert!(error("ui:rect({ pivot = vector.create(0/0, 0), fill = '#ff0000' })").contains("pivot:"));
+        assert!(error("ui:rect({ offset = 3, fill = color.hex('#ff0000') })").contains("offset: give it a vector"));
+        assert!(error("ui:rect({ size = 'big', fill = color.hex('#ff0000') })").contains("size: give it a number or a vector"));
+        assert!(error("ui:rect({ pivot = vector.create(0/0, 0), fill = color.hex('#ff0000') })").contains("pivot:"));
         assert!(error("ui:rect(1, 2, 3, 4)").contains("ui:rect: give it an options table, not a"));
         assert!(error("ui:arc(50, 20, 10, 0, 90)").contains("center: give it a vector"));
         assert!(error("ui:rect({ shadow = { x = 2 } })").contains("unknown option x"));
@@ -1319,7 +1319,7 @@ mod tests {
     fn a_path_fits_its_viewbox_to_its_box() {
         let commands = draw(
             "ui:path(path.new():move(vector.zero):line(vector.create(24, 24)), {
-                stroke = '#ffffff', viewbox = { size = 24 }, offset = vector.create(10, 5), size = vector.create(48, 24) })",
+                stroke = color.hex('#ffffff'), viewbox = { size = 24 }, offset = vector.create(10, 5), size = vector.create(48, 24) })",
         )
         .unwrap();
         let [Command::Path { path, area, stroke, .. }] = &commands[..] else { panic!("one path: {commands:?}") };
@@ -1332,9 +1332,9 @@ mod tests {
     #[test]
     fn a_path_in_a_row_takes_its_viewboxs_size() {
         let commands =
-            draw("ui:row({ align = 'start' }, function() ui:path(path.rect(vector.zero, 10), { fill = '#ff0000', viewbox = { size = vector.create(30, 20) } }) end)").unwrap();
+            draw("ui:row({ align = 'start' }, function() ui:path(path.rect(vector.zero, 10), { fill = color.hex('#ff0000'), viewbox = { size = vector.create(30, 20) } }) end)").unwrap();
         assert_eq!(areas(&commands), [(0.0, 0.0, 30.0, 20.0)]);
-        let commands = draw("ui:row({ align = 'start' }, function() ui:path(path.circle(vector.create(8, 6), 4), { fill = '#ff0000' }) end)").unwrap();
+        let commands = draw("ui:row({ align = 'start' }, function() ui:path(path.circle(vector.create(8, 6), 4), { fill = color.hex('#ff0000') }) end)").unwrap();
         assert_eq!(areas(&commands), [(0.0, 0.0, 12.0, 10.0)], "without a viewbox, out to its far edges");
     }
 
@@ -1343,11 +1343,11 @@ mod tests {
         let commands = draw(
             "local v = vector.create
              local p = path.new():move(v(0, 0)):line(v(10, 0)):quad(v(15, 5), v(10, 10)):cubic(v(8, 12), v(2, 12), v(0, 10)):close()
-             ui:path(p, { fill = '#ffffff' })
-             ui:path(path.new():arc(v(20, 20), 10, 0, 90), { stroke = '#ffffff' })
-             ui:path(path.polygon({ v(0, 0), v(10, 0), v(5, 8) }), { fill = '#ffffff' })
-             ui:path(path.svg('M0 0 L4 4 Z'), { fill = '#ffffff' })
-             ui:path(path.rect(v(2, 3), v(10, 4)), { fill = '#ffffff', viewbox = { offset = v(2, 3), size = v(10, 4) } })",
+             ui:path(p, { fill = color.hex('#ffffff') })
+             ui:path(path.new():arc(v(20, 20), 10, 0, 90), { stroke = color.hex('#ffffff') })
+             ui:path(path.polygon({ v(0, 0), v(10, 0), v(5, 8) }), { fill = color.hex('#ffffff') })
+             ui:path(path.svg('M0 0 L4 4 Z'), { fill = color.hex('#ffffff') })
+             ui:path(path.rect(v(2, 3), v(10, 4)), { fill = color.hex('#ffffff'), viewbox = { offset = v(2, 3), size = v(10, 4) } })",
         )
         .unwrap();
         let paths: Vec<&VectorPath> = commands.iter().map(|c| if let Command::Path { path, .. } = c { &**path } else { panic!("paths: {c:?}") }).collect();
@@ -1363,10 +1363,10 @@ mod tests {
     }
 
     #[test]
-    fn fills_take_a_hex_string_a_colour_or_a_gradient() {
+    fn fills_take_a_colour_or_a_gradient() {
         let commands = draw(
-            "ui:rect({ fill = color.linear({ '#ff0000', color.rgb(0, 0, 255) }, 90) })
-             ui:rect({ fill = color.radial({ '#ffffff', '#00000000' }) })
+            "ui:rect({ fill = color.linear({ color.hex('#ff0000'), color.rgb(0, 0, 255) }, 90) })
+             ui:rect({ fill = color.radial({ color.hex('#ffffff'), color.hex('#00000000') }) })
              ui:rect({ fill = color.hsv(120, 1, 1) })",
         )
         .unwrap();
@@ -1380,16 +1380,25 @@ mod tests {
 
     #[test]
     fn gradient_mistakes_fail_loudly() {
-        assert!(error("ui:rect({ fill = color.linear({ '#ff0000' }) })").contains("two colours or more"));
-        assert!(error("ui:rect({ fill = color.linear({ '#ff0000', 3 }) })").contains("not a hex string or a colour"));
-        assert!(error("ui:rect({ fill = { kind = 'conic', colors = { '#fff', '#000' } } })").contains("isn't a gradient"));
-        assert!(error("ui:rect({ fill = true })").contains("hex string or a vector"));
+        assert!(error("ui:rect({ fill = color.linear({ color.hex('#ff0000') }) })").contains("two colours or more"));
+        assert!(error("ui:rect({ fill = color.linear({ color.hex('#ff0000'), 3 }) })").contains("not a number"));
+        assert!(error("ui:rect({ fill = { kind = 'conic', colors = { color.hex('#fff'), color.hex('#000') } } })").contains("isn't a gradient"));
+        assert!(error("ui:rect({ fill = true })").contains("a colour is a Color, not a boolean"));
+    }
+
+    #[test]
+    fn hex_strings_are_not_colours() {
+        for options in ["{ fill = '#ff0000' }", "{ stroke = '#ffffff' }", "{ shadow = { color = '#000000' } }"] {
+            let error = error(&format!("ui:rect({options})"));
+            assert!(error.contains("such as color.hex(\"#ffffff\"), not a string"), "{options}: {error}");
+        }
+        assert!(error("ui:text('hi', { color = '#ffffff' })").contains("color: a colour is a Color"));
     }
 
     #[test]
     fn a_group_wraps_what_is_drawn_in_it() {
         let commands =
-            draw("ui:group({ rotate = 30, alpha = 0.5, clip = true, offset = vector.create(10, 0), size = 40 }, function() ui:rect({ fill = '#ff0000' }) end)").unwrap();
+            draw("ui:group({ rotate = 30, alpha = 0.5, clip = true, offset = vector.create(10, 0), size = 40 }, function() ui:rect({ fill = color.hex('#ff0000') }) end)").unwrap();
         let [Command::Group { area, effect, commands }] = &commands[..] else { panic!("one group: {commands:?}") };
         assert_eq!(*area, Area { x: 10.0, y: 0.0, w: 40.0, h: 40.0 });
         assert_eq!(*effect, Effect { alpha: 0.5, rotate: 30.0, scale: 1.0, clip: true });
@@ -1406,12 +1415,12 @@ mod tests {
     #[test]
     fn path_mistakes_fail_loudly() {
         let square = "path.rect(vector.zero, 1)";
-        assert!(error("ui:path(path.svg('M0 0 L'), { fill = '#ff0000' })").contains("isn't SVG path data"));
-        assert!(error("ui:path('M0 0 L1 1', { fill = '#ff0000' })").contains("give it a path"));
+        assert!(error("ui:path(path.svg('M0 0 L'), { fill = color.hex('#ff0000') })").contains("isn't SVG path data"));
+        assert!(error("ui:path('M0 0 L1 1', { fill = color.hex('#ff0000') })").contains("give it a path"));
         assert!(error(&format!("ui:path({square})")).contains("a fill, a stroke or both"));
-        assert!(error(&format!("ui:path({square}, {{ fill = '#ff0000', viewbox = {{ size = vector.create(0, 10) }} }})")).contains("above 0"));
-        assert!(error(&format!("ui:path({square}, {{ fill = '#ff0000', viewbox = {{ 0, 0, 24, 24 }} }})")).contains("unknown option 1"));
-        assert!(error(&format!("ui:path({square}, {{ fill = '#ff0000', viewbox = {{ offset = vector.one }} }})")).contains("give it a size"));
+        assert!(error(&format!("ui:path({square}, {{ fill = color.hex('#ff0000'), viewbox = {{ size = vector.create(0, 10) }} }})")).contains("above 0"));
+        assert!(error(&format!("ui:path({square}, {{ fill = color.hex('#ff0000'), viewbox = {{ 0, 0, 24, 24 }} }})")).contains("unknown option 1"));
+        assert!(error(&format!("ui:path({square}, {{ fill = color.hex('#ff0000'), viewbox = {{ offset = vector.one }} }})")).contains("give it a size"));
         assert!(error("path.new():line(vector.one)").contains("start with path:move"));
         assert!(error("path.new():move(1, 1)").contains("give it a vector"));
         assert!(error("path.polygon({ vector.zero, vector.one })").contains("three points or more"));

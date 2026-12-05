@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn chosen_values_show_and_bad_scripts_say_why() {
-        let source = r#"option("seconds", "Show seconds", toggle(false))"#;
+        let source = r#"option("seconds", "Show seconds", field.toggle(false))"#;
         let chosen = serde_json::json!({ "seconds": true });
         let OptionsPanel::Ready { items } = options_panel(source, chosen.as_object().unwrap()) else { panic!("didn't run") };
         let [PanelItem::Option(view)] = items.as_slice() else { panic!("one option") };

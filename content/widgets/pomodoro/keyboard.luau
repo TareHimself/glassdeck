@@ -32,14 +32,14 @@ script.on_draw(function(ui: Ui)
     local left = timer.ends - now
     local size = math.min(ui.size.x, ui.size.y)
     local center, r = ui.size / 2, size / 2 - 10
-    local color = if timer.phase == "work" then "#ff6b5c" else "#5cd68a"
-    ui:arc(center, r, 0, 360, { width = 8, color = "#ffffff30" })
-    ui:arc(center, r, 0, 360 * left / length(), { width = 8, color = color })
+    local phase_color = if timer.phase == "work" then color.hex("#ff6b5c") else color.hex("#5cd68a")
+    ui:arc(center, r, 0, 360, { width = 8, color = color.hex("#ffffff30") })
+    ui:arc(center, r, 0, 360 * left / length(), { width = 8, color = phase_color })
     local top_middle = vector.create(0.5, 0)
     ui:text(string.format("%d:%02d", left // 60, left % 60), {
         offset = center - vector.create(0, size * 0.14),
         pivot = top_middle,
         font_size = size * 0.22,
     })
-    ui:text(timer.phase, { offset = center + vector.create(0, size * 0.1), pivot = top_middle, font_size = size * 0.1, color = color })
+    ui:text(timer.phase, { offset = center + vector.create(0, size * 0.1), pivot = top_middle, font_size = size * 0.1, color = phase_color })
 end)

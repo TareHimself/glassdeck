@@ -128,9 +128,9 @@ half4 gradient(Pixel p, Inputs i) {
 
 /** Aurora's options in the mock: a colour in a section, and a speed. */
 export const AURORA_OPTIONS = `section("colours", "Colours", function()
-    option("low", "Low colour", color("#50ffb4"))
+    option("low", "Low colour", field.color(color.hex("#50ffb4")))
 end)
-option("speed", "Speed", range(1, 0.25, 2))
+option("speed", "Speed", field.range(1, 0.25, 2))
 `;
 
 export const CANVAS_FILES: SourceFile[] = [

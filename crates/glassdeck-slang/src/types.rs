@@ -16,7 +16,7 @@ static REPEATABLE: LazyLock<String> = LazyLock::new(|| Standard::Repeatable.defi
 const NO_RESOURCES: &str = "export type KeyboardResources = {}\nexport type HostResources = {}\n";
 const NO_FORWARDED_OPTIONS: &str = "declare extern type OptionsEvent with\nend\n";
 const ANY_INPUTS: &str = "declare inputs: any\n";
-const ANY_OPTIONS: &str = "export type Color = vector\n\nexport type Options = any\n\nexport type Changed = any\n";
+const ANY_OPTIONS: &str = "export type Options = any\n\nexport type Changed = any\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Script {
@@ -117,10 +117,12 @@ impl ScriptTypes {
         let file = |name, text| LuauFile { name, text };
         let standard = file("standard.d.luau", &STANDARD);
         let options = file("options.d.luau", self.options.as_str());
+        let color = file("color.d.luau", definitions::COLOR);
         let shared = file("shared.d.luau", definitions::SHARED);
         match (script, &self.keyboard) {
             (Script::Keyboard, Keyboard::Widget) => vec![
                 standard,
+                color,
                 shared,
                 options,
                 file("forwarded-options.d.luau", self.halves.forwarded_options),
@@ -132,6 +134,7 @@ impl ScriptTypes {
             ],
             (Script::Keyboard, Keyboard::Effect) => vec![
                 standard,
+                color,
                 shared,
                 options,
                 file("forwarded-options.d.luau", self.halves.forwarded_options),
@@ -143,6 +146,7 @@ impl ScriptTypes {
             ],
             (Script::Keyboard, Keyboard::Canvas { inputs }) => vec![
                 standard,
+                color,
                 shared,
                 options,
                 file("forwarded-options.d.luau", self.halves.forwarded_options),
@@ -153,6 +157,7 @@ impl ScriptTypes {
             ],
             (Script::Keyboard, Keyboard::ShaderEffect { inputs }) => vec![
                 standard,
+                color,
                 shared,
                 options,
                 file("forwarded-options.d.luau", self.halves.forwarded_options),
@@ -163,6 +168,7 @@ impl ScriptTypes {
             ],
             (Script::Host, _) => vec![
                 standard,
+                color,
                 shared,
                 options,
                 file("host-bridge.d.luau", &self.halves.host_messages),
@@ -172,6 +178,7 @@ impl ScriptTypes {
             ],
             (Script::Options, _) => vec![
                 file("standard.d.luau", &REPEATABLE),
+                color,
                 file("options-api.d.luau", definitions::OPTIONS_API),
                 options,
                 file("current.d.luau", definitions::CURRENT),
@@ -281,8 +288,8 @@ script.every(1, function() end)
     #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
     fn the_keyboard_half_only_has_on_options_if_theyre_forwarded() {
         let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
-        let (options, host) = (Some("option('speed', range(1, 0, 2))"), Some("print('host')"));
-        let typed = "export type Color = vector\nexport type Options = { speed: number }\nexport type Changed = { speed: boolean }\n";
+        let (options, host) = (Some("option('speed', field.range(1, 0, 2))"), Some("print('host')"));
+        let typed = "export type Options = { speed: number }\nexport type Changed = { speed: boolean }\n";
         let folder = Path::new("no-such-folder");
         let problems = |halves: HalfTypes, line: &str| {
             let widget = ScriptTypes::widget(typed.into(), halves.clone(), folder);
@@ -447,7 +454,7 @@ script.on_draw_press(function(ui: Ui, press: Press)
     local key = press.key
     ui:sprite(burst, { time = press.age, offset = key.center, pivot = 0.5, size = key.size * 3 })
     local neighbour = script.keys[key.index + 1]
-    ui:rect({ offset = neighbour.center - press.area.offset, pivot = 0.5, size = neighbour.size, radius = neighbour.radius, fill = "#ffffff40" })
+    ui:rect({ offset = neighbour.center - press.area.offset, pivot = 0.5, size = neighbour.size, radius = neighbour.radius, fill = color.hex("#ffffff40") })
 end)
 "##;
         let problems = luau.check(&types.definitions(Script::Keyboard), LuauFile { name: "keyboard.luau", text: script }).unwrap();

@@ -102,24 +102,24 @@ end
 
 script.on_draw(function(ui: Ui)
     local s = math.min(ui.size.x / DESIGN_W, ui.size.y / DESIGN_H)
-    local card = { padding = 16 * s, gap = 16 * s, align = "stretch", fill = "#0604146b", stroke = "#ffffff1f", stroke_width = 1, radius = 14 * s }
+    local card = { padding = 16 * s, gap = 16 * s, align = "stretch", fill = color.hex("#0604146b"), stroke = color.hex("#ffffff1f"), stroke_width = 1, radius = 14 * s }
     ui:row(card, function()
         ui:stack({ w = 188 * s }, function()
-            ui:rect({ fill = "#ffffff14", radius = 12 * s, w = "100%", h = "100%" })
+            ui:rect({ fill = color.hex("#ffffff14"), radius = 12 * s, w = "100%", h = "100%" })
             ui:image(cover, { w = "100%", h = "100%", radius = 12 * s })
-            ui:row({ position = "absolute", left = 10 * s, top = 10 * s, padding = { top = 3 * s, bottom = 3 * s, left = 8 * s, right = 8 * s }, fill = "#06041499", radius = 6 * s }, function()
+            ui:row({ position = "absolute", left = 10 * s, top = 10 * s, padding = { top = 3 * s, bottom = 3 * s, left = 8 * s, right = 8 * s }, fill = color.hex("#06041499"), radius = 6 * s }, function()
                 ui:text("LIVE", { font_size = 11 * s })
             end)
         end)
         ui:column({ grow = 1, w = 0, justify = "between", align = "stretch" }, function()
             ui:column({ gap = 6 * s, align = "stretch" }, function()
-                ui:text("NOW PLAYING", { font_size = 12 * s, color = "#ffffff99" })
+                ui:text("NOW PLAYING", { font_size = 12 * s, color = color.hex("#ffffff99") })
                 if title == "" then
-                    ui:text("Nothing playing", { font_size = 26 * s, color = "#ffffff80", w = "100%" })
+                    ui:text("Nothing playing", { font_size = 26 * s, color = color.hex("#ffffff80"), w = "100%" })
                     return
                 end
-                ui:text(title, { font_size = 26 * s, w = "100%", overflow = "scroll", color = if playing then "#ffffff" else "#ffffffa0" })
-                ui:text(artist, { font_size = 16 * s, w = "100%", color = "#ffffffb3" })
+                ui:text(title, { font_size = 26 * s, w = "100%", overflow = "scroll", color = if playing then color.hex("#ffffff") else color.hex("#ffffffa0") })
+                ui:text(artist, { font_size = 16 * s, w = "100%", color = color.hex("#ffffffb3") })
             end)
             if title == "" then
                 return
@@ -134,7 +134,7 @@ script.on_draw(function(ui: Ui)
                             offset = vector.create((i - 1) * (w + gap), box.size.y),
                             pivot = vector.create(0, 1),
                             size = vector.create(w, h),
-                            fill = "#7ca9ff",
+                            fill = color.hex("#7ca9ff"),
                             radius = 2 * s,
                         })
                     end
@@ -144,12 +144,12 @@ script.on_draw(function(ui: Ui)
                     local done = at / length
                     ui:box({ h = 4 * s, w = "100%" }, function(box)
                         local track = box.size
-                        ui:rect({ fill = "#ffffff26", radius = track.y / 2 })
-                        ui:rect({ size = vector.create(track.x * done, track.y), fill = "#e9edf3", radius = track.y / 2 })
+                        ui:rect({ fill = color.hex("#ffffff26"), radius = track.y / 2 })
+                        ui:rect({ size = vector.create(track.x * done, track.y), fill = color.hex("#e9edf3"), radius = track.y / 2 })
                     end)
                     ui:row({}, function()
-                        ui:text(minutes(at), { font_size = 12 * s, color = "#ffffff8c", w = "50%" })
-                        ui:text(minutes(length), { font_size = 12 * s, color = "#ffffff8c", w = "50%", align = "right" })
+                        ui:text(minutes(at), { font_size = 12 * s, color = color.hex("#ffffff8c"), w = "50%" })
+                        ui:text(minutes(length), { font_size = 12 * s, color = color.hex("#ffffff8c"), w = "50%", align = "right" })
                     end)
                 end
             end)

@@ -4,9 +4,6 @@
 -- `inputs` comes from the shader's [Inputs].
 -- Vectors come from Luau's own vector.create(x, y, z?, w?).
 
--- sRGB from 0 to 1, as r, g, b, a in a vector
-export type Color = vector
-
 -- What script.on_frame's callback gets
 export type Frame = {
     -- seconds since the canvas started
@@ -15,16 +12,6 @@ export type Frame = {
     delta: number,
     -- frames since the canvas started, from 0
     index: number,
-}
-
--- Colours for the shader's inputs
-declare color: {
-    -- "#rgb", "#rrggbb" or "#rrggbbaa"
-    hex: (text: string) -> Color,
-    -- 0 to 255 each; alpha defaults to 255
-    rgb: (r: number, g: number, b: number, a: number?) -> Color,
-    -- hue in degrees, saturation and value 0 to 1; alpha defaults to 1
-    hsv: (h: number, s: number, v: number, a: number?) -> Color,
 }
 
 -- Wanders around centre by up to amount: x follows sin(t * speed.x + phase.x), y cos(t * speed.y + phase.y)

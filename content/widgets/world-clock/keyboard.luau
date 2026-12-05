@@ -42,16 +42,16 @@ end
 
 script.on_draw(function(ui: Ui)
     local s = math.min(ui.size.x / DESIGN_W, ui.size.y / DESIGN_H)
-    local card = { fill = "#0604146b", stroke = "#ffffff1f", stroke_width = 1, radius = 14 * s }
+    local card = { fill = color.hex("#0604146b"), stroke = color.hex("#ffffff1f"), stroke_width = 1, radius = 14 * s }
     local padding = { top = 16 * s, bottom = 16 * s, left = 18 * s, right = 18 * s }
     ui:column({ padding = padding, justify = "between", align = "stretch", fill = card.fill, stroke = card.stroke, stroke_width = card.stroke_width, radius = card.radius }, function()
-        ui:text("WORLD CLOCK", { font_size = 12 * s, color = "#ffffff99" })
+        ui:text("WORLD CLOCK", { font_size = 12 * s, color = color.hex("#ffffff99") })
         local home = if cities[1] then cities[1].offset else nil
         for i, city in cities do
             ui:row({ gap = 10 * s, align = "end" }, function()
-                ui:text(city.name, { font_size = 17 * s, color = "#ffffffcc", grow = 1 })
+                ui:text(city.name, { font_size = 17 * s, color = color.hex("#ffffffcc"), grow = 1 })
                 ui:text(clock(city.offset), { font_size = 30 * s })
-                ui:text(if i == 1 then "" else difference(city.offset, home), { font_size = 13 * s, color = "#ffffff8c", w = 34 * s })
+                ui:text(if i == 1 then "" else difference(city.offset, home), { font_size = 13 * s, color = color.hex("#ffffff8c"), w = 34 * s })
             end)
         end
     end)

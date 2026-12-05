@@ -1,1 +1,1 @@
-option("place", "Place", text("Lagos"))
+option("place", "Place", field.text("Lagos"))

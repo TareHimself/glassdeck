@@ -35,23 +35,5 @@ declare system: {
     info: () -> { os: string, version: string, name: string },
 }
 
--- Colours spread evenly across a shape's box: linear at an angle as in CSS (0 is to the top, 90 to the
--- right; 180 by default), radial from the box's centre out to its corners.
-export type Gradient = { kind: "linear", colors: { vector }, angle: number } | { kind: "radial", colors: { vector } }
-
--- What fills a shape: a hex string, a colour, or a gradient.
-export type Paint = string | vector | Gradient
-
--- Colours as vectors, and gradients to fill shapes with
-declare color: {
-    -- "#rgb", "#rrggbb" or "#rrggbbaa"
-    hex: (text: string) -> vector,
-    -- 0 to 255 each; alpha defaults to 255
-    rgb: (r: number, g: number, b: number, a: number?) -> vector,
-    -- hue in degrees, saturation and value 0 to 1; alpha defaults to 1
-    hsv: (h: number, s: number, v: number, a: number?) -> vector,
-    -- two colours or more, spread at an angle; 180 by default, top to bottom
-    linear: (colors: { string | vector }, angle: number?) -> Gradient,
-    -- two colours or more, spread from the box's centre out to its corners
-    radial: (colors: { string | vector }) -> Gradient,
-}
+-- What fills a shape: a colour or a gradient.
+export type Paint = Color | Gradient

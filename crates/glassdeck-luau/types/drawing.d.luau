@@ -1,6 +1,6 @@
 -- Drawing on the keyboard: the ui a widget's or a key effect's keyboard.luau draws with, and its paths
 -- and sprites.
--- Colors are "#rrggbb" or "#rrggbbaa". Coordinates are local: (0, 0) is the top-left of what's being
+-- Colours are Color values, from color.hex and the other color helpers. Coordinates are local: (0, 0) is the top-left of what's being
 -- drawn, a widget's rectangle or a key effect's drawing area. Points and sizes are vectors:
 -- vector.create(x, y).
 -- At the top level every call draws a box: its pivot sits at its offset. Inside ui:row, ui:column or
@@ -46,8 +46,8 @@ export type TextOptions = Placement & Pinned & {
     size: (number | vector)?,
     -- pixels, 16 by default, or "fill": the largest that fits the text's box
     font_size: (number | "fill")?,
-    -- hex, white by default
-    color: string?,
+    -- white by default
+    color: Color?,
     -- "left", "center" or "right", within the text's box
     align: ("left" | "center" | "right")?,
     -- "ellipsis" (the default) cuts it with "…"; "shrink" scales it down, to min_font_size; "wrap" breaks
@@ -68,7 +68,7 @@ export type TextOptions = Placement & Pinned & {
 }
 
 -- A soft shadow under the box: half-transparent black, 8 pixels of blur, not moved, unless given
-export type Shadow = { color: string?, blur: number?, offset: vector? }
+export type Shadow = { color: Color?, blur: number?, offset: vector? }
 
 -- ui:rect's options. With no fill, stroke or shadow, it's filled white
 export type RectOptions = Placement & Boxed & {
@@ -76,8 +76,8 @@ export type RectOptions = Placement & Boxed & {
     fill: Paint?,
     -- a soft shadow under it
     shadow: Shadow?,
-    -- the outline's colour, as hex; none by default
-    stroke: string?,
+    -- the outline's colour; none by default
+    stroke: Color?,
     -- the outline's width in pixels, 2 by default
     stroke_width: number?,
     -- rounds the corners, in pixels; 0 by default
@@ -95,13 +95,12 @@ export type ImageOptions = Placement & Boxed & { radius: number?, filter: Filter
 -- frame: for sprite.manual's, which frame, counting from 1; it wraps, so a counter that keeps going up loops
 export type SpriteOptions = ImageOptions & { time: number?, frame: number? }
 
--- ui:bar's options: color is the filled part's, as hex, white by default; the track behind it is a faint
--- copy of it
-export type BarOptions = Placement & Boxed & { color: string? }
+-- ui:bar's options: color is the filled part's, white by default; the track behind it is a faint copy of it
+export type BarOptions = Placement & Boxed & { color: Color? }
 
--- ui:graph's options: color is the line's, as hex, white by default; fill colours the area under it;
+-- ui:graph's options: color is the line's, white by default; fill colours the area under it;
 -- min and max are the values at the bottom and top, the lowest and highest values by default
-export type GraphOptions = Placement & Boxed & { color: string?, fill: string?, min: number?, max: number? }
+export type GraphOptions = Placement & Boxed & { color: Color?, fill: Color?, min: number?, max: number? }
 
 -- The options of ui:row, ui:column and ui:stack, and ui:group's with its own
 export type ContainerOptions = Placement & Pinned & {
@@ -119,8 +118,8 @@ export type ContainerOptions = Placement & Pinned & {
     fill: Paint?,
     -- a soft shadow under it
     shadow: Shadow?,
-    -- the outline's colour, as hex; none by default
-    stroke: string?,
+    -- the outline's colour; none by default
+    stroke: Color?,
     -- the outline's width in pixels, 2 by default
     stroke_width: number?,
     -- rounds the corners, in pixels; 0 by default
@@ -134,8 +133,8 @@ export type GroupOptions = ContainerOptions & { alpha: number?, rotate: number?,
 -- What ui:box's draw function gets
 export type Box = { size: vector }
 
--- ui:arc's options: width is its thickness in pixels, 6 by default; color is hex, white by default
-export type ArcOptions = { width: number?, color: string? }
+-- ui:arc's options: width is its thickness in pixels, 6 by default; color is white by default
+export type ArcOptions = { width: number?, color: Color? }
 
 -- A shape to draw with ui:path, built once: each call adds to it and returns it, so calls chain.
 -- Points are vectors. Angles are degrees clockwise from 12 o'clock, as ui:arc takes them.
@@ -204,8 +203,8 @@ declare sprite: {
 export type PathOptions = Placement & Boxed & {
     -- what fills the shape, by the nonzero rule
     fill: Paint?,
-    -- the outline's colour, as hex
-    stroke: string?,
+    -- the outline's colour
+    stroke: Color?,
     -- the outline's width in pixels, 1 by default
     stroke_width: number?,
     -- the part of the path's own coordinates fitted to its box; without one, the box's own pixels

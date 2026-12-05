@@ -422,7 +422,7 @@ mod tests {
         let keyboard = SourceFile { name: "keyboard.luau".into(), text: "print('drawn by', 'keyboard')\nlocal text = ''\nbridge.on_label(function(l) text = l.text end)\nscript.on_draw(function(ui) ui:text(text) end)\n".into() };
         let host = SourceFile { name: "host.luau".into(), text: "print('host up')\nscript.on_options(function(options) keyboard.bridge.label({ text = options.label }) end)\n".into() };
         let bridge = SourceFile { name: "bridge.luau".into(), text: "export type label = KeyboardState<{ text: string }>\n".into() };
-        let options = SourceFile { name: "options.luau".into(), text: "option(\"label\", \"Label\", text(\"Sky\"))\n".into() };
+        let options = SourceFile { name: "options.luau".into(), text: "option(\"label\", \"Label\", field.text(\"Sky\"))\n".into() };
         let (cx, seen) = session();
         let values = serde_json::json!({ "label": "Hi" });
         let mut running = show(&cx, "test", &folder, &[keyboard, host, options, bridge], Dims { w: 320, h: 160 }, values.as_object().unwrap()).unwrap();
@@ -459,7 +459,7 @@ bridge.on_label(function(l) text = l.text end)
 script.on_draw(function(ui) ui:text(text) host.bridge.drawn({ width = ui.size.x }) end)
 ".into(),
         };
-        let options = SourceFile { name: "options.luau".into(), text: "option(\"label\", \"Label\", text(\"Sky\"))
+        let options = SourceFile { name: "options.luau".into(), text: "option(\"label\", \"Label\", field.text(\"Sky\"))
 ".into() };
         let (cx, seen) = session();
         let mut running = show(&cx, "test", &folder, &[keyboard, host, options, messages], Dims { w: 320, h: 160 }, &serde_json::Map::new()).unwrap();
@@ -483,7 +483,7 @@ script.on_options(function(o) text = o.label print('label', text) end)
 script.on_draw(function(ui) ui:text(text) end)
 ".into(),
         };
-        let options = SourceFile { name: "options.luau".into(), text: "option(\"label\", \"Label\", text(\"Sky\"))
+        let options = SourceFile { name: "options.luau".into(), text: "option(\"label\", \"Label\", field.text(\"Sky\"))
 ".into() };
         let (cx, seen) = session();
         let values = serde_json::json!({ "label": "Hi" });

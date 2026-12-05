@@ -227,7 +227,7 @@ fn joined_definitions(types: &ScriptTypes, script: Script) -> String {
     let mut joined = String::new();
     let mut declared = std::collections::HashSet::new();
     let definitions = types.definitions(script);
-    // Files that each declare the same alias (`export type Color = vector`) can't share one file twice.
+    // Files that each declare the same alias can't share one file twice.
     for line in definitions.iter().flat_map(|file| file.text.lines()) {
         if line.starts_with("export type ") && !declared.insert(line) {
             continue;
@@ -585,7 +585,7 @@ mod tests {
         let native = native();
         let folder = std::env::temp_dir().join(format!("glassdeck-lsp-test-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("options.luau"), "option('seconds', toggle(true))").unwrap();
+        std::fs::write(folder.join("options.luau"), "option('seconds', field.toggle(true))").unwrap();
         let temporary = folder.join("temporary");
         let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();
         let Ok(launch) = launch(LspServer::LuauKeyboard, &types, &folder, &native, &temporary) else {

@@ -605,7 +605,7 @@ mod tests {
                     script.redraw()
                 end
             end)
-            script.on_draw(function(ui) ui:rect({ size = vector.create(ui.size.x / 2, ui.size.y), fill = "#ff0000" }) end)
+            script.on_draw(function(ui) ui:rect({ size = vector.create(ui.size.x / 2, ui.size.y), fill = color.hex("#ff0000") }) end)
         "##;
         let (_scratch, installed) = module("draws", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
@@ -630,7 +630,7 @@ mod tests {
                     script.redraw()
                 end
             end)
-            script.on_draw(function(ui) ui:rect({ size = vector.create(n, 1), fill = "#ffffff" }) end)
+            script.on_draw(function(ui) ui:rect({ size = vector.create(n, 1), fill = color.hex("#ffffff") }) end)
         "##;
         let (_scratch, installed) = module_in("messages", script, Some(bridge), &[]);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
@@ -657,7 +657,7 @@ mod tests {
             local draws = 0
             script.on_draw(function(ui)
                 draws += 1
-                ui:rect({ size = vector.create(draws, 1), fill = "#ffffff" })
+                ui:rect({ size = vector.create(draws, 1), fill = color.hex("#ffffff") })
             end)
         "##;
         let (_scratch, installed) = module("moves", script);
@@ -678,7 +678,7 @@ mod tests {
         let script = r##"
             local count = (script.saved or 0) + 1
             script.on_unload(function() return count end)
-            script.on_draw(function(ui) ui:rect({ size = vector.create(count, 1), fill = "#ffffff" }) end)
+            script.on_draw(function(ui) ui:rect({ size = vector.create(count, 1), fill = color.hex("#ffffff") }) end)
         "##;
         let (_scratch, installed) = module("saved", script);
         let first = Instance::start(0, &widget(), installed.clone(), None, None);
@@ -1002,7 +1002,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
                 assert!(error != "none" && !error.contains("crashed"), "{name}: {error}");
             }
         }
-        let negative = "script.on_draw(function(ui) ui:rect({ size = vector.create(-1, 10), fill = '#ffffff', shadow = {} }) end)";
+        let negative = "script.on_draw(function(ui) ui:rect({ size = vector.create(-1, 10), fill = color.hex('#ffffff'), shadow = {} }) end)";
         assert_eq!(errors("negative", negative), ["none", "none"]);
     }
 
@@ -1020,12 +1020,12 @@ script.on_draw(function(ui) {call} end)"), *error)));
             ("svg-arc", "path.svg('M0 0A1e300 1e300 0 0 1 5 5')"),
             ("svg-steps", "path.svg('m0 0' .. string.rep('l900000 0', 2))"),
         ] {
-            for error in errors(name, &format!("script.on_draw(function(ui) ui:path({shape}, {{ fill = '#ffffff' }}) end)")) {
+            for error in errors(name, &format!("script.on_draw(function(ui) ui:path({shape}, {{ fill = color.hex('#ffffff') }}) end)")) {
                 assert!(error.contains("1000000"), "{name}: {error}");
             }
         }
         let curve = "path.new():move(vector.zero):cubic(vector.create(1, 0), vector.create(0, 1), vector.create(9, 9))";
-        for (name, options) in [("scaled", "size = 1e30, viewbox = { size = 10 }, fill = '#ffffff'"), ("stroke", "stroke = '#ffffff', stroke_width = 1e30")] {
+        for (name, options) in [("scaled", "size = 1e30, viewbox = { size = 10 }, fill = color.hex('#ffffff')"), ("stroke", "stroke = color.hex('#ffffff'), stroke_width = 1e30")] {
             for error in errors(name, &format!("script.on_draw(function(ui) ui:path({curve}, {{ {options} }}) end)")) {
                 assert!(error.contains("1000000"), "{name}: {error}");
             }
@@ -1033,7 +1033,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         for (name, angle) in [("ui-arc-infinite", "math.huge"), ("ui-arc-nan", "0/0")] {
             assert!(errors(name, &format!("script.on_draw(function(ui) ui:arc(vector.create(10, 10), 5, 0, {angle}) end)")).iter().all(|e| e.contains("ui:arc")), "{name}");
         }
-        let turns = "script.on_draw(function(ui) ui:arc(vector.create(10, 10), 5, 0, 1e12) ui:path(path.new():arc(vector.zero, 10, 0, 1e6), { fill = '#ffffff' }) end)";
+        let turns = "script.on_draw(function(ui) ui:arc(vector.create(10, 10), 5, 0, 1e12) ui:path(path.new():arc(vector.zero, 10, 0, 1e6), { fill = color.hex('#ffffff') }) end)";
         assert_eq!(errors("turns", turns), ["none", "none"]);
     }
 
@@ -1064,7 +1064,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
             for i = 1, 20 do
                 local p = path.new():move(vector.zero)
                 for j = 1, 100 do p:line(vector.create(j, i)) end
-                ui:path(p:close(), { fill = '#ffffff' })
+                ui:path(p:close(), { fill = color.hex('#ffffff') })
             end
             script.redraw()
         end)";
@@ -1085,10 +1085,10 @@ script.on_draw(function(ui) {call} end)"), *error)));
             ("rects", "", "ui:rect({ size = 1 })"),
             ("text", "local text = string.rep('x', 10000)", "ui:text(text)"),
             ("graphs", values, "ui:graph(values, {})"),
-            ("paths", path, "ui:path(p, { fill = '#ffffff' })"),
+            ("paths", path, "ui:path(p, { fill = color.hex('#ffffff') })"),
             ("rows", "", "ui:row({}, function() end)"),
-            ("leaves", path, "ui:row({}, function() ui:path(p, { fill = '#ffffff' }) end)"),
-            ("boxes", path, "ui:row({}, function() ui:box({}, function() ui:path(p, { fill = '#ffffff' }) end) end)"),
+            ("leaves", path, "ui:row({}, function() ui:path(p, { fill = color.hex('#ffffff') }) end)"),
+            ("boxes", path, "ui:row({}, function() ui:box({}, function() ui:path(p, { fill = color.hex('#ffffff') }) end) end)"),
         ] {
             let script = format!("{before} script.on_draw(function(ui) for i = 1, 20000 do {call} end end)");
             for error in errors(name, &script) {
