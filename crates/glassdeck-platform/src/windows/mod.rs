@@ -1,6 +1,6 @@
 //! Windows: GPU use from its performance counters, as Task Manager shows it, for the GPU with the most
-//! memory of its own; that memory's size from DXGI; the battery from the power status. Windows only
-//! reports temperatures to programs running as administrator, so there are none.
+//! memory of its own; its name and that memory's size from DXGI; the battery from the power status.
+//! Windows only reports temperatures to programs running as administrator, so there are none.
 
 use std::time::Duration;
 
@@ -45,15 +45,16 @@ struct Counters {
     memory: PDH_HCOUNTER,
     /// How the counters name the GPU, such as `luid_0x00000000_0x0000d1a3_phys_0`
     adapter: String,
+    name: Option<String>,
     total: u64,
 }
 
 impl Counters {
     fn open() -> Result<Self> {
-        let (adapter, total) = biggest_adapter()?;
+        let Adapter { instance: adapter, name, total } = biggest_adapter()?;
         let mut query = PDH_HQUERY(std::ptr::null_mut());
         pdh(unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut query) }, "opening a performance counter query")?;
-        let mut counters = Self { query, engines: PDH_HCOUNTER(std::ptr::null_mut()), memory: PDH_HCOUNTER(std::ptr::null_mut()), adapter, total };
+        let mut counters = Self { query, engines: PDH_HCOUNTER(std::ptr::null_mut()), memory: PDH_HCOUNTER(std::ptr::null_mut()), adapter, name, total };
         pdh(unsafe { PdhAddEnglishCounterW(query, w!("\\GPU Engine(*)\\Utilization Percentage"), 0, &mut counters.engines) }, "adding the GPU engine counters")?;
         pdh(unsafe { PdhAddEnglishCounterW(query, w!("\\GPU Adapter Memory(*)\\Dedicated Usage"), 0, &mut counters.memory) }, "adding the GPU memory counters")?;
         pdh(unsafe { PdhCollectQueryData(query) }, "reading the GPU counters")?;
@@ -69,7 +70,7 @@ impl Counters {
         let engines = unsafe { values(self.engines) };
         let memory = unsafe { values(self.memory) };
         let used = memory.iter().find(|(name, _)| name.eq_ignore_ascii_case(&self.adapter)).map(|(_, bytes)| *bytes as u64);
-        Some(Gpu { percent: parse::busiest_engine(&engines, &self.adapter), clock_mhz: None, memory_used: used, memory_total: Some(self.total) })
+        Some(Gpu { name: self.name.clone(), percent: parse::busiest_engine(&engines, &self.adapter), clock_mhz: None, memory_used: used, memory_total: Some(self.total) })
     }
 }
 
@@ -79,10 +80,18 @@ impl Drop for Counters {
     }
 }
 
-/// The hardware GPU with the most memory of its own: how the counters name it, and that memory in bytes.
-fn biggest_adapter() -> Result<(String, u64)> {
+struct Adapter {
+    /// How the counters name it
+    instance: String,
+    name: Option<String>,
+    /// Its own memory, in bytes
+    total: u64,
+}
+
+/// The hardware GPU with the most memory of its own.
+fn biggest_adapter() -> Result<Adapter> {
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.context("starting DXGI")?;
-    let mut best: Option<(String, u64)> = None;
+    let mut best: Option<Adapter> = None;
     for index in 0.. {
         let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else { break };
         let desc = unsafe { adapter.GetDesc1() }.context("describing a GPU")?;
@@ -90,8 +99,8 @@ fn biggest_adapter() -> Result<(String, u64)> {
             continue;
         }
         let total = desc.DedicatedVideoMemory as u64;
-        if best.as_ref().is_none_or(|(_, most)| total > *most) {
-            best = Some((parse::adapter_instance(desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart), total));
+        if best.as_ref().is_none_or(|most| total > most.total) {
+            best = Some(Adapter { instance: parse::adapter_instance(desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart), name: parse::utf16_name(&desc.Description), total });
         }
     }
     best.context("there's no hardware GPU")

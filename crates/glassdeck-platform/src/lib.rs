@@ -72,8 +72,10 @@ pub struct Rates {
     pub up: f64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Gpu {
+    /// Such as "NVIDIA GeForce RTX 4070" or "Mali-G52"
+    pub name: Option<String>,
     pub percent: Option<f64>,
     pub clock_mhz: Option<f64>,
     pub memory_used: Option<u64>,

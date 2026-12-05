@@ -23,8 +23,8 @@ declare system: {
     disks: () -> { { name: string, used: number, total: number } },
     -- bytes a second, all network interfaces together, since the last call
     network: () -> { down: number, up: number },
-    -- the PC's GPU with the most memory of its own; on the keyboard, the GPU's load and clock
-    gpu: () -> { percent: number?, clock_mhz: number?, memory_used: number?, memory_total: number? }?,
+    -- the PC's GPU with the most memory of its own; on the keyboard, the GPU's name, load and clock
+    gpu: () -> { name: string?, percent: number?, clock_mhz: number?, memory_used: number?, memory_total: number? }?,
     -- nil without a battery
     battery: () -> { percent: number, charging: boolean, minutes_left: number? }?,
     -- in °C; Windows only reports them to administrators, so it's empty there

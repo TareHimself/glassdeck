@@ -107,6 +107,7 @@ fn gpu(lua: &Lua, gpu: Gpu) -> mlua::Result<Value> {
     record(
         lua,
         vec![
+            ("name", gpu.name.as_deref().map_or(Ok(Value::Nil), |name| name.into_lua(lua))?),
             ("percent", optional(gpu.percent)),
             ("clock_mhz", optional(gpu.clock_mhz)),
             ("memory_used", optional(gpu.memory_used.map(|n| n as f64))),
@@ -149,8 +150,8 @@ mod tests {
         let drives = [Disk { name: "C:".into(), used: 10, total: 100 }];
         check(&vm, "d", disks(lua, &drives).unwrap(), "assert(#d == 1 and d[1].name == 'C:' and d[1].used == 10 and d[1].total == 100)");
         check(&vm, "n", rates(lua, Rates { down: 1024.0, up: 5.0 }).unwrap(), "assert(n.down == 1024 and n.up == 5)");
-        let card = Gpu { percent: Some(7.0), clock_mhz: None, memory_used: Some(5), memory_total: Some(16) };
-        check(&vm, "g", gpu(lua, card).unwrap(), "assert(g.percent == 7 and g.clock_mhz == nil and g.memory_used == 5 and g.memory_total == 16)");
+        let card = Gpu { name: Some("Radeon".into()), percent: Some(7.0), clock_mhz: None, memory_used: Some(5), memory_total: Some(16) };
+        check(&vm, "g", gpu(lua, card).unwrap(), "assert(g.name == 'Radeon' and g.percent == 7 and g.clock_mhz == nil and g.memory_used == 5 and g.memory_total == 16)");
         check(&vm, "b", battery(lua, Battery { percent: 80.0, charging: true, minutes_left: None }).unwrap(), "assert(b.percent == 80 and b.charging and b.minutes_left == nil)");
         check(&vm, "t", temperatures(lua, &[Sensor { name: "soc".into(), celsius: 45.0 }]).unwrap(), "assert(#t == 1 and t[1].name == 'soc' and t[1].celsius == 45)");
         check(&vm, "i", info(lua, &Info { os: "Linux".into(), version: "6.1".into(), name: "keyboard".into() }).unwrap(), "assert(i.os == 'Linux' and i.version == '6.1' and i.name == 'keyboard')");
