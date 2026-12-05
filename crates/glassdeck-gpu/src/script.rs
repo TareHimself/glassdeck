@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::time::Instant;
 
 use anyhow::{Context, Result, bail, ensure};
 use glassdeck_draw::InputValue;
@@ -15,6 +16,14 @@ use glassdeck_messages::Half;
 use glassdeck_package::{InputField, InputKind};
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 use mlua::{Lua, Table, Value, Vector};
+
+/// Only a canvas's script gets `script.every`: a shader key effect's only runs while a key is pressed,
+/// so its timers would stop between presses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShaderScriptOf {
+    Canvas,
+    KeyEffect,
+}
 
 pub struct CanvasScript {
     messages: ScriptMessages,
@@ -34,7 +43,7 @@ struct Inputs {
 impl CanvasScript {
     /// `messages`: the canvas's `bridge.luau`. `print`: where the script's `print` goes, instead of the
     /// process's own output.
-    pub fn load(source: &str, messages: Option<&str>, inputs: &[InputField], print: Option<Print>) -> Result<Self> {
+    pub fn load(source: &str, messages: Option<&str>, inputs: &[InputField], print: Option<Print>, of: ShaderScriptOf) -> Result<Self> {
         let vm = Vm::new()?;
         install_library(vm.lua())?;
         if let Some(print) = print {
@@ -50,6 +59,9 @@ impl CanvasScript {
         }));
         let (on_frame, on_options) = (Event::new("frame"), Event::new("options"));
         install_events(lua, &canvas, &[&on_frame, &on_options])?;
+        if of == ShaderScriptOf::Canvas {
+            canvas.raw_set("every", vm.every_function()?).lua_context("creating script.every")?;
+        }
         let globals = lua.globals();
         globals.set("script", &canvas).lua_context("injecting script")?;
         globals.set("inputs", inputs_table(lua, Rc::clone(&state))?).lua_context("injecting inputs")?;
@@ -74,12 +86,17 @@ impl CanvasScript {
         self.messages.deliver(&self.vm, message, payload)
     }
 
-    pub fn frame(&self, time: f32, delta: f32, index: u32) -> Result<()> {
+    pub fn frame(&self, time: f32, delta: f32, index: u32, now: Instant) -> Result<()> {
+        self.vm.run_due_timers(now).context("in a script.every callback")?;
         let Some(on_frame) = self.on_frame.callback() else { return Ok(()) };
         for (key, value) in [("time", f64::from(time)), ("delta", f64::from(delta)), ("index", f64::from(index))] {
             self.frame.raw_set(key, value).lua_context("filling frame")?;
         }
         self.vm.call::<()>(&on_frame, &self.frame).context("in script.on_frame")
+    }
+
+    pub fn next_timer(&self) -> Option<Instant> {
+        self.vm.next_timer()
     }
 
     /// The inputs written since the last call, each with its latest value.
@@ -210,15 +227,15 @@ mod tests {
 
     #[test]
     fn writes_at_load_and_per_frame_are_recorded_and_data_changes_state() {
-        let script = CanvasScript::load(CANVAS, None, &fields(), None).unwrap();
+        let script = CanvasScript::load(CANVAS, None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
         let changes = script.take_changes();
         let InputValue::Float(night) = &changes["night"] else { panic!("{changes:?}") };
         assert!((night[0] - 1.0).abs() < 1e-6 && (night[1] - 128.0 / 255.0).abs() < 1e-6 && night[2] == 0.0);
 
-        script.frame(0.0, 0.0, 0).unwrap();
+        script.frame(0.0, 0.0, 0, Instant::now()).unwrap();
         assert_eq!(script.take_changes()["roseAt"], InputValue::Float(vec![0.5, 0.4]));
         script.deliver_options(&payload("return { speed = 2 }")).unwrap();
-        script.frame(std::f32::consts::FRAC_PI_4, 0.0, 1).unwrap();
+        script.frame(std::f32::consts::FRAC_PI_4, 0.0, 1, Instant::now()).unwrap();
         let InputValue::Float(at) = &script.take_changes()["roseAt"] else { panic!() };
         assert!((at[0] - 0.6).abs() < 1e-5, "speed 2 moved it a quarter turn: {at:?}");
         assert_eq!(script.unwritten(), ["bands"]);
@@ -226,41 +243,54 @@ mod tests {
 
     #[test]
     fn wrong_names_and_types_are_errors_naming_the_input() {
-        let script = CanvasScript::load("script.on_frame(function() inputs.nite = vector.create(1, 2, 3) end)", None, &fields(), None).unwrap();
-        assert!(format!("{:#}", script.frame(0.0, 0.0, 0).unwrap_err()).contains("the shader has no input nite"));
-        let script = CanvasScript::load("script.on_frame(function() inputs.night = 3 end)", None, &fields(), None).unwrap();
-        assert!(format!("{:#}", script.frame(0.0, 0.0, 0).unwrap_err()).contains("input night takes a vector"));
-        let script = CanvasScript::load("script.on_frame(function() inputs.bands = { 1 } end)", None, &fields(), None).unwrap();
-        assert!(format!("{:#}", script.frame(0.0, 0.0, 0).unwrap_err()).contains("takes 2 numbers, not 1"));
+        let script = CanvasScript::load("script.on_frame(function() inputs.nite = vector.create(1, 2, 3) end)", None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
+        assert!(format!("{:#}", script.frame(0.0, 0.0, 0, Instant::now()).unwrap_err()).contains("the shader has no input nite"));
+        let script = CanvasScript::load("script.on_frame(function() inputs.night = 3 end)", None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
+        assert!(format!("{:#}", script.frame(0.0, 0.0, 0, Instant::now()).unwrap_err()).contains("input night takes a vector"));
+        let script = CanvasScript::load("script.on_frame(function() inputs.bands = { 1 } end)", None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
+        assert!(format!("{:#}", script.frame(0.0, 0.0, 0, Instant::now()).unwrap_err()).contains("takes 2 numbers, not 1"));
     }
 
     #[test]
     fn an_array_input_reads_back_frozen_so_writes_into_it_error() {
-        let script = CanvasScript::load("inputs.bands = { 1, 2 } inputs.bands[1] = 5", None, &fields(), None);
+        let script = CanvasScript::load("inputs.bands = { 1, 2 } inputs.bands[1] = 5", None, &fields(), None, ShaderScriptOf::Canvas);
         assert!(format!("{:#}", script.err().unwrap()).contains("readonly"));
-        let script = CanvasScript::load("local b = { 1, 2 } inputs.bands = b b[1] = 5 inputs.bands = inputs.bands", None, &fields(), None).unwrap();
+        let script = CanvasScript::load("local b = { 1, 2 } inputs.bands = b b[1] = 5 inputs.bands = inputs.bands", None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
         assert_eq!(script.take_changes()["bands"], InputValue::Array(vec![1.0, 2.0]));
     }
 
     #[test]
     fn a_script_without_callbacks_does_nothing_later() {
-        let script = CanvasScript::load("inputs.night = color.hex('#000')", None, &fields(), None).unwrap();
+        let script = CanvasScript::load("inputs.night = color.hex('#000')", None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
         script.take_changes();
-        script.frame(1.0, 0.1, 1).unwrap();
+        script.frame(1.0, 0.1, 1, Instant::now()).unwrap();
         script.deliver_options(&payload("return { a = 1 }")).unwrap();
         assert!(script.take_changes().is_empty());
     }
 
     #[test]
+    fn a_canvas_has_timers_and_a_key_effect_has_none() {
+        let source = "local ticks = 0 script.every(1, function() ticks += 1 inputs.night = vector.create(ticks, 0, 0) end)";
+        let canvas = CanvasScript::load(source, None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
+        let started = Instant::now();
+        canvas.frame(0.0, 0.0, 0, started).unwrap();
+        assert!(canvas.take_changes().is_empty());
+        assert!(canvas.next_timer().is_some_and(|due| due > started));
+        canvas.frame(2.0, 2.0, 1, started + std::time::Duration::from_secs(2)).unwrap();
+        assert_eq!(canvas.take_changes()["night"], InputValue::Float(vec![1.0, 0.0, 0.0]));
+        CanvasScript::load("assert(script.every == nil, 'a key effect has timers')", None, &fields(), None, ShaderScriptOf::KeyEffect).unwrap();
+    }
+
+    #[test]
     fn callbacks_are_registered_once_with_a_function() {
-        assert!(CanvasScript::load("script.on_frame(3)", None, &fields(), None).is_err());
-        let twice = CanvasScript::load("script.on_frame(function() end) script.on_frame(function() end)", None, &fields(), None);
+        assert!(CanvasScript::load("script.on_frame(3)", None, &fields(), None, ShaderScriptOf::Canvas).is_err());
+        let twice = CanvasScript::load("script.on_frame(function() end) script.on_frame(function() end)", None, &fields(), None, ShaderScriptOf::Canvas);
         assert!(format!("{:#}", twice.err().unwrap()).contains("script.on_frame was already called"));
     }
 
     #[test]
     fn colours_come_from_every_form() {
-        let script = CanvasScript::load("inputs.night = color.rgb(255, 0, 0)", None, &fields(), None).unwrap();
+        let script = CanvasScript::load("inputs.night = color.rgb(255, 0, 0)", None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
         assert_eq!(script.take_changes()["night"], InputValue::Float(vec![1.0, 0.0, 0.0]));
     }
 }

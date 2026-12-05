@@ -10,11 +10,12 @@ use anyhow::{Context, Result, ensure};
 pub use lsp::luau_lsp_docs;
 pub use parse::parse;
 
-/// Widget, Effect and Canvas are all `keyboard.luau`, with different APIs.
+/// Widget, Effect, ShaderEffect and Canvas are all `keyboard.luau`, with different APIs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Script {
     Widget,
     Effect,
+    ShaderEffect,
     Canvas,
     Host,
     Options,
@@ -22,9 +23,10 @@ pub enum Script {
 }
 
 impl Script {
-    pub const ALL: [Script; 6] = [
+    pub const ALL: [Script; 7] = [
         Script::Widget,
         Script::Effect,
+        Script::ShaderEffect,
         Script::Canvas,
         Script::Host,
         Script::Options,
@@ -49,7 +51,18 @@ impl Script {
                 "drawing.d.luau",
                 "effect.d.luau",
             ],
-            Script::Canvas => &["shared.d.luau", "forwarded-options.d.luau", "canvas.d.luau"],
+            Script::ShaderEffect => &[
+                "shared.d.luau",
+                "forwarded-options.d.luau",
+                "shader-script.d.luau",
+                "shader-effect.d.luau",
+            ],
+            Script::Canvas => &[
+                "shared.d.luau",
+                "forwarded-options.d.luau",
+                "shader-script.d.luau",
+                "canvas.d.luau",
+            ],
             Script::Host => &["shared.d.luau", "common.d.luau", "host.d.luau"],
             Script::Options => &["options-api.d.luau"],
             Script::Bridge => &["bridge-api.d.luau"],
@@ -203,9 +216,10 @@ mod tests {
         };
         assert_eq!(
             scripts("shared.d.luau"),
-            [Script::Widget, Script::Effect, Script::Canvas, Script::Host]
+            [Script::Widget, Script::Effect, Script::ShaderEffect, Script::Canvas, Script::Host]
         );
         assert_eq!(scripts("drawing.d.luau"), [Script::Widget, Script::Effect]);
+        assert_eq!(scripts("shader-script.d.luau"), [Script::ShaderEffect, Script::Canvas]);
         assert_eq!(scripts("bridge-api.d.luau"), [Script::Bridge]);
     }
 }

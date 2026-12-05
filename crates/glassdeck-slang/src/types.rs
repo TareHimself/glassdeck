@@ -31,6 +31,7 @@ enum Keyboard {
     Widget,
     Effect,
     Canvas { inputs: String },
+    ShaderEffect { inputs: String },
 }
 
 /// What each half's script hears from the other: `bridge.luau`'s messages, and on the keyboard the
@@ -74,6 +75,10 @@ impl ScriptTypes {
         Self { keyboard: Keyboard::Canvas { inputs }, options, halves, resources: NO_RESOURCES.into() }
     }
 
+    pub(crate) fn shader_effect(inputs: String, options: String, halves: HalfTypes) -> Self {
+        Self { keyboard: Keyboard::ShaderEffect { inputs }, options, halves, resources: NO_RESOURCES.into() }
+    }
+
     pub(crate) fn widget(options: String, halves: HalfTypes, folder: &Path) -> Self {
         Self { keyboard: Keyboard::Widget, options, halves, resources: widget_resources(folder).0 }
     }
@@ -102,7 +107,7 @@ impl ScriptTypes {
     pub fn with_resources(self, folder: &Path) -> Self {
         match self.keyboard {
             Keyboard::Widget | Keyboard::Effect => Self { resources: widget_resources(folder).0, ..self },
-            Keyboard::Canvas { .. } => self,
+            Keyboard::Canvas { .. } | Keyboard::ShaderEffect { .. } => self,
         }
     }
 
@@ -141,7 +146,18 @@ impl ScriptTypes {
                 options,
                 file("forwarded-options.d.luau", self.halves.forwarded_options),
                 file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
+                file("shader-script.d.luau", definitions::SHADER_SCRIPT),
                 file("canvas.d.luau", definitions::CANVAS),
+                file("inputs.d.luau", inputs),
+            ],
+            (Script::Keyboard, Keyboard::ShaderEffect { inputs }) => vec![
+                standard,
+                shared,
+                options,
+                file("forwarded-options.d.luau", self.halves.forwarded_options),
+                file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
+                file("shader-script.d.luau", definitions::SHADER_SCRIPT),
+                file("shader-effect.d.luau", definitions::SHADER_EFFECT),
                 file("inputs.d.luau", inputs),
             ],
             (Script::Host, _) => vec![
@@ -204,15 +220,16 @@ mod tests {
         const MADE_FOR_EACH_PACKAGE: [&str; 7] =
             ["standard.d.luau", "options.d.luau", "keyboard-bridge.d.luau", "host-bridge.d.luau", "resources.d.luau", "inputs.d.luau", "current.d.luau"];
         for documented in Documented::ALL {
-            let (package, script) = match documented {
-                Documented::Widget => (PackageType::Widget, Script::Keyboard),
-                Documented::Effect => (PackageType::Effect, Script::Keyboard),
-                Documented::Canvas => (PackageType::Background, Script::Keyboard),
-                Documented::Host => (PackageType::Widget, Script::Host),
-                Documented::Options => (PackageType::Widget, Script::Options),
-                Documented::Bridge => (PackageType::Widget, Script::Bridge),
+            let untyped = |package| ScriptTypes::untyped(package, Path::new("no-such-folder")).unwrap();
+            let (types, script) = match documented {
+                Documented::Widget => (untyped(PackageType::Widget), Script::Keyboard),
+                Documented::Effect => (untyped(PackageType::Effect), Script::Keyboard),
+                Documented::ShaderEffect => (ScriptTypes::shader_effect(ANY_INPUTS.into(), ANY_OPTIONS.into(), HalfTypes::of(None, None, None)), Script::Keyboard),
+                Documented::Canvas => (untyped(PackageType::Background), Script::Keyboard),
+                Documented::Host => (untyped(PackageType::Widget), Script::Host),
+                Documented::Options => (untyped(PackageType::Widget), Script::Options),
+                Documented::Bridge => (untyped(PackageType::Widget), Script::Bridge),
             };
-            let types = ScriptTypes::untyped(package, Path::new("no-such-folder")).unwrap();
             let loaded: Vec<&str> = types.definitions(script).iter().map(|file| file.name).filter(|name| !MADE_FOR_EACH_PACKAGE.contains(name)).collect();
             assert_eq!(loaded, documented.files(), "{documented:?}: change Script::files in glassdeck-docs to match");
         }
@@ -231,6 +248,21 @@ mod tests {
         let canvas = ScriptTypes::untyped(PackageType::Background, &folder).unwrap();
         assert_eq!(canvas.clone().with_resources(&folder), canvas);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
+    fn only_a_canvas_script_has_timers() {
+        let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
+        let text = "--!strict
+script.on_frame(function(frame) end)
+script.every(1, function() end)
+";
+        let problems = |types: ScriptTypes| format!("{:?}", luau.check(&types.definitions(Script::Keyboard), LuauFile { name: "keyboard.luau", text }).unwrap());
+        let halves = HalfTypes::of(None, None, None);
+        assert_eq!(problems(ScriptTypes::canvas(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves.clone())), "[]");
+        let effect = problems(ScriptTypes::shader_effect(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves));
+        assert!(effect.contains("every") && !effect.contains("on_frame"), "{effect}");
     }
 
     #[test]

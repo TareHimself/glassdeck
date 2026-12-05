@@ -77,25 +77,26 @@ fn read_shape(slang: &Slang, shader: Source, scripted: bool) -> Result<CanvasSha
 
 fn canvas_types(slang: &Slang, sources: &CanvasSources) -> Result<ScriptTypes> {
     let shape = read_shape(slang, Source { name: "canvas", path: sources.path, text: sources.shader }, sources.keyboard.is_some())?;
-    shader_script_types(shape.inputs_definitions(), sources)
+    let (options, halves) = shader_script_halves(sources)?;
+    Ok(ScriptTypes::canvas(shape.inputs_definitions(), options, halves))
 }
 
-/// A shader effect's `keyboard.luau` writes its inputs as a canvas's does, with the same API.
+/// A shader effect's `keyboard.luau` writes its inputs as a canvas's does, with the same API but no timers.
 pub fn shader_effect_types(slang: &Slang, sources: &CanvasSources) -> Result<ScriptTypes> {
     let shape = EffectShape::read(&slang.reflect(&[api(), Source { name: "effect", path: sources.path, text: sources.shader }])?)?;
     if sources.keyboard.is_none() {
         shape.check_without_script()?;
     }
-    shader_script_types(shape.inputs_definitions(), sources)
+    let (options, halves) = shader_script_halves(sources)?;
+    Ok(ScriptTypes::shader_effect(shape.inputs_definitions(), options, halves))
 }
 
-fn shader_script_types(inputs: String, sources: &CanvasSources) -> Result<ScriptTypes> {
+fn shader_script_halves(sources: &CanvasSources) -> Result<(String, HalfTypes)> {
     let panel = match sources.options {
         Some(options) => OptionsScript::new(options).first_pass()?,
         None => Panel { items: Vec::new() },
     };
-    let halves = HalfTypes::of(sources.messages, sources.options, sources.host);
-    Ok(ScriptTypes::canvas(inputs, panel.definitions(), halves))
+    Ok((panel.definitions(), HalfTypes::of(sources.messages, sources.options, sources.host)))
 }
 
 /// `path` is what Slang's messages call the shader.
