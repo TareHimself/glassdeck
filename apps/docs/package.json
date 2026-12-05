@@ -1,0 +1,18 @@
+{
+  "name": "docs",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.5.2",
+  "scripts": {
+    "pages": "cargo run -q --manifest-path ../../Cargo.toml -p glassdeck-docs -- site --root ../.. --out src/content/docs/main",
+    "dev": "pnpm pages && astro dev",
+    "build": "pnpm pages && astro build --force",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.2",
+    "@fontsource-variable/inter": "5.3.0",
+    "@fontsource-variable/jetbrains-mono": "5.3.0",
+    "astro": "7.3.8"
+  }
+}

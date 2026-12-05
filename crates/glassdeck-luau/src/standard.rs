@@ -12,7 +12,7 @@ use mlua::{Function, Lua, LuaString, Table, Value};
 
 use crate::LuaResultExt;
 
-const FUNCTIONS: &[&str] = &["assert", "error", "ipairs", "next", "pairs", "pcall", "print", "select", "tonumber", "tostring", "type", "typeof"];
+pub const FUNCTIONS: &[&str] = &["assert", "error", "ipairs", "next", "pairs", "pcall", "print", "select", "tonumber", "tostring", "type", "typeof"];
 
 const LIBRARIES: &[(&str, &[&str])] = &[
     (
@@ -47,7 +47,7 @@ const LIBRARIES: &[(&str, &[&str])] = &[
 ];
 
 /// Luau's other globals, so the types can say they're not there.
-const REMOVED: &[&str] = &[
+pub const REMOVED: &[&str] = &[
     "_G", "_VERSION", "buffer", "collectgarbage", "coroutine", "debug", "gcinfo", "getfenv", "getmetatable", "loadstring", "newproxy",
     "rawequal", "rawget", "rawlen", "rawset", "require", "setfenv", "setmetatable", "unpack", "xpcall",
 ];
@@ -64,7 +64,7 @@ pub enum Standard {
 }
 
 impl Standard {
-    fn libraries(self) -> impl Iterator<Item = (&'static str, Vec<&'static str>)> {
+    pub fn libraries(self) -> impl Iterator<Item = (&'static str, Vec<&'static str>)> {
         LIBRARIES.iter().filter(move |(library, _)| self == Self::All || *library != UNREPEATABLE_LIBRARY).map(move |(library, names)| {
             let kept = |name: &&str| self == Self::All || *library != "math" || !UNREPEATABLE_MATH.contains(name);
             (*library, names.iter().copied().filter(kept).collect())

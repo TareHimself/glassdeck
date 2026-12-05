@@ -1,5 +1,6 @@
 mod lsp;
 mod parse;
+pub mod site;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -172,6 +173,26 @@ impl Reference {
             })
             .collect()
     }
+}
+
+/// docs/'s Markdown, each with its path under docs/ (`guides/first-widget.md`).
+pub fn written_pages(dir: &Path) -> Result<Vec<site::Page>> {
+    let mut pages = Vec::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).with_context(|| format!("reading {}", folder.display()))? {
+            let path = entry?.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "md") {
+                let relative: Vec<String> = path.strip_prefix(dir)?.components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
+                let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+                pages.push(site::Page { path: relative.join("/"), text });
+            }
+        }
+    }
+    pages.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(pages)
 }
 
 fn type_files(dir: &Path) -> Result<Vec<String>> {

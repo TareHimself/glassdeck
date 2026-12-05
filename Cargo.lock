@@ -2122,6 +2122,7 @@ name = "glassdeck-docs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "glassdeck-luau",
  "serde",
  "serde_json",
 ]

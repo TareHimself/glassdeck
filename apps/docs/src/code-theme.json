@@ -1,0 +1,46 @@
+{
+  "name": "glassdeck",
+  "type": "dark",
+  "colors": {
+    "editor.background": "#0a0c10",
+    "editor.foreground": "#e9edf3"
+  },
+  "tokenColors": [
+    {
+      "scope": ["comment", "punctuation.definition.comment"],
+      "settings": { "foreground": "#6b7686" }
+    },
+    {
+      "scope": ["keyword", "storage.type", "storage.modifier", "constant.language"],
+      "settings": { "foreground": "#c38bff" }
+    },
+    {
+      "scope": ["keyword.operator"],
+      "settings": { "foreground": "#e9edf3" }
+    },
+    {
+      "scope": ["keyword.operator.logical", "keyword.operator.wordlike", "keyword.operator.word"],
+      "settings": { "foreground": "#c38bff" }
+    },
+    {
+      "scope": ["string", "punctuation.definition.string", "constant.character.escape"],
+      "settings": { "foreground": "#9fe39a" }
+    },
+    {
+      "scope": ["entity.name.function", "support.function", "variable.function", "meta.function-call.generic"],
+      "settings": { "foreground": "#6be7ff" }
+    },
+    {
+      "scope": ["constant.numeric"],
+      "settings": { "foreground": "#ffb86b" }
+    },
+    {
+      "scope": ["entity.name.type", "support.type", "storage.type.primitive", "entity.name.class", "support.class"],
+      "settings": { "foreground": "#ffcf6b" }
+    },
+    {
+      "scope": ["support.type.property-name.json"],
+      "settings": { "foreground": "#6be7ff" }
+    }
+  ]
+}

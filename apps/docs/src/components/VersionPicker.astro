@@ -1,0 +1,31 @@
+---
+import { versionOf, versions } from "../versions";
+
+const current = versionOf(Astro.locals.starlightRoute.entry.id);
+---
+
+<details class="gd-version" data-unreleased={current.note === "unreleased" ? "" : undefined}>
+  <summary>
+    {current.name}
+    <span class="gd-version-note">{current.note}</span>
+    <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+  </summary>
+  <div class="gd-version-menu">
+    {
+      versions.map((version) => (
+        <a href={version.href} aria-current={version.name === current.name ? "page" : undefined}>
+          <span class="gd-version-name">{version.name}</span>
+          <span class="gd-version-note" data-tone={version.note}>{version.note}</span>
+        </a>
+      ))
+    }
+  </div>
+</details>
+
+<script>
+  document.addEventListener("click", (event) => {
+    for (const picker of document.querySelectorAll<HTMLDetailsElement>("details.gd-version[open]")) {
+      if (!picker.contains(event.target as Node)) picker.open = false;
+    }
+  });
+</script>

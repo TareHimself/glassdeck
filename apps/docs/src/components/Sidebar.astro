@@ -1,0 +1,71 @@
+---
+import { firstLink, trail } from "../trail";
+
+const { sidebar } = Astro.locals.starlightRoute;
+const here = trail(sidebar);
+// Reference's groups open while you're reading the reference, and stay closed from the guides.
+const inReference = here?.groups[0]?.label === "Reference";
+---
+
+<div class="gd-sidebar" data-in-reference={inReference ? "" : undefined}>
+  {
+    sidebar.map((section) =>
+      section.type === "group" ? (
+        <div class="gd-sidebar-section">
+          <div class="gd-sidebar-label">{section.label}</div>
+          {section.entries.map((entry) =>
+            entry.type === "link" ? (
+              <a class="gd-row" data-top={section.label === "Reference" ? "" : undefined} href={entry.href} aria-current={entry.isCurrent ? "page" : undefined}>
+                {entry.label}
+              </a>
+            ) : (
+              <>
+                <a class="gd-row" data-top="" href={firstLink(entry)?.href}>
+                  {entry.label}
+                </a>
+                {inReference &&
+                  entry.entries.map(
+                    (inner) =>
+                      inner.type === "link" && (
+                        <a class="gd-row" data-inner="" href={inner.href} aria-current={inner.isCurrent ? "page" : undefined}>
+                          {inner.label}
+                        </a>
+                      ),
+                  )}
+              </>
+            ),
+          )}
+        </div>
+      ) : (
+        <a class="gd-row" href={section.href} aria-current={section.isCurrent ? "page" : undefined}>
+          {section.label}
+        </a>
+      ),
+    )
+  }
+</div>
+
+<!-- Each page comes with its own copy of the sidebar, so this keeps the scroll position when you move between pages. -->
+<script is:inline>
+  (() => {
+    const key = "gd-sidebar-scroll";
+    const pane = () => document.querySelector(".sidebar-pane");
+    const place = (top) => {
+      const shown = pane();
+      if (!shown) return;
+      shown.scrollTop = top;
+      const current = shown.querySelector('[aria-current="page"]');
+      if (!current) return;
+      const row = current.getBoundingClientRect();
+      const box = shown.getBoundingClientRect();
+      if (row.top < box.top || row.bottom > box.bottom) shown.scrollTop += row.top - box.top - (box.height - row.height) / 2;
+    };
+    let top = Number(sessionStorage.getItem(key)) || 0;
+    place(top);
+    // The fonts load after the first layout and change the rows' heights a little.
+    document.fonts.ready.then(() => place(top));
+    document.addEventListener("astro:before-swap", () => (top = pane()?.scrollTop ?? 0));
+    document.addEventListener("astro:after-swap", () => place(top));
+    addEventListener("pagehide", () => sessionStorage.setItem(key, String(pane()?.scrollTop ?? 0)));
+  })();
+</script>

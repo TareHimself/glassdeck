@@ -37,9 +37,9 @@ pub fn luau_lsp_docs<'a>(definitions: &str, files: impl IntoIterator<Item = (&'a
     Ok(serde_json::to_string(&entries)?)
 }
 
-/// Hover is markdown, where `<message>` in `bridge.on_<message>` would vanish as an HTML tag.
+/// A doc as hover Markdown: `<` outside `code` would start HTML, so it's escaped there and only there.
 fn markdown(doc: &str) -> String {
-    doc.replace('<', "\\<")
+    doc.split('`').enumerate().map(|(i, part)| if i % 2 == 1 { part.to_owned() } else { part.replace('<', "\\<") }).collect::<Vec<_>>().join("`")
 }
 
 #[cfg(test)]
@@ -66,7 +66,7 @@ end
 
 -- a press
 export type Press = {
-    -- bridge.on_<message>
+    -- bridge.on_<message>, or `bridge.on_<message>` in code
     age: number,
 }
 ";
@@ -82,7 +82,7 @@ export type Press = {
                 ("@glassdeck/global/system", "the machine"),
                 ("@glassdeck/global/system.cpu", "usage"),
                 ("@glassdeck/globaltype/Press", "a press"),
-                ("@glassdeck/globaltype/Press.age", "bridge.on_\\<message>"),
+                ("@glassdeck/globaltype/Press.age", "bridge.on_\\<message>, or `bridge.on_<message>` in code"),
                 ("@glassdeck/globaltype/Ui", "a ui"),
                 ("@glassdeck/globaltype/Ui.rect", "a box"),
                 ("@glassdeck/globaltype/Widget", "a widget"),
