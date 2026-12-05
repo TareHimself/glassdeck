@@ -30,8 +30,7 @@ script.on_draw_press(function(ui, press)
         return
     end
     local key = press.key
-    local size = key.h * SIZE_IN_KEY_HEIGHTS
-    ui:sprite(burst, { time = press.age, x = key.x + (key.w - size) / 2, y = key.y + (key.h - size) / 2, w = size, h = size })
+    ui:sprite(burst, { time = press.age, offset = key.center, pivot = 0.5, size = key.size.y * SIZE_IN_KEY_HEIGHTS })
 end)
 `;
 
@@ -72,7 +71,7 @@ end)
 
 script.on_draw(function(ui: Ui)
     local label = \`{if seconds then "%H:%M:%S" else "%H:%M"}\`
-    ui:text(os.date(label), { size = ui.height * 0.5 })
+    ui:text(os.date(label), { font_size = ui.size.y * 0.5 })
 end)
 `;
 
@@ -82,8 +81,8 @@ export const NOW_PLAYING_KEYBOARD = `local icons = {
 }
 
 script.on_draw(function(ui: Ui)
-    ui:image(icons.play, { w = 48, h = 48 })
-    ui:image(script.resources.icons.pause, { w = 48, h = 48 })
+    ui:image(icons.play, { size = 48 })
+    ui:image(script.resources.icons.pause, { size = 48 })
 end)
 `;
 

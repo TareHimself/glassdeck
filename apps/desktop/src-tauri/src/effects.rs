@@ -177,9 +177,16 @@ script.on_draw_press(function(ui: Ui, press: Press)
     local key = press.key
     local grown = math.min(press.age / GROW_SECONDS, 1)
     for _, outline in OUTLINES do
-        local out = key.h * outline.reach * grown
+        local out = key.size.y * outline.reach * grown
         local stroke = string.format(\"#7fe0a8%02x\", math.floor(outline.alpha * fade * 255))
-        ui:rect(key.x - out, key.y - out, key.w + out * 2, key.h + out * 2, { radius = key.radius + out / 2, stroke = stroke, stroke_width = 2 })
+        ui:rect({
+            offset = key.center,
+            pivot = 0.5,
+            size = key.size + vector.one * out * 2,
+            radius = key.radius + out / 2,
+            stroke = stroke,
+            stroke_width = 2,
+        })
     end
 end)
 ";

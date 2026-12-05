@@ -101,25 +101,25 @@ local function elapsed(): number?
 end
 
 script.on_draw(function(ui: Ui)
-    local s = math.min(ui.width / DESIGN_W, ui.height / DESIGN_H)
+    local s = math.min(ui.size.x / DESIGN_W, ui.size.y / DESIGN_H)
     local card = { padding = 16 * s, gap = 16 * s, align = "stretch", fill = "#0604146b", stroke = "#ffffff1f", stroke_width = 1, radius = 14 * s }
     ui:row(card, function()
         ui:stack({ w = 188 * s }, function()
             ui:rect({ fill = "#ffffff14", radius = 12 * s, w = "100%", h = "100%" })
             ui:image(cover, { w = "100%", h = "100%", radius = 12 * s })
-            ui:row({ position = "absolute", x = 10 * s, y = 10 * s, padding = { top = 3 * s, bottom = 3 * s, left = 8 * s, right = 8 * s }, fill = "#06041499", radius = 6 * s }, function()
-                ui:text("LIVE", { size = 11 * s })
+            ui:row({ position = "absolute", left = 10 * s, top = 10 * s, padding = { top = 3 * s, bottom = 3 * s, left = 8 * s, right = 8 * s }, fill = "#06041499", radius = 6 * s }, function()
+                ui:text("LIVE", { font_size = 11 * s })
             end)
         end)
         ui:column({ grow = 1, w = 0, justify = "between", align = "stretch" }, function()
             ui:column({ gap = 6 * s, align = "stretch" }, function()
-                ui:text("NOW PLAYING", { size = 12 * s, color = "#ffffff99" })
+                ui:text("NOW PLAYING", { font_size = 12 * s, color = "#ffffff99" })
                 if title == "" then
-                    ui:text("Nothing playing", { size = 26 * s, color = "#ffffff80", w = "100%" })
+                    ui:text("Nothing playing", { font_size = 26 * s, color = "#ffffff80", w = "100%" })
                     return
                 end
-                ui:text(title, { size = 26 * s, w = "100%", overflow = "scroll", color = if playing then "#ffffff" else "#ffffffa0" })
-                ui:text(artist, { size = 16 * s, w = "100%", color = "#ffffffb3" })
+                ui:text(title, { font_size = 26 * s, w = "100%", overflow = "scroll", color = if playing then "#ffffff" else "#ffffffa0" })
+                ui:text(artist, { font_size = 16 * s, w = "100%", color = "#ffffffb3" })
             end)
             if title == "" then
                 return
@@ -127,21 +127,29 @@ script.on_draw(function(ui: Ui)
             ui:column({ gap = 6 * s, align = "stretch" }, function()
                 ui:box({ h = 40 * s, w = "100%" }, function(box)
                     local gap = 3 * s
-                    local w = (box.width - gap * (BANDS - 1)) / BANDS
+                    local w = (box.size.x - gap * (BANDS - 1)) / BANDS
                     for i = 1, BANDS do
-                        local h = math.max(2 * s, shown[i] * box.height)
-                        ui:rect((i - 1) * (w + gap), box.height - h, w, h, { fill = "#7ca9ff", radius = 2 * s })
+                        local h = math.max(2 * s, shown[i] * box.size.y)
+                        ui:rect({
+                            offset = vector.create((i - 1) * (w + gap), box.size.y),
+                            pivot = vector.create(0, 1),
+                            size = vector.create(w, h),
+                            fill = "#7ca9ff",
+                            radius = 2 * s,
+                        })
                     end
                 end)
-                local at = elapsed()
-                if at and duration and duration > 0 then
+                local at, length = elapsed(), duration
+                if at and length and length > 0 then
+                    local done = at / length
                     ui:box({ h = 4 * s, w = "100%" }, function(box)
-                        ui:rect(0, 0, box.width, box.height, { fill = "#ffffff26", radius = box.height / 2 })
-                        ui:rect(0, 0, box.width * at / duration, box.height, { fill = "#e9edf3", radius = box.height / 2 })
+                        local track = box.size
+                        ui:rect({ fill = "#ffffff26", radius = track.y / 2 })
+                        ui:rect({ size = vector.create(track.x * done, track.y), fill = "#e9edf3", radius = track.y / 2 })
                     end)
                     ui:row({}, function()
-                        ui:text(minutes(at), { size = 12 * s, color = "#ffffff8c", w = "50%" })
-                        ui:text(minutes(duration), { size = 12 * s, color = "#ffffff8c", w = "50%", align = "right" })
+                        ui:text(minutes(at), { font_size = 12 * s, color = "#ffffff8c", w = "50%" })
+                        ui:text(minutes(length), { font_size = 12 * s, color = "#ffffff8c", w = "50%", align = "right" })
                     end)
                 end
             end)

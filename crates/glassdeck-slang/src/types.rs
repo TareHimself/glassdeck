@@ -263,9 +263,16 @@ local walk = sprite.manual(script.resources.flame)
             "local count: number, seconds: number = flame.frames, flame.duration",
             "local n: number, d: number = flame:frame(1.5), walk:delay(2)",
             "flame:reset() flame:reset(0.5)",
-            "script.on_draw(function(ui) ui:sprite(flame, { time = 1.5, x = 0, y = 0, w = 16, h = 16, radius = 2 }) end)",
-            "script.on_draw(function(ui) ui:sprite(walk, { frame = 2, x = 0, y = 0, w = 16, h = 16 }) end)",
+            "script.on_draw(function(ui) ui:sprite(flame, { time = 1.5, offset = ui.size / 2, pivot = 0.5, size = 16, radius = 2 }) end)",
+            "script.on_draw(function(ui) ui:sprite(walk, { frame = 2, size = vector.create(16, 8) }) end)",
             "script.on_draw(function(ui) ui:row({}, function() ui:sprite(walk) end) end)",
+            "script.on_draw(function(ui) ui:rect({ offset = ui.size, pivot = vector.create(1, 1), size = 10, fill = '#ffffff', shadow = { offset = vector.one } }) end)",
+            "script.on_draw(function(ui) ui:text('hi', { offset = ui.size / 2, pivot = 0.5, font_size = 12 }) ui:text('hi', { size = ui.size, font_size = 'fill' }) end)",
+            "script.on_draw(function(ui) ui:row({ size = 'fit', offset = ui.size, pivot = 1 }, function() ui:text('hi', { position = 'absolute', left = 2, top = 2 }) end) end)",
+            "script.on_draw(function(ui) ui:arc(ui.size / 2, 10, 0, 90) end)",
+            "local p = path.polygon({ vector.zero, vector.one, vector.create(2, 0) }):move(vector.zero):quad(vector.one, vector.zero):arc(vector.one, 2, 0, 90)",
+            "local p = path.rect(vector.zero, vector.create(4, 2), 1) local c = path.circle(vector.one, 3)",
+            "script.on_resize(function(size) local w: number = size.x end)",
         ];
         for line in right {
             assert_eq!(problems(line), [""; 0], "{line}");
@@ -277,6 +284,12 @@ local walk = sprite.manual(script.resources.flame)
             "script.on_draw(function(ui) ui:sprite(walk, { frame = 'two' }) end)",
             "script.on_draw(function(ui) ui:sprite(flame, { time = 'now' }) end)",
             "script.on_draw(function(ui) ui:image(script.resources.flame) end)",
+            "script.on_draw(function(ui) ui:sprite(walk, { frame = 2, offset = 3 }) end)",
+            "script.on_draw(function(ui) ui:rect(0, 0, 1, 1) end)",
+            "script.on_draw(function(ui) ui:text('hi', { font_size = 'big' }) end)",
+            "script.on_draw(function(ui) ui:arc(1, 2, 10, 0, 90) end)",
+            "local p = path.new():move(1, 2)",
+            "local w: number = 0 script.on_draw(function(ui) w = ui.width end)",
             "local name: string = flame.frames",
             "local p = script.resources.flame_sprite_1",
         ];
@@ -368,9 +381,9 @@ script.on_draw_press(function(ui: Ui, press: Press)
         return
     end
     local key = press.key
-    ui:sprite(burst, { time = press.age, x = key.x, y = key.y, w = key.w * 3, h = key.h * 3 })
+    ui:sprite(burst, { time = press.age, offset = key.center, pivot = 0.5, size = key.size * 3 })
     local neighbour = script.keys[key.index + 1]
-    ui:rect(neighbour.x - press.area.x, neighbour.y - press.area.y, neighbour.w, neighbour.h, { radius = neighbour.radius, fill = "#ffffff40" })
+    ui:rect({ offset = neighbour.center - press.area.offset, pivot = 0.5, size = neighbour.size, radius = neighbour.radius, fill = "#ffffff40" })
 end)
 "##;
         let problems = luau.check(&types.definitions(Script::Keyboard), LuauFile { name: "keyboard.luau", text: script }).unwrap();

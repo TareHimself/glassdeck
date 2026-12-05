@@ -583,7 +583,7 @@ mod tests {
         let keyboard = "local heard = false
 bridge.on_level(function(level) heard = level.value == 3 end)
 script.on_draw_press(function(ui, press)
-    if heard then ui:rect(press.key.x, press.key.y, press.key.w, press.key.h, { fill = '#ffffff' }) end
+    if heard then ui:rect({ offset = press.key.center, pivot = 0.5, size = press.key.size, fill = '#ffffff' }) end
 end)
 ";
         let files = [

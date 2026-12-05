@@ -26,6 +26,13 @@ script.on_draw_press(function(ui: Ui, press: Press)
         return
     end
     local key = press.key
-    local out = key.h * REACH * math.min(press.age / GROW_SECONDS, 1)
-    ui:rect(key.x - out, key.y - out, key.w + out * 2, key.h + out * 2, { radius = key.radius + out / 2, stroke = hex(color.hsv(hue, 0.7, 1), fade), stroke_width = 3 })
+    local out = key.size.y * REACH * math.min(press.age / GROW_SECONDS, 1)
+    ui:rect({
+        offset = key.center,
+        pivot = 0.5,
+        size = key.size + vector.one * out * 2,
+        radius = key.radius + out / 2,
+        stroke = hex(color.hsv(hue, 0.7, 1), fade),
+        stroke_width = 3,
+    })
 end)
