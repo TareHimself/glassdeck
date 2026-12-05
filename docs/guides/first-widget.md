@@ -4,7 +4,7 @@ sidebar:
   order: 2
 ---
 
-This guide builds a clock that shows the time and the date, and shows seconds when you turn that option on. It's the `clock` sample in Glassdeck's repo, in `content/widgets/clock`.
+The `clock` sample shows the time and the date, and shows seconds when you turn that option on. It's in Glassdeck's repo, in `content/widgets/clock`.
 
 <!-- package content/widgets/clock clock.png keyboard.luau -->
 

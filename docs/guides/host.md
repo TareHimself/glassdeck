@@ -4,7 +4,7 @@ sidebar:
   order: 3
 ---
 
-The keyboard can't read anything from your PC by itself, so it doesn't know how busy your CPU is. The `cpu-meter` sample shows how to get that information to it. Its `host.luau` reads the numbers on your PC and sends them to the keyboard, and its `keyboard.luau` draws them as two graphs.
+The keyboard can't read anything from your PC by itself, so it doesn't know how busy your CPU is. In the `cpu-meter` sample, `host.luau` reads the numbers on your PC and sends them to the keyboard, and `keyboard.luau` draws them as two graphs.
 
 <!-- package content/widgets/cpu-meter cpu-meter.png bridge.luau -->
 
