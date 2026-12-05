@@ -30,7 +30,7 @@ pub use canvas::{
     ArmCode, Canvas, CanvasCode, CanvasFiles, CanvasSource, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat,
 };
 pub use content::content_hash;
-pub use effect::{EFFECT_ROOT_WORDS, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectShaderFiles, EffectSource};
+pub use effect::{CANVAS_ROOT_WORDS, EFFECT_ROOT_WORDS, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectShaderFiles, EffectSource};
 pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFrom, SourceCanvas};
 pub use folder::{DeckManifest, folder_resources, sprite_note, is_blank_script, new_manifest, pack_folder, read_script};
 pub use murrine::{MURRINE_CANVAS_CODE, MURRINE_CODE, MURRINE_EFFECT_CODE, MurrineCode, MurrineFunction};

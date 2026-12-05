@@ -274,6 +274,8 @@ pub fn compile_code(compilers: &Compilers, compile: Compile) -> Result<Compiled>
 mod tests {
     use std::cell::Cell;
 
+    use murrine::program::Program;
+
     use super::*;
 
     struct Scratch(PathBuf);
@@ -539,6 +541,23 @@ mod tests {
             murrine.compile(&source(shader, scripted)).unwrap().functions().iter().any(|function| function.pilot.is_some())
         };
         assert!(CANVASES.iter().any(has_pilot), "they should cover pilots");
+    }
+
+    #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
+    fn murrine_draws_a_flat_colour_that_reads_no_root() {
+        let native = crate::test_native();
+        let (slang, shaderc) = (Slang::load(&native).unwrap(), Shaderc::in_folder(&native));
+        let canvas = MurrineCompiler { slang: &slang, shaderc: &shaderc }
+            .compile(&source("import glassdeck;\n[Canvas] float4 draw(Pixel p) { return float4(0.2, 0.4, 0.6, 1.0); }", false))
+            .unwrap();
+        let effect = EffectSource { shader: "import glassdeck;\n[Effect] half4 glow(Press press, float2 local) { return half4(0.1h, 0.2h, 0.3h, 0.5h); }".into(), scripted: false };
+        let effect = MurrineEffectCompiler { slang: &slang, shaderc: &shaderc }.compile(&effect).unwrap();
+        for (function, words) in [(&canvas.functions()[0], glassdeck_package::CANVAS_ROOT_WORDS), (&effect, glassdeck_package::EFFECT_ROOT_WORDS)] {
+            let program = Program::parse_with_pilot(&function.json, &function.vertex, &function.fragment, function.pilot.as_deref()).unwrap();
+            assert_eq!(program.info.root_bytes, 0, "Slang leaves out a root nothing reads");
+            assert!(program.root(&vec![0; words]).is_ok());
+        }
     }
 
     #[test]

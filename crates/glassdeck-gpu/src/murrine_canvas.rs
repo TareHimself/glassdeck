@@ -15,7 +15,7 @@ use murrine::program::Program;
 use murrine::texture::{self, Tables};
 use murrine::{Frame, Imported, Kbase, Memory, Work};
 use glassdeck_draw::{Clock, PANEL, Values, input_word_count, input_words, render_size};
-use glassdeck_package::{Canvas, MurrineCode, TargetFormat};
+use glassdeck_package::{CANVAS_ROOT_WORDS, Canvas, MurrineCode, TargetFormat};
 use glassdeck_proto::compositor::BufferLayout;
 
 
@@ -225,7 +225,7 @@ impl Stage<'_> {
 }
 
 /// `GdRoot` in `glassdeck_slang::murrine`
-fn root(inputs: u64, clock: Clock, (width, height): (u32, u32), turned: bool) -> [u32; 10] {
+fn root(inputs: u64, clock: Clock, (width, height): (u32, u32), turned: bool) -> [u32; CANVAS_ROOT_WORDS] {
     [
         inputs as u32,
         (inputs >> 32) as u32,

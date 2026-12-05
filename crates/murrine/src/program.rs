@@ -60,10 +60,14 @@ impl Pilot {
     }
 
     /// `results` is where its results go, as a GPU address.
-    pub fn push_uniforms(&self, root: &[u32], results: u64) -> Vec<u32> {
-        [root, &[results as u32, (results >> 32) as u32]].concat()
+    pub fn push_uniforms(&self, root: Root, results: u64) -> Vec<u32> {
+        [root.0, &[results as u32, (results >> 32) as u32]].concat()
     }
 }
+
+/// A draw's root as its program takes it: whole, or nothing when its shaders read none of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Root<'a>(&'a [u32]);
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -200,22 +204,25 @@ impl Program {
         })
     }
 
+    /// Slang leaves out a root the shaders don't read, so then the program's is 0 bytes.
+    pub fn root<'a>(&self, root: &'a [u32]) -> Result<Root<'a>> {
+        match self.info.root_bytes as usize {
+            0 => Ok(Root(&[])),
+            bytes if bytes == size_of_val(root) => Ok(Root(root)),
+            bytes => bail!("a root is {} bytes, but its program's is {bytes}", size_of_val(root)),
+        }
+    }
+
     /// The block both stages read: the root, then the viewport, whose top left is at `at`, then room
     /// for the pilot's results.
-    pub fn push_uniforms(&self, root: &[u32], at: [u32; 2], size: [u32; 2]) -> Result<Vec<u32>> {
-        let bytes = size_of_val(root);
-        ensure!(
-            bytes == self.info.root_bytes as usize,
-            "a root is {bytes} bytes, but its program's is {}",
-            self.info.root_bytes
-        );
+    pub fn push_uniforms(&self, root: Root, at: [u32; 2], size: [u32; 2]) -> Vec<u32> {
         let [x, y] = size.map(|side| side as f32 / 2.0);
         let [left, top] = at.map(|side| side as f32);
         let (scale, offset) = ([x, y, 1.0], [left + x, top + y, 0.0]);
         let viewport: Vec<u32> = scale.into_iter().chain(offset).map(f32::to_bits).collect();
         debug_assert_eq!(size_of_val(&viewport[..]), VIEWPORT_BYTES as usize);
         let results = self.pilot.as_ref().map_or(0, |pilot| pilot.info.result_words);
-        Ok([root, &viewport, &vec![0; results as usize]].concat())
+        [root.0, &viewport, &vec![0; results as usize]].concat()
     }
 }
 
@@ -247,12 +254,28 @@ pub(crate) mod tests {
     #[test]
     fn push_uniforms_are_the_root_then_the_viewport() {
         let program = triangle();
-        let words = program.push_uniforms(&[1, 2, 3, 4, 5, 6], [7, 9], [200, 120]).unwrap();
+        let words = program.push_uniforms(program.root(&[1, 2, 3, 4, 5, 6]).unwrap(), [7, 9], [200, 120]);
         let viewport = [100.0f32, 60.0, 1.0, 107.0, 69.0, 0.0].map(f32::to_bits);
         assert_eq!(words[..6], [1, 2, 3, 4, 5, 6]);
         assert_eq!(words[6..], viewport);
         assert_eq!(words.len() as u32, program.info.vertex.push_uniforms * 2);
-        assert!(program.push_uniforms(&[1], [0, 0], [200, 120]).is_err());
+        assert!(program.root(&[1]).is_err());
+    }
+
+    /// The triangle, as Slang leaves it when its shaders read none of the root.
+    fn rootless() -> Program {
+        let json = JSON.replacen("\"root_bytes\": 24", "\"root_bytes\": 0", 1).replacen("\"viewport_offset\": 24", "\"viewport_offset\": 0", 1);
+        let json = json.replacen("\"push_uniforms\": 6", "\"push_uniforms\": 3", 1);
+        assert_eq!(json.matches(": 0,").count(), JSON.matches(": 0,").count() + 2);
+        Program::parse(&json, VERTEX, FRAGMENT).unwrap()
+    }
+
+    #[test]
+    fn a_program_that_reads_no_root_takes_any_root_as_none() {
+        let program = rootless();
+        let words = program.push_uniforms(program.root(&[1, 2, 3, 4, 5, 6]).unwrap(), [7, 9], [200, 120]);
+        assert_eq!(words, [100.0f32, 60.0, 1.0, 107.0, 69.0, 0.0].map(f32::to_bits));
+        assert_eq!(words.len() as u32, program.info.vertex.push_uniforms * 2);
     }
 
     const PILOT: &[u8] = &[7; 16];
@@ -273,13 +296,13 @@ pub(crate) mod tests {
     #[test]
     fn a_pilots_results_go_after_the_viewport() {
         let program = piloted();
-        let root = [1, 2, 3, 4, 5, 6];
-        let words = program.push_uniforms(&root, [0, 0], [200, 120]).unwrap();
+        let root = program.root(&[1, 2, 3, 4, 5, 6]).unwrap();
+        let words = program.push_uniforms(root, [0, 0], [200, 120]);
         assert_eq!(words.len() as u32, program.info.fragment.push_uniforms * 2);
         assert_eq!(words[12..], [0; 4]);
-        let pilot = program.pilot.unwrap();
+        let pilot = program.pilot.as_ref().unwrap();
         assert_eq!(pilot.info.results_offset, 12 * 4);
-        assert_eq!(pilot.push_uniforms(&root, 0x7_1234_5678), [1, 2, 3, 4, 5, 6, 0x1234_5678, 7]);
+        assert_eq!(pilot.push_uniforms(root, 0x7_1234_5678), [1, 2, 3, 4, 5, 6, 0x1234_5678, 7]);
     }
 
     #[test]

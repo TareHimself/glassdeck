@@ -7,7 +7,7 @@ use crate::framebuffer::{self, Area, Image, ImageFormat};
 use crate::job::{self, Job};
 use crate::kbase::{Code, Kbase, Memory, Work};
 use crate::pipeline::{self, Blending};
-use crate::program::{Pilot, Program};
+use crate::program::{Pilot, Program, Root};
 use crate::ptr::GpuPtr;
 use crate::stack::{self, StackSize, ThreadStorage};
 use crate::texture::Tables;
@@ -177,8 +177,9 @@ impl<'a> Recorder<'a> {
         let vertices = draw.vertices;
         let (min, max) = (draw.viewport.min(), draw.viewport.max());
         let size = std::array::from_fn(|i| max[i] - min[i] + 1);
-        let push_uniforms = frame.push_slice(&program.push_uniforms(draw.root, min, size)?)?;
-        let pilot = program.pilot.as_ref().map(|pilot| self.pilot(frame, pilot, draw.root, push_uniforms)).transpose()?;
+        let root = program.root(draw.root)?;
+        let push_uniforms = frame.push_slice(&program.push_uniforms(root, min, size))?;
+        let pilot = program.pilot.as_ref().map(|pilot| self.pilot(frame, pilot, root, push_uniforms)).transpose()?;
 
         let [vertex_code, fragment_code] = self.code.addresses();
         let general = frame.reserve(program.info.varying_stride * vertices)?;
@@ -208,7 +209,7 @@ impl<'a> Recorder<'a> {
     }
 
     /// `uniforms` is the block the draw reads, which has room for the results.
-    fn pilot(&self, frame: &mut Frame, pilot: &Pilot, root: &[u32], uniforms: GpuPtr<[u32]>) -> Result<GpuPtr<PilotJob>> {
+    fn pilot(&self, frame: &mut Frame, pilot: &Pilot, root: Root, uniforms: GpuPtr<[u32]>) -> Result<GpuPtr<PilotJob>> {
         let code = self.pilot_code.as_ref().context("the pilot's code isn't loaded")?;
         let [code] = code.addresses();
         let results = uniforms.address() + u64::from(pilot.info.results_offset);
