@@ -30,7 +30,7 @@ pub struct Dims {
 pub enum Sizing {
     Fixed { size: Dims },
     Range { size: Dims, min: Dims, max: Dims },
-    /// Any size in the widget area; stored as the smallest widget up to the whole area
+    /// Any size on the panel; stored as the smallest widget up to the whole panel
     Any { size: Dims },
 }
 
@@ -100,10 +100,16 @@ pub fn data() -> Result<DataFolder, LibraryError> {
     DataFolder::find().map_err(|e| LibraryError::Io { reason: e.to_string() })
 }
 
-/// The widget area's size, the one glassdeckd and the keyboard check layouts against.
+/// The panel's size: the most room a widget can take, as glassdeckd and the keyboard check layouts.
+pub fn panel_size() -> Dims {
+    let panel = glassdeck_luau::placement::PANEL;
+    Dims { w: panel.w, h: panel.h }
+}
+
+/// The widget area's size on whole pixels: the guide widgets snap to, which the new widget dialog pictures.
 pub fn widget_area() -> Dims {
-    let area = glassdeck_luau::placement::WidgetArea::of_panel().size;
-    Dims { w: area.w, h: area.h }
+    let area = glassdeck_layout::Layout::new(glassdeck_layout::Variant::Ansi).widget_area;
+    Dims { w: area.width.floor() as u32, h: area.height.floor() as u32 }
 }
 
 const ANY_MIN: Dims = Dims { w: SMALLEST_WIDGET, h: SMALLEST_WIDGET };
@@ -113,7 +119,7 @@ fn sizing_of(widget: &WidgetSize) -> Sizing {
     let size = dims(widget.size);
     match widget.resize {
         Resize::Fixed => Sizing::Fixed { size },
-        Resize::Between { min, max } if dims(min) == ANY_MIN && dims(max) == widget_area() => Sizing::Any { size },
+        Resize::Between { min, max } if dims(min) == ANY_MIN && dims(max) == panel_size() => Sizing::Any { size },
         Resize::Between { min, max } => Sizing::Range { size, min: dims(min), max: dims(max) },
     }
 }
@@ -124,15 +130,15 @@ fn widget_size(sizing: Sizing) -> WidgetSize {
     let (size, resize) = match sizing {
         Sizing::Fixed { size } => (size, Resize::Fixed),
         Sizing::Range { size, min, max } => (size, between(min, max)),
-        Sizing::Any { size } => (size, between(ANY_MIN, widget_area())),
+        Sizing::Any { size } => (size, between(ANY_MIN, panel_size())),
     };
     WidgetSize { size: size_of(size), resize }
 }
 
 fn check_sizing(sizing: Sizing) -> Result<(), String> {
-    let area = widget_area();
+    let panel = panel_size();
     let empty = |d: Dims| d.w == 0 || d.h == 0;
-    let fits = |d: Dims| d.w <= area.w && d.h <= area.h;
+    let fits = |d: Dims| d.w <= panel.w && d.h <= panel.h;
     let within = |d: Dims, lo: Dims, hi: Dims| (lo.w..=hi.w).contains(&d.w) && (lo.h..=hi.h).contains(&d.h);
     let (size, bounds) = match sizing {
         Sizing::Fixed { size } | Sizing::Any { size } => (size, None),
@@ -143,7 +149,7 @@ fn check_sizing(sizing: Sizing) -> Result<(), String> {
         return Err(format!("{}×{} has no area", d.w, d.h));
     }
     if let Some(d) = all.iter().find(|d| !fits(**d)) {
-        return Err(format!("{}×{} is bigger than the widget area, {}×{}", d.w, d.h, area.w, area.h));
+        return Err(format!("{}×{} is bigger than the panel, {}×{}", d.w, d.h, panel.w, panel.h));
     }
     if let Some((min, max)) = bounds
         && !within(size, min, max)
@@ -524,7 +530,7 @@ mod tests {
     }
 
     #[test]
-    fn sizes_must_have_area_and_fit_the_area_and_bounds() {
+    fn sizes_must_have_area_and_fit_the_panel_and_bounds() {
         assert!(check_sizing(Sizing::Fixed { size: Dims { w: 321, h: 161 } }).is_ok());
         assert!(check_sizing(Sizing::Fixed { size: Dims { w: 0, h: 160 } }).is_err());
         assert!(check_sizing(Sizing::Fixed { size: Dims { w: 320, h: 4000 } }).is_err());

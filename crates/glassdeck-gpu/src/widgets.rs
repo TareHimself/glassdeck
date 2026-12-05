@@ -392,8 +392,8 @@ struct Uploaded {
     used: u64,
 }
 
-/// Where a scene is drawn: a framebuffer, the viewport that is the widget area in it, what of it may
-/// be drawn on, the area's size in pixels, and whether it's drawn a half turn round for a panel
+/// Where a scene is drawn: a framebuffer, the viewport the widgets are drawn in, what of it may
+/// be drawn on, the viewport's size in pixels, and whether it's drawn a half turn round for a panel
 /// mounted upside down.
 #[derive(Clone, Copy, Debug)]
 pub struct Target {
@@ -531,7 +531,7 @@ impl ShapePainter {
     }
 
     /// Draws one widget's `shapes` into `target`, the widget's own pixels starting at `origin` of the
-    /// widget area. Shapes blend over what's there, so clear the widget's box first. Group layers
+    /// viewport. Shapes blend over what's there, so clear the widget's box first. Group layers
     /// not drawn yet by `draw_layers` are drawn first, which breaks the target's render pass: call
     /// `draw_layers` for every scene before drawing any.
     pub fn draw(&mut self, gl: &glow::Context, shapes: &[Shape], origin: (f32, f32), target: &Target) -> Result<()> {
@@ -966,7 +966,7 @@ impl ShapePainter {
 /// Transparent pixels kept around what a group layer holds when it's placed.
 const LAYER_MARGIN: f32 = 2.0;
 
-/// A group's box in the widget area, the part of its layer that holds something, then in whole pixels:
+/// A group's box in the viewport, the part of its layer that holds something, then in whole pixels:
 /// what of the layer is cleared, and what its shapes are cut to.
 struct LayerBoxes {
     group: Area,

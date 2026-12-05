@@ -211,6 +211,8 @@ export const EFFECT_SCALE = 0.5 as const;
 
 export const IMAGE_EXTENSIONS = ["jpg","jpeg","png","webp","gif","bmp","jfif"] as const;
 
+export const PANEL_SIZE = {"h":1080,"w":1920} as const;
+
 export const SMALLEST_WIDGET = 8 as const;
 
 export const VIDEO_EXTENSIONS = ["mp4","m4v","mov","mkv","webm","wmv"] as const;
@@ -909,7 +911,7 @@ export type ShowState = "shown" |
 
 /**  How a widget may be sized when placed. */
 export type Sizing = { kind: "fixed"; size: Dims } | { kind: "range"; size: Dims; min: Dims; max: Dims } | 
-/**  Any size in the widget area; stored as the smallest widget up to the whole area */
+/**  Any size on the panel; stored as the smallest widget up to the whole panel */
 { kind: "any"; size: Dims };
 
 /**  What the keyboard runs, as far as the host can tell. */
@@ -1039,7 +1041,7 @@ export type ThemeEffect = {
 export type ThemeWidget = {
 	/**  A widget's qualified id, such as `widget.local.user.clock` */
 	package: string,
-	/**  Where it sits in the widget area, in panel pixels */
+	/**  Where it sits on the panel, from its top left corner, in panel pixels */
 	x: number,
 	y: number,
 	w: number,

@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { create } from "zustand";
-import type { Theme, WidgetSummary } from "./bindings";
+import { commands, type Theme, type WidgetSummary } from "./bindings";
 import { useGlassdeckd } from "./glassdeckd";
-import { freeSpot } from "./widgetArea";
+import { freeSpot, wholeArea } from "./placement";
 
 /**
  * The setup the Overview shows and edits. Edits change only this; Apply to keyboard sends it. It starts as
@@ -30,11 +30,12 @@ export function useSeededDraft(): Theme | null {
   return useDraft((s) => s.draft);
 }
 
-/** Places `widget` in the draft's first free spot; its index in the draft's widgets, or null when there's no room. */
-export function placeWidget(widget: WidgetSummary): number | null {
+/** Places `widget` in the draft's first free spot, in the widget area if it fits there; its index in the draft's widgets, or null when there's no room. */
+export async function placeWidget(widget: WidgetSummary): Promise<number | null> {
+  const area = wholeArea((await commands.panelLayout()).widget_area);
   const draft = useDraft.getState().draft;
   if (!draft) return null;
-  const spot = freeSpot(widget.sizing.size, draft.widgets ?? []);
+  const spot = freeSpot(widget.sizing.size, draft.widgets ?? [], area);
   if (!spot) return null;
   setDraft((d) => ({ ...d, widgets: [...(d.widgets ?? []), { package: widget.id, ...spot, options: {} }] }));
   return draft.widgets?.length ?? 0;

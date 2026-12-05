@@ -184,9 +184,9 @@ export function AddWidget() {
   const placed = useMemo(() => new Set((draft?.widgets ?? []).map((w) => w.package)), [draft]);
   const { shown, search, noMatch } = useShown(library.state === "ready" ? library.widgets : [], placed, "On the keyboard");
 
-  const pick = (widget: WidgetSummary) => {
-    const index = placeWidget(widget);
-    if (index === null) return setProblem(`There's no room for ${widget.title} in the widget area`);
+  const pick = async (widget: WidgetSummary) => {
+    const index = await placeWidget(widget);
+    if (index === null) return setProblem(`There's no room for ${widget.title} on the panel`);
     void navigate("/", { state: { selectWidget: index } satisfies AddedWidget });
   };
 
@@ -198,7 +198,7 @@ export function AddWidget() {
       {problem && <Problem>{problem}</Problem>}
       <div className={styles.grid}>
         {shown.map((widget) => (
-          <WidgetCard key={widget.id} widget={widget} inUse={placed.has(widget.id) ? "On the keyboard" : null} use={{ kind: "pick", onPick: () => pick(widget) }} />
+          <WidgetCard key={widget.id} widget={widget} inUse={placed.has(widget.id) ? "On the keyboard" : null} use={{ kind: "pick", onPick: () => void pick(widget) }} />
         ))}
       </div>
       {noMatch}

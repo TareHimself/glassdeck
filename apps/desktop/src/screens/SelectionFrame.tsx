@@ -1,22 +1,6 @@
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import { GRIP_SIDES, type Grip } from "../placement";
 import styles from "./SelectionFrame.module.css";
-
-/** A handle on the selected widget: a corner or the middle of an edge, by compass point. */
-export type Grip = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
-
-type Side = -1 | 0 | 1;
-
-/** Which edge each grip drags on each axis: -1 the left or top, 1 the right or bottom, 0 neither. */
-export const GRIP_SIDES: Record<Grip, { x: Side; y: Side }> = {
-  nw: { x: -1, y: -1 },
-  n: { x: 0, y: -1 },
-  ne: { x: 1, y: -1 },
-  e: { x: 1, y: 0 },
-  se: { x: 1, y: 1 },
-  s: { x: 0, y: 1 },
-  sw: { x: -1, y: 1 },
-  w: { x: -1, y: 0 },
-};
 
 const GRIPS = Object.keys(GRIP_SIDES) as Grip[];
 
@@ -25,6 +9,7 @@ export function gripsFor(canChange: { w: boolean; h: boolean }): Grip[] {
   return GRIPS.filter((grip) => (GRIP_SIDES[grip].x === 0 || canChange.w) && (GRIP_SIDES[grip].y === 0 || canChange.h));
 }
 
+/** The selected widget's handles and toolbar, over the preview so the panel's edge and the keys never hide them. */
 export function SelectionFrame(props: {
   style: CSSProperties;
   title: string;
@@ -33,11 +18,12 @@ export function SelectionFrame(props: {
   dragging: Grip | null;
   toolbarAbove: boolean;
   toolbarRight: boolean;
+  onMove: (e: ReactPointerEvent) => void;
   onGrip: (e: ReactPointerEvent, grip: Grip) => void;
   onRemove: () => void;
 }) {
   return (
-    <div className={styles.frame} style={props.style}>
+    <div className={styles.frame} style={props.style} data-selection-frame onPointerDown={props.onMove}>
       {props.grips.map((grip) => (
         <span
           key={grip}

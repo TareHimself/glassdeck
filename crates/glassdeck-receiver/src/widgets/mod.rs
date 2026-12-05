@@ -1,4 +1,4 @@
-//! The widget area's modules: a thread that runs each placed module's `keyboard.luau` and hands the
+//! The placed widgets' modules: a thread that runs each placed module's `keyboard.luau` and hands the
 //! compositor changes to put on the key layer. Profile and module changes are picked up while running.
 
 
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
 use fontdue::Font;
-use glassdeck_luau::placement::{Placement, PlacedWidget, WidgetArea, check_widgets};
+use glassdeck_luau::placement::{Placement, PlacedWidget, check_widgets};
 use glassdeck_package::{Board, QualifiedId};
 use serde::{Deserialize, Serialize};
 
@@ -33,7 +33,7 @@ use crate::upstream::Upstream;
 const RESCAN: Duration = Duration::from_secs(1);
 const FRAME: Duration = Duration::from_micros(16_667);
 
-/// A change to the key layer. Widgets are placed in the widget area, and everything else on the panel.
+/// A change to the key layer, in panel pixels.
 pub enum Change {
     /// A key's new label: premultiplied ARGB, row by row
     Label { at: Rect, pixels: Vec<u32> },
@@ -50,6 +50,44 @@ impl Change {
             (Self::Put { layer, .. } | Self::Remove { layer }, Self::Put { layer: older, .. } | Self::Remove { layer: older }) => layer == older,
             _ => false,
         }
+    }
+}
+
+/// The first layer a label goes on: past any instance's number, so labels draw over every widget.
+#[cfg_attr(windows, allow(dead_code))]
+const FIRST_LABEL_LAYER: u32 = 1 << 31;
+
+/// What a change does to the key layer's layers, where widgets and the labels over them are drawn alike.
+#[cfg_attr(windows, allow(dead_code))]
+pub enum LayerChange {
+    Put { layer: u32, at: Rect, look: Drawn },
+    Remove { layer: u32 },
+}
+
+/// Gives each place a label goes its own layer, above every widget, so a label replaces what was at its place.
+#[derive(Default)]
+#[cfg_attr(windows, allow(dead_code))]
+pub struct LabelLayers {
+    places: Vec<Rect>,
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+impl LabelLayers {
+    /// The change on the key layer's layers; a label's place gets a layer the first time it's seen.
+    pub fn layer_change(&mut self, change: Change) -> LayerChange {
+        match change {
+            Change::Label { at, pixels } => LayerChange::Put { layer: self.layer_at(at), at, look: Drawn::Pixels(pixels) },
+            Change::Put { layer, at, look } => LayerChange::Put { layer, at, look },
+            Change::Remove { layer } => LayerChange::Remove { layer },
+        }
+    }
+
+    fn layer_at(&mut self, at: Rect) -> u32 {
+        let index = self.places.iter().position(|place| *place == at).unwrap_or_else(|| {
+            self.places.push(at);
+            self.places.len() - 1
+        });
+        FIRST_LABEL_LAYER + u32::try_from(index).expect("far fewer label places than layers")
     }
 }
 
@@ -87,6 +125,23 @@ mod change_tests {
 
     fn put(layer: u32, x: u32) -> Change {
         Change::Put { layer, at: Rect { x, y: 0, w: 1, h: 1 }, look: Drawn::Pixels(vec![0]) }
+    }
+
+    fn layer_of(change: LayerChange) -> u32 {
+        match change {
+            LayerChange::Put { layer, .. } | LayerChange::Remove { layer } => layer,
+        }
+    }
+
+    #[test]
+    fn labels_go_over_every_widget_and_one_place_keeps_its_layer() {
+        let mut layers = LabelLayers::default();
+        let first = layer_of(layers.layer_change(label(0)));
+        let second = layer_of(layers.layer_change(label(5)));
+        assert!(first > u32::from(u16::MAX) && second > u32::from(u16::MAX));
+        assert_ne!(first, second);
+        assert_eq!(layer_of(layers.layer_change(label(0))), first);
+        assert_eq!(layer_of(layers.layer_change(put(7, 0))), 7);
     }
 
     #[test]
@@ -145,7 +200,6 @@ pub fn start(config: Config, changes: Arc<Changes>, upstream: Arc<Upstream>) -> 
 
 struct Host {
     config: Config,
-    area: WidgetArea,
     changes: Arc<Changes>,
     upstream: Arc<Upstream>,
     instances: Vec<Instance>,
@@ -170,7 +224,6 @@ impl Host {
         });
         Self {
             config,
-            area: WidgetArea::of_panel(),
             changes,
             upstream,
             instances: Vec::new(),
@@ -399,7 +452,7 @@ impl Host {
                 Err(e) => eprintln!("error: {e:#}"),
             }
         }
-        check_widgets(&self.layout, self.area.size, |id| packages.get(id).and_then(|i| i.package.manifest().widget().copied()))?;
+        check_widgets(&self.layout, |id| packages.get(id).and_then(|i| i.package.manifest().widget().copied()))?;
         println!("Widgets: {} placed from {} installed widget packages", self.layout.len(), packages.len());
         Ok(packages)
     }

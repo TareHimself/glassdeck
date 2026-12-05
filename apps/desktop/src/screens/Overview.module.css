@@ -28,6 +28,22 @@
   gap: 12px;
 }
 
+.stage {
+  position: relative;
+}
+
+/* Over the panel's inside, without its clipping, so handles at its edge show whole */
+.controls {
+  position: absolute;
+  inset: 1px;
+  pointer-events: none;
+}
+
+.guide {
+  position: absolute;
+  background: #ff6bd5;
+}
+
 .panel {
   position: relative;
   aspect-ratio: 16 / 9;

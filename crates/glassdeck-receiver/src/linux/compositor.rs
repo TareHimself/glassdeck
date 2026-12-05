@@ -37,11 +37,10 @@ use crate::presentation::Outcome;
 use crate::scanout::{Effect, EffectsChange, Event, Scanout, Update, step};
 use crate::compressed::{AFBC_16X16_SPARSE, FrameLayout, rotation};
 use crate::{request, screenshot};
-use crate::widgets::Change;
 use crate::widgets::flat::Flat;
+use crate::widgets::{Change, LabelLayers, LayerChange};
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_widget::{Drawing, Drawn};
-use glassdeck_luau::placement::WidgetArea;
 
 const CARD: &str = "/dev/dri/card0";
 /// The keyboard's panel; a monitor offering this mode shows exactly what the keyboard would.
@@ -110,7 +109,7 @@ impl Drop for Mapped {
     }
 }
 
-/// The key layer: labels, and widgets if the CPU draws them, double-buffered so a frame is never drawn into the
+/// The key layer: widgets and the labels over them, double-buffered so a frame is never drawn into the
 /// buffer on screen. `mirror` holds the latest content; each buffer lists the regions it lacks.
 struct KeyLayer {
     plane: plane::Handle,
@@ -177,7 +176,7 @@ impl KeyLayer {
     }
 }
 
-/// The widget area of the key layer, drawn by the GPU.
+/// The whole key layer, drawn by the GPU: widgets, with the labels over them.
 struct GpuWidgets {
     painter: WidgetPainter,
     /// The label plane's IN_FENCE_FD, so a commit can wait for the GPU instead of this thread
@@ -186,13 +185,7 @@ struct GpuWidgets {
 
 impl GpuWidgets {
     fn open(card: &Card, plane: plane::Handle, surfaces: &[Surface; 2], screen: (u32, u32), turned: bool) -> Result<Self> {
-        let area = WidgetArea::of_panel();
-        let (w, h) = (area.size.w, area.size.h);
-        let rect = if turned {
-            Rect { x: screen.0 - area.x - w, y: screen.1 - area.y - h, w, h }
-        } else {
-            Rect { x: area.x, y: area.y, w, h }
-        };
+        let rect = Rect::of_size(screen);
         let export = |surface: &Surface| -> Result<(OwnedFd, BufferLayout)> {
             let flags = (OFlags::CLOEXEC | OFlags::RDWR).bits();
             let fd = card.buffer_to_prime_fd(surface._buffer.handle(), flags).context("sharing a key layer buffer with the GPU")?;
@@ -219,11 +212,10 @@ enum Widgets {
     Cpu(Flat),
 }
 
-/// Puts what's now in each of the widget area's `changed` parts on the key layer.
+/// Puts what's now in each of the key layer's `changed` parts on it.
 fn show_flat(keys: &mut KeyLayer, flat: &Flat, changed: impl IntoIterator<Item = Rect>) -> Result<()> {
-    let area = WidgetArea::of_panel();
     for part in changed {
-        keys.write(Rect { x: area.x + part.x, y: area.y + part.y, ..part }, flat.blended(part))?;
+        keys.write(part, flat.blended(part))?;
     }
     Ok(())
 }
@@ -263,6 +255,7 @@ pub struct Compositor {
     keys: KeyLayer,
     /// `None` when the GPU can't draw into the key layer; widgets are then written there by the CPU
     widgets: Widgets,
+    label_layers: LabelLayers,
     doorbell: Arc<Doorbell>,
     rotation: PanelRotation,
 }
@@ -312,10 +305,11 @@ impl Compositor {
         }
 
         let turned = rotation == PanelRotation::Turned180;
-        let mut image = match labels {
-            Some(labels) => Overlay::build(&labels, size.0 as usize, size.1 as usize).premultiplied_argb(),
+        let mut image = match &labels {
+            Some(labels) => Overlay::build(labels, size.0 as usize, size.1 as usize).premultiplied_argb(),
             None => vec![0; size.0 as usize * size.1 as usize],
         };
+        let starting_labels = labels.map(|labels| Overlay::all_key_labels(&labels, size.0 as usize, size.1 as usize)).unwrap_or_default();
         if turned {
             image.reverse();
         }
@@ -344,7 +338,7 @@ impl Compositor {
         };
         println!("Display: {}x{}@{} via CRTC {crtc:?}, backgrounds on plane {background:?}, key effects on plane {effects:?}", size.0, size.1, mode.vrefresh());
 
-        Ok(Self {
+        let mut compositor = Self {
             background: PicturePlane::find(&card, background)?,
             effects: PicturePlane::find(&card, effects)?,
             showable: HashMap::new(),
@@ -358,9 +352,13 @@ impl Compositor {
             outcomes: Vec::new(),
             keys,
             widgets,
+            label_layers: LabelLayers::default(),
             doorbell: Arc::new(Doorbell::new()?),
             rotation,
-        })
+        };
+        // The buffers already show these labels; as layers, every redraw keeps them over the widgets.
+        compositor.change_key_layer(starting_labels)?;
+        Ok(compositor)
     }
 
     /// Hands over a picture without waiting; its fate comes back from `poll`.
@@ -406,29 +404,34 @@ impl Compositor {
 
     /// Puts changes on the key layer at the next commit.
     pub fn show_changes(&mut self, changes: Vec<Change>) -> Result<()> {
+        self.change_key_layer(changes)?;
+        self.apply(Event::KeysChanged, 0)
+    }
+
+    /// Widgets and labels are layers alike, labels on top, so a widget under a key never covers its label.
+    fn change_key_layer(&mut self, changes: Vec<Change>) -> Result<()> {
         for change in changes {
-            match (&mut self.widgets, change) {
-                (_, Change::Label { at, pixels }) => self.keys.write(at, pixels)?,
-                (Widgets::Gpu(widgets), Change::Put { layer, at, look }) => {
+            match (&mut self.widgets, self.label_layers.layer_change(change)) {
+                (Widgets::Gpu(widgets), LayerChange::Put { layer, at, look }) => {
                     // One bad widget isn't drawn, and the rest still are.
                     if let Err(e) = widgets.painter.put(layer, at, look) {
-                        eprintln!("error: a widget can't be drawn: {e:#}");
+                        eprintln!("error: a widget or label can't be drawn: {e:#}");
                         widgets.painter.remove(layer);
                     }
                 }
-                (Widgets::Gpu(widgets), Change::Remove { layer }) => widgets.painter.remove(layer),
-                (Widgets::Cpu(flat), Change::Put { layer, at, look }) => {
+                (Widgets::Gpu(widgets), LayerChange::Remove { layer }) => widgets.painter.remove(layer),
+                (Widgets::Cpu(flat), LayerChange::Put { layer, at, look }) => {
                     let Drawn::Pixels(pixels) = look else { bail!("a scene can't go on the key layer, only pixels") };
                     let before = flat.put(layer, at, pixels)?;
                     show_flat(&mut self.keys, flat, before.into_iter().chain([at]))?;
                 }
-                (Widgets::Cpu(flat), Change::Remove { layer }) => {
+                (Widgets::Cpu(flat), LayerChange::Remove { layer }) => {
                     let before = flat.remove(layer);
                     show_flat(&mut self.keys, flat, before)?;
                 }
             }
         }
-        self.apply(Event::KeysChanged, 0)
+        Ok(())
     }
 
     /// Collects finished page flips and what became of every picture since the last call.

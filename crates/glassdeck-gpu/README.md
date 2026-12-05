@@ -135,6 +135,6 @@ cargo test -p glassdeck-gpu --lib write_the_stack -- --ignored
 
 ### Drawing for the display
 
-`MurrineDisplay` draws into the receiver's two key layer buffers with Murrine. It imports them as dma-bufs, and draws the widget area in part of each, in the display's byte order. `redraw` checks that every job of the last one worked before it starts. `finish` checks that without drawing, so the receiver uses it as soon as a redraw is on screen. Both only give the display back if nothing failed. Its memory is never freed, since the GPU could still be using it.
+`MurrineDisplay` draws into the receiver's two key layer buffers with Murrine. It imports them as dma-bufs, and draws the viewport it is given (the receiver gives the whole panel: widgets with the key labels over them) in each, in the display's byte order. `redraw` checks that every job of the last one worked before it starts. `finish` checks that without drawing, so the receiver uses it as soon as a redraw is on screen. Both only give the display back if nothing failed. Its memory is never freed, since the GPU could still be using it.
 
 On the keyboard, `murrine-test` draws with it into two 1920x1080 dma-bufs of its own. It makes 60 partial redraws, then undoes the changes, and compares both with the GL painter's picture. It never uses the display's buffers, and says it was skipped if it can't allocate any. Failing after it has started hasn't been tested, as that takes a GPU fault.

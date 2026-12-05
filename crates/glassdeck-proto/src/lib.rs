@@ -193,7 +193,7 @@ impl BlockedPackage {
     }
 }
 
-/// One widget in a `SetWidgets` layout: its package id, and where it sits in the widget area.
+/// One widget in a `SetWidgets` layout: its package id, and where it sits on the panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WidgetSlot {
     pub package: String,

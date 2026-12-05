@@ -1,5 +1,5 @@
-//! The widget area, drawn by the GPU straight into the key layer's buffers: what changed is cleared, and
-//! every widget that touches it is drawn again. The labels around the area stay as the CPU wrote them.
+//! The key layer, drawn by the GPU straight into its buffers: widgets, with the key labels over them as layers
+//! too. What changed is cleared, and every widget and label that touches it is drawn again.
 
 use std::os::fd::{AsFd, OwnedFd};
 use std::time::{Duration, Instant};
@@ -58,7 +58,7 @@ impl WidgetPainter {
         Ok(Self { murrine: Some(murrine), screen, cpu_at_report: None, turned, times: GpuTimes::default() })
     }
 
-    /// Puts a widget's new look on `layer`, `at` a place in the widget area.
+    /// Puts a widget's or label's new look on `layer`, `at` a place on the panel.
     pub fn put(&mut self, layer: u32, at: Rect, look: Drawn) -> Result<()> {
         self.screen.put(layer, at, look)
     }

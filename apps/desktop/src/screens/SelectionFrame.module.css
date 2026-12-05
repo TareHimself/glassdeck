@@ -1,6 +1,8 @@
 .frame {
   position: absolute;
-  pointer-events: none;
+  cursor: move;
+  touch-action: none;
+  pointer-events: auto;
 }
 
 .grip {
