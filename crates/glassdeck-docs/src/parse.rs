@@ -445,7 +445,7 @@ fn closing(text: &str) -> Option<usize> {
         .map(|(i, _, _)| i)
 }
 
-fn split_top(text: &str, separator: char) -> Vec<&str> {
+pub(crate) fn split_top(text: &str, separator: char) -> Vec<&str> {
     let mut depth = 0;
     let mut quoted = false;
     let mut parts = Vec::new();

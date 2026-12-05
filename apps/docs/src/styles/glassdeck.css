@@ -1,0 +1,37 @@
+:root {
+  --sl-font: "Inter Variable", "Segoe UI Variable", system-ui, sans-serif;
+  --sl-font-mono: "JetBrains Mono Variable", "Cascadia Mono", monospace;
+}
+
+:root:not([data-theme="light"]) {
+  --sl-color-accent-low: #16243b;
+  --sl-color-accent: #6aa8ff;
+  --sl-color-accent-high: #cfe2ff;
+  --sl-color-white: #ffffff;
+  --sl-color-gray-1: #e9edf3;
+  --sl-color-gray-2: #b4bdca;
+  --sl-color-gray-3: #a1abb9;
+  --sl-color-gray-4: #5d6675;
+  --sl-color-gray-5: #2f3643;
+  --sl-color-gray-6: #161a21;
+  --sl-color-black: #0d0f13;
+}
+
+:root[data-theme="light"] {
+  --sl-color-accent-low: #dbe8ff;
+  --sl-color-accent: #2f6fd6;
+  --sl-color-accent-high: #173f94;
+}
+
+.sl-markdown-content h2:has(> code:only-child) {
+  font-size: var(--sl-text-2xl);
+}
+
+.sl-markdown-content h3:has(> code:only-child) {
+  font-size: var(--sl-text-xl);
+}
+
+.sl-markdown-content :is(h2, h3) > code:only-child {
+  background: none;
+  padding: 0;
+}
