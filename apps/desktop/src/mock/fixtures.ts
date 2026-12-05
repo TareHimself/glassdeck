@@ -177,6 +177,7 @@ function ansiKeys(): PanelRect[] {
 const KEY_LABELS = ["Esc", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "PrtSc", "Ins", "Delete", "`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "Backspace", "Home", "Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", "\\", "End", "Caps", "A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "Enter", "PgUp", "Shift", "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", "Shift", "↑", "PgDn", "Ctrl", "Fn", "Win", "Alt", "Space", "Alt", "Fn", "Ctrl", "←", "↓", "→"];
 
 const KEYS = ansiKeys();
+const WIDGET_AREA_GAP_ABOVE_KEYS = 80;
 
-/** As glassdeck-layout gives it: the widget area is the whole band above the keys. */
-export const PANEL_LAYOUT: PanelLayout = { keys: KEYS, labels: KEY_LABELS, widget_area: { x: 0, y: 0, w: 1920, h: KEYS[0]?.y ?? 0 } };
+/** As glassdeck-layout gives it: the widget area spans the panel from its top to Keyglass's divide above the keys. */
+export const PANEL_LAYOUT: PanelLayout = { keys: KEYS, labels: KEY_LABELS, widget_area: { x: 0, y: 0, w: 1920, h: (KEYS[0]?.y ?? 0) - WIDGET_AREA_GAP_ABOVE_KEYS } };

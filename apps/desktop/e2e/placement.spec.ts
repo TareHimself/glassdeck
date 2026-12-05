@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { dragTo, freeSpot, guidesFor, nudged, slid, snapTargets, type Box, type Drag } from "../src/placement";
 
-const AREA: Box = { x: 0, y: 0, w: 1920, h: 336 };
+const AREA: Box = { x: 0, y: 0, w: 1920, h: 256 };
 const KEYS_TOP = 336;
 const MOVE: Drag = { kind: "move" };
 const ANY = { min: { w: 8, h: 8 }, max: { w: 1920, h: 1080 } };
@@ -67,6 +67,13 @@ test("a resize snaps only its dragged edge, and keeps the widget's bounds", () =
   expect(dragTo(resize, start, start, -96, 0, ANY, [], targets, 6, false).box).toEqual({ x: 0, y: 100, w: 300, h: 100 });
   const tight = { min: { w: 200, h: 100 }, max: { w: 250, h: 100 } };
   expect(dragTo(resize, start, start, -44, 0, tight, [], targets, 6, false).box).toEqual({ x: 56, y: 100, w: 244, h: 100 });
+});
+
+test("the area's bottom, Keyglass's divide above the keys, is a snap line", () => {
+  const start = { x: 100, y: 100, w: 200, h: 100 };
+  const { box, guides } = dragTo(MOVE, start, start, 0, 53, ANY, [], snapTargets(AREA, KEYS_TOP, []), 6, false);
+  expect(box.y + box.h).toBe(256);
+  expect(guides).toContainEqual({ axis: "y", at: 256, from: 0, to: 1920 });
 });
 
 test("the top of the keys is a snap line", () => {
