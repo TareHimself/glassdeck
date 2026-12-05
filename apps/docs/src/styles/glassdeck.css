@@ -563,6 +563,20 @@ body:has(h1.gd-code) .sl-markdown-content > h2:first-of-type {
   text-decoration: underline;
 }
 
+/* A type name in a signature or a field's type links to its page, in the type's own colour. */
+.sl-markdown-content .expressive-code a,
+.sl-markdown-content .field > code a {
+  color: inherit;
+}
+
+.sl-markdown-content .expressive-code a:hover {
+  text-decoration: none;
+}
+
+.sl-markdown-content .expressive-code a:hover > span {
+  text-decoration: underline;
+}
+
 .sl-markdown-content code:not(:where(.expressive-code *)) {
   font-family: var(--sl-font-mono);
   font-size: 14px;

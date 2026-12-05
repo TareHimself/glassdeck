@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { defineConfig, passthroughImageService } from "astro/config";
 import starlight from "@astrojs/starlight";
+import { typeLinks } from "./src/type-links.mjs";
 
 const codeTheme = JSON.parse(readFileSync(new URL("./src/code-theme.json", import.meta.url), "utf8"));
 const reference = (label, folder) => ({ label, items: [{ autogenerate: { directory: `main/reference/${folder}` } }] });
@@ -34,6 +35,7 @@ export default defineConfig({
         useStarlightUiThemeColors: false,
         // A linked stylesheet comes in a moment after a page swap, and until then the copy buttons show unstyled and fade out.
         emitExternalStylesheet: false,
+        plugins: [typeLinks()],
         defaultProps: { wrap: true },
         styleOverrides: {
           borderRadius: "12px",

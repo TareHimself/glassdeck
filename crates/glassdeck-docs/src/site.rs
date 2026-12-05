@@ -202,7 +202,7 @@ enum Reach {
 
 struct Target<'a> {
     file: &'a str,
-    path: String,
+    name: &'a Name,
     /// None for the top of the page
     anchor: Option<String>,
     reach: Reach,
@@ -309,14 +309,14 @@ fn plan<'a>(spec: &'static Spec, reference: &'a Reference) -> Result<Plan<'a>> {
         _ => None,
     };
     let mut rest: Vec<&Declaration> = shown.iter().skip(1).collect();
-    plan.targets.push(Target { file: &first.file.name, path: first.root.name.path(), anchor: None, reach: Reach::Shown });
+    plan.targets.push(Target { file: &first.file.name, name: &first.root.name, anchor: None, reach: Reach::Shown });
     match (alias, &first.root.kind) {
         (Some(index), _) => {
             let own = &shown[index];
             rest.retain(|declaration| !std::ptr::eq(*declaration, own));
             plan.intro.extend(first.root.doc.as_deref());
             plan.intro.extend(own.root.doc.as_deref());
-            plan.targets.push(Target { file: &own.file.name, path: own.root.name.path(), anchor: None, reach: Reach::Shown });
+            plan.targets.push(Target { file: &own.file.name, name: &own.root.name, anchor: None, reach: Reach::Shown });
             let owner = root_name(first.root);
             add_members(&mut plan, &mut headings, owner, own, Reach::Shown);
             for parent in inherited(reference, own.root)? {
@@ -344,7 +344,7 @@ fn plan<'a>(spec: &'static Spec, reference: &'a Reference) -> Result<Plan<'a>> {
     }
     for declaration in &covered {
         for item in [declaration.root].into_iter().chain(declaration.members.iter().copied()) {
-            plan.targets.push(Target { file: &declaration.file.name, path: item.name.path(), anchor: None, reach: Reach::Covered });
+            plan.targets.push(Target { file: &declaration.file.name, name: &item.name, anchor: None, reach: Reach::Covered });
         }
     }
     Ok(plan)
@@ -363,7 +363,7 @@ fn record_rows<'a>(plan: &mut Plan<'a>, declaration: &Declaration<'a>) -> Vec<Ro
     for item in &declaration.members {
         let Name::Field { name: field, .. } = &item.name else { unreachable!("a record has only fields") };
         let anchor = format!("{owner}-{}", Anchors::default().add(field));
-        plan.targets.push(Target { file: &declaration.file.name, path: item.name.path(), anchor: Some(anchor.clone()), reach: Reach::Shown });
+        plan.targets.push(Target { file: &declaration.file.name, name: &item.name, anchor: Some(anchor.clone()), reach: Reach::Shown });
         let ty = match &item.kind {
             Kind::Function(ty) | Kind::Value(ty) => ty.clone(),
             Kind::Table { .. } => "{ ... }".into(),
@@ -383,7 +383,7 @@ fn add_as_result<'a>(plan: &mut Plan<'a>, declaration: &Declaration<'a>) -> bool
     let mut giving_it = plan.sections.iter().enumerate().filter(|(_, section)| section.call.as_ref().is_some_and(|call| result_name(&call.result) == Some(name)));
     let (Some((index, _)), None) = (giving_it.next(), giving_it.next()) else { return false };
     let anchor = plan.sections[index].anchor.clone();
-    plan.targets.push(Target { file: &declaration.file.name, path: declaration.root.name.path(), anchor: Some(anchor), reach: Reach::Shown });
+    plan.targets.push(Target { file: &declaration.file.name, name: &declaration.root.name, anchor: Some(anchor), reach: Reach::Shown });
     let rows = record_rows(plan, declaration);
     let inline = format!("{{ {} }}", rows.iter().map(|row| format!("{}: {}", row.name, row.ty)).collect::<Vec<_>>().join(", "));
     let section = &mut plan.sections[index];
@@ -407,7 +407,7 @@ fn add_declaration<'a>(plan: &mut Plan<'a>, headings: &mut Anchors, declaration:
     let is_function = matches!(root.kind, Kind::Function(_));
     let heading = if is_function { format!("{name}()") } else { name.clone() };
     let anchor = headings.add(&heading);
-    plan.targets.push(Target { file: &declaration.file.name, path: root.name.path(), anchor: Some(anchor.clone()), reach: Reach::Shown });
+    plan.targets.push(Target { file: &declaration.file.name, name: &root.name, anchor: Some(anchor.clone()), reach: Reach::Shown });
     let mut section =
         Section { heading, anchor, doc: root.doc.as_deref(), signature: signature(root), call: None, fields: Vec::new(), extends: Vec::new() };
     if is_record(declaration) {
@@ -434,7 +434,7 @@ fn add_members<'a>(plan: &mut Plan<'a>, headings: &mut Anchors, owner: &str, dec
         let call = if matches!(item.kind, Kind::Function(_)) { "()" } else { "" };
         let heading = format!("{shown_as}{call}");
         let anchor = headings.add(&heading);
-        plan.targets.push(Target { file: &declaration.file.name, path: item.name.path(), anchor: Some(anchor.clone()), reach });
+        plan.targets.push(Target { file: &declaration.file.name, name: &item.name, anchor: Some(anchor.clone()), reach });
         let call = match &item.kind {
             Kind::Function(ty) => split_call(ty).and_then(|(params, result)| {
                 Some(Call { name: shown_as.clone(), params: params.to_owned(), result: result?.to_owned() })
@@ -458,7 +458,7 @@ fn check_every_item_is_on_a_page(reference: &Reference, plans: &[Plan]) -> Resul
     for file in &reference.files {
         for item in &file.items {
             let path = item.name.path();
-            let on_a_page = plans.iter().flat_map(|plan| &plan.targets).any(|target| target.file == file.name && target.path == path && target.reach != Reach::Inherited);
+            let on_a_page = plans.iter().flat_map(|plan| &plan.targets).any(|target| target.file == file.name && target.name.path() == path && target.reach != Reach::Inherited);
             if !on_a_page {
                 missing.push(format!("{}: {path}", file.name));
             }
@@ -471,6 +471,9 @@ fn check_every_item_is_on_a_page(reference: &Reference, plans: &[Plan]) -> Resul
 struct Link {
     folder: &'static str,
     path: String,
+    is_type: bool,
+    /// The scripts the page is for
+    scripts: Vec<Script>,
     page: String,
     anchor: Option<String>,
     reach: Reach,
@@ -495,7 +498,15 @@ impl Links {
                 if target.reach == Reach::Shown {
                     files.entry(target.file.to_owned()).or_insert_with(|| page.clone());
                 }
-                items.push(Link { folder: plan.spec.folder(), path: target.path.clone(), page: page.clone(), anchor: target.anchor.clone(), reach: target.reach });
+                items.push(Link {
+                    folder: plan.spec.folder(),
+                    path: target.name.path(),
+                    is_type: matches!(target.name, Name::Type { .. }),
+                    scripts: plan.scripts.clone(),
+                    page: page.clone(),
+                    anchor: target.anchor.clone(),
+                    reach: target.reach,
+                });
             }
             ensure!(!pages.contains(&page), "two pages at {page}");
             pages.push(page);
@@ -525,6 +536,22 @@ impl Links {
                 names.dedup();
                 bail!("{name} could be {}", names.join(" or "))
             }
+        }
+    }
+
+    /// Where a type named in a page's code links: to a type the page's scripts can use, and the one in the page's
+    /// folder if that's still more than one. bridge.luau has a `Color` of its own, for example.
+    fn type_link(&self, name: &str, on: &Plan) -> Result<Option<&Link>> {
+        let usable = |link: &&Link| link.is_type && link.path == name && link.scripts.iter().any(|script| on.scripts.contains(script));
+        let found: Vec<&Link> = self.items.iter().filter(usable).collect();
+        let Some(best) = found.iter().map(|link| link.reach).min() else { return Ok(None) };
+        let mut found: Vec<&Link> = found.into_iter().filter(|link| link.reach == best).collect();
+        if found.len() > 1 && found.iter().any(|link| link.folder == on.spec.folder()) {
+            found.retain(|link| link.folder == on.spec.folder());
+        }
+        match found.as_slice() {
+            [link] => Ok(Some(link)),
+            more => bail!("{name} in {} could be on {}", on.spec.path(), more.iter().map(|link| link.page.as_str()).collect::<Vec<_>>().join(" or ")),
         }
     }
 
@@ -587,7 +614,7 @@ fn reference_page(plan: &Plan, order: usize, links: &Links, path: &str) -> Resul
         writeln!(out, "{}\n", prose(doc, links, path))?;
     }
     if let Some(signature) = &plan.signature {
-        writeln!(out, "```luau\n{}\n```\n", wrap(signature))?;
+        writeln!(out, "{}\n", signature_block(signature, links, path, plan)?)?;
     }
     for section in &plan.sections {
         writeln!(out, "## {}\n", section.heading)?;
@@ -595,7 +622,7 @@ fn reference_page(plan: &Plan, order: usize, links: &Links, path: &str) -> Resul
             writeln!(out, "{}\n", prose(doc, links, path))?;
         }
         if let Some(signature) = &section.signature {
-            writeln!(out, "```luau\n{}\n```\n", wrap(signature))?;
+            writeln!(out, "{}\n", signature_block(signature, links, path, plan)?)?;
         }
         if !section.fields.is_empty() {
             out.push_str("<div class=\"fields\">\n");
@@ -606,7 +633,7 @@ fn reference_page(plan: &Plan, order: usize, links: &Links, path: &str) -> Resul
                     row.anchor,
                     row.owner,
                     row.name,
-                    escape(&row.ty),
+                    linked_type(&row.ty, links, path, plan)?,
                     row.doc.map(|doc| prose_html(doc, links, path)).unwrap_or_default()
                 )?;
             }
@@ -625,6 +652,73 @@ fn reference_page(plan: &Plan, order: usize, links: &Links, path: &str) -> Resul
         }
     }
     Ok(out)
+}
+
+/// A signature as Luau, with `link` options that apps/docs's type-links plugin turns into links: `line:start-end href` for each type name.
+fn signature_block(signature: &str, links: &Links, from: &str, on: &Plan) -> Result<String> {
+    let code = wrap(signature);
+    let mut out = String::from("```luau");
+    for (line_index, line) in code.lines().enumerate() {
+        for name in type_names(line) {
+            if let Some(link) = links.type_link(&line[name.clone()], on)? {
+                let column = |at: usize| line[..at].encode_utf16().count();
+                let target = href(from, &link.page, link.anchor.as_deref());
+                write!(out, " link=\"{line_index}:{}-{} {target}\"", column(name.start), column(name.end))?;
+            }
+        }
+    }
+    Ok(format!("{out}\n{code}\n```"))
+}
+
+/// A field's type as HTML, with its type names linked
+fn linked_type(ty: &str, links: &Links, from: &str, on: &Plan) -> Result<String> {
+    let mut out = String::new();
+    let mut done = 0;
+    for name in type_names(ty) {
+        if let Some(link) = links.type_link(&ty[name.clone()], on)? {
+            write!(out, "{}<a href=\"{}\">{}</a>", escape(&ty[done..name.start]), href(from, &link.page, link.anchor.as_deref()), &ty[name.clone()])?;
+            done = name.end;
+        }
+    }
+    out.push_str(&escape(&ty[done..]));
+    Ok(out)
+}
+
+/// Where the names in a line of Luau type a value: not a call's or a field's own name, and not in quotes.
+/// `type X = ...` starts after the `=`, so a type doesn't link to itself.
+fn type_names(line: &str) -> Vec<std::ops::Range<usize>> {
+    let start = if line.starts_with("type ") { line.find('=').map_or(0, |at| at + 1) } else { 0 };
+    let bytes = line.as_bytes();
+    let is_word = |at: usize| bytes.get(at).is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+    let mut names = Vec::new();
+    let mut quote = None;
+    let mut at = start;
+    while at < bytes.len() {
+        let b = bytes[at];
+        match quote {
+            Some(open) => {
+                if b == open {
+                    quote = None;
+                }
+                at += 1;
+            }
+            None if b == b'"' || b == b'\'' => {
+                quote = Some(b);
+                at += 1;
+            }
+            None if is_word(at) && !b.is_ascii_digit() => {
+                let end = (at..).find(|&next| !is_word(next)).expect("a line ends");
+                let before = at.checked_sub(1).map(|before| bytes[before]);
+                let after = bytes.get(end).copied();
+                if !matches!(before, Some(b'.' | b':')) && !matches!(after, Some(b'.' | b':' | b'(')) {
+                    names.push(at..end);
+                }
+                at = end;
+            }
+            None => at += 1,
+        }
+    }
+    names
 }
 
 fn signature(item: &Item) -> Option<String> {
@@ -1056,7 +1150,7 @@ end
     fn a_script_table_is_shown_as_scripts_write_it() {
         let pages = built(&[]).unwrap();
         let script = page_text(&pages, "reference/keyboard/script.md");
-        assert!(script.contains("---\n\nThis script\n\nThe widget's table\n\n## script.on_draw()\n\nDraws it, see [drawing.d.luau](../../../reference/keyboard/ui/)\n\n```luau\nscript.on_draw(callback: (ui: Ui) -> ())\n```"), "{script}");
+        assert!(script.contains("---\n\nThis script\n\nThe widget's table\n\n## script.on_draw()\n\nDraws it, see [drawing.d.luau](../../../reference/keyboard/ui/)\n\n```luau link=\"0:30-32 ../../../reference/keyboard/ui/\"\nscript.on_draw(callback: (ui: Ui) -> ())\n```"), "{script}");
         assert!(script.contains("## script.on_options()\n\nCalled when an option changes"), "{script}");
     }
 
@@ -1064,7 +1158,7 @@ end
     fn a_type_of_fields_is_a_table() {
         let pages = built(&[]).unwrap();
         let ui = page_text(&pages, "reference/keyboard/ui.md");
-        assert!(ui.contains("## Ui:text()\n\na line of `text<T>`\n\n```luau\nUi:text(text: string, options: TextOptions?)\n```"), "{ui}");
+        assert!(ui.contains("## Ui:text()\n\na line of `text<T>`\n\n```luau link=\"0:31-42 ../../../reference/keyboard/ui/#textoptions\"\nUi:text(text: string, options: TextOptions?)\n```"), "{ui}");
         assert!(
             ui.contains("## TextOptions\n\nHow text looks, at &lt;x>\n\n<div class=\"fields\">\n<div class=\"field\"><h4 id=\"textoptions-font_size\"><span class=\"sr-only\">TextOptions.</span>font_size</h4> <code>(number | &quot;fill&quot;)?</code> <span>in pixels, or &quot;fill&quot;</span></div>\n</div>\n\nIt takes [`Placement`](../../../reference/keyboard/ui/#placement)'s fields too."),
             "{ui}"
@@ -1110,6 +1204,15 @@ end
     fn a_resource_sample_is_titled_as_the_resources_tab_shows_it() {
         let titled = sample("content/effects/sparkle/assets/keyboard/sparkle.sprite.json", "{}", None).unwrap();
         assert!(titled.starts_with("```json title=\"sparkle.sprite.json\"\n"), "{titled}");
+    }
+
+    #[test]
+    fn only_names_where_a_type_goes_can_link() {
+        let names = |line: &'static str| type_names(line).into_iter().map(|name| &line[name]).collect::<Vec<_>>();
+        assert_eq!(names("net.get(url: string): Response"), ["string", "Response"]);
+        assert_eq!(names("Ui:clip(draw: (ui: Ui) -> ())"), ["Ui"]);
+        assert_eq!(names("type Track = { title: string, kind: \"Track\" | 'Ad', next: Track? }"), ["string", "Track"]);
+        assert_eq!(names("option: ((key: string, field: Field) -> OptionHandle)"), ["string", "Field", "OptionHandle"]);
     }
 
     #[test]
