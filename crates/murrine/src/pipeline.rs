@@ -280,12 +280,14 @@ mod tests {
 
     #[test]
     fn the_triangles_vertex_state_has_both_its_shaders() {
-        let state = vertex_state(&triangle(), 0x7_0000_1000).unwrap();
+        let program = triangle();
+        let state = vertex_state(&program, 0x7_0000_1000).unwrap();
         assert_eq!(state[..4], [0x1000, 7, 0, 2 << 16]);
         assert_eq!(state[4], 2 << 12 | 2 << 14);
         assert_eq!(state[12] >> 15 & 0x7f, 6);
         assert_eq!(state[13] >> 15 & 0x7f, 6);
-        assert_eq!(state[14..], [0x1000 + 368, 7]);
+        let varying = program.info.vertex.varying_shader.as_ref().unwrap();
+        assert_eq!(state[14..], [0x1000 + varying.offset, 7]);
     }
 
     #[test]
