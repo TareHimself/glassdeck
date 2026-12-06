@@ -1284,7 +1284,7 @@ script.on_draw(function() error('boom') end)";
             fs::remove_file(out.with_extension("board")).unwrap();
             seen += 1;
         }
-        assert_eq!(seen, 6);
+        assert_eq!(seen, 7);
     }
 
     fn rmpv_map_n(n: u8) -> Vec<u8> {

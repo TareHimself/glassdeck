@@ -508,6 +508,32 @@ mod tests {
     }
 
     #[test]
+    fn the_sample_neon_trace_lights_its_key_and_spills_onto_the_keys_round_it() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/effects/neon-trace");
+        let scratch = std::env::temp_dir().join(format!("glassdeck-neon-trace-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let deck = glassdeck_package::pack_folder(&folder, &scratch.join("neon-trace.deck")).unwrap();
+        deck.write_board(&scratch.join("neon-trace.board"), |_| unreachable!("an effect has no canvas"), glassdeck_package::BoardPictures::AsTheyAre).unwrap();
+        let mut effect = KeyEffect::scripted(&scratch.join("neon-trace.board"), Variant::Ansi, None).unwrap();
+        let keymap = glassdeck_layout::keymap::Keymap::default_for(Variant::Ansi);
+        let h = (0..keymap.keys()).find(|&key| keymap.label(0, key) == "H").unwrap();
+        let key = &glassdeck_layout::Layout::new(Variant::Ansi).keys[h];
+        let at = [key.x, key.y, key.width, key.height].map(|side| side.round() as u16);
+        let since = Instant::now();
+        let held = Press { key: h as u16, at, since, stage: Stage::Held };
+        let lit = effect.draw(&held, since + Duration::from_millis(100), (960, 540), EFFECT_SCALE).unwrap().unwrap();
+        assert!(!lit.done);
+        assert!(lit.shapes.iter().all(|shape| matches!(shape, Shape::Path { .. })));
+        assert_eq!(lit.shapes.len(), 6 + 5, "a dash on G, J, Y, U, B and N, then H's glow, line and dash");
+        let curves: usize = lit.shapes.iter().map(|shape| if let Shape::Path { curves, .. } = shape { curves.len() } else { 0 }).sum();
+        assert!(curves < 250, "Murrine checks each pixel against every curve of its path, so the outlines are lines and arcs: {curves} curves");
+        let up = Press { stage: Stage::Released { at: since + Duration::from_millis(100) }, ..held };
+        let faded = effect.draw(&up, since + Duration::from_millis(800), (960, 540), EFFECT_SCALE).unwrap().unwrap();
+        assert!(faded.done && faded.shapes.is_empty());
+        std::fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
     fn the_sample_sparkle_effect_plays_its_sheet_then_finishes() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/effects/sparkle");
         let scratch = std::env::temp_dir().join(format!("glassdeck-sparkle-{}", std::process::id()));
