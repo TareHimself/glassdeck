@@ -1,4 +1,4 @@
-//! A vertex and fragment shader pair, as `native/glassdeck-shaderc` writes it. Its README documents
+//! A vertex and fragment shader pair, as `native/glassdeck-shaderc` writes it. Its ABI.md documents
 //! the JSON, and the ABI that `pipeline` and `draw` follow.
 
 use anyhow::{Context, Result, bail, ensure};

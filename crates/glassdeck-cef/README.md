@@ -1,19 +1,21 @@
 # glassdeck-cef
 
-Renders a web page offscreen with CEF (Chromium) and encodes it like any other glassdeck-capture source. **Nothing uses it:** web backgrounds were removed, and this glue is kept apart so a web source can come back later, for example as a stream program like glassdeck-wallpaper-engine-stream. CI leaves it out (`--exclude glassdeck-cef`).
+Renders a web page off-screen with CEF (Chromium) and encodes it as a glassdeck-capture frame source. Nothing in the repo uses this crate, and CI leaves it out.
 
-## API
+It's Windows only. CEF paints into shared Direct3D 11 textures, which go to glassdeck-capture's `GpuEncoder`. With `wallpaper_engine_init_script`, a Wallpaper Engine web wallpaper gets its user properties' defaults, and its audio and media hooks do nothing. `WebSource::with_background` serves a `.deck`'s entries to the page at `background://wallpaper/<entry>`.
 
-| Item | Role |
-|---|---|
-| `WebSource::new(url, settings, duration)` | A paced `FrameSource`: CEF paints into shared D3D11 textures, copied and handed to glassdeck-capture's `GpuEncoder` |
-| `WebSource::with_init_script(script)` | Runs `script` before the page's own scripts |
-| `WebSource::with_background(deck)` | Serves `background://wallpaper/<entry>` from a `.deck`'s entries while the page runs; `background_url(entry)` makes such a URL |
-| `wallpaper_engine_init_script(properties)` | Stands in for Wallpaper Engine's JS hooks: user properties get their defaults, audio and media stay silent |
-| `helper_process_exit_code()` | Call first in `main`. Chromium relaunches the program for its renderer and GPU processes |
+## Building
 
-## Platform
+```sh
+cargo build -p glassdeck-cef
+```
 
-- Windows only: Direct3D 11 and CEF.
-- The build script builds CEF with silo through `uv`, using the silo that `native/pyproject.toml` pins (or a silo checkout named by `SILO`, to work on silo itself), and copies the CEF runtime into `target/<profile>/`.
-- A program that links it should add `/DELAYLOAD:libcef.dll` in its build script, so it only loads `libcef.dll` when it renders a page.
+The build script runs `silo build` on the recipe in `cef/` through `uv`, with the silo version that `native/pyproject.toml` pins. Set `SILO` to a silo checkout to build with that instead. The recipe downloads Spotify's prebuilt CEF and builds its C++ wrapper, and after the first build the result comes from silo's store. The script copies CEF's DLLs and data files into `target/<profile>/`, because CEF loads them from beside the program.
+
+`glassdeck-cef` is a workspace member, so `cargo test --workspace` builds it too. Add `--exclude glassdeck-cef` if you don't have `uv` or don't want CEF downloaded.
+
+## Using it in a program
+
+Call `helper_process_exit_code()` first thing in `main`, and exit with its code when it returns one. Chromium starts your program again for its renderer and GPU processes, marked by a `--type=` switch.
+
+Add `/DELAYLOAD:libcef.dll` to the program's link arguments in its build script, so `libcef.dll` only loads when a page is rendered.

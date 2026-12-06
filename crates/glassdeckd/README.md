@@ -1,69 +1,55 @@
 # glassdeckd
 
-The host daemon, and the one program that talks to the keyboard. It owns the Link, runs sources in worker processes, runs the host sides of the active theme's background and widgets, and serves the local HTTP API that the CLI and the desktop app use. Windows only.
+The host's daemon. It owns the Link to the keyboard and keeps the keyboard showing the active theme. It also runs the `host.luau` of each package in that theme, and sends streams to the keyboard and to the app's previews. The [`glassdeck` CLI](../glassdeck) and the desktop app use its local HTTP API, whose types are in [glassdeck-api](../glassdeck-api). Windows only.
 
-```mermaid
-flowchart LR
-  clients[CLI, desktop app] -- HTTP + SSE --> api[api]
-  api --> runner[runner]
-  api --> host[module_host]
-  api --> whep[whep] --> feeds[feeds]
-  feeds -- preview workers --> w
-  api --> active[active]
-  runner -- spawns --> w[source workers]
-  w -- localhost socket --> runner
-  p[stream programs] -- stream protocol v1 --> attached[attached]
-  attached --> runner
-  attached --> whep
-  runner --> link[link]
-  host --> link
-  link -- "Link, USB or TCP" --> k[keyboard]
-```
+glassdeckd is a bridge. The app owns the library and every theme, and pushes the whole theme you apply with `PUT /theme`. glassdeckd keeps copies of only the active theme's packages, so it can run their host halves and show the theme again at login without the app.
 
-## Modules
-
-| Module | What it does |
-|---|---|
-| `link` | The Link to the keyboard: a reconnecting state machine (`step`), plus `Uplink`, its calls. Each keeps its own kind of data's rules, such as a widget's newest value replacing its unsent one. Its thread picks the most urgent message each time the session has room. Every 5 s, except during a stream, it checks that the keyboard still answers. When it can't connect, it waits longer before each try, up to 10 s, but tries straight away if the keyboard is plugged in. `LinkFeed` skips a worker's frames when the Link falls behind |
-| `usb_link` | Says when Windows sees the keyboard plugged in. Drops data still arriving from the last USB session, starts a new one, and gives glassdeck-proto's `UsbConnection` nusb's pipes |
-| `runner` | Runs at most one thing on the keyboard at a time: a source in a worker process, or an attached stream (`step` is the state table). Each start and stop has a number, so whoever sent one only hears about its own. A monitor's frames never wait for the Link: if it falls behind, they're skipped until a keyframe (`step_pace`). `StatusBoard` holds its status for waiters and publishes every change |
-| `worker` | The worker side, run as `glassdeckd source`, because CEF can start only once per process |
-| `module_host` | Runs the host side of the theme's background and of each widget through [glassdeck-host](../glassdeck-host). Restarts only what changed. One that fails, such as by taking too long while the PC is busy, starts again after 1 s, and waits longer each time it keeps failing, up to 60 s |
-| `theme` | The active theme: checked against the installed packages, kept in `theme.json`, and turned into the keyboard's widget layout |
-| `active` | glassdeckd's copies of the active theme's packages: each one's `.deck`, and the `.board` made from it for the keyboard, so it runs host sides and restores at login without the app. It works out each `.deck`'s content hash when it starts or takes one in |
-| `blocked` | The packages that aren't run any more: made for an older API, and crashed here or on the keyboard. The keyboard and the API's clients are told when another one is |
-| `feeds` | Who watches which source: the keyboard's own encoder feeds viewers of what it plays; any other watched source gets a preview worker until its last viewer leaves |
-| `whep` | WebRTC previews (WHEP, over str0m): each session sends one source's encoded frames as RTP, with no re-encode |
-| `api` | The axum server. Its routes and types live in [glassdeck-api](../glassdeck-api) |
-| `error` | Maps failures to API error codes. A failure is marked where it happens (`bad_request`, `conflict`); unmarked ones are internal |
-| `streams` | `StreamName`, the built-in monitor streams, and `Stream`: every stream a theme can show now |
-| `attached` | Streams other programs attach over stream protocol v1 ([glassdeck-stream](../glassdeck-stream)). Each encodes only while watched (`step` is the state table); `VideoCheck` holds its video to the protocol |
-| `config` | `Paths` and `config.json` |
-| `system` | One instance per user, logging to a file, and starting at login |
-
-## Files
-
-| Path | What |
-|---|---|
-| `%APPDATA%\Glassdeck\glassdeckd\config.json` | Optional: the keyboard's address (`usb` when there's no file) and the Link's rate |
-| `%APPDATA%\Glassdeck\theme.json` | The active theme, as the app last pushed it |
-| `%APPDATA%\Glassdeck\glassdeckd\active\` | The active theme's `.deck`s only, with their `.board`s in `keyboard\`, and digests in `packages.json` |
-| `%APPDATA%\Glassdeck\glassdeckd\store\` | Each package's `store`, as `<id>.json` |
-| `%APPDATA%\Glassdeck\glassdeckd\blocked.json` | The blocked packages, each with the digest of its `.deck` and the error |
-| `%APPDATA%\Glassdeck\glassdeckd\api.json` | The API's port, the stream port and the token |
-
-## Run
+## Running it
 
 ```sh
-glassdeckd run        # the keyboard over USB
-glassdeckd run --keyboard 10.0.0.186:7878   # or over the network, as config.json's "keyboard" can also say
-glassdeckd install     # start at login (runs with --log: output goes to %APPDATA%\Glassdeck\glassdeckd\logs\glassdeckd.log)
+glassdeckd run
+glassdeckd run --keyboard 10.0.0.186:7878
+glassdeckd install
 glassdeckd uninstall
 ```
 
-## Test
+From the repo, `cargo run -p glassdeckd -- run` does the same as `glassdeckd run`. It connects over USB unless `--keyboard` names a network address. `install` adds `glassdeckd run --log` to your startup programs, and `uninstall` takes it out again. With `--log`, output goes to `%APPDATA%\Glassdeck\glassdeckd\logs\glassdeckd.log` and the console closes. A log over 10 MB moves to `glassdeckd.log.old` when glassdeckd starts.
 
-`probe_serves_a_monitor_to_a_browser` (`whep`) is ignored: it needs a monitor, a GPU and a browser.
+Only one glassdeckd runs per user, and a second one exits with an error. Start it from your own terminal or the Start menu. A program started by a packaged (MSIX) app is refused, because Windows can redirect its `%APPDATA%` to a private copy.
+
+`%APPDATA%\Glassdeck\glassdeckd\config.json` is optional, and glassdeckd uses USB without it. If you write one, every field is required. `link_mbytes_per_sec` can be `null`, for no limit, but it can't be left out:
+
+```json
+{ "format": 1, "keyboard": "10.0.0.186:7878", "link_mbytes_per_sec": null }
+```
+
+`keyboard` is `"usb"` or an address, and `--keyboard` overrides it. With a network address and no file, the Link is held to about USB 2.0 speed (35 MB/s).
+
+## Files
+
+glassdeckd keeps its files in `%APPDATA%\Glassdeck`.
+
+- `glassdeckd\api.json` has the API's port, the stream port and a token, new each time it starts. Every API request needs the token.
+- `theme.json` is the active theme, as the app last pushed it.
+- `glassdeckd\active\` holds the active theme's `.deck`s, with their `.board`s in `keyboard\` and their digests in `packages.json`. Clients may read it, but only glassdeckd writes there.
+- `glassdeckd\store\<id>.json` is each package's `store`.
+- `glassdeckd\blocked.json` lists blocked packages. A package made for an older API that crashes, here or on the keyboard, isn't run again until the package or the API changes.
+
+## How it behaves
+
+Each source runs in its own worker process, which glassdeckd starts as `glassdeckd source`. The keyboard plays one stream at a time. When the Link falls behind, a monitor's frames are dropped until the next keyframe instead of piling up. Other programs can attach their own streams with [glassdeck-stream](../glassdeck-stream).
+
+When the keyboard stops answering, glassdeckd tries again after 1 s, then waits twice as long each time, up to 10 s. It also tries again as soon as the keyboard is plugged in. A host half that fails, often because the PC was busy and a call took too long, starts again after 1 s, doubling each time up to 60 s.
+
+glassdeckd checks the monitors every 2 s, so a theme's monitor stream comes back after an unplug. It also passes changes to your time zone and Windows regional format on to the keyboard, checking once a minute.
+
+## Testing
+
+```sh
+cargo test -p glassdeckd
+```
+
+`probe_serves_a_monitor_to_a_browser` is ignored, since it needs a monitor, a GPU and a browser. It serves monitor 1 over WHEP at `http://127.0.0.1:8899` for two minutes. Check it in a browser, or with `apps/desktop/e2e/whep-probe.mjs`. Set `GLASSDECK_PROBE_CODEC=hevc` to send HEVC instead of the H.264 preview.
 
 ```sh
 cargo test -p glassdeckd probe -- --ignored --nocapture
