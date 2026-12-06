@@ -1080,18 +1080,22 @@ script.on_draw(function(ui) {call} end)"), *error)));
     fn one_draw_can_only_record_so_much() {
         let path = "local p = path.new():move(vector.zero) for i = 1, 1000 do p:line(vector.create(i, i)) end";
         let values = "local values = table.create(1000, 1)";
-        for (name, before, call) in [
-            ("rects", "", "ui:rect({ size = 1 })"),
-            ("text", "local text = string.rep('x', 10000)", "ui:text(text)"),
-            ("graphs", values, "ui:graph(values, {})"),
-            ("paths", path, "ui:path(p, { fill = color.hex('#ffffff') })"),
-            ("rows", "", "ui:row({}, function() end)"),
-            ("leaves", path, "ui:row({}, function() ui:path(p, { fill = color.hex('#ffffff') }) end)"),
-            ("boxes", path, "ui:row({}, function() ui:box({}, function() ui:path(p, { fill = color.hex('#ffffff') }) end) end)"),
+        // A few big paths use most of what a draw may record, so the calls after them reach the limit within
+        // hundreds of calls, long before a slow machine reaches the CPU time limit.
+        let most = "for i = 1, 15 do ui:path(p, { fill = color.hex('#ffffff') }) end";
+        assert_eq!(errors("most", &format!("{path} script.on_draw(function(ui) {most} end)")), ["none", "none"]);
+        for (name, method, before, call) in [
+            ("rects", "rect", "", "ui:rect({ size = 1 })"),
+            ("text", "text", "local text = string.rep('x', 10000)", "ui:text(text)"),
+            ("graphs", "graph", values, "ui:graph(values, {})"),
+            ("paths", "path", "", "ui:path(p, { fill = color.hex('#ffffff') })"),
+            ("rows", "row", "", "ui:row({}, function() end)"),
+            ("leaves", "path", "", "ui:row({}, function() ui:path(p, { fill = color.hex('#ffffff') }) end)"),
+            ("boxes", "box", "", "ui:row({}, function() ui:box({}, function() ui:path(p, { fill = color.hex('#ffffff') }) end) end)"),
         ] {
-            let script = format!("{before} script.on_draw(function(ui) for i = 1, 20000 do {call} end end)");
+            let script = format!("{path} {before} script.on_draw(function(ui) {most} for i = 1, 20000 do {call} end end)");
             for error in errors(name, &script) {
-                assert!(error.contains("too much to draw at once"), "{name}: {error}");
+                assert!(error.contains(&format!("ui:{method}: that's too much to draw at once")), "{name}: {error}");
             }
         }
     }
