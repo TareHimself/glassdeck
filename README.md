@@ -138,7 +138,7 @@ Glassdeck is under the [MIT License](LICENSE). Code and files from other project
 
 | From | License |
 |---|---|
-| Keyglass: the key layout and the key scanner's code | `LICENSE.keyglass` in [glassdeck-layout](crates/glassdeck-layout/LICENSE.keyglass), [glassdeck-scanner-proto](crates/glassdeck-scanner-proto/LICENSE.keyglass), [glassdeck-scanner-dsp](crates/glassdeck-scanner-dsp/LICENSE.keyglass) and [firmware](firmware/LICENSE.keyglass) |
+| Keyglass: the key layout and the key scanner's code | `LICENSE.keyglass` in [glassdeck-layout](crates/glassdeck-layout/LICENSE.keyglass), [glassdeck-scanner-proto](crates/glassdeck-scanner-proto/LICENSE.keyglass), [glassdeck-scanner-dsp](crates/glassdeck-scanner-dsp/LICENSE.keyglass), [glassdeck-scanner-usb](crates/glassdeck-scanner-usb/LICENSE.keyglass) and [firmware](firmware/LICENSE.keyglass) |
 | Mesa: parts of Murrine and its shader compiler | `LICENSE.mesa` in [murrine](crates/murrine/LICENSE.mesa) and [glassdeck-shaderc](native/glassdeck-shaderc/LICENSE.mesa), and [v7.xml's license](crates/murrine/genxml/mesa-26.3.1/LICENSE) |
 | Arm's libGPUCounters: Murrine's counter table | [LICENSE.libgpucounters](crates/murrine/LICENSE.libgpucounters) |
 | Linux and Arm kernel headers: definitions in Murrine and the receiver | In the comments beside them |

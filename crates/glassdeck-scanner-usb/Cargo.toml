@@ -1,0 +1,15 @@
+[package]
+name = "glassdeck-scanner-usb"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The key scanner's USB device, for any USB hardware, so the PC can enumerate it in tests"
+
+# Exact versions: the firmware builds in its own workspace, and these tests must run the USB code it ships.
+[dependencies]
+glassdeck-scanner-dsp.workspace = true
+glassdeck-scanner-proto.workspace = true
+# The configuration descriptor is about 150 bytes, and usb-device builds it in this buffer.
+usb-device = { version = "=0.3.2", features = ["control-buffer-256"] }
+usbd-hid = "=0.10.2"
+usbd-serial = "=0.2.2"

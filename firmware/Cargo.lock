@@ -271,17 +271,27 @@ dependencies = [
  "critical-section",
  "glassdeck-scanner-dsp",
  "glassdeck-scanner-proto",
+ "glassdeck-scanner-usb",
  "rp2040-boot2",
  "rp2040-flash",
  "rp2040-hal",
  "usb-device",
- "usbd-hid",
- "usbd-serial",
 ]
 
 [[package]]
 name = "glassdeck-scanner-proto"
 version = "0.1.0"
+
+[[package]]
+name = "glassdeck-scanner-usb"
+version = "0.1.0"
+dependencies = [
+ "glassdeck-scanner-dsp",
+ "glassdeck-scanner-proto",
+ "usb-device",
+ "usbd-hid",
+ "usbd-serial",
+]
 
 [[package]]
 name = "hash32"

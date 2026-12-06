@@ -1,17 +1,20 @@
-//! USB interfaces 0 to 4: the keyboard, the command interface, a serial port for timing logs and a
-//! HID interface for function keys. The keyboard is our own class because usbd-hid can't send NKRO
-//! reports from a keyboard that also has a BIOS mode.
+#![no_std]
+//! The key scanner's USB interfaces 0 to 4: the keyboard, the command interface, a serial port for
+//! timing logs and a HID interface for function keys. The keyboard is our own class because usbd-hid
+//! can't send NKRO reports from a keyboard that also has a BIOS mode.
 //!
 //! A write only fails while the hardware still holds the last packet. Nothing waits for a
 //! "transfer done" event, so a lost one can't stop an endpoint for good.
+//!
+//! It works with any [`UsbBus`]: the firmware gives it the RP2040's, and the tests a pretend one
+//! that a pretend PC enumerates.
 
 use glassdeck_scanner_dsp::scanner::HidSink;
 use glassdeck_scanner_proto::usb::{FIRMWARE_PACKET, PID, PacketSink, VID};
 use glassdeck_scanner_proto::usb_descriptors as desc;
 use glassdeck_scanner_proto::usb_link::{BusState, Event, Link, Protocol};
-use rp2040_hal::usb::UsbBus;
 use usb_device::UsbError;
-use usb_device::bus::{InterfaceNumber, UsbBusAllocator};
+use usb_device::bus::{InterfaceNumber, UsbBus, UsbBusAllocator};
 use usb_device::class::{ControlIn, ControlOut, UsbClass};
 use usb_device::control::{Recipient, Request, RequestType};
 use usb_device::descriptor::{BosWriter, DescriptorWriter};
@@ -51,9 +54,9 @@ const NKRO_REPORT_LEN: usize = 34;
 const CONSUMER_REPORT_LEN: usize = 3;
 
 /// A keyboard with a BIOS mode whose normal reports carry every key and the media keys.
-struct Keyboard<'a> {
+struct Keyboard<'a, B: UsbBus> {
     interface: InterfaceNumber,
-    input: EndpointIn<'a, UsbBus>,
+    input: EndpointIn<'a, B>,
     protocol: Protocol,
     idle_rate: u8,
     leds: Option<u8>,
@@ -91,8 +94,8 @@ const fn empty_report<const N: usize>(report_id: u8) -> [u8; N] {
     report
 }
 
-impl<'a> Keyboard<'a> {
-    fn new(alloc: &'a UsbBusAllocator<UsbBus>) -> Self {
+impl<'a, B: UsbBus> Keyboard<'a, B> {
+    fn new(alloc: &'a UsbBusAllocator<B>) -> Self {
         Self {
             interface: alloc.interface(),
             input: alloc.interrupt(PACKET as u16, REPORT_POLL_MS),
@@ -147,7 +150,7 @@ impl<'a> Keyboard<'a> {
     }
 }
 
-impl UsbClass<UsbBus> for Keyboard<'_> {
+impl<B: UsbBus> UsbClass<B> for Keyboard<'_, B> {
     fn get_configuration_descriptors(
         &self,
         writer: &mut DescriptorWriter,
@@ -169,7 +172,7 @@ impl UsbClass<UsbBus> for Keyboard<'_> {
         self.sent = SentReports::NONE;
     }
 
-    fn control_in(&mut self, xfer: ControlIn<UsbBus>) {
+    fn control_in(&mut self, xfer: ControlIn<B>) {
         let req = *xfer.request();
         if !self.addressed(&req) {
             return;
@@ -198,7 +201,7 @@ impl UsbClass<UsbBus> for Keyboard<'_> {
         };
     }
 
-    fn control_out(&mut self, xfer: ControlOut<UsbBus>) {
+    fn control_out(&mut self, xfer: ControlOut<B>) {
         let req = *xfer.request();
         if req.request_type != RequestType::Class || !self.addressed(&req) {
             return;
@@ -241,14 +244,14 @@ fn led_byte(report_id: u8, data: &[u8]) -> Option<u8> {
 
 /// Vendor bulk endpoints at the addresses the CLI opens, bound to WinUSB on Windows through the
 /// Microsoft OS 2.0 descriptors.
-struct CommandInterface<'a> {
+struct CommandInterface<'a, B: UsbBus> {
     interface: InterfaceNumber,
-    output: EndpointOut<'a, UsbBus>,
-    input: EndpointIn<'a, UsbBus>,
+    output: EndpointOut<'a, B>,
+    input: EndpointIn<'a, B>,
 }
 
-impl<'a> CommandInterface<'a> {
-    fn new(alloc: &'a UsbBusAllocator<UsbBus>) -> Self {
+impl<'a, B: UsbBus> CommandInterface<'a, B> {
+    fn new(alloc: &'a UsbBusAllocator<B>) -> Self {
         Self {
             interface: alloc.interface(),
             output: alloc
@@ -271,7 +274,7 @@ impl<'a> CommandInterface<'a> {
     }
 }
 
-impl UsbClass<UsbBus> for CommandInterface<'_> {
+impl<B: UsbBus> UsbClass<B> for CommandInterface<'_, B> {
     fn get_configuration_descriptors(
         &self,
         writer: &mut DescriptorWriter,
@@ -285,7 +288,7 @@ impl UsbClass<UsbBus> for CommandInterface<'_> {
         writer.capability(desc::PLATFORM_CAPABILITY, &desc::MS_OS_20_CAPABILITY)
     }
 
-    fn control_in(&mut self, xfer: ControlIn<UsbBus>) {
+    fn control_in(&mut self, xfer: ControlIn<B>) {
         let req = *xfer.request();
         if req.request_type == RequestType::Vendor
             && req.recipient == Recipient::Device
@@ -298,19 +301,21 @@ impl UsbClass<UsbBus> for CommandInterface<'_> {
 }
 
 /// The whole USB device, and what the main loop asks of it.
-pub struct Scanner<'a> {
-    device: UsbDevice<'a, UsbBus>,
-    keyboard: Keyboard<'a>,
-    commands: CommandInterface<'a>,
-    serial: CdcAcmClass<'a, UsbBus>,
-    functions: HIDClass<'a, UsbBus>,
+pub struct Scanner<'a, B: UsbBus> {
+    device: UsbDevice<'a, B>,
+    keyboard: Keyboard<'a, B>,
+    commands: CommandInterface<'a, B>,
+    serial: CdcAcmClass<'a, B>,
+    functions: HIDClass<'a, B>,
     link: Link,
+    remote_wakeup: fn(&B),
 }
 
-impl<'a> Scanner<'a> {
+impl<'a, B: UsbBus> Scanner<'a, B> {
     /// Makes the classes in interface order, which keeps the command interface at the number the
-    /// CLI and app open.
-    pub fn new(bus: &'a UsbBusAllocator<UsbBus>, serial_number: &'a str) -> Self {
+    /// CLI and app open. `remote_wakeup` signals resume on the bus, which usb-device leaves to
+    /// each bus's own code.
+    pub fn new(bus: &'a UsbBusAllocator<B>, serial_number: &'a str, remote_wakeup: fn(&B)) -> Self {
         let keyboard = Keyboard::new(bus);
         let commands = CommandInterface::new(bus);
         assert_eq!(
@@ -346,6 +351,7 @@ impl<'a> Scanner<'a> {
             serial,
             functions,
             link: Link::Down,
+            remote_wakeup,
         }
     }
 
@@ -385,7 +391,7 @@ impl<'a> Scanner<'a> {
             return;
         }
         if let Some(next) = self.link.after(Event::Wake) {
-            self.device.bus().remote_wakeup();
+            (self.remote_wakeup)(self.device.bus());
             self.link = next;
         }
     }
@@ -420,13 +426,13 @@ impl<'a> Scanner<'a> {
     }
 }
 
-impl PacketSink for Scanner<'_> {
+impl<B: UsbBus> PacketSink for Scanner<'_, B> {
     fn write(&mut self, packet: &[u8]) -> bool {
         self.sending() && taken(self.commands.input.write(packet))
     }
 }
 
-impl HidSink for Scanner<'_> {
+impl<B: UsbBus> HidSink for Scanner<'_, B> {
     fn keyboard(&mut self, modifiers: u8, keycodes: &[u8; 6], nkro_bitmap: &[u8; 32]) -> bool {
         match self.keyboard.protocol {
             Protocol::Boot => {

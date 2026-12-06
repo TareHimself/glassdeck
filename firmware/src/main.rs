@@ -17,7 +17,6 @@ mod stack;
 mod storage;
 mod sweeper;
 mod timing;
-mod usb;
 
 use board::{RestMeasurement, Sweep};
 use sweeper::{Readings, Sweeper};
@@ -32,6 +31,7 @@ use glassdeck_scanner_proto::usb::{
     Receiver, Reply, Transmitter,
 };
 use glassdeck_scanner_proto::usb_descriptors;
+use glassdeck_scanner_usb::Scanner;
 use rp2040_hal::fugit::{ExtU32, RateExtU32};
 use rp2040_hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
 use rp2040_hal::usb::UsbBus;
@@ -97,7 +97,7 @@ impl Commands {
     fn service(
         &mut self,
         now_ms: u32,
-        scanner: &mut usb::Scanner<'_>,
+        scanner: &mut Scanner<'_, UsbBus>,
         rt: &mut Runtime,
         store: &mut storage::Store,
         pending: &mut Pending,
@@ -274,9 +274,10 @@ fn main() -> ! {
     let serial_number: &'static [u8; 16] =
         cortex_m::singleton!(: [u8; 16] = usb_descriptors::serial_number(&unique_id))
             .expect("taken once");
-    let mut scanner = usb::Scanner::new(
+    let mut scanner = Scanner::new(
         bus,
         core::str::from_utf8(serial_number).expect("the serial number is hex digits"),
+        UsbBus::remote_wakeup,
     );
     let mut link = link::Link::new(&mut pac.RESETS);
 

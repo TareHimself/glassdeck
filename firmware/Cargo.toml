@@ -20,15 +20,14 @@ profile = []
 [dependencies]
 glassdeck-scanner-dsp = { path = "../crates/glassdeck-scanner-dsp" }
 glassdeck-scanner-proto = { path = "../crates/glassdeck-scanner-proto" }
+glassdeck-scanner-usb = { path = "../crates/glassdeck-scanner-usb" }
 cortex-m = "0.7.7"
 cortex-m-rt = "0.7.5"
 critical-section = "1.2.0"
 rp2040-boot2 = "0.3.0"
 rp2040-flash = "0.6.0"
 rp2040-hal = { version = "0.11.0", features = ["rt", "critical-section-impl", "rom-func-cache"] }
-usb-device = { version = "0.3.2", features = ["control-buffer-256"] }
-usbd-hid = "0.10.2"
-usbd-serial = "0.2.2"
+usb-device = "0.3.2"
 
 # rp2040-hal 0.11.0 with one fix in UsbBus::poll (see vendor/README.md).
 [patch.crates-io]
