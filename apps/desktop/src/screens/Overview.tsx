@@ -242,6 +242,11 @@ export function Overview() {
   const effectId = draft?.effect?.package ?? null;
   const changed = useNeedsApplying(draft ? [draft.background.package, ...(draft.widgets ?? []).map((w) => w.package), ...(effectId ? [effectId] : [])] : []);
   const effectPreview = useEffectPreview(effectId ? previewedOf(effectId) : null, effectId ?? "");
+  /** A clicked key goes to the key effect and to a canvas background, as a real press does on the keyboard. */
+  const press = (key: number, down: boolean) => {
+    effectPreview.press(key, down);
+    void commands.pressCanvasKey(key, down);
+  };
   const pending = !!draft && (cantShow !== null || edited || changed);
   const known = draft ? library.backgrounds.find((b) => b.id === draft.background.package) : undefined;
   const background = known ?? { ...BUILT_IN, id: draft?.background.package ?? BUILT_IN_BACKGROUND, title: MISSING_BACKGROUND };
@@ -406,10 +411,10 @@ export function Overview() {
                     aria-label={`Press ${layout.labels[i] || "Space"}`}
                     onPointerDown={(e) => {
                       e.stopPropagation();
-                      effectPreview.press(i, true);
+                      press(i, true);
                     }}
-                    onPointerUp={() => effectPreview.press(i, false)}
-                    onPointerLeave={(e) => e.buttons > 0 && effectPreview.press(i, false)}
+                    onPointerUp={() => press(i, false)}
+                    onPointerLeave={(e) => e.buttons > 0 && press(i, false)}
                   >
                     {layout.labels[i]}
                   </button>

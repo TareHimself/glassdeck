@@ -671,6 +671,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   canvas_options: () => undefined,
   play_canvas: () => undefined,
   restart_canvas: () => undefined,
+  press_canvas_key: () => null,
   stop_canvas: () => stopCanvas(),
   read_video: ({ id }) => ({ background: background(id as string), record: { from: "rain-window.mp4", cut: { crop: 0.5, start: 0, end: 42 } }, video: null, conversion: conversions.get(id as string) ?? null }),
   video_conversions: () => Object.fromEntries(conversions),

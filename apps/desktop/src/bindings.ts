@@ -68,6 +68,8 @@ export const commands = {
 	canvasOptions: (values: { [key in string]: Value }, options?: InvokeOptions) => __TAURI_INVOKE<void>("canvas_options", { values }, options),
 	playCanvas: (playing: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("play_canvas", { playing }, options),
 	restartCanvas: (options?: InvokeOptions) => __TAURI_INVOKE<void>("restart_canvas", undefined, options),
+	/**  A key of the layout going down or up, by its index, for the canvas being previewed. */
+	pressCanvasKey: (key: number, down: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("press_canvas_key", { key, down }, options),
 	stopCanvas: (options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_canvas", undefined, options),
 	/**  Where the keys and the widget area sit on the panel, for the canvas preview's overlays. */
 	panelLayout: (options?: InvokeOptions) => __TAURI_INVOKE<PanelLayout>("panel_layout", undefined, options),
