@@ -14,10 +14,11 @@ use std::time::{Instant, SystemTime};
 
 use anyhow::Result;
 use glassdeck_luau::messages::Sent;
-use glassdeck_luau::options::{Secrets, read_values};
+use glassdeck_luau::options::{Secrets, changed_secrets, read_secrets, read_values};
 use glassdeck_luau::PackageResources;
 use glassdeck_luau::is_crash;
 use glassdeck_package::{API, Blocked, Deck, QualifiedId, Unpromised};
+use glassdeck_platform::secrets::{self, SecretStore};
 use glassdeck_api::KeyboardLink;
 use glassdeck_proto::{BlockedPackage, ScriptTarget};
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
@@ -63,7 +64,7 @@ pub fn start(
     let wake: Wake = Arc::new(move || drop(commands.send(HostCommand::Answered)));
     thread::Builder::new()
         .name("module host".into())
-        .spawn(move || Host::new(packages, theme, uplink, blocked, Services::new(media, Stores::kept_in(stores)), wake).run(&inbox))?;
+        .spawn(move || Host::new(packages, theme, uplink, blocked, Services::new(media, Stores::kept_in(stores)), Arc::from(secrets::system()), wake).run(&inbox))?;
     Ok(())
 }
 
@@ -75,6 +76,7 @@ struct Host {
     /// Something was blocked since the last sync, so every copy of it has to stop.
     newly_blocked: bool,
     services: Services,
+    secrets: Arc<dyn SecretStore>,
     wake: Wake,
     selected: BTreeMap<Selected, Running>,
     widgets: BTreeMap<u16, Running>,
@@ -89,6 +91,8 @@ struct Running {
     side: HostSide,
     /// Set if a crash blocks its package
     unpromised: Option<Unpromised>,
+    /// What `host.luau` was last handed
+    secrets: Secrets,
 }
 
 /// What's wanted in one place in the theme.
@@ -168,8 +172,21 @@ fn widget_changes<R: AsRef<SideEntry>, W: AsRef<SideEntry>>(mut running: BTreeMa
 
 
 impl Host {
-    fn new(packages: PathBuf, theme: ActiveTheme, uplink: Arc<Uplink>, blocked: Arc<BlockedPackages>, services: Services, wake: Wake) -> Self {
-        Self { packages, theme, uplink, blocked, newly_blocked: false, services, wake, selected: BTreeMap::new(), widgets: BTreeMap::new(), keyboard: false, restarts: Restarts::default() }
+    fn new(packages: PathBuf, theme: ActiveTheme, uplink: Arc<Uplink>, blocked: Arc<BlockedPackages>, services: Services, secrets: Arc<dyn SecretStore>, wake: Wake) -> Self {
+        Self {
+            packages,
+            theme,
+            uplink,
+            blocked,
+            newly_blocked: false,
+            services,
+            secrets,
+            wake,
+            selected: BTreeMap::new(),
+            widgets: BTreeMap::new(),
+            keyboard: false,
+            restarts: Restarts::default(),
+        }
     }
 
     /// Packages only arrive with a new theme, so between commands only timers need it awake.
@@ -380,7 +397,45 @@ impl Host {
                 self.widgets.insert(number, running);
             }
         }
+        self.refresh_secrets();
         true
+    }
+
+    /// The secret store has no way to say it changed, so every sync, which every theme push brings,
+    /// reads it again for the host sides that kept running.
+    fn refresh_secrets(&mut self) {
+        let mut widgets = std::mem::take(&mut self.widgets);
+        for running in widgets.values_mut() {
+            self.reapply(running, BTreeSet::new());
+        }
+        self.widgets = widgets;
+        let mut selected = std::mem::take(&mut self.selected);
+        for running in selected.values_mut() {
+            self.reapply(running, BTreeSet::new());
+        }
+        self.selected = selected;
+    }
+
+    /// Tells a running host side which options and secrets changed, in one `script.on_options`.
+    fn reapply(&mut self, running: &mut Running, mut changed: BTreeSet<String>) {
+        let label = running.side.label.clone();
+        let secrets = match read_secrets(self.secrets.as_ref(), running.entry.package.as_str(), running.side.first()) {
+            Ok(secrets) => secrets,
+            Err(e) => {
+                eprintln!("error: {label}'s secrets: {e:#}; it keeps the ones it had");
+                running.secrets.clone()
+            }
+        };
+        changed.extend(changed_secrets(&running.secrets, &secrets));
+        if changed.is_empty() {
+            return;
+        }
+        let chosen = read_values(&label, running.side.first(), running.entry.options.iter());
+        if let Err(e) = running.side.apply_options(&chosen, &secrets, Some(&changed)) {
+            eprintln!("error: {label}'s options: {e:#}");
+            self.block(running.unpromised.as_ref(), &e);
+        }
+        running.secrets = secrets;
     }
 
     /// Carries out one change, and returns what then runs in that place.
@@ -400,12 +455,7 @@ impl Host {
             }
             Change::Reapply(mut running, wanted, changed) => {
                 running.entry = wanted.entry;
-                let label = &running.side.label;
-                let chosen = read_values(label, running.side.first(), running.entry.options.iter());
-                if let Err(e) = running.side.apply_options(&chosen, &Secrets::new(), Some(&changed)) {
-                    eprintln!("error: {label}'s options: {e:#}");
-                    self.block(running.unpromised.as_ref(), &e);
-                }
+                self.reapply(&mut running, changed);
                 Some(running)
             }
         }
@@ -418,7 +468,7 @@ impl Host {
             ScriptTarget::Widget(number) => format!("widget {number} ({})", entry.package),
             ScriptTarget::Effect => format!("key effect ({})", entry.package),
         };
-        let started = (|| -> Result<Option<HostSide>> {
+        let started = (|| -> Result<Option<(HostSide, Secrets)>> {
             let (resources, message_limit) = match target {
                 ScriptTarget::Background | ScriptTarget::Effect => (Some(PackageResources::of(&package)), Some(MAX_SCRIPT_PAYLOAD_LEN)),
                 ScriptTarget::Widget(_) => (Some(PackageResources::of(&package)), None),
@@ -435,15 +485,16 @@ impl Host {
                 package: Some(entry.package.clone()),
             };
             let Some(side) = HostSide::start(sources, &self.services)? else { return Ok(None) };
-            side.apply_options(&read_values(&label, side.first(), entry.options.iter()), &Secrets::new(), None)?;
+            let secrets = read_secrets(self.secrets.as_ref(), entry.package.as_str(), side.first())?;
+            side.apply_options(&read_values(&label, side.first(), entry.options.iter()), &secrets, None)?;
             side.set_keyboard(self.keyboard)?;
-            Ok(Some(side))
+            Ok(Some((side, secrets)))
         })();
         match started {
             Ok(side) => {
                 println!("Module host: started {label}");
                 self.restarts.started(target, now);
-                side.map(|side| Running { entry, side, unpromised })
+                side.map(|(side, secrets)| Running { entry, side, unpromised, secrets })
             }
             Err(e) => {
                 self.failed(target, &label, unpromised.as_ref(), &e, now);
@@ -456,6 +507,7 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
     use std::time::Duration;
 
     use super::*;
@@ -504,7 +556,70 @@ mod tests {
         };
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         let blocked = BlockedPackages::open(folder.join("blocked.json"), |_| {});
-        (Host::new(packages, theme, Arc::new(uplink), Arc::new(blocked), Services::new(Media::nothing(), Stores::in_memory()), Arc::new(|| {})), folder)
+        let secrets = Arc::new(glassdeck_platform::secrets::MemorySecrets::default());
+        (Host::new(packages, theme, Arc::new(uplink), Arc::new(blocked), Services::new(Media::nothing(), Stores::in_memory()), secrets, Arc::new(|| {})), folder)
+    }
+
+    /// Packs a widget with these files besides its manifest and an empty `keyboard.luau`.
+    fn pack_widget(folder: &Path, packages: &Path, id: &str, files: &[(&str, &str)]) -> QualifiedId {
+        let source = folder.join(id);
+        fs::create_dir_all(&source).unwrap();
+        let manifest = format!(
+            r#"{{ "format": 1, "api": "{}", "id": "local.user.{id}", "title": "Test", "version": "1.0.0", "type": "widget", "details": {{ "format": 1, "size": {{ "w": 64, "h": 32 }} }} }}"#,
+            glassdeck_package::API
+        );
+        fs::write(source.join("manifest.json"), manifest).unwrap();
+        fs::write(source.join("keyboard.luau"), "script.on_draw(function(ui) end)").unwrap();
+        for (name, text) in files {
+            fs::write(source.join(name), text).unwrap();
+        }
+        glassdeck_package::pack_folder(&source, &packages.join(format!("widget.local.user.{id}.deck"))).unwrap().id().clone()
+    }
+
+    const TOKEN_OPTIONS: &str = r#"option("city", field.text("London")) secret("token")"#;
+    const HEARS_TOKEN: &str = "local heard = {}\nscript.on_options(function(options, changed)\n  table.insert(heard, tostring(options.token) .. (changed.token and '!' or ''))\n  store.set('heard', table.concat(heard, ' '))\nend)";
+
+    #[test]
+    fn host_luau_gets_its_secret_at_start_and_hears_each_change_on_a_sync() {
+        let (mut host, folder) = host("secrets", &[]);
+        let store = Arc::new(glassdeck_platform::secrets::MemorySecrets::default());
+        host.secrets = store.clone();
+        let package = pack_widget(&folder, &host.packages, "weather", &[("options.luau", TOKEN_OPTIONS), ("host.luau", HEARS_TOKEN)]);
+        let placement = glassdeck_luau::placement::Placement { x: 0, y: 0, w: 64, h: 32 };
+        host.theme.widgets.push((placement, theme::Entry { package: package.clone(), options: Chosen::default() }));
+        let name = glassdeck_platform::secrets::SecretName::new(package.as_str(), "token").unwrap();
+        let set = |text: &str| store.write(&name, &glassdeck_platform::secrets::Secret::new(text.into()).unwrap()).unwrap();
+        let heard = |host: &Host| host.services.stores.open(Some(&package)).unwrap().borrow().get("heard").cloned();
+        let now = Instant::now();
+
+        set("first");
+        assert!(host.sync(now));
+        assert_eq!(heard(&host), Some(serde_json::json!("first!")));
+        assert!(host.sync(now));
+        assert_eq!(heard(&host), Some(serde_json::json!("first!")), "nothing changed");
+        set("second");
+        assert!(host.sync(now));
+        assert_eq!(heard(&host), Some(serde_json::json!("first! second!")));
+        store.delete(&name).unwrap();
+        host.theme.widgets[0].1.options = serde_json::json!({ "city": "Paris" }).as_object().cloned().unwrap();
+        assert!(host.sync(now));
+        assert_eq!(heard(&host), Some(serde_json::json!("first! second! nil!")), "one call for the option and the secret");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_pushed_theme_cant_hold_a_secrets_value() {
+        let (mut host, folder) = host("secret-values", &[]);
+        let package = pack_widget(&folder, &host.packages, "weather", &[("options.luau", TOKEN_OPTIONS), ("host.luau", HEARS_TOKEN)]);
+        let placement = glassdeck_luau::placement::Placement { x: 0, y: 0, w: 64, h: 32 };
+        let chosen = |json: serde_json::Value| json.as_object().cloned().unwrap();
+        host.theme.widgets.push((placement, theme::Entry { package, options: chosen(serde_json::json!({ "city": "Paris" })) }));
+        let installed = theme::installed(&host.packages).unwrap();
+        assert!(theme::refuse_secret_values(&host.theme, &installed).is_ok());
+        host.theme.widgets[0].1.options = chosen(serde_json::json!({ "token": "hunter2" }));
+        let error = format!("{:#}", theme::refuse_secret_values(&host.theme, &installed).unwrap_err());
+        assert!(error.contains("token is a secret") && !error.contains("hunter2"), "{error}");
+        fs::remove_dir_all(folder).unwrap();
     }
 
     fn running(host: &Host) -> Vec<u16> {

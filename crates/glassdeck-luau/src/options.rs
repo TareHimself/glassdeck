@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use anyhow::{Context, Result, bail, ensure};
-use glassdeck_platform::secrets::Secret;
+use glassdeck_platform::secrets::{Secret, SecretName, SecretStore};
 use mlua::{AnyUserData, Function, Lua, MetaMethod, Table, UserData, UserDataMethods, Value, Variadic, Vector};
 
 use crate::standard::Standard;
@@ -445,6 +445,23 @@ pub fn options_table(lua: &Lua, panel: &Panel, values: &Values, secrets: &Secret
             None => Ok(Value::Nil),
         },
     })
+}
+
+/// The secrets `panel` declares that `store` holds for `package`, a qualified id.
+pub fn read_secrets(store: &dyn SecretStore, package: &str, panel: &Panel) -> Result<Secrets> {
+    let mut secrets = Secrets::new();
+    for secret in panel.secrets() {
+        let name = SecretName::new(package, secret.path.as_str())?;
+        if let Some(value) = store.read(&name).with_context(|| format!("reading the secret {}", secret.path))? {
+            secrets.insert(secret.path.to_string(), value);
+        }
+    }
+    Ok(secrets)
+}
+
+/// The paths whose secret was set, replaced or removed between `before` and `now`.
+pub fn changed_secrets(before: &Secrets, now: &Secrets) -> BTreeSet<String> {
+    before.keys().chain(now.keys()).filter(|path| before.get(*path) != now.get(*path)).cloned().collect()
 }
 
 /// `changed` for `host.luau`: the same shape, each option or secret `true` if its path is in `changed`,
@@ -1129,6 +1146,23 @@ mod tests {
             .eval()
             .unwrap();
         assert!(check);
+    }
+
+    #[test]
+    fn only_the_declared_secrets_are_read_and_changes_are_found_by_path() {
+        let panel = OptionsScript::new(WEATHER).first_pass().unwrap();
+        let store = glassdeck_platform::secrets::MemorySecrets::default();
+        let secret = |text: &str| Secret::new(text.into()).unwrap();
+        let name = |path: &str| SecretName::new("widget.local.user.weather", path).unwrap();
+        store.write(&name("account.token"), &secret("hunter2")).unwrap();
+        store.write(&name("leftover"), &secret("old")).unwrap();
+        let read = read_secrets(&store, "widget.local.user.weather", &panel).unwrap();
+        assert_eq!(read, Secrets::from([("account.token".to_owned(), secret("hunter2"))]));
+
+        let replaced = Secrets::from([("account.token".to_owned(), secret("swordfish"))]);
+        assert_eq!(changed_secrets(&read, &read), BTreeSet::new());
+        assert_eq!(changed_secrets(&read, &replaced), BTreeSet::from(["account.token".to_owned()]));
+        assert_eq!(changed_secrets(&read, &Secrets::new()), BTreeSet::from(["account.token".to_owned()]));
     }
 
     #[test]

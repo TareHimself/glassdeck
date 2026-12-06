@@ -64,6 +64,21 @@ pub fn packages(folder: &Path) -> Result<Packages> {
     Ok(packages)
 }
 
+/// A secret's value lives in the OS's secret store, so a pushed theme that holds one is refused
+/// before it reaches `theme.json`. A package whose `options.luau` fails is let through, as its
+/// host side reports that when it starts.
+pub fn refuse_secret_values(theme: &ActiveTheme, packages: &HashMap<QualifiedId, Installed>) -> Result<()> {
+    for entry in theme.entries().filter(|entry| !entry.options.is_empty()) {
+        let Some(installed) = packages.get(&entry.package) else { continue };
+        let Some(source) = installed.package.options_script()? else { continue };
+        let Ok(panel) = glassdeck_luau::options::OptionsScript::new(&source).first_pass() else { continue };
+        if let Some(path) = entry.options.keys().find(|path| panel.is_secret(path)) {
+            return Err(bad_request(format!("{}'s {path} is a secret, so a theme can't hold its value", entry.package)));
+        }
+    }
+    Ok(())
+}
+
 /// The packages that open. The rest are reported and left out.
 pub fn installed(folder: &Path) -> Result<HashMap<QualifiedId, Installed>> {
     let Packages { installed, unreadable } = packages(folder)?;
@@ -124,6 +139,11 @@ impl ActiveTheme {
             None => None,
         };
         Ok(Self { background: Entry { package: background, options: theme.background.options.clone() }, stream, widgets, effect })
+    }
+
+    /// The background, then the widgets in order, then the key effect.
+    pub fn entries(&self) -> impl Iterator<Item = &Entry> {
+        std::iter::once(&self.background).chain(self.widgets.iter().map(|(_, entry)| entry)).chain(&self.effect)
     }
 
     /// The key effect's id for the Link, or none.
