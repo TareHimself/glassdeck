@@ -1,53 +1,25 @@
 # glassdeck-capture
 
-The Source and Encoder stages, plus the host's end of the Link. Host only, Windows only. glassdeckd runs each source in a worker process, and the CLI uses the local tools (`monitors`, `record`).
+The host's Source and Encoder stages, and its end of the Link. glassdeckd uses it to play streams on the keyboard and to make the app's previews, and the CLI uses it for `glassdeck monitors` and `glassdeck record`. Windows only, as it's built on Direct3D 11, Media Foundation and Windows.Graphics.Capture.
 
-```mermaid
-flowchart LR
-  req[SourceRequest] --> b[sources::build] --> src[Source]
-  src --> p[pipeline::run] --> out[StreamOut] --> l[Link owner<br/>glassdeckd]
-```
+A `SourceRequest` describes what to play, as tagged JSON. glassdeckd's source worker builds it with `sources::build` and runs it with `pipeline::run`, which writes every message from `StreamStart` to `StreamEnd` to a `StreamOut`. glassdeckd owns the Link and sends those messages on.
 
-## Sources
+A source can be a monitor, mirrored live and encoded on the GPU through Media Foundation or on the CPU with openh264. It can also be an H.264 or HEVC MP4 or a video background `.deck`, both sent without re-encoding, or a Wallpaper Engine video item, converted to a `.deck` the first time and kept in `%APPDATA%\Glassdeck\cache\wallpapers`. Canvas backgrounds can't be streamed, because the keyboard draws them itself.
 
-`sources::SourceRequest { play, seconds }` is the source as data (tagged JSON). The CLI sends it to glassdeckd, and the worker builds it with `sources::build`.
+The `link` module is the sending end of the Link over one of glassdeck-proto's sessions, with clock sync for live streams. Its `Throttled` session slows any session down to a set rate, which glassdeckd uses to make a network Link behave like USB 2.0. Outside the pipeline, `capture_live` mirrors a single window and `audio_mute` mutes one process in the volume mixer. glassdeck-wallpaper-engine-stream uses both for Wallpaper Engine's window. `GpuEncoder` encodes D3D11 textures for frame sources outside this crate.
 
-| `Play` | What | Timing | Encoder |
-|---|---|---|---|
-| `Monitor` | Mirror a monitor (Windows.Graphics.Capture) | Live | GPU (Media Foundation) or software (openh264) |
-| `File` | An H.264 or HEVC MP4 | Paced | None, sent as it is |
-| `Background` | A video background `.deck`, sent as it is | Paced | None |
-| `Wallpaper` | A Wallpaper Engine video item, via its `.deck` (built on first use) | Paced | None, unless it has to be re-encoded first |
+## Things to know
 
-Canvas backgrounds can't be streamed. The keyboard draws them itself.
+- `request_stop` and `request_keyframe` set flags for the whole process, so a process runs one source at a time. A program that runs one source after another calls `clear_stop_request` before the next one.
+- The software encoder only makes H.264, and scaling a monitor down with `max_width` needs the GPU encoder.
+- `seconds` only applies to monitors, and `sources::build` refuses it for any other source.
+- The receiver refuses a check during a stream, so `Link::check` only works between streams.
 
-## Main types
-
-- `pipeline::Source`: `Frames(Box<dyn FrameSource>)` (raw frames, encoded by the source) or `Encoded(Box<dyn EncodedSource>)` (already encoded).
-- `pipeline::run(source, out)`: everything from `StreamStart` to `StreamEnd`, written to a `StreamOut`.
-- `pipeline::{EncoderSettings, VideoCodec, Timing}`, `EncoderKind` (`Gpu` or `Software`).
-- `pipeline::request_stop` / `stop_requested`: stop the running source.
-- `link::Link`: the protocol over one of glassdeck-proto's sessions. `open`, `wait_for_room`, `send`, `sync_clock`, and `check`, which asks whether the receiver still answers. `connect_tcp` starts a TCP one, and `Throttled` slows any of them to a simulated USB 2.0 rate.
-- `clock::{ClockSample, best_sample}`: clock offset from probes.
-- `monitors::{enumerate, find, select, MonitorQuery}`: pick a monitor by index or name.
-- `record::run`: record a monitor to a local file.
-- `GpuEncoder`: encodes D3D11 textures, for frame sources outside this crate such as glassdeck-cef's.
-
-## Platform
-
-- Windows only: Direct3D 11, Media Foundation and Windows.Graphics.Capture. Scene sources mute Wallpaper Engine in the volume mixer while they run.
-
-## Test
+## Testing
 
 ```sh
 cargo test -p glassdeck-capture
 cargo test -p glassdeck-capture -- --ignored
 ```
 
-| Ignored test | Needs |
-|---|---|
-| `gpu::converter_produces_bt709_limited_range` | A GPU |
-| `gpu::dropping_the_encoder_drains_every_submitted_frame` | A GPU |
-| `gpu::scales_down_and_makes_a_keyframe_when_asked` | A GPU |
-| `gpu::bench_convert` | A GPU; a benchmark, run with `--release -- --ignored --nocapture` |
-| `play::a_loop_starts_one_frame_after_the_last_frame` | `ffmpeg` on `PATH` |
+The ignored tests need a GPU, apart from one that needs `ffmpeg` on `PATH` instead. `bench_convert` is a benchmark, so run it with `--release -- --ignored --nocapture`.

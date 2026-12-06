@@ -1,25 +1,27 @@
 # glassdeck-widget
 
-A widget's keyboard half. `Instance::start` runs `keyboard.luau` in its own VM with the injected `script` global, hears its host half through `bridge.on_<msg>` and sends with `host.bridge.<msg>`, and draws its tiles on the CPU in Noto Sans JP Bold (`fonts/`, OFL). The receiver runs it on the keyboard; the desktop app runs it for the editor's preview.
+Runs the keyboard half of widgets and script key effects, each one's `keyboard.luau` in its own Luau VM, drawing with the `ui` API. On the keyboard, glassdeck-receiver runs every placed widget and glassdeck-gpu runs script key effects. The desktop app runs the same code for its previews, so a preview matches the keyboard. The drawing API is documented on the [docs site](https://tarehimself.github.io/glassdeck/).
 
-## Modules
+A draw comes out one of two ways. For the keyboard's GPU it's a scene of shapes, where only text lines and images become bitmaps, reused until they change. For the CPU it's a tile of premultiplied pixels, which the app's preview uses. A board built for the keyboard stores its pictures as ASTC, which only the GPU path can draw.
 
-| Module | What it does |
-|---|---|
-| `instance` | One placed widget: its VM, the `script` callbacks, `bridge` messages, saved state and drawing |
-| `ui` | The drawing-only `ui` passed to `script.on_draw`: absolute calls at the top level, `row`, `column`, `stack` and `box` containers inside |
-| `layout` | Lays a container tree out with `taffy`, a pure function of the tree and what its text and images measure |
-| `draw` | Rasterizing shapes, text and images into a tile |
-| `path` | The `path` API. A path counts towards its script's memory limit |
-| `svg` | SVG images: shapes, groups, gradients and clip paths, up to 256 KB. Images inside an SVG, `<use>`, markers, patterns, filters and masks are errors, and nothing can open a file |
-| `text` | Laying text out in a width: ellipsis, shrink, wrap, scroll and clip, and how far scrolling text has panned |
-| `live` | `LiveCache`, the latest frame of each live resource |
-| `installing` | The tile shown while a package is still arriving |
+Text uses the built-in Noto Sans JP Bold from `fonts/` (Latin, Cyrillic and Japanese), under the SIL Open Font License in `fonts/OFL.txt`. A package can bring its own font.
 
 ## Limits
 
-A script's 100 ms and 64 MB limits don't cover the Rust code it calls, and running out of memory stops every widget. So sizes, what one draw records, and the new pixels it makes for the GPU have their own limits. Going over one stops that widget with an error.
+A script's 100 ms and 64 MB limits don't cover the Rust code it calls, and on the keyboard every widget runs in one process, so running out of memory or stack there would stop them all. Drawing has its own limits for that reason. Going over one stops only that widget, with the error drawn in its rectangle.
 
-## Test
+- `ui:box` nests up to 8 deep, with up to 32 levels of containers inside each.
+- One draw can record about 8 MB, counted roughly as the memory it takes to lay out and draw.
+- A text line or picture can have up to 8 panels' worth of pixels, and text can be up to 512 px.
+- An SVG can be up to 256 KB. Embedded images, `<use>`, markers, patterns, filters and masks are errors, and an SVG can't open files.
+- A widget holds up to 4 MB of live resources from its host half, and the least recently drawn go first.
 
-The tests start every example widget in `content/widgets/` and draw it.
+A panic in one widget also stops only that widget.
+
+## Testing
+
+```sh
+cargo test -p glassdeck-widget
+```
+
+The tests start every example widget in `content/widgets/` and draw it, and lay the bundled widgets out at different sizes. They need no GPU or native libraries.

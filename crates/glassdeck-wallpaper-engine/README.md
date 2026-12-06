@@ -1,31 +1,20 @@
 # glassdeck-wallpaper-engine
 
-Imports Wallpaper Engine items already in the local Steam workshop folder ("bring your own install"). Host only, Windows only. Nothing is downloaded.
+Turns Wallpaper Engine video wallpapers that are already in your Steam workshop folder into background `.deck`s. Nothing is downloaded. Windows only, since it finds Steam through the registry and converts video with Media Foundation through glassdeck-convert.
 
-It is a library and a binary of the same name.
-
-## Binary
+It's a library and a program of the same name. glassdeck-capture uses the library to stream a wallpaper's video, and [glassdeck-wallpaper-engine-stream](../glassdeck-wallpaper-engine-stream) uses it to find Wallpaper Engine and the wallpaper it's showing.
 
 ```sh
-glassdeck-wallpaper-engine list                      # subscribed items, their type, and why any can't become a background
-glassdeck-wallpaper-engine import <id-or-folder> [--out file.deck] [--mbps 12]
+cargo run -p glassdeck-wallpaper-engine -- list
+cargo run -p glassdeck-wallpaper-engine -- import <workshop id or folder>
 ```
 
-The default output is `background.com.wallpaperengine.<id>.deck` in the current folder.
+`list` prints each subscribed item with its type, and why it can't become a background when it can't. `import` takes a workshop id, or any folder with a `project.json` in it, and writes `background.com.wallpaperengine.<id>.deck` in the current folder unless you pass `--out`. It copies the video as it is when it already meets the background spec, and re-encodes it at `--mbps` (12 by default) when it doesn't. Show the result with `glassdeck bg <file>`.
 
-## API
+Only video wallpapers convert. Scenes and web wallpapers only render inside Wallpaper Engine, so show them live with the `wallpaper-engine` stream instead. Application wallpapers and presets aren't supported.
 
-| Item | Role |
-|---|---|
-| `library::{subscribed, find, workshop_dirs}`, `Item` | Workshop items for app `431960` |
-| `project::{read, parse}`, `Project`, `Kind` | An item's `project.json`. `Kind` is `Video`, `Web`, `Scene`, `Application`, `Preset` or `Unknown` |
-| `why_unsupported(kind)` | Why a kind can't become a background |
-| `convert(item, project, out, settings)` | Video items to a `.deck`, through glassdeck-convert. Web items are refused: the wallpaper-engine stream shows them live |
-| `package_id(item)`, `package_path(dir, item)` | An item's id, `com.wallpaperengine.<workshop id>`, and where its package goes |
-| `steam::{steam_root, library_folders, parse_vdf}` | Finds Steam and its library folders |
+```sh
+cargo test -p glassdeck-wallpaper-engine
+```
 
-Scenes can't be converted. glassdeck-capture streams them live instead, rendered by Wallpaper Engine itself.
-
-## Platform
-
-Windows only. Reads the Steam install location from the registry, and conversion uses Media Foundation through glassdeck-convert.
+The tests parse sample files written into the tests themselves, so they don't need Steam.

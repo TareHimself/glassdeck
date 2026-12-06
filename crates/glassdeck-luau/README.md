@@ -1,46 +1,29 @@
 # glassdeck-luau
 
-The Luau core both halves share: glassdeck-host runs host halves, and glassdeck-widget and glassdeck-gpu run keyboard halves. Used on both sides.
+The Luau runtime every Glassdeck script runs in. On the host, glassdeck-host runs `options.luau` and `host.luau` with it, for glassdeckd and the app's previews. On the keyboard, glassdeck-widget runs widgets and script key effects with it, and glassdeck-gpu runs the `keyboard.luau` beside a canvas or shader effect. It builds Luau from source through `mlua`, so it needs no native libraries.
 
-```mermaid
-flowchart LR
-  h[host.luau<br/>glassdeckd] -- "keyboard.bridge.x(), packed by position" --> L[Link] -- "bridge.on_x" --> k[keyboard.luau<br/>receiver / glassdeck-gpu]
+It holds what every script shares: the VM and its limits, `script.every` timers, the `bridge` between a package's two halves, `script.on_<event>`, options, and the globals all scripts get. What scripts can call is documented on the [docs site](https://tarehimself.github.io/glassdeck/).
+
+The API's types are in `types/*.d.luau`. glassdeck-luau-check checks scripts against them, glassdeck-messages builds each half's bridge types from `bridge-api.d.luau`, and glassdeck-docs builds the docs site's reference from them.
+
+On the keyboard, `os.time()` and `os.date()` follow your PC's clock and time zone once the host has sent them, as the keyboard has no clock of its own to keep.
+
+## Limits
+
+- Each call into a script may use 100 ms of CPU time (`CALL_LIMIT`) before it's stopped with an error. Time spent waiting for a busy machine doesn't count. Once 100 ms pass on the clock, the thread's CPU time is checked instead. Running out of time isn't a crash (`is_crash`), so it never gets a package blocked.
+- A built-in or API function can't be stopped while it runs, so each one has to be quick whatever it's passed. Luau's own `string.find`, `string.split` and `table.sort` are replaced for that reason, as they never check the time.
+- Each script has 64 MB of memory (`MEMORY_LIMIT`) and up to 64 `script.every` timers, which repeat until the script stops.
+- A value copied in or out of a script, as JSON, MessagePack or a bridge message, can be at most 4 MB, counting a table again each time it's used.
+
+## Changing the API
+
+- Scripts get only the Luau globals listed in `src/standard.rs`. Everything else is removed, and a test fails when a new Luau adds a global, so nothing reaches scripts by accident.
+- Every item in `types/` needs a comment above it, as that comment becomes its docs. glassdeck-docs fails its test otherwise.
+- Each kind of `keyboard.luau` has its own `script` type, built on `Keyboard`, or on `Keys` (which extends `Keyboard`) for the kinds that get key presses. They're extern types that extend each other rather than `A & B`, because luau-lsp drops the docs of fields reached through `&`.
+- Any change to a type file changes the API fingerprint, and glassdeck-slang's tests fail until it's recorded. See [glassdeck-package](../glassdeck-package/README.md#versions).
+
+## Testing
+
+```sh
+cargo test -p glassdeck-luau
 ```
-
-## API
-
-| Item | Role |
-|---|---|
-| `Vm` | One instance's VM: `new`, `install_print`, `seal` (read-only globals), `load`, `call`, `run_due_timers`, `next_timer`, `used_memory` |
-| `standard` | The one list of Luau's own functions that scripts get, and types made from it. The rest are removed, and tests fail if Luau adds any. Long `string.find`, `string.split` and `table.sort` calls are replaced, because Luau's can't be stopped in time |
-| `Vm::every_function` | The `script.every(seconds, fn)` timer, in `keyboard.luau` and `host.luau`. A script can have up to 64, and each repeats until the script stops |
-| `CALL_LIMIT` | Any call into a script may use 100 ms of CPU time, or it is stopped. Waiting for a busy machine doesn't count: past 100 ms on the clock, the thread's CPU time (`glassdeck_platform::thread_cpu_time`) decides. **A built-in or API call can't be stopped while it runs**, so each must be quick whatever it's given |
-| `encode` / `decode` | Plain Luau data to and from MessagePack, which the implicit host forwards options in. They, `json` and messages refuse a value over 4 MB, counting a table each time it's used |
-| `messages` | `bridge`: `ScriptMessages::install` gives a half `bridge.on_<msg>` and `<other half>.bridge.<msg>`, checks each value against its shape and packs it; `take_sent`, `deliver`. With `Sending::Nothing` a script has no `host` global, and won't start if `bridge.luau` has messages for `host.luau` |
-| `keyboard` | What every `keyboard.luau` gets: `install_keyboard_globals` (the shared globals, `system` and `drift`) and `keyboard_script` (`script.every`). `Keys` gives the scripts that hear presses `script.keys` and `script.on_key`, in panel pixels; key presses stay on the keyboard, so those scripts send nothing |
-| `events` | `script.on_<event>`, the same for every kind of script: `Event`, `install_events`, and `deliver_options` for the keyboard half's `script.on_options` |
-| `waiting` | Callbacks that can wait, as coroutines: `Vm::allow_waiting`, `Vm::run`, `Vm::resume_answered`, `Waits` (used by `net`) |
-| `json` | `json.decode`, `json.encode` |
-| `shared` | What every script gets, in either half: `color` (`hex`, `rgb`, `hsv`, gradients), `format` (`bytes`, 1024 per step; `duration`; `percent`), `ease` (curves for t from 0 to 1) and `locale` (the PC user's regional settings, read live; each program says what they are with `set_locale`): `install_shared` |
-| `options` | `options.luau`: `OptionsScript` (`first_pass`, `run`), `Panel`, `Item`, `OptionItem`, `Kind`, `OptionValue`, `Values`, `Resolved` |
-| `Panel::definitions` | Makes the definitions that type `current` and `script.on_options` for the checker |
-| `placement` | Where widgets sit on the panel: `PANEL`, `Placement`, `PlacedWidget`, and `check_widgets` for the rules a layout must keep. An instance's number is its place in the list, on both sides |
-| Resource handles | `script.resources.<path>`, `keyboard.resources` (on the host) and `live.resource(name)` give an opaque handle: `PackageResources`, `ResourceRef`, `LiveName`, `resource_of`, `MAX_LIVE_RESOURCE_BYTES` |
-| `system` | The machine the script runs on, in both halves: `system.cpu()`, `memory()`, `uptime()`, `disks()`, `network()`, `gpu()`, `battery()`, `temperatures()` and `info()`, read through glassdeck-platform: `system_api` |
-
-`types/` holds the Luau type definitions for the script APIs (`shared`, `common`, `drawing`, `host`, `keyboard`, `keys`, `widget`, `script-effect`, `shader-script`, `canvas`, `shader-effect`, `forwarded-options`, `options-api`, `bridge-api`). glassdeck-luau-check and glassdeck-messages include them, and glassdeck-docs reads them for the API reference, which needs a comment above every item.
-
-Every `keyboard.luau` has the same base, and each kind adds its own part. `script` is `OptionsEvent` (the options, empty when `host.luau` takes them), then `Keyboard` (`every`), then `Keys` (`keys`, `on_key`) for the kinds that hear presses, then the kind's own callbacks:
-
-| Kind | `script` |
-|---|---|
-| Widget | `Widget extends Keyboard` |
-| Script effect | `ScriptEffect extends Keys` |
-| Shader effect | `ShaderEffect extends Keys` |
-| Canvas | `Canvas extends Keys` |
-
-They're extern types that extend each other rather than `A & B & C`, because luau-lsp drops the docs of fields reached through `&`.
-
-## Platform
-
-Portable. `mlua` builds Luau from source, so no native libraries are needed.
