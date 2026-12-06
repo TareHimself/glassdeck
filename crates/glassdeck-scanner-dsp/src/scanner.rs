@@ -1311,6 +1311,15 @@ pub trait HidSink {
 }
 
 impl HidScheduler {
+    /// Whether every keyboard and media-key change in `desired` has been handed to the endpoint.
+    pub fn caught_up(&self, desired: &HidReport) -> bool {
+        self.initialized
+            && self.last_modifiers == desired.modifiers
+            && self.last_keycodes == desired.keycodes
+            && self.last_nkro_bitmap == desired.nkro_bitmap
+            && self.last_consumer_usage == desired.consumer_usage
+    }
+
     pub fn step(
         &mut self,
         desired: &HidReport,
@@ -1469,5 +1478,46 @@ mod tests {
         rt.load_keymap(&input("keymap2")).unwrap();
         rt.process_scan(&rest);
         assert_thresholds(&rt, 0, "new keymap");
+    }
+
+    /// Takes keyboard and media-key reports only while `open`.
+    struct Gate {
+        open: bool,
+    }
+
+    impl HidSink for Gate {
+        fn keyboard(&mut self, _: u8, _: &[u8; 6], _: &[u8; 32]) -> bool {
+            self.open
+        }
+        fn consumer(&mut self, _: u16) -> bool {
+            self.open
+        }
+        fn functions(&mut self, _: u32) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn the_scheduler_is_caught_up_once_every_keyboard_and_media_change_is_taken() {
+        let mut scheduler = HidScheduler::default();
+        let mut desired = HidReport::default();
+        desired.keycodes[0] = 0x1A;
+        desired.nkro_bitmap[3] = 0x04;
+        assert!(!scheduler.caught_up(&desired));
+        scheduler.step(&desired, true, true, &mut Gate { open: false });
+        assert!(!scheduler.caught_up(&desired), "the endpoint refused it");
+        scheduler.step(&desired, true, true, &mut Gate { open: true });
+        assert!(scheduler.caught_up(&desired));
+
+        desired.consumer_usage = 0xE9;
+        assert!(!scheduler.caught_up(&desired));
+        scheduler.step(&desired, true, true, &mut Gate { open: true });
+        assert!(scheduler.caught_up(&desired));
+
+        desired.of_func_mask = 1;
+        assert!(
+            scheduler.caught_up(&desired),
+            "function keys don't hold macros back"
+        );
     }
 }

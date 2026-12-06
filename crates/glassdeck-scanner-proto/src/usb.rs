@@ -319,28 +319,35 @@ impl<const P: usize, const MAX: usize> Receiver<P, MAX> {
     }
 }
 
-/// A response that sends nothing for this long while the endpoint has no room is dropped, so a
+/// A response that sends nothing for this long while the endpoint stays busy is dropped, so a
 /// host that stops reading can't wedge later commands.
 pub const TRANSMIT_STALL_MS: u32 = 2000;
 
 /// The IN endpoint a [`Transmitter`] feeds.
-pub trait PacketSink<const P: usize> {
-    /// Bytes the endpoint can take now.
-    fn space(&mut self) -> usize;
-    /// Whether the whole packet was taken.
-    fn write(&mut self, packet: &[u8; P]) -> bool;
-    fn flush(&mut self);
+pub trait PacketSink {
+    /// Queues one packet, which may be empty. False while the endpoint still holds the last one.
+    fn write(&mut self, packet: &[u8]) -> bool;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sending {
     Idle,
-    Header { last_progress_ms: Option<u32> },
-    Payload { sent: usize, last_progress_ms: u32 },
+    Header {
+        last_progress_ms: Option<u32>,
+    },
+    Payload {
+        sent: usize,
+        last_progress_ms: u32,
+    },
+    /// The zero-length packet that ends every response.
+    End {
+        last_progress_ms: u32,
+    },
 }
 
-/// Sends one response at a time without waiting on the endpoint: the header packet, then the
-/// payload zero-padded to whole packets. The payload is written in place with [`Self::payload_mut`].
+/// Sends one response at a time without waiting on the endpoint: the header packet, the payload
+/// zero-padded to whole packets, then a zero-length packet. The payload is written in place with
+/// [`Self::payload_mut`].
 pub struct Transmitter<const P: usize, const MAX: usize> {
     sending: Sending,
     header: [u8; P],
@@ -384,9 +391,9 @@ impl<const P: usize, const MAX: usize> Transmitter<P, MAX> {
         self.sending != Sending::Idle
     }
 
-    /// Writes up to `max_packets` (at least one) while the endpoint has room, then flushes if
-    /// anything was written. Returns the packets written.
-    pub fn step(&mut self, now_ms: u32, max_packets: u32, sink: &mut impl PacketSink<P>) -> u32 {
+    /// Writes up to `max_packets` (at least one) while the endpoint takes them. Returns the
+    /// packets written.
+    pub fn step(&mut self, now_ms: u32, max_packets: u32, sink: &mut impl PacketSink) -> u32 {
         if let Sending::Header {
             last_progress_ms: None,
         } = self.sending
@@ -397,48 +404,52 @@ impl<const P: usize, const MAX: usize> Transmitter<P, MAX> {
         }
         let mut written = 0;
         while written < max_packets.max(1) {
-            let (packet, last_progress_ms) = match self.sending {
+            let mut packet = [0; P];
+            let (len, last_progress_ms) = match self.sending {
                 Sending::Idle => break,
                 Sending::Header { last_progress_ms } => {
-                    (self.header, last_progress_ms.unwrap_or(now_ms))
+                    packet = self.header;
+                    (P, last_progress_ms.unwrap_or(now_ms))
                 }
                 Sending::Payload {
                     sent,
                     last_progress_ms,
                 } => {
                     let chunk = &self.payload[sent..self.len.min(sent + P)];
-                    let mut packet = [0; P];
                     packet[..chunk.len()].copy_from_slice(chunk);
-                    (packet, last_progress_ms)
+                    (P, last_progress_ms)
                 }
+                Sending::End { last_progress_ms } => (0, last_progress_ms),
             };
-            if sink.space() < P {
+            if !sink.write(&packet[..len]) {
                 if written == 0 && now_ms.wrapping_sub(last_progress_ms) >= TRANSMIT_STALL_MS {
                     self.reset();
                 }
                 break;
             }
-            if !sink.write(&packet) {
-                break;
-            }
             written += 1;
-            let sent = match self.sending {
-                Sending::Payload { sent, .. } => (sent + P).min(self.len),
-                _ => 0,
-            };
-            self.sending = if sent >= self.len {
-                Sending::Idle
-            } else {
-                Sending::Payload {
-                    sent,
-                    last_progress_ms: now_ms,
-                }
-            };
-        }
-        if written > 0 {
-            sink.flush();
+            self.sending = self.after_written(now_ms);
         }
         written
+    }
+
+    /// Where sending goes once the current packet is out.
+    fn after_written(&self, now_ms: u32) -> Sending {
+        let sent = match self.sending {
+            Sending::Idle | Sending::End { .. } => return Sending::Idle,
+            Sending::Header { .. } => 0,
+            Sending::Payload { sent, .. } => (sent + P).min(self.len),
+        };
+        if sent >= self.len {
+            Sending::End {
+                last_progress_ms: now_ms,
+            }
+        } else {
+            Sending::Payload {
+                sent,
+                last_progress_ms: now_ms,
+            }
+        }
     }
 }
 
@@ -774,50 +785,59 @@ mod tests {
         );
     }
 
+    /// Takes `room` more packets, then refuses until it gets more room.
     struct Endpoint {
         room: usize,
         packets: Vec<Vec<u8>>,
-        flushes: usize,
     }
 
-    impl PacketSink<FIRMWARE_PACKET> for Endpoint {
-        fn space(&mut self) -> usize {
-            self.room
-        }
-        fn write(&mut self, packet: &[u8; FIRMWARE_PACKET]) -> bool {
-            if self.room < FIRMWARE_PACKET {
+    impl PacketSink for Endpoint {
+        fn write(&mut self, packet: &[u8]) -> bool {
+            if self.room == 0 {
                 return false;
             }
-            self.room -= FIRMWARE_PACKET;
+            self.room -= 1;
             self.packets.push(packet.to_vec());
             true
-        }
-        fn flush(&mut self) {
-            self.flushes += 1;
         }
     }
 
     #[test]
-    fn a_response_goes_out_in_whole_packets_as_room_allows() {
+    fn a_response_goes_out_in_whole_packets_as_the_endpoint_takes_them_then_an_empty_one() {
         let mut tx = Transmitter::<FIRMWARE_PACKET, FIRMWARE_MAX_REQUEST>::default();
         let payload: Vec<u8> = (0..200).map(|i| i as u8).collect();
         tx.payload_mut()[..200].copy_from_slice(&payload);
         tx.start(Reply::Ack, 200);
         let mut ep = Endpoint {
-            room: 2 * FIRMWARE_PACKET,
+            room: 2,
             packets: vec![],
-            flushes: 0,
         };
         assert_eq!(tx.step(0, 4, &mut ep), 2);
         assert!(tx.is_busy());
-        ep.room = 256;
-        assert_eq!(tx.step(1, 4, &mut ep), 3);
+        ep.room = 10;
+        assert_eq!(tx.step(1, 4, &mut ep), 4);
         assert!(!tx.is_busy());
-        assert_eq!(ep.flushes, 2);
-        let expected: Vec<Vec<u8>> = response_packets::<FIRMWARE_PACKET>(Reply::Ack, &payload)
+        let mut expected: Vec<Vec<u8>> = response_packets::<FIRMWARE_PACKET>(Reply::Ack, &payload)
             .map(|p| p.to_vec())
             .collect();
+        expected.push(vec![]);
         assert_eq!(ep.packets, expected);
+    }
+
+    #[test]
+    fn a_response_without_a_payload_is_its_header_and_an_empty_packet() {
+        let mut tx = Transmitter::<FIRMWARE_PACKET, FIRMWARE_MAX_REQUEST>::default();
+        tx.start(Reply::Nak, 0);
+        let mut ep = Endpoint {
+            room: 10,
+            packets: vec![],
+        };
+        assert_eq!(tx.step(0, 4, &mut ep), 2);
+        assert!(!tx.is_busy());
+        let header = response_packets::<FIRMWARE_PACKET>(Reply::Nak, &[])
+            .next()
+            .unwrap();
+        assert_eq!(ep.packets, vec![header.to_vec(), vec![]]);
     }
 
     #[test]
@@ -827,14 +847,26 @@ mod tests {
         let mut ep = Endpoint {
             room: 0,
             packets: vec![],
-            flushes: 0,
         };
         assert_eq!(tx.step(100, 4, &mut ep), 0);
         assert_eq!(tx.step(100 + TRANSMIT_STALL_MS - 1, 4, &mut ep), 0);
         assert!(tx.is_busy());
         assert_eq!(tx.step(100 + TRANSMIT_STALL_MS, 4, &mut ep), 0);
         assert!(!tx.is_busy());
-        assert_eq!(ep.flushes, 0);
+    }
+
+    #[test]
+    fn a_response_stalled_on_its_last_empty_packet_is_dropped_too() {
+        let mut tx = Transmitter::<FIRMWARE_PACKET, FIRMWARE_MAX_REQUEST>::default();
+        tx.start(Reply::Ack, 0);
+        let mut ep = Endpoint {
+            room: 1,
+            packets: vec![],
+        };
+        assert_eq!(tx.step(100, 4, &mut ep), 1);
+        assert!(tx.is_busy());
+        assert_eq!(tx.step(100 + TRANSMIT_STALL_MS, 4, &mut ep), 0);
+        assert!(!tx.is_busy());
     }
 
     #[test]

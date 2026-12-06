@@ -58,7 +58,7 @@ jobs:
           cargo test --no-fail-fast
           -p glassdeck-api -p glassdeck-convert -p glassdeck-draw -p glassdeck-layout -p glassdeck-luau -p glassdeck-luau-check -p glassdeck-messages
           -p glassdeck-package -p glassdeck-paths -p glassdeck-platform -p glassdeck-proto -p glassdeck-scanner-dsp
-          -p glassdeck-scanner-proto -p glassdeck-setup -p glassdeck-slang -p glassdeck-stream -p glassdeck-widget
+          -p glassdeck-scanner-proto -p glassdeck-scanner-usb -p glassdeck-setup -p glassdeck-slang -p glassdeck-stream -p glassdeck-widget
           -p glassdeck-host -p glassdeck-gpu -p murrine -p murrine-test
       - name: The app's preview, as WebAssembly
         run: |

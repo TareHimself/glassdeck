@@ -20,6 +20,7 @@ profile = []
 [dependencies]
 glassdeck-scanner-dsp = { path = "../crates/glassdeck-scanner-dsp" }
 glassdeck-scanner-proto = { path = "../crates/glassdeck-scanner-proto" }
+glassdeck-scanner-usb = { path = "../crates/glassdeck-scanner-usb" }
 cortex-m = "0.7.7"
 cortex-m-rt = "0.7.5"
 critical-section = "1.2.0"

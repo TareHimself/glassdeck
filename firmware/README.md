@@ -2,7 +2,7 @@
 
 Firmware for the keyboard's RP2040, the chip that reads the 160 Hall-effect sensors and shows up on your PC as the USB keyboard. It's written in Rust, ported from Keyglass's C firmware. It reports its version as `glassdeck-scanner 0.0.1+<commit>`, with `-changed` after the commit if the firmware's code had uncommitted edits when it was built.
 
-This folder has the parts tied to the board, such as the sensor sweep, USB and the serial link to the keyboard's Linux side. The key logic is in `crates/glassdeck-scanner-dsp` and the wire formats are in `crates/glassdeck-scanner-proto`, so both can be tested on your PC.
+This folder has the parts tied to the board, such as the sensor sweep, USB and the serial link to the keyboard's Linux side. The key logic is in `crates/glassdeck-scanner-dsp`, the wire formats are in `crates/glassdeck-scanner-proto` and the USB device is in `crates/glassdeck-scanner-usb`, so all three can be tested on your PC.
 
 ## The calibration at the end of flash
 
@@ -25,10 +25,12 @@ The build runs in Docker, because littlefs is C and needs an Arm C compiler. The
 ## Test
 
 ```sh
-cargo test -p glassdeck-scanner-dsp -p glassdeck-scanner-proto
+cargo test -p glassdeck-scanner-dsp -p glassdeck-scanner-proto -p glassdeck-scanner-usb
 ```
 
-`crates/glassdeck-scanner-proto/vectors/` holds the stock byte formats for the serial link, the USB commands and descriptors, and keymaps. The keyboard's Linux side and Keyglass's tools only work with these exact bytes. `crates/glassdeck-scanner-dsp/snapshots/` holds a hash of every scan's outputs and state for generated typing. After a deliberate change in behaviour, record them again and commit them with the change:
+The USB tests plug the device into a pretend PC that enumerates it the way Windows does, through a pretend RP2040 USB controller. They catch a descriptor the PC can't get or an interface that moved, but not a fault in the RP2040's own USB driver.
+
+`crates/glassdeck-scanner-proto/vectors/` holds the stock byte formats for the serial link, the USB commands, the HID report and Microsoft OS 2.0 descriptors, and keymaps. The keyboard's Linux side and Keyglass's tools only work with these exact bytes. `crates/glassdeck-scanner-dsp/snapshots/` holds a hash of every scan's outputs and state for generated typing. After a deliberate change in behaviour, record them again and commit them with the change:
 
 ```sh
 UPDATE_SNAPSHOTS=1 cargo test -p glassdeck-scanner-dsp

@@ -6,7 +6,7 @@ export MSYS_NO_PATHCONV=1
 mount=$(cd "$here/.." && (pwd -W 2>/dev/null || pwd))
 # The build reports the commit it came from; "-changed" if the firmware's code had uncommitted edits.
 commit=$(git -C "$mount" rev-parse --short=7 HEAD)
-if [ -n "$(git -C "$mount" status --porcelain -- firmware crates/glassdeck-scanner-dsp crates/glassdeck-scanner-proto)" ]; then
+if [ -n "$(git -C "$mount" status --porcelain -- firmware crates/glassdeck-scanner-dsp crates/glassdeck-scanner-proto crates/glassdeck-scanner-usb)" ]; then
   commit="$commit-changed"
 fi
 docker build -q -t glassdeck-firmware-build "$mount/firmware" >/dev/null

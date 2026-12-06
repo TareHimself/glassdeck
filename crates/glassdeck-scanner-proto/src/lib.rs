@@ -10,6 +10,7 @@ pub mod keymap;
 pub mod serial;
 pub mod usb;
 pub mod usb_descriptors;
+pub mod usb_link;
 
 #[cfg(test)]
 mod testing {
