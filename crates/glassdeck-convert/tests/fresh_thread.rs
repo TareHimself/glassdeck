@@ -1,4 +1,5 @@
 //! Alone in its own test binary, so nothing else has started Media Foundation in the process.
+#![cfg(windows)]
 
 use std::path::Path;
 

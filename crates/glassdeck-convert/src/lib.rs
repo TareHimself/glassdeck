@@ -69,7 +69,7 @@ fn write_background(details: Details, content: Content<SourceCanvas>, out: &Path
     writer.finish()
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
