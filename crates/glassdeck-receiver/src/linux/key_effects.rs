@@ -9,7 +9,6 @@ use super::compositor::Registrar;
 use super::renderer::{RendererProcess, Shows, rotation_arg};
 use crate::effect_feed::EffectFeed;
 use crate::key_effect::KeyEffectChoice;
-use crate::upstream::Upstream;
 
 const RENDERER: &str = "glassdeck-gpu";
 const LABEL: &str = "key effects";
@@ -21,14 +20,13 @@ impl KeyEffects {
     pub fn start(
         registrar: Registrar,
         feed: Arc<EffectFeed>,
-        upstream: Arc<Upstream>,
         effect: &KeyEffectChoice,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
         let mut args = effect.renderer_args();
         args.push(rotation_arg(&registrar));
-        RendererProcess::start(LABEL, &program.to_string_lossy(), &args, registrar, Shows::KeyEffects(feed), Some(upstream), stopped).map(Self)
+        RendererProcess::start(LABEL, &program.to_string_lossy(), &args, registrar, Shows::KeyEffects(feed), stopped).map(Self)
     }
 
     /// Options from the effect's host half, for its script.

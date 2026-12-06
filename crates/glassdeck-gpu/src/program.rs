@@ -17,9 +17,10 @@ pub struct CanvasProgram {
 }
 
 impl CanvasProgram {
-    /// `print`: where `keyboard.luau`'s `print` goes, instead of the process's own output.
-    pub fn new(gl: &glow::Context, files: CanvasFiles, print: Option<Print>) -> Result<Self> {
-        Ok(Self { gl: GlCanvas::new(gl, &files)?, state: CanvasState::new(&files, print)? })
+    /// `print`: where `keyboard.luau`'s `print` goes, instead of the process's own output. `layout`
+    /// places the script's `script.keys`.
+    pub fn new(gl: &glow::Context, files: CanvasFiles, print: Option<Print>, layout: glassdeck_layout::Variant) -> Result<Self> {
+        Ok(Self { gl: GlCanvas::new(gl, &files)?, state: CanvasState::new(&files, print, layout)? })
     }
 
     /// Draws a frame if anything changed, and waits for the GPU, so the time returned is the frame's real cost.

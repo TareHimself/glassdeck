@@ -14,7 +14,7 @@ Every message has to be declared in `bridge.luau`, one per line.
 
 <!-- sample content/widgets/cpu-meter/bridge.luau -->
 
-`usage` is the message's name, and both scripts use it. `{ cpu: number, memory: number }` is the data it carries. [`KeyboardState`](ref:KeyboardState) means it goes to the keyboard and only the newest one matters. If the keyboard falls behind, it skips the old readings and draws the newest. Use [`KeyboardEvent`](ref:KeyboardEvent) when every message has to arrive, and [`HostEvent`](ref:HostEvent) for messages from the keyboard to your PC.
+`usage` is the message's name, and both scripts use it. `{ cpu: number, memory: number }` is the data it carries. [`KeyboardState`](ref:KeyboardState) means it goes to the keyboard and only the newest one matters. If the keyboard falls behind, it skips the old readings and draws the newest. Use [`KeyboardEvent`](ref:KeyboardEvent) when every message has to arrive, and [`HostEvent`](ref:HostEvent) for messages from a widget to your PC.
 
 ## Sending from your PC
 
@@ -30,7 +30,7 @@ Besides [`system`](ref:system), `host.luau` can use [`media`](ref:media) to cont
 
 The function passed to `bridge.on_usage` runs each time a `usage` message arrives. The widget adds both numbers to its history, keeps the last 60, and redraws. Most of the drawing is two calls to [`ui:graph`](ref:Ui:graph), one for each meter.
 
-Sending from the keyboard to your PC works the same way. Declare a `HostEvent`, send it from `keyboard.luau` with `host.bridge.<name>(...)`, and receive it in `host.luau` with `bridge.on_<name>`.
+A widget can send to your PC the same way. Declare a `HostEvent`, send it from the widget's `keyboard.luau` with `host.bridge.<name>(...)`, and receive it in `host.luau` with `bridge.on_<name>`. Key effects and backgrounds can't send anything to your PC, because they hear your key presses and those stay on the keyboard.
 
 ## When the keyboard is unplugged
 

@@ -185,7 +185,7 @@ script.on_draw_press(function(ui: Ui, press: Press)
             size = key.size + vector.one * out * 2,
             radius = key.radius + out / 2,
             stroke = color.alpha(GREEN, outline.alpha * fade),
-            stroke_width = 2,
+            stroke_width = 4,
         })
     end
 end)

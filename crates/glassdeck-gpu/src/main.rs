@@ -25,8 +25,8 @@ struct Cli {
     /// Draw this key effect (.board), a script or a shader, from the key presses the receiver sends
     #[arg(long, conflicts_with_all = ["canvas", "image", "built_in_effect"])]
     effect: Option<std::path::PathBuf>,
-    /// The keyboard's physical layout, which places a scripted key effect's script.keys
-    #[arg(long, value_enum, default_value_t = KeyLayout::Ansi, requires = "effect")]
+    /// The keyboard's physical layout, which places script.keys for a canvas or key effect
+    #[arg(long, value_enum, default_value_t = KeyLayout::Ansi)]
     layout: KeyLayout,
     /// Draw this many frames with no receiver, then print what they cost
     #[arg(long)]
@@ -99,7 +99,7 @@ fn main() -> anyhow::Result<()> {
     let size = glassdeck_draw::render_size(files.canvas.scale);
     let offscreen = Offscreen::new(size)?;
     println!("glassdeck-gpu: {} at {}x{}", offscreen.renderer_name(), size.0, size.1);
-    let mut canvas = CanvasProgram::new(&offscreen.gl, files, None)?;
+    let mut canvas = CanvasProgram::new(&offscreen.gl, files, None, cli.layout.into())?;
     canvas.draw(&offscreen.gl, offscreen.framebuffer(), size, 10.0)?;
     // Fragment row 0 first, as the keyboard's snapshots come out of glReadPixels, so the two compare directly.
     let rgba: Vec<u8> = offscreen.read_rgb().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
@@ -220,7 +220,7 @@ mod linux {
         let modifier = buffers.shared()[0].1.modifier;
         // Only a canvas on the display is turned.
         let turned = compositor.is_some() && cli.panel_rotation == PanelRotation::Turned180;
-        let mut canvas = LiveCanvas::new(gpu, &package, buffers, size, turned, driver)?;
+        let mut canvas = LiveCanvas::new(gpu, &package, buffers, size, turned, driver, cli.layout.into())?;
         println!("glassdeck-gpu: {} at {}x{}, modifier {modifier:#x}, drawn with {}", gpu.renderer_name(), size.0, size.1, canvas.driver());
         if let Some(path) = &cli.snapshot {
             return snapshot(gpu, &mut canvas, path);
@@ -256,6 +256,10 @@ mod linux {
                     canvas.state.deliver_message(message, &payload)?;
                     continue;
                 }
+                Received::Message(FromCompositor::Key { key, down, .. }) => {
+                    canvas.state.deliver_key(key, down)?;
+                    continue;
+                }
                 Received::Message(other) => bail!("the receiver sent {other:?} outside registration"),
                 Received::Nothing => {}
             }
@@ -266,9 +270,6 @@ mod linux {
             due = (due + period).max(Instant::now());
             let index = free.pop().expect("a free buffer, waited for above");
             let drawn = canvas.draw(gpu, index, started.elapsed().as_secs_f32())?;
-            for sent in canvas.state.take_messages() {
-                compositor.send_script_message(sent.message, sent.payload)?;
-            }
             match drawn {
                 Some(took) => {
                     stats.add(took, canvas);
@@ -297,12 +298,12 @@ mod linux {
         }
     }
 
-    /// Sends what the effect's script sent its host half since the last call.
-    fn send_messages(painter: &Painter, compositor: &Compositor) -> Result<()> {
-        for sent in painter.take_messages() {
-            compositor.send_script_message(sent.message, sent.payload)?;
+    /// Waits for a message until `until`, or for as long as it takes without one.
+    fn receive_until(compositor: &Compositor, until: Option<Instant>) -> Result<Received> {
+        match until {
+            Some(until) => compositor.receive_within(until.saturating_duration_since(Instant::now())),
+            None => compositor.receive(true),
         }
-        Ok(())
     }
 
     /// Draws `effect` for every press the receiver sends, on the key effect layer, and clears the layer
@@ -325,11 +326,13 @@ mod linux {
         println!("glassdeck-gpu: {}, at {}x{}", painter.kind(), size.0, size.1);
         loop {
             let busy = !presses.is_empty() || layer == Layer::Effects;
+            let timer = painter.next_timer();
             let received = match (free.is_empty(), busy, layer) {
-                (true, ..) | (false, false, Layer::Off) => compositor.receive(true)?,
-                (false, false, Layer::Wiped { since }) => compositor.receive_within((since + KEEP_ON).saturating_duration_since(Instant::now()))?,
+                (true, ..) | (false, false, Layer::Off) => receive_until(compositor, timer)?,
+                (false, false, Layer::Wiped { since }) => receive_until(compositor, Some(timer.map_or(since + KEEP_ON, |timer| timer.min(since + KEEP_ON))))?,
                 _ => compositor.receive(false)?,
             };
+            painter.run_due_timers(Instant::now())?;
             match received {
                 Received::Closed => return Ok(()),
                 Received::Message(FromCompositor::Released(id)) => {
@@ -339,21 +342,21 @@ mod linux {
                 Received::Message(FromCompositor::Key { key, down: true, at }) => {
                     let now = Instant::now();
                     key_at.get_or_insert(now);
+                    painter.deliver_key(key, true)?;
                     presses.down(key, at, now);
                     continue;
                 }
                 Received::Message(FromCompositor::Key { key, down: false, .. }) => {
+                    painter.deliver_key(key, false)?;
                     presses.up(key, Instant::now());
                     continue;
                 }
                 Received::Message(FromCompositor::Data(payload)) => {
                     painter.deliver_options(&payload)?;
-                    send_messages(&painter, compositor)?;
                     continue;
                 }
                 Received::Message(FromCompositor::ScriptMessage { message, payload, .. }) => {
                     painter.deliver_message(message, &payload)?;
-                    send_messages(&painter, compositor)?;
                     continue;
                 }
                 Received::Message(other) => bail!("the receiver sent {other:?} to a key effect"),
@@ -396,7 +399,6 @@ mod linux {
                 continue;
             }
             painter.redraw(&mut screen, &presses, index, &stale, now, size, turned)?;
-            send_messages(&painter, compositor)?;
             drawing.record(now.elapsed());
             compositor.present(ids[index])?;
             if let Some(key_at) = key_at.take() {

@@ -64,6 +64,7 @@ use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::usage::KeysByUsage;
 use glassdeck_scanner_proto::key_states::ScannerKeyState;
 use key_effect::KeyEffectSlot;
+use local::BackgroundKeys;
 use key_presses::{KeyChange, ReportStats};
 use indicator::{Busy, Indicator, UploadProgress};
 use mailbox::{Mailbox, Mailboxes, ShownFrame, Taken, Timing};
@@ -169,7 +170,8 @@ fn run() -> Result<()> {
     let changes = Arc::new(Changes::new(compositor.doorbell()));
     let effect_feed = Arc::new(EffectFeed::new(compositor.doorbell()));
     let upstream = Upstream::start().context("starting to send to the host")?;
-    let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), Arc::clone(&upstream), &cli.packages, &cli.state, variant));
+    let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant));
+    let background_keys = Arc::new(BackgroundKeys::default());
     if let Some(uart) = cli.scanner_uart.clone() {
         let keys = KeyFollower {
             labels,
@@ -177,10 +179,12 @@ fn run() -> Result<()> {
             layout: Layout::new(variant),
             effects: Arc::clone(&effects),
             effect_feed: Arc::clone(&effect_feed),
+            background_keys: Arc::clone(&background_keys),
             changes: Arc::clone(&changes),
             shift: None,
             down: BTreeSet::new(),
             effects_failed: false,
+            background_failed: false,
             reports: ReportStats::default(),
             counted_since: Instant::now(),
         };
@@ -215,7 +219,8 @@ fn run() -> Result<()> {
         Arc::clone(&blocked),
         compositor.registrar(),
         Arc::clone(&mailboxes),
-        Arc::clone(&upstream),
+        variant,
+        background_keys,
         screen_owners,
     )?;
     let (producers, progress) = (Arc::clone(&mailboxes), Arc::clone(&uploads));
@@ -226,18 +231,20 @@ fn run() -> Result<()> {
 }
 
 /// Follows the key scanner: relabels the keys while Shift is held, and sends key presses to the key
-/// effects. Nothing it hears is kept or logged.
+/// effects and the background. Nothing it hears is kept or logged.
 struct KeyFollower {
     labels: Option<Labels>,
     keys: KeysByUsage,
     layout: Layout,
     effects: Arc<KeyEffectSlot>,
     effect_feed: Arc<EffectFeed>,
+    background_keys: Arc<BackgroundKeys>,
     changes: Arc<Changes>,
     shift: Option<bool>,
     down: BTreeSet<usize>,
     /// Said once, so a stopped effect renderer doesn't fill the log
     effects_failed: bool,
+    background_failed: bool,
     /// How the key scanner has reported since `counted_since`
     reports: ReportStats,
     counted_since: Instant,
@@ -262,20 +269,30 @@ impl KeyFollower {
         let changed = key_presses::changes(&self.down, &report.down);
         self.count(&report, changed.len());
         self.down = report.down;
-        let (feed, layout, failed) = (&self.effect_feed, &self.layout, &mut self.effects_failed);
+        let presses: Vec<(u16, bool, [u16; 4])> = changed
+            .into_iter()
+            .filter_map(|KeyChange { key, down }| Some((u16::try_from(key).ok()?, down, panel_pixels(self.layout.keys.get(key)?))))
+            .collect();
+        let (feed, failed) = (&self.effect_feed, &mut self.effects_failed);
         self.effects.with_running(|effects| {
-            for KeyChange { key, down } in changed {
+            for &(key, down, at) in &presses {
                 if down {
                     feed.pressed(unix_micros());
                 }
-                let (Some(rect), Ok(index)) = (layout.keys.get(key), u16::try_from(key)) else { continue };
-                if let Err(e) = effects.key(index, down, panel_pixels(rect))
+                if let Err(e) = effects.key(key, down, at)
                     && !std::mem::replace(failed, true)
                 {
                     eprintln!("error: telling the key effects about a key: {e:#}");
                 }
             }
         });
+        for &(key, down, at) in &presses {
+            if let Err(e) = self.background_keys.key(key, down, at)
+                && !std::mem::replace(&mut self.background_failed, true)
+            {
+                eprintln!("error: telling the background about a key: {e:#}");
+            }
+        }
     }
 }
 

@@ -2,7 +2,8 @@
 //! The script registers its callbacks on the injected `widget` table and keeps its state in its own locals.
 
 use glassdeck_luau::events::{Event, deliver_options, install_events};
-use glassdeck_luau::messages::{ScriptMessages, Sent, read_messages};
+use glassdeck_luau::keyboard::{install_keyboard_globals, keyboard_script};
+use glassdeck_luau::messages::{ScriptMessages, Sending, Sent, read_messages};
 use glassdeck_messages::Half;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use fontdue::Font;
 use glassdeck_luau::placement::{Placement, PlacedWidget};
-use glassdeck_luau::{LiveName, LuaResultExt, PackageResources, Print, ResourceRef, Vm, decode, encode, is_crash, system_api};
+use glassdeck_luau::{LiveName, LuaResultExt, PackageResources, Print, ResourceRef, Vm, decode, encode, is_crash};
 use glassdeck_package::{Board, ResourceKind};
 use mlua::{Function, Table, Value};
 
@@ -378,9 +379,8 @@ impl Live {
         }
         let ui = Ui::new(widget.placement.w, widget.placement.h);
         vm.install_live_resources()?;
-        vm.lua().globals().set("system", system_api(vm.lua())?).lua_context("installing system")?;
+        install_keyboard_globals(&vm)?;
         vm.seal()?;
-        glassdeck_luau::install_shared(vm.lua())?;
         vm.lua().globals().set("path", crate::path::path_api(vm.lua())?).lua_context("installing path")?;
         vm.lua().globals().set("sprite", crate::sprite::sprite_api(vm.lua(), PackageResources::of(package))?).lua_context("installing sprite")?;
         let saved = saved.map(|bytes| decode(vm.lua(), &bytes)).transpose()?.unwrap_or(Value::Nil);
@@ -388,7 +388,7 @@ impl Live {
         let api = widget_api(&vm, &ui, &events, saved)?;
         vm.install_resources(&api, ResourceKind::Keyboard, &[], &PackageResources::of(package))?;
         vm.lua().globals().set("script", api).lua_context("injecting script")?;
-        let messages = ScriptMessages::install(vm.lua(), read_messages(package.bridge_script()?.as_deref())?, Half::Keyboard, None)?;
+        let messages = ScriptMessages::install(vm.lua(), read_messages(package.bridge_script()?.as_deref())?, Half::Keyboard, Sending::Messages { limit: None })?;
         vm.load::<()>(&source, "keyboard.luau")?;
         if events.draw.callback().is_none() {
             bail!("keyboard.luau must register a draw function with script.on_draw");
@@ -410,9 +410,8 @@ impl Live {
 /// The `script` table `keyboard.luau` sees: its events, `saved`, and the redraw triggers.
 fn widget_api(vm: &Vm, ui: &Ui, events: &Events, saved: Value) -> Result<Table> {
     let lua = vm.lua();
-    let api = lua.create_table().lua_context("creating widget")?;
+    let api = keyboard_script(vm)?;
     install_events(lua, &api, &[&events.draw, &events.resize, &events.unload, &events.options])?;
-    api.raw_set("every", vm.every_function()?).lua_context("creating script.every")?;
     let redrawn = ui.clone();
     let redraw = lua
         .create_function(move |_, ()| {
@@ -635,7 +634,7 @@ mod tests {
         let (_scratch, installed) = module_in("messages", script, Some(bridge), &[]);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
         let host = Vm::new().unwrap();
-        let sent = ScriptMessages::install(host.lua(), read_messages(Some(bridge)).unwrap(), Half::Host, None).unwrap();
+        let sent = ScriptMessages::install(host.lua(), read_messages(Some(bridge)).unwrap(), Half::Host, Sending::Messages { limit: None }).unwrap();
         let send = |instance: &mut Instance, n: u8| {
             host.load::<()>(&format!("keyboard.bridge.size({{ n = {n} }})"), "host.luau").unwrap();
             for message in sent.take_sent() {

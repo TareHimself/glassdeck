@@ -129,7 +129,7 @@ fn draw(gl: &glow::Context, folder: &Path, name: &str) -> Result<Vec<u8>> {
     let Replay { files, frames, .. } = Replay::read(folder, name)?;
     let canvas = files.canvas.clone();
     let size = frames.screen.into();
-    let mut program = CanvasProgram::new(gl, files, None)?;
+    let mut program = CanvasProgram::new(gl, files, None, glassdeck_layout::Variant::Ansi)?;
     let framebuffer = target(gl, size)?;
     let mut pictures = Vec::new();
     for frame in &frames.frames {

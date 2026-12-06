@@ -30,7 +30,7 @@ A widget only redraws when it starts, when it's resized, and when its script cal
 
 <!-- sample content/widgets/clock/keyboard.luau script.every -->
 
-[`script.every`](ref:Widget.every) runs its function every second, and [`script.redraw`](ref:Widget.redraw) draws the widget again. For animation, use [`script.request_frame`](ref:Widget.request_frame) instead. It draws once at the next screen refresh, and you call it again for each frame you want.
+[`script.every`](ref:Keyboard.every) runs its function every second, and [`script.redraw`](ref:Widget.redraw) draws the widget again. For animation, use [`script.request_frame`](ref:Widget.request_frame) instead. It draws once at the next screen refresh, and you call it again for each frame you want.
 
 ## The seconds option
 

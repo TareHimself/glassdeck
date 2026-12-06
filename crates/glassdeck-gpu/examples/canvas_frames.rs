@@ -71,7 +71,7 @@ mod windows {
     fn draw(canvas: &Canvas, files: CanvasFiles) -> Result<Drawn> {
         let screen = render_size(canvas.scale);
         let offscreen = Offscreen::new(screen)?;
-        let mut program = CanvasProgram::new(&offscreen.gl, files, None)?;
+        let mut program = CanvasProgram::new(&offscreen.gl, files, None, glassdeck_layout::Variant::Ansi)?;
         let feedback = canvas.targets.iter().any(|target| target.feedback);
         let count = if feedback { FEEDBACK_FRAMES } else { 1 };
         let (mut frames, mut replayed, mut rgb, mut last) = (Vec::new(), Vec::new(), Vec::new(), None);

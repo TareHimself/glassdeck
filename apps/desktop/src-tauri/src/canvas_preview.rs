@@ -15,7 +15,7 @@ use anyhow::{Context, Result, ensure};
 use glassdeck_gpu::offscreen::Offscreen;
 use glassdeck_draw::{InputValue, render_size};
 use glassdeck_gpu::program::CanvasProgram;
-use glassdeck_gpu::script::{CanvasScript, ShaderScriptOf};
+use glassdeck_gpu::script::CanvasScript;
 use glassdeck_gpu::state::ScriptCrashed;
 use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
 use glassdeck_luau::Print;
@@ -31,6 +31,7 @@ use specta::Type;
 use tauri::AppHandle;
 use tauri_specta::Event as _;
 
+use crate::effect_preview::LAYOUT;
 use crate::library::SourceFile;
 use crate::preview::{LogLevel, LogSource, PreviewRun};
 use crate::trial::{self, Trial};
@@ -350,11 +351,6 @@ fn step(cx: &Session, r: &mut Running, playing: bool) -> Result<()> {
             script.deliver_message(sent.message, &sent.payload)?;
             r.next_frame = now;
         }
-        for sent in script.take_messages() {
-            if let Err(e) = host.deliver_message(sent.message, &sent.payload) {
-                cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}"));
-            }
-        }
     }
     if now < r.next_frame {
         return Ok(());
@@ -454,7 +450,7 @@ pub fn render_still(slang: &Slang, files: &[SourceFile], at: f32) -> Result<Vec<
     let compiled = compile(slang, files)?;
     let offscreen = Offscreen::new(render_size(compiled.files.canvas.scale))?;
     let messages = compiled.files.messages.clone();
-    let mut program = CanvasProgram::new(&offscreen.gl, compiled.files, None)?;
+    let mut program = CanvasProgram::new(&offscreen.gl, compiled.files, None, LAYOUT)?;
     let sources = Sources {
         label: "host.luau".into(),
         options: compiled.options.map(str::to_owned),
@@ -494,7 +490,7 @@ pub fn try_canvas(slang: &Slang, files: &[SourceFile], deck: &Rc<Deck>) -> Resul
         Err(e) => return Ok(Trial::failed(&e)),
     };
     let period = 1.0 / compiled.files.canvas.frame_rate as f32;
-    let mut program = match CanvasProgram::new(&offscreen.gl, compiled.files, Some(trial::quiet())) {
+    let mut program = match CanvasProgram::new(&offscreen.gl, compiled.files, Some(trial::quiet()), LAYOUT) {
         Ok(program) => program,
         Err(e) => return Ok(canvas_failed(&e)),
     };
@@ -513,13 +509,6 @@ pub fn try_canvas(slang: &Slang, files: &[SourceFile], deck: &Rc<Deck>) -> Resul
         }
         if let Err(e) = program.draw(&offscreen.gl, offscreen.framebuffer(), offscreen.size(), frame as f32 * period) {
             return Ok(canvas_failed(&e));
-        }
-        for sent in program.state.take_messages() {
-            if let Some(host) = &host
-                && let Err(e) = host.deliver_message(sent.message, &sent.payload)
-            {
-                return Ok(Trial::failed(&e));
-            }
         }
     }
     Ok(Trial::Works)
@@ -615,7 +604,7 @@ fn show(cx: &mut Session, files: &[SourceFile], values: &serde_json::Map<String,
 /// `keyboard.luau`, ready for its first frame; a canvas without one has none.
 fn load_script(cx: &Session, files: &CanvasFiles) -> Result<Option<CanvasScript>> {
     match &files.script {
-        Some(source) => Ok(Some(CanvasScript::load(source, files.messages.as_deref(), &files.canvas.inputs, Some(cx.printer(LogSource::Keyboard)), ShaderScriptOf::Canvas)?)),
+        Some(source) => Ok(Some(CanvasScript::load(source, files.messages.as_deref(), &files.canvas.inputs, Some(cx.printer(LogSource::Keyboard)), LAYOUT)?)),
         None => Ok(None),
     }
 }
@@ -703,6 +692,48 @@ mod tests {
         files.iter_mut().find(|f| f.name == HOST_SCRIPT).expect("the template has a host.luau").text = fetching.into();
         let jpeg = render_still(&slang, &files, 0.0).expect("a still, though host.luau would reach the network");
         assert_eq!(&jpeg[..3], &[0xFF, 0xD8, 0xFF], "a JPEG");
+    }
+
+    /// Ink's keyboard.luau hears a key and writes it into the inputs, and its shader's dye rises from under that key.
+    #[test]
+    fn ink_pushes_dye_out_from_under_a_pressed_key() {
+        let Some(native) = native_for_tests() else { return };
+        let slang = Slang::load(&native).unwrap();
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/canvases/ink");
+        let files: Vec<SourceFile> = [CANVAS_SOURCE, KEYBOARD_SCRIPT]
+            .into_iter()
+            .map(|name| SourceFile { name: name.to_owned(), text: std::fs::read_to_string(folder.join(name)).unwrap() })
+            .collect();
+        let compiled = compile(&slang, &files).unwrap();
+        let offscreen = Offscreen::new(render_size(compiled.files.canvas.scale)).unwrap();
+        let mut program = CanvasProgram::new(&offscreen.gl, compiled.files, None, LAYOUT).unwrap();
+        let size = offscreen.size();
+        let layout = glassdeck_layout::Layout::new(LAYOUT);
+        let key = layout.keys.iter().position(|k| k.x + k.width / 2.0 < 500.0 && k.y > 600.0).expect("a key at the bottom left");
+        let mut seconds = 0.0;
+        let mut run = |program: &mut CanvasProgram, for_seconds: f32| {
+            for _ in 0..(for_seconds * 60.0) as u32 {
+                seconds += 1.0 / 60.0;
+                program.draw(&offscreen.gl, offscreen.framebuffer(), size, seconds).unwrap();
+            }
+        };
+        run(&mut program, 0.1);
+        program.state.deliver_key(key as u16, true).unwrap();
+        run(&mut program, 0.6);
+        program.state.deliver_key(key as u16, false).unwrap();
+        run(&mut program, 0.3);
+
+        let pixels = offscreen.read_rgb();
+        let brightness = |(x, y): (f32, f32)| {
+            let (column, row) = ((x / 1920.0 * size.0 as f32) as usize, (y / 1080.0 * size.1 as f32) as usize);
+            let p = pixels[row * size.0 as usize + column];
+            ((p >> 16) & 0xFF) + ((p >> 8) & 0xFF) + (p & 0xFF)
+        };
+        let pressed = layout.keys[key];
+        let above_key = (pressed.x + pressed.width / 2.0, pressed.y - pressed.height);
+        let far = (1920.0 - above_key.0, above_key.1);
+        assert!(brightness(above_key) > 150, "dye just above the key: {}", brightness(above_key));
+        assert!(brightness(far) < 40, "the far side of the board stays dark: {}", brightness(far));
     }
 
     /// e2e/canvas.spec.ts draws this fixture in WebGL2; it must stay the shader the gradient packs.

@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use glassdeck_gpu::effect_layer::{LayerEffect, Painter};
 use glassdeck_gpu::gpu::{BufferFormat, DisplayBuffer, Gpu};
-use glassdeck_gpu::key_effects::{Presses, board_keys};
+use glassdeck_gpu::key_effects::Presses;
 use glassdeck_gpu::widgets::screen::Screen;
-use glassdeck_layout::Variant;
+use glassdeck_layout::{Layout, Variant};
 use glassdeck_package::{EffectArea, PANEL};
 use glassdeck_platform::{LocalMachine, Machine};
 use murrine::CounterReader;
@@ -88,7 +88,7 @@ pub fn run(folder: &Path) -> Result<()> {
 }
 
 fn bench(gpu: &Gpu, watch: &mut Watch, board: &Path, name: &str, area: Option<EffectArea>) -> Result<()> {
-    let (keys, _) = board_keys(Variant::Ansi, 1.0);
+    let keys = Layout::new(Variant::Ansi).keys;
     for scenario in scenarios(keys.len()) {
         for scale in SCALES {
             let size = ((f32::from(PANEL.0) * scale).round() as u32, (f32::from(PANEL.1) * scale).round() as u32);
@@ -108,7 +108,7 @@ fn bench(gpu: &Gpu, watch: &mut Watch, board: &Path, name: &str, area: Option<Ef
     Ok(())
 }
 
-fn play(painter: &mut Painter, watch: &mut Watch, scenario: &Scenario, keys: &[glassdeck_widget::Area], size: (u32, u32)) -> Result<Timed> {
+fn play(painter: &mut Painter, watch: &mut Watch, scenario: &Scenario, keys: &[glassdeck_layout::Rect], size: (u32, u32)) -> Result<Timed> {
     let mut presses = Presses::new(painter.lifetime());
     let mut screen = Screen::with_buffers(size, BUFFERS);
     let last_up = scenario.presses.iter().map(|&(_, _, up)| up).max().unwrap_or(0);
@@ -119,7 +119,7 @@ fn play(painter: &mut Painter, watch: &mut Watch, scenario: &Scenario, keys: &[g
         for &(key, down, up) in &scenario.presses {
             let at = keys[key];
             if n == down {
-                presses.down(key as u16, [at.x, at.y, at.w, at.h].map(|side| side.round() as u16), now);
+                presses.down(key as u16, [at.x, at.y, at.width, at.height].map(|side| side.round() as u16), now);
             }
             if n == up {
                 presses.up(key as u16, now);

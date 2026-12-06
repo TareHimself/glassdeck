@@ -14,13 +14,12 @@ use glassdeck_proto::unix_micros;
 use glassdeck_gpu::offscreen::Offscreen;
 use glassdeck_draw::render_size;
 use glassdeck_gpu::program::CanvasProgram;
+use glassdeck_layout::Variant;
 
 use super::Registrar;
 use super::decode::Picture;
-use glassdeck_proto::ScriptTarget;
 
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
-use crate::upstream::Upstream;
 
 /// The built-in gradient, shown whenever nothing else owns the screen.
 pub struct FallbackCanvas(PreviewCanvas);
@@ -29,9 +28,10 @@ impl FallbackCanvas {
     pub fn start(
         _registrar: Registrar,
         mailbox: Arc<Mailbox>,
+        layout: Variant,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
-        PreviewCanvas::start("built-in canvas", glassdeck_gpu::built_in()?, mailbox, None, stopped).map(Self)
+        PreviewCanvas::start("built-in canvas", glassdeck_gpu::built_in()?, mailbox, layout, stopped).map(Self)
     }
 
     pub fn stop(self) {
@@ -47,12 +47,16 @@ impl CanvasBackground {
         background: &Path,
         _registrar: Registrar,
         mailbox: Arc<Mailbox>,
-        upstream: Arc<Upstream>,
+        layout: Variant,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         println!("Local background {}: canvas, drawn on this PC", background.display());
         let files = CanvasFiles::read(&Board::open(background)?)?;
-        PreviewCanvas::start("canvas background", files, mailbox, Some(upstream), stopped).map(Self)
+        PreviewCanvas::start("canvas background", files, mailbox, layout, stopped).map(Self)
+    }
+
+    pub fn key_sink(&self) -> KeySink {
+        KeySink
     }
 
     /// What the canvas's host half sent, for its script.
@@ -67,6 +71,16 @@ impl CanvasBackground {
 
     pub fn stop(self) {
         self.0.stop();
+    }
+}
+
+/// The preview has no key scanner, so no keys reach its canvases.
+#[derive(Clone, Debug, Default)]
+pub struct KeySink;
+
+impl KeySink {
+    pub fn send_key(&self, _key: u16, _down: bool, _at: [u16; 4]) -> Result<()> {
+        Ok(())
     }
 }
 
@@ -88,14 +102,14 @@ impl PreviewCanvas {
         label: &'static str,
         files: CanvasFiles,
         mailbox: Arc<Mailbox>,
-        upstream: Option<Arc<Upstream>>,
+        layout: Variant,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let asked = Arc::clone(&stop);
         let (inbox, arriving) = mpsc::channel();
         let thread = thread::Builder::new().name(label.into()).spawn(move || {
-            let error = match run(label, files, &mailbox, &asked, &arriving, upstream.as_deref()) {
+            let error = match run(label, files, layout, &mailbox, &asked, &arriving) {
                 Ok(()) => return,
                 Err(e) => e,
             };
@@ -119,11 +133,11 @@ impl PreviewCanvas {
 }
 
 /// Draws at the canvas's frame rate until asked to stop; frames where nothing changed aren't sent.
-fn run(label: &str, files: CanvasFiles, mailbox: &Mailbox, stop: &AtomicBool, inbox: &Receiver<ToCanvas>, upstream: Option<&Upstream>) -> Result<()> {
+fn run(label: &str, files: CanvasFiles, layout: Variant, mailbox: &Mailbox, stop: &AtomicBool, inbox: &Receiver<ToCanvas>) -> Result<()> {
     let size = render_size(files.canvas.scale);
     let period = Duration::from_secs_f64(1.0 / f64::from(files.canvas.frame_rate));
     let offscreen = Offscreen::new(size)?;
-    let mut canvas = CanvasProgram::new(&offscreen.gl, files, None)?;
+    let mut canvas = CanvasProgram::new(&offscreen.gl, files, None, layout)?;
     println!("Preview {label}: {} at {}x{}", offscreen.renderer_name(), size.0, size.1);
     let started = Instant::now();
     let mut due = started;
@@ -132,11 +146,6 @@ fn run(label: &str, files: CanvasFiles, mailbox: &Mailbox, stop: &AtomicBool, in
             match input {
                 ToCanvas::Data(payload) => canvas.state.deliver_options(&payload)?,
                 ToCanvas::Message { message, payload } => canvas.state.deliver_message(message, &payload)?,
-            }
-        }
-        for sent in canvas.state.take_messages() {
-            if let Some(upstream) = upstream {
-                upstream.script_message(ScriptTarget::Background, sent.message, sent.payload);
             }
         }
         if canvas.draw(&offscreen.gl, offscreen.framebuffer(), size, started.elapsed().as_secs_f32())?.is_some() {

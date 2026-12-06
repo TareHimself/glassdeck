@@ -5,11 +5,11 @@ use std::time::Instant;
 
 use anyhow::{Result, anyhow, bail};
 use glassdeck_draw::{Clock, Step, Values};
+use glassdeck_layout::Variant;
 use glassdeck_luau::Print;
-use glassdeck_luau::messages::Sent;
 use glassdeck_package::{Canvas, CanvasFiles, EffectShaderFiles};
 
-use crate::script::{CanvasScript, ShaderScriptOf};
+use crate::script::CanvasScript;
 
 pub struct CanvasState {
     pub canvas: Canvas,
@@ -42,23 +42,24 @@ fn in_script(error: anyhow::Error) -> anyhow::Error {
 }
 
 impl CanvasState {
-    /// `print`: where `keyboard.luau`'s `print` goes, instead of the process's own output.
-    pub fn new(files: &CanvasFiles, print: Option<Print>) -> Result<Self> {
+    /// `print`: where `keyboard.luau`'s `print` goes, instead of the process's own output. `layout`
+    /// places `script.keys`.
+    pub fn new(files: &CanvasFiles, print: Option<Print>, layout: Variant) -> Result<Self> {
         let feedback = files.canvas.targets.iter().any(|target| target.feedback);
         let animated = feedback || files.passes.iter().chain([&files.fragment]).any(|essl| may_read_clock(essl));
-        Self::with(files.canvas.clone(), animated, files.script.as_deref(), files.messages.as_deref(), print, ShaderScriptOf::Canvas)
+        Self::with(files.canvas.clone(), animated, files.script.as_deref(), files.messages.as_deref(), print, layout)
     }
 
     /// A shader effect's script and inputs, which it writes as a canvas's script does. It draws a
     /// frame whenever a press is live, so it always counts as animated.
-    pub fn for_effect(files: &EffectShaderFiles, print: Option<Print>) -> Result<Self> {
+    pub fn for_effect(files: &EffectShaderFiles, print: Option<Print>, layout: Variant) -> Result<Self> {
         let canvas = Canvas { scale: crate::key_effects::EFFECT_SCALE, frame_rate: 60, inputs: files.inputs.clone(), targets: Vec::new(), passes: Vec::new() };
-        Self::with(canvas, true, files.script.as_deref(), files.messages.as_deref(), print, ShaderScriptOf::KeyEffect)
+        Self::with(canvas, true, files.script.as_deref(), files.messages.as_deref(), print, layout)
     }
 
-    fn with(canvas: Canvas, animated: bool, script: Option<&str>, messages: Option<&str>, print: Option<Print>, of: ShaderScriptOf) -> Result<Self> {
+    fn with(canvas: Canvas, animated: bool, script: Option<&str>, messages: Option<&str>, print: Option<Print>, layout: Variant) -> Result<Self> {
         let script = match script {
-            Some(source) => Some(CanvasScript::load(source, messages, &canvas.inputs, print, of).map_err(in_script)?),
+            Some(source) => Some(CanvasScript::load(source, messages, &canvas.inputs, print, layout).map_err(in_script)?),
             None => None,
         };
         Ok(Self { canvas, animated, script, values: BTreeMap::new(), last: None, index: 0, begun: false })
@@ -103,9 +104,24 @@ impl CanvasState {
         }
     }
 
-    /// What the script sent its host half since the last call.
-    pub fn take_messages(&self) -> Vec<Sent> {
-        self.script.as_ref().map_or_else(Vec::new, CanvasScript::take_messages)
+    /// Key `key`, from 0 in the layout's order, went down or came up; a canvas without a script doesn't hear it.
+    pub fn deliver_key(&self, key: u16, down: bool) -> Result<()> {
+        match &self.script {
+            Some(script) => script.deliver_key(key, down).map_err(in_script),
+            None => Ok(()),
+        }
+    }
+
+    /// Runs the script's timers that are due, between frames.
+    pub fn run_due_timers(&self, now: Instant) -> Result<()> {
+        match &self.script {
+            Some(script) => script.run_due_timers(now).map_err(in_script),
+            None => Ok(()),
+        }
+    }
+
+    pub fn next_timer(&self) -> Option<Instant> {
+        self.script.as_ref().and_then(CanvasScript::next_timer)
     }
 
     /// A message from the host half; a canvas without a script has no `bridge.luau` to send it one.
@@ -174,7 +190,7 @@ mod tests {
 
     #[test]
     fn a_still_canvas_is_only_drawn_once() {
-        let mut state = CanvasState::new(&files("", None), None).unwrap();
+        let mut state = CanvasState::new(&files("", None), None, Variant::Ansi).unwrap();
         let first = state.step(5.0).unwrap().unwrap();
         assert_eq!(first, Step { clock: Clock { seconds: 5.0, delta: 0.0, index: 0 }, changes: BTreeMap::new() });
         assert_eq!(state.step(6.0).unwrap(), None);
@@ -182,7 +198,7 @@ mod tests {
 
     #[test]
     fn a_canvas_that_reads_the_clock_is_always_drawn() {
-        let mut state = CanvasState::new(&files("frame_0.time_0", None), None).unwrap();
+        let mut state = CanvasState::new(&files("frame_0.time_0", None), None, Variant::Ansi).unwrap();
         state.step(5.0).unwrap().unwrap();
         assert_eq!(state.step(5.5).unwrap().unwrap().clock, Clock { seconds: 5.5, delta: 0.5, index: 1 });
     }
@@ -190,7 +206,7 @@ mod tests {
     #[test]
     fn inputs_are_kept_after_the_frame_that_changed_them() {
         let script = "inputs.level = 0.5\nscript.on_frame(function(frame) if frame.index == 1 then inputs.level = 0.75 end end)";
-        let mut state = CanvasState::new(&files("", Some(script)), None).unwrap();
+        let mut state = CanvasState::new(&files("", Some(script)), None, Variant::Ansi).unwrap();
         let level = |value| Values::from([("level".to_owned(), InputValue::Float(vec![value]))]);
         assert_eq!(state.step(0.0).unwrap().unwrap().changes, level(0.5));
         assert_eq!(state.step(1.0).unwrap().unwrap().changes, level(0.75));
@@ -217,7 +233,7 @@ mod tests {
 
     #[test]
     fn every_input_must_be_written_by_the_first_frame() {
-        let mut state = CanvasState::new(&files("", Some("script.on_frame(function() end)")), None).unwrap();
+        let mut state = CanvasState::new(&files("", Some("script.on_frame(function() end)")), None, Variant::Ansi).unwrap();
         assert!(state.step(0.0).unwrap_err().to_string().contains("never wrote these inputs: level"));
     }
 }

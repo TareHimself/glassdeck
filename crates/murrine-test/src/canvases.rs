@@ -187,7 +187,7 @@ fn draw(heap: &OwnedFd, replay: &Replay, turned: bool) -> Result<Vec<Vec<u8>>> {
     let shared: Vec<_> = buffers.iter().map(|buffer| (buffer.fd.as_fd(), layout)).collect();
     let mut canvas = MurrineCanvas::open(&files.canvas, files.script.is_some(), &code, &shared, turned)?;
 
-    let mut state = CanvasState::new(files, None)?;
+    let mut state = CanvasState::new(files, None, glassdeck_layout::Variant::Ansi)?;
     let mut pictures = Vec::new();
     for (n, frame) in frames.frames.iter().enumerate() {
         let step = state.step(f32::from_bits(frame.time))?.with_context(|| format!("frame {n} wasn't drawn"))?;
@@ -235,7 +235,7 @@ fn draw_compressed(heap: &OwnedFd, replay: &Replay) -> Result<bool> {
     let mut canvas = MurrineCanvas::open(&files.canvas, files.script.is_some(), &code, &shared, true)?;
 
     let blocks = (width.div_ceil(BLOCK) * height.div_ceil(BLOCK)) as usize;
-    let mut state = CanvasState::new(files, None)?;
+    let mut state = CanvasState::new(files, None, glassdeck_layout::Variant::Ansi)?;
     let mut passed = true;
     for n in 0..frames.frames.len() {
         let time = f32::from_bits(frames.frames[n].time);

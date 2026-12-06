@@ -506,7 +506,7 @@ mod tests {
         let lines = ["system.cpu()", "script.redraw()", "script.on_draw(function(ui) ui:rect() end)"];
         let document = serde_json::json!({ "uri": uri, "languageId": "luau", "version": 1, "text": lines.join("\n") });
         send(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": document } }));
-        let hovers = [(0, "cpu", "usage since the last call"), (1, "redraw", "runs script.on_draw's again"), (2, "rect", "a box, filled white")];
+        let hovers = [(0, "cpu", "how busy it has been since the last call"), (1, "redraw", "callback again"), (2, "rect", "a box, filled white")];
         for (id, (line, word, comment)) in (10..).zip(hovers) {
             let position = serde_json::json!({ "line": line, "character": lines[line].find(word).unwrap() + 1 });
             send(serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": "textDocument/hover", "params": { "textDocument": { "uri": uri }, "position": position } }));

@@ -119,6 +119,29 @@ pub enum Shape {
     Path { curves: Arc<Vec<[f32; 6]>>, bounds: Area, area: Area, paint: Paint },
 }
 
+impl Shape {
+    /// The same shape `by` times as big, about (0, 0). A script key effect draws in panel pixels on a
+    /// layer smaller than the panel.
+    pub fn scaled(self, by: f32) -> Self {
+        let area = |Area { x, y, w, h }: Area| Area { x: x * by, y: y * by, w: w * by, h: h * by };
+        match self {
+            Self::Rect { area: at, fill, stroke, radius } => Self::Rect { area: area(at), fill, stroke: stroke.map(|(color, width)| (color, width * by)), radius: radius * by },
+            Self::Group { area: at, effect, shapes } => Self::Group { area: area(at), effect, shapes: shapes.into_iter().map(|shape| shape.scaled(by)).collect() },
+            Self::Shadow { area: at, radius, blur, color } => Self::Shadow { area: area(at), radius: radius * by, blur: blur * by, color },
+            Self::Arc { cx, cy, r, from, to, width, color } => Self::Arc { cx: cx * by, cy: cy * by, r: r * by, from, to, width: width * by, color },
+            Self::Graph { points, bottom, width, color, fill } => {
+                Self::Graph { points: points.into_iter().map(|(x, y)| (x * by, y * by)).collect(), bottom: bottom * by, width: width * by, color, fill }
+            }
+            Self::Bitmap { bitmap, area: at, radius, filter, clip, part } => {
+                Self::Bitmap { bitmap, area: area(at), radius: radius * by, filter, clip: clip.map(|(left, right)| (left * by, right * by)), part }
+            }
+            Self::Path { curves, bounds, area: at, paint } => {
+                Self::Path { curves: Arc::new(curves.iter().map(|curve| curve.map(|value| value * by)).collect()), bounds: area(bounds), area: area(at), paint }
+            }
+        }
+    }
+}
+
 /// The bitmaps a module's scenes reuse: text lines by what they show, images by resource and size.
 #[derive(Default)]
 pub struct SceneCache {
@@ -496,5 +519,20 @@ mod tests {
             .concat()
         );
         assert_eq!(padded_cell(&sheet, 3), BitmapPart { x: 5, y: 4, w: 2, h: 1 });
+    }
+
+    #[test]
+    fn a_scaled_shape_has_every_place_and_width_scaled_and_keeps_its_colours() {
+        let area = Area { x: 10.0, y: 20.0, w: 40.0, h: 8.0 };
+        let half = Area { x: 5.0, y: 10.0, w: 20.0, h: 4.0 };
+        let rect = Shape::Rect { area, fill: Some(Paint::Solid(Color::WHITE)), stroke: Some((Color::WHITE, 2.0)), radius: 4.0 };
+        assert_eq!(rect.scaled(0.5), Shape::Rect { area: half, fill: Some(Paint::Solid(Color::WHITE)), stroke: Some((Color::WHITE, 1.0)), radius: 2.0 });
+        let path = Shape::Path { curves: Arc::new(vec![[0.0, 2.0, 4.0, 6.0, 8.0, 10.0]]), bounds: area, area, paint: Paint::Radial { colors: vec![Color::WHITE] } };
+        let Shape::Path { curves, bounds, area: placed, .. } = path.scaled(0.5) else { unreachable!() };
+        assert_eq!((curves.as_slice(), bounds, placed), (&[[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]][..], half, half));
+        let group = Shape::Group { area, effect: Effect { alpha: 0.5, rotate: 30.0, scale: 2.0, clip: true }, shapes: vec![Shape::Arc { cx: 4.0, cy: 6.0, r: 8.0, from: 0.0, to: 90.0, width: 2.0, color: Color::WHITE }] };
+        let Shape::Group { area: placed, effect, shapes } = group.scaled(0.5) else { unreachable!() };
+        assert_eq!((placed, effect.scale, effect.rotate), (half, 2.0, 30.0), "the effect is about the group's own centre, so it stays");
+        assert_eq!(shapes, [Shape::Arc { cx: 2.0, cy: 3.0, r: 4.0, from: 0.0, to: 90.0, width: 1.0, color: Color::WHITE }]);
     }
 }

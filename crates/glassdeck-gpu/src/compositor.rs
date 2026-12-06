@@ -65,13 +65,6 @@ impl Compositor {
         Ok(())
     }
 
-    /// A message from the canvas's script to its host half.
-    pub fn send_script_message(&self, message: u16, payload: Vec<u8>) -> Result<()> {
-        let bytes = ToCompositor::script_message(message, payload)?.encode();
-        rustix::net::send(&self.socket, &bytes, SendFlags::NOSIGNAL).context("sending a script message")?;
-        Ok(())
-    }
-
     /// Says that the canvas's script crashed, just before this process stops.
     pub fn script_crashed(&self, error: &str) {
         let message = ToCompositor::ScriptCrashed { error: error.to_owned() };

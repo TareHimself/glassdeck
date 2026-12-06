@@ -78,10 +78,10 @@ pub struct LiveCanvas {
 
 impl LiveCanvas {
     /// Draws `package`'s canvas into `buffers`, which are all `size`, with `driver`. `turned`: the panel is
-    /// mounted upside down.
-    pub fn new(gpu: &Gpu, package: &Board, buffers: Buffers, size: (u32, u32), turned: bool, driver: GpuDriver) -> Result<Self> {
+    /// mounted upside down. `layout` places the script's `script.keys`.
+    pub fn new(gpu: &Gpu, package: &Board, buffers: Buffers, size: (u32, u32), turned: bool, driver: GpuDriver, layout: glassdeck_layout::Variant) -> Result<Self> {
         let files = CanvasFiles::read(package)?;
-        let state = CanvasState::new(&files, None)?;
+        let state = CanvasState::new(&files, None, layout)?;
         let driver = match (driver, &buffers) {
             (GpuDriver::Murrine, _) => {
                 Driver::Murrine(open_murrine(package, &files, &buffers.shared(), turned).context("Murrine can't draw this canvas")?)
