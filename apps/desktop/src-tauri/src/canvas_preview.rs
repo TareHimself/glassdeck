@@ -807,4 +807,55 @@ mod tests {
         let decoded = image::load_from_memory(&jpeg_bytes(&pixels, (1920, 1080), STILL_WIDTH).unwrap()).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (STILL_WIDTH, 270));
     }
+
+    /// After a lot of presses and a pause, Ink's fluid is still again: a press then rises just as it does
+    /// on a canvas that had none, instead of being thrown about by flow that kept speeding itself up.
+    #[test]
+    fn ink_settles_after_a_lot_of_presses() {
+        let Some(native) = native_for_tests() else { return };
+        let slang = Slang::load(&native).unwrap();
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/canvases/ink");
+        let files: Vec<SourceFile> = [CANVAS_SOURCE, KEYBOARD_SCRIPT]
+            .into_iter()
+            .map(|name| SourceFile { name: name.to_owned(), text: std::fs::read_to_string(folder.join(name)).unwrap() })
+            .collect();
+        let keys = glassdeck_layout::Layout::new(LAYOUT).keys.len();
+        let last_press = |busy: bool| {
+            let compiled = compile(&slang, &files).unwrap();
+            let offscreen = Offscreen::new(render_size(compiled.files.canvas.scale)).unwrap();
+            let mut program = CanvasProgram::new(&offscreen.gl, compiled.files, None, LAYOUT).unwrap();
+            let size = offscreen.size();
+            let mut frame = 0;
+            let mut run = |program: &mut CanvasProgram, frames: u32| {
+                for _ in 0..frames {
+                    frame += 1;
+                    program.draw(&offscreen.gl, offscreen.framebuffer(), size, frame as f32 / 60.0).unwrap();
+                }
+            };
+            let tap = |program: &mut CanvasProgram, run: &mut dyn FnMut(&mut CanvasProgram, u32), key: usize| {
+                program.state.deliver_key(key as u16, true).unwrap();
+                run(program, 4);
+                program.state.deliver_key(key as u16, false).unwrap();
+                run(program, 4);
+            };
+            // Both canvases get their last press at the same time, so its colour is the same.
+            for n in 0..(12 * 60 / 8) {
+                if busy {
+                    tap(&mut program, &mut run, n * 7919 % keys);
+                } else {
+                    run(&mut program, 8);
+                }
+            }
+            run(&mut program, 12 * 60);
+            tap(&mut program, &mut run, keys / 2);
+            run(&mut program, 30);
+            offscreen.read_rgb().iter().map(|p| ((p >> 16) & 0xFF).max((p >> 8) & 0xFF).max(p & 0xFF) > 80).collect::<Vec<bool>>()
+        };
+        let (quiet, after) = (last_press(false), last_press(true));
+        let both = quiet.iter().zip(&after).filter(|(a, b)| **a && **b).count();
+        let either = quiet.iter().zip(&after).filter(|(a, b)| **a || **b).count();
+        let overlap = both as f32 / either.max(1) as f32;
+        assert!(either > 0, "the press shows");
+        assert!(overlap > 0.9, "the plume after a lot of presses covers {overlap:.3} of the same pixels as on a quiet canvas");
+    }
 }
