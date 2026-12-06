@@ -1,17 +1,12 @@
--- A key effect's `keyboard.luau`. It runs on the keyboard and draws each key press, with the same `Ui`
--- as a widget. The function you give `script.on_draw_press(function(ui, press) ... end)` runs every
--- frame for each press that's still going, and the script keeps its state in its own locals.
--- A press draws in its drawing area: its key and two keys of room on every side, or the whole board if
--- the effect draws on the whole board. (0, 0) is the area's top-left. The effect layer has half the
--- panel's pixels, and so do `ui`, `press` and `script.keys`.
+-- A key effect's `keyboard.luau`.
 
--- A key. `index` counts from 1, in the keyboard layout's order: row by row, left to right.
+-- A key. `index` counts from 1, left to right along each row, starting with the top row.
 export type Key = { index: number, center: vector, size: vector, radius: number }
 
 -- A rectangular area. `offset` is its top-left.
 export type Area = { offset: vector, size: vector }
 
--- One key press, as `script.on_draw_press`'s callback gets it.
+-- One key press, as `script.on_draw_press` passes it to its callback.
 export type Press = {
     -- The key, with its place in the drawing area.
     key: Key,
@@ -21,23 +16,25 @@ export type Press = {
     age: number,
     -- Seconds since the key came up, or `nil` while it's held.
     released: number?,
-    -- Stops drawing this press. It also stops on its own once it has lingered after the key came up.
+    -- Stops drawing this press. Otherwise it stops when its Linger time runs out after the key comes up.
     done: () -> (),
 }
 
--- The `script` table of a key effect. Register each callback once: a second call is an error.
+-- Each press draws in its own area. With Draws set to Around the key, that's the key plus two keys of room on
+-- every side, and with Whole board it's the whole board. (0, 0) is the area's top-left. Key effects draw at
+-- half the screen's resolution, so sizes and positions here are in half-size pixels.
 declare extern type Effect extends OptionsEvent with
-    -- Draws one press, each frame while it lasts. Every key effect must register one.
+    -- Calls `callback` to draw each press, every frame while it lasts. Every key effect has to call this.
     on_draw_press: (callback: (ui: Ui, press: Press) -> ()) -> ()
     -- Every key on the board. `script.keys[n].center - press.area.offset` places key `n` in the drawing
     -- area.
     keys: { Key }
-    -- The package's files for the keyboard, from the Resources tab, as tables. `script.resources.sparkle`
-    -- is `sparkle.sprite.json`.
+    -- The files under Keyboard in the Resources tab. `script.resources.sparkle` is the sprite called sparkle.
     resources: KeyboardResources
 end
 
--- This script, with its callbacks, the keys and its files.
+-- `script` in a key effect's `keyboard.luau`. Each `on_` function can only be called once, and a second call
+-- is an error.
 declare script: Effect
 
 -- Messages from `host.luau`, declared in `bridge.luau`. Listen for one with

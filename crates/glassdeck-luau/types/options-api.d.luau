@@ -1,6 +1,6 @@
--- In `options.luau` you declare what the user can set for the package. It runs again whenever a value
--- changes, with `current` holding the values. Every run must declare the same options, and values only
--- change what's shown.
+-- In `options.luau` you declare the options people can set for the package in the app. It runs again whenever
+-- a value changes, with the values in `current`. Every run has to declare the same options, and `current` can
+-- only change how they show.
 
 -- A colour picker, made by `field.color(default)`.
 declare extern type ColorField with
@@ -47,15 +47,15 @@ end
 -- Any kind of field, to give to `option`.
 export type Field = ColorField | RangeField | NumberField | ToggleField | TextField | ChoiceField
 
--- What `option` gives back, to change how the option shows.
+-- What `option` returns, to change how the option shows.
 declare extern type OptionHandle with
-    -- Shows or hides the option. This is purely visual: the option exists and keeps its value either way.
+    -- Shows or hides the option. A hidden option still keeps its value.
     function visible(self, shown: boolean): OptionHandle
     -- Help text shown with the option.
     function hint(self, text: string): OptionHandle
 end
 
--- What kind each option is, as in `option("speed", field.range(1, 0.25, 2))`.
+-- The kinds of option, as in `option("speed", field.range(1, 0.25, 2))`.
 declare field: {
     -- A colour picker.
     color: (default: Color) -> ColorField,
@@ -71,10 +71,11 @@ declare field: {
     choice: (default: string, values: { string }) -> ChoiceField,
 }
 
--- Declares an option. The label defaults from the key: `"drift_speed"` reads "Drift speed".
+-- Declares an option. Without a label, the app makes one from the key, so `"drift_speed"` shows as "Drift
+-- speed".
 declare option: ((key: string, field: Field) -> OptionHandle) & ((key: string, label: string, field: Field) -> OptionHandle)
--- Groups options under a heading. Read them as `current.<section>.<option>`. The label defaults from the
--- key.
+-- Groups options under a heading. Read them as `current.<section>.<option>`. Without a label, the app makes
+-- one from the key.
 declare section: ((key: string, body: () -> ()) -> ()) & ((key: string, label: string, body: () -> ()) -> ())
 -- A heading between options. It holds no value.
 declare function heading(text: string): ()

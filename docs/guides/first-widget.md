@@ -14,7 +14,7 @@ The clock has two scripts. `keyboard.luau` draws it, and `options.luau` adds the
 
 ## Drawing the time
 
-Glassdeck calls [`script.on_draw`](ref:Widget.on_draw) whenever the widget needs drawing, and passes it a [`Ui`](ref:Ui) to draw with.
+The function you pass to [`script.on_draw`](ref:Widget.on_draw) runs whenever the widget needs drawing, and draws with the [`Ui`](ref:Ui) it's given.
 
 <!-- sample content/widgets/clock/keyboard.luau script.on_draw -->
 
@@ -26,11 +26,11 @@ The date is drawn in `color.hex("#ffffffc0")`, which is white at three-quarters 
 
 ## Redrawing every second
 
-A widget only redraws when it starts, when it's resized, and when its script asks it to. The clock has to change every second, so it asks once a second.
+A widget only redraws when it starts, when it's resized, and when its script calls `script.redraw`. The clock does that once a second.
 
 <!-- sample content/widgets/clock/keyboard.luau script.every -->
 
-[`script.every`](ref:Widget.every) calls its function every second, and [`script.redraw`](ref:Widget.redraw) runs `on_draw` again. For animation, use [`script.request_frame`](ref:Widget.request_frame) instead. It draws once at the next screen refresh, and you call it again for each frame you want.
+[`script.every`](ref:Widget.every) runs its function every second, and [`script.redraw`](ref:Widget.redraw) draws the widget again. For animation, use [`script.request_frame`](ref:Widget.request_frame) instead. It draws once at the next screen refresh, and you call it again for each frame you want.
 
 ## The seconds option
 
@@ -42,10 +42,10 @@ The app shows it in the widget's options as "Show seconds". The clock has no `ho
 
 <!-- sample content/widgets/clock/keyboard.luau script.on_options -->
 
-[`script.on_options`](ref:OptionsEvent.on_options) runs when the widget starts, and again each time someone changes an option. The clock keeps the value in `seconds`, a local variable at the top of the file, and redraws. [Options](page:guides/options) covers the other kinds of option.
+The function you pass to [`script.on_options`](ref:OptionsEvent.on_options) runs when the widget starts, and again each time someone changes an option. The clock keeps the value in `seconds`, a local variable at the top of the file, and redraws. [Options](page:guides/options) covers the other kinds of option.
 
 ## Trying it
 
-In the app, open Widgets and choose New widget. Give it a title and a size, then press Create. The editor opens with a `keyboard.luau` that draws the title. Paste the clock's code over it, and the preview updates as you type. Do the same in the `options.luau` tab, then press Save.
+In the app, open Widgets and choose New widget. Give it a title and a size, then press Create. The editor opens with a `keyboard.luau` that draws the title. Paste the clock's code over it, and the preview updates. Do the same in the `options.luau` tab, then press Save.
 
 To put the clock on the keyboard, open the Overview, add it with Add widget, move it where you want it, and press Apply to keyboard.

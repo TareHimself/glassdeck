@@ -1,27 +1,19 @@
--- Drawing on the keyboard: the `Ui` that a widget's or a key effect's `keyboard.luau` draws with, and its
--- paths and sprites.
--- Colours are `Color` values, from `color.hex` and the other `color` helpers. Coordinates are local:
--- (0, 0) is the top-left of what's being drawn, which is a widget's rectangle or a key effect's drawing
--- area. Points and sizes are vectors, made with `vector.create(x, y)`.
--- At the top level, every call draws a box, and the box's pivot sits at its offset. Inside `ui:row`,
--- `ui:column` or `ui:stack`, the container places its children instead, and `left`, `top`, `right` and
--- `bottom` need `position = "absolute"`.
+-- Drawing on the keyboard, with `Ui`, paths and sprites.
 
--- A length: pixels, a share of the container such as `"50%"`, or `"fit"` (the default) for the
--- element's own size.
+-- A length in pixels, a share of the container such as `"50%"`, or `"fit"`, the default, for the element's
+-- own size.
 export type Length = number | string
 
--- Where a box sits at the top level: its `pivot` sits at `offset`, and both are (0, 0) by default. A
--- pivot of 0 is the box's top-left, 1 its bottom-right and 0.5 its centre. Give one number for both
--- directions, or a vector.
+-- Where a box goes at the top level. The box's `pivot` point is put at `offset`, and both are (0, 0) by
+-- default. A pivot of 0 is the box's top-left, 1 its bottom-right and 0.5 its centre. Give one number for
+-- both directions, or a vector.
 export type Pinned = { offset: vector?, pivot: (number | vector)? }
 
--- A box's size at the top level: its width and height, or one number for both. By default it's the
+-- A box's size at the top level, as a width and height, or one number for both. By default it's the
 -- whole widget or drawing area.
 export type Boxed = Pinned & { size: (number | vector)? }
 
--- How an element sits in its container. `grow` shares out the spare room along it, and
--- `position = "absolute"` takes it out of the flow, pinned by `left`, `top`, `right` and `bottom`.
+-- How an element is placed inside a row, column or stack.
 export type Placement = {
     -- The width, `"fit"` by default.
     w: Length?,
@@ -42,8 +34,8 @@ export type Placement = {
     bottom: number?,
 }
 
--- Options for `ui:text`. At the top level, text without a `size` is as big as it measures, with its
--- pivot at `offset`. With a `size`, it fits in that box, placed by `align` and `overflow`.
+-- Options for `ui:text`. At the top level, text without a `size` takes the space it needs, with its pivot at
+-- `offset`. With a `size`, it fits in that box, placed by `align` and `overflow`.
 export type TextOptions = Placement & Pinned & {
     -- The box the text fits in, which `align` and `overflow` need. One number makes a square.
     size: (number | vector)?,
@@ -51,7 +43,7 @@ export type TextOptions = Placement & Pinned & {
     font_size: (number | "fill")?,
     -- The text's colour, white by default.
     color: Color?,
-    -- Where the text sits in its box: `"left"`, `"center"` or `"right"`.
+    -- Where the text sits in its box, `"left"`, `"center"` or `"right"`.
     align: ("left" | "center" | "right")?,
     -- What happens when the text doesn't fit. `"ellipsis"` (the default) cuts it with "…". `"shrink"`
     -- scales it down, as far as `min_font_size`. `"wrap"` breaks it onto more lines, at most `lines` or
@@ -68,8 +60,7 @@ export type TextOptions = Placement & Pinned & {
     speed: number?,
     -- With `"scroll"`, how many seconds it waits at each end, 1.5 by default.
     pause: number?,
-    -- A `.ttf` or `.otf` font the package bundles, from `script.resources`. Without one, the text uses
-    -- the built-in font.
+    -- A `.ttf` or `.otf` font from `script.resources`. Without one, the text uses the built-in font.
     font: Resource?,
 }
 
@@ -94,8 +85,8 @@ export type RectOptions = Placement & Boxed & {
     radius: number?,
 }
 
--- How a picture's pixels spread when it's scaled. `"linear"` (the default) blends them, and `"nearest"`
--- keeps them hard. `"pixel"` keeps them hard but even, blending only along their edges, for pixel art.
+-- How a picture is scaled. `"linear"`, the default, blends pixels, and `"nearest"` keeps them hard. `"pixel"`
+-- keeps them hard but even, blending only along their edges, for pixel art.
 export type Filter = "linear" | "nearest" | "pixel"
 
 -- Options for `ui:image`. `filter` is for PNGs and sprites.
@@ -123,7 +114,7 @@ export type ContainerOptions = Placement & Pinned & {
     size: (number | vector | "fit")?,
     -- Pixels between children, 0 by default.
     gap: number?,
-    -- Space inside the container's edges: one number for every side, or each side on its own.
+    -- Space inside the container's edges, as one number for every side, or each side on its own.
     padding: (number | { top: number?, right: number?, bottom: number?, left: number? })?,
     -- How children line up across the container.
     align: ("start" | "center" | "end" | "stretch")?,
@@ -141,12 +132,12 @@ export type ContainerOptions = Placement & Pinned & {
     radius: number?,
 }
 
--- Options for `ui:group`: what a group does to what's drawn in it, as one layer. `alpha` goes from 0
--- to 1. `rotate` (in degrees clockwise) and `scale` both work about the group's centre. `clip` keeps only
+-- Options for `ui:group`, which apply to everything drawn in the group as one layer. `alpha` goes from 0 to
+-- 1. `rotate`, in degrees clockwise, and `scale` both work around the group's centre. `clip` keeps only
 -- what's inside its box.
 export type GroupOptions = ContainerOptions & { alpha: number?, rotate: number?, scale: number?, clip: boolean? }
 
--- What `ui:box`'s `draw` function gets.
+-- What `ui:box` passes to its `draw` function.
 export type Box = { size: vector }
 
 -- Options for `ui:arc`. `width` is the arc's thickness in pixels, 6 by default. `color` is white by
@@ -180,13 +171,13 @@ declare path: {
     -- A rectangle. `offset` is its top-left, `size` can be one number for a square, and `radius` rounds
     -- the corners.
     rect: (offset: vector, size: number | vector, radius: number?) -> Path,
-    -- A polygon through three points or more: `{ p1, p2, p3, ... }`.
+    -- A polygon through three points or more, as in `{ p1, p2, p3 }`.
     polygon: (points: { vector }) -> Path,
     -- A path from SVG path data, such as an icon's `"M4 12 L12 4 Z"`.
     svg: (data: string) -> Path,
 }
 
--- An animation from a `.sprite.json`, played by its frames' delays: `ui:sprite(run, { time = t })`.
+-- A sprite drawn by time, from `sprite.auto`. Draw it with `ui:sprite(run, { time = t })`.
 declare extern type Sprite with
     -- How many frames it has.
     frames: number
@@ -196,12 +187,12 @@ declare extern type Sprite with
     function delay(self, n: number): number
     -- The frame shown `t` seconds in.
     function frame(self, t: number): number
-    -- Starts the next lookup at the frame shown `t` seconds in (0 by default), such as when the
-    -- animation restarts.
+    -- Makes finding frames faster after the animation jumps back to `t` seconds (0 by default), such as
+    -- when it restarts. What's drawn is the same either way.
     function reset(self, t: number?): ()
 end
 
--- A `.sprite.json`'s frames, drawn one at a time as the script picks: `ui:sprite(walk, { frame = n })`.
+-- A sprite drawn by frame number, from `sprite.manual`. Draw it with `ui:sprite(walk, { frame = n })`.
 declare extern type ManualSprite with
     -- How many frames it has.
     frames: number
@@ -211,15 +202,15 @@ declare extern type ManualSprite with
     function delay(self, n: number): number
 end
 
--- Makes sprites from a `.sprite.json` in `script.resources`.
+-- Makes sprites you can draw from the sprites in `script.resources`.
 declare sprite: {
-    -- A sprite that plays by itself: `ui:sprite` picks the frame from its `time`.
+    -- A sprite drawn by time. `ui:sprite` draws the frame for its `time`.
     auto: (sprite: SpriteResource) -> Sprite,
-    -- A sprite whose frames the script picks.
+    -- A sprite drawn by frame number, with `ui:sprite`'s `frame`.
     manual: (sprite: SpriteResource) -> ManualSprite,
 }
 
--- Options for `ui:path`: a fill, a stroke or both. Strokes have round joins and caps.
+-- Options for `ui:path`, which can have a fill, a stroke or both. Strokes have round joins and caps.
 export type PathOptions = Placement & Boxed & {
     -- What fills the shape, by the nonzero rule.
     fill: Paint?,
@@ -232,10 +223,15 @@ export type PathOptions = Placement & Boxed & {
     viewbox: { offset: vector?, size: number | vector }?,
 }
 
--- What widgets and key effects draw with: the `ui` that `script.on_draw`'s and `script.on_draw_press`'s
--- callbacks get. It only draws inside those callbacks.
+-- What widgets and key effects draw with. It's the `ui` passed to the `script.on_draw` and
+-- `script.on_draw_press` callbacks, and it only draws inside them. (0, 0) is the top-left of the widget or
+-- the press's area. Points and sizes are vectors, made with `vector.create(x, y)`, and colours are `Color`
+-- values.
+-- A call at the top level draws a box placed by its `offset` and `pivot`. Inside `ui:row`, `ui:column` or
+-- `ui:stack`, the container places it instead, and `left`, `top`, `right` and `bottom` only work with
+-- `position = "absolute"`.
 declare extern type Ui with
-    -- The size of the box being drawn in: the widget, the drawing area, or `ui:box`'s box.
+    -- The size of the box being drawn in, which is the widget, the press's area, or a `ui:box`.
     size: vector
 
     -- Draws one line of text, or more with `overflow = "wrap"`.
@@ -248,7 +244,7 @@ declare extern type Ui with
     function graph(self, values: { number }, options: GraphOptions?): ()
     -- Draws an `.svg` or `.png`, as in `ui:image(script.resources.icons.dot, ...)`.
     function image(self, image: Resource, options: ImageOptions?): ()
-    -- Draws a sprite's frame, placed and sized like an image: `ui:sprite(run, { time = t })` or
+    -- Draws a sprite's frame, placed and sized like an image, as in `ui:sprite(run, { time = t })` or
     -- `ui:sprite(walk, { frame = n })`.
     function sprite(self, sprite: Sprite | ManualSprite, options: SpriteOptions?): ()
     -- Draws part of a circle, from angle `from` to angle `to`. Angles are degrees, clockwise from
