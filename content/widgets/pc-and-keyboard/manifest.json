@@ -1,0 +1,15 @@
+{
+  "$schema": "../../../crates/glassdeck-package/schemas/manifest.schema.json",
+  "format": 1,
+  "api": "0.3.0",
+  "id": "local.user.pc-and-keyboard",
+  "title": "PC + keyboard",
+  "version": "1.0.0",
+  "type": "widget",
+  "details": {
+    "format": 1,
+    "size": { "w": 760, "h": 224 },
+    "min": { "w": 520, "h": 160 },
+    "max": { "w": 1140, "h": 336 }
+  }
+}
