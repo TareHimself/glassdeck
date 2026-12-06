@@ -301,10 +301,11 @@ pub fn set_preview(root: &Path, id: &str, seconds: f64) -> Result<String, Librar
     }
     let folder = typed_background(root, id, crate::backgrounds::BackgroundKind::Video)?;
     let bad = |e: anyhow::Error| LibraryError::BadVideo { reason: format!("{e:#}") };
+    let jpeg = frame_jpeg(&folder, seconds).map_err(bad)?;
     let mut deck = read_manifest(&folder)?;
     deck.insert("preview_at".into(), serde_json::json!(seconds));
     crate::library::write_manifest(&folder, &deck)?;
-    let still = crate::stills::draw_video(&folder).map_err(bad)?;
+    let still = crate::stills::store_video(&folder, &jpeg).map_err(bad)?;
     let bytes = fs::read(&still.path).map_err(io("reading the video's still".into()))?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
@@ -377,6 +378,20 @@ mod tests {
         conversions.0.lock().unwrap().insert(id.into(), ConversionState::Converting { fraction: 0.4 });
         assert!(matches!(conversions.check_done(id), Err(LibraryError::StillConverting { id: refused }) if refused == id));
         assert!(conversions.check_done("background.local.user.other").is_ok(), "only that video");
+    }
+
+    #[test]
+    fn a_still_that_cant_be_drawn_leaves_the_preview_time_alone() {
+        let root = std::env::temp_dir().join(format!("glassdeck-video-preview-{}", std::process::id()));
+        let folder = root.join("background.local.user.film");
+        fs::create_dir_all(&folder).unwrap();
+        let id = glassdeck_package::PackageId::parse("local.user.film").unwrap();
+        let deck = glassdeck_package::new_manifest(&id, "Film", &crate::library::first_version(), None, glassdeck_package::PackageType::Background, None);
+        crate::library::write_manifest(&folder, &deck).unwrap();
+        fs::write(folder.join(VIDEO_RECORD), r#"{ "from": "me at home.mp4" }"#).unwrap();
+        assert!(matches!(set_preview(&root, "background.local.user.film", 2.0), Err(LibraryError::BadVideo { .. })), "it isn't converted yet");
+        assert_eq!(read_manifest(&folder).unwrap().get("preview_at"), None);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

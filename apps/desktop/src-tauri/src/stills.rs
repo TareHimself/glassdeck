@@ -156,9 +156,13 @@ pub fn draw_image(folder: &Path) -> Result<Still> {
 
 /// Draws a video background's still from its converted video, at its `preview_at`.
 pub fn draw_video(folder: &Path) -> Result<Still> {
-    let (root, id) = placed(folder).context("a package folder in the library")?;
     let at = library::read_manifest(folder).map_err(|e| anyhow::anyhow!("{e:?}"))?.get("preview_at").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    store(root, &id, Some(folder), OPAQUE_STILL, &crate::videos::frame_jpeg(folder, at)?)
+    store_video(folder, &crate::videos::frame_jpeg(folder, at)?)
+}
+
+pub fn store_video(folder: &Path, jpeg: &[u8]) -> Result<Still> {
+    let (root, id) = placed(folder).context("a package folder in the library")?;
+    store(root, &id, Some(folder), OPAQUE_STILL, jpeg)
 }
 
 #[derive(Clone, Debug, Serialize, Type, tauri_specta::Event)]
