@@ -28,7 +28,7 @@ The build runs in Docker, because littlefs is C and needs an Arm C compiler. The
 cargo test -p glassdeck-scanner-dsp -p glassdeck-scanner-proto
 ```
 
-`crates/glassdeck-scanner-proto/vectors/` holds the stock byte formats for the serial link, the USB commands and descriptors, and keymaps. The keyboard's Linux side and Keyglass's tools only work with these exact bytes. `crates/glassdeck-scanner-dsp/snapshots/` holds a hash of every scan's outputs and state for generated typing. After a deliberate change in behaviour, record them again and commit them with the change:
+`crates/glassdeck-scanner-proto/vectors/` holds the stock byte formats for the serial link, the USB commands, the HID report and Microsoft OS 2.0 descriptors, and keymaps. The keyboard's Linux side and Keyglass's tools only work with these exact bytes. `crates/glassdeck-scanner-dsp/snapshots/` holds a hash of every scan's outputs and state for generated typing. After a deliberate change in behaviour, record them again and commit them with the change:
 
 ```sh
 UPDATE_SNAPSHOTS=1 cargo test -p glassdeck-scanner-dsp

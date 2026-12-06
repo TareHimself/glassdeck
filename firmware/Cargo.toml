@@ -27,6 +27,8 @@ rp2040-boot2 = "0.3.0"
 rp2040-flash = "0.6.0"
 rp2040-hal = { version = "0.11.0", features = ["rt", "critical-section-impl", "rom-func-cache"] }
 usb-device = "0.3.2"
+usbd-hid = "0.10.2"
+usbd-serial = "0.2.2"
 
 # rp2040-hal 0.11.0 with one fix in UsbBus::poll (see vendor/README.md).
 [patch.crates-io]

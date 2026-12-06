@@ -25,13 +25,13 @@ use timing::{LoopTiming, Outbox, PassClock, Stage};
 use glassdeck_scanner_dsp::commands::{self, AfterAnswer, Storage, StoredRefinement};
 use glassdeck_scanner_dsp::layout::SENSORS;
 use glassdeck_scanner_dsp::refine::MODEL_LEN;
-use glassdeck_scanner_dsp::scanner::{HidScheduler, HidSink, Runtime};
+use glassdeck_scanner_dsp::scanner::{HidReport, HidScheduler, Runtime};
 use glassdeck_scanner_proto::keymap::MAX_BLOB;
 use glassdeck_scanner_proto::usb::{
     FIRMWARE_MAX_REQUEST, FIRMWARE_PACKET, REFINEMENT_HEADER_LEN, REFINEMENT_RECORD_LEN, Received,
     Receiver, Reply, Transmitter,
 };
-use glassdeck_scanner_proto::usb_descriptors::REPORT_ID_CONSUMER;
+use glassdeck_scanner_proto::usb_descriptors;
 use rp2040_hal::fugit::{ExtU32, RateExtU32};
 use rp2040_hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
 use rp2040_hal::usb::UsbBus;
@@ -64,35 +64,6 @@ const COMPUTER_RESET_HOLD_MS: u32 = 200;
 
 type CommandReceiver = Receiver<FIRMWARE_PACKET, FIRMWARE_MAX_REQUEST>;
 type CommandTransmitter = Transmitter<FIRMWARE_PACKET, FIRMWARE_MAX_REQUEST>;
-
-/// The keyboard endpoints as the HID scheduler sees them (Keyglass `rp2040_send_*`).
-struct Endpoints<'s, 'a>(&'s mut usb::Scanner<'a>);
-
-impl HidSink for Endpoints<'_, '_> {
-    fn keyboard(&mut self, modifiers: u8, keycodes: &[u8; 6], nkro_bitmap: &[u8; 32]) -> bool {
-        if self.0.keyboard_protocol() == usb::PROTOCOL_BOOT {
-            let mut report = [0u8; 8];
-            report[0] = modifiers;
-            report[2..].copy_from_slice(keycodes);
-            return self.0.send_keyboard(0, &report);
-        }
-        let mut report = [0u8; 33];
-        report[1..].copy_from_slice(nkro_bitmap);
-        self.0.send_keyboard(
-            glassdeck_scanner_proto::usb_descriptors::REPORT_ID_KEYBOARD,
-            &report,
-        )
-    }
-
-    fn consumer(&mut self, usage: u16) -> bool {
-        self.0
-            .send_keyboard(REPORT_ID_CONSUMER, &usage.to_le_bytes())
-    }
-
-    fn functions(&mut self, mask: u32) -> bool {
-        self.0.send_functions(&mask.to_le_bytes())
-    }
-}
 
 /// What the command interface asked for, done once its answer is out.
 #[derive(Default)]
@@ -135,10 +106,12 @@ impl Commands {
             .step(now_ms, VENDOR_PACKETS_PER_PASS, scanner);
         let mut packet = [0u8; FIRMWARE_PACKET];
         for _ in 0..VENDOR_PACKETS_PER_PASS {
-            if self.transmitter.is_busy() || !scanner.commands_available() {
+            if self.transmitter.is_busy() {
                 break;
             }
-            let n = scanner.read_commands(&mut packet);
+            let Some(n) = scanner.read_command(&mut packet) else {
+                break;
+            };
             if n > 0 {
                 self.feed(&packet[..n], rt, store, pending);
                 self.last_rx_ms = now_ms;
@@ -298,8 +271,13 @@ fn main() -> ! {
     let bus: &'static UsbBusAllocator<UsbBus> = cortex_m::singleton!(: UsbBusAllocator<UsbBus> =
         UsbBusAllocator::new(UsbBus::new(pac.USBCTRL_REGS, pac.USBCTRL_DPRAM, clocks.usb_clock, true, &mut pac.RESETS)))
     .expect("taken once");
-    let mut scanner = usb::Scanner::new(bus, &unique_id);
-    let mut device = usb::Scanner::device(bus);
+    let serial_number: &'static [u8; 16] =
+        cortex_m::singleton!(: [u8; 16] = usb_descriptors::serial_number(&unique_id))
+            .expect("taken once");
+    let mut scanner = usb::Scanner::new(
+        bus,
+        core::str::from_utf8(serial_number).expect("the serial number is hex digits"),
+    );
     let mut link = link::Link::new(&mut pac.RESETS);
 
     let raw: &'static mut Readings =
@@ -314,6 +292,7 @@ fn main() -> ! {
     rt.baseline_adc = rest.mean;
 
     let mut hid = HidScheduler::default();
+    let mut last_report = HidReport::default();
     let mut pending = Pending::default();
     let mut bridge_ack_expires_us = 0u64;
     let mut reported = Reported::of(rt);
@@ -334,15 +313,13 @@ fn main() -> ! {
     loop {
         let mut clock = PassClock::start(board::now_us());
         watchdog.feed();
-        device.poll(&mut [&mut scanner]);
-        scanner.track_state(device.state());
-        if let Some(leds) = scanner.take_leds() {
-            rt.host_state_status = leds;
-        }
-        if scanner.take_config_changed() {
-            // A new configuration knows nothing of earlier reports or a half-received command.
+        if scanner.poll() {
+            // A new session knows nothing of earlier reports or a half-received command.
             hid = HidScheduler::default();
             commands.reset();
+        }
+        if let Some(leds) = scanner.take_leds() {
+            rt.host_state_status = leds;
         }
 
         commands.service(board::now_ms(), &mut scanner, rt, &mut store, &mut pending);
@@ -386,11 +363,14 @@ fn main() -> ! {
             begin_sweep(&mut sweeper, early.readings, &mut last_full_ms);
         }
         clock.end(Stage::Frame, board::now_us());
-        let keyboard_ready = scanner.keyboard_ready();
+        let sending = scanner.sending();
         rt.set_time(scan_us);
-        rt.set_hid_ready(keyboard_ready);
+        // A macro moves on once its last step's report is with the endpoint, so none is skipped.
+        rt.set_hid_ready(sending && hid.caught_up(&last_report));
         let report = rt.process_scan(raw);
-        scanner.last_report = report;
+        if report != last_report {
+            scanner.wake_host();
+        }
         clock.end(Stage::Scan, board::now_us());
         let now_ms = board::now_ms();
         if rt.finish_scan(now_ms) {
@@ -401,13 +381,8 @@ fn main() -> ! {
             rt.platform_dirty = false;
         }
         clock.end(Stage::Finish, board::now_us());
-        let functions_ready = scanner.functions_ready();
-        hid.step(
-            &report,
-            keyboard_ready,
-            functions_ready,
-            &mut Endpoints(&mut scanner),
-        );
+        hid.step(&report, sending, sending, &mut scanner);
+        last_report = report;
         clock.end(Stage::Hid, board::now_us());
 
         let now_reported = Reported::of(rt);
