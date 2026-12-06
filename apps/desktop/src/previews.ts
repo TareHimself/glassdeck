@@ -86,14 +86,14 @@ export function nextPreviewRun(): PreviewRun {
  * the Overview's background, and an editor take it over entirely.
  */
 export type CanvasClaim = {
-  /** Draws these files: a new run, started now if this claim owns the preview, or when it next does. */
-  show: (files: SourceFile[], values: Values) => void;
+  /** Draws these files: a new run, started now if this claim owns the preview, or when it next does. `id` is the library's canvas, if they're its files. */
+  show: (files: SourceFile[], values: Values, id: string | null) => void;
   /** New option values for the run `show` started, which keeps running. Before any `show`, there's no run to change. */
   options: (values: Values) => void;
   release: () => void;
 };
 
-type Wanted = { files: SourceFile[]; values: Values };
+type Wanted = { files: SourceFile[]; values: Values; id: string | null };
 type Claim = { onChange: (change: CanvasChange) => void; run: PreviewRun | null; wanted: Wanted | null };
 const claims: Claim[] = [];
 let listening: Promise<() => void> | null = null;
@@ -109,7 +109,7 @@ function startOwner() {
     if (current && payload.run === current.run) current.onChange(payload.change);
   });
   owner.run = nextPreviewRun();
-  void commands.previewCanvas(owner.wanted.files, owner.wanted.values, owner.run);
+  void commands.previewCanvas(owner.wanted.id, owner.wanted.files, owner.wanted.values, owner.run);
 }
 
 export function claimCanvas(onChange: (change: CanvasChange) => void): CanvasClaim {
@@ -117,8 +117,8 @@ export function claimCanvas(onChange: (change: CanvasChange) => void): CanvasCla
   claims.push(claim);
   startOwner();
   return {
-    show: (files, values) => {
-      claim.wanted = { files, values };
+    show: (files, values, id) => {
+      claim.wanted = { files, values, id };
       if (claims.at(-1) === claim) startOwner();
     },
     options: (values) => {
@@ -187,7 +187,7 @@ export function useLiveCanvas(onChange?: (change: CanvasChange) => void) {
       listener.current?.(change);
     });
     claim.current = own;
-    if (wanted.current) own.show(wanted.current.files, wanted.current.values);
+    if (wanted.current) own.show(wanted.current.files, wanted.current.values, wanted.current.id);
     return () => {
       own.release();
       if (claim.current === own) claim.current = null;
@@ -196,10 +196,10 @@ export function useLiveCanvas(onChange?: (change: CanvasChange) => void) {
     };
   }, [element]);
 
-  const show = useCallback((files: SourceFile[], values: Values) => {
-    wanted.current = { files, values };
+  const show = useCallback((files: SourceFile[], values: Values, id: string | null = null) => {
+    wanted.current = { files, values, id };
     setStatus((s) => (s.state === "broken" ? STARTING : s));
-    claim.current?.show(files, values);
+    claim.current?.show(files, values, id);
   }, []);
 
   const options = useCallback((values: Values) => {
@@ -220,7 +220,7 @@ export function useLivePackageCanvas(id: string, values: Values = {}) {
   useEffect(() => {
     let alive = true;
     void canvasFiles(id).then((files) => {
-      if (alive && files.length > 0) show(files, latestValues.current);
+      if (alive && files.length > 0) show(files, latestValues.current, id);
     });
     return () => {
       alive = false;

@@ -41,7 +41,7 @@ import type {
   VideoUpdate,
   WidgetSummary,
 } from "../bindings";
-import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, RIPPLE_SHADER, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WIDGETS } from "./fixtures";
+import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, RIPPLE_SHADER, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WEATHER_OPTIONS, WIDGETS } from "./fixtures";
 import { canvasFrame, effectRing, equalizerPart, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
 
 const STALE_FRAME = staleFrame();
@@ -91,7 +91,13 @@ const state = {
   nextLspSession: 1,
   /** Copies a failed duplicate left half made, which the library can't read. */
   halfCopies: [] as string[],
+  /** Secrets by `id/path`: stored ones, and ones typed in that Apply hasn't stored */
+  secrets: { stored: new Set<string>(), waiting: new Set<string>() },
 };
+
+const secretKey = (id: string, path: string) => `${id}/${path}`;
+const secretSet = (id: string, path: string) => state.secrets.stored.has(secretKey(id, path)) || state.secrets.waiting.has(secretKey(id, path));
+const ofPackage = (id: string) => (key: string) => key.startsWith(`${id}/`);
 
 type Args = Record<string, unknown>;
 
@@ -402,8 +408,8 @@ function widgetFiles(id: string): SourceFile[] {
   const clock = id.endsWith(".clock");
   return [
     { name: "keyboard.luau", text: clock ? CLOCK_KEYBOARD : id.endsWith(".now-playing") ? NOW_PLAYING_KEYBOARD : id.endsWith(".pomodoro") ? POMODORO_KEYBOARD : "" },
-    { name: "options.luau", text: clock ? CLOCK_OPTIONS : "" },
-    { name: "host.luau", text: "" },
+    { name: "options.luau", text: clock ? CLOCK_OPTIONS : id.endsWith(".weather") ? WEATHER_OPTIONS : "" },
+    { name: "host.luau", text: id.endsWith(".weather") ? "script.on_options(function(options) end)\n" : "" },
     { name: "bridge.luau", text: "" },
   ];
 }
@@ -502,8 +508,17 @@ function canvasFiles(id: string): SourceFile[] {
   return CANVAS_FILES.map((f) => (f.name === "options.luau" ? { ...f, text: AURORA_OPTIONS } : f));
 }
 
-function optionsPanel(source: string, values: Args): OptionsPanel {
+function optionsPanel(id: string, source: string, values: Args): OptionsPanel {
   if (!source.trim()) return { state: "ready", items: [] };
+  if (source === WEATHER_OPTIONS) {
+    return {
+      state: "ready",
+      items: [
+        { item: "option", path: "city", label: "City", kind: { type: "text", default: "London", placeholder: null, max_length: null }, value: (values.city as string | undefined) ?? "London", visible: true, hint: null },
+        { item: "secret", path: "token", label: "API token", set: secretSet(id, "token"), visible: true, hint: null },
+      ],
+    };
+  }
   if (source === AURORA_OPTIONS) {
     const low = (values["colours.low"] as string | undefined) ?? "#50ffb4ff";
     const speed = (values.speed as number | undefined) ?? 1;
@@ -603,6 +618,8 @@ const handlers: Record<string, (args: Args) => unknown> = {
     }
     const murrine = localStorage.getItem("glassdeck.mock.murrine-fails");
     if (murrine) throw { kind: "library", error: { kind: "io", reason: `compiling the canvas for Murrine: ${murrine}` } };
+    for (const key of state.secrets.waiting) state.secrets.stored.add(key);
+    state.secrets.waiting.clear();
     state.theme = structuredClone(theme as Theme);
     state.status = { ...state.status, theme_problem: null };
     setApplied(appliedPackages());
@@ -694,6 +711,9 @@ const handlers: Record<string, (args: Args) => unknown> = {
   delete_package: ({ id }) => {
     state.widgets = state.widgets.filter((w) => w.id !== id);
     state.backgrounds = state.backgrounds.filter((b) => b.id !== id);
+    for (const keys of [state.secrets.stored, state.secrets.waiting]) {
+      for (const key of [...keys].filter(ofPackage(id as string))) keys.delete(key);
+    }
     return null;
   },
   reveal_package: () => null,
@@ -839,7 +859,13 @@ const handlers: Record<string, (args: Args) => unknown> = {
   save_widget: ({ id }) => widget(id as string),
   check_widget: () => ({ problems: [], checked: 2 }),
   format_luau: ({ text }) => (text as string).replace(/[ \t]+$/gm, ""),
-  widget_options: ({ source, values }) => optionsPanel(source as string, values as Args),
+  widget_options: ({ id, source, values }) => optionsPanel(id as string, source as string, values as Args),
+  choose_secret: ({ id, path, value }) => {
+    if (value === "") throw { kind: "io", reason: "a secret can't be empty" } satisfies LibraryError;
+    state.secrets.waiting.add(secretKey(id as string, path as string));
+    return null;
+  },
+  waiting_secrets: () => [...new Set([...state.secrets.waiting].map((key) => key.slice(0, key.lastIndexOf("/"))))],
   preview_widget: ({ id, files, size, run }) => {
     showWidget(id as string, files as SourceFile[], size as Dims, run as number);
     return null;

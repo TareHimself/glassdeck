@@ -4,6 +4,7 @@ import { BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, commands, events, type AppliedPac
 import { useDraft } from "./draft";
 import { activeTheme, describeError, keyboardProblem, useGlassdeckd } from "./glassdeckd";
 import { describeLibraryError } from "./library";
+import { refreshWaitingSecrets, useSecrets } from "./secrets";
 
 /** What the library has of each package, once it's been looked for. */
 const useLibraryCopies = create<{ [id: string]: LibraryCopy | undefined }>(() => ({}));
@@ -63,15 +64,19 @@ export function useNeedsApplying(ids: string[]): boolean {
   const copies = useLibraryCopies();
   const status = useGlassdeckd(({ connection }) => (connection.state === "connected" ? connection.status : null));
   const applied = status?.applied;
+  const waiting = useSecrets((s) => s.waiting);
   const used = [...new Set(ids)].filter((id) => id !== BUILT_IN_BACKGROUND && id !== BUILT_IN_EFFECT);
   const key = used.join(" ");
   useEffect(() => {
     void checkLibrary(key.split(" ").filter(Boolean));
   }, [key, changes, applied]);
+  useEffect(() => {
+    void refreshWaitingSecrets();
+  }, []);
 
   if (!status) return false;
   const connected = status.link.connection.state === "connected";
-  return used.some((id) => needsApplying(copies[id], status.applied.find((a) => a.package === id), connected));
+  return used.some((id) => waiting.includes(id) || needsApplying(copies[id], status.applied.find((a) => a.package === id), connected));
 }
 
 export type ApplyState = "converting" | "set up" | "up to date" | "applying" | "ready";
@@ -100,13 +105,23 @@ export function useApplyTheme() {
     setApplying(true);
     const result = await commands.applyTheme(theme);
     setApplying(false);
+    void refreshWaitingSecrets();
     if (result.status === "ok") {
       setProblem(null);
       return true;
     }
     const error = result.error;
     const keyboard = connection.state === "connected" ? keyboardProblem(connection.status.link.connection) : null;
-    setProblem(error.kind === "glassdeckd" ? (keyboard ?? describeError(error.error)) : describeLibraryError(error.error));
+    switch (error.kind) {
+      case "glassdeckd":
+        setProblem(keyboard ?? describeError(error.error));
+        break;
+      case "secrets":
+        setProblem(error.reason);
+        break;
+      case "library":
+        setProblem(describeLibraryError(error.error));
+    }
     return false;
   };
 

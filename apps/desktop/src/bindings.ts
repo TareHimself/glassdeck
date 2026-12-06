@@ -64,7 +64,7 @@ export const commands = {
 	/**  Compiles the canvas as saved and type-checks its scripts. */
 	checkCanvas: (id: string, options?: InvokeOptions) => typedError<CanvasCheck, LibraryError>(__TAURI_INVOKE("check_canvas", { id }, options)),
 	/**  Compiles a canvas's unsaved files and starts drawing them; frames arrive as `CanvasUpdate`s. */
-	previewCanvas: (files: SourceFile[], values: { [key in string]: Value }, run: PreviewRun, options?: InvokeOptions) => __TAURI_INVOKE<void>("preview_canvas", { files, values, run }, options),
+	previewCanvas: (id: string | null, files: SourceFile[], values: { [key in string]: Value }, run: PreviewRun, options?: InvokeOptions) => __TAURI_INVOKE<void>("preview_canvas", { id, files, values, run }, options),
 	canvasOptions: (values: { [key in string]: Value }, options?: InvokeOptions) => __TAURI_INVOKE<void>("canvas_options", { values }, options),
 	playCanvas: (playing: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("play_canvas", { playing }, options),
 	restartCanvas: (options?: InvokeOptions) => __TAURI_INVOKE<void>("restart_canvas", undefined, options),
@@ -135,7 +135,11 @@ export const commands = {
 	 *  language servers know before a save; `bridge.luau`'s problems.
 	 */
 	refreshHalfTypes: (id: string, bridge: string, options: string, host: string, _options?: InvokeOptions) => typedError<MessageProblem[], LibraryError>(__TAURI_INVOKE("refresh_half_types", { id, bridge, options, host }, _options)),
-	widgetOptions: (source: string, values: { [key in string]: Value }, options?: InvokeOptions) => __TAURI_INVOKE<OptionsPanel>("widget_options", { source, values }, options),
+	widgetOptions: (id: string, source: string, values: { [key in string]: Value }, options?: InvokeOptions) => __TAURI_INVOKE<OptionsPanel>("widget_options", { id, source, values }, options),
+	/**  Holds a secret typed into the app until Apply stores it. Previews of its package use it from now on. */
+	chooseSecret: (id: string, path: string, value: string, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("choose_secret", { id, path, value }, options)),
+	/**  The packages with a secret that Apply hasn't stored yet. */
+	waitingSecrets: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("waiting_secrets", undefined, options),
 	/**  Starts the preview of a widget with the editor's unsaved scripts; frames arrive as `PreviewUpdate`s. */
 	previewWidget: (id: string, files: SourceFile[], size: Dims, values: { [key in string]: Value }, run: PreviewRun, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("preview_widget", { id, files, size, values, run }, options)),
 	previewResize: (size: Dims, options?: InvokeOptions) => __TAURI_INVOKE<void>("preview_resize", { size }, options),
@@ -252,7 +256,9 @@ export type AppliedPackage = {
 /**  Why Apply didn't reach the keyboard. */
 export type ApplyError = 
 /**  A package couldn't be packed from the library */
-{ kind: "library"; error: LibraryError } | { kind: "glassdeckd"; error: GlassdeckdError };
+{ kind: "library"; error: LibraryError } | 
+/**  A secret typed into the app couldn't be stored */
+{ kind: "secrets"; reason: string } | { kind: "glassdeckd"; error: GlassdeckdError };
 
 export type BackgroundKind = "canvas" | "video" | "image";
 

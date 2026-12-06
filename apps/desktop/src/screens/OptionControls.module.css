@@ -31,7 +31,8 @@
 }
 
 .row > input[type="number"],
-.row > input[type="text"] {
+.row > input[type="text"],
+.row > input[type="password"] {
   min-height: 40px;
   min-width: 0;
   width: 160px;
@@ -40,6 +41,45 @@
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--ink);
+}
+
+.row > input[type="password"]:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.row > input[type="password"]::-ms-reveal {
+  display: none;
+}
+
+.secretSet {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 160px;
+  min-height: 40px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--line-strong);
+  background: var(--sunken);
+  cursor: default;
+}
+
+.replace {
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent-soft);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.replace:hover {
+  background: var(--selected);
 }
 
 .range {

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { OptionView, PanelItem, Value } from "../bindings";
+import type { OptionView, PanelItem, SecretView, Value } from "../bindings";
 import { parseColor } from "../color";
 import { ColorField } from "../components/ColorField";
 import { Select } from "../components/Select";
@@ -121,6 +121,52 @@ function Control({ option, changed, onChange }: { option: OptionView; changed: b
   }
 }
 
+/** Not set: type a value. Set: only Replace, and the value never shows. Enter or leaving the field keeps what's typed. */
+function SecretField({ secret, onChoose }: { secret: SecretView; onChoose: (value: string) => void }) {
+  const id = `option-${secret.path}`;
+  const [replacing, setReplacing] = useState(false);
+  const [typed, setTyped] = useState("");
+  const keep = () => {
+    if (typed !== "") onChoose(typed);
+    setTyped("");
+    setReplacing(false);
+  };
+  const cancel = () => {
+    setTyped("");
+    setReplacing(false);
+  };
+  return (
+    <div className={styles.row}>
+      <label htmlFor={id} className={styles.label}>
+        {secret.label}
+      </label>
+      {secret.set && !replacing ? (
+        <span className={styles.secretSet}>
+          Set
+          <button type="button" className={styles.replace} aria-label={`Replace ${secret.label}`} onClick={() => setReplacing(true)}>
+            Replace
+          </button>
+        </span>
+      ) : (
+        <input
+          id={id}
+          type="password"
+          autoComplete="off"
+          autoFocus={replacing}
+          placeholder={replacing ? undefined : "Not set"}
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") keep();
+            if (e.key === "Escape") cancel();
+          }}
+          onBlur={keep}
+        />
+      )}
+    </div>
+  );
+}
+
 /** A section whose options fold away under its heading. */
 function FoldingSection({ label, children }: { label: string; children: React.ReactNode }) {
   const [open, setOpen] = useState(true);
@@ -145,12 +191,14 @@ export function OptionControls({
   items,
   chosen,
   onChange,
+  onSecret,
   marks = false,
   foldable = false,
 }: {
   items: PanelItem[];
   chosen: Chosen;
   onChange: (path: string, value: Value) => void;
+  onSecret: (path: string, value: string) => void;
   marks?: boolean;
   foldable?: boolean;
 }) {
@@ -165,7 +213,7 @@ export function OptionControls({
           );
         }
         if (item.item === "section") {
-          const inner = <OptionControls items={item.items} chosen={chosen} onChange={onChange} marks={marks} foldable={foldable} />;
+          const inner = <OptionControls items={item.items} chosen={chosen} onChange={onChange} onSecret={onSecret} marks={marks} foldable={foldable} />;
           if (foldable) {
             return (
               <FoldingSection key={item.path} label={item.label}>
@@ -181,6 +229,14 @@ export function OptionControls({
           );
         }
         if (!item.visible) return null;
+        if (item.item === "secret") {
+          return (
+            <div key={item.path}>
+              <SecretField secret={item} onChoose={(value) => onSecret(item.path, value)} />
+              {item.hint && <div className={styles.hint}>{item.hint}</div>}
+            </div>
+          );
+        }
         return (
           <div key={item.path}>
             <Control

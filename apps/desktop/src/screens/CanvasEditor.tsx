@@ -14,6 +14,7 @@ import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "..
 import { describeLibraryError } from "../library";
 import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check } from "../sourceEditor";
 import { OptionControls, type Chosen } from "./OptionControls";
+import { chooseSecret } from "../secrets";
 import styles from "./CanvasEditor.module.css";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
@@ -105,7 +106,7 @@ export function CanvasEditor({ id }: { id: string }) {
   const messageTypes = useMessageTypes(id, files, loaded.state === "ready");
   const definitions = useMemo(() => (check.state === "checking" ? null : { check, messages: messageTypes.version }), [check, messageTypes.version]);
   const messageProblems = useMemo(() => ({ file: BRIDGE_SCRIPT, items: messageTypes.problems }), [messageTypes.problems]);
-  const panel = useOptionsPanel(files[OPTIONS_SCRIPT], chosen);
+  const panel = useOptionsPanel(id, files[OPTIONS_SCRIPT], chosen);
   const started = useRef(false);
 
   useEffect(() => {
@@ -151,7 +152,7 @@ export function CanvasEditor({ id }: { id: string }) {
         started.current = true;
         setRunStatus(RUNNING);
         runLog.startRun(editor.filesSaved);
-        live.show(listOf(files, FILES), chosen);
+        live.show(listOf(files, FILES), chosen, id);
       },
       started.current ? EDIT_SETTLE_MS : 0,
     );
@@ -277,7 +278,11 @@ export function CanvasEditor({ id }: { id: string }) {
                 <h2 className={styles.cardTitle}>Options</h2>
                 <span className={styles.note}>from options.luau</span>
               </div>
-              {panel.state === "ready" ? <OptionControls items={panel.items} chosen={chosen} onChange={choose} /> : <div className={styles.failed}>{panel.reason}</div>}
+              {panel.state === "ready" ? (
+                <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
+              ) : (
+                <div className={styles.failed}>{panel.reason}</div>
+              )}
             </section>
           )}
         </div>

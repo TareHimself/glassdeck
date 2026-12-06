@@ -4,6 +4,7 @@ import { Button } from "../components/Button";
 import { BackgroundThumb } from "../components/Thumbs";
 import styles from "./BackgroundOptionsDrawer.module.css";
 import { OptionControls, type Chosen } from "./OptionControls";
+import { chooseSecret, useSecrets } from "../secrets";
 
 const OPTIONS_SCRIPT = "options.luau";
 
@@ -45,14 +46,15 @@ export function BackgroundOptionsDrawer({
 }) {
   const [panel, setPanel] = useState<OptionsPanel | null>(null);
   const chosenKey = JSON.stringify(chosen);
+  const secretsChosen = useSecrets((s) => s.chosen);
   useEffect(() => {
     let current = true;
-    void commands.widgetOptions(source, chosen).then((p) => current && setPanel(p));
+    void commands.widgetOptions(background.id, source, chosen).then((p) => current && setPanel(p));
     return () => {
       current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, chosenKey]);
+  }, [source, chosenKey, secretsChosen]);
 
   return (
     <section className={styles.drawer} aria-label={`${background.title} options`}>
@@ -69,7 +71,14 @@ export function BackgroundOptionsDrawer({
       <div className={styles.body}>
         {panel?.state === "failed" && <div className={styles.failed}>{panel.reason}</div>}
         {panel?.state === "ready" && (
-          <OptionControls items={panel.items} chosen={chosen} marks foldable onChange={(path: string, value: Value) => onChange({ ...chosen, [path]: value })} />
+          <OptionControls
+            items={panel.items}
+            chosen={chosen}
+            marks
+            foldable
+            onChange={(path: string, value: Value) => onChange({ ...chosen, [path]: value })}
+            onSecret={(path, value) => void chooseSecret(background.id, path, value)}
+          />
         )}
       </div>
       <div className={styles.foot}>

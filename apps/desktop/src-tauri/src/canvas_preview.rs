@@ -33,6 +33,7 @@ use tauri_specta::Event as _;
 
 use crate::effect_preview::LAYOUT;
 use crate::library::SourceFile;
+use crate::secrets::ChosenSecrets;
 use crate::preview::{LogLevel, LogSource, PreviewRun};
 use crate::trial::{self, Trial};
 
@@ -129,8 +130,11 @@ pub enum CanvasChange {
 }
 
 pub enum Command {
-    Show { run: PreviewRun, files: Vec<SourceFile>, values: serde_json::Map<String, serde_json::Value> },
+    /// `package` is the library's canvas being edited or shown, whose secrets host.luau gets
+    Show { run: PreviewRun, package: Option<String>, files: Vec<SourceFile>, values: serde_json::Map<String, serde_json::Value> },
     Options(serde_json::Map<String, serde_json::Value>),
+    /// A secret of this package was typed in: its host.luau gets it
+    SecretChosen(String),
     Play(bool),
     Restart,
     Stop,
@@ -145,13 +149,13 @@ pub enum Command {
 pub struct CanvasPreview(Mutex<Sender<Command>>);
 
 impl CanvasPreview {
-    pub fn start(app: AppHandle, native: Option<PathBuf>) -> Self {
+    pub fn start(app: AppHandle, native: Option<PathBuf>, secrets: Arc<ChosenSecrets>) -> Self {
         let (tx, rx) = mpsc::channel();
         let answered = tx.clone();
         let wake: Wake = Arc::new(move || drop(answered.send(Command::Answered)));
         std::thread::Builder::new()
             .name("canvas preview".into())
-            .spawn(move || run(app, native, rx, wake))
+            .spawn(move || run(app, native, rx, wake, secrets))
             .expect("starting the canvas preview thread");
         Self(Mutex::new(tx))
     }
@@ -173,6 +177,7 @@ struct Session {
     shaders: CompiledShaders,
     services: Services,
     wake: Wake,
+    secrets: Arc<ChosenSecrets>,
 }
 
 /// How many compiled shaders a session keeps: a canvas shown again, back on the Overview or a library
@@ -238,9 +243,13 @@ struct Running {
     inputs_sent: Option<Instant>,
     /// Send every input on the next frame, not only the ones just written: a held run's new viewer has none
     resend: bool,
+    package: Option<String>,
+    /// The options last chosen, given again when a secret is
+    chosen: serde_json::Map<String, serde_json::Value>,
+    secrets: Secrets,
 }
 
-fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wake) {
+fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wake, secrets: Arc<ChosenSecrets>) {
     let current = Rc::new(Cell::new(PreviewRun(0)));
     let stamp = Rc::clone(&current);
     let out: Out = Rc::new(move |change| {
@@ -248,16 +257,16 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
             eprintln!("emitting a canvas preview update: {e}");
         }
     });
-    let mut cx = Session { out, native, slang: None, shaders: CompiledShaders::default(), services: Services::new(Media::watched(), Stores::in_memory()), wake };
+    let mut cx = Session { out, native, slang: None, shaders: CompiledShaders::default(), services: Services::new(Media::watched(), Stores::in_memory()), wake, secrets };
     let mut running: Option<Running> = None;
     let mut playing = true;
     let mut hidden = false;
     loop {
         let wait = if hidden { crate::preview::HIDDEN_WAIT } else { running.as_ref().map_or(IDLE, |r| wait_for(r, playing, Instant::now())) };
         match rx.recv_timeout(wait) {
-            Ok(Command::Show { run, files, values }) => {
+            Ok(Command::Show { run, package, files, values }) => {
                 current.set(run);
-                match show(&mut cx, &files, &values) {
+                match show(&mut cx, package, &files, &values) {
                     Ok(mut started) => {
                         if let Some(r) = running.take() {
                             started.clock = r.clock;
@@ -279,8 +288,16 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
                 }
             }
             Ok(Command::Options(values)) => {
-                if let Some(r) = &running {
+                if let Some(r) = &mut running {
                     apply_options(&cx, r, &values);
+                }
+            }
+            Ok(Command::SecretChosen(package)) => {
+                if let Some(r) = &mut running
+                    && r.package.as_deref() == Some(package.as_str())
+                {
+                    let chosen = r.chosen.clone();
+                    apply_options(&cx, r, &chosen);
                 }
             }
             Ok(Command::Play(play)) => {
@@ -453,10 +470,17 @@ fn readings(fields: &[InputField], written: &BTreeMap<String, InputValue>) -> Ve
         .collect()
 }
 
-fn apply_options(cx: &Session, r: &Running, values: &serde_json::Map<String, serde_json::Value>) {
+fn apply_options(cx: &Session, r: &mut Running, values: &serde_json::Map<String, serde_json::Value>) {
+    r.chosen = values.clone();
     let Some(host) = &r.host else { return };
+    if let Some(package) = &r.package {
+        match cx.secrets.for_host(package, host.first()) {
+            Ok(secrets) => r.secrets = secrets,
+            Err(e) => cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}")),
+        }
+    }
     let chosen = read_values("preview", host.first(), values.iter());
-    if let Err(e) = host.apply_options(&chosen, &Secrets::new(), None) {
+    if let Err(e) = host.apply_options(&chosen, &r.secrets, None) {
         cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}"));
     }
 }
@@ -618,7 +642,7 @@ fn program_change(files: &CanvasFiles) -> CanvasChange {
 }
 
 /// Compiles the editor's files and starts the canvas and its host half.
-fn show(cx: &mut Session, files: &[SourceFile], values: &serde_json::Map<String, serde_json::Value>) -> Result<Running> {
+fn show(cx: &mut Session, package: Option<String>, files: &[SourceFile], values: &serde_json::Map<String, serde_json::Value>) -> Result<Running> {
     let canvas = sources_of(files)?;
     let compiled = compiled(cx.code(&canvas.source())?, &canvas);
     let sources = (compiled.options, compiled.host);
@@ -643,7 +667,7 @@ fn show(cx: &mut Session, files: &[SourceFile], values: &serde_json::Map<String,
     });
     let fps = files.canvas.frame_rate.clamp(1, MAX_FPS);
     let now = Instant::now();
-    let running = Running {
+    let mut running = Running {
         files,
         script,
         values: BTreeMap::new(),
@@ -656,8 +680,11 @@ fn show(cx: &mut Session, files: &[SourceFile], values: &serde_json::Map<String,
         next_frame: now,
         inputs_sent: None,
         resend: false,
+        package,
+        chosen: serde_json::Map::new(),
+        secrets: Secrets::new(),
     };
-    apply_options(cx, &running, values);
+    apply_options(cx, &mut running, values);
     Ok(running)
 }
 
@@ -731,6 +758,7 @@ mod tests {
             shaders: CompiledShaders::default(),
             services: Services::new(Media::nothing(), Stores::in_memory()),
             wake: Arc::new(|| {}),
+            secrets: crate::preview::no_secrets(),
         };
         (cx, seen)
     }
@@ -747,7 +775,7 @@ mod tests {
     fn the_new_canvas_template_compiles_and_draws_a_frame() {
         let Some(native) = native_for_tests() else { return };
         let (mut cx, seen) = recording(native);
-        let mut running = show(&mut cx, &crate::backgrounds::canvas_template(), &serde_json::Map::new()).unwrap();
+        let mut running = show(&mut cx, None, &crate::backgrounds::canvas_template(), &serde_json::Map::new()).unwrap();
         step(&cx, &mut running, true).unwrap();
         let seen = seen.borrow();
         let program = seen.iter().position(|u| matches!(u, CanvasChange::Program { fragment, .. } if fragment.starts_with("#version 300 es")));
@@ -793,8 +821,8 @@ mod tests {
         let (mut cx, _) = recording(native);
         let files = ink_files();
         let values = serde_json::Map::new();
-        drop(show(&mut cx, &files, &values).unwrap());
-        drop(show(&mut cx, &files, &values).unwrap());
+        drop(show(&mut cx, None, &files, &values).unwrap());
+        drop(show(&mut cx, None, &files, &values).unwrap());
         assert_eq!(cx.shaders.0.len(), 1, "compiled once");
     }
 
@@ -804,7 +832,7 @@ mod tests {
     fn a_pressed_key_reaches_the_canvas_script() {
         let Some(native) = native_for_tests() else { return };
         let (mut cx, seen) = recording(native);
-        let mut running = show(&mut cx, &ink_files(), &serde_json::Map::new()).unwrap();
+        let mut running = show(&mut cx, None, &ink_files(), &serde_json::Map::new()).unwrap();
         step(&cx, &mut running, true).unwrap();
         let layout = glassdeck_layout::Layout::new(LAYOUT);
         let key = layout.keys.len() / 2;

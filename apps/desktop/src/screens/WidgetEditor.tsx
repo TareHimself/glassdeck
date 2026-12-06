@@ -13,6 +13,7 @@ import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "..
 import { describeLibraryError } from "../library";
 import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check } from "../sourceEditor";
 import { OptionControls, type Chosen } from "./OptionControls";
+import { chooseSecret } from "../secrets";
 import { ResourceGallery } from "./ResourceGallery";
 import styles from "./WidgetEditor.module.css";
 
@@ -85,7 +86,7 @@ export function WidgetEditor() {
   );
   const messageProblems = useMemo(() => ({ file: BRIDGE_SCRIPT, items: messageTypes.problems }), [messageTypes.problems]);
   const [chosen, setChosen] = useState<Chosen>({});
-  const panel = useOptionsPanel(files[OPTIONS_SCRIPT], chosen);
+  const panel = useOptionsPanel(id, files[OPTIONS_SCRIPT], chosen);
   const started = useRef(false);
 
   const run = useRef<PreviewRun | null>(null);
@@ -243,7 +244,11 @@ export function WidgetEditor() {
                 <h2 className={styles.cardTitle}>Options</h2>
                 <span className={styles.note}>from options.luau</span>
               </div>
-              {panel.state === "ready" ? <OptionControls items={panel.items} chosen={chosen} onChange={choose} /> : <div className={styles.failed}>{panel.reason}</div>}
+              {panel.state === "ready" ? (
+                <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
+              ) : (
+                <div className={styles.failed}>{panel.reason}</div>
+              )}
             </section>
           )}
         </aside>

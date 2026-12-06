@@ -26,6 +26,8 @@ use tauri::AppHandle;
 use tauri_specta::Event as _;
 
 use crate::library::{Dims, SourceFile};
+use crate::secrets::ChosenSecrets;
+use glassdeck_platform::secrets::MemorySecrets;
 
 const FRAME: Duration = Duration::from_millis(16);
 const IDLE: Duration = Duration::from_secs(1);
@@ -78,6 +80,8 @@ pub enum Command {
     Show { run: PreviewRun, folder: PathBuf, files: Vec<SourceFile>, size: Dims, values: serde_json::Map<String, serde_json::Value> },
     Resize(Dims),
     Options(serde_json::Map<String, serde_json::Value>),
+    /// A secret of this package was typed in: its host.luau gets it
+    SecretChosen(String),
     Stop,
     /// A `net` answer arrived for host.luau
     Answered,
@@ -88,13 +92,13 @@ pub enum Command {
 pub struct Preview(Mutex<Sender<Command>>);
 
 impl Preview {
-    pub fn start(app: AppHandle) -> Self {
+    pub fn start(app: AppHandle, secrets: Arc<ChosenSecrets>) -> Self {
         let (tx, rx) = mpsc::channel();
         let answered = tx.clone();
         let wake: Wake = Arc::new(move || drop(answered.send(Command::Answered)));
         std::thread::Builder::new()
             .name("widget preview".into())
-            .spawn(move || run(app, rx, wake))
+            .spawn(move || run(app, rx, wake, secrets))
             .expect("starting the preview thread");
         Self(Mutex::new(tx))
     }
@@ -118,6 +122,7 @@ pub(crate) struct Session {
     scratch: PathBuf,
     /// Wakes the preview thread for `net` answers; stills have none and never wait
     wake: Option<Wake>,
+    secrets: Arc<ChosenSecrets>,
 }
 
 pub(crate) struct Running {
@@ -127,9 +132,14 @@ pub(crate) struct Running {
     /// The keyboard half's error, once logged, so it's logged once
     pub(crate) reported: Option<String>,
     pub(crate) last_frame: Option<Instant>,
+    /// The package's qualified id, whose secrets host.luau gets
+    package: String,
+    /// The options last chosen, given again when a secret is
+    values: serde_json::Map<String, serde_json::Value>,
+    secrets: Secrets,
 }
 
-fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake) {
+fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake, secrets: Arc<ChosenSecrets>) {
     let current = Rc::new(Cell::new(PreviewRun(0)));
     let stamp = Rc::clone(&current);
     let out: Out = Rc::new(move |change| {
@@ -137,7 +147,7 @@ fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake) {
             eprintln!("emitting a preview update: {e}");
         }
     });
-    let cx = match Session::new(out, wake) {
+    let cx = match Session::new(out, wake, secrets) {
         Ok(cx) => cx,
         Err(e) => return eprintln!("preview: {e:#}"),
     };
@@ -171,6 +181,11 @@ fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake) {
                     apply_options(&cx, r, &values);
                 }
             }
+            Ok(Command::SecretChosen(package)) => {
+                if let Some(r) = &mut running {
+                    secret_chosen(&cx, r, &package);
+                }
+            }
             Ok(Command::Stop) => running = None,
             Ok(Command::Visible(visible)) => hidden = !visible,
             Ok(Command::Answered) | Err(RecvTimeoutError::Timeout) => {}
@@ -190,21 +205,21 @@ fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake) {
 }
 
 impl Session {
-    pub(crate) fn new(out: Out, wake: Wake) -> Result<Self> {
-        Self::with_media(out, Media::watched(), Some(wake))
+    pub(crate) fn new(out: Out, wake: Wake, secrets: Arc<ChosenSecrets>) -> Result<Self> {
+        Self::with_media(out, Media::watched(), Some(wake), secrets)
     }
 
-    /// A session that reports nothing playing, for stills: widgets draw their placeholders.
+    /// A session that reports nothing playing and has no secrets, for stills: widgets draw their placeholders.
     pub(crate) fn without_media(out: Out) -> Result<Self> {
-        Self::with_media(out, Media::nothing(), None)
+        Self::with_media(out, Media::nothing(), None, no_secrets())
     }
 
-    fn with_media(out: Out, media: Media, wake: Option<Wake>) -> Result<Self> {
+    fn with_media(out: Out, media: Media, wake: Option<Wake>, secrets: Arc<ChosenSecrets>) -> Result<Self> {
         let font = glassdeck_widget::built_in_font();
         static SESSIONS: AtomicU32 = AtomicU32::new(0);
         let session = SESSIONS.fetch_add(1, Ordering::Relaxed);
         let scratch = std::env::temp_dir().join(format!("glassdeck-preview-{}-{session}", std::process::id()));
-        Ok(Self { out, font, services: Services::new(media, Stores::in_memory()), scratch, wake })
+        Ok(Self { out, font, services: Services::new(media, Stores::in_memory()), scratch, wake, secrets })
     }
 
     fn log(&self, source: LogSource, level: LogLevel, text: String) {
@@ -297,10 +312,28 @@ fn deliver(cx: &Session, r: &mut Running) {
 }
 
 pub(crate) fn apply_options(cx: &Session, r: &mut Running, values: &serde_json::Map<String, serde_json::Value>) {
+    r.values = values.clone();
     let Some(host) = &r.host else { return };
+    match cx.secrets.for_host(&r.package, host.first()) {
+        Ok(secrets) => r.secrets = secrets,
+        Err(e) => cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}")),
+    }
     let chosen = read_values("preview", host.first(), values.iter());
-    if let Err(e) = host.apply_options(&chosen, &Secrets::new(), None) {
+    if let Err(e) = host.apply_options(&chosen, &r.secrets, None) {
         cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}"));
+    }
+}
+
+/// Secrets for a session that has none: stills, and tests.
+pub(crate) fn no_secrets() -> Arc<ChosenSecrets> {
+    Arc::new(ChosenSecrets::new(Box::new(MemorySecrets::default())))
+}
+
+/// Gives host.luau its options again, with the secret just typed in, if `package` is the one running.
+pub(crate) fn secret_chosen(cx: &Session, r: &mut Running, package: &str) {
+    if r.package == package {
+        let values = r.values.clone();
+        apply_options(cx, r, &values);
     }
 }
 
@@ -329,6 +362,7 @@ pub(crate) fn show(
     let package = Rc::new(pack_folder(&source, &scratch.join("preview.deck"))?);
     let board = package.write_board(&scratch.join("preview.board"), glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre)?;
     let id: QualifiedId = package.id().clone();
+    let qualified = id.to_string();
     let sources = Sources {
         label: "host.luau".into(),
         options: package.options_script()?,
@@ -351,7 +385,16 @@ pub(crate) fn show(
     let installed = Installed { package: Rc::new(board), modified: SystemTime::now() };
     let widget = PlacedWidget { package: id, placement: Placement { x: 0, y: 0, w: size.w, h: size.h } };
     let instance = Instance::start(0, &widget, installed, None, Some(cx.printer(LogSource::Keyboard)));
-    let mut running = Running { instance, host, live: LiveCache::default(), reported: None, last_frame: None };
+    let mut running = Running {
+        instance,
+        host,
+        live: LiveCache::default(),
+        reported: None,
+        last_frame: None,
+        package: qualified,
+        values: serde_json::Map::new(),
+        secrets: Secrets::new(),
+    };
     apply_options(cx, &mut running, values);
     Ok(running)
 }
@@ -399,7 +442,7 @@ mod tests {
     fn session() -> (Session, Rc<RefCell<Vec<PreviewChange>>>) {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&seen);
-        let cx = Session::new(Rc::new(move |update| sink.borrow_mut().push(update)), Arc::new(|| {})).unwrap();
+        let cx = Session::new(Rc::new(move |update| sink.borrow_mut().push(update)), Arc::new(|| {}), no_secrets()).unwrap();
         (cx, seen)
     }
 
