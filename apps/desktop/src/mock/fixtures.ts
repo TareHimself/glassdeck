@@ -66,7 +66,7 @@ export const STREAMS: StreamEntry[] = [
 export const CLOCK_KEYBOARD = `--[[ Draws the time ]]
 local seconds: boolean = false
 
-script.on_options(function(options: Options)
+script.on_options(function(options: Current)
     seconds = options.seconds
 end)
 

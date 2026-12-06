@@ -17,7 +17,7 @@ use glassdeck_draw::{InputValue, render_size};
 use glassdeck_gpu::program::CanvasProgram;
 use glassdeck_gpu::script::CanvasScript;
 use glassdeck_gpu::state::ScriptCrashed;
-use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
+use glassdeck_host::{HostSide, Media, PackageOptions, Services, Sources, Stores, Wake};
 use glassdeck_luau::Print;
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 use glassdeck_luau::options::{Secrets, read_values};
@@ -247,6 +247,8 @@ struct Running {
     /// The options last chosen, given again when a secret is
     chosen: serde_json::Map<String, serde_json::Value>,
     secrets: Secrets,
+    /// What `keyboard.luau` was last sent from the options, given again when it restarts
+    keyboard_options: Option<Vec<u8>>,
 }
 
 fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wake, secrets: Arc<ChosenSecrets>) {
@@ -411,6 +413,7 @@ fn step(cx: &Session, r: &mut Running, playing: bool) -> Result<()> {
             if let Some(script) = &r.script {
                 script.deliver_options(&payload)?;
             }
+            r.keyboard_options = Some(payload);
             r.next_frame = now;
         }
     }
@@ -532,24 +535,12 @@ fn compiled<'a>(code: ArmCode, sources: &CanvasSources<'a>) -> Compiled<'a> {
 pub fn render_still(slang: &Slang, files: &[SourceFile], at: f32) -> Result<Vec<u8>> {
     let compiled = compile(slang, files)?;
     let offscreen = Offscreen::new(render_size(compiled.files.canvas.scale))?;
-    let messages = compiled.files.messages.clone();
     let mut program = CanvasProgram::new(&offscreen.gl, compiled.files, None, LAYOUT)?;
-    let sources = Sources {
-        label: "host.luau".into(),
-        options: compiled.options.map(str::to_owned),
-        host: None,
-        resources: None,
-        message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN),
-        print: None,
-        messages,
-        wake: None,
-        package: None,
-    };
-    if compiled.host.is_none()
-        && let Some(host) = HostSide::start(sources, &Services::new(Media::nothing(), Stores::in_memory()))?
-    {
-        host.apply_options(&read_values("still", host.first(), serde_json::Map::new().iter()), &Secrets::new(), None)?;
-        if let Some(payload) = host.take_options() {
+    if let Some(source) = compiled.options {
+        let options = PackageOptions::new(source)?;
+        let defaults = options.first().resolve(&read_values("still", options.first(), serde_json::Map::new().iter())).values;
+        options.apply(&defaults, None)?;
+        if let Some(payload) = options.take_for_keyboard() {
             program.state.deliver_options(&payload)?;
         }
     }
@@ -683,6 +674,7 @@ fn show(cx: &mut Session, package: Option<String>, files: &[SourceFile], values:
         package,
         chosen: serde_json::Map::new(),
         secrets: Secrets::new(),
+        keyboard_options: None,
     };
     apply_options(cx, &mut running, values);
     Ok(running)
@@ -699,6 +691,9 @@ fn load_script(cx: &Session, files: &CanvasFiles) -> Result<Option<CanvasScript>
 /// Starts the canvas's script over from its first frame, at time 0.
 fn restart(cx: &Session, r: &mut Running, playing: bool) -> Result<()> {
     r.script = load_script(cx, &r.files)?;
+    if let (Some(script), Some(payload)) = (&r.script, &r.keyboard_options) {
+        script.deliver_options(payload)?;
+    }
     r.last = None;
     r.index = 0;
     r.started = false;

@@ -96,7 +96,7 @@ impl CanvasState {
         &self.values
     }
 
-    /// The options from the implicit host; a canvas without a script has nothing to give them to.
+    /// The options from the host side; a canvas without a script has nothing to give them to.
     pub fn deliver_options(&self, payload: &[u8]) -> Result<()> {
         match &self.script {
             Some(script) => script.deliver_options(payload).map_err(in_script),

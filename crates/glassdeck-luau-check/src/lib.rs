@@ -102,7 +102,7 @@ pub mod definitions {
     pub const SHARED: &str = include_str!("../../glassdeck-luau/types/shared.d.luau");
     pub const COMMON: &str = include_str!("../../glassdeck-luau/types/common.d.luau");
     pub const HOST: &str = include_str!("../../glassdeck-luau/types/host.d.luau");
-    pub const FORWARDED_OPTIONS: &str = include_str!("../../glassdeck-luau/types/forwarded-options.d.luau");
+    pub const KEYBOARD_OPTIONS: &str = include_str!("../../glassdeck-luau/types/keyboard-options.d.luau");
     pub const OPTIONS_API: &str = include_str!("../../glassdeck-luau/types/options-api.d.luau");
     /// `Frame`, which a canvas's and a shader key effect's `keyboard.luau` share
     pub const SHADER_SCRIPT: &str = include_str!("../../glassdeck-luau/types/shader-script.d.luau");
@@ -146,8 +146,8 @@ pub mod definitions {
     pub enum TypeSource {
         /// One of the API's files in glassdeck-luau's `types` folder, which the docs document
         Api(&'static str),
-        /// FORWARDED_OPTIONS for a package whose options go to the keyboard, else an `OptionsEvent` without them
-        ForwardedOptions,
+        /// KEYBOARD_OPTIONS for a package with options, else an `OptionsEvent` without them
+        KeyboardOptions,
         /// Text of its own, which the docs leave out
         Plain(&'static str),
         /// Made by the caller, for each package or from glassdeck-luau's standard library lists
@@ -179,7 +179,7 @@ pub mod definitions {
         api("color.d.luau", COLOR),
         api("shared.d.luau", SHARED),
         made("options.d.luau", Made::Options),
-        TypeFile { name: "forwarded-options.d.luau", source: TypeSource::ForwardedOptions },
+        TypeFile { name: "keyboard-options.d.luau", source: TypeSource::KeyboardOptions },
         made("keyboard-bridge.d.luau", Made::KeyboardBridge),
         api("common.d.luau", COMMON),
         api("keyboard.d.luau", KEYBOARD),
@@ -240,7 +240,7 @@ pub mod definitions {
         pub fn documented(self) -> Vec<&'static str> {
             self.files()
                 .into_iter()
-                .filter(|file| matches!(file.source, TypeSource::Api(_) | TypeSource::ForwardedOptions))
+                .filter(|file| matches!(file.source, TypeSource::Api(_) | TypeSource::KeyboardOptions))
                 .map(|file| file.name)
                 .collect()
         }

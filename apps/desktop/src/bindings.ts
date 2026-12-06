@@ -134,7 +134,7 @@ export const commands = {
 	 *  Types what the package's halves hear from each other, from these scripts as the editor has them, so its
 	 *  language servers know before a save; `bridge.luau`'s problems.
 	 */
-	refreshHalfTypes: (id: string, bridge: string, options: string, host: string, _options?: InvokeOptions) => typedError<MessageProblem[], LibraryError>(__TAURI_INVOKE("refresh_half_types", { id, bridge, options, host }, _options)),
+	refreshHalfTypes: (id: string, bridge: string, options: string, _options?: InvokeOptions) => typedError<MessageProblem[], LibraryError>(__TAURI_INVOKE("refresh_half_types", { id, bridge, options }, _options)),
 	widgetOptions: (id: string, source: string, values: { [key in string]: Value }, options?: InvokeOptions) => __TAURI_INVOKE<OptionsPanel>("widget_options", { id, source, values }, options),
 	/**  Holds a secret typed into the app until Apply stores it. Previews of its package use it from now on. */
 	chooseSecret: (id: string, path: string, value: string, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("choose_secret", { id, path, value }, options)),

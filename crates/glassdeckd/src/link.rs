@@ -524,6 +524,12 @@ impl Uplink {
         (data, states)
     }
 
+    /// Takes a widget's unsent options for its `keyboard.luau`.
+    #[cfg(test)]
+    pub fn take_unsent_widget_options(&self, instance: u16) -> Option<Vec<u8>> {
+        self.lock().widget_data.take_unsent_where(|owner| *owner == instance).pop().map(|(_, data)| data)
+    }
+
     /// Queues one message of the running stream, waiting while the queue is full.
     pub fn push_stream(&self, message: Message) -> Result<(), LinkDown> {
         let mut queues = self.lock();

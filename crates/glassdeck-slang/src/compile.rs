@@ -513,7 +513,7 @@ mod tests {
             definitions::CANVAS,
             definitions::SHADER_EFFECT,
             definitions::HOST,
-            definitions::FORWARDED_OPTIONS,
+            definitions::KEYBOARD_OPTIONS,
             definitions::OPTIONS_API,
             definitions::CURRENT,
             definitions::BRIDGE_API,

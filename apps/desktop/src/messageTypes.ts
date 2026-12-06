@@ -19,11 +19,10 @@ export function useMessageTypes(id: string, files: Record<string, string>, loade
   const [types, setTypes] = useState<{ version: number; problems: MessageProblem[] }>({ version: 0, problems: [] });
   const bridge = files[BRIDGE_SCRIPT];
   const options = files["options.luau"] ?? "";
-  const host = files["host.luau"] ?? "";
-  // Only whether these two are blank matters, so typing in them doesn't count as a change
-  const key = JSON.stringify([bridge, isBlankScript(options), isBlankScript(host)]);
-  const latest = useRef({ options, host });
-  latest.current = { options, host };
+  // Only whether it's blank matters, so typing in it doesn't count as a change
+  const key = JSON.stringify([bridge, isBlankScript(options)]);
+  const latest = useRef(options);
+  latest.current = options;
   const written = useRef<string | null>(null);
 
   useEffect(() => {
@@ -35,7 +34,7 @@ export function useMessageTypes(id: string, files: Record<string, string>, loade
     if (written.current === key) return;
     const timer = window.setTimeout(() => {
       written.current = key;
-      void commands.refreshHalfTypes(id, bridge, latest.current.options, latest.current.host).then((result) => {
+      void commands.refreshHalfTypes(id, bridge, latest.current).then((result) => {
         if (result.status === "ok") setTypes((t) => ({ version: t.version + 1, problems: result.data }));
         else console.error("updating the message types:", result.error);
       });

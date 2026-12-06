@@ -191,7 +191,7 @@ impl Instance {
         self.run = Run::Failed(Failed::new(error.to_owned(), true));
     }
 
-    /// The options from the implicit host (a blank `host.luau`), to `script.on_options`.
+    /// The options from the host side, `{ options, changed }`, to `script.on_options`.
     pub fn deliver_options(&mut self, payload: &[u8]) {
         self.with_live(|live| deliver_options(&live.vm, &live.events.options, payload).map(drop));
     }
@@ -606,7 +606,8 @@ mod tests {
     fn draws_once_then_only_when_asked() {
         let script = r##"
             local n = 3
-            script.on_options(function(options)
+            script.on_options(function(options, changed)
+                assert(changed.n, "told what changed")
                 if options.n ~= n then
                     n = options.n
                     script.redraw()
@@ -1295,7 +1296,13 @@ script.on_draw(function() error('boom') end)";
         assert_eq!(seen, 7);
     }
 
+    /// `{ options = { n = n }, changed = { n = true } }`
     fn rmpv_map_n(n: u8) -> Vec<u8> {
-        vec![0x81, 0xa1, b'n', n]
+        let mut sent = vec![0x82, 0xa7];
+        sent.extend(b"options");
+        sent.extend([0x81, 0xa1, b'n', n, 0xa7]);
+        sent.extend(b"changed");
+        sent.extend([0x81, 0xa1, b'n', 0xc3]);
+        sent
     }
 }

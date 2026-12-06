@@ -21,7 +21,7 @@ async function expectColour(page: Page, text: string, colour: string) {
 test("Luau highlights keywords, annotations, strings and method calls", async ({ page }) => {
   await page.goto("/widgets/widget.local.user.clock");
   await expectColour(page, "local", COLOURS.keyword);
-  await expectColour(page, "Options", COLOURS.type);
+  await expectColour(page, "Current", COLOURS.type);
   await expectColour(page, "boolean", COLOURS.type);
   await expectColour(page, "Ui", COLOURS.type);
   await expectColour(page, "text", COLOURS.identifier);

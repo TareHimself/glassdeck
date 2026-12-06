@@ -51,7 +51,7 @@ const DR: &str = "drawing.d.luau";
 const CO: &str = "color.d.luau";
 const SH: &str = "shared.d.luau";
 const CM: &str = "common.d.luau";
-const FO: &str = "forwarded-options.d.luau";
+const KO: &str = "keyboard-options.d.luau";
 
 /// One reference page.
 pub struct Spec {
@@ -74,7 +74,7 @@ const fn page(group: &'static Group, slug: &'static str, title: &'static str, sh
 }
 
 pub const PAGES: &[Spec] = &[
-    Spec { part_of: Some("script"), ..page(&KEYBOARD, "keyboard", "Keyboard", &[(KB, "Keyboard"), (FO, "OptionsEvent")]) },
+    Spec { part_of: Some("script"), ..page(&KEYBOARD, "keyboard", "Keyboard", &[(KB, "Keyboard"), (KO, "OptionsEvent")]) },
     Spec { part_of: Some("script"), ..page(&KEYBOARD, "keys", "Keys", &[(KS, "Keys"), (KS, "Key")]) },
     Spec { label: Some("Widget script"), ..page(&KEYBOARD, "script", "script", &[(WI, "script"), (WI, "Widget")]) },
     page(
@@ -1052,12 +1052,12 @@ declare system: {
 }
 ";
 
-    const OPTIONS_EVENT: &str = "-- forwarded
+    const OPTIONS_EVENT: &str = "-- keyboard options
 
 -- What keyboard scripts share
 declare extern type OptionsEvent with
     -- Called when an option changes
-    on_options: (callback: (options: Options) -> ()) -> ()
+    on_options: (callback: (options: Current, changed: CurrentChanged) -> ()) -> ()
 end
 ";
 
@@ -1095,7 +1095,7 @@ end
 ";
 
     static TEST_PAGES: &[Spec] = &[
-        Spec { covers: &[("forwarded-options.d.luau", "OptionsEvent")], ..page(&super::KEYBOARD, "script", "script", &[("widget.d.luau", "script"), ("widget.d.luau", "Widget")]) },
+        Spec { covers: &[("keyboard-options.d.luau", "OptionsEvent")], ..page(&super::KEYBOARD, "script", "script", &[("widget.d.luau", "script"), ("widget.d.luau", "Widget")]) },
         page(&super::KEYBOARD, "ui", "Ui", &[("drawing.d.luau", "Ui"), ("drawing.d.luau", "TextOptions"), ("drawing.d.luau", "Placement")]),
         page(&EVERYWHERE, "system", "system", &[("common.d.luau", "system"), ("common.d.luau", "Gpu")]),
     ];
@@ -1104,7 +1104,7 @@ end
         Reference {
             files: vec![
                 parse("common.d.luau", COMMON).unwrap(),
-                parse("forwarded-options.d.luau", OPTIONS_EVENT).unwrap(),
+                parse("keyboard-options.d.luau", OPTIONS_EVENT).unwrap(),
                 parse("widget.d.luau", WIDGET).unwrap(),
                 parse("drawing.d.luau", DRAWING).unwrap(),
             ],

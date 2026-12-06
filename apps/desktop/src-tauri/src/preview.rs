@@ -511,26 +511,28 @@ script.on_draw(function(ui) ui:text(text) host.bridge.drawn({ width = ui.size.x 
     }
 
     #[test]
-    fn with_a_blank_host_luau_the_options_arrive_in_script_on_options() {
+    fn both_halves_hear_the_options_in_their_own_script_on_options() {
         let root = std::env::temp_dir().join(format!("glassdeck-preview-options-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let folder = new_widget(&root);
         let keyboard = SourceFile {
             name: "keyboard.luau".into(),
             text: "local text = ''
-script.on_options(function(o) text = o.label print('label', text) end)
+script.on_options(function(o, changed) text = o.label print('keyboard', text, changed.label) end)
 script.on_draw(function(ui) ui:text(text) end)
 ".into(),
         };
+        let host = SourceFile { name: "host.luau".into(), text: "script.on_options(function(o) print('host', o.label) end)\n".into() };
         let options = SourceFile { name: "options.luau".into(), text: "option(\"label\", \"Label\", field.text(\"Sky\"))
+secret(\"token\", \"Token\")
 ".into() };
         let (cx, seen) = session();
         let values = serde_json::json!({ "label": "Hi" });
-        let mut running = show(&cx, "test", &folder, &[keyboard, options], Dims { w: 320, h: 160 }, values.as_object().unwrap()).unwrap();
+        let mut running = show(&cx, "test", &folder, &[keyboard, host, options], Dims { w: 320, h: 160 }, values.as_object().unwrap()).unwrap();
         assert!(matches!(step(&cx, &mut running), Drawn::Frame { .. }));
         let seen = seen.borrow();
         let prints: Vec<&str> = seen.iter().filter_map(|u| match u { PreviewChange::Log { level: LogLevel::Print, text, .. } => Some(text.as_str()), _ => None }).collect();
-        assert_eq!(prints, ["label	Hi"], "{seen:#?}");
+        assert_eq!(prints, ["host	Hi", "keyboard	Hi	true"], "{seen:#?}");
         fs::remove_dir_all(&root).unwrap();
     }
 

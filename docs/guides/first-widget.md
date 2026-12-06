@@ -38,7 +38,7 @@ A widget only redraws when it starts, when it's resized, and when its script cal
 
 <!-- sample content/widgets/clock/options.luau -->
 
-The app shows it in the widget's options as "Show seconds". The clock has no `host.luau`, so the value goes straight to `keyboard.luau`.
+The app shows it in the widget's options as "Show seconds", and `keyboard.luau` reads the value.
 
 <!-- sample content/widgets/clock/keyboard.luau script.on_options -->
 

@@ -979,12 +979,11 @@ async fn refresh_half_types(
     id: String,
     bridge: String,
     options: String,
-    host: String,
 ) -> Result<Vec<MessageProblem>, LibraryError> {
     let package = in_library(move |root| library::package_folder(root, &library::parse_id(&id)?)).await?;
     let (id, folder) = (package.id, package.path);
-    let [bridge, options, host] = [&bridge, &options, &host].map(|s| Some(s.as_str()).filter(|s| !glassdeck_package::is_blank_script(s)));
-    let halves = HalfTypes::of(bridge, options, host);
+    let [bridge, options] = [&bridge, &options].map(|s| Some(s.as_str()).filter(|s| !glassdeck_package::is_blank_script(s)));
+    let halves = HalfTypes::of(bridge, options);
     let problems = halves.bridge_problems().iter().map(|p| MessageProblem { line: p.line, column: p.column, message: p.message.clone() }).collect();
     known.set_halves(id, &folder, halves).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })?;
     Ok(problems)
