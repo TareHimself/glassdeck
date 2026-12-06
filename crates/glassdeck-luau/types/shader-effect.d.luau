@@ -1,5 +1,10 @@
--- A shader key effect's `keyboard.luau`. It only runs while a key is pressed, so it has no timers.
+-- A shader key effect's `keyboard.luau`.
 
--- `script` in a shader key effect's `keyboard.luau`. It sets the shader's inputs through `inputs`, like a
--- canvas's.
-declare script: ShaderScript
+-- The `script` table of a shader key effect.
+declare extern type ShaderEffect extends Keys with
+    -- Calls `callback` for each frame drawn, which is only while a press is showing.
+    on_frame: (callback: (frame: Frame) -> ()) -> ()
+end
+
+-- This script, with its callbacks and the keys.
+declare script: ShaderEffect

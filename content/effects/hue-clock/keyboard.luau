@@ -27,6 +27,6 @@ script.on_draw_press(function(ui: Ui, press: Press)
         size = key.size + vector.one * out * 2,
         radius = key.radius + out / 2,
         stroke = color.hsv(hue, 0.7, 1, fade),
-        stroke_width = 3,
+        stroke_width = 6,
     })
 end)

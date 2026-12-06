@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use fontdue::Font;
 use glassdeck_draw::gl::PressValues;
-use glassdeck_layout::{KEY_RADIUS, Layout, Variant};
+use glassdeck_layout::{KEY_RADIUS, Variant};
 use glassdeck_luau::{PackageResources, Print};
 use glassdeck_package::{Board, EffectArea};
 use glassdeck_widget::{Area, Color, Drawn, EffectScript, Paint, PressView, Shape, load_font};
@@ -198,13 +198,6 @@ pub const AROUND_KEY: f32 = 2.0;
 /// The effect layer's size as a share of the panel's: effects draw in its pixels
 pub const EFFECT_SCALE: f32 = 0.5;
 
-/// Every key of `layout` on a layer drawn at `scale` times the panel's size, for `script.keys`, and
-/// the radius of their corners.
-pub fn board_keys(layout: Variant, scale: f32) -> (Vec<Area>, f32) {
-    let keys = Layout::new(layout).keys.iter().map(|key| Area { x: key.x * scale, y: key.y * scale, w: key.width * scale, h: key.height * scale }).collect();
-    (keys, KEY_RADIUS * scale)
-}
-
 /// The box a scripted effect draws `press` in, on a `screen`-sized layer drawn at `scale` times the
 /// panel's size, with where the key is in it. `None` if none of it is on the screen.
 pub fn drawing_area(area: EffectArea, press: &Press, screen: (u32, u32), scale: f32) -> Option<(Rect, Area)> {
@@ -245,15 +238,16 @@ pub fn look(press: &Press, now: Instant, screen: (u32, u32), scale: f32) -> Opti
     Some((area, shapes))
 }
 
-/// How `press` looks to a scripted effect at `now`, drawn in `at` on the layer with its key at
-/// `key_area` in it.
-pub fn press_view(press: &Press, at: Rect, key_area: Area, now: Instant) -> PressView {
+/// How `press` looks to a script effect at `now`, in panel pixels. It draws in `at` on a layer drawn at
+/// `scale` times the panel's size, with its key at `key_area` in it.
+pub fn press_view(press: &Press, at: Rect, key_area: Area, now: Instant, scale: f32) -> PressView {
     let released = match press.stage {
         Stage::Held => None,
         Stage::Released { at } => Some(now.saturating_duration_since(at).as_secs_f32()),
     };
-    let area = Area { x: at.x as f32, y: at.y as f32, w: at.w as f32, h: at.h as f32 };
-    PressView { key: press.key, key_area, area, age: now.saturating_duration_since(press.since).as_secs_f32(), released }
+    let panel = |Area { x, y, w, h }: Area| Area { x: x / scale, y: y / scale, w: w / scale, h: h / scale };
+    let area = panel(Area { x: at.x as f32, y: at.y as f32, w: at.w as f32, h: at.h as f32 });
+    PressView { key: press.key, key_area: panel(key_area), area, age: now.saturating_duration_since(press.since).as_secs_f32(), released }
 }
 
 /// `press` at `now` as a shader effect's `Press` has it: in panel pixels, `released` negative while held.
@@ -310,25 +304,37 @@ impl KeyEffect {
         }
     }
 
-    /// What the effect's script sent its host half since the last call.
-    pub fn take_messages(&self) -> Vec<glassdeck_luau::messages::Sent> {
+    /// Key `key`, from 0 in the layout's order, went down or came up, for its script. The ring has none.
+    pub fn deliver_key(&self, key: u16, down: bool) -> Result<()> {
         match self {
-            Self::BuiltIn => Vec::new(),
-            Self::Scripted { script, .. } => script.take_messages(),
+            Self::BuiltIn => Ok(()),
+            Self::Scripted { script, .. } => script.deliver_key(key, down),
         }
     }
 
-    /// A scripted effect from its `.board`, which says where it draws and how long a press lingers.
-    /// `layout` places `script.keys` on a layer drawn at `scale` times the panel's size. `print` takes
-    /// what the script prints, instead of the process's own output.
-    pub fn scripted(board: &Path, layout: Variant, scale: f32, print: Option<Print>) -> Result<Self> {
+    pub fn run_due_timers(&self, now: Instant) -> Result<()> {
+        match self {
+            Self::BuiltIn => Ok(()),
+            Self::Scripted { script, .. } => script.run_due_timers(now),
+        }
+    }
+
+    pub fn next_timer(&self) -> Option<Instant> {
+        match self {
+            Self::BuiltIn => None,
+            Self::Scripted { script, .. } => script.next_timer(),
+        }
+    }
+
+    /// A script effect from its `.board`, which says where it draws and how long a press lingers.
+    /// `layout` places `script.keys`. `print` takes what the script prints, instead of the process's own
+    /// output.
+    pub fn scripted(board: &Path, layout: Variant, print: Option<Print>) -> Result<Self> {
         let board = Rc::new(Board::open(board)?);
         let details = *board.manifest().effect().with_context(|| format!("{} isn't a key effect", board.id()))?;
         let source = board.keyboard_script()?.with_context(|| format!("{} has no keyboard.luau", board.id()))?;
-        let (keys, radius) = board_keys(layout, scale);
         let messages = board.bridge_script()?;
-        let limit = Some(glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN);
-        let script = EffectScript::start(&source, messages.as_deref(), limit, PackageResources::of(&board), &keys, radius, print)
+        let script = EffectScript::start(&source, messages.as_deref(), PackageResources::of(&board), layout, print)
             .with_context(|| format!("starting the key effect {}", board.id()))?;
         Ok(Self::Scripted { script, area: details.area, linger: Duration::from_secs_f32(details.linger), font: load_font(None)? })
     }
@@ -347,8 +353,10 @@ impl KeyEffect {
             Self::BuiltIn => Ok(look(press, now, screen, scale).map(|(at, shapes)| PressLook { at, shapes, done: false })),
             Self::Scripted { script, area, font, .. } => {
                 let Some((at, key_area)) = drawing_area(*area, press, screen, scale) else { return Ok(None) };
-                let drawn = script.draw_press(&press_view(press, at, key_area, now), (at.w, at.h), font)?;
-                Ok(Some(PressLook { at, shapes: drawn.shapes, done: drawn.done }))
+                let view = press_view(press, at, key_area, now, scale);
+                let drawn = script.draw_press(&view, (view.area.w.round() as u32, view.area.h.round() as u32), font)?;
+                let shapes = drawn.shapes.into_iter().map(|shape| shape.scaled(scale)).collect();
+                Ok(Some(PressLook { at, shapes, done: drawn.done }))
             }
         }
     }
@@ -477,9 +485,10 @@ mod tests {
         let (area, key) = drawing_area(EffectArea::Key, &press, (960, 540), 0.5).unwrap();
         assert_eq!(area, Rect { x: 0, y: 0, w: 200, h: 250 }, "two keys round it, cut at the top left");
         assert_eq!(key, Area { x: 50.0, y: 100.0, w: 50.0, h: 50.0 });
-        let view = press_view(&press, area, key, since + Duration::from_millis(500));
+        let view = press_view(&press, area, key, since + Duration::from_millis(500), 0.5);
         assert_eq!((view.key, view.age, view.released), (9, 0.5, Some(0.2)));
-        assert_eq!(view.area, Area { x: 0.0, y: 0.0, w: 200.0, h: 250.0 });
+        assert_eq!(view.area, Area { x: 0.0, y: 0.0, w: 400.0, h: 500.0 }, "in panel pixels");
+        assert_eq!(view.key_area, Area { x: 100.0, y: 200.0, w: 100.0, h: 100.0 }, "where the key is on the panel");
     }
 
     #[test]
@@ -505,7 +514,7 @@ mod tests {
         std::fs::create_dir_all(&scratch).unwrap();
         let deck = glassdeck_package::pack_folder(&folder, &scratch.join("sparkle.deck")).unwrap();
         deck.write_board(&scratch.join("sparkle.board"), |_| unreachable!("an effect has no canvas"), glassdeck_package::BoardPictures::AsTheyAre).unwrap();
-        let mut effect = KeyEffect::scripted(&scratch.join("sparkle.board"), Variant::Ansi, EFFECT_SCALE, None).unwrap();
+        let mut effect = KeyEffect::scripted(&scratch.join("sparkle.board"), Variant::Ansi, None).unwrap();
         assert_eq!(effect.lifetime(), Lifetime { at_least: Duration::ZERO, linger: Duration::from_secs_f32(0.6) }, "from its manifest");
         let since = Instant::now();
         let press = Press { key: 30, at: [100, 500, 105, 105], since, stage: Stage::Held };

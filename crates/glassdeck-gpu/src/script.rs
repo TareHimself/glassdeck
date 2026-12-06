@@ -1,6 +1,7 @@
-//! A canvas's `keyboard.luau`: it holds the canvas's state, hears the host half on `bridge`, and
-//! writes the shader's inputs through the injected `inputs`. Writes are
-//! recorded, and the renderer uploads only what changed.
+//! The `keyboard.luau` beside a shader, in a canvas or a shader key effect: it holds the state, hears
+//! every key on `script.on_key` and the host half on `bridge`, and writes the shader's inputs through the
+//! injected `inputs`. Writes are recorded, and the renderer uploads only what changed. It can't send its
+//! host half anything, so key presses stay on the keyboard.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,28 +10,23 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail, ensure};
 use glassdeck_draw::InputValue;
+use glassdeck_layout::Variant;
 use glassdeck_luau::events::{Event, deliver_options, install_events};
-use glassdeck_luau::messages::{ScriptMessages, Sent, read_messages};
+use glassdeck_luau::keyboard::{Keys, install_keyboard_globals, keyboard_script};
+use glassdeck_luau::messages::{ScriptMessages, Sending, read_messages};
 use glassdeck_luau::{LuaResultExt, Print, Vm};
 use glassdeck_messages::Half;
 use glassdeck_package::{InputField, InputKind};
-use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
-use mlua::{Lua, Table, Value, Vector};
+use mlua::{Lua, Table, Value};
 
-/// Only a canvas's script gets `script.every`: a shader key effect's only runs while a key is pressed,
-/// so its timers would stop between presses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShaderScriptOf {
-    Canvas,
-    KeyEffect,
-}
-
+/// Field order matters: the Lua values drop before the VM that owns them.
 pub struct CanvasScript {
     messages: ScriptMessages,
-    vm: Vm,
     frame: Table,
     on_frame: Event,
     on_options: Event,
+    keys: Keys,
+    vm: Vm,
     inputs: Rc<RefCell<Inputs>>,
 }
 
@@ -41,34 +37,32 @@ struct Inputs {
 }
 
 impl CanvasScript {
-    /// `messages`: the canvas's `bridge.luau`. `print`: where the script's `print` goes, instead of the
-    /// process's own output.
-    pub fn load(source: &str, messages: Option<&str>, inputs: &[InputField], print: Option<Print>, of: ShaderScriptOf) -> Result<Self> {
+    /// `messages`: the package's `bridge.luau`. `print`: where the script's `print` goes, instead of the
+    /// process's own output. `layout` places `script.keys`.
+    pub fn load(source: &str, messages: Option<&str>, inputs: &[InputField], print: Option<Print>, layout: Variant) -> Result<Self> {
         let vm = Vm::new()?;
-        install_library(vm.lua())?;
         if let Some(print) = print {
             vm.install_print(print)?;
         }
+        install_keyboard_globals(&vm)?;
         vm.seal()?;
         let lua = vm.lua();
-        let canvas = lua.create_table().lua_context("creating script")?;
+        let canvas = keyboard_script(&vm)?;
         let state = Rc::new(RefCell::new(Inputs {
             kinds: inputs.iter().map(|f| (f.name.clone(), f.kind)).collect(),
             written: BTreeSet::new(),
             changed: BTreeMap::new(),
         }));
-        let (on_frame, on_options) = (Event::new("frame"), Event::new("options"));
-        install_events(lua, &canvas, &[&on_frame, &on_options])?;
-        if of == ShaderScriptOf::Canvas {
-            canvas.raw_set("every", vm.every_function()?).lua_context("creating script.every")?;
-        }
+        let (on_frame, on_options, on_key) = (Event::new("frame"), Event::new("options"), Keys::event());
+        install_events(lua, &canvas, &[&on_frame, &on_options, &on_key])?;
+        let keys = Keys::install(lua, &canvas, layout, on_key)?;
         let globals = lua.globals();
         globals.set("script", &canvas).lua_context("injecting script")?;
         globals.set("inputs", inputs_table(lua, Rc::clone(&state))?).lua_context("injecting inputs")?;
-        let messages = ScriptMessages::install(lua, read_messages(messages)?, Half::Keyboard, Some(MAX_SCRIPT_PAYLOAD_LEN))?;
+        let messages = ScriptMessages::install(lua, read_messages(messages)?, Half::Keyboard, Sending::Nothing)?;
         vm.load::<()>(source, "keyboard.luau")?;
         let frame = lua.create_table().lua_context("creating frame")?;
-        Ok(Self { messages, vm, frame, on_frame, on_options, inputs: state })
+        Ok(Self { messages, frame, on_frame, on_options, keys, vm, inputs: state })
     }
 
     /// The options from the implicit host (a blank `host.luau`), to `script.on_options` if it registered one.
@@ -76,14 +70,18 @@ impl CanvasScript {
         deliver_options(&self.vm, &self.on_options, payload).map(drop)
     }
 
-    /// What the script sent its host half since the last call.
-    pub fn take_messages(&self) -> Vec<Sent> {
-        self.messages.take_sent()
-    }
-
     /// A message from the host half, to its `bridge.on_<message>` callback.
     pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
         self.messages.deliver(&self.vm, message, payload)
+    }
+
+    /// Key `key`, from 0 in the layout's order, went down or came up.
+    pub fn deliver_key(&self, key: u16, down: bool) -> Result<()> {
+        self.keys.deliver(&self.vm, key, down)
+    }
+
+    pub fn run_due_timers(&self, now: Instant) -> Result<()> {
+        self.vm.run_due_timers(now).context("in a script.every callback")
     }
 
     pub fn frame(&self, time: f32, delta: f32, index: u32, now: Instant) -> Result<()> {
@@ -178,24 +176,6 @@ fn number(name: &str, value: &Value) -> Result<f64> {
     }
 }
 
-/// `color`, `format`, `ease` and `drift`, installed before the VM is sealed. Vectors come from Luau's own `vector.create`.
-fn install_library(lua: &Lua) -> Result<()> {
-    let globals = lua.globals();
-    glassdeck_luau::install_shared(lua)?;
-    let drift_of = lua.create_function(|_, (t, centre, amount, speed, phase): (f32, Vector, Vector, Vector, Option<Vector>)| {
-        Ok(drift(t, centre, amount, speed, phase.unwrap_or_default()))
-    });
-    globals.set("drift", drift_of.lua_context("drift")?).lua_context("installing drift")?;
-    Ok(())
-}
-
-/// Wanders around `centre` by up to `amount`: x follows `sin(t * speed.x + phase.x)`, y `cos(t * speed.y + phase.y)`.
-fn drift(t: f32, centre: Vector, amount: Vector, speed: Vector, phase: Vector) -> Vector {
-    let x = centre.x() + amount.x() * (t * speed.x() + phase.x()).sin();
-    let y = centre.y() + amount.y() * (t * speed.y() + phase.y()).cos();
-    Vector::new(x, y, 0.0, 0.0)
-}
-
 #[cfg(test)]
 mod tests {
     use glassdeck_luau::encode;
@@ -227,7 +207,7 @@ mod tests {
 
     #[test]
     fn writes_at_load_and_per_frame_are_recorded_and_data_changes_state() {
-        let script = CanvasScript::load(CANVAS, None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
+        let script = CanvasScript::load(CANVAS, None, &fields(), None, Variant::Ansi).unwrap();
         let changes = script.take_changes();
         let InputValue::Float(night) = &changes["night"] else { panic!("{changes:?}") };
         assert!((night[0] - 1.0).abs() < 1e-6 && (night[1] - 128.0 / 255.0).abs() < 1e-6 && night[2] == 0.0);
@@ -243,25 +223,25 @@ mod tests {
 
     #[test]
     fn wrong_names_and_types_are_errors_naming_the_input() {
-        let script = CanvasScript::load("script.on_frame(function() inputs.nite = vector.create(1, 2, 3) end)", None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
+        let script = CanvasScript::load("script.on_frame(function() inputs.nite = vector.create(1, 2, 3) end)", None, &fields(), None, Variant::Ansi).unwrap();
         assert!(format!("{:#}", script.frame(0.0, 0.0, 0, Instant::now()).unwrap_err()).contains("the shader has no input nite"));
-        let script = CanvasScript::load("script.on_frame(function() inputs.night = 3 end)", None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
+        let script = CanvasScript::load("script.on_frame(function() inputs.night = 3 end)", None, &fields(), None, Variant::Ansi).unwrap();
         assert!(format!("{:#}", script.frame(0.0, 0.0, 0, Instant::now()).unwrap_err()).contains("input night takes a vector"));
-        let script = CanvasScript::load("script.on_frame(function() inputs.bands = { 1 } end)", None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
+        let script = CanvasScript::load("script.on_frame(function() inputs.bands = { 1 } end)", None, &fields(), None, Variant::Ansi).unwrap();
         assert!(format!("{:#}", script.frame(0.0, 0.0, 0, Instant::now()).unwrap_err()).contains("takes 2 numbers, not 1"));
     }
 
     #[test]
     fn an_array_input_reads_back_frozen_so_writes_into_it_error() {
-        let script = CanvasScript::load("inputs.bands = { 1, 2 } inputs.bands[1] = 5", None, &fields(), None, ShaderScriptOf::Canvas);
+        let script = CanvasScript::load("inputs.bands = { 1, 2 } inputs.bands[1] = 5", None, &fields(), None, Variant::Ansi);
         assert!(format!("{:#}", script.err().unwrap()).contains("readonly"));
-        let script = CanvasScript::load("local b = { 1, 2 } inputs.bands = b b[1] = 5 inputs.bands = inputs.bands", None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
+        let script = CanvasScript::load("local b = { 1, 2 } inputs.bands = b b[1] = 5 inputs.bands = inputs.bands", None, &fields(), None, Variant::Ansi).unwrap();
         assert_eq!(script.take_changes()["bands"], InputValue::Array(vec![1.0, 2.0]));
     }
 
     #[test]
     fn a_script_without_callbacks_does_nothing_later() {
-        let script = CanvasScript::load("inputs.night = color.hex('#000')", None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
+        let script = CanvasScript::load("inputs.night = color.hex('#000')", None, &fields(), None, Variant::Ansi).unwrap();
         script.take_changes();
         script.frame(1.0, 0.1, 1, Instant::now()).unwrap();
         script.deliver_options(&payload("return { a = 1 }")).unwrap();
@@ -269,28 +249,50 @@ mod tests {
     }
 
     #[test]
-    fn a_canvas_has_timers_and_a_key_effect_has_none() {
+    fn a_shader_script_has_timers() {
         let source = "local ticks = 0 script.every(1, function() ticks += 1 inputs.night = vector.create(ticks, 0, 0) end)";
-        let canvas = CanvasScript::load(source, None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
+        let canvas = CanvasScript::load(source, None, &fields(), None, Variant::Ansi).unwrap();
         let started = Instant::now();
         canvas.frame(0.0, 0.0, 0, started).unwrap();
         assert!(canvas.take_changes().is_empty());
         assert!(canvas.next_timer().is_some_and(|due| due > started));
         canvas.frame(2.0, 2.0, 1, started + std::time::Duration::from_secs(2)).unwrap();
         assert_eq!(canvas.take_changes()["night"], InputValue::Float(vec![1.0, 0.0, 0.0]));
-        CanvasScript::load("assert(script.every == nil, 'a key effect has timers')", None, &fields(), None, ShaderScriptOf::KeyEffect).unwrap();
+    }
+
+    #[test]
+    fn a_shader_script_hears_keys_in_panel_pixels_and_can_write_inputs_from_them() {
+        let source = "script.on_key(function(key, down) if down then inputs.night = vector.create(key.index, key.center.x, #script.keys) end end)";
+        let script = CanvasScript::load(source, None, &fields(), None, Variant::Ansi).unwrap();
+        script.deliver_key(0, false).unwrap();
+        assert!(script.take_changes().is_empty());
+        script.deliver_key(0, true).unwrap();
+        let layout = glassdeck_layout::Layout::new(Variant::Ansi);
+        let escape = layout.keys[0];
+        let expected = vec![1.0, escape.x + escape.width / 2.0, layout.keys.len() as f32];
+        assert_eq!(script.take_changes()["night"], InputValue::Float(expected));
+        assert!(format!("{:#}", script.deliver_key(500, true).unwrap_err()).contains("500"));
+    }
+
+    #[test]
+    fn a_shader_script_sends_its_host_half_nothing() {
+        let messages = "export type tapped = HostEvent<{ key: number }>";
+        let started = CanvasScript::load("", Some(messages), &fields(), None, Variant::Ansi);
+        assert!(format!("{:#}", started.err().unwrap()).contains("stay on the keyboard"));
+        let script = CanvasScript::load("assert(host == nil, 'a canvas has host')", None, &fields(), None, Variant::Ansi);
+        script.unwrap();
     }
 
     #[test]
     fn callbacks_are_registered_once_with_a_function() {
-        assert!(CanvasScript::load("script.on_frame(3)", None, &fields(), None, ShaderScriptOf::Canvas).is_err());
-        let twice = CanvasScript::load("script.on_frame(function() end) script.on_frame(function() end)", None, &fields(), None, ShaderScriptOf::Canvas);
+        assert!(CanvasScript::load("script.on_frame(3)", None, &fields(), None, Variant::Ansi).is_err());
+        let twice = CanvasScript::load("script.on_frame(function() end) script.on_frame(function() end)", None, &fields(), None, Variant::Ansi);
         assert!(format!("{:#}", twice.err().unwrap()).contains("script.on_frame was already called"));
     }
 
     #[test]
     fn colours_come_from_every_form() {
-        let script = CanvasScript::load("inputs.night = color.rgb(255, 0, 0)", None, &fields(), None, ShaderScriptOf::Canvas).unwrap();
+        let script = CanvasScript::load("inputs.night = color.rgb(255, 0, 0)", None, &fields(), None, Variant::Ansi).unwrap();
         assert_eq!(script.take_changes()["night"], InputValue::Float(vec![1.0, 0.0, 0.0]));
     }
 }

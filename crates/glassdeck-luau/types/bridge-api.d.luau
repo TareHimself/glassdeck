@@ -9,7 +9,8 @@ export type KeyboardState<T> = T
 -- A message to the keyboard that's never skipped. They arrive in order, but ones sent while the keyboard is
 -- unplugged are lost.
 export type KeyboardEvent<T> = T
--- A message from `keyboard.luau` to `host.luau`. They arrive in order.
+-- A message from a widget's `keyboard.luau` to `host.luau`. They arrive in order. Key effects and backgrounds
+-- can't send any, because the key presses they hear stay on the keyboard.
 export type HostEvent<T> = T
 -- A colour, as four numbers from 0 to 1.
 export type Color = vector

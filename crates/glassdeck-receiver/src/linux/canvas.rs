@@ -4,11 +4,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use glassdeck_layout::Variant;
 
 use super::compositor::Registrar;
-use super::renderer::{RendererProcess, Shows, rotation_arg};
+use super::renderer::{KeySink, RendererProcess, Shows, rotation_arg};
+use crate::key_effect::layout_name;
 use crate::mailbox::Mailbox;
-use crate::upstream::Upstream;
 
 const RENDERER: &str = "glassdeck-gpu";
 
@@ -18,11 +19,12 @@ impl FallbackCanvas {
     pub fn start(
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
+        layout: Variant,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
-        let args = [rotation_arg(&registrar)];
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, Shows::Background(mailbox), None, stopped).map(Self)
+        let args = [format!("--layout={}", layout_name(layout)), rotation_arg(&registrar)];
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, Shows::Background(mailbox), stopped).map(Self)
     }
 
     pub fn stop(self) {
@@ -38,13 +40,18 @@ impl CanvasBackground {
         background: &Path,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
-        upstream: Arc<Upstream>,
+        layout: Variant,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         println!("Local background {}: canvas", background.display());
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
-        let args = [format!("--canvas={}", background.display()), rotation_arg(&registrar)];
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, Shows::Background(mailbox), Some(upstream), stopped).map(Self)
+        let args = [format!("--canvas={}", background.display()), format!("--layout={}", layout_name(layout)), rotation_arg(&registrar)];
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, Shows::Background(mailbox), stopped).map(Self)
+    }
+
+    /// Where keys go for the canvas's script, while it runs.
+    pub fn key_sink(&self) -> KeySink {
+        self.0.key_sink()
     }
 
     /// What the canvas's host half sent, for its script.
@@ -75,7 +82,7 @@ impl ImageBackground {
         println!("Local background {}: image", background.display());
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
         let args = [format!("--image={}", background.display()), rotation_arg(&registrar)];
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, Shows::Background(mailbox), None, stopped).map(Self)
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, Shows::Background(mailbox), stopped).map(Self)
     }
 
     pub fn stop(self) {

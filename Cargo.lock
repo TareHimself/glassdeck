@@ -2394,6 +2394,7 @@ dependencies = [
  "anyhow",
  "fontdue",
  "glassdeck-astc",
+ "glassdeck-layout",
  "glassdeck-luau",
  "glassdeck-messages",
  "glassdeck-package",

@@ -20,7 +20,7 @@ use glassdeck_luau::events::{Event, install_events};
 use glassdeck_luau::json::json_api;
 use glassdeck_luau::waiting::Waits;
 use glassdeck_luau::options::{OptionsScript, Panel, Values, any_function, changed_table, options_table};
-use glassdeck_luau::messages::{ScriptMessages, Sent, read_messages};
+use glassdeck_luau::messages::{ScriptMessages, Sending, Sent, read_messages};
 use glassdeck_luau::{LuaResultExt, PackageResources, Print, Vm, encode, system_api};
 use glassdeck_messages::Half;
 use glassdeck_platform::audio as platform;
@@ -263,7 +263,7 @@ impl HostVm {
         }
         let (on_options, on_keyboard) = (Event::new("options"), Event::new("keyboard"));
         install_events(lua, &api, &[&on_options, &on_keyboard])?;
-        let messages = ScriptMessages::install(lua, read_messages(messages)?, Half::Host, message_limit)?;
+        let messages = ScriptMessages::install(lua, read_messages(messages)?, Half::Host, Sending::Messages { limit: message_limit })?;
         let keyboard = Rc::new(Cell::new(true));
         install_connected(lua, &keyboard)?;
         vm.seal()?;

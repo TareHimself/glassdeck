@@ -12,10 +12,9 @@ use anyhow::{Context, Result, anyhow, ensure};
 use glassdeck_draw::gl::{GlEffect, PressValues};
 use glassdeck_draw::{Clock, Values};
 use glassdeck_gpu::gpu::{BufferFormat, DisplayBuffer, Gpu, Target};
-use glassdeck_gpu::key_effects::board_keys;
 use glassdeck_gpu::murrine_effect::MurrineEffect;
 use glassdeck_gpu::widgets::rect::Rect;
-use glassdeck_layout::Variant;
+use glassdeck_layout::{Layout, Variant};
 use glassdeck_package::{Board, EffectShaderFiles, PANEL};
 use glow::HasContext;
 use murrine::counters::{G52, Sample};
@@ -104,7 +103,7 @@ struct Run {
 }
 
 fn count(gpu: &Gpu, watch: &mut Watch, layer: &Layer, drawers: &mut Drawers, presses: usize, case: &str) -> Result<()> {
-    let (keys, _) = board_keys(Variant::Ansi, 1.0);
+    let keys = Layout::new(Variant::Ansi).keys;
     let chosen: Vec<usize> = if presses == 1 { vec![keys.len() / 2] } else { (0..presses).map(|n| keys.len() * (2 * n + 1) / (2 * presses)).collect() };
     let (mut ours, mut arms) = (Run::default(), Run::default());
     for n in 0..WARM_UP + COUNTED {
@@ -113,7 +112,7 @@ fn count(gpu: &Gpu, watch: &mut Watch, layer: &Layer, drawers: &mut Drawers, pre
             .iter()
             .map(|&key| {
                 let at = keys[key];
-                PressValues { key_index: key as u32, key_center: [at.x + at.w / 2.0, at.y + at.h / 2.0], key_size: [at.w, at.h], age: FIRST_AGE + n as f32 * FRAME, released: -1.0 }
+                PressValues { key_index: key as u32, key_center: [at.x + at.width / 2.0, at.y + at.height / 2.0], key_size: [at.width, at.height], age: FIRST_AGE + n as f32 * FRAME, released: -1.0 }
             })
             .collect();
         let mut runs = [(Driver::Ours, &mut ours), (Driver::Arms, &mut arms)];

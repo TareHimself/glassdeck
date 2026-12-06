@@ -39,7 +39,7 @@ use crate::script_errors::{ScriptError, located};
 
 const FRAME: Duration = Duration::from_micros(16_667);
 /// The layout the app shows, as the Overview's keys do
-const LAYOUT: Variant = Variant::Ansi;
+pub(crate) const LAYOUT: Variant = Variant::Ansi;
 /// The key a still shows a press of, and how long it's been held
 const STILL_KEY: &str = "J";
 const STILL_AGE: Duration = Duration::from_millis(200);
@@ -241,11 +241,25 @@ impl PreviewEffect {
         }
     }
 
-    /// What the effect's script sent its host half since the last call.
-    fn take_messages(&self) -> Vec<glassdeck_luau::messages::Sent> {
+    /// Key `key` went down or came up, for the effect's script.
+    fn deliver_key(&self, key: u16, down: bool) -> Result<()> {
         match self {
-            Self::Shapes { effect, .. } => effect.take_messages(),
-            Self::Shader(shader) => shader.state.take_messages(),
+            Self::Shapes { effect, .. } => effect.deliver_key(key, down),
+            Self::Shader(shader) => shader.state.deliver_key(key, down),
+        }
+    }
+
+    fn run_due_timers(&self, now: Instant) -> Result<()> {
+        match self {
+            Self::Shapes { effect, .. } => effect.run_due_timers(now),
+            Self::Shader(shader) => shader.state.run_due_timers(now),
+        }
+    }
+
+    fn next_timer(&self) -> Option<Instant> {
+        match self {
+            Self::Shapes { effect, .. } => effect.next_timer(),
+            Self::Shader(shader) => shader.state.next_timer(),
         }
     }
 
@@ -317,11 +331,11 @@ fn open(board: Option<&Path>, canvas: &Canvas, print: Option<Print>) -> Result<P
     let package = Board::open(board)?;
     if package.manifest().effect().map(|details| details.program) != Some(EffectProgram::Shader) {
         drop(package);
-        return Ok(PreviewEffect::Shapes { effect: Box::new(KeyEffect::scripted(board, LAYOUT, EFFECT_SCALE, print)?), screen: Screen::new(layer_size()) });
+        return Ok(PreviewEffect::Shapes { effect: Box::new(KeyEffect::scripted(board, LAYOUT, print)?), screen: Screen::new(layer_size()) });
     }
     let files = EffectShaderFiles::read(&package)?;
     let program = GlEffect::new(&canvas.offscreen.gl, &files.fragment)?;
-    let state = match CanvasState::for_effect(&files, print) {
+    let state = match CanvasState::for_effect(&files, print, LAYOUT) {
         Ok(state) => state,
         Err(e) => {
             program.delete(&canvas.offscreen.gl);
@@ -423,11 +437,6 @@ fn step_host(effect: &PreviewEffect, running_host: &mut Option<HostSide>, log: &
     for sent in host.take_messages() {
         effect.deliver_message(sent.message, &sent.payload)?;
     }
-    for sent in effect.take_messages() {
-        if let Err(e) = host.deliver_message(sent.message, &sent.payload) {
-            log(format!("{e:#}"));
-        }
-    }
     Ok(())
 }
 
@@ -449,7 +458,8 @@ fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>, wake: W
     loop {
         let busy = running.as_ref().is_some_and(|r| !r.presses.is_empty());
         let host_timer = running.as_ref().and_then(|r| r.host.as_ref()).and_then(HostSide::next_timer);
-        let command = match [host_timer, busy.then_some(due)].into_iter().flatten().min() {
+        let effect_timer = running.as_ref().and_then(|r| r.effect.next_timer());
+        let command = match [host_timer, effect_timer, busy.then_some(due)].into_iter().flatten().min() {
             Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
             None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
@@ -474,13 +484,22 @@ fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>, wake: W
             }
             Ok(Command::Key { key, down: true }) => {
                 let (Some(r), Some(at)) = (running.as_mut(), key_at(&layout, key)) else { continue };
+                if let Err(e) = r.effect.deliver_key(key, true) {
+                    send(r.run, EffectPreviewChange::Failed { error: failed(&e) });
+                    stop(&mut running, canvas.as_ref());
+                    continue;
+                }
                 r.presses.down(key, at, Instant::now());
                 due = Instant::now();
             }
             Ok(Command::Key { key, down: false }) => {
-                if let Some(r) = running.as_mut() {
-                    r.presses.up(key, Instant::now());
+                let Some(r) = running.as_mut() else { continue };
+                if let Err(e) = r.effect.deliver_key(key, false) {
+                    send(r.run, EffectPreviewChange::Failed { error: failed(&e) });
+                    stop(&mut running, canvas.as_ref());
+                    continue;
                 }
+                r.presses.up(key, Instant::now());
                 continue;
             }
             Ok(Command::Stop) => {
@@ -501,7 +520,8 @@ fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>, wake: W
         }
         let (Some(r), Some(canvas)) = (running.as_mut(), canvas.as_mut()) else { continue };
         let run = r.run;
-        if let Err(e) = step_host(&r.effect, &mut r.host, &|text| send(run, EffectPreviewChange::Log { text })) {
+        let stepped = r.effect.run_due_timers(Instant::now()).and_then(|()| step_host(&r.effect, &mut r.host, &|text| send(run, EffectPreviewChange::Log { text })));
+        if let Err(e) = stepped {
             send(run, EffectPreviewChange::Failed { error: failed(&e) });
             stop(&mut running, Some(canvas));
             continue;

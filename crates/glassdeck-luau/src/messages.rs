@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use glassdeck_messages::{Half, Kind, Messages, Shape, Value as Carried, decode, encode};
 use mlua::{Function, Lua, Table, Value, Vector};
 
@@ -60,6 +60,15 @@ pub struct ScriptMessages {
     outbox: Rc<RefCell<Outbox>>,
 }
 
+/// What a half may send the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sending {
+    /// Nothing: a `keyboard.luau` that hears key presses keeps them on the keyboard.
+    Nothing,
+    /// Messages whose packed values are at most `limit` bytes, or any size without one.
+    Messages { limit: Option<usize> },
+}
+
 /// A package's messages from its `bridge.luau`, or none without one; every problem in it, each at its line.
 pub fn read_messages(source: Option<&str>) -> Result<Rc<Messages>> {
     let Some(source) = source.filter(|s| !glassdeck_package::is_blank_script(s)) else { return Ok(Rc::new(Messages::default())) };
@@ -84,8 +93,8 @@ fn global_table(lua: &Lua, name: &str) -> Result<Table> {
 
 impl ScriptMessages {
     /// Installs `bridge.on_<message>` and the other half's `bridge` for `half`. Call after the API has made its
-    /// own `script` table, and before `seal`. `limit`: the most one message's packed values may be.
-    pub fn install(lua: &Lua, messages: Rc<Messages>, half: Half, limit: Option<usize>) -> Result<Self> {
+    /// own `script` table, and before `seal`.
+    pub fn install(lua: &Lua, messages: Rc<Messages>, half: Half, sending: Sending) -> Result<Self> {
         let heard = Rc::new(RefCell::new(HashMap::new()));
         let outbox = Rc::new(RefCell::new(Outbox::default()));
         let (here, there): (Vec<_>, Vec<_>) = messages.0.iter().enumerate().partition(|(_, m)| m.kind.to() == half);
@@ -110,6 +119,17 @@ impl ScriptMessages {
             format!("{name} isn't a message this half hears (it hears: {known})")
         })?;
 
+        let limit = match sending {
+            Sending::Messages { limit } => limit,
+            Sending::Nothing if there.is_empty() => return Ok(Self { messages, heard, outbox }),
+            Sending::Nothing => {
+                let names: Vec<&str> = there.iter().map(|(_, m)| m.name.as_str()).collect();
+                bail!(
+                    "bridge.luau has messages for host.luau ({}), but this keyboard.luau can't send any: key effects and backgrounds hear key presses, which stay on the keyboard",
+                    names.join(", ")
+                );
+            }
+        };
         let (other, other_name) = match half {
             Half::Keyboard => ("host", "host.bridge"),
             Half::Host => ("keyboard", "keyboard.bridge"),
@@ -252,7 +272,7 @@ mod tests {
     fn half(half: Half) -> (Vm, ScriptMessages) {
         let vm = Vm::new().unwrap();
         let messages = Rc::new(glassdeck_messages::parse(MESSAGES).unwrap());
-        let api = ScriptMessages::install(vm.lua(), messages, half, None).unwrap();
+        let api = ScriptMessages::install(vm.lua(), messages, half, Sending::Messages { limit: None }).unwrap();
         (vm, api)
     }
 
@@ -272,6 +292,20 @@ mod tests {
         keyboard.load::<()>("host.bridge.tapped({ key = 3 })", "keyboard.luau").unwrap();
         let sent = keyboard_api.take_sent();
         assert_eq!(sent, vec![Sent { message: 2, kind: Kind::HostEvent, payload: vec![1, 6] }]);
+    }
+
+    #[test]
+    fn a_keyboard_script_that_sends_nothing_has_no_host_and_refuses_messages_for_it() {
+        let vm = Vm::new().unwrap();
+        let heard_only = Rc::new(glassdeck_messages::parse("export type palette = KeyboardState<{ speed: number }>
+").unwrap());
+        ScriptMessages::install(vm.lua(), heard_only, Half::Keyboard, Sending::Nothing).unwrap();
+        assert!(vm.lua().globals().get::<Value>("host").unwrap().is_nil());
+        vm.load::<()>("bridge.on_palette(function(p) end)", "keyboard.luau").unwrap();
+        let error = ScriptMessages::install(Vm::new().unwrap().lua(), Rc::new(glassdeck_messages::parse(MESSAGES).unwrap()), Half::Keyboard, Sending::Nothing)
+            .err()
+            .expect("refused");
+        assert!(format!("{error:#}").contains("(tapped)"), "{error:#}");
     }
 
     #[test]

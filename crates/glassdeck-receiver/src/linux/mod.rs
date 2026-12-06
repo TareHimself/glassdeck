@@ -17,6 +17,7 @@ pub use compositor::{Compositor, Registrar};
 pub use doorbell::Doorbell;
 pub use mpp::Decoder;
 pub use canvas::{CanvasBackground, FallbackCanvas, ImageBackground};
+pub use renderer::KeySink;
 pub use usb_link::start_usb_link;
 pub use scanner_uart::follow_scanner;
 pub use key_effects::KeyEffects;

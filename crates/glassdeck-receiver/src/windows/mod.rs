@@ -7,7 +7,7 @@ mod yuv;
 pub use compositor::Compositor;
 pub use doorbell::Doorbell;
 pub use decode::{Decoder, Picture, init_decoder_thread};
-pub use canvas::{CanvasBackground, FallbackCanvas, ImageBackground};
+pub use canvas::{CanvasBackground, FallbackCanvas, ImageBackground, KeySink};
 
 /// The window has no shared buffers to register; it exists so both platforms build the same director.
 #[derive(Clone)]
@@ -53,7 +53,6 @@ impl KeyEffects {
     pub fn start(
         _registrar: Registrar,
         _feed: std::sync::Arc<crate::effect_feed::EffectFeed>,
-        _upstream: std::sync::Arc<crate::upstream::Upstream>,
         _effect: &crate::key_effect::KeyEffectChoice,
         _stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> anyhow::Result<Self> {

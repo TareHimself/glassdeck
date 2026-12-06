@@ -119,53 +119,45 @@ impl ScriptTypes {
         let options = file("options.d.luau", self.options.as_str());
         let color = file("color.d.luau", definitions::COLOR);
         let shared = file("shared.d.luau", definitions::SHARED);
+        let every_keyboard = [
+            standard,
+            color,
+            shared,
+            options,
+            file("forwarded-options.d.luau", self.halves.forwarded_options),
+            file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
+            file("common.d.luau", definitions::COMMON),
+            file("keyboard.d.luau", definitions::KEYBOARD),
+        ];
+        let keys = file("keys.d.luau", definitions::KEYS);
         match (script, &self.keyboard) {
-            (Script::Keyboard, Keyboard::Widget) => vec![
-                standard,
-                color,
-                shared,
-                options,
-                file("forwarded-options.d.luau", self.halves.forwarded_options),
-                file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
-                file("common.d.luau", definitions::COMMON),
+            (Script::Keyboard, Keyboard::Widget) => [&every_keyboard[..], &[
                 file("resources.d.luau", &self.resources),
                 file("drawing.d.luau", definitions::DRAWING),
-                file("keyboard.d.luau", definitions::KEYBOARD),
-            ],
-            (Script::Keyboard, Keyboard::Effect) => vec![
-                standard,
-                color,
-                shared,
-                options,
-                file("forwarded-options.d.luau", self.halves.forwarded_options),
-                file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
-                file("common.d.luau", definitions::COMMON),
+                file("widget.d.luau", definitions::WIDGET),
+            ]]
+            .concat(),
+            (Script::Keyboard, Keyboard::Effect) => [&every_keyboard[..], &[
+                keys,
                 file("resources.d.luau", &self.resources),
                 file("drawing.d.luau", definitions::DRAWING),
-                file("effect.d.luau", definitions::EFFECT),
-            ],
-            (Script::Keyboard, Keyboard::Canvas { inputs }) => vec![
-                standard,
-                color,
-                shared,
-                options,
-                file("forwarded-options.d.luau", self.halves.forwarded_options),
-                file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
+                file("script-effect.d.luau", definitions::SCRIPT_EFFECT),
+            ]]
+            .concat(),
+            (Script::Keyboard, Keyboard::Canvas { inputs }) => [&every_keyboard[..], &[
+                keys,
                 file("shader-script.d.luau", definitions::SHADER_SCRIPT),
                 file("canvas.d.luau", definitions::CANVAS),
                 file("inputs.d.luau", inputs),
-            ],
-            (Script::Keyboard, Keyboard::ShaderEffect { inputs }) => vec![
-                standard,
-                color,
-                shared,
-                options,
-                file("forwarded-options.d.luau", self.halves.forwarded_options),
-                file("keyboard-bridge.d.luau", &self.halves.keyboard_messages),
+            ]]
+            .concat(),
+            (Script::Keyboard, Keyboard::ShaderEffect { inputs }) => [&every_keyboard[..], &[
+                keys,
                 file("shader-script.d.luau", definitions::SHADER_SCRIPT),
                 file("shader-effect.d.luau", definitions::SHADER_EFFECT),
                 file("inputs.d.luau", inputs),
-            ],
+            ]]
+            .concat(),
             (Script::Host, _) => vec![
                 standard,
                 color,
@@ -248,7 +240,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("glassdeck-untyped-effect-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let names = |folder: &Path| ScriptTypes::untyped(PackageType::Effect, folder).unwrap().definitions(Script::Keyboard).iter().map(|f| f.name.to_owned()).collect::<Vec<_>>();
-        assert!(names(&folder).contains(&"effect.d.luau".to_owned()));
+        assert!(names(&folder).contains(&"script-effect.d.luau".to_owned()));
         fs::write(folder.join(EFFECT_SOURCE), "").unwrap();
         assert!(names(&folder).contains(&"shader-effect.d.luau".to_owned()));
         fs::remove_dir_all(&folder).unwrap();
@@ -271,17 +263,46 @@ mod tests {
 
     #[test]
     #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
-    fn only_a_canvas_script_has_timers() {
+    fn each_kind_of_keyboard_script_has_its_parts_and_nothing_else() {
+        const ALL: &[&str] = &["widget", "script effect", "shader effect", "canvas"];
+        const WITH_KEYS: &[&str] = &["script effect", "shader effect", "canvas"];
+        const DRAWN: &[&str] = &["widget", "script effect"];
+        const SHADED: &[&str] = &["shader effect", "canvas"];
         let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
-        let text = "--!strict
-script.on_frame(function(frame) end)
-script.every(1, function() end)
-";
-        let problems = |types: ScriptTypes| format!("{:?}", luau.check(&types.definitions(Script::Keyboard), LuauFile { name: "keyboard.luau", text }).unwrap());
         let halves = HalfTypes::of(None, None, None);
-        assert_eq!(problems(ScriptTypes::canvas(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves.clone())), "[]");
-        let effect = problems(ScriptTypes::shader_effect(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves));
-        assert!(effect.contains("every") && !effect.contains("on_frame"), "{effect}");
+        let folder = Path::new("no-such-folder");
+        let kinds = [
+            ("widget", ScriptTypes::widget(ANY_OPTIONS.into(), halves.clone(), folder)),
+            ("script effect", ScriptTypes::effect(ANY_OPTIONS.into(), halves.clone(), folder)),
+            ("shader effect", ScriptTypes::shader_effect(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves.clone())),
+            ("canvas", ScriptTypes::canvas(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves)),
+        ];
+        let table: &[(&str, &[&str])] = &[
+            ("script.every(1, function() end)", ALL),
+            ("print(system.cpu())", ALL),
+            ("print(drift(1, vector.zero, vector.one, vector.one))", ALL),
+            ("bridge.on_nothing = nil", &[]),
+            ("print(script.keys[1].center)", WITH_KEYS),
+            ("script.on_key(function(key, down) print(key.index, down) end)", WITH_KEYS),
+            ("print(host.bridge)", &["widget"]),
+            ("print(live.resource('photo'))", &["widget"]),
+            ("script.on_draw(function(ui) end)", &["widget"]),
+            ("script.redraw()", &["widget"]),
+            ("script.on_draw_press(function(ui, press) print(press.age) end)", &["script effect"]),
+            ("print(script.resources)", DRAWN),
+            ("print(path.svg('M0 0 L1 1'))", DRAWN),
+            ("script.on_frame(function(frame) print(frame.time) end)", SHADED),
+            ("print(inputs)", SHADED),
+        ];
+        for (line, allowed) in table {
+            let text = format!("--!strict
+{line}
+");
+            for (kind, types) in &kinds {
+                let problems = luau.check(&types.definitions(Script::Keyboard), LuauFile { name: "keyboard.luau", text: &text }).unwrap();
+                assert_eq!(problems.is_empty(), allowed.contains(kind), "{kind}: {line}: {problems:?}");
+            }
+        }
     }
 
     #[test]
@@ -337,7 +358,7 @@ local walk = sprite.manual(script.resources.flame)
             "script.on_draw(function(ui) ui:sprite(flame, { time = 1.5, offset = ui.size / 2, pivot = 0.5, size = 16, radius = 2 }) end)",
             "script.on_draw(function(ui) ui:sprite(walk, { frame = 2, size = vector.create(16, 8) }) end)",
             "script.on_draw(function(ui) ui:row({}, function() ui:sprite(walk) end) end)",
-            "script.on_draw(function(ui) ui:rect({ offset = ui.size, pivot = vector.create(1, 1), size = 10, fill = '#ffffff', shadow = { offset = vector.one } }) end)",
+            "script.on_draw(function(ui) ui:rect({ offset = ui.size, pivot = vector.create(1, 1), size = 10, fill = color.hex('#ffffff'), shadow = { offset = vector.one } }) end)",
             "script.on_draw(function(ui) ui:text('hi', { offset = ui.size / 2, pivot = 0.5, font_size = 12 }) ui:text('hi', { size = ui.size, font_size = 'fill' }) end)",
             "script.on_draw(function(ui) ui:row({ size = 'fit', offset = ui.size, pivot = 1 }, function() ui:text('hi', { position = 'absolute', left = 2, top = 2 }) end) end)",
             "script.on_draw(function(ui) ui:arc(ui.size / 2, 10, 0, 90) end)",

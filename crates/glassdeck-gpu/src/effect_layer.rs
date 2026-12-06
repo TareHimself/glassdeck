@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use glassdeck_draw::Clock;
-use glassdeck_luau::messages::Sent;
 use glassdeck_package::{Board, EffectArea, EffectProgram, EffectShaderFiles};
 use glassdeck_proto::compositor::BufferLayout;
 use glassdeck_widget::Drawn;
@@ -26,17 +25,17 @@ pub const FENCE_WAIT: Duration = Duration::from_secs(1);
 /// What draws the key effect layer: shapes for the ring and scripts, or a shader.
 pub enum LayerEffect {
     Shapes { effect: KeyEffect, scale: f32 },
-    Shader { files: EffectShaderFiles, scale: f32 },
+    Shader { files: EffectShaderFiles, scale: f32, layout: glassdeck_layout::Variant },
 }
 
 impl LayerEffect {
     pub fn open(board: &Path, layout: glassdeck_layout::Variant, scale: f32) -> Result<Self> {
         let package = Board::open(board)?;
         if package.manifest().effect().map(|details| details.program) == Some(EffectProgram::Shader) {
-            return Ok(Self::Shader { files: EffectShaderFiles::read(&package)?, scale });
+            return Ok(Self::Shader { files: EffectShaderFiles::read(&package)?, scale, layout });
         }
         drop(package);
-        Ok(Self::Shapes { effect: KeyEffect::scripted(board, layout, scale, None)?, scale })
+        Ok(Self::Shapes { effect: KeyEffect::scripted(board, layout, None)?, scale })
     }
 
     /// The ring, drawn when the theme has no key effect.
@@ -56,11 +55,11 @@ impl Painter {
     pub fn open<const N: usize>(effect: LayerEffect, buffers: [(BorrowedFd, BufferLayout); N], size: (u32, u32)) -> Result<Self> {
         Ok(match effect {
             LayerEffect::Shapes { effect, scale } => Self::Shapes { effect, scale, murrine: Some(MurrineDisplay::open(buffers, Rect::of_size(size))?) },
-            LayerEffect::Shader { files, scale } => Self::Shader {
+            LayerEffect::Shader { files, scale, layout } => Self::Shader {
                 area: files.details.area,
                 linger: files.details.linger,
                 scale,
-                state: CanvasState::for_effect(&files, None)?,
+                state: CanvasState::for_effect(&files, None, layout)?,
                 started: Instant::now(),
                 clock: Clock { seconds: 0.0, delta: 0.0, index: 0 },
                 murrine: Some(MurrineEffect::open(&files, buffers, Rect::of_size(size))?),
@@ -91,11 +90,26 @@ impl Painter {
         }
     }
 
-    /// What the effect's script sent its host half since the last call.
-    pub fn take_messages(&self) -> Vec<Sent> {
+    /// Key `key`, from 0 in the layout's order, went down or came up, for the effect's script.
+    pub fn deliver_key(&self, key: u16, down: bool) -> Result<()> {
         match self {
-            Self::Shapes { effect, .. } => effect.take_messages(),
-            Self::Shader { state, .. } => state.take_messages(),
+            Self::Shapes { effect, .. } => effect.deliver_key(key, down),
+            Self::Shader { state, .. } => state.deliver_key(key, down),
+        }
+    }
+
+    /// Runs the effect script's timers that are due, between frames too.
+    pub fn run_due_timers(&self, now: Instant) -> Result<()> {
+        match self {
+            Self::Shapes { effect, .. } => effect.run_due_timers(now),
+            Self::Shader { state, .. } => state.run_due_timers(now),
+        }
+    }
+
+    pub fn next_timer(&self) -> Option<Instant> {
+        match self {
+            Self::Shapes { effect, .. } => effect.next_timer(),
+            Self::Shader { state, .. } => state.next_timer(),
         }
     }
 

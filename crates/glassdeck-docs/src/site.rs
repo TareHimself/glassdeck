@@ -36,7 +36,9 @@ const HOST: Group = Group { folder: "host" };
 const EVERYWHERE: Group = Group { folder: "everywhere" };
 
 const KB: &str = "keyboard.d.luau";
-const EF: &str = "effect.d.luau";
+const KS: &str = "keys.d.luau";
+const WI: &str = "widget.d.luau";
+const EF: &str = "script-effect.d.luau";
 const SE: &str = "shader-effect.d.luau";
 const CV: &str = "canvas.d.luau";
 const SS: &str = "shader-script.d.luau";
@@ -61,14 +63,18 @@ pub struct Spec {
     shows: &'static [(&'static str, &'static str)],
     /// The same things declared again in other files, or types the page shows inside its own
     covers: &'static [(&'static str, &'static str)],
+    /// For a type that's part of a global, the global's name, so its members read as scripts write them: `script.every`
+    part_of: Option<&'static str>,
 }
 
 const fn page(group: &'static Group, slug: &'static str, title: &'static str, shows: &'static [(&'static str, &'static str)]) -> Spec {
-    Spec { group: Some(group), slug, title, label: None, shows, covers: &[] }
+    Spec { group: Some(group), slug, title, label: None, shows, covers: &[], part_of: None }
 }
 
 pub const PAGES: &[Spec] = &[
-    Spec { covers: &[(FO, "OptionsEvent")], ..page(&KEYBOARD, "script", "script", &[(KB, "script"), (KB, "Widget")]) },
+    Spec { part_of: Some("script"), ..page(&KEYBOARD, "keyboard", "Keyboard", &[(KB, "Keyboard"), (FO, "OptionsEvent")]) },
+    Spec { part_of: Some("script"), ..page(&KEYBOARD, "keys", "Keys", &[(KS, "Keys"), (KS, "Key")]) },
+    Spec { label: Some("Widget script"), ..page(&KEYBOARD, "script", "script", &[(WI, "script"), (WI, "Widget")]) },
     page(
         &KEYBOARD,
         "ui",
@@ -96,14 +102,14 @@ pub const PAGES: &[Spec] = &[
     ),
     page(&KEYBOARD, "path", "path", &[(DR, "path"), (DR, "Path"), (DR, "PathOptions")]),
     page(&KEYBOARD, "sprite", "sprite", &[(DR, "sprite"), (DR, "Sprite"), (DR, "ManualSprite")]),
-    Spec { covers: &[(EF, "bridge"), (SS, "bridge")], ..page(&KEYBOARD, "bridge", "bridge", &[(KB, "bridge")]) },
-    Spec { covers: &[(EF, "host"), (SS, "host")], ..page(&KEYBOARD, "host", "host", &[(KB, "host")]) },
-    page(&KEYBOARD, "live", "live", &[(KB, "live")]),
-    page(&EFFECTS, "script", "script", &[(EF, "script"), (EF, "Effect"), (EF, "Press"), (EF, "Key"), (EF, "Area")]),
-    Spec {
-        covers: &[(SE, "script"), (SS, "ShaderScript")],
-        ..page(&SHADERS, "script", "script", &[(CV, "script"), (CV, "Canvas"), (SS, "Frame"), (SS, "drift")])
-    },
+    page(&KEYBOARD, "bridge", "bridge", &[(KB, "bridge")]),
+    page(&KEYBOARD, "drift", "drift", &[(KB, "drift")]),
+    page(&KEYBOARD, "host", "host", &[(WI, "host")]),
+    page(&KEYBOARD, "live", "live", &[(WI, "live")]),
+    page(&EFFECTS, "script", "script", &[(EF, "script"), (EF, "ScriptEffect"), (EF, "Press"), (EF, "Area")]),
+    Spec { label: Some("Canvas script"), ..page(&SHADERS, "canvas", "script", &[(CV, "script"), (CV, "Canvas")]) },
+    Spec { label: Some("Shader effect script"), ..page(&SHADERS, "effect", "script", &[(SE, "script"), (SE, "ShaderEffect")]) },
+    page(&SHADERS, "frame", "Frame", &[(SS, "Frame")]),
     Spec { shows: &[(HO, "script"), (HO, "any")], ..page(&HOST, "script", "script", &[]) },
     page(&HOST, "net", "net", &[(HO, "net"), (HO, "Request"), (HO, "Response"), (HO, "Socket")]),
     page(&HOST, "store", "store", &[(HO, "store")]),
@@ -141,13 +147,14 @@ pub const PAGES: &[Spec] = &[
             (OA, "ChoiceField"),
         ],
         covers: &[],
+        part_of: None,
     },
 ];
 
 /// The name on a page's chips for each script that gets it.
 fn chip(script: Script) -> &'static str {
     match script {
-        Script::Widget => "keyboard.luau",
+        Script::Widget => "widget",
         Script::Effect => "effect",
         Script::ShaderEffect => "shader effect",
         Script::Canvas => "canvas",
@@ -212,6 +219,8 @@ struct Plan<'a> {
     intro: Vec<&'a str>,
     /// For a page that's one value, shown under the intro
     signature: Option<String>,
+    /// The types the page's own type extends
+    extends: Vec<String>,
     sections: Vec<Section<'a>>,
     targets: Vec<Target<'a>>,
 }
@@ -301,7 +310,7 @@ fn plan<'a>(spec: &'static Spec, reference: &'a Reference) -> Result<Plan<'a>> {
     let mut scripts: Vec<Script> = shown.iter().chain(same_globals).flat_map(|declaration| declaration.file.scripts()).collect();
     scripts.sort();
     scripts.dedup();
-    let mut plan = Plan { spec, scripts, intro: Vec::new(), signature: None, sections: Vec::new(), targets: Vec::new() };
+    let mut plan = Plan { spec, scripts, intro: Vec::new(), signature: None, extends: Vec::new(), sections: Vec::new(), targets: Vec::new() };
     let mut headings = Anchors::default();
     let first = shown.first().context("a page that shows nothing")?;
     let alias = match (&first.root.name, &first.root.kind) {
@@ -323,9 +332,10 @@ fn plan<'a>(spec: &'static Spec, reference: &'a Reference) -> Result<Plan<'a>> {
                 add_members(&mut plan, &mut headings, owner, &parent, Reach::Inherited);
             }
         }
-        (None, Kind::Table { .. }) => {
+        (None, Kind::Table { extends }) => {
             plan.intro.extend(first.root.doc.as_deref());
-            add_members(&mut plan, &mut headings, root_name(first.root), first, Reach::Shown);
+            plan.extends.clone_from(extends);
+            add_members(&mut plan, &mut headings, spec.part_of.unwrap_or(root_name(first.root)), first, Reach::Shown);
         }
         (None, Kind::Value(_)) if matches!(first.root.name, Name::Global(_)) => {
             plan.intro.extend(first.root.doc.as_deref());
@@ -617,6 +627,9 @@ fn reference_page(plan: &Plan, order: usize, links: &Links, path: &str) -> Resul
     if let Some(signature) = &plan.signature {
         writeln!(out, "{}\n", signature_block(signature, links, path, plan)?)?;
     }
+    if !plan.extends.is_empty() {
+        writeln!(out, "{}\n", takes_fields_too(spec.title, &plan.extends, links, path, plan)?)?;
+    }
     for section in &plan.sections {
         writeln!(out, "## {}\n", section.heading)?;
         if let Some(doc) = section.doc {
@@ -641,18 +654,22 @@ fn reference_page(plan: &Plan, order: usize, links: &Links, path: &str) -> Resul
             out.push_str("</div>\n\n");
         }
         if !section.extends.is_empty() {
-            let parents: Vec<String> = section
-                .extends
-                .iter()
-                .map(|parent| {
-                    let link = links.type_link(parent, plan)?.with_context(|| format!("{parent}, which {} extends, isn't on a page", section.heading))?;
-                    Ok(format!("[`{parent}`]({})", href(path, &link.page, link.anchor.as_deref())))
-                })
-                .collect::<Result<_>>()?;
-            writeln!(out, "It takes {}'s fields too.\n", and_list(&parents))?;
+            writeln!(out, "{}\n", takes_fields_too(&section.heading, &section.extends, links, path, plan)?)?;
         }
     }
     Ok(out)
+}
+
+/// "It takes `Keyboard`'s fields too.", with each parent linked
+fn takes_fields_too(heading: &str, extends: &[String], links: &Links, path: &str, plan: &Plan) -> Result<String> {
+    let parents: Vec<String> = extends
+        .iter()
+        .map(|parent| {
+            let link = links.type_link(parent, plan)?.with_context(|| format!("{parent}, which {heading} extends, isn't on a page"))?;
+            Ok(format!("[`{parent}`]({})", href(path, &link.page, link.anchor.as_deref())))
+        })
+        .collect::<Result<_>>()?;
+    Ok(format!("It takes {}'s fields too.", and_list(&parents)))
 }
 
 /// A signature as Luau, with `link` options that apps/docs's type-links plugin turns into links: `line:start-end href` for each type name.
@@ -1041,7 +1058,7 @@ declare extern type OptionsEvent with
 end
 ";
 
-    const KEYBOARD: &str = "-- keyboard
+    const WIDGET: &str = "-- widget
 
 -- The widget's table
 declare extern type Widget extends OptionsEvent with
@@ -1075,7 +1092,7 @@ end
 ";
 
     static TEST_PAGES: &[Spec] = &[
-        Spec { covers: &[("forwarded-options.d.luau", "OptionsEvent")], ..page(&super::KEYBOARD, "script", "script", &[("keyboard.d.luau", "script"), ("keyboard.d.luau", "Widget")]) },
+        Spec { covers: &[("forwarded-options.d.luau", "OptionsEvent")], ..page(&super::KEYBOARD, "script", "script", &[("widget.d.luau", "script"), ("widget.d.luau", "Widget")]) },
         page(&super::KEYBOARD, "ui", "Ui", &[("drawing.d.luau", "Ui"), ("drawing.d.luau", "TextOptions"), ("drawing.d.luau", "Placement")]),
         page(&EVERYWHERE, "system", "system", &[("common.d.luau", "system"), ("common.d.luau", "Gpu")]),
     ];
@@ -1085,7 +1102,7 @@ end
             files: vec![
                 parse("common.d.luau", COMMON).unwrap(),
                 parse("forwarded-options.d.luau", OPTIONS_EVENT).unwrap(),
-                parse("keyboard.d.luau", KEYBOARD).unwrap(),
+                parse("widget.d.luau", WIDGET).unwrap(),
                 parse("drawing.d.luau", DRAWING).unwrap(),
             ],
         }
@@ -1123,7 +1140,7 @@ end
     fn a_global_table_is_a_page_of_its_fields() {
         let pages = built(&[]).unwrap();
         let system = page_text(&pages, "reference/everywhere/system.md");
-        assert!(system.starts_with("---\ntitle: \"system\"\ncode: true\nscripts: [\"keyboard.luau\",\"effect\",\"host.luau\"]\nsidebar:\n  order: 2\ntableOfContents:\n  maxHeadingLevel: 2\n---\n\nThe machine this runs on\n\n"), "{system}");
+        assert!(system.starts_with("---\ntitle: \"system\"\ncode: true\nscripts: [\"widget\",\"effect\",\"shader effect\",\"canvas\",\"host.luau\"]\nsidebar:\n  order: 2\ntableOfContents:\n  maxHeadingLevel: 2\n---\n\nThe machine this runs on\n\n"), "{system}");
         assert!(system.contains("## system.uptime()\n\nseconds since it started\n\n```luau\nsystem.uptime(): number\n```\n"), "{system}");
     }
 
@@ -1210,7 +1227,7 @@ end
     #[test]
     fn a_covered_parent_type_adds_no_scripts_to_a_page() {
         let pages = built(&[]).unwrap();
-        assert!(page_text(&pages, "reference/keyboard/script.md").contains("\nscripts: [\"keyboard.luau\"]\n"));
+        assert!(page_text(&pages, "reference/keyboard/script.md").contains("\nscripts: [\"widget\"]\n"));
     }
 
     #[test]

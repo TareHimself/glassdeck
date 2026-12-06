@@ -1,6 +1,6 @@
--- The options callback every `keyboard.luau` has.
+-- The options callback, for a `keyboard.luau` whose package has an `options.luau` and a blank `host.luau`.
 
--- What every `keyboard.luau`'s `script` has.
+-- The part of `script` with the options. It's empty when `host.luau` takes the options.
 declare extern type OptionsEvent with
     -- Calls `callback` when the package starts and whenever someone changes an option. It's only called when
     -- `host.luau` is empty. Otherwise the options go to `host.luau`.

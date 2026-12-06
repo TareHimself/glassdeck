@@ -13,7 +13,6 @@ use glassdeck_proto::{BUILT_IN_EFFECT, Kind};
 
 use crate::effect_feed::EffectFeed;
 use crate::platform::{KeyEffects, Registrar};
-use crate::upstream::Upstream;
 
 /// The file in the state folder that remembers the chosen effect
 const SAVED_FILE: &str = "effect";
@@ -79,14 +78,16 @@ impl KeyEffectChoice {
     pub fn renderer_args(&self) -> Vec<String> {
         match self {
             Self::BuiltIn => vec!["--built-in-effect".into()],
-            Self::Scripted { board, layout } => {
-                let layout = match layout {
-                    Variant::Ansi => "ansi",
-                    Variant::Iso => "iso",
-                };
-                vec!["--effect".into(), board.display().to_string(), "--layout".into(), layout.into()]
-            }
+            Self::Scripted { board, layout } => vec!["--effect".into(), board.display().to_string(), "--layout".into(), layout_name(*layout).into()],
         }
+    }
+}
+
+/// How glassdeck-gpu's `--layout` names `layout`.
+pub fn layout_name(layout: Variant) -> &'static str {
+    match layout {
+        Variant::Ansi => "ansi",
+        Variant::Iso => "iso",
     }
 }
 
@@ -95,7 +96,6 @@ pub struct KeyEffectSlot {
     slot: Mutex<Slot>,
     registrar: Registrar,
     feed: Arc<EffectFeed>,
-    upstream: Arc<Upstream>,
     packages: PathBuf,
     state: PathBuf,
     layout: Variant,
@@ -126,8 +126,8 @@ impl Slot {
 
 impl KeyEffectSlot {
     /// Starts the effect the keyboard last chose: none if the host never chose one.
-    pub fn start_saved(registrar: Registrar, feed: Arc<EffectFeed>, upstream: Arc<Upstream>, packages: &Path, state: &Path, layout: Variant) -> Self {
-        let slot = Self { slot: Mutex::default(), registrar, feed, upstream, packages: packages.to_owned(), state: state.to_owned(), layout };
+    pub fn start_saved(registrar: Registrar, feed: Arc<EffectFeed>, packages: &Path, state: &Path, layout: Variant) -> Self {
+        let slot = Self { slot: Mutex::default(), registrar, feed, packages: packages.to_owned(), state: state.to_owned(), layout };
         if let Err(e) = read_saved(state).and_then(|saved| slot.run(&saved)) {
             eprintln!("error: starting the remembered key effect: {e:#}");
         }
@@ -160,7 +160,7 @@ impl KeyEffectSlot {
     /// Starts the renderer for `choice`, and hands it what the effect's host half has sent.
     fn start(&self, choice: &KeyEffectChoice, slot: &Slot) -> Result<KeyEffects> {
         let stopped = |e: anyhow::Error| eprintln!("error: the key effects stopped: {e:#}");
-        let effects = KeyEffects::start(self.registrar.clone(), Arc::clone(&self.feed), Arc::clone(&self.upstream), choice, stopped)?;
+        let effects = KeyEffects::start(self.registrar.clone(), Arc::clone(&self.feed), choice, stopped)?;
         if let Some(payload) = &slot.data
             && let Err(e) = effects.deliver(payload)
         {

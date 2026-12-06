@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail, ensure};
 use glassdeck_gpu::state::ScriptCrashed;
+use glassdeck_layout::Variant;
 use glassdeck_package::Board;
 use glassdeck_proto::Kind;
 
@@ -21,7 +22,7 @@ use crate::local::LocalBackground;
 use crate::mailbox::{FeedId, Mailboxes};
 use crate::platform::{FallbackCanvas, Registrar};
 use crate::screen::{BackgroundName, Effect, Event, Screen, Selection, step};
-use crate::upstream::Upstream;
+use crate::local::BackgroundKeys;
 
 /// The keyboard's own record of the chosen background, in its state folder
 const RECENT_FILE: &str = "background";
@@ -90,7 +91,8 @@ pub struct Director {
     blocked: Arc<BlockedPackages>,
     registrar: Registrar,
     mailboxes: Arc<Mailboxes>,
-    upstream: Arc<Upstream>,
+    layout: Variant,
+    background_keys: Arc<BackgroundKeys>,
     stopped: Sender<Stopped>,
 }
 
@@ -102,7 +104,8 @@ impl Director {
         blocked: Arc<BlockedPackages>,
         registrar: Registrar,
         mailboxes: Arc<Mailboxes>,
-        upstream: Arc<Upstream>,
+        layout: Variant,
+        background_keys: Arc<BackgroundKeys>,
         on_screen: Receiver<FeedId>,
     ) -> Result<SharedDirector> {
         fs::create_dir_all(&packages).with_context(|| format!("creating the packages folder {}", packages.display()))?;
@@ -124,7 +127,8 @@ impl Director {
             blocked,
             registrar,
             mailboxes,
-            upstream,
+            layout,
+            background_keys,
             stopped,
         }));
         lock(&director).apply(effects)?;
@@ -313,7 +317,8 @@ impl Director {
         let feed = mailbox.feed();
         let report = self.report_for(feed);
         self.mailboxes.expect(feed);
-        let background = LocalBackground::start(&path, self.registrar.clone(), mailbox, Arc::clone(&self.upstream), report)?;
+        let background = LocalBackground::start(&path, self.registrar.clone(), mailbox, self.layout, report)?;
+        self.background_keys.follow(background.key_sink());
         if let Some(payload) = &self.background_data
             && let Err(e) = background.deliver(payload)
         {
@@ -343,7 +348,7 @@ impl Director {
         let feed = mailbox.feed();
         let report = self.report_for(feed);
         self.mailboxes.expect(feed);
-        match FallbackCanvas::start(self.registrar.clone(), mailbox, report) {
+        match FallbackCanvas::start(self.registrar.clone(), mailbox, self.layout, report) {
             Ok(canvas) => self.incoming = Some(Playing { feed, started: Instant::now(), source: Source::BuiltIn(canvas) }),
             Err(e) => {
                 eprintln!("error: showing the built-in canvas: {e:#}");

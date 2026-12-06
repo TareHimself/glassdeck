@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use glassdeck_gpu::state::ScriptCrashed;
 use glassdeck_proto::compositor::{BufferId, FromCompositor, MAX_MESSAGE_LEN, ToCompositor};
-use glassdeck_proto::{Kind, ScriptTarget};
+use glassdeck_proto::Kind;
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendFlags, Shutdown, SocketFlags, SocketType};
 use rustix::process::{Pid, Signal, kill_process, kill_process_group};
@@ -25,7 +25,6 @@ use super::compositor::{Registrar, SharedBuffer};
 use crate::PanelRotation;
 use crate::effect_feed::EffectFeed;
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
-use crate::upstream::Upstream;
 
 /// The renderer finds its end of the socket here, as `--compositor-fd` says.
 const RENDERER_SOCKET_FD: i32 = 3;
@@ -38,16 +37,6 @@ pub const RENDERER_USER: &str = "glassdeck-renderer";
 pub enum Shows {
     Background(Arc<Mailbox>),
     KeyEffects(Arc<EffectFeed>),
-}
-
-impl Shows {
-    /// Whose host half the renderer's script messages are for
-    fn script_target(&self) -> ScriptTarget {
-        match self {
-            Self::Background(_) => ScriptTarget::Background,
-            Self::KeyEffects(_) => ScriptTarget::Effect,
-        }
-    }
 }
 
 /// Renderers turn what they draw themselves, as they draw it, so the display shows it as it is.
@@ -122,6 +111,23 @@ fn send(socket: &OwnedFd, message: &FromCompositor) -> Result<(), RendererGone> 
     }
 }
 
+/// Sends key presses to a renderer while it runs. Once it has stopped they go nowhere: its own
+/// `stopped` reports how it ended.
+#[derive(Clone, Debug, Default)]
+pub struct KeySink {
+    socket: std::sync::Weak<OwnedFd>,
+}
+
+impl KeySink {
+    /// A key went down or up; `at` is where it is in upright panel pixels.
+    pub fn send_key(&self, key: u16, down: bool, at: [u16; 4]) -> Result<()> {
+        let Some(socket) = self.socket.upgrade() else { return Ok(()) };
+        match send(&socket, &FromCompositor::Key { key, down, at }) {
+            Ok(()) | Err(RendererGone) => Ok(()),
+        }
+    }
+}
+
 pub struct RendererProcess {
     label: &'static str,
     stop: Arc<AtomicBool>,
@@ -133,14 +139,13 @@ pub struct RendererProcess {
 
 impl RendererProcess {
     /// Runs `program` as the renderer user with `--compositor-fd` added. `stopped` runs if it ends by
-    /// itself, never after `stop`. A canvas background's script messages go `upstream`; others have none.
+    /// itself, never after `stop`.
     pub fn start(
         label: &'static str,
         program: &str,
         args: &[String],
         registrar: Registrar,
         shows: Shows,
-        upstream: Option<Arc<Upstream>>,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let (ours, theirs) = rustix::net::socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, SocketFlags::CLOEXEC, None)
@@ -172,7 +177,7 @@ impl RendererProcess {
         let thread = {
             let (stop, socket) = (Arc::clone(&stop), Arc::clone(&socket));
             thread::Builder::new().name(label.into()).spawn(move || {
-                let served = serve(label, &socket, &registrar, &shows, upstream.as_deref());
+                let served = serve(label, &socket, &registrar, &shows);
                 let status = child.wait();
                 if stop.load(Ordering::Relaxed) {
                     return;
@@ -205,6 +210,11 @@ impl RendererProcess {
     /// A key went down or up, for a key effect renderer.
     pub fn send_key(&self, key: u16, down: bool, at: [u16; 4]) -> Result<()> {
         send(&self.socket, &FromCompositor::Key { key, down, at }).map_err(|RendererGone| anyhow!("{} hung up", self.label))
+    }
+
+    /// Where keys go for as long as the renderer runs.
+    pub fn key_sink(&self) -> KeySink {
+        KeySink { socket: Arc::downgrade(&self.socket) }
     }
 
     /// Whether it ended by itself; whatever ended it was reported then.
@@ -251,7 +261,6 @@ fn serve(
     socket: &Arc<OwnedFd>,
     registrar: &Registrar,
     shows: &Shows,
-    upstream: Option<&Upstream>,
 ) -> Result<()> {
     let mut buffers: HashMap<BufferId, Arc<SharedBuffer>> = HashMap::new();
     let mut next_id: BufferId = 1;
@@ -296,10 +305,6 @@ fn serve(
                     Shows::KeyEffects(feed) => feed.show(picture),
                 }
             }
-            ToCompositor::ScriptMessage { message, payload } => match upstream {
-                Some(upstream) => upstream.script_message(shows.script_target(), message, payload),
-                None => bail!("{label} sent a script message, but has no host half to send it to"),
-            },
             ToCompositor::ScriptCrashed { error } => return Err(ScriptCrashed(error).into()),
             ToCompositor::Clear => match shows {
                 Shows::KeyEffects(feed) => feed.off(),

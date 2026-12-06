@@ -57,8 +57,6 @@ pub enum ToCompositor {
     /// Show this buffer from the next flip. It comes back as `Released` once replaced on screen,
     /// or at once if the renderer doesn't own the screen right now.
     Present(BufferId),
-    /// A `HostEvent` the canvas's script sent its host half.
-    ScriptMessage { message: u16, payload: Vec<u8> },
     /// The canvas's script crashed, so the renderer is about to stop. It's not sent for anything else.
     ScriptCrashed { error: String },
     /// There's nothing to show: the layer comes off the screen until the next `Present`. Only the key
@@ -123,12 +121,6 @@ fn script_payload_fits(payload: &[u8]) -> Result<(), CompositorProtoError> {
 }
 
 impl ToCompositor {
-    /// Refused rather than cut when it's too long for one message.
-    pub fn script_message(message: u16, payload: Vec<u8>) -> Result<Self, CompositorProtoError> {
-        script_payload_fits(&payload)?;
-        Ok(Self::ScriptMessage { message, payload })
-    }
-
     pub fn encode(&self) -> Vec<u8> {
         match self {
             &Self::Register(layout) => {
@@ -140,7 +132,6 @@ impl ToCompositor {
                 with_header(KIND_REGISTER, &body)
             }
             Self::Present(id) => with_header(KIND_PRESENT, &id.to_le_bytes()),
-            Self::ScriptMessage { message, payload } => with_header(KIND_SCRIPT_MESSAGE, &[&message.to_le_bytes(), payload.as_slice()].concat()),
             Self::ScriptCrashed { error } => with_header(KIND_SCRIPT_CRASHED, truncate_utf8(error, MAX_REASON_LEN).as_bytes()),
             Self::Clear => with_header(KIND_CLEAR, &[]),
         }
@@ -159,13 +150,12 @@ impl ToCompositor {
                 modifier: u64::from_le_bytes(body[20..28].try_into().expect("8 bytes")),
             })),
             KIND_PRESENT if body.len() == ID_LEN => Ok(Self::Present(u32_at(body, 0))),
-            KIND_SCRIPT_MESSAGE if body.len() >= 2 => Ok(Self::ScriptMessage { message: u16::from_le_bytes([body[0], body[1]]), payload: body[2..].to_vec() }),
             KIND_SCRIPT_CRASHED => {
                 let error = std::str::from_utf8(body).map_err(|_| CompositorProtoError::ReasonNotUtf8)?;
                 Ok(Self::ScriptCrashed { error: error.to_owned() })
             }
             KIND_CLEAR if body.is_empty() => Ok(Self::Clear),
-            KIND_REGISTER | KIND_PRESENT | KIND_SCRIPT_MESSAGE | KIND_CLEAR => Err(bad_length()),
+            KIND_REGISTER | KIND_PRESENT | KIND_CLEAR => Err(bad_length()),
             other => Err(CompositorProtoError::UnknownKind(other)),
         }
     }
@@ -280,7 +270,6 @@ mod tests {
         for message in [
             ToCompositor::Register(layout()),
             ToCompositor::Present(7),
-            ToCompositor::ScriptMessage { message: 3, payload: vec![1, 2] },
             ToCompositor::ScriptCrashed { error: "keyboard.luau:3: no".into() },
             ToCompositor::Clear,
         ] {
@@ -344,7 +333,7 @@ mod tests {
         assert_eq!(FromCompositor::data(vec![0; MAX_DATA_LEN + 1]), Err(CompositorProtoError::DataTooLong(MAX_DATA_LEN + 1)));
         assert!(FromCompositor::data(vec![0; MAX_DATA_LEN]).is_ok());
         let too_long = MAX_SCRIPT_PAYLOAD_LEN + 1;
-        assert_eq!(ToCompositor::script_message(0, vec![0; too_long]), Err(CompositorProtoError::ScriptPayloadTooLong(too_long)));
+        assert_eq!(FromCompositor::script_message(Kind::KeyboardEvent, 0, vec![0; too_long]), Err(CompositorProtoError::ScriptPayloadTooLong(too_long)));
         let longest = FromCompositor::script_message(Kind::KeyboardEvent, 0, vec![0; MAX_SCRIPT_PAYLOAD_LEN]).unwrap();
         assert_eq!(longest.encode().len(), MAX_MESSAGE_LEN);
     }

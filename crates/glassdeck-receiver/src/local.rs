@@ -2,22 +2,38 @@
 //! through glassdeck-gpu.
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use anyhow::{Context, Result, anyhow, bail};
+use glassdeck_layout::Variant;
 use glassdeck_package::{Content, Entry, Kind, Board};
 use glassdeck_proto::{Mode, StreamInfo};
 
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
 use crate::mp4::{ReadAt, VideoTrack};
-use crate::platform::{self, CanvasBackground, Decoder, ImageBackground, Registrar};
+use crate::platform::{self, CanvasBackground, Decoder, ImageBackground, KeySink, Registrar};
 use crate::playout::{PlayoutClock, steady_micros, wait_until};
-use crate::upstream::Upstream;
 
 /// Local files need no network buffer, only enough lead for the decoder's first pictures.
 const LOCAL_PLAYOUT_DELAY_US: u64 = 100_000;
+
+/// Where key presses go for the background playing on the keyboard: its canvas's script, while it runs.
+/// The key scanner's thread sends to it, so it doesn't wait on the director.
+#[derive(Default)]
+pub struct BackgroundKeys(Mutex<KeySink>);
+
+impl BackgroundKeys {
+    pub fn follow(&self, sink: KeySink) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = sink;
+    }
+
+    /// A key went down or up; `at` is where it is in upright panel pixels.
+    pub fn key(&self, key: u16, down: bool, at: [u16; 4]) -> Result<()> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).send_key(key, down, at)
+    }
+}
 
 /// A background playing until stopped or failed.
 pub enum LocalBackground {
@@ -35,7 +51,7 @@ impl LocalBackground {
         path: &Path,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
-        upstream: Arc<Upstream>,
+        layout: Variant,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let background = Board::open(path)?;
@@ -43,7 +59,7 @@ impl LocalBackground {
             Kind::Widget(_) => bail!("{} is a widget, not a background", background.id()),
             Kind::Effect(_) => bail!("{} is a key effect, not a background", background.id()),
             Kind::Background(Content::Video { file, .. }) => background.entry(file).context("the background's video is missing")?,
-            Kind::Background(Content::Canvas(_)) => return CanvasBackground::start(path, registrar, mailbox, upstream, stopped).map(Self::Canvas),
+            Kind::Background(Content::Canvas(_)) => return CanvasBackground::start(path, registrar, mailbox, layout, stopped).map(Self::Canvas),
             Kind::Background(Content::Image { .. }) => return ImageBackground::start(path, registrar, mailbox, stopped).map(Self::Image),
         };
         let stop = Arc::new(AtomicBool::new(false));
@@ -58,6 +74,14 @@ impl LocalBackground {
             }
         })?;
         Ok(Self::Video { stop, thread })
+    }
+
+    /// Where keys go while it plays; only a canvas has a script to hear them.
+    pub fn key_sink(&self) -> KeySink {
+        match self {
+            Self::Canvas(canvas) => canvas.key_sink(),
+            Self::Video { .. } | Self::Image(_) => KeySink::default(),
+        }
     }
 
     /// What the host half sent; only a canvas has a script to take it.
