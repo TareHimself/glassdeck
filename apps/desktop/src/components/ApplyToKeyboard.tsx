@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { applyBackground, applyState, useNeedsApplying } from "../applying";
+import { applyIn, applyState, packageIn, useNeedsApplying, type ThemePlace } from "../applying";
 import { convertedPercent, type Converting } from "../conversions";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
@@ -9,22 +9,26 @@ import { classes } from "./classes";
 import styles from "./ApplyToKeyboard.module.css";
 
 type Props = {
-  /** The background's qualified id */
+  place: ThemePlace;
+  /** The package's qualified id */
   id: string;
   /** Edits not saved yet; Apply saves them first */
   unsaved: boolean;
   /** Saves the edits; false when saving failed */
   save: () => Promise<boolean>;
-  apply: { apply: Parameters<typeof applyBackground>[1]; applying: boolean };
+  apply: { apply: Parameters<typeof applyIn>[2]; applying: boolean };
   /** A video background's conversion, which Apply waits for */
   converting: Converting | null;
 };
 
-/** A background editor's Apply to keyboard: saves, makes it the keyboard's background and applies the theme. */
-export function ApplyToKeyboard({ id, unsaved, save, apply, converting }: Props) {
+/** An editor's Apply to keyboard: saves, makes it the keyboard's background or key effect and applies the theme. */
+export function ApplyToKeyboard({ place, id, unsaved, save, apply, converting }: Props) {
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
   const updating = useUpdating();
-  const onKeyboard = useGlassdeckd((s) => shownTheme(s)?.background.package === id);
+  const onKeyboard = useGlassdeckd((s) => {
+    const shown = shownTheme(s);
+    return !!shown && packageIn(shown, place) === id;
+  });
   const changed = useNeedsApplying([id]);
   const state = applyState({ converting: converting !== null, needsSetup, onKeyboard, unsaved, changed });
 
@@ -59,7 +63,7 @@ export function ApplyToKeyboard({ id, unsaved, save, apply, converting }: Props)
           variant="primary"
           className={styles.apply}
           disabled={apply.applying || updating}
-          onClick={() => void (async () => (!unsaved || (await save())) && (await applyBackground(id, apply.apply)))()}
+          onClick={() => void (async () => (!unsaved || (await save())) && (await applyIn(place, id, apply.apply)))()}
         >
           {apply.applying ? "Applying…" : "Apply to keyboard"}
         </Button>

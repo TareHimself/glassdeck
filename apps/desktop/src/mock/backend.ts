@@ -91,14 +91,15 @@ const state = {
 type Args = Record<string, unknown>;
 
 function libraryCopy(id: string): LibraryCopy {
-  if (![...state.widgets, ...state.backgrounds].some((p) => p.id === id)) return { state: "missing" };
+  if (![...state.widgets, ...state.backgrounds, ...state.effects].some((p) => p.id === id)) return { state: "missing" };
   const files = state.backgrounds.some((b) => b.id === id && b.kind === "canvas") ? canvasFiles(id) : [];
   return { state: "found", content_hash: state.contents.get(id) ?? JSON.stringify(files) };
 }
 
 /** Every package in the theme, as the library has them now. */
 function appliedPackages(): AppliedPackage[] {
-  const used = new Set([state.theme.background.package, ...(state.theme.widgets ?? []).map((w) => w.package)]);
+  const effect = state.theme.effect?.package;
+  const used = new Set([state.theme.background.package, ...(state.theme.widgets ?? []).map((w) => w.package), ...(effect ? [effect] : [])]);
   return [...used].flatMap((id) => {
     const copy = libraryCopy(id);
     return copy.state === "found" ? [{ package: id, content_hash: copy.content_hash, on_keyboard: true }] : [];
@@ -594,6 +595,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   save_effect: ({ id, edit }) => {
     const { source, draws, linger } = edit as EffectEdit;
     Object.assign(effect(id as string), { title: source.title, version: source.version, draws, linger });
+    state.contents.set(id as string, JSON.stringify(edit));
     return effect(id as string);
   },
   check_effect: () => ({ shader_error: null, problems: [], checked: 1 }),
