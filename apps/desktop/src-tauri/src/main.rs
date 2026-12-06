@@ -654,6 +654,13 @@ fn restart_canvas(preview: State<'_, CanvasPreview>) {
     preview.send(canvas_preview::Command::Restart);
 }
 
+/// A key of the layout going down or up, by its index, for the canvas being previewed.
+#[tauri::command]
+#[specta::specta]
+fn press_canvas_key(preview: State<'_, CanvasPreview>, key: u16, down: bool) {
+    preview.send(canvas_preview::Command::Key { key, down });
+}
+
 #[tauri::command]
 #[specta::specta]
 fn stop_canvas(preview: State<'_, CanvasPreview>) {
@@ -1181,6 +1188,7 @@ fn bindings() -> Builder<tauri::Wry> {
             canvas_options,
             play_canvas,
             restart_canvas,
+            press_canvas_key,
             stop_canvas,
             panel_layout,
             export_package,

@@ -134,6 +134,8 @@ pub enum Command {
     Play(bool),
     Restart,
     Stop,
+    /// A key of the layout, by its index, went down or came up
+    Key { key: u16, down: bool },
     /// A `net` answer arrived for host.luau
     Answered,
     /// The window was shown or hidden; hidden, the canvas holds still and nothing is drawn
@@ -281,6 +283,14 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
                 running = None;
                 playing = true;
             }
+            Ok(Command::Key { key, down }) => {
+                if let Some(r) = &mut running
+                    && let Err(e) = press(r, key, down)
+                {
+                    cx.stopped(&e);
+                    running = None;
+                }
+            }
             Ok(Command::Visible(visible)) => {
                 hidden = !visible;
                 if let Some(r) = &mut running {
@@ -297,9 +307,7 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
         if let Some(r) = &mut running
             && let Err(e) = step(&cx, r, playing)
         {
-            cx.log(LogSource::Keyboard, LogLevel::Error, format!("{e:#}"));
-            (cx.out)(CanvasChange::Failed { error: crate::script_errors::located(&format!("{e:#}")) });
-            (cx.out)(CanvasChange::Cleared);
+            cx.stopped(&e);
             running = None;
         }
     }
@@ -308,6 +316,13 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
 impl Session {
     fn log(&self, source: LogSource, level: LogLevel, text: String) {
         (self.out)(CanvasChange::Log { source, level, text });
+    }
+
+    /// The run stopped on `e`: logged once, and nothing left showing.
+    fn stopped(&self, e: &anyhow::Error) {
+        self.log(LogSource::Keyboard, LogLevel::Error, format!("{e:#}"));
+        (self.out)(CanvasChange::Failed { error: crate::script_errors::located(&format!("{e:#}")) });
+        (self.out)(CanvasChange::Cleared);
     }
 
     fn printer(&self, source: LogSource) -> Print {
@@ -330,6 +345,14 @@ fn wait_for(r: &Running, playing: bool, now: Instant) -> Duration {
     let timer = r.script.as_ref().and_then(CanvasScript::next_timer);
     let frame = playing.then_some(r.next_frame);
     [host, timer, frame].into_iter().flatten().map(|at| at.saturating_duration_since(now)).chain([IDLE]).min().unwrap_or(IDLE)
+}
+
+/// Hands a key going down or up to `keyboard.luau`, and draws the next frame straight away.
+fn press(r: &mut Running, key: u16, down: bool) -> Result<()> {
+    let Some(script) = &r.script else { return Ok(()) };
+    script.deliver_key(key, down)?;
+    r.next_frame = Instant::now();
+    Ok(())
 }
 
 /// Runs the host half, hands what it sent to `keyboard.luau`, and draws a frame when one is due.
@@ -660,18 +683,32 @@ mod tests {
         None
     }
 
-    #[test]
-    fn the_new_canvas_template_compiles_and_draws_a_frame() {
-        let Some(native) = native_for_tests() else { return };
+    /// A session whose updates all land in the returned list
+    fn recording(native: PathBuf) -> (Session, Rc<std::cell::RefCell<Vec<CanvasChange>>>) {
         let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
         let sink = Rc::clone(&seen);
-        let mut cx = Session {
+        let cx = Session {
             out: Rc::new(move |update| sink.borrow_mut().push(update)),
             native: Some(native),
             slang: None,
             services: Services::new(Media::nothing(), Stores::in_memory()),
             wake: Arc::new(|| {}),
         };
+        (cx, seen)
+    }
+
+    fn ink_files() -> Vec<SourceFile> {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/canvases/ink");
+        [CANVAS_SOURCE, KEYBOARD_SCRIPT]
+            .into_iter()
+            .map(|name| SourceFile { name: name.to_owned(), text: std::fs::read_to_string(folder.join(name)).unwrap() })
+            .collect()
+    }
+
+    #[test]
+    fn the_new_canvas_template_compiles_and_draws_a_frame() {
+        let Some(native) = native_for_tests() else { return };
+        let (mut cx, seen) = recording(native);
         let mut running = show(&mut cx, &crate::backgrounds::canvas_template(), &serde_json::Map::new()).unwrap();
         step(&cx, &mut running, true).unwrap();
         let seen = seen.borrow();
@@ -694,16 +731,35 @@ mod tests {
         assert_eq!(&jpeg[..3], &[0xFF, 0xD8, 0xFF], "a JPEG");
     }
 
+    /// A key clicked on the preview reaches Ink's keyboard.luau, which hands where it is to the shader in
+    /// the very next frame.
+    #[test]
+    fn a_pressed_key_reaches_the_canvas_script() {
+        let Some(native) = native_for_tests() else { return };
+        let (mut cx, seen) = recording(native);
+        let mut running = show(&mut cx, &ink_files(), &serde_json::Map::new()).unwrap();
+        step(&cx, &mut running, true).unwrap();
+        let layout = glassdeck_layout::Layout::new(LAYOUT);
+        let key = layout.keys.len() / 2;
+        let middle = layout.keys[key].x + layout.keys[key].width / 2.0;
+        seen.borrow_mut().clear();
+        press(&mut running, key as u16, true).unwrap();
+        step(&cx, &mut running, true).unwrap();
+        let seen = seen.borrow();
+        let press_x = seen.iter().find_map(|change| match change {
+            CanvasChange::Frame { inputs, .. } => inputs.iter().find(|input| input.name == "pressX").map(|input| input.value.clone()),
+            _ => None,
+        });
+        let Some(InputPayload::Array { values }) = press_x else { panic!("a frame with pressX right after the press: {seen:?}") };
+        assert!((values[0] - middle).abs() < 0.5, "the newest press is at the key's middle, {middle}: {values:?}");
+    }
+
     /// Ink's keyboard.luau hears a key and writes it into the inputs, and its shader's dye rises from under that key.
     #[test]
     fn ink_pushes_dye_out_from_under_a_pressed_key() {
         let Some(native) = native_for_tests() else { return };
         let slang = Slang::load(&native).unwrap();
-        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/canvases/ink");
-        let files: Vec<SourceFile> = [CANVAS_SOURCE, KEYBOARD_SCRIPT]
-            .into_iter()
-            .map(|name| SourceFile { name: name.to_owned(), text: std::fs::read_to_string(folder.join(name)).unwrap() })
-            .collect();
+        let files = ink_files();
         let compiled = compile(&slang, &files).unwrap();
         let offscreen = Offscreen::new(render_size(compiled.files.canvas.scale)).unwrap();
         let mut program = CanvasProgram::new(&offscreen.gl, compiled.files, None, LAYOUT).unwrap();
