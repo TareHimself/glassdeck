@@ -2,7 +2,7 @@
 
 use crate::{Battery, Gpu, Sensor};
 
-pub use crate::unsupported::{audio, media, preferences};
+pub use crate::unsupported::{audio, media, preferences, secrets};
 
 pub struct GpuReader;
 
