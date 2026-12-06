@@ -1,5 +1,3 @@
-//! The video functions on Windows, with Media Foundation.
-
 use std::mem::ManuallyDrop;
 use std::path::Path;
 use std::time::Instant;
@@ -27,24 +25,24 @@ use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_UI4};
 use windows::core::{GUID, HSTRING, Interface};
 
-use super::{Crop, Cut, EncodeSettings, cover};
+use super::{Cut, EncodeSettings, Region, cover};
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const KEYFRAME_SECONDS: u32 = 2;
 /// Media Foundation counts time in 100 ns ticks.
 const TICKS_PER_SECOND: f64 = 10_000_000.0;
 
-/// Media Foundation needs COM on the calling thread and the platform started. Both count their
-/// starts, so starting again on a thread is harmless.
+/// COM and Media Foundation both count their starts, so each entry point starts them on its own thread.
 fn start_media_foundation() -> Result<()> {
     unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-        MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().context("starting COM on this thread")?;
+        MFStartup(MF_VERSION, MFSTARTUP_FULL).context("starting Media Foundation")?;
     }
     Ok(())
 }
 
 pub(super) fn probe(path: &Path) -> Result<ProbedVideo> {
+    start_media_foundation()?;
     unsafe {
         let reader = open_reader(path, None)?;
         let native = reader.GetNativeMediaType(VIDEO, 0).context("the file has no video stream")?;
@@ -66,17 +64,24 @@ pub(super) fn probe(path: &Path) -> Result<ProbedVideo> {
 }
 
 pub(super) fn duration(path: &Path) -> Result<Option<f64>> {
-    unsafe { Ok(reader_duration(&open_reader(path, None)?)) }
+    start_media_foundation()?;
+    unsafe { reader_duration(&open_reader(path, None)?) }
 }
 
-unsafe fn reader_duration(reader: &IMFSourceReader) -> Option<f64> {
+unsafe fn reader_duration(reader: &IMFSourceReader) -> Result<Option<f64>> {
     unsafe {
-        let value = reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION).ok()?;
-        u64::try_from(&value).ok().map(|ticks| ticks as f64 / TICKS_PER_SECOND)
+        let value = match reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION) {
+            Ok(value) => value,
+            Err(e) if e.code() == MF_E_ATTRIBUTENOTFOUND => return Ok(None),
+            Err(e) => return Err(e).context("reading how long the video runs"),
+        };
+        let ticks = u64::try_from(&value).context("the video's length isn't a count of ticks")?;
+        Ok(Some(ticks as f64 / TICKS_PER_SECOND))
     }
 }
 
 pub(super) fn frame_at(path: &Path, seconds: f64) -> Result<(u32, u32, Vec<u8>)> {
+    start_media_foundation()?;
     unsafe {
         let mut attributes = None;
         MFCreateAttributes(&mut attributes, 1)?;
@@ -89,16 +94,19 @@ pub(super) fn frame_at(path: &Path, seconds: f64) -> Result<(u32, u32, Vec<u8>)>
         reader.SetCurrentMediaType(VIDEO, None, &video_type(&MFVideoFormat_RGB32, (width, height), rate)?).context("no decoder turns this video into RGB")?;
         let target = (seconds.max(0.0) * TICKS_PER_SECOND) as i64;
         reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(target)).context("seeking")?;
-        let mut last = None;
+        let mut showing = None;
         loop {
             let mut flags = 0;
             let mut timestamp = 0;
             let mut sample = None;
             reader.ReadSample(VIDEO, 0, None, Some(&mut flags), Some(&mut timestamp), Some(&mut sample))?;
             if let Some(sample) = sample {
-                let reached = timestamp >= target;
-                last = Some(sample);
-                if reached {
+                let later = timestamp > target;
+                // A seek can land past the target, and then its first frame is the closest one.
+                if !later || showing.is_none() {
+                    showing = Some(sample);
+                }
+                if later {
                     break;
                 }
             }
@@ -106,7 +114,7 @@ pub(super) fn frame_at(path: &Path, seconds: f64) -> Result<(u32, u32, Vec<u8>)>
                 break;
             }
         }
-        let sample = last.context("the video has no frame there")?;
+        let sample = showing.context("the video has no frame there")?;
         let stride = reader.GetCurrentMediaType(VIDEO)?.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or((width * 4) as i32, |s| s as i32);
         let buffer = sample.ConvertToContiguousBuffer()?;
         let mut data = std::ptr::null_mut();
@@ -128,6 +136,7 @@ pub(super) fn frame_at(path: &Path, seconds: f64) -> Result<(u32, u32, Vec<u8>)>
 }
 
 pub(super) fn transcode(src: &Path, dst: &Path, settings: EncodeSettings, cut: Cut, progress: &dyn Fn(f32)) -> Result<FrameRate> {
+    start_media_foundation()?;
     unsafe {
         let mut attributes = None;
         MFCreateAttributes(&mut attributes, 1)?;
@@ -136,7 +145,10 @@ pub(super) fn transcode(src: &Path, dst: &Path, settings: EncodeSettings, cut: C
         let reader = open_reader(src, Some(&attributes))?;
         let start = (cut.start.max(0.0) * TICKS_PER_SECOND) as i64;
         let end = cut.end.map(|end| (end * TICKS_PER_SECOND) as i64);
-        let length = end.map(|end| (end - start) as f64 / TICKS_PER_SECOND).or_else(|| reader_duration(&reader).map(|l| l - cut.start));
+        let length = match end {
+            Some(end) => Some((end - start) as f64 / TICKS_PER_SECOND),
+            None => reader_duration(&reader)?.map(|l| l - cut.start),
+        };
         if start > 0 {
             reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(start)).context("seeking to the loop's start")?;
         }
@@ -195,9 +207,9 @@ pub(super) fn transcode(src: &Path, dst: &Path, settings: EncodeSettings, cut: C
     }
 }
 
-/// Each frame's times are worked out here, not passed on as read: Windows 11 24H2 reads an MP4's times through its edit list and 25H2 doesn't, and
-/// the MP4 sink drops frames whose decode time it can't trust.
+/// Times are worked out, not copied: Windows 11 24H2 reads an MP4's edit list and 25H2 doesn't, and the sink drops doubtful decode times.
 pub(super) fn copy_picture(src: &Path, dst: &Path) -> Result<()> {
+    start_media_foundation()?;
     unsafe {
         let mut times = timeline(&presentation_times(src)?).into_iter();
         let reader = open_reader(src, None)?;
@@ -265,14 +277,14 @@ struct Scaler {
 }
 
 impl Scaler {
-    unsafe fn new(input: (u32, u32), source: Crop, out: (u32, u32), rate: u64) -> Result<Self> {
+    unsafe fn new(input: (u32, u32), source: Region, out: (u32, u32), rate: u64) -> Result<Self> {
         unsafe {
             let transform: IMFTransform =
                 CoCreateInstance(&CLSID_VideoProcessorMFT, None, CLSCTX_INPROC_SERVER).context("creating the video processor")?;
             transform.SetInputType(0, &nv12_type(input, rate)?, 0).context("video processor input")?;
             transform.SetOutputType(0, &nv12_type(out, rate)?, 0).context("video processor output")?;
             let control: IMFVideoProcessorControl = transform.cast()?;
-            control.SetSourceRectangle(Some(&rect(source)))?;
+            control.SetSourceRectangle(Some(&rect(source)?))?;
             control.SetDestinationRectangle(Some(&RECT { left: 0, top: 0, right: out.0 as i32, bottom: out.1 as i32 }))?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             let info = transform.GetOutputStreamInfo(0)?;
@@ -361,9 +373,7 @@ unsafe fn hevc_writer(dst: &Path, size: (u32, u32), rate: u64, settings: EncodeS
     }
 }
 
-/// Every use of Media Foundation opens a reader first, so this starts it on the calling thread.
 unsafe fn open_reader(path: &Path, attributes: Option<&IMFAttributes>) -> Result<IMFSourceReader> {
-    start_media_foundation()?;
     unsafe {
         let url = HSTRING::from(std::path::absolute(path).context("finding the video file")?.as_os_str());
         let reader = MFCreateSourceReaderFromURL(&url, attributes).with_context(|| format!("opening {}", path.display()))?;
@@ -403,9 +413,9 @@ unsafe fn visible_size(media_type: &IMFMediaType) -> Result<(u32, u32)> {
     }
 }
 
-fn rect(crop: Crop) -> RECT {
-    let edge = |v: u32| i32::try_from(v).expect("a video edge fits in an i32");
-    RECT { left: edge(crop.left), top: edge(crop.top), right: edge(crop.right), bottom: edge(crop.bottom) }
+fn rect(region: Region) -> Result<RECT> {
+    let edge = |v: u32| i32::try_from(v).context("the video is too big to crop");
+    Ok(RECT { left: edge(region.left)?, top: edge(region.top)?, right: edge(region.right)?, bottom: edge(region.bottom)? })
 }
 
 fn pack((high, low): (u32, u32)) -> u64 {
@@ -433,6 +443,7 @@ fn variant_u32(value: u32) -> VARIANT {
 /// Each frame's time and encoded bytes, in the order they're stored.
 #[cfg(test)]
 pub(crate) fn picture_samples(path: &Path) -> Result<Vec<(i64, Vec<u8>)>> {
+    start_media_foundation()?;
     unsafe {
         let reader = open_reader(path, None)?;
         reader.SetCurrentMediaType(VIDEO, None, &reader.GetNativeMediaType(VIDEO, 0)?)?;
@@ -457,6 +468,20 @@ pub(crate) fn picture_samples(path: &Path) -> Result<Vec<(i64, Vec<u8>)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const HIDDEN_DETAILS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/hidden-details.mp4");
+
+    #[test]
+    fn a_still_is_the_frame_showing_at_its_time() {
+        let path = Path::new(HIDDEN_DETAILS);
+        start_media_foundation().unwrap();
+        let mut shown = unsafe { presentation_times(path) }.unwrap();
+        shown.sort_unstable();
+        let at = |ticks: i64| frame_at(path, (ticks as f64 + 0.5) / TICKS_PER_SECOND).unwrap();
+        let (this, next) = (shown[10], shown[11]);
+        assert_ne!(at(this), at(next), "the test video changes from frame to frame");
+        assert!(at((this + next) / 2) == at(this), "between two frames, the earlier one is still showing");
+    }
 
     #[test]
     fn decoding_starts_at_zero_and_never_comes_after_showing() {

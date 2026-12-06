@@ -1,5 +1,3 @@
-//! The video functions where there is no video support yet: each one fails and says so.
-
 use std::path::Path;
 
 use anyhow::{Result, bail};

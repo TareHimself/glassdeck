@@ -1,5 +1,4 @@
-//! Reading and converting videos. On Windows, Media Foundation does the work. Other platforms have no
-//! video support yet, and every call there fails and says so.
+//! Reading and converting videos, with Media Foundation on Windows. Other platforms fail every call for now.
 
 use std::path::Path;
 
@@ -44,7 +43,7 @@ impl Cut {
 
 /// A part of a picture, in pixels. The right and bottom edges are outside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Crop {
+pub struct Region {
     pub left: u32,
     pub top: u32,
     pub right: u32,
@@ -52,7 +51,7 @@ pub struct Crop {
 }
 
 /// The part of a `src`-sized picture that fills `dst` without stretching: centred, the overflow cut off.
-pub fn cover(src: (u32, u32), dst: (u32, u32), position: f32) -> Crop {
+pub fn cover(src: (u32, u32), dst: (u32, u32), position: f32) -> Region {
     let (sw, sh) = (src.0 as u64, src.1 as u64);
     let (dw, dh) = (dst.0 as u64, dst.1 as u64);
     let even = |v: u64| (v & !1) as u32;
@@ -60,11 +59,11 @@ pub fn cover(src: (u32, u32), dst: (u32, u32), position: f32) -> Crop {
     if sw * dh > dw * sh {
         let w = sh * dw / dh;
         let left = along(sw - w);
-        Crop { left: even(left), top: 0, right: even(left) + even(w), bottom: sh as u32 }
+        Region { left: even(left), top: 0, right: even(left) + even(w), bottom: sh as u32 }
     } else {
         let h = sw * dh / dw;
         let top = along(sh - h);
-        Crop { left: 0, top: even(top), right: sw as u32, bottom: even(top) + even(h) }
+        Region { left: 0, top: even(top), right: sw as u32, bottom: even(top) + even(h) }
     }
 }
 
@@ -100,14 +99,14 @@ mod tests {
 
     #[test]
     fn same_aspect_keeps_everything() {
-        assert_eq!(cover((3840, 2160), (1920, 1080), 0.5), Crop { left: 0, top: 0, right: 3840, bottom: 2160 });
+        assert_eq!(cover((3840, 2160), (1920, 1080), 0.5), Region { left: 0, top: 0, right: 3840, bottom: 2160 });
     }
 
     #[test]
     fn ultrawide_loses_its_sides() {
-        assert_eq!(cover((2560, 1080), (1920, 1080), 0.5), Crop { left: 320, top: 0, right: 2240, bottom: 1080 });
-        assert_eq!(cover((2560, 1080), (1920, 1080), 0.0), Crop { left: 0, top: 0, right: 1920, bottom: 1080 });
-        assert_eq!(cover((2560, 1080), (1920, 1080), 1.0), Crop { left: 640, top: 0, right: 2560, bottom: 1080 });
+        assert_eq!(cover((2560, 1080), (1920, 1080), 0.5), Region { left: 320, top: 0, right: 2240, bottom: 1080 });
+        assert_eq!(cover((2560, 1080), (1920, 1080), 0.0), Region { left: 0, top: 0, right: 1920, bottom: 1080 });
+        assert_eq!(cover((2560, 1080), (1920, 1080), 1.0), Region { left: 640, top: 0, right: 2560, bottom: 1080 });
     }
 
     #[test]
