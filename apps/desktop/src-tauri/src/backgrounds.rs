@@ -279,6 +279,15 @@ pub fn check_canvas(root: &Path, id: &str, native: &Path) -> Result<(CanvasCheck
     Ok((CanvasCheck { shader_error: None, problems: check.problems, checked: check.checked.len() as u32 }, Some(compiled.types)))
 }
 
+/// Puts a converted video's details in its manifest, which hashing and packing it need. Every other
+/// package has its details from the start.
+pub fn save_converted_details(folder: &Path) -> Result<(), LibraryError> {
+    match kind_of(folder) {
+        Some(BackgroundKind::Video) => videos::save_details(folder),
+        _ => Ok(()),
+    }
+}
+
 /// Packs a canvas, a converted video, or a picture, to `out`. `native`: where Slang and the Luau checker
 /// are, which check a canvas.
 pub fn export_background(root: &Path, id: &str, out: &Path, native: &Path) -> Result<Deck, LibraryError> {

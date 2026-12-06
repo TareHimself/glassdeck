@@ -327,6 +327,7 @@ async fn apply_theme(
         let mut paths = std::collections::BTreeMap::new();
         for id in used {
             let (qualified, folder) = library::package_folder(root, &id)?;
+            backgrounds::save_converted_details(&folder)?;
             let deck = outbox.folder().join(Deck::file_name(&qualified));
             let board = outbox.folder().join(Board::file_name(&qualified));
             let inputs = Inputs { content_hash: copies.hash(&id, &folder).map_err(failed)?, builder: builder.clone() };

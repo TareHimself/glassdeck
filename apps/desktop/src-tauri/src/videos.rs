@@ -369,6 +369,23 @@ mod tests {
     }
 
     #[test]
+    fn a_converted_video_without_details_gets_them_before_apply_hashes_it() {
+        let folder = std::env::temp_dir().join(format!("glassdeck-video-no-details-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let id = glassdeck_package::PackageId::parse("local.user.film").unwrap();
+        let deck = glassdeck_package::new_manifest(&id, "Film", &crate::library::first_version(), None, glassdeck_package::PackageType::Background, None);
+        crate::library::write_manifest(&folder, &deck).unwrap();
+        fs::write(folder.join(VIDEO_RECORD), r#"{ "from": "me at home.mp4" }"#).unwrap();
+        let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../crates/glassdeck-convert/testdata/hidden-details.mp4");
+        glassdeck_convert::spec_video(&original, &folder.join(VIDEO_FILE), EncodeSettings { bitrate: BITRATE }, Cut::WHOLE, &|_| {}).unwrap();
+        assert!(glassdeck_package::content_hash(&folder).is_err(), "a hash needs the details");
+
+        crate::backgrounds::save_converted_details(&folder).unwrap();
+        glassdeck_package::content_hash(&folder).expect("the details are saved");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_video_is_refused_only_while_it_converts() {
         let conversions = Conversions::default();
         let id = "background.local.user.film";
