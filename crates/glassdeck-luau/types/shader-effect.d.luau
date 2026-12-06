@@ -1,5 +1,5 @@
--- A shader key effect's `keyboard.luau`, with the API every script beside a shader gets. It only runs
--- while a key is pressed, so it has no timers.
+-- A shader key effect's `keyboard.luau`. It only runs while a key is pressed, so it has no timers.
 
--- This script, with its callbacks.
+-- `script` in a shader key effect's `keyboard.luau`. It sets the shader's inputs through `inputs`, like a
+-- canvas's.
 declare script: ShaderScript

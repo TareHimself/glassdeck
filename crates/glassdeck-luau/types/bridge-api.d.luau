@@ -1,13 +1,15 @@
--- `bridge.luau` has one line for each message `keyboard.luau` and `host.luau` send each other,
--- written as `export type name = Kind<shape>`. The name is the message's name. Plain `type` lines, without
--- `export`, name shapes to reuse. A message can carry numbers, booleans, strings, `Color`, `vector`,
--- lists `{ T }`, tables of those, and `?` for optional values.
+-- Each line of `bridge.luau` declares a message that `keyboard.luau` and `host.luau` send each other, as
+-- `export type name = Kind<data>`. A line without `export` names a table shape to reuse in messages. Messages
+-- can carry numbers, booleans, strings, `Color`, `vector`, lists like `{ number }`, and tables of those. Put
+-- `?` after a type to make it optional.
 
--- A state sent to the keyboard. Only the latest value matters, so a newer one replaces one not yet sent.
+-- A message to the keyboard where only the newest value matters. A newer one replaces one that hasn't been
+-- sent yet, and the newest one is sent again when the keyboard is plugged back in.
 export type KeyboardState<T> = T
--- An event sent to the keyboard. Every one arrives, in order, and none are dropped.
+-- A message to the keyboard that's never skipped. They arrive in order, but ones sent while the keyboard is
+-- unplugged are lost.
 export type KeyboardEvent<T> = T
--- An event sent to the host. Every one arrives, in order, and none are dropped.
+-- A message from `keyboard.luau` to `host.luau`. They arrive in order.
 export type HostEvent<T> = T
 -- A colour, as four numbers from 0 to 1.
 export type Color = vector

@@ -1,8 +1,8 @@
--- A package's `keyboard.luau` gets `script.on_options` when the package has an `options.luau` and its
--- `host.luau` is blank.
+-- The options callback every `keyboard.luau` has.
 
--- What the `script` tables of `keyboard.luau` share.
+-- What every `keyboard.luau`'s `script` has.
 declare extern type OptionsEvent with
-    -- Calls `callback` when the package starts and whenever the user changes an option.
+    -- Calls `callback` when the package starts and whenever someone changes an option. It's only called when
+    -- `host.luau` is empty. Otherwise the options go to `host.luau`.
     on_options: (callback: (options: Options) -> ()) -> ()
 end

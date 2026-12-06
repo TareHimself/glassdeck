@@ -5,14 +5,14 @@
 -- `vector.lerp(a, b, t)` mixes two colours.
 export type Color = vector
 
--- Colours spread evenly across a shape's box. A linear gradient runs at an angle, as in CSS: 0 points to
--- the top and 90 to the right, and 180 is the default. A radial gradient spreads from the box's centre
--- out to its corners.
+-- Colours spread evenly across a shape's box. A linear gradient runs at an angle, as in CSS, where 0 points
+-- up, 90 points right, and 180, the default, points down. A radial gradient spreads from the box's centre out
+-- to its corners.
 export type Gradient = { kind: "linear", colors: { Color }, angle: number } | { kind: "radial", colors: { Color } }
 
 -- Makes colours, and gradients to fill shapes with.
 declare color: {
-    -- Reads a hex colour: `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
+    -- Reads a hex colour, written as `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
     hex: (text: string) -> Color,
     -- Makes a colour from `r`, `g`, `b` and `a`, 0 to 255 each. `a` (alpha) defaults to 255.
     rgb: (r: number, g: number, b: number, a: number?) -> Color,
@@ -23,7 +23,7 @@ declare color: {
     alpha: (c: Color, a: number) -> Color,
     -- Writes the colour as `"#rrggbbaa"`, to print or store.
     to_hex: (c: Color) -> string,
-    -- A gradient of two colours or more, spread at an angle: 180 by default, which is top to bottom.
+    -- A gradient of two colours or more, at an angle. The default, 180, runs from top to bottom.
     linear: (colors: { Color }, angle: number?) -> Gradient,
     -- A gradient of two colours or more, spread from the box's centre out to its corners.
     radial: (colors: { Color }) -> Gradient,

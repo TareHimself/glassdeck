@@ -18,7 +18,7 @@ The hue-clock sample draws a ring that grows out of each key you press and fades
 
 <!-- sample content/effects/hue-clock/keyboard.luau script.on_draw_press -->
 
-Glassdeck calls [`script.on_draw_press`](ref:Effect.on_draw_press) every frame, once for each press that's still drawing, with the same [`Ui`](ref:Ui) a widget gets. The [`Press`](ref:Press) has the [`key`](ref:Press.key) you pressed, its [`age`](ref:Press.age) in seconds, and [`released`](ref:Press.released), the seconds since you let go. `released` is `nil` while the key is still down. Once the ring has faded, the code calls [`press.done()`](ref:Press.done) and Glassdeck stops drawing that press.
+The function you pass to [`script.on_draw_press`](ref:Effect.on_draw_press) runs every frame, once for each press that's still drawing. It draws with the same [`Ui`](ref:Ui) a widget uses, and it's given a [`Press`](ref:Press). The press has the [`key`](ref:Press.key) you pressed, its [`age`](ref:Press.age) in seconds, and [`released`](ref:Press.released), the seconds since you let go. `released` is `nil` while the key is still down. Once the ring has faded, the code calls [`press.done()`](ref:Press.done) and that press stops drawing.
 
 With Around the key, (0, 0) is the top-left corner of the press's area, and `key.center` is the middle of the pressed key inside it. If you need the other keys, [`script.keys`](ref:Effect.keys) has every key on the board.
 
@@ -28,7 +28,7 @@ The ring's colour comes from your PC. The hue-clock's `host.luau` moves the hue 
 
 <!-- sample content/effects/hue-clock/host.luau -->
 
-In `keyboard.luau`, `bridge.on_hue` saves the newest hue, and every ring on screen takes it on its next frame.
+In `keyboard.luau`, the function passed to `bridge.on_hue` saves the newest hue, and every ring on screen uses it from its next frame.
 
 ## As a shader
 
@@ -36,4 +36,4 @@ The ripple sample is a shader effect. Its `effect.slang` runs once for every pix
 
 <!-- sample content/effects/ripple/effect.slang -->
 
-A shader effect can have a `keyboard.luau` too, to set the shader's inputs while a key is held. The [shader scripts](page:reference/shaders/script) page lists what that script can call, except `script.every`, which only canvases have.
+A shader effect can have a `keyboard.luau` too, to set the shader's inputs while a key is held. [Shader scripts](page:reference/shaders/script) lists what that script can use.
