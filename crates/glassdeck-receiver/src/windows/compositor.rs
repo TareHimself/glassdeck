@@ -69,8 +69,9 @@ impl Compositor {
         anyhow::bail!("the preview has no key effect layer")
     }
 
+    /// Nothing to turn off, as no key effect ever starts here. The receiver turns effects off at start too.
     pub fn effects_off(&mut self) -> Result<()> {
-        anyhow::bail!("the preview has no key effect layer")
+        Ok(())
     }
 
     pub fn effects_registrar(&self) -> super::Registrar {
