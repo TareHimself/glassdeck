@@ -1,6 +1,6 @@
 # glassdeck-convert
 
-Turns a video file into a background `.deck`. Host only, Windows only. It knows nothing about where the input came from: importers such as glassdeck-wallpaper-engine pass their own id and title.
+Turns a video file into a background `.deck`. Host only. It knows nothing about where the input came from: importers such as glassdeck-wallpaper-engine pass their own id and title.
 
 ## API
 
@@ -12,8 +12,10 @@ Turns a video file into a background `.deck`. Host only, Windows only. It knows 
 | `video_format(file)` | A finished video's format, for `manifest.json` |
 | `EncodeSettings` | Re-encode bitrate |
 | `cache_dir()` | `%APPDATA%\Glassdeck\cache\wallpapers`, where streaming a wallpaper keeps the background it builds on first use |
-| `video::{probe, copy_picture, transcode, cover}` | Media Foundation probe, copy and re-encode. `cover` crops to fill the panel |
+| `video::{probe, duration, frame_at}` | A video's format, its length and the frame showing at a time |
+| `video::{copy_picture, transcode}` | Copy a video's picture as it is, or re-encode the part `Cut` keeps to fill the panel |
+| `video::{cover, Region}` | The `Region` of a picture that fills the panel without stretching |
 
 ## Platform
 
-- Windows only: video uses Media Foundation.
+- Videos only work on Windows, through Media Foundation. The crate builds everywhere else too, and every video call there fails with "videos aren't supported on <os> yet".
