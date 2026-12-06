@@ -218,7 +218,7 @@ function mockKeyboard(): Keyboard {
     software: keyboard.software,
     serial: MOCK_SERIAL,
     firmware: keyboard.software === "glassdeck" ? "glassdeck-scanner 0.0.1" : "1.4.9.D",
-    computer: { bridge: "1.4.8", display: "1.4.19", os: "0.0.9", free_bytes: 5_900_000_000 },
+    computer: { bridge: "1.4.8", display: "1.4.19", free_bytes: 5_900_000_000 },
     glassdeck: keyboard.software === "glassdeck" ? { build: keyboard.build, offer: keyboard.offer } : null,
   };
 }

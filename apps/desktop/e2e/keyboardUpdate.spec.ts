@@ -79,7 +79,7 @@ test("an update with nothing to accept takes one click, and shows each step", as
 
 test("Details starts with the installed build, or says it's unknown", async ({ page }) => {
   await open(page, { state: "up_to_date" });
-  await expect(details(page).getByRole("term")).toHaveText(["Glassdeck", "Serial", "Key scanner firmware", "System", "Free space"]);
+  await expect(details(page).getByRole("term")).toHaveText(["Glassdeck", "Serial", "Key scanner firmware", "Free space"]);
   const installed = details(page).getByRole("definition").first();
   await expect(installed).toHaveText("9bae0a09583e728d (d72b5df)");
   for (const [build, text] of [
@@ -95,7 +95,7 @@ test("Details starts with the installed build, or says it's unknown", async ({ p
 test("a keyboard on Flux software has no installed build", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("glassdeck.mock.keyboard", "flux"));
   await page.goto("/keyboard");
-  await expect(details(page).getByRole("term")).toHaveText(["Serial", "Key scanner firmware", "System", "Free space"]);
+  await expect(details(page).getByRole("term")).toHaveText(["Serial", "Key scanner firmware", "Free space"]);
 });
 
 for (const [name, change, warnings] of [

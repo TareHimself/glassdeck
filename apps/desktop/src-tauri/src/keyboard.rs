@@ -60,7 +60,6 @@ pub fn software(scanner_firmware: Option<&str>, installed: Option<bool>, link: O
 pub struct Computer {
     pub bridge: String,
     pub display: String,
-    pub os: String,
     pub free_bytes: u64,
 }
 
@@ -97,7 +96,6 @@ pub fn look(running: &Running, glassdeckd: Option<&Status>) -> Result<Keyboard, 
     let computer = versions.map(|v| Computer {
         bridge: v.bridge,
         display: v.display,
-        os: v.os,
         free_bytes: v.free_bytes,
     });
     let firmware = identity.as_ref().map(|i| i.firmware.clone());
