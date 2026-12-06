@@ -1,17 +1,20 @@
 # glassdeck-draw
 
-What a canvas or key effect draws, whichever GPU draws it, and the GL backend that draws it through glow. glassdeck-gpu's Murrine backend, which draws the keyboard's display, reads the same values. This crate has no scripts and no OS calls, so it can also build for wasm32, for the app's previews in WebGL2.
+The values a canvas or shader key effect is drawn from each frame, whichever GPU driver draws it. These are the clock, the inputs its script wrote, and the panel and render sizes. glassdeck-gpu's Murrine backend reads them on the keyboard. The `gl` module draws with them through glow, for glassdeck-gpu, the desktop app's effect preview and glassdeck-preview.
 
-## API
+The crate has no scripts and no OS calls, so it also builds for wasm32. The shaders it runs are GLSL ES 3.00, which desktop GL takes from 4.3, GLES from 3.0, and WebGL2.
 
-| Item | Role |
-|---|---|
-| `InputValue`, `Values` | What a script wrote to each input, ready to upload |
-| `Clock`, `Step` | A frame's time, and the inputs that changed for it |
-| `PANEL`, `render_size(scale)` | The panel's size, and a canvas's render size at its scale |
-| `input_word_count`, `input_words`, `words_of` | Inputs as Murrine's 32-bit words |
-| `gl::GlCanvas` | A canvas's passes and targets drawn with GL: each pass into its target, then the canvas. Only changed inputs are uploaded after the first frame |
-| `gl::GlEffect`, `gl::PressValues` | A shader key effect drawn once per press |
-| `gl::FullScreen` | The full-screen triangle linked with a fragment shader |
+## What would catch you out
 
-The shaders are GLSL ES 3.00, which desktop GL takes from 4.3, GLES from 3.0, and WebGL2.
+- `render_size` rounds each side to an even number, at least 2, as every scaler handles even sizes.
+- Murrine takes at most 16K words of inputs, and a canvas with inputs needs a `keyboard.luau` to write them. Call `input_word_count` before touching the GPU, as a failed draw counts as a driver failure.
+- `GlCanvas` uploads every input on its first draw and only the changed ones after that, so pass every input's latest value along with the step's changes.
+- `GlCanvas::draw` with no framebuffer draws to the default one, as WebGL's canvas has no framebuffer object.
+
+## Testing
+
+```sh
+cargo test -p glassdeck-draw
+```
+
+The one test checks how Slang's uniform names, like `gd_inputs_0.bands_0.data_0[0]`, map back to input names. It needs no GPU.

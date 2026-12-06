@@ -1,58 +1,37 @@
 # native
 
-C++ wrappers that give Rust a small C API over Slang and Luau's type checker, the language servers the desktop app's editors run, and the silo recipes that build them. Host only: the CLI uses them when packing, and the desktop app for checks, canvas export, previews and its editors. Nothing here runs on the keyboard.
+The C and C++ code Glassdeck's host programs load at run time, and the [silo](https://github.com/TareHimself/silo) recipes that build it. Nothing here runs on the keyboard.
+
+Slang's compiler and Luau's type checker are wrapped in two small C libraries, `glassdeck_slang` and `glassdeck_luau_check`, which `crates/glassdeck-slang` and `crates/glassdeck-luau-check` load with `libloading`. A third, `glassdeck_astc`, wraps ARM's astcenc for `crates/glassdeck-astc`. It's built twice, for SSE4.1 and AVX2, and glassdeck-astc loads the fastest one your CPU runs. The build also collects `luau-lsp` and `slangd` for the desktop app's editors, Slang's `slangc`, and [`glassdeck-shaderc`](glassdeck-shaderc/README.md), our compiler for the keyboard's GPU.
 
 ## Build
 
-Needs `uv` (Python 3.13+). silo comes from git, pinned in `pyproject.toml`; glassdeck-capture's CEF build uses the same pin.
+You need `uv` and Python 3.13 or later. silo itself comes from git, pinned in `pyproject.toml`.
 
 ```sh
 cd native
 uv run python build.py
 ```
 
-`build.py` runs `silo build` on every folder with a `silopkg.py`, writes reports to `build-report/<module>/`, and copies each module's `bin/` into `target/native`.
+`build.py` runs `silo build` on every folder with a `silopkg.py`, writes a report for each to `build-report/<module>/`, and copies each module's `bin/` into `target/native`. It stops at the first module that fails. `glassdeck-shaderc` is Windows only, so on other systems the build stops there.
+
+Recipes for the dependencies are in `recipes/`, through the `glassdeck` registry in `silo.config.toml`. Slang, luau-lsp and llvm-mingw are upstream's release archives, checked by SHA-256. Luau and astcenc are built from source at pinned commits. Luau is the same release `mlua` runs, so the checker and the scripts' runtime are the same Luau. Change both together.
 
 ## Where programs look
 
-| Program | Looks in |
-|---|---|
-| `glassdeck` CLI | `GLASSDECK_NATIVE`, else beside `glassdeck.exe` |
-| desktop app | `GLASSDECK_NATIVE`, else `../native` from the exe (so a dev build in `target/debug` finds `target/native`), else beside the exe |
+The `glassdeck` CLI and the desktop app look in `GLASSDECK_NATIVE` first. Without it, they look in `../native` from their own folder, so a dev build in `target/debug` finds `target/native`, and then beside their own exe.
 
-## Modules
+## Changing a wrapper
 
-| Folder | Builds | Used by |
-|---|---|---|
-| `glassdeck-slang-native` | `glassdeck_slang` (shared): Slang's compilation API | `crates/glassdeck-slang` |
-| `glassdeck-luau-check-native` | `glassdeck_luau_check` (shared): Luau's Analysis library (strict-mode type check) | `crates/glassdeck-luau-check` |
-| `glassdeck-language-servers` | `luau-lsp` and `slangd`, copied from their recipes | the desktop app's editors (`apps/desktop/src-tauri/src/lsp.rs`) |
-| `glassdeck-slangc` | `slangc`, Slang's command-line compiler, copied from its recipe | [`glassdeck-shaderc`](glassdeck-shaderc/README.md) |
-| `glassdeck-shaderc` | `glassdeck-shaderc`, our compiler for the keyboard's GPU. Windows only, so `build.py` stops there on other systems | `crates/glassdeck-slang`, when packing a canvas for the keyboard |
-
-The two libraries are plain C exports, loaded at run time with `libloading`. Each header documents its API, and its status enum is mirrored by `Status` on the Rust side.
-
-- `glassdeck_slang.h`: `gd_slang_reflect` (structs and functions carrying user attributes, as JSON), `gd_slang_compile` (an entry point to SPIR-V or GLSL), `gd_slang_has_profile`, and `gd_text_*` for returned text.
-- `glassdeck_luau_check.h`: `gd_luau_check` (a script against definition files, one problem per line as `name:line:column: message`), and `gd_luau_text_*`.
-
-Each wrapper is a CMake project (`CMakeLists.txt`, `CMakePresets.json`) built by its `silopkg.py`, with `cmake@4.3` as a tool.
-
-`glassdeck-shaderc` is a Meson project instead: Mesa, with our tool added. Its `silopkg.py` builds it with `llvm-mingw`, whatever compiler the silo profile has. Our own shaders are still compiled by its Docker build.
-
-## Recipes
-
-`recipes/` holds the dependencies, found through the `glassdeck` registry in `silo.config.toml`:
-
-| Recipe | How |
-|---|---|
-| `slang/2025.9.2` | Upstream's prebuilt release archive, checked by sha256. Nothing is compiled. Windows, Linux and macOS, x86_64 and arm64. Also provides `slangd` and `slangc` |
-| `luau/0.748` | Built from source at a pinned commit, for its Analysis library and what it links. The same Luau release `mlua` runs |
-| `llvm-mingw/20261117` | Upstream's prebuilt release archive, checked by sha256. Nothing is compiled. Windows x86_64 only. It's a build tool, so it isn't copied into `target/native` |
-| `mesa-python/1.0` | The Python packages Mesa's build scripts import, from PyPI at fixed versions |
-| `luau-lsp/1.70.1` | Upstream's prebuilt release archive, checked by sha256. Nothing is compiled |
-
-`silo.config.toml` also adds the `silo-recipes` registry, pinned to a commit, for recipes not kept in `recipes/`.
+Each wrapper is a CMake project built by its `silopkg.py`, and its header in `src/` documents its C API. The status enum in each header has a copy, `Status`, in the crate that loads it, so change both together.
 
 ## Test
 
-There are no tests here. The glassdeck-slang and glassdeck-luau-check tests do not load these libraries; `glassdeck pack` exercises both. The desktop app's `lsp.rs` tests run `luau-lsp` and `slangd` from `target/native`, and skip when they aren't built.
+There are no tests in this folder. Tests elsewhere that need these libraries are ignored by default and look in `GLASSDECK_NATIVE` or `target/native`. Run them with `--ignored`.
+
+```sh
+cargo test -p glassdeck-slang -- --ignored
+cargo test -p glassdeck-astc -- --ignored
+```
+
+`crates/glassdeck-messages/tests/luau.rs` skips when the Luau checker isn't built, and the desktop app's `lsp.rs` has an ignored test that runs `luau-lsp`.
