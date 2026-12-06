@@ -16,78 +16,100 @@ local SPILL_GROW = 0.12
 local SPILL_LIFE = 0.55
 local NEIGHBOUR_GAP = 0.25
 local MARGIN = 14
-local STEP = 4
 
-type Outline = { half: vector, radius: number, straight: vector, length: number }
+type Edge = { kind: "edge", at: number, length: number, from: vector, along: vector, normal: vector }
+type Corner = { kind: "corner", at: number, length: number, centre: vector, angle: number }
+type Part = Edge | Corner
+type Outline = { half: vector, radius: number, length: number, parts: { Part } }
+type Span = { part: Part, from: number, to: number }
 type Spill = { centre: vector, outline: Outline, start: number, delay: number, strength: number }
 
+-- The outline runs clockwise from the top edge's left end: four edges, each followed by a quarter turn.
 local function outline(size: vector, radius: number): Outline
     local r = math.clamp(radius, 0.5, math.min(size.x, size.y) / 2)
-    local straight = vector.create(size.x - 2 * r, size.y - 2 * r)
-    return { half = size / 2, radius = r, straight = straight, length = 2 * (straight.x + straight.y) + 2 * math.pi * r }
+    local hx, hy = size.x / 2, size.y / 2
+    local parts: { Part } = {}
+    local at = 0
+    local function edge(from: vector, along: vector, normal: vector, length: number)
+        table.insert(parts, { kind = "edge", at = at, length = length, from = from, along = along, normal = normal })
+        at += length
+    end
+    local function corner(centre: vector, angle: number)
+        table.insert(parts, { kind = "corner", at = at, length = math.pi * r / 2, centre = centre, angle = angle })
+        at += math.pi * r / 2
+    end
+    edge(vector.create(-hx + r, -hy), vector.create(1, 0), vector.create(0, -1), size.x - 2 * r)
+    corner(vector.create(hx - r, -hy + r), -90)
+    edge(vector.create(hx, -hy + r), vector.create(0, 1), vector.create(1, 0), size.y - 2 * r)
+    corner(vector.create(hx - r, hy - r), 0)
+    edge(vector.create(hx - r, hy), vector.create(-1, 0), vector.create(0, 1), size.x - 2 * r)
+    corner(vector.create(-hx + r, hy - r), 90)
+    edge(vector.create(-hx, hy - r), vector.create(0, -1), vector.create(-1, 0), size.y - 2 * r)
+    corner(vector.create(-hx + r, -hy + r), 180)
+    return { half = size / 2, radius = r, length = at, parts = parts }
 end
 
-local function corner(centre: vector, r: number, degrees: number): (vector, vector)
-    local angle = math.rad(degrees)
-    local normal = vector.create(math.cos(angle), math.sin(angle))
-    return centre + normal * r, normal
+-- `distance` into `part`, pushed `out` from the outline.
+local function point(o: Outline, part: Part, distance: number, out: number): vector
+    if part.kind == "edge" then
+        return part.from + part.along * distance + part.normal * out
+    end
+    local angle = math.rad(part.angle) + distance / o.radius
+    return part.centre + vector.create(math.cos(angle), math.sin(angle)) * (o.radius + out)
 end
 
--- A point on the outline and the outward direction there, `distance` clockwise from the top edge's left end.
-local function at(o: Outline, distance: number): (vector, vector)
-    local hx, hy, r = o.half.x, o.half.y, o.radius
-    local sx, sy = o.straight.x, o.straight.y
-    local quarter = math.pi * r / 2
-    local s = distance % o.length
-    if s < sx then
-        return vector.create(-hx + r + s, -hy), vector.create(0, -1)
-    end
-    s -= sx
-    if s < quarter then
-        return corner(vector.create(hx - r, -hy + r), r, -90 + math.deg(s / r))
-    end
-    s -= quarter
-    if s < sy then
-        return vector.create(hx, -hy + r + s), vector.create(1, 0)
-    end
-    s -= sy
-    if s < quarter then
-        return corner(vector.create(hx - r, hy - r), r, math.deg(s / r))
-    end
-    s -= quarter
-    if s < sx then
-        return vector.create(hx - r - s, hy), vector.create(0, 1)
-    end
-    s -= sx
-    if s < quarter then
-        return corner(vector.create(-hx + r, hy - r), r, 90 + math.deg(s / r))
-    end
-    s -= quarter
-    if s < sy then
-        return vector.create(-hx, hy - r - s), vector.create(-1, 0)
-    end
-    s -= sy
-    return corner(vector.create(-hx + r, -hy + r), r, 180 + math.deg(s / r))
+-- The corners' angles count from 3 o'clock, and path:arc counts from 12.
+local function from_twelve(degrees: number): number
+    return degrees + 90
 end
 
+-- The pieces of the outline from `from` to `to`, which can start before 0 or run past the end.
+local function spans(o: Outline, from: number, to: number): { Span }
+    local found: { Span } = {}
+    local lap = math.floor(from / o.length) * o.length
+    while lap < to do
+        for _, part in o.parts do
+            local first = math.max(from, lap + part.at)
+            local last = math.min(to, lap + part.at + part.length)
+            if last > first then
+                table.insert(found, { part = part, from = first - lap - part.at, to = last - lap - part.at })
+            end
+        end
+        lap += o.length
+    end
+    return found
+end
+
+local function follow(shape: Path, o: Outline, origin: vector, span: Span, out: number, forward: boolean)
+    local part = span.part
+    local first, last = if forward then span.from else span.to, if forward then span.to else span.from
+    if part.kind == "edge" or o.radius + out <= 0 then
+        shape:line(origin + point(o, part, last, out))
+        return
+    end
+    local function turned(distance: number): number
+        return from_twelve(part.angle + math.deg(distance / o.radius))
+    end
+    shape:arc(origin + part.centre, o.radius + out, turned(first), turned(last))
+end
+
+-- A band `width` wide along the outline from `from` to `to`, or all the way round with a hole.
 local function band(o: Outline, from: number, to: number, width: number): Path
-    local centre = o.half + vector.create(MARGIN, MARGIN)
-    local steps = math.max(2, math.ceil((to - from) / STEP))
-    local outer, inner = {}, {}
-    for i = 0, steps do
-        local point, normal = at(o, from + (to - from) * i / steps)
-        outer[i + 1] = centre + point + normal * (width / 2)
-        inner[i + 1] = centre + point - normal * (width / 2)
+    local origin = o.half + vector.create(MARGIN, MARGIN)
+    local whole = to - from >= o.length
+    local along = spans(o, if whole then 0 else from, if whole then o.length else to)
+    local first, last = along[1], along[#along]
+    local shape = path.new():move(origin + point(o, first.part, first.from, width / 2))
+    for _, span in along do
+        follow(shape, o, origin, span, width / 2, true)
     end
-    local shape = path.new():move(outer[1])
-    for i = 2, #outer do
-        shape:line(outer[i])
+    if whole then
+        shape:close():move(origin + point(o, last.part, last.to, -width / 2))
+    else
+        shape:line(origin + point(o, last.part, last.to, -width / 2))
     end
-    if to - from >= o.length then
-        shape:close():move(inner[#inner])
-    end
-    for i = #inner, 1, -1 do
-        shape:line(inner[i])
+    for i = #along, 1, -1 do
+        follow(shape, o, origin, along[i], -width / 2, false)
     end
     return shape:close()
 end
@@ -125,11 +147,13 @@ end
 
 local function facing(o: Outline, centre: vector, toward: vector): number
     local best, nearest = math.huge, 0
-    for i = 0, 47 do
-        local distance = o.length * i / 48
-        local apart = vector.magnitude(centre + at(o, distance) - toward)
-        if apart < best then
-            best, nearest = apart, distance
+    for _, part in o.parts do
+        for i = 0, 5 do
+            local distance = part.length * i / 6
+            local apart = vector.magnitude(centre + point(o, part, distance, 0) - toward)
+            if apart < best then
+                best, nearest = apart, part.at + distance
+            end
         end
     end
     return nearest

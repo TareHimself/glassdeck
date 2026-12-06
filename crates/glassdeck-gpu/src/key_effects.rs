@@ -525,6 +525,8 @@ mod tests {
         assert!(!lit.done);
         assert!(lit.shapes.iter().all(|shape| matches!(shape, Shape::Path { .. })));
         assert_eq!(lit.shapes.len(), 6 + 5, "a dash on G, J, Y, U, B and N, then H's glow, line and dash");
+        let curves: usize = lit.shapes.iter().map(|shape| if let Shape::Path { curves, .. } = shape { curves.len() } else { 0 }).sum();
+        assert!(curves < 250, "Murrine checks each pixel against every curve of its path, so the outlines are lines and arcs: {curves} curves");
         let up = Press { stage: Stage::Released { at: since + Duration::from_millis(100) }, ..held };
         let faded = effect.draw(&up, since + Duration::from_millis(800), (960, 540), EFFECT_SCALE).unwrap().unwrap();
         assert!(faded.done && faded.shapes.is_empty());
