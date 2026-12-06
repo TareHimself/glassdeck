@@ -37,7 +37,9 @@ pub struct EncodeSettings {
     pub bitrate: u32,
 }
 
-pub fn start_media_foundation() -> Result<()> {
+/// Media Foundation needs COM on the calling thread and the platform started. Both count their
+/// starts, so starting again on a thread is harmless.
+fn start_media_foundation() -> Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
         MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
@@ -404,7 +406,9 @@ unsafe fn hevc_writer(dst: &Path, size: (u32, u32), rate: u64, settings: EncodeS
     }
 }
 
+/// Every use of Media Foundation opens a reader first, so this starts it on the calling thread.
 unsafe fn open_reader(path: &Path, attributes: Option<&IMFAttributes>) -> Result<IMFSourceReader> {
+    start_media_foundation()?;
     unsafe {
         let url = HSTRING::from(std::path::absolute(path).context("finding the video file")?.as_os_str());
         let reader = MFCreateSourceReaderFromURL(&url, attributes).with_context(|| format!("opening {}", path.display()))?;

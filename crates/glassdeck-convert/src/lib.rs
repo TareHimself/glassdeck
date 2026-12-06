@@ -25,7 +25,6 @@ pub fn cache_dir() -> Result<PathBuf> {
 
 /// A finished video's format, or why it doesn't meet the background spec.
 pub fn video_format(path: &Path) -> Result<VideoFormat> {
-    video::start_media_foundation()?;
     glassdeck_package::check(video::probe(path)?).map_err(|why| anyhow!("{} can't be a background: {why}", path.display()))
 }
 
@@ -33,7 +32,6 @@ pub fn video_format(path: &Path) -> Result<VideoFormat> {
 /// picture is copied as it is when it already meets the spec and nothing is trimmed, and encoded again
 /// otherwise, with `progress` hearing how far, 0 to 1.
 pub fn spec_video(source: &Path, out: &Path, settings: EncodeSettings, cut: video::Cut, progress: &dyn Fn(f32)) -> Result<VideoFormat> {
-    video::start_media_foundation()?;
     let whole = cut.keeps_all_of(video::duration(source)?);
     if whole && glassdeck_package::check(video::probe(source)?).is_ok() {
         video::copy_picture(source, out).with_context(|| format!("copying {} to {}", source.display(), out.display()))?;

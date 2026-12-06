@@ -78,7 +78,6 @@ pub struct VideoFacts {
 
 pub fn facts(path: &Path) -> Result<VideoFacts, LibraryError> {
     let bad = |e: anyhow::Error| LibraryError::BadVideo { reason: format!("{e:#}") };
-    video::start_media_foundation().map_err(bad)?;
     let probed = video::probe(path).map_err(bad)?;
     let length = video::duration(path).map_err(bad)?;
     let codec = match probed.codec {
@@ -100,7 +99,6 @@ pub fn facts(path: &Path) -> Result<VideoFacts, LibraryError> {
 /// The frame at `seconds`, as a base64 JPEG at most `width` wide.
 pub fn frame(path: &Path, seconds: f64, width: u32) -> Result<String, LibraryError> {
     let bad = |e: anyhow::Error| LibraryError::BadVideo { reason: format!("{e:#}") };
-    video::start_media_foundation().map_err(bad)?;
     let (w, h, rgb) = video::frame_at(path, seconds).map_err(bad)?;
     Ok(base64::engine::general_purpose::STANDARD.encode(jpeg(w, h, rgb, width).map_err(bad)?))
 }
@@ -303,7 +301,6 @@ pub fn set_preview(root: &Path, id: &str, seconds: f64) -> Result<String, Librar
     }
     let folder = typed_background(root, id, crate::backgrounds::BackgroundKind::Video)?;
     let bad = |e: anyhow::Error| LibraryError::BadVideo { reason: format!("{e:#}") };
-    video::start_media_foundation().map_err(bad)?;
     let mut deck = read_manifest(&folder)?;
     deck.insert("preview_at".into(), serde_json::json!(seconds));
     crate::library::write_manifest(&folder, &deck)?;
