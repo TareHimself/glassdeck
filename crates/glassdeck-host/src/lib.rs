@@ -19,7 +19,7 @@ use anyhow::{Context, Result};
 use glassdeck_luau::events::{Event, install_events};
 use glassdeck_luau::json::json_api;
 use glassdeck_luau::waiting::Waits;
-use glassdeck_luau::options::{OptionsScript, Panel, Values, any_function, changed_table, options_table};
+use glassdeck_luau::options::{OptionsScript, Panel, Secrets, Values, any_function, changed_table, options_table};
 use glassdeck_luau::messages::{ScriptMessages, Sending, Sent, read_messages};
 use glassdeck_luau::{LuaResultExt, PackageResources, Print, Vm, encode, system_api};
 use glassdeck_messages::Half;
@@ -70,6 +70,37 @@ pub struct HostSide {
     pub label: String,
     options: Option<Declared>,
     run: Run,
+    scrub: Scrub,
+}
+
+/// The secrets `host.luau` was last handed. Its errors and prints show each one as `***`, so a
+/// failed request with a token in its address doesn't put the token in a log.
+#[derive(Clone, Default)]
+struct Scrub(Rc<RefCell<Vec<String>>>);
+
+impl Scrub {
+    fn hide(&self, secrets: &Secrets) {
+        let mut values: Vec<String> = secrets.values().map(|secret| secret.expose().to_owned()).collect();
+        values.sort_by_key(|value| std::cmp::Reverse(value.len()));
+        *self.0.borrow_mut() = values;
+    }
+
+    fn text(&self, text: &str) -> String {
+        self.0.borrow().iter().fold(text.to_owned(), |text, secret| text.replace(secret.as_str(), "***"))
+    }
+
+    fn result<T>(&self, result: Result<T>) -> Result<T> {
+        result.map_err(|error| if self.0.borrow().is_empty() { error } else { anyhow::anyhow!(self.text(&format!("{error:#}"))) })
+    }
+
+    fn print(&self, print: Option<Print>) -> Print {
+        let to: Print = match print {
+            Some(print) => print,
+            None => Rc::new(|line: String| println!("{line}")),
+        };
+        let scrub = self.clone();
+        Rc::new(move |line: String| to(scrub.text(&line)))
+    }
 }
 
 struct Declared {
@@ -118,18 +149,21 @@ impl HostSide {
             Some(source) => {
                 let script = OptionsScript::new(&source);
                 let first = script.first_pass().context("options.luau")?;
+                first.check_secrets_have_a_host(host.is_some())?;
                 Some(Declared { script, first })
             }
             None => None,
         };
+        let scrub = Scrub::default();
         let run = match host {
             Some(script) => {
                 let sockets = websocket::Sockets::new(wake.clone());
+                let print = Some(scrub.print(print));
                 Run::Script(HostVm::start(&script, messages.as_deref(), Net::new(wake, print.clone()), sockets, resources, message_limit, print, services, package.as_ref())?)
             }
             None => Run::Forward { vm: Vm::new()?, slot: Rc::default() },
         };
-        Ok(Some(Self { label, options, run }))
+        Ok(Some(Self { label, options, run, scrub }))
     }
 
     /// The keyboard came or went: `keyboard.connected()` follows it, and `script.on_keyboard` hears
@@ -139,15 +173,16 @@ impl HostSide {
         let Some(connected) = keyboard_change(host.keyboard.get(), connected) else { return Ok(()) };
         host.keyboard.set(connected);
         let Some(on_keyboard) = host.on_keyboard.callback() else { return Ok(()) };
-        host.vm.run(&on_keyboard, connected).context("in script.on_keyboard")
+        self.scrub.result(host.vm.run(&on_keyboard, connected).context("in script.on_keyboard"))
     }
 
     pub fn first(&self) -> &Panel {
         self.options.as_ref().map_or(&NO_OPTIONS, |o| &o.first)
     }
 
-    /// `script.on_options(options, changed)`, or the options sent as they are.
-    pub fn apply_options(&self, chosen: &Values, changed: Option<&BTreeSet<String>>) -> Result<()> {
+    /// `script.on_options(options, changed)`, or the options sent as they are. Only `host.luau` gets
+    /// `secrets`; the options sent as they are never hold any.
+    pub fn apply_options(&self, chosen: &Values, secrets: &Secrets, changed: Option<&BTreeSet<String>>) -> Result<()> {
         let first = self.first();
         let resolved = first.resolve(chosen);
         for why in &resolved.dropped {
@@ -158,16 +193,17 @@ impl HostSide {
         }
         match &self.run {
             Run::Script(host) => {
+                self.scrub.hide(secrets);
                 let Some(on_options) = host.on_options.callback() else { return Ok(()) };
                 let lua = host.vm.lua();
-                let args = (options_table(lua, first, &resolved.values)?, changed_table(lua, first, changed)?);
-                host.vm.run(&on_options, args).context("in script.on_options")
+                let args = (options_table(lua, first, &resolved.values, secrets)?, changed_table(lua, first, changed)?);
+                self.scrub.result(host.vm.run(&on_options, args).context("in script.on_options"))
             }
             Run::Forward { vm, slot } => {
                 if self.options.is_none() {
                     return Ok(());
                 }
-                *slot.borrow_mut() = Some(encode(Value::Table(options_table(vm.lua(), first, &resolved.values)?))?);
+                *slot.borrow_mut() = Some(encode(Value::Table(options_table(vm.lua(), first, &resolved.values, &Secrets::new())?))?);
                 Ok(())
             }
         }
@@ -192,7 +228,7 @@ impl HostSide {
     /// A message from the keyboard half, to `host.luau`'s `bridge.on_<message>` callback.
     pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
         match &self.run {
-            Run::Script(host) => host.messages.deliver(&host.vm, message, payload),
+            Run::Script(host) => self.scrub.result(host.messages.deliver(&host.vm, message, payload)),
             Run::Forward { .. } => Ok(()),
         }
     }
@@ -207,15 +243,13 @@ impl HostSide {
     /// Resumes the callbacks whose `net` answers have arrived; an error means the script failed and should stop.
     pub fn run_answers(&self) -> Result<()> {
         let Run::Script(host) = &self.run else { return Ok(()) };
-        host.net.deliver(host.vm.lua(), &host.waits)?;
-        host.sockets.deliver(&host.vm)?;
-        host.vm.resume_answered()
+        self.scrub.result(host.run_answers())
     }
 
     /// Runs due timers; an error means the script failed and should stop.
     pub fn run_timers(&self, now: Instant) -> Result<()> {
         let Run::Script(host) = &self.run else { return Ok(()) };
-        host.vm.run_due_timers(now)
+        self.scrub.result(host.vm.run_due_timers(now))
     }
 
     pub fn next_timer(&self) -> Option<Instant> {
@@ -227,6 +261,12 @@ impl HostSide {
 }
 
 impl HostVm {
+    fn run_answers(&self) -> Result<()> {
+        self.net.deliver(self.vm.lua(), &self.waits)?;
+        self.sockets.deliver(&self.vm)?;
+        self.vm.resume_answered()
+    }
+
     /// `resources` gives `script.resources` and `keyboard.resources`; `message_limit` caps one message.
     fn start(
         script: &str,
@@ -338,6 +378,54 @@ mod tests {
 
     fn host(script: &str) -> HostSide {
         host_with(script, &Services::new(Media::nothing(), Stores::in_memory()))
+    }
+
+    const WEATHER_OPTIONS: &str = r#"option("city", field.text("London")) secret("token")"#;
+
+    fn weather(host: Option<&str>, print: Option<Print>) -> Result<Option<HostSide>> {
+        let sources = Sources {
+            label: "weather".into(),
+            options: Some(WEATHER_OPTIONS.into()),
+            host: host.map(str::to_owned),
+            resources: None,
+            message_limit: None,
+            print,
+            messages: None,
+            wake: None,
+            package: Some(QualifiedId::parse("widget.local.user.weather").unwrap()),
+        };
+        HostSide::start(sources, &Services::new(Media::nothing(), Stores::in_memory()))
+    }
+
+    fn token(value: &str) -> Secrets {
+        Secrets::from([("token".to_owned(), glassdeck_platform::secrets::Secret::new(value.into()).unwrap())])
+    }
+
+    #[test]
+    fn host_luau_gets_its_secrets_and_hears_when_one_changes() {
+        let side = weather(Some("script.on_options(function(options, changed) heard, token_changed, city_changed = options.token, changed.token, changed.city end)"), None).unwrap().unwrap();
+        side.apply_options(&Values::new(), &Secrets::new(), None).unwrap();
+        assert_eq!(global::<Option<String>>(&side, "heard"), None);
+        side.apply_options(&Values::new(), &token("hunter2"), Some(&BTreeSet::from(["token".to_owned()]))).unwrap();
+        assert_eq!(global::<Option<String>>(&side, "heard").as_deref(), Some("hunter2"));
+        assert!(global::<bool>(&side, "token_changed") && !global::<bool>(&side, "city_changed"));
+    }
+
+    #[test]
+    fn a_secret_without_a_host_luau_is_refused() {
+        let error = weather(None, None).err().expect("refused").to_string();
+        assert!(error.contains("only host.luau can read secrets"), "{error}");
+    }
+
+    #[test]
+    fn errors_and_prints_show_a_secret_as_stars() {
+        let printed = Rc::new(RefCell::new(Vec::new()));
+        let lines = Rc::clone(&printed);
+        let print: Print = Rc::new(move |line| lines.borrow_mut().push(line));
+        let side = weather(Some("script.on_options(function(options) print('asking with ' .. options.token) error('refused: ' .. options.token) end)"), Some(print)).unwrap().unwrap();
+        let error = format!("{:#}", side.apply_options(&Values::new(), &token("hunter2"), None).unwrap_err());
+        assert!(error.contains("refused: ***") && !error.contains("hunter2"), "{error}");
+        assert_eq!(printed.borrow().as_slice(), ["asking with ***"]);
     }
 
     fn host_with(script: &str, services: &Services) -> HostSide {

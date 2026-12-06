@@ -14,7 +14,7 @@ use std::time::{Instant, SystemTime};
 
 use anyhow::Result;
 use glassdeck_luau::messages::Sent;
-use glassdeck_luau::options::read_values;
+use glassdeck_luau::options::{Secrets, read_values};
 use glassdeck_luau::PackageResources;
 use glassdeck_luau::is_crash;
 use glassdeck_package::{API, Blocked, Deck, QualifiedId, Unpromised};
@@ -402,7 +402,7 @@ impl Host {
                 running.entry = wanted.entry;
                 let label = &running.side.label;
                 let chosen = read_values(label, running.side.first(), running.entry.options.iter());
-                if let Err(e) = running.side.apply_options(&chosen, Some(&changed)) {
+                if let Err(e) = running.side.apply_options(&chosen, &Secrets::new(), Some(&changed)) {
                     eprintln!("error: {label}'s options: {e:#}");
                     self.block(running.unpromised.as_ref(), &e);
                 }
@@ -435,7 +435,7 @@ impl Host {
                 package: Some(entry.package.clone()),
             };
             let Some(side) = HostSide::start(sources, &self.services)? else { return Ok(None) };
-            side.apply_options(&read_values(&label, side.first(), entry.options.iter()), None)?;
+            side.apply_options(&read_values(&label, side.first(), entry.options.iter()), &Secrets::new(), None)?;
             side.set_keyboard(self.keyboard)?;
             Ok(Some(side))
         })();

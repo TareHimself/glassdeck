@@ -370,6 +370,17 @@ pub enum PanelItem {
     Section { path: String, label: String, items: Vec<PanelItem> },
     Heading { text: String },
     Option(OptionView),
+    Secret(SecretView),
+}
+
+/// A secret, such as an API token. Its value never leaves the secret store, so only whether it's set shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+pub struct SecretView {
+    pub path: String,
+    pub label: String,
+    pub set: bool,
+    pub visible: bool,
+    pub hint: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]

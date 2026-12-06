@@ -13,6 +13,7 @@ glassdeck-convert.workspace = true
 glassdeck-luau.workspace = true
 glassdeck-luau-check.workspace = true
 glassdeck-package.workspace = true
+glassdeck-platform.workspace = true
 glassdeck-proto.workspace = true
 glassdeck-setup.workspace = true
 glassdeck-slang.workspace = true

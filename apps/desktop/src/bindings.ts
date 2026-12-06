@@ -771,7 +771,9 @@ export type PackageTried = {
 
 export type PanelItem = ({ item: "section"; path: string; label: string; items: PanelItem[] }) & { text?: never } | ({ item: "heading"; text: string }) & { items?: never; label?: never; path?: never } | {
 	item: "option",
-} & OptionView;
+} & OptionView | {
+	item: "secret",
+} & SecretView;
 
 export type PanelLayout = {
 	keys: PanelRect[],
@@ -900,6 +902,15 @@ export type ScriptError = {
 	message: string,
 	/**  It doesn't parse; the language server already marks these in the editor */
 	syntax: boolean,
+};
+
+/**  A secret, such as an API token. Its value never leaves the secret store, so only whether it's set shows. */
+export type SecretView = {
+	path: string,
+	label: string,
+	set: boolean,
+	visible: boolean,
+	hint: string | null,
 };
 
 /**  Why they couldn't be read or saved. */

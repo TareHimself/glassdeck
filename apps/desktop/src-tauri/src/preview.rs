@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result};
 use base64::Engine;
 use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
-use glassdeck_luau::options::read_values;
+use glassdeck_luau::options::{Secrets, read_values};
 use glassdeck_luau::placement::{PlacedWidget, Placement};
 use glassdeck_luau::{LiveName, PackageResources, Print};
 use glassdeck_package::{QualifiedId, pack_folder};
@@ -299,7 +299,7 @@ fn deliver(cx: &Session, r: &mut Running) {
 pub(crate) fn apply_options(cx: &Session, r: &mut Running, values: &serde_json::Map<String, serde_json::Value>) {
     let Some(host) = &r.host else { return };
     let chosen = read_values("preview", host.first(), values.iter());
-    if let Err(e) = host.apply_options(&chosen, None) {
+    if let Err(e) = host.apply_options(&chosen, &Secrets::new(), None) {
         cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}"));
     }
 }

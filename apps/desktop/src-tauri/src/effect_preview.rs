@@ -22,7 +22,7 @@ use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
 use glassdeck_layout::{Layout, Variant};
 use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
-use glassdeck_luau::options::read_values;
+use glassdeck_luau::options::{Secrets, read_values};
 use glassdeck_luau::{PackageResources, Print};
 use glassdeck_proto::compositor::{MAX_SCRIPT_PAYLOAD_LEN, PanelRect};
 use glassdeck_package::{Board, Deck, EffectArea, EffectProgram, EffectShaderFiles, PANEL, pack_folder};
@@ -418,7 +418,7 @@ fn host_half(deck: &Path, services: &Services, wake: &Wake, print: Print) -> Res
         package: None,
     };
     let Some(host) = HostSide::start(sources, services)? else { return Ok(None) };
-    host.apply_options(&read_values("preview", host.first(), serde_json::Map::new().iter()), None)?;
+    host.apply_options(&read_values("preview", host.first(), serde_json::Map::new().iter()), &Secrets::new(), None)?;
     Ok(Some(host))
 }
 

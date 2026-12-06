@@ -1,14 +1,15 @@
 //! `options.luau`: what the user can set for a package, declared with calls like
-//! `option("speed", field.range(0.08, 0, 0.5))`. It runs in a VM holding only `field`, `color` and `current`
-//! (the values so far), first with no stored values to learn the defaults, then again whenever a
-//! value changes. Every run must declare the same options; values only change what's shown.
+//! `option("speed", field.range(0.08, 0, 0.5))` and `secret("token")`. It runs in a VM holding only `field`,
+//! `color` and `current` (the values so far), first with no stored values to learn the defaults, then again
+//! whenever a value changes. Every run must declare the same options; values only change what's shown.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use anyhow::{Context, Result, bail, ensure};
-use mlua::{AnyUserData, Function, Lua, MetaMethod, Table, UserData, UserDataMethods, Value, Vector};
+use glassdeck_platform::secrets::Secret;
+use mlua::{AnyUserData, Function, Lua, MetaMethod, Table, UserData, UserDataMethods, Value, Variadic, Vector};
 
 use crate::standard::Standard;
 use crate::{LuaResultExt, Vm};
@@ -74,11 +75,38 @@ pub struct OptionItem {
     pub hint: Option<String>,
 }
 
+/// An option only the package's `host.luau` reads, such as an API token. It has no default, and its
+/// value is kept in the OS's secret store, never in the theme.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SecretItem {
+    pub path: OptionPath,
+    pub label: String,
+    pub visible: bool,
+    pub hint: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Section { path: OptionPath, label: String, items: Vec<Item> },
     Option(OptionItem),
+    Secret(SecretItem),
     Heading(String),
+}
+
+/// An option or a secret: what sits at a path.
+#[derive(Clone, Copy)]
+enum Leaf<'a> {
+    Option(&'a OptionItem),
+    Secret(&'a SecretItem),
+}
+
+impl Leaf<'_> {
+    fn path(&self) -> &OptionPath {
+        match self {
+            Self::Option(option) => &option.path,
+            Self::Secret(secret) => &secret.path,
+        }
+    }
 }
 
 /// One run's result: the panel to draw, in the order the script declared it.
@@ -89,6 +117,9 @@ pub struct Panel {
 
 /// Values by path.
 pub type Values = BTreeMap<String, OptionValue>;
+
+/// Secrets by path, for the package's `host.luau` and nothing else.
+pub type Secrets = BTreeMap<String, Secret>;
 
 /// Chosen values checked against a panel: what to use, and what was dropped and why.
 #[derive(Clone, Debug, PartialEq)]
@@ -142,12 +173,13 @@ impl Kind {
 }
 
 impl Panel {
-    /// Every option, in order, sections flattened.
-    pub fn options(&self) -> Vec<&OptionItem> {
-        fn walk<'a>(items: &'a [Item], out: &mut Vec<&'a OptionItem>) {
+    /// Every option and secret, in order, sections flattened.
+    fn leaves(&self) -> Vec<Leaf<'_>> {
+        fn walk<'a>(items: &'a [Item], out: &mut Vec<Leaf<'a>>) {
             for item in items {
                 match item {
-                    Item::Option(option) => out.push(option),
+                    Item::Option(option) => out.push(Leaf::Option(option)),
+                    Item::Secret(secret) => out.push(Leaf::Secret(secret)),
                     Item::Section { items, .. } => walk(items, out),
                     Item::Heading(_) => {}
                 }
@@ -156,6 +188,29 @@ impl Panel {
         let mut out = Vec::new();
         walk(&self.items, &mut out);
         out
+    }
+
+    /// Every option, in order, sections flattened. Secrets aren't options: see `secrets`.
+    pub fn options(&self) -> Vec<&OptionItem> {
+        self.leaves().into_iter().filter_map(|leaf| if let Leaf::Option(option) = leaf { Some(option) } else { None }).collect()
+    }
+
+    pub fn secrets(&self) -> Vec<&SecretItem> {
+        self.leaves().into_iter().filter_map(|leaf| if let Leaf::Secret(secret) = leaf { Some(secret) } else { None }).collect()
+    }
+
+    pub fn is_secret(&self, path: &str) -> bool {
+        self.secrets().iter().any(|secret| secret.path.as_str() == path)
+    }
+
+    /// Without a `host.luau`, the implicit host could only send a secret on to the keyboard.
+    pub fn check_secrets_have_a_host(&self, has_host: bool) -> Result<()> {
+        let paths: Vec<&str> = self.secrets().into_iter().map(|secret| secret.path.as_str()).collect();
+        if has_host || paths.is_empty() {
+            return Ok(());
+        }
+        let plural = if paths.len() == 1 { "" } else { "s" };
+        bail!("options.luau declares the secret{plural} {}, but only host.luau can read secrets, and this package has none", paths.join(", "))
     }
 
     pub fn defaults(&self) -> Values {
@@ -169,6 +224,7 @@ impl Panel {
         let mut dropped = Vec::new();
         for (path, value) in chosen {
             match options.get(path.as_str()) {
+                None if self.is_secret(path) => dropped.push(format!("{path}: it's a secret, which a theme can't hold")),
                 None => dropped.push(format!("{path}: there's no such option any more")),
                 Some(option) => match option.kind.refuses(value) {
                     Some(why) => dropped.push(format!("{path}: {why}")),
@@ -181,30 +237,46 @@ impl Panel {
         Resolved { values, dropped }
     }
 
-    /// Which options exist and their kinds: what every run must keep the same.
+    /// Which options and secrets exist, and the options' kinds: what every run must keep the same.
     fn signature(&self) -> Vec<(OptionPath, &'static str)> {
-        self.options().into_iter().map(|o| (o.path.clone(), o.kind.name())).collect()
+        self.leaves()
+            .into_iter()
+            .map(|leaf| match leaf {
+                Leaf::Option(option) => (option.path.clone(), option.kind.name()),
+                Leaf::Secret(secret) => (secret.path.clone(), "secret"),
+            })
+            .collect()
     }
 }
 
 impl Panel {
-    /// `options.d.luau`: `Options` (what `host.luau` and `current` hold) and `Changed` (the same shape, options as booleans).
+    /// `options.d.luau`: `Options` (what `host.luau` gets), `Changed` (the same shape, as booleans) and
+    /// `Current` (what `options.luau` reads: `Options` without its secrets).
     pub fn definitions(&self) -> String {
-        fn fields(items: &[Item], depth: usize, leaf: &dyn Fn(&Kind) -> String, out: &mut String) {
+        fn fields(items: &[Item], depth: usize, leaf: &dyn Fn(Leaf) -> Option<String>, out: &mut String) {
             let indent = "    ".repeat(depth);
             for item in items {
+                let declared = match item {
+                    Item::Option(option) => Some(Leaf::Option(option)),
+                    Item::Secret(secret) => Some(Leaf::Secret(secret)),
+                    Item::Section { .. } | Item::Heading(_) => None,
+                };
+                if let Some(declared) = declared
+                    && let Some(kind) = leaf(declared)
+                {
+                    out.push_str(&format!("{indent}{}: {kind},\n", declared.path().key()));
+                }
                 match item {
-                    Item::Option(option) => out.push_str(&format!("{indent}{}: {},\n", option.path.key(), leaf(&option.kind))),
                     Item::Section { path, items, .. } => {
                         out.push_str(&format!("{indent}{}: {{\n", path.key()));
                         fields(items, depth + 1, leaf, out);
                         out.push_str(&format!("{indent}}},\n"));
                     }
-                    Item::Heading(_) => {}
+                    Item::Option(_) | Item::Secret(_) | Item::Heading(_) => {}
                 }
             }
         }
-        let value = |kind: &Kind| match kind {
+        let option = |kind: &Kind| match kind {
             Kind::Color { .. } => "Color".to_owned(),
             Kind::Range { .. } | Kind::Number { .. } => "number".to_owned(),
             Kind::Toggle { .. } => "boolean".to_owned(),
@@ -212,9 +284,17 @@ impl Panel {
             Kind::Choice { values, .. } => values.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(" | "),
         };
         let mut out = String::from("export type Options = {\n");
-        fields(&self.items, 1, &value, &mut out);
+        fields(&self.items, 1, &|leaf| Some(match leaf {
+            Leaf::Option(o) => option(&o.kind),
+            Leaf::Secret(_) => "string?".to_owned(),
+        }), &mut out);
         out.push_str("}\n\nexport type Changed = {\n");
-        fields(&self.items, 1, &|_| "boolean".to_owned(), &mut out);
+        fields(&self.items, 1, &|_| Some("boolean".to_owned()), &mut out);
+        out.push_str("}\n\nexport type Current = {\n");
+        fields(&self.items, 1, &|leaf| match leaf {
+            Leaf::Option(o) => Some(option(&o.kind)),
+            Leaf::Secret(_) => None,
+        }, &mut out);
         out.push_str("}\n");
         out
     }
@@ -338,7 +418,11 @@ pub fn read_values<'a>(owner: &str, panel: &Panel, stored: impl Iterator<Item = 
     let mut values = Values::new();
     for (path, json) in stored {
         let Some(kind) = kinds.get(path.as_str()) else {
-            eprintln!("Options: {owner} has no option {path} any more; its stored value is ignored");
+            if panel.is_secret(path) {
+                eprintln!("Options: {owner} {path} is a secret, so its stored value is ignored");
+            } else {
+                eprintln!("Options: {owner} has no option {path} any more; its stored value is ignored");
+            }
             continue;
         };
         match OptionValue::from_json(kind, json) {
@@ -351,22 +435,30 @@ pub fn read_values<'a>(owner: &str, panel: &Panel, stored: impl Iterator<Item = 
     values
 }
 
-/// `options` for `host.luau`: the values, nested by section like the panel.
-pub fn options_table(lua: &Lua, panel: &Panel, values: &Values) -> Result<Table> {
-    nested(lua, &panel.items, &|option| values.get(option.path.as_str()).cloned().unwrap_or_else(|| option.kind.default_value()).to_lua(lua))
+/// `options` for `host.luau`: the values, nested by section like the panel. A secret that isn't in
+/// `secrets` is `nil`; only the package's own `host.luau` is handed any.
+pub fn options_table(lua: &Lua, panel: &Panel, values: &Values, secrets: &Secrets) -> Result<Table> {
+    nested(lua, &panel.items, &|leaf| match leaf {
+        Leaf::Option(option) => values.get(option.path.as_str()).cloned().unwrap_or_else(|| option.kind.default_value()).to_lua(lua),
+        Leaf::Secret(secret) => match secrets.get(secret.path.as_str()) {
+            Some(value) => Ok(Value::String(lua.create_string(value.expose())?)),
+            None => Ok(Value::Nil),
+        },
+    })
 }
 
-/// `changed` for `host.luau`: the same shape, each option `true` if its path is in `changed`, or every
-/// option `true` when `changed` is `None` (the first call).
+/// `changed` for `host.luau`: the same shape, each option or secret `true` if its path is in `changed`,
+/// or every one `true` when `changed` is `None` (the first call).
 pub fn changed_table(lua: &Lua, panel: &Panel, changed: Option<&BTreeSet<String>>) -> Result<Table> {
-    nested(lua, &panel.items, &|option| Ok(Value::Boolean(changed.is_none_or(|c| c.contains(option.path.as_str())))))
+    nested(lua, &panel.items, &|leaf| Ok(Value::Boolean(changed.is_none_or(|c| c.contains(leaf.path().as_str())))))
 }
 
-fn nested(lua: &Lua, items: &[Item], leaf: &dyn Fn(&OptionItem) -> mlua::Result<Value>) -> Result<Table> {
+fn nested(lua: &Lua, items: &[Item], leaf: &dyn Fn(Leaf) -> mlua::Result<Value>) -> Result<Table> {
     let table = lua.create_table().lua_context("creating options")?;
     for item in items {
         match item {
-            Item::Option(option) => table.raw_set(option.path.key(), leaf(option).lua_context("filling options")?).lua_context("filling options")?,
+            Item::Option(option) => table.raw_set(option.path.key(), leaf(Leaf::Option(option)).lua_context("filling options")?).lua_context("filling options")?,
+            Item::Secret(secret) => table.raw_set(secret.path.key(), leaf(Leaf::Secret(secret)).lua_context("filling options")?).lua_context("filling options")?,
             Item::Section { path, items, .. } => table.raw_set(path.key(), nested(lua, items, leaf)?).lua_context("filling options")?,
             Item::Heading(_) => {}
         }
@@ -510,26 +602,48 @@ fn text(value: &Value) -> Result<String, String> {
     }
 }
 
-/// What `option(...)` returns, for `:visible(...)` and `:hint(...)`.
+/// What `option(...)` and `secret(...)` return, for `:visible(...)` and `:hint(...)`.
 struct Handle {
     state: Rc<RefCell<State>>,
-    index: usize,
+    declared: Declared,
+}
+
+#[derive(Clone, Copy)]
+enum Declared {
+    Option(usize),
+    Secret(usize),
+}
+
+impl Handle {
+    fn set(&self, visible: Option<bool>, hint: Option<String>) {
+        let mut state = self.state.borrow_mut();
+        let (shown, help) = match self.declared {
+            Declared::Option(index) => {
+                let option = &mut state.options[index];
+                (&mut option.visible, &mut option.hint)
+            }
+            Declared::Secret(index) => {
+                let secret = &mut state.secrets[index];
+                (&mut secret.visible, &mut secret.hint)
+            }
+        };
+        if let Some(visible) = visible {
+            *shown = visible;
+        }
+        if hint.is_some() {
+            *help = hint;
+        }
+    }
 }
 
 impl UserData for Handle {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_function("visible", |_, (handle, shown): (AnyUserData, bool)| {
-            {
-                let h = handle.borrow::<Handle>()?;
-                h.state.borrow_mut().options[h.index].visible = shown;
-            }
+            handle.borrow::<Handle>()?.set(Some(shown), None);
             Ok(handle)
         });
         methods.add_function("hint", |_, (handle, hint): (AnyUserData, String)| {
-            {
-                let h = handle.borrow::<Handle>()?;
-                h.state.borrow_mut().options[h.index].hint = Some(hint);
-            }
+            handle.borrow::<Handle>()?.set(None, Some(hint));
             Ok(handle)
         });
     }
@@ -545,6 +659,7 @@ struct Frame {
 enum Built {
     Section(Frame),
     Option(usize),
+    Secret(usize),
     Heading(String),
 }
 
@@ -554,6 +669,7 @@ struct State {
     /// Sections still open, innermost last
     sections: Vec<Frame>,
     options: Vec<OptionItem>,
+    secrets: Vec<SecretItem>,
     paths: BTreeSet<OptionPath>,
 }
 
@@ -568,7 +684,19 @@ impl State {
             None => &mut self.top,
         }
     }
+
+    /// The path `key` gets in the section being built, refused if something already has it.
+    fn claim(&mut self, key: &str) -> mlua::Result<OptionPath> {
+        let path = OptionPath::new(self.parent(), key);
+        if !self.paths.insert(path.clone()) {
+            return Err(mlua::Error::runtime(format!("{path} is declared twice")));
+        }
+        Ok(path)
+    }
 }
+
+/// The paths of the secrets declared so far, which `current` refuses by name.
+type SecretPaths = Rc<RefCell<BTreeSet<String>>>;
 
 fn execute(source: &str, values: &Values) -> Result<Panel> {
     let vm = Vm::with(Standard::Repeatable)?;
@@ -577,26 +705,29 @@ fn execute(source: &str, values: &Values) -> Result<Panel> {
     install_fields(lua)?;
     lua.globals().set("color", crate::color::color_api(lua)?).lua_context("installing color")?;
     vm.seal()?;
-    let current = guarded_table(lua, "current")?;
+    let secrets = SecretPaths::default();
+    let current = guarded_table(lua, "", &secrets)?;
     lua.globals().set("current", &current).lua_context("injecting current")?;
-    install_structure(lua, &state, &current, values)?;
+    install_structure(lua, &state, &current, &secrets, values)?;
     vm.load::<()>(source, "options.luau")?;
 
-    let state = state.take();
+    let mut state = state.take();
     ensure!(state.sections.is_empty(), "a section didn't finish");
     for option in &state.options {
         check_kind(option).with_context(|| format!("option {}", option.path))?;
     }
-    Ok(Panel { items: finish(state.top, &state.options) })
+    let top = std::mem::take(&mut state.top);
+    Ok(Panel { items: finish(top, &state) })
 }
 
-fn finish(items: Vec<Built>, options: &[OptionItem]) -> Vec<Item> {
+fn finish(items: Vec<Built>, state: &State) -> Vec<Item> {
     items
         .into_iter()
         .map(|built| match built {
-            Built::Option(index) => Item::Option(options[index].clone()),
+            Built::Option(index) => Item::Option(state.options[index].clone()),
+            Built::Secret(index) => Item::Secret(state.secrets[index].clone()),
             Built::Heading(text) => Item::Heading(text),
-            Built::Section(frame) => Item::Section { path: frame.path, label: frame.label, items: finish(frame.items, options) },
+            Built::Section(frame) => Item::Section { path: frame.path, label: frame.label, items: finish(frame.items, state) },
         })
         .collect()
 }
@@ -627,14 +758,20 @@ fn check_kind(option: &OptionItem) -> Result<()> {
     Ok(())
 }
 
-/// A table whose missing keys are an error naming the path, so a misspelt or later option is reported.
-fn guarded_table(lua: &Lua, path: &str) -> Result<Table> {
+/// `current` or one of its sections (`section` is its path, empty for `current` itself). A missing key
+/// is an error naming the path, so a misspelt or later option, or a secret, is reported.
+fn guarded_table(lua: &Lua, section: &str, secrets: &SecretPaths) -> Result<Table> {
     let table = lua.create_table().lua_context("creating current")?;
     let metatable = lua.create_table().lua_context("creating current")?;
-    let path = path.to_owned();
+    let section = section.to_owned();
+    let secrets = Rc::clone(secrets);
     let missing = lua
         .create_function(move |_, (_, key): (Table, String)| -> mlua::Result<()> {
-            Err(mlua::Error::runtime(format!("{path}.{key} isn't declared yet; options read only those declared above them")))
+            let path = if section.is_empty() { key } else { format!("{section}.{key}") };
+            if secrets.borrow().contains(&path) {
+                return Err(mlua::Error::runtime(format!("current.{path} is a secret, and options.luau can't read secrets")));
+            }
+            Err(mlua::Error::runtime(format!("current.{path} isn't declared yet; options read only those declared above them")))
         })
         .lua_context("creating current")?;
     metatable.raw_set(MetaMethod::Index.name(), missing).lua_context("creating current")?;
@@ -688,8 +825,8 @@ fn runtime(e: anyhow::Error) -> mlua::Error {
     mlua::Error::runtime(format!("{e:#}"))
 }
 
-/// `option`, `section` and `heading`, which record into `state` and fill `current` as they go.
-fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, current: &Table, values: &Values) -> Result<()> {
+/// `option`, `secret`, `section` and `heading`, which record into `state` and fill `current` as they go.
+fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, current: &Table, secrets: &SecretPaths, values: &Values) -> Result<()> {
     let globals = lua.globals();
     let tables: Rc<RefCell<BTreeMap<Option<OptionPath>, Table>>> = Rc::new(RefCell::new(BTreeMap::from([(None, current.clone())])));
 
@@ -713,22 +850,43 @@ fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, current: &Table, val
                 .clone();
             let mut state = recording.borrow_mut();
             let parent = state.parent().cloned();
-            let path = OptionPath::new(parent.as_ref(), &key);
-            if !state.paths.insert(path.clone()) {
-                return Err(mlua::Error::runtime(format!("{path} is declared twice")));
-            }
+            let path = state.claim(&key)?;
             let value = values.get(path.as_str()).cloned().unwrap_or_else(|| kind.default_value());
             known.borrow()[&parent].raw_set(key, value.to_lua(lua)?)?;
             let index = state.options.len();
             state.options.push(OptionItem { path, label, kind, visible: true, hint: None });
             state.items().push(Built::Option(index));
-            Ok(Handle { state: Rc::clone(&recording), index })
+            Ok(Handle { state: Rc::clone(&recording), declared: Declared::Option(index) })
         })
         .lua_context("creating option")?;
     globals.set("option", option).lua_context("installing option")?;
 
     let recording = Rc::clone(state);
+    let secret_paths = Rc::clone(secrets);
+    let secret = lua
+        .create_function(move |_, (key, label, rest): (String, Option<Value>, Variadic<Value>)| {
+            check_key(&key).map_err(runtime)?;
+            if !rest.is_empty() {
+                return Err(mlua::Error::runtime(format!("secret {key} takes a key and a label only: a secret has no default")));
+            }
+            let label = match label {
+                Some(label) => text(&label).map_err(|why| mlua::Error::runtime(format!("secret {key}: the label {why}")))?,
+                None => label_from_key(&key),
+            };
+            let mut state = recording.borrow_mut();
+            let path = state.claim(&key)?;
+            secret_paths.borrow_mut().insert(path.to_string());
+            let index = state.secrets.len();
+            state.secrets.push(SecretItem { path, label, visible: true, hint: None });
+            state.items().push(Built::Secret(index));
+            Ok(Handle { state: Rc::clone(&recording), declared: Declared::Secret(index) })
+        })
+        .lua_context("creating secret")?;
+    globals.set("secret", secret).lua_context("installing secret")?;
+
+    let recording = Rc::clone(state);
     let known = Rc::clone(&tables);
+    let secret_paths = Rc::clone(secrets);
     let section = lua
         .create_function(move |lua, (key, second, third): (String, Value, Option<Function>)| {
             check_key(&key).map_err(runtime)?;
@@ -740,11 +898,8 @@ fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, current: &Table, val
             let path = {
                 let mut state = recording.borrow_mut();
                 let parent = state.parent().cloned();
-                let path = OptionPath::new(parent.as_ref(), &key);
-                if !state.paths.insert(path.clone()) {
-                    return Err(mlua::Error::runtime(format!("{path} is declared twice")));
-                }
-                let table = guarded_table(lua, &format!("current.{path}")).map_err(runtime)?;
+                let path = state.claim(&key)?;
+                let table = guarded_table(lua, path.as_str(), &secret_paths).map_err(runtime)?;
                 known.borrow()[&parent].raw_set(key, &table)?;
                 known.borrow_mut().insert(Some(path.clone()), table);
                 state.sections.push(Frame { path: path.clone(), label, items: Vec::new() });
@@ -884,7 +1039,7 @@ mod tests {
         let first = script().first_pass().unwrap();
         let values = first.resolve(&Values::from([("motion.rings.speed".to_owned(), OptionValue::Number(3.0))])).values;
         let lua = Lua::new();
-        lua.globals().set("options", options_table(&lua, &first, &values).unwrap()).unwrap();
+        lua.globals().set("options", options_table(&lua, &first, &values, &Secrets::new()).unwrap()).unwrap();
         let changed = BTreeSet::from(["motion.rings.speed".to_owned()]);
         lua.globals().set("changed", changed_table(&lua, &first, Some(&changed)).unwrap()).unwrap();
         lua.globals().set("any", any_function(&lua).unwrap()).unwrap();
@@ -896,6 +1051,92 @@ mod tests {
         let all = changed_table(&lua, &first, None).unwrap();
         lua.globals().set("all", all).unwrap();
         assert!(lua.load("return all.colours.night and all.motion.rings.on").eval::<bool>().unwrap());
+    }
+
+    const WEATHER: &str = r#"
+        option("city", field.text("London"))
+        section("account", function()
+            secret("token", "API token"):hint("From your weather service")
+            option("units", field.choice("metric", { "metric", "imperial" }))
+        end)
+    "#;
+
+    #[test]
+    fn a_secret_is_declared_with_its_label_and_has_no_value() {
+        let panel = OptionsScript::new(WEATHER).first_pass().unwrap();
+        let secrets = panel.secrets();
+        assert_eq!(secrets.len(), 1);
+        assert_eq!((secrets[0].path.as_str(), secrets[0].label.as_str()), ("account.token", "API token"));
+        assert_eq!(secrets[0].hint.as_deref(), Some("From your weather service"));
+        assert!(panel.options().iter().all(|o| o.path.as_str() != "account.token"));
+        assert!(!panel.defaults().contains_key("account.token"));
+        assert!(panel.is_secret("account.token") && !panel.is_secret("city"));
+        let unlabelled = OptionsScript::new(r#"secret("api_key"):visible(false)"#).first_pass().unwrap();
+        let secret = unlabelled.secrets()[0];
+        assert_eq!((secret.label.as_str(), secret.visible), ("Api key", false));
+    }
+
+    #[test]
+    fn options_luau_cant_read_a_secret_or_give_it_a_default() {
+        let error = |source: &str| format!("{:#}", OptionsScript::new(source).first_pass().unwrap_err());
+        let read = error(r#"section("a", function() secret("token") end) option("x", field.toggle(current.a.token ~= nil))"#);
+        assert!(read.contains("current.a.token is a secret"), "{read}");
+        assert!(error(r#"secret("token", "Token", "hunter2")"#).contains("a secret has no default"));
+        assert!(error(r#"secret("token", field.text("hunter2"))"#).contains("secret token: the label takes a string"));
+        assert!(error(r#"option("token", field.toggle(true)) secret("token")"#).contains("token is declared twice"));
+    }
+
+    #[test]
+    fn secrets_need_a_host_luau() {
+        let panel = OptionsScript::new(WEATHER).first_pass().unwrap();
+        assert!(panel.check_secrets_have_a_host(true).is_ok());
+        let error = panel.check_secrets_have_a_host(false).unwrap_err().to_string();
+        assert!(error.contains("the secret account.token, but only host.luau can read secrets"), "{error}");
+        assert!(script().first_pass().unwrap().check_secrets_have_a_host(false).is_ok());
+    }
+
+    #[test]
+    fn every_run_must_declare_the_same_secrets() {
+        let script = OptionsScript::new(r#"option("on", field.toggle(false)) if current.on then secret("token") end"#);
+        let first = script.first_pass().unwrap();
+        let values = first.resolve(&Values::from([("on".to_owned(), OptionValue::Bool(true))])).values;
+        let error = format!("{:#}", script.run(&first, &values).unwrap_err());
+        assert!(error.contains("new: token"), "{error}");
+    }
+
+    #[test]
+    fn a_stored_value_at_a_secrets_path_is_dropped_without_showing_it() {
+        let panel = OptionsScript::new(WEATHER).first_pass().unwrap();
+        let resolved = panel.resolve(&Values::from([("account.token".to_owned(), OptionValue::Text("hunter2".into()))]));
+        assert_eq!(resolved.dropped, ["account.token: it's a secret, which a theme can't hold"]);
+        assert!(!resolved.values.contains_key("account.token"));
+        let stored = serde_json::Map::from_iter([("account.token".to_owned(), serde_json::json!("hunter2"))]);
+        assert!(read_values("test", &panel, stored.iter()).is_empty());
+    }
+
+    #[test]
+    fn host_luau_gets_a_secret_only_when_handed_one() {
+        let panel = OptionsScript::new(WEATHER).first_pass().unwrap();
+        let lua = Lua::new();
+        let token = Secrets::from([("account.token".to_owned(), Secret::new("hunter2".into()).unwrap())]);
+        lua.globals().set("with", options_table(&lua, &panel, &Values::new(), &token).unwrap()).unwrap();
+        lua.globals().set("without", options_table(&lua, &panel, &Values::new(), &Secrets::new()).unwrap()).unwrap();
+        let changed = BTreeSet::from(["account.token".to_owned()]);
+        lua.globals().set("changed", changed_table(&lua, &panel, Some(&changed)).unwrap()).unwrap();
+        lua.globals().set("any", any_function(&lua).unwrap()).unwrap();
+        let check: bool = lua
+            .load("return with.account.token == 'hunter2' and without.account.token == nil and without.account.units == 'metric' and changed.account.token and not changed.city and any(changed.account)")
+            .eval()
+            .unwrap();
+        assert!(check);
+    }
+
+    #[test]
+    fn secrets_are_optional_strings_for_the_host_and_missing_from_current() {
+        let definitions = OptionsScript::new(WEATHER).first_pass().unwrap().definitions();
+        assert!(definitions.contains("export type Options = {\n    city: string,\n    account: {\n        token: string?,\n        units: \"metric\" | \"imperial\",\n    },\n}\n"), "{definitions}");
+        assert!(definitions.contains("export type Changed = {\n    city: boolean,\n    account: {\n        token: boolean,\n"), "{definitions}");
+        assert!(definitions.contains("export type Current = {\n    city: string,\n    account: {\n        units: \"metric\" | \"imperial\",\n    },\n}\n"), "{definitions}");
     }
 
     #[test]

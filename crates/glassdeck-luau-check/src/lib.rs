@@ -118,8 +118,8 @@ pub mod definitions {
     pub const WIDGET: &str = include_str!("../../glassdeck-luau/types/widget.d.luau");
     /// A script key effect's `keyboard.luau`: its `script` table and `Press`
     pub const SCRIPT_EFFECT: &str = include_str!("../../glassdeck-luau/types/script-effect.d.luau");
-    /// `options.luau`'s `current`, typed by the options' own types
-    pub const CURRENT: &str = "declare current: Options\n";
+    /// `options.luau`'s `current`, typed by the options' own types without their secrets
+    pub const CURRENT: &str = "declare current: Current\n";
     /// The message kinds `bridge.luau` writes its messages with
     pub const BRIDGE_API: &str = include_str!("../../glassdeck-luau/types/bridge-api.d.luau");
 

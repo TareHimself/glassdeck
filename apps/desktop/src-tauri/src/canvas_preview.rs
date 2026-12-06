@@ -20,7 +20,7 @@ use glassdeck_gpu::state::ScriptCrashed;
 use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
 use glassdeck_luau::Print;
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
-use glassdeck_luau::options::read_values;
+use glassdeck_luau::options::{Secrets, read_values};
 use glassdeck_package::{ArmCode, CanvasFiles, CanvasSource, Deck, HOST_SCRIPT, InputField, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, TargetFormat, is_blank_script};
 use glassdeck_slang::Slang;
 use glassdeck_slang::pack::{CANVAS_SOURCE, CanvasSources, compile_arm};
@@ -456,7 +456,7 @@ fn readings(fields: &[InputField], written: &BTreeMap<String, InputValue>) -> Ve
 fn apply_options(cx: &Session, r: &Running, values: &serde_json::Map<String, serde_json::Value>) {
     let Some(host) = &r.host else { return };
     let chosen = read_values("preview", host.first(), values.iter());
-    if let Err(e) = host.apply_options(&chosen, None) {
+    if let Err(e) = host.apply_options(&chosen, &Secrets::new(), None) {
         cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}"));
     }
 }
@@ -524,7 +524,7 @@ pub fn render_still(slang: &Slang, files: &[SourceFile], at: f32) -> Result<Vec<
     if compiled.host.is_none()
         && let Some(host) = HostSide::start(sources, &Services::new(Media::nothing(), Stores::in_memory()))?
     {
-        host.apply_options(&read_values("still", host.first(), serde_json::Map::new().iter()), None)?;
+        host.apply_options(&read_values("still", host.first(), serde_json::Map::new().iter()), &Secrets::new(), None)?;
         if let Some(payload) = host.take_options() {
             program.state.deliver_options(&payload)?;
         }

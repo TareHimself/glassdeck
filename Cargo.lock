@@ -2038,6 +2038,7 @@ dependencies = [
  "glassdeck-luau",
  "glassdeck-luau-check",
  "glassdeck-package",
+ "glassdeck-platform",
  "glassdeck-proto",
  "glassdeck-setup",
  "glassdeck-slang",

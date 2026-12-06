@@ -47,7 +47,7 @@ end
 -- Any kind of field, to give to `option`.
 export type Field = ColorField | RangeField | NumberField | ToggleField | TextField | ChoiceField
 
--- What `option` returns, to change how the option shows.
+-- What `option` and `secret` return, to change how the option shows.
 declare extern type OptionHandle with
     -- Shows or hides the option. A hidden option still keeps its value.
     function visible(self, shown: boolean): OptionHandle
@@ -79,3 +79,7 @@ declare option: ((key: string, field: Field) -> OptionHandle) & ((key: string, l
 declare section: ((key: string, body: () -> ()) -> ()) & ((key: string, label: string, body: () -> ()) -> ())
 -- A heading between options. It holds no value.
 declare function heading(text: string): ()
+-- Declares a secret, such as an API token. People type it into the app, which keeps it in the computer's
+-- secret store. Only your `host.luau` can read it, as `options.<key>`, and it's `nil` until someone sets it.
+-- It has no default, and `options.luau` can't read it. Without a label, the app makes one from the key.
+declare secret: ((key: string) -> OptionHandle) & ((key: string, label: string) -> OptionHandle)

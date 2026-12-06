@@ -1007,7 +1007,7 @@ async fn check_widget(known: State<'_, lsp::PackageTypes>, id: String) -> Result
 #[specta::specta]
 async fn widget_options(source: String, values: serde_json::Map<String, serde_json::Value>) -> OptionsPanel {
     // It runs the package's script, which mustn't be able to hold up the window
-    tauri::async_runtime::spawn_blocking(move || options::options_panel(&source, &values))
+    tauri::async_runtime::spawn_blocking(move || options::options_panel(&source, &values, &|_| false))
         .await
         .unwrap_or_else(|e| OptionsPanel::Failed { reason: e.to_string() })
 }
