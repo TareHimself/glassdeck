@@ -38,7 +38,7 @@ static const float HELD_DYE_REACH = 37.0;
 // Where the hues start, so the left of the board opens yellow, and how far they turn across the panel.
 static const float FIRST_HUE = 0.12;
 static const float HUE_ACROSS = 0.65;
-// Keeps small eddies turning, so the dye curls instead of smearing.
+// Keeps small eddies turning where there's dye, so it curls instead of smearing.
 static const float SWIRL = 26.0;
 // How much of last frame's pressure each step starts from.
 static const float PRESSURE_KEPT = 0.8;
@@ -89,7 +89,11 @@ half4 stir(Pixel p, Inputs i) {
     v -= PRESSURE_KEPT * float2(right.z - left.z, below.z - above.z);
     float swirl = 0.5 * (left.y - right.y + below.x - above.x);
     float2 turning = 0.5 * float2(abs(above.w) - abs(below.w), abs(right.w) - abs(left.w));
-    v += turning / (length(turning) + 1e-4) * SWIRL * c.w * dt;
+    // Only where there's dye: everywhere, this push feeds eddies faster than drag slows them, and the fluid
+    // never stops speeding up.
+    float3 dyed = float3(dye.Sample(p.uv).rgb);
+    float inked = saturate(max(dyed.r, max(dyed.g, dyed.b)));
+    v += turning / (length(turning) + 1e-4) * SWIRL * c.w * dt * inked;
 
     for (int k = 0; k < SLOTS; k++) {
         float2 at = pressedAt(i, k);
