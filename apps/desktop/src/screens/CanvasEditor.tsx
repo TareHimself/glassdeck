@@ -264,7 +264,7 @@ export function CanvasEditor({ id }: { id: string }) {
             <Button onClick={() => void runCheck()}>Check</Button>
             <Button onClick={() => void pack()}>Pack .deck</Button>
             <Button onClick={() => void (dirty && save())}>{dirty ? "Save" : "Saved"}</Button>
-            <ApplyToKeyboard id={id} unsaved={dirty} save={save} apply={applying} converting={null} />
+            <ApplyToKeyboard place="background" id={id} unsaved={dirty} save={save} apply={applying} converting={null} />
           </>
         }
       />

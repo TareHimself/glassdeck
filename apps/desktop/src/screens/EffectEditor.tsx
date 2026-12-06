@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router";
+import { useApplyTheme } from "../applying";
 import { commands, type Draws, type EffectCheck, type EffectSource, type LibraryError, type Program, type SourceFile } from "../bindings";
+import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { Button } from "../components/Button";
 import { EffectStrip } from "../components/EffectStrip";
 import { IncompatibleNote } from "../components/Incompatible";
@@ -110,6 +112,7 @@ export function EffectEditor() {
   const log = useDebugLog();
   const runLog = useSavedRunErrors(log.add);
   const [problem, setProblem] = useState<LibraryError | null>(null);
+  const applying = useApplyTheme();
   const linger = lingerOf(lingerText);
 
   const runCheck = async () => {
@@ -215,15 +218,15 @@ export function EffectEditor() {
           <>
             <Button onClick={() => void runCheck()}>Check</Button>
             <Button onClick={() => void pack()}>Pack .deck</Button>
-            <Button variant="primary" onClick={() => void (dirty && save())}>
-              {dirty ? "Save" : "Saved"}
-            </Button>
+            <Button onClick={() => void (dirty && save())}>{dirty ? "Save" : "Saved"}</Button>
+            <ApplyToKeyboard place="effect" id={id} unsaved={dirty} save={save} apply={applying} converting={null} />
           </>
         }
       />
 
       <IncompatibleNote pkg={effect} />
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
+      {applying.problem && <Problem>{applying.problem}</Problem>}
 
       <div className={editor.columns}>
         <SourcePanel

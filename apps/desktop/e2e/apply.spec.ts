@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { applyState, needsApplying } from "../src/applying";
-import type { ConversionState } from "../src/bindings";
+import { applyState, needsApplying, withPackage } from "../src/applying";
+import type { ConversionState, Theme } from "../src/bindings";
 
 test("Apply to keyboard waits for a conversion and setup, then stays off only while the keyboard has this exact background", () => {
   const upToDate = { converting: false, needsSetup: false, onKeyboard: true, unsaved: false, changed: false };
@@ -10,6 +10,19 @@ test("Apply to keyboard waits for a conversion and setup, then stays off only wh
   expect(applyState({ ...upToDate, onKeyboard: false })).toBe("ready");
   expect(applyState({ ...upToDate, unsaved: true })).toBe("ready");
   expect(applyState({ ...upToDate, changed: true })).toBe("ready");
+});
+
+test("Apply puts its package in the draft's background or key effect, keeping the options chosen for the one already there", () => {
+  const theme: Theme = {
+    format: 1,
+    background: { package: "background.local.user.aurora", options: { speed: 2 } },
+    effect: { package: "effect.local.user.sparkle", options: { size: 3 } },
+  };
+  expect(withPackage(theme, "background", "background.local.user.aurora")).toBe(theme);
+  expect(withPackage(theme, "effect", "effect.local.user.sparkle")).toBe(theme);
+  expect(withPackage(theme, "background", "background.local.user.rain")).toEqual({ ...theme, background: { package: "background.local.user.rain", options: {} } });
+  expect(withPackage(theme, "effect", "effect.local.user.glow")).toEqual({ ...theme, effect: { package: "effect.local.user.glow", options: {} } });
+  expect(withPackage({ ...theme, effect: null }, "effect", "effect.local.user.glow").effect).toEqual({ package: "effect.local.user.glow", options: {} });
 });
 
 test("a package needs applying when the library's copy isn't the one that was applied, or the keyboard doesn't have it", () => {
@@ -166,6 +179,29 @@ test("a background that isn't on the keyboard applies, then reads On the keyboar
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeEnabled();
   await page.getByRole("button", { name: "Apply to keyboard" }).click();
   await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "On the keyboard" })).toBeDisabled();
+});
+
+test("a key effect that isn't on the keyboard applies from its editor, then reads On the keyboard until it's edited", async ({ page }) => {
+  await page.goto("/effects/effect.local.user.glow");
+  await expect(page.getByRole("heading", { name: "Glow" })).toBeVisible();
+  await page.getByRole("button", { name: "Apply to keyboard" }).click();
+  await expect(page.getByRole("button", { name: "On the keyboard" })).toBeDisabled();
+
+  await page.getByRole("region", { name: "Settings" }).getByLabel("Linger").fill("1.5");
+  await page.getByRole("button", { name: "Apply to keyboard" }).click();
+  await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "On the keyboard" })).toBeDisabled();
+
+  await page.getByRole("link", { name: "Effects" }).first().click();
+  await page.getByRole("link", { name: /Sparkle/ }).click();
+  await expect(page.getByRole("heading", { name: "Sparkle" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeEnabled();
+});
+
+test("the theme's key effect reads On the keyboard in its editor", async ({ page }) => {
+  await page.goto("/effects/effect.local.user.sparkle");
+  await expect(page.getByRole("heading", { name: "Sparkle" })).toBeVisible();
   await expect(page.getByRole("button", { name: "On the keyboard" })).toBeDisabled();
 });
 

@@ -157,7 +157,7 @@ export function VideoPage({ id }: { id: string }) {
         actions={
           <>
             <Button onClick={() => void save()}>{staged ? "Save" : "Saved"}</Button>
-            <ApplyToKeyboard id={id} unsaved={!!staged} save={save} apply={applying} converting={converting} />
+            <ApplyToKeyboard place="background" id={id} unsaved={!!staged} save={save} apply={applying} converting={converting} />
           </>
         }
       />

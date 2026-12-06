@@ -76,7 +76,7 @@ export function useNeedsApplying(ids: string[]): boolean {
 
 export type ApplyState = "converting" | "set up" | "on keyboard" | "ready";
 
-/** Whether a background editor's Apply to keyboard can send it. */
+/** Whether an editor's Apply to keyboard can send its package. */
 export function applyState(at: { converting: boolean; needsSetup: boolean; onKeyboard: boolean; unsaved: boolean; changed: boolean }): ApplyState {
   if (at.converting) return "converting";
   if (at.needsSetup) return "set up";
@@ -108,17 +108,26 @@ export function useApplyTheme() {
   return { apply, applying, problem };
 }
 
-/** The draft with `id` as its background, keeping that background's chosen options if it already was. */
-export function withBackground(theme: Theme, id: string): Theme {
-  if (theme.background.package === id) return theme;
-  return { ...theme, background: { package: id, options: {} } };
+/** Where an editor's Apply to keyboard puts its package in the theme. */
+export type ThemePlace = "background" | "effect";
+
+/** The package the theme has in `place`, if any. */
+export function packageIn(theme: Theme, place: ThemePlace): string | null {
+  return place === "background" ? theme.background.package : (theme.effect?.package ?? null);
 }
 
-/** Makes `id` the draft's background and applies the draft. */
-export async function applyBackground(id: string, apply: (theme: Theme) => Promise<boolean>): Promise<boolean> {
+/** The draft with `id` in `place`, keeping that package's chosen options if it was already there. */
+export function withPackage(theme: Theme, place: ThemePlace, id: string): Theme {
+  if (packageIn(theme, place) === id) return theme;
+  const chosen = { package: id, options: {} };
+  return place === "background" ? { ...theme, background: chosen } : { ...theme, effect: chosen };
+}
+
+/** Puts `id` in `place` in the draft and applies the draft. */
+export async function applyIn(place: ThemePlace, id: string, apply: (theme: Theme) => Promise<boolean>): Promise<boolean> {
   const draft = useDraft.getState().draft ?? useGlassdeckd.getState().theme;
   if (!draft) return false;
-  const theme = withBackground(draft, id);
+  const theme = withPackage(draft, place, id);
   useDraft.setState({ draft: theme });
   return apply(theme);
 }

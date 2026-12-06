@@ -44,7 +44,7 @@ export function ImagePage({ id }: { id: string }) {
         back={back}
         title={background.title}
         id={`${background.id} ${background.version}, image background`}
-        actions={<ApplyToKeyboard id={id} unsaved={false} save={async () => true} apply={applying} converting={null} />}
+        actions={<ApplyToKeyboard place="background" id={id} unsaved={false} save={async () => true} apply={applying} converting={null} />}
       />
 
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
