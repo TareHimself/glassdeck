@@ -32,6 +32,21 @@ That function runs when the widget starts and again after every change. A work o
 
 If there is a `host.luau`, the values go to your PC instead, to the [`script.on_options`](ref:host/script.on_options) in `host.luau`, along with which options changed. `host.luau` then sends the keyboard what it needs. The weather widget works like this. You type a place, `host.luau` looks up the weather there, and only the forecast goes to the keyboard.
 
+## Secrets
+
+Some services want an API token or a password. Declare one with [`secret`](ref:secret) instead of `option`.
+
+```lua
+option("city", "City", field.text("London"))
+secret("token", "API token")
+```
+
+A secret has no default. The app shows it as Not set or Set, with a Replace button, and never shows the value once it's typed. A new value takes effect when you apply, like any other change. Glassdeck keeps it in Windows Credential Manager, not in the theme, so it isn't in theme files or exported packages. Secrets need Windows, and on other systems a package with one doesn't run.
+
+Only your `host.luau` can read a secret. It arrives in `script.on_options` with the other options, so here it's `options.token`, and it's `nil` until someone sets it. `options.luau` and `keyboard.luau` can't read it, which is why a package with a secret needs a `host.luau`. Without one, Glassdeck won't pack it or run it.
+
+When an error or a `print` from `host.luau` contains the secret, Glassdeck shows `***` instead. Anything `host.luau` sends on purpose goes as it is, so send the token only to the service that needs it.
+
 ## Keeping state across a reload
 
 When you update a widget, its scripts start again from the top. The pomodoro would lose its countdown, so it saves the timer before it stops.
