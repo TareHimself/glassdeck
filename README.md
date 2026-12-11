@@ -130,6 +130,7 @@ The app's own tests are in [apps/desktop](apps/desktop/README.md).
 | `native/` | C++ wrappers over Slang and Luau's Analysis library, the shader compiler, and their silo recipes |
 | `device/` | Keyboard build scripts and `.ipk` packaging |
 | `firmware/` | The key scanner's firmware, its own Cargo workspace |
+| `notices/` | Each build's third-party notices, and the check that keeps their licences to an accepted list |
 | `content/` | Sample widgets, canvases and key effects, and a theme that uses them |
 
 ## License
@@ -146,4 +147,4 @@ Glassdeck is under the [MIT License](LICENSE). Code and files from other project
 | littlefs: the key scanner's file system | [LICENSE.md](firmware/littlefs/LICENSE.md) |
 | Noto Sans JP: the widgets' built-in font | [OFL.txt](crates/glassdeck-widget/fonts/OFL.txt) |
 
-Libraries downloaded by the builds have their own licenses too.
+Libraries downloaded by the builds have their own licenses too. [notices](notices/README.md) lists them for each build.
