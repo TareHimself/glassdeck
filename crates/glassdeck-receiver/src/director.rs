@@ -39,7 +39,7 @@ struct Stopped {
 /// What the director runs.
 enum Source {
     /// A background playing here, and the board it was started from, which may have been replaced since
-    Background { name: BackgroundName, background: LocalBackground, board: Board },
+    Background { name: BackgroundName, background: LocalBackground, board: Arc<Board> },
     BuiltIn(BuiltInCanvas),
 }
 
@@ -313,7 +313,7 @@ impl Director {
         }
         self.abandon();
         let path = self.packages.join(name.file_name());
-        let board = Board::open(&path)?;
+        let board = Arc::new(Board::open(&path)?);
         if let Some(error) = self.blocked.error(&board) {
             bail!("it isn't run, because it crashed before: {error}");
         }
@@ -321,7 +321,7 @@ impl Director {
         let feed = mailbox.feed();
         let report = self.report_for(feed);
         self.mailboxes.expect(feed);
-        let background = LocalBackground::start(&path, self.registrar.clone(), mailbox, self.layout, report)?;
+        let background = LocalBackground::start(&path, Arc::clone(&board), self.registrar.clone(), mailbox, self.layout, report)?;
         self.background_keys.follow(background.key_sink());
         if let Some(payload) = &self.background_data
             && let Err(e) = background.deliver(payload)

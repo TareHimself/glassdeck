@@ -46,15 +46,16 @@ pub enum LocalBackground {
 }
 
 impl LocalBackground {
-    /// `stopped` runs if the background ends by itself, never after `stop`.
+    /// `background` was opened from `path`, which a renderer opens again in its own process. `stopped`
+    /// runs if the background ends by itself, never after `stop`.
     pub fn start(
         path: &Path,
+        background: Arc<Board>,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         layout: Variant,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
-        let background = Board::open(path)?;
         let entry = match &background.manifest().kind {
             Kind::Widget(_) => bail!("{} is a widget, not a background", background.id()),
             Kind::Effect(_) => bail!("{} is a key effect, not a background", background.id()),
