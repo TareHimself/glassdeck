@@ -170,8 +170,7 @@ pub struct Runtime {
     pub scan_us: u32,
     pub neighbor_vetoes: [u8; MAX_KEYS],
     pub last_scan_mode: u16,
-    pub latched_valid: [bool; MAX_KEYS],
-    pub latched_action: [KeyCode; MAX_KEYS],
+    pub latched: [Option<KeyCode>; MAX_KEYS],
     pub key_bitmap: [u8; 32],
     pub keymap_blob: [u8; MAX_BLOB],
     pub keymap_len: usize,
@@ -222,6 +221,7 @@ impl Runtime {
         rt.active_layer_bitfield = 1;
         rt.effective_layer_bitfield = 1;
         rt.macro_hid_ready = true;
+        rt.latched = [None; MAX_KEYS];
         rt
     };
 }
@@ -249,8 +249,7 @@ impl Default for Runtime {
             scan_us: 0,
             neighbor_vetoes: [0; MAX_KEYS],
             last_scan_mode: 0,
-            latched_valid: [false; MAX_KEYS],
-            latched_action: [KeyCode::Nothing; MAX_KEYS],
+            latched: [None; MAX_KEYS],
             key_bitmap: [0; 32],
             keymap_blob: [0; MAX_BLOB],
             keymap_len: 0,
@@ -377,8 +376,7 @@ impl Runtime {
         self.classic_keys = [Keys::default(); ROWS];
         self.classic_neighbors = [Neighbors::default(); ROWS];
         self.key_pressed = [false; MAX_KEYS];
-        self.latched_valid = [false; MAX_KEYS];
-        self.latched_action = [KeyCode::Nothing; MAX_KEYS];
+        self.latched = [None; MAX_KEYS];
         self.rapid = [RapidState::default(); MAX_KEYS];
         self.motion = [KeyMotion::default(); MAX_KEYS];
         self.neighbor_vetoes = [0; MAX_KEYS];
@@ -855,8 +853,7 @@ impl Runtime {
     }
 
     fn clear_actions(&mut self) {
-        self.latched_valid = [false; MAX_KEYS];
-        self.latched_action = [KeyCode::Nothing; MAX_KEYS];
+        self.latched = [None; MAX_KEYS];
         self.macro_active = false;
         self.macro_nkro_bitmap = [0; 32];
         self.effective_layer_bitfield = self.base_layers() | self.toggled_layer_bitfield;
@@ -920,13 +917,11 @@ impl Runtime {
         let mut held_layer_mask = 0u32;
         for k in 0..n_keys {
             if !self.key_pressed[k] {
-                self.latched_valid[k] = false;
-                self.latched_action[k] = KeyCode::Nothing;
-            } else if self.latched_valid[k]
-                && let KeyCode::Layer {
-                    kind: LayerKind::Momentary,
-                    target,
-                } = self.latched_action[k]
+                self.latched[k] = None;
+            } else if let Some(KeyCode::Layer {
+                kind: LayerKind::Momentary,
+                target,
+            }) = self.latched[k]
                 && (target as u16) < lv.num_layers
             {
                 held_layer_mask |= 1 << target;
@@ -940,13 +935,12 @@ impl Runtime {
         for _pass in 0..lv.num_layers {
             let mut changed = false;
             for k in 0..n_keys {
-                if !self.key_pressed[k] || self.latched_valid[k] {
+                if !self.key_pressed[k] || self.latched[k].is_some() {
                     continue;
                 }
                 let kc = self.lookup(&lv, lookup_mask, k);
                 if let KeyCode::Layer { kind, target } = kc {
-                    self.latched_action[k] = kc;
-                    self.latched_valid[k] = true;
+                    self.latched[k] = Some(kc);
                     if (target as u16) < lv.num_layers {
                         match kind {
                             LayerKind::Toggle => self.toggled_layer_bitfield ^= 1 << target,
@@ -978,12 +972,11 @@ impl Runtime {
             }
         }
         for k in 0..n_keys {
-            if !self.key_pressed[k] || self.latched_valid[k] {
+            if !self.key_pressed[k] || self.latched[k].is_some() {
                 continue;
             }
             let kc = self.lookup(&lv, lookup_mask, k);
-            self.latched_action[k] = kc;
-            self.latched_valid[k] = true;
+            self.latched[k] = Some(kc);
             match kc {
                 KeyCode::Macro(id) if id < lv.num_macros => {
                     self.macro_nkro_bitmap = [0; 32];
@@ -1060,10 +1053,13 @@ impl Runtime {
     fn build_report(&self, _lv: &LayoutView, n_keys: usize, out: &mut HidReport) {
         let mut nk = 0;
         for k in 0..n_keys {
-            if !self.key_pressed[k] || !self.latched_valid[k] {
+            if !self.key_pressed[k] {
                 continue;
             }
-            match self.latched_action[k] {
+            let Some(action) = self.latched[k] else {
+                continue;
+            };
+            match action {
                 KeyCode::Key { usage, modifiers } => {
                     let hid = usage as usize;
                     out.modifiers |= modifiers;

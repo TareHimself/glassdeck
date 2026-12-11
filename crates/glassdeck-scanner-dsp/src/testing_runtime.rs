@@ -286,8 +286,8 @@ fn runtime_case(
             for v in [
                 rt.key_pressed[k] as i32,
                 rt.flux[k] as i32,
-                rt.latched_valid[k] as i32,
-                keycode_word(rt.latched_action[k]) as i32,
+                rt.latched[k].is_some() as i32,
+                keycode_word(rt.latched[k].unwrap_or(KeyCode::Nothing)) as i32,
                 rt.fixed_change_since_us[k].is_some() as i32,
                 rt.neighbor_vetoes[k] as i32,
             ] {
