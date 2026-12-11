@@ -699,7 +699,7 @@ fn refuse_firmware_only(live_partition: &[u8]) -> Option<String> {
     };
     Keymap::parse(&keymap).err().map(|e| {
         format!(
-            "the keymap in flash isn't one the stock firmware reads ({e:?}), so the backup's firmware              would start with no keymap. Add --settings to put the backup's keymap and profiles back too"
+            "the keymap in flash isn't one the stock firmware reads ({e:?}), so the backup's firmware would start with no keymap. Add --settings to put the backup's keymap and profiles back too"
         )
     })
 }
