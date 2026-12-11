@@ -171,7 +171,7 @@ export function ChooseBackground() {
           <BackgroundCard
             key={background.id}
             background={background}
-            inUse={background.id === current ? "Current" : null}
+            inUse={background.id === current ? "Active" : null}
             use={{ kind: "pick", onPick: () => pick(background) }}
             useWhileConverting={{ kind: "unavailable" }}
           />
