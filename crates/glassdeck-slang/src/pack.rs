@@ -8,14 +8,14 @@ use anyhow::{Context, Result, bail};
 use glassdeck_luau::options::{OptionsScript, Panel};
 use glassdeck_luau_check::{LuauChecker, LuauFile};
 use glassdeck_package::{
-    ArmCode, BRIDGE_SCRIPT, Canvas, EFFECT_SOURCE, EffectArmCode, EffectDetails, EffectProgram, EffectSource, CanvasSource, Content, Deck, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, ApiVersion, PackageType, Pass, ScriptFile, check_api, pack_folder,
+    ArmCode, BRIDGE_SCRIPT, Canvas, EFFECT_SOURCE, EffectArmCode, EffectDetails, EffectProgram, EffectSource, CanvasSource, Content, Deck, DeckManifest, Kind, ApiVersion, PackageType, Pass, ScriptFile, check_api, pack_folder,
     unpromised,
 };
 
 use crate::canvas::{CanvasShape, FRAGMENT_ENTRY};
 use crate::effect::EffectShape;
 use crate::compile::Compilers;
-use crate::types::{HalfTypes, ScriptTypes, message_problems, resource_problems};
+use crate::types::{HalfTypes, ScriptTypes};
 use crate::{Slang, Source, Target, essl, murrine};
 
 pub use glassdeck_package::CANVAS_SOURCE;
@@ -48,6 +48,37 @@ pub struct CanvasSources<'a> {
 impl CanvasSources<'_> {
     fn source(&self) -> CanvasSource {
         CanvasSource { shader: self.shader.to_owned(), scripted: self.keyboard.is_some() }
+    }
+}
+
+/// A package folder's scripts as text; a blank or missing one is `None`.
+pub struct ScriptSources {
+    pub keyboard: Option<String>,
+    pub options: Option<String>,
+    pub host: Option<String>,
+    pub bridge: Option<String>,
+}
+
+impl ScriptSources {
+    pub fn read(folder: &Path) -> Result<Self> {
+        let read = |script: ScriptFile| glassdeck_package::read_script(folder, script.name());
+        Ok(Self { keyboard: read(ScriptFile::Keyboard)?, options: read(ScriptFile::Options)?, host: read(ScriptFile::Host)?, bridge: read(ScriptFile::Bridge)? })
+    }
+
+    /// With a canvas's or shader effect's `shader`, which Slang's messages call `path`.
+    fn with_shader<'a>(&'a self, shader: &'a str, path: &'a str) -> CanvasSources<'a> {
+        CanvasSources {
+            shader,
+            path,
+            keyboard: self.keyboard.as_deref(),
+            options: self.options.as_deref(),
+            host: self.host.as_deref(),
+            messages: self.bridge.as_deref(),
+        }
+    }
+
+    pub(crate) fn halves(&self) -> HalfTypes {
+        HalfTypes::of(self.bridge.as_deref(), self.options.as_deref(), self.host.as_deref())
     }
 }
 
@@ -169,19 +200,9 @@ pub fn pack_canvas(compilers: &Compilers, luau: &LuauChecker, folder: &Path, out
     }
     let source_path = folder.join(CANVAS_SOURCE);
     let shader = fs::read_to_string(&source_path).with_context(|| format!("reading {}", source_path.display()))?;
-    let keyboard = read_optional(folder, KEYBOARD_SCRIPT)?;
-    let options = read_optional(folder, OPTIONS_SCRIPT)?;
-    let host = read_optional(folder, HOST_SCRIPT)?;
-    let messages = read_optional(folder, BRIDGE_SCRIPT)?;
+    let scripts = ScriptSources::read(folder)?;
     let path = source_path.to_string_lossy();
-    let sources = CanvasSources {
-        shader: &shader,
-        path: &path,
-        keyboard: keyboard.as_deref(),
-        options: options.as_deref(),
-        host: host.as_deref(),
-        messages: messages.as_deref(),
-    };
+    let sources = scripts.with_shader(&shader, &path);
 
     let types = canvas_types(&compilers.slang, &sources)?;
     compilers.arm(&sources.source())?;
@@ -200,28 +221,14 @@ pub fn pack_shader_effect(compilers: &Compilers, luau: &LuauChecker, folder: &Pa
     }
     let source_path = folder.join(EFFECT_SOURCE);
     let shader = fs::read_to_string(&source_path).with_context(|| format!("reading {}", source_path.display()))?;
-    let keyboard = read_optional(folder, KEYBOARD_SCRIPT)?;
-    let options = read_optional(folder, OPTIONS_SCRIPT)?;
-    let host = read_optional(folder, HOST_SCRIPT)?;
-    let messages = read_optional(folder, BRIDGE_SCRIPT)?;
+    let scripts = ScriptSources::read(folder)?;
     let path = source_path.to_string_lossy();
-    let sources = CanvasSources {
-        shader: &shader,
-        path: &path,
-        keyboard: keyboard.as_deref(),
-        options: options.as_deref(),
-        host: host.as_deref(),
-        messages: messages.as_deref(),
-    };
+    let sources = scripts.with_shader(&shader, &path);
     let types = shader_effect_types(&compilers.slang, &sources)?;
-    compilers.effect_arm(&EffectSource { shader: shader.clone(), scripted: keyboard.is_some() })?;
+    compilers.effect_arm(&EffectSource { shader: shader.clone(), scripted: sources.keyboard.is_some() })?;
     let ScriptCheck { problems, .. } = canvas_problems(luau, &types, &sources)?;
     refuse_problems("effect", manifest.api, &problems)?;
     pack_folder(folder, out)
-}
-
-fn read_optional(folder: &Path, name: &str) -> Result<Option<String>> {
-    glassdeck_package::read_script(folder, name)
 }
 
 /// Luau's strict type check of each of a canvas's scripts, against its own API.
@@ -235,7 +242,7 @@ pub fn canvas_problems(luau: &LuauChecker, types: &ScriptTypes, sources: &Canvas
 }
 
 fn check_scripts(luau: &LuauChecker, types: &ScriptTypes, bridge: Option<&str>, scripts: &[(ScriptFile, Option<&str>)]) -> Result<ScriptCheck> {
-    let mut problems: Vec<String> = message_problems(bridge).iter().map(ToString::to_string).collect();
+    let mut problems: Vec<String> = types.bridge_problems().iter().map(ToString::to_string).collect();
     let mut checked: Vec<&'static str> = bridge.iter().map(|_| BRIDGE_SCRIPT).collect();
     for &(script, text) in scripts {
         if let Some(text) = text {
@@ -291,21 +298,19 @@ pub fn effect_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScrip
 }
 
 fn scripted_problems(luau: &LuauChecker, folder: &Path, types_of: fn(String, HalfTypes, &Path) -> ScriptTypes) -> Result<CheckedScripts> {
-    let options = read_optional(folder, OPTIONS_SCRIPT)?;
-    let host = read_optional(folder, HOST_SCRIPT)?;
-    let bridge = read_optional(folder, BRIDGE_SCRIPT)?;
-    let panel = match &options {
+    let scripts = ScriptSources::read(folder)?;
+    let panel = match &scripts.options {
         Some(options) => OptionsScript::new(options).first_pass()?,
         None => Panel { items: Vec::new() },
     };
-    let types = types_of(panel.definitions(), HalfTypes::of(bridge.as_deref(), options.as_deref(), host.as_deref()), folder);
+    let types = types_of(panel.definitions(), scripts.halves(), folder);
     let mut check = check_scripts(
         luau,
         &types,
-        bridge.as_deref(),
-        &[(ScriptFile::Options, options.as_deref()), (ScriptFile::Host, host.as_deref())],
+        scripts.bridge.as_deref(),
+        &[(ScriptFile::Options, scripts.options.as_deref()), (ScriptFile::Host, scripts.host.as_deref())],
     )?;
-    check.problems.extend(resource_problems(folder));
+    check.problems.extend(types.resource_problems().iter().cloned());
     Ok(CheckedScripts { check, types })
 }
 

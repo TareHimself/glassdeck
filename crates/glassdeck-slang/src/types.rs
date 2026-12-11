@@ -1,5 +1,6 @@
 //! What each of a package's scripts is typed by. The checks and the app's language servers share it.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -8,9 +9,9 @@ use glassdeck_luau::standard::Standard;
 use glassdeck_luau_check::LuauFile;
 use glassdeck_luau_check::definitions::{self, Made, ScriptApi, TypeSource};
 use glassdeck_messages::{Half, Problem};
-use glassdeck_package::{
-    BRIDGE_SCRIPT, EFFECT_SOURCE, HOST_SCRIPT, OPTIONS_SCRIPT, PackageType, ResourceKind, ResourceTree, ScriptFile, folder_resources, read_script, resource_definitions,
-};
+use glassdeck_package::{EFFECT_SOURCE, PackageType, ResourceKind, ResourceTree, ScriptFile, SpriteFile, folder_resources, resource_definitions, sprite_note};
+
+use crate::pack::ScriptSources;
 
 static STANDARD: LazyLock<String> = LazyLock::new(|| Standard::All.definitions());
 static REPEATABLE: LazyLock<String> = LazyLock::new(|| Standard::Repeatable.definitions());
@@ -49,30 +50,36 @@ impl KeyboardApi {
 }
 
 /// What each half's script hears from the other: `bridge.luau`'s messages, and on the keyboard the
-/// options, if they're forwarded.
+/// options, if they're forwarded. Also what's wrong with `bridge.luau`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HalfTypes {
     keyboard_messages: String,
     host_messages: String,
     forwarded_options: &'static str,
+    bridge_problems: Vec<Problem>,
 }
 
 impl HalfTypes {
     /// There are no messages without a `bridge.luau`, or if it has problems. Every script is None if it's
     /// missing or blank. The options are only forwarded without a `host.luau` to take them.
     pub fn of(bridge: Option<&str>, options: Option<&str>, host: Option<&str>) -> Self {
-        let messages = bridge.and_then(|source| glassdeck_messages::parse(source).ok()).unwrap_or_default();
+        let (messages, bridge_problems) = match bridge.map(glassdeck_messages::parse) {
+            Some(Ok(messages)) => (messages, Vec::new()),
+            Some(Err(problems)) => (Default::default(), problems),
+            None => (Default::default(), Vec::new()),
+        };
         let forwarded = options.is_some() && host.is_none();
         Self {
             keyboard_messages: glassdeck_messages::definitions(&messages, Half::Keyboard),
             host_messages: glassdeck_messages::definitions(&messages, Half::Host),
             forwarded_options: if forwarded { definitions::FORWARDED_OPTIONS } else { NO_FORWARDED_OPTIONS },
+            bridge_problems,
         }
     }
-}
 
-pub fn message_problems(bridge: Option<&str>) -> Vec<Problem> {
-    bridge.and_then(|source| glassdeck_messages::parse(source).err()).unwrap_or_default()
+    pub fn bridge_problems(&self) -> &[Problem] {
+        &self.bridge_problems
+    }
 }
 
 /// The types made from one package, kept in memory. The API's are built in.
@@ -81,31 +88,30 @@ pub struct ScriptTypes {
     keyboard: KeyboardApi,
     options: String,
     halves: HalfTypes,
-    resources: String,
+    resources: ResourceTypes,
 }
 
 impl ScriptTypes {
     pub(crate) fn canvas(inputs: String, options: String, halves: HalfTypes) -> Self {
-        Self { keyboard: KeyboardApi::Canvas { inputs }, options, halves, resources: NO_RESOURCES.into() }
+        Self { keyboard: KeyboardApi::Canvas { inputs }, options, halves, resources: ResourceTypes::none() }
     }
 
     pub(crate) fn shader_effect(inputs: String, options: String, halves: HalfTypes) -> Self {
-        Self { keyboard: KeyboardApi::ShaderEffect { inputs }, options, halves, resources: NO_RESOURCES.into() }
+        Self { keyboard: KeyboardApi::ShaderEffect { inputs }, options, halves, resources: ResourceTypes::none() }
     }
 
     pub(crate) fn widget(options: String, halves: HalfTypes, folder: &Path) -> Self {
-        Self { keyboard: KeyboardApi::Widget, options, halves, resources: widget_resources(folder).0 }
+        Self { keyboard: KeyboardApi::Widget, options, halves, resources: ResourceTypes::read(folder) }
     }
 
     pub(crate) fn effect(options: String, halves: HalfTypes, folder: &Path) -> Self {
-        Self { keyboard: KeyboardApi::ScriptEffect, options, halves, resources: widget_resources(folder).0 }
+        Self { keyboard: KeyboardApi::ScriptEffect, options, halves, resources: ResourceTypes::read(folder) }
     }
 
     /// For a package that hasn't worked yet: its inputs and options can be anything, so using them
     /// isn't an error.
     pub fn untyped(package: PackageType, folder: &Path) -> Result<Self> {
-        let read = |name| read_script(folder, name);
-        let halves = HalfTypes::of(read(BRIDGE_SCRIPT)?.as_deref(), read(OPTIONS_SCRIPT)?.as_deref(), read(HOST_SCRIPT)?.as_deref());
+        let halves = ScriptSources::read(folder)?.halves();
         Ok(match package {
             PackageType::Widget => Self::widget(ANY_OPTIONS.into(), halves, folder),
             PackageType::Effect if folder.join(EFFECT_SOURCE).is_file() => Self::shader_effect(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves),
@@ -121,9 +127,18 @@ impl ScriptTypes {
     /// With the widget's `assets/` as they are now.
     pub fn with_resources(self, folder: &Path) -> Self {
         match self.keyboard {
-            KeyboardApi::Widget | KeyboardApi::ScriptEffect => Self { resources: widget_resources(folder).0, ..self },
+            KeyboardApi::Widget | KeyboardApi::ScriptEffect => Self { resources: ResourceTypes::read(folder), ..self },
             KeyboardApi::Canvas { .. } | KeyboardApi::ShaderEffect { .. } => self,
         }
+    }
+
+    pub fn bridge_problems(&self) -> &[Problem] {
+        self.halves.bridge_problems()
+    }
+
+    /// What kept its `script.resources` from being typed in full.
+    pub fn resource_problems(&self) -> &[String] {
+        &self.resources.problems
     }
 
     /// In the order they have to load, as later ones use types from earlier ones.
@@ -146,7 +161,7 @@ impl ScriptTypes {
             TypeSource::Made(Made::Options) => &self.options,
             TypeSource::Made(Made::KeyboardBridge) => &self.halves.keyboard_messages,
             TypeSource::Made(Made::HostBridge) => &self.halves.host_messages,
-            TypeSource::Made(Made::Resources) => &self.resources,
+            TypeSource::Made(Made::Resources) => &self.resources.definitions,
             TypeSource::Made(Made::Inputs) => self.keyboard.inputs().expect("only a canvas's or shader effect's keyboard.luau has inputs"),
         }
     }
@@ -154,28 +169,48 @@ impl ScriptTypes {
 
 /// What keeps a half's `script.resources` from being typed, such as two files with one key.
 pub fn resource_problems(folder: &Path) -> Vec<String> {
-    widget_resources(folder).1
+    ResourceTypes::read(folder).problems
 }
 
-/// The types for the folder's `assets/`, and the problems that kept a half's tree empty.
-fn widget_resources(folder: &Path) -> (String, Vec<String>) {
-    let mut problems = Vec::new();
-    let resources = folder_resources(folder).unwrap_or_else(|e| {
-        problems.push(format!("assets: {e:#}"));
-        Vec::new()
-    });
-    let mut tree = |kind: ResourceKind| {
-        ResourceTree::of(resources.iter().filter(|r| r.kind == kind).map(|r| &r.name)).unwrap_or_else(|e| {
-            problems.push(format!("assets/{}: {e:#}", kind.folder()));
-            ResourceTree::default()
-        })
-    };
-    let (keyboard, host) = (tree(ResourceKind::Keyboard), tree(ResourceKind::Host));
-    let note = |resource: &glassdeck_package::Resource| match glassdeck_package::SpriteFile::of(resource.name.as_str()) {
-        Some(glassdeck_package::SpriteFile::Sheet { .. }) => glassdeck_package::sprite_note(folder, resource).ok(),
-        _ => None,
-    };
-    (resource_definitions(&keyboard, &host, &note), problems)
+/// A package's `script.resources` types, and the problems that kept a half's tree empty or a sprite's
+/// type without its frames, size and length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResourceTypes {
+    definitions: String,
+    problems: Vec<String>,
+}
+
+impl ResourceTypes {
+    fn none() -> Self {
+        Self { definitions: NO_RESOURCES.into(), problems: Vec::new() }
+    }
+
+    /// From the folder's `assets/`.
+    fn read(folder: &Path) -> Self {
+        let mut problems = Vec::new();
+        let resources = folder_resources(folder).unwrap_or_else(|e| {
+            problems.push(format!("assets: {e:#}"));
+            Vec::new()
+        });
+        let mut tree = |kind: ResourceKind| {
+            ResourceTree::of(resources.iter().filter(|r| r.kind == kind).map(|r| &r.name)).unwrap_or_else(|e| {
+                problems.push(format!("assets/{}: {e:#}", kind.folder()));
+                ResourceTree::default()
+            })
+        };
+        let (keyboard, host) = (tree(ResourceKind::Keyboard), tree(ResourceKind::Host));
+        let mut notes = HashMap::new();
+        for sheet in resources.iter().filter(|r| matches!(SpriteFile::of(r.name.as_str()), Some(SpriteFile::Sheet { .. }))) {
+            match sprite_note(folder, sheet) {
+                Ok(note) => {
+                    notes.insert(sheet.clone(), note);
+                }
+                Err(e) => problems.push(format!("{sheet}: {e:#}")),
+            }
+        }
+        let definitions = resource_definitions(&keyboard, &host, &|resource| notes.get(resource).cloned());
+        Self { definitions, problems }
+    }
 }
 
 #[cfg(test)]
@@ -193,6 +228,25 @@ mod tests {
         fs::write(folder.join(EFFECT_SOURCE), "").unwrap();
         assert!(names(&folder).contains(&"shader-effect.d.luau".to_owned()));
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_sprite_that_cant_be_read_is_a_problem() {
+        let folder = std::env::temp_dir().join(format!("glassdeck-broken-sprite-{}", std::process::id()));
+        fs::create_dir_all(folder.join("assets/keyboard")).unwrap();
+        fs::write(folder.join("assets/keyboard/sparkle.sprite.json"), "{").unwrap();
+        let types = ScriptTypes::untyped(PackageType::Widget, &folder).unwrap();
+        let problems = resource_problems(&folder);
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(types.resource_problems(), problems);
+        assert!(matches!(&problems[..], [problem] if problem.starts_with("assets/keyboard/sparkle.sprite.json: ")), "{problems:?}");
+    }
+
+    #[test]
+    fn bridge_problems_come_with_the_types_they_leave_empty() {
+        assert!(!HalfTypes::of(Some("export type city = Nothing<string>"), None, None).bridge_problems().is_empty());
+        assert!(HalfTypes::of(Some("export type city = HostEvent<string>"), None, None).bridge_problems().is_empty());
+        assert!(HalfTypes::of(None, None, None).bridge_problems().is_empty());
     }
 
     #[test]
