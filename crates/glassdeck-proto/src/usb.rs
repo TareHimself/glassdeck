@@ -4,7 +4,24 @@
 
 mod connection;
 
+use std::fmt;
+
 pub use connection::{ReceivePipe, SendPipe, UsbConnection};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UsbId {
+    pub vendor: u16,
+    pub product: u16,
+}
+
+impl fmt::Display for UsbId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:04x}:{:04x}", self.vendor, self.product)
+    }
+}
+
+/// The keyboard's USB device: the stock bridge's, with the receiver's function beside garfield's.
+pub const KEYBOARD: UsbId = UsbId { vendor: 0x3761, product: 0x0104 };
 
 /// Vendor-specific; subclass 'G' and protocol 'D' tell it from the stock bridge's FF/00/00.
 pub const INTERFACE_CLASS: u8 = 0xFF;

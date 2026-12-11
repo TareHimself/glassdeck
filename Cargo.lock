@@ -2369,6 +2369,7 @@ dependencies = [
  "flate2",
  "glassdeck-package",
  "glassdeck-paths",
+ "glassdeck-proto",
  "glassdeck-scanner-dsp",
  "glassdeck-scanner-proto",
  "nusb",

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use flate2::read::MultiGzDecoder;
 use glassdeck_package::keyboard_build::{RUNNING_FILE, RUNNING_FOLDER, Running};
+use glassdeck_proto::usb::KEYBOARD;
 use glassdeck_scanner_proto::usb::Reply;
 use nusb::MaybeFuture;
 use nusb::transfer::{Buffer, Bulk, In, Out};
@@ -21,8 +22,6 @@ use sha2::{Digest, Sha256};
 use crate::usb_command::{self, Pipe};
 use crate::{Note, Notes, said};
 
-const BRIDGE_VID: u16 = 0x3761;
-const BRIDGE_PID: u16 = 0x0104;
 const BRIDGE_INTERFACE: u8 = 0;
 const EP_OUT: u8 = 0x01;
 const EP_IN: u8 = 0x81;
@@ -32,14 +31,19 @@ const RECEIVE_CHUNK: usize = 64 * 1024;
 /// Garfield can block for well over 30 s behind heavy eMMC writes, such as the backup's own.
 const TIMEOUT: Duration = Duration::from_secs(120);
 
-const BRIDGE_VERSION: u8 = 1;
-const DISPLAY_VERSION: u8 = 2;
-const OS_VERSION: u8 = 3;
-const GET_FILE_LIST: u8 = 100;
-const GET_FILE: u8 = 101;
-const PUT_FILE: u8 = 102;
-const DELETE_FILE: u8 = 103;
-const GET_FREE_SPACE: u8 = 104;
+/// A request to the stock bridge, by the code it starts with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum BridgeCommand {
+    BridgeVersion = 1,
+    DisplayVersion = 2,
+    OsVersion = 3,
+    GetFileList = 100,
+    GetFile = 101,
+    PutFile = 102,
+    DeleteFile = 103,
+    GetFreeSpace = 104,
+}
 
 const HOME: &str = "/home/root";
 pub const PROBE_REPORT: &str = "glassdeck-probe.txt";
@@ -87,9 +91,9 @@ impl Bridge {
         let info = nusb::list_devices()
             .wait()
             .context("listing USB devices")?
-            .find(|d| d.vendor_id() == BRIDGE_VID && d.product_id() == BRIDGE_PID)
+            .find(|d| d.vendor_id() == KEYBOARD.vendor && d.product_id() == KEYBOARD.product)
             .with_context(|| {
-                format!("the keyboard's stock bridge isn't on USB (looked for {BRIDGE_VID:04x}:{BRIDGE_PID:04x}); is the keyboard plugged in and booted?")
+                format!("the keyboard's stock bridge isn't on USB (looked for {KEYBOARD}); is the keyboard plugged in and booted?")
             })?;
         let device = info.open().wait().context("opening the stock bridge")?;
         let interface = device.claim_interface(BRIDGE_INTERFACE).wait().context(
@@ -154,8 +158,8 @@ impl Pipe for Bridge {
     }
 }
 
-fn acked(pipe: &mut impl Pipe, code: u8, payload: &[u8], what: &str) -> Result<Vec<u8>> {
-    accepted(usb_command::request(pipe, code, payload)?, what)
+fn acked(pipe: &mut impl Pipe, command: BridgeCommand, payload: &[u8], what: &str) -> Result<Vec<u8>> {
+    accepted(usb_command::request(pipe, command as u8, payload)?, what)
 }
 
 fn accepted(answer: (Reply, Vec<u8>), what: &str) -> Result<Vec<u8>> {
@@ -190,7 +194,7 @@ fn parse_listing(data: &[u8]) -> BTreeMap<String, u64> {
 fn list(pipe: &mut impl Pipe, dir: &str) -> Result<BTreeMap<String, u64>> {
     Ok(parse_listing(&acked(
         pipe,
-        GET_FILE_LIST,
+        BridgeCommand::GetFileList,
         &c_path(dir),
         &format!("list {dir}"),
     )?))
@@ -199,7 +203,7 @@ fn list(pipe: &mut impl Pipe, dir: &str) -> Result<BTreeMap<String, u64>> {
 /// The files in `dir`, or `None` when the bridge refuses because the folder isn't there. Its
 /// listings hold only files, never folders, so a folder can't be looked up in its parent.
 fn list_if_there(pipe: &mut impl Pipe, dir: &str) -> Result<Option<BTreeMap<String, u64>>> {
-    Ok(match usb_command::request(pipe, GET_FILE_LIST, &c_path(dir))? {
+    Ok(match usb_command::request(pipe, BridgeCommand::GetFileList as u8, &c_path(dir))? {
         (Reply::Ack, data) => Some(parse_listing(&data)),
         (Reply::Nak, _) => None,
     })
@@ -212,13 +216,13 @@ fn is_present(pipe: &mut impl Pipe, dir: &str, name: &str) -> Result<bool> {
 /// Deletes `dir/name` if it's there; the stock bridge refuses to delete a file that isn't.
 fn delete_if_present(pipe: &mut impl Pipe, dir: &str, name: &str, what: &str) -> Result<()> {
     if is_present(pipe, dir, name)? {
-        acked(pipe, DELETE_FILE, &c_path(&format!("{dir}/{name}")), what)?;
+        acked(pipe, BridgeCommand::DeleteFile, &c_path(&format!("{dir}/{name}")), what)?;
     }
     Ok(())
 }
 
 fn free_bytes(pipe: &mut impl Pipe) -> Result<u64> {
-    let raw = text(&acked(pipe, GET_FREE_SPACE, &[], "report free space")?);
+    let raw = text(&acked(pipe, BridgeCommand::GetFreeSpace, &[], "report free space")?);
     raw.split(',')
         .find_map(|f| f.strip_prefix("free:")?.parse().ok())
         .with_context(|| format!("an unreadable free-space answer: {raw}"))
@@ -273,7 +277,7 @@ pub fn running(pipe: &mut impl Pipe) -> Result<Reported> {
         return Ok(Reported::Nothing);
     }
     let path = format!("{RUNNING_FOLDER}/{RUNNING_FILE}");
-    let json = acked(pipe, GET_FILE, &c_path(&path), &format!("send {path}"))?;
+    let json = acked(pipe, BridgeCommand::GetFile, &c_path(&path), &format!("send {path}"))?;
     Ok(match serde_json::from_slice(&json) {
         Ok(running) => Reported::Running(running),
         Err(e) => Reported::Unreadable(e.to_string()),
@@ -287,18 +291,18 @@ pub fn has_backup(pipe: &mut impl Pipe) -> Result<bool> {
 }
 
 pub fn versions(bridge: &mut Bridge) -> Result<Versions> {
-    let mut version = |code: u8, name: &str| -> Result<String> {
+    let mut version = |command: BridgeCommand, name: &str| -> Result<String> {
         Ok(text(&acked(
             bridge,
-            code,
+            command,
             &[],
             &format!("report the {name} version"),
         )?))
     };
     Ok(Versions {
-        bridge: version(BRIDGE_VERSION, "bridge")?,
-        display: version(DISPLAY_VERSION, "display")?,
-        os: version(OS_VERSION, "os")?,
+        bridge: version(BridgeCommand::BridgeVersion, "bridge")?,
+        display: version(BridgeCommand::DisplayVersion, "display")?,
+        os: version(BridgeCommand::OsVersion, "os")?,
         free_bytes: free_bytes(bridge)?,
     })
 }
@@ -318,7 +322,7 @@ pub fn logs(pipe: &mut impl Pipe, lines: usize) -> Result<Vec<LogTail>> {
             tails.push(LogTail { path, tail: None });
             continue;
         }
-        let data = acked(pipe, GET_FILE, &c_path(path), &format!("send {path}"))?;
+        let data = acked(pipe, BridgeCommand::GetFile, &c_path(path), &format!("send {path}"))?;
         let text = String::from_utf8_lossy(&data);
         let all: Vec<&str> = text.lines().collect();
         let wanted = if path == CRASH_LOG { lines.max(CRASH_LOG_LINES) } else { lines };
@@ -431,7 +435,7 @@ pub(crate) fn check_upload(pipe: &mut impl Pipe, package: &Package) -> Result<()
 pub(crate) fn upload(pipe: &mut impl Pipe, package: &Package, notes: Notes) -> Result<()> {
     check_upload(pipe, package)?;
     let mib = |bytes: usize| bytes as f64 / (1024.0 * 1024.0);
-    let answer = usb_command::request_with(pipe, PUT_FILE, &upload_payload(package), &mut |sent, total| {
+    let answer = usb_command::request_with(pipe, BridgeCommand::PutFile as u8, &upload_payload(package), &mut |sent, total| {
         notes(Note::Progress(format!("uploading: {:.1} / {:.1} MiB", mib(sent), mib(total))));
     })?;
     accepted(answer, &format!("upload {}", package.name))?;
@@ -514,7 +518,7 @@ pub fn report(
         Ok(list(bridge, HOME)?.contains_key(file).then_some(()))
     })?;
     let path = c_path(&format!("{HOME}/{file}"));
-    let data = acked(bridge, GET_FILE, &path, &format!("send {file}"))?;
+    let data = acked(bridge, BridgeCommand::GetFile, &path, &format!("send {file}"))?;
     fs::File::create_new(out)
         .and_then(|mut f| f.write_all(&data))
         .with_context(|| format!("writing {}", out.display()))?;
@@ -579,7 +583,7 @@ pub fn backup(
     for (name, size) in &files {
         let data = acked(
             bridge,
-            GET_FILE,
+            BridgeCommand::GetFile,
             &c_path(&format!("{BACKUP_DIR}/{name}")),
             &format!("send {name}"),
         )?;
@@ -646,7 +650,7 @@ fn poll_backup(bridge: &mut Bridge, last_log: &mut String, notes: Notes) -> Resu
     if files.contains_key("log.txt") {
         let log = text(&acked(
             bridge,
-            GET_FILE,
+            BridgeCommand::GetFile,
             &c_path(&format!("{BACKUP_DIR}/log.txt")),
             "send the backup log",
         )?);
@@ -882,7 +886,7 @@ pub mod tests {
         bridge.answer(Reply::Ack, b"12:other.txt\0");
         assert_eq!(install(&mut bridge, &package, &mut |_| {}).unwrap(), Pickup::Taken);
         let put = &bridge.sent[2];
-        assert_eq!(put[0], PUT_FILE);
+        assert_eq!(put[0], BridgeCommand::PutFile as u8);
         let path = b"/home/root/glassdeck-probe.ipk\0";
         assert_eq!(&put[PACKET..PACKET + path.len()], path);
         assert_eq!(
