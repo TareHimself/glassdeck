@@ -68,10 +68,7 @@ impl Glassdeckd {
     }
 
     async fn fetch<T: serde::de::DeserializeOwned>(&self, route: &str) -> Result<T, GlassdeckdError> {
-        let reply = self.get(route)?.send().await.map_err(unreachable)?;
-        if !reply.status().is_success() {
-            return Err(refusal(reply).await);
-        }
+        let reply = send(self.get(route)?).await?;
         reply.json().await.map_err(|e| GlassdeckdError::BadAnswer { reason: e.to_string() })
     }
 
@@ -90,18 +87,8 @@ impl Glassdeckd {
     /// Hands glassdeckd a WebRTC offer to watch `name`'s stream (WHEP); the answer goes back to the page.
     pub async fn watch_stream(&self, name: &str, offer: String) -> Result<Watching, GlassdeckdError> {
         let at = endpoint()?;
-        let reply = self
-            .http
-            .post(format!("{}/streams/{name}/whep", at.base))
-            .bearer_auth(at.token)
-            .header(reqwest::header::CONTENT_TYPE, "application/sdp")
-            .body(offer)
-            .send()
-            .await
-            .map_err(unreachable)?;
-        if !reply.status().is_success() {
-            return Err(refusal(reply).await);
-        }
+        let offer = self.http.post(format!("{}/streams/{name}/whep", at.base)).bearer_auth(at.token).header(reqwest::header::CONTENT_TYPE, "application/sdp").body(offer);
+        let reply = send(offer).await?;
         let bad = |reason: String| GlassdeckdError::BadAnswer { reason };
         let location = reply.headers().get(reqwest::header::LOCATION).and_then(|l| l.to_str().ok()).ok_or_else(|| bad("a WHEP answer without a Location".into()))?;
         let session = location
@@ -114,29 +101,20 @@ impl Glassdeckd {
 
     pub async fn stop_watching(&self, stream: &str, session: u32) -> Result<(), GlassdeckdError> {
         let at = endpoint()?;
-        let reply = self.http.delete(format!("{}/streams/{stream}/whep/{session}", at.base)).bearer_auth(at.token).send().await.map_err(unreachable)?;
-        if !reply.status().is_success() {
-            return Err(refusal(reply).await);
-        }
+        send(self.http.delete(format!("{}/streams/{stream}/whep/{session}", at.base)).bearer_auth(at.token)).await?;
         Ok(())
     }
 
     /// What the stream's monitor shows now, as JPEG bytes.
     pub async fn stream_snapshot(&self, name: &str) -> Result<Vec<u8>, GlassdeckdError> {
-        let reply = self.get(&format!("/streams/{name}/snapshot"))?.send().await.map_err(unreachable)?;
-        if !reply.status().is_success() {
-            return Err(refusal(reply).await);
-        }
+        let reply = send(self.get(&format!("/streams/{name}/snapshot"))?).await?;
         Ok(reply.bytes().await.map_err(unreachable)?.to_vec())
     }
 
     /// Makes `push` the active theme: glassdeckd copies the packages it doesn't hold and sends them on.
     pub async fn put_theme(&self, push: &ThemePush) -> Result<ThemeApplied, GlassdeckdError> {
         let at = endpoint()?;
-        let reply = self.http.put(format!("{}/theme", at.base)).bearer_auth(at.token).json(push).send().await.map_err(unreachable)?;
-        if !reply.status().is_success() {
-            return Err(refusal(reply).await);
-        }
+        let reply = send(self.http.put(format!("{}/theme", at.base)).bearer_auth(at.token).json(push)).await?;
         reply.json().await.map_err(|e| GlassdeckdError::BadAnswer { reason: e.to_string() })
     }
 
@@ -151,15 +129,12 @@ impl Glassdeckd {
 
     async fn follow_events(&self, app: &AppHandle) -> GlassdeckdError {
         let reply = match self.get("/events") {
-            Ok(request) => match request.send().await {
+            Ok(request) => match send(request).await {
                 Ok(reply) => reply,
-                Err(e) => return unreachable(e),
+                Err(e) => return e,
             },
             Err(e) => return e,
         };
-        if !reply.status().is_success() {
-            return refusal(reply).await;
-        }
         emit(app, GlassdeckdUpdate::Connected);
         let mut body = reply.bytes_stream();
         let mut pending = String::new();
@@ -190,6 +165,15 @@ fn emit(app: &AppHandle, update: GlassdeckdUpdate) {
 
 fn unreachable(e: reqwest::Error) -> GlassdeckdError {
     GlassdeckdError::Unreachable { reason: e.to_string() }
+}
+
+/// Sends `request`, taking any reply but a success as glassdeckd refusing it.
+async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response, GlassdeckdError> {
+    let reply = request.send().await.map_err(unreachable)?;
+    if !reply.status().is_success() {
+        return Err(refusal(reply).await);
+    }
+    Ok(reply)
 }
 
 async fn refusal(reply: reqwest::Response) -> GlassdeckdError {
