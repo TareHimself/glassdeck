@@ -252,7 +252,7 @@ mod linux {
                     canvas.state.deliver_options(&payload)?;
                     continue;
                 }
-                Received::Message(FromCompositor::ScriptMessage { message, payload, .. }) => {
+                Received::Message(FromCompositor::ScriptMessage { message, payload }) => {
                     canvas.state.deliver_message(message, &payload)?;
                     continue;
                 }
@@ -355,7 +355,7 @@ mod linux {
                     painter.deliver_options(&payload)?;
                     continue;
                 }
-                Received::Message(FromCompositor::ScriptMessage { message, payload, .. }) => {
+                Received::Message(FromCompositor::ScriptMessage { message, payload }) => {
                     painter.deliver_message(message, &payload)?;
                     continue;
                 }

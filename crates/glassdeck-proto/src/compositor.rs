@@ -5,8 +5,6 @@
 
 use std::fmt;
 
-use crate::ScriptKind;
-
 pub const VERSION: u8 = 1;
 pub const HEADER_LEN: usize = 4;
 /// Room for the longest message: `Data` at its largest.
@@ -28,8 +26,8 @@ const KIND_CLEAR: u8 = 11;
 const KEY_LEN: usize = 11;
 const REGISTER_LEN: usize = 28;
 const ID_LEN: usize = 4;
-/// kind, message number; `ToCompositor`'s has no kind, since a canvas only sends `HostEvent`s
-const SCRIPT_MESSAGE_FIXED_LEN: usize = 3;
+/// The message number
+const SCRIPT_MESSAGE_FIXED_LEN: usize = 2;
 /// The most a canvas script message's values may pack to, so the message fits one datagram.
 pub const MAX_SCRIPT_PAYLOAD_LEN: usize = MAX_DATA_LEN - SCRIPT_MESSAGE_FIXED_LEN;
 /// Plenty for a reason, and far inside one datagram
@@ -77,7 +75,7 @@ pub enum FromCompositor {
     /// What the canvas's host half sent, for its script: MessagePack, at most `MAX_DATA_LEN` bytes.
     Data(Vec<u8>),
     /// A message from the canvas's host half, for its script's `bridge.on_<message>`.
-    ScriptMessage { kind: ScriptKind, message: u16, payload: Vec<u8> },
+    ScriptMessage { message: u16, payload: Vec<u8> },
     /// A key went down or up, for a key effect. `at` is the key in upright panel pixels: x, y, width, height.
     Key { key: u16, down: bool, at: [u16; 4] },
 }
@@ -91,7 +89,6 @@ pub enum CompositorProtoError {
     ReasonNotUtf8,
     DataTooLong(usize),
     ScriptPayloadTooLong(usize),
-    BadScriptKind(u8),
 }
 
 impl fmt::Display for CompositorProtoError {
@@ -106,7 +103,6 @@ impl fmt::Display for CompositorProtoError {
             Self::ScriptPayloadTooLong(len) => {
                 write!(f, "a canvas message of {len} bytes is more than the {MAX_SCRIPT_PAYLOAD_LEN} one message holds")
             }
-            Self::BadScriptKind(k) => write!(f, "a canvas message of unknown kind {k}"),
         }
     }
 }
@@ -171,9 +167,9 @@ impl FromCompositor {
     }
 
     /// Refused rather than cut when it's too long for one message.
-    pub fn script_message(kind: ScriptKind, message: u16, payload: Vec<u8>) -> Result<Self, CompositorProtoError> {
+    pub fn script_message(message: u16, payload: Vec<u8>) -> Result<Self, CompositorProtoError> {
         script_payload_fits(&payload)?;
-        Ok(Self::ScriptMessage { kind, message, payload })
+        Ok(Self::ScriptMessage { message, payload })
     }
 
     pub fn encode(&self) -> Vec<u8> {
@@ -182,10 +178,7 @@ impl FromCompositor {
             Self::Refused { reason } => with_header(KIND_REFUSED, truncate_utf8(reason, MAX_REASON_LEN).as_bytes()),
             Self::Released(id) => with_header(KIND_RELEASED, &id.to_le_bytes()),
             Self::Data(payload) => with_header(KIND_DATA, payload),
-            Self::ScriptMessage { kind, message, payload } => {
-                let kind = ScriptKind::ALL.iter().position(|k| k == kind).expect("ScriptKind::ALL lists every kind") as u8;
-                with_header(KIND_SCRIPT_MESSAGE, &[&[kind], message.to_le_bytes().as_slice(), payload].concat())
-            }
+            Self::ScriptMessage { message, payload } => with_header(KIND_SCRIPT_MESSAGE, &[message.to_le_bytes().as_slice(), payload].concat()),
             Self::Key { key, down, at } => {
                 let mut body = Vec::with_capacity(KEY_LEN);
                 body.extend_from_slice(&key.to_le_bytes());
@@ -210,11 +203,9 @@ impl FromCompositor {
             }
             KIND_DATA if body.len() <= MAX_DATA_LEN => Ok(Self::Data(body.to_vec())),
             KIND_DATA => Err(CompositorProtoError::DataTooLong(body.len())),
-            KIND_SCRIPT_MESSAGE if body.len() >= SCRIPT_MESSAGE_FIXED_LEN => Ok(Self::ScriptMessage {
-                kind: *ScriptKind::ALL.get(usize::from(body[0])).ok_or(CompositorProtoError::BadScriptKind(body[0]))?,
-                message: u16::from_le_bytes([body[1], body[2]]),
-                payload: body[SCRIPT_MESSAGE_FIXED_LEN..].to_vec(),
-            }),
+            KIND_SCRIPT_MESSAGE if body.len() >= SCRIPT_MESSAGE_FIXED_LEN => {
+                Ok(Self::ScriptMessage { message: u16::from_le_bytes([body[0], body[1]]), payload: body[SCRIPT_MESSAGE_FIXED_LEN..].to_vec() })
+            }
             KIND_SCRIPT_MESSAGE => Err(bad_length()),
             KIND_KEY if body.len() == KEY_LEN && body[2] <= 1 => {
                 let u16_at = |at: usize| u16::from_le_bytes([body[at], body[at + 1]]);
@@ -280,8 +271,8 @@ mod tests {
             FromCompositor::Released(7),
             FromCompositor::Refused { reason: "plane rejected XR24 linear".into() },
             FromCompositor::Data(vec![0x81, 0xa1, b'a', 1]),
-            FromCompositor::ScriptMessage { kind: ScriptKind::KeyboardState, message: 2, payload: vec![9] },
-            FromCompositor::ScriptMessage { kind: ScriptKind::KeyboardEvent, message: 0, payload: Vec::new() },
+            FromCompositor::ScriptMessage { message: 2, payload: vec![9] },
+            FromCompositor::ScriptMessage { message: 0, payload: Vec::new() },
             FromCompositor::Key { key: 46, down: true, at: [612, 735, 104, 104] },
             FromCompositor::Key { key: 0, down: false, at: [0, 0, 1, 1] },
         ] {
@@ -310,6 +301,7 @@ mod tests {
         assert_eq!(FromCompositor::Refused { reason: "no".into() }.encode(), [1, 4, 0, 0, b'n', b'o']);
         assert_eq!(FromCompositor::Released(258).encode(), [1, 5, 0, 0, 2, 1, 0, 0]);
         assert_eq!(ToCompositor::Clear.encode(), [1, 11, 0, 0]);
+        assert_eq!(FromCompositor::ScriptMessage { message: 258, payload: vec![9] }.encode(), [1, 7, 0, 0, 2, 1, 9]);
         assert_eq!(FromCompositor::Key { key: 258, down: true, at: [1, 2, 3, 4] }.encode(), [1, 10, 0, 0, 2, 1, 1, 1, 0, 2, 0, 3, 0, 4, 0]);
     }
 
@@ -333,8 +325,8 @@ mod tests {
         assert_eq!(FromCompositor::data(vec![0; MAX_DATA_LEN + 1]), Err(CompositorProtoError::DataTooLong(MAX_DATA_LEN + 1)));
         assert!(FromCompositor::data(vec![0; MAX_DATA_LEN]).is_ok());
         let too_long = MAX_SCRIPT_PAYLOAD_LEN + 1;
-        assert_eq!(FromCompositor::script_message(ScriptKind::KeyboardEvent, 0, vec![0; too_long]), Err(CompositorProtoError::ScriptPayloadTooLong(too_long)));
-        let longest = FromCompositor::script_message(ScriptKind::KeyboardEvent, 0, vec![0; MAX_SCRIPT_PAYLOAD_LEN]).unwrap();
+        assert_eq!(FromCompositor::script_message(0, vec![0; too_long]), Err(CompositorProtoError::ScriptPayloadTooLong(too_long)));
+        let longest = FromCompositor::script_message(0, vec![0; MAX_SCRIPT_PAYLOAD_LEN]).unwrap();
         assert_eq!(longest.encode().len(), MAX_MESSAGE_LEN);
     }
 
