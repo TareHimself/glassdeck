@@ -129,6 +129,14 @@ pub struct Decor {
 /// Something a container lays out.
 pub enum Leaf {
     Text(FlowText),
+    Figure(Figure),
+    /// Drawn by hand in its laid out box, once the layout is known.
+    Box(Function),
+}
+
+/// Drawing that fills whichever box it gets: one its options give at the top level, or one laid out.
+#[derive(Clone)]
+pub enum Figure {
     Image { resource: ResourceRef, radius: f32, filter: Filter },
     /// Cell `index` of `sheet`, counting from 0
     Sprite { sheet: Sheet, index: u32, radius: f32, filter: Filter },
@@ -136,8 +144,19 @@ pub enum Leaf {
     Graph { values: Vec<f32>, color: Color, fill: Option<Color>, min: Option<f32>, max: Option<f32> },
     Rect(Decor),
     Path { path: Arc<VectorPath>, fill: Option<Paint>, stroke: Option<(Color, f32)> },
-    /// Drawn by hand in its laid out box, once the layout is known.
-    Box(Function),
+}
+
+impl Figure {
+    fn drawn_in(self, area: Area) -> Command {
+        match self {
+            Figure::Image { resource, radius, filter } => Command::Image { resource, area, radius, filter },
+            Figure::Sprite { sheet, index, radius, filter } => Command::Sprite { sheet, index, area, radius, filter },
+            Figure::Bar { fraction, color } => Command::Bar { fraction, area, color },
+            Figure::Graph { values, color, fill, min, max } => Command::Graph { values, area, color, fill, min, max },
+            Figure::Rect(Decor { fill, stroke, radius, shadow }) => Command::Rect { area, fill, stroke, radius, shadow },
+            Figure::Path { path, fill, stroke } => Command::Path { path, area, fill, stroke },
+        }
+    }
 }
 
 pub struct FlowText {
@@ -181,6 +200,35 @@ impl UserData for BoxSize {
 enum Where {
     Top { size: (f32, f32) },
     Flow,
+}
+
+/// A container a script opens, by the `ui` method that opens it.
+#[derive(Clone, Copy)]
+enum Container {
+    Row,
+    Column,
+    Stack,
+    /// A stack that does something to its contents as a whole.
+    Group,
+}
+
+impl Container {
+    fn method(self) -> &'static str {
+        match self {
+            Container::Row => "row",
+            Container::Column => "column",
+            Container::Stack => "stack",
+            Container::Group => "group",
+        }
+    }
+
+    fn kind(self) -> Kind {
+        match self {
+            Container::Row => Kind::Row,
+            Container::Column => Kind::Column,
+            Container::Stack | Container::Group => Kind::Stack,
+        }
+    }
 }
 
 impl Ui {
@@ -324,14 +372,7 @@ impl Ui {
             }
             Node::Leaf { leaf, .. } => match leaf {
                 Leaf::Text(text) => out.push(text_in(text, r, measure)?),
-                Leaf::Image { resource, radius, filter } => out.push(Command::Image { resource: resource.clone(), area, radius: *radius, filter: *filter }),
-                Leaf::Sprite { sheet, index, radius, filter } => out.push(Command::Sprite { sheet: sheet.clone(), index: *index, area, radius: *radius, filter: *filter }),
-                Leaf::Bar { fraction, color } => out.push(Command::Bar { fraction: *fraction, area, color: *color }),
-                Leaf::Graph { values, color, fill, min, max } => {
-                    out.push(Command::Graph { values: values.clone(), area, color: *color, fill: *fill, min: *min, max: *max })
-                }
-                Leaf::Rect(decor) => out.push(Command::Rect { area, fill: decor.fill.clone(), stroke: decor.stroke, radius: decor.radius, shadow: decor.shadow }),
-                Leaf::Path { path, fill, stroke } => out.push(Command::Path { path: Arc::clone(path), area, fill: fill.clone(), stroke: *stroke }),
+                Leaf::Figure(figure) => out.push(figure.clone().drawn_in(area)),
                 Leaf::Box(draw) => {
                     ensure!(boxes < MAX_BOXES_DEEP, "boxes can only be {MAX_BOXES_DEEP} deep");
                     let items = self.in_box(draw, (r.w, r.h), call).context("in ui:box")?;
@@ -386,6 +427,22 @@ impl Ui {
         Ok(())
     }
 
+    /// Draws a figure, with its `own` options and those of where it goes: its box at the top level, or
+    /// how it sits in its container.
+    fn figure(&self, method: &'static str, opts: Option<Table>, own: &[&'static str], make: impl FnOnce(&Opts) -> mlua::Result<Figure>) -> mlua::Result<()> {
+        let at = self.place(method)?;
+        let allowed = match at {
+            Where::Top { .. } => with_box(own),
+            Where::Flow => with_placement(own),
+        };
+        let o = Opts::new(method, opts, &allowed)?;
+        let figure = make(&o)?;
+        match at {
+            Where::Top { size } => self.record(method, figure.drawn_in(o.area(size)?)),
+            Where::Flow => self.add_leaf(method, o.placement()?, Leaf::Figure(figure)),
+        }
+    }
+
     fn add_leaf(&self, method: &str, placement: Placement, leaf: Leaf) -> mlua::Result<()> {
         self.spend(method, leaf_cost(&leaf))?;
         let mut state = self.0.borrow_mut();
@@ -396,19 +453,22 @@ impl Ui {
     }
 
     /// Runs a container's callback with the container open, then files it with its parent.
-    fn container(&self, method: &'static str, kind: Kind, opts: Option<Table>, build: Function) -> mlua::Result<()> {
+    fn container(&self, container: Container, opts: Option<Table>, build: Function) -> mlua::Result<()> {
+        let method = container.method();
         let context = self.place(method)?;
         let deep = self.scopes_mut(|scopes| scopes.last().map_or(0, |scope| scope.open.len())).map_err(|_| outside(method))?;
         if deep >= MAX_CONTAINERS_DEEP {
             return Err(mlua::Error::runtime(format!("ui:{method}: rows, columns, stacks and groups can only be {MAX_CONTAINERS_DEEP} deep")));
         }
-        let group = method == "group";
         let mut allowed = container_options(&context);
-        if group {
+        if let Container::Group = container {
             allowed.extend(GROUP_OPTIONS);
         }
         let o = Opts::new(method, opts, &allowed)?;
-        let effect = if group { Some(o.effect()?) } else { None };
+        let effect = match container {
+            Container::Group => Some(o.effect()?),
+            Container::Row | Container::Column | Container::Stack => None,
+        };
         let (placement, pin) = match context {
             Where::Top { size } => {
                 let (w, h) = o.container_size(size)?;
@@ -417,7 +477,7 @@ impl Ui {
             Where::Flow => (o.placement()?, Pin::default()),
         };
         let arrange = Arrange {
-            kind,
+            kind: container.kind(),
             gap: o.number("gap", 0.0)?,
             padding: o.padding()?,
             align: o.string("align")?.map(|a| layout::Align::parse(&a)).transpose().map_err(o.wrap())?,
@@ -493,10 +553,10 @@ fn item_cost(item: &Item) -> usize {
 fn leaf_cost(leaf: &Leaf) -> usize {
     match leaf {
         Leaf::Text(text) => text.text.len() * TEXT_BYTE_COST,
-        Leaf::Graph { values, .. } => values.len() * GRAPH_VALUE_COST,
-        Leaf::Rect(decor) => decor_cost(decor),
-        Leaf::Path { path, fill, .. } => path_cost(path, fill),
-        Leaf::Image { .. } | Leaf::Sprite { .. } | Leaf::Bar { .. } | Leaf::Box(_) => 0,
+        Leaf::Figure(Figure::Graph { values, .. }) => values.len() * GRAPH_VALUE_COST,
+        Leaf::Figure(Figure::Rect(decor)) => decor_cost(decor),
+        Leaf::Figure(Figure::Path { path, fill, .. }) => path_cost(path, fill),
+        Leaf::Figure(Figure::Image { .. } | Figure::Sprite { .. } | Figure::Bar { .. }) | Leaf::Box(_) => 0,
     }
 }
 
@@ -541,15 +601,15 @@ fn measure_leaf(leaf: &Leaf, known: Size<Option<f32>>, available: Size<Available
                 _ => (natural, line),
             }
         }
-        Leaf::Image { resource, .. } => match measure.image_size(resource)? {
+        Leaf::Figure(Figure::Image { resource, .. }) => match measure.image_size(resource)? {
             None => (0.0, 0.0),
             Some(natural) => keep_aspect(natural, known),
         },
-        Leaf::Sprite { sheet, .. } => keep_aspect((sheet.cell.0 as f32, sheet.cell.1 as f32), known),
-        Leaf::Bar { .. } => (0.0, BAR_HEIGHT),
-        Leaf::Graph { .. } => (0.0, GRAPH_HEIGHT),
-        Leaf::Path { path, .. } => keep_aspect(path.natural_size(), known),
-        Leaf::Rect(_) | Leaf::Box(_) => (0.0, 0.0),
+        Leaf::Figure(Figure::Sprite { sheet, .. }) => keep_aspect((sheet.cell.0 as f32, sheet.cell.1 as f32), known),
+        Leaf::Figure(Figure::Bar { .. }) => (0.0, BAR_HEIGHT),
+        Leaf::Figure(Figure::Graph { .. }) => (0.0, GRAPH_HEIGHT),
+        Leaf::Figure(Figure::Path { path, .. }) => keep_aspect(path.natural_size(), known),
+        Leaf::Figure(Figure::Rect(_)) | Leaf::Box(_) => (0.0, 0.0),
     })
 }
 
@@ -629,116 +689,63 @@ impl UserData for Ui {
                 ui.add_leaf("text", placement, Leaf::Text(leaf))
             }
         });
-        methods.add_method("rect", |_, ui, opts: Value| match (ui.place("rect")?, options_table("rect", opts)?) {
-            (Where::Top { size }, opts) => {
-                let o = Opts::new("rect", opts, &with_box(RECT_OPTIONS))?;
-                let decor = o.decor(true)?.expect("a rect always has a look");
-                ui.record("rect", Command::Rect { area: o.area(size)?, fill: decor.fill, stroke: decor.stroke, radius: decor.radius, shadow: decor.shadow })
-            }
-            (Where::Flow, opts) => {
-                let o = Opts::new("rect", opts, &with_placement(RECT_OPTIONS))?;
-                let decor = o.decor(true)?.expect("a rect always has a look");
-                ui.add_leaf("rect", o.placement()?, Leaf::Rect(decor))
-            }
+        methods.add_method("rect", |_, ui, opts: Value| {
+            ui.figure("rect", options_table("rect", opts)?, RECT_OPTIONS, |o| Ok(Figure::Rect(o.decor(true)?.expect("a rect always has a look"))))
         });
-        methods.add_method("bar", |_, ui, (fraction, opts): (f32, Option<Table>)| match ui.place("bar")? {
-            Where::Top { size } => {
-                let o = Opts::new("bar", opts, &with_box(&["color"]))?;
-                ui.record("bar", Command::Bar { fraction, area: o.area(size)?, color: o.color("color")?.unwrap_or(Color::WHITE) })
-            }
-            Where::Flow => {
-                let o = Opts::new("bar", opts, &with_placement(&["color"]))?;
-                let leaf = Leaf::Bar { fraction, color: o.color("color")?.unwrap_or(Color::WHITE) };
-                ui.add_leaf("bar", o.placement()?, leaf)
-            }
+        methods.add_method("bar", |_, ui, (fraction, opts): (f32, Option<Table>)| {
+            ui.figure("bar", opts, &["color"], |o| Ok(Figure::Bar { fraction, color: o.color("color")?.unwrap_or(Color::WHITE) }))
         });
-        methods.add_method("graph", |_, ui, (values, opts): (Vec<f32>, Option<Table>)| match ui.place("graph")? {
-            Where::Top { size } => {
-                let o = Opts::new("graph", opts, &with_box(&["color", "fill", "min", "max"]))?;
-                let command = Command::Graph {
-                    values,
-                    area: o.area(size)?,
-                    color: o.color("color")?.unwrap_or(Color::WHITE),
-                    fill: o.color("fill")?,
-                    min: o.optional_number("min")?,
-                    max: o.optional_number("max")?,
-                };
-                ui.record("graph", command)
-            }
-            Where::Flow => {
-                let o = Opts::new("graph", opts, &with_placement(&["color", "fill", "min", "max"]))?;
-                let leaf = Leaf::Graph {
+        methods.add_method("graph", |_, ui, (values, opts): (Vec<f32>, Option<Table>)| {
+            ui.figure("graph", opts, &["color", "fill", "min", "max"], |o| {
+                Ok(Figure::Graph {
                     values,
                     color: o.color("color")?.unwrap_or(Color::WHITE),
                     fill: o.color("fill")?,
                     min: o.optional_number("min")?,
                     max: o.optional_number("max")?,
-                };
-                ui.add_leaf("graph", o.placement()?, leaf)
-            }
+                })
+            })
         });
-        methods.add_method("image", |_, ui, (handle, opts): (AnyUserData, Option<Table>)| match ui.place("image")? {
-            Where::Top { size } => {
-                let o = Opts::new("image", opts, &with_box(&["radius", "filter"]))?;
-                ui.record("image", Command::Image { resource: resource_of(&handle)?, area: o.area(size)?, radius: o.number("radius", 0.0)?, filter: o.filter()? })
-            }
-            Where::Flow => {
-                let o = Opts::new("image", opts, &with_placement(&["radius", "filter"]))?;
-                let leaf = Leaf::Image { resource: resource_of(&handle)?, radius: o.number("radius", 0.0)?, filter: o.filter()? };
-                ui.add_leaf("image", o.placement()?, leaf)
-            }
+        methods.add_method("image", |_, ui, (handle, opts): (AnyUserData, Option<Table>)| {
+            ui.figure("image", opts, &["radius", "filter"], |o| {
+                Ok(Figure::Image { resource: resource_of(&handle)?, radius: o.number("radius", 0.0)?, filter: o.filter()? })
+            })
         });
         methods.add_method("sprite", |_, ui, (handle, opts): (AnyUserData, Option<Table>)| {
             let sprite = which(&handle)?;
             let picks = if sprite.is_ok() { "time" } else { "frame" };
-            let top = ui.place("sprite")?;
-            let o = match top {
-                Where::Top { .. } => Opts::new("sprite", opts, &with_box(&["radius", "filter", picks]))?,
-                Where::Flow => Opts::new("sprite", opts, &with_placement(&["radius", "filter", picks]))?,
-            };
-            let (frames, frame) = match &sprite {
-                Ok(auto) => {
-                    let seconds = o.get::<f64>("time")?.ok_or_else(|| o.error("a sprite from sprite.auto needs time = seconds".into()))?;
-                    let (frame, left) = auto.at(seconds).map_err(|e| o.error(e))?;
-                    ui.redraw_after(left);
-                    (&auto.frames, frame)
-                }
-                Err(manual) => (&manual.frames, manual.index(f64::from(o.number("frame", 1.0)?)).map_err(|e| o.error(e))?),
-            };
-            let (sheet, index) = frames.cell(frame);
-            let radius = o.number("radius", 0.0)?;
-            let filter = o.filter()?;
-            match top {
-                Where::Top { size } => ui.record("sprite", Command::Sprite { sheet, index, area: o.area(size)?, radius, filter }),
-                Where::Flow => ui.add_leaf("sprite", o.placement()?, Leaf::Sprite { sheet, index, radius, filter }),
-            }
+            ui.figure("sprite", opts, &["radius", "filter", picks], |o| {
+                let (frames, frame) = match &sprite {
+                    Ok(auto) => {
+                        let seconds = o.get::<f64>("time")?.ok_or_else(|| o.error("a sprite from sprite.auto needs time = seconds".into()))?;
+                        let (frame, left) = auto.at(seconds).map_err(|e| o.error(e))?;
+                        ui.redraw_after(left);
+                        (&auto.frames, frame)
+                    }
+                    Err(manual) => (&manual.frames, manual.index(f64::from(o.number("frame", 1.0)?)).map_err(|e| o.error(e))?),
+                };
+                let (sheet, index) = frames.cell(frame);
+                Ok(Figure::Sprite { sheet, index, radius: o.number("radius", 0.0)?, filter: o.filter()? })
+            })
         });
         methods.add_method("path", |_, ui, (shape, opts): (Value, Option<Table>)| {
-            let top = matches!(ui.place("path")?, Where::Top { .. });
-            let allowed: &[&str] = &["fill", "stroke", "stroke_width", "viewbox"];
-            let o = if top {
-                Opts::new("path", opts, &with_box(allowed))?
-            } else {
-                Opts::new("path", opts, &with_placement(allowed))?
-            };
-            let not_a_path = || o.error("give it a path from path.new, path.circle, path.rect, path.polygon or path.svg".into());
-            let shape = shape.as_userdata().ok_or_else(not_a_path)?.borrow::<LuaPath>().map_err(|_| not_a_path())?;
-            let path = Arc::new(VectorPath::new(Arc::clone(&shape.path), o.viewbox()?).map_err(o.wrap())?);
-            drop(shape);
-            let fill = o.paint("fill")?;
-            let stroke = o.color("stroke")?.map(|color| o.number("stroke_width", 1.0).map(|width| (color, width))).transpose()?;
-            if let Some((_, width)) = stroke
-                && f64::from(width) > MAX_REACH
-            {
-                return Err(o.error(format!("stroke_width: {width} is more than {MAX_REACH}")));
-            }
-            if fill.is_none() && stroke.is_none() {
-                return Err(o.error("give it a fill, a stroke or both".into()));
-            }
-            match ui.place("path")? {
-                Where::Top { size } => ui.record("path", Command::Path { path, area: o.area(size)?, fill, stroke }),
-                Where::Flow => ui.add_leaf("path", o.placement()?, Leaf::Path { path, fill, stroke }),
-            }
+            ui.figure("path", opts, &["fill", "stroke", "stroke_width", "viewbox"], |o| {
+                let not_a_path = || o.error("give it a path from path.new, path.circle, path.rect, path.polygon or path.svg".into());
+                let shape = shape.as_userdata().ok_or_else(not_a_path)?.borrow::<LuaPath>().map_err(|_| not_a_path())?;
+                let path = Arc::new(VectorPath::new(Arc::clone(&shape.path), o.viewbox()?).map_err(o.wrap())?);
+                drop(shape);
+                let fill = o.paint("fill")?;
+                let stroke = o.color("stroke")?.map(|color| o.number("stroke_width", 1.0).map(|width| (color, width))).transpose()?;
+                if let Some((_, width)) = stroke
+                    && f64::from(width) > MAX_REACH
+                {
+                    return Err(o.error(format!("stroke_width: {width} is more than {MAX_REACH}")));
+                }
+                if fill.is_none() && stroke.is_none() {
+                    return Err(o.error("give it a fill, a stroke or both".into()));
+                }
+                Ok(Figure::Path { path, fill, stroke })
+            })
         });
         methods.add_method("arc", |_, ui, (center, r, from, to, opts): (Value, f32, f32, f32, Value)| match ui.place("arc")? {
             Where::Top { .. } => {
@@ -754,10 +761,9 @@ impl UserData for Ui {
             }
             Where::Flow => Err(mlua::Error::runtime("ui:arc needs a box to draw in: put it in ui:box(options, function(box) ... end)")),
         });
-        methods.add_method("row", |_, ui, (opts, build): (Option<Table>, Function)| ui.container("row", Kind::Row, opts, build));
-        methods.add_method("column", |_, ui, (opts, build): (Option<Table>, Function)| ui.container("column", Kind::Column, opts, build));
-        methods.add_method("stack", |_, ui, (opts, build): (Option<Table>, Function)| ui.container("stack", Kind::Stack, opts, build));
-        methods.add_method("group", |_, ui, (opts, build): (Option<Table>, Function)| ui.container("group", Kind::Stack, opts, build));
+        for container in [Container::Row, Container::Column, Container::Stack, Container::Group] {
+            methods.add_method(container.method(), move |_, ui, (opts, build): (Option<Table>, Function)| ui.container(container, opts, build));
+        }
         methods.add_method("box", |_, ui, (opts, draw): (Option<Table>, Function)| match ui.place("box")? {
             Where::Top { .. } => Err(mlua::Error::runtime("ui:box only works inside a row, column or stack; at the top level draw where you like")),
             Where::Flow => {
