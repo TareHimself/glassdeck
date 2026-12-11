@@ -3,7 +3,7 @@ import { useNavigate } from "react-router";
 import { commands, type BackgroundKind, type BackgroundSummary, type LibraryError, type UnreadablePackage } from "../bindings";
 import { Button } from "../components/Button";
 import { IncompatibleSign } from "../components/Incompatible";
-import { LibraryCard, type CardActions, type CardUse } from "../components/LibraryCard";
+import { LibraryCard, type CardUse } from "../components/LibraryCard";
 import { BackgroundThumb } from "../components/Thumbs";
 import { DropOverlay } from "../components/DropOverlay";
 import { useFileDrop, type DroppedFile } from "../fileDrop";
@@ -16,13 +16,13 @@ import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { useIncompatible } from "../incompatible";
 import { describeLibraryError, useBuiltInBackground } from "../library";
 import { convertedPercent, useConverting, type Converting } from "../conversions";
+import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { KIND_NAMES } from "./backgroundKinds";
 import { NewBackgroundDialog } from "./NewBackgroundDialog";
 import styles from "./Backgrounds.module.css";
 
 type Library = { state: "loading" } | { state: "ready"; backgrounds: BackgroundSummary[]; unreadable: UnreadablePackage[] } | { state: "failed"; error: LibraryError };
-type Answer<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
 type Filter = "all" | BackgroundKind;
 /** The New background dialog; `opened` starts it afresh when another file is dropped while it's open. */
 type Creating = { state: "closed" } | { state: "open"; file: DroppedFile | undefined; opened: number };
@@ -102,25 +102,11 @@ function useShown(backgrounds: BackgroundSummary[]) {
 export function Backgrounds() {
   const theme = useGlassdeckd(shownTheme);
   const { library, reload } = useBackgrounds();
-  const [problem, setProblem] = useState<LibraryError | null>(null);
+  const { problem, actions } = usePackageActions(reload, "reload");
   const [creating, setCreating] = useState<Creating>({ state: "closed" });
   const drag = useFileDrop((file) => setCreating({ state: "open", file, opened: Date.now() }));
   const { shown, search } = useShown(library.state === "ready" ? library.backgrounds : []);
   const openNew = () => setCreating({ state: "open", file: undefined, opened: Date.now() });
-
-  const run = async <T,>(call: Promise<Answer<T>>) => {
-    const result = await call;
-    setProblem(result.status === "error" ? result.error : null);
-    await reload();
-  };
-
-  const actions: CardActions = {
-    duplicate: (id) => void run(commands.duplicatePackage(id)),
-    rename: (id, title) => void run(commands.renamePackage(id, title)),
-    export: (id) => void run(commands.exportPackage(id)),
-    reveal: (id) => void run(commands.revealPackage(id)),
-    remove: (id) => void run(commands.deletePackage(id)),
-  };
 
   return (
     <div className={styles.page}>

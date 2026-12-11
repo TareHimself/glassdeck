@@ -3,11 +3,13 @@ import { applyState, needsApplying, withPackage } from "../src/applying";
 import type { ConversionState, Theme } from "../src/bindings";
 
 test("Apply to keyboard waits for a conversion and setup, then stays off only while the keyboard has this exact background", () => {
-  const upToDate = { converting: false, needsSetup: false, onKeyboard: true, unsaved: false, changed: false };
+  const upToDate = { converting: false, needsSetup: false, onKeyboard: true, unsaved: false, changed: false, applying: false };
   expect(applyState(upToDate)).toBe("on keyboard");
+  expect(applyState({ ...upToDate, applying: true })).toBe("on keyboard");
   expect(applyState({ ...upToDate, converting: true, needsSetup: true })).toBe("converting");
-  expect(applyState({ ...upToDate, needsSetup: true })).toBe("set up");
+  expect(applyState({ ...upToDate, needsSetup: true, applying: true })).toBe("set up");
   expect(applyState({ ...upToDate, onKeyboard: false })).toBe("ready");
+  expect(applyState({ ...upToDate, onKeyboard: false, applying: true })).toBe("applying");
   expect(applyState({ ...upToDate, unsaved: true })).toBe("ready");
   expect(applyState({ ...upToDate, changed: true })).toBe("ready");
 });

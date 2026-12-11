@@ -37,9 +37,9 @@ export const commands = {
 	listBackgrounds: (options?: InvokeOptions) => typedError<BackgroundList, LibraryError>(__TAURI_INVOKE("list_backgrounds", undefined, options)),
 	createBackground: (background: NewBackground, options?: InvokeOptions) => typedError<BackgroundSummary, LibraryError>(__TAURI_INVOKE("create_background", { background }, options)),
 	canvasTemplate: (options?: InvokeOptions) => __TAURI_INVOKE<SourceFile[]>("canvas_template", undefined, options),
-	/**  Runs every widget of the Overview's layout; their tiles arrive as `LayoutUpdate`s. */
-	previewLayout: (widgets: PlacedSource[], run: PreviewRun, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("preview_layout", { widgets, run }, options)),
-	stopLayout: (options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_layout", undefined, options),
+	/**  Runs every widget the theme places; their tiles arrive as `WidgetLayerUpdate`s. */
+	previewWidgetLayer: (widgets: PlacedSource[], run: PreviewRun, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("preview_widget_layer", { widgets, run }, options)),
+	stopWidgetLayer: (options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_widget_layer", undefined, options),
 	/**  Asks Media Foundation what a video file the user chose is, and allows it for playback in the app. */
 	videoFacts: (path: string, options?: InvokeOptions) => typedError<VideoFacts, LibraryError>(__TAURI_INVOKE("video_facts", { path }, options)),
 	/**  The frame at `seconds` of a video file, as a base64 JPEG. */
@@ -50,7 +50,7 @@ export const commands = {
 	setVideoPreview: (id: string, seconds: number | null, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("set_video_preview", { id, seconds }, options)),
 	readImage: (id: string, options?: InvokeOptions) => typedError<ImageBackground, LibraryError>(__TAURI_INVOKE("read_image", { id }, options)),
 	/**  Asks for a picture to make an image background from. `None` when the dialog is cancelled. */
-	pickImage: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_image", undefined, options),
+	pickImage: (options?: InvokeOptions) => typedError<string | null, LibraryError>(__TAURI_INVOKE("pick_image", undefined, options)),
 	/**  A picked picture as it will fill the panel, as a base64 JPEG. */
 	previewImage: (path: string, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("preview_image", { path }, options)),
 	/**  Puts a new picture in place of the background's, cropped and scaled to the panel; its still is redrawn. */
@@ -76,7 +76,7 @@ export const commands = {
 	/**  Asks where to save, then packs the widget, key effect or background there. `None` when the dialog is cancelled. */
 	exportPackage: (id: string, options?: InvokeOptions) => typedError<string | null, LibraryError>(__TAURI_INVOKE("export_package", { id }, options)),
 	/**  Asks for a video file to make a background from. `None` when the dialog is cancelled. */
-	pickVideo: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_video", undefined, options),
+	pickVideo: (options?: InvokeOptions) => typedError<string | null, LibraryError>(__TAURI_INVOKE("pick_video", undefined, options)),
 	/**  Asks for a `.deck`, then unpacks it into the library. `None` when the dialog is cancelled. */
 	importWidget: (options?: InvokeOptions) => typedError<WidgetSummary | null, LibraryError>(__TAURI_INVOKE("import_widget", undefined, options)),
 	readWidget: (id: string, options?: InvokeOptions) => typedError<WidgetSource, LibraryError>(__TAURI_INVOKE("read_widget", { id }, options)),
@@ -107,7 +107,7 @@ export const commands = {
 	/**  Copies files from disk into a folder of the half ("" for its top). */
 	addResourceFiles: (id: string, half: Half, folder: string, sources: string[], options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("add_resource_files", { id, half, folder, sources }, options)),
 	/**  Asks for files to add as resources; empty when the dialog is cancelled. */
-	pickResourceFiles: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("pick_resource_files", undefined, options),
+	pickResourceFiles: (options?: InvokeOptions) => typedError<string[], LibraryError>(__TAURI_INVOKE("pick_resource_files", undefined, options)),
 	/**  A new folder named `name`, made plain, in `parent` ("" for the half's top). */
 	makeResourceFolder: (id: string, half: Half, parent: string, name: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("make_resource_folder", { id, half, parent, name }, options)),
 	/**  Gives a file or folder a new name, made plain, in the same folder. */
@@ -115,7 +115,6 @@ export const commands = {
 	/**  Moves a file or folder to `to`, in its half or the other one. */
 	moveResource: (id: string, fromHalf: Half, from: string, toHalf: Half, to: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("move_resource", { id, fromHalf, from, toHalf, to }, options)),
 	deleteResource: (id: string, half: Half, path: string, options?: InvokeOptions) => typedError<DeletedResource, LibraryError>(__TAURI_INVOKE("delete_resource", { id, half, path }, options)),
-	/**  Undoes a delete. */
 	restoreResource: (id: string, token: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("restore_resource", { id, token }, options)),
 	/**  What the add-GIF dialog shows of the GIF at `source`, added to `folder`. */
 	gifFacts: (id: string, half: Half, folder: string, source: string, options?: InvokeOptions) => typedError<GifFacts, LibraryError>(__TAURI_INVOKE("gif_facts", { id, half, folder, source }, options)),
@@ -155,7 +154,7 @@ export const commands = {
 	keyboard: (options?: InvokeOptions) => typedError<Keyboard, KeyboardError>(__TAURI_INVOKE("keyboard", undefined, options)),
 	defaultBackupsFolder: (options?: InvokeOptions) => typedError<string, KeyboardError>(__TAURI_INVOKE("default_backups_folder", undefined, options)),
 	/**  Asks for a folder to keep keyboard backups in. `None` when the dialog is cancelled. */
-	pickBackupsFolder: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_backups_folder", undefined, options),
+	pickBackupsFolder: (options?: InvokeOptions) => typedError<string | null, KeyboardError>(__TAURI_INVOKE("pick_backups_folder", undefined, options)),
 	keyboardBackups: (folder: string, options?: InvokeOptions) => typedError<BackupSummary[], KeyboardError>(__TAURI_INVOKE("keyboard_backups", { folder }, options)),
 	/**  Starts backing up the keyboard into `folder`; progress arrives as `SetupUpdate`s. */
 	backUpKeyboard: (folder: string, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("back_up_keyboard", { folder }, options)),
@@ -173,7 +172,7 @@ export const commands = {
 	 *  Asks for a backup made elsewhere: a zip, or with `folder`, a backup folder. `None` when the
 	 *  dialog is cancelled.
 	 */
-	pickBackup: (folder: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_backup", { folder }, options),
+	pickBackup: (folder: boolean, options?: InvokeOptions) => typedError<string | null, KeyboardError>(__TAURI_INVOKE("pick_backup", { folder }, options)),
 	/**
 	 *  Checks a backup made elsewhere and adds it to `folder`. `serial` is the plugged-in keyboard's,
 	 *  if one is: a backup of another keyboard is refused then.
@@ -190,7 +189,6 @@ export const events = {
 	canvasUpdate: makeEvent<CanvasUpdate, CanvasUpdate>("canvas-update"),
 	effectPreviewUpdate: makeEvent<EffectPreviewUpdate, EffectPreviewUpdate>("effect-preview-update"),
 	glassdeckdUpdate: makeEvent<GlassdeckdUpdate, GlassdeckdUpdate>("glassdeckd-update"),
-	layoutUpdate: makeEvent<LayoutUpdate, LayoutUpdate>("layout-update"),
 	lspExited: makeEvent<LspExited, LspExited>("lsp-exited"),
 	lspMessage: makeEvent<LspMessage, LspMessage>("lsp-message"),
 	packageTried: makeEvent<PackageTried, PackageTried>("package-tried"),
@@ -200,6 +198,7 @@ export const events = {
 	stillUpdate: makeEvent<StillUpdate, StillUpdate>("still-update"),
 	updateProgress: makeEvent<UpdateProgress, UpdateProgress>("update-progress"),
 	videoUpdate: makeEvent<VideoUpdate, VideoUpdate>("video-update"),
+	widgetLayerUpdate: makeEvent<WidgetLayerUpdate, WidgetLayerUpdate>("widget-layer-update"),
 };
 
 /* Constants */
@@ -573,15 +572,19 @@ export type InstalledGlassdeck = {
 	offer: GlassdeckOffer,
 };
 
-export type Keyboard = {
-	software: Software,
-	/**  The key scanner's USB serial, which names the keyboard's backup folder. */
-	serial: string | null,
-	firmware: string | null,
-	computer: Computer | null,
-	/**  `None` if Glassdeck isn't on the keyboard, or its computer didn't answer. */
-	glassdeck: InstalledGlassdeck | null,
-};
+/**
+ *  The keyboard by what it runs, as far as the host can tell. `serial` is the key scanner's USB
+ *  serial, which names the keyboard's backup folder.
+ */
+export type Keyboard = 
+/**  No keyboard is plugged in, or neither chip answers. */
+{ software: "absent" } | 
+/**  Flux's own firmware and display software: Glassdeck isn't on it yet. */
+{ software: "flux"; serial: string | null; firmware: string | null; computer: Computer } | { software: "glassdeck"; serial: string | null; firmware: string | null; computer: Computer | null; 
+/**  `None` if its computer didn't answer, or says Glassdeck's boot guard isn't there. */
+glassdeck: InstalledGlassdeck | null } | 
+/**  The key scanner answers but the keyboard's computer doesn't, so what it starts can't be told. */
+{ software: "unknown"; serial: string | null; firmware: string };
 
 export type KeyboardError = 
 /**  This app is already backing it up or updating it. */
@@ -600,16 +603,6 @@ export type KeyboardLink = { state: "connected" } |
  *  its Link is from before receivers said theirs.
  */
 { state: "incompatible"; keyboard: string | null; host: string; behind: Behind };
-
-export type LayoutChange = { state: "tile"; index: number; width: number; height: number; png: string } | 
-/**  The widget isn't running: it isn't in the library, or it stopped on an error */
-{ state: "stopped"; index: number; reason: string };
-
-/**  Something the layout preview did, in the run (the `preview_layout` call) it belongs to. */
-export type LayoutUpdate = {
-	run: PreviewRun,
-	change: LayoutChange,
-};
 
 export type LibraryCopy = { state: "found"; content_hash: string } | 
 /**  It can't be packed as it is, so applying it says why */
@@ -915,15 +908,6 @@ export type Sizing = { kind: "fixed"; size: Dims } | { kind: "range"; size: Dims
 /**  Any size on the panel; stored as the smallest widget up to the whole panel */
 { kind: "any"; size: Dims };
 
-/**  What the keyboard runs, as far as the host can tell. */
-export type Software = 
-/**  No keyboard is plugged in, or neither chip answers. */
-"absent" | 
-/**  Flux's own firmware and display software: Glassdeck isn't on it yet. */
-"flux" | "glassdeck" | 
-/**  The key scanner answers but the keyboard's computer doesn't, so what it starts can't be told. */
-"unknown";
-
 /**  What an editor saves: its scripts, and the title and version for `manifest.json`. */
 export type SourceEdit = {
 	title: string,
@@ -1128,6 +1112,16 @@ export type Watching = {
 export type WidgetCheck = {
 	problems: string[],
 	checked: number,
+};
+
+export type WidgetLayerChange = { state: "tile"; index: number; width: number; height: number; png: string } | 
+/**  The widget isn't running: it isn't in the library, or it stopped on an error */
+{ state: "stopped"; index: number; reason: string };
+
+/**  Something the widget layer did, in the run (the `preview_widget_layer` call) it belongs to. */
+export type WidgetLayerUpdate = {
+	run: PreviewRun,
+	change: WidgetLayerChange,
 };
 
 export type WidgetList = {

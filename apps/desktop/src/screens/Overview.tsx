@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { Link, useLocation } from "react-router";
 import {
   BUILT_IN_BACKGROUND,
@@ -10,9 +10,11 @@ import {
   SMALLEST_WIDGET,
   type BackgroundSummary,
   type EffectSummary,
+  type LibraryError,
   type PanelLayout,
   type PanelRect,
   type PreviewRun,
+  type StreamEntry,
   type ThemeWidget,
   type WidgetSummary,
 } from "../bindings";
@@ -22,13 +24,13 @@ import { Select } from "../components/Select";
 import { IncompatibleSign } from "../components/Incompatible";
 import { BackgroundThumb, StreamLayer } from "../components/Thumbs";
 import { Problem } from "../components/Problem";
-import { useApplyTheme, useNeedsApplying } from "../applying";
+import { applyState, useApplyTheme, useNeedsApplying, type ApplyState } from "../applying";
 import { setDraft, sameTheme, useSeededDraft } from "../draft";
 import { nextPreviewRun } from "../previews";
 import { describeError, refreshStreams, shownTheme, themeProblem, useGlassdeckd } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { useUpdating } from "../keyboardUpdate";
-import { BUILT_IN, useBuiltInBackground } from "../library";
+import { BUILT_IN, describeLibraryError, useBuiltInBackground, type Answer } from "../library";
 import { previewedOf, RING_TITLE, useEffectPreview, useEffectStill } from "../effects";
 import { pngUrl } from "../previews";
 import { dragTo, nudged, snapTargets, wholeArea, type Box, type Drag, type Guide } from "../placement";
@@ -38,14 +40,13 @@ import { gripsFor, SelectionFrame } from "./SelectionFrame";
 import { addedWidget } from "./Widgets";
 import styles from "./Overview.module.css";
 
-const PANEL = PANEL_SIZE;
 
 /** What the background card says when the theme names a background that isn't in the library. */
 const MISSING_BACKGROUND = "Missing background";
 const MISSING_EFFECT = "Missing effect";
 const NO_EFFECT = "None";
 /** The key effect layer's size, in its own pixels */
-const LAYER = { w: PANEL.w * EFFECT_SCALE, h: PANEL.h * EFFECT_SCALE };
+const LAYER = { w: PANEL_SIZE.w * EFFECT_SCALE, h: PANEL_SIZE.h * EFFECT_SCALE };
 
 function onLayer(rect: { x: number; y: number; w: number; h: number }) {
   const percent = (value: number, of: number) => `${(value / of) * 100}%`;
@@ -63,7 +64,7 @@ function EffectThumb({ id }: { id: string }) {
 /** A rectangle on the panel as percentages of the preview, which shows the whole panel. */
 function placed(rect: PanelRect) {
   const percent = (value: number | null, of: number) => `${((value ?? 0) / of) * 100}%`;
-  return { left: percent(rect.x, PANEL.w), top: percent(rect.y, PANEL.h), width: percent(rect.w, PANEL.w), height: percent(rect.h, PANEL.h) };
+  return { left: percent(rect.x, PANEL_SIZE.w), top: percent(rect.y, PANEL_SIZE.h), width: percent(rect.w, PANEL_SIZE.w), height: percent(rect.h, PANEL_SIZE.h) };
 }
 
 type Size = { w: number; h: number };
@@ -75,7 +76,7 @@ function boundsOf(widget: WidgetSummary | undefined, placedSize: Size): { min: S
     case "range":
       return { min: sizing.min, max: sizing.max };
     case "any":
-      return { min: { w: SMALLEST_WIDGET, h: SMALLEST_WIDGET }, max: PANEL };
+      return { min: { w: SMALLEST_WIDGET, h: SMALLEST_WIDGET }, max: PANEL_SIZE };
     default:
       return { min: placedSize, max: placedSize };
   }
@@ -104,8 +105,8 @@ function keysTop(layout: PanelLayout): number {
 /** The guide as a 1 px line on the preview, spanning its two ends. */
 function guideStyle(guide: Guide) {
   const percent = (value: number, of: number) => `${(value / of) * 100}%`;
-  if (guide.axis === "x") return { left: percent(guide.at, PANEL.w), top: percent(guide.from, PANEL.h), width: "1px", height: percent(guide.to - guide.from, PANEL.h) };
-  return { left: percent(guide.from, PANEL.w), top: percent(guide.at, PANEL.h), width: percent(guide.to - guide.from, PANEL.w), height: "1px" };
+  if (guide.axis === "x") return { left: percent(guide.at, PANEL_SIZE.w), top: percent(guide.from, PANEL_SIZE.h), width: "1px", height: percent(guide.to - guide.from, PANEL_SIZE.h) };
+  return { left: percent(guide.from, PANEL_SIZE.w), top: percent(guide.at, PANEL_SIZE.h), width: percent(guide.to - guide.from, PANEL_SIZE.w), height: "1px" };
 }
 
 /** The toolbar's height, its gap to the widget and a margin: less room than this above a widget puts it below. */
@@ -124,6 +125,41 @@ function useWidth(): [(element: HTMLElement | null) => void, number] {
   return [setElement, width];
 }
 
+/** The Overview's Apply to keyboard, which sends the draft. */
+function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyState, "converting">; updating: boolean; onApply: () => void }) {
+  switch (state) {
+    case "set up":
+      return (
+        <>
+          <Link className={styles.setUp} to="/keyboard">
+            Set up the keyboard to apply
+          </Link>
+          <Button variant="primary" disabled>
+            Apply to keyboard
+          </Button>
+        </>
+      );
+    case "on keyboard":
+      return (
+        <Button variant="quiet" className={styles.upToDate} disabled>
+          Keyboard up to date
+        </Button>
+      );
+    case "applying":
+      return (
+        <Button variant="primary" disabled>
+          Applying…
+        </Button>
+      );
+    case "ready":
+      return (
+        <Button variant="primary" disabled={updating} onClick={onApply}>
+          Apply to keyboard
+        </Button>
+      );
+  }
+}
+
 function tileOf(tile: Tile | undefined, title: string) {
   if (tile && "png" in tile) return <img className={styles.tile} alt={title} src={`data:image/png;base64,${tile.png}`} />;
   return <span title={tile?.stopped}>{title}</span>;
@@ -131,86 +167,123 @@ function tileOf(tile: Tile | undefined, title: string) {
 
 type Tile = { png: string } | { stopped: string };
 
-/** Every placed widget running at once; each one's latest tile, by its place in the layout. */
-function useWidgetTiles(widgets: ThemeWidget[]): Tile[] {
-  const [tiles, setTiles] = useState<Tile[]>([]);
-  const placedWidgets = useRef(widgets);
-  placedWidgets.current = widgets;
+type WidgetTiles = { state: "running"; tiles: Tile[] } | { state: "failed"; error: LibraryError };
+
+/** Every placed widget running at once; each one's latest tile, by its place in the theme's widgets. */
+function useWidgetTiles(widgets: ThemeWidget[]): WidgetTiles {
+  const [tiles, setTiles] = useState<WidgetTiles>({ state: "running", tiles: [] });
   const key = JSON.stringify(widgets.map((w) => [w.package, w.w, w.h, w.options]));
   const run = useRef<PreviewRun | null>(null);
 
   useEffect(() => {
-    const listening = events.layoutUpdate.listen(({ payload }) => {
+    const listening = events.widgetLayerUpdate.listen(({ payload }) => {
       if (payload.run !== run.current) return;
       const change = payload.change;
       setTiles((all) => {
-        const next = [...all];
+        if (all.state !== "running") return all;
+        const next = [...all.tiles];
         next[change.index] = change.state === "tile" ? { png: change.png } : { stopped: change.reason };
-        return next;
+        return { state: "running", tiles: next };
       });
     });
     return () => {
       void listening.then((unlisten) => unlisten());
-      void commands.stopLayout();
+      void commands.stopWidgetLayer();
     };
   }, []);
 
   useEffect(() => {
-    setTiles((all) => all.slice(0, widgets.length));
-    run.current = nextPreviewRun();
-    void commands.previewLayout(
-      widgets.map((w) => ({ package: w.package, size: { w: w.w, h: w.h }, values: w.options ?? {} })),
-      run.current,
-    );
+    setTiles((all) => ({ state: "running", tiles: all.state === "running" ? all.tiles.slice(0, widgets.length) : [] }));
+    const started = nextPreviewRun();
+    run.current = started;
+    const placed = widgets.map((w) => ({ package: w.package, size: { w: w.w, h: w.h }, values: w.options ?? {} }));
+    void commands.previewWidgetLayer(placed, started).then((result) => {
+      if (result.status === "error" && run.current === started) setTiles({ state: "failed", error: result.error });
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
   return tiles;
 }
 
-function useLibrary() {
-  const [backgrounds, setBackgrounds] = useState<BackgroundSummary[]>([]);
-  const [widgets, setWidgets] = useState<WidgetSummary[]>([]);
-  const [effects, setEffects] = useState<EffectSummary[]>([]);
-  const builtIn = useBuiltInBackground();
-  useEffect(() => {
-    void commands.listBackgrounds().then((r) => r.status === "ok" && setBackgrounds(r.data.backgrounds));
-    void commands.listWidgets().then((r) => r.status === "ok" && setWidgets(r.data.widgets));
-    void commands.listEffects().then((r) => r.status === "ok" && setEffects(r.data.effects));
-  }, []);
-  return { backgrounds: [builtIn, ...backgrounds], widgets, effects };
+/** One of the library's lists, as the Overview loads it. */
+type Listed<T> = { state: "loading" } | { state: "ready"; items: T[] } | { state: "failed"; error: LibraryError };
+
+
+function listed<T, L>(answer: Answer<L>, items: (list: L) => T[]): Listed<T> {
+  return answer.status === "ok" ? { state: "ready", items: items(answer.data) } : { state: "failed", error: answer.error };
 }
 
-export function Overview() {
-  const connection = useGlassdeckd((s) => s.connection);
-  const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
-  const updating = useUpdating();
-  const shown = useGlassdeckd(shownTheme);
-  const cantShow = useGlassdeckd(themeProblem);
-  const draft = useSeededDraft();
-  const library = useLibrary();
-  const [layout, setLayout] = useState<PanelLayout | null>(null);
-  const streams = useGlassdeckd((s) => s.streams);
-  const [showKeys, setShowKeys] = useState(true);
-  const added = addedWidget(useLocation().state);
-  const [selected, setSelected] = useState<number | null>(added);
-  /** The widget being dragged, where it is now; the draft changes only when the drag ends. */
-  const [ghost, setGhost] = useState<{ index: number; box: Box; drag: Drag; guides: Guide[] } | null>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const [measurePanel, panelWidth] = useWidth();
-  const panelRef = useCallback(
-    (element: HTMLDivElement | null) => {
-      panel.current = element;
-      measurePanel(element);
-    },
-    [measurePanel],
-  );
-  const { apply: applyTheme, applying, problem } = useApplyTheme();
+const itemsOf = <T,>(list: Listed<T>): T[] => (list.state === "ready" ? list.items : []);
 
+function useLibrary() {
+  const [backgrounds, setBackgrounds] = useState<Listed<BackgroundSummary>>({ state: "loading" });
+  const [widgets, setWidgets] = useState<Listed<WidgetSummary>>({ state: "loading" });
+  const [effects, setEffects] = useState<Listed<EffectSummary>>({ state: "loading" });
+  const builtIn = useBuiltInBackground();
   useEffect(() => {
-    void commands.panelLayout().then(setLayout);
+    void commands.listBackgrounds().then((r) => setBackgrounds(listed(r, (l) => l.backgrounds)));
+    void commands.listWidgets().then((r) => setWidgets(listed(r, (l) => l.widgets)));
+    void commands.listEffects().then((r) => setEffects(listed(r, (l) => l.effects)));
   }, []);
+  const failures = [backgrounds, widgets, effects].flatMap((list) => (list.state === "failed" ? [describeLibraryError(list.error)] : []));
+  return {
+    backgrounds: [builtIn, ...itemsOf(backgrounds)],
+    widgets: itemsOf(widgets),
+    effects: itemsOf(effects),
+    /** Whether each list is in, so a package that isn't in it is really missing. */
+    read: { backgrounds: backgrounds.state === "ready", effects: effects.state === "ready" },
+    problems: [...new Set(failures)],
+  };
+}
 
+/** The widget being dragged, where it is now; the draft changes only when the drag ends. */
+type Ghost = { index: number; box: Box; drag: Drag; guides: Guide[] };
+
+type DragSetup = {
+  panel: RefObject<HTMLDivElement | null>;
+  layout: PanelLayout | null;
+  widgets: ThemeWidget[];
+  summaryOf: (id: string) => WidgetSummary | undefined;
+  select: (index: number) => void;
+};
+
+/** Moving or resizing a placed widget with the pointer, snapping to the widget area, the keys and the other widgets. */
+function useWidgetDrag({ panel, layout, widgets, summaryOf, select }: DragSetup) {
+  const [ghost, setGhost] = useState<Ghost | null>(null);
+  const startDrag = (e: ReactPointerEvent, index: number, drag: Drag) => {
+    e.stopPropagation();
+    e.preventDefault();
+    select(index);
+    const rect = panel.current?.getBoundingClientRect();
+    const widget = widgets[index];
+    if (!rect || !widget || !layout) return;
+    const scale = PANEL_SIZE.w / rect.width;
+    const start = boxOf(widget);
+    const bounds = boundsOf(summaryOf(widget.package), start);
+    const others = widgets.filter((_, i) => i !== index).map(boxOf);
+    const targets = snapTargets(wholeArea(layout.widget_area), keysTop(layout), others);
+    let last = start;
+    setGhost({ index, box: start, drag, guides: [] });
+    const move = (m: PointerEvent) => {
+      const { box, guides } = dragTo(drag, start, last, (m.clientX - e.clientX) * scale, (m.clientY - e.clientY) * scale, bounds, others, targets, SNAP_DISTANCE * scale, m.altKey);
+      last = box;
+      setGhost({ index, box, drag, guides });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setGhost(null);
+      if (!sameBox(last, start)) setDraft((d) => ({ ...d, widgets: (d.widgets ?? []).map((w, i) => (i === index ? { ...w, ...last } : w)) }));
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  return { ghost, startDrag };
+}
+
+/** Arrow keys move the selected widget while the preview, or nothing, has focus. */
+function useArrowNudge(selected: number | null, panel: RefObject<HTMLDivElement | null>) {
   useEffect(() => {
     if (selected === null) return;
     const onKey = (e: KeyboardEvent) => {
@@ -229,28 +302,211 @@ export function Overview() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected]);
+  }, [selected, panel]);
+}
+
+function StreamCard({ chosen, attached, streams }: { chosen: string | null; attached: boolean; streams: StreamEntry[] }) {
+  return (
+    <section className={styles.card}>
+      <div className={styles.cardHead}>
+        <h2 className={styles.cardTitle}>Stream</h2>
+        <span className={styles.live} data-live={attached || undefined} data-hidden={!chosen || undefined} aria-hidden={!chosen || undefined}>
+          Live
+        </span>
+      </div>
+      <Select
+        label="Stream"
+        mono
+        value={chosen ?? ""}
+        onChange={(stream) => setDraft((d) => ({ ...d, stream: stream || null }))}
+        options={[
+          { value: "", label: "None" },
+          ...(chosen && !attached ? [{ value: chosen, label: chosen }] : []),
+          ...streams.map((s) => ({ value: s.name, label: s.name })),
+        ]}
+      />
+    </section>
+  );
+}
+
+function BackgroundCard({ background, editable, hasOptions, onOptions }: { background: BackgroundSummary; editable: boolean; hasOptions: boolean; onOptions: () => void }) {
+  return (
+    <section className={styles.card}>
+      <h2 className={styles.cardTitle}>Background</h2>
+      <div className={styles.current}>
+        <BackgroundThumb className={styles.thumb} background={background} />
+        <div className={styles.currentText}>
+          <div className={styles.currentTitle}>{background.title}</div>
+        </div>
+        <IncompatibleSign pkg={background} size={18} />
+      </div>
+      <div className={styles.twoButtons} data-count={3}>
+        <Link className={styles.linkButton} to="/choose/background">
+          Change
+        </Link>
+        {editable ? (
+          <Link className={styles.linkButton} to={`/backgrounds/${background.id}`} state={BACK_TO_OVERVIEW}>
+            Edit
+          </Link>
+        ) : (
+          <Button disabled>Edit</Button>
+        )}
+        <Button className={styles.optionsButton} disabled={!hasOptions} onClick={onOptions}>
+          Options
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function EffectCard({ id, title, saved }: { id: string | null; title: string; saved: EffectSummary | undefined }) {
+  return (
+    <section className={styles.card}>
+      <h2 className={styles.cardTitle}>Key effect</h2>
+      <div className={styles.current}>
+        <div className={styles.effectThumb}>{id && <EffectThumb id={id} />}</div>
+        <div className={styles.currentText}>
+          <div className={styles.currentTitle}>{title}</div>
+        </div>
+        <IncompatibleSign pkg={saved} size={18} />
+      </div>
+      <div className={styles.twoButtons}>
+        <Link className={styles.linkButton} to="/choose/effect">
+          Change
+        </Link>
+        {saved ? (
+          <Link className={styles.linkButton} to={`/effects/${saved.id}`} state={BACK_TO_OVERVIEW}>
+            Edit
+          </Link>
+        ) : (
+          <Button disabled>Edit</Button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+type WidgetsCardProps = {
+  widgets: ThemeWidget[];
+  selected: number | null;
+  onSelect: (index: number) => void;
+  titleOf: (id: string) => string;
+  summaryOf: (id: string) => WidgetSummary | undefined;
+};
+
+function WidgetsCard({ widgets, selected, onSelect, titleOf, summaryOf }: WidgetsCardProps) {
+  return (
+    <section className={styles.card}>
+      <div className={styles.cardHead}>
+        <h2 className={styles.cardTitle}>Widgets</h2>
+        <Link className={styles.add} aria-label="Add widget" to="/choose/widget">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <path d="M8 3v10M3 8h10" />
+          </svg>
+        </Link>
+      </div>
+      <div className={styles.widgetList}>
+        {widgets.map((widget, i) => (
+          <button key={i} type="button" className={styles.widgetRow} aria-pressed={selected === i} onClick={() => onSelect(i)}>
+            <span className={styles.widgetName}>
+              <span className={styles.widgetTitle}>{titleOf(widget.package)}</span>
+              <IncompatibleSign pkg={summaryOf(widget.package)} />
+            </span>
+            <span className={styles.geometry}>
+              {widget.x}, {widget.y} {widget.w}×{widget.h}
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+type FrameProps = {
+  index: number;
+  widget: ThemeWidget;
+  ghost: Ghost | null;
+  title: string;
+  summary: WidgetSummary | undefined;
+  panelWidth: number;
+  onDrag: (e: ReactPointerEvent, index: number, drag: Drag) => void;
+  onRemove: (index: number) => void;
+};
+
+/** The selected widget's frame, with its grips and toolbar, where the widget is now. */
+function WidgetFrame({ index, widget, ghost, title, summary, panelWidth, onDrag, onRemove }: FrameProps) {
+  const box = ghost?.index === index ? ghost.box : boxOf(widget);
+  const { min, max } = boundsOf(summary, widget);
+  return (
+    <SelectionFrame
+      style={placed(box)}
+      title={title}
+      geometry={`${box.x}, ${box.y} ${box.w}×${box.h}`}
+      grips={gripsFor({ w: min.w !== max.w, h: min.h !== max.h })}
+      dragging={ghost?.index === index && ghost.drag.kind === "resize" ? ghost.drag.grip : null}
+      toolbarAbove={box.y * (panelWidth / PANEL_SIZE.w) >= TOOLBAR_ROOM}
+      toolbarRight={box.x + box.w / 2 > PANEL_SIZE.w / 2}
+      onMove={(e) => onDrag(e, index, { kind: "move" })}
+      onGrip={(e, grip) => onDrag(e, index, { kind: "resize", grip })}
+      onRemove={() => onRemove(index)}
+    />
+  );
+}
+
+export function Overview() {
+  const connection = useGlassdeckd((s) => s.connection);
+  const active = useGlassdeckd((s) => s.theme);
+  const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
+  const updating = useUpdating();
+  const shown = useGlassdeckd(shownTheme);
+  const cantShow = useGlassdeckd(themeProblem);
+  const draft = useSeededDraft();
+  const library = useLibrary();
+  const [layout, setLayout] = useState<PanelLayout | null>(null);
+  const streams = useGlassdeckd((s) => s.streams);
+  const [showKeys, setShowKeys] = useState(true);
+  const added = addedWidget(useLocation().state);
+  const [selected, setSelected] = useState<number | null>(added);
+  const panel = useRef<HTMLDivElement>(null);
+  const [measurePanel, panelWidth] = useWidth();
+  const panelRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      panel.current = element;
+      measurePanel(element);
+    },
+    [measurePanel],
+  );
+  const { apply: applyTheme, applying, problem } = useApplyTheme();
+  const placedWidgets = draft?.widgets ?? [];
+  const summaryOf = (id: string) => library.widgets.find((w) => w.id === id);
+  const { ghost, startDrag } = useWidgetDrag({ panel, layout, widgets: placedWidgets, summaryOf, select: setSelected });
+  useArrowNudge(selected, panel);
+
+  useEffect(() => {
+    void commands.panelLayout().then(setLayout);
+  }, []);
 
   const streamStatus = connection.state === "connected" ? connection.status.stream : null;
   useEffect(() => {
     void refreshStreams();
   }, [streamStatus?.playing, streamStatus?.streaming]);
 
-  /** The chosen stream, while it's attached: it overrides the background, on the keyboard and here. */
-  const liveStream = draft?.stream && streams.some((s) => s.name === draft.stream) ? draft.stream : null;
+  /** The chosen stream is attached right now, so it overrides the background, on the keyboard and here. */
+  const attached = !!draft?.stream && streams.some((s) => s.name === draft.stream);
+  const liveStream = attached ? draft?.stream : null;
   const edited = useMemo(() => !!draft && !!shown && !sameTheme(draft, shown), [draft, shown]);
   const effectId = draft?.effect?.package ?? null;
-  const changed = useNeedsApplying(draft ? [draft.background.package, ...(draft.widgets ?? []).map((w) => w.package), ...(effectId ? [effectId] : [])] : []);
+  const changed = useNeedsApplying(draft ? [draft.background.package, ...placedWidgets.map((w) => w.package), ...(effectId ? [effectId] : [])] : []);
   const effectPreview = useEffectPreview(effectId ? previewedOf(effectId) : null, effectId ?? "");
   /** A clicked key goes to the key effect and to a canvas background, as a real press does on the keyboard. */
   const press = (key: number, down: boolean) => {
     effectPreview.press(key, down);
     void commands.pressCanvasKey(key, down);
   };
-  const pending = !!draft && (cantShow !== null || edited || changed);
   const known = draft ? library.backgrounds.find((b) => b.id === draft.background.package) : undefined;
-  const background = known ?? { ...BUILT_IN, id: draft?.background.package ?? BUILT_IN_BACKGROUND, title: MISSING_BACKGROUND };
-  const tiles = useWidgetTiles(draft?.widgets ?? []);
+  const backgroundId = draft?.background.package ?? BUILT_IN_BACKGROUND;
+  const background = known ?? { ...BUILT_IN, id: backgroundId, title: library.read.backgrounds ? MISSING_BACKGROUND : backgroundId };
+  const tiles = useWidgetTiles(placedWidgets);
   const optionsSource = useBackgroundOptionsSource(background);
   const [optionsOpen, setOptionsOpen] = useState(false);
   useEffect(() => setOptionsOpen(false), [background.id]);
@@ -267,69 +523,24 @@ export function Overview() {
       </div>
     );
   }
-  if (!draft) return <PageHeader title="Overview" />;
+  if (!draft) {
+    return (
+      <div className={styles.page}>
+        <PageHeader title="Overview" />
+        {active.state === "failed" && <Problem>{describeError(active.error)}</Problem>}
+      </div>
+    );
+  }
 
-  const titleOf = (id: string) => library.widgets.find((w) => w.id === id)?.title ?? id;
+  const titleOf = (id: string) => summaryOf(id)?.title ?? id;
   const savedEffect = effectId ? library.effects.find((e) => e.id === effectId) : undefined;
-  const effectTitle = effectId === null ? NO_EFFECT : effectId === BUILT_IN_EFFECT ? RING_TITLE : (savedEffect?.title ?? MISSING_EFFECT);
-  const placedWidgets = draft.widgets ?? [];
+  const effectTitle = effectId === null ? NO_EFFECT : effectId === BUILT_IN_EFFECT ? RING_TITLE : (savedEffect?.title ?? (library.read.effects ? MISSING_EFFECT : effectId));
   const selectedWidget = selected === null ? undefined : placedWidgets[selected];
   const removeWidget = (index: number) => {
     setDraft((d) => ({ ...d, widgets: (d.widgets ?? []).filter((_, i) => i !== index) }));
     setSelected(null);
   };
-
-  const startDrag = (e: ReactPointerEvent, index: number, drag: Drag) => {
-    e.stopPropagation();
-    e.preventDefault();
-    setSelected(index);
-    const rect = panel.current?.getBoundingClientRect();
-    const widget = placedWidgets[index];
-    if (!rect || !widget || !layout) return;
-    const scale = PANEL.w / rect.width;
-    const start = boxOf(widget);
-    const bounds = boundsOf(library.widgets.find((w) => w.id === widget.package), start);
-    const others = placedWidgets.filter((_, i) => i !== index).map(boxOf);
-    const targets = snapTargets(wholeArea(layout.widget_area), keysTop(layout), others);
-    let last = start;
-    setGhost({ index, box: start, drag, guides: [] });
-    const move = (m: PointerEvent) => {
-      const { box, guides } = dragTo(drag, start, last, (m.clientX - e.clientX) * scale, (m.clientY - e.clientY) * scale, bounds, others, targets, SNAP_DISTANCE * scale, m.altKey);
-      last = box;
-      setGhost({ index, box, drag, guides });
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      setGhost(null);
-      if (!sameBox(last, start)) setDraft((d) => ({ ...d, widgets: (d.widgets ?? []).map((w, i) => (i === index ? { ...w, ...last } : w)) }));
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
   const area = layout?.widget_area;
-  const selectionFrame = (() => {
-    if (selected === null || !selectedWidget) return null;
-    const box = ghost?.index === selected ? ghost.box : boxOf(selectedWidget);
-    const { min, max } = boundsOf(library.widgets.find((w) => w.id === selectedWidget.package), selectedWidget);
-    return (
-      <SelectionFrame
-        style={placed(box)}
-        title={titleOf(selectedWidget.package)}
-        geometry={`${box.x}, ${box.y} ${box.w}×${box.h}`}
-        grips={gripsFor({ w: min.w !== max.w, h: min.h !== max.h })}
-        dragging={ghost?.index === selected && ghost.drag.kind === "resize" ? ghost.drag.grip : null}
-        toolbarAbove={box.y * (panelWidth / PANEL.w) >= TOOLBAR_ROOM}
-        toolbarRight={box.x + box.w / 2 > PANEL.w / 2}
-        onMove={(e) => startDrag(e, selected, { kind: "move" })}
-        onGrip={(e, grip) => startDrag(e, selected, { kind: "resize", grip })}
-        onRemove={() => removeWidget(selected)}
-      />
-    );
-  })();
-  const knownStream = !draft.stream || streams.some((s) => s.name === draft.stream);
-  /** The chosen stream is attached right now, so the keyboard shows it instead of the background. */
-  const live = streams.some((s) => s.name === draft.stream);
 
   return (
     <div className={styles.page}>
@@ -338,20 +549,7 @@ export function Overview() {
         actions={
           <>
             <Button onClick={() => setShowKeys(!showKeys)}>{showKeys ? "Hide keys" : "Show keys"}</Button>
-            {needsSetup ? (
-              <>
-                <Link className={styles.setUp} to="/keyboard">
-                  Set up the keyboard to apply
-                </Link>
-                <Button variant="primary" disabled>
-                  Apply to keyboard
-                </Button>
-              </>
-            ) : (
-              <Button variant={pending ? "primary" : "quiet"} className={pending ? undefined : styles.upToDate} disabled={!pending || applying || updating} onClick={() => void apply()}>
-                {pending ? (applying ? "Applying…" : "Apply to keyboard") : "Keyboard up to date"}
-              </Button>
-            )}
+            <ApplyDraft state={applyState({ converting: false, needsSetup, onKeyboard: cantShow === null, unsaved: edited, changed, applying })} updating={updating} onApply={() => void apply()} />
           </>
         }
       />
@@ -361,6 +559,11 @@ export function Overview() {
       ) : (
         cantShow !== null && <Problem>{`The keyboard isn't using this layout, because its saved packages can't be used. Apply it again to replace them. ${cantShow}`}</Problem>
       )}
+      {active.state === "failed" && <Problem>{describeError(active.error)}</Problem>}
+      {library.problems.map((text) => (
+        <Problem key={text}>{text}</Problem>
+      ))}
+      {tiles.state === "failed" && <Problem>{describeLibraryError(tiles.error)}</Problem>}
 
       <div className={styles.columns}>
         <section aria-label="Keyboard preview" className={styles.preview}>
@@ -397,7 +600,7 @@ export function Overview() {
                         if (e.key === "Delete" || e.key === "Backspace") removeWidget(i);
                       }}
                     >
-                      {tileOf(tiles[i], titleOf(widget.package))}
+                      {tileOf(tiles.state === "running" ? tiles.tiles[i] : undefined, titleOf(widget.package))}
                     </div>
                   );
                 })}
@@ -422,7 +625,18 @@ export function Overview() {
             </div>
             <div className={styles.controls}>
               {ghost?.guides.map((guide) => <span key={`${guide.axis}${guide.at}`} className={styles.guide} style={guideStyle(guide)} />)}
-              {selectionFrame}
+              {selected !== null && selectedWidget && (
+                <WidgetFrame
+                  index={selected}
+                  widget={selectedWidget}
+                  ghost={ghost}
+                  title={titleOf(selectedWidget.package)}
+                  summary={summaryOf(selectedWidget.package)}
+                  panelWidth={panelWidth}
+                  onDrag={startDrag}
+                  onRemove={removeWidget}
+                />
+              )}
             </div>
           </div>
         </section>
@@ -438,113 +652,23 @@ export function Overview() {
             />
           ) : (
             <>
-          <section className={styles.card}>
-            <div className={styles.cardHead}>
-              <h2 className={styles.cardTitle}>Stream</h2>
-              <span className={styles.live} data-live={live || undefined} data-hidden={!draft.stream || undefined} aria-hidden={!draft.stream || undefined}>
-                Live
-              </span>
-            </div>
-            <Select
-              label="Stream"
-              mono
-              value={draft.stream ?? ""}
-              onChange={(stream) => setDraft((d) => ({ ...d, stream: stream || null }))}
-              options={[
-                { value: "", label: "None" },
-                ...(knownStream ? [] : [{ value: draft.stream ?? "", label: draft.stream }]),
-                ...streams.map((s) => ({ value: s.name, label: s.name })),
-              ]}
-            />
-          </section>
-
-          <section className={styles.card}>
-            <h2 className={styles.cardTitle}>Background</h2>
-            <div className={styles.current}>
-              <BackgroundThumb className={styles.thumb} background={background} />
-              <div className={styles.currentText}>
-                <div className={styles.currentTitle}>{background.title}</div>
-              </div>
-              <IncompatibleSign pkg={background} size={18} />
-            </div>
-            <div className={styles.twoButtons} data-count={3}>
-              <Link className={styles.linkButton} to="/choose/background">
-                Change
-              </Link>
-              {!known || background.id === BUILT_IN_BACKGROUND ? (
-                <Button disabled>Edit</Button>
-              ) : (
-                <Link className={styles.linkButton} to={`/backgrounds/${background.id}`} state={BACK_TO_OVERVIEW}>
-                  Edit
-                </Link>
+              <StreamCard chosen={draft.stream ?? null} attached={attached} streams={streams} />
+              <BackgroundCard background={background} editable={!!known && background.id !== BUILT_IN_BACKGROUND} hasOptions={!!optionsSource} onOptions={() => setOptionsOpen(true)} />
+              <EffectCard id={effectId} title={effectTitle} saved={savedEffect} />
+              <WidgetsCard widgets={placedWidgets} selected={selected} onSelect={setSelected} titleOf={titleOf} summaryOf={summaryOf} />
+              {selected !== null && selectedWidget && (
+                <SelectedWidget
+                  key={`${selected}:${selectedWidget.package}`}
+                  widget={selectedWidget}
+                  summary={summaryOf(selectedWidget.package)}
+                  onOptions={(options) => setDraft((d) => ({ ...d, widgets: (d.widgets ?? []).map((w, i) => (i === selected ? { ...w, options } : w)) }))}
+                  onRemove={() => removeWidget(selected)}
+                />
               )}
-              <Button className={styles.optionsButton} disabled={!optionsSource} onClick={() => setOptionsOpen(true)}>
-                Options
-              </Button>
-            </div>
-          </section>
-
-          <section className={styles.card}>
-            <h2 className={styles.cardTitle}>Key effect</h2>
-            <div className={styles.current}>
-              <div className={styles.effectThumb}>{effectId && <EffectThumb id={effectId} />}</div>
-              <div className={styles.currentText}>
-                <div className={styles.currentTitle}>{effectTitle}</div>
-              </div>
-              <IncompatibleSign pkg={savedEffect} size={18} />
-            </div>
-            <div className={styles.twoButtons}>
-              <Link className={styles.linkButton} to="/choose/effect">
-                Change
-              </Link>
-              {savedEffect ? (
-                <Link className={styles.linkButton} to={`/effects/${savedEffect.id}`} state={BACK_TO_OVERVIEW}>
-                  Edit
-                </Link>
-              ) : (
-                <Button disabled>Edit</Button>
-              )}
-            </div>
-          </section>
-
-          <section className={styles.card}>
-            <div className={styles.cardHead}>
-              <h2 className={styles.cardTitle}>Widgets</h2>
-              <Link className={styles.add} aria-label="Add widget" to="/choose/widget">
-                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
-                  <path d="M8 3v10M3 8h10" />
-                </svg>
-              </Link>
-            </div>
-            <div className={styles.widgetList}>
-              {placedWidgets.map((widget, i) => (
-                <button key={i} type="button" className={styles.widgetRow} aria-pressed={selected === i} onClick={() => setSelected(i)}>
-                  <span className={styles.widgetName}>
-                    <span className={styles.widgetTitle}>{titleOf(widget.package)}</span>
-                    <IncompatibleSign pkg={library.widgets.find((w) => w.id === widget.package)} />
-                  </span>
-                  <span className={styles.geometry}>
-                    {widget.x}, {widget.y} {widget.w}×{widget.h}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          {selected !== null && selectedWidget && (
-            <SelectedWidget
-              key={`${selected}:${selectedWidget.package}`}
-              widget={selectedWidget}
-              summary={library.widgets.find((w) => w.id === selectedWidget.package)}
-              onOptions={(options) => setDraft((d) => ({ ...d, widgets: (d.widgets ?? []).map((w, i) => (i === selected ? { ...w, options } : w)) }))}
-              onRemove={() => removeWidget(selected)}
-            />
-          )}
             </>
           )}
         </aside>
       </div>
-
     </div>
   );
 }

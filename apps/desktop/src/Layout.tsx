@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { NavLink, Outlet } from "react-router";
 import { describeError, keyboardLabel, useGlassdeckd, type Connection } from "./glassdeckd";
-import { useKeyboard } from "./keyboard";
+import { installedOf, useKeyboard } from "./keyboard";
 import { useUpdating } from "./keyboardUpdate";
 import styles from "./Layout.module.css";
 
@@ -97,7 +97,7 @@ export function Layout() {
   const link = linkSummary(connection);
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
   const updating = useUpdating();
-  const canUpdate = useKeyboard((s) => s.keyboard?.glassdeck?.offer.state === "update") && !updating;
+  const canUpdate = useKeyboard((s) => installedOf(s.keyboard)?.offer.state === "update") && !updating;
   return (
     <div className={styles.shell}>
       <nav aria-label="Main" className={styles.sidebar}>

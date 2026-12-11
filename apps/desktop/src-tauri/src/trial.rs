@@ -15,7 +15,7 @@ use glassdeck_host::{HostSide, Services, Sources};
 use glassdeck_luau::options::read_values;
 use glassdeck_luau::placement::{PlacedWidget, Placement};
 use glassdeck_luau::{LiveName, PackageResources, Print, is_crash};
-use glassdeck_package::{API, BlockList, Blocked, Deck, DeckManifest, PackageType, Unpromised, pack_folder, unpromised};
+use glassdeck_package::{API, BlockList, Blocked, Deck, DeckManifest, PackageType, QualifiedId, Unpromised, pack_folder, unpromised};
 use glassdeck_paths::DataFolder;
 use glassdeck_slang::Slang;
 use glassdeck_gpu::key_effects::{EFFECT_SCALE, KeyEffect, Press, Stage};
@@ -143,17 +143,17 @@ fn to_api(blocked: &Blocked) -> BlockedPackage {
 
 /// Tries `id` if its API is older, with no promise that it works, or if it was `saved` with an API that
 /// isn't this build's. Returns whether it was tried. `checks` says whether it passes its checks.
-pub fn try_package<'a>(root: &Path, id: &str, saved: bool, slang: impl FnOnce() -> Result<&'a Slang>, checks: impl FnOnce() -> Result<bool>) -> Result<bool> {
-    let (qualified, folder) = library::package_folder(root, id).map_err(|e| anyhow!("{e:?}"))?;
+pub fn try_package<'a>(root: &Path, id: &QualifiedId, saved: bool, slang: impl FnOnce() -> Result<&'a Slang>, checks: impl FnOnce() -> Result<bool>) -> Result<bool> {
+    let folder = library::package_folder(root, id).map_err(|e| anyhow!("{e:?}"))?.path;
     let api = DeckManifest::read(&folder)?.0.api;
     let wanted = unpromised(api).is_some_and(|api| api < API) || (saved && api.is_some_and(|api| api < API));
-    if !wanted || !can_be_tried(&folder, qualified.package_type()) {
+    if !wanted || !can_be_tried(&folder, id.package_type()) {
         return Ok(false);
     }
     let scratch = Scratch::new()?;
     let deck = Rc::new(scratch.pack(&folder)?);
     let (digest, found) = (deck.digest()?, deck.unpromised()?);
-    let trial = match qualified.package_type() {
+    let trial = match id.package_type() {
         PackageType::Widget => try_widget(&deck, &scratch)?,
         PackageType::Effect => try_effect(&deck, &scratch)?,
         PackageType::Background => {
@@ -198,9 +198,9 @@ fn block(file: &Path, blocked: Blocked) -> Result<()> {
 }
 
 /// Whether the package passes the same checks as in its editor.
-pub fn passes_checks(root: &Path, id: &str, native: &Path) -> Result<bool> {
-    let (qualified, folder) = library::package_folder(root, id).map_err(|e| anyhow!("{e:?}"))?;
-    match qualified.package_type() {
+pub fn passes_checks(root: &Path, id: &QualifiedId, native: &Path) -> Result<bool> {
+    let folder = library::package_folder(root, id).map_err(|e| anyhow!("{e:?}"))?.path;
+    match id.package_type() {
         PackageType::Widget => {
             let luau = glassdeck_luau_check::LuauChecker::load(native)?;
             Ok(glassdeck_slang::pack::widget_problems(&luau, &folder)?.check.problems.is_empty())
@@ -358,7 +358,7 @@ mod tests {
         }
 
         fn try_it(&self, saved: bool, checks: impl FnOnce() -> Result<bool>) -> bool {
-            try_package(&self.root(), ID, saved, || panic!("a widget doesn't use Slang"), checks).unwrap()
+            try_package(&self.root(), &QualifiedId::parse(ID).unwrap(), saved, || panic!("a widget doesn't use Slang"), checks).unwrap()
         }
 
         fn api(&self) -> String {
@@ -439,7 +439,7 @@ mod tests {
         manifest.insert("api".into(), serde_json::json!("0.1.0"));
         library::write_manifest(&folder, &manifest).unwrap();
         let crash = || older_api(&folder).and_then(|older| older.blocked).map(|blocked| blocked.error);
-        let try_it = |saved| assert!(try_package(&library.root(), id, saved, || Ok(&slang), || Ok(true)).unwrap());
+        let try_it = |saved| assert!(try_package(&library.root(), &QualifiedId::parse(id).unwrap(), saved, || Ok(&slang), || Ok(true)).unwrap());
 
         try_it(false);
         assert_eq!(crash(), None, "it works");

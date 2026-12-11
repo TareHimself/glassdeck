@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { ResourceFile } from "../src/bindings";
+import { BROWSING, GALLERY_MOVES, nextMode, type GalleryMode } from "../src/galleryMode";
 
 const WIDGET = "/widgets/widget.local.user.now-playing";
 
@@ -170,4 +172,31 @@ test("a PNG becomes a sprite once it splits evenly", async ({ page }) => {
   await expect(details).toContainText("Sprite, 10 frames of 96 × 64, 1 part");
   await expect(details).toContainText("sprite.auto(script.resources.run)");
   await expect(page.getByRole("button", { name: "run.png" })).toBeHidden();
+});
+
+test("a file dialog that fails says why", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.fail", JSON.stringify({ pick_resource_files: { kind: "io", reason: "the file dialog: it crashed" } })));
+  await openGallery(page);
+  await page.getByRole("button", { name: "Add files" }).first().click();
+  await expect(page.getByRole("alert").filter({ hasText: "the file dialog: it crashed" })).toBeVisible();
+});
+
+test("the gallery moves between modes only as its table lists", () => {
+  const file: ResourceFile = { half: "keyboard", path: "run.png", key: "run", bytes: 10, sprite: null };
+  const modes: Record<GalleryMode["kind"], GalleryMode> = {
+    browsing: BROWSING,
+    renaming: { kind: "renaming", path: "run.png", name: "walk" },
+    naming: { kind: "naming", name: "new folder" },
+    dragging: { kind: "dragging", drag: { half: "keyboard", path: "run.png", folder: false, x: 0, y: 0, moved: false, over: null } },
+    adding_gifs: { kind: "adding_gifs", half: "keyboard", folder: "", sources: ["C:/run.gif"] },
+    timing: { kind: "timing", file },
+    cutting: { kind: "cutting", file },
+  };
+  for (const [from, to] of Object.entries(GALLERY_MOVES) as [GalleryMode["kind"], readonly GalleryMode["kind"][]][]) {
+    for (const kind of Object.keys(modes) as GalleryMode["kind"][]) {
+      const move = () => nextMode(modes[from], modes[kind]);
+      if (to.includes(kind)) expect(move, `${from} to ${kind}`).not.toThrow();
+      else expect(move, `${from} to ${kind}`).toThrow();
+    }
+  }
 });

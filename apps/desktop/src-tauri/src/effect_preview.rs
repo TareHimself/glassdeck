@@ -557,7 +557,7 @@ fn run(app: &AppHandle, rx: &Receiver<Command>, native: Option<PathBuf>, wake: W
 /// Premultiplied RGBA to a base64 PNG with straight alpha.
 fn png_of(premultiplied: &[u8], width: u32, height: u32) -> Result<String> {
     let unpremultiply = |c: u8, a: u8| (u32::from(c) * 255).checked_div(u32::from(a)).map_or(0, |v| v.min(255) as u8);
-    let rgba: Vec<u8> = premultiplied.chunks_exact(4).flat_map(|p| [unpremultiply(p[0], p[3]), unpremultiply(p[1], p[3]), unpremultiply(p[2], p[3]), p[3]]).collect();
+    let rgba: Vec<u8> = premultiplied.as_chunks::<4>().0.iter().flat_map(|p| [unpremultiply(p[0], p[3]), unpremultiply(p[1], p[3]), unpremultiply(p[2], p[3]), p[3]]).collect();
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, width, height);
     encoder.set_compression(png::Compression::Fast);

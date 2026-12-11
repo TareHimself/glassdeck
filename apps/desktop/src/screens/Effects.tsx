@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { commands, type EffectSummary, type LibraryError, type Program } from "../bindings";
+import { commands, type EffectSummary, type Program } from "../bindings";
 import { Button } from "../components/Button";
 import { EffectStrip } from "../components/EffectStrip";
 import { IncompatibleSign } from "../components/Incompatible";
-import { LibraryCard, type CardActions, type CardUse } from "../components/LibraryCard";
+import { LibraryCard, type CardUse } from "../components/LibraryCard";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SearchRow } from "../components/SearchRow";
@@ -14,11 +14,11 @@ import { setDraft, useSeededDraft } from "../draft";
 import { choiceId, choiceTitle, RING, STILL_LABEL, useEffectPreview, useEffects, useEffectStill, useStripKeys, previewedOf, type EffectChoice, type LayerKey } from "../effects";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { describeLibraryError } from "../library";
+import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { NewEffectDialog } from "./NewEffectDialog";
 import styles from "./Effects.module.css";
 
-type Answer<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
 
 /** How often a hovered card presses J again, and how long each press is held */
 const PRESS_EVERY_MS = 1400;
@@ -121,29 +121,10 @@ export function Effects() {
   const theme = useGlassdeckd(shownTheme);
   const keys = useStripKeys() ?? [];
   const { library, reload } = useEffects();
-  const [problem, setProblem] = useState<LibraryError | null>(null);
+  const { problem, run, actions } = usePackageActions(reload, "keep");
   const [creating, setCreating] = useState(false);
   const active = theme?.effect?.package ?? null;
   const { shown, search, noMatch } = useShown(library.state === "ready" ? library.effects : [], true);
-
-  const run = async <T,>(call: Promise<Answer<T>>): Promise<T | null> => {
-    const result = await call;
-    if (result.status === "error") {
-      setProblem(result.error);
-      return null;
-    }
-    setProblem(null);
-    await reload();
-    return result.data;
-  };
-
-  const actions: CardActions = {
-    duplicate: (id) => void run(commands.duplicatePackage(id)),
-    rename: (id, title) => void run(commands.renamePackage(id, title)),
-    export: (id) => void run(commands.exportPackage(id)),
-    reveal: (id) => void run(commands.revealPackage(id)),
-    remove: (id) => void run(commands.deletePackage(id)),
-  };
 
   const importDeck = async () => {
     const imported = await run(commands.importEffect());

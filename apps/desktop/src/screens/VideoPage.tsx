@@ -24,7 +24,9 @@ function ReplaceDialog({ id, onClose }: { id: string; onClose: () => void }) {
   const [problem, setProblem] = useState<LibraryError | null>(null);
 
   const choose = async () => {
-    const path = await commands.pickVideo();
+    const picked = await commands.pickVideo();
+    if (picked.status === "error") return setProblem(picked.error);
+    const path = picked.data;
     if (!path) return;
     const facts = await commands.videoFacts(path);
     if (facts.status === "error") return setProblem(facts.error);

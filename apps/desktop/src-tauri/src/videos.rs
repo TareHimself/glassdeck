@@ -275,7 +275,7 @@ pub struct ConvertedVideo {
     pub preview: Option<String>,
 }
 
-pub fn read_video(root: &Path, id: &str, conversions: &Conversions) -> Result<VideoBackground, LibraryError> {
+pub fn read_video(root: &Path, id: &QualifiedId, conversions: &Conversions) -> Result<VideoBackground, LibraryError> {
     let folder = typed_background(root, id, crate::backgrounds::BackgroundKind::Video)?;
     let background = background_summary(&folder)?;
     let record = read_record(&folder)?;
@@ -295,7 +295,7 @@ pub fn read_video(root: &Path, id: &str, conversions: &Conversions) -> Result<Vi
 }
 
 /// Makes the converted video's frame at `seconds` its still, keeping the time in `manifest.json`; the new image.
-pub fn set_preview(root: &Path, id: &str, seconds: f64) -> Result<String, LibraryError> {
+pub fn set_preview(root: &Path, id: &QualifiedId, seconds: f64) -> Result<String, LibraryError> {
     if !seconds.is_finite() || seconds < 0.0 {
         return Err(LibraryError::InvalidTime { reason: format!("{seconds} isn't a time from 0 seconds on") });
     }
@@ -311,10 +311,9 @@ pub fn set_preview(root: &Path, id: &str, seconds: f64) -> Result<String, Librar
 }
 
 /// Points the background at a new file and cut; the conversion to start.
-pub fn replace(root: &Path, id: &str, source: &Path, cut: VideoCut) -> Result<Conversion, LibraryError> {
+pub fn replace(root: &Path, id: &QualifiedId, source: &Path, cut: VideoCut) -> Result<Conversion, LibraryError> {
     let folder = typed_background(root, id, crate::backgrounds::BackgroundKind::Video)?;
-    let qualified = QualifiedId::parse(id).map_err(|e| LibraryError::InvalidId { reason: format!("{e:#}") })?;
-    let (record, conversion) = plan(&qualified, &folder, source, cut)?;
+    let (record, conversion) = plan(id, &folder, source, cut)?;
     let path = folder.join(VIDEO_RECORD);
     fs::write(&path, record_text(&record)).map_err(io(format!("writing {}", path.display())))?;
     Ok(conversion)
@@ -406,7 +405,7 @@ mod tests {
         let deck = glassdeck_package::new_manifest(&id, "Film", &crate::library::first_version(), None, glassdeck_package::PackageType::Background, None);
         crate::library::write_manifest(&folder, &deck).unwrap();
         fs::write(folder.join(VIDEO_RECORD), r#"{ "from": "me at home.mp4" }"#).unwrap();
-        assert!(matches!(set_preview(&root, "background.local.user.film", 2.0), Err(LibraryError::BadVideo { .. })), "it isn't converted yet");
+        assert!(matches!(set_preview(&root, &QualifiedId::parse("background.local.user.film").unwrap(), 2.0), Err(LibraryError::BadVideo { .. })), "it isn't converted yet");
         assert_eq!(read_manifest(&folder).unwrap().get("preview_at"), None);
         fs::remove_dir_all(root).unwrap();
     }

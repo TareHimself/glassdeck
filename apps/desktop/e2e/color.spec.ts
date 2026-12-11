@@ -18,6 +18,8 @@ async function openPicker(page: Page) {
   await page.goto("/backgrounds/background.local.user.aurora");
   const field = page.getByLabel("Low colour");
   await expect(field).toHaveText("#50ffb4");
+  // The live inputs fill in above the options and push them down, which would move the picker mid-drag
+  await expect(page.getByRole("region", { name: "Inputs" }).getByText("night")).toBeVisible();
   await field.click();
   return { field, picker: page.getByRole("dialog", { name: "Colour" }) };
 }

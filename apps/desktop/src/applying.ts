@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, commands, events, type AppliedPackage, type LibraryCopy, type Theme } from "./bindings";
 import { useDraft } from "./draft";
-import { describeError, keyboardProblem, useGlassdeckd } from "./glassdeckd";
+import { activeTheme, describeError, keyboardProblem, useGlassdeckd } from "./glassdeckd";
 import { describeLibraryError } from "./library";
 
 /** What the library has of each package, once it's been looked for. */
@@ -74,13 +74,18 @@ export function useNeedsApplying(ids: string[]): boolean {
   return used.some((id) => needsApplying(copies[id], status.applied.find((a) => a.package === id), connected));
 }
 
-export type ApplyState = "converting" | "set up" | "on keyboard" | "ready";
+export type ApplyState = "converting" | "set up" | "on keyboard" | "applying" | "ready";
 
-/** Whether an editor's Apply to keyboard can send its package. */
-export function applyState(at: { converting: boolean; needsSetup: boolean; onKeyboard: boolean; unsaved: boolean; changed: boolean }): ApplyState {
+type ApplyAt = { converting: boolean; needsSetup: boolean; onKeyboard: boolean; unsaved: boolean; changed: boolean; applying: boolean };
+
+/** Whether an Apply to keyboard button can send what it applies. */
+export function applyState(at: ApplyAt & { converting: false }): Exclude<ApplyState, "converting">;
+export function applyState(at: ApplyAt): ApplyState;
+export function applyState(at: ApplyAt): ApplyState {
   if (at.converting) return "converting";
   if (at.needsSetup) return "set up";
-  return at.onKeyboard && !at.unsaved && !at.changed ? "on keyboard" : "ready";
+  if (at.onKeyboard && !at.unsaved && !at.changed) return "on keyboard";
+  return at.applying ? "applying" : "ready";
 }
 
 /**
@@ -125,7 +130,7 @@ export function withPackage(theme: Theme, place: ThemePlace, id: string): Theme 
 
 /** Puts `id` in `place` in the draft and applies the draft. */
 export async function applyIn(place: ThemePlace, id: string, apply: (theme: Theme) => Promise<boolean>): Promise<boolean> {
-  const draft = useDraft.getState().draft ?? useGlassdeckd.getState().theme;
+  const draft = useDraft.getState().draft ?? activeTheme(useGlassdeckd.getState());
   if (!draft) return false;
   const theme = withPackage(draft, place, id);
   useDraft.setState({ draft: theme });

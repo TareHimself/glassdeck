@@ -22,38 +22,7 @@ use tauri_specta::Event as _;
 use crate::keyboard_update::{self, InstalledGlassdeck};
 use crate::quit::Busy;
 
-/// What the keyboard runs, as far as the host can tell.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum Software {
-    /// No keyboard is plugged in, or neither chip answers.
-    Absent,
-    /// Flux's own firmware and display software: Glassdeck isn't on it yet.
-    Flux,
-    Glassdeck,
-    /// The key scanner answers but the keyboard's computer doesn't, so what it starts can't be told.
-    Unknown,
-}
-
 const GLASSDECK_FIRMWARE: &str = "glassdeck-scanner ";
-
-/// Glassdeck when anything shows it: a Link that answers at all (even with another version), the
-/// computer's boot guard, or the key scanner's firmware. A Link that doesn't answer shows nothing,
-/// since glassdeckd may just not be running; only the computer saying it has no guard means Flux.
-/// `link` is `None` when glassdeckd couldn't be asked; `installed` is `None` when the computer didn't answer.
-pub fn software(scanner_firmware: Option<&str>, installed: Option<bool>, link: Option<KeyboardLink>) -> Software {
-    let link_answers = matches!(link, Some(KeyboardLink::Connected | KeyboardLink::Incompatible { .. }));
-    let scanner_is_ours = scanner_firmware.is_some_and(|f| f.starts_with(GLASSDECK_FIRMWARE));
-    if link_answers || scanner_is_ours {
-        return Software::Glassdeck;
-    }
-    match (installed, scanner_firmware) {
-        (Some(true), _) => Software::Glassdeck,
-        (Some(false), _) => Software::Flux,
-        (None, Some(_)) => Software::Unknown,
-        (None, None) => Software::Absent,
-    }
-}
 
 /// What the stock bridge on the keyboard's computer reports.
 #[derive(Clone, Debug, Serialize, Type)]
@@ -63,15 +32,56 @@ pub struct Computer {
     pub free_bytes: u64,
 }
 
+/// The keyboard by what it runs, as far as the host can tell. `serial` is the key scanner's USB
+/// serial, which names the keyboard's backup folder.
 #[derive(Clone, Debug, Serialize, Type)]
-pub struct Keyboard {
-    pub software: Software,
-    /// The key scanner's USB serial, which names the keyboard's backup folder.
-    pub serial: Option<String>,
-    pub firmware: Option<String>,
-    pub computer: Option<Computer>,
-    /// `None` if Glassdeck isn't on the keyboard, or its computer didn't answer.
-    pub glassdeck: Option<InstalledGlassdeck>,
+#[serde(tag = "software", rename_all = "snake_case")]
+pub enum Keyboard {
+    /// No keyboard is plugged in, or neither chip answers.
+    Absent,
+    /// Flux's own firmware and display software: Glassdeck isn't on it yet.
+    Flux { serial: Option<String>, firmware: Option<String>, computer: Computer },
+    Glassdeck {
+        serial: Option<String>,
+        firmware: Option<String>,
+        computer: Option<Computer>,
+        /// `None` if its computer didn't answer, or says Glassdeck's boot guard isn't there.
+        glassdeck: Option<InstalledGlassdeck>,
+    },
+    /// The key scanner answers but the keyboard's computer doesn't, so what it starts can't be told.
+    Unknown { serial: Option<String>, firmware: String },
+}
+
+/// What the key scanner says about itself.
+struct Scanned {
+    firmware: String,
+    serial: Option<String>,
+}
+
+/// What the keyboard's computer says: its versions, and Glassdeck when its boot guard is there.
+struct Answered {
+    computer: Computer,
+    glassdeck: Option<InstalledGlassdeck>,
+}
+
+/// Glassdeck when anything shows it: a Link that answers at all (even with another version), the
+/// computer's boot guard, or the key scanner's firmware. A Link that doesn't answer shows nothing,
+/// since glassdeckd may just not be running; only the computer saying it has no guard means Flux.
+/// `link` is `None` when glassdeckd couldn't be asked.
+fn told(scanned: Option<Scanned>, answered: Option<Answered>, link: Option<KeyboardLink>) -> Keyboard {
+    let link_answers = matches!(link, Some(KeyboardLink::Connected | KeyboardLink::Incompatible { .. }));
+    let scanner_is_ours = scanned.as_ref().is_some_and(|s| s.firmware.starts_with(GLASSDECK_FIRMWARE));
+    let shows_glassdeck = link_answers || scanner_is_ours;
+    let (serial, firmware) = scanned.map_or((None, None), |s| (s.serial, Some(s.firmware)));
+    match answered {
+        Some(Answered { computer, glassdeck: None }) if !shows_glassdeck => Keyboard::Flux { serial, firmware, computer },
+        Some(Answered { computer, glassdeck }) => Keyboard::Glassdeck { serial, firmware, computer: Some(computer), glassdeck },
+        None if shows_glassdeck => Keyboard::Glassdeck { serial, firmware, computer: None, glassdeck: None },
+        None => match firmware {
+            Some(firmware) => Keyboard::Unknown { serial, firmware },
+            None => Keyboard::Absent,
+        },
+    }
 }
 
 /// Asks both chips over USB. A chip that doesn't answer is left out rather than failing the rest.
@@ -83,29 +93,20 @@ pub fn look(running: &Running, glassdeckd: Option<&Status>) -> Result<Keyboard, 
     }
     let _turn = take_turn()?;
     let link = glassdeckd.map(|status| status.link.connection.clone());
-    let identity = scanner::identify().ok();
-    let asked = Bridge::open()
+    let scanned = scanner::identify().ok().map(|i| Scanned { firmware: i.firmware, serial: i.usb_serial });
+    let answered = Bridge::open()
         .and_then(|mut b| {
             let (versions, installed) = (bridge::versions(&mut b)?, bridge::glassdeck_installed(&mut b)?);
             let glassdeck = installed.then(|| keyboard_update::look(&mut b, glassdeckd.map(|status| &status.versions)));
-            Ok((versions, installed, glassdeck))
+            let computer = Computer {
+                bridge: versions.bridge,
+                display: versions.display,
+                free_bytes: versions.free_bytes,
+            };
+            Ok(Answered { computer, glassdeck })
         })
         .ok();
-    let installed = asked.as_ref().map(|(_, installed, _)| *installed);
-    let (versions, glassdeck) = asked.map_or((None, None), |(versions, _, glassdeck)| (Some(versions), glassdeck));
-    let computer = versions.map(|v| Computer {
-        bridge: v.bridge,
-        display: v.display,
-        free_bytes: v.free_bytes,
-    });
-    let firmware = identity.as_ref().map(|i| i.firmware.clone());
-    Ok(Keyboard {
-        software: software(firmware.as_deref(), installed, link),
-        serial: identity.and_then(|i| i.usb_serial),
-        firmware,
-        computer,
-        glassdeck,
-    })
+    Ok(told(scanned, answered, link))
 }
 
 fn take_turn() -> Result<Turn, KeyboardError> {
@@ -342,22 +343,45 @@ mod tests {
         assert!(!running.is_running());
     }
 
-    const STOCK: Option<&str> = Some("1.4.9.D");
+    fn scanned(firmware: &str) -> Option<Scanned> {
+        Some(Scanned { firmware: firmware.into(), serial: None })
+    }
+
+    fn stock() -> Option<Scanned> {
+        scanned("1.4.9.D")
+    }
+
+    /// The computer answering, with Glassdeck's boot guard there or not.
+    fn answered(guard: bool) -> Option<Answered> {
+        let computer = Computer { bridge: "1.4.8".into(), display: "1.4.19".into(), free_bytes: 0 };
+        let glassdeck = guard.then(|| InstalledGlassdeck { build: None, offer: keyboard_update::GlassdeckOffer::Unknown { reason: "not asked".into() } });
+        Some(Answered { computer, glassdeck })
+    }
+
+    fn software(keyboard: Keyboard) -> &'static str {
+        match keyboard {
+            Keyboard::Absent => "absent",
+            Keyboard::Flux { .. } => "flux",
+            Keyboard::Glassdeck { .. } => "glassdeck",
+            Keyboard::Unknown { .. } => "unknown",
+        }
+    }
 
     #[test]
     fn a_link_that_answers_means_glassdeck() {
-        assert_eq!(software(None, None, Some(KeyboardLink::Connected)), Software::Glassdeck);
-        assert_eq!(software(STOCK, Some(false), Some(KeyboardLink::Incompatible { keyboard: None, host: "0.1.0+1a2b3c4d".into(), behind: glassdeck_api::Behind::Keyboard })), Software::Glassdeck);
+        assert_eq!(software(told(None, None, Some(KeyboardLink::Connected))), "glassdeck");
+        let incompatible = KeyboardLink::Incompatible { keyboard: None, host: "0.1.0+1a2b3c4d".into(), behind: glassdeck_api::Behind::Keyboard };
+        assert_eq!(software(told(stock(), answered(false), Some(incompatible))), "glassdeck");
     }
 
     #[test]
     fn glassdeckd_being_away_says_nothing_about_the_keyboard() {
         for link in [None, Some(KeyboardLink::Unreachable)] {
-            assert_eq!(software(STOCK, Some(true), link.clone()), Software::Glassdeck, "the guard is there");
-            assert_eq!(software(STOCK, Some(false), link.clone()), Software::Flux, "the computer says there's no guard");
-            assert_eq!(software(STOCK, None, link.clone()), Software::Unknown, "the computer didn't answer");
-            assert_eq!(software(Some("glassdeck-scanner 0.0.1"), None, link.clone()), Software::Glassdeck);
-            assert_eq!(software(None, None, link), Software::Absent);
+            assert_eq!(software(told(stock(), answered(true), link.clone())), "glassdeck", "the guard is there");
+            assert_eq!(software(told(stock(), answered(false), link.clone())), "flux", "the computer says there's no guard");
+            assert_eq!(software(told(stock(), None, link.clone())), "unknown", "the computer didn't answer");
+            assert_eq!(software(told(scanned("glassdeck-scanner 0.0.1"), None, link.clone())), "glassdeck");
+            assert_eq!(software(told(None, None, link)), "absent");
         }
     }
 }

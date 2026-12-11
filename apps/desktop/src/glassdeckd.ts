@@ -7,14 +7,23 @@ export type Connection =
   | { state: "connected"; status: Status }
   | { state: "lost"; error: GlassdeckdError };
 
-export function nextConnection(current: Connection, update: GlassdeckdUpdate): Connection {
-  switch (update.state) {
+type StatusAnswer = { status: "ok"; data: Status } | { status: "error"; error: GlassdeckdError };
+
+/** What moves the connection on: glassdeckd's updates, and the answer to the status the app asks for as it starts. */
+export type ConnectionChange = GlassdeckdUpdate | { state: "first_status"; answer: StatusAnswer };
+
+export function nextConnection(current: Connection, change: ConnectionChange): Connection {
+  switch (change.state) {
     case "connected":
       return { state: "syncing" };
     case "lost":
-      return { state: "lost", error: update.error };
+      return { state: "lost", error: change.error };
     case "message":
-      return applyEvent(current, update.event);
+      return applyEvent(current, change.event);
+    case "first_status":
+      // An update that arrived while it was asked is newer.
+      if (current.state !== "connecting") return current;
+      return change.answer.status === "ok" ? { state: "connected", status: change.answer.data } : { state: "lost", error: change.answer.error };
   }
 }
 
@@ -81,18 +90,25 @@ export function keyboardLabel(link: KeyboardLink): string {
   }
 }
 
-type Store = { connection: Connection; theme: Theme | null; streams: StreamEntry[] };
+export type ActiveTheme = { state: "loading" } | { state: "ready"; theme: Theme } | { state: "failed"; error: GlassdeckdError };
 
-export const useGlassdeckd = create<Store>(() => ({ connection: { state: "connecting" }, theme: null, streams: [] }));
+type Store = { connection: Connection; theme: ActiveTheme; streams: StreamEntry[] };
+
+export const useGlassdeckd = create<Store>(() => ({ connection: { state: "connecting" }, theme: { state: "loading" }, streams: [] }));
 
 /** Why the keyboard isn't being kept up to date with `theme`; null when it is. */
 export function themeProblem({ connection }: Store): string | null {
   return connection.state === "connected" ? connection.status.theme_problem : null;
 }
 
+/** The active theme, once glassdeckd has sent it. */
+export function activeTheme({ theme }: Store): Theme | null {
+  return theme.state === "ready" ? theme.theme : null;
+}
+
 /** The theme the keyboard is kept up to date with. */
 export function shownTheme(store: Store): Theme | null {
-  return themeProblem(store) === null ? store.theme : null;
+  return themeProblem(store) === null ? activeTheme(store) : null;
 }
 
 export async function refreshStreams() {
@@ -102,14 +118,14 @@ export async function refreshStreams() {
 
 async function refreshTheme() {
   const theme = await commands.theme();
-  useGlassdeckd.setState({ theme: theme.status === "ok" ? theme.data : null });
+  useGlassdeckd.setState({ theme: theme.status === "ok" ? { state: "ready", theme: theme.data } : { state: "failed", error: theme.error } });
 }
 
 export async function followGlassdeckd(): Promise<() => void> {
   const unlisten = await events.glassdeckdUpdate.listen(({ payload }) => {
     useGlassdeckd.setState(({ connection }) => ({ connection: nextConnection(connection, payload) }));
     if (payload.state === "message" && payload.event.type === "theme") {
-      useGlassdeckd.setState({ theme: payload.event.theme });
+      useGlassdeckd.setState({ theme: { state: "ready", theme: payload.event.theme } });
     } else if (payload.state === "message" && payload.event.type === "streams") {
       useGlassdeckd.setState({ streams: payload.event.streams.streams });
     } else if (payload.state === "message" && payload.event.type === "status") {
@@ -117,13 +133,7 @@ export async function followGlassdeckd(): Promise<() => void> {
     }
   });
   void refreshTheme();
-  const first = await commands.status();
-  if (first.status === "ok") {
-    useGlassdeckd.setState(({ connection }) =>
-      connection.state === "connecting" ? { connection: { state: "connected", status: first.data } } : { connection },
-    );
-  } else {
-    useGlassdeckd.setState({ connection: { state: "lost", error: first.error } });
-  }
+  const answer = await commands.status();
+  useGlassdeckd.setState(({ connection }) => ({ connection: nextConnection(connection, { state: "first_status", answer }) }));
   return unlisten;
 }

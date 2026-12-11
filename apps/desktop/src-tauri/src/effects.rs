@@ -197,7 +197,7 @@ pub fn program_of(folder: &Path) -> Option<EffectProgram> {
     deck.manifest().ok()?.effect().map(|details| details.program)
 }
 
-pub fn effect_folder(root: &Path, id: &str) -> Result<PathBuf, LibraryError> {
+pub fn effect_folder(root: &Path, id: &QualifiedId) -> Result<PathBuf, LibraryError> {
     typed_folder(root, id, PackageType::Effect)
 }
 
@@ -260,9 +260,9 @@ pub fn create_effect(root: &Path, new: NewEffect) -> Result<EffectSummary, Libra
     summarize(&folder)?.ok_or_else(|| LibraryError::Unreadable { folder: folder.display().to_string(), reason: "the new effect didn't read back".into() })
 }
 
-pub fn read_effect(root: &Path, id: &str) -> Result<EffectSource, LibraryError> {
+pub fn read_effect(root: &Path, id: &QualifiedId) -> Result<EffectSource, LibraryError> {
     let folder = effect_folder(root, id)?;
-    let effect = summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_owned() })?;
+    let effect = summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })?;
     let files = read_sources(&folder, files_of(effect.program))?;
     Ok(EffectSource { effect, files })
 }
@@ -276,7 +276,7 @@ pub fn copy_ring(root: &Path) -> Result<EffectSummary, LibraryError> {
 
 /// Compiles a shader effect's shader as saved, and type-checks its scripts; the types are `None` when
 /// the shader doesn't compile.
-pub fn check_effect(root: &Path, id: &str, native: &Path) -> Result<(EffectCheck, Option<glassdeck_slang::types::ScriptTypes>), LibraryError> {
+pub fn check_effect(root: &Path, id: &QualifiedId, native: &Path) -> Result<(EffectCheck, Option<glassdeck_slang::types::ScriptTypes>), LibraryError> {
     let folder = effect_folder(root, id)?;
     let unavailable = |e: anyhow::Error| LibraryError::CheckerUnavailable { reason: format!("{e:#}") };
     let luau = glassdeck_luau_check::LuauChecker::load(native).map_err(unavailable)?;
@@ -305,10 +305,10 @@ pub fn check_effect(root: &Path, id: &str, native: &Path) -> Result<(EffectCheck
 }
 
 /// Saves the editor's scripts, title and version, and where and how long the effect draws.
-pub fn save_effect(root: &Path, id: &str, edit: EffectEdit) -> Result<EffectSummary, LibraryError> {
+pub fn save_effect(root: &Path, id: &QualifiedId, edit: EffectEdit) -> Result<EffectSummary, LibraryError> {
     let folder = effect_folder(root, id)?;
     write_effect(&folder, edit)?;
-    summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_owned() })
+    summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })
 }
 
 /// Writes the editor's scripts, title and version, and where and how long the effect draws, into an
@@ -325,9 +325,8 @@ pub fn write_effect(folder: &Path, edit: EffectEdit) -> Result<(), LibraryError>
     write_manifest(folder, &deck)
 }
 
-pub fn export_effect(root: &Path, id: &str, out: &Path) -> Result<Deck, LibraryError> {
-    let folder = effect_folder(root, id)?;
-    glassdeck_package::pack_folder(&folder, out).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
+pub fn export_effect(folder: &Path, out: &Path) -> Result<Deck, LibraryError> {
+    glassdeck_package::pack_folder(folder, out).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
 }
 
 /// Unpacks an effect `.deck` as a source folder.
@@ -367,19 +366,19 @@ mod tests {
         let root = scratch("new");
         let made = create_effect(&root, NewEffect { title: "Glow".into(), id: "local.user.glow".into(), program: Program::Script }).unwrap();
         assert_eq!((made.id.as_str(), made.draws, made.linger, made.has_options), ("effect.local.user.glow", Draws::AroundKey, 0.3, false));
-        let opened = read_effect(&root, &made.id).unwrap();
+        let opened = read_effect(&root, &QualifiedId::parse(&made.id).unwrap()).unwrap();
         assert_eq!(opened.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), SCRIPTS);
         assert!(opened.files[0].text.contains("script.on_draw_press"));
 
         let source = SourceEdit { title: "Glow".into(), version: "1.1.0".into(), files: opened.files.clone() };
-        let saved = save_effect(&root, &made.id, EffectEdit { source, draws: Draws::WholeBoard, linger: 1.5 }).unwrap();
+        let saved = save_effect(&root, &QualifiedId::parse(&made.id).unwrap(), EffectEdit { source, draws: Draws::WholeBoard, linger: 1.5 }).unwrap();
         assert_eq!((saved.version.as_str(), saved.draws, saved.linger), ("1.1.0", Draws::WholeBoard, 1.5));
         let source = SourceEdit { title: "Glow".into(), version: "1.1.0".into(), files: opened.files };
-        assert!(matches!(save_effect(&root, &made.id, EffectEdit { source, draws: Draws::AroundKey, linger: 20.0 }), Err(LibraryError::InvalidEffect { .. })));
+        assert!(matches!(save_effect(&root, &QualifiedId::parse(&made.id).unwrap(), EffectEdit { source, draws: Draws::AroundKey, linger: 20.0 }), Err(LibraryError::InvalidEffect { .. })));
 
         let listed = list_effects(&root).unwrap();
         assert_eq!(listed.effects.len(), 1);
-        let deck = export_effect(&root, &made.id, &root.join("glow.deck")).unwrap();
+        let deck = export_effect(&root.join(&made.id), &root.join("glow.deck")).unwrap();
         drop(deck);
         let other = scratch("import");
         assert_eq!(import_effect(&other, &root.join("glow.deck")).unwrap().draws, Draws::WholeBoard);

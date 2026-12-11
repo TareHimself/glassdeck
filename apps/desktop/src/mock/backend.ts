@@ -17,7 +17,6 @@ import type {
   UpdateProgress,
   SetupStep,
   SetupUpdate,
-  Software,
   Dims,
   EffectEdit,
   EffectPicture,
@@ -188,6 +187,8 @@ function mockBackup(folder: string, created: number): BackupSummary {
   return { serial: MOCK_SERIAL, file: `${folder}\\${MOCK_SERIAL} 2026-11-27 21.04.zip`, created, firmware: "1.4.9.D", display: "1.4.19", bytes: 148_570_911 };
 }
 
+type Software = Keyboard["software"];
+
 /** The plugged-in keyboard; a test picks Flux software with `localStorage["glassdeck.mock.keyboard"] = "flux"` before loading. */
 const keyboard = {
   software: ((localStorage.getItem("glassdeck.mock.keyboard") as Software | null) ?? "glassdeck") satisfies Software,
@@ -213,14 +214,17 @@ function startMockUpdate(asked: UpdateChange | "check again") {
 }
 
 function mockKeyboard(): Keyboard {
-  if (keyboard.software === "absent") return { software: "absent", serial: null, firmware: null, computer: null, glassdeck: null };
-  return {
-    software: keyboard.software,
-    serial: MOCK_SERIAL,
-    firmware: keyboard.software === "glassdeck" ? "glassdeck-scanner 0.0.1" : "1.4.9.D",
-    computer: { bridge: "1.4.8", display: "1.4.19", free_bytes: 5_900_000_000 },
-    glassdeck: keyboard.software === "glassdeck" ? { build: keyboard.build, offer: keyboard.offer } : null,
-  };
+  const computer = { bridge: "1.4.8", display: "1.4.19", free_bytes: 5_900_000_000 };
+  switch (keyboard.software) {
+    case "absent":
+      return { software: "absent" };
+    case "unknown":
+      return { software: "unknown", serial: MOCK_SERIAL, firmware: "1.4.9.D" };
+    case "flux":
+      return { software: "flux", serial: MOCK_SERIAL, firmware: "1.4.9.D", computer };
+    case "glassdeck":
+      return { software: "glassdeck", serial: MOCK_SERIAL, firmware: "glassdeck-scanner 0.0.1", computer, glassdeck: { build: keyboard.build, offer: keyboard.offer } };
+  }
 }
 
 /** A backup run as glassdeck-setup reports it, a step every few hundred milliseconds. */
@@ -307,14 +311,14 @@ function stopCanvas() {
   state.canvas = null;
 }
 
-/** Each placed widget's first tile, the way the layout preview sends them. */
-function showLayout(widgets: PlacedSource[], run: number) {
+/** Each placed widget's first tile, the way the widget layer sends them. */
+function showWidgetLayer(widgets: PlacedSource[], run: number) {
   widgets.forEach((placed, index) => {
     const found = state.widgets.find((w) => w.id === placed.package);
     const update = found
       ? { state: "tile", index, width: placed.size.w, height: placed.size.h, png: widgetTile(found.title, placed.size.w, placed.size.h, 0) }
       : { state: "stopped", index, reason: `${placed.package} isn't in the library` };
-    void emit("layout-update", { run, change: update });
+    void emit("widget-layer-update", { run, change: update });
   });
 }
 
@@ -683,11 +687,11 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return null;
   },
   panel_layout: () => PANEL_LAYOUT,
-  preview_layout: ({ widgets, run }) => {
-    showLayout(widgets as PlacedSource[], run as number);
+  preview_widget_layer: ({ widgets, run }) => {
+    showWidgetLayer(widgets as PlacedSource[], run as number);
     return null;
   },
-  stop_layout: () => undefined,
+  stop_widget_layer: () => undefined,
   read_widget: ({ id }) => ({ widget: widget(id as string), files: widgetFiles(id as string) }),
   list_resources: ({ id }) => resourceList(id as string),
   read_resource: ({ id, half, path }) => {
@@ -996,8 +1000,11 @@ export function installMockBackend() {
   state.status.applied = appliedPackages();
   mockWindows("main");
   mockConvertFileSrc("windows");
+  // A test makes commands fail with `localStorage["glassdeck.mock.fail"] = JSON.stringify({ command: error })`.
+  const failing = JSON.parse(localStorage.getItem("glassdeck.mock.fail") ?? "{}") as Record<string, unknown>;
   mockIPC(
     (cmd, payload) => {
+      if (cmd in failing) throw failing[cmd];
       const handler = handlers[cmd];
       if (!handler) throw new Error(`mock backend: no handler for ${cmd}`);
       return handler((payload ?? {}) as Args);
