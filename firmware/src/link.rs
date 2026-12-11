@@ -31,6 +31,7 @@ pub struct Link {
     sent: usize,
     /// Bytes the running DMA transfer is sending, from `sent` on.
     in_flight: usize,
+    seq: u32,
 }
 
 impl Link {
@@ -45,7 +46,14 @@ impl Link {
             queued: 0,
             sent: 0,
             in_flight: 0,
+            seq: 0,
         }
+    }
+
+    /// Numbers the next message, from 1 and wrapping.
+    pub fn next_seq(&mut self) -> u32 {
+        self.seq = self.seq.wrapping_add(1);
+        self.seq
     }
 
     /// Queues one frame. Waits only while the queue has no room for it.

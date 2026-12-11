@@ -188,6 +188,7 @@ fn runtime_case(
     );
     let (mut last_layers, mut last_event) = (rt.effective_layer_bitfield, rt.of_event_seq);
     let mut now = 1000u32;
+    let mut link_seq = 0u32;
     let (mut last_full, mut last_uart) = (now, now - 1000);
     let (mut hashes, mut typing) = (Vec::new(), 0);
     for scan in 0..9000 {
@@ -263,7 +264,8 @@ fn runtime_case(
             || rt.effective_layer_bitfield != last_layers
             || rt.of_event_seq != last_event;
         if changed || now - last_uart >= 1000 {
-            mix_bytes(&mut h, &rt.key_state(now).encode());
+            link_seq = link_seq.wrapping_add(1);
+            mix_bytes(&mut h, &rt.key_state(link_seq, now).encode());
             last_bitmap = rt.key_bitmap;
             last_event = rt.of_event_seq;
             last_leds = rt.host_state_status;
@@ -274,7 +276,8 @@ fn runtime_case(
             last_uart = now;
         }
         if rt.qc_mode && full {
-            mix_bytes(&mut h, &rt.sensor_readings().encode());
+            link_seq = link_seq.wrapping_add(1);
+            mix_bytes(&mut h, &rt.sensor_readings(link_seq).encode());
         }
         typing += hid.keycodes.iter().any(|&k| k != 0) as usize;
         h.mix(hid.modifiers as i32);
@@ -322,7 +325,7 @@ fn runtime_case(
             rt.lifecycle.calibrated as i32,
             rt.rest_ref_valid as i32,
             rt.of_event_seq as i32,
-            rt.uart_tx_seq as i32,
+            link_seq as i32,
             setup,
             rt.last_scan_mode as i32,
         ]) {

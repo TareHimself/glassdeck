@@ -188,7 +188,6 @@ pub struct Runtime {
     pub of_event_profiles: [u8; 16],
     pub rest_ref_valid: bool,
     pub rest_ref_adc: [i16; KEY_SENSORS],
-    pub uart_tx_seq: u32,
 }
 
 impl Runtime {
@@ -266,7 +265,6 @@ impl Default for Runtime {
             of_event_profiles: [0; 16],
             rest_ref_valid: false,
             rest_ref_adc: [0; KEY_SENSORS],
-            uart_tx_seq: 0,
         }
     }
 }
@@ -1096,9 +1094,7 @@ impl Runtime {
         }
     }
 
-    /// The key-state message, which bumps the message sequence number.
-    pub fn key_state(&mut self, timestamp_ms: u32) -> KeyState {
-        self.uart_tx_seq = self.uart_tx_seq.wrapping_add(1);
+    pub fn key_state(&self, seq: u32, timestamp_ms: u32) -> KeyState {
         let layers = if self.effective_layer_bitfield != 0 {
             self.effective_layer_bitfield
         } else {
@@ -1106,7 +1102,7 @@ impl Runtime {
         };
         let attached = self.keyframe.attached();
         KeyState {
-            seq: self.uart_tx_seq,
+            seq,
             pressed: self.key_bitmap,
             uptime_ms: timestamp_ms,
             keyframe_layout: attached.map(|k| k.layout),
@@ -1135,11 +1131,9 @@ impl Runtime {
         }
     }
 
-    /// The sensor-readings message, which bumps the message sequence number.
-    pub fn sensor_readings(&mut self) -> SensorReadings {
-        self.uart_tx_seq = self.uart_tx_seq.wrapping_add(1);
+    pub fn sensor_readings(&self, seq: u32) -> SensorReadings {
         SensorReadings {
-            seq: self.uart_tx_seq,
+            seq,
             raw: self.raw_adc,
         }
     }
@@ -1442,7 +1436,7 @@ mod tests {
         rt.process_scan(&rest);
         assert_thresholds(&rt, 0, "mode 99");
         assert_eq!(rt.effective_actuation_mode(), 0);
-        assert_eq!(rt.key_state(0).actuation_mode, 0);
+        assert_eq!(rt.key_state(0, 0).actuation_mode, 0);
     }
 
     #[test]

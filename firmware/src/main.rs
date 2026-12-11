@@ -388,12 +388,14 @@ fn main() -> ! {
 
         let now_reported = Reported::of(rt);
         if now_reported != reported || now_ms.wrapping_sub(last_uart_ms) >= BRIDGE_HEARTBEAT_MS {
-            link.send(&rt.key_state(now_ms).encode());
+            let seq = link.next_seq();
+            link.send(&rt.key_state(seq, now_ms).encode());
             reported = now_reported;
             last_uart_ms = now_ms;
         }
         if rt.qc_mode && full {
-            link.send(&rt.sensor_readings().encode());
+            let seq = link.next_seq();
+            link.send(&rt.sensor_readings(seq).encode());
         }
         link.pump();
         clock.end(Stage::Link, board::now_us());
