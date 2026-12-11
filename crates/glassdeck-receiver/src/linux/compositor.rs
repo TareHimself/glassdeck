@@ -253,7 +253,6 @@ pub struct Compositor {
     framebuffers: HashMap<u64, framebuffer::Handle>,
     outcomes: Vec<Outcome>,
     keys: KeyLayer,
-    /// `None` when the GPU can't draw into the key layer; widgets are then written there by the CPU
     widgets: Widgets,
     label_layers: LabelLayers,
     doorbell: Arc<Doorbell>,
