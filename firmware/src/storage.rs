@@ -211,19 +211,16 @@ impl Store {
     }
 
     pub fn save_rest_reference(&mut self, rt: &Runtime) -> bool {
-        let Some(keyframe) = rt.keyframe.attached() else {
+        let (Some(keyframe), Some(reference)) = (rt.keyframe.attached(), &rt.rest_ref) else {
             return false;
         };
-        if !rt.rest_ref_valid {
-            return false;
-        }
-        let record = rest::encode(keyframe.layout, keyframe.switch_feel, &rt.rest_ref_adc);
+        let record = rest::encode(keyframe.layout, keyframe.switch_feel, reference);
         self.write_file(rest_reference_name(keyframe).as_c(), &record)
     }
 
     /// Loads the rest reference for the attached layout and feel; clears it when there is none.
     pub fn load_rest_reference(&mut self, rt: &mut Runtime) {
-        rt.rest_ref_valid = false;
+        rt.rest_ref = None;
         let Some(keyframe) = rt.keyframe.attached() else {
             return;
         };
@@ -232,10 +229,7 @@ impl Store {
         if self.read_exact(name.as_c(), &mut record) != Some(rest::RECORD_LEN) {
             return;
         }
-        if let Some(reference) = rest::decode(&record, keyframe.layout, keyframe.switch_feel) {
-            rt.rest_ref_adc = reference;
-            rt.rest_ref_valid = true;
-        }
+        rt.rest_ref = rest::decode(&record, keyframe.layout, keyframe.switch_feel);
     }
 
     fn refinement_file_matches(&mut self, name: &CStr, record: &[u8]) -> bool {

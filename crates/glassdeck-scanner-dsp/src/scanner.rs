@@ -206,8 +206,7 @@ pub struct Runtime {
     pub of_event_seq: u16,
     pub of_event_ring: [u8; 16],
     pub of_event_profiles: [u8; 16],
-    pub rest_ref_valid: bool,
-    pub rest_ref_adc: [i16; KEY_SENSORS],
+    pub rest_ref: Option<[i16; KEY_SENSORS]>,
 }
 
 impl Runtime {
@@ -282,8 +281,7 @@ impl Default for Runtime {
             of_event_seq: 0,
             of_event_ring: [0; 16],
             of_event_profiles: [0; 16],
-            rest_ref_valid: false,
-            rest_ref_adc: [0; KEY_SENSORS],
+            rest_ref: None,
         }
     }
 }
@@ -373,7 +371,7 @@ impl Runtime {
             return;
         }
         self.move_keyframe(keyframe.map_or(KeyframeState::Absent, KeyframeState::Attached));
-        self.rest_ref_valid = false;
+        self.rest_ref = None;
         self.lifecycle.calibrated = false;
         self.advance_setup(SetupEvent::KeyframeChanged);
         self.classic_keys = [Keys::default(); ROWS];
@@ -1195,7 +1193,7 @@ impl Runtime {
             self.lifecycle.calibrated = false;
             return;
         };
-        let reference = self.rest_ref_valid.then_some(&self.rest_ref_adc);
+        let reference = self.rest_ref.as_ref();
         let guard = rest::apply(layout, &mut self.baseline_adc, Some(unstable), reference);
         let l = &mut self.lifecycle;
         l.thermal.acquired(&self.baseline_adc);
@@ -1212,7 +1210,7 @@ impl Runtime {
         self.lifecycle.calibrated = true;
     }
 
-    /// Finishes an attached scan after the key decisions. Returns true only when `rest_ref_adc` is
+    /// Finishes an attached scan after the key decisions. Returns true only when `rest_ref` is
     /// ready to save for this layout and feel. Does no flash I/O.
     #[inline(never)]
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ram_func"))]
@@ -1268,10 +1266,7 @@ impl Runtime {
         {
             return false;
         }
-        for i in 0..KEY_SENSORS {
-            self.rest_ref_adc[i] = self.baseline_adc[i] as i16;
-        }
-        self.rest_ref_valid = true;
+        self.rest_ref = Some(core::array::from_fn(|i| self.baseline_adc[i] as i16));
         true
     }
 }

@@ -234,13 +234,10 @@ fn runtime_case(
             let mean = sums.map(|s| (s / 8) as u16);
             let unstable: [bool; KEY_SENSORS] = core::array::from_fn(|i| high[i] - low[i] > 40);
             last_full = now;
-            rt.rest_ref_valid = false;
-            if let Some(k) = rt.keyframe.attached()
-                && let Some(reference) = saved[k.layout as usize][k.switch_feel as usize]
-            {
-                rt.rest_ref_adc = reference;
-                rt.rest_ref_valid = true;
-            }
+            rt.rest_ref = rt
+                .keyframe
+                .attached()
+                .and_then(|k| saved[k.layout as usize][k.switch_feel as usize]);
             rt.calibrate(&mean, &unstable, now, true);
         }
         let kbd_ready = scan % 4 != 3;
@@ -251,7 +248,7 @@ fn runtime_case(
         h.mix(save as i32);
         if save {
             let k = rt.keyframe.attached().expect("only an attached frame saves");
-            saved[k.layout as usize][k.switch_feel as usize] = Some(rt.rest_ref_adc);
+            saved[k.layout as usize][k.switch_feel as usize] = rt.rest_ref;
         }
         h.mix(rt.platform_dirty as i32);
         rt.platform_dirty = false;
@@ -322,7 +319,7 @@ fn runtime_case(
         };
         for v in keyframe_numbers(rt.keyframe).into_iter().chain([
             rt.lifecycle.calibrated as i32,
-            rt.rest_ref_valid as i32,
+            rt.rest_ref.is_some() as i32,
             rt.of_event_seq as i32,
             link_seq as i32,
             setup,
