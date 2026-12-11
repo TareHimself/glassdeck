@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::time::SystemTime;
 
-use glassdeck_package::{Board, file_digest};
+use glassdeck_package::{Board, QualifiedId, file_digest};
 use glassdeck_proto::{FileTarget, HeldPackage, Message, PutFile};
 
 use crate::director::{SharedDirector, lock};
@@ -48,6 +48,18 @@ pub fn write_files(folders: &Folders, pieces: Receiver<PutFile>, upstream: &Upst
 
 pub struct Folders {
     pub packages: PathBuf,
+}
+
+impl Folders {
+    fn place(&self, package: &PackageFile) -> PathBuf {
+        self.packages.join(&package.name)
+    }
+
+    fn unfinished(&self, package: &PackageFile) -> PathBuf {
+        let mut name = package.name.clone();
+        name.push_str(".tmp");
+        self.packages.join(name)
+    }
 }
 
 /// Each package file's digest, kept while its size and time stay the same, so a reconnect doesn't
@@ -91,8 +103,7 @@ impl Digests {
 /// outside the packages folder can go.
 pub fn remove_packages(folders: &Folders, names: &[String]) -> Result<()> {
     for name in names {
-        Board::check_file_name(name)?;
-        let path = folders.packages.join(name);
+        let path = folders.place(&PackageFile::parse(name)?);
         match fs::remove_file(&path) {
             Ok(()) => println!("Removed {name}"),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -102,257 +113,383 @@ pub fn remove_packages(folders: &Folders, names: &[String]) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-enum Phase {
-    #[default]
+/// A package file name from the host, checked to be `<qualified id>.board`, so it stays inside the
+/// packages folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PackageFile {
+    name: String,
+    id: QualifiedId,
+}
+
+impl PackageFile {
+    fn parse(name: &str) -> Result<Self> {
+        Ok(Self { id: Board::check_file_name(name)?, name: name.to_owned() })
+    }
+
+    fn of(target: &FileTarget) -> Result<Self, String> {
+        let FileTarget::Package(name) = target;
+        Self::parse(name).map_err(|e| format!("{e:#}"))
+    }
+
+    fn is(&self, target: &FileTarget) -> bool {
+        let FileTarget::Package(name) = target;
+        *name == self.name
+    }
+
+    fn target(&self) -> FileTarget {
+        FileTarget::Package(self.name.clone())
+    }
+}
+
+/// A package file on its way in: its unfinished file, open for the pieces still to come.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Upload<F> {
+    file: F,
+    package: PackageFile,
+    written: u64,
+    total: u64,
+}
+
+impl<F> Upload<F> {
+    fn continues_with(&self, put: &PutFile) -> bool {
+        self.package.is(&put.target) && self.written == put.offset && self.total == put.total
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Phase<F> {
     Idle,
-    Receiving { target: FileTarget, written: u64, total: u64 },
+    Receiving(Upload<F>),
     /// Pieces of a file that won't be installed, read until its last piece so the refusal answers it.
     Refusing { reason: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Effect {
-    /// Delete the unfinished file
-    Discard,
-    Create,
-    Append,
+impl Phase<File> {
+    /// A piece that doesn't belong in the open file discards it anyway, so it goes in before step
+    /// checks that it belongs.
+    fn write_into_open_file(&mut self, data: &[u8]) -> Result<(), String> {
+        match self {
+            Self::Receiving(upload) => upload.file.write_all(data).map_err(|e| format!("writing package {}: {e}", upload.package.name)),
+            Self::Idle | Self::Refusing { .. } => Ok(()),
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Event<'a, F> {
+    /// A piece at byte 0, already in a new unfinished file, or why it couldn't go in one.
+    First { put: &'a PutFile, opened: Result<Upload<F>, String> },
+    /// A later piece, after it went into the open unfinished file, if there is one.
+    Later { put: &'a PutFile, wrote: Result<(), String> },
+    InstallFailed { target: FileTarget, reason: String },
+    /// The connection closed.
+    Gone,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Effect<F> {
+    /// Close an upload's file and delete it
+    Discard(Upload<F>),
+    /// Close a restarted upload's old file, whose name its new file now has
+    Close(F),
     /// Move the finished file into place and answer `PutDone`
-    Install,
+    Install(Upload<F>),
     /// Answer `PutRefused`
-    Refuse(String),
+    Refuse(FileTarget, String),
 }
 
 /// Every move between upload phases goes through here; the test walks the full table.
-fn step(phase: Phase, put: &PutFile) -> (Phase, Vec<Effect>) {
+fn step<F>(phase: Phase<F>, event: Event<'_, F>) -> (Phase<F>, Vec<Effect<F>>) {
     let mut effects = Vec::new();
-    let starts = put.offset == 0;
-    let phase = match phase {
-        Phase::Receiving { .. } if starts => {
-            effects.push(Effect::Discard);
-            Phase::Idle
-        }
-        Phase::Refusing { .. } if starts => Phase::Idle,
-        other => other,
-    };
-    let len = put.data.len() as u64;
-    let phase = match phase {
-        Phase::Idle if starts => match check_name(&put.target) {
-            Ok(()) => {
-                effects.extend([Effect::Create, Effect::Append]);
-                Phase::Receiving { target: put.target.clone(), written: len, total: put.total }
+    match event {
+        Event::First { put, opened } => {
+            if let Phase::Receiving(old) = phase {
+                effects.push(match &opened {
+                    Ok(new) if new.package == old.package => Effect::Close(old.file),
+                    _ => Effect::Discard(old),
+                });
             }
-            Err(reason) => Phase::Refusing { reason },
-        },
-        Phase::Idle => Phase::Refusing { reason: format!("a piece at byte {} arrived with no start", put.offset) },
-        Phase::Receiving { target, written, total } if target == put.target && written == put.offset && total == put.total => {
-            effects.push(Effect::Append);
-            Phase::Receiving { target, written: written + len, total }
+            let phase = match opened {
+                Ok(upload) => Phase::Receiving(upload),
+                Err(reason) => Phase::Refusing { reason },
+            };
+            finish(phase, put, effects)
         }
-        Phase::Receiving { target, .. } => {
-            effects.push(Effect::Discard);
-            Phase::Refusing { reason: format!("pieces of {target} arrived out of order") }
+        Event::Later { put, wrote } => {
+            let len = put.data.len() as u64;
+            let phase = match (phase, wrote) {
+                (Phase::Receiving(upload), Err(reason)) => {
+                    effects.push(Effect::Discard(upload));
+                    Phase::Refusing { reason }
+                }
+                (Phase::Receiving(upload), Ok(())) if upload.continues_with(put) => Phase::Receiving(Upload { written: upload.written + len, ..upload }),
+                (Phase::Receiving(upload), Ok(())) => {
+                    let reason = format!("pieces of package {} arrived out of order", upload.package.name);
+                    effects.push(Effect::Discard(upload));
+                    Phase::Refusing { reason }
+                }
+                (Phase::Idle, _) => Phase::Refusing { reason: format!("a piece at byte {} arrived with no start", put.offset) },
+                (refusing @ Phase::Refusing { .. }, _) => refusing,
+            };
+            finish(phase, put, effects)
         }
-        refusing @ Phase::Refusing { .. } => refusing,
-    };
+        Event::InstallFailed { target, reason } => (phase, vec![Effect::Refuse(target, reason)]),
+        Event::Gone => {
+            if let Phase::Receiving(upload) = phase {
+                effects.push(Effect::Discard(upload));
+            }
+            (Phase::Idle, effects)
+        }
+    }
+}
+
+/// The last piece of a file ends its upload: installed if every byte came, refused otherwise.
+fn finish<F>(phase: Phase<F>, put: &PutFile, mut effects: Vec<Effect<F>>) -> (Phase<F>, Vec<Effect<F>>) {
     if !put.completes() {
         return (phase, effects);
     }
     match phase {
-        Phase::Receiving { written, total, .. } if written == total => effects.push(Effect::Install),
-        Phase::Receiving { written, total, .. } => {
-            effects.extend([Effect::Discard, Effect::Refuse(format!("got {written} bytes of {total}"))]);
+        Phase::Receiving(upload) if upload.written == upload.total => effects.push(Effect::Install(upload)),
+        Phase::Receiving(upload) => {
+            let reason = format!("got {} bytes of {}", upload.written, upload.total);
+            effects.extend([Effect::Discard(upload), Effect::Refuse(put.target.clone(), reason)]);
         }
-        Phase::Refusing { reason } => effects.push(Effect::Refuse(reason)),
+        Phase::Refusing { reason } => effects.push(Effect::Refuse(put.target.clone(), reason)),
         Phase::Idle => unreachable!("a piece always leaves an upload receiving or refusing"),
     }
     (Phase::Idle, effects)
 }
 
-fn check_name(target: &FileTarget) -> Result<(), String> {
-    let FileTarget::Package(name) = target;
-    Board::check_file_name(name).map(drop).map_err(|e| format!("{e:#}"))
-}
-
 /// One connection's uploads.
 struct Uploads<'a> {
     folders: &'a Folders,
-    phase: Phase,
-    file: Option<(File, PathBuf)>,
+    phase: Phase<File>,
 }
 
 impl<'a> Uploads<'a> {
     fn new(folders: &'a Folders) -> Self {
-        Self { folders, phase: Phase::Idle, file: None }
+        Self { folders, phase: Phase::Idle }
     }
 
     /// Writes a piece, and returns the answer when the piece completes its file.
     fn put(&mut self, put: &PutFile) -> Option<Message> {
-        let (next, effects) = step(std::mem::take(&mut self.phase), put);
-        self.phase = next;
-        for effect in effects {
-            match self.apply(effect, put) {
-                Ok(Some(answer)) => return Some(answer),
-                Ok(None) => {}
-                Err(e) => {
-                    self.abandon();
-                    let reason = format!("{e:#}");
-                    if put.completes() {
-                        return Some(refused(put, reason));
-                    }
-                    self.phase = Phase::Refusing { reason };
-                    return None;
-                }
-            }
-        }
-        None
+        let event = match put.offset {
+            0 => Event::First { put, opened: self.open(put) },
+            _ => Event::Later { put, wrote: self.phase.write_into_open_file(&put.data) },
+        };
+        self.follow(event)
     }
 
     /// Deletes an unfinished file, as when the connection drops mid-upload.
     fn abandon(&mut self) {
-        if let Some((file, path)) = self.file.take() {
+        self.follow(Event::Gone);
+    }
+
+    fn follow(&mut self, event: Event<'_, File>) -> Option<Message> {
+        let (next, effects) = step(std::mem::replace(&mut self.phase, Phase::Idle), event);
+        self.phase = next;
+        let mut answer = None;
+        for effect in effects {
+            match effect {
+                Effect::Discard(upload) => {
+                    drop(upload.file);
+                    remove_unfinished(&self.folders.unfinished(&upload.package));
+                }
+                Effect::Close(file) => drop(file),
+                Effect::Install(upload) => {
+                    let target = upload.package.target();
+                    answer = match self.install(upload) {
+                        Ok(()) => {
+                            println!("Installed {target}");
+                            Some(Message::PutDone { target })
+                        }
+                        Err(e) => self.follow(Event::InstallFailed { target, reason: format!("{e:#}") }),
+                    };
+                }
+                Effect::Refuse(target, reason) => answer = Some(refused(target, reason)),
+            }
+        }
+        answer
+    }
+
+    /// A first piece's new unfinished file, holding the piece.
+    fn open(&self, put: &PutFile) -> Result<Upload<File>, String> {
+        let package = PackageFile::of(&put.target)?;
+        let file = create(&self.folders.unfinished(&package), &put.data).map_err(|e| format!("{e:#}"))?;
+        Ok(Upload { file, package, written: put.data.len() as u64, total: put.total })
+    }
+
+    /// Writes the finished file out, checks it, and moves it into place. A file that fails is deleted.
+    fn install(&self, upload: Upload<File>) -> Result<()> {
+        let Upload { file, package, .. } = upload;
+        let path = self.folders.unfinished(&package);
+        let checked = file.sync_all().context("writing it out").and_then(|()| {
             drop(file);
+            check_package(&path, &package)
+        });
+        if let Err(e) = checked {
             remove_unfinished(&path);
+            return Err(e);
         }
-        self.phase = Phase::Idle;
-    }
-
-    fn apply(&mut self, effect: Effect, put: &PutFile) -> Result<Option<Message>> {
-        match effect {
-            Effect::Discard => {
-                let phase = std::mem::take(&mut self.phase);
-                self.abandon();
-                self.phase = phase;
-            }
-            Effect::Create => {
-                let path = staging(&self.place(&put.target));
-                if let Some(folder) = path.parent() {
-                    fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-                }
-                let file = File::create(&path).with_context(|| format!("creating {}", path.display()))?;
-                self.file = Some((file, path));
-            }
-            Effect::Append => {
-                let (file, path) = self.file.as_mut().context("no file is open")?;
-                file.write_all(&put.data).with_context(|| format!("writing {}", path.display()))?;
-            }
-            Effect::Install => {
-                let (file, path) = self.file.take().context("no file is open")?;
-                let place = self.place(&put.target);
-                let checked = file.sync_all().context("writing it out").and_then(|()| {
-                    drop(file);
-                    check_package(&path, &put.target)
-                });
-                if let Err(e) = checked {
-                    remove_unfinished(&path);
-                    return Err(e);
-                }
-                let installed = fs::rename(&path, &place);
-                if let Err(e) = installed {
-                    remove_unfinished(&path);
-                    return Err(e).with_context(|| format!("installing {}", place.display()));
-                }
-                println!("Installed {}", put.target);
-                return Ok(Some(Message::PutDone { target: put.target.clone() }));
-            }
-            Effect::Refuse(reason) => return Ok(Some(refused(put, reason))),
+        let place = self.folders.place(&package);
+        if let Err(e) = fs::rename(&path, &place) {
+            remove_unfinished(&path);
+            return Err(e).with_context(|| format!("installing {}", place.display()));
         }
-        Ok(None)
-    }
-
-    fn place(&self, target: &FileTarget) -> PathBuf {
-        let FileTarget::Package(name) = target;
-        self.folders.packages.join(name)
+        Ok(())
     }
 }
 
-/// A complete upload opens as a package whose id is its file name, before it replaces anything.
-fn check_package(path: &Path, target: &FileTarget) -> Result<()> {
-    let FileTarget::Package(name) = target;
-    let package = Board::open(path)?;
-    let expected = Board::check_file_name(name)?;
-    anyhow::ensure!(*package.id() == expected, "{name} holds the package {}", package.id());
+/// A new file holding `data`; one that can't be written is deleted again.
+fn create(path: &Path, data: &[u8]) -> Result<File> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
+    }
+    let mut file = File::create(path).with_context(|| format!("creating {}", path.display()))?;
+    if let Err(e) = file.write_all(data) {
+        drop(file);
+        remove_unfinished(path);
+        return Err(e).with_context(|| format!("writing {}", path.display()));
+    }
+    Ok(file)
+}
+
+/// A complete upload opens as the package its file name says, before it replaces anything.
+fn check_package(path: &Path, package: &PackageFile) -> Result<()> {
+    let opened = Board::open(path)?;
+    anyhow::ensure!(*opened.id() == package.id, "{} holds the package {}", package.name, opened.id());
     Ok(())
 }
 
-fn refused(put: &PutFile, reason: String) -> Message {
-    eprintln!("Refused {}: {reason}", put.target);
-    Message::PutRefused { target: put.target.clone(), reason }
+fn refused(target: FileTarget, reason: String) -> Message {
+    eprintln!("Refused {target}: {reason}");
+    Message::PutRefused { target, reason }
 }
 
 fn remove_unfinished(path: &Path) {
-    if let Err(e) = fs::remove_file(path) {
-        eprintln!("error: removing the unfinished {}: {e}", path.display());
+    match fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => eprintln!("error: removing the unfinished {}: {e}", path.display()),
     }
-}
-
-fn staging(place: &Path) -> PathBuf {
-    let mut name = place.file_name().expect("install places are files").to_os_string();
-    name.push(".tmp");
-    place.with_file_name(name)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Effect::{Append, Create, Discard, Install, Refuse};
+    use super::Effect::{Close, Discard, Install, Refuse};
     use super::*;
+
+    const A: &str = "widget.a.b.c.board";
+    const C: &str = "widget.c.d.e.board";
 
     fn piece(name: &str, offset: u64, len: usize, total: u64) -> PutFile {
         PutFile { target: FileTarget::Package(name.into()), offset, total, data: vec![0; len] }
     }
 
-    fn receiving(name: &str, written: u64, total: u64) -> Phase {
-        Phase::Receiving { target: FileTarget::Package(name.into()), written, total }
+    /// An upload whose open file is called `file`.
+    fn upload(file: &'static str, name: &str, written: u64, total: u64) -> Upload<&'static str> {
+        Upload { file, package: PackageFile::parse(name).unwrap(), written, total }
     }
 
-    fn refusing(reason: &str) -> Phase {
+    fn receiving(file: &'static str, name: &str, written: u64, total: u64) -> Phase<&'static str> {
+        Phase::Receiving(upload(file, name, written, total))
+    }
+
+    fn refusing(reason: &str) -> Phase<&'static str> {
         Phase::Refusing { reason: reason.into() }
+    }
+
+    fn refuse(name: &str, reason: &str) -> Effect<&'static str> {
+        Refuse(FileTarget::Package(name.into()), reason.into())
     }
 
     const BAD_NAME: &str = "\"../widget.a.b.c.board\" is not <qualified id>.board: \"../widget.a.b.c\" does not start with widget. or background.";
 
     #[test]
     fn walks_the_whole_transition_table() {
+        type Row<'a> = (Phase<&'static str>, Event<'a, &'static str>, Phase<&'static str>, Vec<Effect<&'static str>>);
         let out_of_order = "pieces of package widget.a.b.c.board arrived out of order";
-        let table = [
-            (Phase::Idle, piece("widget.a.b.c.board", 0, 4, 10), receiving("widget.a.b.c.board", 4, 10), vec![Create, Append]),
-            (Phase::Idle, piece("widget.a.b.c.board", 0, 10, 10), Phase::Idle, vec![Create, Append, Install]),
-            (Phase::Idle, piece("widget.a.b.c.board", 0, 0, 0), Phase::Idle, vec![Create, Append, Install]),
-            (Phase::Idle, piece("../widget.a.b.c.board", 0, 4, 10), refusing(BAD_NAME), vec![]),
-            (Phase::Idle, piece("widget.a.b.c.boardbg", 0, 4, 10), refusing("\"widget.a.b.c.boardbg\" does not end in .board"), vec![]),
-            (Phase::Idle, piece("widget.a.b.c.board", 4, 4, 10), refusing("a piece at byte 4 arrived with no start"), vec![]),
-            (
-                Phase::Idle,
-                piece("widget.a.b.c.board", 4, 6, 10),
-                Phase::Idle,
-                vec![Refuse("a piece at byte 4 arrived with no start".into())],
-            ),
-            (receiving("widget.a.b.c.board", 4, 10), piece("widget.a.b.c.board", 4, 4, 10), receiving("widget.a.b.c.board", 8, 10), vec![Append]),
-            (receiving("widget.a.b.c.board", 4, 10), piece("widget.a.b.c.board", 4, 6, 10), Phase::Idle, vec![Append, Install]),
-            (
-                receiving("widget.a.b.c.board", 4, 10),
-                piece("widget.a.b.c.board", 4, 8, 10),
-                Phase::Idle,
-                vec![Append, Discard, Refuse("got 12 bytes of 10".into())],
-            ),
-            (receiving("widget.a.b.c.board", 4, 10), piece("widget.a.b.c.board", 6, 2, 10), refusing(out_of_order), vec![Discard]),
-            (receiving("widget.a.b.c.board", 4, 10), piece("widget.c.d.e.board", 4, 2, 10), refusing(out_of_order), vec![Discard]),
-            (receiving("widget.a.b.c.board", 4, 10), piece("widget.c.d.e.board", 0, 2, 10), receiving("widget.c.d.e.board", 2, 10), vec![Discard, Create, Append]),
-            (refusing("full"), piece("widget.a.b.c.board", 4, 2, 10), refusing("full"), vec![]),
-            (refusing("full"), piece("widget.a.b.c.board", 4, 6, 10), Phase::Idle, vec![Refuse("full".into())]),
-            (refusing("full"), piece("widget.a.b.c.board", 0, 2, 10), receiving("widget.a.b.c.board", 2, 10), vec![Create, Append]),
+        let no_start = "a piece at byte 4 arrived with no start";
+        let pieces = [
+            piece(A, 0, 4, 10),
+            piece(A, 0, 10, 10),
+            piece(A, 0, 0, 0),
+            piece(C, 0, 2, 10),
+            piece(A, 0, 2, 10),
+            piece(A, 4, 4, 10),
+            piece(A, 4, 6, 10),
+            piece(A, 4, 8, 10),
+            piece(A, 6, 2, 10),
+            piece(C, 4, 2, 10),
+            piece(A, 4, 2, 10),
         ];
-        for (from, put, phase, effects) in table {
-            assert_eq!(step(from.clone(), &put), (phase, effects), "from {from:?} on {put:?}");
+        let [a_starts, a_whole, a_empty, c_starts, a_restarts, a_middle, a_end, a_too_long, a_gap, c_later, a_short] = &pieces;
+        let first = |put, opened| Event::First { put, opened };
+        let later = |put| Event::Later { put, wrote: Ok(()) };
+        let table: Vec<Row> = vec![
+            (Phase::Idle, first(a_starts, Ok(upload("a", A, 4, 10))), receiving("a", A, 4, 10), vec![]),
+            (Phase::Idle, first(a_whole, Ok(upload("a", A, 10, 10))), Phase::Idle, vec![Install(upload("a", A, 10, 10))]),
+            (Phase::Idle, first(a_empty, Ok(upload("a", A, 0, 0))), Phase::Idle, vec![Install(upload("a", A, 0, 0))]),
+            (Phase::Idle, first(a_starts, Err(BAD_NAME.into())), refusing(BAD_NAME), vec![]),
+            (Phase::Idle, first(a_whole, Err("disk full".into())), Phase::Idle, vec![refuse(A, "disk full")]),
+            (receiving("a", A, 4, 10), first(a_restarts, Ok(upload("a2", A, 2, 10))), receiving("a2", A, 2, 10), vec![Close("a")]),
+            (receiving("a", A, 4, 10), first(c_starts, Ok(upload("c", C, 2, 10))), receiving("c", C, 2, 10), vec![Discard(upload("a", A, 4, 10))]),
+            (receiving("a", A, 4, 10), first(a_restarts, Err("disk full".into())), refusing("disk full"), vec![Discard(upload("a", A, 4, 10))]),
+            (refusing("full"), first(a_restarts, Ok(upload("a", A, 2, 10))), receiving("a", A, 2, 10), vec![]),
+            (Phase::Idle, later(a_middle), refusing(no_start), vec![]),
+            (Phase::Idle, later(a_end), Phase::Idle, vec![refuse(A, no_start)]),
+            (receiving("a", A, 4, 10), later(a_middle), receiving("a", A, 8, 10), vec![]),
+            (receiving("a", A, 4, 10), later(a_end), Phase::Idle, vec![Install(upload("a", A, 10, 10))]),
+            (
+                receiving("a", A, 4, 10),
+                later(a_too_long),
+                Phase::Idle,
+                vec![Discard(upload("a", A, 12, 10)), refuse(A, "got 12 bytes of 10")],
+            ),
+            (receiving("a", A, 4, 10), later(a_gap), refusing(out_of_order), vec![Discard(upload("a", A, 4, 10))]),
+            (receiving("a", A, 4, 10), later(c_later), refusing(out_of_order), vec![Discard(upload("a", A, 4, 10))]),
+            (
+                receiving("a", A, 4, 10),
+                Event::Later { put: a_short, wrote: Err("disk full".into()) },
+                refusing("disk full"),
+                vec![Discard(upload("a", A, 4, 10))],
+            ),
+            (
+                receiving("a", A, 4, 10),
+                Event::Later { put: a_end, wrote: Err("disk full".into()) },
+                Phase::Idle,
+                vec![Discard(upload("a", A, 4, 10)), refuse(A, "disk full")],
+            ),
+            (refusing("full"), later(a_short), refusing("full"), vec![]),
+            (refusing("full"), later(a_end), Phase::Idle, vec![refuse(A, "full")]),
+            (
+                Phase::Idle,
+                Event::InstallFailed { target: FileTarget::Package(A.into()), reason: "it holds another".into() },
+                Phase::Idle,
+                vec![refuse(A, "it holds another")],
+            ),
+            (receiving("a", A, 4, 10), Event::Gone, Phase::Idle, vec![Discard(upload("a", A, 4, 10))]),
+            (Phase::Idle, Event::Gone, Phase::Idle, vec![]),
+            (refusing("full"), Event::Gone, Phase::Idle, vec![]),
+        ];
+        for (from, event, phase, effects) in table {
+            let label = format!("from {from:?} on {event:?}");
+            assert_eq!(step(from, event), (phase, effects), "{label}");
         }
     }
 
     #[test]
     fn only_package_ids_with_the_deck_extension() {
-        assert!(check_name(&FileTarget::Package("background.com.wallpaperengine.1.board".into())).is_ok());
+        assert!(PackageFile::parse("background.com.wallpaperengine.1.board").is_ok());
         for bad in ["", ".board", "widget.a/b.c.d.board", "widget.a\\b.c.d.board", "..", "c:widget.a.b.c.board", "widget.a.b.c.board.tmp", "widget.a.b.c.mp4", "nodot.board", "a.b.c.board"] {
-            assert!(check_name(&FileTarget::Package(bad.into())).is_err(), "{bad:?}");
+            assert!(PackageFile::parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_bad_first_piece_says_why() {
+        assert_eq!(PackageFile::of(&FileTarget::Package("../widget.a.b.c.board".into())).unwrap_err(), BAD_NAME);
+        assert_eq!(PackageFile::of(&FileTarget::Package("widget.a.b.c.boardbg".into())).unwrap_err(), "\"widget.a.b.c.boardbg\" does not end in .board");
     }
 
     #[test]
@@ -360,10 +497,11 @@ mod tests {
         let root = std::env::temp_dir().join(format!("glassdeck-put-{}", std::process::id()));
         let folders = Folders { packages: root.join("packages") };
         let mut uploads = Uploads::new(&folders);
-        let target = FileTarget::Package("widget.a.b.c.board".into());
+        let target = FileTarget::Package(A.into());
         let answer = uploads.put(&PutFile { target: target.clone(), offset: 0, total: 4, data: b"junk".to_vec() });
         assert!(matches!(answer, Some(Message::PutRefused { .. })), "{answer:?}");
-        assert!(!folders.packages.join("widget.a.b.c.board").exists());
+        assert!(!folders.packages.join(A).exists());
+        assert!(!folders.packages.join("widget.a.b.c.board.tmp").exists());
 
         assert_eq!(uploads.put(&PutFile { target, offset: 0, total: 10, data: vec![1; 4] }), None);
         assert!(folders.packages.join("widget.a.b.c.board.tmp").exists());
