@@ -105,7 +105,7 @@ export function Widgets() {
   const navigate = useNavigate();
   const theme = useGlassdeckd(shownTheme);
   const { library, reload } = useWidgets();
-  const { problem, run, actions } = usePackageActions(reload, "keep");
+  const { problem, run, actions } = usePackageActions(reload);
   const [creating, setCreating] = useState(false);
   const active = useMemo(() => new Set((theme?.widgets ?? []).map((w) => w.package)), [theme]);
   const { shown, search, noMatch } = useShown(library.state === "ready" ? library.widgets : [], active);

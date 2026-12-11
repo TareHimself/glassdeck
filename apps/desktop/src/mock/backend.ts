@@ -85,6 +85,8 @@ const state = {
   quitAsked: [] as ("quit" | "keep open")[],
   canvas: null as { id: string; run: number; started: number; timer: number } | null,
   nextLspSession: 1,
+  /** Copies a failed duplicate left half made, which the library can't read. */
+  halfCopies: [] as string[],
 };
 
 type Args = Record<string, unknown>;
@@ -588,8 +590,8 @@ const handlers: Record<string, (args: Args) => unknown> = {
     }
     return copies;
   },
-  list_widgets: () => ({ widgets: state.widgets, unreadable: unreadable("widget") }),
-  list_effects: () => ({ effects: state.effects, unreadable: [] }),
+  list_widgets: () => ({ widgets: state.widgets, unreadable: [...unreadable("widget"), ...halfCopies("widget")] }),
+  list_effects: () => ({ effects: state.effects, unreadable: halfCopies("effect") }),
   create_effect: ({ effect: created }) => {
     const { title, id, program } = created as NewEffect;
     const made = makeEffect(id, title, program);
@@ -628,7 +630,12 @@ const handlers: Record<string, (args: Args) => unknown> = {
     state.widgets.push(summary);
     return summary;
   },
-  duplicate_package: ({ id }) => `${id as string}-copy`,
+  duplicate_package: ({ id }) => {
+    const failure = localStorage.getItem("glassdeck.mock.duplicate-fails");
+    if (!failure) return `${id as string}-copy`;
+    state.halfCopies.push(`${id as string}-copy`);
+    throw { kind: "io", reason: failure };
+  },
   rename_package: ({ id, title }) => {
     const all: { id: string; title: string }[] = [...state.widgets, ...state.backgrounds];
     const found = all.find((p) => p.id === id);
@@ -657,7 +664,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   },
   read_image: ({ id }) => imageBackground(id as string, "mountain-dawn.jpg"),
   replace_image: ({ id, source }) => imageBackground(id as string, (source as string).split(/[\\/]/).pop() ?? ""),
-  list_backgrounds: () => ({ backgrounds: state.backgrounds, unreadable: unreadable("background") }),
+  list_backgrounds: () => ({ backgrounds: state.backgrounds, unreadable: [...unreadable("background"), ...halfCopies("background")] }),
   create_background: ({ background: created }) => {
     const { title, id, content } = created as NewBackground;
     const summary: BackgroundSummary = { id: `background.${id}`, title, version: "1.0.0", kind: content.kind, preview: null, older_api: null };
@@ -868,6 +875,10 @@ function fakeLanguageServer(session: number, request: LspRequest) {
 function unreadable(type: "widget" | "background") {
   if (!new URLSearchParams(window.location.search).has("unreadable")) return [];
   return [{ id: `${type}.local.user.newer`, reason: "manifest format 2 needs a newer Glassdeck (this one has 1)" }];
+}
+
+function halfCopies(type: "widget" | "background" | "effect") {
+  return state.halfCopies.filter((id) => id.startsWith(`${type}.`)).map((id) => ({ id, reason: "it has no manifest.json" }));
 }
 
 const exported: string[] = [];

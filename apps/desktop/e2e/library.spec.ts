@@ -56,6 +56,21 @@ test("Export .deck goes straight to saving the package", async ({ page }) => {
   expect(await page.evaluate(() => window.glassdeckMock.exported())).toEqual(["widget.local.user.clock"]);
 });
 
+test("a duplicate that fails reads the library again, so the half copy it left shows", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.duplicate-fails", "the disk is full"));
+  for (const [path, title, id] of [
+    ["/widgets", "Clock", "widget.local.user.clock"],
+    ["/effects", "Sparkle", "effect.local.user.sparkle"],
+    ["/backgrounds", "Aurora", "background.local.user.aurora"],
+  ]) {
+    await page.goto(path);
+    await page.getByRole("button", { name: `More actions for ${title}` }).click();
+    await page.getByRole("menuitem", { name: "Duplicate" }).click();
+    await expect(page.getByText("the disk is full")).toBeVisible();
+    await expect(page.getByText(`${id}-copy: it has no manifest.json`)).toBeVisible();
+  }
+});
+
 test("a package that can't be read says why and doesn't hide the others", async ({ page }) => {
   for (const [path, id, title] of [
     ["/widgets", "widget.local.user.newer", "Clock"],

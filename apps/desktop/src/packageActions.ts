@@ -3,17 +3,14 @@ import { commands, type LibraryError } from "./bindings";
 import type { CardActions } from "./components/LibraryCard";
 import type { Answer } from "./library";
 
-/** Whether a library page reads its packages again after an action fails too, as Backgrounds does. */
-export type AfterError = "reload" | "keep";
-
-/** Runs a library page's package actions, keeping the last one's problem and reading the packages again after. */
-export function usePackageActions(reload: () => Promise<void>, afterError: AfterError) {
+/** Runs a library page's package actions, keeping the last one's problem, and reads the packages again after each, failed ones too, as a failed duplicate can leave a half copy. */
+export function usePackageActions(reload: () => Promise<void>) {
   const [problem, setProblem] = useState<LibraryError | null>(null);
 
   const run = async <T,>(call: Promise<Answer<T>>): Promise<T | null> => {
     const result = await call;
     setProblem(result.status === "error" ? result.error : null);
-    if (result.status === "ok" || afterError === "reload") await reload();
+    await reload();
     return result.status === "ok" ? result.data : null;
   };
 

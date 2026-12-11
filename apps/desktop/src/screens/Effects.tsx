@@ -121,7 +121,7 @@ export function Effects() {
   const theme = useGlassdeckd(shownTheme);
   const keys = useStripKeys() ?? [];
   const { library, reload } = useEffects();
-  const { problem, run, actions } = usePackageActions(reload, "keep");
+  const { problem, run, actions } = usePackageActions(reload);
   const [creating, setCreating] = useState(false);
   const active = theme?.effect?.package ?? null;
   const { shown, search, noMatch } = useShown(library.state === "ready" ? library.effects : [], true);
