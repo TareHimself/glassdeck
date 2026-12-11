@@ -132,9 +132,9 @@ impl ActiveTheme {
     }
 
     /// The ids of every package the theme uses, the built-in background and effect aside.
-    pub fn package_ids(&self) -> BTreeSet<String> {
+    pub fn package_ids(&self) -> BTreeSet<QualifiedId> {
         let entries = std::iter::once(&self.background).chain(self.widgets.iter().map(|(_, e)| e)).chain(&self.effect);
-        entries.map(|entry| &entry.package).filter(|id| !is_built_in(id)).map(QualifiedId::to_string).collect()
+        entries.map(|entry| &entry.package).filter(|id| !is_built_in(id)).cloned().collect()
     }
 
     /// The layout as the Link carries it.
@@ -190,7 +190,7 @@ impl Current {
     }
 
     /// Which copies of its packages are held, if it can be shown.
-    pub fn copies(&self, held: &ActivePackages) -> BTreeMap<String, AppliedCopy> {
+    pub fn copies(&self, held: &ActivePackages) -> BTreeMap<QualifiedId, AppliedCopy> {
         self.active().map(|active| held.copies(&active.package_ids())).unwrap_or_default()
     }
 
@@ -241,8 +241,8 @@ fn a_kind_of(package_type: PackageType) -> &'static str {
 /// Why the keyboard can't be given the theme's packages. None if it can.
 fn boards_problem(active: &ActiveTheme, held: &ActivePackages) -> Option<String> {
     by_reason(active.package_ids().into_iter().filter_map(|id| {
-        let problem = QualifiedId::parse(&id).and_then(|parsed| held.check_board(&parsed)).err()?;
-        Some((id, problem.root_cause().to_string()))
+        let problem = held.check_board(&id).err()?;
+        Some((id.to_string(), problem.root_cause().to_string()))
     }))
 }
 
@@ -370,14 +370,15 @@ mod tests {
     fn a_theme_whose_board_cant_be_used_is_kept_with_the_reason() {
         let (scratch, mut held) = none_held("boards");
         let clock = "widget.local.user.clock";
+        let id = QualifiedId::parse(clock).unwrap();
         let pushed = crate::active::tests::widget(&scratch.0, "clock", "return 1");
-        held.take_in(clock, &pushed).unwrap();
+        held.take_in(&id, &pushed).unwrap();
         let widget = ThemeWidget { package: clock.into(), x: 0, y: 0, w: 64, h: 32, options: Map::new() };
         let theme = Theme { widgets: vec![widget], ..Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT) };
         let restored = |held: &ActivePackages| Current::restored(theme.clone(), &packages(held.folder()).unwrap(), held);
         assert!(restored(&held).active().is_some());
 
-        let (board, _) = held.board(&QualifiedId::parse(clock).unwrap()).unwrap();
+        let (board, _) = held.board(&id).unwrap();
         for damaged in [Some("not a package"), None] {
             match damaged {
                 Some(text) => fs::write(&board, text).unwrap(),
@@ -388,7 +389,7 @@ mod tests {
             assert!(current.problem().unwrap().starts_with(&format!("{clock}: ")), "{:?}", current.problem());
         }
 
-        held.take_in(clock, &pushed).unwrap();
+        held.take_in(&id, &pushed).unwrap();
         assert!(restored(&held).active().is_some());
         fs::remove_file(held.folder().join("packages.json")).unwrap();
         let unrecorded = restored(&ActivePackages::open(held.folder().to_owned()).unwrap());

@@ -448,7 +448,7 @@ impl Host {
                 print: None,
                 messages: package.bridge_script()?,
                 wake: Some(Arc::clone(&self.wake)),
-                package: Some(entry.package.to_string()),
+                package: Some(entry.package.clone()),
             };
             let Some(side) = HostSide::start(sources, &self.services)? else { return Ok(None) };
             side.apply_options(&read_values(&label, side.first(), entry.options.iter()), None)?;
