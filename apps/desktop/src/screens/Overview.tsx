@@ -30,7 +30,7 @@ import { nextPreviewRun } from "../previews";
 import { describeError, refreshStreams, shownTheme, themeProblem, useGlassdeckd } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { useUpdating } from "../keyboardUpdate";
-import { BUILT_IN, describeLibraryError, useBuiltInBackground } from "../library";
+import { BUILT_IN, describeLibraryError, useBuiltInBackground, type Answer } from "../library";
 import { previewedOf, RING_TITLE, useEffectPreview, useEffectStill } from "../effects";
 import { pngUrl } from "../previews";
 import { dragTo, nudged, snapTargets, wholeArea, type Box, type Drag, type Guide } from "../placement";
@@ -210,7 +210,6 @@ function useWidgetTiles(widgets: ThemeWidget[]): WidgetTiles {
 /** One of the library's lists, as the Overview loads it. */
 type Listed<T> = { state: "loading" } | { state: "ready"; items: T[] } | { state: "failed"; error: LibraryError };
 
-type Answer<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
 
 function listed<T, L>(answer: Answer<L>, items: (list: L) => T[]): Listed<T> {
   return answer.status === "ok" ? { state: "ready", items: items(answer.data) } : { state: "failed", error: answer.error };

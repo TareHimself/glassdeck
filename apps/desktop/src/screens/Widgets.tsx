@@ -3,7 +3,7 @@ import { useNavigate } from "react-router";
 import { commands, type LibraryError, type UnreadablePackage, type WidgetSummary } from "../bindings";
 import { Button } from "../components/Button";
 import { IncompatibleSign } from "../components/Incompatible";
-import { LibraryCard, type CardActions, type CardUse } from "../components/LibraryCard";
+import { LibraryCard, type CardUse } from "../components/LibraryCard";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SearchRow } from "../components/SearchRow";
@@ -14,12 +14,12 @@ import { placeWidget, useSeededDraft } from "../draft";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { useIncompatible } from "../incompatible";
 import { describeLibraryError, sizeLabel } from "../library";
+import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { NewWidgetDialog } from "./NewWidgetDialog";
 import styles from "./Widgets.module.css";
 
 type Library = { state: "loading" } | { state: "ready"; widgets: WidgetSummary[]; unreadable: UnreadablePackage[] } | { state: "failed"; error: LibraryError };
-type Answer<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
 type Filter = "all" | "in-use" | "host";
 
 /** Router state the Overview reads to select a widget just added from the library. */
@@ -105,29 +105,10 @@ export function Widgets() {
   const navigate = useNavigate();
   const theme = useGlassdeckd(shownTheme);
   const { library, reload } = useWidgets();
-  const [problem, setProblem] = useState<LibraryError | null>(null);
+  const { problem, run, actions } = usePackageActions(reload, "keep");
   const [creating, setCreating] = useState(false);
   const active = useMemo(() => new Set((theme?.widgets ?? []).map((w) => w.package)), [theme]);
   const { shown, search, noMatch } = useShown(library.state === "ready" ? library.widgets : [], active, "Active");
-
-  const run = async <T,>(call: Promise<Answer<T>>): Promise<T | null> => {
-    const result = await call;
-    if (result.status === "error") {
-      setProblem(result.error);
-      return null;
-    }
-    setProblem(null);
-    await reload();
-    return result.data;
-  };
-
-  const actions: CardActions = {
-    duplicate: (id) => void run(commands.duplicatePackage(id)),
-    rename: (id, title) => void run(commands.renamePackage(id, title)),
-    export: (id) => void run(commands.exportPackage(id)),
-    reveal: (id) => void run(commands.revealPackage(id)),
-    remove: (id) => void run(commands.deletePackage(id)),
-  };
 
   const importDeck = async () => {
     const imported = await run(commands.importWidget());

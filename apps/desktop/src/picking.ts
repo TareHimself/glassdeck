@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { LibraryError } from "./bindings";
+import type { Answer } from "./library";
 
 /** A picked file and what loading it gave. */
 export type Chosen<T> = { path: string; value: T };
@@ -14,7 +15,6 @@ export type Picking<T> =
   | { state: "loading"; path: string; last: Chosen<T> | null }
   | { state: "chosen"; chosen: Chosen<T> };
 
-type Answer<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
 
 export function lastChosen<T>(picking: Picking<T>): Chosen<T> | null {
   switch (picking.state) {

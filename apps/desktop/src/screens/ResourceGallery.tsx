@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { commands, type Half, type LibraryError, type ResourceFile, type ResourceList } from "../bindings";
+import { commands, type Half, type ResourceFile, type ResourceList } from "../bindings";
 import { usePathDrop } from "../fileDrop";
 import { BROWSING, nextMode, type GalleryMode, type Target } from "../galleryMode";
-import { describeLibraryError } from "../library";
+import { describeLibraryError, type Answer } from "../library";
 import { changedLine, movesFor, rewrite, usageLine, usages, type ResourceMove } from "../resourceRefs";
 import styles from "./ResourceGallery.module.css";
 import { AddGifDialog, SHEET_SUFFIX, SpritePlayer, TimingDialog, UseAsSpriteDialog, sizeText, spriteFacts } from "./Sprites";
 
 type Files = Record<string, string>;
-type Result<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
 
 const HALVES: { half: Half; name: string }[] = [
   { half: "keyboard", name: "Keyboard" },
@@ -185,7 +184,7 @@ export function ResourceGallery({
   const crumbs = [halfName(half), ...(folder ? folder.split("/") : [])];
 
   /** Runs a change, then takes its list as the gallery's and has the editor's types read again. */
-  const change = async <T,>(call: Promise<Result<T>>, listOf: (value: T) => ResourceList): Promise<T | null> => {
+  const change = async <T,>(call: Promise<Answer<T>>, listOf: (value: T) => ResourceList): Promise<T | null> => {
     const result = await call;
     if (result.status === "error") {
       setProblem(describeLibraryError(result.error));
