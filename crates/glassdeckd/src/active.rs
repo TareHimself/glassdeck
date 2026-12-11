@@ -43,9 +43,9 @@ pub struct AppliedCopy {
 
 pub struct ActivePackages {
     folder: PathBuf,
-    held: BTreeMap<String, Held>,
+    held: BTreeMap<QualifiedId, Held>,
     /// Each held deck's, worked out when it's opened or taken in
-    content_hashes: BTreeMap<String, String>,
+    content_hashes: BTreeMap<QualifiedId, String>,
 }
 
 impl ActivePackages {
@@ -69,8 +69,8 @@ impl ActivePackages {
         Ok(active)
     }
 
-    fn hash_deck(&self, id: &str) -> Result<String> {
-        Deck::open(&self.places(&QualifiedId::parse(id)?).0)?.content_hash()
+    fn hash_deck(&self, id: &QualifiedId) -> Result<String> {
+        Deck::open(&self.places(id).0)?.content_hash()
     }
 
     pub fn folder(&self) -> &Path {
@@ -84,13 +84,13 @@ impl ActivePackages {
 
     /// The board to upload for `id`, and its digest.
     pub fn board(&self, id: &QualifiedId) -> Option<(PathBuf, u64)> {
-        let held = self.held.get(id.as_str())?;
+        let held = self.held.get(id)?;
         Some((self.places(id).1, held.board_digest))
     }
 
     /// Which copies of `ids` are held now. One whose deck couldn't be read is left out.
-    pub fn copies(&self, ids: &BTreeSet<String>) -> BTreeMap<String, AppliedCopy> {
-        let copy = |id: &String| {
+    pub fn copies(&self, ids: &BTreeSet<QualifiedId>) -> BTreeMap<QualifiedId, AppliedCopy> {
+        let copy = |id: &QualifiedId| {
             let (content_hash, held) = (self.content_hashes.get(id)?.clone(), self.held.get(id)?);
             Some((id.clone(), AppliedCopy { content_hash, board_digest: held.board_digest }))
         };
@@ -107,39 +107,38 @@ impl ActivePackages {
 
     /// Copies `pushed`'s files in as `id`, unless the same ones are already held. The copies are what's
     /// checked, as the files can change at any time.
-    pub fn take_in(&mut self, id: &str, pushed: &PushedPackage) -> Result<()> {
+    pub fn take_in(&mut self, id: &QualifiedId, pushed: &PushedPackage) -> Result<()> {
         let (deck_path, board_path) = (Path::new(&pushed.deck), Path::new(&pushed.board));
         let refused = |e: anyhow::Error| bad_request(format!("{e:#}"));
-        let id = QualifiedId::parse(id).map_err(refused)?;
         let (deck, board) = (source_of(deck_path).map_err(refused)?, source_of(board_path).map_err(refused)?);
-        let (held_deck, held_board) = self.places(&id);
-        let same = self.held.get(id.as_str()).is_some_and(|held| held.deck == deck && held.board == board);
-        let hashed = self.content_hashes.contains_key(id.as_str());
-        if same && hashed && held_deck.is_file() && self.check_board(&id).is_ok() {
+        let (held_deck, held_board) = self.places(id);
+        let same = self.held.get(id).is_some_and(|held| held.deck == deck && held.board == board);
+        let hashed = self.content_hashes.contains_key(id);
+        if same && hashed && held_deck.is_file() && self.check_board(id).is_ok() {
             return Ok(());
         }
 
         let (new_deck, new_board) = (Staged::copy(deck_path, &held_deck)?, Staged::copy(board_path, &held_board)?);
-        check_pair(&id, (deck_path, &new_deck.0), (board_path, &new_board.0))?;
+        check_pair(id, (deck_path, &new_deck.0), (board_path, &new_board.0))?;
         let (content_hash, board_digest) = (Deck::open(&new_deck.0)?.content_hash()?, file_digest(&new_board.0)?);
         // Without a record, a pair that's only half moved is never used
-        self.content_hashes.remove(id.as_str());
-        if self.held.remove(id.as_str()).is_some() {
+        self.content_hashes.remove(id);
+        if self.held.remove(id).is_some() {
             self.save()?;
         }
         new_board.move_to(&held_board)?;
         new_deck.move_to(&held_deck)?;
         println!("Active: took in {id} from {}", deck_path.display());
-        self.held.insert(id.to_string(), Held { deck, board, board_digest });
-        self.content_hashes.insert(id.to_string(), content_hash);
+        self.held.insert(id.clone(), Held { deck, board, board_digest });
+        self.content_hashes.insert(id.clone(), content_hash);
         self.save()
     }
 
     /// Drops every copy the active theme doesn't use.
-    pub fn keep_only(&mut self, used: &BTreeSet<String>) -> Result<()> {
-        let unused: Vec<String> = self.held.keys().filter(|id| !used.contains(*id)).cloned().collect();
+    pub fn keep_only(&mut self, used: &BTreeSet<QualifiedId>) -> Result<()> {
+        let unused: Vec<QualifiedId> = self.held.keys().filter(|id| !used.contains(*id)).cloned().collect();
         for id in unused {
-            let (deck, board) = self.places(&QualifiedId::parse(&id)?);
+            let (deck, board) = self.places(&id);
             for path in [deck, board] {
                 match fs::remove_file(&path) {
                     Ok(()) => {}
@@ -155,10 +154,7 @@ impl ActivePackages {
     }
 
     fn save(&self) -> Result<()> {
-        let record = self.folder.join(RECORD);
-        let staging = record.with_extension("json.tmp");
-        fs::write(&staging, serde_json::to_vec_pretty(&self.held)?).with_context(|| format!("writing {}", staging.display()))?;
-        fs::rename(&staging, &record).with_context(|| format!("moving {} into place", record.display()))
+        Ok(glassdeck_paths::write_atomically(&self.folder.join(RECORD), &serde_json::to_vec_pretty(&self.held)?)?)
     }
 }
 
@@ -235,14 +231,15 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&folder);
         let (first, second) = (widget(&folder, "first", "return 1"), widget(&folder, "second", "return 2"));
         let mut active = ActivePackages::open(folder.join("active")).unwrap();
-        let id = "widget.local.user.clock";
-        let parsed = QualifiedId::parse(id).unwrap();
+        let parsed = QualifiedId::parse("widget.local.user.clock").unwrap();
+        let id = &parsed;
+        let other = QualifiedId::parse("widget.local.user.other").unwrap();
 
         let refused = [
             (id, PushedPackage { deck: first.deck.clone(), board: second.board.clone() }, "wasn't made from"),
             (id, PushedPackage { deck: first.board.clone(), board: first.board.clone() }, "this is a .board"),
             (id, PushedPackage { deck: first.deck.clone(), board: first.deck.clone() }, "this is a .deck"),
-            ("widget.local.user.other", first.clone(), "not widget.local.user.other"),
+            (&other, first.clone(), "not widget.local.user.other"),
         ];
         for (id, pushed, why) in refused {
             let error = format!("{:#}", active.take_in(id, &pushed).unwrap_err());
@@ -281,8 +278,8 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&folder);
         let (first, second) = (widget(&folder, "first", "return 1"), widget(&folder, "second", "return 2"));
         let mut active = ActivePackages::open(folder.join("active")).unwrap();
-        let id = "widget.local.user.clock";
-        let parsed = QualifiedId::parse(id).unwrap();
+        let parsed = QualifiedId::parse("widget.local.user.clock").unwrap();
+        let id = &parsed;
         active.take_in(id, &first).unwrap();
 
         // A folder in the deck's place can't be replaced by a file, so the deck's move fails.
@@ -306,8 +303,8 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&folder);
         let (first, second) = (widget(&folder, "first", "return 1"), widget(&folder, "second", "return 2"));
         let hash = |name: &str| glassdeck_package::content_hash(&folder.join(name)).unwrap();
-        let id = "widget.local.user.clock";
-        let ids = BTreeSet::from([id.to_owned(), "widget.local.user.other".to_owned()]);
+        let id = &QualifiedId::parse("widget.local.user.clock").unwrap();
+        let ids = BTreeSet::from([id.clone(), QualifiedId::parse("widget.local.user.other").unwrap()]);
         let mut active = ActivePackages::open(folder.join("active")).unwrap();
         assert!(active.copies(&ids).is_empty());
 

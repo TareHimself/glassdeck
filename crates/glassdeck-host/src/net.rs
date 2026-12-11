@@ -4,6 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -45,10 +46,47 @@ end
 return net
 "#;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Method {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+impl Method {
+    const ALL: [Method; 5] = [Method::Get, Method::Post, Method::Put, Method::Patch, Method::Delete];
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Method::Get => "GET",
+            Method::Post => "POST",
+            Method::Put => "PUT",
+            Method::Patch => "PATCH",
+            Method::Delete => "DELETE",
+        }
+    }
+
+    fn parse(text: &str) -> Result<Self> {
+        Self::ALL.into_iter().find(|method| method.as_str() == text).ok_or_else(|| anyhow!("method {text} isn't one of GET, POST, PUT, PATCH, DELETE"))
+    }
+
+    fn takes_body(self) -> bool {
+        !matches!(self, Method::Get | Method::Delete)
+    }
+}
+
+impl fmt::Display for Method {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// A request as checked at the call.
 #[derive(Clone, Debug, PartialEq)]
 struct Request {
-    method: &'static str,
+    method: Method,
     url: Url,
     headers: Vec<(String, String)>,
     body: Option<Vec<u8>>,
@@ -118,7 +156,7 @@ impl Net {
     /// Checks a request from Luau: a URL string (a GET) or a request table.
     fn parse(&self, value: Value) -> Result<Request> {
         let request = match value {
-            Value::String(url) => Request { method: "GET", url: parse_url(&url.to_str().lua_context("reading the URL")?)?, headers: Vec::new(), body: None, timeout: DEFAULT_TIMEOUT },
+            Value::String(url) => Request { method: Method::Get, url: parse_url(&url.to_str().lua_context("reading the URL")?)?, headers: Vec::new(), body: None, timeout: DEFAULT_TIMEOUT },
             Value::Table(table) => request_from_table(&table)?,
             other => bail!("a request is a URL or a table with url, not a {}", other.type_name()),
         };
@@ -137,12 +175,8 @@ fn request_from_table(table: &Table) -> Result<Request> {
     let url: String = table.get::<Option<String>>("url").lua_context("reading url")?.ok_or_else(|| anyhow!("the request has no url"))?;
     let url = parse_url(&url)?;
     let method = match table.get::<Option<String>>("method").lua_context("reading method")?.as_deref() {
-        None | Some("GET") => "GET",
-        Some("POST") => "POST",
-        Some("PUT") => "PUT",
-        Some("PATCH") => "PATCH",
-        Some("DELETE") => "DELETE",
-        Some(other) => bail!("method {other} isn't one of GET, POST, PUT, PATCH, DELETE"),
+        None => Method::Get,
+        Some(text) => Method::parse(text)?,
     };
     let headers = match table.get::<Option<Table>>("headers").lua_context("reading headers")? {
         Some(headers) => headers.pairs::<String, String>().collect::<mlua::Result<Vec<_>>>().lua_context("reading headers (names and values are strings)")?,
@@ -150,7 +184,7 @@ fn request_from_table(table: &Table) -> Result<Request> {
     };
     let body = table.get::<Option<mlua::LuaString>>("body").lua_context("reading body")?.map(|b| b.as_bytes().to_vec());
     if let Some(body) = &body {
-        ensure!(!matches!(method, "GET" | "DELETE"), "a {method} has no body");
+        ensure!(method.takes_body(), "a {method} has no body");
         ensure!(body.len() <= MAX_REQUEST_BYTES, "the body is {} bytes, more than the {MAX_REQUEST_BYTES} a request may send", body.len());
     }
     let timeout = match table.get::<Option<f64>>("timeout").lua_context("reading timeout")? {
@@ -175,7 +209,7 @@ fn redirected(request: &Request, status: u16, location: Option<&str>) -> Result<
     let url = parse_url(url.as_str()).context("redirected")?;
     let same_site = same_site(&request.url, &url);
     // As browsers do, which is what servers expect
-    let becomes_get = status == 303 || (matches!(status, 301 | 302) && request.method == "POST");
+    let becomes_get = status == 303 || (matches!(status, 301 | 302) && request.method == Method::Post);
     if request.body.is_some() && !becomes_get && !same_site {
         return Ok(None);
     }
@@ -184,7 +218,7 @@ fn redirected(request: &Request, status: u16, location: Option<&str>) -> Result<
         (same_site || PLAIN_HEADERS.contains(&name.as_str())) && !(becomes_get && name.starts_with("content-"))
     };
     Ok(Some(Request {
-        method: if becomes_get { "GET" } else { request.method },
+        method: if becomes_get { Method::Get } else { request.method },
         url,
         headers: request.headers.iter().filter(|(name, _)| keeps(name)).cloned().collect(),
         body: request.body.clone().filter(|_| !becomes_get),
@@ -215,7 +249,7 @@ fn send_once(request: &Request, deadline: Instant) -> Result<ureq::http::Respons
         .max_redirects(0)
         .build()
         .new_agent();
-    let mut builder = ureq::http::Request::builder().method(request.method).uri(request.url.as_str());
+    let mut builder = ureq::http::Request::builder().method(request.method.as_str()).uri(request.url.as_str());
     for (name, value) in &request.headers {
         builder = builder.header(name, value);
     }
@@ -456,11 +490,11 @@ mod tests {
         let names = |r: Request| r.headers.into_iter().map(|(name, _)| name).collect::<Vec<_>>();
         let follow = |r: &Request, status, to| redirected(r, status, Some(to)).unwrap();
 
-        assert_eq!(names(follow(&request("GET", None), 302, "https://b.example/").unwrap()), ["Accept", "Content-Type"]);
-        assert_eq!(names(follow(&request("GET", None), 302, "http://a.example/").unwrap()), ["Accept", "Content-Type"]);
-        let post = request("POST", Some(b"data".to_vec()));
+        assert_eq!(names(follow(&request(Method::Get, None), 302, "https://b.example/").unwrap()), ["Accept", "Content-Type"]);
+        assert_eq!(names(follow(&request(Method::Get, None), 302, "http://a.example/").unwrap()), ["Accept", "Content-Type"]);
+        let post = request(Method::Post, Some(b"data".to_vec()));
         let got = follow(&post, 303, "https://b.example/").unwrap();
-        assert_eq!((got.method, &got.body), ("GET", &None));
+        assert_eq!((got.method, &got.body), (Method::Get, &None));
         assert_eq!(names(got), ["Accept"]);
         assert_eq!(follow(&post, 308, "https://b.example/"), None);
         assert_eq!(follow(&post, 308, "/y").unwrap(), Request { url: Url::parse("https://a.example/y").unwrap(), ..post.clone() });

@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+glassdeck-paths.workspace = true
 glassdeck-proto.workspace = true
 png = "0.18"
 serde.workspace = true

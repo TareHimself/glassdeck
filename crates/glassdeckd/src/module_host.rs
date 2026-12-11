@@ -25,7 +25,7 @@ use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 
 use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
 use crate::blocked::BlockedPackages;
-use crate::link::Uplink;
+use crate::link::{Selected, Uplink};
 use crate::restarts::Restarts;
 use crate::theme::{self, ActiveTheme, Chosen};
 
@@ -80,9 +80,8 @@ struct Host {
     newly_blocked: bool,
     services: Services,
     wake: Wake,
-    background: Option<Running>,
+    selected: BTreeMap<Selected, Running>,
     widgets: BTreeMap<u16, Running>,
-    effect: Option<Running>,
     /// Whether the keyboard is there, for host sides started later; it isn't until the Link says so.
     keyboard: bool,
     restarts: Restarts,
@@ -113,46 +112,70 @@ struct SideEntry {
     options: Chosen,
 }
 
-/// How one host side changes between what runs and what's wanted.
-#[derive(Debug, PartialEq)]
-enum Change {
-    /// A new one, or one whose package changed
-    Start,
-    /// Only chosen options changed: tell the running host side which
-    Reapply(BTreeSet<String>),
-    Stop,
-}
-
-/// Compares a running host side with the one wanted; `None` means it keeps running as it is.
-fn side_change(running: Option<&SideEntry>, wanted: Option<&SideEntry>) -> Option<Change> {
-    match (running, wanted) {
-        (None, None) => None,
-        (Some(_), None) => Some(Change::Stop),
-        (None, Some(_)) => Some(Change::Start),
-        (Some(now), Some(entry)) if (&now.package, now.modified) != (&entry.package, entry.modified) => Some(Change::Start),
-        (Some(now), Some(entry)) => {
-            let changed: BTreeSet<String> = now
-                .options
-                .keys()
-                .chain(entry.options.keys())
-                .filter(|path| now.options.get(*path) != entry.options.get(*path))
-                .cloned()
-                .collect();
-            (!changed.is_empty()).then_some(Change::Reapply(changed))
-        }
+impl AsRef<SideEntry> for Running {
+    fn as_ref(&self) -> &SideEntry {
+        &self.entry
     }
 }
 
+impl AsRef<SideEntry> for Wanted {
+    fn as_ref(&self) -> &SideEntry {
+        &self.entry
+    }
+}
+
+/// How one host side changes between what runs (`R`) and what's wanted (`W`).
+#[derive(Debug, PartialEq)]
+enum Change<R, W> {
+    Start(W),
+    /// Its package changed, so how the old one did says nothing about the new one
+    Replace(R, W),
+    /// Only chosen options changed: tell the running host side which
+    Reapply(R, W, BTreeSet<String>),
+    Stop(R),
+    Keep(R),
+}
+
+impl<R, W> Change<R, W> {
+    /// Whether the place starts again, so what an earlier host side sent there mustn't be sent again.
+    fn starts_afresh(&self) -> bool {
+        matches!(self, Self::Start(_) | Self::Replace(..) | Self::Stop(_))
+    }
+}
+
+/// Compares a running host side with the one wanted; `None` when there's neither.
+fn side_change<R: AsRef<SideEntry>, W: AsRef<SideEntry>>(running: Option<R>, wanted: Option<W>) -> Option<Change<R, W>> {
+    Some(match (running, wanted) {
+        (None, None) => return None,
+        (Some(running), None) => Change::Stop(running),
+        (None, Some(wanted)) => Change::Start(wanted),
+        (Some(running), Some(wanted)) => {
+            let (now, entry) = (running.as_ref(), wanted.as_ref());
+            let replaced = (&now.package, now.modified) != (&entry.package, entry.modified);
+            let changed = changed_options(&now.options, &entry.options);
+            match (replaced, changed.is_empty()) {
+                (true, _) => Change::Replace(running, wanted),
+                (false, true) => Change::Keep(running),
+                (false, false) => Change::Reapply(running, wanted, changed),
+            }
+        }
+    })
+}
+
+fn changed_options(now: &Chosen, wanted: &Chosen) -> BTreeSet<String> {
+    now.keys().chain(wanted.keys()).filter(|path| now.get(*path) != wanted.get(*path)).cloned().collect()
+}
+
 /// Each widget's change, by its place in the theme.
-fn widget_changes(running: &BTreeMap<u16, SideEntry>, wanted: &BTreeMap<u16, SideEntry>) -> Vec<(u16, Change)> {
+fn widget_changes<R: AsRef<SideEntry>, W: AsRef<SideEntry>>(mut running: BTreeMap<u16, R>, mut wanted: BTreeMap<u16, W>) -> Vec<(u16, Change<R, W>)> {
     let numbers: BTreeSet<u16> = running.keys().chain(wanted.keys()).copied().collect();
-    numbers.into_iter().filter_map(|n| side_change(running.get(&n), wanted.get(&n)).map(|change| (n, change))).collect()
+    numbers.into_iter().filter_map(|n| side_change(running.remove(&n), wanted.remove(&n)).map(|change| (n, change))).collect()
 }
 
 
 impl Host {
     fn new(packages: PathBuf, theme: ActiveTheme, uplink: Arc<Uplink>, blocked: Arc<BlockedPackages>, services: Services, wake: Wake) -> Self {
-        Self { packages, theme, uplink, blocked, newly_blocked: false, services, wake, background: None, widgets: BTreeMap::new(), effect: None, keyboard: false, restarts: Restarts::default(), seen: None }
+        Self { packages, theme, uplink, blocked, newly_blocked: false, services, wake, selected: BTreeMap::new(), widgets: BTreeMap::new(), keyboard: false, restarts: Restarts::default(), seen: None }
     }
 
     fn run(mut self, commands: &Receiver<HostCommand>) {
@@ -172,7 +195,7 @@ impl Host {
             if let Err(e) = self.services.stores.write_settled(now) {
                 eprintln!("error: saving a store: {e:#}");
             }
-            let sides = self.widgets.values().chain(&self.background).chain(&self.effect).map(|r| &r.side);
+            let sides = self.widgets.values().chain(self.selected.values()).map(|r| &r.side);
             let wake = sides
                 .filter_map(HostSide::next_timer)
                 .chain(self.restarts.next_due())
@@ -210,8 +233,7 @@ impl Host {
             }
         };
         self.widgets.retain(|&number, widget| keeps_running(ScriptTarget::Widget(number), widget));
-        self.background.take_if(|background| !keeps_running(ScriptTarget::Background, background));
-        self.effect.take_if(|effect| !keeps_running(ScriptTarget::Effect, effect));
+        self.selected.retain(|selected, running| keeps_running(selected.target(), running));
         for (target, label, unpromised, error) in failures {
             self.failed(target, &label, unpromised.as_ref(), &error, now);
         }
@@ -275,9 +297,9 @@ impl Host {
     /// that blocks it.
     fn deliver(&mut self, from: ScriptTarget, sent: &Sent) {
         let running = match from {
-            ScriptTarget::Background => self.background.as_ref(),
+            ScriptTarget::Background => self.selected.get(&Selected::Background),
             ScriptTarget::Widget(number) => self.widgets.get(&number),
-            ScriptTarget::Effect => self.effect.as_ref(),
+            ScriptTarget::Effect => self.selected.get(&Selected::Effect),
         };
         let Some(Running { side, unpromised, .. }) = running else { return };
         if let Err(e) = side.deliver_message(sent.message, &sent.payload) {
@@ -299,26 +321,15 @@ impl Host {
                 self.uplink.put_module_resource(number, name, data);
             }
         }
-        if let Some(Running { side, .. }) = &self.background {
+        for (&selected, Running { side, .. }) in &self.selected {
             if !side.take_live().is_empty() {
-                eprintln!("error: {}: backgrounds can't use live resources", side.label);
+                eprintln!("error: {} can't use live resources", side.label);
             }
             if let Some(payload) = side.take_options() {
-                self.uplink.put_background_data(payload);
+                self.uplink.put_selected_data(selected, payload);
             }
             for sent in side.take_messages() {
-                self.uplink.put_script_message(ScriptTarget::Background, sent);
-            }
-        }
-        if let Some(Running { side, .. }) = &self.effect {
-            if !side.take_live().is_empty() {
-                eprintln!("error: {}: key effects can't use live resources", side.label);
-            }
-            if let Some(payload) = side.take_options() {
-                self.uplink.put_effect_data(payload);
-            }
-            for sent in side.take_messages() {
-                self.uplink.put_script_message(ScriptTarget::Effect, sent);
+                self.uplink.put_script_message(selected.target(), sent);
             }
         }
     }
@@ -358,8 +369,7 @@ impl Host {
             let side = SideEntry { package: entry.package.clone(), modified: *modified, options: entry.options.clone() };
             Some(Wanted { entry: side, package: Rc::clone(package), unpromised })
         };
-        let background = wanted_for(&self.theme.background);
-        let effect = self.theme.effect.as_ref().and_then(wanted_for);
+        let selections = [(Selected::Background, wanted_for(&self.theme.background)), (Selected::Effect, self.theme.effect.as_ref().and_then(wanted_for))];
         let mut wanted: BTreeMap<u16, Wanted> = BTreeMap::new();
         for (index, (_, entry)) in self.theme.widgets.iter().enumerate() {
             let number = u16::try_from(index).expect("themes hold at most u16::MAX widgets");
@@ -368,54 +378,43 @@ impl Host {
             }
         }
 
-        let running_background = self.background.as_ref().map(|r| &r.entry);
-        if let Some(change) = side_change(running_background, background.as_ref().map(|wanted| &wanted.entry)) {
-            if matches!(change, Change::Start | Change::Stop) {
-                self.uplink.forget_background();
+        for (selected, wanted) in selections {
+            let Some(change) = side_change(self.selected.remove(&selected), wanted) else { continue };
+            if change.starts_afresh() {
+                self.uplink.forget_selected(selected);
             }
-            let old = self.background.take();
-            self.background = self.changed(ScriptTarget::Background, old, change, background, now);
-        }
-        let running_effect = self.effect.as_ref().map(|r| &r.entry);
-        if let Some(change) = side_change(running_effect, effect.as_ref().map(|wanted| &wanted.entry)) {
-            if matches!(change, Change::Start | Change::Stop) {
-                self.uplink.forget_effect();
+            if let Some(running) = self.changed(selected.target(), change, now) {
+                self.selected.insert(selected, running);
             }
-            let old = self.effect.take();
-            self.effect = self.changed(ScriptTarget::Effect, old, change, effect, now);
         }
-        let running: BTreeMap<u16, SideEntry> = self.widgets.iter().map(|(&n, r)| (n, r.entry.clone())).collect();
-        let entries: BTreeMap<u16, SideEntry> = wanted.iter().map(|(&n, wanted)| (n, wanted.entry.clone())).collect();
-        for (number, change) in widget_changes(&running, &entries) {
-            let old = self.widgets.remove(&number);
-            if matches!(change, Change::Start | Change::Stop) {
+        for (number, change) in widget_changes(std::mem::take(&mut self.widgets), wanted) {
+            if change.starts_afresh() {
                 self.uplink.forget_module_instance(number);
             }
-            if let Some(kept) = self.changed(ScriptTarget::Widget(number), old, change, wanted.remove(&number), now) {
-                self.widgets.insert(number, kept);
+            if let Some(running) = self.changed(ScriptTarget::Widget(number), change, now) {
+                self.widgets.insert(number, running);
             }
         }
         true
     }
 
     /// Carries out one change, and returns what then runs in that place.
-    fn changed(&mut self, target: ScriptTarget, old: Option<Running>, change: Change, wanted: Option<Wanted>, now: Instant) -> Option<Running> {
+    fn changed(&mut self, target: ScriptTarget, change: Change<Running, Wanted>, now: Instant) -> Option<Running> {
         match change {
-            Change::Stop => {
+            Change::Keep(running) => Some(running),
+            Change::Stop(old) => {
                 self.restarts.forget(target);
+                drop(old);
                 None
             }
-            Change::Start => {
-                if old.is_some() {
-                    // Its package changed, so how the old one did says nothing about it.
-                    self.restarts.forget(target);
-                }
+            Change::Start(wanted) => self.start_side(target, wanted, now),
+            Change::Replace(old, wanted) => {
+                self.restarts.forget(target);
                 drop(old);
-                self.start_side(target, wanted.expect("a start has what it starts"), now)
+                self.start_side(target, wanted, now)
             }
-            Change::Reapply(changed) => {
-                let mut running = old.expect("only running host sides are reapplied");
-                running.entry = wanted.expect("a reapply has its new options").entry;
+            Change::Reapply(mut running, wanted, changed) => {
+                running.entry = wanted.entry;
                 let label = &running.side.label;
                 let chosen = read_values(label, running.side.first(), running.entry.options.iter());
                 if let Err(e) = running.side.apply_options(&chosen, Some(&changed)) {
@@ -448,7 +447,7 @@ impl Host {
                 print: None,
                 messages: package.bridge_script()?,
                 wake: Some(Arc::clone(&self.wake)),
-                package: Some(entry.package.to_string()),
+                package: Some(entry.package.clone()),
             };
             let Some(side) = HostSide::start(sources, &self.services)? else { return Ok(None) };
             side.apply_options(&read_values(&label, side.first(), entry.options.iter()), None)?;
@@ -568,18 +567,18 @@ mod tests {
         let now = Instant::now();
         assert!(host.sync(now));
         let sent = Sent { message: 3, kind: glassdeck_proto::Kind::KeyboardState, payload: vec![2] };
-        host.uplink.put_background_data(vec![1]);
+        host.uplink.put_selected_data(Selected::Background, vec![1]);
         host.uplink.put_script_message(ScriptTarget::Background, sent);
-        assert_eq!(host.uplink.take_unsent_background(), (Some(vec![1]), vec![3]));
-        assert_eq!(host.uplink.take_unsent_background(), (None, vec![]), "it was all sent");
+        assert_eq!(host.uplink.take_unsent(Selected::Background), (Some(vec![1]), vec![3]));
+        assert_eq!(host.uplink.take_unsent(Selected::Background), (None, vec![]), "it was all sent");
 
         host.background_selected(now);
-        assert_eq!(host.uplink.take_unsent_background(), (Some(vec![1]), vec![3]));
+        assert_eq!(host.uplink.take_unsent(Selected::Background), (Some(vec![1]), vec![3]));
 
-        host.background = host.widgets.remove(&0);
+        host.selected.insert(Selected::Background, host.widgets.remove(&0).unwrap());
         host.background_selected(now);
-        assert!(host.background.is_none(), "the theme's background has no host side");
-        assert_eq!(host.uplink.take_unsent_background(), (None, vec![]), "the old one's aren't sent again");
+        assert!(!host.selected.contains_key(&Selected::Background), "the theme's background has no host side");
+        assert_eq!(host.uplink.take_unsent(Selected::Background), (None, vec![]), "the old one's aren't sent again");
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -606,14 +605,14 @@ mod tests {
         host.theme.effect = Some(theme::Entry { package: package.id().clone(), options: Chosen::default() });
         let now = Instant::now();
         assert!(host.sync(now));
-        assert!(host.effect.is_some(), "the effect's host side runs");
+        assert!(host.selected.contains_key(&Selected::Effect), "the effect's host side runs");
         host.flush();
-        assert_eq!(host.uplink.take_unsent_effect(), (None, vec![0]), "its state goes to the effect");
-        assert_eq!(host.uplink.take_unsent_background(), (None, vec![]));
+        assert_eq!(host.uplink.take_unsent(Selected::Effect), (None, vec![0]), "its state goes to the effect");
+        assert_eq!(host.uplink.take_unsent(Selected::Background), (None, vec![]));
 
         host.theme.effect = None;
         assert!(host.sync(now));
-        assert!(host.effect.is_none(), "it stops with the effect");
+        assert!(!host.selected.contains_key(&Selected::Effect), "it stops with the effect");
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -622,15 +621,15 @@ mod tests {
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         let state = || Sent { message: 3, kind: glassdeck_proto::Kind::KeyboardState, payload: vec![2] };
         uplink.select_effect(Some("effect.local.user.a".into()));
-        uplink.put_effect_data(vec![1]);
+        uplink.put_selected_data(Selected::Effect, vec![1]);
         uplink.put_script_message(ScriptTarget::Effect, state());
         uplink.select_effect(Some("effect.local.user.a".into()));
-        assert_eq!(uplink.take_unsent_effect(), (Some(vec![1]), vec![3]), "the same effect keeps them");
+        assert_eq!(uplink.take_unsent(Selected::Effect), (Some(vec![1]), vec![3]), "the same effect keeps them");
 
-        uplink.put_effect_data(vec![1]);
+        uplink.put_selected_data(Selected::Effect, vec![1]);
         uplink.put_script_message(ScriptTarget::Effect, state());
         uplink.select_effect(Some("effect.local.user.b".into()));
-        assert_eq!(uplink.take_unsent_effect(), (None, vec![]));
+        assert_eq!(uplink.take_unsent(Selected::Effect), (None, vec![]));
     }
 
     fn with_a_copy(host: &mut Host) {
@@ -724,29 +723,31 @@ mod tests {
         fs::remove_dir_all(folder).unwrap();
     }
 
+    impl AsRef<SideEntry> for SideEntry {
+        fn as_ref(&self) -> &SideEntry {
+            self
+        }
+    }
+
     #[test]
     fn only_what_changed_restarts_or_hears_about_it() {
         let clock = entry("widget.local.user.clock", 1, serde_json::json!({ "seconds": true }));
-        let running = BTreeMap::from([
-            (0, clock.clone()),
-            (1, entry("widget.local.user.cpu", 1, serde_json::json!({}))),
-            (2, entry("widget.local.user.pomodoro", 1, serde_json::json!({}))),
+        let hours24 = entry("widget.local.user.clock", 1, serde_json::json!({ "seconds": false, "hours24": true }));
+        let (cpu, new_cpu) = (entry("widget.local.user.cpu", 1, serde_json::json!({})), entry("widget.local.user.cpu", 2, serde_json::json!({})));
+        let pomodoro = entry("widget.local.user.pomodoro", 1, serde_json::json!({}));
+        let now_playing = entry("widget.local.user.now-playing", 1, serde_json::json!({}));
+        let running = BTreeMap::from([(0, clock.clone()), (1, cpu.clone()), (2, pomodoro.clone())]);
+        let wanted = BTreeMap::from([(0, hours24.clone()), (1, new_cpu.clone()), (3, now_playing.clone())]);
+        assert_eq!(widget_changes(running.clone(), wanted), vec![
+            (0, Change::Reapply(clock.clone(), hours24, BTreeSet::from(["hours24".to_owned(), "seconds".to_owned()]))),
+            (1, Change::Replace(cpu, new_cpu)),
+            (2, Change::Stop(pomodoro)),
+            (3, Change::Start(now_playing)),
         ]);
-        let wanted = BTreeMap::from([
-            (0, entry("widget.local.user.clock", 1, serde_json::json!({ "seconds": false, "hours24": true }))),
-            (1, entry("widget.local.user.cpu", 2, serde_json::json!({}))),
-            (3, entry("widget.local.user.now-playing", 1, serde_json::json!({}))),
-        ]);
-        assert_eq!(widget_changes(&running, &wanted), vec![
-            (0, Change::Reapply(BTreeSet::from(["hours24".to_owned(), "seconds".to_owned()]))),
-            (1, Change::Start),
-            (2, Change::Stop),
-            (3, Change::Start),
-        ]);
-        assert!(widget_changes(&running, &running).is_empty());
+        assert!(widget_changes(running.clone(), running).into_iter().all(|(_, change)| matches!(change, Change::Keep(_))));
         let swapped = entry("widget.local.user.cpu", 1, serde_json::json!({ "seconds": true }));
-        assert_eq!(side_change(Some(&clock), Some(&swapped)), Some(Change::Start));
-        assert_eq!(side_change(Some(&clock), None), Some(Change::Stop));
-        assert_eq!(side_change(None, None), None);
+        assert_eq!(side_change(Some(clock.clone()), Some(swapped.clone())), Some(Change::Replace(clock.clone(), swapped)));
+        assert_eq!(side_change(Some(clock.clone()), None::<SideEntry>), Some(Change::Stop(clock)));
+        assert_eq!(side_change(None::<SideEntry>, None::<SideEntry>), None);
     }
 }

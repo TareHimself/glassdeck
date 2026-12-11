@@ -24,7 +24,7 @@ use glassdeck_luau::messages::{ScriptMessages, Sending, Sent, read_messages};
 use glassdeck_luau::{LuaResultExt, PackageResources, Print, Vm, encode, system_api};
 use glassdeck_messages::Half;
 use glassdeck_platform::audio as platform;
-use glassdeck_package::ResourceKind;
+use glassdeck_package::{QualifiedId, ResourceKind};
 use mlua::{Function, Lua, Table, Value};
 
 use api::{LiveOutbox, image_api, live_api, media_api};
@@ -102,7 +102,7 @@ pub struct Sources {
     /// Called from another thread when a `net` answer is ready for `run_answers`
     pub wake: Option<Wake>,
     /// The package's qualified id, whose `store` host.luau gets. Without one, it gets a store of its own.
-    pub package: Option<String>,
+    pub package: Option<QualifiedId>,
 }
 
 static NO_OPTIONS: Panel = Panel { items: Vec::new() };
@@ -125,7 +125,7 @@ impl HostSide {
         let run = match host {
             Some(script) => {
                 let sockets = websocket::Sockets::new(wake.clone());
-                Run::Script(HostVm::start(&script, messages.as_deref(), Net::new(wake, print.clone()), sockets, resources, message_limit, print, services, package.as_deref())?)
+                Run::Script(HostVm::start(&script, messages.as_deref(), Net::new(wake, print.clone()), sockets, resources, message_limit, print, services, package.as_ref())?)
             }
             None => Run::Forward { vm: Vm::new()?, slot: Rc::default() },
         };
@@ -237,7 +237,7 @@ impl HostVm {
         message_limit: Option<usize>,
         print: Option<Print>,
         services: &Services,
-        package: Option<&str>,
+        package: Option<&QualifiedId>,
     ) -> Result<Self> {
         let mut vm = Vm::new()?;
         if let Some(print) = print {
@@ -350,7 +350,7 @@ mod tests {
             print: None,
             messages: None,
             wake: None,
-            package: Some("widget.local.user.test".into()),
+            package: Some(QualifiedId::parse("widget.local.user.test").unwrap()),
         };
         HostSide::start(sources, services).unwrap().unwrap()
     }

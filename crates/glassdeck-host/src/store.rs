@@ -6,11 +6,12 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use glassdeck_package::QualifiedId;
 use serde_json::{Map, Value};
 
 pub const MAX_STORE_BYTES: usize = 1 << 20;
@@ -22,7 +23,7 @@ const SETTLE: Duration = Duration::from_secs(2);
 pub struct Stores {
     /// `None` keeps them in memory
     folder: Option<PathBuf>,
-    open: RefCell<BTreeMap<String, Rc<RefCell<Store>>>>,
+    open: RefCell<BTreeMap<QualifiedId, Rc<RefCell<Store>>>>,
 }
 
 pub struct Store {
@@ -42,7 +43,7 @@ impl Stores {
     }
 
     /// `package`'s store, or a store of its own for a host side with no package.
-    pub fn open(&self, package: Option<&str>) -> Result<Rc<RefCell<Store>>> {
+    pub fn open(&self, package: Option<&QualifiedId>) -> Result<Rc<RefCell<Store>>> {
         let Some(package) = package else { return Ok(Rc::new(RefCell::new(Store::empty(None)))) };
         if let Some(open) = self.open.borrow().get(package) {
             return Ok(Rc::clone(open));
@@ -52,7 +53,7 @@ impl Stores {
             None => Store::empty(None),
         };
         let store = Rc::new(RefCell::new(store));
-        self.open.borrow_mut().insert(package.to_owned(), Rc::clone(&store));
+        self.open.borrow_mut().insert(package.clone(), Rc::clone(&store));
         Ok(store)
     }
 
@@ -136,21 +137,11 @@ impl Store {
 
     fn write(&mut self) -> Result<()> {
         if let Some(file) = &self.file {
-            write_atomically(file, &serde_json::to_string_pretty(&self.values).context("encoding a store")?)?;
+            glassdeck_paths::write_atomically(file, serde_json::to_string_pretty(&self.values).context("encoding a store")?.as_bytes())?;
         }
         self.unwritten_since = None;
         Ok(())
     }
-}
-
-/// Writes beside the file first, so a crash mid-write leaves the old store whole.
-fn write_atomically(file: &Path, text: &str) -> Result<()> {
-    if let Some(folder) = file.parent() {
-        fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-    }
-    let partial = file.with_extension("json.partial");
-    fs::write(&partial, text).with_context(|| format!("writing {}", partial.display()))?;
-    fs::rename(&partial, file).with_context(|| format!("replacing {}", file.display()))
 }
 
 /// `store.get(key)` and `store.set(key, value)` over one package's store.
@@ -182,6 +173,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn id(text: &str) -> QualifiedId {
+        QualifiedId::parse(text).unwrap()
+    }
+
     fn folder(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("glassdeck-store-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
@@ -193,8 +188,8 @@ mod tests {
         let dir = folder("settle");
         let start = Instant::now();
         let stores = Stores::kept_in(dir.clone());
-        let store = stores.open(Some("widget.local.user.counter")).unwrap();
-        assert!(Rc::ptr_eq(&store, &stores.open(Some("widget.local.user.counter")).unwrap()), "copies share one store");
+        let store = stores.open(Some(&id("widget.local.user.counter"))).unwrap();
+        assert!(Rc::ptr_eq(&store, &stores.open(Some(&id("widget.local.user.counter"))).unwrap()), "copies share one store");
         store.borrow_mut().set("count", Some(json!(3)), start).unwrap();
         store.borrow_mut().set("count", Some(json!(4)), start + Duration::from_secs(1)).unwrap();
         assert_eq!(stores.next_write(), Some(start + SETTLE));
@@ -204,14 +199,14 @@ mod tests {
         assert_eq!(stores.next_write(), None);
         drop(stores);
         let again = Stores::kept_in(dir.clone());
-        assert_eq!(again.open(Some("widget.local.user.counter")).unwrap().borrow().get("count"), Some(&json!(4)));
+        assert_eq!(again.open(Some(&id("widget.local.user.counter"))).unwrap().borrow().get("count"), Some(&json!(4)));
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_store_past_1_mb_is_refused_and_nil_deletes() {
         let stores = Stores::in_memory();
-        let store = stores.open(Some("a.b")).unwrap();
+        let store = stores.open(Some(&id("widget.local.user.small"))).unwrap();
         let now = Instant::now();
         store.borrow_mut().set("small", Some(json!("x")), now).unwrap();
         let error = store.borrow_mut().set("big", Some(json!("x".repeat(MAX_STORE_BYTES))), now).unwrap_err().to_string();
@@ -225,10 +220,10 @@ mod tests {
     fn a_damaged_store_is_moved_aside_and_starts_empty() {
         let dir = folder("bad");
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("a.b.json"), "not json").unwrap();
+        fs::write(dir.join("widget.local.user.small.json"), "not json").unwrap();
         let stores = Stores::kept_in(dir.clone());
-        assert_eq!(stores.open(Some("a.b")).unwrap().borrow().get("x"), None);
-        assert_eq!(fs::read_to_string(dir.join("a.b.json.bad")).unwrap(), "not json");
+        assert_eq!(stores.open(Some(&id("widget.local.user.small"))).unwrap().borrow().get("x"), None);
+        assert_eq!(fs::read_to_string(dir.join("widget.local.user.small.json.bad")).unwrap(), "not json");
         drop(stores);
         fs::remove_dir_all(dir).unwrap();
     }

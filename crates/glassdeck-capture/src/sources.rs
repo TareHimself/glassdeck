@@ -6,12 +6,13 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 use glassdeck_package::Deck;
+use glassdeck_proto::Codec;
 use serde::{Deserialize, Serialize};
 
 use crate::background_source;
 use crate::desktop::{DesktopSource, EncoderKind};
 use crate::monitors::{self, MonitorQuery};
-use crate::pipeline::{EncoderSettings, Source, VideoCodec};
+use crate::pipeline::{EncoderSettings, Source};
 use crate::play::{FileSource, Media};
 use crate::wallpaper;
 
@@ -28,9 +29,10 @@ pub struct SourceRequest {
 pub enum Play {
     /// Mirror a monitor, live
     Monitor {
-        monitor: String,
+        monitor: MonitorQuery,
         encoder: EncoderKind,
-        codec: VideoCodec,
+        #[serde(with = "codec_name")]
+        codec: Codec,
         mbps: u32,
         fps: u32,
         keyframe_every: u32,
@@ -65,8 +67,7 @@ pub fn build(request: SourceRequest) -> Result<Source> {
     }
     Ok(match request.play {
         Play::Monitor { monitor, encoder, codec, mbps, fps, keyframe_every, vbv_frames, max_width } => {
-            let query: MonitorQuery = monitor.parse().expect("any text is a monitor query");
-            let found = monitors::find(&query)?;
+            let found = monitors::find(&monitor)?;
             println!("Streaming {}", found.info);
             if max_width.is_some() && encoder != EncoderKind::Gpu {
                 bail!("scaling a monitor down needs the GPU encoder");
@@ -75,7 +76,7 @@ pub fn build(request: SourceRequest) -> Result<Source> {
             let settings = EncoderSettings {
                 width,
                 height,
-                codec: codec.into(),
+                codec,
                 fps,
                 bitrate: mbps * 1_000_000,
                 keyframe_every,
@@ -87,6 +88,26 @@ pub fn build(request: SourceRequest) -> Result<Source> {
         Play::Background { path, looping } => background_source::open(Deck::open(&path)?, looping)?,
         Play::Wallpaper { item, rebuild, mbps } => wallpaper::source(&item, rebuild, mbps)?,
     })
+}
+
+/// A codec as a `SourceRequest` names it.
+mod codec_name {
+    use glassdeck_proto::Codec;
+    use serde::de::Error;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    const NAMES: [(Codec, &str); 2] = [(Codec::Hevc, "hevc"), (Codec::H264, "h264")];
+
+    pub fn serialize<S: Serializer>(codec: &Codec, serializer: S) -> Result<S::Ok, S::Error> {
+        let (_, name) = NAMES.iter().find(|(known, _)| known == codec).expect("every codec has a name");
+        serializer.serialize_str(name)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Codec, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        let found = NAMES.iter().find(|(_, known)| *known == name);
+        found.map(|(codec, _)| *codec).ok_or_else(|| D::Error::unknown_variant(&name, &["hevc", "h264"]))
+    }
 }
 
 /// The size a `width` x `height` picture encodes at within `max_width`: same shape, even sides.
@@ -114,5 +135,18 @@ mod tests {
         let json = r#"{ "play": { "kind": "file", "path": "C:/v.mp4", "looping": true }, "seconds": null }"#;
         let request: SourceRequest = serde_json::from_str(json).unwrap();
         assert_eq!(request.play, Play::File { path: "C:/v.mp4".into(), looping: true });
+    }
+
+    #[test]
+    fn a_monitor_request_names_its_monitor_and_codec_as_text() {
+        let json = r#"{"play":{"kind":"monitor","monitor":"2","encoder":"gpu","codec":"hevc","mbps":15,"fps":60,"keyframe_every":120,"vbv_frames":null,"max_width":null},"seconds":null}"#;
+        let request: SourceRequest = serde_json::from_str(json).unwrap();
+        let Play::Monitor { monitor, codec, .. } = &request.play else { panic!("{:?}", request.play) };
+        assert_eq!((monitor, *codec), (&MonitorQuery::Index(2), Codec::Hevc));
+        assert_eq!(serde_json::to_string(&request).unwrap(), json);
+        let named = json.replace(r#""monitor":"2""#, r#""monitor":"DELL U2720Q""#).replace("hevc", "h264");
+        let request: SourceRequest = serde_json::from_str(&named).unwrap();
+        assert!(matches!(request.play, Play::Monitor { monitor: MonitorQuery::Name(_), codec: Codec::H264, .. }));
+        assert!(serde_json::from_str::<SourceRequest>(&json.replace("hevc", "av1")).is_err());
     }
 }

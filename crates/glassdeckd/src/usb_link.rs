@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use glassdeck_proto::connection::Connection;
 use glassdeck_proto::usb::{
-    INTERFACE_CLASS, INTERFACE_PROTOCOL, INTERFACE_SUBCLASS, NEW_SESSION, ReceivePipe, SendPipe, TRANSFER, UsbConnection,
+    INTERFACE_CLASS, INTERFACE_PROTOCOL, INTERFACE_SUBCLASS, KEYBOARD, NEW_SESSION, ReceivePipe, SendPipe, TRANSFER, UsbConnection,
 };
 use nusb::descriptors::TransferType;
 use nusb::hotplug::HotplugEvent;
@@ -21,9 +21,6 @@ use tokio_stream::StreamExt;
 
 use crate::system::time_of_day;
 
-/// The keyboard's USB device: the stock bridge's VID and PID, with our function beside garfield's.
-const KEYBOARD_VID: u16 = 0x3761;
-const KEYBOARD_PID: u16 = 0x0104;
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a closing session's sends get to finish. A cancelled one can leave the keyboard with part
 /// of a transfer.
@@ -64,7 +61,7 @@ fn tell(plugged_in: &SyncSender<()>) -> bool {
 }
 
 fn is_keyboard(device: &DeviceInfo) -> bool {
-    device.vendor_id() == KEYBOARD_VID && device.product_id() == KEYBOARD_PID
+    device.vendor_id() == KEYBOARD.vendor && device.product_id() == KEYBOARD.product
 }
 
 /// Starts a session with the keyboard, which ends any it already has.
@@ -114,7 +111,7 @@ fn open() -> Result<Function> {
         .wait()
         .context("listing USB devices")?
         .find(is_keyboard)
-        .with_context(|| format!("the keyboard isn't on USB (looked for {KEYBOARD_VID:04x}:{KEYBOARD_PID:04x})"))?;
+        .with_context(|| format!("the keyboard isn't on USB (looked for {KEYBOARD})"))?;
     let number = device
         .interfaces()
         .find(|i| (i.class(), i.subclass(), i.protocol()) == (INTERFACE_CLASS, INTERFACE_SUBCLASS, INTERFACE_PROTOCOL))

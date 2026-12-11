@@ -4,7 +4,7 @@
 
 mod feed;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -124,37 +124,127 @@ pub struct Uplink {
     on_blocked: Box<dyn Fn(Vec<BlockedPackage>) + Send + Sync>,
 }
 
+/// Each key's latest value, kept after it's sent so a reconnect brings the keyboard up to date. A new
+/// value replaces one that hasn't been sent yet.
+struct LatestWins<K> {
+    kept: BTreeMap<K, Kept>,
+}
+
+struct Kept {
+    value: Vec<u8>,
+    unsent: bool,
+}
+
+impl<K> Default for LatestWins<K> {
+    fn default() -> Self {
+        Self { kept: BTreeMap::new() }
+    }
+}
+
+impl<K: Ord + Clone> LatestWins<K> {
+    fn put(&mut self, key: K, value: Vec<u8>) {
+        self.kept.insert(key, Kept { value, unsent: true });
+    }
+
+    /// The first unsent value by key, which then counts as sent.
+    fn take_next(&mut self) -> Option<(K, Vec<u8>)> {
+        let (key, kept) = self.kept.iter_mut().find(|(_, kept)| kept.unsent)?;
+        kept.unsent = false;
+        Some((key.clone(), kept.value.clone()))
+    }
+
+    fn resend_all(&mut self) {
+        self.resend_where(|_| true);
+    }
+
+    fn resend_where(&mut self, resend: impl Fn(&K) -> bool) {
+        for (key, kept) in &mut self.kept {
+            kept.unsent |= resend(key);
+        }
+    }
+
+    fn forget_where(&mut self, forget: impl Fn(&K) -> bool) {
+        self.kept.retain(|key, _| !forget(key));
+    }
+
+    /// Takes every unsent value whose key passes `which`, in key order.
+    #[cfg(test)]
+    fn take_unsent_where(&mut self, which: impl Fn(&K) -> bool) -> Vec<(K, Vec<u8>)> {
+        self.kept.iter_mut().filter(|(key, kept)| kept.unsent && which(key)).map(|(key, kept)| {
+            kept.unsent = false;
+            (key.clone(), kept.value.clone())
+        }).collect()
+    }
+}
+
+/// The two scripts a theme picks one each of, whose host halves' data goes to the keyboard in messages of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Selected {
+    Background,
+    Effect,
+}
+
+impl Selected {
+    pub fn target(self) -> ScriptTarget {
+        match self {
+            Selected::Background => ScriptTarget::Background,
+            Selected::Effect => ScriptTarget::Effect,
+        }
+    }
+}
+
+/// What the keyboard is told about the key effect.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum EffectChoice {
+    /// No theme has chosen one yet, so the keyboard keeps its own.
+    #[default]
+    Unchosen,
+    NoEffect,
+    Effect(String),
+}
+
+impl EffectChoice {
+    fn of(name: Option<String>) -> Self {
+        match name {
+            Some(name) => Self::Effect(name),
+            None => Self::NoEffect,
+        }
+    }
+
+    fn message(&self) -> Option<Message> {
+        match self {
+            Self::Unchosen => None,
+            Self::NoEffect => Some(Message::SelectEffect { name: None }),
+            Self::Effect(name) => Some(Message::SelectEffect { name: Some(name.clone()) }),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Queues {
     link: KeyboardLink,
     control: VecDeque<Message>,
     stream: VecDeque<Message>,
-    /// Each widget's latest value, kept after sending so a reconnect brings the keyboard up to date.
-    latest: BTreeMap<u16, Vec<u8>>,
-    unsent: BTreeSet<u16>,
-    /// Each widget's latest live resources by name, kept like `latest` for a reconnect. Empty means removed.
-    resources: BTreeMap<(u16, String), Vec<u8>>,
-    unsent_resources: BTreeSet<(u16, String)>,
-    /// The blocked packages, kept like `selected` for a reconnect
+    /// Each widget's latest data from its host half
+    module_data: LatestWins<u16>,
+    /// Each widget's latest live resources by name. Empty means removed.
+    resources: LatestWins<(u16, String)>,
+    /// The blocked packages, kept like `background` for a reconnect
     blocked: Vec<BlockedPackage>,
-    selected: Option<String>,
-    /// The widget layout, kept like `selected` for a reconnect
+    /// The background's name, once a theme has chosen one, kept for a reconnect
+    background: Option<String>,
+    /// The widget layout, kept like `background` for a reconnect
     widgets: Option<Vec<WidgetSlot>>,
-    /// The PC's regional settings, once glassdeckd has read them, kept like `selected` for a reconnect
+    /// The PC's regional settings, once glassdeckd has read them, kept like `background` for a reconnect
     locale: Option<Message>,
-    /// None until a theme chooses; then its key effect, or None for no effect. Kept like `selected`.
-    effect: Option<Option<String>>,
+    /// Kept like `background` for a reconnect
+    effect: EffectChoice,
     /// What the keyboard holds, by file name, as it said on connecting and as uploads and removals since changed it
     inventory: Option<BTreeMap<String, u64>>,
-    /// The selected canvas's latest data from its host half, kept like `latest` for a reconnect.
-    background_data: Option<Vec<u8>>,
-    background_data_unsent: bool,
-    /// The selected key effect's latest options from its host half, kept like `background_data`.
-    effect_data: Option<Vec<u8>>,
-    effect_data_unsent: bool,
-    /// Each script's latest value of each `KeyboardState`, kept like `latest` for a reconnect.
-    script_states: BTreeMap<(ScriptTarget, u16), Vec<u8>>,
-    unsent_script_states: BTreeSet<(ScriptTarget, u16)>,
+    /// The selected background's and key effect's latest data from their host halves
+    selected_data: LatestWins<Selected>,
+    /// Each script's latest value of each `KeyboardState`
+    script_states: LatestWins<(ScriptTarget, u16)>,
     /// `KeyboardEvent`s in the order sent; dropped while the Link is down, since an event is only news once.
     script_events: VecDeque<(ScriptTarget, u16, Vec<u8>)>,
     uploads: VecDeque<Upload>,
@@ -168,21 +258,13 @@ impl Queues {
     }
 
     fn forget_script(&mut self, to: ScriptTarget) {
-        self.script_states.retain(|(owner, _), _| *owner != to);
-        self.unsent_script_states.retain(|(owner, _)| *owner != to);
+        self.script_states.forget_where(|(owner, _)| *owner == to);
         self.script_events.retain(|(owner, _, _)| *owner != to);
     }
 
-    fn forget_background(&mut self) {
-        self.background_data = None;
-        self.background_data_unsent = false;
-        self.forget_script(ScriptTarget::Background);
-    }
-
-    fn forget_effect(&mut self) {
-        self.effect_data = None;
-        self.effect_data_unsent = false;
-        self.forget_script(ScriptTarget::Effect);
+    fn forget_selected(&mut self, selected: Selected) {
+        self.selected_data.forget_where(|data| *data == selected);
+        self.forget_script(selected.target());
     }
 
     /// Control first, then the stream, then widget data, then file pieces, so each only uses the gaps
@@ -194,31 +276,19 @@ impl Queues {
         if let Some(message) = self.stream.pop_front() {
             return Some(Outgoing::Stream(message));
         }
-        if std::mem::take(&mut self.background_data_unsent)
-            && let Some(payload) = self.background_data.clone()
-        {
-            return Some(Outgoing::BackgroundData(payload));
+        if let Some((selected, payload)) = self.selected_data.take_next() {
+            return Some(Outgoing::SelectedData(selected, payload));
         }
-        if std::mem::take(&mut self.effect_data_unsent)
-            && let Some(payload) = self.effect_data.clone()
-        {
-            return Some(Outgoing::EffectData(payload));
-        }
-        if let Some(instance) = self.unsent.pop_first() {
-            let payload = self.latest[&instance].clone();
+        if let Some((instance, payload)) = self.module_data.take_next() {
             return Some(Outgoing::ModuleData { instance, payload });
         }
-        if let Some(key) = self.unsent_resources.pop_first() {
-            let data = self.resources[&key].clone();
-            let (instance, name) = key;
+        if let Some(((instance, name), data)) = self.resources.take_next() {
             return Some(Outgoing::ModuleResource { instance, name, data });
         }
         if let Some((to, message, payload)) = self.script_events.pop_front() {
             return Some(Outgoing::ScriptMessage { to, sent: Sent { message, kind: Kind::KeyboardEvent, payload } });
         }
-        if let Some(key) = self.unsent_script_states.pop_first() {
-            let payload = self.script_states[&key].clone();
-            let (to, message) = key;
+        if let Some(((to, message), payload)) = self.script_states.take_next() {
             return Some(Outgoing::ScriptMessage { to, sent: Sent { message, kind: Kind::KeyboardState, payload } });
         }
         self.uploads.pop_front().map(Outgoing::Put)
@@ -238,8 +308,7 @@ enum Outgoing {
     Stream(Message),
     ModuleData { instance: u16, payload: Vec<u8> },
     ModuleResource { instance: u16, name: String, data: Vec<u8> },
-    BackgroundData(Vec<u8>),
-    EffectData(Vec<u8>),
+    SelectedData(Selected, Vec<u8>),
     ScriptMessage { to: ScriptTarget, sent: Sent },
     Put(Upload),
 }
@@ -359,26 +428,28 @@ impl Uplink {
         if queues.connected() {
             queues.control.push_back(Message::SelectBackground { name: name.clone() });
         }
-        if queues.selected.as_ref() != Some(&name) {
-            queues.forget_background();
+        if queues.background.as_ref() != Some(&name) {
+            queues.forget_selected(Selected::Background);
         }
-        queues.selected = Some(name);
+        queues.background = Some(name);
+        self.changed.notify_all();
+    }
+
+    /// The key effect the keyboard shows, or none; sent now if connected, and again on every reconnect.
+    pub fn select_effect(&self, name: Option<String>) {
+        let choice = EffectChoice::of(name);
+        let mut queues = self.lock();
+        if queues.connected() {
+            queues.control.extend(choice.message());
+        }
+        if queues.effect != choice {
+            queues.forget_selected(Selected::Effect);
+        }
+        queues.effect = choice;
         self.changed.notify_all();
     }
 
     /// The widgets the keyboard runs, in order; sent now if connected, and again on every reconnect.
-    pub fn select_effect(&self, name: Option<String>) {
-        let mut queues = self.lock();
-        if queues.connected() {
-            queues.control.push_back(Message::SelectEffect { name: name.clone() });
-        }
-        if queues.effect.as_ref() != Some(&name) {
-            queues.forget_effect();
-        }
-        queues.effect = Some(name);
-        self.changed.notify_all();
-    }
-
     pub fn set_widgets(&self, widgets: Vec<WidgetSlot>) {
         let mut queues = self.lock();
         if queues.connected() {
@@ -390,40 +461,26 @@ impl Uplink {
 
     /// Latest value wins: a widget's new data replaces anything of its not yet sent.
     pub fn put_module_data(&self, instance: u16, payload: Vec<u8>) {
-        let mut queues = self.lock();
-        queues.latest.insert(instance, payload);
-        queues.unsent.insert(instance);
+        self.lock().module_data.put(instance, payload);
         self.changed.notify_all();
     }
 
     /// Latest wins per widget and name: a resource replaces anything of the same name not yet sent.
     /// Empty `data` removes it on the keyboard.
     pub fn put_module_resource(&self, instance: u16, name: String, data: Vec<u8>) {
-        let mut queues = self.lock();
-        queues.resources.insert((instance, name.clone()), data);
-        queues.unsent_resources.insert((instance, name));
+        self.lock().resources.put((instance, name), data);
         self.changed.notify_all();
     }
 
-    /// Latest wins: what the selected canvas's host half sent, after the choice itself.
-    pub fn put_background_data(&self, payload: Vec<u8>) {
-        let mut queues = self.lock();
-        queues.background_data = Some(payload);
-        queues.background_data_unsent = true;
+    /// Latest wins: what the selected background's or key effect's host half sent, after the choice itself.
+    pub fn put_selected_data(&self, selected: Selected, payload: Vec<u8>) {
+        self.lock().selected_data.put(selected, payload);
         self.changed.notify_all();
     }
 
-    /// Latest wins: the selected key effect's options from its host half, after the choice itself.
-    pub fn put_effect_data(&self, payload: Vec<u8>) {
-        let mut queues = self.lock();
-        queues.effect_data = Some(payload);
-        queues.effect_data_unsent = true;
-        self.changed.notify_all();
-    }
-
-    /// For a key effect whose host side stopped or restarted.
-    pub fn forget_effect(&self) {
-        self.lock().forget_effect();
+    /// For a background or key effect whose host side stopped or restarted.
+    pub fn forget_selected(&self, selected: Selected) {
+        self.lock().forget_selected(selected);
     }
 
     /// A host script's message for its keyboard half: a state replaces its unsent value and comes back
@@ -431,10 +488,7 @@ impl Uplink {
     pub fn put_script_message(&self, to: ScriptTarget, sent: Sent) {
         let mut queues = self.lock();
         match sent.kind {
-            Kind::KeyboardState => {
-                queues.script_states.insert((to, sent.message), sent.payload);
-                queues.unsent_script_states.insert((to, sent.message));
-            }
+            Kind::KeyboardState => queues.script_states.put((to, sent.message), sent.payload),
             Kind::KeyboardEvent if queues.connected() => queues.script_events.push_back((to, sent.message, sent.payload)),
             Kind::KeyboardEvent => {}
             Kind::HostEvent => unreachable!("a host script only sends to its keyboard half"),
@@ -445,44 +499,25 @@ impl Uplink {
     /// For a widget that stopped or restarted, so what its old host side sent isn't sent again.
     pub fn forget_module_instance(&self, instance: u16) {
         let mut queues = self.lock();
-        queues.latest.remove(&instance);
-        queues.unsent.remove(&instance);
-        queues.resources.retain(|(owner, _), _| *owner != instance);
-        queues.unsent_resources.retain(|(owner, _)| *owner != instance);
+        queues.module_data.forget_where(|owner| *owner == instance);
+        queues.resources.forget_where(|(owner, _)| *owner == instance);
         queues.forget_script(ScriptTarget::Widget(instance));
-    }
-
-    /// For a background whose host side stopped or restarted.
-    pub fn forget_background(&self) {
-        self.lock().forget_background();
     }
 
     /// The keyboard forgets its background's data and states each time one is selected, even the same one.
     pub fn resend_background(&self) {
         let mut queues = self.lock();
-        queues.background_data_unsent = queues.background_data.is_some();
-        let states: Vec<_> = queues.script_states.keys().filter(|(to, _)| *to == ScriptTarget::Background).copied().collect();
-        queues.unsent_script_states.extend(states);
+        queues.selected_data.resend_where(|selected| *selected == Selected::Background);
+        queues.script_states.resend_where(|(to, _)| *to == ScriptTarget::Background);
         self.changed.notify_all();
     }
 
-    /// Takes the key effect's unsent options, and the numbers of its unsent states.
+    /// Takes the background's or key effect's unsent data, and the numbers of its unsent states.
     #[cfg(test)]
-    pub fn take_unsent_effect(&self) -> (Option<Vec<u8>>, Vec<u16>) {
+    pub fn take_unsent(&self, selected: Selected) -> (Option<Vec<u8>>, Vec<u16>) {
         let mut queues = self.lock();
-        let data = std::mem::take(&mut queues.effect_data_unsent).then(|| queues.effect_data.clone()).flatten();
-        let states = queues.unsent_script_states.iter().filter(|(to, _)| *to == ScriptTarget::Effect).map(|(_, message)| *message).collect();
-        queues.unsent_script_states.retain(|(to, _)| *to != ScriptTarget::Effect);
-        (data, states)
-    }
-
-    /// Takes the background's unsent data, and the numbers of its unsent states.
-    #[cfg(test)]
-    pub fn take_unsent_background(&self) -> (Option<Vec<u8>>, Vec<u16>) {
-        let mut queues = self.lock();
-        let data = std::mem::take(&mut queues.background_data_unsent).then(|| queues.background_data.clone()).flatten();
-        let states = queues.unsent_script_states.iter().filter(|(to, _)| *to == ScriptTarget::Background).map(|(_, message)| *message).collect();
-        queues.unsent_script_states.retain(|(to, _)| *to != ScriptTarget::Background);
+        let data = queues.selected_data.take_unsent_where(|data| *data == selected).pop().map(|(_, data)| data);
+        let states = queues.script_states.take_unsent_where(|(to, _)| *to == selected.target()).into_iter().map(|((_, message), _)| message).collect();
         (data, states)
     }
 
@@ -664,11 +699,10 @@ impl Uplink {
         match effect {
             LinkEffect::Resend => {
                 queues.link = KeyboardLink::Connected;
-                queues.unsent = queues.latest.keys().copied().collect();
-                queues.unsent_resources = queues.resources.keys().cloned().collect();
-                queues.unsent_script_states = queues.script_states.keys().copied().collect();
-                queues.background_data_unsent = queues.background_data.is_some();
-                queues.effect_data_unsent = queues.effect_data.is_some();
+                queues.module_data.resend_all();
+                queues.resources.resend_all();
+                queues.script_states.resend_all();
+                queues.selected_data.resend_all();
                 queues.control.push_back(host_time_now());
                 let locale = queues.locale.clone();
                 queues.control.extend(locale);
@@ -676,15 +710,14 @@ impl Uplink {
                     let packages = queues.blocked.clone();
                     queues.control.push_back(Message::Blocked { packages });
                 }
-                if let Some(name) = queues.selected.clone() {
+                if let Some(name) = queues.background.clone() {
                     queues.control.push_back(Message::SelectBackground { name });
                 }
                 if let Some(widgets) = queues.widgets.clone() {
                     queues.control.push_back(Message::SetWidgets { widgets });
                 }
-                if let Some(name) = queues.effect.clone() {
-                    queues.control.push_back(Message::SelectEffect { name });
-                }
+                let effect = queues.effect.message();
+                queues.control.extend(effect);
             }
             LinkEffect::DropQueued => {
                 queues.link = KeyboardLink::Unreachable;
@@ -707,8 +740,6 @@ impl Uplink {
     }
 }
 
-/// The host's wall clock and offset from UTC, for a keyboard with no clock of its own.
-/// A Link version as the local API reports it.
 /// The keyboard's Link can't be used: the keyboard needs updating, unless its release is newer than ours.
 pub fn incompatible(keyboard: Option<glassdeck_proto::LinkVersion>) -> KeyboardLink {
     let behind = match keyboard {
@@ -727,6 +758,7 @@ fn locale_message(locale: &Locale) -> Message {
     }
 }
 
+/// The host's wall clock and offset from UTC, for a keyboard with no clock of its own.
 pub fn host_time_now() -> Message {
     let now = chrono::Local::now();
     Message::HostTime { unix_ms: u64::try_from(now.timestamp_millis()).unwrap_or(0), utc_offset_s: now.offset().local_minus_utc() }
@@ -870,8 +902,8 @@ fn send(link: &Link, uplink: &Uplink, outgoing: Outgoing) -> Result<()> {
     let message = match outgoing {
         Outgoing::Control(message) => message,
         Outgoing::ModuleData { instance, payload } => Message::ModuleData { instance, payload },
-        Outgoing::BackgroundData(payload) => Message::BackgroundData { payload },
-        Outgoing::EffectData(payload) => Message::EffectData { payload },
+        Outgoing::SelectedData(Selected::Background, payload) => Message::BackgroundData { payload },
+        Outgoing::SelectedData(Selected::Effect, payload) => Message::EffectData { payload },
         Outgoing::ScriptMessage { to, sent: Sent { message, kind, payload } } => Message::ScriptMessage { to, kind, message, payload },
         Outgoing::ModuleResource { instance, name, data } => Message::ModuleResource { instance, name, data },
         Outgoing::Stream(Message::StreamStart(info @ StreamInfo { mode: Mode::Live { .. }, .. })) => {
@@ -1220,6 +1252,21 @@ mod tests {
         session.send_next(&uplink).unwrap();
         assert!(session.send_next(&uplink).is_err(), "it's checked once the stream ends");
         assert_eq!(probes(&heard), 1);
+    }
+
+    #[test]
+    fn each_keys_newest_value_goes_once_until_its_sent_again() {
+        let mut values = LatestWins::default();
+        values.put(2, vec![1]);
+        values.put(1, vec![1]);
+        values.put(2, vec![2]);
+        assert_eq!(values.take_next(), Some((1, vec![1])));
+        assert_eq!(values.take_next(), Some((2, vec![2])));
+        assert_eq!(values.take_next(), None);
+        values.resend_all();
+        values.forget_where(|key| *key == 1);
+        assert_eq!(values.take_next(), Some((2, vec![2])));
+        assert_eq!(values.take_next(), None);
     }
 
     #[test]

@@ -342,7 +342,7 @@ pub(crate) fn show(
         print: Some(cx.printer(LogSource::Host)),
         messages: package.bridge_script()?,
         wake: cx.wake.clone(),
-        package: Some(id.to_string()),
+        package: Some(id.clone()),
     };
     // A preview has no keyboard to lose: keyboard.connected() stays true and script.on_keyboard never fires.
     let host = match HostSide::start(sources, &cx.services) {

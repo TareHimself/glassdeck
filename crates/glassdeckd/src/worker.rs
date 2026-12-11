@@ -1,7 +1,7 @@
 //! A source worker: glassdeckd starts itself as `glassdeckd source` for each source, because CEF can
 //! start only once per process. The worker reads its request on stdin and streams to glassdeckd over
-//! a localhost socket; glassdeckd writes control bytes back (`STOP` or `KEYFRAME`), and the socket
-//! closing also asks it to stop.
+//! a localhost socket; glassdeckd writes a [`WorkerControl`] byte back for each request, and the
+//! socket closing also asks it to stop.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -16,8 +16,25 @@ use glassdeck_capture::pipeline::{self, StreamOut, request_keyframe, request_sto
 use glassdeck_capture::sources::{self, SourceRequest};
 use glassdeck_proto::Message;
 
-const STOP: u8 = 0;
-const KEYFRAME: u8 = 1;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum WorkerControl {
+    Stop = 0,
+    Keyframe = 1,
+}
+
+impl TryFrom<u8> for WorkerControl {
+    type Error = anyhow::Error;
+
+    fn try_from(byte: u8) -> Result<Self> {
+        match byte {
+            0 => Ok(Self::Stop),
+            1 => Ok(Self::Keyframe),
+            other => bail!("glassdeckd sent an unknown control byte {other}"),
+        }
+    }
+}
+
 /// How long a worker gets to end its stream cleanly before it's killed.
 const STOP_GRACE: Duration = Duration::from_secs(10);
 /// How long a new worker gets to connect back (CEF takes a few seconds to start).
@@ -30,14 +47,12 @@ pub fn run(uplink: SocketAddr, token: &str) -> Result<()> {
     let mut socket = TcpStream::connect(uplink).with_context(|| format!("connecting to glassdeckd at {uplink}"))?;
     socket.set_nodelay(true)?;
     socket.write_all(handshake(token).as_bytes())?;
-    let mut control = socket.try_clone()?;
+    let control = socket.try_clone()?;
+    let control_failed = Arc::new(Mutex::new(None));
+    let failed = Arc::clone(&control_failed);
     thread::Builder::new().name("control".into()).spawn(move || {
-        let mut byte = [0u8; 1];
-        while let Ok(1) = control.read(&mut byte) {
-            match byte[0] {
-                KEYFRAME => request_keyframe(),
-                _ => break,
-            }
+        if let Err(e) = follow_control(control) {
+            *failed.lock().expect("control poisoned") = Some(e);
         }
         request_stop();
     })?;
@@ -45,7 +60,22 @@ pub fn run(uplink: SocketAddr, token: &str) -> Result<()> {
     let result = sources::build(request).and_then(|source| pipeline::run(source, Box::new(SocketOut(socket))));
     // A clean close, so glassdeckd reads the end of the stream rather than a reset.
     let _ = ending.shutdown(Shutdown::Write);
-    result
+    match control_failed.lock().expect("control poisoned").take() {
+        Some(e) => Err(e),
+        None => result,
+    }
+}
+
+/// Follows glassdeckd's requests until it asks to stop or closes the socket.
+fn follow_control(mut control: TcpStream) -> Result<()> {
+    let mut byte = [0u8; 1];
+    while let Ok(1) = control.read(&mut byte) {
+        match WorkerControl::try_from(byte[0])? {
+            WorkerControl::Keyframe => request_keyframe(),
+            WorkerControl::Stop => break,
+        }
+    }
+    Ok(())
 }
 
 /// What a worker sends first, so only the worker glassdeckd started can feed the Link.
@@ -121,18 +151,20 @@ impl WorkerProcess {
     }
 
     pub fn ask_keyframe(&self) {
-        if let Some(socket) = self.socket.lock().expect("worker poisoned").as_mut() {
-            let _ = socket.write_all(&[KEYFRAME]);
+        if let Some(socket) = self.socket.lock().expect("worker poisoned").as_mut()
+            && let Err(e) = socket.write_all(&[WorkerControl::Keyframe as u8])
+        {
+            eprintln!("{}: asking for a keyframe failed: {e}", self.label);
         }
     }
 
-    /// Asks the worker to end its stream; a worker that hasn't connected yet is killed.
+    /// Asks the worker to end its stream; a worker that hasn't connected yet, or can't be asked, is killed.
     pub fn ask_stop(&self) {
-        match self.socket.lock().expect("worker poisoned").as_mut() {
-            Some(socket) => {
-                let _ = socket.write_all(&[STOP]);
-            }
-            None => self.kill(),
+        let mut socket = self.socket.lock().expect("worker poisoned");
+        let Some(socket) = socket.as_mut() else { return self.kill() };
+        if let Err(e) = socket.write_all(&[WorkerControl::Stop as u8]) {
+            eprintln!("{}: asking it to stop failed ({e}); killing it", self.label);
+            self.kill();
         }
     }
 
@@ -187,4 +219,17 @@ fn forward_stderr(label: String, stderr: impl Read + Send + 'static) -> Arc<Mute
         }
     });
     last_error
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_known_control_bytes_are_read() {
+        for control in [WorkerControl::Stop, WorkerControl::Keyframe] {
+            assert_eq!(WorkerControl::try_from(control as u8).unwrap(), control);
+        }
+        assert!(WorkerControl::try_from(2).is_err());
+    }
 }

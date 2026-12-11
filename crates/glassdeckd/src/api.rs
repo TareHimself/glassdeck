@@ -23,6 +23,7 @@ use glassdeck_api::{
 use glassdeck_capture::monitors;
 use glassdeck_proto::{FileTarget, LARGE_FILE_BYTES};
 use glassdeck_package::keyboard_build::Versions;
+use glassdeck_package::{Board, QualifiedId};
 use tokio::sync::broadcast;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
@@ -67,7 +68,7 @@ pub struct Api {
     pub theme_problem: Mutex<Option<String>>,
     /// The copies last applied, which the status can't wait for either. `active` can have newer ones, if
     /// a push fails after it's taken them in.
-    pub applied: Mutex<BTreeMap<String, AppliedCopy>>,
+    pub applied: Mutex<BTreeMap<QualifiedId, AppliedCopy>>,
     pub module_host: Sender<HostCommand>,
     pub blocked: Arc<BlockedPackages>,
     pub events: broadcast::Sender<Event>,
@@ -149,14 +150,14 @@ impl Api {
         self.publish(Event::Applied { packages: self.applied_packages(&applied) });
     }
 
-    fn applied_packages(&self, applied: &BTreeMap<String, AppliedCopy>) -> Vec<AppliedPackage> {
+    fn applied_packages(&self, applied: &BTreeMap<QualifiedId, AppliedCopy>) -> Vec<AppliedPackage> {
         let inventory = self.uplink.inventory();
         applied
             .iter()
             .map(|(id, copy)| AppliedPackage {
-                package: id.clone(),
+                package: id.to_string(),
                 content_hash: copy.content_hash.clone(),
-                on_keyboard: inventory.as_ref().map(|held| held.get(&board_name(id)) == Some(&copy.board_digest)),
+                on_keyboard: inventory.as_ref().map(|held| held.get(&Board::file_name(id)) == Some(&copy.board_digest)),
             })
             .collect()
     }
@@ -221,7 +222,8 @@ impl Api {
         let mut guard = self.theme.lock().expect("theme poisoned");
         let mut held = self.active.lock().expect("active packages poisoned");
         for (id, pushed) in &packages {
-            held.take_in(id, pushed)?;
+            let id = QualifiedId::parse(id).map_err(|e| crate::error::bad_request(format!("{e:#}")))?;
+            held.take_in(&id, pushed)?;
         }
         let active = ActiveTheme::check(&theme, &theme::installed(held.folder())?)?;
         let stream_before = guard.active().and_then(|before| before.stream.clone());
@@ -262,12 +264,11 @@ impl Api {
     /// Uploads what the keyboard lacks for `active`, switches it over, then removes what it no longer
     /// needs. Without a connection, the choice waits for the next connect, which runs this again.
     fn sync_keyboard(&self, active: &ActiveTheme, held: &ActivePackages) -> Result<()> {
-        let needed: Vec<String> = active.package_ids().into_iter().collect();
+        let needed = active.package_ids();
         if let Some(inventory) = self.uplink.inventory() {
             for id in &needed {
-                let id = glassdeck_package::QualifiedId::parse(id)?;
-                let (board, digest) = held.board(&id).with_context(|| format!("glassdeckd holds no copy of {id}"))?;
-                let name = glassdeck_package::Board::file_name(&id);
+                let (board, digest) = held.board(id).with_context(|| format!("glassdeckd holds no copy of {id}"))?;
+                let name = Board::file_name(id);
                 if inventory.get(&name) != Some(&digest) {
                     self.upload(&name, &board)?;
                     self.uplink.record_installed(name, digest);
@@ -278,7 +279,7 @@ impl Api {
         self.uplink.set_widgets(active.slots());
         self.uplink.select_effect(active.effect_name());
         if let Some(inventory) = self.uplink.inventory() {
-            let wanted: std::collections::BTreeSet<String> = needed.iter().map(|id| board_name(id)).collect();
+            let wanted: std::collections::BTreeSet<String> = needed.iter().map(Board::file_name).collect();
             let unused: Vec<String> = inventory.into_keys().filter(|name| !wanted.contains(name)).collect();
             if !unused.is_empty() {
                 println!("Keyboard: removing {}", unused.join(", "));
@@ -309,7 +310,6 @@ impl Api {
         Ok(UploadPause { api: self })
     }
 
-    /// `None` when no monitor has that stream's name now.
     /// What the stream's monitor shows now, as a JPEG at most `SNAPSHOT_WIDTH` wide: the app's preview of a
     /// stream before it's applied, when nothing is encoding it yet.
     fn stream_snapshot(&self, name: &str) -> Result<Vec<u8>> {
@@ -435,11 +435,6 @@ impl Api {
     }
 }
 
-/// What the keyboard calls a package's board.
-fn board_name(id: &str) -> String {
-    format!("{id}.{}", glassdeck_package::Board::EXTENSION)
-}
-
 /// What a new theme did to the stream, for `PUT /theme` to wait for.
 enum StreamChange {
     None,
@@ -473,8 +468,13 @@ async fn authorize(State(api): State<Arc<Api>>, request: Request, next: Next) ->
 
 /// Runs glassdeckd's blocking work for one request off the async threads.
 async fn blocking<T: Send + 'static>(api: Arc<Api>, work: impl FnOnce(&Api) -> Result<T> + Send + 'static) -> Reply<T> {
-    match tokio::task::spawn_blocking(move || work(&api)).await {
-        Ok(result) => Ok(Json(result?)),
+    Ok(Json(off_async(move || work(&api)).await?))
+}
+
+/// Runs `work` on tokio's blocking pool. A panic in it fails the request like any other error.
+async fn off_async<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T, Failure> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => Ok(result?),
         Err(e) => Err(anyhow!("the request's handler panicked: {e}").into()),
     }
 }
@@ -495,12 +495,8 @@ async fn list_streams(State(api): State<Arc<Api>>) -> Reply<Streams> {
 /// WHEP: the page's SDP offer in, the answer out, and the session's URL to DELETE when it's done.
 async fn whep_offer(State(api): State<Arc<Api>>, axum::extract::Path(name): axum::extract::Path<String>, offer: String) -> Result<Response, Failure> {
     let offer = crate::whep::Offer::parse(&offer).map_err(|e| crate::error::bad_request(format!("{e:#}")))?;
-    let looked_up = Arc::clone(&api);
-    let named = name.clone();
-    let stream = match tokio::task::spawn_blocking(move || looked_up.attached_stream(&named)).await {
-        Ok(result) => result?,
-        Err(e) => return Err(anyhow!("the request's handler panicked: {e}").into()),
-    };
+    let (looked_up, named) = (Arc::clone(&api), name.clone());
+    let stream = off_async(move || looked_up.attached_stream(&named)).await?;
     let feed = crate::whep::Feed::for_offer(&offer, stream.codec()).map_err(|e| crate::error::bad_request(format!("{e:#}")))?;
     let (session, answer) = match (stream, feed) {
         (Stream::Monitor(stream), feed) => {
@@ -536,10 +532,7 @@ async fn whep_end(State(api): State<Arc<Api>>, axum::extract::Path((_name, sessi
 }
 
 async fn stream_snapshot(State(api): State<Arc<Api>>, axum::extract::Path(name): axum::extract::Path<String>) -> Result<Response, Failure> {
-    let jpeg = match tokio::task::spawn_blocking(move || api.stream_snapshot(&name)).await {
-        Ok(result) => result?,
-        Err(e) => return Err(anyhow!("the request's handler panicked: {e}").into()),
-    };
+    let jpeg = off_async(move || api.stream_snapshot(&name)).await?;
     Ok(([(axum::http::header::CONTENT_TYPE, "image/jpeg")], jpeg).into_response())
 }
 
@@ -637,6 +630,7 @@ mod tests {
     fn whats_applied_only_changes_when_a_push_works() {
         let (scratch, api, _commands) = api("applied", &starting());
         let id = "widget.local.user.clock";
+        let board_name = Board::file_name(&QualifiedId::parse(id).unwrap());
         let clock = |name: &str, script: &str| {
             let pushed = crate::active::tests::widget(&scratch.0, name, script);
             (pushed, glassdeck_package::content_hash(&scratch.0.join(name)).unwrap())
@@ -647,7 +641,7 @@ mod tests {
         let push = |pushed: &PushedPackage| api.apply_theme(ThemePush { theme: theme.clone(), packages: BTreeMap::from([(id.to_owned(), pushed.clone())]) });
         let keyboard_has = |pushed: &PushedPackage| {
             let digest = glassdeck_package::file_digest(Path::new(&pushed.board)).unwrap();
-            api.uplink.answered(Message::Inventory { packages: vec![HeldPackage { name: board_name(id), digest }] });
+            api.uplink.answered(Message::Inventory { packages: vec![HeldPackage { name: board_name.clone(), digest }] });
         };
         let mut events = api.events.subscribe();
         let mut check = |hash: &str, on_keyboard: Option<bool>, why: &str| {
