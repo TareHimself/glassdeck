@@ -310,7 +310,6 @@ impl Api {
         Ok(UploadPause { api: self })
     }
 
-    /// `None` when no monitor has that stream's name now.
     /// What the stream's monitor shows now, as a JPEG at most `SNAPSHOT_WIDTH` wide: the app's preview of a
     /// stream before it's applied, when nothing is encoding it yet.
     fn stream_snapshot(&self, name: &str) -> Result<Vec<u8>> {

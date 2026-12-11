@@ -435,7 +435,7 @@ impl Uplink {
         self.changed.notify_all();
     }
 
-    /// The widgets the keyboard runs, in order; sent now if connected, and again on every reconnect.
+    /// The key effect the keyboard shows, or none; sent now if connected, and again on every reconnect.
     pub fn select_effect(&self, name: Option<String>) {
         let choice = EffectChoice::of(name);
         let mut queues = self.lock();
@@ -449,6 +449,7 @@ impl Uplink {
         self.changed.notify_all();
     }
 
+    /// The widgets the keyboard runs, in order; sent now if connected, and again on every reconnect.
     pub fn set_widgets(&self, widgets: Vec<WidgetSlot>) {
         let mut queues = self.lock();
         if queues.connected() {
@@ -739,8 +740,6 @@ impl Uplink {
     }
 }
 
-/// The host's wall clock and offset from UTC, for a keyboard with no clock of its own.
-/// A Link version as the local API reports it.
 /// The keyboard's Link can't be used: the keyboard needs updating, unless its release is newer than ours.
 pub fn incompatible(keyboard: Option<glassdeck_proto::LinkVersion>) -> KeyboardLink {
     let behind = match keyboard {
@@ -759,6 +758,7 @@ fn locale_message(locale: &Locale) -> Message {
     }
 }
 
+/// The host's wall clock and offset from UTC, for a keyboard with no clock of its own.
 pub fn host_time_now() -> Message {
     let now = chrono::Local::now();
     Message::HostTime { unix_ms: u64::try_from(now.timestamp_millis()).unwrap_or(0), utc_offset_s: now.offset().local_minus_utc() }
