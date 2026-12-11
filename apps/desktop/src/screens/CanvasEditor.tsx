@@ -1,7 +1,7 @@
 import { useApplyTheme } from "../applying";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { commands, type CanvasCheck, type InputReading, type PanelLayout, type PanelRect, type Value } from "../bindings";
+import { commands, PANEL_SIZE, type CanvasCheck, type InputReading, type PanelLayout, type PanelRect, type Value } from "../bindings";
 import { useLiveCanvas } from "../previews";
 import { Button } from "../components/Button";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
@@ -19,7 +19,6 @@ import styles from "./CanvasEditor.module.css";
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
 const FILES = ["canvas.slang", "keyboard.luau", "options.luau", "host.luau", "bridge.luau"];
 const OPTIONS_SCRIPT = "options.luau";
-const PANEL = { w: 1920, h: 1080 };
 /** How long the button says the preview was set */
 const PREVIEW_SET_SHOWN_MS = 1500;
 
@@ -43,7 +42,7 @@ function statusOf(check: Check<CanvasCheck>): { tone: StatusTone; line: string; 
 /** A rectangle on the panel as percentages of the preview, which shows the whole panel. */
 function placed(rect: PanelRect) {
   const percent = (value: number | null, of: number) => `${((value ?? 0) / of) * 100}%`;
-  return { left: percent(rect.x, PANEL.w), top: percent(rect.y, PANEL.h), width: percent(rect.w, PANEL.w), height: percent(rect.h, PANEL.h) };
+  return { left: percent(rect.x, PANEL_SIZE.w), top: percent(rect.y, PANEL_SIZE.h), width: percent(rect.w, PANEL_SIZE.w), height: percent(rect.h, PANEL_SIZE.h) };
 }
 
 /** Floats come through as null when they aren't numbers, such as NaN. */

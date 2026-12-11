@@ -37,9 +37,9 @@ export const commands = {
 	listBackgrounds: (options?: InvokeOptions) => typedError<BackgroundList, LibraryError>(__TAURI_INVOKE("list_backgrounds", undefined, options)),
 	createBackground: (background: NewBackground, options?: InvokeOptions) => typedError<BackgroundSummary, LibraryError>(__TAURI_INVOKE("create_background", { background }, options)),
 	canvasTemplate: (options?: InvokeOptions) => __TAURI_INVOKE<SourceFile[]>("canvas_template", undefined, options),
-	/**  Runs every widget of the Overview's layout; their tiles arrive as `LayoutUpdate`s. */
-	previewLayout: (widgets: PlacedSource[], run: PreviewRun, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("preview_layout", { widgets, run }, options)),
-	stopLayout: (options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_layout", undefined, options),
+	/**  Runs every widget the theme places; their tiles arrive as `WidgetLayerUpdate`s. */
+	previewWidgetLayer: (widgets: PlacedSource[], run: PreviewRun, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("preview_widget_layer", { widgets, run }, options)),
+	stopWidgetLayer: (options?: InvokeOptions) => __TAURI_INVOKE<void>("stop_widget_layer", undefined, options),
 	/**  Asks Media Foundation what a video file the user chose is, and allows it for playback in the app. */
 	videoFacts: (path: string, options?: InvokeOptions) => typedError<VideoFacts, LibraryError>(__TAURI_INVOKE("video_facts", { path }, options)),
 	/**  The frame at `seconds` of a video file, as a base64 JPEG. */
@@ -189,7 +189,6 @@ export const events = {
 	canvasUpdate: makeEvent<CanvasUpdate, CanvasUpdate>("canvas-update"),
 	effectPreviewUpdate: makeEvent<EffectPreviewUpdate, EffectPreviewUpdate>("effect-preview-update"),
 	glassdeckdUpdate: makeEvent<GlassdeckdUpdate, GlassdeckdUpdate>("glassdeckd-update"),
-	layoutUpdate: makeEvent<LayoutUpdate, LayoutUpdate>("layout-update"),
 	lspExited: makeEvent<LspExited, LspExited>("lsp-exited"),
 	lspMessage: makeEvent<LspMessage, LspMessage>("lsp-message"),
 	packageTried: makeEvent<PackageTried, PackageTried>("package-tried"),
@@ -199,6 +198,7 @@ export const events = {
 	stillUpdate: makeEvent<StillUpdate, StillUpdate>("still-update"),
 	updateProgress: makeEvent<UpdateProgress, UpdateProgress>("update-progress"),
 	videoUpdate: makeEvent<VideoUpdate, VideoUpdate>("video-update"),
+	widgetLayerUpdate: makeEvent<WidgetLayerUpdate, WidgetLayerUpdate>("widget-layer-update"),
 };
 
 /* Constants */
@@ -603,16 +603,6 @@ export type KeyboardLink = { state: "connected" } |
  *  its Link is from before receivers said theirs.
  */
 { state: "incompatible"; keyboard: string | null; host: string; behind: Behind };
-
-export type LayoutChange = { state: "tile"; index: number; width: number; height: number; png: string } | 
-/**  The widget isn't running: it isn't in the library, or it stopped on an error */
-{ state: "stopped"; index: number; reason: string };
-
-/**  Something the layout preview did, in the run (the `preview_layout` call) it belongs to. */
-export type LayoutUpdate = {
-	run: PreviewRun,
-	change: LayoutChange,
-};
 
 export type LibraryCopy = { state: "found"; content_hash: string } | 
 /**  It can't be packed as it is, so applying it says why */
@@ -1122,6 +1112,16 @@ export type Watching = {
 export type WidgetCheck = {
 	problems: string[],
 	checked: number,
+};
+
+export type WidgetLayerChange = { state: "tile"; index: number; width: number; height: number; png: string } | 
+/**  The widget isn't running: it isn't in the library, or it stopped on an error */
+{ state: "stopped"; index: number; reason: string };
+
+/**  Something the widget layer did, in the run (the `preview_widget_layer` call) it belongs to. */
+export type WidgetLayerUpdate = {
+	run: PreviewRun,
+	change: WidgetLayerChange,
 };
 
 export type WidgetList = {

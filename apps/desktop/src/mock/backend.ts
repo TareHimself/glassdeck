@@ -311,14 +311,14 @@ function stopCanvas() {
   state.canvas = null;
 }
 
-/** Each placed widget's first tile, the way the layout preview sends them. */
-function showLayout(widgets: PlacedSource[], run: number) {
+/** Each placed widget's first tile, the way the widget layer sends them. */
+function showWidgetLayer(widgets: PlacedSource[], run: number) {
   widgets.forEach((placed, index) => {
     const found = state.widgets.find((w) => w.id === placed.package);
     const update = found
       ? { state: "tile", index, width: placed.size.w, height: placed.size.h, png: widgetTile(found.title, placed.size.w, placed.size.h, 0) }
       : { state: "stopped", index, reason: `${placed.package} isn't in the library` };
-    void emit("layout-update", { run, change: update });
+    void emit("widget-layer-update", { run, change: update });
   });
 }
 
@@ -687,11 +687,11 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return null;
   },
   panel_layout: () => PANEL_LAYOUT,
-  preview_layout: ({ widgets, run }) => {
-    showLayout(widgets as PlacedSource[], run as number);
+  preview_widget_layer: ({ widgets, run }) => {
+    showWidgetLayer(widgets as PlacedSource[], run as number);
     return null;
   },
-  stop_layout: () => undefined,
+  stop_widget_layer: () => undefined,
   read_widget: ({ id }) => ({ widget: widget(id as string), files: widgetFiles(id as string) }),
   list_resources: ({ id }) => resourceList(id as string),
   read_resource: ({ id, half, path }) => {

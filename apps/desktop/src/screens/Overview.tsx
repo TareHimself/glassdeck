@@ -40,14 +40,13 @@ import { gripsFor, SelectionFrame } from "./SelectionFrame";
 import { addedWidget } from "./Widgets";
 import styles from "./Overview.module.css";
 
-const PANEL = PANEL_SIZE;
 
 /** What the background card says when the theme names a background that isn't in the library. */
 const MISSING_BACKGROUND = "Missing background";
 const MISSING_EFFECT = "Missing effect";
 const NO_EFFECT = "None";
 /** The key effect layer's size, in its own pixels */
-const LAYER = { w: PANEL.w * EFFECT_SCALE, h: PANEL.h * EFFECT_SCALE };
+const LAYER = { w: PANEL_SIZE.w * EFFECT_SCALE, h: PANEL_SIZE.h * EFFECT_SCALE };
 
 function onLayer(rect: { x: number; y: number; w: number; h: number }) {
   const percent = (value: number, of: number) => `${(value / of) * 100}%`;
@@ -65,7 +64,7 @@ function EffectThumb({ id }: { id: string }) {
 /** A rectangle on the panel as percentages of the preview, which shows the whole panel. */
 function placed(rect: PanelRect) {
   const percent = (value: number | null, of: number) => `${((value ?? 0) / of) * 100}%`;
-  return { left: percent(rect.x, PANEL.w), top: percent(rect.y, PANEL.h), width: percent(rect.w, PANEL.w), height: percent(rect.h, PANEL.h) };
+  return { left: percent(rect.x, PANEL_SIZE.w), top: percent(rect.y, PANEL_SIZE.h), width: percent(rect.w, PANEL_SIZE.w), height: percent(rect.h, PANEL_SIZE.h) };
 }
 
 type Size = { w: number; h: number };
@@ -77,7 +76,7 @@ function boundsOf(widget: WidgetSummary | undefined, placedSize: Size): { min: S
     case "range":
       return { min: sizing.min, max: sizing.max };
     case "any":
-      return { min: { w: SMALLEST_WIDGET, h: SMALLEST_WIDGET }, max: PANEL };
+      return { min: { w: SMALLEST_WIDGET, h: SMALLEST_WIDGET }, max: PANEL_SIZE };
     default:
       return { min: placedSize, max: placedSize };
   }
@@ -106,8 +105,8 @@ function keysTop(layout: PanelLayout): number {
 /** The guide as a 1 px line on the preview, spanning its two ends. */
 function guideStyle(guide: Guide) {
   const percent = (value: number, of: number) => `${(value / of) * 100}%`;
-  if (guide.axis === "x") return { left: percent(guide.at, PANEL.w), top: percent(guide.from, PANEL.h), width: "1px", height: percent(guide.to - guide.from, PANEL.h) };
-  return { left: percent(guide.from, PANEL.w), top: percent(guide.at, PANEL.h), width: percent(guide.to - guide.from, PANEL.w), height: "1px" };
+  if (guide.axis === "x") return { left: percent(guide.at, PANEL_SIZE.w), top: percent(guide.from, PANEL_SIZE.h), width: "1px", height: percent(guide.to - guide.from, PANEL_SIZE.h) };
+  return { left: percent(guide.from, PANEL_SIZE.w), top: percent(guide.at, PANEL_SIZE.h), width: percent(guide.to - guide.from, PANEL_SIZE.w), height: "1px" };
 }
 
 /** The toolbar's height, its gap to the widget and a margin: less room than this above a widget puts it below. */
@@ -170,14 +169,14 @@ type Tile = { png: string } | { stopped: string };
 
 type WidgetTiles = { state: "running"; tiles: Tile[] } | { state: "failed"; error: LibraryError };
 
-/** Every placed widget running at once; each one's latest tile, by its place in the layout. */
+/** Every placed widget running at once; each one's latest tile, by its place in the theme's widgets. */
 function useWidgetTiles(widgets: ThemeWidget[]): WidgetTiles {
   const [tiles, setTiles] = useState<WidgetTiles>({ state: "running", tiles: [] });
   const key = JSON.stringify(widgets.map((w) => [w.package, w.w, w.h, w.options]));
   const run = useRef<PreviewRun | null>(null);
 
   useEffect(() => {
-    const listening = events.layoutUpdate.listen(({ payload }) => {
+    const listening = events.widgetLayerUpdate.listen(({ payload }) => {
       if (payload.run !== run.current) return;
       const change = payload.change;
       setTiles((all) => {
@@ -189,7 +188,7 @@ function useWidgetTiles(widgets: ThemeWidget[]): WidgetTiles {
     });
     return () => {
       void listening.then((unlisten) => unlisten());
-      void commands.stopLayout();
+      void commands.stopWidgetLayer();
     };
   }, []);
 
@@ -198,7 +197,7 @@ function useWidgetTiles(widgets: ThemeWidget[]): WidgetTiles {
     const started = nextPreviewRun();
     run.current = started;
     const placed = widgets.map((w) => ({ package: w.package, size: { w: w.w, h: w.h }, values: w.options ?? {} }));
-    void commands.previewLayout(placed, started).then((result) => {
+    void commands.previewWidgetLayer(placed, started).then((result) => {
       if (result.status === "error" && run.current === started) setTiles({ state: "failed", error: result.error });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -259,7 +258,7 @@ function useWidgetDrag({ panel, layout, widgets, summaryOf, select }: DragSetup)
     const rect = panel.current?.getBoundingClientRect();
     const widget = widgets[index];
     if (!rect || !widget || !layout) return;
-    const scale = PANEL.w / rect.width;
+    const scale = PANEL_SIZE.w / rect.width;
     const start = boxOf(widget);
     const bounds = boundsOf(summaryOf(widget.package), start);
     const others = widgets.filter((_, i) => i !== index).map(boxOf);
@@ -445,8 +444,8 @@ function WidgetFrame({ index, widget, ghost, title, summary, panelWidth, onDrag,
       geometry={`${box.x}, ${box.y} ${box.w}×${box.h}`}
       grips={gripsFor({ w: min.w !== max.w, h: min.h !== max.h })}
       dragging={ghost?.index === index && ghost.drag.kind === "resize" ? ghost.drag.grip : null}
-      toolbarAbove={box.y * (panelWidth / PANEL.w) >= TOOLBAR_ROOM}
-      toolbarRight={box.x + box.w / 2 > PANEL.w / 2}
+      toolbarAbove={box.y * (panelWidth / PANEL_SIZE.w) >= TOOLBAR_ROOM}
+      toolbarRight={box.x + box.w / 2 > PANEL_SIZE.w / 2}
       onMove={(e) => onDrag(e, index, { kind: "move" })}
       onGrip={(e, grip) => onDrag(e, index, { kind: "resize", grip })}
       onRemove={() => onRemove(index)}

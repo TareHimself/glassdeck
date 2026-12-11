@@ -11,7 +11,6 @@ mod glassdeckd;
 mod images;
 mod keyboard;
 mod keyboard_update;
-mod layout_preview;
 mod library;
 mod lsp;
 mod options;
@@ -25,11 +24,12 @@ mod sprites;
 mod stills;
 mod tray;
 mod trial;
+mod widget_layer;
 
 use backgrounds::{BackgroundSummary, CanvasCheck, CanvasSource, NewBackground};
 use canvas_preview::{CanvasPreview, CanvasUpdate};
 use copies::{LibraryCopies, LibraryCopy};
-use layout_preview::{LayoutPreview, LayoutUpdate, PlacedSource};
+use widget_layer::{PlacedSource, WidgetLayer, WidgetLayerUpdate};
 use videos::{ConversionState, Conversions, VideoBackground, VideoCut, VideoFacts, VideoUpdate};
 use glassdeck_api::{PushedPackage, Status, Streams, Theme, ThemeApplied, ThemePush};
 use glassdeck_paths::DataFolder;
@@ -335,7 +335,6 @@ async fn apply_theme(
     Ok(Applied { theme })
 }
 
-/// Packs the widget, key effect or background into a `.deck` at `out`.
 fn export(package: &library::PackageFolder, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
     match package.id.package_type() {
         PackageType::Widget => library::export_widget(&package.path, out),
@@ -472,22 +471,22 @@ async fn built_in_still() -> Result<Option<stills::Still>, LibraryError> {
     in_library(|root| Ok(stills::built_in(root))).await
 }
 
-/// Runs every widget of the Overview's layout; their tiles arrive as `LayoutUpdate`s.
+/// Runs every widget the theme places; their tiles arrive as `WidgetLayerUpdate`s.
 #[tauri::command]
 #[specta::specta]
-async fn preview_layout(preview: State<'_, LayoutPreview>, widgets: Vec<PlacedSource>, run: preview::PreviewRun) -> Result<(), LibraryError> {
-    let layout = in_library(move |root| {
+async fn preview_widget_layer(layer: State<'_, WidgetLayer>, widgets: Vec<PlacedSource>, run: preview::PreviewRun) -> Result<(), LibraryError> {
+    let widgets = in_library(move |root| {
         Ok(widgets.into_iter().map(|w| (library::parse_id(&w.package).and_then(|id| library::widget_folder(root, &id)).ok(), w)).collect::<Vec<_>>())
     })
     .await?;
-    preview.send(layout_preview::Command::Show(run, layout));
+    layer.send(widget_layer::Command::Show(run, widgets));
     Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
-fn stop_layout(preview: State<'_, LayoutPreview>) {
-    preview.send(layout_preview::Command::Stop);
+fn stop_widget_layer(layer: State<'_, WidgetLayer>) {
+    layer.send(widget_layer::Command::Stop);
 }
 
 #[tauri::command]
@@ -766,7 +765,6 @@ async fn read_widget(id: String) -> Result<WidgetSource, LibraryError> {
     .await
 }
 
-/// Runs a gallery change on the widget's or key effect's folder.
 async fn in_resources<T: Send + 'static>(id: String, call: impl FnOnce(&Path) -> Result<T, LibraryError> + Send + 'static) -> Result<T, LibraryError> {
     let id = library::parse_id(&id)?;
     in_library(move |root| call(&library::resources_folder(root, &id)?)).await
@@ -1179,8 +1177,8 @@ fn bindings() -> Builder<tauri::Wry> {
             list_backgrounds,
             create_background,
             canvas_template,
-            preview_layout,
-            stop_layout,
+            preview_widget_layer,
+            stop_widget_layer,
             video_facts,
             video_frame,
             read_video,
@@ -1258,7 +1256,7 @@ fn bindings() -> Builder<tauri::Wry> {
             export_backup,
             reveal_backup,
         ])
-        .events(collect_events![GlassdeckdUpdate, PreviewUpdate, EffectPreviewUpdate, CanvasUpdate, VideoUpdate, LayoutUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, keyboard::SetupUpdate, keyboard_update::UpdateProgress, QuitState])
+        .events(collect_events![GlassdeckdUpdate, PreviewUpdate, EffectPreviewUpdate, CanvasUpdate, VideoUpdate, WidgetLayerUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, keyboard::SetupUpdate, keyboard_update::UpdateProgress, QuitState])
         .constant("PANEL_SIZE", library::panel_size())
         .constant("WIDGET_AREA", library::widget_area())
         .constant("SMALLEST_WIDGET", library::SMALLEST_WIDGET)
@@ -1323,7 +1321,7 @@ fn main() {
             app.manage(Preview::start(app.handle().clone()));
             app.manage(EffectPreview::start(app.handle().clone(), native_libraries().ok()));
             app.manage(Conversions::default());
-            app.manage(LayoutPreview::start(app.handle().clone()));
+            app.manage(WidgetLayer::start(app.handle().clone()));
             app.manage(CanvasPreview::start(app.handle().clone(), native_libraries().ok()));
             app.manage(stills::Stills::start(app.handle().clone(), native_libraries().ok()));
             if let Ok(root) = library::root() {

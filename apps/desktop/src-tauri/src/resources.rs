@@ -190,7 +190,6 @@ pub fn add_files(folder: &Path, half: Half, into: Option<&ResourceName>, sources
     list(folder)
 }
 
-/// A folder in a half, or its top for `None`.
 pub fn in_half(folder: &Path, half: Half, path: Option<&ResourceName>) -> PathBuf {
     let top = half_folder(folder, half);
     match path {

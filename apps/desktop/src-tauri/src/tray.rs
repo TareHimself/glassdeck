@@ -5,7 +5,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
-use crate::{canvas_preview, layout_preview, preview, quit};
+use crate::{canvas_preview, preview, quit, widget_layer};
 
 const OPEN: &str = "open";
 const QUIT: &str = "quit";
@@ -56,5 +56,5 @@ pub fn hide(app: &AppHandle) {
 fn set_previews_visible(app: &AppHandle, visible: bool) {
     app.state::<preview::Preview>().send(preview::Command::Visible(visible));
     app.state::<canvas_preview::CanvasPreview>().send(canvas_preview::Command::Visible(visible));
-    app.state::<layout_preview::LayoutPreview>().send(layout_preview::Command::Visible(visible));
+    app.state::<widget_layer::WidgetLayer>().send(widget_layer::Command::Visible(visible));
 }

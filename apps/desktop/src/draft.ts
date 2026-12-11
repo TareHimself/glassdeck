@@ -5,7 +5,7 @@ import { activeTheme, useGlassdeckd } from "./glassdeckd";
 import { freeSpot, wholeArea } from "./placement";
 
 /**
- * The setup the Overview shows and edits. Edits change only this; Apply to keyboard sends it. It starts as
+ * The theme the Overview shows and edits. Edits change only this; Apply to keyboard sends it. It starts as
  * a copy of the active theme and lasts while the app runs.
  */
 type DraftStore = { draft: Theme | null };

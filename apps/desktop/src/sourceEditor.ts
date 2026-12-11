@@ -25,7 +25,7 @@ export function openedAs<T extends { files: SourceFile[] }, S>(summaryOf: (sourc
   return (answer: Answer<T>): Answer<Opened<S>> => (answer.status === "ok" ? { status: "ok", data: { summary: summaryOf(answer.data), files: answer.data.files } } : answer);
 }
 
-type Setup<S extends Titled, C> = {
+type EditorParts<S extends Titled, C> = {
   id: string;
   /** Every file the editor may write, in tab order; it saves the ones the package has. */
   order: string[];
@@ -48,8 +48,8 @@ export const listOf = (files: Files, order: string[]): SourceFile[] => order.fil
 const sameFiles = (a: Files, b: Files) => JSON.stringify(a) === JSON.stringify(b);
 
 /** A package's source files, title and version as an editor opens, edits, checks, saves and packs them. */
-export function useSourceEditor<S extends Titled, C>(setup: Setup<S, C>) {
-  const { id } = setup;
+export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
+  const { id } = parts;
   const [loaded, setLoaded] = useState<Loaded<S>>({ state: "loading" });
   const [files, setFiles] = useState<Files>({});
   const [title, setTitle] = useState("");
@@ -59,12 +59,12 @@ export function useSourceEditor<S extends Titled, C>(setup: Setup<S, C>) {
 
   const runCheck = async () => {
     setCheck({ state: "checking" });
-    const result = await setup.check();
+    const result = await parts.check();
     setCheck(result.status === "ok" ? { state: "done", result: result.data } : { state: "unavailable", reason: describeLibraryError(result.error) });
   };
 
   useEffect(() => {
-    void setup.read().then((result) => {
+    void parts.read().then((result) => {
       if (result.status === "error") return setLoaded({ state: "failed", error: result.error });
       const { summary } = result.data;
       const initial = filesOf(result.data.files);
@@ -72,7 +72,7 @@ export function useSourceEditor<S extends Titled, C>(setup: Setup<S, C>) {
       setFiles(initial);
       setTitle(summary.title);
       setVersion(summary.version);
-      setup.opened?.(summary);
+      parts.opened?.(summary);
       void runCheck();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -80,17 +80,17 @@ export function useSourceEditor<S extends Titled, C>(setup: Setup<S, C>) {
 
   const filesSaved = loaded.state === "ready" && sameFiles(files, loaded.savedFiles);
   const dirty =
-    loaded.state === "ready" && (title !== loaded.summary.title || version !== loaded.summary.version || !filesSaved || (setup.edited?.(loaded.summary) ?? false));
+    loaded.state === "ready" && (title !== loaded.summary.title || version !== loaded.summary.version || !filesSaved || (parts.edited?.(loaded.summary) ?? false));
 
   const save = async (): Promise<boolean> => {
-    const refused = setup.refuse?.() ?? null;
+    const refused = parts.refuse?.() ?? null;
     if (refused) {
       setProblem(refused);
       return false;
     }
     const formatted = await formatScripts(files);
     setFiles(formatted);
-    const result = await setup.save({ title, version, files: listOf(formatted, setup.order) });
+    const result = await parts.save({ title, version, files: listOf(formatted, parts.order) });
     if (result.status === "error") {
       setProblem(result.error);
       return false;
@@ -99,7 +99,7 @@ export function useSourceEditor<S extends Titled, C>(setup: Setup<S, C>) {
     await checkLibrary([id]);
     setProblem(null);
     setLoaded({ state: "ready", summary: result.data, savedFiles: formatted });
-    setup.saved?.(result.data);
+    parts.saved?.(result.data);
     await runCheck();
     return true;
   };

@@ -1,4 +1,4 @@
-import type { InputUpdate, PreviewPass, PreviewTarget } from "./bindings";
+import { PANEL_SIZE, type InputUpdate, type PreviewPass, type PreviewTarget } from "./bindings";
 
 /**
  * Draws a canvas the way glassdeck-gpu's `CanvasProgram` does on the keyboard: the same GLSL ES 3.00
@@ -16,7 +16,6 @@ void main() {
 
 /** The glue's uniform holding the inputs, as `glassdeck_slang::canvas::INPUTS_UNIFORM` names it. */
 const INPUTS_UNIFORM = "gd_inputs";
-const PANEL = [1920, 1080] as const;
 
 export type CanvasFrame = { time: number; delta: number; index: number; inputs: InputUpdate[] };
 /** A canvas's shaders: the passes drawn first into their targets, then the canvas at `width` by `height`. */
@@ -190,7 +189,7 @@ export class CanvasRenderer {
     gl.uniform1f(uniform("frame.delta"), frame.delta);
     gl.uniform1ui(uniform("frame.index"), frame.index);
     gl.uniform2f(uniform("frame.resolution"), width, height);
-    gl.uniform2f(uniform("frame.panel"), PANEL[0], PANEL[1]);
+    gl.uniform2f(uniform("frame.panel"), PANEL_SIZE.w, PANEL_SIZE.h);
     this.surfaces.forEach((surface, unit) => {
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, surface.textures[surface.shown] ?? null);

@@ -21,7 +21,7 @@ test("a library that can't be listed says why once, and nothing reads as missing
 });
 
 test("widget previews that can't start say why", async ({ page }) => {
-  await failing(page, { preview_layout: { kind: "io", reason: "the library's folder is gone" } });
+  await failing(page, { preview_widget_layer: { kind: "io", reason: "the library's folder is gone" } });
   await page.goto("/");
   await expect(page.getByRole("alert").filter({ hasText: "the library's folder is gone" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Select Clock" })).toContainText("Clock");

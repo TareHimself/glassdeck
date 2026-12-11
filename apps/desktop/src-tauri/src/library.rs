@@ -100,7 +100,7 @@ pub fn data() -> Result<DataFolder, LibraryError> {
     DataFolder::find().map_err(|e| LibraryError::Io { reason: e.to_string() })
 }
 
-/// The panel's size: the most room a widget can take, as glassdeckd and the keyboard check layouts.
+/// The panel's size: the most room a widget can take, as glassdeckd and the keyboard check themes.
 pub fn panel_size() -> Dims {
     let panel = glassdeck_luau::placement::PANEL;
     Dims { w: panel.w, h: panel.h }
@@ -303,13 +303,11 @@ pub fn parse_id(id: &str) -> Result<QualifiedId, LibraryError> {
     QualifiedId::parse(id).map_err(|e| LibraryError::InvalidId { reason: format!("{e:#}") })
 }
 
-/// An existing package's folder, with the id it's named for.
 pub struct PackageFolder {
     pub id: QualifiedId,
     pub path: PathBuf,
 }
 
-/// The folder of an existing package of any type.
 pub fn package_folder(root: &Path, id: &QualifiedId) -> Result<PackageFolder, LibraryError> {
     let path = root.join(id.as_str());
     if !path.join(MANIFEST).is_file() {
@@ -324,7 +322,6 @@ pub fn deleted_folder(root: &Path, id: &QualifiedId) -> PathBuf {
     root.with_file_name("deleted").join(id.as_str())
 }
 
-/// The folder of an existing package of one type.
 pub fn typed_folder(root: &Path, id: &QualifiedId, package_type: PackageType) -> Result<PathBuf, LibraryError> {
     if id.package_type() != package_type {
         return Err(LibraryError::NotFound { id: id.to_string() });
