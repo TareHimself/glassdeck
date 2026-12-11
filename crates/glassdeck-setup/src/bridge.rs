@@ -310,15 +310,15 @@ pub struct LogTail {
 }
 
 /// The last `lines` lines of each log, but at least `CRASH_LOG_LINES` of the crash log.
-pub fn logs(bridge: &mut Bridge, lines: usize) -> Result<Vec<LogTail>> {
+pub fn logs(pipe: &mut impl Pipe, lines: usize) -> Result<Vec<LogTail>> {
     let mut tails = Vec::new();
     for path in LOGS {
         let (dir, name) = path.rsplit_once('/').expect("an absolute path");
-        if !list(bridge, dir).unwrap_or_default().contains_key(name) {
+        if !is_present(pipe, dir, name)? {
             tails.push(LogTail { path, tail: None });
             continue;
         }
-        let data = acked(bridge, GET_FILE, &c_path(path), &format!("send {path}"))?;
+        let data = acked(pipe, GET_FILE, &c_path(path), &format!("send {path}"))?;
         let text = String::from_utf8_lossy(&data);
         let all: Vec<&str> = text.lines().collect();
         let wanted = if path == CRASH_LOG { lines.max(CRASH_LOG_LINES) } else { lines };
@@ -910,6 +910,16 @@ pub mod tests {
         }
         let preinst = include_str!("../../../device/packages/glassdeck-bootstrap/control/preinst");
         assert!(preinst.contains(&format!("[ -f \"$BACKUP/{BACKUP_FINISHED}\" ] || [ -f \"$BACKUP/{BACKUP_DONE}\" ]")));
+    }
+
+    #[test]
+    fn a_lost_bridge_isnt_reported_as_a_missing_log() {
+        assert!(logs(&mut FakeBridge::default(), 10).is_err());
+        let mut no_folders = FakeBridge::default();
+        for _ in LOGS {
+            no_folders.answer(Reply::Nak, &[]);
+        }
+        assert!(logs(&mut no_folders, 10).unwrap().iter().all(|log| log.tail.is_none()));
     }
 
     #[test]
