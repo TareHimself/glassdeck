@@ -177,7 +177,7 @@ impl<B: UsbBus> UsbClass<B> for Keyboard<'_, B> {
         if !self.addressed(&req) {
             return;
         }
-        let _ = match (req.request_type, req.request) {
+        let answer = match (req.request_type, req.request) {
             (RequestType::Standard, Request::GET_DESCRIPTOR) => match (req.value >> 8) as u8 {
                 DESC_HID_REPORT => xfer.accept_with_static(&desc::KEYBOARD_REPORT),
                 DESC_HID => {
@@ -199,6 +199,7 @@ impl<B: UsbBus> UsbClass<B> for Keyboard<'_, B> {
             (RequestType::Class, _) => xfer.reject(),
             _ => return,
         };
+        answered(answer);
     }
 
     fn control_out(&mut self, xfer: ControlOut<B>) {
@@ -206,7 +207,7 @@ impl<B: UsbBus> UsbClass<B> for Keyboard<'_, B> {
         if req.request_type != RequestType::Class || !self.addressed(&req) {
             return;
         }
-        let _ = match req.request {
+        let answer = match req.request {
             HID_SET_IDLE => {
                 self.idle_rate = (req.value >> 8) as u8;
                 xfer.accept()
@@ -227,6 +228,7 @@ impl<B: UsbBus> UsbClass<B> for Keyboard<'_, B> {
             }
             _ => xfer.reject(),
         };
+        answered(answer);
     }
 }
 
@@ -295,7 +297,7 @@ impl<B: UsbBus> UsbClass<B> for CommandInterface<'_, B> {
             && req.request == desc::MS_VENDOR_CODE
             && req.index == desc::MS_OS_20_INDEX
         {
-            let _ = xfer.accept_with_static(&desc::MS_OS_20);
+            answered(xfer.accept_with_static(&desc::MS_OS_20));
         }
     }
 }
@@ -472,6 +474,14 @@ fn taken(written: usb_device::Result<usize>) -> bool {
         Ok(_) => true,
         Err(UsbError::WouldBlock) => false,
         Err(e) => panic!("writing to a USB endpoint failed: {e:?}"),
+    }
+}
+
+/// Settles a control request's answer. A busy EP0 leaves it unanswered; the host times out and asks again.
+fn answered(answer: usb_device::Result<()>) {
+    match answer {
+        Ok(()) | Err(UsbError::WouldBlock) => {}
+        Err(e) => panic!("answering a USB control request failed: {e:?}"),
     }
 }
 
