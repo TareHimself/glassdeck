@@ -500,20 +500,31 @@ fn enter_bootloader(pipe: &mut impl Pipe, notes: Notes) -> Result<()> {
     }
 }
 
+const POLL: Duration = Duration::from_millis(250);
+
 fn wait_for<T>(what: &str, mut ready: impl FnMut() -> Result<Option<T>>) -> Result<T> {
     let start = Instant::now();
     while start.elapsed() < BOOT_ROM_WAIT {
         if let Some(t) = ready()? {
             return Ok(t);
         }
-        sleep(Duration::from_millis(250));
+        sleep(POLL);
     }
     bail!("{what} didn't appear within {BOOT_ROM_WAIT:?}")
 }
 
 /// Waits for the firmware to answer. It can't be opened until Windows has set it up.
 fn wait_for_firmware(what: &str) -> Result<UsbPipe> {
-    wait_for(what, || Ok(UsbPipe::open().ok()))
+    let start = Instant::now();
+    loop {
+        match UsbPipe::open() {
+            Ok(pipe) => return Ok(pipe),
+            Err(e) if start.elapsed() >= BOOT_ROM_WAIT => {
+                return Err(e.context(format!("{what} didn't appear within {BOOT_ROM_WAIT:?}")));
+            }
+            Err(_) => sleep(POLL),
+        }
+    }
 }
 
 /// Opens the boot ROM on `port` once it's there. A boot ROM on any other port is never opened.
