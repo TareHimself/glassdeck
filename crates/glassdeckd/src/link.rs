@@ -184,6 +184,15 @@ pub enum Selected {
     Effect,
 }
 
+impl Selected {
+    pub fn target(self) -> ScriptTarget {
+        match self {
+            Selected::Background => ScriptTarget::Background,
+            Selected::Effect => ScriptTarget::Effect,
+        }
+    }
+}
+
 /// What the keyboard is told about the key effect.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum EffectChoice {
@@ -253,14 +262,9 @@ impl Queues {
         self.script_events.retain(|(owner, _, _)| *owner != to);
     }
 
-    fn forget_background(&mut self) {
-        self.selected_data.forget_where(|selected| *selected == Selected::Background);
-        self.forget_script(ScriptTarget::Background);
-    }
-
-    fn forget_effect(&mut self) {
-        self.selected_data.forget_where(|selected| *selected == Selected::Effect);
-        self.forget_script(ScriptTarget::Effect);
+    fn forget_selected(&mut self, selected: Selected) {
+        self.selected_data.forget_where(|data| *data == selected);
+        self.forget_script(selected.target());
     }
 
     /// Control first, then the stream, then widget data, then file pieces, so each only uses the gaps
@@ -425,7 +429,7 @@ impl Uplink {
             queues.control.push_back(Message::SelectBackground { name: name.clone() });
         }
         if queues.background.as_ref() != Some(&name) {
-            queues.forget_background();
+            queues.forget_selected(Selected::Background);
         }
         queues.background = Some(name);
         self.changed.notify_all();
@@ -439,7 +443,7 @@ impl Uplink {
             queues.control.extend(choice.message());
         }
         if queues.effect != choice {
-            queues.forget_effect();
+            queues.forget_selected(Selected::Effect);
         }
         queues.effect = choice;
         self.changed.notify_all();
@@ -467,21 +471,15 @@ impl Uplink {
         self.changed.notify_all();
     }
 
-    /// Latest wins: what the selected canvas's host half sent, after the choice itself.
-    pub fn put_background_data(&self, payload: Vec<u8>) {
-        self.lock().selected_data.put(Selected::Background, payload);
+    /// Latest wins: what the selected background's or key effect's host half sent, after the choice itself.
+    pub fn put_selected_data(&self, selected: Selected, payload: Vec<u8>) {
+        self.lock().selected_data.put(selected, payload);
         self.changed.notify_all();
     }
 
-    /// Latest wins: the selected key effect's options from its host half, after the choice itself.
-    pub fn put_effect_data(&self, payload: Vec<u8>) {
-        self.lock().selected_data.put(Selected::Effect, payload);
-        self.changed.notify_all();
-    }
-
-    /// For a key effect whose host side stopped or restarted.
-    pub fn forget_effect(&self) {
-        self.lock().forget_effect();
+    /// For a background or key effect whose host side stopped or restarted.
+    pub fn forget_selected(&self, selected: Selected) {
+        self.lock().forget_selected(selected);
     }
 
     /// A host script's message for its keyboard half: a state replaces its unsent value and comes back
@@ -505,11 +503,6 @@ impl Uplink {
         queues.forget_script(ScriptTarget::Widget(instance));
     }
 
-    /// For a background whose host side stopped or restarted.
-    pub fn forget_background(&self) {
-        self.lock().forget_background();
-    }
-
     /// The keyboard forgets its background's data and states each time one is selected, even the same one.
     pub fn resend_background(&self) {
         let mut queues = self.lock();
@@ -518,21 +511,12 @@ impl Uplink {
         self.changed.notify_all();
     }
 
-    /// Takes the key effect's unsent options, and the numbers of its unsent states.
+    /// Takes the background's or key effect's unsent data, and the numbers of its unsent states.
     #[cfg(test)]
-    pub fn take_unsent_effect(&self) -> (Option<Vec<u8>>, Vec<u16>) {
+    pub fn take_unsent(&self, selected: Selected) -> (Option<Vec<u8>>, Vec<u16>) {
         let mut queues = self.lock();
-        let data = queues.selected_data.take_unsent_where(|selected| *selected == Selected::Effect).pop().map(|(_, data)| data);
-        let states = queues.script_states.take_unsent_where(|(to, _)| *to == ScriptTarget::Effect).into_iter().map(|((_, message), _)| message).collect();
-        (data, states)
-    }
-
-    /// Takes the background's unsent data, and the numbers of its unsent states.
-    #[cfg(test)]
-    pub fn take_unsent_background(&self) -> (Option<Vec<u8>>, Vec<u16>) {
-        let mut queues = self.lock();
-        let data = queues.selected_data.take_unsent_where(|selected| *selected == Selected::Background).pop().map(|(_, data)| data);
-        let states = queues.script_states.take_unsent_where(|(to, _)| *to == ScriptTarget::Background).into_iter().map(|((_, message), _)| message).collect();
+        let data = queues.selected_data.take_unsent_where(|data| *data == selected).pop().map(|(_, data)| data);
+        let states = queues.script_states.take_unsent_where(|(to, _)| *to == selected.target()).into_iter().map(|((_, message), _)| message).collect();
         (data, states)
     }
 

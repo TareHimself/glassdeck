@@ -25,7 +25,7 @@ use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 
 use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
 use crate::blocked::BlockedPackages;
-use crate::link::Uplink;
+use crate::link::{Selected, Uplink};
 use crate::restarts::Restarts;
 use crate::theme::{self, ActiveTheme, Chosen};
 
@@ -80,9 +80,8 @@ struct Host {
     newly_blocked: bool,
     services: Services,
     wake: Wake,
-    background: Option<Running>,
+    selected: BTreeMap<Selected, Running>,
     widgets: BTreeMap<u16, Running>,
-    effect: Option<Running>,
     /// Whether the keyboard is there, for host sides started later; it isn't until the Link says so.
     keyboard: bool,
     restarts: Restarts,
@@ -152,7 +151,7 @@ fn widget_changes(running: &BTreeMap<u16, SideEntry>, wanted: &BTreeMap<u16, Sid
 
 impl Host {
     fn new(packages: PathBuf, theme: ActiveTheme, uplink: Arc<Uplink>, blocked: Arc<BlockedPackages>, services: Services, wake: Wake) -> Self {
-        Self { packages, theme, uplink, blocked, newly_blocked: false, services, wake, background: None, widgets: BTreeMap::new(), effect: None, keyboard: false, restarts: Restarts::default(), seen: None }
+        Self { packages, theme, uplink, blocked, newly_blocked: false, services, wake, selected: BTreeMap::new(), widgets: BTreeMap::new(), keyboard: false, restarts: Restarts::default(), seen: None }
     }
 
     fn run(mut self, commands: &Receiver<HostCommand>) {
@@ -172,7 +171,7 @@ impl Host {
             if let Err(e) = self.services.stores.write_settled(now) {
                 eprintln!("error: saving a store: {e:#}");
             }
-            let sides = self.widgets.values().chain(&self.background).chain(&self.effect).map(|r| &r.side);
+            let sides = self.widgets.values().chain(self.selected.values()).map(|r| &r.side);
             let wake = sides
                 .filter_map(HostSide::next_timer)
                 .chain(self.restarts.next_due())
@@ -210,8 +209,7 @@ impl Host {
             }
         };
         self.widgets.retain(|&number, widget| keeps_running(ScriptTarget::Widget(number), widget));
-        self.background.take_if(|background| !keeps_running(ScriptTarget::Background, background));
-        self.effect.take_if(|effect| !keeps_running(ScriptTarget::Effect, effect));
+        self.selected.retain(|selected, running| keeps_running(selected.target(), running));
         for (target, label, unpromised, error) in failures {
             self.failed(target, &label, unpromised.as_ref(), &error, now);
         }
@@ -275,9 +273,9 @@ impl Host {
     /// that blocks it.
     fn deliver(&mut self, from: ScriptTarget, sent: &Sent) {
         let running = match from {
-            ScriptTarget::Background => self.background.as_ref(),
+            ScriptTarget::Background => self.selected.get(&Selected::Background),
             ScriptTarget::Widget(number) => self.widgets.get(&number),
-            ScriptTarget::Effect => self.effect.as_ref(),
+            ScriptTarget::Effect => self.selected.get(&Selected::Effect),
         };
         let Some(Running { side, unpromised, .. }) = running else { return };
         if let Err(e) = side.deliver_message(sent.message, &sent.payload) {
@@ -299,26 +297,15 @@ impl Host {
                 self.uplink.put_module_resource(number, name, data);
             }
         }
-        if let Some(Running { side, .. }) = &self.background {
+        for (&selected, Running { side, .. }) in &self.selected {
             if !side.take_live().is_empty() {
-                eprintln!("error: {}: backgrounds can't use live resources", side.label);
+                eprintln!("error: {} can't use live resources", side.label);
             }
             if let Some(payload) = side.take_options() {
-                self.uplink.put_background_data(payload);
+                self.uplink.put_selected_data(selected, payload);
             }
             for sent in side.take_messages() {
-                self.uplink.put_script_message(ScriptTarget::Background, sent);
-            }
-        }
-        if let Some(Running { side, .. }) = &self.effect {
-            if !side.take_live().is_empty() {
-                eprintln!("error: {}: key effects can't use live resources", side.label);
-            }
-            if let Some(payload) = side.take_options() {
-                self.uplink.put_effect_data(payload);
-            }
-            for sent in side.take_messages() {
-                self.uplink.put_script_message(ScriptTarget::Effect, sent);
+                self.uplink.put_script_message(selected.target(), sent);
             }
         }
     }
@@ -358,8 +345,7 @@ impl Host {
             let side = SideEntry { package: entry.package.clone(), modified: *modified, options: entry.options.clone() };
             Some(Wanted { entry: side, package: Rc::clone(package), unpromised })
         };
-        let background = wanted_for(&self.theme.background);
-        let effect = self.theme.effect.as_ref().and_then(wanted_for);
+        let selections = [(Selected::Background, wanted_for(&self.theme.background)), (Selected::Effect, self.theme.effect.as_ref().and_then(wanted_for))];
         let mut wanted: BTreeMap<u16, Wanted> = BTreeMap::new();
         for (index, (_, entry)) in self.theme.widgets.iter().enumerate() {
             let number = u16::try_from(index).expect("themes hold at most u16::MAX widgets");
@@ -368,21 +354,16 @@ impl Host {
             }
         }
 
-        let running_background = self.background.as_ref().map(|r| &r.entry);
-        if let Some(change) = side_change(running_background, background.as_ref().map(|wanted| &wanted.entry)) {
+        for (selected, wanted) in selections {
+            let running = self.selected.get(&selected).map(|r| &r.entry);
+            let Some(change) = side_change(running, wanted.as_ref().map(|wanted| &wanted.entry)) else { continue };
             if matches!(change, Change::Start | Change::Stop) {
-                self.uplink.forget_background();
+                self.uplink.forget_selected(selected);
             }
-            let old = self.background.take();
-            self.background = self.changed(ScriptTarget::Background, old, change, background, now);
-        }
-        let running_effect = self.effect.as_ref().map(|r| &r.entry);
-        if let Some(change) = side_change(running_effect, effect.as_ref().map(|wanted| &wanted.entry)) {
-            if matches!(change, Change::Start | Change::Stop) {
-                self.uplink.forget_effect();
+            let old = self.selected.remove(&selected);
+            if let Some(kept) = self.changed(selected.target(), old, change, wanted, now) {
+                self.selected.insert(selected, kept);
             }
-            let old = self.effect.take();
-            self.effect = self.changed(ScriptTarget::Effect, old, change, effect, now);
         }
         let running: BTreeMap<u16, SideEntry> = self.widgets.iter().map(|(&n, r)| (n, r.entry.clone())).collect();
         let entries: BTreeMap<u16, SideEntry> = wanted.iter().map(|(&n, wanted)| (n, wanted.entry.clone())).collect();
@@ -568,18 +549,18 @@ mod tests {
         let now = Instant::now();
         assert!(host.sync(now));
         let sent = Sent { message: 3, kind: glassdeck_proto::Kind::KeyboardState, payload: vec![2] };
-        host.uplink.put_background_data(vec![1]);
+        host.uplink.put_selected_data(Selected::Background, vec![1]);
         host.uplink.put_script_message(ScriptTarget::Background, sent);
-        assert_eq!(host.uplink.take_unsent_background(), (Some(vec![1]), vec![3]));
-        assert_eq!(host.uplink.take_unsent_background(), (None, vec![]), "it was all sent");
+        assert_eq!(host.uplink.take_unsent(Selected::Background), (Some(vec![1]), vec![3]));
+        assert_eq!(host.uplink.take_unsent(Selected::Background), (None, vec![]), "it was all sent");
 
         host.background_selected(now);
-        assert_eq!(host.uplink.take_unsent_background(), (Some(vec![1]), vec![3]));
+        assert_eq!(host.uplink.take_unsent(Selected::Background), (Some(vec![1]), vec![3]));
 
-        host.background = host.widgets.remove(&0);
+        host.selected.insert(Selected::Background, host.widgets.remove(&0).unwrap());
         host.background_selected(now);
-        assert!(host.background.is_none(), "the theme's background has no host side");
-        assert_eq!(host.uplink.take_unsent_background(), (None, vec![]), "the old one's aren't sent again");
+        assert!(!host.selected.contains_key(&Selected::Background), "the theme's background has no host side");
+        assert_eq!(host.uplink.take_unsent(Selected::Background), (None, vec![]), "the old one's aren't sent again");
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -606,14 +587,14 @@ mod tests {
         host.theme.effect = Some(theme::Entry { package: package.id().clone(), options: Chosen::default() });
         let now = Instant::now();
         assert!(host.sync(now));
-        assert!(host.effect.is_some(), "the effect's host side runs");
+        assert!(host.selected.contains_key(&Selected::Effect), "the effect's host side runs");
         host.flush();
-        assert_eq!(host.uplink.take_unsent_effect(), (None, vec![0]), "its state goes to the effect");
-        assert_eq!(host.uplink.take_unsent_background(), (None, vec![]));
+        assert_eq!(host.uplink.take_unsent(Selected::Effect), (None, vec![0]), "its state goes to the effect");
+        assert_eq!(host.uplink.take_unsent(Selected::Background), (None, vec![]));
 
         host.theme.effect = None;
         assert!(host.sync(now));
-        assert!(host.effect.is_none(), "it stops with the effect");
+        assert!(!host.selected.contains_key(&Selected::Effect), "it stops with the effect");
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -622,15 +603,15 @@ mod tests {
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         let state = || Sent { message: 3, kind: glassdeck_proto::Kind::KeyboardState, payload: vec![2] };
         uplink.select_effect(Some("effect.local.user.a".into()));
-        uplink.put_effect_data(vec![1]);
+        uplink.put_selected_data(Selected::Effect, vec![1]);
         uplink.put_script_message(ScriptTarget::Effect, state());
         uplink.select_effect(Some("effect.local.user.a".into()));
-        assert_eq!(uplink.take_unsent_effect(), (Some(vec![1]), vec![3]), "the same effect keeps them");
+        assert_eq!(uplink.take_unsent(Selected::Effect), (Some(vec![1]), vec![3]), "the same effect keeps them");
 
-        uplink.put_effect_data(vec![1]);
+        uplink.put_selected_data(Selected::Effect, vec![1]);
         uplink.put_script_message(ScriptTarget::Effect, state());
         uplink.select_effect(Some("effect.local.user.b".into()));
-        assert_eq!(uplink.take_unsent_effect(), (None, vec![]));
+        assert_eq!(uplink.take_unsent(Selected::Effect), (None, vec![]));
     }
 
     fn with_a_copy(host: &mut Host) {
