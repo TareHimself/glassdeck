@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use glassdeck_package::PackageType;
-use glassdeck_paths::DataFolder;
+use glassdeck_paths::{DataFolder, write_atomically};
 use glassdeck_slang::Slang;
 use serde::Serialize;
 use specta::Type;
@@ -128,10 +128,9 @@ pub fn built_in(root: &Path) -> Option<Still> {
 /// Keeps `bytes` as `id`'s still for `folder` as it is now, and drops the stills drawn before.
 fn store(root: &Path, id: &str, folder: Option<&Path>, ext: &str, bytes: &[u8]) -> Result<Still> {
     let cache = thumbnails(root);
-    fs::create_dir_all(&cache).with_context(|| format!("creating {}", cache.display()))?;
     let name = format!("{}.{ext}", cache_name(id, folder)?);
     let path = cache.join(&name);
-    write(&path, bytes)?;
+    write_atomically(&path, bytes)?;
     let earlier = format!("{id}.");
     for entry in fs::read_dir(&cache)? {
         let entry = entry?;
@@ -281,13 +280,6 @@ fn loaded<'a>(slang: &'a mut Option<Slang>, native: Option<&Path>) -> Result<&'a
         *slang = Some(Slang::load(native).context("loading Slang")?);
     }
     Ok(slang.as_ref().expect("loaded above"))
-}
-
-/// Written beside, then moved over the old one, so a reader never sees half a file.
-fn write(path: &Path, bytes: &[u8]) -> Result<()> {
-    let staging = path.with_extension("tmp");
-    fs::write(&staging, bytes).with_context(|| format!("writing {}", staging.display()))?;
-    fs::rename(&staging, path).with_context(|| format!("moving {} into place", path.display()))
 }
 
 /// The widget's first frame at `size`, as a PNG, with option defaults and nothing playing.
