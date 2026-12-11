@@ -1,8 +1,9 @@
 use glassdeck_scanner_proto::keymap::{DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH};
+use glassdeck_scanner_proto::serial::KeyframeLayout;
 
 use super::ROWS;
 use crate::MAX_ROW_KEYS;
-use crate::layout::ISO;
+use crate::layout::ByLayout;
 
 /// The resolved, position-scaled thresholds of a row's keys.
 #[derive(Clone, Copy, Debug)]
@@ -17,12 +18,13 @@ pub struct Neighbors {
     pub below_release: [u8; MAX_ROW_KEYS],
 }
 
-/// Keys whose position makes them pick up more of their neighbors' field, by layout (ISO, other)
-/// and row: bit `i` is key `i`.
-const SENSITIVE: [[u16; ROWS]; 2] = [
+/// Keys whose position makes them pick up more of their neighbors' field, by row: bit `i` is
+/// key `i`.
+const SENSITIVE: ByLayout<[u16; ROWS]> = ByLayout([
     [0, 0x1000, 0x1002, 0x0802, 0x1402, 0x0028],
     [0, 0x1000, 0x1002, 0x1002, 0x2802, 0x0028],
-];
+    [0, 0x1000, 0x1002, 0x0802, 0x1402, 0x0028],
+]);
 
 impl Neighbors {
     /// Corrects a whole row before any key decision this scan. `field` has `keys + 1`
@@ -31,7 +33,7 @@ impl Neighbors {
     /// `thresholds` is `None` for a keymap that isn't loaded (unscaled defaults).
     pub fn correct(
         &mut self,
-        layout: u8,
+        layout: KeyframeLayout,
         row: usize,
         field: &[i32],
         flux: &mut [i32],
@@ -39,7 +41,7 @@ impl Neighbors {
         thresholds: Option<Thresholds<'_>>,
     ) {
         let keys = flux.len();
-        if keys == 0 || keys > MAX_ROW_KEYS || row >= ROWS || !(1..=3).contains(&layout) {
+        if keys == 0 || keys > MAX_ROW_KEYS || row >= ROWS {
             return;
         }
         reject_plateaus(field, flux, down);
@@ -121,7 +123,7 @@ fn reject_plateaus(field: &[i32], flux: &mut [i32], down: &[bool]) {
 /// Cuts a center key's apparent travel that two active neighbors can explain. Uses a snapshot,
 /// so correcting one center doesn't change the evidence for the next.
 fn reject_spill(
-    layout: u8,
+    layout: KeyframeLayout,
     row: usize,
     field: &[i32],
     flux: &mut [i32],
@@ -145,7 +147,7 @@ fn reject_spill(
         if outside <= inside {
             continue;
         }
-        let strong = SENSITIVE[(layout == ISO) as usize][row] & (1 << i) != 0;
+        let strong = SENSITIVE[layout][row] & (1 << i) != 0;
         let (knee, ceiling) = if strong { (1200, 1300) } else { (600, 1000) };
         if f >= ceiling {
             continue;

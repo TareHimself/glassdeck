@@ -1,6 +1,8 @@
 //! Recovering from keys held at boot, and re-learning resting values while idle (Keyglass
 //! `fw_rest_runtime.c`).
 
+use glassdeck_scanner_proto::serial::KeyframeLayout;
+
 use crate::layout::{KEY_SENSORS, MAX_COLS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
 use crate::rest::{Guard, Match, RestKey, fields};
 
@@ -25,7 +27,7 @@ pub struct SensorWatch {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RestSession {
-    pub layout: u8,
+    pub layout: Option<KeyframeLayout>,
     pub inhibit_all_new: bool,
     pub inhibit: [[bool; 16]; ROWS],
     pub key: [[RestKey; 16]; ROWS],
@@ -55,7 +57,7 @@ pub struct RestSession {
 impl Default for RestSession {
     fn default() -> Self {
         Self {
-            layout: 0,
+            layout: None,
             inhibit_all_new: false,
             inhibit: [[false; 16]; ROWS],
             key: [[RestKey::Clear; 16]; ROWS],
@@ -110,30 +112,33 @@ impl SensorWatch {
     }
 }
 
+fn row_len(layout: KeyframeLayout, r: usize) -> usize {
+    ROW_LEN[layout][r] as usize
+}
+
 impl RestSession {
     /// Starts on every completed acquisition of an attached frame, not on every keypress.
     pub fn begin(
-        layout: u8,
+        layout: KeyframeLayout,
         guard: &Guard,
         bridge_connected: bool,
         qc_mode: bool,
         thermal_generation: u16,
         now_ms: u32,
     ) -> Self {
-        let mut s = Self::default();
-        if !(1..=3).contains(&layout) {
-            return s;
-        }
-        s.layout = layout;
-        s.start_ms = now_ms;
-        s.last_pressed_ms = now_ms;
-        s.expire_from_ms = now_ms;
-        s.thermal_generation = thermal_generation;
-        s.thermal_shift = guard.thermal_shift;
-        s.no_match = guard.matched != Match::Match;
-        s.key = guard.key;
+        let mut s = Self {
+            layout: Some(layout),
+            start_ms: now_ms,
+            last_pressed_ms: now_ms,
+            expire_from_ms: now_ms,
+            thermal_generation,
+            thermal_shift: guard.thermal_shift,
+            no_match: guard.matched != Match::Match,
+            key: guard.key,
+            ..Self::default()
+        };
         for r in 0..ROWS {
-            for k in 0..ROW_LEN[layout as usize][r] as usize - 1 {
+            for k in 0..ROW_LEN[layout][r] as usize - 1 {
                 let held = s.key[r][k] == RestKey::Held;
                 s.inhibit[r][k] = held;
                 if held && bridge_connected && !qc_mode {
@@ -145,12 +150,15 @@ impl RestSession {
         s
     }
 
-    fn row_len(&self, r: usize) -> usize {
-        ROW_LEN[self.layout as usize][r] as usize
-    }
-
-    fn adopt(&mut self, r: usize, c: usize, now: u32, baseline: &mut [u16; SENSORS]) {
-        let sensor = SENSOR_MAP[self.layout as usize][r][c] as usize;
+    fn adopt(
+        &mut self,
+        layout: KeyframeLayout,
+        r: usize,
+        c: usize,
+        now: u32,
+        baseline: &mut [u16; SENSORS],
+    ) {
+        let sensor = SENSOR_MAP[layout][r][c] as usize;
         let w = &mut self.watch[sensor];
         if w.samples != 0 {
             baseline[sensor] = ((w.raw_sum + w.samples as u32 / 2) / w.samples as u32) as u16;
@@ -163,7 +171,7 @@ impl RestSession {
         self.suppress_window = true;
         self.last_adoption_ms = now;
         let mut k = c.saturating_sub(1);
-        while k <= c && k + 1 < self.row_len(r) {
+        while k <= c && k + 1 < row_len(layout, r) {
             self.suppress_mask[r] |= 1 << k;
             self.suppress_key_from_ms[r][k] = now;
             k += 1;
@@ -184,6 +192,7 @@ impl RestSession {
     #[allow(clippy::too_many_arguments)]
     fn recover_row(
         &mut self,
+        layout: KeyframeLayout,
         row: usize,
         now: u32,
         raw: &[u16; SENSORS],
@@ -194,8 +203,8 @@ impl RestSession {
         learning: bool,
         baseline: &mut [u16; SENSORS],
     ) -> bool {
-        let map = SENSOR_MAP[self.layout as usize][row];
-        let n = self.row_len(row);
+        let map = SENSOR_MAP[layout][row];
+        let n = row_len(layout, row);
         let (mut values, mut travel, mut labels) =
             ([0i32; MAX_COLS], [0i32; MAX_COLS], [0u8; MAX_COLS]);
         let mut fields_ = [Field::default(); MAX_COLS + 1];
@@ -293,7 +302,7 @@ impl RestSession {
             }
             for c in 0..n {
                 if labels[c] as usize == i {
-                    self.adopt(row, c, now, baseline);
+                    self.adopt(layout, row, c, now, baseline);
                 }
             }
             fields_[i].suppress = false;
@@ -321,7 +330,7 @@ impl RestSession {
                 && (c == 0 || self.clear_key(row, c - 1, down, pending, &travel))
                 && (c + 1 == n || self.clear_key(row, c, down, pending, &travel))
             {
-                self.adopt(row, c, now, baseline);
+                self.adopt(layout, row, c, now, baseline);
             }
         }
         held_remains
@@ -343,9 +352,9 @@ impl RestSession {
         thermal_generation: u16,
         baseline: &mut [u16; SENSORS],
     ) {
-        if self.layout == 0 {
+        let Some(layout) = self.layout else {
             return;
-        }
+        };
         if thermal_generation != self.thermal_generation {
             self.thermal_generation = thermal_generation;
             self.expire_from_ms = now_ms;
@@ -373,7 +382,7 @@ impl RestSession {
             && (self.tracked_keys != 0 || self.reacquiring != 0)
         {
             for r in 0..ROWS {
-                for c in 0..self.row_len(r) - 1 {
+                for c in 0..row_len(layout, r) - 1 {
                     if self.key[r][c] == RestKey::Uncertain {
                         self.key[r][c] = RestKey::Clear;
                         self.tracked_keys = self.tracked_keys.wrapping_sub(1);
@@ -397,6 +406,7 @@ impl RestSession {
         let mut held = false;
         for r in 0..ROWS {
             held |= self.recover_row(
+                layout,
                 r,
                 now_ms,
                 raw,
@@ -423,9 +433,9 @@ impl RestSession {
         raw: &[u16; SENSORS],
         baseline: &mut [u16; SENSORS],
     ) -> bool {
-        if self.layout == 0 {
+        let Some(layout) = self.layout else {
             return false;
-        }
+        };
         if any_pressed {
             self.last_pressed_ms = now_ms;
             return false;
@@ -451,7 +461,7 @@ impl RestSession {
         }
         let mut demoted = false;
         for r in 0..ROWS {
-            for c in 0..self.row_len(r) - 1 {
+            for c in 0..row_len(layout, r) - 1 {
                 if self.key[r][c] == RestKey::Held {
                     self.key[r][c] = RestKey::Uncertain;
                     self.inhibit[r][c] = false;

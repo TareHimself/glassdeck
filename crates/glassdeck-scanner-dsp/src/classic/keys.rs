@@ -1,4 +1,5 @@
 use glassdeck_scanner_proto::keymap::{Actuation, DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH};
+use glassdeck_scanner_proto::serial::KeyframeLayout;
 
 use super::{ROWS, SPACE_ROW};
 use crate::MAX_ROW_KEYS;
@@ -56,8 +57,8 @@ const RAPID_CONFIRM_US: u32 = 4_000;
 impl Settings {
     /// Applies the key's position gain to thresholds that are already resolved. Leaves key state
     /// alone.
-    pub fn apply_position_gain(&mut self, layout: u8, row: usize, col: usize) {
-        if !(1..=3).contains(&layout) || row >= ROWS || col >= MAX_ROW_KEYS {
+    pub fn apply_position_gain(&mut self, layout: KeyframeLayout, row: usize, col: usize) {
+        if row >= ROWS || col >= MAX_ROW_KEYS {
             return;
         }
         let gain = position_gain(layout, row, col) as u32;
@@ -74,7 +75,7 @@ impl Keys {
     pub fn load(
         &mut self,
         settings: &mut Settings,
-        layout: u8,
+        layout: KeyframeLayout,
         row: usize,
         col: usize,
         setting: Option<Actuation>,
@@ -250,7 +251,7 @@ impl Reversal {
 mod tests {
     use super::*;
 
-    const ANSI: u8 = 1;
+    const ANSI: KeyframeLayout = KeyframeLayout::Ansi;
     const TOP: usize = 0;
 
     fn fixed(actuation: u16, release_depth: u16) -> Actuation {

@@ -1,13 +1,15 @@
 //! Which keyframe is attached, from the field at the ends of the board and two ID sensors
 //! (Keyglass `fw_keyframe.c`).
 
+use glassdeck_scanner_proto::serial::KeyframeLayout;
+
 use crate::layout::KEY_SENSORS;
 
-/// What the detector concluded. Detached reports layout and feel 0, as does startup.
+/// What the detector concluded. Detached reports no layout and feel 0, as does startup.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Frame {
     pub attached: bool,
-    pub layout: u8,
+    pub layout: Option<KeyframeLayout>,
     pub feel: u8,
     /// 0 absent, 1 field detected, 2 IDs settling, 3 attached.
     pub stage: u8,
@@ -206,10 +208,10 @@ impl Detector {
             left > ATTACH_LEFT_ABOVE && right < ATTACH_RIGHT_BELOW
         };
         let stress = self.stress_frame as u8;
-        let layout = if field { self.stable_id[0] } else { stress };
+        let layout = KeyframeLayout::from_id(if field { self.stable_id[0] } else { stress });
         let feel = if field { self.stable_id[1] } else { stress };
         let mut frame = old;
-        if layout != 0 && feel != 0 {
+        if layout.is_some() && feel != 0 {
             if old.attached
                 || self.stable_scans >= STILL_SCANS_TO_ATTACH
                 || self.wait_scans >= WAITING_SCANS_TO_ATTACH
@@ -227,7 +229,7 @@ impl Detector {
             self.missing_scans >= MISSING_SCANS_TO_DETACH
         } {
             frame.attached = false;
-            frame.layout = 0;
+            frame.layout = None;
             frame.feel = 0;
             self.missing_scans = 0;
             if !old.attached {

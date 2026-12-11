@@ -5,6 +5,8 @@
     reason = "the clock steps once per generated scan"
 )]
 
+use glassdeck_scanner_proto::serial::KeyframeLayout;
+
 use crate::keyframe::Detector;
 use crate::layout::{KEY_SENSORS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
 use crate::rest::{self, Guard, RECORD_LEN};
@@ -71,7 +73,7 @@ fn keyframe_case(seed: u32) -> (Vec<String>, usize) {
         let mut h = Hash::new();
         for v in [
             f.attached as i32,
-            f.layout as i32,
+            f.layout.map_or(0, |layout| layout as i32),
             f.feel as i32,
             f.stage as i32,
             f.changed as i32,
@@ -142,7 +144,7 @@ impl Board {
     }
 
     /// Each key at rest starts a press with odds 1 in `odds` a scan.
-    fn keys(&mut self, rng: &mut Rng, layout: usize, odds: u32) -> KeyGrid {
+    fn keys(&mut self, rng: &mut Rng, layout: KeyframeLayout, odds: u32) -> KeyGrid {
         let mut keys = [[ThermalKey::default(); 16]; ROWS];
         for r in 0..ROWS {
             for c in 0..16 {
@@ -174,7 +176,7 @@ impl Board {
         keys
     }
 
-    fn raw(&self, rng: &mut Rng, layout: usize, keys: &KeyGrid) -> [u16; SENSORS] {
+    fn raw(&self, rng: &mut Rng, layout: KeyframeLayout, keys: &KeyGrid) -> [u16; SENSORS] {
         let mut v = [0i32; SENSORS];
         for (i, x) in v.iter_mut().enumerate() {
             *x = self.rest[i]
@@ -194,7 +196,7 @@ impl Board {
     }
 }
 
-fn thermal_case(seed: u32, layout: usize, modules: bool) -> (Vec<String>, u16) {
+fn thermal_case(seed: u32, layout: KeyframeLayout, modules: bool) -> (Vec<String>, u16) {
     let mut rng = Rng(seed);
     let mut b = Board::new(&mut rng);
     let mut s = Thermal::default();
@@ -215,7 +217,7 @@ fn thermal_case(seed: u32, layout: usize, modules: bool) -> (Vec<String>, u16) {
         let keys = b.keys(&mut rng, layout, 20000);
         let raw = b.raw(&mut rng, layout, &keys);
         let module = modules && (800..1600).contains(&scan);
-        let refreshed = s.after_scan(layout as u8, now, &raw, &mut baseline, &keys, module);
+        let refreshed = s.after_scan(layout, now, &raw, &mut baseline, &keys, module);
         now += 1;
         let mut h = Hash::new();
         h.mix(refreshed as i32);
@@ -237,7 +239,7 @@ fn thermal_case(seed: u32, layout: usize, modules: bool) -> (Vec<String>, u16) {
             s.initialized as i32,
             s.module_mode as i32,
             s.evidence as i32,
-            s.layout as i32,
+            s.layout.map_or(0, |layout| layout as i32),
             s.reference_count as i32,
         ] {
             h.mix(v);
@@ -279,9 +281,9 @@ fn thermal_case(seed: u32, layout: usize, modules: bool) -> (Vec<String>, u16) {
 fn thermal_tracking_matches_its_snapshot_every_scan() {
     let mut refreshes = 0;
     for (name, seed, layout, modules) in [
-        ("thermal.ansi", 22, 1, false),
-        ("thermal.iso_modules", 23, 2, true),
-        ("thermal.jis", 24, 3, false),
+        ("thermal.ansi", 22, KeyframeLayout::Ansi, false),
+        ("thermal.iso_modules", 23, KeyframeLayout::Iso, true),
+        ("thermal.jis", 24, KeyframeLayout::Jis, false),
     ] {
         let (hashes, refreshed) = thermal_case(seed, layout, modules);
         refreshes += refreshed;
@@ -291,7 +293,7 @@ fn thermal_tracking_matches_its_snapshot_every_scan() {
 }
 
 struct Acquisition {
-    layout: u8,
+    layout: KeyframeLayout,
     mean: [u16; SENSORS],
     unstable: [bool; KEY_SENSORS],
     reference: [i16; KEY_SENSORS],
@@ -301,7 +303,7 @@ struct Acquisition {
 }
 
 fn acquisition(rng: &mut Rng) -> Acquisition {
-    let layout = 1 + rng.pick(3) as u8;
+    let layout = KeyframeLayout::from_id(1 + rng.pick(3) as u8).unwrap();
     let has_reference = rng.pick(4) != 0;
     let has_unstable = rng.pick(5) != 0;
     let gain = rng.pick(81) - 40;
@@ -326,11 +328,11 @@ fn acquisition(rng: &mut Rng) -> Acquisition {
         let count = 1 + rng.pick(3);
         for _ in 0..count {
             let r = rng.pick(6) as usize;
-            let c = rng.pick(ROW_LEN[layout as usize][r] as u32 - 1) as usize;
+            let c = rng.pick(ROW_LEN[layout][r] as u32 - 1) as usize;
             let bump = 300 + rng.pick(500);
             held.push((r, c));
-            let left = SENSOR_MAP[layout as usize][r][c] as usize;
-            let right = SENSOR_MAP[layout as usize][r][c + 1] as usize;
+            let left = SENSOR_MAP[layout][r][c] as usize;
+            let right = SENSOR_MAP[layout][r][c + 1] as usize;
             mean[left] = adc(mean[left] as i32 + bump);
             mean[right] = adc(mean[right] as i32 - bump);
         }
@@ -391,7 +393,7 @@ fn rest_acquisitions_match_their_snapshot() {
     assert_scans("rest.apply", &got);
 }
 
-fn decode_hash(record: &[u8; RECORD_LEN], layout: u8, feel: u8) -> String {
+fn decode_hash(record: &[u8; RECORD_LEN], layout: KeyframeLayout, feel: u8) -> String {
     match rest::decode(record, layout, feel) {
         None => "refused".into(),
         Some(values) => {
@@ -410,13 +412,13 @@ fn unhex(text: &str) -> [u8; RECORD_LEN] {
 fn rest_records_match_their_snapshot() {
     let mut rng = Rng(26);
     let reference: [i16; KEY_SENSORS] = core::array::from_fn(|_| (rng.pick(5000) - 500) as i16);
-    let record = rest::encode(2, 1, &reference);
+    let record = rest::encode(KeyframeLayout::Iso, 1, &reference);
     assert_eq!(record, unhex(snapshot_line("rest.record")));
-    assert_eq!(rest::decode(&record, 2, 1), Some(reference));
+    assert_eq!(rest::decode(&record, KeyframeLayout::Iso, 1), Some(reference));
     for (name, layout, feel) in [
-        ("record", 2, 1),
-        ("wrong_layout", 1, 1),
-        ("wrong_feel", 2, 2),
+        ("record", KeyframeLayout::Iso, 1),
+        ("wrong_layout", KeyframeLayout::Ansi, 1),
+        ("wrong_feel", KeyframeLayout::Iso, 2),
     ] {
         assert_eq!(
             decode_hash(&record, layout, feel),
@@ -427,7 +429,7 @@ fn rest_records_match_their_snapshot() {
     for name in ["corrupt", "byte_checksum"] {
         let r = unhex(snapshot_line(&format!("rest.{name}")));
         assert_eq!(
-            decode_hash(&r, 2, 1),
+            decode_hash(&r, KeyframeLayout::Iso, 1),
             snapshot_line(&format!("rest.{name}.decode")),
             "{name}"
         );
@@ -442,7 +444,7 @@ fn session_case(seed: u32) -> (Vec<String>, usize) {
             break a;
         }
     };
-    let layout = a.layout as usize;
+    let layout = a.layout;
     let mut baseline = a.mean;
     let g = rest::apply(
         a.layout,
@@ -502,7 +504,7 @@ fn session_case(seed: u32) -> (Vec<String>, usize) {
         let mut h = Hash::new();
         h.mix(save as i32);
         baseline.iter().for_each(|&v| h.mix(v as i32));
-        h.mix(s.layout as i32);
+        h.mix(s.layout.map_or(0, |layout| layout as i32));
         h.mix(s.inhibit_all_new as i32);
         for r in 0..ROWS {
             for c in 0..16 {

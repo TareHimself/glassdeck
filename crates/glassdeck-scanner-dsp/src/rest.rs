@@ -2,6 +2,8 @@
 //! every sensor reads at rest for a layout and feel, and the check of a fresh boot acquisition
 //! against it.
 
+use glassdeck_scanner_proto::serial::KeyframeLayout;
+
 use crate::layout::{KEY_SENSORS, MAX_COLS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
 
 pub const RECORD_LEN: usize = 236;
@@ -27,11 +29,15 @@ fn record_checksum(p: &[u8; RECORD_LEN]) -> u32 {
     })
 }
 
-pub fn encode(layout: u8, feel: u8, reference: &[i16; KEY_SENSORS]) -> [u8; RECORD_LEN] {
+pub fn encode(
+    layout: KeyframeLayout,
+    feel: u8,
+    reference: &[i16; KEY_SENSORS],
+) -> [u8; RECORD_LEN] {
     let mut out = [0u8; RECORD_LEN];
     out[0..4].copy_from_slice(&MAGIC.to_le_bytes());
     out[4..6].copy_from_slice(&VERSION.to_le_bytes());
-    out[6] = layout;
+    out[6] = layout as u8;
     out[7] = feel;
     for (i, r) in reference.iter().enumerate() {
         out[8 + 2 * i..10 + 2 * i].copy_from_slice(&r.to_le_bytes());
@@ -43,10 +49,14 @@ pub fn encode(layout: u8, feel: u8, reference: &[i16; KEY_SENSORS]) -> [u8; RECO
 
 /// Reads a record for this layout and feel. Also accepts the byte-wise checksum OpenFlux
 /// development builds wrote; [`encode`] never writes it.
-pub fn decode(record: &[u8; RECORD_LEN], layout: u8, feel: u8) -> Option<[i16; KEY_SENSORS]> {
+pub fn decode(
+    record: &[u8; RECORD_LEN],
+    layout: KeyframeLayout,
+    feel: u8,
+) -> Option<[i16; KEY_SENSORS]> {
     if get32(record, 0) != MAGIC
         || get16(record, 4) != VERSION
-        || record[6] != layout
+        || record[6] != layout as u8
         || record[7] != feel
     {
         return None;
@@ -145,7 +155,7 @@ fn background_drift(mean: &[u16; SENSORS], reference: &[i16; KEY_SENSORS]) -> bo
 }
 
 fn align_reference(
-    layout: usize,
+    layout: KeyframeLayout,
     mean: &[u16; SENSORS],
     rest: &[i16; KEY_SENSORS],
     adjusted: &mut [i32; KEY_SENSORS],
@@ -232,16 +242,12 @@ fn classify_row(
 /// detected layout and feel. Only `mean` and the returned guard change; substituted baselines stay
 /// within the ADC's range. Nothing here should be saved.
 pub fn apply(
-    layout: u8,
+    layout: KeyframeLayout,
     mean: &mut [u16; SENSORS],
     unstable: Option<&[bool; KEY_SENSORS]>,
     reference: Option<&[i16; KEY_SENSORS]>,
 ) -> Guard {
     let mut g = Guard::default();
-    if !(1..=3).contains(&layout) {
-        return g;
-    }
-    let layout = layout as usize;
     let mut adjusted = [0i32; KEY_SENSORS];
     if let Some(reference) = reference {
         align_reference(layout, mean, reference, &mut adjusted, &mut g);

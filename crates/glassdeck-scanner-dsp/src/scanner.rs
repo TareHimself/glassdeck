@@ -19,7 +19,7 @@ use crate::guard::{
 };
 use crate::keyframe::Detector;
 use crate::layout::{
-    KEY_SENSORS, MAX_COLS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS, position_gain,
+    ByLayout, KEY_SENSORS, MAX_COLS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS, position_gain,
 };
 use crate::rapid::{KeyMotion, RapidInput, RapidState, neighbor_delta, update_row_motion};
 use crate::refine::{MODEL_LEN, Model, RefineRow};
@@ -157,11 +157,10 @@ pub struct Runtime {
     pub key_bitmap: [u8; 32],
     pub keymap_blob: [u8; MAX_BLOB],
     pub keymap_len: usize,
-    /// By layout ID; index 0 is unused.
-    pub layouts: [Option<LayoutView>; 4],
+    pub layouts: ByLayout<Option<LayoutView>>,
     pub profiles: [Profile; MAX_PROFILES],
     pub num_profiles: u32,
-    pub keyframe_layout: u8,
+    pub keyframe_layout: Option<KeyframeLayout>,
     pub keyframe_attached: bool,
     pub switch_feel: u8,
     /// The configured, default or switched base layers.
@@ -175,7 +174,7 @@ pub struct Runtime {
     pub platform_code: u32,
     pub active_profile: u32,
     pub macro_active: bool,
-    pub macro_layout: u8,
+    pub macro_layout: Option<KeyframeLayout>,
     pub macro_clock_updated: bool,
     pub macro_hid_ready: bool,
     pub macro_id: u16,
@@ -242,10 +241,10 @@ impl Default for Runtime {
             key_bitmap: [0; 32],
             keymap_blob: [0; MAX_BLOB],
             keymap_len: 0,
-            layouts: [None; 4],
+            layouts: ByLayout([None; 3]),
             profiles: [Profile::default(); MAX_PROFILES],
             num_profiles: 0,
-            keyframe_layout: 0,
+            keyframe_layout: None,
             keyframe_attached: false,
             switch_feel: 0,
             active_layer_bitfield: 1,
@@ -256,7 +255,7 @@ impl Default for Runtime {
             platform_code: 0,
             active_profile: 0,
             macro_active: false,
-            macro_layout: 0,
+            macro_layout: None,
             macro_clock_updated: false,
             macro_hid_ready: true,
             macro_id: 0,
@@ -351,11 +350,11 @@ impl Runtime {
         self.reset_tracking();
     }
 
-    /// Records the attached keyframe (layout 1 ANSI, 2 ISO, 3 JIS) and resets key state if it
-    /// changed. A layout out of range while attached is ignored.
-    pub fn set_keyframe(&mut self, attached: bool, layout: u8, feel: u8) {
-        let (layout, feel) = if attached { (layout, feel) } else { (0, 0) };
-        if attached && !(1..=3).contains(&layout) {
+    /// Records the attached keyframe and resets key state if it changed. Attached without a layout
+    /// is ignored.
+    pub fn set_keyframe(&mut self, attached: bool, layout: Option<KeyframeLayout>, feel: u8) {
+        let (layout, feel) = if attached { (layout, feel) } else { (None, 0) };
+        if attached && layout.is_none() {
             return;
         }
         if self.keyframe_attached == attached
@@ -393,9 +392,13 @@ impl Runtime {
         }
     }
 
+    pub fn attached_layout(&self) -> Option<KeyframeLayout> {
+        self.keyframe_layout.filter(|_| self.keyframe_attached)
+    }
+
     /// The mode the keys use: the active one, or 0 when the attached layout has fewer modes.
     pub fn effective_actuation_mode(&self) -> u32 {
-        match self.layouts[self.keyframe_layout as usize] {
+        match self.keyframe_layout.and_then(|layout| self.layouts[layout]) {
             Some(lv) if self.active_actuation_mode >= lv.num_act_modes as u32 => 0,
             _ => self.active_actuation_mode,
         }
@@ -425,14 +428,14 @@ impl Runtime {
     /// Checks and loads a keymap blob. Leaves the runtime alone when it doesn't parse.
     pub fn load_keymap(&mut self, blob: &[u8]) -> Result<(), KeymapError> {
         let keymap = Keymap::parse(blob)?;
-        let mut layouts = [None; 4];
-        for layout in [
-            KeyframeLayout::Ansi,
-            KeyframeLayout::Iso,
-            KeyframeLayout::Jis,
-        ] {
-            layouts[layout as usize] = keymap.section(layout).map(LayoutView::of);
-        }
+        let layouts = ByLayout(
+            [
+                KeyframeLayout::Ansi,
+                KeyframeLayout::Iso,
+                KeyframeLayout::Jis,
+            ]
+            .map(|layout| keymap.section(layout).map(LayoutView::of)),
+        );
         self.keymap_blob[..blob.len()].copy_from_slice(blob);
         self.toggled_layer_bitfield = 0;
         self.macro_active = false;
@@ -610,7 +613,7 @@ impl Runtime {
     fn evaluate_key(
         &mut self,
         k: usize,
-        layout: u8,
+        layout: KeyframeLayout,
         row: usize,
         col: usize,
         row_keys: usize,
@@ -680,14 +683,19 @@ impl Runtime {
 
     /// The classic tracker over every row: conditioning, neighbor correction, then decisions
     /// against the previous scan's occupancy. Returns the keys evaluated.
-    fn scan_classic(&mut self, lv: Option<LayoutView>, mode: u32, stronger: bool) -> usize {
-        let layout = self.keyframe_layout;
+    fn scan_classic(
+        &mut self,
+        layout: KeyframeLayout,
+        lv: Option<LayoutView>,
+        mode: u32,
+        stronger: bool,
+    ) -> usize {
         let replaced = self.classic_setup == ClassicSetup::Replaced;
         let table_mode = if replaced { 0 } else { mode };
         let held = self.key_pressed.iter().filter(|&&p| p).count();
         let mut base = 0usize;
         for r in 0..ROWS {
-            let width = ROW_LEN[layout as usize][r] as usize;
+            let width = ROW_LEN[layout][r] as usize;
             if !(2..=MAX_COLS).contains(&width) {
                 continue;
             }
@@ -695,7 +703,7 @@ impl Runtime {
             let mut field = [0i32; MAX_COLS];
             let mut travel = [0i32; MAX_ROW_KEYS];
             for c in 0..width {
-                let s = SENSOR_MAP[layout as usize][r][c] as usize;
+                let s = SENSOR_MAP[layout][r][c] as usize;
                 field[c] = if s < SENSORS {
                     self.sensor_scaled[s]
                 } else {
@@ -772,20 +780,25 @@ impl Runtime {
     }
 
     /// The refined path: line fit, depth and refinement per row, then a decision per key.
-    fn scan_refined(&mut self, lv: Option<LayoutView>, act_mode: u32, stronger: bool) -> usize {
-        let layout = self.keyframe_layout;
+    fn scan_refined(
+        &mut self,
+        layout: KeyframeLayout,
+        lv: Option<LayoutView>,
+        act_mode: u32,
+        stronger: bool,
+    ) -> usize {
         let model = self
             .refinement
             .expect("refinement is active only with a model");
         let mut logical_k = 0;
         for row in 0..ROWS {
-            let rlen = ROW_LEN[layout as usize][row] as usize;
+            let rlen = ROW_LEN[layout][row] as usize;
             if rlen <= 1 || rlen > MAX_COLS {
                 continue;
             }
             let mut rvals = [0i32; MAX_COLS];
             for c in 0..rlen {
-                let s = SENSOR_MAP[layout as usize][row][c] as usize;
+                let s = SENSOR_MAP[layout][row][c] as usize;
                 rvals[c] = if s < SENSORS {
                     self.sensor_scaled[s]
                 } else {
@@ -808,7 +821,7 @@ impl Runtime {
         let held_count = self.key_pressed[..n_keys].iter().filter(|&&p| p).count();
         let mut k = 0;
         for row in 0..ROWS {
-            let len = ROW_LEN[layout as usize][row] as usize;
+            let len = ROW_LEN[layout][row] as usize;
             if len <= 1 || len > MAX_COLS || k >= n_keys {
                 continue;
             }
@@ -886,11 +899,10 @@ impl Runtime {
                 _ => scaled + 3,
             };
         }
-        let lid = self.keyframe_layout;
-        if !(1..=3).contains(&lid) {
+        let Some(layout) = self.keyframe_layout else {
             return out;
-        }
-        let lv = self.layouts[lid as usize];
+        };
+        let lv = self.layouts[layout];
         let act_mode = self.effective_actuation_mode();
         if self.last_scan_mode as u32 != act_mode {
             self.reload_actuation();
@@ -898,9 +910,9 @@ impl Runtime {
         }
         let stronger = feel_boosted(self.switch_feel, &self.cal);
         let mut n_keys = if self.refinement_active {
-            self.scan_refined(lv, act_mode, stronger)
+            self.scan_refined(layout, lv, act_mode, stronger)
         } else {
-            self.scan_classic(lv, act_mode, stronger)
+            self.scan_classic(layout, lv, act_mode, stronger)
         };
 
         let Some(lv) = lv else {
@@ -984,7 +996,7 @@ impl Runtime {
                     if lv.macro_len(&self.keymap_blob, id) > 0 {
                         let first = lv.macro_step(&self.keymap_blob, id, 0);
                         self.macro_active = true;
-                        self.macro_layout = lid;
+                        self.macro_layout = Some(layout);
                         self.macro_id = id;
                         self.macro_step_idx = 0;
                         self.macro_next_ms = self.macro_clock_ms.wrapping_add(first.delay_ms as u32);
@@ -1111,12 +1123,7 @@ impl Runtime {
             seq: self.uart_tx_seq,
             pressed: self.key_bitmap,
             uptime_ms: timestamp_ms,
-            keyframe_layout: match self.keyframe_layout {
-                1 => Some(KeyframeLayout::Ansi),
-                2 => Some(KeyframeLayout::Iso),
-                3 => Some(KeyframeLayout::Jis),
-                _ => None,
-            },
+            keyframe_layout: self.keyframe_layout,
             keyframe_attached: self.keyframe_attached,
             switch_feel: self.switch_feel,
             active_layers: layers,
@@ -1193,21 +1200,16 @@ impl Runtime {
         bridge_connected: bool,
     ) {
         self.baseline_adc = *mean;
-        if !self.keyframe_attached {
+        let Some(layout) = self.attached_layout() else {
             self.lifecycle.calibrated = false;
             return;
-        }
+        };
         let reference = self.rest_ref_valid.then_some(&self.rest_ref_adc);
-        let guard = rest::apply(
-            self.keyframe_layout,
-            &mut self.baseline_adc,
-            Some(unstable),
-            reference,
-        );
+        let guard = rest::apply(layout, &mut self.baseline_adc, Some(unstable), reference);
         let l = &mut self.lifecycle;
         l.thermal.acquired(&self.baseline_adc);
         l.rest = RestSession::begin(
-            self.keyframe_layout,
+            layout,
             &guard,
             bridge_connected,
             self.qc_mode,
@@ -1224,7 +1226,10 @@ impl Runtime {
     #[inline(never)]
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ram_func"))]
     pub fn finish_scan(&mut self, now_ms: u32) -> bool {
-        if !self.lifecycle.calibrated || !self.keyframe_attached {
+        let Some(layout) = self.attached_layout() else {
+            return false;
+        };
+        if !self.lifecycle.calibrated {
             return false;
         }
         let l = &mut self.lifecycle;
@@ -1241,7 +1246,7 @@ impl Runtime {
         // Accessory module fields aren't detected.
         let observed = l.observed;
         if l.thermal.after_scan(
-            self.keyframe_layout,
+            layout,
             now_ms,
             &self.raw_adc,
             &mut self.baseline_adc,
@@ -1377,15 +1382,15 @@ mod tests {
         assert_eq!(Runtime::DEFAULT, Runtime::default());
     }
 
-    const ANSI: u8 = 1;
+    const ANSI: KeyframeLayout = KeyframeLayout::Ansi;
 
     /// Each classic key's actuation and release depth as its table entry and position give them.
     fn expected(rt: &Runtime, mode: u32) -> Vec<(usize, usize, u16, u16)> {
-        let lv = rt.layouts[ANSI as usize];
+        let lv = rt.layouts[ANSI];
         let mut out = Vec::new();
         let mut k = 0;
         for r in 0..ROWS {
-            let width = ROW_LEN[ANSI as usize][r] as usize;
+            let width = ROW_LEN[ANSI][r] as usize;
             for c in 0..width - 1 {
                 let setting = rt.actuation(lv.as_ref(), mode, k);
                 let (act, depth) = match setting {
@@ -1425,7 +1430,7 @@ mod tests {
     fn attached() -> (Runtime, [u16; SENSORS]) {
         let mut rt = Runtime::default();
         rt.load_keymap(&input("keymap1")).unwrap();
-        rt.set_keyframe(true, ANSI, 0);
+        rt.set_keyframe(true, Some(ANSI), 0);
         let rest = rt.baseline_adc;
         rt.process_scan(&rest);
         (rt, rest)
@@ -1435,7 +1440,7 @@ mod tests {
     fn position_gain_is_applied_once_after_a_mode_change() {
         let (mut rt, rest) = attached();
         assert_thresholds(&rt, 0, "attach");
-        assert!(rt.layouts[ANSI as usize].unwrap().num_act_modes > 1);
+        assert!(rt.layouts[ANSI].unwrap().num_act_modes > 1);
         rt.active_actuation_mode = 1;
         rt.process_scan(&rest);
         assert_thresholds(&rt, 1, "mode 1");

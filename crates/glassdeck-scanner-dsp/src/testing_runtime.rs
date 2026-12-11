@@ -6,6 +6,7 @@
 )]
 
 use glassdeck_scanner_proto::keymap::{DISABLED, KeyCode, LayerKind, TRANSPARENT};
+use glassdeck_scanner_proto::serial::KeyframeLayout;
 
 use crate::calibration::Calibration;
 use crate::layout::{KEY_SENSORS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
@@ -29,7 +30,7 @@ fn adc(v: i32) -> u16 {
 
 struct Board {
     rest: [i32; SENSORS],
-    layout: usize,
+    layout: KeyframeLayout,
     frame_on: bool,
     travel: [[i32; 16]; ROWS],
     target: [[i32; 16]; ROWS],
@@ -38,7 +39,7 @@ struct Board {
 }
 
 impl Board {
-    fn new(rng: &mut Rng, layout: usize, id0: i32, id1: i32) -> Self {
+    fn new(rng: &mut Rng, layout: KeyframeLayout, id0: i32, id1: i32) -> Self {
         let mut rest = [0; SENSORS];
         for r in rest.iter_mut() {
             *r = 1500 + rng.pick(1000);
@@ -159,7 +160,7 @@ fn keycode_word(code: KeyCode) -> u32 {
 /// Returns the scan hashes and how many scans sent a keyboard report with a key in it.
 fn runtime_case(
     seed: u32,
-    layout: usize,
+    layout: KeyframeLayout,
     id0: i32,
     id1: i32,
     refined: bool,
@@ -233,8 +234,8 @@ fn runtime_case(
             let unstable: [bool; KEY_SENSORS] = core::array::from_fn(|i| high[i] - low[i] > 40);
             last_full = now;
             rt.rest_ref_valid = false;
-            if rt.keyframe_attached
-                && let Some(reference) = saved[rt.keyframe_layout as usize][rt.switch_feel as usize]
+            if let Some(layout) = rt.attached_layout()
+                && let Some(reference) = saved[layout as usize][rt.switch_feel as usize]
             {
                 rt.rest_ref_adc = reference;
                 rt.rest_ref_valid = true;
@@ -248,7 +249,8 @@ fn runtime_case(
         let save = rt.finish_scan(now);
         h.mix(save as i32);
         if save {
-            saved[rt.keyframe_layout as usize][rt.switch_feel as usize] = Some(rt.rest_ref_adc);
+            let layout = rt.attached_layout().expect("only an attached frame saves");
+            saved[layout as usize][rt.switch_feel as usize] = Some(rt.rest_ref_adc);
         }
         h.mix(rt.platform_dirty as i32);
         rt.platform_dirty = false;
@@ -318,7 +320,7 @@ fn runtime_case(
         };
         for v in [
             rt.keyframe_attached as i32,
-            rt.keyframe_layout as i32,
+            rt.keyframe_layout.map_or(0, |layout| layout as i32),
             rt.switch_feel as i32,
             rt.lifecycle.attach_phase as i32,
             rt.lifecycle.calibrated as i32,
@@ -339,17 +341,17 @@ fn runtime_case(
 #[test]
 fn the_runtime_matches_its_snapshot_every_scan() {
     for (name, seed, layout, id0, id1, refined, detach) in [
-        ("runtime.ansi_classic", 30, 1, 2700, 2200, false, false),
-        ("runtime.iso_refined", 31, 2, 1900, 1400, true, false),
-        ("runtime.ansi_detach", 32, 1, 2700, 1400, false, true),
+        ("runtime.ansi_classic", 30, KeyframeLayout::Ansi, 2700, 2200, false, false),
+        ("runtime.iso_refined", 31, KeyframeLayout::Iso, 1900, 1400, true, false),
+        ("runtime.ansi_detach", 32, KeyframeLayout::Ansi, 2700, 1400, false, true),
     ] {
         let (hashes, typing, rt) = runtime_case(seed, layout, id0, id1, refined, detach);
         eprintln!(
-            "{name}: {typing} scans typing, {} events, layout {}",
+            "{name}: {typing} scans typing, {} events, layout {:?}",
             rt.of_event_seq, rt.keyframe_layout
         );
         assert!(
-            rt.keyframe_attached && rt.keyframe_layout == layout as u8,
+            rt.keyframe_attached && rt.keyframe_layout == Some(layout),
             "{name}: never attached"
         );
         assert!(typing > 500, "{name}: too little typing ({typing})");

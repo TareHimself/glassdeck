@@ -3,6 +3,7 @@
 //! C output; after a deliberate behaviour change, re-record them with `UPDATE_SNAPSHOTS=1`.
 
 use glassdeck_scanner_proto::keymap::Actuation;
+use glassdeck_scanner_proto::serial::KeyframeLayout;
 
 use crate::classic::{self, Keys, Neighbors, Settings, Thresholds};
 use crate::depth::DepthRow;
@@ -176,7 +177,7 @@ fn assert_scans(name: &str, got: &[String]) {
 /// Returns the scan hashes and how many key-down scans there were.
 fn classic_case(
     seed: u32,
-    layout: u8,
+    layout: KeyframeLayout,
     row: usize,
     width: usize,
     has_table: bool,
@@ -357,11 +358,11 @@ fn rapid_case(seed: u32, n: usize) -> (Vec<String>, usize) {
 #[test]
 fn classic_tracker_matches_its_snapshot_every_scan() {
     for (name, seed, layout, row, width, has_table) in [
-        ("classic.ansi_top", 1, 1, 0, 17, true),
-        ("classic.iso_row3", 2, 2, 3, 16, true),
-        ("classic.jis_space", 3, 3, 5, 14, true),
-        ("classic.ansi_space", 4, 1, 5, 12, true),
-        ("classic.no_table", 5, 2, 2, 16, false),
+        ("classic.ansi_top", 1, KeyframeLayout::Ansi, 0, 17, true),
+        ("classic.iso_row3", 2, KeyframeLayout::Iso, 3, 16, true),
+        ("classic.jis_space", 3, KeyframeLayout::Jis, 5, 14, true),
+        ("classic.ansi_space", 4, KeyframeLayout::Ansi, 5, 12, true),
+        ("classic.no_table", 5, KeyframeLayout::Iso, 2, 16, false),
     ] {
         let (hashes, downs) = classic_case(seed, layout, row, width, has_table);
         assert!(

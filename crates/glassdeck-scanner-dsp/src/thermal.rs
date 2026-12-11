@@ -1,6 +1,8 @@
 //! Temperature drift: watches spare reference sensors and quiet keys, and re-learns resting
 //! values when the whole board's field drifts (Keyglass `fw_thermal.c`).
 
+use glassdeck_scanner_proto::serial::KeyframeLayout;
+
 use crate::layout::{KEY_SENSORS, MAX_COLS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
 
 /// One key as the scan left it.
@@ -41,7 +43,7 @@ pub struct Thermal {
     pub initialized: bool,
     pub module_mode: bool,
     pub evidence: u8,
-    pub layout: u8,
+    pub layout: Option<KeyframeLayout>,
     pub reference_count: u8,
     pub reference_channel: [u8; REFERENCES],
     pub inverse_center: [i16; KEY_SENSORS],
@@ -79,7 +81,7 @@ impl Default for Thermal {
             initialized: false,
             module_mode: false,
             evidence: 0,
-            layout: 0,
+            layout: None,
             reference_count: 0,
             reference_channel: [0; REFERENCES],
             inverse_center: [0; KEY_SENSORS],
@@ -144,7 +146,7 @@ struct Sweep<'a> {
     raw: &'a [u16; SENSORS],
     baseline: &'a [u16; SENSORS],
     keys: &'a KeyGrid,
-    layout: usize,
+    layout: KeyframeLayout,
     held: u32,
 }
 
@@ -191,7 +193,7 @@ impl Thermal {
         self.sustained_drift = false;
     }
 
-    fn select_reference_channels(&mut self, layout: usize) {
+    fn select_reference_channels(&mut self, layout: KeyframeLayout) {
         let mut mapped = [false; KEY_SENSORS];
         for r in 0..ROWS {
             for c in 0..ROW_LEN[layout][r] as usize {
@@ -205,7 +207,7 @@ impl Thermal {
                 self.reference_count += 1;
             }
         }
-        self.layout = layout as u8;
+        self.layout = Some(layout);
         self.sum = [0; REFERENCES];
         self.initialized = false;
         self.windows = 0;
@@ -396,7 +398,7 @@ impl Thermal {
     /// histories must restart. `module_fields`: an accessory is over the reference sensors.
     pub fn after_scan(
         &mut self,
-        layout: u8,
+        layout: KeyframeLayout,
         now_ms: u32,
         raw: &[u16; SENSORS],
         baseline: &mut [u16; SENSORS],
@@ -408,11 +410,7 @@ impl Thermal {
             .clock_ms
             .wrapping_add(now_ms.wrapping_sub(self.clock_ms as u32) as u64);
         let ms = self.clock_ms;
-        if !(1..=3).contains(&layout) {
-            return false;
-        }
-        let layout = layout as usize;
-        if self.layout as usize != layout {
+        if self.layout != Some(layout) {
             self.select_reference_channels(layout);
         }
         let mut held = 0;
