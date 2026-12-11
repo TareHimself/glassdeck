@@ -12,7 +12,7 @@ use crate::calibration::Calibration;
 use crate::layout::{KEY_SENSORS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
 use crate::refine::MODEL_LEN;
 use crate::scanner::{ClassicSetup, HidScheduler, HidSink, MAX_KEYS, Runtime};
-use crate::testing::{Hash, Rng, Snapshot, assert_scans_in, snapshot};
+use crate::testing::{Hash, Rng, Snapshot, assert_scans_in, keyframe_numbers, snapshot};
 
 const SNAPSHOT: Snapshot = snapshot!("runtime.txt");
 
@@ -234,8 +234,8 @@ fn runtime_case(
             let unstable: [bool; KEY_SENSORS] = core::array::from_fn(|i| high[i] - low[i] > 40);
             last_full = now;
             rt.rest_ref_valid = false;
-            if let Some(layout) = rt.attached_layout()
-                && let Some(reference) = saved[layout as usize][rt.switch_feel as usize]
+            if let Some(k) = rt.keyframe.attached()
+                && let Some(reference) = saved[k.layout as usize][k.switch_feel as usize]
             {
                 rt.rest_ref_adc = reference;
                 rt.rest_ref_valid = true;
@@ -249,8 +249,8 @@ fn runtime_case(
         let save = rt.finish_scan(now);
         h.mix(save as i32);
         if save {
-            let layout = rt.attached_layout().expect("only an attached frame saves");
-            saved[layout as usize][rt.switch_feel as usize] = Some(rt.rest_ref_adc);
+            let k = rt.keyframe.attached().expect("only an attached frame saves");
+            saved[k.layout as usize][k.switch_feel as usize] = Some(rt.rest_ref_adc);
         }
         h.mix(rt.platform_dirty as i32);
         rt.platform_dirty = false;
@@ -318,18 +318,14 @@ fn runtime_case(
             ClassicSetup::Replaced => 2,
             ClassicSetup::Ready => 3,
         };
-        for v in [
-            rt.keyframe_attached as i32,
-            rt.keyframe_layout.map_or(0, |layout| layout as i32),
-            rt.switch_feel as i32,
-            rt.lifecycle.attach_phase as i32,
+        for v in keyframe_numbers(rt.keyframe).into_iter().chain([
             rt.lifecycle.calibrated as i32,
             rt.rest_ref_valid as i32,
             rt.of_event_seq as i32,
             rt.uart_tx_seq as i32,
             setup,
             rt.last_scan_mode as i32,
-        ] {
+        ]) {
             h.mix(v);
         }
         hashes.push(h.hex());
@@ -347,11 +343,12 @@ fn the_runtime_matches_its_snapshot_every_scan() {
     ] {
         let (hashes, typing, rt) = runtime_case(seed, layout, id0, id1, refined, detach);
         eprintln!(
-            "{name}: {typing} scans typing, {} events, layout {:?}",
-            rt.of_event_seq, rt.keyframe_layout
+            "{name}: {typing} scans typing, {} events, keyframe {:?}",
+            rt.of_event_seq, rt.keyframe
         );
-        assert!(
-            rt.keyframe_attached && rt.keyframe_layout == Some(layout),
+        assert_eq!(
+            rt.keyframe.attached().map(|k| k.layout),
+            Some(layout),
             "{name}: never attached"
         );
         assert!(typing > 500, "{name}: too little typing ({typing})");

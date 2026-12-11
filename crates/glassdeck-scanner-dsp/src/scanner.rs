@@ -17,7 +17,7 @@ use crate::depth::DepthRow;
 use crate::guard::{
     CHORD_CONFIRM_US, CONFIRM_US, fixed_candidate, guard_key_signal, is_clear_change,
 };
-use crate::keyframe::Detector;
+use crate::keyframe::{Detector, Keyframe, KeyframeState};
 use crate::layout::{
     ByLayout, KEY_SENSORS, MAX_COLS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS, position_gain,
 };
@@ -123,8 +123,6 @@ pub struct Lifecycle {
     pub confirmed: [[bool; 16]; ROWS],
     pub proposed: [[bool; 16]; ROWS],
     pub calibrated: bool,
-    /// 0 absent, 1 detecting, 2 settling, 3 attached, 4 recovering.
-    pub attach_phase: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,9 +158,7 @@ pub struct Runtime {
     pub layouts: ByLayout<Option<LayoutView>>,
     pub profiles: [Profile; MAX_PROFILES],
     pub num_profiles: u32,
-    pub keyframe_layout: Option<KeyframeLayout>,
-    pub keyframe_attached: bool,
-    pub switch_feel: u8,
+    pub keyframe: KeyframeState,
     /// The configured, default or switched base layers.
     pub active_layer_bitfield: u32,
     /// Layers latched on by toggle keys.
@@ -244,9 +240,7 @@ impl Default for Runtime {
             layouts: ByLayout([None; 3]),
             profiles: [Profile::default(); MAX_PROFILES],
             num_profiles: 0,
-            keyframe_layout: None,
-            keyframe_attached: false,
-            switch_feel: 0,
+            keyframe: KeyframeState::Absent,
             active_layer_bitfield: 1,
             toggled_layer_bitfield: 0,
             effective_layer_bitfield: 1,
@@ -350,23 +344,19 @@ impl Runtime {
         self.reset_tracking();
     }
 
-    /// Records the attached keyframe and resets key state if it changed. Attached without a layout
-    /// is ignored.
-    pub fn set_keyframe(&mut self, attached: bool, layout: Option<KeyframeLayout>, feel: u8) {
-        let (layout, feel) = if attached { (layout, feel) } else { (None, 0) };
-        if attached && layout.is_none() {
+    fn move_keyframe(&mut self, to: KeyframeState) {
+        self.keyframe = self
+            .keyframe
+            .move_to(to)
+            .expect("the detector and boot recovery only make allowed moves");
+    }
+
+    /// Records the attached keyframe, or none, and resets key state if it changed.
+    pub fn set_keyframe(&mut self, keyframe: Option<Keyframe>) {
+        if self.keyframe.attached() == keyframe {
             return;
         }
-        if self.keyframe_attached == attached
-            && self.keyframe_layout == layout
-            && self.switch_feel == feel
-        {
-            return;
-        }
-        self.keyframe_attached = attached;
-        self.keyframe_layout = layout;
-        self.lifecycle.attach_phase = if attached { 3 } else { 0 };
-        self.switch_feel = feel;
+        self.move_keyframe(keyframe.map_or(KeyframeState::Absent, KeyframeState::Attached));
         self.rest_ref_valid = false;
         self.lifecycle.calibrated = false;
         self.classic_setup = ClassicSetup::Attach;
@@ -392,13 +382,9 @@ impl Runtime {
         }
     }
 
-    pub fn attached_layout(&self) -> Option<KeyframeLayout> {
-        self.keyframe_layout.filter(|_| self.keyframe_attached)
-    }
-
     /// The mode the keys use: the active one, or 0 when the attached layout has fewer modes.
     pub fn effective_actuation_mode(&self) -> u32 {
-        match self.keyframe_layout.and_then(|layout| self.layouts[layout]) {
+        match self.keyframe.attached().and_then(|k| self.layouts[k.layout]) {
             Some(lv) if self.active_actuation_mode >= lv.num_act_modes as u32 => 0,
             _ => self.active_actuation_mode,
         }
@@ -441,7 +427,7 @@ impl Runtime {
         self.macro_active = false;
         self.macro_nkro_bitmap = [0; 32];
         self.reload_actuation();
-        if self.keyframe_attached {
+        if self.keyframe.attached().is_some() {
             self.classic_setup = ClassicSetup::Replaced;
         }
         self.keymap_len = blob.len();
@@ -875,7 +861,7 @@ impl Runtime {
         let mut out = HidReport::default();
         self.key_bitmap = [0; 32];
         self.flux = [0; MAX_KEYS];
-        if !self.keyframe_attached {
+        let Some(keyframe) = self.keyframe.attached() else {
             self.fixed_change_since_us = [None; MAX_KEYS];
             self.key_pressed = [false; MAX_KEYS];
             self.rapid = [RapidState::default(); MAX_KEYS];
@@ -883,7 +869,7 @@ impl Runtime {
             self.neighbor_vetoes = [0; MAX_KEYS];
             self.clear_actions();
             return out;
-        }
+        };
         if !self.macro_clock_updated {
             self.macro_clock_ms = self.macro_clock_ms.wrapping_add(1);
         }
@@ -899,16 +885,14 @@ impl Runtime {
                 _ => scaled + 3,
             };
         }
-        let Some(layout) = self.keyframe_layout else {
-            return out;
-        };
+        let layout = keyframe.layout;
         let lv = self.layouts[layout];
         let act_mode = self.effective_actuation_mode();
         if self.last_scan_mode as u32 != act_mode {
             self.reload_actuation();
             self.last_scan_mode = act_mode as u16;
         }
-        let stronger = feel_boosted(self.switch_feel, &self.cal);
+        let stronger = feel_boosted(keyframe.switch_feel, &self.cal);
         let mut n_keys = if self.refinement_active {
             self.scan_refined(layout, lv, act_mode, stronger)
         } else {
@@ -1031,7 +1015,8 @@ impl Runtime {
         if !self.macro_active {
             return;
         }
-        if self.macro_layout != self.keyframe_layout || self.macro_id >= lv.num_macros {
+        let layout = self.keyframe.attached().map(|k| k.layout);
+        if self.macro_layout != layout || self.macro_id >= lv.num_macros {
             self.macro_active = false;
             self.macro_nkro_bitmap = [0; 32];
             return;
@@ -1119,13 +1104,14 @@ impl Runtime {
         } else {
             self.base_layers()
         };
+        let attached = self.keyframe.attached();
         KeyState {
             seq: self.uart_tx_seq,
             pressed: self.key_bitmap,
             uptime_ms: timestamp_ms,
-            keyframe_layout: self.keyframe_layout,
-            keyframe_attached: self.keyframe_attached,
-            switch_feel: self.switch_feel,
+            keyframe_layout: attached.map(|k| k.layout),
+            keyframe_attached: attached.is_some(),
+            switch_feel: attached.map_or(0, |k| k.switch_feel),
             active_layers: layers,
             actuation_mode: self.effective_actuation_mode(),
             function_events: Some(FunctionEvents {
@@ -1137,12 +1123,12 @@ impl Runtime {
             language_code: self.language_code,
             platform_code: self.platform_code,
             active_profile: self.active_profile,
-            keyframe_phase: match self.lifecycle.attach_phase {
-                0 => KeyframePhase::Absent,
-                1 => KeyframePhase::FieldDetected,
-                2 => KeyframePhase::IdsSettling,
-                3 => KeyframePhase::Attached,
-                _ => KeyframePhase::Recovering,
+            keyframe_phase: match self.keyframe {
+                KeyframeState::Absent => KeyframePhase::Absent,
+                KeyframeState::FieldDetected => KeyframePhase::FieldDetected,
+                KeyframeState::IdsSettling => KeyframePhase::IdsSettling,
+                KeyframeState::Attached(_) => KeyframePhase::Attached,
+                KeyframeState::Recovering(_) => KeyframePhase::Recovering,
             },
             module_types: 0,
             module_buttons: 0,
@@ -1174,20 +1160,19 @@ impl Runtime {
         if last_poll != 0 && self.lifecycle.detector.last_poll_ms == last_poll {
             return false;
         }
-        let changed = frame.changed
-            || self.keyframe_attached != frame.attached
-            || self.keyframe_layout != frame.layout
-            || self.switch_feel != frame.feel;
+        let detected = frame.state.attached();
+        let changed = frame.changed || self.keyframe.attached() != detected;
         if changed {
-            self.set_keyframe(frame.attached, frame.layout, frame.feel);
+            self.set_keyframe(detected);
         }
-        let l = &mut self.lifecycle;
-        l.attach_phase = if frame.attached && l.calibrated && l.rest.inhibit_all_new {
-            4
-        } else {
-            frame.stage
-        };
-        changed && frame.attached
+        let l = &self.lifecycle;
+        self.move_keyframe(match frame.state {
+            KeyframeState::Attached(keyframe) if l.calibrated && l.rest.inhibit_all_new => {
+                KeyframeState::Recovering(keyframe)
+            }
+            state => state,
+        });
+        changed && detected.is_some()
     }
 
     /// Takes a fresh resting measurement: `mean` over eight sweeps, and the channels whose range
@@ -1200,7 +1185,7 @@ impl Runtime {
         bridge_connected: bool,
     ) {
         self.baseline_adc = *mean;
-        let Some(layout) = self.attached_layout() else {
+        let Some(Keyframe { layout, .. }) = self.keyframe.attached() else {
             self.lifecycle.calibrated = false;
             return;
         };
@@ -1226,7 +1211,7 @@ impl Runtime {
     #[inline(never)]
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ram_func"))]
     pub fn finish_scan(&mut self, now_ms: u32) -> bool {
-        let Some(layout) = self.attached_layout() else {
+        let Some(Keyframe { layout, .. }) = self.keyframe.attached() else {
             return false;
         };
         if !self.lifecycle.calibrated {
@@ -1430,7 +1415,10 @@ mod tests {
     fn attached() -> (Runtime, [u16; SENSORS]) {
         let mut rt = Runtime::default();
         rt.load_keymap(&input("keymap1")).unwrap();
-        rt.set_keyframe(true, Some(ANSI), 0);
+        rt.set_keyframe(Some(Keyframe {
+            layout: ANSI,
+            switch_feel: 0,
+        }));
         let rest = rt.baseline_adc;
         rt.process_scan(&rest);
         (rt, rest)

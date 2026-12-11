@@ -11,7 +11,7 @@ use crate::keyframe::Detector;
 use crate::layout::{KEY_SENSORS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
 use crate::rest::{self, Guard, RECORD_LEN};
 use crate::rest_session::RestSession;
-use crate::testing::{Hash, Rng, Snapshot, assert_scans_in, snapshot};
+use crate::testing::{Hash, Rng, Snapshot, assert_scans_in, keyframe_numbers, snapshot};
 use crate::thermal::{KeyGrid, Thermal, ThermalKey};
 
 const SNAPSHOT: Snapshot = snapshot!("lifecycle.txt");
@@ -69,16 +69,12 @@ fn keyframe_case(seed: u32) -> (Vec<String>, usize) {
         d.stress_frame = seed & 1 == 1 && phase == 0;
         let f = d.poll(&raw, now);
         now += 25;
-        attached_scans += f.attached as usize;
+        attached_scans += f.state.attached().is_some() as usize;
         let mut h = Hash::new();
-        for v in [
-            f.attached as i32,
-            f.layout.map_or(0, |layout| layout as i32),
-            f.feel as i32,
-            f.stage as i32,
-            f.changed as i32,
-            f.calibrate as i32,
-        ] {
+        for v in keyframe_numbers(f.state)
+            .into_iter()
+            .chain([f.changed as i32, f.calibrate as i32])
+        {
             h.mix(v);
         }
         d.history.iter().flatten().for_each(|&v| h.mix(v as i32));

@@ -5,14 +5,61 @@ use glassdeck_scanner_proto::serial::KeyframeLayout;
 
 use crate::layout::KEY_SENSORS;
 
-/// What the detector concluded. Detached reports no layout and feel 0, as does startup.
+/// What an attached keyframe's ID magnets name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Keyframe {
+    pub layout: KeyframeLayout,
+    pub switch_feel: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeyframeState {
+    #[default]
+    Absent,
+    FieldDetected,
+    IdsSettling,
+    Attached(Keyframe),
+    /// Attached, while keys held at boot are still being recovered.
+    Recovering(Keyframe),
+}
+
+/// A move [`KeyframeState::allows`] refuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IllegalMove {
+    pub from: KeyframeState,
+    pub to: KeyframeState,
+}
+
+impl KeyframeState {
+    pub fn attached(self) -> Option<Keyframe> {
+        match self {
+            Self::Attached(keyframe) | Self::Recovering(keyframe) => Some(keyframe),
+            Self::Absent | Self::FieldDetected | Self::IdsSettling => None,
+        }
+    }
+
+    /// Every reading the detector makes is a legal move; recovery only continues the keyframe
+    /// that is attached.
+    pub fn allows(self, to: Self) -> bool {
+        match to {
+            Self::Absent | Self::FieldDetected | Self::IdsSettling | Self::Attached(_) => true,
+            Self::Recovering(keyframe) => self.attached() == Some(keyframe),
+        }
+    }
+
+    pub fn move_to(self, to: Self) -> Result<Self, IllegalMove> {
+        if self.allows(to) {
+            Ok(to)
+        } else {
+            Err(IllegalMove { from: self, to })
+        }
+    }
+}
+
+/// What the detector concluded; it never reports [`KeyframeState::Recovering`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Frame {
-    pub attached: bool,
-    pub layout: Option<KeyframeLayout>,
-    pub feel: u8,
-    /// 0 absent, 1 field detected, 2 IDs settling, 3 attached.
-    pub stage: u8,
+    pub state: KeyframeState,
     pub changed: bool,
     pub calibrate: bool,
 }
@@ -156,7 +203,9 @@ impl Detector {
             }
         }
 
-        let one_moved = old.attached && ((deviation[0] > ID_MOVED) != (deviation[1] > ID_MOVED));
+        let was_attached = old.state.attached();
+        let one_moved =
+            was_attached.is_some() && ((deviation[0] > ID_MOVED) != (deviation[1] > ID_MOVED));
         let polarity: [u8; 2] = core::array::from_fn(|i| {
             if id[i] > ID_LEVELS[i].high {
                 1
@@ -175,7 +224,7 @@ impl Detector {
             if deviation[i] > ID_NOISE {
                 if deviation[i] > ID_MOVED
                     && !one_moved
-                    && (!old.attached || self.stable_id[i] != polarity[i])
+                    && (was_attached.is_none() || self.stable_id[i] != polarity[i])
                 {
                     self.stable_id[i] = 0;
                 }
@@ -202,57 +251,100 @@ impl Detector {
 
         let left = upper_median(&raw[..5]);
         let right = upper_median(&raw[107..112]);
-        let field = if old.attached {
+        let field = if was_attached.is_some() {
             left > KEEP_LEFT_ABOVE && right <= KEEP_RIGHT_AT_MOST
         } else {
             left > ATTACH_LEFT_ABOVE && right < ATTACH_RIGHT_BELOW
         };
         let stress = self.stress_frame as u8;
         let layout = KeyframeLayout::from_id(if field { self.stable_id[0] } else { stress });
-        let feel = if field { self.stable_id[1] } else { stress };
-        let mut frame = old;
-        if layout.is_some() && feel != 0 {
-            if old.attached
+        let switch_feel = if field { self.stable_id[1] } else { stress };
+        let mut attached = was_attached;
+        if let (Some(layout), 1..) = (layout, switch_feel) {
+            if was_attached.is_some()
                 || self.stable_scans >= STILL_SCANS_TO_ATTACH
                 || self.wait_scans >= WAITING_SCANS_TO_ATTACH
             {
-                frame.attached = true;
-                frame.layout = layout;
-                frame.feel = feel;
+                attached = Some(Keyframe {
+                    layout,
+                    switch_feel,
+                });
                 self.missing_scans = 0;
                 self.wait_scans = 0;
             } else {
                 self.wait_scans += 1;
             }
-        } else if !old.attached || {
+        } else if was_attached.is_none() || {
             self.missing_scans += 1;
             self.missing_scans >= MISSING_SCANS_TO_DETACH
         } {
-            frame.attached = false;
-            frame.layout = None;
-            frame.feel = 0;
+            attached = None;
             self.missing_scans = 0;
-            if !old.attached {
+            if was_attached.is_none() {
                 self.wait_scans = 0;
             }
         }
-        frame.stage = if frame.attached {
-            3
-        } else if !field {
-            0
-        } else if polarity[0] != 0
-            && polarity[1] != 0
-            && age[0] > SETTLED_SCANS
-            && age[1] > SETTLED_SCANS
-        {
-            2
-        } else {
-            1
+        let state = match attached {
+            Some(keyframe) => KeyframeState::Attached(keyframe),
+            None if !field => KeyframeState::Absent,
+            None if polarity[0] != 0
+                && polarity[1] != 0
+                && age[0] > SETTLED_SCANS
+                && age[1] > SETTLED_SCANS =>
+            {
+                KeyframeState::IdsSettling
+            }
+            None => KeyframeState::FieldDetected,
         };
-        frame.changed =
-            frame.attached != old.attached || frame.layout != old.layout || frame.feel != old.feel;
-        frame.calibrate = frame.changed && frame.attached;
-        self.frame = frame;
-        frame
+        let changed = attached != was_attached;
+        self.frame = Frame {
+            state,
+            changed,
+            calibrate: changed && attached.is_some(),
+        };
+        self.frame
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_listed_keyframe_moves_are_allowed() {
+        use KeyframeState::*;
+        let ansi = Keyframe {
+            layout: KeyframeLayout::Ansi,
+            switch_feel: 1,
+        };
+        let iso = Keyframe {
+            layout: KeyframeLayout::Iso,
+            switch_feel: 2,
+        };
+        let states = [
+            Absent,
+            FieldDetected,
+            IdsSettling,
+            Attached(ansi),
+            Attached(iso),
+            Recovering(ansi),
+            Recovering(iso),
+        ];
+        let allowed = [
+            (Attached(ansi), Recovering(ansi)),
+            (Recovering(ansi), Recovering(ansi)),
+            (Attached(iso), Recovering(iso)),
+            (Recovering(iso), Recovering(iso)),
+        ];
+        for from in states {
+            for to in states {
+                let listed = !matches!(to, Recovering(_)) || allowed.contains(&(from, to));
+                let moved = from.move_to(to);
+                assert_eq!(moved.is_ok(), listed, "{from:?} to {to:?}");
+                if let Ok(state) = moved {
+                    assert_eq!(state, to);
+                }
+            }
+        }
     }
 }

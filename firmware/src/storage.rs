@@ -7,10 +7,10 @@ use core::ffi::{CStr, c_char, c_void};
 
 use glassdeck_scanner_dsp::calibration::{Calibration, FACTORS_LEN, INFO_LEN};
 use glassdeck_scanner_dsp::commands::{Storage, StoredRefinement};
+use glassdeck_scanner_dsp::keyframe::Keyframe;
 use glassdeck_scanner_dsp::rest;
 use glassdeck_scanner_dsp::scanner::Runtime;
 use glassdeck_scanner_proto::keymap::{MAX_BLOB, ProfileSettings};
-use glassdeck_scanner_proto::serial::KeyframeLayout;
 use glassdeck_scanner_proto::usb::{REFINEMENT_RECORD_LEN, RefinementRecord};
 
 pub const PARTITION_OFFSET: u32 = 0x00F0_0000;
@@ -211,28 +211,28 @@ impl Store {
     }
 
     pub fn save_rest_reference(&mut self, rt: &Runtime) -> bool {
-        let Some(layout) = rt.attached_layout() else {
+        let Some(keyframe) = rt.keyframe.attached() else {
             return false;
         };
         if !rt.rest_ref_valid {
             return false;
         }
-        let record = rest::encode(layout, rt.switch_feel, &rt.rest_ref_adc);
-        self.write_file(rest_reference_name(layout, rt.switch_feel).as_c(), &record)
+        let record = rest::encode(keyframe.layout, keyframe.switch_feel, &rt.rest_ref_adc);
+        self.write_file(rest_reference_name(keyframe).as_c(), &record)
     }
 
     /// Loads the rest reference for the attached layout and feel; clears it when there is none.
     pub fn load_rest_reference(&mut self, rt: &mut Runtime) {
         rt.rest_ref_valid = false;
-        let Some(layout) = rt.attached_layout() else {
+        let Some(keyframe) = rt.keyframe.attached() else {
             return;
         };
         let mut record = [0; rest::RECORD_LEN];
-        let name = rest_reference_name(layout, rt.switch_feel);
+        let name = rest_reference_name(keyframe);
         if self.read_exact(name.as_c(), &mut record) != Some(rest::RECORD_LEN) {
             return;
         }
-        if let Some(reference) = rest::decode(&record, layout, rt.switch_feel) {
+        if let Some(reference) = rest::decode(&record, keyframe.layout, keyframe.switch_feel) {
             rt.rest_ref_adc = reference;
             rt.rest_ref_valid = true;
         }
@@ -267,12 +267,12 @@ impl RestReferenceName {
     }
 }
 
-fn rest_reference_name(layout: KeyframeLayout, feel: u8) -> RestReferenceName {
+fn rest_reference_name(keyframe: Keyframe) -> RestReferenceName {
     let mut name = [0; 20];
     name[..15].copy_from_slice(b"rest_reference_");
-    name[15] = b'0' + layout as u8;
+    name[15] = b'0' + keyframe.layout as u8;
     name[16] = b'_';
-    name[17] = b'0' + feel % 10;
+    name[17] = b'0' + keyframe.switch_feel % 10;
     RestReferenceName(name)
 }
 

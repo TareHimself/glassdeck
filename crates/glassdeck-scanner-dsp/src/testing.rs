@@ -8,6 +8,7 @@ use glassdeck_scanner_proto::serial::KeyframeLayout;
 use crate::classic::{self, Keys, Neighbors, Settings, Thresholds};
 use crate::depth::DepthRow;
 use crate::guard::{fixed_candidate, guard_key_signal};
+use crate::keyframe::KeyframeState;
 use crate::rapid::{KeyMotion, RapidInput, RapidState, neighbor_delta, update_row_motion};
 use crate::refine::{MODEL_LEN, Model, RefineRow};
 use crate::{MAX_ROW_KEYS, MAX_ROW_SENSORS, condition_row_q4};
@@ -46,6 +47,24 @@ impl Hash {
     pub(crate) fn hex(&self) -> String {
         format!("{:016x}", self.0)
     }
+}
+
+/// A keyframe state as the snapshots hash it: attached, layout, switch feel, then phase.
+pub(crate) fn keyframe_numbers(state: KeyframeState) -> [i32; 4] {
+    let attached = state.attached();
+    let phase = match state {
+        KeyframeState::Absent => 0,
+        KeyframeState::FieldDetected => 1,
+        KeyframeState::IdsSettling => 2,
+        KeyframeState::Attached(_) => 3,
+        KeyframeState::Recovering(_) => 4,
+    };
+    [
+        attached.is_some() as i32,
+        attached.map_or(0, |k| k.layout as i32),
+        attached.map_or(0, |k| k.switch_feel as i32),
+        phase,
+    ]
 }
 
 #[derive(Default)]
