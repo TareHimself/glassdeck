@@ -2,6 +2,8 @@
 //! outputs and state are hashed and compared with `snapshots/`. The snapshots began as Keyglass's
 //! C output; after a deliberate behaviour change, re-record them with `UPDATE_SNAPSHOTS=1`.
 
+use glassdeck_scanner_proto::keymap::Actuation;
+
 use crate::classic::{self, Keys, Neighbors, Settings, Thresholds};
 use crate::depth::DepthRow;
 use crate::guard::{fixed_candidate, guard_key_signal};
@@ -82,11 +84,11 @@ impl Sim {
     }
 }
 
-fn random_word(rng: &mut Rng) -> u32 {
+fn random_entry(rng: &mut Rng) -> Actuation {
     let kind = rng.pick(4) as u32;
     let release = (40 + rng.pick(400)) as u32;
     let actuation = (300 + rng.pick(900)) as u32;
-    (kind << 30) | (release << 12) | actuation
+    Actuation::from_word((kind << 30) | (release << 12) | actuation)
 }
 
 /// Lines of `name value` in `snapshots/`: one line per scan for a case, or one fixed input.
@@ -185,15 +187,15 @@ fn classic_case(
         (Settings::default(), Keys::default(), Neighbors::default());
     let n = width - 1;
     for c in 0..n {
-        let word = random_word(&mut rng);
-        keys.load(&mut cfg, layout, row, c, has_table, word);
+        let entry = random_entry(&mut rng);
+        keys.load(&mut cfg, layout, row, c, has_table.then_some(entry));
     }
     let (mut hashes, mut downs) = (Vec::new(), 0);
     for scan in 0..800 {
         if scan == 400 {
             for c in 0..n {
-                let word = random_word(&mut rng);
-                keys.load(&mut cfg, layout, row, c, has_table, word);
+                let entry = random_entry(&mut rng);
+                keys.load(&mut cfg, layout, row, c, has_table.then_some(entry));
             }
         }
         if scan == 600 {

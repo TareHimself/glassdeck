@@ -4,8 +4,8 @@
 //! firmware feeds it readings and the clock, and does the I/O.
 
 use glassdeck_scanner_proto::keymap::{
-    DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH, Keymap, MAX_BLOB, MAX_PROFILES, Profile,
-    ProfileError, ProfileSettings,
+    Actuation, DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH, KeyCode, Keymap, KeymapError, LayerKind,
+    MAX_BLOB, MAX_PROFILES, MacroStep, Profile, ProfileError, ProfileSettings, Section,
 };
 use glassdeck_scanner_proto::serial::{
     self, FunctionEvents, KeyState, KeyframeLayout, KeyframePhase, SensorReadings,
@@ -30,21 +30,64 @@ use crate::{MAX_ROW_KEYS, condition_row_q4};
 
 pub const MAX_KEYS: usize = 96;
 const RESTING_BASELINE: u16 = 1800;
-const TRANSPARENT: u32 = 0x5000_0000;
-const DISABLED: u32 = 0xF000_0000;
 
-/// One layout's place in the stored keymap, in words from the blob's start.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// One layout's section of the stored keymap, which it reads through the keymap's decoders. Only
+/// a section of a keymap that parsed makes one, and it reads that keymap's blob.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutView {
     pub num_act_modes: u16,
     pub num_keys: u16,
     pub num_layers: u16,
     pub num_macros: u16,
-    pub macro_pool_words: u32,
-    /// Offsets from `section_word`.
-    pub keycodes_word_off: u32,
-    pub actuations_word_off: u32,
-    pub section_word: u32,
+    pool_word: u32,
+    keycodes_word: u32,
+    actuations_word: u32,
+}
+
+impl LayoutView {
+    fn of(section: &Section<'_>) -> Self {
+        Self {
+            num_act_modes: section.modes() as u16,
+            num_keys: section.keys() as u16,
+            num_layers: section.layers() as u16,
+            num_macros: section.macro_count() as u16,
+            pool_word: section.pool_word(),
+            keycodes_word: section.keycodes_word(),
+            actuations_word: section.actuations_word(),
+        }
+    }
+
+    fn word(blob: &[u8], index: u32) -> u32 {
+        let at = index as usize * 4;
+        u32::from_le_bytes(blob[at..at + 4].try_into().unwrap())
+    }
+
+    pub fn keycode(&self, blob: &[u8], layer: u32, key: usize) -> KeyCode {
+        let index = self.keycodes_word + layer * self.num_keys as u32 + key as u32;
+        KeyCode::from_word(Self::word(blob, index))
+    }
+
+    /// `None` for a key past the section's keys, which keeps the defaults without position gain.
+    pub fn actuation(&self, blob: &[u8], mode: u32, key: usize) -> Option<Actuation> {
+        (key < self.num_keys as usize).then(|| {
+            let index = self.actuations_word + mode * self.num_keys as u32 + key as u32;
+            Actuation::from_word(Self::word(blob, index))
+        })
+    }
+
+    pub fn macro_len(&self, blob: &[u8], id: u16) -> u32 {
+        Self::word(blob, self.pool_word + self.macro_start(blob, id))
+    }
+
+    pub fn macro_step(&self, blob: &[u8], id: u16, step: u32) -> MacroStep {
+        let index = self.pool_word + self.macro_start(blob, id) + 1 + step;
+        MacroStep::from_word(Self::word(blob, index))
+    }
+
+    /// Where the macro's length word is, in words from the pool's start.
+    fn macro_start(&self, blob: &[u8], id: u16) -> u32 {
+        Self::word(blob, self.pool_word + id as u32)
+    }
 }
 
 /// What the classic tracker must do with its settings at the next scan.
@@ -110,7 +153,7 @@ pub struct Runtime {
     pub neighbor_vetoes: [u8; MAX_KEYS],
     pub last_scan_mode: u16,
     pub latched_valid: [bool; MAX_KEYS],
-    pub latched_action: [u32; MAX_KEYS],
+    pub latched_action: [KeyCode; MAX_KEYS],
     pub key_bitmap: [u8; 32],
     pub keymap_blob: [u8; MAX_BLOB],
     pub keymap_len: usize,
@@ -195,7 +238,7 @@ impl Default for Runtime {
             neighbor_vetoes: [0; MAX_KEYS],
             last_scan_mode: 0,
             latched_valid: [false; MAX_KEYS],
-            latched_action: [0; MAX_KEYS],
+            latched_action: [KeyCode::Nothing; MAX_KEYS],
             key_bitmap: [0; 32],
             keymap_blob: [0; MAX_BLOB],
             keymap_len: 0,
@@ -284,35 +327,10 @@ fn set_bit(bitmap: &mut [u8; 32], bit: usize) {
 }
 
 impl Runtime {
-    fn word(&self, index: u32) -> u32 {
-        let at = index as usize * 4;
-        u32::from_le_bytes(self.keymap_blob[at..at + 4].try_into().unwrap())
-    }
-
-    fn section_word(&self, lv: &LayoutView, i: u32) -> u32 {
-        self.word(lv.section_word + i)
-    }
-
-    fn setting_word(&self, lv: Option<&LayoutView>, mode: u32, key: usize) -> u32 {
-        match lv {
-            Some(lv) if key < lv.num_keys as usize => self.section_word(
-                lv,
-                lv.actuations_word_off + mode * lv.num_keys as u32 + key as u32,
-            ),
-            _ => 0,
-        }
-    }
-
-    fn keycode_word(&self, lv: &LayoutView, layer: u32, key: usize) -> u32 {
-        self.section_word(
-            lv,
-            lv.keycodes_word_off + layer * lv.num_keys as u32 + key as u32,
-        )
-    }
-
-    /// The pool word `i` of `lv`'s macros (offset table, lengths and steps).
-    fn macro_word(&self, lv: &LayoutView, i: u32) -> u32 {
-        self.section_word(lv, 7 + i)
+    /// `None` when the keymap has no table for the key: no section for the layout, or a key past
+    /// its keys.
+    fn actuation(&self, lv: Option<&LayoutView>, mode: u32, key: usize) -> Option<Actuation> {
+        lv?.actuation(&self.keymap_blob, mode, key)
     }
 
     /// Restarts signal history after a calibration, without releasing held actions.
@@ -357,7 +375,7 @@ impl Runtime {
         self.classic_neighbors = [Neighbors::default(); ROWS];
         self.key_pressed = [false; MAX_KEYS];
         self.latched_valid = [false; MAX_KEYS];
-        self.latched_action = [0; MAX_KEYS];
+        self.latched_action = [KeyCode::Nothing; MAX_KEYS];
         self.rapid = [RapidState::default(); MAX_KEYS];
         self.motion = [KeyMotion::default(); MAX_KEYS];
         self.neighbor_vetoes = [0; MAX_KEYS];
@@ -405,10 +423,7 @@ impl Runtime {
     }
 
     /// Checks and loads a keymap blob. Leaves the runtime alone when it doesn't parse.
-    pub fn load_keymap(
-        &mut self,
-        blob: &[u8],
-    ) -> Result<(), glassdeck_scanner_proto::keymap::KeymapError> {
+    pub fn load_keymap(&mut self, blob: &[u8]) -> Result<(), KeymapError> {
         let keymap = Keymap::parse(blob)?;
         let mut layouts = [None; 4];
         for layout in [
@@ -416,19 +431,7 @@ impl Runtime {
             KeyframeLayout::Iso,
             KeyframeLayout::Jis,
         ] {
-            if let Some(s) = keymap.section(layout) {
-                let kc = 7 + s.pool_words();
-                layouts[layout as usize] = Some(LayoutView {
-                    num_act_modes: s.modes() as u16,
-                    num_keys: s.keys() as u16,
-                    num_layers: s.layers() as u16,
-                    num_macros: s.macro_count() as u16,
-                    macro_pool_words: s.pool_words(),
-                    keycodes_word_off: kc,
-                    actuations_word_off: kc + s.keys() * s.layers(),
-                    section_word: s.start_word(),
-                });
-            }
+            layouts[layout as usize] = keymap.section(layout).map(LayoutView::of);
         }
         self.keymap_blob[..blob.len()].copy_from_slice(blob);
         self.toggled_layer_bitfield = 0;
@@ -611,16 +614,22 @@ impl Runtime {
         row: usize,
         col: usize,
         row_keys: usize,
-        word: u32,
+        setting: Actuation,
         held_count: usize,
         row_active: u8,
     ) {
-        let kind = word >> 30;
-        let (stored_actuation, stored_release_depth) = if kind == 1 || kind == 2 {
-            ((word & 0xFFF) as u16, ((word >> 12) & 0xFFF) as u16)
-        } else {
-            (DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH)
+        let (stored_actuation, stored_release_depth) = match setting {
+            Actuation::Default => (DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH),
+            Actuation::Fixed {
+                actuation,
+                release_depth,
+            } => (actuation, release_depth),
+            Actuation::Rapid {
+                actuation,
+                sensitivity,
+            } => (actuation, sensitivity),
         };
+        let rapid = matches!(setting, Actuation::Rapid { .. });
         let gain = position_gain(layout, row, col);
         let act = with_gain(stored_actuation, gain);
         let release_depth = with_gain(stored_release_depth, gain);
@@ -630,11 +639,11 @@ impl Runtime {
             self.flux[k],
             gain,
             self.key_pressed[k],
-            kind == 2,
+            rapid,
             self.rapid[k].peak,
         );
         let nd = neighbor_delta(&self.motion[k - col..k - col + row_keys], col);
-        if kind == 2 {
+        if rapid {
             let input = RapidInput {
                 flux,
                 actuation: act,
@@ -658,7 +667,7 @@ impl Runtime {
             );
         }
         let down = self.key_pressed[k];
-        let proposed = if kind != 2 && self.fixed_change_since_us[k].is_some() {
+        let proposed = if !rapid && self.fixed_change_since_us[k].is_some() {
             !down
         } else {
             down
@@ -695,16 +704,13 @@ impl Runtime {
             }
             if self.classic_setup != ClassicSetup::Ready {
                 for c in 0..n {
-                    let k = base + c;
-                    let has_table = lv.is_some_and(|lv| k < lv.num_keys as usize);
-                    let word = self.setting_word(lv.as_ref(), table_mode, k);
+                    let setting = self.actuation(lv.as_ref(), table_mode, base + c);
                     self.classic_keys[r].load(
                         &mut self.classic_settings[r],
                         layout,
                         r,
                         c,
-                        has_table,
-                        word,
+                        setting,
                     );
                 }
             }
@@ -815,8 +821,10 @@ impl Runtime {
                 .filter(|&c| self.key_pressed[k + c] || self.fixed_change_since_us[k + c].is_some())
                 .count() as u8;
             for col in 0..row_keys {
-                let word = self.setting_word(lv.as_ref(), act_mode, k);
-                self.evaluate_key(k, layout, row, col, row_keys, word, held_count, row_active);
+                let setting = self
+                    .actuation(lv.as_ref(), act_mode, k)
+                    .unwrap_or(Actuation::Default);
+                self.evaluate_key(k, layout, row, col, row_keys, setting, held_count, row_active);
                 k += 1;
             }
         }
@@ -824,22 +832,22 @@ impl Runtime {
     }
 
     /// Looks a newly pressed key up from the highest active layer down; transparent falls through.
-    fn lookup(&self, lv: &LayoutView, lookup_mask: u32, k: usize) -> u32 {
+    fn lookup(&self, lv: &LayoutView, lookup_mask: u32, k: usize) -> KeyCode {
         for l in (0..lv.num_layers as u32).rev() {
             if (lookup_mask >> l) & 1 == 0 {
                 continue;
             }
-            let candidate = self.keycode_word(lv, l, k);
-            if candidate != TRANSPARENT {
-                return candidate;
+            match lv.keycode(&self.keymap_blob, l, k) {
+                KeyCode::Transparent => {}
+                candidate => return candidate,
             }
         }
-        0
+        KeyCode::Nothing
     }
 
     fn clear_actions(&mut self) {
         self.latched_valid = [false; MAX_KEYS];
-        self.latched_action = [0; MAX_KEYS];
+        self.latched_action = [KeyCode::Nothing; MAX_KEYS];
         self.macro_active = false;
         self.macro_nkro_bitmap = [0; 32];
         self.effective_layer_bitfield = self.base_layers() | self.toggled_layer_bitfield;
@@ -907,16 +915,16 @@ impl Runtime {
         for k in 0..n_keys {
             if !self.key_pressed[k] {
                 self.latched_valid[k] = false;
-                self.latched_action[k] = 0;
-            } else if self.latched_valid[k] {
-                let kc = self.latched_action[k];
-                if (kc >> 28) & 0xF == 0x2 {
-                    let (switch, target) = ((kc >> 24) & 0xF, kc & 0xFF);
-                    if switch <= 1 && target < lv.num_layers as u32 {
-                        held_layer_mask |= 1 << target;
-                        eff_mask |= 1 << target;
-                    }
-                }
+                self.latched_action[k] = KeyCode::Nothing;
+            } else if self.latched_valid[k]
+                && let KeyCode::Layer {
+                    kind: LayerKind::Momentary,
+                    target,
+                } = self.latched_action[k]
+                && (target as u16) < lv.num_layers
+            {
+                held_layer_mask |= 1 << target;
+                eff_mask |= 1 << target;
             }
         }
 
@@ -930,18 +938,17 @@ impl Runtime {
                     continue;
                 }
                 let kc = self.lookup(&lv, lookup_mask, k);
-                if (kc >> 28) & 0xF == 0x2 {
+                if let KeyCode::Layer { kind, target } = kc {
                     self.latched_action[k] = kc;
                     self.latched_valid[k] = true;
-                    let (switch, target) = ((kc >> 24) & 0xF, kc & 0xFF);
-                    if target < lv.num_layers as u32 {
-                        match switch {
-                            2 => self.toggled_layer_bitfield ^= 1 << target,
-                            3 => {
+                    if (target as u16) < lv.num_layers {
+                        match kind {
+                            LayerKind::Toggle => self.toggled_layer_bitfield ^= 1 << target,
+                            LayerKind::SwitchTo => {
                                 self.active_layer_bitfield = 1 << target;
                                 self.toggled_layer_bitfield = 0;
                             }
-                            4 => {
+                            LayerKind::ToggleOnly => {
                                 self.toggled_layer_bitfield =
                                     if self.toggled_layer_bitfield & (1 << target) != 0 {
                                         self.toggled_layer_bitfield & !(1 << target)
@@ -949,7 +956,9 @@ impl Runtime {
                                         1 << target
                                     };
                             }
-                            _ => held_layer_mask |= 1 << target,
+                            LayerKind::Momentary | LayerKind::Other(_) => {
+                                held_layer_mask |= 1 << target
+                            }
                         }
                         eff_mask =
                             self.base_layers() | self.toggled_layer_bitfield | held_layer_mask;
@@ -969,28 +978,21 @@ impl Runtime {
             let kc = self.lookup(&lv, lookup_mask, k);
             self.latched_action[k] = kc;
             self.latched_valid[k] = true;
-            match (kc >> 28) & 0xF {
-                0x1 => {
-                    let id = (kc & 0xFFFF) as u16;
-                    if id < lv.num_macros {
-                        let at = self.macro_word(&lv, id as u32);
-                        let len = self.macro_word(&lv, at);
-                        self.macro_nkro_bitmap = [0; 32];
-                        if len > 0 {
-                            let first = self.macro_word(&lv, at + 1);
-                            self.macro_active = true;
-                            self.macro_layout = lid;
-                            self.macro_id = id;
-                            self.macro_step_idx = 0;
-                            self.macro_next_ms =
-                                self.macro_clock_ms.wrapping_add((first >> 8) & 0xFFFF);
-                        } else {
-                            self.macro_active = false;
-                        }
+            match kc {
+                KeyCode::Macro(id) if id < lv.num_macros => {
+                    self.macro_nkro_bitmap = [0; 32];
+                    if lv.macro_len(&self.keymap_blob, id) > 0 {
+                        let first = lv.macro_step(&self.keymap_blob, id, 0);
+                        self.macro_active = true;
+                        self.macro_layout = lid;
+                        self.macro_id = id;
+                        self.macro_step_idx = 0;
+                        self.macro_next_ms = self.macro_clock_ms.wrapping_add(first.delay_ms as u32);
+                    } else {
+                        self.macro_active = false;
                     }
                 }
-                0x5 => {
-                    let code = (kc & 0xFF) as u8;
+                KeyCode::Function(code) => {
                     if self.handle_function(&lv, code) {
                         eff_mask =
                             self.base_layers() | self.toggled_layer_bitfield | held_layer_mask;
@@ -1025,16 +1027,16 @@ impl Runtime {
         if !self.macro_hid_ready {
             return;
         }
-        let at = self.macro_word(lv, self.macro_id as u32);
-        let len = self.macro_word(lv, at);
+        let blob = &self.keymap_blob;
+        let len = lv.macro_len(blob, self.macro_id);
         if self.macro_step_idx >= len {
             self.macro_active = false;
             self.macro_nkro_bitmap = [0; 32];
         } else if self.macro_clock_ms.wrapping_sub(self.macro_next_ms) as i32 >= 0 {
-            let step = self.macro_word(lv, at + 1 + self.macro_step_idx);
-            let usage = (step & 0xFF) as usize;
+            let step = lv.macro_step(blob, self.macro_id, self.macro_step_idx);
+            let usage = step.usage as usize;
             if usage > 0 {
-                if step >> 31 != 0 {
+                if step.down {
                     set_bit(&mut self.macro_nkro_bitmap, usage);
                 } else {
                     self.macro_nkro_bitmap[usage >> 3] &= !(1 << (usage & 7));
@@ -1042,8 +1044,8 @@ impl Runtime {
             }
             self.macro_step_idx += 1;
             if self.macro_step_idx < len {
-                let next = self.macro_word(lv, at + 1 + self.macro_step_idx);
-                self.macro_next_ms = self.macro_clock_ms.wrapping_add((next >> 8) & 0xFFFF);
+                let next = lv.macro_step(blob, self.macro_id, self.macro_step_idx);
+                self.macro_next_ms = self.macro_clock_ms.wrapping_add(next.delay_ms as u32);
             }
         }
     }
@@ -1054,17 +1056,12 @@ impl Runtime {
             if !self.key_pressed[k] || !self.latched_valid[k] {
                 continue;
             }
-            let kc = self.latched_action[k];
-            if kc == DISABLED || kc == 0 {
-                continue;
-            }
-            match (kc >> 28) & 0xF {
-                0x0 => {
-                    let hid = (kc & 0xFFFF) as usize;
-                    let mods = ((kc >> 16) & 0xFF) as u8;
-                    out.modifiers |= mods;
+            match self.latched_action[k] {
+                KeyCode::Key { usage, modifiers } => {
+                    let hid = usage as usize;
+                    out.modifiers |= modifiers;
                     for bit in 0..8 {
-                        if (mods >> bit) & 1 != 0 {
+                        if (modifiers >> bit) & 1 != 0 {
                             set_bit(&mut out.nkro_bitmap, 0xE0 + bit);
                         }
                     }
@@ -1079,12 +1076,9 @@ impl Runtime {
                         }
                     }
                 }
-                0x4 if out.consumer_usage == 0 => out.consumer_usage = (kc & 0xFFFF) as u16,
-                0x5 => {
-                    let sub = kc & 0xFF;
-                    if sub > 0 && sub < 32 {
-                        out.of_func_mask |= 1 << sub;
-                    }
+                KeyCode::Consumer(usage) if out.consumer_usage == 0 => out.consumer_usage = usage,
+                KeyCode::Function(code) if code > 0 && code < 32 => {
+                    out.of_func_mask |= 1 << code;
                 }
                 _ => {}
             }
@@ -1385,7 +1379,7 @@ mod tests {
 
     const ANSI: u8 = 1;
 
-    /// Each classic key's actuation and release depth as its table word and position give them.
+    /// Each classic key's actuation and release depth as its table entry and position give them.
     fn expected(rt: &Runtime, mode: u32) -> Vec<(usize, usize, u16, u16)> {
         let lv = rt.layouts[ANSI as usize];
         let mut out = Vec::new();
@@ -1393,21 +1387,24 @@ mod tests {
         for r in 0..ROWS {
             let width = ROW_LEN[ANSI as usize][r] as usize;
             for c in 0..width - 1 {
-                let has_table = lv.is_some_and(|lv| k < lv.num_keys as usize);
-                let word = rt.setting_word(lv.as_ref(), mode, k);
-                let specified = has_table && matches!(word >> 30, 1 | 2);
-                let (act, depth) = if specified {
-                    ((word & 0xFFF) as u16, ((word >> 12) & 0xFFF) as u16)
-                } else {
-                    (DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH)
+                let setting = rt.actuation(lv.as_ref(), mode, k);
+                let (act, depth) = match setting {
+                    Some(Actuation::Fixed {
+                        actuation,
+                        release_depth,
+                    }) => (actuation, release_depth),
+                    Some(Actuation::Rapid {
+                        actuation,
+                        sensitivity,
+                    }) => (actuation, sensitivity),
+                    Some(Actuation::Default) | None => (DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH),
                 };
-                let gain = if has_table {
-                    position_gain(ANSI, r, c) as u32
+                let gain = if setting.is_some() {
+                    position_gain(ANSI, r, c)
                 } else {
                     256
                 };
-                let scale = |v: u16| ((v as u32 * gain) >> 8) as u16;
-                out.push((r, c, scale(act), scale(depth)));
+                out.push((r, c, with_gain(act, gain), with_gain(depth, gain)));
                 k += 1;
             }
         }

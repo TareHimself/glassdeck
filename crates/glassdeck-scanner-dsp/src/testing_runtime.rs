@@ -5,6 +5,8 @@
     reason = "the clock steps once per loop pass"
 )]
 
+use glassdeck_scanner_proto::keymap::{DISABLED, KeyCode, LayerKind, TRANSPARENT};
+
 use crate::calibration::Calibration;
 use crate::layout::{KEY_SENSORS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
 use crate::refine::MODEL_LEN;
@@ -128,6 +130,30 @@ impl HidSink for Sink<'_> {
 
 fn mix_bytes(h: &mut Hash, bytes: &[u8]) {
     bytes.iter().for_each(|&b| h.mix(b as i32));
+}
+
+/// The keymap word Keyglass keeps for a latched action, which the snapshots hash.
+fn keycode_word(code: KeyCode) -> u32 {
+    match code {
+        KeyCode::Nothing => 0,
+        KeyCode::Key { usage, modifiers } => (modifiers as u32) << 16 | usage as u32,
+        KeyCode::Macro(id) => 0x1 << 28 | id as u32,
+        KeyCode::Layer { kind, target } => {
+            let kind = match kind {
+                LayerKind::Momentary => 1,
+                LayerKind::Toggle => 2,
+                LayerKind::SwitchTo => 3,
+                LayerKind::ToggleOnly => 4,
+                LayerKind::Other(bits) => bits as u32,
+            };
+            0x2 << 28 | kind << 24 | target as u32
+        }
+        KeyCode::Consumer(usage) => 0x4 << 28 | usage as u32,
+        KeyCode::Function(code) => 0x5 << 28 | code as u32,
+        KeyCode::Transparent => TRANSPARENT,
+        KeyCode::Disabled => DISABLED,
+        KeyCode::Unknown(word) => word,
+    }
 }
 
 /// Returns the scan hashes and how many scans sent a keyboard report with a key in it.
@@ -259,7 +285,7 @@ fn runtime_case(
                 rt.key_pressed[k] as i32,
                 rt.flux[k] as i32,
                 rt.latched_valid[k] as i32,
-                rt.latched_action[k] as i32,
+                keycode_word(rt.latched_action[k]) as i32,
                 rt.fixed_change_since_us[k].is_some() as i32,
                 rt.neighbor_vetoes[k] as i32,
             ] {

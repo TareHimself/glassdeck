@@ -1,4 +1,4 @@
-use glassdeck_scanner_proto::keymap::{DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH};
+use glassdeck_scanner_proto::keymap::{Actuation, DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH};
 
 use super::{ROWS, SPACE_ROW};
 use crate::MAX_ROW_KEYS;
@@ -67,8 +67,8 @@ impl Settings {
 }
 
 impl Keys {
-    /// Decodes one key's actuation word on a layout, keymap or mode load, even a zero word.
-    /// `has_table` is false when the keymap has no section for the layout (unscaled defaults).
+    /// Loads one key's actuation table entry on a layout, keymap or mode load. `setting` is `None`
+    /// when the keymap has no entry for the key, which keeps the defaults without position gain.
     /// A mode change clears reversal history but keeps `down`. Fixed loads also cancel a
     /// pending fixed confirmation; rapid loads keep it until a rapid edge.
     pub fn load(
@@ -77,34 +77,35 @@ impl Keys {
         layout: u8,
         row: usize,
         col: usize,
-        has_table: bool,
-        word: u32,
+        setting: Option<Actuation>,
     ) {
         if row >= ROWS || col >= MAX_ROW_KEYS {
             return;
         }
-        let kind = if has_table { word >> 30 } else { 0 };
-        let specified = kind == 1 || kind == 2;
-        settings.actuation[col] = if specified {
-            (word & 0xFFF) as u16
-        } else {
-            DEFAULT_ACTUATION
+        let (actuation, release_depth) = match setting.unwrap_or(Actuation::Default) {
+            Actuation::Default => (DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH),
+            Actuation::Fixed {
+                actuation,
+                release_depth,
+            } => (actuation, release_depth),
+            Actuation::Rapid {
+                actuation,
+                sensitivity,
+            } => (actuation, sensitivity),
         };
-        settings.release_depth[col] = if specified {
-            ((word >> 12) & 0xFFF) as u16
-        } else {
-            DEFAULT_RELEASE_DEPTH
-        };
-        settings.rapid[col] = kind == 2;
+        let rapid = matches!(setting, Some(Actuation::Rapid { .. }));
+        settings.actuation[col] = actuation;
+        settings.release_depth[col] = release_depth;
+        settings.rapid[col] = rapid;
         self.reversal[col] = ARMED;
-        if kind == 2 {
+        if rapid {
             // Reversals use travel without position gain. Switching to rapid doesn't cancel a fixed
             // proposal; it still counts toward row occupancy until a rapid edge commits.
-            settings.sensitivity[col] = settings.release_depth[col];
+            settings.sensitivity[col] = release_depth;
         } else {
             self.pending[col] = self.down[col];
         }
-        if has_table {
+        if setting.is_some() {
             settings.apply_position_gain(layout, row, col);
         }
     }
@@ -252,12 +253,18 @@ mod tests {
     const ANSI: u8 = 1;
     const TOP: usize = 0;
 
-    fn fixed(actuation: u32, release_depth: u32) -> u32 {
-        1 << 30 | release_depth << 12 | actuation
+    fn fixed(actuation: u16, release_depth: u16) -> Actuation {
+        Actuation::Fixed {
+            actuation,
+            release_depth,
+        }
     }
 
-    fn rapid(actuation: u32, sensitivity: u32) -> u32 {
-        2 << 30 | sensitivity << 12 | actuation
+    fn rapid(actuation: u16, sensitivity: u16) -> Actuation {
+        Actuation::Rapid {
+            actuation,
+            sensitivity,
+        }
     }
 
     struct Row {
@@ -270,10 +277,10 @@ mod tests {
     }
 
     impl Row {
-        fn new(row: usize, words: &[u32], has_table: bool) -> Self {
+        fn new(row: usize, entries: &[Actuation], has_table: bool) -> Self {
             let (mut settings, mut keys) = (Settings::default(), Keys::default());
-            for (col, &word) in words.iter().enumerate() {
-                keys.load(&mut settings, ANSI, row, col, has_table, word);
+            for (col, &entry) in entries.iter().enumerate() {
+                keys.load(&mut settings, ANSI, row, col, has_table.then_some(entry));
             }
             Self {
                 settings,
@@ -379,7 +386,7 @@ mod tests {
     #[test]
     fn two_busy_keys_on_the_space_row_raise_the_next_press_to_1000() {
         let space = 5;
-        let mut row = Row::new(space, &[0; 3], false);
+        let mut row = Row::new(space, &[Actuation::Default; 3], false);
         row.run(0, &[1200, 1200, 0], 3);
         assert!(!row.run(2, &[1200, 1200, 990], 20)[19]);
         assert!(row.run(2, &[1200, 1200, 1010], 20)[19]);
@@ -387,7 +394,7 @@ mod tests {
 
     #[test]
     fn a_key_without_a_table_uses_650_and_216_unscaled() {
-        let row = Row::new(5, &[0], false);
+        let row = Row::new(5, &[Actuation::Default], false);
         assert_eq!(row.settings.actuation[0], DEFAULT_ACTUATION);
         assert_eq!(row.settings.release_depth[0], DEFAULT_RELEASE_DEPTH);
     }
@@ -426,7 +433,7 @@ mod tests {
         row.run(0, &[700], 1);
         row.run(0, &[800], 1);
         let mut settings = row.settings;
-        row.keys.load(&mut settings, ANSI, TOP, 0, true, rapid(650, 100));
+        row.keys.load(&mut settings, ANSI, TOP, 0, Some(rapid(650, 100)));
         row.settings = settings;
         assert_eq!(row.run(0, &[500], 5), [true, true, true, true, false]);
     }
