@@ -135,6 +135,18 @@ pub struct MacroPlayback {
     pub nkro_bitmap: [u8; 32],
 }
 
+/// Keys fall through to layer 0 even when it isn't an active layer.
+const FALLBACK_LAYER: u32 = 1;
+
+/// The layers one scan's latching builds up.
+struct LayerMasks {
+    /// Held by momentary layer keys.
+    held: u32,
+    effective: u32,
+    /// What newly pressed keys look up against.
+    lookup: u32,
+}
+
 /// The keyboard HID report a scan wants sent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HidReport {
@@ -346,6 +358,22 @@ fn apply_feel(flux: i32, stronger: bool) -> i32 {
     } else {
         flux
     }
+}
+
+/// A signed calibrated change per physical sensor, with a ±2 count dead band.
+fn scale_sensors(
+    raw: &[u16; SENSORS],
+    baseline: &[u16; SENSORS],
+    cal: &Calibration,
+) -> [i32; SENSORS] {
+    core::array::from_fn(|s| {
+        let scaled = ((raw[s] as i32 - baseline[s] as i32) * cal.factors[s] as i32) >> 8;
+        match scaled {
+            -2..=2 => 0,
+            3.. => scaled - 3,
+            _ => scaled + 3,
+        }
+    })
 }
 
 fn set_bit(bitmap: &mut [u8; 32], bit: usize) {
@@ -714,20 +742,9 @@ impl Runtime {
         let mut base = 0usize;
         for r in 0..ROWS {
             let width = ROW_LEN[layout][r] as usize;
-            if !(2..=MAX_COLS).contains(&width) {
-                continue;
-            }
             let n = width - 1;
-            let mut field = [0i32; MAX_COLS];
+            let mut field = self.gather_row(layout, r);
             let mut travel = [0i32; MAX_ROW_KEYS];
-            for c in 0..width {
-                let s = SENSOR_MAP[layout][r][c] as usize;
-                field[c] = if s < SENSORS {
-                    self.sensor_scaled[s]
-                } else {
-                    0
-                };
-            }
             if self.classic_setup != ClassicSetup::Ready {
                 for c in 0..n {
                     let setting = self.actuation(lv.as_ref(), table_mode, base + c);
@@ -805,18 +822,7 @@ impl Runtime {
         let mut logical_k = 0;
         for row in 0..ROWS {
             let rlen = ROW_LEN[layout][row] as usize;
-            if rlen <= 1 || rlen > MAX_COLS {
-                continue;
-            }
-            let mut rvals = [0i32; MAX_COLS];
-            for c in 0..rlen {
-                let s = SENSOR_MAP[layout][row][c] as usize;
-                rvals[c] = if s < SENSORS {
-                    self.sensor_scaled[s]
-                } else {
-                    0
-                };
-            }
+            let mut rvals = self.gather_row(layout, row);
             condition_row_q4(&mut rvals[..rlen]);
             let mut travel = [0i32; MAX_ROW_KEYS];
             self.depth_rows[row].update(&rvals[..rlen], &mut travel[..rlen - 1]);
@@ -833,11 +839,7 @@ impl Runtime {
         let held_count = self.key_pressed[..n_keys].iter().filter(|&&p| p).count();
         let mut k = 0;
         for row in 0..ROWS {
-            let len = ROW_LEN[layout][row] as usize;
-            if len <= 1 || len > MAX_COLS || k >= n_keys {
-                continue;
-            }
-            let row_keys = (len - 1).min(n_keys - k);
+            let row_keys = ROW_LEN[layout][row] as usize - 1;
             update_row_motion(
                 &mut self.motion[k..k + row_keys],
                 &self.flux[k..k + row_keys],
@@ -876,6 +878,133 @@ impl Runtime {
         self.effective_layer_bitfield = self.base_layers() | self.toggled_layer_bitfield;
     }
 
+    fn release_keys(&mut self, n_keys: usize) {
+        for k in 0..n_keys {
+            if !self.key_pressed[k] {
+                self.latched[k] = None;
+            }
+        }
+    }
+
+    fn layer_masks(&self, held: u32) -> LayerMasks {
+        let effective = self.base_layers() | self.toggled_layer_bitfield | held;
+        LayerMasks {
+            held,
+            effective,
+            lookup: effective | FALLBACK_LAYER,
+        }
+    }
+
+    /// The layers that latched momentary layer keys still hold.
+    fn held_layers(&self, lv: &LayoutView, n_keys: usize) -> u32 {
+        self.latched[..n_keys]
+            .iter()
+            .filter_map(|action| match action {
+                Some(KeyCode::Layer {
+                    kind: LayerKind::Momentary,
+                    target,
+                }) if (*target as u16) < lv.num_layers => Some(1 << target),
+                _ => None,
+            })
+            .fold(0, |held, layer| held | layer)
+    }
+
+    /// Newly pressed layer keys latch until no more change; a key never chains off itself.
+    fn latch_layers(&mut self, lv: &LayoutView, n_keys: usize, masks: &mut LayerMasks) {
+        for _pass in 0..lv.num_layers {
+            let mut changed = false;
+            for k in 0..n_keys {
+                if !self.key_pressed[k] || self.latched[k].is_some() {
+                    continue;
+                }
+                let kc = self.lookup(lv, masks.lookup, k);
+                let KeyCode::Layer { kind, target } = kc else {
+                    continue;
+                };
+                self.latched[k] = Some(kc);
+                changed = true;
+                if (target as u16) >= lv.num_layers {
+                    continue;
+                }
+                match kind {
+                    LayerKind::Toggle => self.toggled_layer_bitfield ^= 1 << target,
+                    LayerKind::SwitchTo => {
+                        self.active_layer_bitfield = 1 << target;
+                        self.toggled_layer_bitfield = 0;
+                    }
+                    LayerKind::ToggleOnly => {
+                        self.toggled_layer_bitfield =
+                            if self.toggled_layer_bitfield & (1 << target) != 0 {
+                                self.toggled_layer_bitfield & !(1 << target)
+                            } else {
+                                1 << target
+                            };
+                    }
+                    LayerKind::Momentary | LayerKind::Other(_) => masks.held |= 1 << target,
+                }
+                *masks = self.layer_masks(masks.held);
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    /// The other newly pressed keys latch against the complete layer mask.
+    fn latch_actions(
+        &mut self,
+        lv: &LayoutView,
+        layout: KeyframeLayout,
+        n_keys: usize,
+        masks: &mut LayerMasks,
+    ) {
+        for k in 0..n_keys {
+            if !self.key_pressed[k] || self.latched[k].is_some() {
+                continue;
+            }
+            let kc = self.lookup(lv, masks.lookup, k);
+            self.latched[k] = Some(kc);
+            match kc {
+                KeyCode::Macro(id) if id < lv.num_macros => {
+                    let blob = &self.keymap_blob;
+                    self.macro_playback = (lv.macro_len(blob, id) > 0).then(|| {
+                        let first = lv.macro_step(blob, id, 0);
+                        MacroPlayback {
+                            layout,
+                            id,
+                            step: 0,
+                            next_ms: self.macro_clock_ms.wrapping_add(first.delay_ms as u32),
+                            nkro_bitmap: [0; 32],
+                        }
+                    });
+                }
+                KeyCode::Function(code) => {
+                    if self.handle_function(lv, code) {
+                        masks.effective =
+                            self.base_layers() | self.toggled_layer_bitfield | masks.held;
+                    }
+                    if code > 0 && code < 32 {
+                        let slot = (self.of_event_seq & 15) as usize;
+                        self.of_event_ring[slot] = code;
+                        self.of_event_profiles[slot] = self.active_profile as u8;
+                        self.of_event_seq = self.of_event_seq.wrapping_add(1);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// A row's calibrated sensor changes, left to right; columns past its width stay 0.
+    fn gather_row(&self, layout: KeyframeLayout, row: usize) -> [i32; MAX_COLS] {
+        let width = ROW_LEN[layout][row] as usize;
+        let mut values = [0; MAX_COLS];
+        for (value, &sensor) in values[..width].iter_mut().zip(&SENSOR_MAP[layout][row]) {
+            *value = self.sensor_scaled[sensor as usize];
+        }
+        values
+    }
+
     /// One scan pass over all 160 readings: key states, layers, macros and the HID report. On the
     /// key scanner this and `finish_scan` run from RAM, where flash cache misses can't slow them.
     #[inline(never)]
@@ -898,17 +1027,7 @@ impl Runtime {
             self.macro_clock_ms = self.macro_clock_ms.wrapping_add(1);
         }
         self.macro_clock_updated = false;
-
-        // A signed calibrated change per physical sensor, with a ±2 count dead band.
-        for s in 0..SENSORS {
-            let d = raw_adc[s] as i32 - self.baseline_adc[s] as i32;
-            let scaled = (d * self.cal.factors[s] as i32) >> 8;
-            self.sensor_scaled[s] = match scaled {
-                -2..=2 => 0,
-                3.. => scaled - 3,
-                _ => scaled + 3,
-            };
-        }
+        self.sensor_scaled = scale_sensors(raw_adc, &self.baseline_adc, &self.cal);
         let layout = keyframe.layout;
         let lv = self.layouts[layout];
         let act_mode = self.effective_actuation_mode();
@@ -928,102 +1047,11 @@ impl Runtime {
             return out;
         };
         n_keys = n_keys.min(lv.num_keys as usize);
-
-        // Releases free their latched actions; held momentary layer keys collect their layers.
-        let mut eff_mask = self.base_layers() | self.toggled_layer_bitfield;
-        let mut held_layer_mask = 0u32;
-        for k in 0..n_keys {
-            if !self.key_pressed[k] {
-                self.latched[k] = None;
-            } else if let Some(KeyCode::Layer {
-                kind: LayerKind::Momentary,
-                target,
-            }) = self.latched[k]
-                && (target as u16) < lv.num_layers
-            {
-                held_layer_mask |= 1 << target;
-                eff_mask |= 1 << target;
-            }
-        }
-
-        // Newly pressed layer keys latch first, until no more change (a key never chains off itself),
-        // then the other newly pressed keys latch against the complete layer mask.
-        let mut lookup_mask = eff_mask | 1;
-        for _pass in 0..lv.num_layers {
-            let mut changed = false;
-            for k in 0..n_keys {
-                if !self.key_pressed[k] || self.latched[k].is_some() {
-                    continue;
-                }
-                let kc = self.lookup(&lv, lookup_mask, k);
-                if let KeyCode::Layer { kind, target } = kc {
-                    self.latched[k] = Some(kc);
-                    if (target as u16) < lv.num_layers {
-                        match kind {
-                            LayerKind::Toggle => self.toggled_layer_bitfield ^= 1 << target,
-                            LayerKind::SwitchTo => {
-                                self.active_layer_bitfield = 1 << target;
-                                self.toggled_layer_bitfield = 0;
-                            }
-                            LayerKind::ToggleOnly => {
-                                self.toggled_layer_bitfield =
-                                    if self.toggled_layer_bitfield & (1 << target) != 0 {
-                                        self.toggled_layer_bitfield & !(1 << target)
-                                    } else {
-                                        1 << target
-                                    };
-                            }
-                            LayerKind::Momentary | LayerKind::Other(_) => {
-                                held_layer_mask |= 1 << target
-                            }
-                        }
-                        eff_mask =
-                            self.base_layers() | self.toggled_layer_bitfield | held_layer_mask;
-                        lookup_mask = eff_mask | 1;
-                    }
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        for k in 0..n_keys {
-            if !self.key_pressed[k] || self.latched[k].is_some() {
-                continue;
-            }
-            let kc = self.lookup(&lv, lookup_mask, k);
-            self.latched[k] = Some(kc);
-            match kc {
-                KeyCode::Macro(id) if id < lv.num_macros => {
-                    let blob = &self.keymap_blob;
-                    self.macro_playback = (lv.macro_len(blob, id) > 0).then(|| {
-                        let first = lv.macro_step(blob, id, 0);
-                        MacroPlayback {
-                            layout,
-                            id,
-                            step: 0,
-                            next_ms: self.macro_clock_ms.wrapping_add(first.delay_ms as u32),
-                            nkro_bitmap: [0; 32],
-                        }
-                    });
-                }
-                KeyCode::Function(code) => {
-                    if self.handle_function(&lv, code) {
-                        eff_mask =
-                            self.base_layers() | self.toggled_layer_bitfield | held_layer_mask;
-                    }
-                    if code > 0 && code < 32 {
-                        let slot = (self.of_event_seq & 15) as usize;
-                        self.of_event_ring[slot] = code;
-                        self.of_event_profiles[slot] = self.active_profile as u8;
-                        self.of_event_seq = self.of_event_seq.wrapping_add(1);
-                    }
-                }
-                _ => {}
-            }
-        }
-        self.effective_layer_bitfield = eff_mask;
+        self.release_keys(n_keys);
+        let mut masks = self.layer_masks(self.held_layers(&lv, n_keys));
+        self.latch_layers(&lv, n_keys, &mut masks);
+        self.latch_actions(&lv, layout, n_keys, &mut masks);
+        self.effective_layer_bitfield = masks.effective;
         self.advance_macro(&lv);
         self.build_report(&lv, n_keys, &mut out);
         out

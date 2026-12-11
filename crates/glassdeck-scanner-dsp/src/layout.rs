@@ -112,3 +112,21 @@ pub static SENSOR_MAP: ByLayout<[[u8; MAX_COLS]; ROWS]> = ByLayout([
         ],
     ],
 ]);
+
+const _: () = {
+    let mut layout = 0;
+    while layout < ROW_LEN.0.len() {
+        let mut row = 0;
+        while row < ROWS {
+            let width = ROW_LEN.0[layout][row] as usize;
+            assert!(width >= 2 && width <= MAX_COLS, "every row has a key and fits MAX_COLS");
+            let mut col = 0;
+            while col < width {
+                assert!((SENSOR_MAP.0[layout][row][col] as usize) < SENSORS, "every sensor is read");
+                col += 1;
+            }
+            row += 1;
+        }
+        layout += 1;
+    }
+};
