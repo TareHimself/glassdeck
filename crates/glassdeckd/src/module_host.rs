@@ -112,40 +112,64 @@ struct SideEntry {
     options: Chosen,
 }
 
-/// How one host side changes between what runs and what's wanted.
-#[derive(Debug, PartialEq)]
-enum Change {
-    /// A new one, or one whose package changed
-    Start,
-    /// Only chosen options changed: tell the running host side which
-    Reapply(BTreeSet<String>),
-    Stop,
-}
-
-/// Compares a running host side with the one wanted; `None` means it keeps running as it is.
-fn side_change(running: Option<&SideEntry>, wanted: Option<&SideEntry>) -> Option<Change> {
-    match (running, wanted) {
-        (None, None) => None,
-        (Some(_), None) => Some(Change::Stop),
-        (None, Some(_)) => Some(Change::Start),
-        (Some(now), Some(entry)) if (&now.package, now.modified) != (&entry.package, entry.modified) => Some(Change::Start),
-        (Some(now), Some(entry)) => {
-            let changed: BTreeSet<String> = now
-                .options
-                .keys()
-                .chain(entry.options.keys())
-                .filter(|path| now.options.get(*path) != entry.options.get(*path))
-                .cloned()
-                .collect();
-            (!changed.is_empty()).then_some(Change::Reapply(changed))
-        }
+impl AsRef<SideEntry> for Running {
+    fn as_ref(&self) -> &SideEntry {
+        &self.entry
     }
 }
 
+impl AsRef<SideEntry> for Wanted {
+    fn as_ref(&self) -> &SideEntry {
+        &self.entry
+    }
+}
+
+/// How one host side changes between what runs (`R`) and what's wanted (`W`).
+#[derive(Debug, PartialEq)]
+enum Change<R, W> {
+    Start(W),
+    /// Its package changed, so how the old one did says nothing about the new one
+    Replace(R, W),
+    /// Only chosen options changed: tell the running host side which
+    Reapply(R, W, BTreeSet<String>),
+    Stop(R),
+    Keep(R),
+}
+
+impl<R, W> Change<R, W> {
+    /// Whether the place starts again, so what an earlier host side sent there mustn't be sent again.
+    fn starts_afresh(&self) -> bool {
+        matches!(self, Self::Start(_) | Self::Replace(..) | Self::Stop(_))
+    }
+}
+
+/// Compares a running host side with the one wanted; `None` when there's neither.
+fn side_change<R: AsRef<SideEntry>, W: AsRef<SideEntry>>(running: Option<R>, wanted: Option<W>) -> Option<Change<R, W>> {
+    Some(match (running, wanted) {
+        (None, None) => return None,
+        (Some(running), None) => Change::Stop(running),
+        (None, Some(wanted)) => Change::Start(wanted),
+        (Some(running), Some(wanted)) => {
+            let (now, entry) = (running.as_ref(), wanted.as_ref());
+            let replaced = (&now.package, now.modified) != (&entry.package, entry.modified);
+            let changed = changed_options(&now.options, &entry.options);
+            match (replaced, changed.is_empty()) {
+                (true, _) => Change::Replace(running, wanted),
+                (false, true) => Change::Keep(running),
+                (false, false) => Change::Reapply(running, wanted, changed),
+            }
+        }
+    })
+}
+
+fn changed_options(now: &Chosen, wanted: &Chosen) -> BTreeSet<String> {
+    now.keys().chain(wanted.keys()).filter(|path| now.get(*path) != wanted.get(*path)).cloned().collect()
+}
+
 /// Each widget's change, by its place in the theme.
-fn widget_changes(running: &BTreeMap<u16, SideEntry>, wanted: &BTreeMap<u16, SideEntry>) -> Vec<(u16, Change)> {
+fn widget_changes<R: AsRef<SideEntry>, W: AsRef<SideEntry>>(mut running: BTreeMap<u16, R>, mut wanted: BTreeMap<u16, W>) -> Vec<(u16, Change<R, W>)> {
     let numbers: BTreeSet<u16> = running.keys().chain(wanted.keys()).copied().collect();
-    numbers.into_iter().filter_map(|n| side_change(running.get(&n), wanted.get(&n)).map(|change| (n, change))).collect()
+    numbers.into_iter().filter_map(|n| side_change(running.remove(&n), wanted.remove(&n)).map(|change| (n, change))).collect()
 }
 
 
@@ -355,48 +379,42 @@ impl Host {
         }
 
         for (selected, wanted) in selections {
-            let running = self.selected.get(&selected).map(|r| &r.entry);
-            let Some(change) = side_change(running, wanted.as_ref().map(|wanted| &wanted.entry)) else { continue };
-            if matches!(change, Change::Start | Change::Stop) {
+            let Some(change) = side_change(self.selected.remove(&selected), wanted) else { continue };
+            if change.starts_afresh() {
                 self.uplink.forget_selected(selected);
             }
-            let old = self.selected.remove(&selected);
-            if let Some(kept) = self.changed(selected.target(), old, change, wanted, now) {
-                self.selected.insert(selected, kept);
+            if let Some(running) = self.changed(selected.target(), change, now) {
+                self.selected.insert(selected, running);
             }
         }
-        let running: BTreeMap<u16, SideEntry> = self.widgets.iter().map(|(&n, r)| (n, r.entry.clone())).collect();
-        let entries: BTreeMap<u16, SideEntry> = wanted.iter().map(|(&n, wanted)| (n, wanted.entry.clone())).collect();
-        for (number, change) in widget_changes(&running, &entries) {
-            let old = self.widgets.remove(&number);
-            if matches!(change, Change::Start | Change::Stop) {
+        for (number, change) in widget_changes(std::mem::take(&mut self.widgets), wanted) {
+            if change.starts_afresh() {
                 self.uplink.forget_module_instance(number);
             }
-            if let Some(kept) = self.changed(ScriptTarget::Widget(number), old, change, wanted.remove(&number), now) {
-                self.widgets.insert(number, kept);
+            if let Some(running) = self.changed(ScriptTarget::Widget(number), change, now) {
+                self.widgets.insert(number, running);
             }
         }
         true
     }
 
     /// Carries out one change, and returns what then runs in that place.
-    fn changed(&mut self, target: ScriptTarget, old: Option<Running>, change: Change, wanted: Option<Wanted>, now: Instant) -> Option<Running> {
+    fn changed(&mut self, target: ScriptTarget, change: Change<Running, Wanted>, now: Instant) -> Option<Running> {
         match change {
-            Change::Stop => {
+            Change::Keep(running) => Some(running),
+            Change::Stop(old) => {
                 self.restarts.forget(target);
+                drop(old);
                 None
             }
-            Change::Start => {
-                if old.is_some() {
-                    // Its package changed, so how the old one did says nothing about it.
-                    self.restarts.forget(target);
-                }
+            Change::Start(wanted) => self.start_side(target, wanted, now),
+            Change::Replace(old, wanted) => {
+                self.restarts.forget(target);
                 drop(old);
-                self.start_side(target, wanted.expect("a start has what it starts"), now)
+                self.start_side(target, wanted, now)
             }
-            Change::Reapply(changed) => {
-                let mut running = old.expect("only running host sides are reapplied");
-                running.entry = wanted.expect("a reapply has its new options").entry;
+            Change::Reapply(mut running, wanted, changed) => {
+                running.entry = wanted.entry;
                 let label = &running.side.label;
                 let chosen = read_values(label, running.side.first(), running.entry.options.iter());
                 if let Err(e) = running.side.apply_options(&chosen, Some(&changed)) {
@@ -705,29 +723,31 @@ mod tests {
         fs::remove_dir_all(folder).unwrap();
     }
 
+    impl AsRef<SideEntry> for SideEntry {
+        fn as_ref(&self) -> &SideEntry {
+            self
+        }
+    }
+
     #[test]
     fn only_what_changed_restarts_or_hears_about_it() {
         let clock = entry("widget.local.user.clock", 1, serde_json::json!({ "seconds": true }));
-        let running = BTreeMap::from([
-            (0, clock.clone()),
-            (1, entry("widget.local.user.cpu", 1, serde_json::json!({}))),
-            (2, entry("widget.local.user.pomodoro", 1, serde_json::json!({}))),
+        let hours24 = entry("widget.local.user.clock", 1, serde_json::json!({ "seconds": false, "hours24": true }));
+        let (cpu, new_cpu) = (entry("widget.local.user.cpu", 1, serde_json::json!({})), entry("widget.local.user.cpu", 2, serde_json::json!({})));
+        let pomodoro = entry("widget.local.user.pomodoro", 1, serde_json::json!({}));
+        let now_playing = entry("widget.local.user.now-playing", 1, serde_json::json!({}));
+        let running = BTreeMap::from([(0, clock.clone()), (1, cpu.clone()), (2, pomodoro.clone())]);
+        let wanted = BTreeMap::from([(0, hours24.clone()), (1, new_cpu.clone()), (3, now_playing.clone())]);
+        assert_eq!(widget_changes(running.clone(), wanted), vec![
+            (0, Change::Reapply(clock.clone(), hours24, BTreeSet::from(["hours24".to_owned(), "seconds".to_owned()]))),
+            (1, Change::Replace(cpu, new_cpu)),
+            (2, Change::Stop(pomodoro)),
+            (3, Change::Start(now_playing)),
         ]);
-        let wanted = BTreeMap::from([
-            (0, entry("widget.local.user.clock", 1, serde_json::json!({ "seconds": false, "hours24": true }))),
-            (1, entry("widget.local.user.cpu", 2, serde_json::json!({}))),
-            (3, entry("widget.local.user.now-playing", 1, serde_json::json!({}))),
-        ]);
-        assert_eq!(widget_changes(&running, &wanted), vec![
-            (0, Change::Reapply(BTreeSet::from(["hours24".to_owned(), "seconds".to_owned()]))),
-            (1, Change::Start),
-            (2, Change::Stop),
-            (3, Change::Start),
-        ]);
-        assert!(widget_changes(&running, &running).is_empty());
+        assert!(widget_changes(running.clone(), running).into_iter().all(|(_, change)| matches!(change, Change::Keep(_))));
         let swapped = entry("widget.local.user.cpu", 1, serde_json::json!({ "seconds": true }));
-        assert_eq!(side_change(Some(&clock), Some(&swapped)), Some(Change::Start));
-        assert_eq!(side_change(Some(&clock), None), Some(Change::Stop));
-        assert_eq!(side_change(None, None), None);
+        assert_eq!(side_change(Some(clock.clone()), Some(swapped.clone())), Some(Change::Replace(clock.clone(), swapped)));
+        assert_eq!(side_change(Some(clock.clone()), None::<SideEntry>), Some(Change::Stop(clock)));
+        assert_eq!(side_change(None::<SideEntry>, None::<SideEntry>), None);
     }
 }
