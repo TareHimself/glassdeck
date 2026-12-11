@@ -252,7 +252,7 @@ pub fn set_timing(half_root: &Path, path: &str, delays: &[u32]) -> Result<(), Li
     if delays.len() != before.len() {
         return Err(invalid(format!("{path} has {} frames, not {}", before.len(), delays.len())));
     }
-    if delays.iter().any(|&ms| ms == 0) {
+    if delays.contains(&0) {
         return Err(invalid("a frame's delay is at least 1 ms"));
     }
     let mut json: Map<String, Value> = serde_json::from_slice(&read).map_err(|e| invalid(format!("{path}: {e}")))?;
