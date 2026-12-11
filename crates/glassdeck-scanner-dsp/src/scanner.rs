@@ -145,6 +145,24 @@ pub struct HidReport {
     pub of_func_mask: u32,
 }
 
+/// What a [`HidReport`] sends on the keyboard endpoint.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyboardReport {
+    pub modifiers: u8,
+    pub keycodes: [u8; 6],
+    pub nkro_bitmap: [u8; 32],
+}
+
+impl HidReport {
+    pub fn keyboard(&self) -> KeyboardReport {
+        KeyboardReport {
+            modifiers: self.modifiers,
+            keycodes: self.keycodes,
+            nkro_bitmap: self.nkro_bitmap,
+        }
+    }
+}
+
 /// Frame detection, the drift tracker and boot recovery, which run between scan frames.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Lifecycle {
@@ -1271,13 +1289,12 @@ impl Runtime {
 /// and drains the vendor-HID function queue whenever its own endpoint is ready.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HidScheduler {
-    pub initialized: bool,
-    pub of_initialized: bool,
-    pub last_modifiers: u8,
-    pub last_keycodes: [u8; 6],
-    pub last_nkro_bitmap: [u8; 32],
+    /// Once the keyboard endpoint has taken a report.
+    pub last_keyboard: Option<KeyboardReport>,
+    /// The host starts with no media key held, so there is no first consumer report to send.
     pub last_consumer_usage: u16,
-    pub last_of_func_mask: u32,
+    /// Once the vendor endpoint has taken a mask.
+    pub last_of_func_mask: Option<u32>,
     /// The latest 16 function-mask states waiting for the vendor endpoint.
     pub of_queue: [u32; 16],
     pub of_q_head: u8,
@@ -1294,10 +1311,7 @@ pub trait HidSink {
 impl HidScheduler {
     /// Whether every keyboard and media-key change in `desired` has been handed to the endpoint.
     pub fn caught_up(&self, desired: &HidReport) -> bool {
-        self.initialized
-            && self.last_modifiers == desired.modifiers
-            && self.last_keycodes == desired.keycodes
-            && self.last_nkro_bitmap == desired.nkro_bitmap
+        self.last_keyboard == Some(desired.keyboard())
             && self.last_consumer_usage == desired.consumer_usage
     }
 
@@ -1310,46 +1324,38 @@ impl HidScheduler {
     ) {
         let queued = self.of_q_tail.wrapping_sub(self.of_q_head);
         let last_queued = if queued > 0 {
-            self.of_queue[(self.of_q_tail.wrapping_sub(1) & 15) as usize]
+            Some(self.of_queue[(self.of_q_tail.wrapping_sub(1) & 15) as usize])
         } else {
             self.last_of_func_mask
         };
-        if !self.of_initialized || last_queued != desired.of_func_mask {
+        if last_queued != Some(desired.of_func_mask) {
             if queued >= 16 {
                 self.of_q_head = self.of_q_head.wrapping_add(1);
             }
             self.of_queue[(self.of_q_tail & 15) as usize] = desired.of_func_mask;
             self.of_q_tail = self.of_q_tail.wrapping_add(1);
-            self.of_initialized = true;
         }
         if of_ep_ready && self.of_q_head != self.of_q_tail {
             let mask = self.of_queue[(self.of_q_head & 15) as usize];
             if sink.functions(mask) {
-                self.last_of_func_mask = mask;
+                self.last_of_func_mask = Some(mask);
                 self.of_q_head = self.of_q_head.wrapping_add(1);
             }
         }
         if !ep_ready {
             return;
         }
-        let kbd_dirty = !self.initialized
-            || self.last_modifiers != desired.modifiers
-            || self.last_keycodes != desired.keycodes
-            || self.last_nkro_bitmap != desired.nkro_bitmap;
-        let cons_dirty = !self.initialized || self.last_consumer_usage != desired.consumer_usage;
-        if kbd_dirty {
-            if sink.keyboard(desired.modifiers, &desired.keycodes, &desired.nkro_bitmap) {
-                self.last_modifiers = desired.modifiers;
-                self.last_keycodes = desired.keycodes;
-                self.last_nkro_bitmap = desired.nkro_bitmap;
-                self.initialized = true;
+        let keyboard = desired.keyboard();
+        if self.last_keyboard != Some(keyboard) {
+            if sink.keyboard(keyboard.modifiers, &keyboard.keycodes, &keyboard.nkro_bitmap) {
+                self.last_keyboard = Some(keyboard);
             }
             // The keyboard endpoint is busy with this report; the consumer update waits a tick.
             return;
         }
-        if cons_dirty && sink.consumer(desired.consumer_usage) {
+        if self.last_consumer_usage != desired.consumer_usage && sink.consumer(desired.consumer_usage)
+        {
             self.last_consumer_usage = desired.consumer_usage;
-            self.initialized = true;
         }
     }
 }
