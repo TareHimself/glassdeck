@@ -5,7 +5,9 @@
     reason = "the clock steps once per loop pass"
 )]
 
-use glassdeck_scanner_proto::keymap::{DISABLED, KeyCode, LayerKind, TRANSPARENT};
+use glassdeck_scanner_proto::keymap::{
+    DISABLED, KeyCode, Keymap, LayerKind, ProfileSettings, TRANSPARENT,
+};
 use glassdeck_scanner_proto::serial::KeyframeLayout;
 
 use crate::calibration::Calibration;
@@ -170,13 +172,14 @@ fn runtime_case(
     let mut b = Board::new(&mut rng, layout, id0, id1);
     let mut rt = Box::<Runtime>::default();
     rt.cal = Calibration::load(&input("cal_info"), &input("cal_factors")).unwrap();
-    rt.load_keymap(&input("keymap1")).unwrap();
-    rt.load_profile_settings(&input("profiles")).unwrap();
+    rt.load_keymap(Keymap::parse(&input("keymap1")).unwrap());
+    rt.load_profile_settings(&ProfileSettings::parse_upload(&input("profiles")).unwrap());
     if refined {
         let model: [u8; MODEL_LEN] = input("model").try_into().unwrap();
         rt.install_refinement(&model);
     }
-    let keymap2 = input("keymap2");
+    let keymap2_blob = input("keymap2");
+    let keymap2 = Keymap::parse(&keymap2_blob).unwrap();
     let mut saved = [[None::<[i16; KEY_SENSORS]>; 3]; 4];
     let mut raw = [0u16; SENSORS];
     let mut sched = HidScheduler::default();
@@ -198,7 +201,7 @@ fn runtime_case(
             4000 => rt.qc_mode = true,
             4300 => rt.qc_mode = false,
             5000 => rt.set_active_profile(1),
-            5500 => rt.load_keymap(&keymap2).unwrap(),
+            5500 => rt.load_keymap(keymap2),
             7000 => rt.host_state_status = 2,
             _ => {}
         }

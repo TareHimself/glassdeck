@@ -4,8 +4,8 @@
 //! firmware feeds it readings and the clock, and does the I/O.
 
 use glassdeck_scanner_proto::keymap::{
-    Actuation, DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH, KeyCode, Keymap, KeymapError, LayerKind,
-    MAX_BLOB, MAX_PROFILES, MacroStep, Profile, ProfileError, ProfileSettings, Section,
+    Actuation, DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH, KeyCode, Keymap, LayerKind, MAX_BLOB,
+    MAX_PROFILES, MacroStep, Profile, ProfileSettings, Section,
 };
 use glassdeck_scanner_proto::serial::{
     self, FunctionEvents, KeyState, KeyframeLayout, KeyframePhase, SensorReadings,
@@ -472,9 +472,8 @@ impl Runtime {
         }
     }
 
-    /// Checks and loads a keymap blob. Leaves the runtime alone when it doesn't parse.
-    pub fn load_keymap(&mut self, blob: &[u8]) -> Result<(), KeymapError> {
-        let keymap = Keymap::parse(blob)?;
+    pub fn load_keymap(&mut self, keymap: Keymap<'_>) {
+        let blob = keymap.blob();
         let layouts = ByLayout(
             [
                 KeyframeLayout::Ansi,
@@ -492,11 +491,9 @@ impl Runtime {
         }
         self.keymap_len = blob.len();
         self.layouts = layouts;
-        Ok(())
     }
 
-    pub fn load_profile_settings(&mut self, upload: &[u8]) -> Result<(), ProfileError> {
-        let settings = ProfileSettings::parse_upload(upload)?;
+    pub fn load_profile_settings(&mut self, settings: &ProfileSettings) {
         self.num_profiles = settings.profiles().len() as u32;
         self.profiles[..settings.profiles().len()].copy_from_slice(settings.profiles());
         let kept = if self.has_profile(self.active_profile) {
@@ -505,7 +502,6 @@ impl Runtime {
             0
         };
         self.set_active_profile(kept);
-        Ok(())
     }
 
     pub fn profile_settings(&self) -> ProfileSettings {
@@ -1471,7 +1467,7 @@ mod tests {
 
     fn attached() -> (Runtime, [u16; SENSORS]) {
         let mut rt = Runtime::default();
-        rt.load_keymap(&input("keymap1")).unwrap();
+        rt.load_keymap(Keymap::parse(&input("keymap1")).unwrap());
         rt.set_keyframe(Some(Keyframe {
             layout: ANSI,
             switch_feel: 0,
@@ -1507,22 +1503,22 @@ mod tests {
     #[test]
     fn fewer_profiles_uploaded_than_the_active_index_select_profile_0() {
         let mut rt = Runtime::default();
-        rt.load_profile_settings(&input("profiles")).unwrap();
+        rt.load_profile_settings(&ProfileSettings::parse_upload(&input("profiles")).unwrap());
         let last = rt.num_profiles - 1;
         assert!(last > 0);
         rt.set_active_profile(last);
-        rt.load_profile_settings(&input("profiles")).unwrap();
+        rt.load_profile_settings(&ProfileSettings::parse_upload(&input("profiles")).unwrap());
         assert_eq!(rt.active_profile, last, "an index still stored is kept");
         let mut one = input("profiles")[..16 + 16 + 8].to_vec();
         one[16..20].copy_from_slice(&1u32.to_le_bytes());
-        rt.load_profile_settings(&one).unwrap();
+        rt.load_profile_settings(&ProfileSettings::parse_upload(&one).unwrap());
         assert_eq!(rt.active_profile, 0);
     }
 
     #[test]
     fn position_gain_is_applied_once_after_a_keymap_upload() {
         let (mut rt, rest) = attached();
-        rt.load_keymap(&input("keymap2")).unwrap();
+        rt.load_keymap(Keymap::parse(&input("keymap2")).unwrap());
         rt.process_scan(&rest);
         assert_thresholds(&rt, 0, "new keymap");
     }

@@ -59,6 +59,7 @@ pub enum KeymapError {
 /// A keymap blob that passed every check the firmware makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Keymap<'a> {
+    blob: &'a [u8],
     sections: [Option<Section<'a>>; 3],
 }
 
@@ -105,7 +106,11 @@ impl<'a> Keymap<'a> {
         if trailing != 0 {
             return Err(KeymapError::TrailingWords(trailing));
         }
-        Ok(Self { sections })
+        Ok(Self { blob, sections })
+    }
+
+    pub fn blob(&self) -> &'a [u8] {
+        self.blob
     }
 
     pub fn section(&self, layout: KeyframeLayout) -> Option<&Section<'a>> {

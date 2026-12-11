@@ -67,10 +67,6 @@ impl Answer {
             then: AfterAnswer::Nothing,
         }
     }
-
-    fn ack_if(ok: bool) -> Self {
-        if ok { Self::ack(0) } else { Self::NAK }
-    }
 }
 
 /// Answers one complete request, writing any reply payload to `out`. `version` is the
@@ -91,11 +87,13 @@ pub fn answer<const MAX: usize>(
             out[..version.len()].copy_from_slice(version);
             Answer::ack(version.len())
         }
-        Command::SendKeymap => Answer::ack_if(
-            Keymap::parse(payload).is_ok()
-                && storage.save_keymap(payload)
-                && rt.load_keymap(payload).is_ok(),
-        ),
+        Command::SendKeymap => match Keymap::parse(payload) {
+            Ok(keymap) if storage.save_keymap(keymap.blob()) => {
+                rt.load_keymap(keymap);
+                Answer::ack(0)
+            }
+            _ => Answer::NAK,
+        },
         Command::GetKeymap if rt.keymap_len > 0 => {
             out[..rt.keymap_len].copy_from_slice(&rt.keymap_blob[..rt.keymap_len]);
             Answer::ack(rt.keymap_len)
@@ -152,11 +150,13 @@ pub fn answer<const MAX: usize>(
             }
             _ => Answer::NAK,
         },
-        Command::FileFromHost => Answer::ack_if(
-            ProfileSettings::parse_upload(payload).is_ok()
-                && storage.save_profile_settings(payload)
-                && rt.load_profile_settings(payload).is_ok(),
-        ),
+        Command::FileFromHost => match ProfileSettings::parse_upload(payload) {
+            Ok(settings) if storage.save_profile_settings(payload) => {
+                rt.load_profile_settings(&settings);
+                Answer::ack(0)
+            }
+            _ => Answer::NAK,
+        },
         Command::FileToHost if u32_argument(payload).is_some_and(|file| file != 0) => Answer::NAK,
         Command::FileToHost => {
             let export: &mut [u8; ProfileSettings::MAX_EXPORT_LEN] = (&mut out

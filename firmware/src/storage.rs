@@ -10,7 +10,7 @@ use glassdeck_scanner_dsp::commands::{Storage, StoredRefinement};
 use glassdeck_scanner_dsp::keyframe::Keyframe;
 use glassdeck_scanner_dsp::rest;
 use glassdeck_scanner_dsp::scanner::Runtime;
-use glassdeck_scanner_proto::keymap::{MAX_BLOB, ProfileSettings};
+use glassdeck_scanner_proto::keymap::{Keymap, MAX_BLOB, ProfileSettings};
 use glassdeck_scanner_proto::usb::{REFINEMENT_RECORD_LEN, RefinementRecord};
 
 pub const PARTITION_OFFSET: u32 = 0x00F0_0000;
@@ -191,16 +191,19 @@ impl Store {
         {
             rt.cal = cal;
         }
-        if let Some(len) = self.read_exact(KEYMAP, scratch) {
-            // A stored keymap that doesn't parse leaves the board with none, as stock.
-            let _ = rt.load_keymap(&scratch[..len]);
+        // A stored keymap that doesn't parse leaves the board with none, as stock.
+        if let Some(len) = self.read_exact(KEYMAP, scratch)
+            && let Ok(keymap) = Keymap::parse(&scratch[..len])
+        {
+            rt.load_keymap(keymap);
         }
         let mut upload = [0; ProfileSettings::MAX_UPLOAD_LEN];
+        // Stored settings that don't parse leave the defaults, as stock.
         if let Some(len) = self.read_exact(PROFILE_SETTINGS, &mut upload[PROFILE_HEADER..])
             && len >= PROFILE_HEADER
+            && let Ok(settings) = ProfileSettings::parse_upload(&upload[..PROFILE_HEADER + len])
         {
-            // Stored settings that don't parse leave the defaults, as stock.
-            let _ = rt.load_profile_settings(&upload[..PROFILE_HEADER + len]);
+            rt.load_profile_settings(&settings);
         }
         if let Some(code) = self.read_u32(LANGUAGE) {
             rt.language_code = code;
