@@ -563,7 +563,7 @@ mod tests {
         fs::write(source.join("keyboard.luau"), script).unwrap();
         let deck = glassdeck_package::pack_folder(&source, &folder.join("old.deck")).unwrap();
         fs::create_dir_all(folder.join("packages")).unwrap();
-        deck.write_board(&folder.join("packages").join(Board::file_name(deck.id())), |_| unreachable!(), glassdeck_package::BoardPictures::AsTheyAre).unwrap();
+        deck.write_board(&folder.join("packages").join(Board::file_name(deck.id())), glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre).unwrap();
     }
 
     fn start(folder: &Path) -> (Arc<BlockedPackages>, Host) {

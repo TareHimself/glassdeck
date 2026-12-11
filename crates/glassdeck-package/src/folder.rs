@@ -427,7 +427,7 @@ mod tests {
         fs::write(folder.join(OPTIONS_SCRIPT), r#"option("seconds", field.toggle(true))"#).unwrap();
         let package = pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck")).unwrap();
         assert!(package.runs_on_host());
-        let copy = package.write_board(&scratch.0.join("clock.board"), |_| panic!("it's a widget"), crate::BoardPictures::AsTheyAre).unwrap();
+        let copy = package.write_board(&scratch.0.join("clock.board"), crate::NothingToCompile, crate::BoardPictures::AsTheyAre).unwrap();
 
         assert_eq!(copy.keyboard_script().unwrap().as_deref(), Some("return {}"));
         assert_eq!(copy.resource(&resource(ResourceKind::Keyboard, "face.svg")).unwrap(), b"<svg/>");
@@ -569,7 +569,7 @@ mod tests {
         let future = r#""api": "99.0.0","#;
         for (n, api) in ["", future].into_iter().enumerate() {
             let film = pack(&format!("film-{n}"), &of(api, VIDEO), &[("video.mp4", "video")]).expect("a video doesn't use the API");
-            film.write_board(&scratch.0.join("film.board"), |_| panic!("it's a video"), crate::BoardPictures::AsTheyAre).expect("nor does its board");
+            film.write_board(&scratch.0.join("film.board"), crate::NothingToCompile, crate::BoardPictures::AsTheyAre).expect("nor does its board");
         }
         let error = pack("film-host", &of("", VIDEO), &[("video.mp4", "video"), ("host.luau", "return 1")]).err().unwrap();
         assert!(error.contains("a.b.c can't be used here") && error.contains(&format!(r#""api": "{}""#, crate::API)), "{error}");
@@ -588,7 +588,7 @@ mod tests {
         let older = pack("older", widget, &[("keyboard.luau", "return 1")]).unwrap();
         let unpromised = older.unpromised().unwrap().unwrap();
         assert_eq!((unpromised.deck.clone(), unpromised.made_for.to_string()), (older.digest().unwrap(), "0.1.0".to_owned()));
-        let board = older.write_board(&scratch.0.join("older.board"), |_| panic!("it's a widget"), crate::BoardPictures::AsTheyAre).unwrap();
+        let board = older.write_board(&scratch.0.join("older.board"), crate::NothingToCompile, crate::BoardPictures::AsTheyAre).unwrap();
         assert_eq!((board.deck_digest(), board.unpromised()), (unpromised.deck.as_str(), Some(unpromised.clone())));
         let current = pack("current", &widget.replace("0.1.0", "0.3.0"), &[("keyboard.luau", "return 1")]).unwrap();
         assert_eq!(current.unpromised().unwrap(), None);
@@ -647,7 +647,7 @@ mod tests {
         let folder = clock_folder(&scratch, "return {}", &[("keyboard/face.svg", "<svg/>"), ("host/zones.json", "{}")]);
         let pack = |name: &str| pack_folder(&folder, &scratch.0.join(name)).unwrap();
         let first = pack("first.deck");
-        let board: Board = first.write_board(&scratch.0.join("clock.board"), |_| panic!("it's a widget"), crate::BoardPictures::AsTheyAre).unwrap();
+        let board: Board = first.write_board(&scratch.0.join("clock.board"), crate::NothingToCompile, crate::BoardPictures::AsTheyAre).unwrap();
         assert!(board.was_made_from(&first).unwrap() && board.was_made_from(&pack("same.deck")).unwrap());
         // The keyboard doesn't get this file, but it's still another deck.
         fs::write(folder.join("assets/host/zones.json"), "[]").unwrap();

@@ -26,7 +26,7 @@ use glassdeck_luau::options::read_values;
 use glassdeck_luau::{PackageResources, Print};
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 use glassdeck_package::{Board, Deck, EffectArea, EffectProgram, EffectShaderFiles, PANEL, pack_folder};
-use glassdeck_slang::compile::{Compilers, compile_code};
+use glassdeck_slang::compile::{Compilers, LoadWhenNeeded};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::AppHandle;
@@ -312,7 +312,7 @@ impl Boards {
         }
         let board = slot.join("preview.board");
         let deck = pack_folder(&copy, &slot.join("preview.deck"))?;
-        drop(deck.write_board(&board, |compile| compile_code(self.compilers()?, compile), glassdeck_package::BoardPictures::AsTheyAre)?);
+        drop(deck.write_board(&board, LoadWhenNeeded::new(|| self.compilers()), glassdeck_package::BoardPictures::AsTheyAre)?);
         Ok(Some(board))
     }
 

@@ -1,13 +1,14 @@
 //! Compiles canvases and shader effects for each GPU driver, keeps the code so it's only compiled again
 //! when it has to be, and makes `.board`s with it.
 
+use std::borrow::Borrow;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use glassdeck_package::{
-    ArmCode, Board, BoardPictures, PictureEncoder, CanvasCode, CanvasSource, Compile, Compiled, Deck, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectSource, MurrineCode, MurrineFunction,
+    ArmCode, Board, BoardCompiler, BoardPictures, PictureEncoder, CanvasCode, CanvasSource, Deck, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectSource, MurrineCode, MurrineFunction,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -229,7 +230,7 @@ impl Compilers {
 /// Makes the keyboard's `.board` from a `.deck`. `compilers` are only loaded for a canvas or a shader
 /// effect, which are compiled for both drivers.
 pub fn build_board(deck: &Deck, out: &Path, compilers: impl FnOnce() -> Result<Compilers>, pictures: &AstcPictures) -> Result<Board> {
-    deck.write_board(out, |compile| compile_code(&compilers()?, compile), BoardPictures::ForTheKeyboard(pictures))
+    deck.write_board(out, LoadWhenNeeded::new(compilers), BoardPictures::ForTheKeyboard(pictures))
 }
 
 /// A board's pictures as the keyboard's GPU reads them: an ASTC 4x4 `.astc` file, squeezed by zstd.
@@ -254,20 +255,41 @@ impl PictureEncoder for AstcPictures {
     }
 }
 
-/// A canvas's or shader effect's code for both drivers, for `Deck::write_board`.
-pub fn compile_code(compilers: &Compilers, compile: Compile) -> Result<Compiled> {
-    Ok(match compile {
-        Compile::Canvas(source) => {
-            let arm = compilers.arm(source).context("compiling the canvas for ARM's driver")?;
-            let murrine = compilers.murrine(source).context("compiling the canvas for Murrine")?;
-            Compiled::Canvas(CanvasCode { arm, murrine })
-        }
-        Compile::Effect(source) => {
-            let arm = compilers.effect_arm(source).context("compiling the effect for GL")?;
-            let murrine = compilers.effect_murrine(source).context("compiling the effect for Murrine")?;
-            Compiled::Effect(EffectCode { arm, murrine })
-        }
-    })
+/// A canvas's or shader effect's code for both drivers.
+impl BoardCompiler for &Compilers {
+    fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode> {
+        let arm = self.arm(source).context("compiling the canvas for ARM's driver")?;
+        let murrine = self.murrine(source).context("compiling the canvas for Murrine")?;
+        Ok(CanvasCode { arm, murrine })
+    }
+
+    fn compile_effect(self, source: &EffectSource) -> Result<EffectCode> {
+        let arm = self.effect_arm(source).context("compiling the effect for GL")?;
+        let murrine = self.effect_murrine(source).context("compiling the effect for Murrine")?;
+        Ok(EffectCode { arm, murrine })
+    }
+}
+
+/// Compilers that `load` loads only if the deck has code to compile.
+pub struct LoadWhenNeeded<F>(F);
+
+impl<F> LoadWhenNeeded<F> {
+    pub fn new<C: Borrow<Compilers>>(load: F) -> Self
+    where
+        F: FnOnce() -> Result<C>,
+    {
+        Self(load)
+    }
+}
+
+impl<F: FnOnce() -> Result<C>, C: Borrow<Compilers>> BoardCompiler for LoadWhenNeeded<F> {
+    fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode> {
+        (self.0)()?.borrow().compile_canvas(source)
+    }
+
+    fn compile_effect(self, source: &EffectSource) -> Result<EffectCode> {
+        (self.0)()?.borrow().compile_effect(source)
+    }
 }
 
 #[cfg(test)]
