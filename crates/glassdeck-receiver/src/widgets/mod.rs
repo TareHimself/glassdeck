@@ -28,6 +28,7 @@ use glassdeck_proto::ScriptTarget;
 use crate::blocked::BlockedPackages;
 use crate::platform::Doorbell;
 use crate::upstream::Upstream;
+use crate::whole_file;
 
 /// How often the profile and module folder are checked for changes.
 const RESCAN: Duration = Duration::from_secs(1);
@@ -529,10 +530,7 @@ fn write_layout(state: &Path, layout: &[PlacedWidget]) -> Result<()> {
         .iter()
         .map(|w| SavedWidget { package: w.package.to_string(), x: w.placement.x, y: w.placement.y, w: w.placement.w, h: w.placement.h })
         .collect();
-    let path = state.join(LAYOUT_FILE);
-    let staging = state.join(format!("{LAYOUT_FILE}.tmp"));
-    fs::write(&staging, serde_json::to_vec(&saved)?).with_context(|| format!("writing {}", staging.display()))?;
-    fs::rename(&staging, &path).with_context(|| format!("moving {} into place", path.display()))
+    whole_file::write(&state.join(LAYOUT_FILE), &serde_json::to_vec(&saved)?)
 }
 
 #[cfg(test)]

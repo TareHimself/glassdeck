@@ -10,6 +10,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use glassdeck_package::keyboard_build::{BUILD_FILE, Build, BuildId, RUNNING_FILE, RUNNING_FOLDER, RunState, Running, Versions};
 
+use crate::whole_file;
+
 /// As long as the launcher's `CONFIRM_AFTER_S`.
 const UP_AFTER: Duration = Duration::from_secs(60);
 /// Restarting the keyboard clears /run, so this has what the first receiver since then came with. The
@@ -66,7 +68,5 @@ fn started_with(path: &Path, installed: &BuildId) -> Result<BuildId> {
 fn write(running: &Running) -> Result<()> {
     let folder = Path::new(RUNNING_FOLDER);
     fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-    let (path, staging) = (folder.join(RUNNING_FILE), folder.join(format!("{RUNNING_FILE}.tmp")));
-    fs::write(&staging, serde_json::to_vec(running)?).with_context(|| format!("writing {}", staging.display()))?;
-    fs::rename(&staging, &path).with_context(|| format!("moving {} into place", path.display()))
+    whole_file::write(&folder.join(RUNNING_FILE), &serde_json::to_vec(running)?)
 }

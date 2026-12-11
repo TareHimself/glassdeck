@@ -23,6 +23,7 @@ use crate::mailbox::{FeedId, Mailboxes};
 use crate::platform::{FallbackCanvas, Registrar};
 use crate::screen::{BackgroundName, Effect, Event, Screen, Selection, step};
 use crate::local::BackgroundKeys;
+use crate::whole_file;
 
 /// The keyboard's own record of the chosen background, in its state folder
 const RECENT_FILE: &str = "background";
@@ -409,8 +410,6 @@ fn read_recent(state: &Path) -> Result<Option<Selection>> {
 }
 
 fn write_recent(state: &Path, selection: &Selection) -> Result<()> {
-    let staging = state.join(format!("{RECENT_FILE}.tmp"));
-    fs::write(&staging, selection.as_str()).context("remembering the background")?;
-    fs::rename(&staging, state.join(RECENT_FILE)).context("remembering the background")
+    whole_file::write(&state.join(RECENT_FILE), selection.as_str().as_bytes()).context("remembering the background")
 }
 

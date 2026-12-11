@@ -32,6 +32,7 @@ mod update;
 mod upstream;
 #[cfg(any(target_os = "linux", test))]
 mod usb_link;
+mod whole_file;
 mod widgets;
 
 #[cfg(target_os = "linux")]

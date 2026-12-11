@@ -13,6 +13,7 @@ use glassdeck_proto::{BUILT_IN_EFFECT, Kind};
 
 use crate::effect_feed::EffectFeed;
 use crate::platform::{KeyEffects, Registrar};
+use crate::whole_file;
 
 /// The file in the state folder that remembers the chosen effect
 const SAVED_FILE: &str = "effect";
@@ -222,9 +223,7 @@ fn read_saved(state: &Path) -> Result<EffectSelection> {
 }
 
 fn write_saved(state: &Path, selection: &EffectSelection) -> Result<()> {
-    let staging = state.join(format!("{SAVED_FILE}.tmp"));
-    fs::write(&staging, selection.saved_as()).context("remembering the key effect")?;
-    fs::rename(&staging, state.join(SAVED_FILE)).context("remembering the key effect")
+    whole_file::write(&state.join(SAVED_FILE), selection.saved_as().as_bytes()).context("remembering the key effect")
 }
 
 #[cfg(test)]
