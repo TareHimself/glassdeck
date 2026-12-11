@@ -323,6 +323,9 @@ fn main() -> ! {
         if let Some(leds) = scanner.take_leds() {
             rt.host_state_status = leds;
         }
+        if let Some(e) = scanner.take_failed_answer() {
+            let _ = write!(log, "answering a USB control request failed: {e:?}\r\n");
+        }
 
         commands.service(board::now_ms(), &mut scanner, rt, &mut store, &mut pending);
 
