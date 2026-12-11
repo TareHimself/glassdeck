@@ -9,6 +9,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::entry::{EntryKind, EntryName};
 use crate::resource::{Resource, ResourceKind, ResourceName, ResourceTree};
 use crate::sprite::{SpriteFile, SpriteSheet, png_size, sprite_part};
 use crate::{
@@ -135,10 +136,11 @@ pub(crate) fn deck_files(folder: &Path, manifest: &Manifest<SourceCanvas>) -> Re
     let needed = format::needed::<DeckFormat>(&manifest.kind)?;
     let mut files = Vec::new();
     for (name, path) in package_files(folder)? {
-        let part = needed.contains(&name) || format::may_hold::<DeckFormat>(&manifest.kind, &name);
-        let blank_script = DeckFormat::SCRIPTS.contains(&name.as_str()) && read_script(folder, &name)?.is_none();
-        if part && !blank_script && name != MANIFEST {
-            files.push((name, path));
+        let name = EntryName::new(name);
+        let part = needed.iter().any(|n| n == name.as_str()) || format::may_hold::<DeckFormat>(&manifest.kind, &name);
+        let blank_script = matches!(name.kind(), EntryKind::Script(_)) && read_script(folder, name.as_str())?.is_none();
+        if part && !blank_script && *name.kind() != EntryKind::Manifest {
+            files.push((name.as_str().to_owned(), path));
         }
     }
     Ok(files)
@@ -288,7 +290,7 @@ fn collect_files(folder: &Path, prefix: &str, kind: ResourceKind, found: &mut Ve
         if entry.file_type()?.is_dir() {
             collect_files(&entry.path(), &format!("{name}/"), kind, found)?;
         } else {
-            let name = ResourceName::parse(&name).with_context(|| format!("{ASSETS_FOLDER}/{}/{name}", kind.folder()))?;
+            let name = ResourceName::parse(&name).with_context(|| format!("{}{name}", kind.entry_prefix()))?;
             found.push((Resource { kind, name }, entry.path()));
         }
     }

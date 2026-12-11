@@ -9,8 +9,9 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
+use crate::entry::{EntryKind, EntryName};
 use crate::folder::{deck_files, is_blank_script};
-use crate::{Deck, DeckFormat, DeckManifest, EntryReader, Fnv, Format, MANIFEST, format};
+use crate::{Deck, DeckFormat, DeckManifest, EntryReader, Fnv, MANIFEST, format};
 
 /// Manifest fields that don't change what a package runs or shows
 const NOT_CONTENT: [&str; 2] = ["$schema", "preview_at"];
@@ -31,15 +32,15 @@ pub fn content_hash(folder: &Path) -> Result<String> {
 impl Deck {
     /// The content hash, the same as that of the folder it was packed from.
     pub fn content_hash(&self) -> Result<String> {
-        let mut names: Vec<&str> = self.entry_names().filter(|name| *name != MANIFEST).collect();
-        names.sort_unstable();
+        let mut names: Vec<&EntryName> = self.entries.keys().filter(|name| *name.kind() != EntryKind::Manifest).collect();
+        names.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
         let mut hash = ContentHash::new(&self.bytes(MANIFEST)?)?;
         for name in names {
-            if DeckFormat::SCRIPTS.contains(&name) && self.text(name)?.is_none_or(|script| is_blank_script(&script)) {
+            if matches!(name.kind(), EntryKind::Script(_)) && self.text(name.as_str())?.is_none_or(|script| is_blank_script(&script)) {
                 continue;
             }
-            let entry = self.entry(name).with_context(|| format!("{} has no {name}", self.id()))?;
-            hash.add(name, entry.len, &mut EntryReader::new(self, entry)).with_context(|| format!("reading {name} in {}", self.id()))?;
+            let entry = self.entries[name];
+            hash.add(name.as_str(), entry.len, &mut EntryReader::new(self, entry)).with_context(|| format!("reading {name} in {}", self.id()))?;
         }
         Ok(hash.finish())
     }

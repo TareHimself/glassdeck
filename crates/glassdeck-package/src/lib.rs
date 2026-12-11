@@ -7,6 +7,7 @@ mod api;
 mod canvas;
 mod content;
 mod effect;
+mod entry;
 mod folder;
 mod format;
 mod murrine;
@@ -30,6 +31,7 @@ pub use canvas::{
     ArmCode, Canvas, CanvasCode, CanvasFiles, CanvasSource, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat,
 };
 pub use content::content_hash;
+pub use entry::ScriptFile;
 pub use effect::{CANVAS_ROOT_WORDS, EFFECT_ROOT_WORDS, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectShaderFiles, EffectSource};
 pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFrom, SourceCanvas};
 pub use folder::{DeckManifest, folder_resources, sprite_note, is_blank_script, new_manifest, pack_folder, read_script};
@@ -43,6 +45,7 @@ pub use pictures::{BoardPictures, PART_SIDE, Picture, PictureEncoder, recut_spri
 pub use sprite::{DEFAULT_DELAY_MS, MAX_CELL_SIDE, SpriteFile, SpriteLayout, SpriteSheet, png_size, sprite_part};
 pub use zip::{ALIGNMENT, Entry, check_name};
 
+use entry::{EntryKind, EntryName};
 use format::BoardManifest;
 
 /// What every package, and its source folder, says about itself
@@ -105,7 +108,7 @@ pub struct Package<F: Format> {
     manifest: Manifest<F::Canvas>,
     about: F::About,
     id: QualifiedId,
-    entries: HashMap<String, Entry>,
+    entries: HashMap<EntryName, Entry>,
 }
 
 impl<F: Format> Package<F> {
@@ -146,7 +149,8 @@ impl<F: Format> Package<F> {
         let mut text = vec![0; raw.len as usize];
         read_exact_at(&source, raw.offset, &mut text).with_context(|| format!("reading {}", source.describe()))?;
         let (manifest, about) = F::parse(&text).with_context(|| format!("parsing {name} in {}", source.describe()))?;
-        format::check_entries::<F>(&manifest, &about, entries.keys().map(String::as_str)).with_context(|| format!("checking {}", source.describe()))?;
+        let entries: HashMap<EntryName, Entry> = entries.into_iter().map(|(name, entry)| (EntryName::new(name), entry)).collect();
+        format::check_entries::<F>(&manifest, &about, entries.keys()).with_context(|| format!("checking {}", source.describe()))?;
         let id = manifest.qualified_id();
         Ok(Self { source, manifest, about, id, entries })
     }
@@ -177,12 +181,12 @@ impl<F: Format> Package<F> {
     }
 
     pub fn entry_names(&self) -> impl Iterator<Item = &str> {
-        self.entries.keys().map(String::as_str)
+        self.entries.keys().map(EntryName::as_str)
     }
 
     /// The API it's made for, if it uses it and semver doesn't promise that it works on this build's.
     fn unpromised_api(&self) -> Option<ApiVersion> {
-        let uses_api = format::USES_API.iter().any(|name| self.entries.contains_key(*name));
+        let uses_api = self.entries.keys().any(EntryName::uses_api);
         unpromised(F::api(&self.about).filter(|_| uses_api))
     }
 
@@ -224,13 +228,18 @@ impl<F: Format> Package<F> {
 
     /// One half's files, by name.
     pub fn resources(&self, kind: ResourceKind) -> Vec<ResourceName> {
-        let prefix = format!("{ASSETS_FOLDER}/{}/", kind.folder());
-        self.entries.keys().filter_map(|entry| ResourceName::parse(entry.strip_prefix(&prefix)?).ok()).collect()
+        self.entries
+            .keys()
+            .filter_map(|name| match name.kind() {
+                EntryKind::Resource(resource) if resource.kind == kind => Some(resource.name.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn resource(&self, resource: &Resource) -> Result<Vec<u8>> {
         let full = resource.entry();
-        ensure!(self.entries.contains_key(&full), "{} has no {full}, which {resource} names", self.manifest.id);
+        ensure!(self.entries.contains_key(full.as_str()), "{} has no {full}, which {resource} names", self.manifest.id);
         self.bytes(&full)
     }
 
@@ -291,12 +300,12 @@ impl Deck {
             code = Some(compiled);
         }
         let needed = format::needed::<BoardFormat>(&kind)?;
-        let mut names: Vec<&String> = self
+        let mut names: Vec<&EntryName> = self
             .entries
             .keys()
-            .filter(|name| needed.contains(name) || format::may_hold::<BoardFormat>(&kind, name))
+            .filter(|name| needed.iter().any(|n| n == name.as_str()) || format::may_hold::<BoardFormat>(&kind, name))
             .collect();
-        names.sort();
+        names.sort_by(|a, b| a.as_str().cmp(b.as_str()));
         let Manifest { id, title, version, .. } = self.manifest.clone();
         let manifest = BoardManifest {
             format: BoardFormat::FORMAT,
@@ -309,21 +318,21 @@ impl Deck {
             details: write_details::<BoardFormat>(&kind)?,
         };
         let mut writer = PackageWriter::<BoardFormat>::create(out, &serde_json::to_vec_pretty(&manifest)?)?;
-        let keyboard_assets = format!("{ASSETS_FOLDER}/{}/", ResourceKind::Keyboard.folder());
         for name in names {
-            let (BoardPictures::ForTheKeyboard(pictures), Some(file)) = (pictures, name.strip_prefix(&keyboard_assets)) else {
-                writer.add_entry(name, self, self.entries[name]).with_context(|| format!("copying {name}"))?;
+            let copy = |writer: &mut PackageWriter<BoardFormat>| writer.add_entry(name.as_str(), self, self.entries[name]).with_context(|| format!("copying {name}"));
+            let (BoardPictures::ForTheKeyboard(pictures), EntryKind::Resource(Resource { kind: ResourceKind::Keyboard, name: file })) = (pictures, name.kind()) else {
+                copy(&mut writer)?;
                 continue;
             };
-            match SpriteFile::of(file) {
+            match SpriteFile::of(file.as_str()) {
                 Some(SpriteFile::Part { .. }) => {}
                 Some(SpriteFile::Sheet { .. }) => self.write_sprite(&mut writer, file, pictures).with_context(|| format!("cutting {name} into slots"))?,
-                None if file.ends_with(".png") => {
-                    let picture = Picture::decode_png(&self.bytes(name)?).with_context(|| format!("reading {name}"))?;
+                None if file.as_str().ends_with(".png") => {
+                    let picture = Picture::decode_png(&self.bytes(name.as_str())?).with_context(|| format!("reading {name}"))?;
                     let encoded = pictures.encode(&picture.rgba, picture.width, picture.height).with_context(|| format!("encoding {name}"))?;
-                    writer.add_bytes(name, &encoded)?;
+                    writer.add_bytes(name.as_str(), &encoded)?;
                 }
-                None => writer.add_entry(name, self, self.entries[name]).with_context(|| format!("copying {name}"))?,
+                None => copy(&mut writer)?,
             }
         }
         match &code {
@@ -336,23 +345,22 @@ impl Deck {
 }
 
 impl Deck {
-    fn write_sprite(&self, writer: &mut PackageWriter<BoardFormat>, file: &str, pictures: &dyn PictureEncoder) -> Result<()> {
-        let sheet_name = ResourceName::parse(file)?;
-        let entry = |name: &ResourceName| format!("{ASSETS_FOLDER}/{}/{}", ResourceKind::Keyboard.folder(), name.as_str());
-        let sheet = SpriteSheet::parse(&self.bytes(&entry(&sheet_name))?)?;
+    fn write_sprite(&self, writer: &mut PackageWriter<BoardFormat>, sheet_name: &ResourceName, pictures: &dyn PictureEncoder) -> Result<()> {
+        let entry = |name: &ResourceName| Resource { kind: ResourceKind::Keyboard, name: name.clone() }.entry();
+        let sheet = SpriteSheet::parse(&self.bytes(&entry(sheet_name))?)?;
         let mut parts = Vec::new();
         for number in 1.. {
-            let part = entry(&sprite_part(&sheet_name, number)?);
-            if !self.entries.contains_key(&part) {
+            let part = entry(&sprite_part(sheet_name, number)?);
+            if !self.entries.contains_key(part.as_str()) {
                 break;
             }
             parts.push(Picture::decode_png(&self.bytes(&part)?).with_context(|| format!("reading {part}"))?);
         }
         let layout = sheet.layout(&parts.iter().map(|p| (p.width, p.height)).collect::<Vec<_>>())?;
         let (json, cut) = recut_sprite(&sheet, &layout, &parts)?;
-        writer.add_bytes(&entry(&sheet_name), &json)?;
+        writer.add_bytes(&entry(sheet_name), &json)?;
         for (number, part) in (1..).zip(&cut) {
-            let name = entry(&sprite_part(&sheet_name, number)?);
+            let name = entry(&sprite_part(sheet_name, number)?);
             writer.add_bytes(&name, &pictures.encode(&part.rgba, part.width, part.height).with_context(|| format!("encoding {name}"))?)?;
         }
         Ok(())
@@ -428,7 +436,8 @@ impl<F: Format> PackageWriter<F> {
 
     /// Checks what the package holds, then replaces any package at the path.
     pub fn finish(self) -> Result<Package<F>> {
-        format::check_entries::<F>(&self.manifest, &self.about, self.zip.names())?;
+        let names: Vec<EntryName> = self.zip.names().map(EntryName::new).collect();
+        format::check_entries::<F>(&self.manifest, &self.about, &names)?;
         drop(self.zip.finish()?);
         fs::rename(&self.staging, &self.path).with_context(|| format!("moving {} into place", self.path.display()))?;
         Package::open(&self.path)
