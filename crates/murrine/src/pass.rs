@@ -5,7 +5,8 @@ use crate::draw::{self, DrawJob, Link, POSITION_STRIDE, PilotJob, PilotRun, Tria
 use crate::frame::Frame;
 use crate::framebuffer::{self, Area, Image, ImageFormat};
 use crate::job::{self, Job};
-use crate::kbase::{Code, Kbase, Memory, Work};
+use crate::kbase::{Code, Kbase, Memory};
+use crate::linked::Work;
 use crate::pipeline::{self, Blending};
 use crate::program::{Pilot, Program, Root};
 use crate::ptr::GpuPtr;

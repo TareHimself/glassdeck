@@ -14,10 +14,11 @@ use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 use rustix::param::page_size;
 
 use crate::abi::{
-    self, Atom, CoreReq, Dependency, Event, GetGpuProps, JobSubmit, MemAlloc, MemAllocIn, MemImport,
-    MemImportIn, SetFlags, StickyResources, mem,
+    self, Atom, CoreReq, Event, GetGpuProps, JobSubmit, MemAlloc, MemAllocIn, MemImport, MemImportIn,
+    SetFlags, StickyResources, mem,
 };
 use crate::fence::Fence;
+use crate::linked::{Work, linked_atoms};
 use crate::props::{GpuProps, MALI_G52_R1};
 
 pub(crate) const DEVICE: &str = "/dev/mali0";
@@ -51,15 +52,6 @@ unsafe impl<T> Ioctl for Call<'_, T> {
 /// `opcode` must be `fd`'s ioctl that takes a `T`, and any address in `arg` must be valid for it.
 pub(crate) unsafe fn call<T>(fd: &OwnedFd, opcode: u32, arg: &mut T) -> rustix::io::Result<IoctlOutput> {
     unsafe { ioctl(fd, Call { opcode, arg }) }
-}
-
-/// A job chain for `Kbase::submit_linked`. Atom 0 can't be waited for: to kbase it means no
-/// dependency.
-#[derive(Clone, Copy, Debug)]
-pub struct Work {
-    pub chain: u64,
-    pub atom_number: u8,
-    pub needs: CoreReq,
 }
 
 /// A kbase context on the keyboard's Mali-G52 r1.
@@ -214,27 +206,7 @@ impl Kbase {
     pub unsafe fn submit_linked(&self, work: &[Work], fence_atom: u8) -> Result<Fence> {
         const NO_FD: i32 = -1;
         let mut made = abi::Fence { fd: NO_FD, stream_fd: NO_FD };
-        let mut atoms: Vec<Atom> = work
-            .iter()
-            .map(|work| Atom {
-                jc: work.chain,
-                atom_number: work.atom_number,
-                core_req: work.needs as u32,
-                ..Atom::default()
-            })
-            .collect();
-        ensure!(!atoms.is_empty(), "there's no work to make a fence for");
-        ensure!(work.iter().all(|work| work.atom_number != 0), "atom 0 can't be waited for");
-        atoms.push(Atom {
-            jc: ptr::from_mut(&mut made) as u64,
-            atom_number: fence_atom,
-            core_req: abi::CORE_REQ_FENCE_TRIGGER,
-            ..Atom::default()
-        });
-        for i in 1..atoms.len() {
-            let before = atoms[i - 1].atom_number;
-            atoms[i].pre_dep[0] = Dependency { atom_id: before, kind: abi::DEPENDENCY_DATA };
-        }
+        let atoms = linked_atoms(work, fence_atom, ptr::from_mut(&mut made) as u64)?;
         unsafe { self.submit_atoms(&atoms) }?;
         // SAFETY: kbase wrote `fd` during the ioctl, which the compiler can't see.
         let fd = unsafe { ptr::from_ref(&made.fd).read_volatile() };
