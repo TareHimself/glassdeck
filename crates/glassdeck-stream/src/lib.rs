@@ -2,8 +2,8 @@
 //!
 //! A program connects to `127.0.0.1:<stream_port>` (both in glassdeckd's `api.json`) and sends
 //! [`Hello`]. glassdeckd answers `Welcome` or `Refused`, then `Activate` while anyone watches the
-//! stream (the keyboard or a preview) and `Deactivate` once nobody does. Every message has an 8-byte
-//! header: version, kind, two zero bytes, the body length as a little-endian `u32`.
+//! stream (the keyboard or a preview) and `Deactivate` once nobody does. Every message starts with a
+//! [`Header`].
 
 mod client;
 
@@ -13,24 +13,78 @@ use std::io::{self, Read};
 pub use client::{Control, Controls, Sender, attach, attach_local};
 
 pub const VERSION: u8 = 1;
-pub const HEADER_LEN: usize = 8;
 pub const MAX_BODY_LEN: u32 = 32 << 20;
 pub const MAX_NAME_BYTES: usize = 64;
-
-const HELLO: u8 = 0x01;
-const STILL: u8 = 0x02;
-const STREAM_START: u8 = 0x03;
-const FRAME: u8 = 0x04;
-const STREAM_END: u8 = 0x05;
-const WELCOME: u8 = 0x81;
-const REFUSED: u8 = 0x82;
-const ACTIVATE: u8 = 0x83;
-const DEACTIVATE: u8 = 0x84;
-const KEYFRAME: u8 = 0x85;
 
 const FLAG_KEYFRAME: u8 = 1;
 const STREAM_START_LEN: usize = 5;
 const FRAME_FIXED_LEN: usize = 13;
+
+/// What a message is, by its number on the wire. A program's messages have the high bit clear,
+/// glassdeckd's have it set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Kind {
+    Hello = 0x01,
+    Still = 0x02,
+    StreamStart = 0x03,
+    Frame = 0x04,
+    StreamEnd = 0x05,
+    Welcome = 0x81,
+    Refused = 0x82,
+    Activate = 0x83,
+    Deactivate = 0x84,
+    Keyframe = 0x85,
+}
+
+impl Kind {
+    const ALL: [Self; 10] = [
+        Self::Hello,
+        Self::Still,
+        Self::StreamStart,
+        Self::Frame,
+        Self::StreamEnd,
+        Self::Welcome,
+        Self::Refused,
+        Self::Activate,
+        Self::Deactivate,
+        Self::Keyframe,
+    ];
+
+    pub fn from_byte(byte: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| *kind as u8 == byte)
+    }
+}
+
+/// The 8 bytes before every message's body: [`VERSION`], the kind, two zero bytes and the body's
+/// length as a little-endian `u32`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub kind: Kind,
+    pub body_len: u32,
+}
+
+impl Header {
+    pub const LEN: usize = 8;
+
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        let [a, b, c, d] = self.body_len.to_le_bytes();
+        [VERSION, self.kind as u8, 0, 0, a, b, c, d]
+    }
+
+    pub fn decode(bytes: [u8; Self::LEN]) -> Result<Self, Error> {
+        let [version, kind, _, _, len @ ..] = bytes;
+        if version != VERSION {
+            return Err(Error::UnsupportedVersion(version));
+        }
+        let kind = Kind::from_byte(kind).ok_or(Error::UnknownKind(kind))?;
+        let body_len = u32::from_le_bytes(len);
+        if body_len > MAX_BODY_LEN {
+            return Err(Error::BodyTooLarge(body_len));
+        }
+        Ok(Self { kind, body_len })
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -99,8 +153,10 @@ pub enum ToProgram {
 pub enum Error {
     UnsupportedVersion(u8),
     UnknownKind(u8),
+    /// A message the other side sends, such as a `Welcome` sent to glassdeckd
+    WrongDirection(Kind),
     BodyTooLarge(u32),
-    BadBody { kind: u8 },
+    BadBody { kind: Kind },
     Refused(String),
     /// A message that's valid but not at this point, such as a second `Welcome`
     OutOfTurn(&'static str),
@@ -112,8 +168,9 @@ impl fmt::Display for Error {
         match self {
             Self::UnsupportedVersion(v) => write!(f, "stream protocol version {v}, expected {VERSION}"),
             Self::UnknownKind(k) => write!(f, "unknown message kind {k:#04x}"),
+            Self::WrongDirection(kind) => write!(f, "a {kind:?} message going the wrong way"),
             Self::BodyTooLarge(len) => write!(f, "a message body of {len} bytes, over {MAX_BODY_LEN}"),
-            Self::BadBody { kind } => write!(f, "message kind {kind:#04x} has a malformed body"),
+            Self::BadBody { kind } => write!(f, "a {kind:?} message with a malformed body"),
             Self::Refused(reason) => write!(f, "glassdeckd refused the stream: {reason}"),
             Self::OutOfTurn(what) => write!(f, "{what} out of turn"),
             Self::Io(e) => write!(f, "{e}"),
@@ -141,26 +198,26 @@ impl ToHost {
                     Mode::Paced => 1,
                 });
                 body.push(codec_byte(hello.codec));
-                HELLO
+                Kind::Hello
             }
             Self::Still { jpeg } => {
                 body.extend_from_slice(jpeg);
-                STILL
+                Kind::Still
             }
             Self::StreamStart(format) => {
                 body.push(codec_byte(format.codec));
                 body.extend_from_slice(&format.width.to_le_bytes());
                 body.extend_from_slice(&format.height.to_le_bytes());
-                STREAM_START
+                Kind::StreamStart
             }
             Self::Frame(frame) => {
                 body.extend_from_slice(&frame.seq.to_le_bytes());
                 body.extend_from_slice(&frame.time_us.to_le_bytes());
                 body.push(if frame.keyframe { FLAG_KEYFRAME } else { 0 });
                 body.extend_from_slice(&frame.payload);
-                FRAME
+                Kind::Frame
             }
-            Self::StreamEnd => STREAM_END,
+            Self::StreamEnd => Kind::StreamEnd,
         };
         framed(kind, body)
     }
@@ -170,7 +227,7 @@ impl ToHost {
         let Some((kind, body)) = read_message(reader)? else { return Ok(None) };
         let bad = || Error::BadBody { kind };
         Ok(Some(match kind {
-            HELLO => {
+            Kind::Hello => {
                 let mut at = Reader(&body);
                 let token = at.text().ok_or_else(bad)?;
                 let name = at.text().ok_or_else(bad)?;
@@ -187,13 +244,13 @@ impl ToHost {
                 };
                 Self::Hello(Hello { token, name, mode, codec })
             }
-            STILL => Self::Still { jpeg: body },
-            STREAM_START if body.len() == STREAM_START_LEN => Self::StreamStart(StreamFormat {
+            Kind::Still => Self::Still { jpeg: body },
+            Kind::StreamStart if body.len() == STREAM_START_LEN => Self::StreamStart(StreamFormat {
                 codec: codec_from(body[0]).ok_or_else(bad)?,
                 width: u16::from_le_bytes([body[1], body[2]]),
                 height: u16::from_le_bytes([body[3], body[4]]),
             }),
-            FRAME if body.len() >= FRAME_FIXED_LEN => {
+            Kind::Frame if body.len() >= FRAME_FIXED_LEN => {
                 let mut body = body;
                 let payload = body.split_off(FRAME_FIXED_LEN);
                 Self::Frame(Frame {
@@ -203,9 +260,11 @@ impl ToHost {
                     payload,
                 })
             }
-            STREAM_END if body.is_empty() => Self::StreamEnd,
-            STREAM_START | FRAME | STREAM_END => return Err(bad()),
-            other => return Err(Error::UnknownKind(other)),
+            Kind::StreamEnd if body.is_empty() => Self::StreamEnd,
+            Kind::StreamStart | Kind::Frame | Kind::StreamEnd => return Err(bad()),
+            Kind::Welcome | Kind::Refused | Kind::Activate | Kind::Deactivate | Kind::Keyframe => {
+                return Err(Error::WrongDirection(kind));
+            }
         }))
     }
 }
@@ -214,14 +273,14 @@ impl ToProgram {
     pub fn encode(&self) -> Vec<u8> {
         let mut body = Vec::new();
         let kind = match self {
-            Self::Welcome => WELCOME,
+            Self::Welcome => Kind::Welcome,
             Self::Refused { reason } => {
                 body.extend_from_slice(reason.as_bytes());
-                REFUSED
+                Kind::Refused
             }
-            Self::Activate => ACTIVATE,
-            Self::Deactivate => DEACTIVATE,
-            Self::Keyframe => KEYFRAME,
+            Self::Activate => Kind::Activate,
+            Self::Deactivate => Kind::Deactivate,
+            Self::Keyframe => Kind::Keyframe,
         };
         framed(kind, body)
     }
@@ -230,41 +289,33 @@ impl ToProgram {
         let Some((kind, body)) = read_message(reader)? else { return Ok(None) };
         let empty = |message: Self| if body.is_empty() { Ok(message) } else { Err(Error::BadBody { kind }) };
         Ok(Some(match kind {
-            WELCOME => empty(Self::Welcome)?,
-            REFUSED => Self::Refused { reason: String::from_utf8(body).map_err(|_| Error::BadBody { kind })? },
-            ACTIVATE => empty(Self::Activate)?,
-            DEACTIVATE => empty(Self::Deactivate)?,
-            KEYFRAME => empty(Self::Keyframe)?,
-            other => return Err(Error::UnknownKind(other)),
+            Kind::Welcome => empty(Self::Welcome)?,
+            Kind::Refused => Self::Refused { reason: String::from_utf8(body).map_err(|_| Error::BadBody { kind })? },
+            Kind::Activate => empty(Self::Activate)?,
+            Kind::Deactivate => empty(Self::Deactivate)?,
+            Kind::Keyframe => empty(Self::Keyframe)?,
+            Kind::Hello | Kind::Still | Kind::StreamStart | Kind::Frame | Kind::StreamEnd => {
+                return Err(Error::WrongDirection(kind));
+            }
         }))
     }
 }
 
-fn framed(kind: u8, body: Vec<u8>) -> Vec<u8> {
-    let len = u32::try_from(body.len()).expect("a message body fits in 4 GiB");
-    let mut out = Vec::with_capacity(HEADER_LEN + body.len());
-    out.extend_from_slice(&[VERSION, kind, 0, 0]);
-    out.extend_from_slice(&len.to_le_bytes());
-    out.extend_from_slice(&body);
-    out
+fn framed(kind: Kind, body: Vec<u8>) -> Vec<u8> {
+    let body_len = u32::try_from(body.len()).expect("a message body fits in 4 GiB");
+    [&Header { kind, body_len }.encode()[..], &body].concat()
 }
 
-fn read_message(reader: &mut impl Read) -> Result<Option<(u8, Vec<u8>)>, Error> {
-    let mut header = [0u8; HEADER_LEN];
-    match reader.read_exact(&mut header) {
+fn read_message(reader: &mut impl Read) -> Result<Option<(Kind, Vec<u8>)>, Error> {
+    let mut bytes = [0u8; Header::LEN];
+    match reader.read_exact(&mut bytes) {
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
         other => other?,
     }
-    if header[0] != VERSION {
-        return Err(Error::UnsupportedVersion(header[0]));
-    }
-    let len = u32::from_le_bytes(header[4..8].try_into().expect("4 bytes"));
-    if len > MAX_BODY_LEN {
-        return Err(Error::BodyTooLarge(len));
-    }
-    let mut body = vec![0u8; len as usize];
+    let header = Header::decode(bytes)?;
+    let mut body = vec![0u8; header.body_len as usize];
     reader.read_exact(&mut body)?;
-    Ok(Some((header[1], body)))
+    Ok(Some((header.kind, body)))
 }
 
 fn codec_byte(codec: Codec) -> u8 {
@@ -339,7 +390,18 @@ mod tests {
     #[test]
     fn the_header_is_version_kind_and_length() {
         let bytes = ToProgram::Refused { reason: "no".into() }.encode();
-        assert_eq!(bytes, [VERSION, REFUSED, 0, 0, 2, 0, 0, 0, b'n', b'o']);
+        assert_eq!(bytes, [VERSION, 0x82, 0, 0, 2, 0, 0, 0, b'n', b'o']);
+        let header = Header { kind: Kind::Frame, body_len: 0x0102_0304 };
+        assert_eq!(header.encode(), [VERSION, 0x04, 0, 0, 4, 3, 2, 1]);
+        assert_eq!(Header::decode(header.encode()).unwrap(), header);
+    }
+
+    #[test]
+    fn kinds_keep_their_numbers() {
+        let numbers: Vec<u8> = Kind::ALL.iter().map(|kind| *kind as u8).collect();
+        assert_eq!(numbers, [0x01, 0x02, 0x03, 0x04, 0x05, 0x81, 0x82, 0x83, 0x84, 0x85]);
+        let known: Vec<Kind> = (0..=u8::MAX).filter_map(Kind::from_byte).collect();
+        assert_eq!(known, Kind::ALL);
     }
 
     #[test]
@@ -352,12 +414,15 @@ mod tests {
         let mut bytes = ToHost::StreamEnd.encode();
         bytes[0] = 2;
         assert!(matches!(ToHost::read_from(&mut bytes.as_slice()), Err(Error::UnsupportedVersion(2))));
-        assert!(matches!(ToHost::read_from(&mut ToProgram::Welcome.encode().as_slice()), Err(Error::UnknownKind(WELCOME))));
-        let short_start = framed(STREAM_START, vec![0, 1]);
-        assert!(matches!(ToHost::read_from(&mut short_start.as_slice()), Err(Error::BadBody { kind: STREAM_START })));
-        let bad_hello = framed(HELLO, vec![5, 0, b'a']);
-        assert!(matches!(ToHost::read_from(&mut bad_hello.as_slice()), Err(Error::BadBody { kind: HELLO })));
-        let huge = [VERSION, FRAME, 0, 0, 0xff, 0xff, 0xff, 0xff];
+        let unknown = [VERSION, 0x42, 0, 0, 0, 0, 0, 0];
+        assert!(matches!(ToHost::read_from(&mut unknown.as_slice()), Err(Error::UnknownKind(0x42))));
+        assert!(matches!(ToHost::read_from(&mut ToProgram::Welcome.encode().as_slice()), Err(Error::WrongDirection(Kind::Welcome))));
+        assert!(matches!(ToProgram::read_from(&mut ToHost::StreamEnd.encode().as_slice()), Err(Error::WrongDirection(Kind::StreamEnd))));
+        let short_start = framed(Kind::StreamStart, vec![0, 1]);
+        assert!(matches!(ToHost::read_from(&mut short_start.as_slice()), Err(Error::BadBody { kind: Kind::StreamStart })));
+        let bad_hello = framed(Kind::Hello, vec![5, 0, b'a']);
+        assert!(matches!(ToHost::read_from(&mut bad_hello.as_slice()), Err(Error::BadBody { kind: Kind::Hello })));
+        let huge = Header { kind: Kind::Frame, body_len: MAX_BODY_LEN + 1 }.encode();
         assert!(matches!(ToHost::read_from(&mut huge.as_slice()), Err(Error::BodyTooLarge(_))));
     }
 }

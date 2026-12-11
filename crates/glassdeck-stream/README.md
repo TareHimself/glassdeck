@@ -20,7 +20,7 @@ while let Some(control) = controls.recv()? {
 
 `attach_local` reads the stream port and token from glassdeckd's `api.json`. glassdeckd sends `Activate` when someone starts watching the stream, whether that's the keyboard or a preview, and `Deactivate` once nobody does. `Sender` clones share one connection, so any thread can send frames. A still is a JPEG that previews show before any video arrives. Send a new one when the picture changes.
 
-Every message has an 8-byte header with the version (1), the message kind, two zero bytes and the body length as a little-endian `u32`. Bodies are at most 32 MiB. A frame is Annex B, with a sequence number, the capture time in the host's Unix microseconds and a keyframe flag.
+Every message starts with an 8-byte `Header`: the version (1), the message's `Kind`, two zero bytes and the body length as a little-endian `u32`. `Header::encode` and `Header::decode` write and read those bytes, and `Kind` has each kind's number. Bodies are at most 32 MiB. A frame is Annex B, with a sequence number, the capture time in the host's Unix microseconds and a keyframe flag.
 
 ## What glassdeckd refuses
 
