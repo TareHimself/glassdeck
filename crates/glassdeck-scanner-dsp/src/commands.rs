@@ -13,10 +13,14 @@ use crate::scanner::Runtime;
 /// Where commands save what they change. Each returns whether the write succeeded; the
 /// runtime only changes after a successful save.
 pub trait Storage {
+    #[must_use]
     fn save_keymap(&mut self, blob: &[u8]) -> bool;
     /// `upload` still has its 16-byte file header.
+    #[must_use]
     fn save_profile_settings(&mut self, upload: &[u8]) -> bool;
+    #[must_use]
     fn save_language(&mut self, code: u32) -> bool;
+    #[must_use]
     fn save_platform(&mut self, code: u32) -> bool;
     /// Reads the stored refinement record into `buf`.
     fn read_refinement<'a>(
@@ -24,6 +28,7 @@ pub trait Storage {
         buf: &'a mut [u8; REFINEMENT_RECORD_LEN],
     ) -> StoredRefinement<'a>;
     /// Replaces the stored refinement record in one step.
+    #[must_use]
     fn install_refinement(&mut self, record: &RefinementRecord<'_>) -> bool;
 }
 

@@ -147,6 +147,7 @@ impl Store {
         }
     }
 
+    #[must_use]
     fn write_file(&mut self, name: &CStr, data: &[u8]) -> bool {
         if !self.mounted || name == CALIBRATION_INFO || name == CALIBRATION_FACTORS {
             return false;
@@ -167,10 +168,12 @@ impl Store {
         (self.read_exact(name, &mut b) == Some(4)).then(|| u32::from_le_bytes(b))
     }
 
+    #[must_use]
     fn save_u32(&mut self, name: &CStr, value: u32) -> bool {
         self.write_file(name, &value.to_le_bytes())
     }
 
+    #[must_use]
     pub fn save_platform_code(&mut self, code: u32) -> bool {
         self.save_u32(PLATFORM, code)
     }
@@ -213,6 +216,7 @@ impl Store {
         }
     }
 
+    #[must_use]
     pub fn save_rest_reference(&mut self, rt: &Runtime) -> bool {
         let (Some(keyframe), Some(reference)) = (rt.keyframe.attached(), &rt.rest_ref) else {
             return false;
