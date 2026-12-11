@@ -5,14 +5,14 @@ use std::fmt;
 
 use anyhow::{Result, ensure};
 use glassdeck_capture::EncoderKind;
-use glassdeck_capture::monitors::MonitorInfo;
-use glassdeck_capture::pipeline::VideoCodec;
+use glassdeck_capture::monitors::{MonitorInfo, MonitorQuery};
 use glassdeck_capture::sources::{Play, SourceRequest};
+use glassdeck_proto::Codec;
 
 pub const MONITOR_PREFIX: &str = "monitor-";
 const MAX_NAME_BYTES: usize = 64;
 /// HEVC: fewer bits for the same picture, and the RK3566 decodes it faster
-const STREAM_CODEC: VideoCodec = VideoCodec::Hevc;
+const STREAM_CODEC: Codec = Codec::Hevc;
 const PREVIEW_WIDTH: u32 = 960;
 const PREVIEW_FPS: u32 = 30;
 const PREVIEW_MBPS: u32 = 3;
@@ -113,7 +113,7 @@ pub struct MonitorStream {
 impl MonitorStream {
     pub fn request(&self) -> SourceRequest {
         let play = Play::Monitor {
-            monitor: self.monitor.index.to_string(),
+            monitor: MonitorQuery::Index(self.monitor.index),
             encoder: EncoderKind::Gpu,
             codec: STREAM_CODEC,
             mbps: 15,
@@ -125,16 +125,16 @@ impl MonitorStream {
         SourceRequest { play, seconds: None }
     }
 
-    pub fn codec(&self) -> glassdeck_proto::Codec {
-        STREAM_CODEC.into()
+    pub fn codec(&self) -> Codec {
+        STREAM_CODEC
     }
 
     /// A small H.264 encoding of the monitor, for a viewer that can't decode the stream's own codec.
     pub fn preview_request(&self) -> SourceRequest {
         let play = Play::Monitor {
-            monitor: self.monitor.index.to_string(),
+            monitor: MonitorQuery::Index(self.monitor.index),
             encoder: EncoderKind::Gpu,
-            codec: VideoCodec::H264,
+            codec: Codec::H264,
             mbps: PREVIEW_MBPS,
             fps: PREVIEW_FPS,
             keyframe_every: PREVIEW_FPS * 2,

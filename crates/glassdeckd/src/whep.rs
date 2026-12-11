@@ -294,9 +294,9 @@ mod tests {
     fn probe_serves_a_monitor_to_a_browser() {
         use glassdeck_capture::sources::{Play, SourceRequest};
         let hevc = std::env::var("GLASSDECK_PROBE_CODEC").is_ok_and(|c| c == "hevc");
-        let (codec, feed) = if hevc { (glassdeck_capture::pipeline::VideoCodec::Hevc, Feed::Stream(Codec::Hevc)) } else { (glassdeck_capture::pipeline::VideoCodec::H264, Feed::Preview) };
+        let (codec, feed) = if hevc { (Codec::Hevc, Feed::Stream(Codec::Hevc)) } else { (Codec::H264, Feed::Preview) };
         let play = Play::Monitor {
-            monitor: "1".into(),
+            monitor: glassdeck_capture::monitors::MonitorQuery::Index(1),
             encoder: glassdeck_capture::EncoderKind::Gpu,
             codec,
             mbps: 4,

@@ -3,22 +3,46 @@ use std::fmt;
 use std::str::FromStr;
 
 use anyhow::{Context, Result, anyhow};
+use serde::{Deserialize, Serialize};
 use windows_capture::monitor::Monitor;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A monitor by its index, or by its name when the text isn't a number.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub enum MonitorQuery {
     Index(usize),
     Name(String),
+}
+
+impl From<String> for MonitorQuery {
+    fn from(text: String) -> Self {
+        match text.parse() {
+            Ok(index) => Self::Index(index),
+            Err(_) => Self::Name(text),
+        }
+    }
 }
 
 impl FromStr for MonitorQuery {
     type Err = Infallible;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(match s.parse() {
-            Ok(index) => Self::Index(index),
-            Err(_) => Self::Name(s.to_owned()),
-        })
+        Ok(s.to_owned().into())
+    }
+}
+
+impl From<MonitorQuery> for String {
+    fn from(query: MonitorQuery) -> Self {
+        query.to_string()
+    }
+}
+
+impl fmt::Display for MonitorQuery {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Index(index) => write!(f, "{index}"),
+            Self::Name(name) => f.write_str(name),
+        }
     }
 }
 

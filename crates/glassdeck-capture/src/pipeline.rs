@@ -8,8 +8,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
-use clap::ValueEnum;
-use serde::{Deserialize, Serialize};
 use glassdeck_proto::{Codec, Frame, Message, Mode, PACED_SEND_AHEAD_US, StreamInfo};
 
 use crate::link::new_stream_id;
@@ -100,24 +98,6 @@ pub struct EncoderSettings {
     pub keyframe_every: u32,
     /// Rate-control buffer in frames of average size; small values keep keyframes small.
     pub vbv_frames: Option<u32>,
-}
-
-/// Codec choice on the command line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum VideoCodec {
-    /// Fewer bits for the same picture, and the RK3566 decodes it faster
-    Hevc,
-    H264,
-}
-
-impl From<VideoCodec> for Codec {
-    fn from(codec: VideoCodec) -> Self {
-        match codec {
-            VideoCodec::Hevc => Codec::Hevc,
-            VideoCodec::H264 => Codec::H264,
-        }
-    }
 }
 
 /// Where a stream's messages go, in order. Sending blocks while the Link is behind, which slows the source.
