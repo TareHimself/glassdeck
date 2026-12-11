@@ -226,7 +226,7 @@ struct Queues {
     control: VecDeque<Message>,
     stream: VecDeque<Message>,
     /// Each widget's latest data from its host half
-    module_data: LatestWins<u16>,
+    widget_data: LatestWins<u16>,
     /// Each widget's latest live resources by name. Empty means removed.
     resources: LatestWins<(u16, String)>,
     /// The blocked packages, kept like `background` for a reconnect
@@ -279,11 +279,11 @@ impl Queues {
         if let Some((selected, payload)) = self.selected_data.take_next() {
             return Some(Outgoing::SelectedData(selected, payload));
         }
-        if let Some((instance, payload)) = self.module_data.take_next() {
-            return Some(Outgoing::ModuleData { instance, payload });
+        if let Some((instance, payload)) = self.widget_data.take_next() {
+            return Some(Outgoing::WidgetData { instance, payload });
         }
         if let Some(((instance, name), data)) = self.resources.take_next() {
-            return Some(Outgoing::ModuleResource { instance, name, data });
+            return Some(Outgoing::WidgetResource { instance, name, data });
         }
         if let Some((to, message, payload)) = self.script_events.pop_front() {
             return Some(Outgoing::ScriptMessage { to, sent: Sent { message, kind: ScriptKind::KeyboardEvent, payload } });
@@ -306,8 +306,8 @@ enum Next {
 enum Outgoing {
     Control(Message),
     Stream(Message),
-    ModuleData { instance: u16, payload: Vec<u8> },
-    ModuleResource { instance: u16, name: String, data: Vec<u8> },
+    WidgetData { instance: u16, payload: Vec<u8> },
+    WidgetResource { instance: u16, name: String, data: Vec<u8> },
     SelectedData(Selected, Vec<u8>),
     ScriptMessage { to: ScriptTarget, sent: Sent },
     Put(Upload),
@@ -460,8 +460,8 @@ impl Uplink {
     }
 
     /// Latest value wins: a widget's new data replaces anything of its not yet sent.
-    pub fn put_module_data(&self, instance: u16, payload: Vec<u8>) {
-        self.lock().module_data.put(instance, payload);
+    pub fn put_widget_data(&self, instance: u16, payload: Vec<u8>) {
+        self.lock().widget_data.put(instance, payload);
         self.changed.notify_all();
     }
 
@@ -499,7 +499,7 @@ impl Uplink {
     /// For a widget that stopped or restarted, so what its old host side sent isn't sent again.
     pub fn forget_module_instance(&self, instance: u16) {
         let mut queues = self.lock();
-        queues.module_data.forget_where(|owner| *owner == instance);
+        queues.widget_data.forget_where(|owner| *owner == instance);
         queues.resources.forget_where(|(owner, _)| *owner == instance);
         queues.forget_script(ScriptTarget::Widget(instance));
     }
@@ -699,7 +699,7 @@ impl Uplink {
         match effect {
             LinkEffect::Resend => {
                 queues.link = KeyboardLink::Connected;
-                queues.module_data.resend_all();
+                queues.widget_data.resend_all();
                 queues.resources.resend_all();
                 queues.script_states.resend_all();
                 queues.selected_data.resend_all();
@@ -901,11 +901,11 @@ pub fn run(uplink: &Arc<Uplink>, to: KeyboardAddress, link_bytes_per_sec: Option
 fn send(link: &Link, uplink: &Uplink, outgoing: Outgoing) -> Result<()> {
     let message = match outgoing {
         Outgoing::Control(message) => message,
-        Outgoing::ModuleData { instance, payload } => Message::ModuleData { instance, payload },
+        Outgoing::WidgetData { instance, payload } => Message::WidgetData { instance, payload },
         Outgoing::SelectedData(Selected::Background, payload) => Message::BackgroundData { payload },
         Outgoing::SelectedData(Selected::Effect, payload) => Message::EffectData { payload },
         Outgoing::ScriptMessage { to, sent: Sent { message, kind, payload } } => Message::ScriptMessage { to, kind, message, payload },
-        Outgoing::ModuleResource { instance, name, data } => Message::ModuleResource { instance, name, data },
+        Outgoing::WidgetResource { instance, name, data } => Message::WidgetResource { instance, name, data },
         Outgoing::Stream(Message::StreamStart(info @ StreamInfo { mode: Mode::Live { .. }, .. })) => {
             let sample = link.sync_clock()?;
             println!(
@@ -1032,13 +1032,13 @@ mod tests {
     fn widgets_wait_behind_the_stream_and_control_goes_first() {
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         uplink.apply(Resend);
-        uplink.put_module_data(0, vec![1]);
+        uplink.put_widget_data(0, vec![1]);
         uplink.push_stream(Message::StreamEnd { stream_id: 7 }).unwrap();
         uplink.select_background("a.b".into());
         assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::HostTime { .. })), "the keyboard learns the time first");
         assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::SelectBackground { .. })));
         assert!(matches!(uplink.next_outgoing(), Outgoing::Stream(Message::StreamEnd { stream_id: 7 })));
-        assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { instance: 0, .. }));
+        assert!(matches!(uplink.next_outgoing(), Outgoing::WidgetData { instance: 0, .. }));
     }
 
     #[test]
@@ -1050,8 +1050,8 @@ mod tests {
         reconnect(&uplink);
         let first = uplink.put_file(FileTarget::Package("a.b.board".into()), &path).unwrap();
         let second = uplink.put_file(FileTarget::Package("a.b.board".into()), &path).unwrap();
-        uplink.put_module_data(0, vec![1]);
-        assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { .. }));
+        uplink.put_widget_data(0, vec![1]);
+        assert!(matches!(uplink.next_outgoing(), Outgoing::WidgetData { .. }));
         let Outgoing::Put(mut upload) = uplink.next_outgoing() else { panic!("expected the first upload") };
         let piece = upload.next_piece().unwrap();
         assert_eq!((piece.offset, piece.total, piece.data.len(), piece.completes()), (0, 10, 10, true));
@@ -1069,15 +1069,15 @@ mod tests {
         reconnect(&uplink);
         uplink.put_module_resource(2, "cover".into(), vec![1]);
         uplink.put_module_resource(2, "cover".into(), vec![2]);
-        uplink.put_module_data(2, vec![9]);
-        assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { instance: 2, .. }));
+        uplink.put_widget_data(2, vec![9]);
+        assert!(matches!(uplink.next_outgoing(), Outgoing::WidgetData { instance: 2, .. }));
         assert!(
-            matches!(uplink.next_outgoing(), Outgoing::ModuleResource { instance: 2, ref name, ref data } if name == "cover" && *data == vec![2])
+            matches!(uplink.next_outgoing(), Outgoing::WidgetResource { instance: 2, ref name, ref data } if name == "cover" && *data == vec![2])
         );
         uplink.apply(DropQueued);
         reconnect(&uplink);
-        assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { instance: 2, .. }));
-        assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleResource { instance: 2, .. }));
+        assert!(matches!(uplink.next_outgoing(), Outgoing::WidgetData { instance: 2, .. }));
+        assert!(matches!(uplink.next_outgoing(), Outgoing::WidgetResource { instance: 2, .. }));
     }
 
     /// A reconnect, past the host's time it always sends first.
@@ -1110,8 +1110,8 @@ mod tests {
         assert!(is_script(uplink.next_outgoing(), ScriptTarget::Widget(1), 0, &[2]));
         uplink.put_script_message(ScriptTarget::Widget(1), state(vec![6]));
         uplink.forget_module_instance(1);
-        uplink.put_module_data(0, vec![1]);
-        assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { instance: 0, .. }));
+        uplink.put_widget_data(0, vec![1]);
+        assert!(matches!(uplink.next_outgoing(), Outgoing::WidgetData { instance: 0, .. }));
     }
 
     #[test]
@@ -1149,9 +1149,9 @@ mod tests {
         thread::sleep(Duration::from_millis(50));
         uplink.session_ended(&ended);
         assert!(finished.recv_timeout(Duration::from_secs(5)).expect("it kept waiting"));
-        uplink.put_module_data(1, vec![1]);
+        uplink.put_widget_data(1, vec![1]);
         assert!(matches!(uplink.wait_for_outgoing(&ended, later), Next::Ended));
-        assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { instance: 1, .. }), "it's kept for the next session");
+        assert!(matches!(uplink.next_outgoing(), Outgoing::WidgetData { instance: 1, .. }), "it's kept for the next session");
     }
 
     /// A session with a keyboard that says what it holds, answers the first `answers` probes, and reads
@@ -1225,7 +1225,7 @@ mod tests {
         let stopped = Arc::clone(&stop);
         let sending = thread::spawn(move || {
             while !stopped.load(Ordering::Acquire) {
-                busy.put_module_data(1, vec![1]);
+                busy.put_widget_data(1, vec![1]);
                 thread::sleep(Duration::from_millis(1));
             }
         });
@@ -1273,26 +1273,26 @@ mod tests {
     fn a_widgets_newest_value_replaces_its_unsent_one() {
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         uplink.apply(Resend);
-        uplink.put_module_data(3, vec![1]);
-        uplink.put_module_data(3, vec![2]);
+        uplink.put_widget_data(3, vec![1]);
+        uplink.put_widget_data(3, vec![2]);
         assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::HostTime { .. })));
-        assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { instance: 3, payload } if payload == vec![2]));
+        assert!(matches!(uplink.next_outgoing(), Outgoing::WidgetData { instance: 3, payload } if payload == vec![2]));
     }
 
     #[test]
     fn reconnecting_resends_every_widget_and_the_selection() {
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
         uplink.select_background("a.b".into());
-        uplink.put_module_data(1, vec![9]);
+        uplink.put_widget_data(1, vec![9]);
         uplink.apply(Resend);
         assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::HostTime { .. })));
         assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::SelectBackground { .. })));
-        assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { instance: 1, .. }));
+        assert!(matches!(uplink.next_outgoing(), Outgoing::WidgetData { instance: 1, .. }));
         uplink.apply(DropQueued);
         assert_eq!(uplink.push_stream(Message::StreamEnd { stream_id: 1 }), Err(LinkDown));
         uplink.apply(Resend);
         assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::HostTime { .. })));
         assert!(matches!(uplink.next_outgoing(), Outgoing::Control(Message::SelectBackground { .. })));
-        assert!(matches!(uplink.next_outgoing(), Outgoing::ModuleData { instance: 1, .. }));
+        assert!(matches!(uplink.next_outgoing(), Outgoing::WidgetData { instance: 1, .. }));
     }
 }

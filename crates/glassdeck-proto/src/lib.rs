@@ -75,7 +75,7 @@ const CLOCK_REPLY_LEN: usize = 16;
 const HOST_TIME_LEN: usize = 12;
 /// The release's three parts, then the wire
 const HELLO_LEN: usize = 10;
-const MODULE_DATA_FIXED_LEN: usize = 4;
+const WIDGET_DATA_FIXED_LEN: usize = 4;
 /// tag (target and kind), instance, message number
 const SCRIPT_MESSAGE_FIXED_LEN: usize = 5;
 /// A script message's first byte: whose it is in the low bits, then its kind
@@ -83,7 +83,7 @@ const SCRIPT_TARGET_BITS: u8 = 0b11;
 const SCRIPT_TO_WIDGET: u8 = 1;
 const SCRIPT_TO_EFFECT: u8 = 2;
 const SCRIPT_KIND_SHIFT: u8 = 2;
-const MODULE_RESOURCE_FIXED_LEN: usize = 4;
+const WIDGET_RESOURCE_FIXED_LEN: usize = 4;
 const TARGET_FIXED_LEN: usize = 4;
 const PUT_FILE_FIXED_LEN: usize = TARGET_FIXED_LEN + 16;
 const TARGET_PACKAGE: u8 = 1;
@@ -106,11 +106,11 @@ pub enum MessageKind {
     ClockProbe = 4,
     ClockReply = 5,
     SelectBackground = 6,
-    ModuleData = 7,
+    WidgetData = 7,
     PutFile = 8,
     PutDone = 9,
     PutRefused = 10,
-    ModuleResource = 11,
+    WidgetResource = 11,
     BackgroundData = 12,
     SetWidgets = 13,
     Inventory = 14,
@@ -132,11 +132,11 @@ impl MessageKind {
         Self::ClockProbe,
         Self::ClockReply,
         Self::SelectBackground,
-        Self::ModuleData,
+        Self::WidgetData,
         Self::PutFile,
         Self::PutDone,
         Self::PutRefused,
-        Self::ModuleResource,
+        Self::WidgetResource,
         Self::BackgroundData,
         Self::SetWidgets,
         Self::Inventory,
@@ -345,7 +345,7 @@ pub enum Message {
     },
     /// Host to keyboard: what a widget's `host.luau` sent, for the instance numbered by its place in
     /// the widget list. `payload` is MessagePack.
-    ModuleData {
+    WidgetData {
         instance: u16,
         payload: Vec<u8>,
     },
@@ -363,7 +363,7 @@ pub enum Message {
     },
     /// Host to keyboard: a resource a widget's host half made at run time, such as album art, for
     /// its keyboard half to draw. Empty `data` removes it.
-    ModuleResource {
+    WidgetResource {
         instance: u16,
         name: String,
         data: Vec<u8>,
@@ -525,9 +525,9 @@ impl Message {
         match self {
             Self::Frame(frame) => FRAME_FIXED_LEN + frame.payload.len(),
             Self::PutFile(put) => put.data.len() + 64,
-            Self::ModuleData { payload, .. } | Self::BackgroundData { payload } | Self::EffectData { payload } => payload.len() + 4,
+            Self::WidgetData { payload, .. } | Self::BackgroundData { payload } | Self::EffectData { payload } => payload.len() + 4,
             Self::ScriptMessage { payload, .. } => payload.len() + SCRIPT_MESSAGE_FIXED_LEN,
-            Self::ModuleResource { name, data, .. } => name.len() + data.len() + 4,
+            Self::WidgetResource { name, data, .. } => name.len() + data.len() + 4,
             Self::SetWidgets { widgets } => SET_WIDGETS_FIXED_LEN + widgets.iter().map(|w| WIDGET_SLOT_FIXED_LEN + w.package.len()).sum::<usize>(),
             Self::Inventory { packages } => LIST_FIXED_LEN + packages.iter().map(|p| HELD_FIXED_LEN + p.name.len()).sum::<usize>(),
             Self::RemovePackages { names } => LIST_FIXED_LEN + names.iter().map(|n| 1 + n.len()).sum::<usize>(),
@@ -579,11 +579,11 @@ impl Message {
                 out.extend_from_slice(name.as_deref().unwrap_or_default().as_bytes());
                 MessageKind::SelectEffect
             }
-            Self::ModuleData { instance, payload } => {
+            Self::WidgetData { instance, payload } => {
                 out.extend_from_slice(&instance.to_le_bytes());
                 out.extend_from_slice(&[0, 0]);
                 out.extend_from_slice(payload);
-                MessageKind::ModuleData
+                MessageKind::WidgetData
             }
             Self::BackgroundData { payload } => {
                 out.extend_from_slice(payload);
@@ -675,13 +675,13 @@ impl Message {
                 out.extend_from_slice(reason.as_bytes());
                 MessageKind::PutRefused
             }
-            Self::ModuleResource { instance, name, data } => {
+            Self::WidgetResource { instance, name, data } => {
                 let len = u8::try_from(name.len()).expect("live resource names are at most 255 bytes");
                 out.extend_from_slice(&instance.to_le_bytes());
                 out.extend_from_slice(&[len, 0]);
                 out.extend_from_slice(name.as_bytes());
                 out.extend_from_slice(data);
-                MessageKind::ModuleResource
+                MessageKind::WidgetResource
             }
         }
     }
@@ -762,11 +762,11 @@ impl Message {
                 let name = String::from_utf8(body).map_err(|_| ProtoError::TextNotUtf8)?;
                 Ok(Self::SelectEffect { name: Some(name).filter(|name| !name.is_empty()) })
             }
-            MessageKind::ModuleData => {
-                fits(len >= MODULE_DATA_FIXED_LEN)?;
+            MessageKind::WidgetData => {
+                fits(len >= WIDGET_DATA_FIXED_LEN)?;
                 let mut body = body;
-                let payload = body.split_off(MODULE_DATA_FIXED_LEN);
-                Ok(Self::ModuleData { instance: u16::from_le_bytes([body[0], body[1]]), payload })
+                let payload = body.split_off(WIDGET_DATA_FIXED_LEN);
+                Ok(Self::WidgetData { instance: u16::from_le_bytes([body[0], body[1]]), payload })
             }
             MessageKind::BackgroundData => Ok(Self::BackgroundData { payload: body }),
             MessageKind::EffectData => Ok(Self::EffectData { payload: body }),
@@ -812,14 +812,14 @@ impl Message {
                 let reason = String::from_utf8(body[name_end..].to_vec()).map_err(|_| ProtoError::TextNotUtf8)?;
                 Ok(Self::PutRefused { target, reason })
             }
-            MessageKind::ModuleResource => {
-                fits(len >= MODULE_RESOURCE_FIXED_LEN)?;
-                let name_end = MODULE_RESOURCE_FIXED_LEN + body[2] as usize;
-                let name = body.get(MODULE_RESOURCE_FIXED_LEN..name_end).ok_or_else(bad_length)?;
+            MessageKind::WidgetResource => {
+                fits(len >= WIDGET_RESOURCE_FIXED_LEN)?;
+                let name_end = WIDGET_RESOURCE_FIXED_LEN + body[2] as usize;
+                let name = body.get(WIDGET_RESOURCE_FIXED_LEN..name_end).ok_or_else(bad_length)?;
                 let name = String::from_utf8(name.to_vec()).map_err(|_| ProtoError::TextNotUtf8)?;
                 let instance = u16::from_le_bytes([body[0], body[1]]);
                 let mut body = body;
-                Ok(Self::ModuleResource { instance, name, data: body.split_off(name_end) })
+                Ok(Self::WidgetResource { instance, name, data: body.split_off(name_end) })
             }
         }
     }
@@ -1036,7 +1036,7 @@ mod tests {
         };
         round_trip(Message::Blocked { packages: vec![blocked("widget.local.user.clock", &"long ".repeat(200)), blocked("background.a.b.c", "")] });
         round_trip(Message::Blocked { packages: vec![] });
-        round_trip(Message::ModuleData { instance: 3, payload: vec![0x81, 0xa3, b'c', b'p', b'u', 0x2a] });
+        round_trip(Message::WidgetData { instance: 3, payload: vec![0x81, 0xa3, b'c', b'p', b'u', 0x2a] });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: ScriptKind::KeyboardEvent, message: 7, payload: vec![1, 6] });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Background, kind: ScriptKind::HostEvent, message: 0, payload: Vec::new() });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(u16::MAX), kind: ScriptKind::KeyboardState, message: 3, payload: vec![9] });
@@ -1049,8 +1049,8 @@ mod tests {
         round_trip(Message::PutFile(PutFile { target: FileTarget::Package("a.b.board".into()), offset: 0, total: 0, data: vec![] }));
         round_trip(Message::PutDone { target: FileTarget::Package("dev.glassdeck.cpu-meter.board".into()) });
         round_trip(Message::PutRefused { target: FileTarget::Package("a.b.board".into()), reason: "no space left".into() });
-        round_trip(Message::ModuleResource { instance: 4, name: "cover".into(), data: vec![0x89, b'P', b'N', b'G'] });
-        round_trip(Message::ModuleResource { instance: 4, name: "cover".into(), data: vec![] });
+        round_trip(Message::WidgetResource { instance: 4, name: "cover".into(), data: vec![0x89, b'P', b'N', b'G'] });
+        round_trip(Message::WidgetResource { instance: 4, name: "cover".into(), data: vec![] });
         round_trip(Message::BackgroundData { payload: vec![0x81, 0xa1, b'a', 1] });
         round_trip(Message::EffectData { payload: vec![0x81, 0xa1, b'b', 2] });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Effect, kind: ScriptKind::KeyboardState, message: 4, payload: vec![5] });
@@ -1084,11 +1084,11 @@ mod tests {
             Message::ClockProbe { sent_us: 1_795_567_092_181_099 },
             Message::ClockReply { probe_sent_us: 1, received_us: 1_795_567_093_267_780 },
             Message::SelectBackground { name: "background.local.a.b".into() },
-            Message::ModuleData { instance: 3, payload: vec![0x81, 0xa3, b'c', b'p', b'u', 0x2a] },
+            Message::WidgetData { instance: 3, payload: vec![0x81, 0xa3, b'c', b'p', b'u', 0x2a] },
             Message::PutFile(PutFile { target: FileTarget::Package("a.b.board".into()), offset: 262_144, total: 300_000, data: vec![1, 2, 3] }),
             Message::PutDone { target: FileTarget::Package("a.b.board".into()) },
             Message::PutRefused { target: FileTarget::Package("a.b.board".into()), reason: "no space left".into() },
-            Message::ModuleResource { instance: 4, name: "cover".into(), data: vec![0x89, b'P', b'N', b'G'] },
+            Message::WidgetResource { instance: 4, name: "cover".into(), data: vec![0x89, b'P', b'N', b'G'] },
             Message::BackgroundData { payload: vec![0x81, 0xa1, b'a', 1] },
             Message::SetWidgets { widgets: vec![WidgetSlot { package: "widget.local.user.clock".into(), x: 792, y: 16, w: 320, h: 160 }] },
             Message::Inventory { packages: vec![HeldPackage { name: "a.b.board".into(), digest: 0x0123_4567_89ab_cdef }] },

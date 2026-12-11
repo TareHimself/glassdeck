@@ -315,7 +315,7 @@ impl Host {
                 self.uplink.put_script_message(ScriptTarget::Widget(number), sent);
             }
             if let Some(payload) = widget.side.take_options() {
-                self.uplink.put_module_data(number, payload);
+                self.uplink.put_widget_data(number, payload);
             }
             for (name, data) in widget.side.take_live() {
                 self.uplink.put_module_resource(number, name, data);

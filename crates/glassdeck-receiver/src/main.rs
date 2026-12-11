@@ -485,7 +485,7 @@ fn serve(
             },
             Action::BackgroundData(payload) => report(lock(director).background_data(payload.to_vec())),
             Action::EffectData(payload) => report(effects.effect_data(payload.to_vec())),
-            Action::ModuleData { instance, payload } => {
+            Action::WidgetData { instance, payload } => {
                 widgets.send(Input::Data { instance, payload: payload.to_vec() }).context("the widget thread has stopped")?
             }
             Action::ScriptMessage { to: ScriptTarget::Background, kind, message, payload } => {
@@ -495,7 +495,7 @@ fn serve(
             Action::ScriptMessage { to: ScriptTarget::Widget(instance), message, payload, .. } => widgets
                 .send(Input::Message { instance, message, payload: payload.to_vec() })
                 .context("the widget thread has stopped")?,
-            Action::ModuleResource { instance, name, data } => widgets
+            Action::WidgetResource { instance, name, data } => widgets
                 .send(Input::Resource { instance, name: name.to_owned(), data: data.to_vec() })
                 .context("the widget thread has stopped")?,
             Action::HostTime { unix_ms, utc_offset_s } => keep_host_time(unix_ms, utc_offset_s),

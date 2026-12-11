@@ -31,12 +31,12 @@ pub enum Action<'a> {
     /// Delete these packages from the keyboard.
     RemovePackages(&'a [String]),
     /// Hand a widget instance what its host half sent; widgets run whether or not a stream is open.
-    ModuleData {
+    WidgetData {
         instance: u16,
         payload: &'a [u8],
     },
     /// Give a widget instance a resource its host half made; empty `data` removes it.
-    ModuleResource {
+    WidgetResource {
         instance: u16,
         name: &'a str,
         data: &'a [u8],
@@ -92,7 +92,7 @@ pub fn step<'a>(state: SessionState, message: &'a Message) -> Result<(SessionSta
             Err(SessionError::UnexpectedReply)
         }
         (_, Message::PutFile(put)) => Ok((state, Action::PutFile(put))),
-        (_, Message::ModuleResource { instance, name, data }) => Ok((state, Action::ModuleResource { instance: *instance, name, data })),
+        (_, Message::WidgetResource { instance, name, data }) => Ok((state, Action::WidgetResource { instance: *instance, name, data })),
         (_, Message::BackgroundData { payload }) => Ok((state, Action::BackgroundData(payload))),
         (_, Message::EffectData { payload }) => Ok((state, Action::EffectData(payload))),
         (_, Message::ScriptMessage { kind: ScriptKind::HostEvent, .. }) => Err(SessionError::HostEventToKeyboard),
@@ -104,7 +104,7 @@ pub fn step<'a>(state: SessionState, message: &'a Message) -> Result<(SessionSta
         (_, Message::SetWidgets { widgets }) => Ok((state, Action::SetWidgets(widgets))),
         (_, Message::Blocked { packages }) => Ok((state, Action::Blocked(packages))),
         (_, Message::RemovePackages { names }) => Ok((state, Action::RemovePackages(names))),
-        (_, Message::ModuleData { instance, payload }) => Ok((state, Action::ModuleData { instance: *instance, payload })),
+        (_, Message::WidgetData { instance, payload }) => Ok((state, Action::WidgetData { instance: *instance, payload })),
         (_, Message::HostTime { unix_ms, utc_offset_s }) => Ok((state, Action::HostTime { unix_ms: *unix_ms, utc_offset_s: *utc_offset_s })),
         (_, Message::HostLocale { language, hour24, fahrenheit, decimal }) => {
             Ok((state, Action::HostLocale { language, hour24: *hour24, fahrenheit: *fahrenheit, decimal }))
@@ -161,9 +161,9 @@ mod tests {
             Ok((next, Action::SetWidgets(_))) => Expect::Moves(next, "set widgets"),
             Ok((next, Action::Blocked(_))) => Expect::Moves(next, "blocked"),
             Ok((next, Action::RemovePackages(_))) => Expect::Moves(next, "remove packages"),
-            Ok((next, Action::ModuleData { .. })) => Expect::Moves(next, "module data"),
+            Ok((next, Action::WidgetData { .. })) => Expect::Moves(next, "widget data"),
             Ok((next, Action::PutFile(_))) => Expect::Moves(next, "put file"),
-            Ok((next, Action::ModuleResource { .. })) => Expect::Moves(next, "module resource"),
+            Ok((next, Action::WidgetResource { .. })) => Expect::Moves(next, "widget resource"),
             Ok((next, Action::BackgroundData(_))) => Expect::Moves(next, "background data"),
             Ok((next, Action::EffectData(_))) => Expect::Moves(next, "effect data"),
             Ok((next, Action::ScriptMessage { .. })) => Expect::Moves(next, "script message"),
@@ -182,10 +182,10 @@ mod tests {
         let reply = Message::ClockReply { probe_sent_us: 5, received_us: 6 };
         let select = Message::SelectBackground { name: "a.b".into() };
         let effect = Message::SelectEffect { name: Some("effect.a.b".into()) };
-        let data = Message::ModuleData { instance: 0, payload: vec![0xc0] };
+        let data = Message::WidgetData { instance: 0, payload: vec![0xc0] };
         let put = Message::PutFile(PutFile { target: FileTarget::Package("a.b.board".into()), offset: 0, total: 1, data: vec![b'{'] });
         let done = Message::PutDone { target: FileTarget::Package("a.b.board".into()) };
-        let resource = Message::ModuleResource { instance: 0, name: "cover".into(), data: vec![1] };
+        let resource = Message::WidgetResource { instance: 0, name: "cover".into(), data: vec![1] };
         let refused = Message::PutRefused { target: FileTarget::Package("a.b.board".into()), reason: "full".into() };
         let script = Message::ScriptMessage { to: ScriptTarget::Widget(0), kind: ScriptKind::KeyboardEvent, message: 1, payload: vec![2] };
         let for_host = Message::ScriptMessage { to: ScriptTarget::Background, kind: ScriptKind::HostEvent, message: 1, payload: vec![2] };
@@ -201,15 +201,15 @@ mod tests {
             (Idle, for_host.clone(), Expect::Refused(SessionError::HostEventToKeyboard)),
             (Streaming(a), for_host, Expect::Refused(SessionError::HostEventToKeyboard)),
             (Idle, put.clone(), Expect::Moves(Idle, "put file")),
-            (Idle, resource.clone(), Expect::Moves(Idle, "module resource")),
-            (Streaming(a), resource, Expect::Moves(Streaming(a), "module resource")),
+            (Idle, resource.clone(), Expect::Moves(Idle, "widget resource")),
+            (Streaming(a), resource, Expect::Moves(Streaming(a), "widget resource")),
             (Streaming(a), put, Expect::Moves(Streaming(a), "put file")),
             (Idle, done.clone(), Expect::Refused(SessionError::UnexpectedReply)),
             (Streaming(a), done, Expect::Refused(SessionError::UnexpectedReply)),
             (Idle, refused.clone(), Expect::Refused(SessionError::UnexpectedReply)),
             (Streaming(a), refused, Expect::Refused(SessionError::UnexpectedReply)),
-            (Idle, data.clone(), Expect::Moves(Idle, "module data")),
-            (Streaming(a), data, Expect::Moves(Streaming(a), "module data")),
+            (Idle, data.clone(), Expect::Moves(Idle, "widget data")),
+            (Streaming(a), data, Expect::Moves(Streaming(a), "widget data")),
             (Idle, select.clone(), Expect::Moves(Idle, "select background")),
             (Streaming(a), select, Expect::Moves(Streaming(a), "select background")),
             (Idle, effect.clone(), Expect::Moves(Idle, "select effect")),
