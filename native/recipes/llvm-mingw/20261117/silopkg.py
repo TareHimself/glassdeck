@@ -11,6 +11,12 @@ RELEASE = "llvm-mingw-20261117-ucrt-x86_64"
 URL = f"https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/{RELEASE}.zip"
 SHA256 = "4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412"
 PROGRAMS = (f"{TARGET}-clang", f"{TARGET}-clang++", "llvm-ar", "llvm-strip")
+# What a program it builds links in: LLVM's runtime libraries, the mingw-w64 runtime and winpthreads
+LICENSES = (
+    "LICENSE.TXT",
+    f"{TARGET}/share/mingw32/COPYING.MinGW-w64-runtime.txt",
+    f"{TARGET}/share/mingw32/COPYING.winpthreads.txt",
+)
 
 
 class LlvmMingw(SiloPackage):
@@ -25,6 +31,12 @@ class LlvmMingw(SiloPackage):
     def source(self, src):
         # src.fetch cannot unpack a zip archive, so build() downloads it
         src.empty()
+
+    def patch(self, src):
+        with zipfile.ZipFile(download(URL, SHA256)) as release:
+            for name in LICENSES:
+                (src.root / name).parent.mkdir(parents=True, exist_ok=True)
+                (src.root / name).write_bytes(release.read(f"{RELEASE}/{name}"))
 
     def validate(self):
         if self.profile.settings.arch != Architecture.X86_64:
@@ -41,4 +53,4 @@ class LlvmMingw(SiloPackage):
 
     def package(self):
         executables = [f"bin/{program}.exe" for program in PROGRAMS]
-        return Package(components=[Component(self.name, executables=executables, content=["."])])
+        return Package(components=[Component(self.name, executables=executables, content=["."])], licenses=list(LICENSES))

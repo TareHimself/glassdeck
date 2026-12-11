@@ -13,9 +13,9 @@ cd native
 uv run python build.py
 ```
 
-`build.py` runs `silo build` on every folder with a `silopkg.py`, writes a report for each to `build-report/<module>/`, and copies each module's `bin/` into `target/native`. It stops at the first module that fails. `glassdeck-shaderc` is Windows only, so on other systems the build stops there.
+`build.py` runs `silo build` on every folder with a `silopkg.py`, writes a report for each to `build-report/<module>/`, copies each module's `bin/` into `target/native`, and copies the licence files of every package it used into `target/native/licenses/<package>/` for the [notices](../notices/README.md). It stops at the first module that fails. `glassdeck-shaderc` is Windows only, so on other systems the build stops there.
 
-Recipes for the dependencies are in `recipes/`, through the `glassdeck` registry in `silo.config.toml`. Slang, luau-lsp and llvm-mingw are upstream's release archives, checked by SHA-256. Luau and astcenc are built from source at pinned commits. Luau is the same release `mlua` runs, so the checker and the scripts' runtime are the same Luau. Change both together.
+Recipes for the dependencies are in `recipes/`, through the `glassdeck` registry in `silo.config.toml`. Slang, luau-lsp and llvm-mingw are upstream's release archives, checked by SHA-256. The Slang and luau-lsp recipes also fetch the licences their archives leave out, pinned the same way. Luau and astcenc are built from source at pinned commits. Luau is the same release `mlua` runs, so the checker and the scripts' runtime are the same Luau. Change both together.
 
 ## Where programs look
 

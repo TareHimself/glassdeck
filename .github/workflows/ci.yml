@@ -117,10 +117,39 @@ jobs:
         working-directory: firmware
         run: GLASSDECK_COMMIT=$(git rev-parse --short=7 HEAD) cargo build --release
 
+  notices:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-about@0.9.3
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: apps/desktop/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - name: The app's packages
+        working-directory: apps/desktop
+        run: pnpm install --frozen-lockfile --prod
+      - name: Tests
+        run: python3 notices/test_notices.py
+      - name: Every build's licences are accepted
+        run: python3 notices/notices.py check
+
   # The one required check: it fails unless every job above passed.
   ci:
     if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository)
-    needs: [windows, linux-arm, frontend, firmware]
+    needs: [windows, linux-arm, frontend, firmware, notices]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed
