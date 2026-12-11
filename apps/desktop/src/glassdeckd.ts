@@ -7,14 +7,23 @@ export type Connection =
   | { state: "connected"; status: Status }
   | { state: "lost"; error: GlassdeckdError };
 
-export function nextConnection(current: Connection, update: GlassdeckdUpdate): Connection {
-  switch (update.state) {
+type StatusAnswer = { status: "ok"; data: Status } | { status: "error"; error: GlassdeckdError };
+
+/** What moves the connection on: glassdeckd's updates, and the answer to the status the app asks for as it starts. */
+export type ConnectionChange = GlassdeckdUpdate | { state: "first_status"; answer: StatusAnswer };
+
+export function nextConnection(current: Connection, change: ConnectionChange): Connection {
+  switch (change.state) {
     case "connected":
       return { state: "syncing" };
     case "lost":
-      return { state: "lost", error: update.error };
+      return { state: "lost", error: change.error };
     case "message":
-      return applyEvent(current, update.event);
+      return applyEvent(current, change.event);
+    case "first_status":
+      // An update that arrived while it was asked is newer.
+      if (current.state !== "connecting") return current;
+      return change.answer.status === "ok" ? { state: "connected", status: change.answer.data } : { state: "lost", error: change.answer.error };
   }
 }
 
@@ -124,13 +133,7 @@ export async function followGlassdeckd(): Promise<() => void> {
     }
   });
   void refreshTheme();
-  const first = await commands.status();
-  if (first.status === "ok") {
-    useGlassdeckd.setState(({ connection }) =>
-      connection.state === "connecting" ? { connection: { state: "connected", status: first.data } } : { connection },
-    );
-  } else {
-    useGlassdeckd.setState({ connection: { state: "lost", error: first.error } });
-  }
+  const answer = await commands.status();
+  useGlassdeckd.setState(({ connection }) => ({ connection: nextConnection(connection, { state: "first_status", answer }) }));
   return unlisten;
 }
