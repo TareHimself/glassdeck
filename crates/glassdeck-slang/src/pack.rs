@@ -66,7 +66,6 @@ fn api() -> Source<'static> {
     Source { name: "glassdeck", path: API_FILE, text: API_MODULE }
 }
 
-/// `path` is what Slang's messages call the shader.
 fn read_shape(slang: &Slang, shader: Source, scripted: bool) -> Result<CanvasShape> {
     let shape = CanvasShape::read(&slang.reflect(&[api(), shader])?)?;
     if !scripted {

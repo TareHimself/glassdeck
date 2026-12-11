@@ -180,13 +180,13 @@ impl<F: Format> Package<F> {
         self.entries.keys().map(String::as_str)
     }
 
-    /// Reads from `at` bytes into `entry`, up to `buf.len()` or the entry's end; 0 means the end.
     /// The API it's made for, if it uses it and semver doesn't promise that it works on this build's.
     fn unpromised_api(&self) -> Option<ApiVersion> {
         let uses_api = format::USES_API.iter().any(|name| self.entries.contains_key(*name));
         unpromised(F::api(&self.about).filter(|_| uses_api))
     }
 
+    /// Reads from `at` bytes into `entry`, up to `buf.len()` or the entry's end; 0 means the end.
     pub fn read_range(&self, entry: Entry, at: u64, buf: &mut [u8]) -> Result<usize> {
         if at >= entry.len {
             return Ok(0);
