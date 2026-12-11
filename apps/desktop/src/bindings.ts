@@ -984,8 +984,8 @@ export type Streams = {
 export type Task = "keyboard_update" | "backup" | "video_conversion" | "apply";
 
 /**
- *  One whole setup: the background, the stream to show when it's available, and the widgets. Each
- *  entry names a package by id and carries its own chosen options.
+ *  Everything the keyboard shows: the background, the stream to show when it's available, the widgets
+ *  and the key effect. Each entry names a package by id and carries its own chosen options.
  */
 export type Theme = {
 	format: number,

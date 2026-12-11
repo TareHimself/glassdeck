@@ -163,8 +163,8 @@ pub enum KeyboardLink {
     Incompatible { keyboard: Option<String>, host: String, behind: Behind },
 }
 
-/// One whole setup: the background, the stream to show when it's available, and the widgets. Each
-/// entry names a package by id and carries its own chosen options.
+/// Everything the keyboard shows: the background, the stream to show when it's available, the widgets
+/// and the key effect. Each entry names a package by id and carries its own chosen options.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(deny_unknown_fields)]
 pub struct Theme {
