@@ -80,15 +80,15 @@ function useWidgets() {
   return { library, reload };
 }
 
-/** The search row and what it lets through; `inUse` names the filter for the ones in `using`. */
-function useShown(widgets: WidgetSummary[], using: Set<string>, inUse: string) {
+/** The search row and what it lets through; Active lets through the ones in `using`. */
+function useShown(widgets: WidgetSummary[], using: Set<string>) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const fits = (w: WidgetSummary) => filter === "all" || (filter === "in-use" ? using.has(w.id) : w.runs_on_host);
   const shown = widgets.filter((w) => fits(w) && matchesQuery(query, w.title));
   const options: { value: Filter; name: string }[] = [
     { value: "all", name: "All" },
-    { value: "in-use", name: inUse },
+    { value: "in-use", name: "Active" },
     { value: "host", name: "Runs on this device" },
   ];
   const search = (
@@ -108,7 +108,7 @@ export function Widgets() {
   const { problem, run, actions } = usePackageActions(reload, "keep");
   const [creating, setCreating] = useState(false);
   const active = useMemo(() => new Set((theme?.widgets ?? []).map((w) => w.package)), [theme]);
-  const { shown, search, noMatch } = useShown(library.state === "ready" ? library.widgets : [], active, "Active");
+  const { shown, search, noMatch } = useShown(library.state === "ready" ? library.widgets : [], active);
 
   const importDeck = async () => {
     const imported = await run(commands.importWidget());
@@ -163,7 +163,7 @@ export function AddWidget() {
   const { library } = useWidgets();
   const [problem, setProblem] = useState<string | null>(null);
   const placed = useMemo(() => new Set((draft?.widgets ?? []).map((w) => w.package)), [draft]);
-  const { shown, search, noMatch } = useShown(library.state === "ready" ? library.widgets : [], placed, "On the keyboard");
+  const { shown, search, noMatch } = useShown(library.state === "ready" ? library.widgets : [], placed);
 
   const pick = async (widget: WidgetSummary) => {
     const index = await placeWidget(widget);
@@ -179,7 +179,7 @@ export function AddWidget() {
       {problem && <Problem>{problem}</Problem>}
       <div className={styles.grid}>
         {shown.map((widget) => (
-          <WidgetCard key={widget.id} widget={widget} inUse={placed.has(widget.id) ? "On the keyboard" : null} use={{ kind: "pick", onPick: () => void pick(widget) }} />
+          <WidgetCard key={widget.id} widget={widget} inUse={placed.has(widget.id) ? "Active" : null} use={{ kind: "pick", onPick: () => void pick(widget) }} />
         ))}
       </div>
       {noMatch}

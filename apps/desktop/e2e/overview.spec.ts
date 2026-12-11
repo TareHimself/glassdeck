@@ -37,7 +37,7 @@ test("going back from select mode changes nothing", async ({ page }) => {
 test("Add widget places it in a free spot and selects it", async ({ page }) => {
   await widgetsCard(page).getByRole("link", { name: "Add widget" }).click();
   await expect(page.getByRole("heading", { name: "Add a widget" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Clock.*On the keyboard/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Clock.*Active/ })).toBeVisible();
   await page.getByRole("button", { name: /Now playing/ }).click();
   const row = widgetsCard(page).getByRole("button", { name: /Now playing/ });
   await expect(row).toHaveAttribute("aria-pressed", "true");

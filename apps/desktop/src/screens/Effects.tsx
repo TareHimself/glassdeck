@@ -176,7 +176,6 @@ export function Effects() {
   );
 }
 
-const ON_THE_KEYBOARD = "On the keyboard";
 /** The None card's key among the cards */
 const NONE_CARD = "none";
 
@@ -210,7 +209,7 @@ export function ChooseEffect() {
         />
         {shown.map((choice) => {
           const id = choiceId(choice);
-          return <EffectCard key={id} choice={choice} keys={keys} inUse={current === id ? ON_THE_KEYBOARD : null} use={{ kind: "pick", onPick: () => pick(id) }} />;
+          return <EffectCard key={id} choice={choice} keys={keys} inUse={current === id ? "Active" : null} use={{ kind: "pick", onPick: () => pick(id) }} />;
         })}
       </div>
       {noMatch}
