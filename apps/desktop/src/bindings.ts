@@ -435,12 +435,6 @@ export type EffectSummary = {
 	older_api: OlderApi | null,
 };
 
-export type Ended = {
-	worker: number | null,
-	/**  How it ended, such as `finished` or `failed: ...` */
-	said: string,
-};
-
 export type ErrorCode = 
 /**  401: no token, or the wrong one */
 "unauthorized" | 
@@ -968,20 +962,19 @@ export type StreamMode =
 /**  Shown on arrival, as with mirroring */
 "live";
 
-export type StreamState = "idle" | "running" | 
+/**
+ *  The source runner, which plays at most one stream at a time. `playing` names the stream it's
+ *  playing, or will play once it can.
+ */
+export type StreamStatus = { state: "idle" } | 
+/**  Its worker runs, but hasn't started the stream yet */
+{ state: "starting"; playing: string; worker: number | null } | { state: "streaming"; playing: string; worker: number | null } | 
 /**  The Link dropped mid-stream; it starts again once the keyboard is back */
-"waiting_for_keyboard" | "paused_for_upload";
-
-/**  The source runner, which plays at most one stream at a time. */
-export type StreamStatus = {
-	state: StreamState,
-	/**  The stream it's playing, or will play once it can */
-	playing: string | null,
-	worker: number | null,
-	/**  The current worker's stream has started */
-	streaming: boolean,
-	last_ended: Ended | null,
-};
+{ state: "waiting_for_keyboard"; playing: string } | { state: "paused_for_upload"; playing: string } | 
+/**  What it played ended by itself */
+{ state: "ended"; worker: number | null; 
+/**  How it ended, such as `finished` or `failed: ...` */
+said: string };
 
 export type Streams = {
 	streams: StreamEntry[],

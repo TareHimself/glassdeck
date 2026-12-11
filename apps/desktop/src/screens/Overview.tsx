@@ -487,9 +487,10 @@ export function Overview() {
   }, []);
 
   const streamStatus = connection.state === "connected" ? connection.status.stream : null;
+  const streamPlaying = streamStatus && "playing" in streamStatus ? streamStatus.playing : null;
   useEffect(() => {
     void refreshStreams();
-  }, [streamStatus?.playing, streamStatus?.streaming]);
+  }, [streamStatus === null, streamPlaying, streamStatus?.state === "streaming"]);
 
   /** The chosen stream is attached right now, so it overrides the background, on the keyboard and here. */
   const attached = !!draft?.stream && streams.some((s) => s.name === draft.stream);

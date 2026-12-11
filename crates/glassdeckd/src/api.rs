@@ -163,7 +163,7 @@ impl Api {
     }
 
     fn streams(&self) -> Result<Streams> {
-        let shown = self.chosen_stream().filter(|_| self.runner.status().worker.is_some());
+        let shown = self.chosen_stream().filter(|_| self.runner.status().worker().is_some());
         let streams = self
             .all_streams()?
             .into_iter()
@@ -727,7 +727,7 @@ mod tests {
         let second = push();
         api.streams_changed(&Change::Attached(StreamName::parse("same").unwrap()));
         assert!(second.recv_timeout(Duration::from_millis(300)).is_err(), "it waits for the same start");
-        assert_eq!(api.runner.status().worker, Some(1));
+        assert_eq!(api.runner.status().worker(), Some(1));
         drop((controls, sender));
         for answer in [first, second] {
             let error = answer.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err().to_string();

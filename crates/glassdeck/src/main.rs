@@ -19,7 +19,7 @@ use glassdeck_setup::turn::Turn;
 use glassdeck_capture::monitors::{self, MonitorQuery};
 use glassdeck_capture::record::{self, RecordOptions};
 use glassdeck_convert::{Details, EncodeSettings};
-use glassdeck_api::{KeyboardLink, Status, Streams};
+use glassdeck_api::{KeyboardLink, Status, StreamStatus, Streams};
 use glassdeck_package::{Deck, PackageId, PackageType, QualifiedId};
 
 #[derive(Parser)]
@@ -270,11 +270,12 @@ fn status() -> Result<()> {
     if let Some(problem) = &status.theme_problem {
         println!("Not shown: its saved packages can't be used. Apply it again from the app. {problem}");
     }
-    if let Some(playing) = &status.stream.playing {
-        println!("Source: {playing} ({})", status.stream.state.describe());
-    }
-    if let Some(ended) = &status.stream.last_ended {
-        println!("Last stream: {}", ended.said);
+    match &status.stream {
+        StreamStatus::Idle => {}
+        StreamStatus::Starting { playing, .. } | StreamStatus::Streaming { playing, .. } => println!("Source: {playing} (running)"),
+        StreamStatus::WaitingForKeyboard { playing } => println!("Source: {playing} (waiting for the keyboard)"),
+        StreamStatus::PausedForUpload { playing } => println!("Source: {playing} (paused for an upload)"),
+        StreamStatus::Ended { said, .. } => println!("Last stream: {said}"),
     }
     Ok(())
 }
