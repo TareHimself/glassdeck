@@ -186,7 +186,7 @@ pub fn show_options(widget: Option<usize>) -> Result<()> {
 pub fn set_option(widget: Option<usize>, path: &str, typed: Option<&str>) -> Result<()> {
     let mut theme: Theme = client::get("/theme")?;
     let owner = owner(&theme, widget)?;
-    let option = owner.first.options().into_iter().find(|o| o.path == path).with_context(|| format!("{} has no option {path}", owner.label))?;
+    let option = owner.first.options().into_iter().find(|o| o.path.as_str() == path).with_context(|| format!("{} has no option {path}", owner.label))?;
     let value = typed.map(|text| parse_typed(&option.kind, text)).transpose().with_context(|| path.to_owned())?;
     if let Some(value) = &value
         && let Some(why) = option.kind.refuses(value)
@@ -243,7 +243,7 @@ fn print_items(items: &[Item], values: &Values, depth: usize) {
                     Kind::Toggle { .. } => "toggle".to_owned(),
                     Kind::Text { .. } => "text".to_owned(),
                 };
-                let value = values.get(&option.path).cloned().unwrap_or_else(|| option.kind.default_value()).to_json();
+                let value = values.get(option.path.as_str()).cloned().unwrap_or_else(|| option.kind.default_value()).to_json();
                 let hidden = if option.visible { "" } else { "  [hidden]" };
                 println!("{indent}{}: {value}  ({}, {limits}){hidden}", option.label, option.path);
             }

@@ -7,82 +7,10 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
+use glassdeck_luau_check::definitions::ScriptApi;
 
 pub use lsp::luau_lsp_docs;
 pub use parse::parse;
-
-/// Widget, Effect, ShaderEffect and Canvas are all `keyboard.luau`, with different APIs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Script {
-    Widget,
-    Effect,
-    ShaderEffect,
-    Canvas,
-    Host,
-    Options,
-    Bridge,
-}
-
-impl Script {
-    pub const ALL: [Script; 7] = [
-        Script::Widget,
-        Script::Effect,
-        Script::ShaderEffect,
-        Script::Canvas,
-        Script::Host,
-        Script::Options,
-        Script::Bridge,
-    ];
-
-    /// Has to match glassdeck-slang's `ScriptTypes::definitions`, which a test there checks. Files made
-    /// per package, like its options, aren't listed.
-    pub fn files(self) -> &'static [&'static str] {
-        match self {
-            Script::Widget => &[
-                "color.d.luau",
-                "shared.d.luau",
-                "forwarded-options.d.luau",
-                "common.d.luau",
-                "keyboard.d.luau",
-                "drawing.d.luau",
-                "widget.d.luau",
-            ],
-            Script::Effect => &[
-                "color.d.luau",
-                "shared.d.luau",
-                "forwarded-options.d.luau",
-                "common.d.luau",
-                "keyboard.d.luau",
-                "keys.d.luau",
-                "drawing.d.luau",
-                "script-effect.d.luau",
-            ],
-            Script::ShaderEffect => &[
-                "color.d.luau",
-                "shared.d.luau",
-                "forwarded-options.d.luau",
-                "common.d.luau",
-                "keyboard.d.luau",
-                "keys.d.luau",
-                "shader-script.d.luau",
-                "shader-effect.d.luau",
-            ],
-            Script::Canvas => &[
-                "color.d.luau",
-                "shared.d.luau",
-                "forwarded-options.d.luau",
-                "common.d.luau",
-                "keyboard.d.luau",
-                "keys.d.luau",
-                "shader-script.d.luau",
-                "canvas.d.luau",
-            ],
-            Script::Host => &["color.d.luau", "shared.d.luau", "common.d.luau", "host.d.luau"],
-            Script::Options => &["color.d.luau", "options-api.d.luau"],
-            Script::Bridge => &["bridge-api.d.luau"],
-        }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct File {
@@ -92,10 +20,10 @@ pub struct File {
 }
 
 impl File {
-    pub fn scripts(&self) -> Vec<Script> {
-        Script::ALL
+    pub fn scripts(&self) -> Vec<ScriptApi> {
+        ScriptApi::ALL
             .into_iter()
-            .filter(|script| script.files().contains(&self.name.as_str()))
+            .filter(|script| script.documented().contains(&self.name.as_str()))
             .collect()
     }
 }
@@ -146,9 +74,9 @@ pub struct Reference {
 impl Reference {
     /// A type file no script gets is an error, so a new one can't go undocumented.
     pub fn read(dir: &Path) -> Result<Self> {
-        let wanted: BTreeSet<&str> = Script::ALL
-            .iter()
-            .flat_map(|script| script.files().iter().copied())
+        let wanted: BTreeSet<&str> = ScriptApi::ALL
+            .into_iter()
+            .flat_map(ScriptApi::documented)
             .collect();
         let found = type_files(dir)?;
         let unused: Vec<&String> = found
@@ -157,7 +85,7 @@ impl Reference {
             .collect();
         ensure!(
             unused.is_empty(),
-            "no script gets {unused:?}: add them to Script::files in glassdeck-docs"
+            "no script gets {unused:?}: add them to ScriptApi::files in glassdeck-luau-check"
         );
         let files = wanted
             .into_iter()
@@ -250,14 +178,14 @@ mod tests {
         };
         assert_eq!(
             scripts("shared.d.luau"),
-            [Script::Widget, Script::Effect, Script::ShaderEffect, Script::Canvas, Script::Host]
+            [ScriptApi::Widget, ScriptApi::ScriptEffect, ScriptApi::ShaderEffect, ScriptApi::Canvas, ScriptApi::Host]
         );
         assert_eq!(
             scripts("color.d.luau"),
-            [Script::Widget, Script::Effect, Script::ShaderEffect, Script::Canvas, Script::Host, Script::Options]
+            [ScriptApi::Widget, ScriptApi::ScriptEffect, ScriptApi::ShaderEffect, ScriptApi::Canvas, ScriptApi::Host, ScriptApi::Options]
         );
-        assert_eq!(scripts("drawing.d.luau"), [Script::Widget, Script::Effect]);
-        assert_eq!(scripts("shader-script.d.luau"), [Script::ShaderEffect, Script::Canvas]);
-        assert_eq!(scripts("bridge-api.d.luau"), [Script::Bridge]);
+        assert_eq!(scripts("drawing.d.luau"), [ScriptApi::Widget, ScriptApi::ScriptEffect]);
+        assert_eq!(scripts("shader-script.d.luau"), [ScriptApi::ShaderEffect, ScriptApi::Canvas]);
+        assert_eq!(scripts("bridge-api.d.luau"), [ScriptApi::Bridge]);
     }
 }

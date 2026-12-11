@@ -29,6 +29,11 @@ impl ResourceKind {
             Self::Host => "host",
         }
     }
+
+    /// What its resources' entry names start with, such as `assets/keyboard/`.
+    pub fn entry_prefix(self) -> String {
+        format!("{ASSETS_FOLDER}/{}/", self.folder())
+    }
 }
 
 /// A checked resource name: `/`-separated segments of `a-z 0-9 . _ -`, none empty, `.` or `..`.
@@ -62,7 +67,15 @@ pub struct Resource {
 impl Resource {
     /// Where it sits in the package.
     pub fn entry(&self) -> String {
-        format!("{ASSETS_FOLDER}/{}/{}", self.kind.folder(), self.name.as_str())
+        self.kind.entry_prefix() + self.name.as_str()
+    }
+
+    /// The resource an entry name is, if it's one.
+    pub fn of_entry(entry: &str) -> Option<Self> {
+        ResourceKind::ALL.into_iter().find_map(|kind| {
+            let name = ResourceName::parse(entry.strip_prefix(&kind.entry_prefix())?).ok()?;
+            Some(Self { kind, name })
+        })
     }
 }
 

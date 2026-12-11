@@ -100,7 +100,7 @@ fn run(sample: &Sample) -> Vec<Shape> {
     let scratch = std::env::temp_dir().join(format!("glassdeck-capture-{}-{}", sample.name, std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     let package = pack_folder(&folder, &scratch.join("widget.deck")).unwrap();
-    let package = package.write_board(&scratch.join("widget.board"), |_| unreachable!("it's a widget"), glassdeck_package::BoardPictures::AsTheyAre).unwrap();
+    let package = package.write_board(&scratch.join("widget.board"), glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre).unwrap();
     let messages = read_messages(package.bridge_script().unwrap().as_deref()).unwrap();
     let (w, h) = sample.size;
     let widget = PlacedWidget { package: package.id().clone(), placement: Placement { x: 0, y: 0, w, h } };

@@ -28,13 +28,13 @@ fn items_of(items: &[Item], values: &Values) -> Vec<PanelItem> {
     items
         .iter()
         .map(|item| match item {
-            Item::Section { path, label, items } => PanelItem::Section { path: path.clone(), label: label.clone(), items: items_of(items, values) },
+            Item::Section { path, label, items } => PanelItem::Section { path: path.to_string(), label: label.clone(), items: items_of(items, values) },
             Item::Heading(text) => PanelItem::Heading { text: text.clone() },
             Item::Option(option) => PanelItem::Option(OptionView {
-                path: option.path.clone(),
+                path: option.path.to_string(),
                 label: option.label.clone(),
                 kind: kind_of(&option.kind),
-                value: values.get(&option.path).cloned().unwrap_or_else(|| option.kind.default_value()).to_json(),
+                value: values.get(option.path.as_str()).cloned().unwrap_or_else(|| option.kind.default_value()).to_json(),
                 visible: option.visible,
                 hint: option.hint.clone(),
             }),

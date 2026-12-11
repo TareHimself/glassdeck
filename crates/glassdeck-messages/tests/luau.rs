@@ -3,8 +3,9 @@
 
 use std::path::Path;
 
+use glassdeck_luau_check::definitions::BRIDGE_API;
 use glassdeck_luau_check::{LuauChecker, LuauFile};
-use glassdeck_messages::{Half, definitions, parse, wrapper_definitions};
+use glassdeck_messages::{Half, definitions, parse};
 
 const MESSAGES: &str = "type Track = { title: string, artist: string }\nexport type nowPlaying = KeyboardState<Track>\nexport type palette = KeyboardState<{ colours: { Color }, speed: number }>\nexport type tapped = HostEvent<{ key: number }>\n";
 
@@ -22,7 +23,7 @@ fn checker() -> Option<LuauChecker> {
 #[test]
 fn messages_luau_is_ordinary_luau_with_the_wrapper_kinds() {
     let Some(checker) = checker() else { return };
-    let wrappers = LuauFile { name: "bridge-api.d.luau", text: wrapper_definitions() };
+    let wrappers = LuauFile { name: "bridge-api.d.luau", text: BRIDGE_API };
     let problems = checker.check(&[wrappers], LuauFile { name: "bridge.luau", text: MESSAGES }).unwrap();
     assert!(problems.is_empty(), "{problems:#?}");
 }

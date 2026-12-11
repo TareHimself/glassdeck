@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use glassdeck_luau::{LuaResultExt, PackageResources, ResourceRef, resource_of};
-use glassdeck_package::{Resource, SpriteFile, SpriteLayout, SpriteSheet, sprite_part};
+use glassdeck_package::{Resource, SpriteLayout, SpriteSheet, SpriteSheetName};
 use mlua::{AnyUserData, Lua, Table, UserData, UserDataFields, UserDataMethods};
 
 use crate::draw::{check_picture_size, picture_size};
@@ -182,18 +182,19 @@ impl UserData for ManualSprite {
 fn read_frames(resources: &PackageResources, handle: &AnyUserData) -> Result<Frames> {
     let resource = resource_of(handle).map_err(|e| anyhow::anyhow!("{e}"))?;
     let ResourceRef::Packaged(packaged) = &resource else { anyhow::bail!("{resource} is a live resource, not a sprite") };
-    let Some(SpriteFile::Sheet { .. }) = SpriteFile::of(packaged.name.as_str()) else { anyhow::bail!("{resource} isn't a .sprite.json") };
+    let sheet_name = SpriteSheetName::of(packaged.name.clone()).map_err(|_| anyhow::anyhow!("{resource} isn't a .sprite.json"))?;
     let sheet = SpriteSheet::parse(&(resources.reader)(packaged)?).with_context(|| resource.to_string())?;
-    let mut parts = Vec::new();
-    for number in 1.. {
-        let part = Resource { kind: packaged.kind, name: sprite_part(&packaged.name, number)? };
-        if !resources.files.contains(&part) {
-            break;
-        }
-        let (width, height) = picture_size(&(resources.reader)(&part)?).with_context(|| format!("{part} isn't a PNG"))?;
-        check_picture_size(width, height).with_context(|| part.to_string())?;
-        parts.push((part, (width, height)));
-    }
+    let parts = sheet_name
+        .parts(|part| {
+            let part = Resource { kind: packaged.kind, name: part };
+            if !resources.files.contains(&part) {
+                return Ok(None);
+            }
+            let (width, height) = picture_size(&(resources.reader)(&part)?).with_context(|| part.to_string())?;
+            check_picture_size(width, height).with_context(|| part.to_string())?;
+            Ok(Some((part, (width, height))))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let layout = sheet.layout(&parts.iter().map(|(_, size)| *size).collect::<Vec<_>>()).with_context(|| resource.to_string())?;
     let sheets = parts
         .into_iter()

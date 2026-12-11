@@ -9,7 +9,7 @@ let checker = LuauChecker::load(&native_folder)?;
 let problems = checker.check(&definitions, LuauFile { name: "host.luau", text: &source })?;
 ```
 
-Each problem is one line, `name:line:column: message`, and an empty list means the script checks clean. The API's definition files are in `definitions`, included from `crates/glassdeck-luau/types`. glassdeck-slang's `ScriptTypes` lists which of them each script gets, along with the types made from the package itself, such as its options and messages.
+Each problem is one line, `name:line:column: message`, and an empty list means the script checks clean. The API's definition files are in `definitions`, included from `crates/glassdeck-luau/types`. `ScriptApi::files` there lists which of them each script gets, in the order they load, along with the types made from the package itself, such as its options and messages. glassdeck-slang's `ScriptTypes` fills those in, and glassdeck-docs documents the files from the same list.
 
 The status codes in `src/lib.rs` mirror `GdLuauStatus` in `glassdeck_luau_check.h`, so change both together.
 

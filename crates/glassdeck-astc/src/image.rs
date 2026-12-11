@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail, ensure};
 
 const MAGIC: [u8; 4] = [0x13, 0xab, 0xa1, 0x5c];
-const HEADER_BYTES: usize = 16;
+pub const HEADER_BYTES: usize = 16;
 pub const BLOCK_BYTES: usize = 16;
 
 /// A 2D block size Mali can sample: each side 4, 5, 6, 8, 10 or 12 pixels.
@@ -35,6 +35,27 @@ impl Block {
     }
 }
 
+/// What an `.astc` file's header says: its block size and the picture's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AstcHeader {
+    pub block: Block,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl AstcHeader {
+    /// Reads the first `HEADER_BYTES` of an `.astc` file.
+    pub fn parse(header: &[u8]) -> Result<Self> {
+        let header = header.get(..HEADER_BYTES).context("an .astc file is shorter than its header")?;
+        if header[..4] != MAGIC {
+            bail!("not an .astc file");
+        }
+        let side = |at: usize| u32::from_le_bytes([header[at], header[at + 1], header[at + 2], 0]);
+        ensure!(header[6] == 1 && side(13) == 1, "3D ASTC pictures aren't supported");
+        Ok(Self { block: Block::new(header[4], header[5])?, width: side(7), height: side(10) })
+    }
+}
+
 /// A 2D LDR ASTC picture: its blocks row by row, 16 bytes each.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AstcImage {
@@ -55,13 +76,8 @@ impl AstcImage {
 
     /// Reads an `.astc` file.
     pub fn parse(file: &[u8]) -> Result<Self> {
-        let (header, blocks) = file.split_at_checked(HEADER_BYTES).context("an .astc file is shorter than its header")?;
-        if header[..4] != MAGIC {
-            bail!("not an .astc file");
-        }
-        let side = |at: usize| u32::from_le_bytes([header[at], header[at + 1], header[at + 2], 0]);
-        ensure!(header[6] == 1 && side(13) == 1, "3D ASTC pictures aren't supported");
-        Self::new(Block::new(header[4], header[5])?, side(7), side(10), blocks.to_vec())
+        let AstcHeader { block, width, height } = AstcHeader::parse(file)?;
+        Self::new(block, width, height, file[HEADER_BYTES..].to_vec())
     }
 
     /// As an `.astc` file
@@ -100,6 +116,7 @@ mod tests {
         let image = AstcImage::new(block, 14, 9, blocks).unwrap();
         let file = image.to_file();
         assert_eq!(file[..7], [0x13, 0xab, 0xa1, 0x5c, 6, 5, 1]);
+        assert_eq!(AstcHeader::parse(&file[..HEADER_BYTES]).unwrap(), AstcHeader { block, width: 14, height: 9 });
         assert_eq!(AstcImage::parse(&file).unwrap(), image);
     }
 

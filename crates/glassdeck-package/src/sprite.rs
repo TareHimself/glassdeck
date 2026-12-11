@@ -39,10 +39,30 @@ impl<'a> SpriteFile<'a> {
     }
 }
 
-/// Part `number` of the sprite `sheet` names.
-pub fn sprite_part(sheet: &ResourceName, number: u32) -> Result<ResourceName> {
-    let Some(SpriteFile::Sheet { stem }) = SpriteFile::of(sheet.as_str()) else { anyhow::bail!("{} isn't a .sprite.json", sheet.as_str()) };
-    ResourceName::parse(&format!("{stem}{PART_INFIX}{number}.png"))
+/// A sprite's `.sprite.json`, which its parts are named after.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SpriteSheetName(ResourceName);
+
+impl SpriteSheetName {
+    pub fn of(name: ResourceName) -> Result<Self> {
+        ensure!(matches!(SpriteFile::of(name.as_str()), Some(SpriteFile::Sheet { .. })), "{} isn't a .sprite.json", name.as_str());
+        Ok(Self(name))
+    }
+
+    pub fn name(&self) -> &ResourceName {
+        &self.0
+    }
+
+    /// Part `number`, counting from 1.
+    pub fn part(&self, number: u32) -> ResourceName {
+        let stem = self.0.as_str().strip_suffix(SHEET_SUFFIX).expect("a sheet's name ends in .sprite.json");
+        ResourceName::parse(&format!("{stem}{PART_INFIX}{number}.png")).expect("a sheet's parts have resource names too")
+    }
+
+    /// What `read` makes of each part from 1, until it finds no part with that number.
+    pub fn parts<T>(&self, mut read: impl FnMut(ResourceName) -> Result<Option<T>>) -> impl Iterator<Item = Result<T>> {
+        (1..).map_while(move |number| read(self.part(number)).transpose())
+    }
 }
 
 /// The width and height in a PNG's header.
@@ -170,7 +190,14 @@ mod tests {
         for other in ["run.png", "run.sprite.0.png", "run.sprite.01.png", "run.sprite.x.png", ".sprite.json", "a/.sprite.1.png", "run.sprite.1.jpg"] {
             assert_eq!(SpriteFile::of(other), None, "{other}");
         }
-        assert_eq!(sprite_part(&ResourceName::parse("a/run.sprite.json").unwrap(), 2).unwrap().as_str(), "a/run.sprite.2.png");
+        let sheet = SpriteSheetName::of(ResourceName::parse("a/run.sprite.json").unwrap()).unwrap();
+        assert_eq!(sheet.part(2).as_str(), "a/run.sprite.2.png");
+        let held = ["a/run.sprite.1.png", "a/run.sprite.2.png", "a/run.sprite.4.png"];
+        let parts: Vec<String> = sheet.parts(|part| Ok(held.contains(&part.as_str()).then(|| part.as_str().to_owned()))).collect::<Result<_>>().unwrap();
+        assert_eq!(parts, ["a/run.sprite.1.png", "a/run.sprite.2.png"], "parts stop at the first one missing");
+        let failing: Result<Vec<()>> = sheet.parts(|part| anyhow::bail!("can't read {}", part.as_str())).collect();
+        assert!(failing.unwrap_err().to_string().contains("can't read a/run.sprite.1.png"));
+        assert!(SpriteSheetName::of(ResourceName::parse("a/run.sprite.1.png").unwrap()).is_err());
     }
 
     #[test]

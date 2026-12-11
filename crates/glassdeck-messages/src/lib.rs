@@ -15,7 +15,7 @@ mod definitions;
 mod parse;
 
 pub use codec::{Malformed, Value, decode, encode};
-pub use definitions::{Half, definitions, wrapper_definitions};
+pub use definitions::{Half, definitions};
 pub use parse::parse;
 
 /// How a message travels, by the half it goes to and whether only its latest value matters.

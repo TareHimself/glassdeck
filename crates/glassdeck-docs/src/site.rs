@@ -7,7 +7,9 @@ use anyhow::{Context, Result, bail, ensure};
 use glassdeck_luau::standard::{FUNCTIONS, REMOVED, Standard};
 
 use crate::parse::split_top;
-use crate::{File, Item, Kind, Name, Reference, Script};
+use glassdeck_luau_check::definitions::ScriptApi;
+
+use crate::{File, Item, Kind, Name, Reference};
 
 /// A page under the site's version folder: `path` is like `guides/first-widget.md`.
 #[derive(Clone, Debug, PartialEq)]
@@ -152,15 +154,15 @@ pub const PAGES: &[Spec] = &[
 ];
 
 /// The name on a page's chips for each script that gets it.
-fn chip(script: Script) -> &'static str {
+fn chip(script: ScriptApi) -> &'static str {
     match script {
-        Script::Widget => "widget",
-        Script::Effect => "effect",
-        Script::ShaderEffect => "shader effect",
-        Script::Canvas => "canvas",
-        Script::Host => "host.luau",
-        Script::Options => "options.luau",
-        Script::Bridge => "bridge.luau",
+        ScriptApi::Widget => "widget",
+        ScriptApi::ScriptEffect => "effect",
+        ScriptApi::ShaderEffect => "shader effect",
+        ScriptApi::Canvas => "canvas",
+        ScriptApi::Host => "host.luau",
+        ScriptApi::Options => "options.luau",
+        ScriptApi::Bridge => "bridge.luau",
     }
 }
 
@@ -215,7 +217,7 @@ struct Target<'a> {
 
 struct Plan<'a> {
     spec: &'static Spec,
-    scripts: Vec<Script>,
+    scripts: Vec<ScriptApi>,
     intro: Vec<&'a str>,
     /// For a page that's one value, shown under the intro
     signature: Option<String>,
@@ -307,7 +309,7 @@ fn plan<'a>(spec: &'static Spec, reference: &'a Reference) -> Result<Plan<'a>> {
     let covered: Vec<Declaration> = spec.covers.iter().map(|(file, name)| declaration(reference, file, name)).collect::<Result<_>>()?;
     // Covering the same global for other scripts makes the page theirs too; covering a parent type, like OptionsEvent, doesn't.
     let same_globals = covered.iter().filter(|other| shown.iter().any(|own| root_name(own.root) == root_name(other.root)));
-    let mut scripts: Vec<Script> = shown.iter().chain(same_globals).flat_map(|declaration| declaration.file.scripts()).collect();
+    let mut scripts: Vec<ScriptApi> = shown.iter().chain(same_globals).flat_map(|declaration| declaration.file.scripts()).collect();
     scripts.sort();
     scripts.dedup();
     let mut plan = Plan { spec, scripts, intro: Vec::new(), signature: None, extends: Vec::new(), sections: Vec::new(), targets: Vec::new() };
@@ -482,7 +484,7 @@ struct Link {
     path: String,
     is_type: bool,
     /// The scripts the page is for
-    scripts: Vec<Script>,
+    scripts: Vec<ScriptApi>,
     page: String,
     anchor: Option<String>,
     reach: Reach,

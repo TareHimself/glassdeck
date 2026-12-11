@@ -14,7 +14,8 @@ use specta::Type;
 
 use glassdeck_package::QualifiedId;
 use glassdeck_slang::pack::API_FILES;
-use glassdeck_slang::types::{HalfTypes, Script, ScriptTypes};
+use glassdeck_package::ScriptFile;
+use glassdeck_slang::types::{HalfTypes, ScriptTypes};
 
 use crate::library::LibraryError;
 
@@ -185,10 +186,10 @@ pub struct Launch {
 /// can only read from disk goes in a folder of its own in `temporary`.
 pub fn launch(server: LspServer, types: &ScriptTypes, folder: &Path, native: &Path, temporary: &Path) -> Result<Launch, LspError> {
     let (name, script) = match server {
-        LspServer::LuauKeyboard => ("luau-lsp", Some(Script::Keyboard)),
-        LspServer::LuauHost => ("luau-lsp", Some(Script::Host)),
-        LspServer::LuauOptions => ("luau-lsp", Some(Script::Options)),
-        LspServer::LuauBridge => ("luau-lsp", Some(Script::Bridge)),
+        LspServer::LuauKeyboard => ("luau-lsp", Some(ScriptFile::Keyboard)),
+        LspServer::LuauHost => ("luau-lsp", Some(ScriptFile::Host)),
+        LspServer::LuauOptions => ("luau-lsp", Some(ScriptFile::Options)),
+        LspServer::LuauBridge => ("luau-lsp", Some(ScriptFile::Bridge)),
         LspServer::Slang => ("slangd", None),
     };
     let program = native.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
@@ -223,7 +224,7 @@ pub fn launch(server: LspServer, types: &ScriptTypes, folder: &Path, native: &Pa
 
 /// The script's definitions in one file, because luau-lsp loads separate files in an order of its own, and
 /// a file that uses a type from one not loaded yet (`Resource`) fails whole.
-fn joined_definitions(types: &ScriptTypes, script: Script) -> String {
+fn joined_definitions(types: &ScriptTypes, script: ScriptFile) -> String {
     let mut joined = String::new();
     let mut declared = std::collections::HashSet::new();
     let definitions = types.definitions(script);

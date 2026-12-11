@@ -77,19 +77,6 @@ pub enum Kind<C> {
 }
 
 impl<C> Kind<C> {
-    /// The same kind, with what `canvas` makes of a canvas.
-    pub(crate) fn with_canvas<D>(&self, canvas: impl FnOnce(&C) -> Result<D>) -> Result<Kind<D>> {
-        Ok(match self {
-            Kind::Widget(size) => Kind::Widget(*size),
-            Kind::Effect(details) => Kind::Effect(*details),
-            Kind::Background(content) => Kind::Background(match content {
-                Content::Video { file, format } => Content::Video { file: file.clone(), format: *format },
-                Content::Canvas(details) => Content::Canvas(canvas(details)?),
-                Content::Image { file } => Content::Image { file: file.clone() },
-            }),
-        })
-    }
-
     pub fn package_type(&self) -> PackageType {
         match self {
             Kind::Background(_) => PackageType::Background,

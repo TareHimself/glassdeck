@@ -7,6 +7,7 @@ mod api;
 mod canvas;
 mod content;
 mod effect;
+mod entry;
 mod folder;
 mod format;
 mod murrine;
@@ -30,6 +31,7 @@ pub use canvas::{
     ArmCode, Canvas, CanvasCode, CanvasFiles, CanvasSource, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat,
 };
 pub use content::content_hash;
+pub use entry::ScriptFile;
 pub use effect::{CANVAS_ROOT_WORDS, EFFECT_ROOT_WORDS, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectShaderFiles, EffectSource};
 pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFrom, SourceCanvas};
 pub use folder::{DeckManifest, folder_resources, sprite_note, is_blank_script, new_manifest, pack_folder, read_script};
@@ -40,9 +42,10 @@ pub use manifest::{
 };
 pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, path_key, resource_definitions, resource_key};
 pub use pictures::{BoardPictures, PART_SIDE, Picture, PictureEncoder, recut_sprite, slot_of};
-pub use sprite::{DEFAULT_DELAY_MS, MAX_CELL_SIDE, SpriteFile, SpriteLayout, SpriteSheet, png_size, sprite_part};
+pub use sprite::{DEFAULT_DELAY_MS, MAX_CELL_SIDE, SpriteFile, SpriteLayout, SpriteSheet, SpriteSheetName, png_size};
 pub use zip::{ALIGNMENT, Entry, check_name};
 
+use entry::{EntryKind, EntryName};
 use format::BoardManifest;
 
 /// What every package, and its source folder, says about itself
@@ -105,7 +108,7 @@ pub struct Package<F: Format> {
     manifest: Manifest<F::Canvas>,
     about: F::About,
     id: QualifiedId,
-    entries: HashMap<String, Entry>,
+    entries: HashMap<EntryName, Entry>,
 }
 
 impl<F: Format> Package<F> {
@@ -146,7 +149,8 @@ impl<F: Format> Package<F> {
         let mut text = vec![0; raw.len as usize];
         read_exact_at(&source, raw.offset, &mut text).with_context(|| format!("reading {}", source.describe()))?;
         let (manifest, about) = F::parse(&text).with_context(|| format!("parsing {name} in {}", source.describe()))?;
-        format::check_entries::<F>(&manifest, &about, entries.keys().map(String::as_str)).with_context(|| format!("checking {}", source.describe()))?;
+        let entries: HashMap<EntryName, Entry> = entries.into_iter().map(|(name, entry)| (EntryName::new(name), entry)).collect();
+        format::check_entries::<F>(&manifest, &about, entries.keys()).with_context(|| format!("checking {}", source.describe()))?;
         let id = manifest.qualified_id();
         Ok(Self { source, manifest, about, id, entries })
     }
@@ -177,16 +181,16 @@ impl<F: Format> Package<F> {
     }
 
     pub fn entry_names(&self) -> impl Iterator<Item = &str> {
-        self.entries.keys().map(String::as_str)
+        self.entries.keys().map(EntryName::as_str)
     }
 
-    /// Reads from `at` bytes into `entry`, up to `buf.len()` or the entry's end; 0 means the end.
     /// The API it's made for, if it uses it and semver doesn't promise that it works on this build's.
     fn unpromised_api(&self) -> Option<ApiVersion> {
-        let uses_api = format::USES_API.iter().any(|name| self.entries.contains_key(*name));
+        let uses_api = self.entries.keys().any(EntryName::uses_api);
         unpromised(F::api(&self.about).filter(|_| uses_api))
     }
 
+    /// Reads from `at` bytes into `entry`, up to `buf.len()` or the entry's end; 0 means the end.
     pub fn read_range(&self, entry: Entry, at: u64, buf: &mut [u8]) -> Result<usize> {
         if at >= entry.len {
             return Ok(0);
@@ -224,13 +228,18 @@ impl<F: Format> Package<F> {
 
     /// One half's files, by name.
     pub fn resources(&self, kind: ResourceKind) -> Vec<ResourceName> {
-        let prefix = format!("{ASSETS_FOLDER}/{}/", kind.folder());
-        self.entries.keys().filter_map(|entry| ResourceName::parse(entry.strip_prefix(&prefix)?).ok()).collect()
+        self.entries
+            .keys()
+            .filter_map(|name| match name.kind() {
+                EntryKind::Resource(resource) if resource.kind == kind => Some(resource.name.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn resource(&self, resource: &Resource) -> Result<Vec<u8>> {
         let full = resource.entry();
-        ensure!(self.entries.contains_key(&full), "{} has no {full}, which {resource} names", self.manifest.id);
+        ensure!(self.entries.contains_key(full.as_str()), "{} has no {full}, which {resource} names", self.manifest.id);
         self.bytes(&full)
     }
 
@@ -268,35 +277,19 @@ impl Deck {
         self.entries.contains_key(OPTIONS_SCRIPT) || self.entries.contains_key(HOST_SCRIPT)
     }
 
-    /// Writes the `.board` the keyboard gets: what it runs, without what only the host uses. `compile`
-    /// is only called for a canvas or a shader effect, and the keyboard gets its code in place of its
+    /// Writes the `.board` the keyboard gets: what it runs, without what only the host uses. `compiler`
+    /// is only used for a canvas or a shader effect, and the keyboard gets its code in place of its
     /// source. The keyboard's PNGs go in as `pictures` makes them, under the same names, and sprites
     /// are cut again into slots.
-    pub fn write_board(&self, out: &Path, compile: impl FnOnce(Compile) -> Result<Compiled>, pictures: BoardPictures) -> Result<Board> {
-        let mut compile = Some(compile);
-        let scripted = self.entries.contains_key(KEYBOARD_SCRIPT);
-        let mut code = None;
-        let kind = self.manifest.kind.with_canvas(|_| {
-            let shader = self.text(CANVAS_SOURCE)?.with_context(|| format!("{} has no {CANVAS_SOURCE}", self.id))?;
-            let compile = compile.take().expect("a board's code is compiled once");
-            let Compiled::Canvas(compiled) = compile(Compile::Canvas(&CanvasSource { shader, scripted }))? else { bail!("a canvas compiled to something else") };
-            let canvas = compiled.arm.canvas.clone();
-            code = Some(Compiled::Canvas(compiled));
-            Ok(canvas)
-        })?;
-        if let Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. }) = kind {
-            let shader = self.text(EFFECT_SOURCE)?.with_context(|| format!("{} has no {EFFECT_SOURCE}", self.id))?;
-            let compile = compile.take().expect("a board's code is compiled once");
-            let compiled @ Compiled::Effect(_) = compile(Compile::Effect(&EffectSource { shader, scripted }))? else { bail!("an effect compiled to something else") };
-            code = Some(compiled);
-        }
+    pub fn write_board(&self, out: &Path, compiler: impl BoardCompiler, pictures: BoardPictures) -> Result<Board> {
+        let (kind, code) = self.compile(compiler)?;
         let needed = format::needed::<BoardFormat>(&kind)?;
-        let mut names: Vec<&String> = self
+        let mut names: Vec<&EntryName> = self
             .entries
             .keys()
-            .filter(|name| needed.contains(name) || format::may_hold::<BoardFormat>(&kind, name))
+            .filter(|name| needed.iter().any(|n| n == name.as_str()) || format::may_hold::<BoardFormat>(&kind, name))
             .collect();
-        names.sort();
+        names.sort_by(|a, b| a.as_str().cmp(b.as_str()));
         let Manifest { id, title, version, .. } = self.manifest.clone();
         let manifest = BoardManifest {
             format: BoardFormat::FORMAT,
@@ -309,64 +302,100 @@ impl Deck {
             details: write_details::<BoardFormat>(&kind)?,
         };
         let mut writer = PackageWriter::<BoardFormat>::create(out, &serde_json::to_vec_pretty(&manifest)?)?;
-        let keyboard_assets = format!("{ASSETS_FOLDER}/{}/", ResourceKind::Keyboard.folder());
         for name in names {
-            let (BoardPictures::ForTheKeyboard(pictures), Some(file)) = (pictures, name.strip_prefix(&keyboard_assets)) else {
-                writer.add_entry(name, self, self.entries[name]).with_context(|| format!("copying {name}"))?;
+            let copy = |writer: &mut PackageWriter<BoardFormat>| writer.add_entry(name.as_str(), self, self.entries[name]).with_context(|| format!("copying {name}"));
+            let (BoardPictures::ForTheKeyboard(pictures), EntryKind::Resource(Resource { kind: ResourceKind::Keyboard, name: file })) = (pictures, name.kind()) else {
+                copy(&mut writer)?;
                 continue;
             };
-            match SpriteFile::of(file) {
+            match SpriteFile::of(file.as_str()) {
                 Some(SpriteFile::Part { .. }) => {}
-                Some(SpriteFile::Sheet { .. }) => self.write_sprite(&mut writer, file, pictures).with_context(|| format!("cutting {name} into slots"))?,
-                None if file.ends_with(".png") => {
-                    let picture = Picture::decode_png(&self.bytes(name)?).with_context(|| format!("reading {name}"))?;
-                    let encoded = pictures.encode(&picture.rgba, picture.width, picture.height).with_context(|| format!("encoding {name}"))?;
-                    writer.add_bytes(name, &encoded)?;
+                Some(SpriteFile::Sheet { .. }) => {
+                    let sheet = SpriteSheetName::of(file.clone())?;
+                    self.write_sprite(&mut writer, &sheet, pictures).with_context(|| format!("cutting {name} into slots"))?
                 }
-                None => writer.add_entry(name, self, self.entries[name]).with_context(|| format!("copying {name}"))?,
+                None if file.as_str().ends_with(".png") => {
+                    let picture = Picture::decode_png(&self.bytes(name.as_str())?).with_context(|| format!("reading {name}"))?;
+                    let encoded = pictures.encode(&picture.rgba, picture.width, picture.height).with_context(|| format!("encoding {name}"))?;
+                    writer.add_bytes(name.as_str(), &encoded)?;
+                }
+                None => copy(&mut writer)?,
             }
         }
         match &code {
-            Some(Compiled::Canvas(canvas)) => canvas.write(&mut writer)?,
-            Some(Compiled::Effect(effect)) => effect.write(&mut writer)?,
+            Some(BoardCode::Canvas(canvas)) => canvas.write(&mut writer)?,
+            Some(BoardCode::Effect(effect)) => effect.write(&mut writer)?,
             None => {}
         }
         writer.finish()
     }
+
+    /// What the board's manifest says it is, and its code, compiled from this deck's source.
+    fn compile(&self, compiler: impl BoardCompiler) -> Result<(Kind<Canvas>, Option<BoardCode>)> {
+        let scripted = self.entries.contains_key(KEYBOARD_SCRIPT);
+        let source = |name: &str| self.text(name)?.with_context(|| format!("{} has no {name}", self.id));
+        Ok(match &self.manifest.kind {
+            Kind::Background(Content::Canvas(SourceCanvas {})) => {
+                let code = compiler.compile_canvas(&CanvasSource { shader: source(CANVAS_SOURCE)?, scripted })?;
+                (Kind::Background(Content::Canvas(code.arm.canvas.clone())), Some(BoardCode::Canvas(code)))
+            }
+            Kind::Background(Content::Video { file, format }) => (Kind::Background(Content::Video { file: file.clone(), format: *format }), None),
+            Kind::Background(Content::Image { file }) => (Kind::Background(Content::Image { file: file.clone() }), None),
+            Kind::Widget(size) => (Kind::Widget(*size), None),
+            Kind::Effect(details @ EffectDetails { program: EffectProgram::Shader, .. }) => {
+                let code = compiler.compile_effect(&EffectSource { shader: source(EFFECT_SOURCE)?, scripted })?;
+                (Kind::Effect(*details), Some(BoardCode::Effect(code)))
+            }
+            Kind::Effect(details @ EffectDetails { program: EffectProgram::Script, .. }) => (Kind::Effect(*details), None),
+        })
+    }
 }
 
 impl Deck {
-    fn write_sprite(&self, writer: &mut PackageWriter<BoardFormat>, file: &str, pictures: &dyn PictureEncoder) -> Result<()> {
-        let sheet_name = ResourceName::parse(file)?;
-        let entry = |name: &ResourceName| format!("{ASSETS_FOLDER}/{}/{}", ResourceKind::Keyboard.folder(), name.as_str());
-        let sheet = SpriteSheet::parse(&self.bytes(&entry(&sheet_name))?)?;
-        let mut parts = Vec::new();
-        for number in 1.. {
-            let part = entry(&sprite_part(&sheet_name, number)?);
-            if !self.entries.contains_key(&part) {
-                break;
-            }
-            parts.push(Picture::decode_png(&self.bytes(&part)?).with_context(|| format!("reading {part}"))?);
-        }
+    fn write_sprite(&self, writer: &mut PackageWriter<BoardFormat>, sheet_name: &SpriteSheetName, pictures: &dyn PictureEncoder) -> Result<()> {
+        let entry = |name: ResourceName| Resource { kind: ResourceKind::Keyboard, name }.entry();
+        let sheet = SpriteSheet::parse(&self.bytes(&entry(sheet_name.name().clone()))?)?;
+        let parts = sheet_name
+            .parts(|part| {
+                let part = entry(part);
+                if !self.entries.contains_key(part.as_str()) {
+                    return Ok(None);
+                }
+                Picture::decode_png(&self.bytes(&part)?).with_context(|| format!("reading {part}")).map(Some)
+            })
+            .collect::<Result<Vec<_>>>()?;
         let layout = sheet.layout(&parts.iter().map(|p| (p.width, p.height)).collect::<Vec<_>>())?;
         let (json, cut) = recut_sprite(&sheet, &layout, &parts)?;
-        writer.add_bytes(&entry(&sheet_name), &json)?;
+        writer.add_bytes(&entry(sheet_name.name().clone()), &json)?;
         for (number, part) in (1..).zip(&cut) {
-            let name = entry(&sprite_part(&sheet_name, number)?);
+            let name = entry(sheet_name.part(number));
             writer.add_bytes(&name, &pictures.encode(&part.rgba, part.width, part.height).with_context(|| format!("encoding {name}"))?)?;
         }
         Ok(())
     }
 }
 
-/// What a board's code is compiled from.
-pub enum Compile<'a> {
-    Canvas(&'a CanvasSource),
-    Effect(&'a EffectSource),
+/// Compiles a board's code, for a canvas or a shader effect. Only the one the deck is gets called.
+pub trait BoardCompiler {
+    fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode>;
+    fn compile_effect(self, source: &EffectSource) -> Result<EffectCode>;
 }
 
-/// What it's compiled to, for the same kind.
-pub enum Compiled {
+/// For a deck with no code to compile, such as a widget's: a canvas or a shader effect is an error.
+pub struct NothingToCompile;
+
+impl BoardCompiler for NothingToCompile {
+    fn compile_canvas(self, _: &CanvasSource) -> Result<CanvasCode> {
+        bail!("a canvas's board needs its code compiled, and this was made with nothing to compile it")
+    }
+
+    fn compile_effect(self, _: &EffectSource) -> Result<EffectCode> {
+        bail!("a shader effect's board needs its code compiled, and this was made with nothing to compile it")
+    }
+}
+
+/// A board's compiled code.
+enum BoardCode {
     Canvas(CanvasCode),
     Effect(EffectCode),
 }
@@ -428,7 +457,8 @@ impl<F: Format> PackageWriter<F> {
 
     /// Checks what the package holds, then replaces any package at the path.
     pub fn finish(self) -> Result<Package<F>> {
-        format::check_entries::<F>(&self.manifest, &self.about, self.zip.names())?;
+        let names: Vec<EntryName> = self.zip.names().map(EntryName::new).collect();
+        format::check_entries::<F>(&self.manifest, &self.about, &names)?;
         drop(self.zip.finish()?);
         fs::rename(&self.staging, &self.path).with_context(|| format!("moving {} into place", self.path.display()))?;
         Package::open(&self.path)
@@ -695,13 +725,26 @@ pub(crate) mod tests {
         writer.finish()
     }
 
-    fn code(compile: Compile) -> Result<Compiled> {
-        let Compile::Canvas(source) = compile else { panic!("a canvas is compiled as one") };
-        assert_eq!(source.shader, "slang");
-        let canvas = Canvas { scale: 0.5, frame_rate: 30, inputs: vec![], targets: vec![], passes: vec![] };
-        let function = MurrineFunction { json: "{}".into(), vertex: vec![1], fragment: vec![2], pilot: None };
-        let murrine = MurrineCode::new(vec![function]);
-        Ok(Compiled::Canvas(CanvasCode { arm: ArmCode { canvas, fragment: "gl".into(), passes: vec![] }, murrine }))
+    /// Stands in for Slang: compiles the source "slang", checking whether the deck has a `keyboard.luau`.
+    struct TestCompiler {
+        scripted: bool,
+    }
+
+    impl BoardCompiler for TestCompiler {
+        fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode> {
+            assert_eq!((source.shader.as_str(), source.scripted), ("slang", self.scripted));
+            let canvas = Canvas { scale: 0.5, frame_rate: 30, inputs: vec![], targets: vec![], passes: vec![] };
+            let function = MurrineFunction { json: "{}".into(), vertex: vec![1], fragment: vec![2], pilot: None };
+            let murrine = MurrineCode::new(vec![function]);
+            Ok(CanvasCode { arm: ArmCode { canvas, fragment: "gl".into(), passes: vec![] }, murrine })
+        }
+
+        fn compile_effect(self, source: &EffectSource) -> Result<EffectCode> {
+            assert_eq!((source.shader.as_str(), source.scripted), ("slang", self.scripted));
+            let inputs = vec![InputField { name: "colour".into(), kind: InputKind::Float { components: 3 } }];
+            let murrine = MurrineFunction { json: "{}".into(), vertex: vec![1], fragment: vec![2], pilot: None };
+            Ok(EffectCode { arm: EffectArmCode { inputs, fragment: "gl".into() }, murrine })
+        }
     }
 
     /// An effect deck of `program`, with its source if it's a shader, plus `extra`.
@@ -719,19 +762,11 @@ pub(crate) mod tests {
         writer.finish()
     }
 
-    fn effect_code(compile: Compile) -> Result<Compiled> {
-        let Compile::Effect(source) = compile else { panic!("an effect is compiled as one") };
-        assert_eq!(source.shader, "slang");
-        let inputs = vec![InputField { name: "colour".into(), kind: InputKind::Float { components: 3 } }];
-        let murrine = MurrineFunction { json: "{}".into(), vertex: vec![1], fragment: vec![2], pilot: None };
-        Ok(Compiled::Effect(EffectCode { arm: EffectArmCode { inputs, fragment: "gl".into() }, murrine }))
-    }
-
     #[test]
     fn a_shader_effects_board_has_its_code_and_a_script_effect_isnt_compiled() {
         let scratch = Scratch::new("effect-board");
         let deck = effect_deck(&scratch, "shader", &[KEYBOARD_SCRIPT, OPTIONS_SCRIPT]).unwrap();
-        let board = deck.write_board(&scratch.0.join("glow.board"), effect_code, crate::BoardPictures::AsTheyAre).unwrap();
+        let board = deck.write_board(&scratch.0.join("glow.board"), TestCompiler { scripted: true }, crate::BoardPictures::AsTheyAre).unwrap();
         let mut names: Vec<&str> = board.entry_names().collect();
         names.sort();
         assert_eq!(names, ["effect.json", KEYBOARD_SCRIPT, MANIFEST, "murrine/0.frag.bin", "murrine/0.json", "murrine/0.vert.bin", "murrine/info.json", SHADER]);
@@ -745,7 +780,7 @@ pub(crate) mod tests {
 
         let script = Scratch::new("script-effect-board");
         let deck = effect_deck(&script, "script", &[KEYBOARD_SCRIPT]).unwrap();
-        let board = deck.write_board(&script.0.join("sparkle.board"), |_| panic!("a script effect isn't compiled"), crate::BoardPictures::AsTheyAre).unwrap();
+        let board = deck.write_board(&script.0.join("sparkle.board"), NothingToCompile, crate::BoardPictures::AsTheyAre).unwrap();
         assert!(EffectShaderFiles::read(&board).is_err(), "it isn't a shader effect");
     }
 
@@ -774,11 +809,9 @@ pub(crate) mod tests {
     fn a_board_has_a_canvass_code_and_neither_its_source_nor_host_files() {
         let scratch = Scratch::new("board");
         let deck = canvas_deck(&scratch, &[KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT]).unwrap();
-        let board = deck.write_board(&scratch.0.join("glow.board"), |compile| {
-            assert!(matches!(compile, Compile::Canvas(CanvasSource { scripted: true, .. })));
-            code(compile)
-        }, crate::BoardPictures::AsTheyAre);
-        let board = board.unwrap();
+        let error = format!("{:#}", deck.write_board(&scratch.0.join("glow.board"), NothingToCompile, crate::BoardPictures::AsTheyAre).err().unwrap());
+        assert!(error.contains("nothing to compile it"), "{error}");
+        let board = deck.write_board(&scratch.0.join("glow.board"), TestCompiler { scripted: true }, crate::BoardPictures::AsTheyAre).unwrap();
         let mut names: Vec<&str> = board.entry_names().collect();
         names.sort();
         assert_eq!(
@@ -797,7 +830,7 @@ pub(crate) mod tests {
     fn renaming_a_package_doesnt_change_its_format() {
         let scratch = Scratch::new("renamed");
         let deck = canvas_deck(&scratch, &[]).unwrap();
-        let board = deck.write_board(&scratch.0.join("glow.board"), code, crate::BoardPictures::AsTheyAre).unwrap();
+        let board = deck.write_board(&scratch.0.join("glow.board"), TestCompiler { scripted: false }, crate::BoardPictures::AsTheyAre).unwrap();
         let (as_board, as_deck) = (scratch.0.join("deck.board"), scratch.0.join("board.deck"));
         fs::copy(deck.path().unwrap(), &as_board).unwrap();
         fs::copy(board.path().unwrap(), &as_deck).unwrap();
@@ -812,7 +845,7 @@ pub(crate) mod tests {
         let scratch = Scratch::new("board-api");
         let deck = canvas_deck(&scratch, &[KEYBOARD_SCRIPT]).unwrap();
         let path = scratch.0.join("glow.board");
-        let board = deck.write_board(&path, code, crate::BoardPictures::AsTheyAre).unwrap();
+        let board = deck.write_board(&path, TestCompiler { scripted: true }, crate::BoardPictures::AsTheyAre).unwrap();
         assert_eq!(board.about().api, Some(API));
         let mut manifest: serde_json::Value = serde_json::from_slice(&board.bytes(MANIFEST).unwrap()).unwrap();
 

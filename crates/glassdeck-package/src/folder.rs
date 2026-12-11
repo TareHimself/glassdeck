@@ -9,8 +9,9 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::entry::{EntryKind, EntryName};
 use crate::resource::{Resource, ResourceKind, ResourceName, ResourceTree};
-use crate::sprite::{SpriteFile, SpriteSheet, png_size, sprite_part};
+use crate::sprite::{SpriteFile, SpriteSheet, SpriteSheetName, png_size};
 use crate::{
     ASSETS_FOLDER, ApiVersion, Deck, DeckFormat, EntryReader, Format, MANIFEST, Manifest, PackageId, PackageType, PackageWriter, SourceCanvas, Version, format,
 };
@@ -135,10 +136,11 @@ pub(crate) fn deck_files(folder: &Path, manifest: &Manifest<SourceCanvas>) -> Re
     let needed = format::needed::<DeckFormat>(&manifest.kind)?;
     let mut files = Vec::new();
     for (name, path) in package_files(folder)? {
-        let part = needed.contains(&name) || format::may_hold::<DeckFormat>(&manifest.kind, &name);
-        let blank_script = DeckFormat::SCRIPTS.contains(&name.as_str()) && read_script(folder, &name)?.is_none();
-        if part && !blank_script && name != MANIFEST {
-            files.push((name, path));
+        let name = EntryName::new(name);
+        let part = needed.iter().any(|n| n == name.as_str()) || format::may_hold::<DeckFormat>(&manifest.kind, &name);
+        let blank_script = matches!(name.kind(), EntryKind::Script(_)) && read_script(folder, name.as_str())?.is_none();
+        if part && !blank_script && *name.kind() != EntryKind::Manifest {
+            files.push((name.as_str().to_owned(), path));
         }
     }
     Ok(files)
@@ -178,14 +180,15 @@ fn check_resources(folder: &Path) -> Result<()> {
 pub fn sprite_note(folder: &Path, sprite: &Resource) -> Result<String> {
     let read = |resource: &Resource| fs::read(folder.join(resource.entry())).with_context(|| format!("reading {resource}"));
     let sheet = SpriteSheet::parse(&read(sprite)?)?;
-    let mut sizes = Vec::new();
-    for number in 1.. {
-        let part = Resource { kind: sprite.kind, name: sprite_part(&sprite.name, number)? };
-        if !folder.join(part.entry()).is_file() {
-            break;
-        }
-        sizes.push(png_size(&read(&part)?).with_context(|| format!("{part} isn't a PNG"))?);
-    }
+    let sizes = SpriteSheetName::of(sprite.name.clone())?
+        .parts(|part| {
+            let part = Resource { kind: sprite.kind, name: part };
+            if !folder.join(part.entry()).is_file() {
+                return Ok(None);
+            }
+            png_size(&read(&part)?).with_context(|| format!("{part} isn't a PNG")).map(Some)
+        })
+        .collect::<Result<Vec<_>>>()?;
     let layout = sheet.layout(&sizes)?;
     let (w, h) = layout.cell;
     let seconds = format!("{:.3}", layout.duration_ms() as f64 / 1000.0);
@@ -201,20 +204,23 @@ fn check_sprites(resources: &[(Resource, PathBuf)]) -> Result<()> {
             Some(SpriteFile::Sheet { .. }) => {
                 let sheet = SpriteSheet::parse(&fs::read(path).with_context(|| format!("reading {}", path.display()))?).with_context(|| resource.to_string())?;
                 ensure!(sheet.slot.is_none(), "{resource}: slot is only in a board's sprites");
-                let mut sizes = Vec::new();
-                for number in 1.. {
-                    let part = Resource { kind: resource.kind, name: sprite_part(&resource.name, number)? };
-                    let Some((_, part_path)) = resources.iter().find(|(r, _)| *r == part) else { break };
-                    let bytes = fs::read(part_path).with_context(|| format!("reading {}", part_path.display()))?;
-                    sizes.push(png_size(&bytes).with_context(|| format!("{part} isn't a PNG"))?);
-                }
-                ensure!(!sizes.is_empty(), "{resource} has no parts: its first is {}", Resource { kind: resource.kind, name: sprite_part(&resource.name, 1)? });
+                let sheet_name = SpriteSheetName::of(resource.name.clone())?;
+                let sizes = sheet_name
+                    .parts(|part| {
+                        let part = Resource { kind: resource.kind, name: part };
+                        let Some((_, part_path)) = resources.iter().find(|(r, _)| *r == part) else { return Ok(None) };
+                        let bytes = fs::read(part_path).with_context(|| format!("reading {}", part_path.display()))?;
+                        png_size(&bytes).with_context(|| format!("{part} isn't a PNG")).map(Some)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                ensure!(!sizes.is_empty(), "{resource} has no parts: its first is {}", Resource { kind: resource.kind, name: sheet_name.part(1) });
                 sheet.layout(&sizes).with_context(|| resource.to_string())?;
             }
             Some(SpriteFile::Part { stem, number }) => {
-                let sheet = Resource { kind: resource.kind, name: ResourceName::parse(&format!("{stem}.sprite.json"))? };
+                let sheet_name = SpriteSheetName::of(ResourceName::parse(&format!("{stem}.sprite.json"))?)?;
+                let sheet = Resource { kind: resource.kind, name: sheet_name.name().clone() };
                 ensure!(has(&sheet), "{resource} is a sprite's part, but there's no {sheet}");
-                let before = Resource { kind: resource.kind, name: sprite_part(&sheet.name, number.max(2) - 1)? };
+                let before = Resource { kind: resource.kind, name: sheet_name.part(number.max(2) - 1) };
                 ensure!(number == 1 || has(&before), "{resource} has no {before} before it");
             }
             None => {}
@@ -288,7 +294,7 @@ fn collect_files(folder: &Path, prefix: &str, kind: ResourceKind, found: &mut Ve
         if entry.file_type()?.is_dir() {
             collect_files(&entry.path(), &format!("{name}/"), kind, found)?;
         } else {
-            let name = ResourceName::parse(&name).with_context(|| format!("{ASSETS_FOLDER}/{}/{name}", kind.folder()))?;
+            let name = ResourceName::parse(&name).with_context(|| format!("{}{name}", kind.entry_prefix()))?;
             found.push((Resource { kind, name }, entry.path()));
         }
     }
@@ -421,7 +427,7 @@ mod tests {
         fs::write(folder.join(OPTIONS_SCRIPT), r#"option("seconds", field.toggle(true))"#).unwrap();
         let package = pack_folder(&folder, &scratch.0.join("widget.local.user.clock.deck")).unwrap();
         assert!(package.runs_on_host());
-        let copy = package.write_board(&scratch.0.join("clock.board"), |_| panic!("it's a widget"), crate::BoardPictures::AsTheyAre).unwrap();
+        let copy = package.write_board(&scratch.0.join("clock.board"), crate::NothingToCompile, crate::BoardPictures::AsTheyAre).unwrap();
 
         assert_eq!(copy.keyboard_script().unwrap().as_deref(), Some("return {}"));
         assert_eq!(copy.resource(&resource(ResourceKind::Keyboard, "face.svg")).unwrap(), b"<svg/>");
@@ -563,7 +569,7 @@ mod tests {
         let future = r#""api": "99.0.0","#;
         for (n, api) in ["", future].into_iter().enumerate() {
             let film = pack(&format!("film-{n}"), &of(api, VIDEO), &[("video.mp4", "video")]).expect("a video doesn't use the API");
-            film.write_board(&scratch.0.join("film.board"), |_| panic!("it's a video"), crate::BoardPictures::AsTheyAre).expect("nor does its board");
+            film.write_board(&scratch.0.join("film.board"), crate::NothingToCompile, crate::BoardPictures::AsTheyAre).expect("nor does its board");
         }
         let error = pack("film-host", &of("", VIDEO), &[("video.mp4", "video"), ("host.luau", "return 1")]).err().unwrap();
         assert!(error.contains("a.b.c can't be used here") && error.contains(&format!(r#""api": "{}""#, crate::API)), "{error}");
@@ -582,7 +588,7 @@ mod tests {
         let older = pack("older", widget, &[("keyboard.luau", "return 1")]).unwrap();
         let unpromised = older.unpromised().unwrap().unwrap();
         assert_eq!((unpromised.deck.clone(), unpromised.made_for.to_string()), (older.digest().unwrap(), "0.1.0".to_owned()));
-        let board = older.write_board(&scratch.0.join("older.board"), |_| panic!("it's a widget"), crate::BoardPictures::AsTheyAre).unwrap();
+        let board = older.write_board(&scratch.0.join("older.board"), crate::NothingToCompile, crate::BoardPictures::AsTheyAre).unwrap();
         assert_eq!((board.deck_digest(), board.unpromised()), (unpromised.deck.as_str(), Some(unpromised.clone())));
         let current = pack("current", &widget.replace("0.1.0", "0.3.0"), &[("keyboard.luau", "return 1")]).unwrap();
         assert_eq!(current.unpromised().unwrap(), None);
@@ -641,7 +647,7 @@ mod tests {
         let folder = clock_folder(&scratch, "return {}", &[("keyboard/face.svg", "<svg/>"), ("host/zones.json", "{}")]);
         let pack = |name: &str| pack_folder(&folder, &scratch.0.join(name)).unwrap();
         let first = pack("first.deck");
-        let board: Board = first.write_board(&scratch.0.join("clock.board"), |_| panic!("it's a widget"), crate::BoardPictures::AsTheyAre).unwrap();
+        let board: Board = first.write_board(&scratch.0.join("clock.board"), crate::NothingToCompile, crate::BoardPictures::AsTheyAre).unwrap();
         assert!(board.was_made_from(&first).unwrap() && board.was_made_from(&pack("same.deck")).unwrap());
         // The keyboard doesn't get this file, but it's still another deck.
         fs::write(folder.join("assets/host/zones.json"), "[]").unwrap();

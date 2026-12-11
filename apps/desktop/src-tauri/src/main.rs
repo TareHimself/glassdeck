@@ -34,7 +34,7 @@ use videos::{ConversionState, Conversions, VideoBackground, VideoCut, VideoFacts
 use glassdeck_api::{PushedPackage, Status, Streams, Theme, ThemeApplied, ThemePush};
 use glassdeck_paths::DataFolder;
 use glassdeck_slang::compile::{AstcPictures, Compilers, build_board};
-use glassdeck_slang::types::{HalfTypes, message_problems};
+use glassdeck_slang::types::HalfTypes;
 use glassdeck_package::{Board, Deck, PackageType};
 use glassdeckd::{Glassdeckd, GlassdeckdError, GlassdeckdUpdate};
 use library::{Dims, LibraryError, NewWidget, SourceFile, SourceEdit, WidgetSource, WidgetSummary};
@@ -955,8 +955,10 @@ async fn refresh_half_types(
 ) -> Result<Vec<MessageProblem>, LibraryError> {
     let (id, folder) = in_library(move |root| library::package_folder(root, &id)).await?;
     let [bridge, options, host] = [&bridge, &options, &host].map(|s| Some(s.as_str()).filter(|s| !glassdeck_package::is_blank_script(s)));
-    known.set_halves(id, &folder, HalfTypes::of(bridge, options, host)).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })?;
-    Ok(message_problems(bridge).into_iter().map(|p| MessageProblem { line: p.line, column: p.column, message: p.message }).collect())
+    let halves = HalfTypes::of(bridge, options, host);
+    let problems = halves.bridge_problems().iter().map(|p| MessageProblem { line: p.line, column: p.column, message: p.message.clone() }).collect();
+    known.set_halves(id, &folder, halves).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })?;
+    Ok(problems)
 }
 
 /// A Luau script formatted the repo's way, for the editors to save.

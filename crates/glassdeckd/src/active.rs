@@ -224,7 +224,7 @@ pub(crate) mod tests {
         fs::write(source.join("manifest.json"), deck).unwrap();
         fs::write(source.join("keyboard.luau"), script).unwrap();
         let (deck, board) = (folder.join(format!("{name}.deck")), folder.join(format!("{name}.board")));
-        glassdeck_package::pack_folder(&source, &deck).unwrap().write_board(&board, |_| unreachable!("it's a widget"), glassdeck_package::BoardPictures::AsTheyAre).unwrap();
+        glassdeck_package::pack_folder(&source, &deck).unwrap().write_board(&board, glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre).unwrap();
         let path = |path: PathBuf| path.to_string_lossy().into_owned();
         PushedPackage { deck: path(deck), board: path(board) }
     }

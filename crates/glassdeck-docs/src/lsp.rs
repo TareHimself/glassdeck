@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::Result;
 use serde::Serialize;
 
-use crate::{Item, Name, Script, parse};
+use glassdeck_luau_check::definitions::ScriptApi;
+
+use crate::{Item, Name, parse};
 
 #[derive(Serialize)]
 struct Entry {
@@ -12,7 +14,7 @@ struct Entry {
 
 /// luau-lsp's `--docs` file. `definitions` is the name in `--definitions:@glassdeck=...`, which its keys start with.
 pub fn luau_lsp_docs<'a>(definitions: &str, files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<String> {
-    let documented: BTreeSet<&str> = Script::ALL.iter().flat_map(|script| script.files().iter().copied()).collect();
+    let documented: BTreeSet<&str> = ScriptApi::ALL.into_iter().flat_map(ScriptApi::documented).collect();
     let parsed = files.into_iter().filter(|(name, _)| documented.contains(name)).map(|(name, text)| parse(name, text)).collect::<Result<Vec<_>>>()?;
     let items: Vec<&Item> = parsed.iter().flat_map(|file| &file.items).collect();
     let types: BTreeSet<&str> = items

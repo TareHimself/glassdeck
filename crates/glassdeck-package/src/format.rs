@@ -11,10 +11,11 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ASSETS_FOLDER, ApiVersion, BRIDGE_SCRIPT, Canvas, Content, DeckManifest, EFFECT_SOURCE, EffectDetails, EffectProgram, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, Manifest, OPTIONS_SCRIPT, PANEL,
-    PackageId, PackageType, ResourceKind, ResourceName, SHADER, SpecMismatch, Version, check_api, check_name, murrine, pass_shader,
+    ApiVersion, Canvas, Content, DeckManifest, EFFECT_SOURCE, EffectDetails, EffectProgram, KEYBOARD_SCRIPT, Kind, MANIFEST, Manifest, PANEL, PackageId, PackageType, ResourceKind, SHADER,
+    ScriptFile, SpecMismatch, Version, check_api, check_name, murrine, pass_shader,
 };
 use crate::effect::EFFECT_INFO;
+use crate::entry::{EntryKind, EntryName};
 use crate::manifest::{check_format, read_details
 };
 
@@ -41,7 +42,7 @@ pub trait Format: sealed::Sealed + 'static {
     const EXTENSION: &'static str;
     /// What a package of any kind can hold, besides its scripts
     const EXTRAS: &'static [&'static str];
-    const SCRIPTS: &'static [&'static str];
+    const SCRIPTS: &'static [ScriptFile];
     const RESOURCES: &'static [ResourceKind];
     fn parse(manifest: &[u8]) -> Result<(Manifest<Self::Canvas>, Self::About)>;
     /// The API the package is made for
@@ -76,7 +77,7 @@ impl Format for DeckFormat {
     const CANVAS_DETAILS: u32 = 1;
     const EXTENSION: &'static str = "deck";
     const EXTRAS: &'static [&'static str] = &[LICENSE];
-    const SCRIPTS: &'static [&'static str] = &[KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT];
+    const SCRIPTS: &'static [ScriptFile] = &[ScriptFile::Keyboard, ScriptFile::Options, ScriptFile::Host, ScriptFile::Bridge];
     const RESOURCES: &'static [ResourceKind] = &ResourceKind::ALL;
 
     fn parse(manifest: &[u8]) -> Result<(Manifest<SourceCanvas>, DeckManifest)> {
@@ -136,7 +137,7 @@ impl Format for BoardFormat {
     const CANVAS_DETAILS: u32 = 1;
     const EXTENSION: &'static str = "board";
     const EXTRAS: &'static [&'static str] = &[];
-    const SCRIPTS: &'static [&'static str] = &[KEYBOARD_SCRIPT, BRIDGE_SCRIPT];
+    const SCRIPTS: &'static [ScriptFile] = &[ScriptFile::Keyboard, ScriptFile::Bridge];
     const RESOURCES: &'static [ResourceKind] = &[ResourceKind::Keyboard];
 
     fn parse(manifest: &[u8]) -> Result<(Manifest<Canvas>, MadeFrom)> {
@@ -184,39 +185,42 @@ pub(crate) fn needed<F: Format>(kind: &Kind<F::Canvas>) -> Result<Vec<String>> {
 }
 
 /// Whether a package of this kind can hold `name`, besides what it needs.
-pub(crate) fn may_hold<F: Format>(kind: &Kind<F::Canvas>, name: &str) -> bool {
-    let resource = |kind: &&ResourceKind| {
-        let file = name.strip_prefix(&format!("{ASSETS_FOLDER}/{}/", kind.folder()));
-        file.is_some_and(|file| ResourceName::parse(file).is_ok())
-    };
-    F::SCRIPTS.contains(&name)
-        || F::EXTRAS.contains(&name)
-        || match kind {
-            Kind::Background(Content::Canvas(canvas)) => F::canvas_may_hold(canvas, name),
-            Kind::Background(Content::Video { .. } | Content::Image { .. }) => false,
-            Kind::Widget(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => F::RESOURCES.iter().any(|kind| resource(&kind)),
-            Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. }) => F::shader_effect_may_hold(name),
+pub(crate) fn may_hold<F: Format>(kind: &Kind<F::Canvas>, name: &EntryName) -> bool {
+    match name.kind() {
+        EntryKind::Manifest => false,
+        EntryKind::Script(script) => F::SCRIPTS.contains(script),
+        EntryKind::Resource(resource) => holds_resources(kind) && F::RESOURCES.contains(&resource.kind),
+        EntryKind::ShaderSource | EntryKind::Other => {
+            F::EXTRAS.contains(&name.as_str())
+                || match kind {
+                    Kind::Background(Content::Canvas(canvas)) => F::canvas_may_hold(canvas, name.as_str()),
+                    Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. }) => F::shader_effect_may_hold(name.as_str()),
+                    Kind::Background(Content::Video { .. } | Content::Image { .. }) | Kind::Widget(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => false,
+                }
         }
+    }
 }
 
-/// What's written for an API version. A board's canvas is already compiled, so only its script is.
-pub(crate) const USES_API: [&str; 6] = [KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT, CANVAS_SOURCE, EFFECT_SOURCE];
+fn holds_resources<C>(kind: &Kind<C>) -> bool {
+    matches!(kind, Kind::Widget(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }))
+}
 
 /// Checks that a package holds everything it needs, and nothing else it can't, and that it isn't made
 /// for a newer API. One made for an older API can be tried.
-pub(crate) fn check_entries<'a, F: Format>(manifest: &Manifest<F::Canvas>, about: &F::About, names: impl Iterator<Item = &'a str>) -> Result<()> {
-    let names: std::collections::HashSet<&str> = names.collect();
+pub(crate) fn check_entries<'a, F: Format>(manifest: &Manifest<F::Canvas>, about: &F::About, names: impl IntoIterator<Item = &'a EntryName>) -> Result<()> {
+    let names: Vec<&EntryName> = names.into_iter().collect();
+    let held: std::collections::HashSet<&str> = names.iter().map(|name| name.as_str()).collect();
     let needed = needed::<F>(&manifest.kind)?;
     for name in &needed {
         check_name(name)?;
         ensure!(name != MANIFEST, "{} can't use its {name} as another file", manifest.id);
-        ensure!(names.contains(name.as_str()), "{} needs {name:?}, which it does not hold", manifest.id);
+        ensure!(held.contains(name.as_str()), "{} needs {name:?}, which it does not hold", manifest.id);
     }
-    for &name in &names {
-        let known = name == MANIFEST || needed.iter().any(|n| n == name);
-        ensure!(known || may_hold::<F>(&manifest.kind, name), "a .{} like {} can't hold {name:?}", F::EXTENSION, manifest.id);
+    for name in &names {
+        let known = *name.kind() == EntryKind::Manifest || needed.iter().any(|n| n == name.as_str());
+        ensure!(known || may_hold::<F>(&manifest.kind, name), "a .{} like {} can't hold {:?}", F::EXTENSION, manifest.id, name.as_str());
     }
-    if USES_API.iter().any(|name| names.contains(name)) {
+    if names.iter().any(|name| name.uses_api()) {
         check_api(F::api(about)).with_context(|| format!("{} can't be used here", manifest.id))?;
     }
     Ok(())
