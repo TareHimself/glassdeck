@@ -5,16 +5,14 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use drm::buffer::{DrmFourcc, DrmModifier};
-use murrine::abi::EventCode;
 use murrine::framebuffer::{Image, ImageFormat};
-use murrine::{Fence, Imported, Kbase};
+use murrine::{Fence, Imported, Kbase, LinkedWork, Running};
 use glassdeck_proto::compositor::BufferLayout;
 
 use super::murrine::{MurrinePainter, Target};
 use super::plan::Scene;
 use super::rect::Rect;
 
-const FIRST_ATOM: u8 = 1;
 /// Longer than any redraw takes, even behind a canvas's
 const JOB_WAIT: Duration = Duration::from_secs(1);
 
@@ -29,8 +27,8 @@ pub struct MurrineDisplay {
     gpu: &'static Kbase,
     painter: MurrinePainter<'static>,
     buffers: Vec<Buffer>,
-    /// The last atom of the last redraw, whose events haven't been taken
-    running: Option<u8>,
+    /// The last redraw's jobs, until their events are taken
+    running: Option<Running<'static>>,
 }
 
 impl MurrineDisplay {
@@ -53,11 +51,11 @@ impl MurrineDisplay {
         self.painter.forget(unused);
         // SAFETY: `check_jobs` took every event of the last redraw's jobs. Nothing here is ever freed, and
         // only the next redraw touches it, after every event of these has been taken.
-        let work = unsafe { self.painter.record(scenes, parts, turned, &target, FIRST_ATOM) }?;
-        let fence_atom = u8::try_from(work.len()).ok().and_then(|jobs| FIRST_ATOM.checked_add(jobs)).context("there are too many jobs")?;
+        let mut work = LinkedWork::default();
+        work.extend(unsafe { self.painter.record(scenes, parts, turned, &target) }?)?;
         // SAFETY: as above, and after an error too.
-        let fence = unsafe { self.gpu.submit_linked(&work, fence_atom) }?;
-        self.running = Some(fence_atom);
+        let (fence, running) = unsafe { self.gpu.submit_linked(&work) }?;
+        self.running = Some(running);
         Ok((self, fence))
     }
 
@@ -74,12 +72,7 @@ impl MurrineDisplay {
     }
 
     fn check_jobs(&mut self) -> Result<()> {
-        let Some(last) = self.running.take() else { return Ok(()) };
-        let events = (FIRST_ATOM..=last).map(|_| self.gpu.next_event(JOB_WAIT)).collect::<Result<Vec<_>>>()?;
-        for event in events {
-            ensure!(event.code == EventCode::DONE, "GPU atom {} ended as {:?}", event.atom_number, event.code);
-        }
-        Ok(())
+        self.running.take().map_or(Ok(()), |running| running.finish(JOB_WAIT))
     }
 }
 

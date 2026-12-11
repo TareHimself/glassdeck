@@ -6,6 +6,7 @@ pub mod draw;
 pub mod framebuffer;
 pub mod half;
 pub mod job;
+mod linked;
 pub mod pipeline;
 pub mod program;
 pub mod props;
@@ -33,5 +34,6 @@ pub use fence::{Fence, FenceState};
 #[cfg(target_os = "linux")]
 pub use frame::Frame;
 #[cfg(target_os = "linux")]
-pub use kbase::{Code, Imported, Kbase, Memory, Work};
+pub use kbase::{Code, Imported, Kbase, Memory, Running};
+pub use linked::{Ended, LinkedWork, Work};
 pub use ptr::GpuPtr;

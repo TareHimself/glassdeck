@@ -1,5 +1,7 @@
 //! Draws a scene off-screen, and checks every pixel of it.
 
+use std::num::NonZeroU8;
+
 use anyhow::{Context, Result, ensure};
 use murrine::abi::CoreReq;
 use murrine::framebuffer::{Area, Image};
@@ -7,7 +9,7 @@ use murrine::pass::{Draw, Pass, Recorded, Recorder};
 use murrine::pipeline::Blending;
 use murrine::program::Program;
 use murrine::texture::Tables;
-use murrine::{Frame, Kbase, Memory};
+use murrine::{Frame, Kbase, LinkedWork, Memory};
 
 use crate::checks::{self, HEIGHT, ROWS, STRIDE, UNTOUCHED, WIDTH};
 
@@ -74,21 +76,22 @@ impl<'a> Painter<'a> {
         checks::check_done(&event, atom + 1).context("fragments")
     }
 
-    /// Draws as `draw` does, but submits both jobs and a fence together, as `atom` and the next two,
-    /// and checks every pixel once the fence signals, before taking kbase's events.
+    /// Draws as `draw` does, but submits both jobs and a fence together, as atoms from `atom` on, and
+    /// checks every pixel once the fence signals, before taking kbase's events.
     pub fn draw_linked(
         &mut self,
         scene: &Scene,
         atom: u8,
         expected: impl Fn([f32; 2]) -> Expected,
     ) -> Result<()> {
-        let work = self.record(scene)?.work(atom);
-        // SAFETY: as in `draw`, until all three events below. Any error before then exits.
-        let fence = checks::or_exit(unsafe { self.gpu.submit_linked(&work, atom + 2) });
+        let mut work = LinkedWork::from_atom(NonZeroU8::new(atom).context("atom 0 can't be waited for")?);
+        work.extend(self.record(scene)?.work())?;
+        // SAFETY: as in `draw`, until every event below. Any error before then exits.
+        let (fence, running) = checks::or_exit(unsafe { self.gpu.submit_linked(&work) });
         checks::or_exit(fence.wait(checks::EVENT_WAIT));
         let checked = self.check(expected);
 
-        checks::take_events(self.gpu, atom, atom + 2)?;
+        checks::finish(running)?;
         checked
     }
 

@@ -147,14 +147,14 @@ impl<'a> MurrinePainter<'a> {
         self.planner.forget(bitmaps);
     }
 
-    /// Records redrawing `parts` of the picture in `target`, as `Planner::plan` plans it, as jobs. They're atoms from
-    /// `first_atom` on, and each needs the one before. There are none for no parts. After an error,
-    /// make a new painter: this one may not have what its planner thinks it has.
+    /// Records redrawing `parts` of the picture in `target`, as `Planner::plan` plans it, as jobs in the
+    /// order they run. There are none for no parts. After an error, make a new painter: this one may
+    /// not have what its planner thinks it has.
     ///
     /// # Safety
     /// This writes memory that the jobs from its last call use, so they must all have finished. Until
     /// the new ones have too, this painter and the target image's memory must be kept and left alone.
-    pub unsafe fn record(&mut self, scenes: &[Scene], parts: &[Rect], turned: bool, target: &Target, first_atom: u8) -> Result<Vec<Work>> {
+    pub unsafe fn record(&mut self, scenes: &[Scene], parts: &[Rect], turned: bool, target: &Target) -> Result<Vec<Work>> {
         let area = (target.at.w, target.at.h);
         let plan = self.planner.plan(scenes, parts, area, turned);
         self.make_room(&plan)?;
@@ -183,9 +183,7 @@ impl<'a> MurrinePainter<'a> {
             let draws: Vec<Draw> = pass.draws.iter().zip(roots.iter().map(|root| &root[..])).map(draw).collect::<Result<_>>()?;
             let area = in_image(pass.area)?;
             let recorded = self.recorder.record(&mut self.frame, &Pass { image, area, background: TRANSPARENT, draws: &draws })?;
-            let atom = u8::try_from(work.len()).ok().and_then(|used| first_atom.checked_add(used));
-            let atom = atom.filter(|&atom| atom < u8::MAX).context("the scene has too many passes for the atoms left")?;
-            work.extend(recorded.work(atom));
+            work.extend(recorded.work());
         }
         Ok(work)
     }

@@ -5,7 +5,8 @@ use crate::draw::{self, DrawJob, Link, POSITION_STRIDE, PilotJob, PilotRun, Tria
 use crate::frame::Frame;
 use crate::framebuffer::{self, Area, Image, ImageFormat};
 use crate::job::{self, Job};
-use crate::kbase::{Code, Kbase, Memory, Work};
+use crate::kbase::{Code, Kbase, Memory};
+use crate::linked::Work;
 use crate::pipeline::{self, Blending};
 use crate::program::{Pilot, Program, Root};
 use crate::ptr::GpuPtr;
@@ -52,18 +53,12 @@ pub struct Recorded {
 }
 
 impl Recorded {
-    /// Its jobs in order, as atoms from `first_atom` on.
-    pub fn work(&self, first_atom: u8) -> Vec<Work> {
-        let pilot = self.pilot.map(|job| (job.address(), CoreReq::Compute));
-        let geometry = self.geometry.map(|job| (job.address(), CoreReq::Geometry));
-        let fragments = (self.fragments.address(), CoreReq::Fragment);
-        pilot
-            .into_iter()
-            .chain(geometry)
-            .chain([fragments])
-            .zip(first_atom..)
-            .map(|((chain, needs), atom_number)| Work { chain, atom_number, needs })
-            .collect()
+    /// Its jobs, in the order they run.
+    pub fn work(&self) -> Vec<Work> {
+        let pilot = self.pilot.map(|job| Work { chain: job.address(), needs: CoreReq::Compute });
+        let geometry = self.geometry.map(|job| Work { chain: job.address(), needs: CoreReq::Geometry });
+        let fragments = Work { chain: self.fragments.address(), needs: CoreReq::Fragment };
+        pilot.into_iter().chain(geometry).chain([fragments]).collect()
     }
 }
 
