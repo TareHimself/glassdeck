@@ -51,10 +51,10 @@ export function ApplyToKeyboard({ place, id, unsaved, save, apply, converting }:
           </Button>
         </>
       );
-    case "on keyboard":
+    case "up to date":
       return (
-        <Button variant="quiet" className={styles.onKeyboard} disabled>
-          On the keyboard
+        <Button variant="quiet" className={styles.upToDate} disabled>
+          Keyboard up to date
         </Button>
       );
     case "applying":

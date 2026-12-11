@@ -18,7 +18,7 @@ test("Change opens the backgrounds in select mode, and a pick goes into the draf
   await backgroundCard(page).getByRole("link", { name: "Change" }).click();
   await expect(page.getByRole("heading", { name: "Choose a background" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Gradient/ })).toContainText("Current");
+  await expect(page.getByRole("button", { name: /Gradient/ })).toContainText("Active");
   await page.getByLabel("Search backgrounds").fill("aur");
   await expect(page.getByRole("button", { name: /Rain on glass/ })).toHaveCount(0);
   await page.getByRole("button", { name: /Aurora/ }).click();
@@ -37,7 +37,7 @@ test("going back from select mode changes nothing", async ({ page }) => {
 test("Add widget places it in a free spot and selects it", async ({ page }) => {
   await widgetsCard(page).getByRole("link", { name: "Add widget" }).click();
   await expect(page.getByRole("heading", { name: "Add a widget" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Clock.*On the keyboard/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Clock.*Active/ })).toBeVisible();
   await page.getByRole("button", { name: /Now playing/ }).click();
   const row = widgetsCard(page).getByRole("button", { name: /Now playing/ });
   await expect(row).toHaveAttribute("aria-pressed", "true");
@@ -88,7 +88,7 @@ test("an outdated keyboard is named, and Apply says to update it", async ({ page
   await expect(page.getByText(/Update the keyboard/)).toBeVisible();
 });
 
-test("a layout that can't be shown is kept, says why, and can be applied again", async ({ page }) => {
+test("a theme that can't be shown is kept, says why, and can be applied again", async ({ page }) => {
   const reason = "widget.local.user.clock: it's made for an older API";
   const alert = page.getByRole("alert");
   await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeDisabled();

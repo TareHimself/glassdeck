@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result};
+use glassdeck_paths::write_atomically;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -95,11 +96,8 @@ fn read(file: &Path) -> Result<AppSettings> {
 }
 
 fn write(file: &Path, settings: &AppSettings) -> Result<()> {
-    let folder = file.parent().context("the settings have no folder")?;
-    fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-    let staging = file.with_extension("json.tmp");
-    fs::write(&staging, serde_json::to_vec_pretty(settings)?).with_context(|| format!("writing {}", staging.display()))?;
-    fs::rename(&staging, file).with_context(|| format!("moving {} into place", file.display()))
+    write_atomically(file, &serde_json::to_vec_pretty(settings)?)?;
+    Ok(())
 }
 
 #[cfg(test)]

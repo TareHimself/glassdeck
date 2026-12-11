@@ -139,7 +139,7 @@ function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyState, "
           </Button>
         </>
       );
-    case "on keyboard":
+    case "up to date":
       return (
         <Button variant="quiet" className={styles.upToDate} disabled>
           Keyboard up to date
@@ -487,9 +487,10 @@ export function Overview() {
   }, []);
 
   const streamStatus = connection.state === "connected" ? connection.status.stream : null;
+  const streamPlaying = streamStatus && "playing" in streamStatus ? streamStatus.playing : null;
   useEffect(() => {
     void refreshStreams();
-  }, [streamStatus?.playing, streamStatus?.streaming]);
+  }, [streamStatus === null, streamPlaying, streamStatus?.state === "streaming"]);
 
   /** The chosen stream is attached right now, so it overrides the background, on the keyboard and here. */
   const attached = !!draft?.stream && streams.some((s) => s.name === draft.stream);
@@ -557,7 +558,7 @@ export function Overview() {
       {problem ? (
         <Problem>{problem}</Problem>
       ) : (
-        cantShow !== null && <Problem>{`The keyboard isn't using this layout, because its saved packages can't be used. Apply it again to replace them. ${cantShow}`}</Problem>
+        cantShow !== null && <Problem>{`The keyboard isn't using this theme, because its saved packages can't be used. Apply it again to replace them. ${cantShow}`}</Problem>
       )}
       {active.state === "failed" && <Problem>{describeError(active.error)}</Problem>}
       {library.problems.map((text) => (

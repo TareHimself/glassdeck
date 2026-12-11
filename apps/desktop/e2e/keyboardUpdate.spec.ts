@@ -100,7 +100,7 @@ test("a keyboard on Flux software has no installed build", async ({ page }) => {
 
 for (const [name, change, warnings] of [
   ["a version change", { versions_change: true }, [OLDER_APP]],
-  ["a board format change", { versions_change: true, apply_again: true }, ["Apply your layout again after the update.", OLDER_APP]],
+  ["a board format change", { versions_change: true, apply_again: true }, ["Apply your theme again after the update.", OLDER_APP]],
   ["no way back", { versions_change: true, can_go_back: false }, ["You can't go back after this update, because the current version isn't saved on this PC."]],
 ] as const) {
   test(`an update with ${name} has to be accepted`, async ({ page }) => {

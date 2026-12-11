@@ -74,7 +74,7 @@ export function useNeedsApplying(ids: string[]): boolean {
   return used.some((id) => needsApplying(copies[id], status.applied.find((a) => a.package === id), connected));
 }
 
-export type ApplyState = "converting" | "set up" | "on keyboard" | "applying" | "ready";
+export type ApplyState = "converting" | "set up" | "up to date" | "applying" | "ready";
 
 type ApplyAt = { converting: boolean; needsSetup: boolean; onKeyboard: boolean; unsaved: boolean; changed: boolean; applying: boolean };
 
@@ -84,7 +84,7 @@ export function applyState(at: ApplyAt): ApplyState;
 export function applyState(at: ApplyAt): ApplyState {
   if (at.converting) return "converting";
   if (at.needsSetup) return "set up";
-  if (at.onKeyboard && !at.unsaved && !at.changed) return "on keyboard";
+  if (at.onKeyboard && !at.unsaved && !at.changed) return "up to date";
   return at.applying ? "applying" : "ready";
 }
 

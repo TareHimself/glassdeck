@@ -28,7 +28,7 @@ pub enum GlassdeckdError {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum GlassdeckdUpdate {
     Connected,
-    Message { event: Event },
+    Message { event: Box<Event> },
     Lost { error: GlassdeckdError },
 }
 
@@ -147,7 +147,7 @@ impl Glassdeckd {
             let (frames, rest) = split_frames(&pending);
             pending = rest;
             for data in frames {
-                match serde_json::from_str::<Event>(&data) {
+                match serde_json::from_str::<Box<Event>>(&data) {
                     Ok(event) => emit(app, GlassdeckdUpdate::Message { event }),
                     Err(e) => return GlassdeckdError::BadAnswer { reason: format!("an event that doesn't parse: {e}") },
                 }

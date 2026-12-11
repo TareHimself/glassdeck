@@ -163,8 +163,8 @@ pub enum KeyboardLink {
     Incompatible { keyboard: Option<String>, host: String, behind: Behind },
 }
 
-/// One whole setup: the background, the stream to show when it's available, and the widgets. Each
-/// entry names a package by id and carries its own chosen options.
+/// Everything the keyboard shows: the background, the stream to show when it's available, the widgets
+/// and the key effect. Each entry names a package by id and carries its own chosen options.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(deny_unknown_fields)]
 pub struct Theme {
@@ -293,47 +293,43 @@ pub enum StreamMode {
     Live,
 }
 
-/// The source runner, which plays at most one stream at a time.
+/// The source runner, which plays at most one stream at a time. `playing` names the stream it's
+/// playing, or will play once it can.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
-pub struct StreamStatus {
-    pub state: StreamState,
-    /// The stream it's playing, or will play once it can
-    pub playing: Option<String>,
-    #[specta(type = Option<f64>)]
-    pub worker: Option<u64>,
-    /// The current worker's stream has started
-    pub streaming: bool,
-    pub last_ended: Option<Ended>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum StreamState {
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum StreamStatus {
     #[default]
     Idle,
-    Running,
+    /// Its worker runs, but hasn't started the stream yet
+    Starting {
+        playing: String,
+        #[specta(type = f64)]
+        worker: u64,
+    },
+    Streaming {
+        playing: String,
+        #[specta(type = f64)]
+        worker: u64,
+    },
     /// The Link dropped mid-stream; it starts again once the keyboard is back
-    WaitingForKeyboard,
-    PausedForUpload,
+    WaitingForKeyboard { playing: String },
+    PausedForUpload { playing: String },
+    /// What it played ended by itself
+    Ended {
+        #[specta(type = f64)]
+        worker: u64,
+        /// How it ended, such as `finished` or `failed: ...`
+        said: String,
+    },
 }
 
-impl StreamState {
-    pub fn describe(self) -> &'static str {
+impl StreamStatus {
+    pub fn worker(&self) -> Option<u64> {
         match self {
-            Self::Idle => "idle",
-            Self::Running => "running",
-            Self::WaitingForKeyboard => "waiting for the keyboard",
-            Self::PausedForUpload => "paused for an upload",
+            Self::Starting { worker, .. } | Self::Streaming { worker, .. } => Some(*worker),
+            Self::Idle | Self::WaitingForKeyboard { .. } | Self::PausedForUpload { .. } | Self::Ended { .. } => None,
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-pub struct Ended {
-    #[specta(type = f64)]
-    pub worker: u64,
-    /// How it ended, such as `finished` or `failed: ...`
-    pub said: String,
 }
 
 /// Whose options a view or change is about.
@@ -431,7 +427,8 @@ mod tests {
         assert_eq!(serde_json::to_value(&item).unwrap(), serde_json::json!({ "item": "heading", "text": "Look" }));
         let kind = OptionKind::Toggle { default: true };
         assert_eq!(serde_json::to_value(&kind).unwrap(), serde_json::json!({ "type": "toggle", "default": true }));
-        assert_eq!(serde_json::to_value(StreamState::WaitingForKeyboard).unwrap(), "waiting_for_keyboard");
+        let stream = StreamStatus::WaitingForKeyboard { playing: "monitor-1".into() };
+        assert_eq!(serde_json::to_value(&stream).unwrap(), serde_json::json!({ "state": "waiting_for_keyboard", "playing": "monitor-1" }));
     }
 
     #[test]

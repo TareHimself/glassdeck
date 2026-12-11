@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn a_sprite_is_cut_again_into_slots_with_its_edges_copied() {
         let colour = |frame: u32, x: u32, y: u32| [frame as u8 * 40, x as u8, y as u8, 255];
-        let deck = png(4, 2, |x, y| colour(x / 2 + 2 * (y / 1), x % 2, y % 1));
+        let deck = png(4, 2, |x, y| colour(x / 2 + 2 * y, x % 2, 0));
         let sheet = SpriteSheet::parse(br#"{ "cell": { "w": 2, "h": 1 }, "cells": 3, "delay": 50, "delays": { "2": 70 } }"#).unwrap();
         let layout = sheet.layout(&[(4, 2)]).unwrap();
         let (json, parts) = recut_sprite(&sheet, &layout, &[Picture::decode_png(&deck).unwrap()]).unwrap();
@@ -158,7 +158,7 @@ mod tests {
         for frame in 0..3 {
             for y in 0..4 {
                 for x in 0..4 {
-                    let inside = (x.max(1).min(2) - 1, 0);
+                    let inside = (x.clamp(1, 2) - 1, 0);
                     assert_eq!(part.pixel(frame * 4 + x, y), colour(frame, inside.0, inside.1), "frame {frame} at ({x}, {y})");
                 }
             }

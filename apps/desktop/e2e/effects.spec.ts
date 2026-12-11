@@ -94,7 +94,7 @@ test("the Overview's key effect is changed in the library's select mode, and key
 
   await card.getByRole("link", { name: "Change" }).click();
   await expect(page.getByRole("heading", { name: "Choose a key effect" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Sparkle/ }).getByText("On the keyboard")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Sparkle/ }).getByText("Active")).toBeVisible();
   await page.getByRole("button", { name: /^None/ }).click();
   await expect(card.getByText("None")).toBeVisible();
   await expect(card.getByRole("button", { name: "Edit" })).toBeDisabled();

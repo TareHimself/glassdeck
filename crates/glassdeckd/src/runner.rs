@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use glassdeck_api::{Ended, KeyboardLink, StreamState, StreamStatus};
+use glassdeck_api::{KeyboardLink, StreamStatus};
 use glassdeck_capture::sources::SourceRequest;
 use tokio::sync::mpsc;
 use glassdeck_proto::Message;
@@ -21,15 +21,36 @@ use crate::streams::{Playing, StreamName};
 use crate::link::{LinkFeed, Uplink};
 use crate::worker::WorkerProcess;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum RunnerState {
+    #[default]
     Idle,
-    Running { playing: Playing, worker: u64 },
+    Starting { playing: Playing, worker: u64 },
+    Streaming { playing: Playing, worker: u64 },
     /// The Link dropped mid-stream; this starts again once the keyboard is back.
-    WaitingForLink { playing: Playing },
+    WaitingForKeyboard { playing: Playing },
     /// A large file is going to the keyboard, which shows its own background meanwhile; this starts
     /// again when the upload is answered.
     PausedForUpload { playing: Playing },
+    /// What it played finished or failed by itself
+    Ended { worker: u64, outcome: Outcome },
+}
+
+impl RunnerState {
+    fn plays_nothing(&self) -> bool {
+        matches!(self, Self::Idle | Self::Ended { .. })
+    }
+
+    fn status(&self) -> StreamStatus {
+        match self {
+            Self::Idle => StreamStatus::Idle,
+            Self::Starting { playing, worker } => StreamStatus::Starting { playing: playing.to_string(), worker: *worker },
+            Self::Streaming { playing, worker } => StreamStatus::Streaming { playing: playing.to_string(), worker: *worker },
+            Self::WaitingForKeyboard { playing } => StreamStatus::WaitingForKeyboard { playing: playing.to_string() },
+            Self::PausedForUpload { playing } => StreamStatus::PausedForUpload { playing: playing.to_string() },
+            Self::Ended { worker, outcome } => StreamStatus::Ended { worker: *worker, said: outcome.said() },
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,10 +60,22 @@ pub enum Outcome {
     LinkLost,
 }
 
+impl Outcome {
+    fn said(&self) -> String {
+        match self {
+            Self::Finished => "finished".to_owned(),
+            Self::Failed(why) => format!("failed: {why}"),
+            Self::LinkLost => "cut off: the keyboard disconnected; it starts again when it's back".to_owned(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunnerEvent {
     Start(Playing),
     Stop,
+    /// A worker's stream is on the Link
+    StreamStarted { worker: u64 },
     WorkerEnded { worker: u64, outcome: Outcome },
     LinkUp,
     PauseForUpload,
@@ -53,42 +86,47 @@ pub enum RunnerEvent {
 pub enum RunnerEffect {
     Spawn { worker: u64, playing: Playing },
     StopWorker(u64),
-    Ended { worker: u64, outcome: Outcome },
+    /// Says how a worker ended
+    Report { worker: u64, outcome: Outcome },
 }
 
 /// Every move between runner states goes through here; the test walks the table. `next_worker`
 /// numbers a worker this move would start.
 pub fn step(state: RunnerState, event: RunnerEvent, next_worker: u64) -> (RunnerState, Vec<RunnerEffect>) {
-    use RunnerEffect::{Ended, Spawn, StopWorker};
-    use RunnerState::{Idle, PausedForUpload, Running, WaitingForLink};
-    let spawn = |playing: Playing| (Running { playing: playing.clone(), worker: next_worker }, Spawn { worker: next_worker, playing });
+    use RunnerEffect::{Report, Spawn, StopWorker};
+    use RunnerState::{Ended, Idle, PausedForUpload, Starting, Streaming, WaitingForKeyboard};
+    let spawn = |playing: Playing| (Starting { playing: playing.clone(), worker: next_worker }, Spawn { worker: next_worker, playing });
     match (state, event) {
         (PausedForUpload { .. }, RunnerEvent::Start(playing)) => (PausedForUpload { playing }, vec![]),
-        (Running { playing, worker }, RunnerEvent::PauseForUpload) => (PausedForUpload { playing }, vec![StopWorker(worker)]),
+        (Starting { playing, worker } | Streaming { playing, worker }, RunnerEvent::PauseForUpload) => (PausedForUpload { playing }, vec![StopWorker(worker)]),
         (PausedForUpload { playing }, RunnerEvent::ResumeAfterUpload) => {
             let (state, effect) = spawn(playing);
             (state, vec![effect])
         }
         (state, RunnerEvent::PauseForUpload | RunnerEvent::ResumeAfterUpload) => (state, vec![]),
-        (Idle | WaitingForLink { .. }, RunnerEvent::Start(playing)) => {
+        (Idle | Ended { .. } | WaitingForKeyboard { .. }, RunnerEvent::Start(playing)) => {
             let (state, effect) = spawn(playing);
             (state, vec![effect])
         }
-        (Running { worker, .. }, RunnerEvent::Start(playing)) => {
+        (Starting { worker, .. } | Streaming { worker, .. }, RunnerEvent::Start(playing)) => {
             let (state, effect) = spawn(playing);
             (state, vec![StopWorker(worker), effect])
         }
-        (Running { worker, .. }, RunnerEvent::Stop) => (Idle, vec![StopWorker(worker)]),
-        (Idle | WaitingForLink { .. } | PausedForUpload { .. }, RunnerEvent::Stop) => (Idle, vec![]),
-        (Running { playing, worker }, RunnerEvent::WorkerEnded { worker: ended, outcome }) if ended == worker => match outcome {
-            Outcome::LinkLost => (WaitingForLink { playing }, vec![Ended { worker, outcome: Outcome::LinkLost }]),
-            outcome => (Idle, vec![Ended { worker, outcome }]),
-        },
-        (WaitingForLink { playing }, RunnerEvent::LinkUp) => {
+        (Starting { worker, .. } | Streaming { worker, .. }, RunnerEvent::Stop) => (Idle, vec![StopWorker(worker)]),
+        (Idle | Ended { .. } | WaitingForKeyboard { .. } | PausedForUpload { .. }, RunnerEvent::Stop) => (Idle, vec![]),
+        (Starting { playing, worker }, RunnerEvent::StreamStarted { worker: started }) if started == worker => (Streaming { playing, worker }, vec![]),
+        (Starting { playing, worker } | Streaming { playing, worker }, RunnerEvent::WorkerEnded { worker: ended, outcome }) if ended == worker => {
+            let report = Report { worker, outcome: outcome.clone() };
+            match outcome {
+                Outcome::LinkLost => (WaitingForKeyboard { playing }, vec![report]),
+                outcome => (Ended { worker, outcome }, vec![report]),
+            }
+        }
+        (WaitingForKeyboard { playing }, RunnerEvent::LinkUp) => {
             let (state, effect) = spawn(playing);
             (state, vec![effect])
         }
-        (state, RunnerEvent::WorkerEnded { .. } | RunnerEvent::LinkUp) => (state, vec![]),
+        (state, RunnerEvent::StreamStarted { .. } | RunnerEvent::WorkerEnded { .. } | RunnerEvent::LinkUp) => (state, vec![]),
     }
 }
 
@@ -108,13 +146,11 @@ pub enum Reached {
 
 #[derive(Default)]
 struct Board {
-    status: StreamStatus,
+    state: RunnerState,
     /// The last start or stop the runner acted on
     choice: Choice,
     /// What that started, or `None` for a stop
     chosen: Option<Playing>,
-    /// Whether it ended by failing
-    failed: bool,
 }
 
 impl Board {
@@ -126,19 +162,18 @@ impl Board {
         if self.choice > choice && self.chosen.as_ref() != Some(playing) {
             return Some(Reached::Replaced);
         }
-        match self.status.state {
-            StreamState::Running => self.status.streaming.then_some(Reached::Streaming),
-            StreamState::WaitingForKeyboard => Some(Reached::WaitingForKeyboard),
-            StreamState::PausedForUpload => Some(Reached::PausedForUpload),
-            StreamState::Idle => {
-                let ended = self.status.last_ended.as_ref().expect("what was started is only idle once it has ended");
-                Some(Reached::Ended(ended.said.clone()))
-            }
+        match &self.state {
+            RunnerState::Starting { .. } => None,
+            RunnerState::Streaming { .. } => Some(Reached::Streaming),
+            RunnerState::WaitingForKeyboard { .. } => Some(Reached::WaitingForKeyboard),
+            RunnerState::PausedForUpload { .. } => Some(Reached::PausedForUpload),
+            RunnerState::Ended { outcome, .. } => Some(Reached::Ended(outcome.said())),
+            RunnerState::Idle => Some(Reached::Replaced),
         }
     }
 
     fn stopped(&self, choice: Choice) -> bool {
-        self.choice > choice || (self.choice == choice && self.status.state == StreamState::Idle)
+        self.choice > choice || (self.choice == choice && self.state.plays_nothing())
     }
 }
 
@@ -160,11 +195,12 @@ impl StatusBoard {
 
     fn update(&self, change: impl FnOnce(&mut Board)) {
         let mut board = self.lock();
-        let before = board.status.clone();
+        let before = board.state.status();
         change(&mut board);
         self.changed.notify_all();
-        if board.status != before {
-            (self.publish)(&board.status);
+        let after = board.state.status();
+        if after != before {
+            (self.publish)(&after);
         }
     }
 
@@ -243,25 +279,27 @@ impl Runner {
     }
 
     pub fn status(&self) -> StreamStatus {
-        self.status.lock().status.clone()
+        self.status.lock().state.status()
     }
 
     /// The last start, if it's still starting or running.
     pub fn current(&self) -> Option<Choice> {
         let sent = self.sent.lock().expect("runner poisoned");
         let board = self.status.lock();
-        (sent.starts && (board.choice < sent.choice || board.status.worker.is_some())).then_some(sent.choice)
+        let running = matches!(board.state, RunnerState::Starting { .. } | RunnerState::Streaming { .. });
+        (sent.starts && (board.choice < sent.choice || running)).then_some(sent.choice)
     }
 
     /// Whether nothing is playing or waiting to, once it has acted on everything sent.
     pub fn idle(&self) -> bool {
         let sent = self.sent.lock().expect("runner poisoned");
         let board = self.status.lock();
-        if board.choice < sent.choice { !sent.starts } else { board.status.state == StreamState::Idle }
+        if board.choice < sent.choice { !sent.starts } else { board.state.plays_nothing() }
     }
 
+    /// Whether what the last start played ended by failing.
     pub fn failed(&self) -> bool {
-        self.status.lock().failed
+        matches!(self.status.lock().state, RunnerState::Ended { outcome: Outcome::Failed(_), .. })
     }
 
     /// Waits for a start to get somewhere; `None` if it's still starting after `limit`.
@@ -314,7 +352,7 @@ impl Loop {
         let mut next_worker = 1;
         for event in inbox {
             state = self.handle(state, event, &mut next_worker);
-            if matches!(state, RunnerState::WaitingForLink { .. }) && self.uplink.link() == KeyboardLink::Connected {
+            if matches!(state, RunnerState::WaitingForKeyboard { .. }) && self.uplink.link() == KeyboardLink::Connected {
                 // Its LinkUp came while it was still running, before it found the Link down, so it
                 // won't come again.
                 state = self.handle(state, RunnerEvent::LinkUp, &mut next_worker);
@@ -351,19 +389,7 @@ impl Loop {
                         running.stop();
                     }
                 }
-                RunnerEffect::Ended { worker, outcome } => {
-                    let failed = matches!(outcome, Outcome::Failed(_));
-                    let said = match outcome {
-                        Outcome::Finished => "finished".to_owned(),
-                        Outcome::Failed(why) => format!("failed: {why}"),
-                        Outcome::LinkLost => "cut off: the keyboard disconnected; it starts again when it's back".to_owned(),
-                    };
-                    println!("Source {worker} {said}");
-                    self.status.update(|board| {
-                        board.status.last_ended = Some(Ended { worker, said });
-                        board.failed = failed;
-                    });
-                }
+                RunnerEffect::Report { worker, outcome } => println!("Source {worker} {}", outcome.said()),
             }
         }
         self.show(&state, choice);
@@ -372,31 +398,20 @@ impl Loop {
 
     /// `choice` is what a start or stop chose, when that's what led here.
     fn show(&self, state: &RunnerState, choice: Option<Option<Playing>>) {
-        let (state, playing, worker) = match state {
-            RunnerState::Idle => (StreamState::Idle, None, None),
-            RunnerState::Running { playing, worker } => (StreamState::Running, Some(playing.to_string()), Some(*worker)),
-            RunnerState::WaitingForLink { playing } => (StreamState::WaitingForKeyboard, Some(playing.to_string()), None),
-            RunnerState::PausedForUpload { playing } => (StreamState::PausedForUpload, Some(playing.to_string()), None),
-        };
         self.status.update(|board| {
             if let Some(chosen) = choice {
-                (board.choice, board.chosen, board.failed) = (board.choice + 1, chosen, false);
+                (board.choice, board.chosen) = (board.choice + 1, chosen);
             }
-            let status = &mut board.status;
-            if status.worker != worker {
-                status.streaming = false;
-            }
-            (status.state, status.playing, status.worker) = (state, playing, worker);
+            board.state = state.clone();
         });
     }
 
     fn spawn(&mut self, id: u64, request: SourceRequest) -> Result<()> {
         let (process, listener) = WorkerProcess::spawn(format!("Source {id}"), &request, &self.token)?;
         self.running.insert(id, Running::Worker(Arc::clone(&process)));
-        let (uplink, status, events, token, feeds) =
-            (Arc::clone(&self.uplink), Arc::clone(&self.status), self.events.clone(), self.token.clone(), Arc::clone(&self.feeds));
+        let (uplink, events, token, feeds) = (Arc::clone(&self.uplink), self.events.clone(), self.token.clone(), Arc::clone(&self.feeds));
         thread::Builder::new().name(format!("source {id}")).spawn(move || {
-            let outcome = forward(id, &process, listener, &token, &request, &uplink, &status, &feeds);
+            let outcome = forward(id, &process, listener, &token, &request, &uplink, &events, &feeds);
             let _ = events.send(RunnerEvent::WorkerEnded { worker: id, outcome });
         })?;
         Ok(())
@@ -405,10 +420,10 @@ impl Loop {
     fn relay_attached(&mut self, id: u64, name: &StreamName) -> Result<()> {
         let (tapped, frames) = self.attachments.tap_link(name).with_context(|| format!("no stream {name} is attached"))?;
         let stopped = Arc::new(AtomicBool::new(false));
-        let (uplink, status, events, ending) = (Arc::clone(&self.uplink), Arc::clone(&self.status), self.events.clone(), Arc::clone(&stopped));
+        let (uplink, events, ending) = (Arc::clone(&self.uplink), self.events.clone(), Arc::clone(&stopped));
         let cut = self.attachments.cut_reasons(&tapped);
         let relay = thread::Builder::new().name(format!("attached {id}")).spawn(move || {
-            let outcome = forward_attached(id, frames, &ending, &uplink, &status, cut);
+            let outcome = forward_attached(id, frames, &ending, &uplink, &events, cut);
             let _ = events.send(RunnerEvent::WorkerEnded { worker: id, outcome });
         })?;
         self.running.insert(id, Running::Attached { tapped: Some(tapped), stopped, relay: Some(relay) });
@@ -423,7 +438,7 @@ fn forward_attached(
     mut frames: mpsc::Receiver<Message>,
     stopped: &AtomicBool,
     uplink: &Uplink,
-    status: &StatusBoard,
+    events: &Sender<RunnerEvent>,
     cut_reason: impl FnOnce() -> Option<String>,
 ) -> Outcome {
     let mut open = None;
@@ -443,11 +458,7 @@ fn forward_attached(
             return Outcome::LinkLost;
         }
         if starts {
-            status.update(|board| {
-                if board.status.worker == Some(id) {
-                    board.status.streaming = true;
-                }
-            });
+            let _ = events.send(RunnerEvent::StreamStarted { worker: id });
         }
     }
     if let Some(stream_id) = open
@@ -469,7 +480,7 @@ fn forward(
     token: &str,
     request: &SourceRequest,
     uplink: &Uplink,
-    status: &StatusBoard,
+    events: &Sender<RunnerEvent>,
     feeds: &Arc<Feeds>,
 ) -> Outcome {
     let socket = match process.accept(listener, token) {
@@ -480,7 +491,7 @@ fn forward(
         }
     };
     feeds.keyboard_started(process, request);
-    let link_lost = relay(id, socket, process, uplink, status, feeds);
+    let link_lost = relay(id, socket, process, uplink, events, feeds);
     let exit = process.wait();
     match (link_lost, exit.success()) {
         (true, _) => Outcome::LinkLost,
@@ -491,7 +502,7 @@ fn forward(
 
 /// Hands the worker's messages to the Link and its viewers until the worker ends. Returns whether the
 /// Link dropped mid-stream; then the worker is asked to stop and the rest only goes to viewers.
-fn relay(id: u64, mut socket: TcpStream, process: &Arc<WorkerProcess>, uplink: &Uplink, status: &StatusBoard, feeds: &Feeds) -> bool {
+fn relay(id: u64, mut socket: TcpStream, process: &Arc<WorkerProcess>, uplink: &Uplink, events: &Sender<RunnerEvent>, feeds: &Feeds) -> bool {
     let mut link_lost = false;
     let mut link = LinkFeed::new(uplink);
     loop {
@@ -514,42 +525,45 @@ fn relay(id: u64, mut socket: TcpStream, process: &Arc<WorkerProcess>, uplink: &
             continue;
         }
         if starts {
-            status.update(|board| {
-                if board.status.worker == Some(id) {
-                    board.status.streaming = true;
-                }
-            });
+            let _ = events.send(RunnerEvent::StreamStarted { worker: id });
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::RunnerEffect::{Ended, Spawn, StopWorker};
-    use super::RunnerState::{Idle, PausedForUpload, Running, WaitingForLink};
+    use super::RunnerEffect::{Report, Spawn, StopWorker};
+    use super::RunnerState::{Ended, Idle, PausedForUpload, Starting, Streaming, WaitingForKeyboard};
     use super::*;
     use glassdeck_capture::sources::{Play, SourceRequest};
 
     #[test]
     fn each_start_only_hears_about_itself() {
         let (a, b) = (request("a"), request("b"));
-        let board = |choice, chosen: &Playing, state, streaming| Board {
-            status: StreamStatus { state, streaming, last_ended: Some(glassdeck_api::Ended { worker: 1, said: "finished".into() }), ..StreamStatus::default() },
-            choice,
-            chosen: Some(chosen.clone()),
-            failed: false,
-        };
-        assert_eq!(board(1, &a, StreamState::Running, true).reached(2, &b), None, "an earlier stream isn't this one");
-        assert_eq!(board(1, &a, StreamState::Idle, false).reached(2, &a), None);
-        assert_eq!(board(2, &b, StreamState::Running, false).reached(2, &b), None);
-        assert_eq!(board(2, &b, StreamState::Running, true).reached(2, &b), Some(Reached::Streaming));
-        assert_eq!(board(2, &b, StreamState::WaitingForKeyboard, false).reached(2, &b), Some(Reached::WaitingForKeyboard));
-        assert_eq!(board(2, &b, StreamState::PausedForUpload, false).reached(2, &b), Some(Reached::PausedForUpload));
-        assert_eq!(board(2, &b, StreamState::Idle, false).reached(2, &b), Some(Reached::Ended("finished".into())));
-        assert_eq!(board(3, &a, StreamState::Running, true).reached(2, &b), Some(Reached::Replaced));
-        assert_eq!(board(3, &b, StreamState::Running, true).reached(2, &b), Some(Reached::Streaming), "the same one, started again");
-        assert!(!board(1, &a, StreamState::Idle, false).stopped(2) && !board(2, &a, StreamState::Running, false).stopped(2));
-        assert!(board(2, &a, StreamState::Idle, false).stopped(2) && board(3, &a, StreamState::Running, true).stopped(2));
+        let board = |choice, chosen: &Playing, state| Board { state, choice, chosen: Some(chosen.clone()) };
+        let starting = |playing: &Playing| Starting { playing: playing.clone(), worker: 1 };
+        let streaming = |playing: &Playing| Streaming { playing: playing.clone(), worker: 1 };
+        let finished = Ended { worker: 1, outcome: Outcome::Finished };
+        assert_eq!(board(1, &a, streaming(&a)).reached(2, &b), None, "an earlier stream isn't this one");
+        assert_eq!(board(1, &a, finished.clone()).reached(2, &a), None);
+        assert_eq!(board(2, &b, starting(&b)).reached(2, &b), None);
+        assert_eq!(board(2, &b, streaming(&b)).reached(2, &b), Some(Reached::Streaming));
+        assert_eq!(board(2, &b, WaitingForKeyboard { playing: b.clone() }).reached(2, &b), Some(Reached::WaitingForKeyboard));
+        assert_eq!(board(2, &b, PausedForUpload { playing: b.clone() }).reached(2, &b), Some(Reached::PausedForUpload));
+        assert_eq!(board(2, &b, finished.clone()).reached(2, &b), Some(Reached::Ended("finished".into())));
+        assert_eq!(board(3, &a, streaming(&a)).reached(2, &b), Some(Reached::Replaced));
+        assert_eq!(board(3, &b, streaming(&b)).reached(2, &b), Some(Reached::Streaming), "the same one, started again");
+        assert!(!board(1, &a, Idle).stopped(2) && !board(2, &a, starting(&a)).stopped(2));
+        assert!(board(2, &a, Idle).stopped(2) && board(2, &a, finished).stopped(2) && board(3, &a, streaming(&a)).stopped(2));
+    }
+
+    #[test]
+    fn the_status_names_what_it_plays() {
+        let a = Playing::Attached(crate::streams::StreamName::parse("a").unwrap());
+        assert_eq!(Starting { playing: a.clone(), worker: 2 }.status(), StreamStatus::Starting { playing: "attached stream a".into(), worker: 2 });
+        assert_eq!(WaitingForKeyboard { playing: a }.status(), StreamStatus::WaitingForKeyboard { playing: "attached stream a".into() });
+        let failed = Ended { worker: 2, outcome: Outcome::Failed("no monitor".into()) };
+        assert_eq!(failed.status(), StreamStatus::Ended { worker: 2, said: "failed: no monitor".into() });
     }
 
     fn request(name: &str) -> Playing {
@@ -559,33 +573,58 @@ mod tests {
     #[test]
     fn walks_the_whole_transition_table() {
         let (a, b) = (request("a"), request("b"));
-        let running = Running { playing: a.clone(), worker: 1 };
-        let waiting = WaitingForLink { playing: a.clone() };
+        let starting = Starting { playing: a.clone(), worker: 1 };
+        let streaming = Streaming { playing: a.clone(), worker: 1 };
+        let waiting = WaitingForKeyboard { playing: a.clone() };
         let paused = PausedForUpload { playing: a.clone() };
+        let finished = Ended { worker: 1, outcome: Outcome::Finished };
+        let failed = Ended { worker: 1, outcome: Outcome::Failed("x".into()) };
         let ended = |worker, outcome| RunnerEvent::WorkerEnded { worker, outcome };
+        let started = |worker| RunnerEvent::StreamStarted { worker };
+        let report = |outcome| vec![Report { worker: 1, outcome }];
+        let starts_b = Starting { playing: b.clone(), worker: 9 };
+        let spawns_b = || vec![Spawn { worker: 9, playing: b.clone() }];
         let table = vec![
-            (Idle, RunnerEvent::Start(b.clone()), Running { playing: b.clone(), worker: 9 }, vec![Spawn { worker: 9, playing: b.clone() }]),
-            (running.clone(), RunnerEvent::Start(b.clone()), Running { playing: b.clone(), worker: 9 }, vec![StopWorker(1), Spawn { worker: 9, playing: b.clone() }]),
-            (waiting.clone(), RunnerEvent::Start(b.clone()), Running { playing: b.clone(), worker: 9 }, vec![Spawn { worker: 9, playing: b.clone() }]),
+            (Idle, RunnerEvent::Start(b.clone()), starts_b.clone(), spawns_b()),
+            (starting.clone(), RunnerEvent::Start(b.clone()), starts_b.clone(), vec![StopWorker(1), Spawn { worker: 9, playing: b.clone() }]),
+            (streaming.clone(), RunnerEvent::Start(b.clone()), starts_b.clone(), vec![StopWorker(1), Spawn { worker: 9, playing: b.clone() }]),
+            (waiting.clone(), RunnerEvent::Start(b.clone()), starts_b.clone(), spawns_b()),
+            (finished.clone(), RunnerEvent::Start(b.clone()), starts_b.clone(), spawns_b()),
             (Idle, RunnerEvent::Stop, Idle, vec![]),
-            (running.clone(), RunnerEvent::Stop, Idle, vec![StopWorker(1)]),
+            (starting.clone(), RunnerEvent::Stop, Idle, vec![StopWorker(1)]),
+            (streaming.clone(), RunnerEvent::Stop, Idle, vec![StopWorker(1)]),
             (waiting.clone(), RunnerEvent::Stop, Idle, vec![]),
-            (running.clone(), ended(1, Outcome::Finished), Idle, vec![Ended { worker: 1, outcome: Outcome::Finished }]),
-            (running.clone(), ended(1, Outcome::Failed("x".into())), Idle, vec![Ended { worker: 1, outcome: Outcome::Failed("x".into()) }]),
-            (running.clone(), ended(1, Outcome::LinkLost), waiting.clone(), vec![Ended { worker: 1, outcome: Outcome::LinkLost }]),
-            (running.clone(), ended(2, Outcome::Finished), running.clone(), vec![]),
+            (finished.clone(), RunnerEvent::Stop, Idle, vec![]),
+            (starting.clone(), started(1), streaming.clone(), vec![]),
+            (starting.clone(), started(2), starting.clone(), vec![]),
+            (streaming.clone(), started(1), streaming.clone(), vec![]),
+            (Idle, started(1), Idle, vec![]),
+            (waiting.clone(), started(1), waiting.clone(), vec![]),
+            (paused.clone(), started(1), paused.clone(), vec![]),
+            (finished.clone(), started(1), finished.clone(), vec![]),
+            (starting.clone(), ended(1, Outcome::Finished), finished.clone(), report(Outcome::Finished)),
+            (streaming.clone(), ended(1, Outcome::Finished), finished.clone(), report(Outcome::Finished)),
+            (streaming.clone(), ended(1, Outcome::Failed("x".into())), failed.clone(), report(Outcome::Failed("x".into()))),
+            (starting.clone(), ended(1, Outcome::LinkLost), waiting.clone(), report(Outcome::LinkLost)),
+            (streaming.clone(), ended(1, Outcome::LinkLost), waiting.clone(), report(Outcome::LinkLost)),
+            (streaming.clone(), ended(2, Outcome::Finished), streaming.clone(), vec![]),
             (Idle, ended(1, Outcome::Finished), Idle, vec![]),
-            (waiting.clone(), RunnerEvent::LinkUp, Running { playing: a.clone(), worker: 9 }, vec![Spawn { worker: 9, playing: a.clone() }]),
-            (running.clone(), RunnerEvent::LinkUp, running.clone(), vec![]),
+            (failed.clone(), ended(1, Outcome::Finished), failed.clone(), vec![]),
+            (waiting.clone(), RunnerEvent::LinkUp, Starting { playing: a.clone(), worker: 9 }, vec![Spawn { worker: 9, playing: a.clone() }]),
+            (streaming.clone(), RunnerEvent::LinkUp, streaming.clone(), vec![]),
             (Idle, RunnerEvent::LinkUp, Idle, vec![]),
-            (running.clone(), RunnerEvent::PauseForUpload, paused.clone(), vec![StopWorker(1)]),
+            (finished.clone(), RunnerEvent::LinkUp, finished.clone(), vec![]),
+            (starting.clone(), RunnerEvent::PauseForUpload, paused.clone(), vec![StopWorker(1)]),
+            (streaming.clone(), RunnerEvent::PauseForUpload, paused.clone(), vec![StopWorker(1)]),
             (Idle, RunnerEvent::PauseForUpload, Idle, vec![]),
             (waiting.clone(), RunnerEvent::PauseForUpload, waiting.clone(), vec![]),
             (paused.clone(), RunnerEvent::PauseForUpload, paused.clone(), vec![]),
-            (paused.clone(), RunnerEvent::ResumeAfterUpload, Running { playing: a.clone(), worker: 9 }, vec![Spawn { worker: 9, playing: a.clone() }]),
+            (finished.clone(), RunnerEvent::PauseForUpload, finished.clone(), vec![]),
+            (paused.clone(), RunnerEvent::ResumeAfterUpload, Starting { playing: a.clone(), worker: 9 }, vec![Spawn { worker: 9, playing: a.clone() }]),
             (Idle, RunnerEvent::ResumeAfterUpload, Idle, vec![]),
-            (running.clone(), RunnerEvent::ResumeAfterUpload, running.clone(), vec![]),
+            (streaming.clone(), RunnerEvent::ResumeAfterUpload, streaming.clone(), vec![]),
             (waiting.clone(), RunnerEvent::ResumeAfterUpload, waiting.clone(), vec![]),
+            (finished.clone(), RunnerEvent::ResumeAfterUpload, finished.clone(), vec![]),
             (paused.clone(), RunnerEvent::Start(b.clone()), PausedForUpload { playing: b.clone() }, vec![]),
             (paused.clone(), RunnerEvent::Stop, Idle, vec![]),
             (paused.clone(), ended(1, Outcome::Finished), paused.clone(), vec![]),

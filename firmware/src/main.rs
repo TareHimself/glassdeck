@@ -62,7 +62,7 @@ const COMMAND_IDLE_TIMEOUT_MS: u32 = 1000;
 const BOOTLOADER_DELAY_MS: u32 = 50;
 const COMPUTER_RESET_HOLD_MS: u32 = 200;
 /// A failed save waits this long before the next try, so a failing flash isn't written every pass.
-const SAVE_RETRY_MS: u32 = 1000;
+const SAVE_RETRY_MS: u32 = 60_000;
 
 type CommandReceiver = Receiver<FIRMWARE_PACKET, FIRMWARE_MAX_REQUEST>;
 type CommandTransmitter = Transmitter<FIRMWARE_PACKET, FIRMWARE_MAX_REQUEST>;

@@ -102,7 +102,7 @@ function useShown(backgrounds: BackgroundSummary[]) {
 export function Backgrounds() {
   const theme = useGlassdeckd(shownTheme);
   const { library, reload } = useBackgrounds();
-  const { problem, actions } = usePackageActions(reload, "reload");
+  const { problem, actions } = usePackageActions(reload);
   const [creating, setCreating] = useState<Creating>({ state: "closed" });
   const drag = useFileDrop((file) => setCreating({ state: "open", file, opened: Date.now() }));
   const { shown, search } = useShown(library.state === "ready" ? library.backgrounds : []);
@@ -171,7 +171,7 @@ export function ChooseBackground() {
           <BackgroundCard
             key={background.id}
             background={background}
-            inUse={background.id === current ? "Current" : null}
+            inUse={background.id === current ? "Active" : null}
             use={{ kind: "pick", onPick: () => pick(background) }}
             useWhileConverting={{ kind: "unavailable" }}
           />

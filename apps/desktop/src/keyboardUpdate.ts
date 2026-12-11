@@ -108,7 +108,7 @@ export function softwareView(offer: GlassdeckOffer | null, run: UpdateRun): Soft
 
 /** What the user accepts by starting this update. */
 export function updateWarnings(change: UpdateChange): string[] {
-  const warnings = change.apply_again ? ["Apply your layout again after the update."] : [];
+  const warnings = change.apply_again ? ["Apply your theme again after the update."] : [];
   if (!change.can_go_back) return [...warnings, "You can't go back after this update, because the current version isn't saved on this PC."];
   if (change.versions_change) return [...warnings, "If you go back later, the app may not work with the keyboard until you update it again."];
   return warnings;

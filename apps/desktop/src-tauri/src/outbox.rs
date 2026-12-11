@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result};
+use glassdeck_paths::write_atomically;
 use serde::{Deserialize, Serialize};
 
 use crate::stills::{FileStamp, source_files};
@@ -65,10 +66,8 @@ impl Outbox {
     }
 
     pub fn save(&self) -> Result<()> {
-        let record = self.folder.join(RECORD);
-        let staging = record.with_extension("json.tmp");
-        fs::write(&staging, serde_json::to_vec_pretty(&self.built)?).with_context(|| format!("writing {}", staging.display()))?;
-        fs::rename(&staging, &record).with_context(|| format!("moving {} into place", record.display()))
+        write_atomically(&self.folder.join(RECORD), &serde_json::to_vec_pretty(&self.built)?)?;
+        Ok(())
     }
 }
 
