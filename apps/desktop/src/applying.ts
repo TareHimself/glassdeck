@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, commands, events, type AppliedPackage, type LibraryCopy, type Theme } from "./bindings";
 import { useDraft } from "./draft";
-import { describeError, keyboardProblem, useGlassdeckd } from "./glassdeckd";
+import { activeTheme, describeError, keyboardProblem, useGlassdeckd } from "./glassdeckd";
 import { describeLibraryError } from "./library";
 
 /** What the library has of each package, once it's been looked for. */
@@ -125,7 +125,7 @@ export function withPackage(theme: Theme, place: ThemePlace, id: string): Theme 
 
 /** Puts `id` in `place` in the draft and applies the draft. */
 export async function applyIn(place: ThemePlace, id: string, apply: (theme: Theme) => Promise<boolean>): Promise<boolean> {
-  const draft = useDraft.getState().draft ?? useGlassdeckd.getState().theme;
+  const draft = useDraft.getState().draft ?? activeTheme(useGlassdeckd.getState());
   if (!draft) return false;
   const theme = withPackage(draft, place, id);
   useDraft.setState({ draft: theme });

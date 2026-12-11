@@ -10,6 +10,7 @@ import {
   SMALLEST_WIDGET,
   type BackgroundSummary,
   type EffectSummary,
+  type LibraryError,
   type PanelLayout,
   type PanelRect,
   type PreviewRun,
@@ -28,7 +29,7 @@ import { nextPreviewRun } from "../previews";
 import { describeError, refreshStreams, shownTheme, themeProblem, useGlassdeckd } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { useUpdating } from "../keyboardUpdate";
-import { BUILT_IN, useBuiltInBackground } from "../library";
+import { BUILT_IN, describeLibraryError, useBuiltInBackground } from "../library";
 import { previewedOf, RING_TITLE, useEffectPreview, useEffectStill } from "../effects";
 import { pngUrl } from "../previews";
 import { dragTo, nudged, snapTargets, wholeArea, type Box, type Drag, type Guide } from "../placement";
@@ -131,11 +132,11 @@ function tileOf(tile: Tile | undefined, title: string) {
 
 type Tile = { png: string } | { stopped: string };
 
+type WidgetTiles = { state: "running"; tiles: Tile[] } | { state: "failed"; error: LibraryError };
+
 /** Every placed widget running at once; each one's latest tile, by its place in the layout. */
-function useWidgetTiles(widgets: ThemeWidget[]): Tile[] {
-  const [tiles, setTiles] = useState<Tile[]>([]);
-  const placedWidgets = useRef(widgets);
-  placedWidgets.current = widgets;
+function useWidgetTiles(widgets: ThemeWidget[]): WidgetTiles {
+  const [tiles, setTiles] = useState<WidgetTiles>({ state: "running", tiles: [] });
   const key = JSON.stringify(widgets.map((w) => [w.package, w.w, w.h, w.options]));
   const run = useRef<PreviewRun | null>(null);
 
@@ -144,9 +145,10 @@ function useWidgetTiles(widgets: ThemeWidget[]): Tile[] {
       if (payload.run !== run.current) return;
       const change = payload.change;
       setTiles((all) => {
-        const next = [...all];
+        if (all.state !== "running") return all;
+        const next = [...all.tiles];
         next[change.index] = change.state === "tile" ? { png: change.png } : { stopped: change.reason };
-        return next;
+        return { state: "running", tiles: next };
       });
     });
     return () => {
@@ -156,33 +158,54 @@ function useWidgetTiles(widgets: ThemeWidget[]): Tile[] {
   }, []);
 
   useEffect(() => {
-    setTiles((all) => all.slice(0, widgets.length));
-    run.current = nextPreviewRun();
-    void commands.previewLayout(
-      widgets.map((w) => ({ package: w.package, size: { w: w.w, h: w.h }, values: w.options ?? {} })),
-      run.current,
-    );
+    setTiles((all) => ({ state: "running", tiles: all.state === "running" ? all.tiles.slice(0, widgets.length) : [] }));
+    const started = nextPreviewRun();
+    run.current = started;
+    const placed = widgets.map((w) => ({ package: w.package, size: { w: w.w, h: w.h }, values: w.options ?? {} }));
+    void commands.previewLayout(placed, started).then((result) => {
+      if (result.status === "error" && run.current === started) setTiles({ state: "failed", error: result.error });
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
   return tiles;
 }
 
+/** One of the library's lists, as the Overview loads it. */
+type Listed<T> = { state: "loading" } | { state: "ready"; items: T[] } | { state: "failed"; error: LibraryError };
+
+type Answer<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
+
+function listed<T, L>(answer: Answer<L>, items: (list: L) => T[]): Listed<T> {
+  return answer.status === "ok" ? { state: "ready", items: items(answer.data) } : { state: "failed", error: answer.error };
+}
+
+const itemsOf = <T,>(list: Listed<T>): T[] => (list.state === "ready" ? list.items : []);
+
 function useLibrary() {
-  const [backgrounds, setBackgrounds] = useState<BackgroundSummary[]>([]);
-  const [widgets, setWidgets] = useState<WidgetSummary[]>([]);
-  const [effects, setEffects] = useState<EffectSummary[]>([]);
+  const [backgrounds, setBackgrounds] = useState<Listed<BackgroundSummary>>({ state: "loading" });
+  const [widgets, setWidgets] = useState<Listed<WidgetSummary>>({ state: "loading" });
+  const [effects, setEffects] = useState<Listed<EffectSummary>>({ state: "loading" });
   const builtIn = useBuiltInBackground();
   useEffect(() => {
-    void commands.listBackgrounds().then((r) => r.status === "ok" && setBackgrounds(r.data.backgrounds));
-    void commands.listWidgets().then((r) => r.status === "ok" && setWidgets(r.data.widgets));
-    void commands.listEffects().then((r) => r.status === "ok" && setEffects(r.data.effects));
+    void commands.listBackgrounds().then((r) => setBackgrounds(listed(r, (l) => l.backgrounds)));
+    void commands.listWidgets().then((r) => setWidgets(listed(r, (l) => l.widgets)));
+    void commands.listEffects().then((r) => setEffects(listed(r, (l) => l.effects)));
   }, []);
-  return { backgrounds: [builtIn, ...backgrounds], widgets, effects };
+  const failures = [backgrounds, widgets, effects].flatMap((list) => (list.state === "failed" ? [describeLibraryError(list.error)] : []));
+  return {
+    backgrounds: [builtIn, ...itemsOf(backgrounds)],
+    widgets: itemsOf(widgets),
+    effects: itemsOf(effects),
+    /** Whether each list is in, so a package that isn't in it is really missing. */
+    read: { backgrounds: backgrounds.state === "ready", effects: effects.state === "ready" },
+    problems: [...new Set(failures)],
+  };
 }
 
 export function Overview() {
   const connection = useGlassdeckd((s) => s.connection);
+  const active = useGlassdeckd((s) => s.theme);
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
   const updating = useUpdating();
   const shown = useGlassdeckd(shownTheme);
@@ -249,7 +272,8 @@ export function Overview() {
   };
   const pending = !!draft && (cantShow !== null || edited || changed);
   const known = draft ? library.backgrounds.find((b) => b.id === draft.background.package) : undefined;
-  const background = known ?? { ...BUILT_IN, id: draft?.background.package ?? BUILT_IN_BACKGROUND, title: MISSING_BACKGROUND };
+  const backgroundId = draft?.background.package ?? BUILT_IN_BACKGROUND;
+  const background = known ?? { ...BUILT_IN, id: backgroundId, title: library.read.backgrounds ? MISSING_BACKGROUND : backgroundId };
   const tiles = useWidgetTiles(draft?.widgets ?? []);
   const optionsSource = useBackgroundOptionsSource(background);
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -267,11 +291,18 @@ export function Overview() {
       </div>
     );
   }
-  if (!draft) return <PageHeader title="Overview" />;
+  if (!draft) {
+    return (
+      <div className={styles.page}>
+        <PageHeader title="Overview" />
+        {active.state === "failed" && <Problem>{describeError(active.error)}</Problem>}
+      </div>
+    );
+  }
 
   const titleOf = (id: string) => library.widgets.find((w) => w.id === id)?.title ?? id;
   const savedEffect = effectId ? library.effects.find((e) => e.id === effectId) : undefined;
-  const effectTitle = effectId === null ? NO_EFFECT : effectId === BUILT_IN_EFFECT ? RING_TITLE : (savedEffect?.title ?? MISSING_EFFECT);
+  const effectTitle = effectId === null ? NO_EFFECT : effectId === BUILT_IN_EFFECT ? RING_TITLE : (savedEffect?.title ?? (library.read.effects ? MISSING_EFFECT : effectId));
   const placedWidgets = draft.widgets ?? [];
   const selectedWidget = selected === null ? undefined : placedWidgets[selected];
   const removeWidget = (index: number) => {
@@ -361,6 +392,11 @@ export function Overview() {
       ) : (
         cantShow !== null && <Problem>{`The keyboard isn't using this layout, because its saved packages can't be used. Apply it again to replace them. ${cantShow}`}</Problem>
       )}
+      {active.state === "failed" && <Problem>{describeError(active.error)}</Problem>}
+      {library.problems.map((text) => (
+        <Problem key={text}>{text}</Problem>
+      ))}
+      {tiles.state === "failed" && <Problem>{describeLibraryError(tiles.error)}</Problem>}
 
       <div className={styles.columns}>
         <section aria-label="Keyboard preview" className={styles.preview}>
@@ -397,7 +433,7 @@ export function Overview() {
                         if (e.key === "Delete" || e.key === "Backspace") removeWidget(i);
                       }}
                     >
-                      {tileOf(tiles[i], titleOf(widget.package))}
+                      {tileOf(tiles.state === "running" ? tiles.tiles[i] : undefined, titleOf(widget.package))}
                     </div>
                   );
                 })}

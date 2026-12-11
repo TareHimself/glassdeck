@@ -996,8 +996,11 @@ export function installMockBackend() {
   state.status.applied = appliedPackages();
   mockWindows("main");
   mockConvertFileSrc("windows");
+  // A test makes commands fail with `localStorage["glassdeck.mock.fail"] = JSON.stringify({ command: error })`.
+  const failing = JSON.parse(localStorage.getItem("glassdeck.mock.fail") ?? "{}") as Record<string, unknown>;
   mockIPC(
     (cmd, payload) => {
+      if (cmd in failing) throw failing[cmd];
       const handler = handlers[cmd];
       if (!handler) throw new Error(`mock backend: no handler for ${cmd}`);
       return handler((payload ?? {}) as Args);

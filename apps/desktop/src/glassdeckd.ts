@@ -81,18 +81,25 @@ export function keyboardLabel(link: KeyboardLink): string {
   }
 }
 
-type Store = { connection: Connection; theme: Theme | null; streams: StreamEntry[] };
+export type ActiveTheme = { state: "loading" } | { state: "ready"; theme: Theme } | { state: "failed"; error: GlassdeckdError };
 
-export const useGlassdeckd = create<Store>(() => ({ connection: { state: "connecting" }, theme: null, streams: [] }));
+type Store = { connection: Connection; theme: ActiveTheme; streams: StreamEntry[] };
+
+export const useGlassdeckd = create<Store>(() => ({ connection: { state: "connecting" }, theme: { state: "loading" }, streams: [] }));
 
 /** Why the keyboard isn't being kept up to date with `theme`; null when it is. */
 export function themeProblem({ connection }: Store): string | null {
   return connection.state === "connected" ? connection.status.theme_problem : null;
 }
 
+/** The active theme, once glassdeckd has sent it. */
+export function activeTheme({ theme }: Store): Theme | null {
+  return theme.state === "ready" ? theme.theme : null;
+}
+
 /** The theme the keyboard is kept up to date with. */
 export function shownTheme(store: Store): Theme | null {
-  return themeProblem(store) === null ? store.theme : null;
+  return themeProblem(store) === null ? activeTheme(store) : null;
 }
 
 export async function refreshStreams() {
@@ -102,14 +109,14 @@ export async function refreshStreams() {
 
 async function refreshTheme() {
   const theme = await commands.theme();
-  useGlassdeckd.setState({ theme: theme.status === "ok" ? theme.data : null });
+  useGlassdeckd.setState({ theme: theme.status === "ok" ? { state: "ready", theme: theme.data } : { state: "failed", error: theme.error } });
 }
 
 export async function followGlassdeckd(): Promise<() => void> {
   const unlisten = await events.glassdeckdUpdate.listen(({ payload }) => {
     useGlassdeckd.setState(({ connection }) => ({ connection: nextConnection(connection, payload) }));
     if (payload.state === "message" && payload.event.type === "theme") {
-      useGlassdeckd.setState({ theme: payload.event.theme });
+      useGlassdeckd.setState({ theme: { state: "ready", theme: payload.event.theme } });
     } else if (payload.state === "message" && payload.event.type === "streams") {
       useGlassdeckd.setState({ streams: payload.event.streams.streams });
     } else if (payload.state === "message" && payload.event.type === "status") {

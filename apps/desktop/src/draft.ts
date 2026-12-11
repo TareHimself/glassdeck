@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { commands, type Theme, type WidgetSummary } from "./bindings";
-import { useGlassdeckd } from "./glassdeckd";
+import { activeTheme, useGlassdeckd } from "./glassdeckd";
 import { freeSpot, wholeArea } from "./placement";
 
 /**
@@ -23,7 +23,7 @@ export function seedDraft(active: Theme) {
 
 /** The draft, started from the active theme once glassdeckd has sent it. */
 export function useSeededDraft(): Theme | null {
-  const active = useGlassdeckd((s) => s.theme);
+  const active = useGlassdeckd(activeTheme);
   useEffect(() => {
     if (active) seedDraft(active);
   }, [active]);
