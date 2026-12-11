@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { BACKUP_ROWS, IDLE, nextRun, rowState, RUN_MOVES, type Run, type RunEvent } from "../src/keyboard";
 
 /** Loads the app with the mock keyboard running Flux software or Glassdeck. */
 async function withKeyboard(page: Page, software: "flux" | "glassdeck" | "unknown", driver: "missing" | "ready" = "missing") {
@@ -98,4 +99,50 @@ test("on Flux software, the sidebar flags the keyboard and Overview can't apply"
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeDisabled();
   await page.getByRole("link", { name: "Set up the keyboard to apply" }).click();
   await expect(page.getByRole("heading", { name: "Keyboard", exact: true })).toBeVisible();
+});
+
+test("a backup run takes each event only in the states its table lists", () => {
+  const runs: Record<Run["state"], Run> = {
+    idle: IDLE,
+    running: { state: "running", finished: [], current: "probe", progress: null },
+    needs_you: { state: "needs_you", finished: [], current: "scanner_driver", todo: ["Install WinUSB"] },
+    failed: { state: "failed", finished: [], current: "probe", reason: "no answer" },
+    backed_up: { state: "backed_up", file: "backup.zip" },
+  };
+  const events: Record<RunEvent["state"], RunEvent> = {
+    started: { state: "started", step: "probe" },
+    note: { state: "note", step: "probe", text: "reading flash: 1.00 / 16.00 MiB", progress: true },
+    needs_you: { state: "needs_you", step: "scanner_driver", todo: ["Install WinUSB"] },
+    finished: { state: "finished", step: "probe" },
+    failed: { state: "failed", step: "probe", reason: "no answer" },
+    backed_up: { state: "backed_up", file: "backup.zip" },
+    ended: { state: "ended" },
+    refused: { state: "refused", reason: "busy" },
+  };
+  for (const [event, from] of Object.entries(RUN_MOVES) as [RunEvent["state"], readonly Run["state"][]][]) {
+    for (const state of Object.keys(runs) as Run["state"][]) {
+      const move = () => nextRun(runs[state], events[event]);
+      if (from.includes(state)) expect(move, `${event} in ${state}`).not.toThrow();
+      else expect(move, `${event} in ${state}`).toThrow();
+    }
+  }
+});
+
+test("a backup run keeps what it finished, and starts over after it stops", () => {
+  const events: RunEvent[] = [
+    { state: "started", step: "scanner_found" },
+    { state: "finished", step: "scanner_found" },
+    { state: "started", step: "scanner_driver" },
+    { state: "needs_you", step: "scanner_driver", todo: ["Install WinUSB"] },
+    { state: "ended" },
+  ];
+  let run = events.reduce(nextRun, IDLE);
+  expect(run).toEqual({ state: "needs_you", finished: ["scanner_found"], current: "scanner_driver", todo: ["Install WinUSB"] });
+  expect(rowState(BACKUP_ROWS[0]!, run)).toBe("done");
+  expect(rowState(BACKUP_ROWS[1]!, run)).toBe("waiting");
+  run = nextRun(run, { state: "started", step: "scanner_found" });
+  expect(run).toEqual({ state: "running", finished: [], current: "scanner_found", progress: null });
+  run = nextRun(nextRun(run, { state: "failed", step: "scanner_found", reason: "gone" }), { state: "ended" });
+  expect(rowState(BACKUP_ROWS[0]!, run)).toBe("failed");
+  expect(nextRun(run, { state: "refused", reason: "busy" })).toEqual({ state: "failed", finished: [], current: null, reason: "busy" });
 });

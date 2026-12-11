@@ -3,7 +3,7 @@ import { commands, type BackupSummary, type Keyboard as KeyboardInfo, type Updat
 import { Button } from "../components/Button";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { BACKUP_ROWS, backedUp, describeKeyboardError, importBackup, mine, rowState, setFolder, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
+import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, importBackup, mine, nextRun, rowState, setFolder, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
 import { checkAgain, describeBuild, sameChange, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardUpdate, useUpdating } from "../keyboardUpdate";
 import styles from "./Keyboard.module.css";
 
@@ -116,7 +116,7 @@ function rowDetail(row: BackupStep, state: RowState, run: Run, keyboard: Keyboar
     case "waiting":
       return "Driver missing";
     case "failed":
-      return run.failed ?? "";
+      return run.state === "failed" ? run.reason : "";
     case "pending":
       return "";
   }
@@ -127,7 +127,7 @@ function CurrentBackupStep({ run, keyboard }: { run: Run; keyboard: KeyboardInfo
   const row = BACKUP_ROWS.find((r) => ["running", "waiting", "failed"].includes(rowState(r, run)));
   if (!row) return null;
   const state = rowState(row, run);
-  const moving = state === "running" ? transfer(run.progress) : null;
+  const moving = run.state === "running" ? transfer(run.progress) : null;
   return (
     <Step title={row.title} state={state} detail={rowDetail(row, state, run, keyboard)} amount={moving?.amount} percent={moving?.percent}>
       {state === "waiting" && (
@@ -158,7 +158,7 @@ async function startBackup() {
   const { folder } = useKeyboard.getState();
   if (!folder) return;
   const started = await commands.backUpKeyboard(folder);
-  if (started.status === "error") useKeyboard.setState(({ run }) => ({ run: { ...run, failed: describeKeyboardError(started.error) } }));
+  if (started.status === "error") useKeyboard.setState(({ run }) => ({ run: nextRun(run, { state: "refused", reason: describeKeyboardError(started.error) }) }));
 }
 
 const GIB = 1024 ** 3;
@@ -264,24 +264,24 @@ function SetUp({ keyboard }: { keyboard: KeyboardInfo }) {
     <>
       <Group name="Software" after={installProblem && <Problem>{installProblem}</Problem>}>
         <Row name="Glassdeck" detail={done ? "Ready to install" : "Back up first"}>
-          <Button variant="primary" className={styles.action} disabled={!done || run.running} onClick={() => void install()}>
+          <Button variant="primary" className={styles.action} disabled={!done || run.state === "running"} onClick={() => void install()}>
             Install Glassdeck
           </Button>
         </Row>
       </Group>
       <Details keyboard={keyboard} />
       <Backups>
-        <Row name="Back up this keyboard" detail={run.running || run.needsYou ? "Backing up…" : done ? "Backed up" : "None yet"}>
-          {!run.running && !run.needsYou && !done && (
+        <Row name="Back up this keyboard" detail={backingUp(run) ? "Backing up…" : done ? "Backed up" : "None yet"}>
+          {!backingUp(run) && !done && (
             <Button variant="primary" className={styles.action} disabled={!folder} onClick={() => void startBackup()}>
               Back up
             </Button>
           )}
         </Row>
         {!done && <CurrentBackupStep run={run} keyboard={keyboard} />}
-        {run.failed && !run.current && <Problem>{run.failed}</Problem>}
+        {run.state === "failed" && run.current === null && <Problem>{run.reason}</Problem>}
         <Row light name="Save backups to" detail={<span className={styles.path}>{folder}</span>}>
-          <Button className={styles.small} onClick={() => void change()} disabled={run.running}>
+          <Button className={styles.small} onClick={() => void change()} disabled={run.state === "running"}>
             Change
           </Button>
         </Row>

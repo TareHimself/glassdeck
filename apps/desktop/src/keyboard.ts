@@ -14,47 +14,79 @@ export const BACKUP_ROWS: Row[] = [
 ];
 
 /** What a backup run has done so far, built from its `SetupUpdate`s. */
-export type Run = {
-  running: boolean;
-  finished: SetupStep[];
-  current: SetupStep | null;
-  /** The latest transfer progress, such as "reading flash: 6.00 / 16.00 MiB". */
-  progress: string | null;
-  needsYou: string[] | null;
-  failed: string | null;
-  /** The zip this run saved, once it's checked. */
-  backedUp: string | null;
+export type Run =
+  | { state: "idle" }
+  /** `progress`: the latest transfer progress, such as "reading flash: 6.00 / 16.00 MiB". */
+  | { state: "running"; finished: SetupStep[]; current: SetupStep | null; progress: string | null }
+  | { state: "needs_you"; finished: SetupStep[]; current: SetupStep; todo: string[] }
+  /** `current` is null when it failed between steps, or never started. */
+  | { state: "failed"; finished: SetupStep[]; current: SetupStep | null; reason: string }
+  /** `file`: the zip this run saved, checked. */
+  | { state: "backed_up"; file: string };
+
+/** What moves a backup run on: setup's updates, and the app being refused when it starts one. */
+export type RunEvent = SetupUpdate | { state: "refused"; reason: string };
+
+export const IDLE: Run = { state: "idle" };
+
+/** The run states each event may arrive in. Any other is out of order. */
+export const RUN_MOVES: Record<RunEvent["state"], readonly Run["state"][]> = {
+  started: ["idle", "running", "needs_you", "failed", "backed_up"],
+  note: ["running"],
+  needs_you: ["running"],
+  finished: ["running"],
+  failed: ["running"],
+  backed_up: ["running"],
+  ended: ["running", "needs_you", "failed", "backed_up"],
+  refused: ["idle", "needs_you", "failed", "backed_up"],
 };
 
-export const IDLE: Run = { running: false, finished: [], current: null, progress: null, needsYou: null, failed: null, backedUp: null };
-
-export function nextRun(run: Run, update: SetupUpdate): Run {
-  switch (update.state) {
+export function nextRun(run: Run, event: RunEvent): Run {
+  if (!RUN_MOVES[event.state].includes(run.state)) throw new Error(`a backup that's ${run.state} can't take ${event.state}`);
+  const finished = run.state === "running" ? run.finished : [];
+  switch (event.state) {
     case "started":
-      return { ...run, running: true, current: update.step, progress: null, needsYou: null, failed: null };
+      return { state: "running", finished, current: event.step, progress: null };
     case "note":
-      return update.progress ? { ...run, progress: update.text } : run;
+      return run.state === "running" && event.progress ? { ...run, progress: event.text } : run;
     case "needs_you":
-      return { ...run, needsYou: update.todo };
+      return { state: "needs_you", finished, current: event.step, todo: event.todo };
     case "finished":
-      return { ...run, finished: [...run.finished, update.step], current: null, progress: null };
+      return { state: "running", finished: [...finished, event.step], current: null, progress: null };
     case "failed":
-      return { ...run, failed: update.reason };
+      return { state: "failed", finished, current: run.state === "running" ? run.current : null, reason: event.reason };
     case "backed_up":
-      return { ...run, backedUp: update.file };
+      return { state: "backed_up", file: event.file };
     case "ended":
-      return { ...run, running: false };
+      return run.state === "running" ? IDLE : run;
+    case "refused":
+      return { state: "failed", finished: [], current: null, reason: event.reason };
   }
 }
 
+/** Whether a backup is under way, including one waiting on the user. */
+export function backingUp(run: Run): boolean {
+  return run.state === "running" || run.state === "needs_you";
+}
+
 export function rowState(row: Row, run: Run): RowState {
-  if (row.steps.every((s) => run.finished.includes(s))) return "done";
-  if (run.current && row.steps.includes(run.current)) {
-    if (run.needsYou) return "waiting";
-    if (run.failed) return "failed";
-    return run.running ? "running" : "pending";
+  switch (run.state) {
+    case "idle":
+      return "pending";
+    case "backed_up":
+      return "done";
+    case "running":
+      return stepState(row, run.finished, run.current, "running");
+    case "needs_you":
+      return stepState(row, run.finished, run.current, "waiting");
+    case "failed":
+      return stepState(row, run.finished, run.current, "failed");
   }
-  return "pending";
+}
+
+function stepState(row: Row, finished: SetupStep[], current: SetupStep | null, now: RowState): RowState {
+  if (row.steps.every((s) => finished.includes(s))) return "done";
+  return current !== null && row.steps.includes(current) ? now : "pending";
 }
 
 /** "reading flash: 6.00 / 16.00 MiB" as a share and a short amount. */
@@ -133,7 +165,7 @@ export async function followKeyboard(): Promise<() => void> {
   void refreshBackups();
   void refreshKeyboard();
   const timer = window.setInterval(() => {
-    if (!useKeyboard.getState().run.running) void refreshKeyboard();
+    if (useKeyboard.getState().run.state !== "running") void refreshKeyboard();
   }, LOOK_EVERY_MS);
   return () => {
     unlisten();
@@ -149,7 +181,7 @@ export function mine(store: Store): BackupSummary[] {
 
 /** Whether this keyboard has a saved, checked backup: what Install and Restore wait for. */
 export function backedUp(store: Store): boolean {
-  return store.run.backedUp !== null || mine(store).length > 0;
+  return store.run.state === "backed_up" || mine(store).length > 0;
 }
 
 /** Adds a backup made elsewhere (a zip, or with `folder` a backup folder); why it was refused, or null. */
