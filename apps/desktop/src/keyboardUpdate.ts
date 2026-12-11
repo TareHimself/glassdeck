@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { commands, events, type GlassdeckBuild, type GlassdeckOffer, type KeyboardError, type UpdateChange, type UpdateProgress, type UpdateStage } from "./bindings";
-import { describeKeyboardError, refreshKeyboard, transfer, useKeyboard, type RowState } from "./keyboard";
+import { describeKeyboardError, installedOf, refreshKeyboard, transfer, useKeyboard, type RowState } from "./keyboard";
 
 /** An update the user started, until it works. */
 export type UpdateRun =
@@ -146,7 +146,7 @@ export async function tryAgain() {
   const { accepted } = useKeyboardUpdate.getState();
   useKeyboardUpdate.setState({ run: { state: "idle" } });
   await refreshKeyboard();
-  const offer = useKeyboard.getState().keyboard?.glassdeck?.offer;
+  const offer = installedOf(useKeyboard.getState().keyboard)?.offer;
   if (accepted && offer?.state === "update" && sameChange(offer.change, accepted)) await startUpdate(accepted);
 }
 

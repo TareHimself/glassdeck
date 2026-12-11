@@ -573,15 +573,19 @@ export type InstalledGlassdeck = {
 	offer: GlassdeckOffer,
 };
 
-export type Keyboard = {
-	software: Software,
-	/**  The key scanner's USB serial, which names the keyboard's backup folder. */
-	serial: string | null,
-	firmware: string | null,
-	computer: Computer | null,
-	/**  `None` if Glassdeck isn't on the keyboard, or its computer didn't answer. */
-	glassdeck: InstalledGlassdeck | null,
-};
+/**
+ *  The keyboard by what it runs, as far as the host can tell. `serial` is the key scanner's USB
+ *  serial, which names the keyboard's backup folder.
+ */
+export type Keyboard = 
+/**  No keyboard is plugged in, or neither chip answers. */
+{ software: "absent" } | 
+/**  Flux's own firmware and display software: Glassdeck isn't on it yet. */
+{ software: "flux"; serial: string | null; firmware: string | null; computer: Computer } | { software: "glassdeck"; serial: string | null; firmware: string | null; computer: Computer | null; 
+/**  `None` if its computer didn't answer, or says Glassdeck's boot guard isn't there. */
+glassdeck: InstalledGlassdeck | null } | 
+/**  The key scanner answers but the keyboard's computer doesn't, so what it starts can't be told. */
+{ software: "unknown"; serial: string | null; firmware: string };
 
 export type KeyboardError = 
 /**  This app is already backing it up or updating it. */
@@ -914,15 +918,6 @@ export type ShowState = "shown" |
 export type Sizing = { kind: "fixed"; size: Dims } | { kind: "range"; size: Dims; min: Dims; max: Dims } | 
 /**  Any size on the panel; stored as the smallest widget up to the whole panel */
 { kind: "any"; size: Dims };
-
-/**  What the keyboard runs, as far as the host can tell. */
-export type Software = 
-/**  No keyboard is plugged in, or neither chip answers. */
-"absent" | 
-/**  Flux's own firmware and display software: Glassdeck isn't on it yet. */
-"flux" | "glassdeck" | 
-/**  The key scanner answers but the keyboard's computer doesn't, so what it starts can't be told. */
-"unknown";
 
 /**  What an editor saves: its scripts, and the title and version for `manifest.json`. */
 export type SourceEdit = {

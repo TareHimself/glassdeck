@@ -17,7 +17,6 @@ import type {
   UpdateProgress,
   SetupStep,
   SetupUpdate,
-  Software,
   Dims,
   EffectEdit,
   EffectPicture,
@@ -188,6 +187,8 @@ function mockBackup(folder: string, created: number): BackupSummary {
   return { serial: MOCK_SERIAL, file: `${folder}\\${MOCK_SERIAL} 2026-11-27 21.04.zip`, created, firmware: "1.4.9.D", display: "1.4.19", bytes: 148_570_911 };
 }
 
+type Software = Keyboard["software"];
+
 /** The plugged-in keyboard; a test picks Flux software with `localStorage["glassdeck.mock.keyboard"] = "flux"` before loading. */
 const keyboard = {
   software: ((localStorage.getItem("glassdeck.mock.keyboard") as Software | null) ?? "glassdeck") satisfies Software,
@@ -213,14 +214,17 @@ function startMockUpdate(asked: UpdateChange | "check again") {
 }
 
 function mockKeyboard(): Keyboard {
-  if (keyboard.software === "absent") return { software: "absent", serial: null, firmware: null, computer: null, glassdeck: null };
-  return {
-    software: keyboard.software,
-    serial: MOCK_SERIAL,
-    firmware: keyboard.software === "glassdeck" ? "glassdeck-scanner 0.0.1" : "1.4.9.D",
-    computer: { bridge: "1.4.8", display: "1.4.19", free_bytes: 5_900_000_000 },
-    glassdeck: keyboard.software === "glassdeck" ? { build: keyboard.build, offer: keyboard.offer } : null,
-  };
+  const computer = { bridge: "1.4.8", display: "1.4.19", free_bytes: 5_900_000_000 };
+  switch (keyboard.software) {
+    case "absent":
+      return { software: "absent" };
+    case "unknown":
+      return { software: "unknown", serial: MOCK_SERIAL, firmware: "1.4.9.D" };
+    case "flux":
+      return { software: "flux", serial: MOCK_SERIAL, firmware: "1.4.9.D", computer };
+    case "glassdeck":
+      return { software: "glassdeck", serial: MOCK_SERIAL, firmware: "glassdeck-scanner 0.0.1", computer, glassdeck: { build: keyboard.build, offer: keyboard.offer } };
+  }
 }
 
 /** A backup run as glassdeck-setup reports it, a step every few hundred milliseconds. */

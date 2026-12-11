@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { commands, events, type BackupSummary, type Keyboard, type KeyboardError, type SetupStep, type SetupUpdate } from "./bindings";
+import { commands, events, type BackupSummary, type InstalledGlassdeck, type Keyboard, type KeyboardError, type SetupStep, type SetupUpdate } from "./bindings";
 
 export type RowState = "pending" | "running" | "waiting" | "done" | "failed";
 
@@ -181,9 +181,19 @@ export async function followKeyboard(): Promise<() => void> {
   };
 }
 
+/** The key scanner's USB serial, which names the keyboard's backup folder. */
+function serialOf(keyboard: Keyboard | null): string | null {
+  return keyboard && keyboard.software !== "absent" ? keyboard.serial : null;
+}
+
+/** What Glassdeck on the keyboard says about itself, when it says. */
+export function installedOf(keyboard: Keyboard | null): InstalledGlassdeck | null {
+  return keyboard?.software === "glassdeck" ? keyboard.glassdeck : null;
+}
+
 /** This keyboard's saved backups, newest first. */
 export function mine(store: Store): BackupSummary[] {
-  const serial = store.keyboard?.serial;
+  const serial = serialOf(store.keyboard);
   return serial ? store.backups.filter((b) => b.serial === serial) : [];
 }
 
@@ -199,7 +209,7 @@ export async function importBackup(folder: boolean): Promise<string | null> {
   const picked = await commands.pickBackup(folder);
   if (picked.status === "error") return describeKeyboardError(picked.error);
   if (!picked.data) return null;
-  const result = await commands.importBackup(store, picked.data, keyboard?.serial ?? null);
+  const result = await commands.importBackup(store, picked.data, serialOf(keyboard));
   if (result.status === "error") return describeKeyboardError(result.error);
   await refreshBackups();
   return null;

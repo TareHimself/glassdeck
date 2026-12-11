@@ -3,7 +3,7 @@ import { commands, type BackupSummary, type Keyboard as KeyboardInfo, type Updat
 import { Button } from "../components/Button";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, importBackup, mine, nextRun, rowState, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
+import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, importBackup, installedOf, mine, nextRun, rowState, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
 import { checkAgain, describeBuild, sameChange, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardUpdate, useUpdating } from "../keyboardUpdate";
 import styles from "./Keyboard.module.css";
 
@@ -107,7 +107,10 @@ function Row({ name, icon, detail, problem, light, children }: { name: string; i
   );
 }
 
-function rowDetail(row: BackupStep, state: RowState, run: Run, keyboard: KeyboardInfo): string {
+type FluxKeyboard = Extract<KeyboardInfo, { software: "flux" }>;
+type GlassdeckKeyboard = Extract<KeyboardInfo, { software: "glassdeck" }>;
+
+function rowDetail(row: BackupStep, state: RowState, run: Run, keyboard: FluxKeyboard): string {
   switch (state) {
     case "done":
       return row.steps[0] === "scanner_found" ? `Flux firmware ${keyboard.firmware ?? ""}`.trim() : row.done;
@@ -123,7 +126,7 @@ function rowDetail(row: BackupStep, state: RowState, run: Run, keyboard: Keyboar
 }
 
 /** What the backup is doing, or what stopped it. */
-function CurrentBackupStep({ run, keyboard }: { run: Run; keyboard: KeyboardInfo }) {
+function CurrentBackupStep({ run, keyboard }: { run: Run; keyboard: FluxKeyboard }) {
   const row = BACKUP_ROWS.find((r) => ["running", "waiting", "failed"].includes(rowState(r, run)));
   if (!row) return null;
   const state = rowState(row, run);
@@ -172,10 +175,11 @@ function backupTime(backup: BackupSummary): string {
   return new Date(backup.created * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
-function Details({ keyboard }: { keyboard: KeyboardInfo }) {
-  const { software, serial, firmware, computer, glassdeck } = keyboard;
+function Details({ keyboard }: { keyboard: FluxKeyboard | GlassdeckKeyboard }) {
+  const { serial, firmware, computer } = keyboard;
+  const glassdeck = installedOf(keyboard);
   const facts: [string, string][] = [];
-  if (software === "glassdeck") facts.push(["Glassdeck", glassdeck?.build ? describeBuild(glassdeck.build) : "Unknown"]);
+  if (keyboard.software === "glassdeck") facts.push(["Glassdeck", glassdeck?.build ? describeBuild(glassdeck.build) : "Unknown"]);
   if (serial) facts.push(["Serial", serial]);
   facts.push(["Key scanner firmware", firmware ?? "Not answering"]);
   if (computer) facts.push(["Free space", `${(computer.free_bytes / GIB).toFixed(1)} GB`]);
@@ -247,7 +251,7 @@ function Backups({ children }: { children?: ReactNode }) {
   );
 }
 
-function SetUp({ keyboard }: { keyboard: KeyboardInfo }) {
+function SetUp({ keyboard }: { keyboard: FluxKeyboard }) {
   const store = useKeyboard();
   const { folder, run } = store;
   const [installProblem, setInstallProblem] = useState<string | null>(null);
@@ -290,7 +294,7 @@ function SetUp({ keyboard }: { keyboard: KeyboardInfo }) {
 }
 
 /** Glassdeck on the keyboard, and updating it. */
-function Software({ keyboard }: { keyboard: KeyboardInfo }) {
+function Software({ keyboard }: { keyboard: GlassdeckKeyboard }) {
   const run = useKeyboardUpdate((s) => s.run);
   const view = softwareView(keyboard.glassdeck?.offer ?? null, run);
   const [confirming, setConfirming] = useState<UpdateChange | null>(null);
@@ -382,7 +386,7 @@ function Restore() {
   );
 }
 
-function Installed({ keyboard }: { keyboard: KeyboardInfo }) {
+function Installed({ keyboard }: { keyboard: GlassdeckKeyboard }) {
   return (
     <>
       <Software keyboard={keyboard} />
