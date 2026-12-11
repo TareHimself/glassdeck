@@ -980,6 +980,76 @@ mod tests {
         assert_eq!(WIRE, fingerprint, "the wire changed: set WIRE to {fingerprint:#010x}");
     }
 
+    fn one_of_each_kind() -> Vec<Message> {
+        vec![
+            Message::StreamStart(StreamInfo { stream_id: 4, codec: Codec::H264, mode: Mode::Live { clock_offset_us: -1_093_250 }, width: 1920, height: 1080 }),
+            Message::Frame(Frame { stream_id: 3, seq: 9, time_us: 1_234_567, keyframe: true, payload: vec![0, 0, 0, 1, 0x65] }),
+            Message::StreamEnd { stream_id: 3 },
+            Message::ClockProbe { sent_us: 1_795_567_092_181_099 },
+            Message::ClockReply { probe_sent_us: 1, received_us: 1_795_567_093_267_780 },
+            Message::SelectBackground { name: "background.local.a.b".into() },
+            Message::ModuleData { instance: 3, payload: vec![0x81, 0xa3, b'c', b'p', b'u', 0x2a] },
+            Message::PutFile(PutFile { target: FileTarget::Package("a.b.board".into()), offset: 262_144, total: 300_000, data: vec![1, 2, 3] }),
+            Message::PutDone { target: FileTarget::Package("a.b.board".into()) },
+            Message::PutRefused { target: FileTarget::Package("a.b.board".into()), reason: "no space left".into() },
+            Message::ModuleResource { instance: 4, name: "cover".into(), data: vec![0x89, b'P', b'N', b'G'] },
+            Message::BackgroundData { payload: vec![0x81, 0xa1, b'a', 1] },
+            Message::SetWidgets { widgets: vec![WidgetSlot { package: "widget.local.user.clock".into(), x: 792, y: 16, w: 320, h: 160 }] },
+            Message::Inventory { packages: vec![HeldPackage { name: "a.b.board".into(), digest: 0x0123_4567_89ab_cdef }] },
+            Message::RemovePackages { names: vec!["a.b.board".into(), "c.d.board".into()] },
+            Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: Kind::KeyboardEvent, message: 7, payload: vec![1, 6] },
+            Message::HostTime { unix_ms: 1_795_852_800_123, utc_offset_s: -8 * 3600 },
+            Message::Blocked {
+                packages: vec![BlockedPackage {
+                    package: "widget.a.b.c".into(),
+                    deck: "0123456789abcdef".into(),
+                    made_for: "0.1.0".into(),
+                    crashed_on: "0.2.0".into(),
+                    error: "gone".into(),
+                }],
+            },
+            Message::SelectEffect { name: Some("effect.local.user.sparkle".into()) },
+            Message::Hello { version: LinkVersion { release: [1, 2, 3], wire: 0x0405_0607 } },
+            Message::EffectData { payload: vec![0x81, 0xa1, b'b', 2] },
+            Message::HostLocale { language: "en-US".into(), hour24: false, fahrenheit: true, decimal: ".".into() },
+        ]
+    }
+
+    /// What each of `one_of_each_kind` was on the wire before its header was a type, byte for byte.
+    const GOLDEN: [&str; 22] = [
+        "c7010000140000000400000001010000800738047e51efffffffffff",
+        "c702000019000000030000000900000087d6120000000000010000000000000165",
+        "c70300000400000003000000",
+        "c7040000080000006b28b30a0f610600",
+        "c705000010000000010000000000000044bdc30a0f610600",
+        "c7060000140000006261636b67726f756e642e6c6f63616c2e612e62",
+        "c70700000a0000000300000081a36370752a",
+        "c708000020000000010900000000040000000000e093040000000000612e622e626f617264010203",
+        "c70900000d00000001090000612e622e626f617264",
+        "c70a00001a00000001090000612e622e626f6172646e6f207370616365206c656674",
+        "c70b00000d00000004000500636f76657289504e47",
+        "c70c00000400000081a16101",
+        "c70d00002400000001000000180310004001a000177769646765742e6c6f63616c2e757365722e636c6f636b",
+        "c70e00001600000001000000efcdab896745230109612e622e626f617264",
+        "c70f0000180000000200000009612e622e626f61726409632e642e626f617264",
+        "c71000000700000005020007000106",
+        "c71100000c0000007b102b21a2010000808fffff",
+        "c712000038000000010000000c007769646765742e612e622e631000303132333435363738396162636465660500302e312e300500302e322e300400676f6e65",
+        "c7130000190000006566666563742e6c6f63616c2e757365722e737061726b6c65",
+        "c71400000a00000001000200030007060504",
+        "c71500000400000081a16202",
+        "c7160000080000000205656e2d55532e",
+    ];
+
+    #[test]
+    fn every_kind_of_message_keeps_its_bytes() {
+        for (message, golden) in one_of_each_kind().into_iter().zip(GOLDEN) {
+            let hex: String = message.encode().iter().map(|byte| format!("{byte:02x}")).collect();
+            assert_eq!(hex, golden, "{message:?}");
+            assert_eq!(Message::read_from(&mut message.encode().as_slice()).unwrap(), Some(message));
+        }
+    }
+
     #[test]
     fn clean_eof_between_messages_is_not_an_error() {
         assert!(Message::read_from(&mut [].as_slice()).unwrap().is_none());
