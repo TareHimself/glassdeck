@@ -33,10 +33,41 @@ pub enum Kind {
     Choice { default: String, values: Vec<String> },
 }
 
+/// An option's or section's key after its sections' keys, such as `motion.rings.speed`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OptionPath {
+    text: String,
+    key_at: usize,
+}
+
+impl OptionPath {
+    /// `key`, inside `parent` or at the top.
+    fn new(parent: Option<&OptionPath>, key: &str) -> Self {
+        match parent {
+            None => Self { text: key.to_owned(), key_at: 0 },
+            Some(parent) => Self { text: format!("{}.{key}", parent.text), key_at: parent.text.len() + 1 },
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// Its own key, without its sections', such as `speed`.
+    pub fn key(&self) -> &str {
+        &self.text[self.key_at..]
+    }
+}
+
+impl std::fmt::Display for OptionPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct OptionItem {
-    /// Its key with its sections', such as `motion.rings.speed`
-    pub path: String,
+    pub path: OptionPath,
     pub label: String,
     pub kind: Kind,
     pub visible: bool,
@@ -45,7 +76,7 @@ pub struct OptionItem {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
-    Section { path: String, label: String, items: Vec<Item> },
+    Section { path: OptionPath, label: String, items: Vec<Item> },
     Option(OptionItem),
     Heading(String),
 }
@@ -128,7 +159,7 @@ impl Panel {
     }
 
     pub fn defaults(&self) -> Values {
-        self.options().into_iter().map(|o| (o.path.clone(), o.kind.default_value())).collect()
+        self.options().into_iter().map(|o| (o.path.to_string(), o.kind.default_value())).collect()
     }
 
     /// Chosen values over the defaults; a value that no longer fits is dropped, with why.
@@ -151,7 +182,7 @@ impl Panel {
     }
 
     /// Which options exist and their kinds: what every run must keep the same.
-    fn signature(&self) -> Vec<(String, &'static str)> {
+    fn signature(&self) -> Vec<(OptionPath, &'static str)> {
         self.options().into_iter().map(|o| (o.path.clone(), o.kind.name())).collect()
     }
 }
@@ -163,13 +194,9 @@ impl Panel {
             let indent = "    ".repeat(depth);
             for item in items {
                 match item {
-                    Item::Option(option) => {
-                        let key = option.path.rsplit('.').next().expect("a path has a key");
-                        out.push_str(&format!("{indent}{key}: {},\n", leaf(&option.kind)));
-                    }
+                    Item::Option(option) => out.push_str(&format!("{indent}{}: {},\n", option.path.key(), leaf(&option.kind))),
                     Item::Section { path, items, .. } => {
-                        let key = path.rsplit('.').next().expect("a path has a key");
-                        out.push_str(&format!("{indent}{key}: {{\n"));
+                        out.push_str(&format!("{indent}{}: {{\n", path.key()));
                         fields(items, depth + 1, leaf, out);
                         out.push_str(&format!("{indent}}},\n"));
                     }
@@ -326,27 +353,21 @@ pub fn read_values<'a>(owner: &str, panel: &Panel, stored: impl Iterator<Item = 
 
 /// `options` for `host.luau`: the values, nested by section like the panel.
 pub fn options_table(lua: &Lua, panel: &Panel, values: &Values) -> Result<Table> {
-    nested(lua, &panel.items, &|option| values.get(&option.path).cloned().unwrap_or_else(|| option.kind.default_value()).to_lua(lua))
+    nested(lua, &panel.items, &|option| values.get(option.path.as_str()).cloned().unwrap_or_else(|| option.kind.default_value()).to_lua(lua))
 }
 
 /// `changed` for `host.luau`: the same shape, each option `true` if its path is in `changed`, or every
 /// option `true` when `changed` is `None` (the first call).
 pub fn changed_table(lua: &Lua, panel: &Panel, changed: Option<&BTreeSet<String>>) -> Result<Table> {
-    nested(lua, &panel.items, &|option| Ok(Value::Boolean(changed.is_none_or(|c| c.contains(&option.path)))))
+    nested(lua, &panel.items, &|option| Ok(Value::Boolean(changed.is_none_or(|c| c.contains(option.path.as_str())))))
 }
 
 fn nested(lua: &Lua, items: &[Item], leaf: &dyn Fn(&OptionItem) -> mlua::Result<Value>) -> Result<Table> {
     let table = lua.create_table().lua_context("creating options")?;
     for item in items {
         match item {
-            Item::Option(option) => {
-                let key = option.path.rsplit('.').next().expect("a path has a key");
-                table.raw_set(key, leaf(option).lua_context("filling options")?).lua_context("filling options")?;
-            }
-            Item::Section { path, items, .. } => {
-                let key = path.rsplit('.').next().expect("a path has a key");
-                table.raw_set(key, nested(lua, items, leaf)?).lua_context("filling options")?;
-            }
+            Item::Option(option) => table.raw_set(option.path.key(), leaf(option).lua_context("filling options")?).lua_context("filling options")?,
+            Item::Section { path, items, .. } => table.raw_set(path.key(), nested(lua, items, leaf)?).lua_context("filling options")?,
             Item::Heading(_) => {}
         }
     }
@@ -516,7 +537,7 @@ impl UserData for Handle {
 
 /// A section being built; options are indexes into `State::options`.
 struct Frame {
-    path: String,
+    path: OptionPath,
     label: String,
     items: Vec<Built>,
 }
@@ -527,19 +548,31 @@ enum Built {
     Heading(String),
 }
 
+#[derive(Default)]
 struct State {
-    stack: Vec<Frame>,
+    top: Vec<Built>,
+    /// Sections still open, innermost last
+    sections: Vec<Frame>,
     options: Vec<OptionItem>,
-    paths: BTreeSet<String>,
+    paths: BTreeSet<OptionPath>,
+}
+
+impl State {
+    fn parent(&self) -> Option<&OptionPath> {
+        self.sections.last().map(|frame| &frame.path)
+    }
+
+    fn items(&mut self) -> &mut Vec<Built> {
+        match self.sections.last_mut() {
+            Some(frame) => &mut frame.items,
+            None => &mut self.top,
+        }
+    }
 }
 
 fn execute(source: &str, values: &Values) -> Result<Panel> {
     let vm = Vm::with(Standard::Repeatable)?;
-    let state = Rc::new(RefCell::new(State {
-        stack: vec![Frame { path: String::new(), label: String::new(), items: Vec::new() }],
-        options: Vec::new(),
-        paths: BTreeSet::new(),
-    }));
+    let state = Rc::new(RefCell::new(State::default()));
     let lua = vm.lua();
     install_fields(lua)?;
     lua.globals().set("color", crate::color::color_api(lua)?).lua_context("installing color")?;
@@ -549,13 +582,12 @@ fn execute(source: &str, values: &Values) -> Result<Panel> {
     install_structure(lua, &state, &current, values)?;
     vm.load::<()>(source, "options.luau")?;
 
-    let mut state = state.replace(State { stack: Vec::new(), options: Vec::new(), paths: BTreeSet::new() });
-    ensure!(state.stack.len() == 1, "a section didn't finish");
+    let state = state.take();
+    ensure!(state.sections.is_empty(), "a section didn't finish");
     for option in &state.options {
         check_kind(option).with_context(|| format!("option {}", option.path))?;
     }
-    let root = state.stack.pop().expect("the root frame");
-    Ok(Panel { items: finish(root.items, &state.options) })
+    Ok(Panel { items: finish(state.top, &state.options) })
 }
 
 fn finish(items: Vec<Built>, options: &[OptionItem]) -> Vec<Item> {
@@ -659,7 +691,7 @@ fn runtime(e: anyhow::Error) -> mlua::Error {
 /// `option`, `section` and `heading`, which record into `state` and fill `current` as they go.
 fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, current: &Table, values: &Values) -> Result<()> {
     let globals = lua.globals();
-    let tables: Rc<RefCell<BTreeMap<String, Table>>> = Rc::new(RefCell::new(BTreeMap::from([(String::new(), current.clone())])));
+    let tables: Rc<RefCell<BTreeMap<Option<OptionPath>, Table>>> = Rc::new(RefCell::new(BTreeMap::from([(None, current.clone())])));
 
     let recording = Rc::clone(state);
     let known = Rc::clone(&tables);
@@ -680,16 +712,16 @@ fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, current: &Table, val
                 .0
                 .clone();
             let mut state = recording.borrow_mut();
-            let parent = state.stack.last().expect("the root frame").path.clone();
-            let path = if parent.is_empty() { key.clone() } else { format!("{parent}.{key}") };
+            let parent = state.parent().cloned();
+            let path = OptionPath::new(parent.as_ref(), &key);
             if !state.paths.insert(path.clone()) {
                 return Err(mlua::Error::runtime(format!("{path} is declared twice")));
             }
-            let value = values.get(&path).cloned().unwrap_or_else(|| kind.default_value());
+            let value = values.get(path.as_str()).cloned().unwrap_or_else(|| kind.default_value());
             known.borrow()[&parent].raw_set(key, value.to_lua(lua)?)?;
             let index = state.options.len();
             state.options.push(OptionItem { path, label, kind, visible: true, hint: None });
-            state.stack.last_mut().expect("the root frame").items.push(Built::Option(index));
+            state.items().push(Built::Option(index));
             Ok(Handle { state: Rc::clone(&recording), index })
         })
         .lua_context("creating option")?;
@@ -707,22 +739,22 @@ fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, current: &Table, val
             };
             let path = {
                 let mut state = recording.borrow_mut();
-                let parent = state.stack.last().expect("the root frame").path.clone();
-                let path = if parent.is_empty() { key.clone() } else { format!("{parent}.{key}") };
+                let parent = state.parent().cloned();
+                let path = OptionPath::new(parent.as_ref(), &key);
                 if !state.paths.insert(path.clone()) {
                     return Err(mlua::Error::runtime(format!("{path} is declared twice")));
                 }
                 let table = guarded_table(lua, &format!("current.{path}")).map_err(runtime)?;
                 known.borrow()[&parent].raw_set(key, &table)?;
-                known.borrow_mut().insert(path.clone(), table);
-                state.stack.push(Frame { path: path.clone(), label, items: Vec::new() });
+                known.borrow_mut().insert(Some(path.clone()), table);
+                state.sections.push(Frame { path: path.clone(), label, items: Vec::new() });
                 path
             };
             body.call::<()>(())?;
             let mut state = recording.borrow_mut();
-            let frame = state.stack.pop().expect("the section's frame");
+            let frame = state.sections.pop().expect("the section's frame");
             debug_assert_eq!(frame.path, path);
-            state.stack.last_mut().expect("the root frame").items.push(Built::Section(frame));
+            state.items().push(Built::Section(frame));
             Ok(())
         })
         .lua_context("creating section")?;
@@ -731,7 +763,7 @@ fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, current: &Table, val
     let recording = Rc::clone(state);
     let heading = lua
         .create_function(move |_, text: String| {
-            recording.borrow_mut().stack.last_mut().expect("the root frame").items.push(Built::Heading(text));
+            recording.borrow_mut().items().push(Built::Heading(text));
             Ok(())
         })
         .lua_context("creating heading")?;
