@@ -93,14 +93,35 @@ impl LayoutView {
 /// What the classic tracker must do with its settings at the next scan.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ClassicSetup {
-    /// A frame was just attached: load every key's settings.
+    /// Load every key's settings for the mode in use.
     #[default]
-    Attach,
-    /// The mode changed: reload every key's settings.
-    Reload,
+    Load,
     /// The keymap was replaced while attached: one scan on table 0, then the profile's mode.
     Replaced,
     Ready,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupEvent {
+    KeyframeChanged,
+    /// The mode in use changed, or its table did.
+    ActuationChanged,
+    KeymapReplacedWhileAttached,
+    /// A classic scan finished in `mode`.
+    Scanned { mode: u32 },
+}
+
+impl ClassicSetup {
+    pub fn next(self, event: SetupEvent) -> Self {
+        match (self, event) {
+            (_, SetupEvent::KeyframeChanged) => Self::Load,
+            (Self::Ready, SetupEvent::ActuationChanged) => Self::Load,
+            (state, SetupEvent::ActuationChanged) => state,
+            (_, SetupEvent::KeymapReplacedWhileAttached) => Self::Replaced,
+            (Self::Replaced, SetupEvent::Scanned { mode }) if mode != 0 => Self::Load,
+            (_, SetupEvent::Scanned { .. }) => Self::Ready,
+        }
+    }
 }
 
 /// The keyboard HID report a scan wants sent.
@@ -214,7 +235,7 @@ impl Default for Runtime {
             classic_settings: [Settings::default(); ROWS],
             classic_keys: [Keys::default(); ROWS],
             classic_neighbors: [Neighbors::default(); ROWS],
-            classic_setup: ClassicSetup::Attach,
+            classic_setup: ClassicSetup::Load,
             refinement_active: false,
             refinement: None,
             depth_rows: [DepthRow::default(); ROWS],
@@ -357,7 +378,7 @@ impl Runtime {
         self.move_keyframe(keyframe.map_or(KeyframeState::Absent, KeyframeState::Attached));
         self.rest_ref_valid = false;
         self.lifecycle.calibrated = false;
-        self.classic_setup = ClassicSetup::Attach;
+        self.advance_setup(SetupEvent::KeyframeChanged);
         self.classic_keys = [Keys::default(); ROWS];
         self.classic_neighbors = [Neighbors::default(); ROWS];
         self.key_pressed = [false; MAX_KEYS];
@@ -399,10 +420,12 @@ impl Runtime {
         self.macro_hid_ready = ready;
     }
 
+    fn advance_setup(&mut self, event: SetupEvent) {
+        self.classic_setup = self.classic_setup.next(event);
+    }
+
     fn reload_actuation(&mut self) {
-        if self.classic_setup == ClassicSetup::Ready {
-            self.classic_setup = ClassicSetup::Reload;
-        }
+        self.advance_setup(SetupEvent::ActuationChanged);
         self.fixed_change_since_us = [None; MAX_KEYS];
         for r in &mut self.rapid {
             r.rearm();
@@ -426,7 +449,7 @@ impl Runtime {
         self.macro_nkro_bitmap = [0; 32];
         self.reload_actuation();
         if self.keyframe.attached().is_some() {
-            self.classic_setup = ClassicSetup::Replaced;
+            self.advance_setup(SetupEvent::KeymapReplacedWhileAttached);
         }
         self.keymap_len = blob.len();
         self.layouts = layouts;
@@ -755,11 +778,7 @@ impl Runtime {
             }
             base += n;
         }
-        self.classic_setup = if replaced && mode != 0 {
-            ClassicSetup::Reload
-        } else {
-            ClassicSetup::Ready
-        };
+        self.advance_setup(SetupEvent::Scanned { mode });
         base
     }
 
@@ -1357,6 +1376,32 @@ mod tests {
     #[test]
     fn the_constant_default_is_the_default() {
         assert_eq!(Runtime::DEFAULT, Runtime::default());
+    }
+
+    #[test]
+    fn classic_setup_moves_as_its_table_says() {
+        use ClassicSetup::*;
+        use SetupEvent::*;
+        let table = [
+            (Load, KeyframeChanged, Load),
+            (Replaced, KeyframeChanged, Load),
+            (Ready, KeyframeChanged, Load),
+            (Load, ActuationChanged, Load),
+            (Replaced, ActuationChanged, Replaced),
+            (Ready, ActuationChanged, Load),
+            (Load, KeymapReplacedWhileAttached, Replaced),
+            (Replaced, KeymapReplacedWhileAttached, Replaced),
+            (Ready, KeymapReplacedWhileAttached, Replaced),
+            (Load, Scanned { mode: 0 }, Ready),
+            (Replaced, Scanned { mode: 0 }, Ready),
+            (Ready, Scanned { mode: 0 }, Ready),
+            (Load, Scanned { mode: 1 }, Ready),
+            (Replaced, Scanned { mode: 1 }, Load),
+            (Ready, Scanned { mode: 1 }, Ready),
+        ];
+        for (from, event, to) in table {
+            assert_eq!(from.next(event), to, "{from:?} on {event:?}");
+        }
     }
 
     const ANSI: KeyframeLayout = KeyframeLayout::Ansi;

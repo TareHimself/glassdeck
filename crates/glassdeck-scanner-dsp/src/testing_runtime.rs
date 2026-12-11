@@ -316,8 +316,7 @@ fn runtime_case(
         }
         mix_bytes(&mut h, &rt.macro_nkro_bitmap);
         let setup = match rt.classic_setup {
-            ClassicSetup::Attach => 0,
-            ClassicSetup::Reload => 1,
+            ClassicSetup::Load => 0,
             ClassicSetup::Replaced => 2,
             ClassicSetup::Ready => 3,
         };
