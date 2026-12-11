@@ -264,6 +264,12 @@ export function ResourceGallery({
     if (gifSources.length > 0) toMode({ kind: "adding_gifs", folder, half, sources: gifSources });
   };
 
+  const pickFiles = async () => {
+    const picked = await commands.pickResourceFiles();
+    if (picked.status === "error") return setProblem(describeLibraryError(picked.error));
+    await addFrom(picked.data);
+  };
+
   const gifDone = (added: { path: string; list: ResourceList } | null) => {
     if (added) {
       setProblem(null);
@@ -375,7 +381,7 @@ export function ResourceGallery({
             </button>
           ))}
         </div>
-        <button type="button" className={styles.add} onClick={() => void commands.pickResourceFiles().then(addFrom)}>
+        <button type="button" className={styles.add} onClick={() => void pickFiles()}>
           Add files
         </button>
       </div>
@@ -422,7 +428,7 @@ export function ResourceGallery({
             </svg>
             <div className={styles.emptyTitle}>No resources yet</div>
             <div className={styles.emptyNote}>Drop pictures, fonts or data files here</div>
-            <button type="button" className={styles.add} onClick={() => void commands.pickResourceFiles().then(addFrom)}>
+            <button type="button" className={styles.add} onClick={() => void pickFiles()}>
               Add files
             </button>
           </div>

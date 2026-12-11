@@ -142,10 +142,18 @@ export async function refreshBackups() {
   else useKeyboard.setState({ backups: [], backupsError: describeKeyboardError(listed.error) });
 }
 
-export async function setFolder(folder: string) {
+async function setFolder(folder: string) {
   localStorage.setItem(FOLDER_KEY, folder);
   useKeyboard.setState({ folder });
   await refreshBackups();
+}
+
+/** Asks where backups go and keeps the answer; why the dialog failed, or null. */
+export async function changeFolder(): Promise<string | null> {
+  const picked = await commands.pickBackupsFolder();
+  if (picked.status === "error") return describeKeyboardError(picked.error);
+  if (picked.data) await setFolder(picked.data);
+  return null;
 }
 
 const LOOK_EVERY_MS = 10_000;
@@ -189,8 +197,9 @@ export async function importBackup(folder: boolean): Promise<string | null> {
   const { folder: store, keyboard } = useKeyboard.getState();
   if (!store) return "Pick where backups go first";
   const picked = await commands.pickBackup(folder);
-  if (!picked) return null;
-  const result = await commands.importBackup(store, picked, keyboard?.serial ?? null);
+  if (picked.status === "error") return describeKeyboardError(picked.error);
+  if (!picked.data) return null;
+  const result = await commands.importBackup(store, picked.data, keyboard?.serial ?? null);
   if (result.status === "error") return describeKeyboardError(result.error);
   await refreshBackups();
   return null;

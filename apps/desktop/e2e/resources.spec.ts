@@ -174,6 +174,13 @@ test("a PNG becomes a sprite once it splits evenly", async ({ page }) => {
   await expect(page.getByRole("button", { name: "run.png" })).toBeHidden();
 });
 
+test("a file dialog that fails says why", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.fail", JSON.stringify({ pick_resource_files: { kind: "io", reason: "the file dialog: it crashed" } })));
+  await openGallery(page);
+  await page.getByRole("button", { name: "Add files" }).first().click();
+  await expect(page.getByRole("alert").filter({ hasText: "the file dialog: it crashed" })).toBeVisible();
+});
+
 test("the gallery moves between modes only as its table lists", () => {
   const file: ResourceFile = { half: "keyboard", path: "run.png", key: "run", bytes: 10, sprite: null };
   const modes: Record<GalleryMode["kind"], GalleryMode> = {

@@ -26,6 +26,14 @@ test("on Flux software, the page offers a backup and keeps Install locked", asyn
   expect(order).toEqual(["Software", "Details", "Backups"]);
 });
 
+test("a folder dialog that fails says why", async ({ page }) => {
+  await withKeyboard(page, "flux");
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.fail", JSON.stringify({ pick_backups_folder: { kind: "failed", reason: "the file dialog: it crashed" } })));
+  await page.goto("/keyboard");
+  await section(page, "Backups").getByRole("button", { name: "Change" }).click();
+  await expect(section(page, "Backups").getByText("the file dialog: it crashed")).toBeVisible();
+});
+
 test("a keyboard whose computer doesn't answer isn't offered setup", async ({ page }) => {
   await withKeyboard(page, "unknown");
   await page.goto("/keyboard");

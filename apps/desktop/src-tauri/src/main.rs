@@ -50,7 +50,7 @@ use specta_typescript::Typescript;
 use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager, State};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 use windows::core::{HSTRING, w};
 use tauri_specta::{Builder, ErrorHandlingMode, Event as _, collect_commands, collect_events};
@@ -99,9 +99,7 @@ async fn status(glassdeckd: State<'_, Glassdeckd>) -> Result<Status, GlassdeckdE
 #[specta::specta]
 async fn keyboard(glassdeckd: State<'_, Glassdeckd>, running: State<'_, keyboard::Running>) -> Result<keyboard::Keyboard, keyboard::KeyboardError> {
     let (status, running) = (glassdeckd.status().await.ok(), running.inner().clone());
-    tauri::async_runtime::spawn_blocking(move || keyboard::look(&running, status.as_ref()))
-        .await
-        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("looking at the keyboard: {e}") })?
+    in_keyboard("looking at the keyboard", move || keyboard::look(&running, status.as_ref())).await
 }
 
 /// Updates Glassdeck on the keyboard if `change` is still what's offered; progress arrives as
@@ -116,9 +114,7 @@ async fn update_glassdeck(
 ) -> Result<(), keyboard::KeyboardError> {
     let busy = Busy::start(&app, Task::KeyboardUpdate);
     let (versions, running) = (glassdeckd.status().await.ok().map(|status| status.versions), running.inner().clone());
-    tauri::async_runtime::spawn_blocking(move || keyboard_update::start(app, running, change, versions, busy))
-        .await
-        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("starting the update: {e}") })?
+    in_keyboard("starting the update", move || keyboard_update::start(app, running, change, versions, busy)).await
 }
 
 /// Carries on confirming the last update; progress arrives as `UpdateProgress`es.
@@ -127,9 +123,7 @@ async fn update_glassdeck(
 async fn check_update_again(app: AppHandle, running: State<'_, keyboard::Running>) -> Result<(), keyboard::KeyboardError> {
     let busy = Busy::start(&app, Task::KeyboardUpdate);
     let running = running.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || keyboard_update::check_again(app, running, busy))
-        .await
-        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("checking the update: {e}") })?
+    in_keyboard("checking the update", move || keyboard_update::check_again(app, running, busy)).await
 }
 
 #[tauri::command]
@@ -141,19 +135,15 @@ fn default_backups_folder() -> Result<String, keyboard::KeyboardError> {
 /// Asks for a folder to keep keyboard backups in. `None` when the dialog is cancelled.
 #[tauri::command]
 #[specta::specta]
-async fn pick_backups_folder(app: AppHandle) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.display().to_string()))
-        .await
-        .ok()
-        .flatten()
+async fn pick_backups_folder(app: AppHandle) -> Result<Option<String>, keyboard::KeyboardError> {
+    let picked = pick(app, |dialog| dialog.blocking_pick_folder()).await?;
+    Ok(picked.map(|p| p.display().to_string()))
 }
 
 #[tauri::command]
 #[specta::specta]
 async fn keyboard_backups(folder: String) -> Result<Vec<keyboard::BackupSummary>, keyboard::KeyboardError> {
-    tauri::async_runtime::spawn_blocking(move || keyboard::list(Path::new(&folder)))
-        .await
-        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("listing the backups: {e}") })?
+    in_keyboard("listing the backups", move || keyboard::list(Path::new(&folder))).await
 }
 
 /// Starts backing up the keyboard into `folder`; progress arrives as `SetupUpdate`s.
@@ -162,9 +152,7 @@ async fn keyboard_backups(folder: String) -> Result<Vec<keyboard::BackupSummary>
 async fn back_up_keyboard(app: AppHandle, running: State<'_, keyboard::Running>, folder: String) -> Result<(), keyboard::KeyboardError> {
     let busy = Busy::start(&app, Task::Backup);
     let running = running.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || keyboard::start_backup(app, running, PathBuf::from(folder), busy))
-        .await
-        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("starting the backup: {e}") })?
+    in_keyboard("starting the backup", move || keyboard::start_backup(app, running, PathBuf::from(folder), busy)).await
 }
 
 #[tauri::command]
@@ -179,9 +167,7 @@ fn install_glassdeck() -> Result<(), keyboard::KeyboardError> {
 #[tauri::command]
 #[specta::specta]
 async fn restore_flux_software(backup: String) -> Result<(), keyboard::KeyboardError> {
-    let contents = tauri::async_runtime::spawn_blocking(move || keyboard::check_for_restore(Path::new(&backup)))
-        .await
-        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("checking the backup: {e}") })??;
+    let contents = in_keyboard("checking the backup", move || keyboard::check_for_restore(Path::new(&backup))).await?;
     Err(keyboard::KeyboardError::Unavailable {
         reason: format!("The backup of {} checked out, but restoring isn't ready yet", contents.serial),
     })
@@ -191,15 +177,9 @@ async fn restore_flux_software(backup: String) -> Result<(), keyboard::KeyboardE
 /// dialog is cancelled.
 #[tauri::command]
 #[specta::specta]
-async fn pick_backup(app: AppHandle, folder: bool) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let dialog = app.dialog().file();
-        let picked = if folder { dialog.blocking_pick_folder() } else { dialog.add_filter("Backup", &["zip"]).blocking_pick_file() };
-        picked.and_then(|p| p.into_path().ok()).map(|p| p.display().to_string())
-    })
-    .await
-    .ok()
-    .flatten()
+async fn pick_backup(app: AppHandle, folder: bool) -> Result<Option<String>, keyboard::KeyboardError> {
+    let picked = pick(app, move |dialog| if folder { dialog.blocking_pick_folder() } else { dialog.add_filter("Backup", &["zip"]).blocking_pick_file() }).await?;
+    Ok(picked.map(|p| p.display().to_string()))
 }
 
 /// Checks a backup made elsewhere and adds it to `folder`. `serial` is the plugged-in keyboard's,
@@ -207,27 +187,30 @@ async fn pick_backup(app: AppHandle, folder: bool) -> Option<String> {
 #[tauri::command]
 #[specta::specta]
 async fn import_backup(folder: String, picked: String, serial: Option<String>) -> Result<keyboard::BackupSummary, keyboard::KeyboardError> {
-    tauri::async_runtime::spawn_blocking(move || keyboard::import(Path::new(&folder), Path::new(&picked), serial.as_deref()))
-        .await
-        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("importing the backup: {e}") })?
+    in_keyboard("importing the backup", move || keyboard::import(Path::new(&folder), Path::new(&picked), serial.as_deref())).await
 }
 
 /// Saves a copy of a backup where the user picks. `None` when the dialog is cancelled.
 #[tauri::command]
 #[specta::specta]
 async fn export_backup(app: AppHandle, file: String) -> Result<Option<String>, keyboard::KeyboardError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let source = PathBuf::from(&file);
-        let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let Some(target) = app.dialog().file().set_file_name(&name).add_filter("Backup", &["zip"]).blocking_save_file() else {
-            return Ok(None);
-        };
-        let target = target.into_path().map_err(|e| keyboard::KeyboardError::Failed { reason: format!("where to save: {e}") })?;
+    let source = PathBuf::from(&file);
+    let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let Some(target) = pick(app, move |dialog| dialog.set_file_name(&name).add_filter("Backup", &["zip"]).blocking_save_file()).await? else {
+        return Ok(None);
+    };
+    in_keyboard("exporting the backup", move || {
         std::fs::copy(&source, &target).map_err(|e| keyboard::KeyboardError::Failed { reason: format!("copying the backup: {e}") })?;
         Ok(Some(target.display().to_string()))
     })
     .await
-    .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("exporting the backup: {e}") })?
+}
+
+/// Runs a keyboard call off the async runtime; `doing` names it if the call can't finish.
+async fn in_keyboard<T: Send + 'static>(doing: &str, call: impl FnOnce() -> Result<T, keyboard::KeyboardError> + Send + 'static) -> Result<T, keyboard::KeyboardError> {
+    tauri::async_runtime::spawn_blocking(call)
+        .await
+        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("{doing}: {e}") })?
 }
 
 /// Shows the backup's zip selected in Explorer.
@@ -438,14 +421,10 @@ async fn copy_ring() -> Result<effects::EffectSummary, LibraryError> {
 #[tauri::command]
 #[specta::specta]
 async fn import_effect(app: AppHandle) -> Result<Option<effects::EffectSummary>, LibraryError> {
-    in_library(move |root| {
-        let picked = app.dialog().file().add_filter("Glassdeck package", &[Deck::EXTENSION]).blocking_pick_file();
-        let Some(deck) = picked.and_then(|p| p.into_path().ok()) else {
-            return Ok(None);
-        };
-        effects::import_effect(root, &deck).map(Some)
-    })
-    .await
+    let Some(deck) = pick(app, |dialog| dialog.add_filter("Glassdeck package", &[Deck::EXTENSION]).blocking_pick_file()).await? else {
+        return Ok(None);
+    };
+    in_library(move |root| effects::import_effect(root, &deck).map(Some)).await
 }
 
 #[tauri::command]
@@ -851,13 +830,9 @@ async fn use_as_sprite(id: String, half: resources::Half, path: String, cutting:
 /// Asks for files to add as resources; empty when the dialog is cancelled.
 #[tauri::command]
 #[specta::specta]
-async fn pick_resource_files(app: AppHandle) -> Vec<String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let picked = app.dialog().file().blocking_pick_files().unwrap_or_default();
-        picked.into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.display().to_string()).collect()
-    })
-    .await
-    .unwrap_or_default()
+async fn pick_resource_files(app: AppHandle) -> Result<Vec<String>, LibraryError> {
+    let picked = in_dialog(app, |dialog| dialog.blocking_pick_files()).await?.unwrap_or_default();
+    Ok(picked.into_iter().map(|p| path_of(p).map(|p| p.display().to_string())).collect::<Result<_, _>>()?)
 }
 
 /// A new folder named `name`, made plain, in `parent` ("" for the half's top).
@@ -1077,17 +1052,12 @@ async fn effect_still(preview: State<'_, EffectPreview>, effect: PreviewedEffect
 #[specta::specta]
 async fn export_package(app: AppHandle, conversions: State<'_, Conversions>, id: String) -> Result<Option<String>, LibraryError> {
     conversions.check_done(&id)?;
+    let checked = id.clone();
+    let (qualified, _) = in_library(move |root| library::package_folder(root, &checked)).await?;
+    let Some(out) = pick(app, move |dialog| dialog.add_filter("Glassdeck package", &[Deck::EXTENSION]).set_file_name(Deck::file_name(&qualified)).blocking_save_file()).await? else {
+        return Ok(None);
+    };
     in_library(move |root| {
-        let (qualified, _) = library::package_folder(root, &id)?;
-        let picked = app
-            .dialog()
-            .file()
-            .add_filter("Glassdeck package", &[Deck::EXTENSION])
-            .set_file_name(Deck::file_name(&qualified))
-            .blocking_save_file();
-        let Some(out) = picked.and_then(|p| p.into_path().ok()) else {
-            return Ok(None);
-        };
         export(root, &id, &out, &native_libraries()?)?;
         Ok(Some(out.display().to_string()))
     })
@@ -1097,27 +1067,17 @@ async fn export_package(app: AppHandle, conversions: State<'_, Conversions>, id:
 /// Asks for a video file to make a background from. `None` when the dialog is cancelled.
 #[tauri::command]
 #[specta::specta]
-async fn pick_video(app: AppHandle) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let picked = app.dialog().file().add_filter("Video", &VIDEO_EXTENSIONS).blocking_pick_file();
-        picked.and_then(|p| p.into_path().ok()).map(|p| p.display().to_string())
-    })
-    .await
-    .ok()
-    .flatten()
+async fn pick_video(app: AppHandle) -> Result<Option<String>, LibraryError> {
+    let picked = pick(app, |dialog| dialog.add_filter("Video", &VIDEO_EXTENSIONS).blocking_pick_file()).await?;
+    Ok(picked.map(|p| p.display().to_string()))
 }
 
 /// Asks for a picture to make an image background from. `None` when the dialog is cancelled.
 #[tauri::command]
 #[specta::specta]
-async fn pick_image(app: AppHandle) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let picked = app.dialog().file().add_filter("Picture", &images::EXTENSIONS).blocking_pick_file();
-        picked.and_then(|p| p.into_path().ok()).map(|p| p.display().to_string())
-    })
-    .await
-    .ok()
-    .flatten()
+async fn pick_image(app: AppHandle) -> Result<Option<String>, LibraryError> {
+    let picked = pick(app, |dialog| dialog.add_filter("Picture", &images::EXTENSIONS).blocking_pick_file()).await?;
+    Ok(picked.map(|p| p.display().to_string()))
 }
 
 /// A picked picture as it will fill the panel, as a base64 JPEG.
@@ -1136,14 +1096,39 @@ const VIDEO_EXTENSIONS: [&str; 6] = ["mp4", "m4v", "mov", "mkv", "webm", "wmv"];
 #[tauri::command]
 #[specta::specta]
 async fn import_widget(app: AppHandle) -> Result<Option<WidgetSummary>, LibraryError> {
-    in_library(move |root| {
-        let picked = app.dialog().file().add_filter("Glassdeck package", &[Deck::EXTENSION]).blocking_pick_file();
-        let Some(deck) = picked.and_then(|p| p.into_path().ok()) else {
-            return Ok(None);
-        };
-        library::import_widget(root, &deck).map(Some)
-    })
-    .await
+    let Some(deck) = pick(app, |dialog| dialog.add_filter("Glassdeck package", &[Deck::EXTENSION]).blocking_pick_file()).await? else {
+        return Ok(None);
+    };
+    in_library(move |root| library::import_widget(root, &deck).map(Some)).await
+}
+
+/// A file dialog that couldn't be shown or gave a path that isn't a file's, as opposed to one that was cancelled.
+struct PickFailed(String);
+
+impl From<PickFailed> for LibraryError {
+    fn from(PickFailed(reason): PickFailed) -> Self {
+        LibraryError::Io { reason }
+    }
+}
+
+impl From<PickFailed> for keyboard::KeyboardError {
+    fn from(PickFailed(reason): PickFailed) -> Self {
+        keyboard::KeyboardError::Failed { reason }
+    }
+}
+
+/// Shows a file dialog off the async runtime, which it would block.
+async fn in_dialog<T: Send + 'static>(app: AppHandle, show: impl FnOnce(FileDialogBuilder<tauri::Wry>) -> T + Send + 'static) -> Result<T, PickFailed> {
+    tauri::async_runtime::spawn_blocking(move || show(app.dialog().file())).await.map_err(|e| PickFailed(format!("the file dialog: {e}")))
+}
+
+fn path_of(picked: FilePath) -> Result<PathBuf, PickFailed> {
+    picked.into_path().map_err(|e| PickFailed(format!("the picked file: {e}")))
+}
+
+/// The path picked in a file dialog, or `None` when it was cancelled.
+async fn pick(app: AppHandle, show: impl FnOnce(FileDialogBuilder<tauri::Wry>) -> Option<FilePath> + Send + 'static) -> Result<Option<PathBuf>, PickFailed> {
+    in_dialog(app, show).await?.map(path_of).transpose()
 }
 
 fn bindings() -> Builder<tauri::Wry> {

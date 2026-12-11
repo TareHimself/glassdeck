@@ -37,7 +37,7 @@ function settled<T>(last: Chosen<T> | null): Picking<T> {
  * `choose` while one is under way is ignored, so the dialog never opens twice. `take` loads a file
  * that came some other way, such as dropped on the window.
  */
-export function usePicker<T>(pick: () => Promise<string | null>, load: (path: string) => Promise<Answer<T>>) {
+export function usePicker<T>(pick: () => Promise<Answer<string | null>>, load: (path: string) => Promise<Answer<T>>) {
   const [picking, setPicking] = useState<Picking<T>>({ state: "empty" });
   const [problem, setProblem] = useState<LibraryError | null>(null);
   const busy = useRef(false);
@@ -69,9 +69,10 @@ export function usePicker<T>(pick: () => Promise<string | null>, load: (path: st
     const last = lastChosen(picking);
     try {
       setPicking({ state: "choosing", last });
-      const path = await pick();
-      if (!path) return setPicking(settled(last));
-      await loadPath(path, last);
+      const picked = await pick();
+      if (picked.status === "error") setProblem(picked.error);
+      if (picked.status === "error" || !picked.data) return setPicking(settled(last));
+      await loadPath(picked.data, last);
     } finally {
       busy.current = false;
     }

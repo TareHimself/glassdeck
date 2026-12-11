@@ -3,7 +3,7 @@ import { commands, type BackupSummary, type Keyboard as KeyboardInfo, type Updat
 import { Button } from "../components/Button";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, importBackup, mine, nextRun, rowState, setFolder, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
+import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, importBackup, mine, nextRun, rowState, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
 import { checkAgain, describeBuild, sameChange, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardUpdate, useUpdating } from "../keyboardUpdate";
 import styles from "./Keyboard.module.css";
 
@@ -251,11 +251,9 @@ function SetUp({ keyboard }: { keyboard: KeyboardInfo }) {
   const store = useKeyboard();
   const { folder, run } = store;
   const [installProblem, setInstallProblem] = useState<string | null>(null);
+  const [folderProblem, setFolderProblem] = useState<string | null>(null);
   const done = backedUp(store);
-  const change = async () => {
-    const picked = await commands.pickBackupsFolder();
-    if (picked) await setFolder(picked);
-  };
+  const change = async () => setFolderProblem(await changeFolder());
   const install = async () => {
     const result = await commands.installGlassdeck();
     setInstallProblem(result.status === "error" ? describeKeyboardError(result.error) : null);
@@ -285,6 +283,7 @@ function SetUp({ keyboard }: { keyboard: KeyboardInfo }) {
             Change
           </Button>
         </Row>
+        {folderProblem && <Problem>{folderProblem}</Problem>}
       </Backups>
     </>
   );

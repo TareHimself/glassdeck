@@ -78,8 +78,9 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
   const id = `${ID_PREFIX}.${slug(title) || "background"}`;
 
   const chooseVideo = async () => {
-    const path = await commands.pickVideo();
-    if (path) await takeVideo(path);
+    const picked = await commands.pickVideo();
+    if (picked.status === "error") return setProblem(picked.error);
+    if (picked.data) await takeVideo(picked.data);
   };
 
   const takeVideo = async (path: string) => {

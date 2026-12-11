@@ -50,7 +50,7 @@ export const commands = {
 	setVideoPreview: (id: string, seconds: number | null, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("set_video_preview", { id, seconds }, options)),
 	readImage: (id: string, options?: InvokeOptions) => typedError<ImageBackground, LibraryError>(__TAURI_INVOKE("read_image", { id }, options)),
 	/**  Asks for a picture to make an image background from. `None` when the dialog is cancelled. */
-	pickImage: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_image", undefined, options),
+	pickImage: (options?: InvokeOptions) => typedError<string | null, LibraryError>(__TAURI_INVOKE("pick_image", undefined, options)),
 	/**  A picked picture as it will fill the panel, as a base64 JPEG. */
 	previewImage: (path: string, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("preview_image", { path }, options)),
 	/**  Puts a new picture in place of the background's, cropped and scaled to the panel; its still is redrawn. */
@@ -76,7 +76,7 @@ export const commands = {
 	/**  Asks where to save, then packs the widget, key effect or background there. `None` when the dialog is cancelled. */
 	exportPackage: (id: string, options?: InvokeOptions) => typedError<string | null, LibraryError>(__TAURI_INVOKE("export_package", { id }, options)),
 	/**  Asks for a video file to make a background from. `None` when the dialog is cancelled. */
-	pickVideo: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_video", undefined, options),
+	pickVideo: (options?: InvokeOptions) => typedError<string | null, LibraryError>(__TAURI_INVOKE("pick_video", undefined, options)),
 	/**  Asks for a `.deck`, then unpacks it into the library. `None` when the dialog is cancelled. */
 	importWidget: (options?: InvokeOptions) => typedError<WidgetSummary | null, LibraryError>(__TAURI_INVOKE("import_widget", undefined, options)),
 	readWidget: (id: string, options?: InvokeOptions) => typedError<WidgetSource, LibraryError>(__TAURI_INVOKE("read_widget", { id }, options)),
@@ -107,7 +107,7 @@ export const commands = {
 	/**  Copies files from disk into a folder of the half ("" for its top). */
 	addResourceFiles: (id: string, half: Half, folder: string, sources: string[], options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("add_resource_files", { id, half, folder, sources }, options)),
 	/**  Asks for files to add as resources; empty when the dialog is cancelled. */
-	pickResourceFiles: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("pick_resource_files", undefined, options),
+	pickResourceFiles: (options?: InvokeOptions) => typedError<string[], LibraryError>(__TAURI_INVOKE("pick_resource_files", undefined, options)),
 	/**  A new folder named `name`, made plain, in `parent` ("" for the half's top). */
 	makeResourceFolder: (id: string, half: Half, parent: string, name: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("make_resource_folder", { id, half, parent, name }, options)),
 	/**  Gives a file or folder a new name, made plain, in the same folder. */
@@ -155,7 +155,7 @@ export const commands = {
 	keyboard: (options?: InvokeOptions) => typedError<Keyboard, KeyboardError>(__TAURI_INVOKE("keyboard", undefined, options)),
 	defaultBackupsFolder: (options?: InvokeOptions) => typedError<string, KeyboardError>(__TAURI_INVOKE("default_backups_folder", undefined, options)),
 	/**  Asks for a folder to keep keyboard backups in. `None` when the dialog is cancelled. */
-	pickBackupsFolder: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_backups_folder", undefined, options),
+	pickBackupsFolder: (options?: InvokeOptions) => typedError<string | null, KeyboardError>(__TAURI_INVOKE("pick_backups_folder", undefined, options)),
 	keyboardBackups: (folder: string, options?: InvokeOptions) => typedError<BackupSummary[], KeyboardError>(__TAURI_INVOKE("keyboard_backups", { folder }, options)),
 	/**  Starts backing up the keyboard into `folder`; progress arrives as `SetupUpdate`s. */
 	backUpKeyboard: (folder: string, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("back_up_keyboard", { folder }, options)),
@@ -173,7 +173,7 @@ export const commands = {
 	 *  Asks for a backup made elsewhere: a zip, or with `folder`, a backup folder. `None` when the
 	 *  dialog is cancelled.
 	 */
-	pickBackup: (folder: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_backup", { folder }, options),
+	pickBackup: (folder: boolean, options?: InvokeOptions) => typedError<string | null, KeyboardError>(__TAURI_INVOKE("pick_backup", { folder }, options)),
 	/**
 	 *  Checks a backup made elsewhere and adds it to `folder`. `serial` is the plugged-in keyboard's,
 	 *  if one is: a backup of another keyboard is refused then.
