@@ -2,6 +2,7 @@
 //! pictures of them.
 
 use std::fmt;
+use std::num::NonZeroU8;
 use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
@@ -10,7 +11,7 @@ use murrine::pass::{Draw, Pass, Recorder};
 use murrine::pipeline::Blending;
 use murrine::program::Program;
 use murrine::texture::{self, Tables};
-use murrine::{Frame, Kbase, Memory};
+use murrine::{Frame, Kbase, LinkedWork, Memory};
 
 use crate::checks::{self, UNTOUCHED};
 use crate::scenes::{self, SCENES, SHAPE_WORDS, Scene, SceneFile};
@@ -154,8 +155,8 @@ fn draw(
 
     let picture = Target::new(gpu, scene.area)?;
     let mut frame = Frame::new(gpu, FRAME_PAGES)?;
-    let mut work = Vec::new();
-    for (pass, first) in scene.passes.iter().zip((atom..).step_by(2)) {
+    let mut work = LinkedWork::from_atom(NonZeroU8::new(atom).context("atom 0 can't be waited for")?);
+    for pass in &scene.passes {
         let target = match pass.target {
             Some(index) => layers[index].as_ref().context("a pass's target isn't a layer")?,
             None => &picture,
@@ -187,20 +188,19 @@ fn draw(
                 }],
             },
         )?;
-        work.extend(recorded.work(first));
+        work.extend(recorded.work())?;
     }
 
-    let fence_atom = atom + work.len() as u8;
     let started = Instant::now();
     // SAFETY: the jobs only use `recorder`, `shapes`, `assets`, `layers`, `picture` and `frame`, which
     // all stay mapped and untouched until every event below. `Scene::parse` checked what the shader
     // reads. Any error before then exits.
-    let fence = checks::or_exit(unsafe { gpu.submit_linked(&work, fence_atom) });
+    let (fence, running) = checks::or_exit(unsafe { gpu.submit_linked(&work) });
     checks::or_exit(fence.wait(checks::EVENT_WAIT));
     println!("{}: {} passes, fence after {:?}", file.name, scene.passes.len(), started.elapsed());
     let found = compare(&picture, scene.area, &scene.reference, file.tolerance);
 
-    checks::take_events(gpu, atom, fence_atom)?;
+    checks::finish(running)?;
     Ok(found)
 }
 

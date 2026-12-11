@@ -12,7 +12,7 @@ use glassdeck_gpu::widgets::murrine_display::MurrineDisplay;
 use glassdeck_gpu::widgets::plan::Scene;
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
-use murrine::Kbase;
+use murrine::{Kbase, LinkedWork};
 use murrine::framebuffer::ImageFormat;
 use glassdeck_proto::compositor::BufferLayout;
 use glassdeck_widget::{Drawn, Shape};
@@ -21,8 +21,6 @@ use crate::checks::{self, UNTOUCHED};
 use crate::imported::Buffer;
 use crate::widgets::{Target, compare};
 
-/// Each draw's atoms have finished before the next, so they can have the same numbers.
-const ATOM: u8 = 1;
 /// The second round should find every picture already uploaded.
 const ROUNDS: u32 = 2;
 /// The most that any widget scene but `paths` is allowed
@@ -464,18 +462,20 @@ fn submit(
     let started = Instant::now();
     // SAFETY: the last call took every event of its jobs, or exited. `target` and `painter` are kept
     // and left alone until this one has too.
-    let work = unsafe { painter.record(scenes, parts, turned, target, ATOM) }?;
+    let jobs = unsafe { painter.record(scenes, parts, turned, target) }?;
     let recorded = started.elapsed();
-    if !work.is_empty() {
-        let fence_atom = ATOM + work.len() as u8;
-        // SAFETY: as above, and any error before every event below exits.
-        let fence = checks::or_exit(unsafe { gpu.submit_linked(&work, fence_atom) });
-        checks::or_exit(fence.wait(checks::EVENT_WAIT));
-        let finished = started.elapsed();
-        checks::take_events(gpu, ATOM, fence_atom)?;
-        return Ok(Timing { jobs: work.len(), recorded, finished });
+    if jobs.is_empty() {
+        return Ok(Timing { jobs: 0, recorded, finished: recorded });
     }
-    Ok(Timing { jobs: 0, recorded, finished: recorded })
+    let count = jobs.len();
+    let mut work = LinkedWork::default();
+    work.extend(jobs)?;
+    // SAFETY: as above, and any error before every event below exits.
+    let (fence, running) = checks::or_exit(unsafe { gpu.submit_linked(&work) });
+    checks::or_exit(fence.wait(checks::EVENT_WAIT));
+    let finished = started.elapsed();
+    checks::finish(running)?;
+    Ok(Timing { jobs: count, recorded, finished })
 }
 
 fn draw(gpu: &Kbase, painter: &mut MurrinePainter, capture: &Capture) -> Result<bool> {

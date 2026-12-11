@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::marker::PhantomData;
+use std::ops::RangeInclusive;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{Ordering, fence};
@@ -18,7 +19,7 @@ use crate::abi::{
     SetFlags, StickyResources, mem,
 };
 use crate::fence::Fence;
-use crate::linked::{Work, linked_atoms};
+use crate::linked::{Ended, LinkedWork};
 use crate::props::{GpuProps, MALI_G52_R1};
 
 pub(crate) const DEVICE: &str = "/dev/mali0";
@@ -196,23 +197,24 @@ impl Kbase {
         unsafe { self.submit_atoms(&[atom]) }
     }
 
-    /// Queues `work` in order, each waiting for the one before it, and then, as atom `fence_atom`, the
-    /// fence it returns, which signals once they've all ended. Every atom sends an event. If one
-    /// fails, so do those after it, and the fence says so.
+    /// Queues `work`, and gives the fence that signals once it has all ended. Every atom sends an
+    /// event. If one fails, so do those after it, and the fence says so.
     ///
     /// # Safety
     /// As for `submit`, for all of `work`. After an error any of it may still run, so the same holds
     /// until exit.
-    pub unsafe fn submit_linked(&self, work: &[Work], fence_atom: u8) -> Result<Fence> {
+    pub unsafe fn submit_linked(&self, work: &LinkedWork) -> Result<(Fence, Running<'_>)> {
         const NO_FD: i32 = -1;
         let mut made = abi::Fence { fd: NO_FD, stream_fd: NO_FD };
-        let atoms = linked_atoms(work, fence_atom, ptr::from_mut(&mut made) as u64)?;
+        let atoms = work.atoms(ptr::from_mut(&mut made) as u64)?;
         unsafe { self.submit_atoms(&atoms) }?;
         // SAFETY: kbase wrote `fd` during the ioctl, which the compiler can't see.
         let fd = unsafe { ptr::from_ref(&made.fd).read_volatile() };
-        ensure!(fd != NO_FD, "kbase didn't make a fence as atom {fence_atom}");
+        let numbers = work.atom_numbers();
+        ensure!(fd != NO_FD, "kbase didn't make a fence as atom {}", numbers.end());
         // SAFETY: kbase opened this descriptor for us, and nothing else owns it.
-        Ok(Fence::new(unsafe { OwnedFd::from_raw_fd(fd) }))
+        let fence = Fence::new(unsafe { OwnedFd::from_raw_fd(fd) });
+        Ok((fence, Running { gpu: self, atoms: numbers }))
     }
 
     unsafe fn submit_atoms(&self, atoms: &[Atom]) -> Result<()> {
@@ -256,6 +258,27 @@ fn gpu_props(fd: &OwnedFd) -> Result<GpuProps> {
         unsafe { call(fd, abi::GET_GPUPROPS, &mut request) }.context("reading the GPU properties")?;
     ensure!(written == size, "kbase wrote {written} bytes of GPU properties, not {size}");
     GpuProps::parse(&bytes)
+}
+
+/// Linked work on the GPU. Its events must all be taken before the next is submitted.
+#[must_use = "its events must be taken before more work is submitted"]
+pub struct Running<'a> {
+    gpu: &'a Kbase,
+    atoms: RangeInclusive<u8>,
+}
+
+impl Running<'_> {
+    /// Takes the event of each of its atoms, waiting up to `timeout` for each. After an error, some of
+    /// its jobs may still be running.
+    pub fn take_events(self, timeout: Duration) -> Result<Ended> {
+        let events = self.atoms.clone().map(|_| self.gpu.next_event(timeout)).collect::<Result<_>>()?;
+        Ok(Ended::new(self.atoms, events))
+    }
+
+    /// Takes its events, and checks that every atom worked.
+    pub fn finish(self, timeout: Duration) -> Result<()> {
+        self.take_events(timeout)?.check()
+    }
 }
 
 /// Shaders loaded by `Kbase::load_code`.

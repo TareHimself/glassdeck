@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use murrine::framebuffer::{Area, Image, ImageFormat};
 use murrine::pass::{Pass, Recorder};
 use murrine::program::Program;
-use murrine::{Frame, Kbase};
+use murrine::{Frame, Kbase, LinkedWork};
 use rustix::fs::{Mode, OFlags, open};
 use rustix::io::Errno;
 use rustix::ioctl::{Setter, Updater, ioctl, opcode};
@@ -22,7 +22,6 @@ const HEAPS: [&str; 3] = [
     "/dev/dma_heap/system",
     "/dev/dma_heap/cma",
 ];
-const ATOM: u8 = 1;
 /// Importing and letting go this many times shows that both work.
 const ROUNDS: u8 = 5;
 
@@ -149,13 +148,13 @@ fn clear_part(
     unsafe { frame.reset() };
     let area = Area::new(&image, min, max)?;
     let pass = Pass { image, area, background: colour, draws: &[] };
-    let work = recorder.record(frame, &pass)?.work(ATOM);
-    let fence_atom = ATOM + work.len() as u8;
+    let mut work = LinkedWork::default();
+    work.extend(recorder.record(frame, &pass)?.work())?;
     // SAFETY: the jobs only use `frame`, `recorder` and `imported`, which are all kept and left alone
     // until every event below. Any error before then exits.
-    let fence = checks::or_exit(unsafe { gpu.submit_linked(&work, fence_atom) });
+    let (fence, running) = checks::or_exit(unsafe { gpu.submit_linked(&work) });
     checks::or_exit(fence.wait(checks::EVENT_WAIT));
-    checks::take_events(gpu, ATOM, fence_atom)?;
+    checks::finish(running)?;
     drop(imported);
 
     let [r, g, b, a] = colour;

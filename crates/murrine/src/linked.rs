@@ -1,42 +1,101 @@
+use std::num::NonZeroU8;
+use std::ops::RangeInclusive;
+
 use anyhow::{Result, ensure};
 
-use crate::abi::{self, Atom, CoreReq, Dependency};
+use crate::abi::{self, Atom, CoreReq, Dependency, Event, EventCode};
 
-/// A job chain for `Kbase::submit_linked`. Atom 0 can't be waited for: to kbase it means no
-/// dependency.
+/// A job chain, and what its jobs need.
 #[derive(Clone, Copy, Debug)]
 pub struct Work {
     pub chain: u64,
-    pub atom_number: u8,
     pub needs: CoreReq,
 }
 
-/// The atoms that run `work` in order, each waiting for the one before it, and then, as atom
-/// `fence_atom`, the fence at `fence`, which waits for the last.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn linked_atoms(work: &[Work], fence_atom: u8, fence: u64) -> Result<Vec<Atom>> {
-    let mut atoms: Vec<Atom> = work
-        .iter()
-        .map(|work| Atom {
-            jc: work.chain,
-            atom_number: work.atom_number,
-            core_req: work.needs as u32,
-            ..Atom::default()
-        })
-        .collect();
-    ensure!(!atoms.is_empty(), "there's no work to make a fence for");
-    ensure!(work.iter().all(|work| work.atom_number != 0), "atom 0 can't be waited for");
-    atoms.push(Atom {
-        jc: fence,
-        atom_number: fence_atom,
-        core_req: abi::CORE_REQ_FENCE_TRIGGER,
-        ..Atom::default()
-    });
-    for i in 1..atoms.len() {
-        let before = atoms[i - 1].atom_number;
-        atoms[i].pre_dep[0] = Dependency { atom_id: before, kind: abi::DEPENDENCY_DATA };
+/// Work for `Kbase::submit_linked`, which runs it in order, each atom waiting for the one before,
+/// then a fence atom. The atoms are numbered from the first on, which can't be 0: to kbase that
+/// means no atom.
+#[derive(Clone, Debug)]
+pub struct LinkedWork {
+    first: NonZeroU8,
+    work: Vec<Work>,
+}
+
+impl Default for LinkedWork {
+    fn default() -> Self {
+        Self::from_atom(NonZeroU8::MIN)
     }
-    Ok(atoms)
+}
+
+impl LinkedWork {
+    pub fn from_atom(first: NonZeroU8) -> Self {
+        Self { first, work: Vec::new() }
+    }
+
+    /// Fails once there's no atom number left for it and the fence.
+    pub fn push(&mut self, work: Work) -> Result<()> {
+        ensure!(self.fence_atom() < u8::MAX, "there are too many jobs for kbase's atom numbers");
+        self.work.push(work);
+        Ok(())
+    }
+
+    pub fn extend(&mut self, work: impl IntoIterator<Item = Work>) -> Result<()> {
+        work.into_iter().try_for_each(|work| self.push(work))
+    }
+
+    /// Its work's atoms, then the fence's.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn atom_numbers(&self) -> RangeInclusive<u8> {
+        self.first.get()..=self.fence_atom()
+    }
+
+    fn fence_atom(&self) -> u8 {
+        // `push` stops it going past 255.
+        self.first.get() + self.work.len() as u8
+    }
+
+    /// What kbase gets, with the fence atom pointing at `fence`.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn atoms(&self, fence: u64) -> Result<Vec<Atom>> {
+        ensure!(!self.work.is_empty(), "there's no work to make a fence for");
+        let jobs = self.work.iter().map(|work| (work.chain, work.needs as u32));
+        let mut atoms: Vec<Atom> = jobs
+            .chain([(fence, abi::CORE_REQ_FENCE_TRIGGER)])
+            .zip(self.atom_numbers())
+            .map(|((jc, core_req), atom_number)| Atom { jc, atom_number, core_req, ..Atom::default() })
+            .collect();
+        for i in 1..atoms.len() {
+            let before = atoms[i - 1].atom_number;
+            atoms[i].pre_dep[0] = Dependency { atom_id: before, kind: abi::DEPENDENCY_DATA };
+        }
+        Ok(atoms)
+    }
+}
+
+/// The events of every atom of some submitted `LinkedWork`, in atom order.
+#[derive(Debug)]
+pub struct Ended {
+    atoms: RangeInclusive<u8>,
+    events: Vec<Event>,
+}
+
+impl Ended {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn new(atoms: RangeInclusive<u8>, mut events: Vec<Event>) -> Self {
+        events.sort_by_key(|event| event.atom_number);
+        Self { atoms, events }
+    }
+
+    /// Checks that each atom has one event, and ended as `DONE`.
+    pub fn check(&self) -> Result<()> {
+        let count = self.atoms.clone().count();
+        ensure!(self.events.len() == count, "there are {} events for {count} atoms", self.events.len());
+        for (event, atom) in self.events.iter().zip(self.atoms.clone()) {
+            ensure!(event.atom_number == atom, "kbase sent an event for atom {} instead of atom {atom}", event.atom_number);
+            ensure!(event.code == EventCode::DONE, "GPU atom {atom} ended as {:?}", event.code);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -57,16 +116,13 @@ mod tests {
     /// each an atom and a kind.
     type Submitted = (u8, u64, u32, [(u8, u8); 2]);
 
-    /// Each pass's jobs, numbered from `first` as the renderers number them, then linked.
+    /// Each pass's jobs, linked from atom `first` on.
     fn submit(first: u8, passes: &[&[(u64, CoreReq)]]) -> Result<Vec<Submitted>> {
-        let mut work = Vec::new();
+        let mut work = LinkedWork::from_atom(NonZeroU8::new(first).context("atom 0 can't be waited for")?);
         for pass in passes {
-            let atom = u8::try_from(work.len()).ok().and_then(|used| first.checked_add(used)).filter(|&atom| atom < u8::MAX);
-            let atom = atom.context("there are too many jobs")?;
-            work.extend(pass.iter().zip(atom..).map(|(&(chain, needs), atom_number)| Work { chain, atom_number, needs }));
+            work.extend(pass.iter().map(|&(chain, needs)| Work { chain, needs }))?;
         }
-        let fence_atom = u8::try_from(work.len()).ok().and_then(|jobs| first.checked_add(jobs)).context("there are too many jobs")?;
-        Ok(linked_atoms(&work, fence_atom, FENCE)?.iter().map(submitted).collect())
+        Ok(work.atoms(FENCE)?.iter().map(submitted).collect())
     }
 
     fn submitted(atom: &Atom) -> Submitted {
@@ -181,5 +237,39 @@ mod tests {
     #[test]
     fn there_must_be_work_to_fence() {
         assert!(submit(1, &[]).is_err());
+    }
+
+    #[test]
+    fn a_pass_whose_jobs_would_run_past_the_last_atom_is_refused() {
+        let pilot_pass: &[(u64, CoreReq)] = &[(0x1000, Compute), (0x1100, Geometry), (0x1200, Fragment)];
+        assert!(submit(250, &[pilot_pass; 2]).is_err());
+    }
+
+    #[test]
+    fn linked_work_starts_at_atom_1_unless_told_otherwise() {
+        assert_eq!(LinkedWork::default().atom_numbers(), 1..=1);
+    }
+
+    fn event(atom_number: u8, code: u32) -> Event {
+        Event { code: EventCode(code), atom_number, padding: [0; 3], udata: [0; 2] }
+    }
+
+    #[test]
+    fn events_can_come_in_any_order() {
+        let ended = Ended::new(4..=6, vec![event(6, 1), event(4, 1), event(5, 1)]);
+        ended.check().unwrap();
+    }
+
+    #[test]
+    fn the_first_atom_that_failed_is_named() {
+        let ended = Ended::new(1..=3, vec![event(3, 0x4002), event(2, 0x58), event(1, 1)]);
+        assert_eq!(ended.check().unwrap_err().to_string(), "GPU atom 2 ended as DATA_INVALID_FAULT (0x58)");
+    }
+
+    #[test]
+    fn an_event_for_another_atom_is_refused() {
+        let ended = Ended::new(1..=2, vec![event(1, 1), event(7, 1)]);
+        assert_eq!(ended.check().unwrap_err().to_string(), "kbase sent an event for atom 7 instead of atom 2");
+        assert!(Ended::new(1..=2, vec![event(1, 1)]).check().is_err());
     }
 }

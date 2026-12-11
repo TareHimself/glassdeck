@@ -9,11 +9,11 @@ use murrine::pass::{Draw, Pass, Recorder};
 use murrine::pipeline::Blending;
 use murrine::program::Program;
 use murrine::texture::{self, Tables};
-use murrine::{Frame, Kbase};
+use murrine::{Frame, Kbase, LinkedWork};
 use glassdeck_proto::compositor::BufferLayout;
 
 use crate::image::Picture;
-use crate::murrine_canvas::{FIRST_ATOM, PAGE, ROW_ALIGN, STAGE_PAGES, TRANSPARENT, import, run};
+use crate::murrine_canvas::{PAGE, ROW_ALIGN, STAGE_PAGES, TRANSPARENT, import, run};
 
 /// Draws `picture` over all of the buffer, a half turn round if `turned`, and waits for the GPU. After an
 /// error, the GPU may still be using its memory and the buffer, so that memory stays until exit.
@@ -45,11 +45,12 @@ pub fn draw(picture: &Picture, (dma_buf, layout): (BorrowedFd, BufferLayout), tu
     let root = [(target.width() as f32).to_bits(), (target.height() as f32).to_bits(), turned.into(), 0];
     let draws =
         [Draw { viewport: all, scissor: all, blending: Blending::Opaque, tables: Some(tables), root: &root, vertices: 3 }];
-    let recorded = recorder.record(&mut frame, &Pass { image: target, area: all, background: TRANSPARENT, draws: &draws })?;
+    let mut work = LinkedWork::default();
+    work.extend(recorder.record(&mut frame, &Pass { image: target, area: all, background: TRANSPARENT, draws: &draws })?.work())?;
 
     // SAFETY: the jobs only use the memory above and the buffer. None of that memory is freed unless every
     // job has finished.
-    unsafe { run(&gpu, &recorded.work(FIRST_ATOM)) }.context("drawing the image")?;
+    unsafe { run(&gpu, &work) }.context("drawing the image")?;
 
     drop(ManuallyDrop::into_inner(frame));
     drop(ManuallyDrop::into_inner(buffer));

@@ -78,6 +78,7 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(target_os = "linux")]
 mod checks {
+    use std::num::NonZeroU8;
     use std::os::fd::OwnedFd;
     use std::time::{Duration, Instant};
 
@@ -85,7 +86,7 @@ mod checks {
     use murrine::abi::{CoreReq, Event, EventCode, VERSION};
     use murrine::framebuffer::{self, Area, Image, MAP_CELL, TILE, TileMap, Tiles};
     use murrine::job::{self, Job};
-    use murrine::{Frame, GpuPtr, Kbase, Memory, Work};
+    use murrine::{Frame, GpuPtr, Kbase, LinkedWork, Memory, Running, Work};
 
     use crate::{canvases, half_floats, imported, partial, real_widgets, textures, triangles, widgets};
 
@@ -216,12 +217,9 @@ mod checks {
         })
     }
 
-    /// Takes the events of every atom from `first` to `last`, in any order, then checks them.
-    pub fn take_events(gpu: &Kbase, first: u8, last: u8) -> Result<()> {
-        let mut events: Vec<Event> =
-            (first..=last).map(|_| or_exit(gpu.next_event(EVENT_WAIT))).collect();
-        events.sort_by_key(|event| event.atom_number);
-        events.iter().zip(first..).try_for_each(|(event, atom)| check_done(event, atom))
+    /// Takes the events of all of `running`'s atoms, then checks them.
+    pub fn finish(running: Running) -> Result<()> {
+        or_exit(running.take_events(EVENT_WAIT)).check()
     }
 
     pub fn check_done(event: &Event, atom: u8) -> Result<()> {
@@ -304,8 +302,7 @@ mod checks {
     fn fenced_clear(gpu: &Kbase) -> Result<()> {
         const PANEL: [u32; 2] = [1920, 1080];
         const COLOUR: [u8; 4] = [0x12, 0x34, 0x56, 0x78];
-        const CLEAR_ATOM: u8 = 5;
-        const FENCE_ATOM: u8 = 6;
+        const CLEAR_ATOM: NonZeroU8 = NonZeroU8::new(5).unwrap();
 
         let [width, height] = PANEL;
         let count = (width * height) as usize;
@@ -318,25 +315,20 @@ mod checks {
         let all = Area::all(&image);
         let job = record(&mut frame, &image, COLOUR, Pass { area: all, tiles: all.tiles(), map: None })?;
 
+        let mut work = LinkedWork::from_atom(CLEAR_ATOM);
+        work.push(Work { chain: job.address(), needs: CoreReq::Fragment })?;
         let started = Instant::now();
         // SAFETY: as in `clear`, until both events below. Any error before then exits.
-        let work = Work {
-            chain: job.address(),
-            atom_number: CLEAR_ATOM,
-            needs: CoreReq::Fragment,
-        };
-        let fence = or_exit(unsafe { gpu.submit_linked(&[work], FENCE_ATOM) });
+        let (fence, running) = or_exit(unsafe { gpu.submit_linked(&work) });
         println!("fence right after submitting: {:?}", or_exit(fence.state()));
         or_exit(fence.wait(EVENT_WAIT));
         println!("fence signalled {:?} after submitting", started.elapsed());
         let colour = u32::from_le_bytes(COLOUR);
         let wrong = (0..count).filter(|i| pixels.read_u32(i * 4) != colour).count();
 
-        let mut events = [wait(gpu), wait(gpu)];
+        let ended = or_exit(running.take_events(EVENT_WAIT));
         print_job_status(&frame.read(job));
-        events.sort_by_key(|event| event.atom_number);
-        check_done(&events[0], CLEAR_ATOM)?;
-        check_done(&events[1], FENCE_ATOM)?;
+        ended.check()?;
         ensure!(wrong == 0, "{wrong} of {count} pixels weren't cleared when the fence signalled");
         println!("step 4, fence: PASS");
         Ok(())

@@ -6,22 +6,19 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use drm::buffer::{DrmFourcc, DrmModifier};
-use murrine::abi::EventCode;
 use murrine::frame::ALIGN;
 use murrine::framebuffer::{AFBC_MODIFIER, AfbcLayout, Area, Image, ImageFormat};
 use murrine::pass::{Draw, Pass, Recorder};
 use murrine::pipeline::Blending;
 use murrine::program::Program;
 use murrine::texture::{self, Tables};
-use murrine::{Frame, Imported, Kbase, Memory, Work};
+use murrine::{Frame, Imported, Kbase, LinkedWork, Memory};
 use glassdeck_draw::{Clock, PANEL, Values, input_word_count, input_words, render_size};
 use glassdeck_package::{CANVAS_ROOT_WORDS, Canvas, MurrineCode, TargetFormat};
 use glassdeck_proto::compositor::BufferLayout;
 
-
 pub(crate) const PAGE: usize = 4096;
 pub(crate) const ROW_ALIGN: u32 = 64;
-pub(crate) const FIRST_ATOM: u8 = 1;
 /// More of a frame than a stage's descriptors take
 pub(crate) const STAGE_PAGES: usize = 2;
 /// Longer than any canvas or image takes to draw
@@ -140,18 +137,18 @@ impl MurrineCanvas {
         let inputs = self.frame.push_slice(&words)?.address();
         ensure!(inputs.is_multiple_of(ALIGN as u64), "the inputs are at {inputs:#x}, which isn't aligned to {ALIGN}");
 
-        let mut work = Vec::new();
+        let mut work = LinkedWork::default();
         for (recorder, surface) in &self.passes {
             let drawing = self.surfaces[*surface].drawing();
             let target = self.surfaces[*surface].pictures[drawing].image;
             let stage = Stage { recorder, target, turned: false };
             let recorded = stage.record(&mut self.frame, &self.surfaces, inputs, clock)?;
-            work.extend(recorded.work(next_atom(work.len())?));
+            work.extend(recorded.work())?;
             self.surfaces[*surface].shown = drawing;
         }
         let stage = Stage { recorder: &self.screen, target: screen, turned: self.turned };
         let recorded = stage.record(&mut self.frame, &self.surfaces, inputs, clock)?;
-        work.extend(recorded.work(next_atom(work.len())?));
+        work.extend(recorded.work())?;
 
         // SAFETY: the jobs only use this canvas's memory, which is never freed. Nothing touches it until
         // they've finished, or ever again after an error.
@@ -166,24 +163,15 @@ impl MurrineCanvas {
     }
 }
 
-/// Runs `work`, numbered from `FIRST_ATOM`, and waits for all of it.
+/// Runs `work`, and waits for all of it.
 ///
 /// # Safety
 /// As for `submit_linked`. After an error, some of it may still run until exit.
-pub(crate) unsafe fn run(gpu: &Kbase, work: &[Work]) -> Result<()> {
-    let fence_atom = next_atom(work.len())?;
+pub(crate) unsafe fn run(gpu: &Kbase, work: &LinkedWork) -> Result<()> {
     // SAFETY: as the caller promised.
-    let fence = unsafe { gpu.submit_linked(work, fence_atom) }?;
+    let (fence, running) = unsafe { gpu.submit_linked(work) }?;
     fence.wait(DRAW_WAIT).context("waiting for the GPU")?;
-    let events = (FIRST_ATOM..=fence_atom).map(|_| gpu.next_event(EVENT_WAIT)).collect::<Result<Vec<_>>>()?;
-    for event in events {
-        ensure!(event.code == EventCode::DONE, "GPU atom {} ended as {:?}", event.atom_number, event.code);
-    }
-    Ok(())
-}
-
-fn next_atom(jobs: usize) -> Result<u8> {
-    u8::try_from(jobs).ok().and_then(|jobs| FIRST_ATOM.checked_add(jobs)).context("there are too many jobs")
+    running.finish(EVENT_WAIT)
 }
 
 /// A full-screen draw of one of a canvas's functions

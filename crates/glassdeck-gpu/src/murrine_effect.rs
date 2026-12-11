@@ -10,14 +10,13 @@ use glassdeck_draw::gl::PressValues;
 use glassdeck_draw::{Clock, PANEL, Values, words_of};
 use glassdeck_package::{EFFECT_ROOT_WORDS, EffectShaderFiles, InputField};
 use glassdeck_proto::compositor::BufferLayout;
-use murrine::abi::EventCode;
 use murrine::frame::ALIGN;
 use murrine::pass::{Draw, Pass, Recorder};
 use murrine::pipeline::Blending;
 use murrine::program::Program;
-use murrine::{Fence, Frame, Kbase};
+use murrine::{Fence, Frame, Kbase, LinkedWork, Running};
 
-use crate::murrine_canvas::{FIRST_ATOM, PAGE, STAGE_PAGES, TRANSPARENT};
+use crate::murrine_canvas::{PAGE, STAGE_PAGES, TRANSPARENT};
 use crate::widgets::murrine::area_of;
 use crate::widgets::murrine_display::{Buffer, import};
 use crate::widgets::rect::Rect;
@@ -33,8 +32,8 @@ pub struct MurrineEffect {
     buffers: Vec<Buffer>,
     frame: Frame<'static>,
     frame_pages: usize,
-    /// The last atom of the last redraw, whose events haven't been taken
-    running: Option<u8>,
+    /// The last redraw's jobs, until their events are taken
+    running: Option<Running<'static>>,
 }
 
 impl MurrineEffect {
@@ -83,7 +82,7 @@ impl MurrineEffect {
             let rect = if turned { rect.turned(size) } else { rect };
             area_of(&target.image, Rect { x: target.at.x + rect.x, y: target.at.y + rect.y, ..rect })
         };
-        let mut work = Vec::new();
+        let mut work = LinkedWork::default();
         for &part in parts {
             let shown: Vec<(Rect, [u32; EFFECT_ROOT_WORDS])> =
                 presses.iter().filter_map(|(at, press)| at.intersection(part).map(|cut| (cut, root(inputs, clock, size, turned, press)))).collect();
@@ -94,14 +93,12 @@ impl MurrineEffect {
                 })
                 .collect::<Result<Vec<_>>>()?;
             let recorded = self.recorder.record(&mut self.frame, &Pass { image: target.image, area: in_image(part)?, background: TRANSPARENT, draws: &draws })?;
-            let atom = u8::try_from(work.len()).ok().and_then(|used| FIRST_ATOM.checked_add(used)).filter(|&atom| atom < u8::MAX);
-            work.extend(recorded.work(atom.context("there are too many parts to redraw for the atoms left")?));
+            work.extend(recorded.work())?;
         }
-        let fence_atom = u8::try_from(work.len()).ok().and_then(|jobs| FIRST_ATOM.checked_add(jobs)).context("there are too many jobs")?;
         // SAFETY: the jobs only use this effect's memory, which is never freed, and the buffer's; nothing
         // touches either until `check_jobs` has taken their events.
-        let fence = unsafe { self.gpu.submit_linked(&work, fence_atom) }?;
-        self.running = Some(fence_atom);
+        let (fence, running) = unsafe { self.gpu.submit_linked(&work) }?;
+        self.running = Some(running);
         Ok((self, fence))
     }
 
@@ -112,12 +109,7 @@ impl MurrineEffect {
     }
 
     fn check_jobs(&mut self) -> Result<()> {
-        let Some(last) = self.running.take() else { return Ok(()) };
-        let events = (FIRST_ATOM..=last).map(|_| self.gpu.next_event(JOB_WAIT)).collect::<Result<Vec<_>>>()?;
-        for event in events {
-            ensure!(event.code == EventCode::DONE, "GPU atom {} ended as {:?}", event.atom_number, event.code);
-        }
-        Ok(())
+        self.running.take().map_or(Ok(()), |running| running.finish(JOB_WAIT))
     }
 }
 

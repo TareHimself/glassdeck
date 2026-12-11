@@ -7,12 +7,10 @@ use murrine::framebuffer::{Area, Image};
 use murrine::pass::{Draw, Pass, Recorder};
 use murrine::pipeline::Blending;
 use murrine::program::Program;
-use murrine::{Frame, Kbase, Memory, Work};
+use murrine::{Frame, Kbase, LinkedWork, Memory};
 
 use crate::checks::{self, HEIGHT, ROWS, STRIDE, WIDTH};
 
-/// Each batch's atoms have finished before the next, so they can have the same numbers.
-const ATOM: u8 = 1;
 const FRAME_PAGES: usize = 1024;
 const ORDERED_DRAWS: u32 = 60;
 const ORDERED_FRAMES: u32 = 20;
@@ -128,7 +126,8 @@ fn draw_in_order(
         })
         .collect();
     let area = Area::new(&image, AREA.0, AREA.1)?;
-    let work = recorder.record(frame, &Pass { image, area, background, draws: &draws })?.work(ATOM);
+    let mut work = LinkedWork::default();
+    work.extend(recorder.record(frame, &Pass { image, area, background, draws: &draws })?.work())?;
     submit(gpu, &work)?;
     check(pixels, expected)
 }
@@ -144,7 +143,7 @@ fn draw(
     // SAFETY: each batch takes every event of its jobs before the next.
     unsafe { frame.reset() };
     let image = Image::rgba8(pixels.gpu_address(0), WIDTH, HEIGHT, STRIDE)?;
-    let mut work = Vec::new();
+    let mut work = LinkedWork::default();
     for &((min, max), background, drawn) in passes {
         let data = frame.push_slice(&rectangle(0.0))?.address();
         let tint = drawn.map(|channel| (f32::from(channel) / 255.0).to_bits());
@@ -159,20 +158,18 @@ fn draw(
             vertices: 6,
         };
         let pass = Pass { image, area: Area::new(&image, min, max)?, background, draws: &[draw] };
-        let first = ATOM + work.len() as u8;
-        work.extend(recorder.record(frame, &pass)?.work(first));
+        work.extend(recorder.record(frame, &pass)?.work())?;
     }
     submit(gpu, &work)
 }
 
 /// Waits for jobs that only use the recorder, frame and pixels, which its callers keep and leave alone.
-fn submit(gpu: &Kbase, work: &[Work]) -> Result<()> {
-    let fence_atom = ATOM + work.len() as u8;
+fn submit(gpu: &Kbase, work: &LinkedWork) -> Result<()> {
     // SAFETY: what the jobs use stays mapped and untouched until every event below. Any error before
     // then exits.
-    let fence = checks::or_exit(unsafe { gpu.submit_linked(work, fence_atom) });
+    let (fence, running) = checks::or_exit(unsafe { gpu.submit_linked(work) });
     checks::or_exit(fence.wait(checks::EVENT_WAIT));
-    checks::take_events(gpu, ATOM, fence_atom)
+    checks::finish(running)
 }
 
 /// Two white triangles in `triangle.slang`'s format, from past the image's left edge to `right`, where

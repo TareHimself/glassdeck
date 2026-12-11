@@ -8,7 +8,7 @@ use murrine::pass::{Draw, Pass, Recorder};
 use murrine::pipeline::Blending;
 use murrine::program::Program;
 use murrine::texture::{self, Tables};
-use murrine::{Frame, Kbase, Memory};
+use murrine::{Frame, Kbase, LinkedWork, Memory};
 
 use crate::checks::{self, UNTOUCHED};
 use crate::painter::{Expected, Painter, Scene};
@@ -99,7 +99,7 @@ pub fn run(gpu: &Kbase) -> Result<()> {
     let (min, max) = CLEARED_AREA;
     let area = Area::new(&cleared.image, min, max)?;
     let pass = Pass { image: cleared.image, area, background: CLEARED, draws: &[] };
-    submit(gpu, &recorder, &mut frame, &pass, ATOM).context("clearing an RGBA16F image")?;
+    submit(gpu, &recorder, &mut frame, &pass).context("clearing an RGBA16F image")?;
     let colour = half::encode_pixel(CLEARED.map(|channel| f32::from(channel) / 255.0))?;
     cleared.check(area, |_, _, got| got == colour).context("clearing part of an RGBA16F image")?;
     println!("milestone 5, clearing part of an RGBA16F image: PASS");
@@ -129,7 +129,7 @@ pub fn run(gpu: &Kbase) -> Result<()> {
         vertices: 6,
     };
     let pass = Pass { image: drawn.image, area: all, background: CLEARED, draws: &[draw] };
-    submit(gpu, &recorder, &mut frame, &pass, ATOM).context("drawing into an RGBA16F image")?;
+    submit(gpu, &recorder, &mut frame, &pass).context("drawing into an RGBA16F image")?;
     drawn
         .check(all, |x, y, got| {
             let close = |(got, want): (f32, f32)| (got - want).abs() <= 0.02;
@@ -167,14 +167,14 @@ fn upload_source(assets: &mut Frame) -> Result<texture::TextureWords> {
     texture::texture(&image, surface)
 }
 
-fn submit(gpu: &Kbase, recorder: &Recorder, frame: &mut Frame, pass: &Pass, atom: u8) -> Result<()> {
+fn submit(gpu: &Kbase, recorder: &Recorder, frame: &mut Frame, pass: &Pass) -> Result<()> {
     // SAFETY: each call waits for its jobs, so none is running.
     unsafe { frame.reset() };
-    let work = recorder.record(frame, pass)?.work(atom);
-    let fence_atom = atom + work.len() as u8;
+    let mut work = LinkedWork::default();
+    work.extend(recorder.record(frame, pass)?.work())?;
     // SAFETY: what the jobs use stays mapped and untouched until the events below. Any error before
     // then exits.
-    let fence = checks::or_exit(unsafe { gpu.submit_linked(&work, fence_atom) });
+    let (fence, running) = checks::or_exit(unsafe { gpu.submit_linked(&work) });
     checks::or_exit(fence.wait(checks::EVENT_WAIT));
-    checks::take_events(gpu, atom, fence_atom)
+    checks::finish(running)
 }
