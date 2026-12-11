@@ -190,7 +190,7 @@ fn read_frames(resources: &PackageResources, handle: &AnyUserData) -> Result<Fra
         if !resources.files.contains(&part) {
             break;
         }
-        let (width, height) = picture_size(&(resources.reader)(&part)?).with_context(|| format!("{part} isn't a PNG"))?;
+        let (width, height) = picture_size(&(resources.reader)(&part)?).with_context(|| part.to_string())?;
         check_picture_size(width, height).with_context(|| part.to_string())?;
         parts.push((part, (width, height)));
     }

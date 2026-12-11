@@ -5,4 +5,4 @@ mod encoder;
 mod image;
 
 pub use encoder::{Encoder, Isa, Quality};
-pub use image::{AstcImage, Block};
+pub use image::{AstcHeader, AstcImage, Block, HEADER_BYTES};

@@ -407,17 +407,16 @@ fn astc(bytes: &[u8], resource: &ResourceRef) -> Result<Image> {
 }
 
 /// A picture's size from the start of its bytes: a PNG's header, or a board's ASTC header.
-pub fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
+pub fn picture_size(bytes: &[u8]) -> Result<(u32, u32)> {
     if let Some(size) = glassdeck_package::png_size(bytes) {
-        return Some(size);
+        return Ok(size);
     }
-    if !bytes.starts_with(&ZSTD_MAGIC) {
-        return None;
-    }
-    let mut header = [0u8; 16];
-    std::io::Read::read_exact(&mut zstd::stream::Decoder::new(bytes).ok()?, &mut header).ok()?;
-    let side = |at: usize| u32::from_le_bytes([header[at], header[at + 1], header[at + 2], 0]);
-    (header[..4] == [0x13, 0xab, 0xa1, 0x5c]).then(|| (side(7), side(10)))
+    ensure!(bytes.starts_with(&ZSTD_MAGIC), "it isn't a PNG, or a board's picture");
+    let mut header = [0u8; glassdeck_astc::HEADER_BYTES];
+    let mut unpacked = zstd::stream::Decoder::new(bytes).context("unpacking its header")?;
+    std::io::Read::read_exact(&mut unpacked, &mut header).context("unpacking its header")?;
+    let header = glassdeck_astc::AstcHeader::parse(&header)?;
+    Ok((header.width, header.height))
 }
 
 /// The decoded sheet, if it's there yet, after checking it's the size `sprite.auto` read from its header.
@@ -898,6 +897,17 @@ mod tests {
         for bad in ["ff8000", "#ff80", "#gg0000"] {
             assert!(Color::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_boards_picture_gives_its_size_and_anything_else_says_why_not() {
+        let blocks = vec![0; 3 * 2 * 16];
+        let file = glassdeck_astc::AstcImage::new(glassdeck_astc::Block::FOUR, 12, 6, blocks).unwrap().to_file();
+        assert_eq!(picture_size(&zstd::bulk::compress(&file, 3).unwrap()).unwrap(), (12, 6));
+        let not_astc = zstd::bulk::compress(&[7; 32], 3).unwrap();
+        assert!(format!("{:#}", picture_size(&not_astc).unwrap_err()).contains("not an .astc file"));
+        assert!(format!("{:#}", picture_size(&ZSTD_MAGIC).unwrap_err()).contains("unpacking its header"));
+        assert!(format!("{:#}", picture_size(b"GIF89a").unwrap_err()).contains("isn't a PNG"));
     }
 
     #[test]
