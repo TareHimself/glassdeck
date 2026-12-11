@@ -1,7 +1,7 @@
-import { checkLibrary, useApplyTheme } from "../applying";
+import { useApplyTheme } from "../applying";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { commands, type BackgroundSummary, type CanvasCheck, type InputReading, type LibraryError, type OptionsPanel, type PanelLayout, type PanelRect, type SourceFile, type Value } from "../bindings";
+import { commands, type CanvasCheck, type InputReading, type PanelLayout, type PanelRect, type Value } from "../bindings";
 import { useLiveCanvas } from "../previews";
 import { Button } from "../components/Button";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
@@ -10,9 +10,9 @@ import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
 import { IncompatibleNote } from "../components/Incompatible";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { formatScripts } from "../formatting";
-import { SourcePanel, useDebugLog, useSaveShortcut, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
+import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
+import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check } from "../sourceEditor";
 import { OptionControls, type Chosen } from "./OptionControls";
 import styles from "./CanvasEditor.module.css";
 
@@ -20,23 +20,12 @@ const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
 const FILES = ["canvas.slang", "keyboard.luau", "options.luau", "host.luau", "bridge.luau"];
 const OPTIONS_SCRIPT = "options.luau";
 const PANEL = { w: 1920, h: 1080 };
-const EDIT_SETTLE_MS = 400;
 /** How long the button says the preview was set */
 const PREVIEW_SET_SHOWN_MS = 1500;
 
-type Files = Record<string, string>;
-type Check = { state: "checking" } | { state: "done"; result: CanvasCheck } | { state: "unavailable"; reason: string };
 type Frame = { state: "none" } | { state: "frame"; time: number };
 
-function filesOf(list: SourceFile[]): Files {
-  return Object.fromEntries(list.map((f) => [f.name, f.text]));
-}
-
-function listOf(files: Files): SourceFile[] {
-  return FILES.map((name) => ({ name, text: files[name] ?? "" }));
-}
-
-function statusOf(check: Check): { tone: StatusTone; line: string; details: string[] } {
+function statusOf(check: Check<CanvasCheck>): { tone: StatusTone; line: string; details: string[] } {
   switch (check.state) {
     case "checking":
       return { tone: undefined, line: "Checking…", details: [] };
@@ -93,18 +82,8 @@ function PlayIcon({ playing }: { playing: boolean }) {
 
 export function CanvasEditor({ id }: { id: string }) {
   const back = useBack(LIBRARY);
-  const [background, setBackground] = useState<BackgroundSummary | null>(null);
-  const [failed, setFailed] = useState<LibraryError | null>(null);
-  const [files, setFiles] = useState<Files>({});
   const applying = useApplyTheme();
-  const [saved, setSaved] = useState<{ files: Files; title: string; version: string }>({ files: {}, title: "", version: "" });
-  const [title, setTitle] = useState("");
-  const [version, setVersion] = useState("");
   const [tab, setTab] = useState("canvas.slang");
-  const [check, setCheck] = useState<Check>({ state: "checking" });
-  const messageTypes = useMessageTypes(id, files, Object.keys(files).length > 0);
-  const definitions = useMemo(() => (check.state === "checking" ? null : { check, messages: messageTypes.version }), [check, messageTypes.version]);
-  const messageProblems = useMemo(() => ({ file: BRIDGE_SCRIPT, items: messageTypes.problems }), [messageTypes.problems]);
   const [frame, setFrame] = useState<Frame>({ state: "none" });
   const [runStatus, setRunStatus] = useState<RunStatus>(RUNNING);
   const [inputs, setInputs] = useState<InputReading[]>([]);
@@ -113,32 +92,26 @@ export function CanvasEditor({ id }: { id: string }) {
   const [showArea, setShowArea] = useState(false);
   const [layout, setLayout] = useState<PanelLayout | null>(null);
   const [chosen, setChosen] = useState<Chosen>({});
-  const [panel, setPanel] = useState<OptionsPanel | null>(null);
-  const [problem, setProblem] = useState<LibraryError | null>(null);
   const log = useDebugLog();
   const runLog = useSavedRunErrors(log.add);
+  const editor = useSourceEditor({
+    id,
+    order: FILES,
+    read: () => commands.readCanvas(id).then(openedAs((source) => source.background)),
+    save: (source) => commands.saveCanvas(id, source),
+    check: () => commands.checkCanvas(id),
+    saved: () => runLog.saved(runStatus),
+  });
+  const { loaded, files, setFiles, check } = editor;
+  const messageTypes = useMessageTypes(id, files, loaded.state === "ready");
+  const definitions = useMemo(() => (check.state === "checking" ? null : { check, messages: messageTypes.version }), [check, messageTypes.version]);
+  const messageProblems = useMemo(() => ({ file: BRIDGE_SCRIPT, items: messageTypes.problems }), [messageTypes.problems]);
+  const panel = useOptionsPanel(files[OPTIONS_SCRIPT], chosen);
   const started = useRef(false);
-
-  const runCheck = async () => {
-    setCheck({ state: "checking" });
-    const result = await commands.checkCanvas(id);
-    setCheck(result.status === "ok" ? { state: "done", result: result.data } : { state: "unavailable", reason: describeLibraryError(result.error) });
-  };
 
   useEffect(() => {
     void commands.panelLayout().then(setLayout);
-    void commands.readCanvas(id).then((result) => {
-      if (result.status === "error") return setFailed(result.error);
-      const initial = filesOf(result.data.files);
-      setBackground(result.data.background);
-      setFiles(initial);
-      setSaved({ files: initial, title: result.data.background.title, version: result.data.background.version });
-      setTitle(result.data.background.title);
-      setVersion(result.data.background.version);
-      void runCheck();
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, []);
 
   const [previewSet, setPreviewSet] = useState(false);
   useEffect(() => {
@@ -150,7 +123,7 @@ export function CanvasEditor({ id }: { id: string }) {
   /** Makes this moment the canvas's still, on its cards and in its .deck. */
   const choosePreviewFrame = async (at: number) => {
     const set = await commands.setPreviewTime(id, at);
-    if (set.status === "error") return setProblem(set.error);
+    if (set.status === "error") return editor.setProblem(set.error);
     setPreviewSet(true);
   };
   const live = useLiveCanvas((change) => {
@@ -173,61 +146,19 @@ export function CanvasEditor({ id }: { id: string }) {
 
   const filesKey = JSON.stringify(files);
   useEffect(() => {
-    if (!background) return;
+    if (loaded.state !== "ready") return;
     const timer = setTimeout(
       () => {
         started.current = true;
         setRunStatus(RUNNING);
-        runLog.startRun(filesKey === JSON.stringify(saved.files));
-        live.show(listOf(files), chosen);
+        runLog.startRun(editor.filesSaved);
+        live.show(listOf(files, FILES), chosen);
       },
       started.current ? EDIT_SETTLE_MS : 0,
     );
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [background === null, filesKey]);
-
-  const optionsSource = files[OPTIONS_SCRIPT];
-  const chosenKey = JSON.stringify(chosen);
-  const lastOptionsSource = useRef(optionsSource);
-  useEffect(() => {
-    const edited = lastOptionsSource.current !== optionsSource;
-    lastOptionsSource.current = optionsSource;
-    const timer = setTimeout(() => void commands.widgetOptions(optionsSource ?? "", chosen).then(setPanel), edited ? EDIT_SETTLE_MS : 0);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [optionsSource, chosenKey]);
-
-  const dirty = useMemo(
-    () => title !== saved.title || version !== saved.version || JSON.stringify(files) !== JSON.stringify(saved.files),
-    [title, version, files, saved],
-  );
-
-  const save = async (): Promise<boolean> => {
-    const formatted = await formatScripts(files);
-    setFiles(formatted);
-    const result = await commands.saveCanvas(id, { title, version, files: listOf(formatted) });
-    if (result.status === "error") {
-      setProblem(result.error);
-      return false;
-    }
-    // Before it shows as saved, so Apply doesn't go off and on again
-    await checkLibrary([id]);
-    setProblem(null);
-    setBackground(result.data);
-    setSaved({ files: formatted, title: result.data.title, version: result.data.version });
-    runLog.saved(runStatus);
-    await runCheck();
-    return true;
-  };
-
-  useSaveShortcut(() => void (dirty && save()));
-
-  const pack = async () => {
-    if (dirty && !(await save())) return;
-    const result = await commands.exportPackage(id);
-    if (result.status === "error") setProblem(result.error);
-  };
+  }, [loaded.state === "ready", filesKey]);
 
   const togglePlay = () => {
     setPlaying(!playing);
@@ -240,15 +171,16 @@ export function CanvasEditor({ id }: { id: string }) {
     void commands.canvasOptions(next);
   };
 
-  if (failed)
+  if (loaded.state === "failed")
     return (
       <div className={styles.page}>
         <PageHeader back={back} title="" />
-        <Problem>{describeLibraryError(failed)}</Problem>
+        <Problem>{describeLibraryError(loaded.error)}</Problem>
       </div>
     );
-  if (!background) return <PageHeader back={back} title="" />;
+  if (loaded.state === "loading") return <PageHeader back={back} title="" />;
 
+  const { summary: background } = loaded;
   const colors = inputs.filter(isColor);
   const numbers = inputs.filter((input) => !isColor(input));
   const hasOptions = panel !== null && !(panel.state === "ready" && panel.items.length === 0);
@@ -261,16 +193,16 @@ export function CanvasEditor({ id }: { id: string }) {
         id={`${background.id} ${background.version}, canvas background`}
         actions={
           <>
-            <Button onClick={() => void runCheck()}>Check</Button>
-            <Button onClick={() => void pack()}>Pack .deck</Button>
-            <Button onClick={() => void (dirty && save())}>{dirty ? "Save" : "Saved"}</Button>
-            <ApplyToKeyboard place="background" id={id} unsaved={dirty} save={save} apply={applying} converting={null} />
+            <Button onClick={() => void editor.runCheck()}>Check</Button>
+            <Button onClick={() => void editor.pack()}>Pack .deck</Button>
+            <Button onClick={() => void (editor.dirty && editor.save())}>{editor.dirty ? "Save" : "Saved"}</Button>
+            <ApplyToKeyboard place="background" id={id} unsaved={editor.dirty} save={editor.save} apply={applying} converting={null} />
           </>
         }
       />
 
       <IncompatibleNote pkg={background} />
-      {problem && <Problem>{describeLibraryError(problem)}</Problem>}
+      {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
       {applying.problem && <Problem>{applying.problem}</Problem>}
 
       <div className={styles.columns}>

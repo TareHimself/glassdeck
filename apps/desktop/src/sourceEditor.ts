@@ -1,0 +1,131 @@
+import { useEffect, useRef, useState } from "react";
+import { commands, type LibraryError, type OptionsPanel, type SourceEdit, type SourceFile } from "./bindings";
+import { checkLibrary } from "./applying";
+import { useSaveShortcut } from "./components/SourcePanel";
+import { formatScripts } from "./formatting";
+import { describeLibraryError, type Answer } from "./library";
+import type { Chosen } from "./screens/OptionControls";
+
+/** How long an edit has to stay before the preview or options run it. */
+export const EDIT_SETTLE_MS = 400;
+
+export type Files = Record<string, string>;
+
+export type Loaded<S> = { state: "loading" } | { state: "ready"; summary: S; savedFiles: Files } | { state: "failed"; error: LibraryError };
+
+export type Check<C> = { state: "checking" } | { state: "done"; result: C } | { state: "unavailable"; reason: string };
+
+type Titled = { title: string; version: string };
+
+/** What an editor opens: the package's summary and its files. */
+type Opened<S> = { summary: S; files: SourceFile[] };
+
+/** A read command's answer as an editor opens it, with `summaryOf` picking the summary out. */
+export function openedAs<T extends { files: SourceFile[] }, S>(summaryOf: (source: T) => S) {
+  return (answer: Answer<T>): Answer<Opened<S>> => (answer.status === "ok" ? { status: "ok", data: { summary: summaryOf(answer.data), files: answer.data.files } } : answer);
+}
+
+type Setup<S extends Titled, C> = {
+  id: string;
+  /** Every file the editor may write, in tab order; it saves the ones the package has. */
+  order: string[];
+  read: () => Promise<Answer<Opened<S>>>;
+  save: (source: SourceEdit) => Promise<Answer<S>>;
+  check: () => Promise<Answer<C>>;
+  opened?: (summary: S) => void;
+  /** After a save shows as saved. */
+  saved?: (summary: S) => void;
+  /** Why the edits can't be saved, checked before anything is formatted. */
+  refuse?: () => LibraryError | null;
+  /** Whether the editor's own settings differ from the saved summary's. */
+  edited?: (summary: S) => boolean;
+};
+
+const filesOf = (list: SourceFile[]): Files => Object.fromEntries(list.map((f) => [f.name, f.text]));
+
+export const listOf = (files: Files, order: string[]): SourceFile[] => order.filter((name) => name in files).map((name) => ({ name, text: files[name] ?? "" }));
+
+const sameFiles = (a: Files, b: Files) => JSON.stringify(a) === JSON.stringify(b);
+
+/** A package's source files, title and version as an editor opens, edits, checks, saves and packs them. */
+export function useSourceEditor<S extends Titled, C>(setup: Setup<S, C>) {
+  const { id } = setup;
+  const [loaded, setLoaded] = useState<Loaded<S>>({ state: "loading" });
+  const [files, setFiles] = useState<Files>({});
+  const [title, setTitle] = useState("");
+  const [version, setVersion] = useState("");
+  const [check, setCheck] = useState<Check<C>>({ state: "checking" });
+  const [problem, setProblem] = useState<LibraryError | null>(null);
+
+  const runCheck = async () => {
+    setCheck({ state: "checking" });
+    const result = await setup.check();
+    setCheck(result.status === "ok" ? { state: "done", result: result.data } : { state: "unavailable", reason: describeLibraryError(result.error) });
+  };
+
+  useEffect(() => {
+    void setup.read().then((result) => {
+      if (result.status === "error") return setLoaded({ state: "failed", error: result.error });
+      const { summary } = result.data;
+      const initial = filesOf(result.data.files);
+      setLoaded({ state: "ready", summary, savedFiles: initial });
+      setFiles(initial);
+      setTitle(summary.title);
+      setVersion(summary.version);
+      setup.opened?.(summary);
+      void runCheck();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  const filesSaved = loaded.state === "ready" && sameFiles(files, loaded.savedFiles);
+  const dirty =
+    loaded.state === "ready" && (title !== loaded.summary.title || version !== loaded.summary.version || !filesSaved || (setup.edited?.(loaded.summary) ?? false));
+
+  const save = async (): Promise<boolean> => {
+    const refused = setup.refuse?.() ?? null;
+    if (refused) {
+      setProblem(refused);
+      return false;
+    }
+    const formatted = await formatScripts(files);
+    setFiles(formatted);
+    const result = await setup.save({ title, version, files: listOf(formatted, setup.order) });
+    if (result.status === "error") {
+      setProblem(result.error);
+      return false;
+    }
+    // Before it shows as saved, so Apply doesn't go off and on again
+    await checkLibrary([id]);
+    setProblem(null);
+    setLoaded({ state: "ready", summary: result.data, savedFiles: formatted });
+    setup.saved?.(result.data);
+    await runCheck();
+    return true;
+  };
+
+  useSaveShortcut(() => void (dirty && save()));
+
+  const pack = async () => {
+    if (dirty && !(await save())) return;
+    const result = await commands.exportPackage(id);
+    if (result.status === "error") setProblem(result.error);
+  };
+
+  return { loaded, files, setFiles, title, setTitle, version, setVersion, check, runCheck, problem, setProblem, filesSaved, dirty, save, pack };
+}
+
+/** The panel `options.luau` makes with `chosen`, made again a moment after the script is edited. */
+export function useOptionsPanel(source: string | undefined, chosen: Chosen): OptionsPanel | null {
+  const [panel, setPanel] = useState<OptionsPanel | null>(null);
+  const chosenKey = JSON.stringify(chosen);
+  const lastSource = useRef(source);
+  useEffect(() => {
+    const edited = lastSource.current !== source;
+    lastSource.current = source;
+    const timer = setTimeout(() => void commands.widgetOptions(source ?? "", chosen).then(setPanel), edited ? EDIT_SETTLE_MS : 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, chosenKey]);
+  return panel;
+}

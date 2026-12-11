@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { BUILT_IN_BACKGROUND, commands, type BackgroundSummary, type LibraryError, type Sizing } from "./bindings";
 
+/** A library command's result, as the bindings give it. */
+export type Answer<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
+
 /** The built-in gradient, offered beside the library's backgrounds; it has no folder, so no summary of its own. */
 export const BUILT_IN: BackgroundSummary = { id: BUILT_IN_BACKGROUND, title: "Gradient", version: "", kind: "canvas", preview: null, older_api: null };
 
