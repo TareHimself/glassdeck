@@ -2159,6 +2159,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "glassdeck-luau",
+ "glassdeck-luau-check",
  "serde",
  "serde_json",
 ]
@@ -2381,7 +2382,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "glassdeck-astc",
- "glassdeck-docs",
  "glassdeck-luau",
  "glassdeck-luau-check",
  "glassdeck-messages",

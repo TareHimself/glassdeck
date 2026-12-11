@@ -516,7 +516,7 @@ mod tests {
             definitions::FORWARDED_OPTIONS,
             definitions::OPTIONS_API,
             definitions::CURRENT,
-            glassdeck_messages::wrapper_definitions(),
+            definitions::BRIDGE_API,
         ];
         let now = fingerprint(api.join("\0").replace("\r\n", "\n").as_bytes());
         assert_eq!(

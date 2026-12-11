@@ -29,7 +29,7 @@ See [ui:text](ref:Ui:text) and the [options guide](page:guides/options).
 ## What would catch you out
 
 - Every item in the type files needs a comment above it. `every_item_has_a_doc_comment` fails otherwise and lists each one.
-- A type file no script gets is an error, so a new one has to be added to `Script::files`. That list has to match glassdeck-slang's `ScriptTypes::definitions`, and a test there checks it.
+- A type file no script gets is an error, so a new one has to be added to `ScriptApi::files` in glassdeck-luau-check. The type checker loads each script's files from that same list.
 - Every item has to appear on one of the reference pages listed in `src/site.rs`, or the site doesn't build.
 - The parser reads only the syntax the type files use. Any other line is an error at its line, and so is a field type split over lines or a comment with nothing under it.
 

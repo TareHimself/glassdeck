@@ -120,4 +120,129 @@ pub mod definitions {
     pub const SCRIPT_EFFECT: &str = include_str!("../../glassdeck-luau/types/script-effect.d.luau");
     /// `options.luau`'s `current`, typed by the options' own types
     pub const CURRENT: &str = "declare current: Options\n";
+    /// The message kinds `bridge.luau` writes its messages with
+    pub const BRIDGE_API: &str = include_str!("../../glassdeck-luau/types/bridge-api.d.luau");
+
+    /// Each script's API: the four kinds of `keyboard.luau`, then `host.luau`, `options.luau` and `bridge.luau`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    pub enum ScriptApi {
+        Widget,
+        ScriptEffect,
+        ShaderEffect,
+        Canvas,
+        Host,
+        Options,
+        Bridge,
+    }
+
+    /// A type file a script loads, by the name the checker's problems give.
+    #[derive(Clone, Copy, Debug)]
+    pub struct TypeFile {
+        pub name: &'static str,
+        pub source: TypeSource,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    pub enum TypeSource {
+        /// One of the API's files in glassdeck-luau's `types` folder, which the docs document
+        Api(&'static str),
+        /// FORWARDED_OPTIONS for a package whose options go to the keyboard, else an `OptionsEvent` without them
+        ForwardedOptions,
+        /// Text of its own, which the docs leave out
+        Plain(&'static str),
+        /// Made by the caller, for each package or from glassdeck-luau's standard library lists
+        Made(Made),
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Made {
+        Standard,
+        /// The standard library without what can answer differently each time
+        RepeatableStandard,
+        Options,
+        KeyboardBridge,
+        HostBridge,
+        Resources,
+        Inputs,
+    }
+
+    const fn api(name: &'static str, text: &'static str) -> TypeFile {
+        TypeFile { name, source: TypeSource::Api(text) }
+    }
+
+    const fn made(name: &'static str, made: Made) -> TypeFile {
+        TypeFile { name, source: TypeSource::Made(made) }
+    }
+
+    const EVERY_KEYBOARD: [TypeFile; 8] = [
+        made("standard.d.luau", Made::Standard),
+        api("color.d.luau", COLOR),
+        api("shared.d.luau", SHARED),
+        made("options.d.luau", Made::Options),
+        TypeFile { name: "forwarded-options.d.luau", source: TypeSource::ForwardedOptions },
+        made("keyboard-bridge.d.luau", Made::KeyboardBridge),
+        api("common.d.luau", COMMON),
+        api("keyboard.d.luau", KEYBOARD),
+    ];
+
+    impl ScriptApi {
+        pub const ALL: [ScriptApi; 7] = [
+            ScriptApi::Widget,
+            ScriptApi::ScriptEffect,
+            ScriptApi::ShaderEffect,
+            ScriptApi::Canvas,
+            ScriptApi::Host,
+            ScriptApi::Options,
+            ScriptApi::Bridge,
+        ];
+
+        /// In the order they have to load, as later ones use types from earlier ones.
+        pub fn files(self) -> Vec<TypeFile> {
+            let keyboard = |own: &[TypeFile]| [&EVERY_KEYBOARD[..], own].concat();
+            let keys = api("keys.d.luau", KEYS);
+            match self {
+                ScriptApi::Widget => keyboard(&[made("resources.d.luau", Made::Resources), api("drawing.d.luau", DRAWING), api("widget.d.luau", WIDGET)]),
+                ScriptApi::ScriptEffect => keyboard(&[
+                    keys,
+                    made("resources.d.luau", Made::Resources),
+                    api("drawing.d.luau", DRAWING),
+                    api("script-effect.d.luau", SCRIPT_EFFECT),
+                ]),
+                ScriptApi::ShaderEffect => keyboard(&[
+                    keys,
+                    api("shader-script.d.luau", SHADER_SCRIPT),
+                    api("shader-effect.d.luau", SHADER_EFFECT),
+                    made("inputs.d.luau", Made::Inputs),
+                ]),
+                ScriptApi::Canvas => keyboard(&[keys, api("shader-script.d.luau", SHADER_SCRIPT), api("canvas.d.luau", CANVAS), made("inputs.d.luau", Made::Inputs)]),
+                ScriptApi::Host => vec![
+                    made("standard.d.luau", Made::Standard),
+                    api("color.d.luau", COLOR),
+                    api("shared.d.luau", SHARED),
+                    made("options.d.luau", Made::Options),
+                    made("host-bridge.d.luau", Made::HostBridge),
+                    api("common.d.luau", COMMON),
+                    made("resources.d.luau", Made::Resources),
+                    api("host.d.luau", HOST),
+                ],
+                ScriptApi::Options => vec![
+                    made("standard.d.luau", Made::RepeatableStandard),
+                    api("color.d.luau", COLOR),
+                    api("options-api.d.luau", OPTIONS_API),
+                    made("options.d.luau", Made::Options),
+                    TypeFile { name: "current.d.luau", source: TypeSource::Plain(CURRENT) },
+                ],
+                ScriptApi::Bridge => vec![api("bridge-api.d.luau", BRIDGE_API)],
+            }
+        }
+
+        /// The files it gets from glassdeck-luau's `types` folder, which the docs document.
+        pub fn documented(self) -> Vec<&'static str> {
+            self.files()
+                .into_iter()
+                .filter(|file| matches!(file.source, TypeSource::Api(_) | TypeSource::ForwardedOptions))
+                .map(|file| file.name)
+                .collect()
+        }
+    }
 }

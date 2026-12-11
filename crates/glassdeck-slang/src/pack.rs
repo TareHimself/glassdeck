@@ -8,14 +8,14 @@ use anyhow::{Context, Result, bail};
 use glassdeck_luau::options::{OptionsScript, Panel};
 use glassdeck_luau_check::{LuauChecker, LuauFile};
 use glassdeck_package::{
-    ArmCode, BRIDGE_SCRIPT, Canvas, EFFECT_SOURCE, EffectArmCode, EffectDetails, EffectProgram, EffectSource, CanvasSource, Content, Deck, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, ApiVersion, PackageType, Pass, check_api, pack_folder,
+    ArmCode, BRIDGE_SCRIPT, Canvas, EFFECT_SOURCE, EffectArmCode, EffectDetails, EffectProgram, EffectSource, CanvasSource, Content, Deck, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, OPTIONS_SCRIPT, ApiVersion, PackageType, Pass, ScriptFile, check_api, pack_folder,
     unpromised,
 };
 
 use crate::canvas::{CanvasShape, FRAGMENT_ENTRY};
 use crate::effect::EffectShape;
 use crate::compile::Compilers;
-use crate::types::{HalfTypes, Script, ScriptTypes, message_problems, resource_problems};
+use crate::types::{HalfTypes, ScriptTypes, message_problems, resource_problems};
 use crate::{Slang, Source, Target, essl, murrine};
 
 pub use glassdeck_package::CANVAS_SOURCE;
@@ -230,21 +230,17 @@ pub fn canvas_problems(luau: &LuauChecker, types: &ScriptTypes, sources: &Canvas
         luau,
         types,
         sources.messages,
-        &[
-            (Script::Keyboard, KEYBOARD_SCRIPT, sources.keyboard),
-            (Script::Options, OPTIONS_SCRIPT, sources.options),
-            (Script::Host, HOST_SCRIPT, sources.host),
-        ],
+        &[(ScriptFile::Keyboard, sources.keyboard), (ScriptFile::Options, sources.options), (ScriptFile::Host, sources.host)],
     )
 }
 
-fn check_scripts(luau: &LuauChecker, types: &ScriptTypes, bridge: Option<&str>, scripts: &[(Script, &'static str, Option<&str>)]) -> Result<ScriptCheck> {
+fn check_scripts(luau: &LuauChecker, types: &ScriptTypes, bridge: Option<&str>, scripts: &[(ScriptFile, Option<&str>)]) -> Result<ScriptCheck> {
     let mut problems: Vec<String> = message_problems(bridge).iter().map(ToString::to_string).collect();
     let mut checked: Vec<&'static str> = bridge.iter().map(|_| BRIDGE_SCRIPT).collect();
-    for &(script, name, text) in scripts {
+    for &(script, text) in scripts {
         if let Some(text) = text {
-            problems.extend(luau.check(&types.definitions(script), LuauFile { name, text })?);
-            checked.push(name);
+            problems.extend(luau.check(&types.definitions(script), LuauFile { name: script.name(), text })?);
+            checked.push(script.name());
         }
     }
     Ok(ScriptCheck { problems, checked })
@@ -307,7 +303,7 @@ fn scripted_problems(luau: &LuauChecker, folder: &Path, types_of: fn(String, Hal
         luau,
         &types,
         bridge.as_deref(),
-        &[(Script::Options, OPTIONS_SCRIPT, options.as_deref()), (Script::Host, HOST_SCRIPT, host.as_deref())],
+        &[(ScriptFile::Options, options.as_deref()), (ScriptFile::Host, host.as_deref())],
     )?;
     check.problems.extend(resource_problems(folder));
     Ok(CheckedScripts { check, types })

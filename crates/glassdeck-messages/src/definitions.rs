@@ -13,10 +13,6 @@ pub enum Half {
 }
 
 /// The kinds `bridge.luau` is written with, so the language server knows them and explains them on hover.
-pub fn wrapper_definitions() -> &'static str {
-    include_str!("../../glassdeck-luau/types/bridge-api.d.luau")
-}
-
 /// The Luau type of a shape. A `Color` is written as `vector`, which is what a script holds.
 fn luau(shape: &Shape) -> String {
     match shape {
