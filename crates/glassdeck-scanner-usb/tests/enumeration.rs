@@ -74,6 +74,8 @@ struct Controller {
     in_taken: u16,
     out_sent: u16,
     wakeups: usize,
+    /// The next answer written to EP0 fails with this.
+    fail_next_answer: Option<UsbError>,
 }
 
 impl Controller {
@@ -182,6 +184,11 @@ impl UsbBus for TestBus {
 
     fn write(&self, address: EndpointAddress, packet: &[u8]) -> Result<usize> {
         let mut c = self.controller();
+        if address.index() == 0
+            && let Some(e) = c.fail_next_answer.take()
+        {
+            return Err(e);
+        }
         let endpoint = c.endpoint(address).ok_or(UsbError::InvalidEndpoint)?;
         if endpoint.waiting.is_some() {
             return Err(UsbError::WouldBlock);
@@ -964,6 +971,25 @@ fn keys_commands_and_logs_reach_the_pc() {
     assert!(pc.scanner.log_open());
     assert_eq!(pc.scanner.write_log(b"loop 726 us"), 11);
     assert_eq!(pc.take(log).as_deref(), Some(&b"loop 726 us"[..]));
+}
+
+#[test]
+fn a_control_answer_that_fails_is_kept_for_the_log_and_the_next_one_works() {
+    let mut pc = plug_in();
+    enumerate(&mut pc);
+    assert_eq!(pc.scanner.take_failed_answer(), None);
+    pc.wire().fail_next_answer = Some(UsbError::InvalidState);
+    assert_eq!(
+        pc.control_in(class_in(HID_GET_IDLE, 0, 0, 1)),
+        Err(Refusal::Silent)
+    );
+    assert_eq!(pc.scanner.take_failed_answer(), Some(UsbError::InvalidState));
+    assert_eq!(
+        pc.scanner.take_failed_answer(),
+        None,
+        "each failure is handed out once"
+    );
+    assert_eq!(pc.answer("GET_IDLE", class_in(HID_GET_IDLE, 0, 0, 1)), [0]);
 }
 
 #[test]

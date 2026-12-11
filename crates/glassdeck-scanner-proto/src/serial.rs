@@ -41,6 +41,18 @@ pub enum KeyframeLayout {
     Jis = 3,
 }
 
+impl KeyframeLayout {
+    /// The layout a keyframe ID names; 0 and IDs past JIS name none.
+    pub fn from_id(id: u8) -> Option<Self> {
+        match id {
+            1 => Some(Self::Ansi),
+            2 => Some(Self::Iso),
+            3 => Some(Self::Jis),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum KeyframePhase {
@@ -135,10 +147,7 @@ impl KeyState {
             uptime_ms: u32_at(st, 0x20),
             keyframe_layout: match st[0x24] {
                 0 => None,
-                1 => Some(KeyframeLayout::Ansi),
-                2 => Some(KeyframeLayout::Iso),
-                3 => Some(KeyframeLayout::Jis),
-                other => return Err(bad("keyframe layout", other)),
+                id => Some(KeyframeLayout::from_id(id).ok_or(bad("keyframe layout", id))?),
             },
             keyframe_attached: flag(st[0x25], "keyframe attached")?,
             switch_feel: st[0x26],

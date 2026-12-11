@@ -61,6 +61,7 @@ struct Keyboard<'a, B: UsbBus> {
     idle_rate: u8,
     leds: Option<u8>,
     sent: SentReports,
+    failed_answer: Option<UsbError>,
 }
 
 /// The last report of each kind the endpoint took, for a PC that asks with GET_REPORT.
@@ -102,6 +103,7 @@ impl<'a, B: UsbBus> Keyboard<'a, B> {
             protocol: Protocol::Report,
             idle_rate: 0,
             leds: None,
+            failed_answer: None,
             sent: SentReports::NONE,
         }
     }
@@ -177,7 +179,7 @@ impl<B: UsbBus> UsbClass<B> for Keyboard<'_, B> {
         if !self.addressed(&req) {
             return;
         }
-        let _ = match (req.request_type, req.request) {
+        let answer = match (req.request_type, req.request) {
             (RequestType::Standard, Request::GET_DESCRIPTOR) => match (req.value >> 8) as u8 {
                 DESC_HID_REPORT => xfer.accept_with_static(&desc::KEYBOARD_REPORT),
                 DESC_HID => {
@@ -199,6 +201,7 @@ impl<B: UsbBus> UsbClass<B> for Keyboard<'_, B> {
             (RequestType::Class, _) => xfer.reject(),
             _ => return,
         };
+        self.failed_answer = answered(answer).or(self.failed_answer);
     }
 
     fn control_out(&mut self, xfer: ControlOut<B>) {
@@ -206,7 +209,7 @@ impl<B: UsbBus> UsbClass<B> for Keyboard<'_, B> {
         if req.request_type != RequestType::Class || !self.addressed(&req) {
             return;
         }
-        let _ = match req.request {
+        let answer = match req.request {
             HID_SET_IDLE => {
                 self.idle_rate = (req.value >> 8) as u8;
                 xfer.accept()
@@ -227,6 +230,7 @@ impl<B: UsbBus> UsbClass<B> for Keyboard<'_, B> {
             }
             _ => xfer.reject(),
         };
+        self.failed_answer = answered(answer).or(self.failed_answer);
     }
 }
 
@@ -248,6 +252,7 @@ struct CommandInterface<'a, B: UsbBus> {
     interface: InterfaceNumber,
     output: EndpointOut<'a, B>,
     input: EndpointIn<'a, B>,
+    failed_answer: Option<UsbError>,
 }
 
 impl<'a, B: UsbBus> CommandInterface<'a, B> {
@@ -270,6 +275,7 @@ impl<'a, B: UsbBus> CommandInterface<'a, B> {
                     0,
                 )
                 .expect("the command endpoints are free"),
+            failed_answer: None,
         }
     }
 }
@@ -295,7 +301,7 @@ impl<B: UsbBus> UsbClass<B> for CommandInterface<'_, B> {
             && req.request == desc::MS_VENDOR_CODE
             && req.index == desc::MS_OS_20_INDEX
         {
-            let _ = xfer.accept_with_static(&desc::MS_OS_20);
+            self.failed_answer = answered(xfer.accept_with_static(&desc::MS_OS_20)).or(self.failed_answer);
         }
     }
 }
@@ -405,6 +411,11 @@ impl<'a, B: UsbBus> Scanner<'a, B> {
         self.keyboard.leds.take()
     }
 
+    /// The latest control request answer that failed, for the log.
+    pub fn take_failed_answer(&mut self) -> Option<UsbError> {
+        self.keyboard.failed_answer.take().or_else(|| self.commands.failed_answer.take())
+    }
+
     /// A program on the PC has the serial port open.
     pub fn log_open(&self) -> bool {
         self.sending() && self.serial.dtr()
@@ -472,6 +483,15 @@ fn taken(written: usb_device::Result<usize>) -> bool {
         Ok(_) => true,
         Err(UsbError::WouldBlock) => false,
         Err(e) => panic!("writing to a USB endpoint failed: {e:?}"),
+    }
+}
+
+/// Why a control request's answer failed, if it did. A busy EP0 leaves it unanswered; the host
+/// times out and asks again.
+fn answered(answer: usb_device::Result<()>) -> Option<UsbError> {
+    match answer {
+        Ok(()) | Err(UsbError::WouldBlock) => None,
+        Err(e) => Some(e),
     }
 }
 

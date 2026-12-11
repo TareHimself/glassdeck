@@ -5,11 +5,16 @@
     reason = "the clock steps once per loop pass"
 )]
 
+use glassdeck_scanner_proto::keymap::{
+    DISABLED, KeyCode, Keymap, LayerKind, ProfileSettings, TRANSPARENT,
+};
+use glassdeck_scanner_proto::serial::KeyframeLayout;
+
 use crate::calibration::Calibration;
 use crate::layout::{KEY_SENSORS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
 use crate::refine::MODEL_LEN;
 use crate::scanner::{ClassicSetup, HidScheduler, HidSink, MAX_KEYS, Runtime};
-use crate::testing::{Hash, Rng, Snapshot, assert_scans_in, snapshot};
+use crate::testing::{Hash, Rng, Snapshot, assert_scans_in, keyframe_numbers, snapshot};
 
 const SNAPSHOT: Snapshot = snapshot!("runtime.txt");
 
@@ -27,7 +32,7 @@ fn adc(v: i32) -> u16 {
 
 struct Board {
     rest: [i32; SENSORS],
-    layout: usize,
+    layout: KeyframeLayout,
     frame_on: bool,
     travel: [[i32; 16]; ROWS],
     target: [[i32; 16]; ROWS],
@@ -36,7 +41,7 @@ struct Board {
 }
 
 impl Board {
-    fn new(rng: &mut Rng, layout: usize, id0: i32, id1: i32) -> Self {
+    fn new(rng: &mut Rng, layout: KeyframeLayout, id0: i32, id1: i32) -> Self {
         let mut rest = [0; SENSORS];
         for r in rest.iter_mut() {
             *r = 1500 + rng.pick(1000);
@@ -130,10 +135,34 @@ fn mix_bytes(h: &mut Hash, bytes: &[u8]) {
     bytes.iter().for_each(|&b| h.mix(b as i32));
 }
 
+/// The keymap word Keyglass keeps for a latched action, which the snapshots hash.
+fn keycode_word(code: KeyCode) -> u32 {
+    match code {
+        KeyCode::Nothing => 0,
+        KeyCode::Key { usage, modifiers } => (modifiers as u32) << 16 | usage as u32,
+        KeyCode::Macro(id) => 0x1 << 28 | id as u32,
+        KeyCode::Layer { kind, target } => {
+            let kind = match kind {
+                LayerKind::Momentary => 1,
+                LayerKind::Toggle => 2,
+                LayerKind::SwitchTo => 3,
+                LayerKind::ToggleOnly => 4,
+                LayerKind::Other(bits) => bits as u32,
+            };
+            0x2 << 28 | kind << 24 | target as u32
+        }
+        KeyCode::Consumer(usage) => 0x4 << 28 | usage as u32,
+        KeyCode::Function(code) => 0x5 << 28 | code as u32,
+        KeyCode::Transparent => TRANSPARENT,
+        KeyCode::Disabled => DISABLED,
+        KeyCode::Unknown(word) => word,
+    }
+}
+
 /// Returns the scan hashes and how many scans sent a keyboard report with a key in it.
 fn runtime_case(
     seed: u32,
-    layout: usize,
+    layout: KeyframeLayout,
     id0: i32,
     id1: i32,
     refined: bool,
@@ -143,13 +172,14 @@ fn runtime_case(
     let mut b = Board::new(&mut rng, layout, id0, id1);
     let mut rt = Box::<Runtime>::default();
     rt.cal = Calibration::load(&input("cal_info"), &input("cal_factors")).unwrap();
-    rt.load_keymap(&input("keymap1")).unwrap();
-    rt.load_profile_settings(&input("profiles")).unwrap();
+    rt.load_keymap(Keymap::parse(&input("keymap1")).unwrap());
+    rt.load_profile_settings(&ProfileSettings::parse_upload(&input("profiles")).unwrap());
     if refined {
         let model: [u8; MODEL_LEN] = input("model").try_into().unwrap();
         rt.install_refinement(&model);
     }
-    let keymap2 = input("keymap2");
+    let keymap2_blob = input("keymap2");
+    let keymap2 = Keymap::parse(&keymap2_blob).unwrap();
     let mut saved = [[None::<[i16; KEY_SENSORS]>; 3]; 4];
     let mut raw = [0u16; SENSORS];
     let mut sched = HidScheduler::default();
@@ -161,6 +191,9 @@ fn runtime_case(
     );
     let (mut last_layers, mut last_event) = (rt.effective_layer_bitfield, rt.of_event_seq);
     let mut now = 1000u32;
+    let mut link_seq = 0u32;
+    // Keyglass keeps a finished macro's ID, step and deadline, and the snapshots hash them.
+    let mut kept_macro = [0i32; 3];
     let (mut last_full, mut last_uart) = (now, now - 1000);
     let (mut hashes, mut typing) = (Vec::new(), 0);
     for scan in 0..9000 {
@@ -168,7 +201,7 @@ fn runtime_case(
             4000 => rt.qc_mode = true,
             4300 => rt.qc_mode = false,
             5000 => rt.set_active_profile(1),
-            5500 => rt.load_keymap(&keymap2).unwrap(),
+            5500 => rt.load_keymap(keymap2),
             7000 => rt.host_state_status = 2,
             _ => {}
         }
@@ -206,13 +239,10 @@ fn runtime_case(
             let mean = sums.map(|s| (s / 8) as u16);
             let unstable: [bool; KEY_SENSORS] = core::array::from_fn(|i| high[i] - low[i] > 40);
             last_full = now;
-            rt.rest_ref_valid = false;
-            if rt.keyframe_attached
-                && let Some(reference) = saved[rt.keyframe_layout as usize][rt.switch_feel as usize]
-            {
-                rt.rest_ref_adc = reference;
-                rt.rest_ref_valid = true;
-            }
+            rt.rest_ref = rt
+                .keyframe
+                .attached()
+                .and_then(|k| saved[k.layout as usize][k.switch_feel as usize]);
             rt.calibrate(&mean, &unstable, now, true);
         }
         let kbd_ready = scan % 4 != 3;
@@ -222,7 +252,8 @@ fn runtime_case(
         let save = rt.finish_scan(now);
         h.mix(save as i32);
         if save {
-            saved[rt.keyframe_layout as usize][rt.switch_feel as usize] = Some(rt.rest_ref_adc);
+            let k = rt.keyframe.attached().expect("only an attached frame saves");
+            saved[k.layout as usize][k.switch_feel as usize] = rt.rest_ref;
         }
         h.mix(rt.platform_dirty as i32);
         rt.platform_dirty = false;
@@ -235,7 +266,8 @@ fn runtime_case(
             || rt.effective_layer_bitfield != last_layers
             || rt.of_event_seq != last_event;
         if changed || now - last_uart >= 1000 {
-            mix_bytes(&mut h, &rt.key_state(now).encode());
+            link_seq = link_seq.wrapping_add(1);
+            mix_bytes(&mut h, &rt.key_state(link_seq, now).encode());
             last_bitmap = rt.key_bitmap;
             last_event = rt.of_event_seq;
             last_leds = rt.host_state_status;
@@ -246,7 +278,8 @@ fn runtime_case(
             last_uart = now;
         }
         if rt.qc_mode && full {
-            mix_bytes(&mut h, &rt.sensor_readings().encode());
+            link_seq = link_seq.wrapping_add(1);
+            mix_bytes(&mut h, &rt.sensor_readings(link_seq).encode());
         }
         typing += hid.keycodes.iter().any(|&k| k != 0) as usize;
         h.mix(hid.modifiers as i32);
@@ -258,8 +291,8 @@ fn runtime_case(
             for v in [
                 rt.key_pressed[k] as i32,
                 rt.flux[k] as i32,
-                rt.latched_valid[k] as i32,
-                rt.latched_action[k] as i32,
+                rt.latched[k].is_some() as i32,
+                keycode_word(rt.latched[k].unwrap_or(KeyCode::Nothing)) as i32,
                 rt.fixed_change_since_us[k].is_some() as i32,
                 rt.neighbor_vetoes[k] as i32,
             ] {
@@ -268,6 +301,9 @@ fn runtime_case(
         }
         mix_bytes(&mut h, &rt.key_bitmap);
         rt.baseline_adc.iter().for_each(|&v| h.mix(v as i32));
+        if let Some(p) = rt.macro_playback {
+            kept_macro = [p.id as i32, p.step as i32, p.next_ms as i32];
+        }
         for v in [
             rt.active_layer_bitfield as i32,
             rt.toggled_layer_bitfield as i32,
@@ -275,33 +311,28 @@ fn runtime_case(
             rt.active_actuation_mode as i32,
             rt.active_profile as i32,
             rt.platform_code as i32,
-            rt.macro_active as i32,
-            rt.macro_id as i32,
-            rt.macro_step_idx as i32,
-            rt.macro_next_ms as i32,
+            rt.macro_playback.is_some() as i32,
+            kept_macro[0],
+            kept_macro[1],
+            kept_macro[2],
             rt.macro_clock_ms as i32,
         ] {
             h.mix(v);
         }
-        mix_bytes(&mut h, &rt.macro_nkro_bitmap);
+        mix_bytes(&mut h, &rt.macro_playback.map_or([0; 32], |p| p.nkro_bitmap));
         let setup = match rt.classic_setup {
-            ClassicSetup::Attach => 0,
-            ClassicSetup::Reload => 1,
+            ClassicSetup::Load => 0,
             ClassicSetup::Replaced => 2,
             ClassicSetup::Ready => 3,
         };
-        for v in [
-            rt.keyframe_attached as i32,
-            rt.keyframe_layout as i32,
-            rt.switch_feel as i32,
-            rt.lifecycle.attach_phase as i32,
+        for v in keyframe_numbers(rt.keyframe).into_iter().chain([
             rt.lifecycle.calibrated as i32,
-            rt.rest_ref_valid as i32,
+            rt.rest_ref.is_some() as i32,
             rt.of_event_seq as i32,
-            rt.uart_tx_seq as i32,
+            link_seq as i32,
             setup,
             rt.last_scan_mode as i32,
-        ] {
+        ]) {
             h.mix(v);
         }
         hashes.push(h.hex());
@@ -313,17 +344,18 @@ fn runtime_case(
 #[test]
 fn the_runtime_matches_its_snapshot_every_scan() {
     for (name, seed, layout, id0, id1, refined, detach) in [
-        ("runtime.ansi_classic", 30, 1, 2700, 2200, false, false),
-        ("runtime.iso_refined", 31, 2, 1900, 1400, true, false),
-        ("runtime.ansi_detach", 32, 1, 2700, 1400, false, true),
+        ("runtime.ansi_classic", 30, KeyframeLayout::Ansi, 2700, 2200, false, false),
+        ("runtime.iso_refined", 31, KeyframeLayout::Iso, 1900, 1400, true, false),
+        ("runtime.ansi_detach", 32, KeyframeLayout::Ansi, 2700, 1400, false, true),
     ] {
         let (hashes, typing, rt) = runtime_case(seed, layout, id0, id1, refined, detach);
         eprintln!(
-            "{name}: {typing} scans typing, {} events, layout {}",
-            rt.of_event_seq, rt.keyframe_layout
+            "{name}: {typing} scans typing, {} events, keyframe {:?}",
+            rt.of_event_seq, rt.keyframe
         );
-        assert!(
-            rt.keyframe_attached && rt.keyframe_layout == layout as u8,
+        assert_eq!(
+            rt.keyframe.attached().map(|k| k.layout),
+            Some(layout),
             "{name}: never attached"
         );
         assert!(typing > 500, "{name}: too little typing ({typing})");

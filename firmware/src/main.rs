@@ -18,17 +18,17 @@ mod storage;
 mod sweeper;
 mod timing;
 
+use core::fmt::Write as _;
+
 use board::{RestMeasurement, Sweep};
 use sweeper::{Readings, Sweeper};
 use timing::{LoopTiming, Outbox, PassClock, Stage};
 use glassdeck_scanner_dsp::commands::{self, AfterAnswer, Storage, StoredRefinement};
 use glassdeck_scanner_dsp::layout::SENSORS;
-use glassdeck_scanner_dsp::refine::MODEL_LEN;
 use glassdeck_scanner_dsp::scanner::{HidReport, HidScheduler, Runtime};
 use glassdeck_scanner_proto::keymap::MAX_BLOB;
 use glassdeck_scanner_proto::usb::{
-    FIRMWARE_MAX_REQUEST, FIRMWARE_PACKET, REFINEMENT_HEADER_LEN, REFINEMENT_RECORD_LEN, Received,
-    Receiver, Reply, Transmitter,
+    FIRMWARE_MAX_REQUEST, FIRMWARE_PACKET, Received, Receiver, Reply, Transmitter,
 };
 use glassdeck_scanner_proto::usb_descriptors;
 use glassdeck_scanner_usb::Scanner;
@@ -61,6 +61,8 @@ const VENDOR_PACKETS_PER_PASS: u32 = 4;
 const COMMAND_IDLE_TIMEOUT_MS: u32 = 1000;
 const BOOTLOADER_DELAY_MS: u32 = 50;
 const COMPUTER_RESET_HOLD_MS: u32 = 200;
+/// A failed save waits this long before the next try, so a failing flash isn't written every pass.
+const SAVE_RETRY_MS: u32 = 1000;
 
 type CommandReceiver = Receiver<FIRMWARE_PACKET, FIRMWARE_MAX_REQUEST>;
 type CommandTransmitter = Transmitter<FIRMWARE_PACKET, FIRMWARE_MAX_REQUEST>;
@@ -260,11 +262,9 @@ fn main() -> ! {
     if store.is_mounted() {
         let scratch: &mut [u8; MAX_BLOB] = commands.transmitter.payload_mut();
         store.load_boot_state(rt, scratch);
-        let record: &mut [u8; REFINEMENT_RECORD_LEN] =
-            (&mut scratch[..REFINEMENT_RECORD_LEN]).try_into().unwrap();
-        if store.read_refinement(record) == StoredRefinement::Installed {
-            let model: &[u8; MODEL_LEN] = record[REFINEMENT_HEADER_LEN..].try_into().unwrap();
-            rt.install_refinement(model);
+        let buf = scratch.first_chunk_mut().expect("the scratch holds a refinement record");
+        if let StoredRefinement::Installed(record) = store.read_refinement(buf) {
+            rt.install_refinement(record.payload());
         }
     }
 
@@ -301,6 +301,7 @@ fn main() -> ! {
     let mut healthy = false;
     let mut last_full_ms = boot_ms;
     let mut last_uart_ms = boot_ms.wrapping_sub(BRIDGE_HEARTBEAT_MS);
+    let mut platform_save_failed_ms: Option<u32> = None;
     // Started after the boot rest measurement, which uses the ADC from this core.
     let mut sweeper = Sweeper::spawn(&mut pac.PSM, &mut pac.PPB, &mut sio.fifo);
     begin_sweep(&mut sweeper, raw, &mut last_full_ms);
@@ -321,6 +322,9 @@ fn main() -> ! {
         }
         if let Some(leds) = scanner.take_leds() {
             rt.host_state_status = leds;
+        }
+        if let Some(e) = scanner.take_failed_answer() {
+            let _ = write!(log, "answering a USB control request failed: {e:?}\r\n");
         }
 
         commands.service(board::now_ms(), &mut scanner, rt, &mut store, &mut pending);
@@ -374,12 +378,19 @@ fn main() -> ! {
         }
         clock.end(Stage::Scan, board::now_us());
         let now_ms = board::now_ms();
-        if rt.finish_scan(now_ms) {
-            store.save_rest_reference(rt);
+        if rt.finish_scan(now_ms) && !store.save_rest_reference(rt) {
+            let _ = write!(log, "saving the rest reference failed\r\n");
         }
-        if rt.platform_dirty {
-            store.save_platform_code(rt.platform_code);
-            rt.platform_dirty = false;
+        let platform_save_due = platform_save_failed_ms
+            .is_none_or(|failed_ms| now_ms.wrapping_sub(failed_ms) >= SAVE_RETRY_MS);
+        if rt.platform_dirty && platform_save_due {
+            if store.save_platform_code(rt.platform_code) {
+                rt.platform_dirty = false;
+                platform_save_failed_ms = None;
+            } else {
+                platform_save_failed_ms = Some(now_ms);
+                let _ = write!(log, "saving the platform failed\r\n");
+            }
         }
         clock.end(Stage::Finish, board::now_us());
         hid.step(&report, sending, sending, &mut scanner);
@@ -388,12 +399,14 @@ fn main() -> ! {
 
         let now_reported = Reported::of(rt);
         if now_reported != reported || now_ms.wrapping_sub(last_uart_ms) >= BRIDGE_HEARTBEAT_MS {
-            link.send(&rt.key_state(now_ms).encode());
+            let seq = link.next_seq();
+            link.send(&rt.key_state(seq, now_ms).encode());
             reported = now_reported;
             last_uart_ms = now_ms;
         }
         if rt.qc_mode && full {
-            link.send(&rt.sensor_readings().encode());
+            let seq = link.next_seq();
+            link.send(&rt.sensor_readings(seq).encode());
         }
         link.pump();
         clock.end(Stage::Link, board::now_us());

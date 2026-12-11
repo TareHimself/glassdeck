@@ -2,9 +2,13 @@
 //! outputs and state are hashed and compared with `snapshots/`. The snapshots began as Keyglass's
 //! C output; after a deliberate behaviour change, re-record them with `UPDATE_SNAPSHOTS=1`.
 
+use glassdeck_scanner_proto::keymap::Actuation;
+use glassdeck_scanner_proto::serial::KeyframeLayout;
+
 use crate::classic::{self, Keys, Neighbors, Settings, Thresholds};
 use crate::depth::DepthRow;
 use crate::guard::{fixed_candidate, guard_key_signal};
+use crate::keyframe::KeyframeState;
 use crate::rapid::{KeyMotion, RapidInput, RapidState, neighbor_delta, update_row_motion};
 use crate::refine::{MODEL_LEN, Model, RefineRow};
 use crate::{MAX_ROW_KEYS, MAX_ROW_SENSORS, condition_row_q4};
@@ -45,6 +49,24 @@ impl Hash {
     }
 }
 
+/// A keyframe state as the snapshots hash it: attached, layout, switch feel, then phase.
+pub(crate) fn keyframe_numbers(state: KeyframeState) -> [i32; 4] {
+    let attached = state.attached();
+    let phase = match state {
+        KeyframeState::Absent => 0,
+        KeyframeState::FieldDetected => 1,
+        KeyframeState::IdsSettling => 2,
+        KeyframeState::Attached(_) => 3,
+        KeyframeState::Recovering(_) => 4,
+    };
+    [
+        attached.is_some() as i32,
+        attached.map_or(0, |k| k.layout as i32),
+        attached.map_or(0, |k| k.switch_feel as i32),
+        phase,
+    ]
+}
+
 #[derive(Default)]
 struct Sim {
     travel: [i32; MAX_ROW_SENSORS],
@@ -82,11 +104,11 @@ impl Sim {
     }
 }
 
-fn random_word(rng: &mut Rng) -> u32 {
+fn random_entry(rng: &mut Rng) -> Actuation {
     let kind = rng.pick(4) as u32;
     let release = (40 + rng.pick(400)) as u32;
     let actuation = (300 + rng.pick(900)) as u32;
-    (kind << 30) | (release << 12) | actuation
+    Actuation::from_word((kind << 30) | (release << 12) | actuation)
 }
 
 /// Lines of `name value` in `snapshots/`: one line per scan for a case, or one fixed input.
@@ -174,7 +196,7 @@ fn assert_scans(name: &str, got: &[String]) {
 /// Returns the scan hashes and how many key-down scans there were.
 fn classic_case(
     seed: u32,
-    layout: u8,
+    layout: KeyframeLayout,
     row: usize,
     width: usize,
     has_table: bool,
@@ -185,20 +207,20 @@ fn classic_case(
         (Settings::default(), Keys::default(), Neighbors::default());
     let n = width - 1;
     for c in 0..n {
-        let word = random_word(&mut rng);
-        keys.load(&mut cfg, layout, row, c, has_table, word);
+        let entry = random_entry(&mut rng);
+        keys.load(&mut cfg, layout, row, c, has_table.then_some(entry));
     }
     let (mut hashes, mut downs) = (Vec::new(), 0);
     for scan in 0..800 {
         if scan == 400 {
             for c in 0..n {
-                let word = random_word(&mut rng);
-                keys.load(&mut cfg, layout, row, c, has_table, word);
+                let entry = random_entry(&mut rng);
+                keys.load(&mut cfg, layout, row, c, has_table.then_some(entry));
             }
         }
         if scan == 600 {
             for c in (0..n).step_by(3) {
-                cfg.weight(layout, row, c);
+                cfg.apply_position_gain(layout, row, c);
             }
         }
         sim.step(&mut rng, n, false);
@@ -207,7 +229,7 @@ fn classic_case(
         classic::condition_row(row, &mut field[..width], &mut travel[..n]);
         let thresholds = has_table.then_some(Thresholds {
             actuation: &cfg.actuation,
-            hysteresis: &cfg.hysteresis,
+            release_depth: &cfg.release_depth,
         });
         neighbors.correct(
             layout,
@@ -241,7 +263,7 @@ fn classic_case(
                 r.proposed as i32,
                 neighbors.below_release[i] as i32,
                 cfg.actuation[i] as i32,
-                cfg.hysteresis[i] as i32,
+                cfg.release_depth[i] as i32,
                 cfg.sensitivity[i] as i32,
                 cfg.rapid[i] as i32,
             ] {
@@ -260,7 +282,7 @@ fn rapid_case(seed: u32, n: usize) -> (Vec<String>, usize) {
     let mut state = [RapidState::default(); MAX_ROW_KEYS];
     let (mut down, mut fixed_down) = ([false; MAX_ROW_KEYS], [false; MAX_ROW_KEYS]);
     let (mut protected_held, mut vetoes) = ([0u8; MAX_ROW_KEYS], [0u8; MAX_ROW_KEYS]);
-    let (mut act, mut hyst, mut sens, mut gain) = ([0u16; 16], [0u16; 16], [0u16; 16], [0u16; 16]);
+    let (mut act, mut depth, mut sens, mut gain) = ([0u16; 16], [0u16; 16], [0u16; 16], [0u16; 16]);
     for k in 0..n {
         gain[k] = if k % 4 == 0 {
             0
@@ -268,7 +290,7 @@ fn rapid_case(seed: u32, n: usize) -> (Vec<String>, usize) {
             (200 + rng.pick(60)) as u16
         };
         act[k] = (300 + rng.pick(700)) as u16;
-        hyst[k] = (20 + rng.pick(300)) as u16;
+        depth[k] = (20 + rng.pick(300)) as u16;
         sens[k] = (20 + rng.pick(200)) as u16;
     }
     let (mut hashes, mut downs) = (Vec::new(), 0);
@@ -303,15 +325,15 @@ fn rapid_case(seed: u32, n: usize) -> (Vec<String>, usize) {
             let input = RapidInput {
                 flux: guarded,
                 actuation: act[k],
-                hysteresis: hyst[k],
+                release_depth: depth[k],
                 sensitivity: sens[k],
-                weight_q8: gain[k],
+                gain_q8: gain[k],
                 row_active,
                 motion: &motion[k],
                 neighbor_delta: nd,
             };
             down[k] = state[k].step(down[k], &input);
-            let release = act[k] as i32 - hyst[k] as i32;
+            let release = act[k] as i32 - depth[k] as i32;
             fixed_down[k] = fixed_candidate(
                 fixed_down[k],
                 flux[k] as i32,
@@ -355,11 +377,11 @@ fn rapid_case(seed: u32, n: usize) -> (Vec<String>, usize) {
 #[test]
 fn classic_tracker_matches_its_snapshot_every_scan() {
     for (name, seed, layout, row, width, has_table) in [
-        ("classic.ansi_top", 1, 1, 0, 17, true),
-        ("classic.iso_row3", 2, 2, 3, 16, true),
-        ("classic.jis_space", 3, 3, 5, 14, true),
-        ("classic.ansi_space", 4, 1, 5, 12, true),
-        ("classic.no_table", 5, 2, 2, 16, false),
+        ("classic.ansi_top", 1, KeyframeLayout::Ansi, 0, 17, true),
+        ("classic.iso_row3", 2, KeyframeLayout::Iso, 3, 16, true),
+        ("classic.jis_space", 3, KeyframeLayout::Jis, 5, 14, true),
+        ("classic.ansi_space", 4, KeyframeLayout::Ansi, 5, 12, true),
+        ("classic.no_table", 5, KeyframeLayout::Iso, 2, 16, false),
     ] {
         let (hashes, downs) = classic_case(seed, layout, row, width, has_table);
         assert!(

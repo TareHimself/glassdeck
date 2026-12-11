@@ -75,14 +75,14 @@ pub struct RapidState {
 pub struct RapidInput<'a> {
     /// The decision signal, after the guards in [`crate::guard`].
     pub flux: u16,
-    /// Position-weighted first press threshold.
+    /// First press threshold, with position gain.
     pub actuation: u16,
-    /// Position-weighted distance from actuation to reset.
-    pub hysteresis: u16,
-    /// Unweighted rise and fall distance for partial re-triggers.
+    /// Distance from actuation to reset, with position gain.
+    pub release_depth: u16,
+    /// Rise and fall distance for partial re-triggers, without position gain.
     pub sensitivity: u16,
     /// Position gain, or 0 for unity.
-    pub weight_q8: u16,
+    pub gain_q8: u16,
     /// Keys in this row held, or pending a fixed-mode press, before this scan.
     pub row_active: u8,
     pub motion: &'a KeyMotion,
@@ -133,7 +133,7 @@ impl RapidState {
     /// Advances one scan and returns whether the key is down.
     pub fn step(&mut self, down: bool, input: &RapidInput<'_>) -> bool {
         let (f, a) = (input.flux as i32, input.actuation as i32);
-        let rearm = (a - input.hysteresis as i32).max(MIN_REARM);
+        let rearm = (a - input.release_depth as i32).max(MIN_REARM);
         let delta = input.motion.delta;
         self.track_independent_motion(if down { -delta } else { delta }, input.neighbor_delta);
         if (!down && input.motion.inhibit_press != 0)
@@ -156,12 +156,12 @@ impl RapidState {
             want = f >= self.peak as i32 - reversal && (f > a || f >= rearm);
             // Above bottom travel the peak is capped. A release crossing back through that cap
             // uses the nominal sensitivity even when other keys in the row are held.
-            let weight = if input.weight_q8 != 0 {
-                input.weight_q8 as i32
+            let gain = if input.gain_q8 != 0 {
+                input.gain_q8 as i32
             } else {
                 256
             };
-            let bottom = (BOTTOM * weight) >> 8;
+            let bottom = (BOTTOM * gain) >> 8;
             if f >= bottom {
                 self.peak = bottom as u16;
                 want = true;

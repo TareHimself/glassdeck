@@ -7,9 +7,10 @@ use core::ffi::{CStr, c_char, c_void};
 
 use glassdeck_scanner_dsp::calibration::{Calibration, FACTORS_LEN, INFO_LEN};
 use glassdeck_scanner_dsp::commands::{Storage, StoredRefinement};
+use glassdeck_scanner_dsp::keyframe::Keyframe;
 use glassdeck_scanner_dsp::rest;
 use glassdeck_scanner_dsp::scanner::Runtime;
-use glassdeck_scanner_proto::keymap::{MAX_BLOB, ProfileSettings};
+use glassdeck_scanner_proto::keymap::{Keymap, MAX_BLOB, ProfileSettings};
 use glassdeck_scanner_proto::usb::{REFINEMENT_RECORD_LEN, RefinementRecord};
 
 pub const PARTITION_OFFSET: u32 = 0x00F0_0000;
@@ -146,6 +147,7 @@ impl Store {
         }
     }
 
+    #[must_use]
     fn write_file(&mut self, name: &CStr, data: &[u8]) -> bool {
         if !self.mounted || name == CALIBRATION_INFO || name == CALIBRATION_FACTORS {
             return false;
@@ -166,10 +168,12 @@ impl Store {
         (self.read_exact(name, &mut b) == Some(4)).then(|| u32::from_le_bytes(b))
     }
 
+    #[must_use]
     fn save_u32(&mut self, name: &CStr, value: u32) -> bool {
         self.write_file(name, &value.to_le_bytes())
     }
 
+    #[must_use]
     pub fn save_platform_code(&mut self, code: u32) -> bool {
         self.save_u32(PLATFORM, code)
     }
@@ -190,16 +194,19 @@ impl Store {
         {
             rt.cal = cal;
         }
-        if let Some(len) = self.read_exact(KEYMAP, scratch) {
-            // A stored keymap that doesn't parse leaves the board with none, as stock.
-            let _ = rt.load_keymap(&scratch[..len]);
+        // A stored keymap that doesn't parse leaves the board with none, as stock.
+        if let Some(len) = self.read_exact(KEYMAP, scratch)
+            && let Ok(keymap) = Keymap::parse(&scratch[..len])
+        {
+            rt.load_keymap(keymap);
         }
         let mut upload = [0; ProfileSettings::MAX_UPLOAD_LEN];
+        // Stored settings that don't parse leave the defaults, as stock.
         if let Some(len) = self.read_exact(PROFILE_SETTINGS, &mut upload[PROFILE_HEADER..])
             && len >= PROFILE_HEADER
+            && let Ok(settings) = ProfileSettings::parse_upload(&upload[..PROFILE_HEADER + len])
         {
-            // Stored settings that don't parse leave the defaults, as stock.
-            let _ = rt.load_profile_settings(&upload[..PROFILE_HEADER + len]);
+            rt.load_profile_settings(&settings);
         }
         if let Some(code) = self.read_u32(LANGUAGE) {
             rt.language_code = code;
@@ -209,32 +216,27 @@ impl Store {
         }
     }
 
+    #[must_use]
     pub fn save_rest_reference(&mut self, rt: &Runtime) -> bool {
-        if !rt.keyframe_attached || !rt.rest_ref_valid {
+        let (Some(keyframe), Some(reference)) = (rt.keyframe.attached(), &rt.rest_ref) else {
             return false;
-        }
-        let record = rest::encode(rt.keyframe_layout, rt.switch_feel, &rt.rest_ref_adc);
-        self.write_file(
-            rest_reference_name(rt.keyframe_layout, rt.switch_feel).as_c(),
-            &record,
-        )
+        };
+        let record = rest::encode(keyframe.layout, keyframe.switch_feel, reference);
+        self.write_file(rest_reference_name(keyframe).as_c(), &record)
     }
 
     /// Loads the rest reference for the attached layout and feel; clears it when there is none.
     pub fn load_rest_reference(&mut self, rt: &mut Runtime) {
-        rt.rest_ref_valid = false;
-        if !rt.keyframe_attached {
+        rt.rest_ref = None;
+        let Some(keyframe) = rt.keyframe.attached() else {
             return;
-        }
+        };
         let mut record = [0; rest::RECORD_LEN];
-        let name = rest_reference_name(rt.keyframe_layout, rt.switch_feel);
+        let name = rest_reference_name(keyframe);
         if self.read_exact(name.as_c(), &mut record) != Some(rest::RECORD_LEN) {
             return;
         }
-        if let Some(reference) = rest::decode(&record, rt.keyframe_layout, rt.switch_feel) {
-            rt.rest_ref_adc = reference;
-            rt.rest_ref_valid = true;
-        }
+        rt.rest_ref = rest::decode(&record, keyframe.layout, keyframe.switch_feel);
     }
 
     fn refinement_file_matches(&mut self, name: &CStr, record: &[u8]) -> bool {
@@ -266,12 +268,12 @@ impl RestReferenceName {
     }
 }
 
-fn rest_reference_name(layout: u8, feel: u8) -> RestReferenceName {
+fn rest_reference_name(keyframe: Keyframe) -> RestReferenceName {
     let mut name = [0; 20];
     name[..15].copy_from_slice(b"rest_reference_");
-    name[15] = b'0' + layout % 10;
+    name[15] = b'0' + keyframe.layout as u8;
     name[16] = b'_';
-    name[17] = b'0' + feel % 10;
+    name[17] = b'0' + keyframe.switch_feel % 10;
     RestReferenceName(name)
 }
 
@@ -293,12 +295,15 @@ impl Storage for Store {
         self.save_platform_code(code)
     }
 
-    fn read_refinement(&mut self, record: &mut [u8; REFINEMENT_RECORD_LEN]) -> StoredRefinement {
+    fn read_refinement<'a>(
+        &mut self,
+        buf: &'a mut [u8; REFINEMENT_RECORD_LEN],
+    ) -> StoredRefinement<'a> {
         if !self.mounted {
             return StoredRefinement::Unavailable;
         }
         // SAFETY: as in `read_exact`.
-        unsafe {
+        let (size, read) = unsafe {
             match gd_lfs_open(REFINEMENT.as_ptr(), LFS_O_RDONLY) {
                 LFS_ERR_OK => {}
                 LFS_ERR_NOENT => return StoredRefinement::Absent,
@@ -306,26 +311,20 @@ impl Storage for Store {
                 _ => return StoredRefinement::Unavailable,
             }
             let size = gd_lfs_size();
-            let state = if size == REFINEMENT_RECORD_LEN as i32 {
-                if gd_lfs_read(record.as_mut_ptr().cast(), size as u32) == size {
-                    if RefinementRecord::parse(record).is_ok() {
-                        StoredRefinement::Installed
-                    } else {
-                        StoredRefinement::Invalid
-                    }
-                } else {
-                    StoredRefinement::Unavailable
-                }
-            } else if size >= 0 {
-                StoredRefinement::Invalid
-            } else {
-                StoredRefinement::Unavailable
-            };
-            if gd_lfs_close() == LFS_ERR_OK {
-                state
-            } else {
-                StoredRefinement::Unavailable
+            let read = size == REFINEMENT_RECORD_LEN as i32
+                && gd_lfs_read(buf.as_mut_ptr().cast(), size as u32) == size;
+            if gd_lfs_close() != LFS_ERR_OK {
+                return StoredRefinement::Unavailable;
             }
+            (size, read)
+        };
+        let buf: &'a [u8; REFINEMENT_RECORD_LEN] = buf;
+        if read {
+            RefinementRecord::parse(buf).map_or(StoredRefinement::Invalid, StoredRefinement::Installed)
+        } else if size >= 0 && size != REFINEMENT_RECORD_LEN as i32 {
+            StoredRefinement::Invalid
+        } else {
+            StoredRefinement::Unavailable
         }
     }
 

@@ -59,6 +59,7 @@ pub enum KeymapError {
 /// A keymap blob that passed every check the firmware makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Keymap<'a> {
+    blob: &'a [u8],
     sections: [Option<Section<'a>>; 3],
 }
 
@@ -105,7 +106,11 @@ impl<'a> Keymap<'a> {
         if trailing != 0 {
             return Err(KeymapError::TrailingWords(trailing));
         }
-        Ok(Self { sections })
+        Ok(Self { blob, sections })
+    }
+
+    pub fn blob(&self) -> &'a [u8] {
+        self.blob
     }
 
     pub fn section(&self, layout: KeyframeLayout) -> Option<&Section<'a>> {
@@ -189,10 +194,19 @@ impl<'a> Section<'a> {
         ))
     }
 
-    /// Where the section starts in the blob, in words. Its key codes start at word
-    /// `start_word + 7 + pool_words`, layer by layer; its actuation table follows them.
-    pub fn start_word(&self) -> u32 {
-        self.start_word
+    /// Where the macro pool starts in the blob, in words.
+    pub fn pool_word(&self) -> u32 {
+        self.start_word + SECTION_WORDS as u32
+    }
+
+    /// Where the key codes start in the blob, in words, layer by layer.
+    pub fn keycodes_word(&self) -> u32 {
+        self.pool_word() + self.pool_words()
+    }
+
+    /// Where the actuation table starts in the blob, in words, mode by mode.
+    pub fn actuations_word(&self) -> u32 {
+        self.keycodes_word() + self.keys * self.layers
     }
 
     pub fn layers(&self) -> u32 {
@@ -211,7 +225,6 @@ impl<'a> Section<'a> {
         self.macros
     }
 
-    /// The macro pool's length in words: the offset of the key codes from the section's word 7.
     pub fn pool_words(&self) -> u32 {
         (self.pool.len() / 4) as u32
     }
@@ -278,8 +291,10 @@ pub enum KeyCode {
     },
     /// A HID Consumer Page usage.
     Consumer(u16),
-    /// An OpenFlux function; function 0 is `KC_TRANSPARENT`.
+    /// An OpenFlux function.
     Function(u8),
+    /// `KC_TRANSPARENT`, exactly `0x5000_0000`: the key does what it does on the layers below.
+    Transparent,
     /// `KC_NO`, exactly `0xF000_0000`.
     Disabled,
     /// A kind the firmware does nothing with.
@@ -293,6 +308,7 @@ impl KeyCode {
     pub fn from_word(word: u32) -> Self {
         match (word >> 28, word) {
             (_, 0) => Self::Nothing,
+            (_, TRANSPARENT) => Self::Transparent,
             (_, DISABLED) => Self::Disabled,
             (0x0, _) => Self::Key {
                 usage: word as u16,
@@ -637,7 +653,8 @@ mod tests {
         assert_eq!(ansi.keycode(0, 4), Some(KeyCode::Function(4)));
         assert_eq!(ansi.keycode(0, 5), Some(KeyCode::Disabled));
         assert_eq!(ansi.keycode(0, 6), Some(KeyCode::Nothing));
-        assert_eq!(ansi.keycode(0, 7), Some(KeyCode::Function(0)));
+        assert_eq!(ansi.keycode(0, 7), Some(KeyCode::Transparent));
+        assert_eq!(KeyCode::from_word(0x5000_0100), KeyCode::Function(0));
         assert_eq!(ansi.keycode(0, 8), Some(KeyCode::Unknown(0x3200_0001)));
         assert_eq!(ansi.keycode(2, 0), None);
         assert_eq!(ansi.actuation(0, 0), Some(Actuation::Default));
