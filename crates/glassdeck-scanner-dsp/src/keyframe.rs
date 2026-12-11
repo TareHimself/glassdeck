@@ -167,16 +167,12 @@ fn upper_median(values: &[u16]) -> i32 {
 
 impl Detector {
     /// Call after every sensor sweep with milliseconds since boot. Only samples at least 100 ms
-    /// apart enter the detector.
-    pub fn poll(&mut self, raw: &[u16; KEY_SENSORS], now_ms: u32) -> Frame {
-        let old = self.frame;
+    /// apart enter the detector; a sample too soon after the last one returns `None`.
+    pub fn poll(&mut self, raw: &[u16; KEY_SENSORS], now_ms: u32) -> Option<Frame> {
         if self.last_poll_ms != 0 && now_ms.wrapping_sub(self.last_poll_ms) < POLL_MS {
-            return Frame {
-                changed: false,
-                calibrate: false,
-                ..old
-            };
+            return None;
         }
+        let old = self.frame;
         self.last_poll_ms = now_ms;
         let id = ID_SENSORS.map(|s| raw[s]);
         let next = self.next as usize;
@@ -302,7 +298,7 @@ impl Detector {
             changed,
             calibrate: changed && attached.is_some(),
         };
-        self.frame
+        Some(self.frame)
     }
 }
 

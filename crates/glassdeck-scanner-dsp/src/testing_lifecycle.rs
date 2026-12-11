@@ -7,7 +7,7 @@
 
 use glassdeck_scanner_proto::serial::KeyframeLayout;
 
-use crate::keyframe::Detector;
+use crate::keyframe::{Detector, Frame};
 use crate::layout::{KEY_SENSORS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
 use crate::rest::{self, Guard, RECORD_LEN};
 use crate::rest_session::RestSession;
@@ -67,7 +67,11 @@ fn keyframe_case(seed: u32) -> (Vec<String>, usize) {
         burst = (burst - 1).max(0);
         id_burst = (id_burst - 1).max(0);
         d.stress_frame = seed & 1 == 1 && phase == 0;
-        let f = d.poll(&raw, now);
+        let f = d.poll(&raw, now).unwrap_or(Frame {
+            changed: false,
+            calibrate: false,
+            ..d.frame
+        });
         now += 25;
         attached_scans += f.state.attached().is_some() as usize;
         let mut h = Hash::new();

@@ -1153,13 +1153,11 @@ impl Runtime {
     /// Runs on every sweep. Returns true when the frame changed to an attached one and needs a new
     /// resting measurement, after loading the rest record for the reported layout and feel.
     pub fn poll_frame(&mut self, raw: &[u16; SENSORS], now_ms: u32) -> bool {
-        let last_poll = self.lifecycle.detector.last_poll_ms;
         self.lifecycle.detector.stress_frame = self.stress_test_enabled;
         let key_raw: &[u16; KEY_SENSORS] = raw[..KEY_SENSORS].try_into().unwrap();
-        let frame = self.lifecycle.detector.poll(key_raw, now_ms);
-        if last_poll != 0 && self.lifecycle.detector.last_poll_ms == last_poll {
+        let Some(frame) = self.lifecycle.detector.poll(key_raw, now_ms) else {
             return false;
-        }
+        };
         let detected = frame.state.attached();
         let changed = frame.changed || self.keyframe.attached() != detected;
         if changed {
