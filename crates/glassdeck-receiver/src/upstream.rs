@@ -7,7 +7,7 @@ use std::{io, thread};
 
 use anyhow::{Result, bail};
 use glassdeck_proto::connection::Connection;
-use glassdeck_proto::{Kind, Message, ScriptTarget};
+use glassdeck_proto::{ScriptKind, Message, ScriptTarget};
 
 /// The most that can wait. Past this the host has stopped reading, so the session is closed.
 const MOST_WAITING: usize = 4 * 1024 * 1024;
@@ -88,7 +88,7 @@ impl Upstream {
         if self.lock().session.is_none() {
             return;
         }
-        let message = Message::ScriptMessage { to: from, kind: Kind::HostEvent, message, payload };
+        let message = Message::ScriptMessage { to: from, kind: ScriptKind::HostEvent, message, payload };
         if let Err(e) = self.send(&message) {
             eprintln!("error: sending a script message to the host: {e:#}");
         }
@@ -198,11 +198,11 @@ mod tests {
     }
 
     fn event(number: u16) -> Message {
-        Message::ScriptMessage { to: ScriptTarget::Background, kind: Kind::HostEvent, message: number, payload: vec![] }
+        Message::ScriptMessage { to: ScriptTarget::Background, kind: ScriptKind::HostEvent, message: number, payload: vec![] }
     }
 
     fn big() -> Message {
-        Message::ScriptMessage { to: ScriptTarget::Background, kind: Kind::HostEvent, message: 0, payload: vec![0; 60_000] }
+        Message::ScriptMessage { to: ScriptTarget::Background, kind: ScriptKind::HostEvent, message: 0, payload: vec![0; 60_000] }
     }
 
     #[test]

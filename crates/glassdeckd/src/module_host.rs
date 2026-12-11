@@ -566,7 +566,7 @@ mod tests {
         let (mut host, folder) = host("selected", &[("works", WORKS)]);
         let now = Instant::now();
         assert!(host.sync(now));
-        let sent = Sent { message: 3, kind: glassdeck_proto::Kind::KeyboardState, payload: vec![2] };
+        let sent = Sent { message: 3, kind: glassdeck_proto::ScriptKind::KeyboardState, payload: vec![2] };
         host.uplink.put_selected_data(Selected::Background, vec![1]);
         host.uplink.put_script_message(ScriptTarget::Background, sent);
         assert_eq!(host.uplink.take_unsent(Selected::Background), (Some(vec![1]), vec![3]));
@@ -619,7 +619,7 @@ mod tests {
     #[test]
     fn selecting_another_key_effect_forgets_what_the_old_ones_host_half_sent() {
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
-        let state = || Sent { message: 3, kind: glassdeck_proto::Kind::KeyboardState, payload: vec![2] };
+        let state = || Sent { message: 3, kind: glassdeck_proto::ScriptKind::KeyboardState, payload: vec![2] };
         uplink.select_effect(Some("effect.local.user.a".into()));
         uplink.put_selected_data(Selected::Effect, vec![1]);
         uplink.put_script_message(ScriptTarget::Effect, state());

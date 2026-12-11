@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
 
 use anyhow::{Context, Result, bail};
-use glassdeck_messages::{Half, Kind, Messages, Shape, Value as Carried, decode, encode};
+use glassdeck_messages::{Half, ScriptKind, Messages, Shape, Value as Carried, decode, encode};
 use mlua::{Function, Lua, Table, Value, Vector};
 
 use crate::{CopyBudget, LuaResultExt, ON_PREFIX, Vm, strict, strict_prefix};
@@ -16,7 +16,7 @@ use crate::{CopyBudget, LuaResultExt, ON_PREFIX, Vm, strict, strict_prefix};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sent {
     pub message: u16,
-    pub kind: Kind,
+    pub kind: ScriptKind,
     pub payload: Vec<u8>,
 }
 
@@ -36,8 +36,8 @@ impl Outbox {
     fn add(&mut self, sent: Sent) -> Result<(), String> {
         let cost = |payload: &Vec<u8>| payload.len() + size_of::<Sent>();
         let replaced = match sent.kind {
-            Kind::KeyboardState => self.states.get(&sent.message).map_or(0, cost),
-            Kind::KeyboardEvent | Kind::HostEvent => 0,
+            ScriptKind::KeyboardState => self.states.get(&sent.message).map_or(0, cost),
+            ScriptKind::KeyboardEvent | ScriptKind::HostEvent => 0,
         };
         let bytes = self.bytes - replaced + cost(&sent.payload);
         if bytes > MAX_WAITING_BYTES {
@@ -45,10 +45,10 @@ impl Outbox {
         }
         self.bytes = bytes;
         match sent.kind {
-            Kind::KeyboardState => {
+            ScriptKind::KeyboardState => {
                 self.states.insert(sent.message, sent.payload);
             }
-            Kind::KeyboardEvent | Kind::HostEvent => self.events.push_back(sent),
+            ScriptKind::KeyboardEvent | ScriptKind::HostEvent => self.events.push_back(sent),
         }
         Ok(())
     }
@@ -165,7 +165,7 @@ impl ScriptMessages {
     pub fn take_sent(&self) -> Vec<Sent> {
         let Outbox { events, states, bytes: _ } = std::mem::take(&mut *self.outbox.borrow_mut());
         let mut sent = Vec::from(events);
-        sent.extend(states.into_iter().map(|(message, payload)| Sent { message, kind: Kind::KeyboardState, payload }));
+        sent.extend(states.into_iter().map(|(message, payload)| Sent { message, kind: ScriptKind::KeyboardState, payload }));
         sent
     }
 
@@ -291,7 +291,7 @@ mod tests {
 
         keyboard.load::<()>("host.bridge.tapped({ key = 3 })", "keyboard.luau").unwrap();
         let sent = keyboard_api.take_sent();
-        assert_eq!(sent, vec![Sent { message: 2, kind: Kind::HostEvent, payload: vec![1, 6] }]);
+        assert_eq!(sent, vec![Sent { message: 2, kind: ScriptKind::HostEvent, payload: vec![1, 6] }]);
     }
 
     #[test]
@@ -336,14 +336,14 @@ mod tests {
         let third = MAX_WAITING_BYTES / 3;
         let mut outbox = Outbox::default();
         for _ in 0..10 {
-            outbox.add(sent(Kind::KeyboardState, 1, third)).unwrap();
+            outbox.add(sent(ScriptKind::KeyboardState, 1, third)).unwrap();
         }
-        outbox.add(sent(Kind::HostEvent, 2, third)).unwrap();
-        assert!(outbox.add(sent(Kind::HostEvent, 2, third)).unwrap_err().contains("waiting to be sent"));
+        outbox.add(sent(ScriptKind::HostEvent, 2, third)).unwrap();
+        assert!(outbox.add(sent(ScriptKind::HostEvent, 2, third)).unwrap_err().contains("waiting to be sent"));
         assert_eq!((outbox.events.len(), outbox.states.len()), (1, 1));
 
         let mut empty = Outbox::default();
         let most = MAX_WAITING_BYTES / size_of::<Sent>();
-        assert_eq!((0..=most).take_while(|_| empty.add(sent(Kind::HostEvent, 2, 0)).is_ok()).count(), most);
+        assert_eq!((0..=most).take_while(|_| empty.add(sent(ScriptKind::HostEvent, 2, 0)).is_ok()).count(), most);
     }
 }

@@ -9,7 +9,7 @@ use std::fmt;
 use std::io::{self, Read};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use glassdeck_messages::Kind;
+pub use glassdeck_messages::ScriptKind;
 
 pub use session::{Action, SessionError, SessionState, step};
 
@@ -381,7 +381,7 @@ pub enum Message {
     /// in the file; `payload` its values, packed by position (`glassdeck_messages::encode`).
     ScriptMessage {
         to: ScriptTarget,
-        kind: Kind,
+        kind: ScriptKind,
         message: u16,
         payload: Vec<u8>,
     },
@@ -402,20 +402,20 @@ pub enum Message {
 }
 
 /// A script message's first bytes: whose it is, how it travels, and its number in `bridge.luau`.
-pub(crate) fn encode_script_header(out: &mut Vec<u8>, to: ScriptTarget, kind: Kind, message: u16) {
+pub(crate) fn encode_script_header(out: &mut Vec<u8>, to: ScriptTarget, kind: ScriptKind, message: u16) {
     let (target, instance) = match to {
         ScriptTarget::Background => (0, 0),
         ScriptTarget::Widget(instance) => (SCRIPT_TO_WIDGET, instance),
         ScriptTarget::Effect => (SCRIPT_TO_EFFECT, 0),
     };
-    let kind_bits = Kind::ALL.iter().position(|k| *k == kind).expect("Kind::ALL lists every kind") as u8;
+    let kind_bits = ScriptKind::ALL.iter().position(|k| *k == kind).expect("ScriptKind::ALL lists every kind") as u8;
     out.push(target | kind_bits << SCRIPT_KIND_SHIFT);
     out.extend_from_slice(&instance.to_le_bytes());
     out.extend_from_slice(&message.to_le_bytes());
 }
 
 /// Reads what `encode_script_header` wrote: `header` is its `SCRIPT_MESSAGE_FIXED_LEN` bytes.
-pub(crate) fn decode_script_header(header: &[u8]) -> Result<(ScriptTarget, Kind, u16), ProtoError> {
+pub(crate) fn decode_script_header(header: &[u8]) -> Result<(ScriptTarget, ScriptKind, u16), ProtoError> {
     let tag = header[0];
     let to = match tag & SCRIPT_TARGET_BITS {
         0 => ScriptTarget::Background,
@@ -423,7 +423,7 @@ pub(crate) fn decode_script_header(header: &[u8]) -> Result<(ScriptTarget, Kind,
         SCRIPT_TO_EFFECT => ScriptTarget::Effect,
         _ => return Err(ProtoError::BadScriptTarget),
     };
-    let kind = *Kind::ALL.get(usize::from(tag >> SCRIPT_KIND_SHIFT)).ok_or(ProtoError::BadScriptKind)?;
+    let kind = *ScriptKind::ALL.get(usize::from(tag >> SCRIPT_KIND_SHIFT)).ok_or(ProtoError::BadScriptKind)?;
     Ok((to, kind, u16::from_le_bytes([header[3], header[4]])))
 }
 
@@ -1037,9 +1037,9 @@ mod tests {
         round_trip(Message::Blocked { packages: vec![blocked("widget.local.user.clock", &"long ".repeat(200)), blocked("background.a.b.c", "")] });
         round_trip(Message::Blocked { packages: vec![] });
         round_trip(Message::ModuleData { instance: 3, payload: vec![0x81, 0xa3, b'c', b'p', b'u', 0x2a] });
-        round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: Kind::KeyboardEvent, message: 7, payload: vec![1, 6] });
-        round_trip(Message::ScriptMessage { to: ScriptTarget::Background, kind: Kind::HostEvent, message: 0, payload: Vec::new() });
-        round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(u16::MAX), kind: Kind::KeyboardState, message: 3, payload: vec![9] });
+        round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: ScriptKind::KeyboardEvent, message: 7, payload: vec![1, 6] });
+        round_trip(Message::ScriptMessage { to: ScriptTarget::Background, kind: ScriptKind::HostEvent, message: 0, payload: Vec::new() });
+        round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(u16::MAX), kind: ScriptKind::KeyboardState, message: 3, payload: vec![9] });
         round_trip(Message::PutFile(PutFile {
             target: FileTarget::Package("background.local.converted.late-night.board".into()),
             offset: 262_144,
@@ -1053,7 +1053,7 @@ mod tests {
         round_trip(Message::ModuleResource { instance: 4, name: "cover".into(), data: vec![] });
         round_trip(Message::BackgroundData { payload: vec![0x81, 0xa1, b'a', 1] });
         round_trip(Message::EffectData { payload: vec![0x81, 0xa1, b'b', 2] });
-        round_trip(Message::ScriptMessage { to: ScriptTarget::Effect, kind: Kind::KeyboardState, message: 4, payload: vec![5] });
+        round_trip(Message::ScriptMessage { to: ScriptTarget::Effect, kind: ScriptKind::KeyboardState, message: 4, payload: vec![5] });
         samples
     }
 
@@ -1093,7 +1093,7 @@ mod tests {
             Message::SetWidgets { widgets: vec![WidgetSlot { package: "widget.local.user.clock".into(), x: 792, y: 16, w: 320, h: 160 }] },
             Message::Inventory { packages: vec![HeldPackage { name: "a.b.board".into(), digest: 0x0123_4567_89ab_cdef }] },
             Message::RemovePackages { names: vec!["a.b.board".into(), "c.d.board".into()] },
-            Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: Kind::KeyboardEvent, message: 7, payload: vec![1, 6] },
+            Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: ScriptKind::KeyboardEvent, message: 7, payload: vec![1, 6] },
             Message::HostTime { unix_ms: 1_795_852_800_123, utc_offset_s: -8 * 3600 },
             Message::Blocked {
                 packages: vec![BlockedPackage {

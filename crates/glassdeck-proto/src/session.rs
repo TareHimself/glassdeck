@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{Frame, Kind, Message, PutFile, ScriptTarget, StreamInfo};
+use crate::{Frame, ScriptKind, Message, PutFile, ScriptTarget, StreamInfo};
 
 /// Where a receiver is in a connection's sequence of streams.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +46,7 @@ pub enum Action<'a> {
     /// Hand a script a message from its host half; scripts run whether or not a stream is open.
     ScriptMessage {
         to: ScriptTarget,
-        kind: Kind,
+        kind: ScriptKind,
         message: u16,
         payload: &'a [u8],
     },
@@ -95,7 +95,7 @@ pub fn step<'a>(state: SessionState, message: &'a Message) -> Result<(SessionSta
         (_, Message::ModuleResource { instance, name, data }) => Ok((state, Action::ModuleResource { instance: *instance, name, data })),
         (_, Message::BackgroundData { payload }) => Ok((state, Action::BackgroundData(payload))),
         (_, Message::EffectData { payload }) => Ok((state, Action::EffectData(payload))),
-        (_, Message::ScriptMessage { kind: Kind::HostEvent, .. }) => Err(SessionError::HostEventToKeyboard),
+        (_, Message::ScriptMessage { kind: ScriptKind::HostEvent, .. }) => Err(SessionError::HostEventToKeyboard),
         (_, Message::ScriptMessage { to, kind, message, payload }) => {
             Ok((state, Action::ScriptMessage { to: *to, kind: *kind, message: *message, payload }))
         }
@@ -187,8 +187,8 @@ mod tests {
         let done = Message::PutDone { target: FileTarget::Package("a.b.board".into()) };
         let resource = Message::ModuleResource { instance: 0, name: "cover".into(), data: vec![1] };
         let refused = Message::PutRefused { target: FileTarget::Package("a.b.board".into()), reason: "full".into() };
-        let script = Message::ScriptMessage { to: ScriptTarget::Widget(0), kind: Kind::KeyboardEvent, message: 1, payload: vec![2] };
-        let for_host = Message::ScriptMessage { to: ScriptTarget::Background, kind: Kind::HostEvent, message: 1, payload: vec![2] };
+        let script = Message::ScriptMessage { to: ScriptTarget::Widget(0), kind: ScriptKind::KeyboardEvent, message: 1, payload: vec![2] };
+        let for_host = Message::ScriptMessage { to: ScriptTarget::Background, kind: ScriptKind::HostEvent, message: 1, payload: vec![2] };
         let time = Message::HostTime { unix_ms: 1, utc_offset_s: 3600 };
         let blocked = Message::Blocked { packages: vec![] };
         let table = [

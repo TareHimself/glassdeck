@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail, ensure};
 use glassdeck_gpu::state::ScriptCrashed;
 use glassdeck_layout::Variant;
 use glassdeck_package::Board;
-use glassdeck_proto::Kind;
+use glassdeck_proto::ScriptKind;
 
 use crate::blocked::BlockedPackages;
 use crate::local::LocalBackground;
@@ -188,11 +188,11 @@ impl Director {
 
     /// A message from the selected canvas's host half: handed to the canvas if it's running, and a
     /// state kept for whenever it starts again.
-    pub fn script_message(&mut self, kind: Kind, message: u16, payload: Vec<u8>) -> Result<()> {
+    pub fn script_message(&mut self, kind: ScriptKind, message: u16, payload: Vec<u8>) -> Result<()> {
         if let Some(background) = self.selected() {
             background.deliver_message(message, &payload)?;
         }
-        if kind == Kind::KeyboardState {
+        if kind == ScriptKind::KeyboardState {
             self.background_states.insert(message, payload);
         }
         Ok(())

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use glassdeck_gpu::state::ScriptCrashed;
 use glassdeck_proto::compositor::{BufferId, FromCompositor, MAX_MESSAGE_LEN, ToCompositor};
-use glassdeck_proto::Kind;
+use glassdeck_proto::ScriptKind;
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendFlags, Shutdown, SocketFlags, SocketType};
 use rustix::process::{Pid, Signal, kill_process, kill_process_group};
@@ -203,7 +203,7 @@ impl RendererProcess {
 
     /// A message from its host half, for its script; refused if it's larger than one message holds.
     pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
-        let message = FromCompositor::script_message(Kind::KeyboardEvent, message, payload.to_vec()).map_err(|e| anyhow!("{e}"))?;
+        let message = FromCompositor::script_message(ScriptKind::KeyboardEvent, message, payload.to_vec()).map_err(|e| anyhow!("{e}"))?;
         send(&self.socket, &message).map_err(|RendererGone| anyhow!("{} hung up", self.label))
     }
 

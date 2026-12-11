@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use anyhow::{Context, Result, ensure};
 use glassdeck_layout::Variant;
 use glassdeck_package::{Board, PackageType, QualifiedId};
-use glassdeck_proto::{BUILT_IN_EFFECT, Kind};
+use glassdeck_proto::{BUILT_IN_EFFECT, ScriptKind};
 
 use crate::effect_feed::EffectFeed;
 use crate::platform::{KeyEffects, Registrar};
@@ -184,10 +184,10 @@ impl KeyEffectSlot {
 
     /// A message from the effect's host half: handed to the effect if it's running, and a state kept for
     /// whenever it starts again.
-    pub fn script_message(&self, kind: Kind, message: u16, payload: Vec<u8>) -> Result<()> {
+    pub fn script_message(&self, kind: ScriptKind, message: u16, payload: Vec<u8>) -> Result<()> {
         let mut slot = self.lock();
         let delivered = slot.live().map_or(Ok(()), |running| running.deliver_message(message, &payload));
-        if kind == Kind::KeyboardState {
+        if kind == ScriptKind::KeyboardState {
             slot.states.insert(message, payload);
         }
         delivered

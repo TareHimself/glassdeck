@@ -22,7 +22,7 @@ use glassdeck_capture::link::{IncompatibleReceiver, Link, Throttled, connect_tcp
 use glassdeck_luau::messages::Sent;
 use glassdeck_platform::preferences::{Locale, Temperature};
 use glassdeck_proto::connection::Connection;
-use glassdeck_proto::{BlockedPackage, FileTarget, Kind, Message, Mode, PutFile, ScriptTarget, StreamInfo, VERSION, WidgetSlot};
+use glassdeck_proto::{BlockedPackage, FileTarget, ScriptKind, Message, Mode, PutFile, ScriptTarget, StreamInfo, VERSION, WidgetSlot};
 
 pub use feed::LinkFeed;
 
@@ -286,10 +286,10 @@ impl Queues {
             return Some(Outgoing::ModuleResource { instance, name, data });
         }
         if let Some((to, message, payload)) = self.script_events.pop_front() {
-            return Some(Outgoing::ScriptMessage { to, sent: Sent { message, kind: Kind::KeyboardEvent, payload } });
+            return Some(Outgoing::ScriptMessage { to, sent: Sent { message, kind: ScriptKind::KeyboardEvent, payload } });
         }
         if let Some(((to, message), payload)) = self.script_states.take_next() {
-            return Some(Outgoing::ScriptMessage { to, sent: Sent { message, kind: Kind::KeyboardState, payload } });
+            return Some(Outgoing::ScriptMessage { to, sent: Sent { message, kind: ScriptKind::KeyboardState, payload } });
         }
         self.uploads.pop_front().map(Outgoing::Put)
     }
@@ -488,10 +488,10 @@ impl Uplink {
     pub fn put_script_message(&self, to: ScriptTarget, sent: Sent) {
         let mut queues = self.lock();
         match sent.kind {
-            Kind::KeyboardState => queues.script_states.put((to, sent.message), sent.payload),
-            Kind::KeyboardEvent if queues.connected() => queues.script_events.push_back((to, sent.message, sent.payload)),
-            Kind::KeyboardEvent => {}
-            Kind::HostEvent => unreachable!("a host script only sends to its keyboard half"),
+            ScriptKind::KeyboardState => queues.script_states.put((to, sent.message), sent.payload),
+            ScriptKind::KeyboardEvent if queues.connected() => queues.script_events.push_back((to, sent.message, sent.payload)),
+            ScriptKind::KeyboardEvent => {}
+            ScriptKind::HostEvent => unreachable!("a host script only sends to its keyboard half"),
         }
         self.changed.notify_all();
     }
@@ -606,8 +606,8 @@ impl Uplink {
         }
         if let Message::ScriptMessage { to, kind, message, payload } = message {
             return match kind {
-                Kind::HostEvent => (self.on_script_message)(to, Sent { message, kind, payload }),
-                Kind::KeyboardState | Kind::KeyboardEvent => eprintln!("Link: the keyboard sent {kind:?} {message}, which only travels to it"),
+                ScriptKind::HostEvent => (self.on_script_message)(to, Sent { message, kind, payload }),
+                ScriptKind::KeyboardState | ScriptKind::KeyboardEvent => eprintln!("Link: the keyboard sent {kind:?} {message}, which only travels to it"),
             };
         }
         let waiter = self.lock().awaiting.pop_front();
@@ -1093,8 +1093,8 @@ mod tests {
     #[test]
     fn script_states_keep_their_latest_and_come_back_but_events_go_once() {
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
-        let state = |payload| Sent { message: 0, kind: Kind::KeyboardState, payload };
-        let event = |payload| Sent { message: 1, kind: Kind::KeyboardEvent, payload };
+        let state = |payload| Sent { message: 0, kind: ScriptKind::KeyboardState, payload };
+        let event = |payload| Sent { message: 1, kind: ScriptKind::KeyboardEvent, payload };
         uplink.put_script_message(ScriptTarget::Widget(1), event(vec![9]));
         reconnect(&uplink);
         uplink.put_script_message(ScriptTarget::Widget(1), state(vec![1]));
@@ -1118,9 +1118,9 @@ mod tests {
     fn what_the_keyboard_scripts_send_goes_to_the_module_host() {
         let (heard, hear) = mpsc::channel();
         let uplink = Uplink::new(|_| {}, || {}, move |from, sent| heard.send((from, sent)).unwrap(), |_| {});
-        uplink.answered(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: Kind::HostEvent, message: 4, payload: vec![7] });
-        uplink.answered(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: Kind::KeyboardEvent, message: 5, payload: vec![] });
-        assert_eq!(hear.try_iter().collect::<Vec<_>>(), vec![(ScriptTarget::Widget(2), Sent { message: 4, kind: Kind::HostEvent, payload: vec![7] })]);
+        uplink.answered(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: ScriptKind::HostEvent, message: 4, payload: vec![7] });
+        uplink.answered(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: ScriptKind::KeyboardEvent, message: 5, payload: vec![] });
+        assert_eq!(hear.try_iter().collect::<Vec<_>>(), vec![(ScriptTarget::Widget(2), Sent { message: 4, kind: ScriptKind::HostEvent, payload: vec![7] })]);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::{Kind, Message, Messages, Problem, Shape};
+use crate::{ScriptKind, Message, Messages, Problem, Shape};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Token {
@@ -189,7 +189,7 @@ impl Parser {
 }
 
 enum Item {
-    Message { name: String, kind: Kind, written: Written, at: Spanned },
+    Message { name: String, kind: ScriptKind, written: Written, at: Spanned },
     Shape { name: String, written: Written, at: Spanned },
 }
 
@@ -215,7 +215,7 @@ fn item(p: &mut Parser) -> Result<Item, Problem> {
         return Ok(Item::Shape { name, written: p.written()?, at });
     }
     let (wrapper, wrapper_at) = p.name("KeyboardState<...>, KeyboardEvent<...> or HostEvent<...>")?;
-    let kind = Kind::ALL
+    let kind = ScriptKind::ALL
         .into_iter()
         .find(|k| k.wrapper() == wrapper)
         .ok_or_else(|| Parser::problem(&wrapper_at, format!("{wrapper} isn't a kind of message: use KeyboardState, KeyboardEvent or HostEvent")))?;
@@ -329,15 +329,15 @@ export type skip = HostEvent<{}>
 "#;
         let track = record(&[("title", Shape::String), ("artist", Shape::String), ("length", Shape::Optional(Box::new(Shape::Number)))]);
         let messages = parse(source).unwrap();
-        let summary: Vec<(&str, Kind)> = messages.0.iter().map(|m| (m.name.as_str(), m.kind)).collect();
+        let summary: Vec<(&str, ScriptKind)> = messages.0.iter().map(|m| (m.name.as_str(), m.kind)).collect();
         assert_eq!(
             summary,
             [
-                ("nowPlaying", Kind::KeyboardState),
-                ("palette", Kind::KeyboardState),
-                ("trackChanged", Kind::KeyboardEvent),
-                ("tapped", Kind::HostEvent),
-                ("skip", Kind::HostEvent)
+                ("nowPlaying", ScriptKind::KeyboardState),
+                ("palette", ScriptKind::KeyboardState),
+                ("trackChanged", ScriptKind::KeyboardEvent),
+                ("tapped", ScriptKind::HostEvent),
+                ("skip", ScriptKind::HostEvent)
             ]
         );
         assert_eq!(messages.0[0].shape, track);
