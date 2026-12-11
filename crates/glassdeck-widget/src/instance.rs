@@ -74,19 +74,6 @@ pub struct Instance {
     pub placement: Placement,
     pub installed: Installed,
     run: Run,
-    images: ResourceCache,
-    scene_cache: SceneCache,
-    /// What the last `on_draw` drew, redrawn without running it while text scrolls.
-    drawn: Vec<Command>,
-    scrolls: Scrolls,
-    scrolling: bool,
-    last_scroll_frame: Option<Instant>,
-    /// The error tile still has to be drawn.
-    error_unshown: bool,
-    /// `drawn` has to be painted again, without running the script: it moved, or a resource it uses changed.
-    repaint: bool,
-    measured: bool,
-    times: DrawTimes,
 }
 
 /// Turns a panic into an error, so one widget's doesn't stop the rest. After one, the widget's script
@@ -99,9 +86,38 @@ pub(crate) fn contained<T>(act: impl FnOnce() -> Result<T>) -> Result<T> {
 }
 
 enum Run {
-    Running(Live),
-    /// `crashed`: the package is broken, rather than a call took too long.
-    Failed { error: String, crashed: bool },
+    Running(Box<Running>),
+    Failed(Failed),
+}
+
+/// A widget whose script runs, and what its draws keep between them.
+struct Running {
+    live: Live,
+    images: ResourceCache,
+    scene_cache: SceneCache,
+    /// What the last `on_draw` drew, redrawn without running it while text scrolls.
+    drawn: Vec<Command>,
+    scrolls: Scrolls,
+    scrolling: bool,
+    last_scroll_frame: Option<Instant>,
+    /// `drawn` has to be painted again, without running the script: it moved, or a resource it uses changed.
+    repaint: bool,
+    measured: bool,
+    times: DrawTimes,
+}
+
+struct Failed {
+    error: String,
+    /// The package is broken, rather than a call took too long.
+    crashed: bool,
+    /// The error tile still has to be drawn.
+    unshown: bool,
+}
+
+impl Failed {
+    fn new(error: String, crashed: bool) -> Self {
+        Self { error, crashed, unshown: true }
+    }
 }
 
 /// The `script.on_` events a widget has.
@@ -154,7 +170,7 @@ impl Instance {
     pub fn start(index: usize, widget: &PlacedWidget, installed: Installed, saved: Option<Vec<u8>>, print: Option<Print>) -> Self {
         let label = format!("widget {index} ({})", widget.package);
         let run = match contained(|| Live::start(&installed.package, widget, saved, print)) {
-            Ok(live) => Run::Running(live),
+            Ok(live) => Run::Running(Box::new(Running::new(live))),
             Err(e) => failed(&label, e),
         };
         Self::with(run, label, widget, installed)
@@ -164,33 +180,16 @@ impl Instance {
     pub fn blocked(index: usize, widget: &PlacedWidget, installed: Installed, error: &str) -> Self {
         let label = format!("widget {index} ({})", widget.package);
         println!("{label}: not run, because it crashed before: {error}");
-        Self::with(Run::Failed { error: error.to_owned(), crashed: true }, label, widget, installed)
+        Self::with(Run::Failed(Failed::new(error.to_owned(), true)), label, widget, installed)
     }
 
     fn with(run: Run, label: String, widget: &PlacedWidget, installed: Installed) -> Self {
-        Self {
-            error_unshown: matches!(run, Run::Failed { .. }),
-            repaint: false,
-            label,
-            package: widget.package.to_string(),
-            placement: widget.placement,
-            installed,
-            run,
-            images: ResourceCache::new(),
-            scene_cache: SceneCache::default(),
-            drawn: Vec::new(),
-            scrolls: Scrolls::default(),
-            scrolling: false,
-            last_scroll_frame: None,
-            measured: false,
-            times: DrawTimes::default(),
-        }
+        Self { label, package: widget.package.to_string(), placement: widget.placement, installed, run }
     }
 
     /// Stops it, because its package is blocked now. It shows why, like one that crashed itself.
     pub fn block(&mut self, error: &str) {
-        self.run = Run::Failed { error: error.to_owned(), crashed: true };
-        self.error_unshown = true;
+        self.run = Run::Failed(Failed::new(error.to_owned(), true));
     }
 
     /// The options from the implicit host (a blank `host.luau`), to `script.on_options`.
@@ -201,8 +200,8 @@ impl Instance {
     /// What the script sent its host half since the last call.
     pub fn take_messages(&mut self) -> Vec<Sent> {
         match &self.run {
-            Run::Running(live) => live.messages.take_sent(),
-            Run::Failed { .. } => Vec::new(),
+            Run::Running(running) => running.live.messages.take_sent(),
+            Run::Failed(_) => Vec::new(),
         }
     }
 
@@ -213,16 +212,20 @@ impl Instance {
 
     /// Live resources the widget host stored or dropped for this instance; it's painted again with them.
     pub fn live_changed(&mut self, names: &[LiveName]) {
+        let Run::Running(running) = &mut self.run else { return };
         for name in names {
-            self.images.forget(&ResourceRef::Live(name.clone()));
-            self.scene_cache.forget(&ResourceRef::Live(name.clone()));
+            running.images.forget(&ResourceRef::Live(name.clone()));
+            running.scene_cache.forget(&ResourceRef::Live(name.clone()));
         }
-        self.repaint = true;
+        running.repaint = true;
     }
 
     pub fn resize(&mut self, placement: Placement) {
         self.placement = placement;
-        self.images = ResourceCache::new();
+        match &mut self.run {
+            Run::Running(running) => running.images = ResourceCache::new(),
+            Run::Failed(failed) => failed.unshown = true,
+        }
         self.with_live(|live| {
             live.ui.resize(placement.w, placement.h);
             live.ui.request_redraw();
@@ -231,13 +234,14 @@ impl Instance {
                 None => Ok(()),
             }
         });
-        self.error_unshown = true;
     }
 
     /// Paints what it last drew again, without running its script, such as after something covered it.
     pub fn repaint(&mut self) {
-        self.repaint = true;
-        self.error_unshown = true;
+        match &mut self.run {
+            Run::Running(running) => running.repaint = true,
+            Run::Failed(failed) => failed.unshown = true,
+        }
     }
 
     pub fn move_to(&mut self, placement: Placement) {
@@ -247,7 +251,8 @@ impl Instance {
 
     /// What `unload` handed back, encoded for the next VM's `init`.
     pub fn unload(self) -> Option<Vec<u8>> {
-        let Run::Running(live) = self.run else { return None };
+        let Run::Running(running) = self.run else { return None };
+        let live = running.live;
         let result = contained(|| -> Result<Option<Vec<u8>>> {
             let Some(on_unload) = live.events.unload.callback() else { return Ok(None) };
             let saved: Value = live.vm.call(&on_unload, ()).context("in script.on_unload")?;
@@ -275,15 +280,15 @@ impl Instance {
 
     pub fn next_timer(&self) -> Option<Instant> {
         match &self.run {
-            Run::Running(live) => [live.vm.next_timer(), live.ui.redraw_at()].into_iter().flatten().min(),
-            Run::Failed { .. } => None,
+            Run::Running(running) => [running.live.vm.next_timer(), running.live.ui.redraw_at()].into_iter().flatten().min(),
+            Run::Failed(_) => None,
         }
     }
 
     /// The error that stopped the script, if one did.
     pub fn error(&self) -> Option<&str> {
         match &self.run {
-            Run::Failed { error, .. } => Some(error),
+            Run::Failed(failed) => Some(&failed.error),
             Run::Running(_) => None,
         }
     }
@@ -291,82 +296,95 @@ impl Instance {
     /// The error, if the package is broken. It isn't one for a call that took too long.
     pub fn crash(&self) -> Option<&str> {
         match &self.run {
-            Run::Failed { error, crashed: true } => Some(error),
-            Run::Failed { crashed: false, .. } | Run::Running(_) => None,
+            Run::Failed(Failed { error, crashed: true, .. }) => Some(error),
+            Run::Failed(Failed { crashed: false, .. }) | Run::Running(_) => None,
         }
     }
 
     pub fn wants_frame(&self) -> bool {
-        matches!(&self.run, Run::Running(live) if live.ui.wants_frame() || self.scrolling)
+        matches!(&self.run, Run::Running(running) if running.live.ui.wants_frame() || running.scrolling)
     }
 
     /// The instance's new look, if anything asked for a redraw. An error always comes as pixels.
     pub fn draw(&mut self, font: &Font, resources: &LiveCache, drawing: Drawing) -> Option<Drawn> {
         let size = (self.placement.w, self.placement.h);
-        let now = Instant::now();
-        let pan_due = self.scrolling && self.last_scroll_frame.is_none_or(|at| now.saturating_duration_since(at) >= SCROLL_FRAME);
-        let rerun = matches!(&self.run, Run::Running(live) if live.ui.take_redraw());
-        let repaint = std::mem::take(&mut self.repaint);
-        if let Run::Running(live) = &self.run
-            && (rerun || pan_due || repaint)
-        {
-            let started = Instant::now();
-            let package = Rc::clone(&self.installed.package);
-            let read = |resource: &ResourceRef| match resource {
-                ResourceRef::Packaged(packaged) => package.resource(packaged).map(Some),
-                ResourceRef::Live(name) => Ok(resources.get(name)),
-            };
-            let result = contained(|| {
-                if rerun {
-                    self.drawn = live.draw(&mut Measurer { font, images: &mut self.images, read: &read })?;
-                }
-                let listed = started.elapsed();
-                let drawn = match drawing {
-                    Drawing::Cpu => Drawn::Pixels(draw::to_argb(&draw::render(&self.drawn, size, font, &mut self.images, &read, &mut self.scrolls, now)?)),
-                    Drawing::Gpu => Drawn::Scene(draw::scene(&self.drawn, font, &mut self.images, &mut self.scene_cache, &read, &mut self.scrolls, now)?),
-                };
-                self.scrolling = self.scrolls.finish_render();
-                self.last_scroll_frame = Some(now);
-                Ok((drawn, listed))
-            });
-            match result {
-                Ok((drawn, listed)) => {
-                    let total = started.elapsed();
-                    if let Some(line) = self.times.record(&self.label, drawing, listed, total - listed, Instant::now()) {
-                        println!("{line}");
-                    }
-                    if !self.measured {
-                        self.measured = true;
-                        let memory_kb = live.vm.used_memory() / 1024;
-                        println!(
-                            "{}: first draw {:.2} ms in Luau + {:.2} ms {}, VM {memory_kb} KB",
-                            self.label,
-                            ms(listed),
-                            ms(total - listed),
-                            drawing.doing()
-                        );
-                    }
-                    return Some(drawn);
-                }
-                Err(e) => {
-                    self.run = failed(&self.label, e);
-                    self.error_unshown = true;
-                }
+        if let Run::Running(running) = &mut self.run {
+            match running.draw(&self.label, &self.installed.package, size, font, resources, drawing) {
+                Ok(drawn) => return drawn,
+                Err(e) => self.run = failed(&self.label, e),
             }
         }
-        match &self.run {
-            Run::Failed { error, .. } if std::mem::take(&mut self.error_unshown) => Some(error_tile(&self.package, error, size, font)),
+        match &mut self.run {
+            Run::Failed(failed) if failed.unshown => {
+                failed.unshown = false;
+                Some(error_tile(&self.package, &failed.error, size, font))
+            }
             _ => None,
         }
     }
 
     fn with_live(&mut self, act: impl FnOnce(&mut Live) -> Result<()>) {
-        if let Run::Running(live) = &mut self.run
-            && let Err(e) = contained(|| act(live))
+        if let Run::Running(running) = &mut self.run
+            && let Err(e) = contained(|| act(&mut running.live))
         {
             self.run = failed(&self.label, e);
-            self.error_unshown = true;
         }
+    }
+}
+
+impl Running {
+    fn new(live: Live) -> Self {
+        Self {
+            live,
+            images: ResourceCache::new(),
+            scene_cache: SceneCache::default(),
+            drawn: Vec::new(),
+            scrolls: Scrolls::default(),
+            scrolling: false,
+            last_scroll_frame: None,
+            repaint: false,
+            measured: false,
+            times: DrawTimes::default(),
+        }
+    }
+
+    /// Its new look, if anything asked for a redraw.
+    fn draw(&mut self, label: &str, package: &Rc<Board>, size: (u32, u32), font: &Font, resources: &LiveCache, drawing: Drawing) -> Result<Option<Drawn>> {
+        let now = Instant::now();
+        let pan_due = self.scrolling && self.last_scroll_frame.is_none_or(|at| now.saturating_duration_since(at) >= SCROLL_FRAME);
+        let rerun = self.live.ui.take_redraw();
+        let repaint = std::mem::take(&mut self.repaint);
+        if !(rerun || pan_due || repaint) {
+            return Ok(None);
+        }
+        let started = Instant::now();
+        let read = |resource: &ResourceRef| match resource {
+            ResourceRef::Packaged(packaged) => package.resource(packaged).map(Some),
+            ResourceRef::Live(name) => Ok(resources.get(name)),
+        };
+        let (drawn, listed) = contained(|| {
+            if rerun {
+                self.drawn = self.live.draw(&mut Measurer { font, images: &mut self.images, read: &read })?;
+            }
+            let listed = started.elapsed();
+            let drawn = match drawing {
+                Drawing::Cpu => Drawn::Pixels(draw::to_argb(&draw::render(&self.drawn, size, font, &mut self.images, &read, &mut self.scrolls, now)?)),
+                Drawing::Gpu => Drawn::Scene(draw::scene(&self.drawn, font, &mut self.images, &mut self.scene_cache, &read, &mut self.scrolls, now)?),
+            };
+            self.scrolling = self.scrolls.finish_render();
+            self.last_scroll_frame = Some(now);
+            Ok((drawn, listed))
+        })?;
+        let total = started.elapsed();
+        if let Some(line) = self.times.record(label, drawing, listed, total - listed, Instant::now()) {
+            println!("{line}");
+        }
+        if !self.measured {
+            self.measured = true;
+            let memory_kb = self.live.vm.used_memory() / 1024;
+            println!("{label}: first draw {:.2} ms in Luau + {:.2} ms {}, VM {memory_kb} KB", ms(listed), ms(total - listed), drawing.doing());
+        }
+        Ok(Some(drawn))
     }
 }
 
@@ -434,7 +452,7 @@ fn widget_api(vm: &Vm, ui: &Ui, events: &Events, saved: Value) -> Result<Table> 
 
 fn failed(label: &str, error: anyhow::Error) -> Run {
     eprintln!("error: {label}: {error:#}");
-    Run::Failed { crashed: is_crash(&error), error: format!("{error:#}") }
+    Run::Failed(Failed::new(format!("{error:#}"), is_crash(&error)))
 }
 
 fn error_tile(module: &str, message: &str, (w, h): (u32, u32), font: &Font) -> Drawn {
@@ -688,12 +706,12 @@ mod tests {
 
         let (_scratch, installed) = module("no-draw", "script.on_resize(function() end)");
         let instance = Instance::start(0, &widget(), installed, None, None);
-        assert!(matches!(instance.run, Run::Failed { error: ref m, .. } if m.contains("script.on_draw")));
+        assert!(matches!(instance.run, Run::Failed(Failed { error: ref m, .. }) if m.contains("script.on_draw")));
 
         let twice = "script.on_draw(function() end)\nscript.on_draw(function() end)";
         let (_scratch, installed) = module("twice", twice);
         let instance = Instance::start(0, &widget(), installed, None, None);
-        assert!(matches!(instance.run, Run::Failed { error: ref m, .. } if m.contains("already called")));
+        assert!(matches!(instance.run, Run::Failed(Failed { error: ref m, .. }) if m.contains("already called")));
         assert_eq!(instance.crash(), instance.error());
 
         let timers = "script.on_draw(function() end)\nscript.every(1, function() script.redraw() end)";
@@ -896,10 +914,10 @@ script.on_draw(function(ui) {call} end)"), *error)));
         let mut instance = Instance::start(0, &widget(), installed, None, None);
         instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
         assert!(
-            matches!(instance.run, Run::Failed { error: ref m, .. } if m.contains("as a font")),
+            matches!(instance.run, Run::Failed(Failed { error: ref m, .. }) if m.contains("as a font")),
             "{:?}",
             match &instance.run {
-                Run::Failed { error: m, .. } => m.as_str(),
+                Run::Failed(Failed { error: m, .. }) => m.as_str(),
                 Run::Running(_) => "running",
             }
         );
@@ -944,7 +962,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
         assert!(pixels(&tile).iter().any(|p| *p != 0));
         assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none());
-        assert!(matches!(instance.run, Run::Failed { error: ref m, .. } if m.contains("used more than 100 ms of CPU time")));
+        assert!(matches!(instance.run, Run::Failed(Failed { error: ref m, .. }) if m.contains("used more than 100 ms of CPU time")));
         assert_eq!(instance.crash(), None, "it may only mean the machine was busy");
     }
 
@@ -1186,7 +1204,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         let mut instance = Instance::start(0, &widget(), installed, None, None);
         instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
         instance.deliver_options(&rmpv_map_n(1));
-        assert!(matches!(instance.run, Run::Failed { error: ref m, .. } if m.contains("only works inside script.on_draw")));
+        assert!(matches!(instance.run, Run::Failed(Failed { error: ref m, .. }) if m.contains("only works inside script.on_draw")));
     }
 
     #[test]
@@ -1195,7 +1213,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         let (_scratch, installed) = module("typo", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
         instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
-        assert!(matches!(instance.run, Run::Failed { error: ref m, .. } if m.contains("unknown option colour")));
+        assert!(matches!(instance.run, Run::Failed(Failed { error: ref m, .. }) if m.contains("unknown option colour")));
     }
 
     #[test]
