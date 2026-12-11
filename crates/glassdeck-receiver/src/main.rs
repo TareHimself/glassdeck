@@ -346,7 +346,6 @@ fn accept_loop(
     }
     let mut digests = put::Digests::default();
     loop {
-        let mut state = SessionState::Idle;
         let result = listener.accept().and_then(|(session, from)| {
             println!("Sender connected from {from}");
             upstream.connected(Arc::clone(&session));
@@ -359,7 +358,7 @@ fn accept_loop(
                 let inventory = Message::Inventory { packages: digests.inventory(folders)? };
                 upstream.send(&inventory).context("telling the host what's installed")?;
                 upstream.send(&blocked.message()).context("telling the host what's blocked")?;
-                let served = serve(&*session, mailboxes, director, widgets, &pieces, upstream, folders, blocked, effects, locale, &mut state);
+                let served = serve(&*session, mailboxes, director, widgets, &pieces, upstream, folders, blocked, effects, locale);
                 drop(pieces);
                 served
             });
@@ -371,9 +370,7 @@ fn accept_loop(
             Ok(()) => println!("Sender disconnected"),
             Err(e) => eprintln!("error: {e:#}"),
         }
-        if matches!(state, SessionState::Streaming(_)) {
-            report(lock(director).handle(Event::StreamEnded));
-        }
+        report(lock(director).handle(Event::SenderGone));
     }
 }
 
@@ -409,8 +406,23 @@ struct Playback {
     mailbox: Arc<Mailbox>,
 }
 
+/// What a connection is doing: nothing, or playing a stream.
+enum Session {
+    Idle,
+    Streaming(Playback),
+}
+
+impl Session {
+    fn state(&self) -> SessionState {
+        match self {
+            Self::Idle => SessionState::Idle,
+            Self::Streaming(playback) => SessionState::Streaming(playback.info),
+        }
+    }
+}
+
 fn serve(
-    session: &dyn Connection,
+    connection: &dyn Connection,
     mailboxes: &Mailboxes,
     director: &SharedDirector,
     widgets: &Sender<Input>,
@@ -420,14 +432,12 @@ fn serve(
     blocked: &BlockedPackages,
     effects: &KeyEffectSlot,
     locale: &kept_locale::KeptLocale,
-    state: &mut SessionState,
 ) -> Result<()> {
-    let mut playback: Option<Playback> = None;
+    let mut session = Session::Idle;
 
-    while let Some(message) = Message::read_from(&mut Reading(session))? {
+    while let Some(message) = Message::read_from(&mut Reading(connection))? {
         let received_us = unix_micros();
-        let (next, action) = step(*state, &message)?;
-        *state = next;
+        let (next, action) = step(session.state(), &message)?;
         match action {
             Action::Begin(info) => {
                 let mailbox = mailboxes.open();
@@ -435,10 +445,10 @@ fn serve(
                 lock(director).handle(Event::StreamStarted)?;
                 let decoder = Decoder::new(&info)?;
                 println!("Stream {}: {:?} {}x{} {:?} via {}", info.stream_id, info.codec, info.width, info.height, info.mode, decoder.name);
-                playback = Some(Playback { info, decoder, clock: None, mailbox });
+                session = Session::Streaming(Playback { info, decoder, clock: None, mailbox });
             }
             Action::Decode(frame) => {
-                let playback = playback.as_mut().expect("session is streaming");
+                let Session::Streaming(playback) = &mut session else { unreachable!("step decodes only while streaming") };
                 for picture in playback.decoder.decode(&frame.payload, frame.time_us)? {
                     let timing = match playback.info.mode {
                         Mode::Live { clock_offset_us } => Timing::Live {
@@ -457,7 +467,7 @@ fn serve(
             }
             Action::End => {
                 println!("Stream ended");
-                playback = None;
+                session = Session::Idle;
                 lock(director).handle(Event::StreamEnded)?;
             }
             Action::SelectBackground(name) => report(lock(director).select(name)),
@@ -501,6 +511,7 @@ fn serve(
                 upstream.send(&reply).context("answering a clock probe")?;
             }
         }
+        debug_assert_eq!(session.state(), next, "the session moves as step says");
     }
     Ok(())
 }

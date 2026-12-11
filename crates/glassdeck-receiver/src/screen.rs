@@ -86,6 +86,8 @@ pub enum Screen {
 pub enum Event {
     StreamStarted,
     StreamEnded,
+    /// The sender's connection closed; a stream it left open ends with it.
+    SenderGone,
     BackgroundSelected(Selection),
     /// The background that owns the screen stopped by itself: it failed, or its renderer exited.
     BackgroundStopped,
@@ -140,9 +142,10 @@ pub fn step(screen: Screen, event: Event) -> Result<(Screen, Vec<Effect>), Scree
         (Local(background), Event::StreamStarted) => (Stream { recent: Some(background) }, vec![Abandon]),
         (stream @ Stream { .. }, Event::StreamStarted) => (stream, vec![]),
 
-        (Stream { recent: Some(background) }, Event::StreamEnded) => (Local(background.clone()), vec![Start(background)]),
-        (Stream { recent: None }, Event::StreamEnded) => (Fallback { recent: None }, vec![ShowFallback]),
+        (Stream { recent: Some(background) }, Event::StreamEnded | Event::SenderGone) => (Local(background.clone()), vec![Start(background)]),
+        (Stream { recent: None }, Event::StreamEnded | Event::SenderGone) => (Fallback { recent: None }, vec![ShowFallback]),
         (Fallback { .. } | Local(_), Event::StreamEnded) => return Err(ScreenError::NoStreamToEnd),
+        (screen @ (Fallback { .. } | Local(_)), Event::SenderGone) => (screen, vec![]),
 
         (Local(running), Event::BackgroundSelected(Selection::File(background))) if running == background => (Local(running), vec![]),
         (Fallback { .. } | Local(_), Event::BackgroundSelected(Selection::File(background))) => {
@@ -170,7 +173,7 @@ mod tests {
     #[test]
     fn walks_the_whole_transition_table() {
         use Effect::{Abandon, Remember, ShowFallback, Start};
-        use Event::{BackgroundSelected, BackgroundStopped, StreamEnded, StreamStarted};
+        use Event::{BackgroundSelected, BackgroundStopped, SenderGone, StreamEnded, StreamStarted};
         use ScreenError::{NoBackgroundRunning, NoStreamToEnd};
         let (a, b) = (background("background.local.a.one"), background("background.local.b.two"));
         let fallback = Screen::Fallback { recent: None };
@@ -191,6 +194,10 @@ mod tests {
             (stream.clone(), StreamEnded, Ok((fallback.clone(), vec![ShowFallback]))),
             (fallback.clone(), StreamEnded, Err(NoStreamToEnd)),
             (local_a.clone(), StreamEnded, Err(NoStreamToEnd)),
+            (stream_over_a.clone(), SenderGone, Ok((local_a.clone(), vec![Start(a.clone())]))),
+            (stream.clone(), SenderGone, Ok((fallback.clone(), vec![ShowFallback]))),
+            (fallback_after_a.clone(), SenderGone, Ok((fallback_after_a.clone(), vec![]))),
+            (local_a.clone(), SenderGone, Ok((local_a.clone(), vec![]))),
             (fallback.clone(), select_b(), Ok((local_b.clone(), vec![remember_b(), Start(b.clone())]))),
             (fallback_after_a.clone(), select_b(), Ok((local_b.clone(), vec![remember_b(), Start(b.clone())]))),
             (local_a.clone(), select_b(), Ok((local_b.clone(), vec![remember_b(), Start(b.clone())]))),
