@@ -32,6 +32,8 @@ All the drawing happens on the keyboard, which has a small computer of its own. 
 
 `host.luau` can't draw, but it can read the system, control media and use the internet. The two scripts can't call each other's functions, so they send each other messages, and `bridge.luau` lists the messages. [Talking to the PC](page:guides/host) goes through an example.
 
+Your PC can also draw a canvas that's too heavy for the keyboard. Pick This device under Runs on in the Overview's Background card. `keyboard.luau` still runs on the keyboard, and if your PC stops sending pictures, the keyboard shows the built-in gradient until they come back.
+
 ## The scripts
 
 Each script has a tab in the editor.
