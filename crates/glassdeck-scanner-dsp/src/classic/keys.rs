@@ -1,13 +1,16 @@
-use super::{DEFAULT_ACTUATION, DEFAULT_HYSTERESIS, ISO, ROWS, SPACE_ROW};
+use glassdeck_scanner_proto::keymap::{DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH};
+
+use super::{ROWS, SPACE_ROW};
 use crate::MAX_ROW_KEYS;
 use crate::guard::{CHORD_CONFIRM_US, CONFIRM_US, is_clear_change};
+use crate::layout::position_gain;
 
 /// One row's resolved key settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     /// Position-scaled depths, which neighbor correction also reads.
     pub actuation: [u16; MAX_ROW_KEYS],
-    pub hysteresis: [u16; MAX_ROW_KEYS],
+    pub release_depth: [u16; MAX_ROW_KEYS],
     /// Unscaled rapid-trigger reversal distance.
     pub sensitivity: [u16; MAX_ROW_KEYS],
     pub rapid: [bool; MAX_ROW_KEYS],
@@ -44,12 +47,6 @@ pub struct Keys {
     pub reversal: [Reversal; MAX_ROW_KEYS],
 }
 
-const ROW_GAIN: [u16; ROWS] = [256, 253, 250, 246, 242, 234];
-/// Keys whose wide cap puts the switch off center, by layout (ISO, other) and row.
-const WIDE: [[u16; ROWS]; 2] = [
-    [0, 1 << 13, 1 | (1 << 13), 1 | (1 << 12), 1 | (1 << 11), 1],
-    [0, 1 << 13, 1 | (1 << 13), 1 | (1 << 13), 1 | (1 << 12), 1],
-];
 /// Rapid-trigger travel above which a key stays down whatever it reverses by.
 const DEEP: i32 = 820;
 const MIN_RESET: i32 = 120;
@@ -57,18 +54,15 @@ const MIN_RESET: i32 = 120;
 const RAPID_CONFIRM_US: u32 = 4_000;
 
 impl Settings {
-    /// Applies the row gain, then the extra gain for off-center wide keys, to thresholds that are
-    /// already resolved. Leaves key state alone.
-    pub fn weight(&mut self, layout: u8, row: usize, col: usize) {
+    /// Applies the key's position gain to thresholds that are already resolved. Leaves key state
+    /// alone.
+    pub fn apply_position_gain(&mut self, layout: u8, row: usize, col: usize) {
         if !(1..=3).contains(&layout) || row >= ROWS || col >= MAX_ROW_KEYS {
             return;
         }
-        let mut gain = ROW_GAIN[row] as u32;
-        if WIDE[(layout == ISO) as usize][row] & (1 << col) != 0 {
-            gain = (gain * 224) >> 8;
-        }
+        let gain = position_gain(layout, row, col) as u32;
         self.actuation[col] = ((self.actuation[col] as u32 * gain) >> 8) as u16;
-        self.hysteresis[col] = ((self.hysteresis[col] as u32 * gain) >> 8) as u16;
+        self.release_depth[col] = ((self.release_depth[col] as u32 * gain) >> 8) as u16;
     }
 }
 
@@ -96,22 +90,22 @@ impl Keys {
         } else {
             DEFAULT_ACTUATION
         };
-        settings.hysteresis[col] = if specified {
+        settings.release_depth[col] = if specified {
             ((word >> 12) & 0xFFF) as u16
         } else {
-            DEFAULT_HYSTERESIS
+            DEFAULT_RELEASE_DEPTH
         };
         settings.rapid[col] = kind == 2;
         self.reversal[col] = ARMED;
         if kind == 2 {
-            // Reversals use unweighted travel. Switching to rapid doesn't cancel a fixed
+            // Reversals use travel without position gain. Switching to rapid doesn't cancel a fixed
             // proposal; it still counts toward row occupancy until a rapid edge commits.
-            settings.sensitivity[col] = settings.hysteresis[col];
+            settings.sensitivity[col] = settings.release_depth[col];
         } else {
             self.pending[col] = self.down[col];
         }
         if has_table {
-            settings.weight(layout, row, col);
+            settings.apply_position_gain(layout, row, col);
         }
     }
 
@@ -131,7 +125,7 @@ impl Keys {
         }
         let occupied = (0..n).filter(|&i| self.down[i] || self.pending[i]).count();
         for (i, &f) in flux.iter().enumerate() {
-            let (a, h) = (settings.actuation[i] as i32, settings.hysteresis[i] as i32);
+            let (a, h) = (settings.actuation[i] as i32, settings.release_depth[i] as i32);
             let press = press_threshold(a, row, occupied);
             if settings.rapid[i] {
                 let next = self.reversal[i].step(
@@ -258,8 +252,8 @@ mod tests {
     const ANSI: u8 = 1;
     const TOP: usize = 0;
 
-    fn fixed(actuation: u32, hysteresis: u32) -> u32 {
-        1 << 30 | hysteresis << 12 | actuation
+    fn fixed(actuation: u32, release_depth: u32) -> u32 {
+        1 << 30 | release_depth << 12 | actuation
     }
 
     fn rapid(actuation: u32, sensitivity: u32) -> u32 {
@@ -342,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fixed_key_stays_down_until_it_rises_past_actuation_minus_hysteresis() {
+    fn a_fixed_key_stays_down_until_it_rises_past_actuation_minus_release_depth() {
         let mut row = Row::new(TOP, &[fixed(650, 216)], true);
         row.run(0, &[700], 3);
         assert!(row.run(0, &[440], 20).iter().all(|&down| down));
@@ -395,7 +389,7 @@ mod tests {
     fn a_key_without_a_table_uses_650_and_216_unscaled() {
         let row = Row::new(5, &[0], false);
         assert_eq!(row.settings.actuation[0], DEFAULT_ACTUATION);
-        assert_eq!(row.settings.hysteresis[0], DEFAULT_HYSTERESIS);
+        assert_eq!(row.settings.release_depth[0], DEFAULT_RELEASE_DEPTH);
     }
 
     #[test]
@@ -404,10 +398,10 @@ mod tests {
         assert_eq!(top.settings.actuation[0], 650);
         let space = Row::new(5, &[fixed(650, 216); 2], true);
         assert_eq!(space.settings.actuation[1], 594);
-        assert_eq!(space.settings.hysteresis[1], 197);
+        assert_eq!(space.settings.release_depth[1], 197);
         // Column 0 of the space row is a wide off-center key, with a further 224/256.
         assert_eq!(space.settings.actuation[0], 517);
-        assert_eq!(space.settings.hysteresis[0], 172);
+        assert_eq!(space.settings.release_depth[0], 172);
     }
 
     #[test]

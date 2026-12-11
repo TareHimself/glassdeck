@@ -6,6 +6,25 @@ pub const MAX_COLS: usize = 17;
 /// The ADC slots with sensors under keys; slots 112 to 159 are elsewhere on the board.
 pub const KEY_SENSORS: usize = 112;
 pub const SENSORS: usize = 160;
+pub const ISO: u8 = 2;
+
+const ROW_GAIN: [u16; ROWS] = [256, 253, 250, 246, 242, 234];
+/// Keys whose wide cap puts the switch off center, by layout (ISO, other) and row: bit `i` is key `i`.
+const WIDE: [[u16; ROWS]; 2] = [
+    [0, 1 << 13, 1 | (1 << 13), 1 | (1 << 12), 1 | (1 << 11), 1],
+    [0, 1 << 13, 1 | (1 << 13), 1 | (1 << 13), 1 | (1 << 12), 1],
+];
+const WIDE_KEY_GAIN_Q8: u32 = 224;
+
+/// A key's Q8 gain for where it sits: its row's gain, reduced again for a wide off-center key.
+pub fn position_gain(layout: u8, row: usize, col: usize) -> u16 {
+    let gain = ROW_GAIN[row];
+    if WIDE[(layout == ISO) as usize][row] & (1 << col) != 0 {
+        ((gain as u32 * WIDE_KEY_GAIN_Q8) >> 8) as u16
+    } else {
+        gain
+    }
+}
 
 /// Sensors in each row; a row has one key fewer.
 pub const ROW_LEN: [[u8; ROWS]; 4] = [

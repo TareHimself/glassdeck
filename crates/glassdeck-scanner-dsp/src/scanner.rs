@@ -4,7 +4,8 @@
 //! firmware feeds it readings and the clock, and does the I/O.
 
 use glassdeck_scanner_proto::keymap::{
-    Keymap, MAX_BLOB, MAX_PROFILES, Profile, ProfileError, ProfileSettings,
+    DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH, Keymap, MAX_BLOB, MAX_PROFILES, Profile,
+    ProfileError, ProfileSettings,
 };
 use glassdeck_scanner_proto::serial::{
     self, FunctionEvents, KeyState, KeyframeLayout, KeyframePhase, SensorReadings,
@@ -17,7 +18,9 @@ use crate::guard::{
     CHORD_CONFIRM_US, CONFIRM_US, fixed_candidate, guard_key_signal, is_clear_change,
 };
 use crate::keyframe::Detector;
-use crate::layout::{KEY_SENSORS, MAX_COLS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS};
+use crate::layout::{
+    KEY_SENSORS, MAX_COLS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS, position_gain,
+};
 use crate::rapid::{KeyMotion, RapidInput, RapidState, neighbor_delta, update_row_motion};
 use crate::refine::{MODEL_LEN, Model, RefineRow};
 use crate::rest;
@@ -29,8 +32,6 @@ pub const MAX_KEYS: usize = 96;
 const RESTING_BASELINE: u16 = 1800;
 const TRANSPARENT: u32 = 0x5000_0000;
 const DISABLED: u32 = 0xF000_0000;
-const DEFAULT_ACTUATION: u32 = 650;
-const DEFAULT_REVERSAL: u32 = 216;
 
 /// One layout's place in the stored keymap, in words from the blob's start.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -258,20 +259,8 @@ const FEEL_BOOST_Q8: u32 = 307;
 /// The calibration version whose factors are scaled down as they load.
 const SCALED_CALIBRATION: u32 = 2;
 
-const ROW_GAIN: [u16; ROWS] = [256, 253, 250, 246, 242, 234];
-/// Wide off-center keys by layout (ISO, other) and row, which get a further 224/256 gain.
-const REDUCED: [[u16; ROWS]; 2] = [
-    [0, 1 << 13, 1 | (1 << 13), 1 | (1 << 12), 1 | (1 << 11), 1],
-    [0, 1 << 13, 1 | (1 << 13), 1 | (1 << 13), 1 | (1 << 12), 1],
-];
-
-/// Position gains are Q8: the row gain, and a second gain for the wider off-center keys.
-fn position_gain(layout: u8, row: usize, col: usize) -> u16 {
-    if REDUCED[(layout == 2) as usize][row] & (1 << col) != 0 {
-        ((ROW_GAIN[row] as u32 * 224) >> 8) as u16
-    } else {
-        ROW_GAIN[row]
-    }
+fn with_gain(value: u16, gain_q8: u16) -> u16 {
+    ((value as u32 * gain_q8 as u32) >> 8) as u16
 }
 
 fn report_flux(value: i32) -> u16 {
@@ -627,20 +616,14 @@ impl Runtime {
         row_active: u8,
     ) {
         let kind = word >> 30;
-        let has_setting = kind == 1 || kind == 2;
-        let gain = position_gain(layout, row, col);
-        let act = (((if has_setting {
-            word & 0xFFF
+        let (stored_actuation, stored_release_depth) = if kind == 1 || kind == 2 {
+            ((word & 0xFFF) as u16, ((word >> 12) & 0xFFF) as u16)
         } else {
-            DEFAULT_ACTUATION
-        }) * gain as u32)
-            >> 8) as u16;
-        let reversal = if has_setting {
-            ((word >> 12) & 0xFFF) as u16
-        } else {
-            DEFAULT_REVERSAL as u16
+            (DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH)
         };
-        let reset = ((reversal as u32 * gain as u32) >> 8) as u16;
+        let gain = position_gain(layout, row, col);
+        let act = with_gain(stored_actuation, gain);
+        let release_depth = with_gain(stored_release_depth, gain);
         let flux = self.guard_flux(
             row,
             col,
@@ -655,9 +638,9 @@ impl Runtime {
             let input = RapidInput {
                 flux,
                 actuation: act,
-                hysteresis: reset,
-                sensitivity: reversal,
-                weight_q8: gain,
+                release_depth,
+                sensitivity: stored_release_depth,
+                gain_q8: gain,
                 row_active,
                 motion: &self.motion[k],
                 neighbor_delta: nd,
@@ -669,7 +652,7 @@ impl Runtime {
                 k,
                 flux as i32,
                 act,
-                act as i32 - reset as i32,
+                act as i32 - release_depth as i32,
                 held_count,
                 nd,
             );
@@ -732,7 +715,7 @@ impl Runtime {
             let cfg = self.classic_settings[r];
             let thresholds = Some(Thresholds {
                 actuation: &cfg.actuation,
-                hysteresis: &cfg.hysteresis,
+                release_depth: &cfg.release_depth,
             });
             let down = self.classic_keys[r].down;
             self.classic_neighbors[r].correct(
@@ -1402,7 +1385,7 @@ mod tests {
 
     const ANSI: u8 = 1;
 
-    /// Each classic key's actuation and hysteresis as its table word and position give them.
+    /// Each classic key's actuation and release depth as its table word and position give them.
     fn expected(rt: &Runtime, mode: u32) -> Vec<(usize, usize, u16, u16)> {
         let lv = rt.layouts[ANSI as usize];
         let mut out = Vec::new();
@@ -1413,10 +1396,10 @@ mod tests {
                 let has_table = lv.is_some_and(|lv| k < lv.num_keys as usize);
                 let word = rt.setting_word(lv.as_ref(), mode, k);
                 let specified = has_table && matches!(word >> 30, 1 | 2);
-                let (act, hyst) = if specified {
+                let (act, depth) = if specified {
                     ((word & 0xFFF) as u16, ((word >> 12) & 0xFFF) as u16)
                 } else {
-                    (classic::DEFAULT_ACTUATION, classic::DEFAULT_HYSTERESIS)
+                    (DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH)
                 };
                 let gain = if has_table {
                     position_gain(ANSI, r, c) as u32
@@ -1424,7 +1407,7 @@ mod tests {
                     256
                 };
                 let scale = |v: u16| ((v as u32 * gain) >> 8) as u16;
-                out.push((r, c, scale(act), scale(hyst)));
+                out.push((r, c, scale(act), scale(depth)));
                 k += 1;
             }
         }
@@ -1432,11 +1415,11 @@ mod tests {
     }
 
     fn assert_thresholds(rt: &Runtime, mode: u32, when: &str) {
-        for (r, c, act, hyst) in expected(rt, mode) {
+        for (r, c, act, depth) in expected(rt, mode) {
             let s = &rt.classic_settings[r];
             assert_eq!(
-                (s.actuation[c], s.hysteresis[c]),
-                (act, hyst),
+                (s.actuation[c], s.release_depth[c]),
+                (act, depth),
                 "{when}: row {r} key {c}"
             );
         }

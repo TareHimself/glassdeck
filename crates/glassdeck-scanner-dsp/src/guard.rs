@@ -16,7 +16,7 @@ const CLEAR_PRESS_PERCENT: i32 = 175;
 #[allow(clippy::too_many_arguments)]
 pub fn guard_key_signal(
     flux: u16,
-    weight_q8: u16,
+    gain_q8: u16,
     down: bool,
     rapid: bool,
     peak: u16,
@@ -24,19 +24,15 @@ pub fn guard_key_signal(
     protected_held: &mut u8,
     mask_presses: bool,
 ) -> u16 {
-    let weight = if weight_q8 != 0 {
-        weight_q8 as u32
-    } else {
-        256
-    };
+    let gain = if gain_q8 != 0 { gain_q8 as u32 } else { 256 };
     let flux32 = flux as u32;
     if !down {
         *protected_held = 0;
-        if mask_presses || (require_strong_signal && flux32 < (STRONG_PRESS * weight) >> 8) {
+        if mask_presses || (require_strong_signal && flux32 < (STRONG_PRESS * gain) >> 8) {
             return 0;
         }
     } else if require_strong_signal || *protected_held != 0 {
-        if flux32 < (PROTECTED_HOLD * weight) >> 8 {
+        if flux32 < (PROTECTED_HOLD * gain) >> 8 {
             return 0;
         }
         if rapid && peak > flux {

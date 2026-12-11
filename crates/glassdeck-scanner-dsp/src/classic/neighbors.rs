@@ -1,11 +1,14 @@
-use super::{DEFAULT_ACTUATION, DEFAULT_HYSTERESIS, ISO, ROWS};
+use glassdeck_scanner_proto::keymap::{DEFAULT_ACTUATION, DEFAULT_RELEASE_DEPTH};
+
+use super::ROWS;
 use crate::MAX_ROW_KEYS;
+use crate::layout::ISO;
 
 /// The resolved, position-scaled thresholds of a row's keys.
 #[derive(Clone, Copy, Debug)]
 pub struct Thresholds<'a> {
     pub actuation: &'a [u16],
-    pub hysteresis: &'a [u16],
+    pub release_depth: &'a [u16],
 }
 
 /// Neighboring-key correction for one physical row. Zeroed at boot.
@@ -72,7 +75,7 @@ impl Neighbors {
                 continue;
             }
             let act = thresholds.map_or(DEFAULT_ACTUATION, |t| t.actuation[k]) as i32;
-            let depth = thresholds.map_or(DEFAULT_HYSTERESIS, |t| t.hysteresis[k]) as i32;
+            let depth = thresholds.map_or(DEFAULT_RELEASE_DEPTH, |t| t.release_depth[k]) as i32;
             let release = act - depth;
             if flux[k] < release {
                 self.below_release[k] = self.below_release[k].saturating_add(1);

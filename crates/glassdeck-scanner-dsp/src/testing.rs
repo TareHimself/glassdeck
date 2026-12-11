@@ -198,7 +198,7 @@ fn classic_case(
         }
         if scan == 600 {
             for c in (0..n).step_by(3) {
-                cfg.weight(layout, row, c);
+                cfg.apply_position_gain(layout, row, c);
             }
         }
         sim.step(&mut rng, n, false);
@@ -207,7 +207,7 @@ fn classic_case(
         classic::condition_row(row, &mut field[..width], &mut travel[..n]);
         let thresholds = has_table.then_some(Thresholds {
             actuation: &cfg.actuation,
-            hysteresis: &cfg.hysteresis,
+            release_depth: &cfg.release_depth,
         });
         neighbors.correct(
             layout,
@@ -241,7 +241,7 @@ fn classic_case(
                 r.proposed as i32,
                 neighbors.below_release[i] as i32,
                 cfg.actuation[i] as i32,
-                cfg.hysteresis[i] as i32,
+                cfg.release_depth[i] as i32,
                 cfg.sensitivity[i] as i32,
                 cfg.rapid[i] as i32,
             ] {
@@ -260,7 +260,7 @@ fn rapid_case(seed: u32, n: usize) -> (Vec<String>, usize) {
     let mut state = [RapidState::default(); MAX_ROW_KEYS];
     let (mut down, mut fixed_down) = ([false; MAX_ROW_KEYS], [false; MAX_ROW_KEYS]);
     let (mut protected_held, mut vetoes) = ([0u8; MAX_ROW_KEYS], [0u8; MAX_ROW_KEYS]);
-    let (mut act, mut hyst, mut sens, mut gain) = ([0u16; 16], [0u16; 16], [0u16; 16], [0u16; 16]);
+    let (mut act, mut depth, mut sens, mut gain) = ([0u16; 16], [0u16; 16], [0u16; 16], [0u16; 16]);
     for k in 0..n {
         gain[k] = if k % 4 == 0 {
             0
@@ -268,7 +268,7 @@ fn rapid_case(seed: u32, n: usize) -> (Vec<String>, usize) {
             (200 + rng.pick(60)) as u16
         };
         act[k] = (300 + rng.pick(700)) as u16;
-        hyst[k] = (20 + rng.pick(300)) as u16;
+        depth[k] = (20 + rng.pick(300)) as u16;
         sens[k] = (20 + rng.pick(200)) as u16;
     }
     let (mut hashes, mut downs) = (Vec::new(), 0);
@@ -303,15 +303,15 @@ fn rapid_case(seed: u32, n: usize) -> (Vec<String>, usize) {
             let input = RapidInput {
                 flux: guarded,
                 actuation: act[k],
-                hysteresis: hyst[k],
+                release_depth: depth[k],
                 sensitivity: sens[k],
-                weight_q8: gain[k],
+                gain_q8: gain[k],
                 row_active,
                 motion: &motion[k],
                 neighbor_delta: nd,
             };
             down[k] = state[k].step(down[k], &input);
-            let release = act[k] as i32 - hyst[k] as i32;
+            let release = act[k] as i32 - depth[k] as i32;
             fixed_down[k] = fixed_candidate(
                 fixed_down[k],
                 flux[k] as i32,
