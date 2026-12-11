@@ -2,10 +2,13 @@
 //! memory of its own; its name and that memory's size from DXGI; the battery from the power status.
 //! Windows only reports temperatures to programs running as administrator, so there are none.
 
+use std::fs::File;
+use std::os::windows::io::IntoRawHandle;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use windows::Win32::Foundation::FILETIME;
+use windows::Win32::Foundation::{FILETIME, HANDLE};
+use windows::Win32::System::Console::{FreeConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
 use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
 use windows::Win32::System::Performance::{
@@ -142,6 +145,24 @@ pub fn thread_cpu_time() -> Result<Duration> {
 
 fn hundred_nanoseconds(time: FILETIME) -> u64 {
     (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
+}
+
+/// A windowed program started from Explorer has no output.
+pub fn has_output() -> bool {
+    // SAFETY: only reads this process's stdout handle.
+    unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }.is_ok_and(|handle| !handle.is_invalid())
+}
+
+pub fn send_output_to(log: File) -> Result<()> {
+    let errors = log.try_clone().context("opening the log for errors too")?;
+    // SAFETY: both handles are open files that this process keeps open from here on.
+    unsafe {
+        // Fails when there's no console, and then there's nothing to close.
+        let _ = FreeConsole();
+        SetStdHandle(STD_OUTPUT_HANDLE, HANDLE(log.into_raw_handle())).context("sending stdout to the log")?;
+        SetStdHandle(STD_ERROR_HANDLE, HANDLE(errors.into_raw_handle())).context("sending stderr to the log")?;
+    }
+    Ok(())
 }
 
 pub fn battery() -> Option<Battery> {

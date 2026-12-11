@@ -23,6 +23,7 @@ mod unsupported;
 mod unix;
 
 pub mod audio;
+pub mod log;
 pub mod media;
 pub mod preferences;
 

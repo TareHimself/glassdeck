@@ -90,7 +90,7 @@ Start glassdeckd from the repo root in one terminal.
 cargo run -p glassdeckd -- run
 ```
 
-It connects to the keyboard over USB. To use a stand-in board on your network instead, pass `--keyboard <ip>:7878`. Leave out `--log` while you set up, because it sends the output to `%APPDATA%\Glassdeck\glassdeckd\logs\glassdeckd.log` and closes the console.
+It connects to the keyboard over USB. To use a stand-in board on your network instead, pass `--keyboard <ip>:7878`. Leave out `--log` while you set up, because it sends the output to `%APPDATA%\Glassdeck\logs\glassdeckd.log` and closes the console.
 
 Start the app in a second terminal.
 

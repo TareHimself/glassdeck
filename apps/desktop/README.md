@@ -19,6 +19,8 @@ Windows can give a program started by a packaged app its own copy of `%APPDATA%`
 
 Closing the window hides the app in the tray, unless "When you close the window" is set to Quit Glassdeck in Settings. So a dev run keeps going until you quit it from the tray.
 
+Under `pnpm tauri dev`, the app prints to that terminal. Started any other way, it has no console and writes to `%APPDATA%\Glassdeck\logs\app.log`.
+
 A debug run rewrites `src/bindings.ts`, the TypeScript types and commands that tauri-specta generates. Commit it with the Rust change that caused it, because `cargo test -p glassdeck-desktop` fails while it's stale. A new command also has to be listed in `src-tauri/build.rs` and allowed in `src-tauri/capabilities/default.json`, and a test checks both.
 
 ## Test in a browser

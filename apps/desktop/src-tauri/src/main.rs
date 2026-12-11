@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![windows_subsystem = "windows"]
 
 mod backgrounds;
 mod canvas_preview;
@@ -1300,6 +1300,12 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if !glassdeck_platform::log::has_output()
+        && let Err(e) = glassdeck_platform::log::to_file(&data.logs().join("app.log"))
+    {
+        show_cant_start(&format!("{e:#}"));
+        std::process::exit(1);
+    }
     match glassdeck_platform::preferences::locale() {
         Ok(locale) => glassdeck_luau::set_locale(locale),
         Err(e) => eprintln!("error: {e:#}; previews use the default locale"),

@@ -79,6 +79,11 @@ impl DataFolder {
         self.0.join("app")
     }
 
+    /// The app's and glassdeckd's logs.
+    pub fn logs(&self) -> PathBuf {
+        self.0.join("logs")
+    }
+
     /// What can be made again.
     pub fn cache(&self) -> PathBuf {
         self.0.join("cache")

@@ -15,7 +15,7 @@ glassdeckd install
 glassdeckd uninstall
 ```
 
-From the repo, `cargo run -p glassdeckd -- run` does the same as `glassdeckd run`. It connects over USB unless `--keyboard` names a network address. `install` adds `glassdeckd run --log` to your startup programs, and `uninstall` takes it out again. With `--log`, output goes to `%APPDATA%\Glassdeck\glassdeckd\logs\glassdeckd.log` and the console closes.
+From the repo, `cargo run -p glassdeckd -- run` does the same as `glassdeckd run`. It connects over USB unless `--keyboard` names a network address. `install` adds `glassdeckd run --log` to your startup programs, and `uninstall` takes it out again. With `--log`, output goes to `%APPDATA%\Glassdeck\logs\glassdeckd.log` and the console closes.
 
 Only one glassdeckd runs per user, and a second one exits with an error. Start it from your own terminal or the Start menu. If a packaged (MSIX) app starts it, glassdeckd exits, because Windows can redirect `%APPDATA%` to a private copy for anything that app starts.
 
