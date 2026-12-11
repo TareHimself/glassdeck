@@ -74,13 +74,18 @@ export function useNeedsApplying(ids: string[]): boolean {
   return used.some((id) => needsApplying(copies[id], status.applied.find((a) => a.package === id), connected));
 }
 
-export type ApplyState = "converting" | "set up" | "on keyboard" | "ready";
+export type ApplyState = "converting" | "set up" | "on keyboard" | "applying" | "ready";
 
-/** Whether an editor's Apply to keyboard can send its package. */
-export function applyState(at: { converting: boolean; needsSetup: boolean; onKeyboard: boolean; unsaved: boolean; changed: boolean }): ApplyState {
+type ApplyAt = { converting: boolean; needsSetup: boolean; onKeyboard: boolean; unsaved: boolean; changed: boolean; applying: boolean };
+
+/** Whether an Apply to keyboard button can send what it applies. */
+export function applyState(at: ApplyAt & { converting: false }): Exclude<ApplyState, "converting">;
+export function applyState(at: ApplyAt): ApplyState;
+export function applyState(at: ApplyAt): ApplyState {
   if (at.converting) return "converting";
   if (at.needsSetup) return "set up";
-  return at.onKeyboard && !at.unsaved && !at.changed ? "on keyboard" : "ready";
+  if (at.onKeyboard && !at.unsaved && !at.changed) return "on keyboard";
+  return at.applying ? "applying" : "ready";
 }
 
 /**

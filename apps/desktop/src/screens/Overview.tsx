@@ -23,7 +23,7 @@ import { Select } from "../components/Select";
 import { IncompatibleSign } from "../components/Incompatible";
 import { BackgroundThumb, StreamLayer } from "../components/Thumbs";
 import { Problem } from "../components/Problem";
-import { useApplyTheme, useNeedsApplying } from "../applying";
+import { applyState, useApplyTheme, useNeedsApplying, type ApplyState } from "../applying";
 import { setDraft, sameTheme, useSeededDraft } from "../draft";
 import { nextPreviewRun } from "../previews";
 import { describeError, refreshStreams, shownTheme, themeProblem, useGlassdeckd } from "../glassdeckd";
@@ -123,6 +123,41 @@ function useWidth(): [(element: HTMLElement | null) => void, number] {
     return () => observer.disconnect();
   }, [element]);
   return [setElement, width];
+}
+
+/** The Overview's Apply to keyboard, which sends the draft. */
+function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyState, "converting">; updating: boolean; onApply: () => void }) {
+  switch (state) {
+    case "set up":
+      return (
+        <>
+          <Link className={styles.setUp} to="/keyboard">
+            Set up the keyboard to apply
+          </Link>
+          <Button variant="primary" disabled>
+            Apply to keyboard
+          </Button>
+        </>
+      );
+    case "on keyboard":
+      return (
+        <Button variant="quiet" className={styles.upToDate} disabled>
+          Keyboard up to date
+        </Button>
+      );
+    case "applying":
+      return (
+        <Button variant="primary" disabled>
+          Applying…
+        </Button>
+      );
+    case "ready":
+      return (
+        <Button variant="primary" disabled={updating} onClick={onApply}>
+          Apply to keyboard
+        </Button>
+      );
+  }
 }
 
 function tileOf(tile: Tile | undefined, title: string) {
@@ -270,7 +305,6 @@ export function Overview() {
     effectPreview.press(key, down);
     void commands.pressCanvasKey(key, down);
   };
-  const pending = !!draft && (cantShow !== null || edited || changed);
   const known = draft ? library.backgrounds.find((b) => b.id === draft.background.package) : undefined;
   const backgroundId = draft?.background.package ?? BUILT_IN_BACKGROUND;
   const background = known ?? { ...BUILT_IN, id: backgroundId, title: library.read.backgrounds ? MISSING_BACKGROUND : backgroundId };
@@ -369,20 +403,7 @@ export function Overview() {
         actions={
           <>
             <Button onClick={() => setShowKeys(!showKeys)}>{showKeys ? "Hide keys" : "Show keys"}</Button>
-            {needsSetup ? (
-              <>
-                <Link className={styles.setUp} to="/keyboard">
-                  Set up the keyboard to apply
-                </Link>
-                <Button variant="primary" disabled>
-                  Apply to keyboard
-                </Button>
-              </>
-            ) : (
-              <Button variant={pending ? "primary" : "quiet"} className={pending ? undefined : styles.upToDate} disabled={!pending || applying || updating} onClick={() => void apply()}>
-                {pending ? (applying ? "Applying…" : "Apply to keyboard") : "Keyboard up to date"}
-              </Button>
-            )}
+            <ApplyDraft state={applyState({ converting: false, needsSetup, onKeyboard: cantShow === null, unsaved: edited, changed, applying })} updating={updating} onApply={() => void apply()} />
           </>
         }
       />

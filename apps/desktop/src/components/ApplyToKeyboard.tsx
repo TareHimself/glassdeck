@@ -30,7 +30,7 @@ export function ApplyToKeyboard({ place, id, unsaved, save, apply, converting }:
     return !!shown && packageIn(shown, place) === id;
   });
   const changed = useNeedsApplying([id]);
-  const state = applyState({ converting: converting !== null, needsSetup, onKeyboard, unsaved, changed });
+  const state = applyState({ converting: converting !== null, needsSetup, onKeyboard, unsaved, changed, applying: apply.applying });
 
   switch (state) {
     case "converting":
@@ -57,15 +57,21 @@ export function ApplyToKeyboard({ place, id, unsaved, save, apply, converting }:
           On the keyboard
         </Button>
       );
+    case "applying":
+      return (
+        <Button variant="primary" className={styles.apply} disabled>
+          Applying…
+        </Button>
+      );
     case "ready":
       return (
         <Button
           variant="primary"
           className={styles.apply}
-          disabled={apply.applying || updating}
+          disabled={updating}
           onClick={() => void (async () => (!unsaved || (await save())) && (await applyIn(place, id, apply.apply)))()}
         >
-          {apply.applying ? "Applying…" : "Apply to keyboard"}
+          Apply to keyboard
         </Button>
       );
   }
