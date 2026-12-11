@@ -558,7 +558,7 @@ export function Overview() {
       {problem ? (
         <Problem>{problem}</Problem>
       ) : (
-        cantShow !== null && <Problem>{`The keyboard isn't using this layout, because its saved packages can't be used. Apply it again to replace them. ${cantShow}`}</Problem>
+        cantShow !== null && <Problem>{`The keyboard isn't using this theme, because its saved packages can't be used. Apply it again to replace them. ${cantShow}`}</Problem>
       )}
       {active.state === "failed" && <Problem>{describeError(active.error)}</Problem>}
       {library.problems.map((text) => (

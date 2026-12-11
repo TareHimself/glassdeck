@@ -88,7 +88,7 @@ test("an outdated keyboard is named, and Apply says to update it", async ({ page
   await expect(page.getByText(/Update the keyboard/)).toBeVisible();
 });
 
-test("a layout that can't be shown is kept, says why, and can be applied again", async ({ page }) => {
+test("a theme that can't be shown is kept, says why, and can be applied again", async ({ page }) => {
   const reason = "widget.local.user.clock: it's made for an older API";
   const alert = page.getByRole("alert");
   await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeDisabled();
