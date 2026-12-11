@@ -192,7 +192,7 @@ fn refinement_state<const MAX: usize>(
         StoredRefinement::Invalid => RefinementState::Invalid,
         StoredRefinement::Unavailable => RefinementState::StorageUnavailable,
         StoredRefinement::Installed => RefinementState::Installed {
-            active: rt.refinement_active,
+            active: rt.refinement.is_some(),
             payload_crc: u32::from_le_bytes(record[12..REFINEMENT_HEADER_LEN].try_into().unwrap()),
         },
     }
@@ -354,7 +354,7 @@ mod tests {
             if name == "refinement_status.installed" {
                 // The vector ran without the firmware's hooks, so its runtime never took the
                 // model; the firmware's runtime does, and reports it active.
-                assert!(s.rt.refinement_active);
+                assert!(s.rt.refinement.is_some());
                 let crc = u32::from_le_bytes(
                     s.flash.refinement.as_ref().unwrap()[12..16]
                         .try_into()

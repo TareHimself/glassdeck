@@ -153,7 +153,6 @@ pub struct Runtime {
     pub classic_keys: [Keys; ROWS],
     pub classic_neighbors: [Neighbors; ROWS],
     pub classic_setup: ClassicSetup,
-    pub refinement_active: bool,
     pub refinement: Option<Model>,
     pub depth_rows: [DepthRow; ROWS],
     pub refine_rows: [RefineRow; ROWS],
@@ -236,7 +235,6 @@ impl Default for Runtime {
             classic_keys: [Keys::default(); ROWS],
             classic_neighbors: [Neighbors::default(); ROWS],
             classic_setup: ClassicSetup::Load,
-            refinement_active: false,
             refinement: None,
             depth_rows: [DepthRow::default(); ROWS],
             refine_rows: [RefineRow::default(); ROWS],
@@ -359,7 +357,6 @@ impl Runtime {
 
     pub fn install_refinement(&mut self, payload: &[u8; MODEL_LEN]) {
         self.refinement = Some(Model::decode(payload));
-        self.refinement_active = true;
         self.reset_tracking();
     }
 
@@ -785,14 +782,12 @@ impl Runtime {
     /// The refined path: line fit, depth and refinement per row, then a decision per key.
     fn scan_refined(
         &mut self,
+        model: Model,
         layout: KeyframeLayout,
         lv: Option<LayoutView>,
         act_mode: u32,
         stronger: bool,
     ) -> usize {
-        let model = self
-            .refinement
-            .expect("refinement is active only with a model");
         let mut logical_k = 0;
         for row in 0..ROWS {
             let rlen = ROW_LEN[layout][row] as usize;
@@ -910,8 +905,8 @@ impl Runtime {
             self.last_scan_mode = act_mode as u16;
         }
         let stronger = feel_boosted(keyframe.switch_feel, &self.cal);
-        let mut n_keys = if self.refinement_active {
-            self.scan_refined(layout, lv, act_mode, stronger)
+        let mut n_keys = if let Some(model) = self.refinement {
+            self.scan_refined(model, layout, lv, act_mode, stronger)
         } else {
             self.scan_classic(layout, lv, act_mode, stronger)
         };
