@@ -11,11 +11,10 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail, ensure};
 use glassdeck_draw::InputValue;
 use glassdeck_layout::Variant;
-use glassdeck_luau::events::{Event, deliver_options, install_events};
-use glassdeck_luau::keyboard::{Keys, install_keyboard_globals, keyboard_script};
-use glassdeck_luau::messages::{ScriptMessages, Sending, read_messages};
+use glassdeck_luau::events::{Event, deliver_options};
+use glassdeck_luau::keyboard::{KeyboardStart, KeyboardVm, Keys, start_keyboard};
+use glassdeck_luau::messages::{ScriptMessages, Sending};
 use glassdeck_luau::{LuaResultExt, Print, Vm};
-use glassdeck_messages::Half;
 use glassdeck_package::{InputField, InputKind};
 use mlua::{Lua, Table, Value};
 
@@ -40,28 +39,19 @@ impl CanvasScript {
     /// `messages`: the package's `bridge.luau`. `print`: where the script's `print` goes, instead of the
     /// process's own output. `layout` places `script.keys`.
     pub fn load(source: &str, messages: Option<&str>, inputs: &[InputField], print: Option<Print>, layout: Variant) -> Result<Self> {
-        let vm = Vm::new()?;
-        if let Some(print) = print {
-            vm.install_print(print)?;
-        }
-        install_keyboard_globals(&vm)?;
-        vm.seal()?;
-        let lua = vm.lua();
-        let canvas = keyboard_script(&vm)?;
         let state = Rc::new(RefCell::new(Inputs {
             kinds: inputs.iter().map(|f| (f.name.clone(), f.kind)).collect(),
             written: BTreeSet::new(),
             changed: BTreeMap::new(),
         }));
         let (on_frame, on_options, on_key) = (Event::new("frame"), Event::new("options"), Keys::event());
-        install_events(lua, &canvas, &[&on_frame, &on_options, &on_key])?;
-        let keys = Keys::install(lua, &canvas, layout, on_key)?;
-        let globals = lua.globals();
-        globals.set("script", &canvas).lua_context("injecting script")?;
-        globals.set("inputs", inputs_table(lua, Rc::clone(&state))?).lua_context("injecting inputs")?;
-        let messages = ScriptMessages::install(lua, read_messages(messages)?, Half::Keyboard, Sending::Nothing)?;
-        vm.load::<()>(source, "keyboard.luau")?;
-        let frame = lua.create_table().lua_context("creating frame")?;
+        let start = KeyboardStart { source, bridge: messages, sending: Sending::Nothing, print, live: false };
+        let KeyboardVm { installed: keys, messages, vm } = start_keyboard(start, &[&on_frame, &on_options, &on_key], |vm, canvas| {
+            let lua = vm.lua();
+            lua.globals().set("inputs", inputs_table(lua, Rc::clone(&state))?).lua_context("injecting inputs")?;
+            Keys::install(lua, canvas, layout, on_key.clone())
+        })?;
+        let frame = vm.lua().create_table().lua_context("creating frame")?;
         Ok(Self { messages, frame, on_frame, on_options, keys, vm, inputs: state })
     }
 

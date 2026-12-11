@@ -235,7 +235,16 @@ impl Ui {
         std::mem::take(&mut self.0.borrow_mut().frames)
     }
 
-    pub fn begin_draw(&self) {
+    /// Runs one draw: `on_draw` records what the script draws, which is then laid out and turned into
+    /// drawing, calling each `ui:box`'s callback with its box.
+    pub fn run_draw(&self, measure: &mut dyn Measure, call: CallBox, on_draw: impl FnOnce() -> Result<()>) -> Result<Vec<Command>> {
+        self.begin_draw();
+        let commands = on_draw().and_then(|()| self.finish_draw(measure, call));
+        self.end_draw();
+        commands
+    }
+
+    fn begin_draw(&self) {
         let mut state = self.0.borrow_mut();
         let size = (state.width as f32, state.height as f32);
         state.scopes = Some(vec![Scope { size, items: Vec::new(), open: Vec::new() }]);
@@ -243,14 +252,12 @@ impl Ui {
         state.redraw_at = None;
     }
 
-    /// Lays out what `on_draw` drew and turns it into drawing, calling each `ui:box`'s callback with
-    /// its box.
-    pub fn finish_draw(&self, measure: &mut dyn Measure, call: CallBox) -> Result<Vec<Command>> {
+    fn finish_draw(&self, measure: &mut dyn Measure, call: CallBox) -> Result<Vec<Command>> {
         let items = self.scopes_mut(|scopes| scopes.first_mut().map(|scope| std::mem::take(&mut scope.items)))?.unwrap_or_default();
         self.expand(items, Nesting { at: (0.0, 0.0), boxes: 0 }, measure, call)
     }
 
-    pub fn end_draw(&self) {
+    fn end_draw(&self) {
         self.0.borrow_mut().scopes = None;
     }
 
@@ -1170,11 +1177,8 @@ mod tests {
         lua.globals().set("path", crate::path::path_api(&lua)?).map_err(|e| anyhow::anyhow!("{e}"))?;
         let ui = Ui::new(100, 40);
         let draw: Function = lua.load(format!("return function(ui) {on_draw} end")).eval().map_err(|e| anyhow::anyhow!("{e}"))?;
-        ui.begin_draw();
         let call: CallBox = &|f, size| f.call::<()>(size).map_err(|e| anyhow::anyhow!("{e}"));
-        let result = draw.call::<()>(ui.clone()).map_err(|e| anyhow::anyhow!("{e}")).and_then(|()| ui.finish_draw(measure, call));
-        ui.end_draw();
-        result
+        ui.run_draw(measure, call, || draw.call::<()>(ui.clone()).map_err(|e| anyhow::anyhow!("{e}")))
     }
 
     fn areas(commands: &[Command]) -> Vec<(f32, f32, f32, f32)> {

@@ -2,13 +2,57 @@
 
 use anyhow::{Context, Result};
 use glassdeck_layout::{KEY_RADIUS, Layout, Rect, Variant};
+use glassdeck_messages::Half;
+use glassdeck_package::KEYBOARD_SCRIPT;
 use mlua::{Lua, Table, Vector};
 
-use crate::events::Event;
-use crate::{LuaResultExt, Vm, install_shared, system_api};
+use crate::events::{Event, install_events};
+use crate::messages::{ScriptMessages, Sending, read_messages};
+use crate::{LuaResultExt, Print, Vm, install_shared, system_api};
+
+/// A `keyboard.luau` to start, and what it may do.
+pub struct KeyboardStart<'a> {
+    pub source: &'a str,
+    /// Its package's `bridge.luau`
+    pub bridge: Option<&'a str>,
+    pub sending: Sending,
+    /// Where its `print` goes, instead of the process's own output
+    pub print: Option<Print>,
+    /// Whether it has `live` resources, as widgets do
+    pub live: bool,
+}
+
+/// A `keyboard.luau` that has run. Field order matters: the Lua values drop before the VM that owns them.
+pub struct KeyboardVm<T> {
+    /// What the caller's `install` gave back
+    pub installed: T,
+    pub messages: ScriptMessages,
+    pub vm: Vm,
+}
+
+/// Starts a `keyboard.luau` as every one starts: its globals, a `script` table with `events` and
+/// whatever `install` adds, its `bridge`, then its first run.
+pub fn start_keyboard<T>(start: KeyboardStart, events: &[&Event], install: impl FnOnce(&Vm, &Table) -> Result<T>) -> Result<KeyboardVm<T>> {
+    let vm = Vm::new()?;
+    if let Some(print) = start.print {
+        vm.install_print(print)?;
+    }
+    if start.live {
+        vm.install_live_resources()?;
+    }
+    install_keyboard_globals(&vm)?;
+    vm.seal()?;
+    let script = keyboard_script(&vm)?;
+    install_events(vm.lua(), &script, events)?;
+    let installed = install(&vm, &script)?;
+    vm.lua().globals().set("script", script).lua_context("injecting script")?;
+    let messages = ScriptMessages::install(vm.lua(), read_messages(start.bridge)?, Half::Keyboard, start.sending)?;
+    vm.load::<()>(start.source, KEYBOARD_SCRIPT)?;
+    Ok(KeyboardVm { installed, messages, vm })
+}
 
 /// `color`, `format`, `ease`, `locale`, `system` and `drift`, which every `keyboard.luau` has. Before `seal`.
-pub fn install_keyboard_globals(vm: &Vm) -> Result<()> {
+fn install_keyboard_globals(vm: &Vm) -> Result<()> {
     let lua = vm.lua();
     install_shared(lua)?;
     let globals = lua.globals();
@@ -21,7 +65,7 @@ pub fn install_keyboard_globals(vm: &Vm) -> Result<()> {
 }
 
 /// The `script` table every `keyboard.luau` starts from, with `script.every`.
-pub fn keyboard_script(vm: &Vm) -> Result<Table> {
+fn keyboard_script(vm: &Vm) -> Result<Table> {
     let script = vm.lua().create_table().lua_context("creating script")?;
     script.raw_set("every", vm.every_function()?).lua_context("creating script.every")?;
     Ok(script)
@@ -101,12 +145,24 @@ mod tests {
 
     #[test]
     fn every_keyboard_script_has_system_drift_and_timers() {
-        let vm = Vm::new().unwrap();
-        install_keyboard_globals(&vm).unwrap();
-        vm.lua().globals().set("script", keyboard_script(&vm).unwrap()).unwrap();
-        vm.load::<()>("script.every(1, function() end) at = drift(0, vector.zero, vector.one, vector.one) cores = system.cpu().cores", "keyboard.luau").unwrap();
+        let source = "script.every(1, function() end) at = drift(0, vector.zero, vector.one, vector.one) cores = system.cpu().cores";
+        let start = KeyboardStart { source, bridge: None, sending: Sending::Nothing, print: None, live: false };
+        let KeyboardVm { vm, .. } = start_keyboard(start, &[], |_, _| Ok(())).unwrap();
         assert!(vm.next_timer().is_some());
         let at: Vector = vm.lua().globals().get("at").unwrap();
         assert_eq!((at.x(), at.y()), (0.0, 1.0));
+    }
+
+    #[test]
+    fn a_keyboard_script_has_its_events_and_what_its_caller_installs() {
+        let draw = Event::new("draw");
+        let start = KeyboardStart { source: "script.on_draw(function() end) script.ready = script.extra", bridge: None, sending: Sending::Nothing, print: None, live: false };
+        let started = start_keyboard(start, &[&draw], |vm, script| script.raw_set("extra", true).lua_context("test").map(|()| vm.used_memory())).unwrap();
+        assert!(started.installed > 0);
+        assert!(draw.callback().is_some());
+        let with_live = |live| start_keyboard(KeyboardStart { source: "local photo = live.resource('photo')", bridge: None, sending: Sending::Nothing, print: None, live }, &[], |_, _| Ok(()));
+        assert!(with_live(true).is_ok());
+        let error = format!("{:#}", with_live(false).err().unwrap());
+        assert!(error.contains("attempt to index nil with 'resource'"), "only widgets have live resources: {error}");
     }
 }

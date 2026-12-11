@@ -11,11 +11,10 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use fontdue::Font;
 use glassdeck_layout::{Rect, Variant};
-use glassdeck_luau::events::{Event, deliver_options, install_events};
-use glassdeck_luau::keyboard::{Keys, install_keyboard_globals, key_table, keyboard_script};
-use glassdeck_luau::messages::{ScriptMessages, Sending, read_messages};
+use glassdeck_luau::events::{Event, deliver_options};
+use glassdeck_luau::keyboard::{KeyboardStart, KeyboardVm, Keys, key_table, start_keyboard};
+use glassdeck_luau::messages::{ScriptMessages, Sending};
 use glassdeck_luau::{LuaResultExt, PackageResources, Print, ResourceRef, Vm};
-use glassdeck_messages::Half;
 use glassdeck_package::ResourceKind;
 use mlua::Table;
 
@@ -65,23 +64,17 @@ impl EffectScript {
     /// script prints, instead of the process's own output.
     pub fn start(source: &str, messages: Option<&str>, resources: PackageResources, layout: Variant, print: Option<Print>) -> Result<Self> {
         contained(|| {
-            let vm = Vm::new()?;
-            if let Some(print) = print {
-                vm.install_print(print)?;
-            }
-            install_keyboard_globals(&vm)?;
-            vm.seal()?;
-            vm.lua().globals().set("path", crate::path::path_api(vm.lua())?).lua_context("installing path")?;
-            let sprites = PackageResources { files: resources.files.clone(), reader: Rc::clone(&resources.reader) };
-            vm.lua().globals().set("sprite", crate::sprite::sprite_api(vm.lua(), sprites)?).lua_context("installing sprite")?;
             let (draw_press, on_options, on_key) = (Event::new("draw_press"), Event::new("options"), Keys::event());
-            let api = keyboard_script(&vm)?;
-            install_events(vm.lua(), &api, &[&draw_press, &on_options, &on_key])?;
-            let keys = Keys::install(vm.lua(), &api, layout, on_key)?;
-            vm.install_resources(&api, ResourceKind::Keyboard, &[], &resources)?;
-            vm.lua().globals().set("script", api).lua_context("injecting script")?;
-            let messages = ScriptMessages::install(vm.lua(), read_messages(messages)?, Half::Keyboard, Sending::Nothing)?;
-            vm.load::<()>(source, "keyboard.luau")?;
+            let start = KeyboardStart { source, bridge: messages, sending: Sending::Nothing, print, live: false };
+            let KeyboardVm { installed: keys, messages, vm } = start_keyboard(start, &[&draw_press, &on_options, &on_key], |vm, api| {
+                let lua = vm.lua();
+                lua.globals().set("path", crate::path::path_api(lua)?).lua_context("installing path")?;
+                let sprites = PackageResources { files: resources.files.clone(), reader: Rc::clone(&resources.reader) };
+                lua.globals().set("sprite", crate::sprite::sprite_api(lua, sprites)?).lua_context("installing sprite")?;
+                let keys = Keys::install(lua, api, layout, on_key.clone())?;
+                vm.install_resources(api, ResourceKind::Keyboard, &[], &resources)?;
+                Ok(keys)
+            })?;
             if draw_press.callback().is_none() {
                 bail!("a script key effect's keyboard.luau must register a function with script.on_draw_press");
             }
@@ -136,13 +129,10 @@ impl EffectScript {
         contained(|| {
             let table = press_table(&self.vm, press, Rc::clone(&done))?;
             self.ui.resize(size.0, size.1);
-            self.ui.begin_draw();
-            let commands = self.vm.call::<()>(&callback, (self.ui.clone(), table)).context("in script.on_draw_press").and_then(|()| {
-                let mut measure = Measurer { font, images: &mut self.images, read: &read };
-                self.ui.finish_draw(&mut measure, &|draw, size| self.vm.call::<()>(draw, size))
-            });
-            self.ui.end_draw();
-            let shapes = draw::scene(&commands?, font, &mut self.images, &mut self.scenes, &read, &mut self.scrolls, Instant::now())?;
+            let mut measure = Measurer { font, images: &mut self.images, read: &read };
+            let on_draw_press = || self.vm.call::<()>(&callback, (self.ui.clone(), table)).context("in script.on_draw_press");
+            let commands = self.ui.run_draw(&mut measure, &|draw, size| self.vm.call::<()>(draw, size), on_draw_press)?;
+            let shapes = draw::scene(&commands, font, &mut self.images, &mut self.scenes, &read, &mut self.scrolls, Instant::now())?;
             Ok(PressDrawn { shapes, done: done.get() })
         })
     }
