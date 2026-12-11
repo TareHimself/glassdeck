@@ -28,6 +28,10 @@ use specta::Type;
 pub const API_FORMAT_VERSION: u32 = 10;
 pub const THEME_FORMAT_VERSION: u32 = 1;
 
+/// glassdeckd exits with this when another glassdeckd already runs for the user, so a program that started
+/// it knows to wait for that one instead.
+pub const ALREADY_RUNNING_EXIT_CODE: u8 = 3;
+
 /// Where glassdeckd writes [`ApiFile`] when it starts.
 pub fn api_file() -> Result<PathBuf> {
     Ok(DataFolder::find()?.api())

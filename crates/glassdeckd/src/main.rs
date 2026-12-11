@@ -81,7 +81,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e:#}");
-            ExitCode::FAILURE
+            if e.is::<system::AlreadyRunning>() { ExitCode::from(glassdeck_api::ALREADY_RUNNING_EXIT_CODE) } else { ExitCode::FAILURE }
         }
     }
 }

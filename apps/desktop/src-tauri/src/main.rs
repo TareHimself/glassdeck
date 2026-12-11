@@ -1326,7 +1326,7 @@ fn main() {
         })
         .manage(Settings::open(&data.app()))
         .manage(Quit::default())
-        .manage(Glassdeckd::new())
+        .manage(Glassdeckd::new(data.glassdeckd_log()))
         .manage(keyboard::Running::default())
         .manage(LibraryCopies::default())
         .invoke_handler(bindings.invoke_handler())

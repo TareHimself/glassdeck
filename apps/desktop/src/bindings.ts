@@ -524,9 +524,11 @@ export type GlassdeckOffer = { state: "unfinished" } | { state: "up_to_date" } |
 
 /**  Why a call to glassdeckd didn't get an answer. */
 export type GlassdeckdError = 
-/**  No readable `api.json`, so glassdeckd isn't running (or never started) */
+/**  No readable `api.json`, or nothing answers at its port, so glassdeckd isn't running */
 { kind: "not_running"; reason: string } | 
-/**  `api.json` is there but nothing answered at its port */
+/**  glassdeckd wasn't running, and starting it from beside the app didn't work */
+{ kind: "wont_start"; reason: string } | 
+/**  glassdeckd stopped answering partway, or took too long */
 { kind: "unreachable"; reason: string } | 
 /**  glassdeckd answered with a refusal */
 { kind: "refused"; error: ApiError } | 
@@ -534,7 +536,7 @@ export type GlassdeckdError =
 { kind: "bad_answer"; reason: string };
 
 /**  What the frontend hears about the connection to glassdeckd and what it sends. */
-export type GlassdeckdUpdate = { state: "connected" } | { state: "message"; event: Event } | { state: "lost"; error: GlassdeckdError };
+export type GlassdeckdUpdate = { state: "starting" } | { state: "connected" } | { state: "message"; event: Event } | { state: "lost"; error: GlassdeckdError };
 
 export type Half = "keyboard" | "host";
 

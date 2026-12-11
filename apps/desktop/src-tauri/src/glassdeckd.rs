@@ -1,4 +1,6 @@
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use glassdeck_api::{ApiError, ApiFile, Event, Status, Streams, Theme, ThemeApplied, ThemePush};
@@ -6,16 +8,26 @@ use serde::Serialize;
 use specta::Type;
 use tauri::AppHandle;
 use tauri_specta::Event as _;
+use tokio::io::AsyncReadExt;
+use tokio::process::{Child, ChildStderr, Command};
 
 const RECONNECT_AFTER: Duration = Duration::from_secs(2);
+/// Long enough not to keep starting a glassdeckd that fails as it starts.
+const START_AGAIN_AFTER: Duration = Duration::from_secs(10);
+const START_LIMIT: Duration = Duration::from_secs(20);
+const START_CHECK_EVERY: Duration = Duration::from_millis(250);
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Why a call to glassdeckd didn't get an answer.
 #[derive(Clone, Debug, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GlassdeckdError {
-    /// No readable `api.json`, so glassdeckd isn't running (or never started)
+    /// No readable `api.json`, or nothing answers at its port, so glassdeckd isn't running
     NotRunning { reason: String },
-    /// `api.json` is there but nothing answered at its port
+    /// glassdeckd wasn't running, and starting it from beside the app didn't work
+    WontStart { reason: String },
+    /// glassdeckd stopped answering partway, or took too long
     Unreachable { reason: String },
     /// glassdeckd answered with a refusal
     Refused { error: ApiError },
@@ -27,6 +39,7 @@ pub enum GlassdeckdError {
 #[derive(Clone, Debug, Serialize, Type, tauri_specta::Event)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum GlassdeckdUpdate {
+    Starting,
     Connected,
     Message { event: Box<Event> },
     Lost { error: GlassdeckdError },
@@ -55,11 +68,13 @@ pub struct Watching {
 
 pub struct Glassdeckd {
     http: reqwest::Client,
+    log: PathBuf,
 }
 
 impl Glassdeckd {
-    pub fn new() -> Self {
-        Self { http: reqwest::Client::new() }
+    /// `log` is where glassdeckd writes once the app has started it.
+    pub fn new(log: PathBuf) -> Self {
+        Self { http: reqwest::Client::new(), log }
     }
 
     fn get(&self, route: &str) -> Result<reqwest::RequestBuilder, GlassdeckdError> {
@@ -118,12 +133,55 @@ impl Glassdeckd {
         reply.json().await.map_err(|e| GlassdeckdError::BadAnswer { reason: e.to_string() })
     }
 
-    /// Relays `/events` to the frontend for as long as the app runs, reconnecting after each loss.
+    /// Relays `/events` to the frontend for as long as the app runs, reconnecting after each loss and starting
+    /// glassdeckd whenever it isn't running.
     pub async fn relay_events(&self, app: AppHandle) {
         loop {
-            let ended = self.follow_events(&app).await;
-            emit(&app, GlassdeckdUpdate::Lost { error: ended });
-            tokio::time::sleep(RECONNECT_AFTER).await;
+            let wait = match self.follow_events(&app).await {
+                GlassdeckdError::NotRunning { .. } => {
+                    emit(&app, GlassdeckdUpdate::Starting);
+                    match self.start().await {
+                        Ok(()) => continue,
+                        Err(reason) => {
+                            emit(&app, GlassdeckdUpdate::Lost { error: GlassdeckdError::WontStart { reason } });
+                            START_AGAIN_AFTER
+                        }
+                    }
+                }
+                error => {
+                    emit(&app, GlassdeckdUpdate::Lost { error });
+                    RECONNECT_AFTER
+                }
+            };
+            tokio::time::sleep(wait).await;
+        }
+    }
+
+    /// Starts glassdeckd from beside the app and waits until it answers. If one is already starting, the new
+    /// one exits and the app waits for that one.
+    async fn start(&self) -> Result<(), String> {
+        let started = Instant::now();
+        let mut child = Some(spawn_daemon()?);
+        loop {
+            if let Some(running) = &mut child
+                && let Some(status) = running.try_wait().map_err(|e| format!("watching glassdeckd: {e}"))?
+            {
+                if status.code() != Some(glassdeck_api::ALREADY_RUNNING_EXIT_CODE.into()) {
+                    return Err(why_it_stopped(status.code(), &read_all(running.stderr.take()).await, &self.log));
+                }
+                child = None;
+            }
+            if self.status().await.is_ok() {
+                return Ok(());
+            }
+            if started.elapsed() > START_LIMIT {
+                let limit = START_LIMIT.as_secs();
+                return Err(match child {
+                    Some(_) => format!("it didn't answer within {limit} seconds. Its log is {}", self.log.display()),
+                    None => format!("another glassdeckd is running, but it didn't answer within {limit} seconds"),
+                });
+            }
+            tokio::time::sleep(START_CHECK_EVERY).await;
         }
     }
 
@@ -164,7 +222,47 @@ fn emit(app: &AppHandle, update: GlassdeckdUpdate) {
 }
 
 fn unreachable(e: reqwest::Error) -> GlassdeckdError {
-    GlassdeckdError::Unreachable { reason: e.to_string() }
+    if e.is_connect() {
+        GlassdeckdError::NotRunning { reason: e.to_string() }
+    } else {
+        GlassdeckdError::Unreachable { reason: e.to_string() }
+    }
+}
+
+/// glassdeckd sits beside the app, in a zip and in a dev build's target folder alike. It writes to its log,
+/// with no console, and goes on running after the app quits.
+fn spawn_daemon() -> Result<Child, String> {
+    let app = std::env::current_exe().map_err(|e| format!("finding the app: {e}"))?;
+    let program = app.with_file_name(format!("glassdeckd{}", std::env::consts::EXE_SUFFIX));
+    if !program.is_file() {
+        return Err(format!("there's no {} beside the app", program.display()));
+    }
+    let mut command = Command::new(&program);
+    command.args(["run", "--log"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    command.spawn().map_err(|e| format!("starting {}: {e}", program.display()))
+}
+
+async fn read_all(stderr: Option<ChildStderr>) -> String {
+    let mut said = String::new();
+    if let Some(mut stderr) = stderr
+        && let Err(e) = stderr.read_to_string(&mut said).await
+    {
+        said.push_str(&format!("(reading what it said failed: {e})"));
+    }
+    said
+}
+
+/// What glassdeckd said before it stopped, which is its reason when it fails as it starts.
+fn why_it_stopped(code: Option<i32>, said: &str, log: &Path) -> String {
+    let said = said.trim();
+    if said.is_empty() {
+        let code = code.map_or_else(|| "no exit code".to_owned(), |code| format!("exit code {code}"));
+        format!("it stopped as it started ({code}). Its log is {}", log.display())
+    } else {
+        said.strip_prefix("error: ").unwrap_or(said).to_owned()
+    }
 }
 
 /// Sends `request`, taking any reply but a success as glassdeckd refusing it.
@@ -206,7 +304,9 @@ fn split_frames(text: &str) -> (Vec<String>, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::split_frames;
+    use std::path::Path;
+
+    use super::{split_frames, why_it_stopped};
 
     #[test]
     fn complete_frames_come_out_and_the_rest_waits() {
@@ -220,6 +320,14 @@ mod tests {
         let (frames, rest) = split_frames(":\r\n\r\ndata:{\"c\":2}\r\n\r\n");
         assert_eq!(frames, vec!["{\"c\":2}".to_owned()]);
         assert_eq!(rest, "");
+    }
+
+    #[test]
+    fn a_glassdeckd_that_fails_as_it_starts_is_quoted() {
+        let log = Path::new("logs/glassdeckd.log");
+        assert_eq!(why_it_stopped(Some(1), "error: reading config.json: expected `,`\n", log), "reading config.json: expected `,`");
+        assert_eq!(why_it_stopped(Some(1), "  \n", log), "it stopped as it started (exit code 1). Its log is logs/glassdeckd.log");
+        assert_eq!(why_it_stopped(None, "", log), "it stopped as it started (no exit code). Its log is logs/glassdeckd.log");
     }
 
     #[test]

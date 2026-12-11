@@ -41,7 +41,7 @@ tauri = { version = "2.12.7", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-dialog = "2.8.4"
 tauri-plugin-single-instance = "2.5.5"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["io-util", "process", "time"] }
 trash = "5.4.0"
 windows.workspace = true
 stylua = { version = "2", default-features = false, features = ["luau"] }

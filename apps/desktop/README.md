@@ -2,13 +2,13 @@
 
 The app where you make widgets, backgrounds and key effects, lay them out on a picture of the keyboard's screen, and send the result with Apply to keyboard. It also backs up and updates the keyboard.
 
-Apply to keyboard goes through glassdeckd, so glassdeckd has to be running. Backups and updates don't need it.
+Apply to keyboard goes through glassdeckd, which the app starts if it isn't running. Backups and updates don't need it.
 
 `src-tauri/` is the Rust side and `src/` is the React window. Your library is in `%APPDATA%\Glassdeck\library`, one folder per package. Backups go in `%APPDATA%\Glassdeck\backups` unless you choose another folder.
 
 ## Run
 
-You need Node 22 or later, pnpm, and a running glassdeckd (`cargo run -p glassdeckd -- run` from the repo root). Script checks, canvas previews and the editors also need the native libraries and language servers in `target/native` (see [native/README.md](../../native/README.md)).
+You need Node 22 or later, pnpm, and glassdeckd built with `cargo build -p glassdeckd` from the repo root. Script checks, canvas previews and the editors also need the native libraries and language servers in `target/native` (see [native/README.md](../../native/README.md)).
 
 ```sh
 pnpm install
