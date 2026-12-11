@@ -514,10 +514,16 @@ fn measure_leaf(leaf: &Leaf, known: Size<Option<f32>>, available: Size<Available
                     match width {
                         Some(width) if natural > width => {
                             let fit = Fit { width, overflow: Overflow::Wrap { lines, line_height, height: known.height } };
-                            let measure = RefCell::new(measure);
+                            let (measure, failed) = (RefCell::new(measure), RefCell::new(None));
                             let laid = text::lay_out(&text.text, *px, text.align, Some(fit), &|s, p| {
-                                measure.borrow_mut().text_width(font, s, p).unwrap_or(0.0)
+                                measure.borrow_mut().text_width(font, s, p).unwrap_or_else(|e| {
+                                    failed.borrow_mut().get_or_insert(e);
+                                    0.0
+                                })
                             });
+                            if let Some(e) = failed.into_inner() {
+                                return Err(e.context("wrapping text"));
+                            }
                             let rows = laid.lines.len().max(1) as f32;
                             (width, (rows - 1.0) * px * line_height + line)
                         }
@@ -1138,7 +1144,27 @@ mod tests {
         }
     }
 
+    /// Measures text with a space in it, but not the words wrapping splits it into.
+    struct SpacedOnly;
+
+    impl Measure for SpacedOnly {
+        fn text_width(&mut self, font: Option<&Resource>, text: &str, px: f32) -> Result<f32> {
+            ensure!(text.contains(' '), "can't measure {text:?}");
+            Fixed.text_width(font, text, px)
+        }
+        fn line_height(&mut self, font: Option<&Resource>, px: f32) -> Result<f32> {
+            Fixed.line_height(font, px)
+        }
+        fn image_size(&mut self, resource: &ResourceRef) -> Result<Option<(f32, f32)>> {
+            Fixed.image_size(resource)
+        }
+    }
+
     fn draw(on_draw: &str) -> Result<Vec<Command>> {
+        draw_measured(&mut Fixed, on_draw)
+    }
+
+    fn draw_measured(measure: &mut dyn Measure, on_draw: &str) -> Result<Vec<Command>> {
         let lua = Lua::new();
         lua.globals().set("color", glassdeck_luau::color::color_api(&lua)?).map_err(|e| anyhow::anyhow!("{e}"))?;
         lua.globals().set("path", crate::path::path_api(&lua)?).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -1146,7 +1172,7 @@ mod tests {
         let draw: Function = lua.load(format!("return function(ui) {on_draw} end")).eval().map_err(|e| anyhow::anyhow!("{e}"))?;
         ui.begin_draw();
         let call: CallBox = &|f, size| f.call::<()>(size).map_err(|e| anyhow::anyhow!("{e}"));
-        let result = draw.call::<()>(ui.clone()).map_err(|e| anyhow::anyhow!("{e}")).and_then(|()| ui.finish_draw(&mut Fixed, call));
+        let result = draw.call::<()>(ui.clone()).map_err(|e| anyhow::anyhow!("{e}")).and_then(|()| ui.finish_draw(measure, call));
         ui.end_draw();
         result
     }
@@ -1281,6 +1307,13 @@ mod tests {
     fn text_in_a_row_fits_its_measured_width_and_centres_down_it() {
         let commands = draw("ui:row({ size = vector.create(100, 20), align = 'stretch' }, function() ui:text('abc', { font_size = 10 }) end)").unwrap();
         assert!(matches!(&commands[0], Command::Text { x: 0.0, y: 5.0, fit: Some(Fit { width: 15.0, .. }), .. }));
+    }
+
+    #[test]
+    fn text_that_cant_be_measured_while_wrapping_is_an_error() {
+        let error = draw_measured(&mut SpacedOnly, "ui:column({ size = vector.create(20, 40) }, function() ui:text('aaaa bbbb', { font_size = 10, overflow = 'wrap' }) end)")
+            .expect_err("the words can't be measured");
+        assert!(format!("{error:#}").contains("can't measure"), "{error:#}");
     }
 
     #[test]
