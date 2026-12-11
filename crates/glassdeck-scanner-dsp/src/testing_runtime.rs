@@ -189,6 +189,8 @@ fn runtime_case(
     let (mut last_layers, mut last_event) = (rt.effective_layer_bitfield, rt.of_event_seq);
     let mut now = 1000u32;
     let mut link_seq = 0u32;
+    // Keyglass keeps a finished macro's ID, step and deadline, and the snapshots hash them.
+    let mut kept_macro = [0i32; 3];
     let (mut last_full, mut last_uart) = (now, now - 1000);
     let (mut hashes, mut typing) = (Vec::new(), 0);
     for scan in 0..9000 {
@@ -296,6 +298,9 @@ fn runtime_case(
         }
         mix_bytes(&mut h, &rt.key_bitmap);
         rt.baseline_adc.iter().for_each(|&v| h.mix(v as i32));
+        if let Some(p) = rt.macro_playback {
+            kept_macro = [p.id as i32, p.step as i32, p.next_ms as i32];
+        }
         for v in [
             rt.active_layer_bitfield as i32,
             rt.toggled_layer_bitfield as i32,
@@ -303,15 +308,15 @@ fn runtime_case(
             rt.active_actuation_mode as i32,
             rt.active_profile as i32,
             rt.platform_code as i32,
-            rt.macro_active as i32,
-            rt.macro_id as i32,
-            rt.macro_step_idx as i32,
-            rt.macro_next_ms as i32,
+            rt.macro_playback.is_some() as i32,
+            kept_macro[0],
+            kept_macro[1],
+            kept_macro[2],
             rt.macro_clock_ms as i32,
         ] {
             h.mix(v);
         }
-        mix_bytes(&mut h, &rt.macro_nkro_bitmap);
+        mix_bytes(&mut h, &rt.macro_playback.map_or([0; 32], |p| p.nkro_bitmap));
         let setup = match rt.classic_setup {
             ClassicSetup::Load => 0,
             ClassicSetup::Replaced => 2,

@@ -124,6 +124,17 @@ impl ClassicSetup {
     }
 }
 
+/// A macro that is playing, one step a scan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MacroPlayback {
+    pub layout: KeyframeLayout,
+    pub id: u16,
+    pub step: u32,
+    pub next_ms: u32,
+    /// The keys its steps hold down.
+    pub nkro_bitmap: [u8; 32],
+}
+
 /// The keyboard HID report a scan wants sent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HidReport {
@@ -188,15 +199,10 @@ pub struct Runtime {
     pub language_code: u32,
     pub platform_code: u32,
     pub active_profile: u32,
-    pub macro_active: bool,
-    pub macro_layout: Option<KeyframeLayout>,
+    pub macro_playback: Option<MacroPlayback>,
     pub macro_clock_updated: bool,
     pub macro_hid_ready: bool,
-    pub macro_id: u16,
-    pub macro_step_idx: u32,
-    pub macro_next_ms: u32,
     pub macro_clock_ms: u32,
-    pub macro_nkro_bitmap: [u8; 32],
     pub qc_mode: bool,
     pub stress_test_enabled: bool,
     /// The host's lock LEDs: 0x01 Num, 0x02 Caps, 0x04 Scroll.
@@ -264,15 +270,10 @@ impl Default for Runtime {
             language_code: 0,
             platform_code: 0,
             active_profile: 0,
-            macro_active: false,
-            macro_layout: None,
+            macro_playback: None,
             macro_clock_updated: false,
             macro_hid_ready: true,
-            macro_id: 0,
-            macro_step_idx: 0,
-            macro_next_ms: 0,
             macro_clock_ms: 0,
-            macro_nkro_bitmap: [0; 32],
             qc_mode: false,
             stress_test_enabled: false,
             host_state_status: 0,
@@ -438,8 +439,7 @@ impl Runtime {
         );
         self.keymap_blob[..blob.len()].copy_from_slice(blob);
         self.toggled_layer_bitfield = 0;
-        self.macro_active = false;
-        self.macro_nkro_bitmap = [0; 32];
+        self.macro_playback = None;
         self.reload_actuation();
         if self.keyframe.attached().is_some() {
             self.advance_setup(SetupEvent::KeymapReplacedWhileAttached);
@@ -854,8 +854,7 @@ impl Runtime {
 
     fn clear_actions(&mut self) {
         self.latched = [None; MAX_KEYS];
-        self.macro_active = false;
-        self.macro_nkro_bitmap = [0; 32];
+        self.macro_playback = None;
         self.effective_layer_bitfield = self.base_layers() | self.toggled_layer_bitfield;
     }
 
@@ -979,17 +978,17 @@ impl Runtime {
             self.latched[k] = Some(kc);
             match kc {
                 KeyCode::Macro(id) if id < lv.num_macros => {
-                    self.macro_nkro_bitmap = [0; 32];
-                    if lv.macro_len(&self.keymap_blob, id) > 0 {
-                        let first = lv.macro_step(&self.keymap_blob, id, 0);
-                        self.macro_active = true;
-                        self.macro_layout = Some(layout);
-                        self.macro_id = id;
-                        self.macro_step_idx = 0;
-                        self.macro_next_ms = self.macro_clock_ms.wrapping_add(first.delay_ms as u32);
-                    } else {
-                        self.macro_active = false;
-                    }
+                    let blob = &self.keymap_blob;
+                    self.macro_playback = (lv.macro_len(blob, id) > 0).then(|| {
+                        let first = lv.macro_step(blob, id, 0);
+                        MacroPlayback {
+                            layout,
+                            id,
+                            step: 0,
+                            next_ms: self.macro_clock_ms.wrapping_add(first.delay_ms as u32),
+                            nkro_bitmap: [0; 32],
+                        }
+                    });
                 }
                 KeyCode::Function(code) => {
                     if self.handle_function(&lv, code) {
@@ -1015,38 +1014,39 @@ impl Runtime {
     /// Plays at most one macro step a scan, and only when the keyboard endpoint can send this scan's
     /// report, so no press or release in between is lost.
     fn advance_macro(&mut self, lv: &LayoutView) {
-        if !self.macro_active {
+        let Some(mut playback) = self.macro_playback else {
             return;
-        }
+        };
         let layout = self.keyframe.attached().map(|k| k.layout);
-        if self.macro_layout != layout || self.macro_id >= lv.num_macros {
-            self.macro_active = false;
-            self.macro_nkro_bitmap = [0; 32];
+        if Some(playback.layout) != layout || playback.id >= lv.num_macros {
+            self.macro_playback = None;
             return;
         }
         if !self.macro_hid_ready {
             return;
         }
         let blob = &self.keymap_blob;
-        let len = lv.macro_len(blob, self.macro_id);
-        if self.macro_step_idx >= len {
-            self.macro_active = false;
-            self.macro_nkro_bitmap = [0; 32];
-        } else if self.macro_clock_ms.wrapping_sub(self.macro_next_ms) as i32 >= 0 {
-            let step = lv.macro_step(blob, self.macro_id, self.macro_step_idx);
+        let len = lv.macro_len(blob, playback.id);
+        if playback.step >= len {
+            self.macro_playback = None;
+            return;
+        }
+        if self.macro_clock_ms.wrapping_sub(playback.next_ms) as i32 >= 0 {
+            let step = lv.macro_step(blob, playback.id, playback.step);
             let usage = step.usage as usize;
             if usage > 0 {
                 if step.down {
-                    set_bit(&mut self.macro_nkro_bitmap, usage);
+                    set_bit(&mut playback.nkro_bitmap, usage);
                 } else {
-                    self.macro_nkro_bitmap[usage >> 3] &= !(1 << (usage & 7));
+                    playback.nkro_bitmap[usage >> 3] &= !(1 << (usage & 7));
                 }
             }
-            self.macro_step_idx += 1;
-            if self.macro_step_idx < len {
-                let next = lv.macro_step(blob, self.macro_id, self.macro_step_idx);
-                self.macro_next_ms = self.macro_clock_ms.wrapping_add(next.delay_ms as u32);
+            playback.step += 1;
+            if playback.step < len {
+                let next = lv.macro_step(blob, playback.id, playback.step);
+                playback.next_ms = self.macro_clock_ms.wrapping_add(next.delay_ms as u32);
             }
+            self.macro_playback = Some(playback);
         }
     }
 
@@ -1086,9 +1086,9 @@ impl Runtime {
                 _ => {}
             }
         }
-        if self.macro_active {
+        if let Some(playback) = &self.macro_playback {
             for u in 1..=0xFFusize {
-                if self.macro_nkro_bitmap[u >> 3] & (1 << (u & 7)) == 0 {
+                if playback.nkro_bitmap[u >> 3] & (1 << (u & 7)) == 0 {
                     continue;
                 }
                 set_bit(&mut out.nkro_bitmap, u);
