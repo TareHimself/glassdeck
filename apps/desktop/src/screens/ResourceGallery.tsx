@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { commands, type Half, type LibraryError, type ResourceFile, type ResourceList } from "../bindings";
 import { usePathDrop } from "../fileDrop";
+import { BROWSING, nextMode, type GalleryMode, type Target } from "../galleryMode";
 import { describeLibraryError } from "../library";
 import { changedLine, movesFor, rewrite, usageLine, usages, type ResourceMove } from "../resourceRefs";
 import styles from "./ResourceGallery.module.css";
@@ -24,14 +25,18 @@ const GHOST_OFFSET_PX = 14;
 
 type Thumb = { url: string; w: number; h: number };
 type Toast = { text: string; undo: () => Promise<void> };
-/** Where a dragged tile would go: a folder of either half, by path ("" for its top). */
-type Target = { half: Half; folder: string };
-type Drag = { half: Half; path: string; folder: boolean; x: number; y: number; moved: boolean; over: Target | null };
 
 const baseName = (path: string) => path.split("/").pop() ?? path;
 const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 const joined = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 const halfName = (half: Half) => HALVES.find((h) => h.half === half)?.name ?? half;
+
+/** The folder a tile is over, from the `data-drop-half` and `data-drop-folder` the gallery puts on its drop targets. */
+function targetOf(element: HTMLElement): Target {
+  const half = HALVES.find((h) => h.half === element.dataset.dropHalf)?.half;
+  if (!half) throw new Error(`A drop target's half is ${element.dataset.dropHalf}`);
+  return { half, folder: element.dataset.dropFolder ?? "" };
+}
 
 function kindOf(path: string): "sprite" | "image" | "font" | "data" {
   if (path.endsWith(SHEET_SUFFIX)) return "sprite";
@@ -136,21 +141,24 @@ export function ResourceGallery({
   const [folder, setFolder] = useState("");
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState<{ path: string; name: string } | null>(null);
-  const [naming, setNaming] = useState<string | null>(null);
-  const [drag, setDrag] = useState<Drag | null>(null);
-  const dragRef = useRef<Drag | null>(null);
+  const [mode, setMode] = useState<GalleryMode>(BROWSING);
+  /** The mode as last set, for handlers that run before the gallery draws it */
+  const modeRef = useRef<GalleryMode>(BROWSING);
   /** A drag ends in a click on the tile it started on, which mustn't open or pick it */
   const justDragged = useRef(false);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [gifs, setGifs] = useState<{ folder: string; half: Half; sources: string[] } | null>(null);
-  const [timing, setTiming] = useState<ResourceFile | null>(null);
-  const [cutting, setCutting] = useState<ResourceFile | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const filesRef = useRef(files);
   filesRef.current = files;
   const listRef = useRef(list);
   listRef.current = list;
+
+  const toMode = (next: GalleryMode) => {
+    modeRef.current = nextMode(modeRef.current, next);
+    setMode(next);
+  };
+  const renaming = mode.kind === "renaming" ? mode : null;
+  const naming = mode.kind === "naming" ? mode : null;
 
   useEffect(() => {
     void commands.listResources(id).then((result) => (result.status === "ok" ? setList(result.data) : setProblem(describeLibraryError(result.error))));
@@ -215,9 +223,10 @@ export function ResourceGallery({
   };
 
   const commitRename = async () => {
-    if (!renaming) return;
-    const { path, name } = renaming;
-    setRenaming(null);
+    const current = modeRef.current;
+    if (current.kind !== "renaming") return;
+    const { path, name } = current;
+    toMode(BROWSING);
     if (!name.trim() || name === shownName(path)) return;
     const before = listRef.current?.files ?? [];
     const renamed = await change(commands.renameResource(id, half, path, name), (r) => r.list);
@@ -236,10 +245,11 @@ export function ResourceGallery({
   };
 
   const commitFolder = async () => {
-    const name = naming;
-    setNaming(null);
-    if (name === null || !name.trim()) return;
-    await change(commands.makeResourceFolder(id, half, folder, name), same);
+    const current = modeRef.current;
+    if (current.kind !== "naming") return;
+    toMode(BROWSING);
+    if (!current.name.trim()) return;
+    await change(commands.makeResourceFolder(id, half, folder, current.name), same);
   };
 
   const remove = async (path: string) => {
@@ -252,7 +262,7 @@ export function ResourceGallery({
     const others = sources.filter((s) => !GIF.test(s));
     const gifSources = sources.filter((s) => GIF.test(s));
     if (others.length > 0) await change(commands.addResourceFiles(id, half, folder, others), same);
-    if (gifSources.length > 0) setGifs({ folder, half, sources: gifSources });
+    if (gifSources.length > 0) toMode({ kind: "adding_gifs", folder, half, sources: gifSources });
   };
 
   const gifDone = (added: { path: string; list: ResourceList } | null) => {
@@ -262,11 +272,12 @@ export function ResourceGallery({
       onChanged();
       setPicked(added.path);
     }
-    setGifs((g) => (g && g.sources.length > 1 ? { ...g, sources: g.sources.slice(1) } : null));
+    const current = modeRef.current;
+    if (current.kind === "adding_gifs") toMode(current.sources.length > 1 ? { ...current, sources: current.sources.slice(1) } : BROWSING);
   };
 
   const cuttingDone = (made: { path: string; list: ResourceList } | null) => {
-    setCutting(null);
+    toMode(BROWSING);
     if (!made) return;
     setProblem(null);
     setList(made.list);
@@ -275,39 +286,38 @@ export function ResourceGallery({
   };
 
   const timingDone = (next: ResourceList | null) => {
-    setTiming(null);
+    toMode(BROWSING);
     if (!next) return;
     setList(next);
     onChanged();
   };
 
-  const dropping = usePathDrop((paths) => void addFrom(paths), shown);
+  const dropping = usePathDrop((paths) => void addFrom(paths), shown && mode.kind === "browsing");
 
   const startDrag = (event: ReactPointerEvent, path: string, isFolder: boolean) => {
-    if (event.button !== 0 || renaming) return;
-    const started = { half, path, folder: isFolder, x: event.clientX, y: event.clientY, moved: false, over: null };
-    dragRef.current = started;
-    setDrag(started);
+    if (event.button !== 0 || modeRef.current.kind !== "browsing") return;
+    toMode({ kind: "dragging", drag: { half, path, folder: isFolder, x: event.clientX, y: event.clientY, moved: false, over: null } });
   };
 
+  const drag = mode.kind === "dragging" ? mode.drag : null;
   useEffect(() => {
     if (!drag) return;
     const startX = drag.x;
     const startY = drag.y;
     const onMove = (e: PointerEvent) => {
-      const d = dragRef.current;
-      if (!d) return;
+      const current = modeRef.current;
+      if (current.kind !== "dragging") return;
+      const d = current.drag;
       const hit = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>("[data-drop-half]");
-      const over = hit ? { half: hit.dataset.dropHalf as Half, folder: hit.dataset.dropFolder ?? "" } : null;
-      const next = { ...d, x: e.clientX, y: e.clientY, moved: d.moved || Math.hypot(e.clientX - startX, e.clientY - startY) > DRAG_START_PX, over };
-      dragRef.current = next;
-      setDrag(next);
+      const over = hit ? targetOf(hit) : null;
+      toMode({ kind: "dragging", drag: { ...d, x: e.clientX, y: e.clientY, moved: d.moved || Math.hypot(e.clientX - startX, e.clientY - startY) > DRAG_START_PX, over } });
     };
     const onUp = () => {
-      const d = dragRef.current;
-      dragRef.current = null;
-      setDrag(null);
-      if (!d?.moved) return;
+      const current = modeRef.current;
+      if (current.kind !== "dragging") return;
+      const d = current.drag;
+      toMode(BROWSING);
+      if (!d.moved) return;
       justDragged.current = true;
       window.setTimeout(() => (justDragged.current = false));
       if (!d.over) return;
@@ -337,7 +347,7 @@ export function ResourceGallery({
   const selectedSprite = selected?.sprite?.state === "ready" ? selected.sprite : null;
   const selectedThumb = selected ? thumbs.get(`${selected.half}:${selected.path}`) : undefined;
   const cuttable = selected && /\.png$/i.test(selected.path) && selectedThumb && selectedThumb.w > 0;
-  const cuttingThumb = cutting ? thumbs.get(`${cutting.half}:${cutting.path}`) : undefined;
+  const cuttingThumb = mode.kind === "cutting" ? thumbs.get(`${mode.file.half}:${mode.file.path}`) : undefined;
 
   return (
     <div className={styles.gallery} data-dragging={dragging ? "" : undefined}>
@@ -440,7 +450,7 @@ export function ResourceGallery({
               <FolderIcon />
             </span>
             {renaming?.path === f.path ? (
-              <RenameField value={renaming.name} label="Name" onChange={(name) => setRenaming({ path: f.path, name })} onDone={(keep) => (keep ? void commitRename() : setRenaming(null))} />
+              <RenameField value={renaming.name} label="Name" onChange={(name) => toMode({ kind: "renaming", path: f.path, name })} onDone={(keep) => (keep ? void commitRename() : toMode(BROWSING))} />
             ) : (
               <span className={styles.folderName}>
                 <span className={styles.name}>{baseName(f.path)}</span>
@@ -451,12 +461,12 @@ export function ResourceGallery({
           );
         })}
 
-        {naming !== null && (
+        {naming && (
           <div className={styles.tile} data-active="">
             <span className={styles.well}>
               <FolderIcon />
             </span>
-            <RenameField value={naming} label="Folder name" onChange={setNaming} onDone={(keep) => (keep ? void commitFolder() : setNaming(null))} />
+            <RenameField value={naming.name} label="Folder name" onChange={(name) => toMode({ kind: "naming", name })} onDone={(keep) => (keep ? void commitFolder() : toMode(BROWSING))} />
           </div>
         )}
 
@@ -478,7 +488,7 @@ export function ResourceGallery({
               <Preview id={id} file={f} thumb={thumbs.get(`${f.half}:${f.path}`)} size={64} />
             </span>
             {renaming?.path === f.path ? (
-              <RenameField value={renaming.name} label="Name" onChange={(name) => setRenaming({ path: f.path, name })} onDone={(keep) => (keep ? void commitRename() : setRenaming(null))} />
+              <RenameField value={renaming.name} label="Name" onChange={(name) => toMode({ kind: "renaming", path: f.path, name })} onDone={(keep) => (keep ? void commitRename() : toMode(BROWSING))} />
             ) : (
               <span className={styles.name}>{shownName(f.path)}</span>
             )}
@@ -486,8 +496,8 @@ export function ResourceGallery({
           );
         })}
 
-        {!empty && !searching && naming === null && (
-          <button type="button" className={styles.newFolder} onClick={() => setNaming("new folder")}>
+        {!empty && !searching && !naming && (
+          <button type="button" className={styles.newFolder} onClick={() => toMode({ kind: "naming", name: "new folder" })}>
             <span aria-hidden="true" className={styles.plus}>
               +
             </span>
@@ -558,19 +568,19 @@ export function ResourceGallery({
           </div>
           <div className={styles.drawerActions}>
             {cuttable && (
-              <button type="button" className={styles.primary} onClick={() => setCutting(selected)}>
+              <button type="button" className={styles.primary} onClick={() => toMode({ kind: "cutting", file: selected })}>
                 Use as sprite
               </button>
             )}
             {selectedSprite && (
-              <button type="button" className={styles.primary} onClick={() => setTiming(selected)}>
+              <button type="button" className={styles.primary} onClick={() => toMode({ kind: "timing", file: selected })}>
                 Edit timing
               </button>
             )}
             <button type="button" className={styles.action} onClick={() => void navigator.clipboard.writeText(snippet)}>
               Copy
             </button>
-            <button type="button" className={styles.action} onClick={() => setRenaming({ path: selected.path, name: shownName(selected.path) })}>
+            <button type="button" className={styles.action} onClick={() => toMode({ kind: "renaming", path: selected.path, name: shownName(selected.path) })}>
               Rename
             </button>
             <button type="button" className={styles.danger} onClick={() => void remove(selected.path)}>
@@ -587,9 +597,11 @@ export function ResourceGallery({
         </div>
       )}
 
-      {gifs && <AddGifDialog key={`${gifs.half}:${gifs.folder}:${gifs.sources[0]}`} id={id} half={gifs.half} folder={gifs.folder} source={gifs.sources[0] ?? ""} onDone={gifDone} />}
-      {cutting && cuttingThumb && <UseAsSpriteDialog id={id} file={cutting} picture={cuttingThumb} onDone={cuttingDone} />}
-      {timing?.sprite?.state === "ready" && <TimingDialog id={id} file={timing} sprite={timing.sprite} version={timing.bytes} onDone={timingDone} />}
+      {mode.kind === "adding_gifs" && (
+        <AddGifDialog key={`${mode.half}:${mode.folder}:${mode.sources[0]}`} id={id} half={mode.half} folder={mode.folder} source={mode.sources[0] ?? ""} onDone={gifDone} />
+      )}
+      {mode.kind === "cutting" && cuttingThumb && <UseAsSpriteDialog id={id} file={mode.file} picture={cuttingThumb} onDone={cuttingDone} />}
+      {mode.kind === "timing" && mode.file.sprite?.state === "ready" && <TimingDialog id={id} file={mode.file} sprite={mode.file.sprite} version={mode.file.bytes} onDone={timingDone} />}
     </div>
   );
 }
