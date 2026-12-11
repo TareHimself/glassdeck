@@ -159,8 +159,7 @@ impl KeyEffectSlot {
 
     /// Starts the renderer for `choice`, and hands it what the effect's host half has sent.
     fn start(&self, choice: &KeyEffectChoice, slot: &Slot) -> Result<KeyEffects> {
-        let stopped = |e: anyhow::Error| eprintln!("error: the key effects stopped: {e:#}");
-        let effects = KeyEffects::start(self.registrar.clone(), Arc::clone(&self.feed), choice, stopped)?;
+        let effects = KeyEffects::start(self.registrar.clone(), Arc::clone(&self.feed), choice, stopped_by_itself(Arc::clone(&self.feed)))?;
         if let Some(payload) = &slot.data
             && let Err(e) = effects.deliver(payload)
         {
@@ -205,6 +204,15 @@ impl KeyEffectSlot {
     }
 }
 
+/// What happens when the effect's renderer ends by itself: its last frame comes off the screen, as
+/// nothing will draw over it.
+fn stopped_by_itself(feed: Arc<EffectFeed>) -> impl FnOnce(anyhow::Error) + Send + 'static {
+    move |e| {
+        eprintln!("error: the key effects stopped: {e:#}");
+        feed.off();
+    }
+}
+
 fn read_saved(state: &Path) -> Result<EffectSelection> {
     match fs::read_to_string(state.join(SAVED_FILE)) {
         Ok(text) => EffectSelection::read_saved(text.trim()),
@@ -222,6 +230,15 @@ fn write_saved(state: &Path, selection: &EffectSelection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effect_feed::EffectFrame;
+    use crate::platform::Doorbell;
+
+    #[test]
+    fn an_effect_that_stops_by_itself_takes_its_last_frame_off_the_screen() {
+        let feed = Arc::new(EffectFeed::new(Arc::new(Doorbell::new().unwrap())));
+        stopped_by_itself(Arc::clone(&feed))(anyhow::anyhow!("a fence didn't signal within 1s"));
+        assert!(matches!(feed.take(), Some((EffectFrame::Off, None, _))));
+    }
 
     #[test]
     fn a_selection_is_none_the_ring_or_an_effect_package() {
