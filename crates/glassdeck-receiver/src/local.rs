@@ -9,6 +9,7 @@ use std::thread::{self, JoinHandle};
 use anyhow::{Context, Result, anyhow, bail};
 use glassdeck_layout::Variant;
 use glassdeck_package::{Content, Entry, Kind, Board};
+use glassdeck_proto::compositor::KeyChange;
 use glassdeck_proto::{Mode, StreamInfo};
 
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
@@ -29,9 +30,8 @@ impl BackgroundKeys {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = sink;
     }
 
-    /// A key went down or up; `at` is where it is in upright panel pixels.
-    pub fn key(&self, key: u16, down: bool, at: [u16; 4]) -> Result<()> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).send_key(key, down, at)
+    pub fn key(&self, change: KeyChange) -> Result<()> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).send_key(change)
     }
 }
 

@@ -44,7 +44,7 @@ impl Compositor {
         loop {
             match self.read(true)? {
                 Received::Message(FromCompositor::Registered(id)) => return Ok(id),
-                Received::Message(message @ (FromCompositor::Data(_) | FromCompositor::ScriptMessage { .. } | FromCompositor::Key { .. })) => {
+                Received::Message(message @ (FromCompositor::Data(_) | FromCompositor::ScriptMessage { .. } | FromCompositor::Key(_))) => {
                     self.pending.borrow_mut().push_back(message);
                 }
                 Received::Message(FromCompositor::Refused { reason }) => bail!("the receiver refused our buffer: {reason}"),

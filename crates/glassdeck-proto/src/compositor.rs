@@ -125,8 +125,37 @@ pub enum FromCompositor {
     Data(Vec<u8>),
     /// A message from the canvas's host half, for its script's `bridge.on_<message>`.
     ScriptMessage { message: u16, payload: Vec<u8> },
-    /// A key went down or up, for a key effect. `at` is the key in upright panel pixels: x, y, width, height.
-    Key { key: u16, down: bool, at: [u16; 4] },
+    Key(KeyChange),
+}
+
+/// A place on the panel, upright, in whole pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PanelRect {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+}
+
+impl PanelRect {
+    /// Each side rounded to a whole pixel, and held inside what a `u16` holds.
+    pub fn rounded(x: f32, y: f32, width: f32, height: f32) -> Self {
+        let pixels = |side: f32| side.round().clamp(0.0, f32::from(u16::MAX)) as u16;
+        Self { x: pixels(x), y: pixels(y), width: pixels(width), height: pixels(height) }
+    }
+
+    pub fn sides(&self) -> [u16; 4] {
+        [self.x, self.y, self.width, self.height]
+    }
+}
+
+/// A key went down or up, for a key effect or a canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyChange {
+    /// In the layout's key order
+    pub key: u16,
+    pub down: bool,
+    pub at: PanelRect,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -245,11 +274,11 @@ impl FromCompositor {
             Self::ScriptMessage { message, payload } => {
                 with_header(MessageKind::ScriptMessage, &[message.to_le_bytes().as_slice(), payload].concat())
             }
-            Self::Key { key, down, at } => {
+            Self::Key(KeyChange { key, down, at }) => {
                 let mut body = Vec::with_capacity(KEY_LEN);
                 body.extend_from_slice(&key.to_le_bytes());
                 body.push(u8::from(*down));
-                for side in at {
+                for side in at.sides() {
                     body.extend_from_slice(&side.to_le_bytes());
                 }
                 with_header(MessageKind::Key, &body)
@@ -282,7 +311,8 @@ impl FromCompositor {
             MessageKind::Key => {
                 fits(body.len() == KEY_LEN && body[2] <= 1)?;
                 let u16_at = |at: usize| u16::from_le_bytes([body[at], body[at + 1]]);
-                Ok(Self::Key { key: u16_at(0), down: body[2] == 1, at: [u16_at(3), u16_at(5), u16_at(7), u16_at(9)] })
+                let at = PanelRect { x: u16_at(3), y: u16_at(5), width: u16_at(7), height: u16_at(9) };
+                Ok(Self::Key(KeyChange { key: u16_at(0), down: body[2] == 1, at }))
             }
             MessageKind::Register | MessageKind::Present | MessageKind::ScriptCrashed | MessageKind::Clear => {
                 Err(CompositorProtoError::WrongDirection(kind))
@@ -318,6 +348,10 @@ mod tests {
         BufferLayout { width: 1920, height: 1080, fourcc: XR24, stride: 7680, offset: 0, modifier: 0 }
     }
 
+    fn key(key: u16, down: bool, [x, y, width, height]: [u16; 4]) -> FromCompositor {
+        FromCompositor::Key(KeyChange { key, down, at: PanelRect { x, y, width, height } })
+    }
+
     #[test]
     fn every_message_round_trips() {
         for message in [
@@ -335,8 +369,8 @@ mod tests {
             FromCompositor::Data(vec![0x81, 0xa1, b'a', 1]),
             FromCompositor::ScriptMessage { message: 2, payload: vec![9] },
             FromCompositor::ScriptMessage { message: 0, payload: Vec::new() },
-            FromCompositor::Key { key: 46, down: true, at: [612, 735, 104, 104] },
-            FromCompositor::Key { key: 0, down: false, at: [0, 0, 1, 1] },
+            key(46, true, [612, 735, 104, 104]),
+            key(0, false, [0, 0, 1, 1]),
         ] {
             assert_eq!(FromCompositor::decode(&message.encode()), Ok(message.clone()));
         }
@@ -364,7 +398,12 @@ mod tests {
         assert_eq!(FromCompositor::Released(258).encode(), [1, 5, 0, 0, 2, 1, 0, 0]);
         assert_eq!(ToCompositor::Clear.encode(), [1, 11, 0, 0]);
         assert_eq!(FromCompositor::ScriptMessage { message: 258, payload: vec![9] }.encode(), [1, 7, 0, 0, 2, 1, 9]);
-        assert_eq!(FromCompositor::Key { key: 258, down: true, at: [1, 2, 3, 4] }.encode(), [1, 10, 0, 0, 2, 1, 1, 1, 0, 2, 0, 3, 0, 4, 0]);
+        assert_eq!(key(258, true, [1, 2, 3, 4]).encode(), [1, 10, 0, 0, 2, 1, 1, 1, 0, 2, 0, 3, 0, 4, 0]);
+    }
+
+    #[test]
+    fn a_panel_rect_rounds_to_pixels_inside_a_u16() {
+        assert_eq!(PanelRect::rounded(1.4, 1.6, -3.0, 70_000.0), PanelRect { x: 1, y: 2, width: 0, height: u16::MAX });
     }
 
     #[test]
@@ -386,7 +425,7 @@ mod tests {
         assert_eq!(FromCompositor::decode(&[1, 4, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
         assert_eq!(ToCompositor::decode(&[1, 9, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
         assert_eq!(ToCompositor::decode(&[1, 11, 0, 0, 0]), Err(CompositorProtoError::BadLength { kind: MessageKind::Clear, len: 1 }));
-        let mut not_a_bool = FromCompositor::Key { key: 1, down: true, at: [0; 4] }.encode();
+        let mut not_a_bool = key(1, true, [0; 4]).encode();
         not_a_bool[6] = 2;
         assert!(FromCompositor::decode(&not_a_bool).is_err());
     }

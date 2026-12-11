@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use glassdeck_gpu::state::ScriptCrashed;
-use glassdeck_proto::compositor::{BufferId, FromCompositor, MAX_MESSAGE_LEN, ToCompositor};
+use glassdeck_proto::compositor::{BufferId, FromCompositor, KeyChange, MAX_MESSAGE_LEN, ToCompositor};
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendFlags, Shutdown, SocketFlags, SocketType};
 use rustix::process::{Pid, Signal, kill_process, kill_process_group};
@@ -118,10 +118,9 @@ pub struct KeySink {
 }
 
 impl KeySink {
-    /// A key went down or up; `at` is where it is in upright panel pixels.
-    pub fn send_key(&self, key: u16, down: bool, at: [u16; 4]) -> Result<()> {
+    pub fn send_key(&self, change: KeyChange) -> Result<()> {
         let Some(socket) = self.socket.upgrade() else { return Ok(()) };
-        match send(&socket, &FromCompositor::Key { key, down, at }) {
+        match send(&socket, &FromCompositor::Key(change)) {
             Ok(()) | Err(RendererGone) => Ok(()),
         }
     }
@@ -207,8 +206,8 @@ impl RendererProcess {
     }
 
     /// A key went down or up, for a key effect renderer.
-    pub fn send_key(&self, key: u16, down: bool, at: [u16; 4]) -> Result<()> {
-        send(&self.socket, &FromCompositor::Key { key, down, at }).map_err(|RendererGone| anyhow!("{} hung up", self.label))
+    pub fn send_key(&self, change: KeyChange) -> Result<()> {
+        send(&self.socket, &FromCompositor::Key(change)).map_err(|RendererGone| anyhow!("{} hung up", self.label))
     }
 
     /// Where keys go for as long as the renderer runs.

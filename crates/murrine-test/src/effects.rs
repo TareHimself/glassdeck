@@ -16,6 +16,7 @@ use glassdeck_gpu::widgets::screen::Screen;
 use glassdeck_layout::{Layout, Variant};
 use glassdeck_package::{EffectArea, PANEL};
 use glassdeck_platform::{LocalMachine, Machine};
+use glassdeck_proto::compositor::PanelRect;
 use murrine::CounterReader;
 use murrine::counters::{Counter, G52, Sample};
 
@@ -119,7 +120,7 @@ fn play(painter: &mut Painter, watch: &mut Watch, scenario: &Scenario, keys: &[g
         for &(key, down, up) in &scenario.presses {
             let at = keys[key];
             if n == down {
-                presses.down(key as u16, [at.x, at.y, at.width, at.height].map(|side| side.round() as u16), now);
+                presses.down(key as u16, PanelRect::rounded(at.x, at.y, at.width, at.height), now);
             }
             if n == up {
                 presses.up(key as u16, now);

@@ -122,7 +122,7 @@ mod linux {
 
     use anyhow::{Context, Result, bail, ensure};
     use glassdeck_package::{Board, Content, Kind};
-    use glassdeck_proto::compositor::FromCompositor;
+    use glassdeck_proto::compositor::{FromCompositor, KeyChange};
 
     use super::{Cli, Driver, PanelRotation};
     use crate::compositor::{Compositor, Received};
@@ -256,7 +256,7 @@ mod linux {
                     canvas.state.deliver_message(message, &payload)?;
                     continue;
                 }
-                Received::Message(FromCompositor::Key { key, down, .. }) => {
+                Received::Message(FromCompositor::Key(KeyChange { key, down, .. })) => {
                     canvas.state.deliver_key(key, down)?;
                     continue;
                 }
@@ -339,14 +339,14 @@ mod linux {
                     free.push(ids.iter().position(|&known| known == id).context("released a buffer we never registered")?);
                     continue;
                 }
-                Received::Message(FromCompositor::Key { key, down: true, at }) => {
+                Received::Message(FromCompositor::Key(KeyChange { key, down: true, at })) => {
                     let now = Instant::now();
                     key_at.get_or_insert(now);
                     painter.deliver_key(key, true)?;
                     presses.down(key, at, now);
                     continue;
                 }
-                Received::Message(FromCompositor::Key { key, down: false, .. }) => {
+                Received::Message(FromCompositor::Key(KeyChange { key, down: false, .. })) => {
                     painter.deliver_key(key, false)?;
                     presses.up(key, Instant::now());
                     continue;

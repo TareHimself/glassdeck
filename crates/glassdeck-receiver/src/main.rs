@@ -60,13 +60,13 @@ use glassdeck_proto::{Action, Message, Mode, PACED_PLAYOUT_DELAY_US, PutFile, Sc
 use blocked::BlockedPackages;
 use director::{Director, SharedDirector, lock};
 use effect_feed::{EffectFeed, EffectFrame, EffectTimes};
-use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Rect, Variant};
+use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Variant};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::usage::KeysByUsage;
 use glassdeck_scanner_proto::key_states::ScannerKeyState;
 use key_effect::KeyEffectSlot;
 use local::BackgroundKeys;
-use key_presses::{KeyChange, ReportStats};
+use key_presses::ReportStats;
 use indicator::{Busy, Indicator, UploadProgress};
 use mailbox::{Mailbox, Mailboxes, ShownFrame, Taken, Timing};
 use overlay::{Labels, Overlay};
@@ -267,28 +267,24 @@ impl KeyFollower {
                 self.changes.put(change);
             }
         }
-        let changed = key_presses::changes(&self.down, &report.down);
+        let changed = key_presses::changes(&self.down, &report.down, &self.layout.keys);
         self.count(&report, changed.len());
         self.down = report.down;
-        let presses: Vec<(u16, bool, [u16; 4])> = changed
-            .into_iter()
-            .filter_map(|KeyChange { key, down }| Some((u16::try_from(key).ok()?, down, panel_pixels(self.layout.keys.get(key)?))))
-            .collect();
         let (feed, failed) = (&self.effect_feed, &mut self.effects_failed);
         self.effects.with_running(|effects| {
-            for &(key, down, at) in &presses {
-                if down {
+            for &change in &changed {
+                if change.down {
                     feed.pressed(unix_micros());
                 }
-                if let Err(e) = effects.key(key, down, at)
+                if let Err(e) = effects.key(change)
                     && !std::mem::replace(failed, true)
                 {
                     eprintln!("error: telling the key effects about a key: {e:#}");
                 }
             }
         });
-        for &(key, down, at) in &presses {
-            if let Err(e) = self.background_keys.key(key, down, at)
+        for &change in &changed {
+            if let Err(e) = self.background_keys.key(change)
                 && !std::mem::replace(&mut self.background_failed, true)
             {
                 eprintln!("error: telling the background about a key: {e:#}");
@@ -311,11 +307,6 @@ impl KeyFollower {
         }
         self.counted_since = Instant::now();
     }
-}
-
-/// x, y, width and height, rounded to whole panel pixels.
-fn panel_pixels(rect: &Rect) -> [u16; 4] {
-    [rect.x, rect.y, rect.width, rect.height].map(|side| side.round().clamp(0.0, f32::from(u16::MAX)) as u16)
 }
 
 pub(crate) use glassdeck_widget::load_font;

@@ -67,7 +67,7 @@ impl KeyEffects {
         match *self {}
     }
 
-    pub fn key(&self, _key: u16, _down: bool, _at: [u16; 4]) -> anyhow::Result<()> {
+    pub fn key(&self, _change: glassdeck_proto::compositor::KeyChange) -> anyhow::Result<()> {
         match *self {}
     }
 

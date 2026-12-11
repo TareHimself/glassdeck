@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use glassdeck_proto::compositor::KeyChange;
 
 use super::compositor::Registrar;
 use super::renderer::{RendererProcess, Shows, rotation_arg};
@@ -48,8 +49,7 @@ impl KeyEffects {
         self.0.has_ended()
     }
 
-    /// `key` went down or up; `at` is where it is in upright panel pixels.
-    pub fn key(&self, key: u16, down: bool, at: [u16; 4]) -> Result<()> {
-        self.0.send_key(key, down, at)
+    pub fn key(&self, change: KeyChange) -> Result<()> {
+        self.0.send_key(change)
     }
 }
