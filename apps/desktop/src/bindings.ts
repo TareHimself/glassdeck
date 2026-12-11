@@ -115,7 +115,6 @@ export const commands = {
 	/**  Moves a file or folder to `to`, in its half or the other one. */
 	moveResource: (id: string, fromHalf: Half, from: string, toHalf: Half, to: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("move_resource", { id, fromHalf, from, toHalf, to }, options)),
 	deleteResource: (id: string, half: Half, path: string, options?: InvokeOptions) => typedError<DeletedResource, LibraryError>(__TAURI_INVOKE("delete_resource", { id, half, path }, options)),
-	/**  Undoes a delete. */
 	restoreResource: (id: string, token: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("restore_resource", { id, token }, options)),
 	/**  What the add-GIF dialog shows of the GIF at `source`, added to `folder`. */
 	gifFacts: (id: string, half: Half, folder: string, source: string, options?: InvokeOptions) => typedError<GifFacts, LibraryError>(__TAURI_INVOKE("gif_facts", { id, half, folder, source }, options)),

@@ -15,7 +15,7 @@ use glassdeck_slang::types::ScriptTypes;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::library::{LibraryError, UnreadablePackage, list_packages, manifest_text, first_version, SourceEdit, SourceFile, io, read_sources, typed_folder, write_sources};
+use crate::library::{LibraryError, PackageFolder, UnreadablePackage, list_packages, manifest_text, first_version, SourceEdit, SourceFile, io, read_sources, typed_folder, write_sources};
 use crate::videos::{self, Conversion, VideoCut, VideoRecord};
 
 /// What marks a folder as a video background: where its video came from and how it was cut.
@@ -193,9 +193,9 @@ pub fn background_summary(folder: &Path) -> Result<BackgroundSummary, LibraryErr
 }
 
 /// The folder of a background of one kind, by qualified id.
-pub fn typed_background(root: &Path, id: &str, kind: BackgroundKind) -> Result<PathBuf, LibraryError> {
+pub fn typed_background(root: &Path, id: &QualifiedId, kind: BackgroundKind) -> Result<PathBuf, LibraryError> {
     let folder = typed_folder(root, id, PackageType::Background)?;
-    if kind_of(&folder) == Some(kind) { Ok(folder) } else { Err(LibraryError::NotFound { id: id.to_owned() }) }
+    if kind_of(&folder) == Some(kind) { Ok(folder) } else { Err(LibraryError::NotFound { id: id.to_string() }) }
 }
 
 /// The files the canvas editor shows, in tab order.
@@ -208,24 +208,24 @@ pub struct CanvasSource {
     pub files: Vec<SourceFile>,
 }
 
-fn canvas_folder(root: &Path, id: &str) -> Result<PathBuf, LibraryError> {
+fn canvas_folder(root: &Path, id: &QualifiedId) -> Result<PathBuf, LibraryError> {
     typed_background(root, id, BackgroundKind::Canvas)
 }
 
-pub fn read_canvas(root: &Path, id: &str) -> Result<CanvasSource, LibraryError> {
+pub fn read_canvas(root: &Path, id: &QualifiedId) -> Result<CanvasSource, LibraryError> {
     let folder = canvas_folder(root, id)?;
-    let background = summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_owned() })?;
+    let background = summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })?;
     Ok(CanvasSource { background, files: read_sources(&folder, &CANVAS_FILES)? })
 }
 
-pub fn save_canvas(root: &Path, id: &str, edit: SourceEdit) -> Result<BackgroundSummary, LibraryError> {
+pub fn save_canvas(root: &Path, id: &QualifiedId, edit: SourceEdit) -> Result<BackgroundSummary, LibraryError> {
     let folder = canvas_folder(root, id)?;
     write_sources(&folder, edit, &CANVAS_FILES)?;
-    summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_owned() })
+    summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })
 }
 
 /// Makes `at` seconds the moment the canvas's still is drawn from, in its `manifest.json`.
-pub fn set_preview_time(root: &Path, id: &str, at: f32) -> Result<BackgroundSummary, LibraryError> {
+pub fn set_preview_time(root: &Path, id: &QualifiedId, at: f32) -> Result<BackgroundSummary, LibraryError> {
     if !at.is_finite() || at < 0.0 {
         return Err(LibraryError::InvalidTime { reason: format!("{at} isn't a time from 0 seconds on") });
     }
@@ -235,7 +235,7 @@ pub fn set_preview_time(root: &Path, id: &str, at: f32) -> Result<BackgroundSumm
     deck.insert("preview_at".into(), serde_json::json!(at));
     crate::library::write_manifest(&folder, &deck)?;
     drop(editing);
-    summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_owned() })
+    summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })
 }
 
 /// The files a new canvas starts with, for previewing it before it exists.
@@ -255,7 +255,7 @@ pub struct CanvasCheck {
 }
 
 /// The types are `None` when the shader or options don't work.
-pub fn check_canvas(root: &Path, id: &str, native: &Path) -> Result<(CanvasCheck, Option<ScriptTypes>), LibraryError> {
+pub fn check_canvas(root: &Path, id: &QualifiedId, native: &Path) -> Result<(CanvasCheck, Option<ScriptTypes>), LibraryError> {
     let folder = canvas_folder(root, id)?;
     let unavailable = |e: anyhow::Error| LibraryError::CheckerUnavailable { reason: format!("{e:#}") };
     let slang = glassdeck_slang::Slang::load(native).map_err(unavailable)?;
@@ -290,22 +290,22 @@ pub fn save_converted_details(folder: &Path) -> Result<(), LibraryError> {
 
 /// Packs a canvas, a converted video, or a picture, to `out`. `native`: where Slang and the Luau checker
 /// are, which check a canvas.
-pub fn export_background(root: &Path, id: &str, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
-    let folder = typed_folder(root, id, PackageType::Background)?;
+pub fn export_background(background: &PackageFolder, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
+    let folder = &background.path;
     let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
-    match kind_of(&folder) {
+    match kind_of(folder) {
         Some(BackgroundKind::Canvas) => {
             let unavailable = |e: anyhow::Error| LibraryError::CheckerUnavailable { reason: format!("{e:#}") };
             let compilers = Compilers::load(native).map_err(unavailable)?;
             let luau = glassdeck_luau_check::LuauChecker::load(native).map_err(unavailable)?;
-            pack_canvas(&compilers, &luau, &folder, out).map_err(failed)
+            pack_canvas(&compilers, &luau, folder, out).map_err(failed)
         }
         Some(BackgroundKind::Video) => {
-            videos::save_details(&folder)?;
-            pack_folder(&folder, out).map_err(failed)
+            videos::save_details(folder)?;
+            pack_folder(folder, out).map_err(failed)
         }
-        Some(BackgroundKind::Image) => pack_folder(&folder, out).map_err(failed),
-        None => Err(LibraryError::NotFound { id: id.to_owned() }),
+        Some(BackgroundKind::Image) => pack_folder(folder, out).map_err(failed),
+        None => Err(LibraryError::NotFound { id: background.id.to_string() }),
     }
 }
 
@@ -328,11 +328,11 @@ mod tests {
     fn a_canvas_remembers_the_moment_its_still_is_drawn_from() {
         let root = scratch("preview-time");
         create_background(&root, new("Aurora", "local.user.aurora", NewContent::Canvas)).unwrap();
-        set_preview_time(&root, "background.local.user.aurora", 2.5).unwrap();
+        set_preview_time(&root, &QualifiedId::parse("background.local.user.aurora").unwrap(), 2.5).unwrap();
         let (deck, _) = DeckManifest::read(&root.join("background.local.user.aurora")).unwrap();
         assert_eq!(deck.preview_at, Some(2.5));
-        assert!(matches!(set_preview_time(&root, "background.local.user.aurora", -1.0), Err(LibraryError::InvalidTime { .. })));
-        assert!(matches!(set_preview_time(&root, "background.local.user.aurora", f32::NAN), Err(LibraryError::InvalidTime { .. })));
+        assert!(matches!(set_preview_time(&root, &QualifiedId::parse("background.local.user.aurora").unwrap(), -1.0), Err(LibraryError::InvalidTime { .. })));
+        assert!(matches!(set_preview_time(&root, &QualifiedId::parse("background.local.user.aurora").unwrap(), f32::NAN), Err(LibraryError::InvalidTime { .. })));
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -401,14 +401,14 @@ mod tests {
     fn the_canvas_editor_reads_every_file_and_saves_title_and_version() {
         let root = scratch("editor");
         create_background(&root, new("Aurora", "local.user.aurora", NewContent::Canvas)).unwrap();
-        let source = read_canvas(&root, "background.local.user.aurora").unwrap();
+        let source = read_canvas(&root, &QualifiedId::parse("background.local.user.aurora").unwrap()).unwrap();
         let names: Vec<&str> = source.files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, CANVAS_FILES);
         let edit = SourceEdit { title: "Dawn".into(), version: "1.1.0".into(), files: vec![SourceFile { name: HOST_SCRIPT.into(), text: "-- later\n".into() }] };
-        let saved = save_canvas(&root, "background.local.user.aurora", edit).unwrap();
+        let saved = save_canvas(&root, &QualifiedId::parse("background.local.user.aurora").unwrap(), edit).unwrap();
         assert_eq!((saved.title.as_str(), saved.version.as_str()), ("Dawn", "1.1.0"));
         let stray = SourceEdit { title: "Dawn".into(), version: "1.1.0".into(), files: vec![SourceFile { name: "manifest.json".into(), text: String::new() }] };
-        assert!(save_canvas(&root, "background.local.user.aurora", stray).is_err());
+        assert!(save_canvas(&root, &QualifiedId::parse("background.local.user.aurora").unwrap(), stray).is_err());
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -416,9 +416,9 @@ mod tests {
     fn card_actions_work_on_backgrounds_too() {
         let root = scratch("actions");
         create_background(&root, new("Aurora", "local.user.aurora", NewContent::Canvas)).unwrap();
-        let copy = duplicate_package(&root, "background.local.user.aurora").unwrap();
+        let copy = duplicate_package(&root, &QualifiedId::parse("background.local.user.aurora").unwrap()).unwrap();
         assert_eq!(copy.as_str(), "background.local.user.aurora-copy");
-        rename_package(&root, copy.as_str(), "Dawn").unwrap();
+        rename_package(&root, &copy, "Dawn").unwrap();
         let titles: Vec<String> = list_backgrounds(&root).unwrap().backgrounds.into_iter().map(|b| b.title).collect();
         assert_eq!(titles, ["Aurora", "Dawn"]);
         assert!(matches!(parse_new(&root, new(" ", "local.user.x", NewContent::Canvas)), Err(LibraryError::InvalidTitle { .. })));

@@ -309,17 +309,17 @@ async fn apply_theme(
         let mut pictures = None;
         let mut paths = std::collections::BTreeMap::new();
         for id in used {
-            let (qualified, folder) = library::package_folder(root, &id)?;
-            backgrounds::save_converted_details(&folder)?;
-            let deck = outbox.folder().join(Deck::file_name(&qualified));
-            let board = outbox.folder().join(Board::file_name(&qualified));
-            let inputs = Inputs { content_hash: copies.hash(&id, &folder).map_err(failed)?, builder: builder.clone() };
+            let package = library::package_folder(root, &library::parse_id(&id)?)?;
+            backgrounds::save_converted_details(&package.path)?;
+            let deck = outbox.folder().join(Deck::file_name(&package.id));
+            let board = outbox.folder().join(Board::file_name(&package.id));
+            let inputs = Inputs { content_hash: copies.hash(&id, &package.path).map_err(failed)?, builder: builder.clone() };
             if !outbox.is_current(&id, &inputs, &deck, &board).map_err(failed)? {
                 let pictures = match &mut pictures {
                     Some(loaded) => loaded,
                     None => pictures.insert(AstcPictures::load(&native).map_err(|e| LibraryError::Io { reason: format!("loading the picture encoder: {e:#}") })?),
                 };
-                let packed = export(root, &id, &deck, &native)?;
+                let packed = export(&package, &deck, &native)?;
                 build_board(&packed, &board, || Compilers::load(&native), pictures).map_err(failed)?;
                 outbox.record(&id, inputs, &deck, &board).map_err(failed)?;
             }
@@ -336,12 +336,11 @@ async fn apply_theme(
 }
 
 /// Packs the widget, key effect or background into a `.deck` at `out`.
-fn export(root: &Path, id: &str, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
-    let (qualified, _) = library::package_folder(root, id)?;
-    match qualified.package_type() {
-        PackageType::Widget => library::export_widget(root, id, out),
-        PackageType::Effect => effects::export_effect(root, id, out),
-        PackageType::Background => backgrounds::export_background(root, id, out, native),
+fn export(package: &library::PackageFolder, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
+    match package.id.package_type() {
+        PackageType::Widget => library::export_widget(&package.path, out),
+        PackageType::Effect => effects::export_effect(&package.path, out),
+        PackageType::Background => backgrounds::export_background(package, out, native),
     }
 }
 
@@ -381,6 +380,7 @@ async fn create_effect(effect: effects::NewEffect) -> Result<effects::EffectSumm
 #[tauri::command]
 #[specta::specta]
 async fn read_effect(id: String) -> Result<effects::EffectSource, LibraryError> {
+    let id = library::parse_id(&id)?;
     in_library(move |root| {
         effects::effect_folder(root, &id)?;
         resources::forget_deleted(&library::deleted_folder(root, &id))?;
@@ -392,6 +392,7 @@ async fn read_effect(id: String) -> Result<effects::EffectSource, LibraryError> 
 #[tauri::command]
 #[specta::specta]
 async fn save_effect(id: String, edit: effects::EffectEdit) -> Result<effects::EffectSummary, LibraryError> {
+    let id = library::parse_id(&id)?;
     in_library(move |root| effects::save_effect(root, &id, edit)).await
 }
 
@@ -400,11 +401,9 @@ async fn save_effect(id: String, edit: effects::EffectEdit) -> Result<effects::E
 #[tauri::command]
 #[specta::specta]
 async fn check_effect(known: State<'_, lsp::PackageTypes>, id: String) -> Result<effects::EffectCheck, LibraryError> {
-    let (id, check, types) = in_library(move |root| {
-        let (check, types) = effects::check_effect(root, &id, &native_libraries()?)?;
-        Ok((library::package_folder(root, &id)?.0, check, types))
-    })
-    .await?;
+    let id = library::parse_id(&id)?;
+    let checked = id.clone();
+    let (check, types) = in_library(move |root| effects::check_effect(root, &checked, &native_libraries()?)).await?;
     if let Some(types) = types {
         known.set(id, types);
     }
@@ -453,6 +452,7 @@ async fn create_background(
 #[tauri::command]
 #[specta::specta]
 async fn set_preview_time(stills: State<'_, stills::Stills>, id: String, at: f32) -> Result<BackgroundSummary, LibraryError> {
+    let id = library::parse_id(&id)?;
     let saved = in_library(move |root| backgrounds::set_preview_time(root, &id, at)).await?;
     stills.request(saved.id.clone());
     Ok(saved)
@@ -477,7 +477,7 @@ async fn built_in_still() -> Result<Option<stills::Still>, LibraryError> {
 #[specta::specta]
 async fn preview_layout(preview: State<'_, LayoutPreview>, widgets: Vec<PlacedSource>, run: preview::PreviewRun) -> Result<(), LibraryError> {
     let layout = in_library(move |root| {
-        Ok(widgets.into_iter().map(|w| (library::widget_folder(root, &w.package).ok(), w)).collect::<Vec<_>>())
+        Ok(widgets.into_iter().map(|w| (library::parse_id(&w.package).and_then(|id| library::widget_folder(root, &id)).ok(), w)).collect::<Vec<_>>())
     })
     .await?;
     preview.send(layout_preview::Command::Show(run, layout));
@@ -517,6 +517,7 @@ async fn video_frame(path: String, seconds: f64) -> Result<String, LibraryError>
 #[tauri::command]
 #[specta::specta]
 async fn read_video(app: AppHandle, conversions: State<'_, Conversions>, id: String) -> Result<VideoBackground, LibraryError> {
+    let id = library::parse_id(&id)?;
     let conversions = conversions.inner().clone();
     let video = in_library(move |root| videos::read_video(root, &id, &conversions)).await?;
     if let Some(converted) = &video.video {
@@ -531,12 +532,14 @@ async fn read_video(app: AppHandle, conversions: State<'_, Conversions>, id: Str
 #[tauri::command]
 #[specta::specta]
 async fn set_video_preview(id: String, seconds: f64) -> Result<String, LibraryError> {
+    let id = library::parse_id(&id)?;
     in_library(move |root| videos::set_preview(root, &id, seconds)).await
 }
 
 #[tauri::command]
 #[specta::specta]
 async fn read_image(id: String) -> Result<images::ImageBackground, LibraryError> {
+    let id = library::parse_id(&id)?;
     in_library(move |root| images::read_image(root, &id)).await
 }
 
@@ -544,6 +547,7 @@ async fn read_image(id: String) -> Result<images::ImageBackground, LibraryError>
 #[tauri::command]
 #[specta::specta]
 async fn replace_image(stills: State<'_, stills::Stills>, id: String, source: String) -> Result<images::ImageBackground, LibraryError> {
+    let id = library::parse_id(&id)?;
     let replaced = in_library(move |root| images::replace(root, &id, Path::new(&source))).await?;
     stills.request(replaced.background.id.clone());
     Ok(replaced)
@@ -553,8 +557,9 @@ async fn replace_image(stills: State<'_, stills::Stills>, id: String, source: St
 #[tauri::command]
 #[specta::specta]
 async fn replace_video(app: AppHandle, conversions: State<'_, Conversions>, id: String, source: String, cut: VideoCut) -> Result<(), LibraryError> {
+    let qualified = library::parse_id(&id)?;
     let before = conversions.claim(&app, &id)?;
-    let claimed = id.clone();
+    let claimed = qualified;
     match in_library(move |root| videos::replace(root, &claimed, Path::new(&source), cut)).await {
         Ok(conversion) => {
             conversions.start(app, conversion);
@@ -577,12 +582,14 @@ fn video_conversions(conversions: State<'_, Conversions>) -> std::collections::H
 #[tauri::command]
 #[specta::specta]
 async fn read_canvas(id: String) -> Result<CanvasSource, LibraryError> {
+    let id = library::parse_id(&id)?;
     in_library(move |root| backgrounds::read_canvas(root, &id)).await
 }
 
 #[tauri::command]
 #[specta::specta]
 async fn save_canvas(stills: State<'_, stills::Stills>, id: String, edit: SourceEdit) -> Result<BackgroundSummary, LibraryError> {
+    let id = library::parse_id(&id)?;
     let saved = in_library(move |root| backgrounds::save_canvas(root, &id, edit)).await?;
     stills.saved(saved.id.clone());
     Ok(saved)
@@ -592,11 +599,9 @@ async fn save_canvas(stills: State<'_, stills::Stills>, id: String, edit: Source
 #[tauri::command]
 #[specta::specta]
 async fn check_canvas(known: State<'_, lsp::PackageTypes>, id: String) -> Result<CanvasCheck, LibraryError> {
-    let (id, check, types) = in_library(move |root| {
-        let (check, types) = backgrounds::check_canvas(root, &id, &native_libraries()?)?;
-        Ok((library::package_folder(root, &id)?.0, check, types))
-    })
-    .await?;
+    let id = library::parse_id(&id)?;
+    let checked = id.clone();
+    let (check, types) = in_library(move |root| backgrounds::check_canvas(root, &checked, &native_libraries()?)).await?;
     if let Some(types) = types {
         known.set(id, types);
     }
@@ -681,7 +686,8 @@ fn panel_layout() -> PanelLayout {
 #[tauri::command]
 #[specta::specta]
 async fn lsp_start(sessions: State<'_, lsp::Sessions>, types: State<'_, lsp::PackageTypes>, server: lsp::LspServer, id: String) -> Result<lsp::LspStarted, lsp::LspError> {
-    let (id, folder) = in_library(move |root| library::package_folder(root, &id)).await.map_err(|error| lsp::LspError::Library { error })?;
+    let package = in_library(move |root| library::package_folder(root, &library::parse_id(&id)?)).await.map_err(|error| lsp::LspError::Library { error })?;
+    let (id, folder) = (package.id, package.path);
     let native = native_libraries().map_err(|error| lsp::LspError::Library { error })?;
     let types = types.current(&id, &folder).map_err(|e| lsp::LspError::Io { reason: format!("{e:#}") })?;
     let launch = lsp::launch(server, &types, &folder, &native, &lsp::temporary_root())?;
@@ -715,26 +721,30 @@ async fn create_widget(stills: State<'_, stills::Stills>, widget: NewWidget) -> 
 #[tauri::command]
 #[specta::specta]
 async fn duplicate_package(id: String) -> Result<String, LibraryError> {
+    let id = library::parse_id(&id)?;
     in_library(move |root| library::duplicate_package(root, &id).map(|copy| copy.to_string())).await
 }
 
 #[tauri::command]
 #[specta::specta]
 async fn rename_package(id: String, title: String) -> Result<(), LibraryError> {
+    let id = library::parse_id(&id)?;
     in_library(move |root| library::rename_package(root, &id, &title)).await
 }
 
 #[tauri::command]
 #[specta::specta]
 async fn delete_package(id: String) -> Result<(), LibraryError> {
+    let id = library::parse_id(&id)?;
     in_library(move |root| library::delete_package(root, &id)).await
 }
 
 #[tauri::command]
 #[specta::specta]
 async fn reveal_package(id: String) -> Result<(), LibraryError> {
+    let id = library::parse_id(&id)?;
     in_library(move |root| {
-        let (_, folder) = library::package_folder(root, &id)?;
+        let folder = library::package_folder(root, &id)?.path;
         std::process::Command::new("explorer")
             .arg(format!("/select,{}", folder.display()))
             .spawn()
@@ -747,6 +757,7 @@ async fn reveal_package(id: String) -> Result<(), LibraryError> {
 #[tauri::command]
 #[specta::specta]
 async fn read_widget(id: String) -> Result<WidgetSource, LibraryError> {
+    let id = library::parse_id(&id)?;
     in_library(move |root| {
         library::widget_folder(root, &id)?;
         resources::forget_deleted(&library::deleted_folder(root, &id))?;
@@ -757,6 +768,7 @@ async fn read_widget(id: String) -> Result<WidgetSource, LibraryError> {
 
 /// Runs a gallery change on the widget's or key effect's folder.
 async fn in_resources<T: Send + 'static>(id: String, call: impl FnOnce(&Path) -> Result<T, LibraryError> + Send + 'static) -> Result<T, LibraryError> {
+    let id = library::parse_id(&id)?;
     in_library(move |root| call(&library::resources_folder(root, &id)?)).await
 }
 
@@ -771,6 +783,7 @@ async fn list_resources(id: String) -> Result<resources::ResourceList, LibraryEr
 #[tauri::command]
 #[specta::specta]
 async fn read_resource(id: String, half: resources::Half, path: String) -> Result<Vec<u8>, LibraryError> {
+    let path = resources::resource_path(&path)?;
     in_resources(id, move |folder| resources::read(folder, half, &path)).await
 }
 
@@ -778,28 +791,26 @@ async fn read_resource(id: String, half: resources::Half, path: String) -> Resul
 #[tauri::command]
 #[specta::specta]
 async fn add_resource_files(id: String, half: resources::Half, folder: String, sources: Vec<String>) -> Result<resources::ResourceList, LibraryError> {
-    in_resources(id, move |widget| resources::add_files(widget, half, &folder, &sources)).await
-}
-
-fn folder_in_half(widget: &Path, half: resources::Half, folder: &str) -> Result<PathBuf, LibraryError> {
-    let root = resources::half_folder(widget, half);
-    Ok(if folder.is_empty() { root } else { root.join(resources::checked_path(folder)?) })
+    let folder = resources::folder_path(&folder)?;
+    in_resources(id, move |widget| resources::add_files(widget, half, folder.as_ref(), &sources)).await
 }
 
 /// What the add-GIF dialog shows of the GIF at `source`, added to `folder`.
 #[tauri::command]
 #[specta::specta]
 async fn gif_facts(id: String, half: resources::Half, folder: String, source: String) -> Result<sprites::GifFacts, LibraryError> {
-    in_resources(id, move |widget| sprites::gif_facts(&folder_in_half(widget, half, &folder)?, Path::new(&source))).await
+    let folder = resources::folder_path(&folder)?;
+    in_resources(id, move |widget| sprites::gif_facts(&resources::in_half(widget, half, folder.as_ref()), Path::new(&source))).await
 }
 
 /// Adds a GIF to `folder` as a sprite or as its first frame.
 #[tauri::command]
 #[specta::specta]
 async fn add_gif(id: String, half: resources::Half, folder: String, source: String, how: sprites::GifAs) -> Result<resources::Renamed, LibraryError> {
+    let folder = resources::folder_path(&folder)?;
     in_resources(id, move |widget| {
-        let prefix = if folder.is_empty() { String::new() } else { format!("{folder}/") };
-        let path = sprites::add_gif(&folder_in_half(widget, half, &folder)?, &prefix, Path::new(&source), how)?;
+        let prefix = folder.as_ref().map_or(String::new(), |folder| format!("{}/", folder.as_str()));
+        let path = sprites::add_gif(&resources::in_half(widget, half, folder.as_ref()), &prefix, Path::new(&source), how)?;
         Ok(resources::Renamed { path, list: resources::list(widget)? })
     })
     .await
@@ -809,8 +820,9 @@ async fn add_gif(id: String, half: resources::Half, folder: String, source: Stri
 #[tauri::command]
 #[specta::specta]
 async fn set_sprite_timing(id: String, half: resources::Half, path: String, delays: Vec<u32>) -> Result<resources::ResourceList, LibraryError> {
+    let path = resources::resource_path(&path)?;
     in_resources(id, move |widget| {
-        sprites::set_timing(&resources::half_folder(widget, half), &resources::checked_path(&path)?, &delays)?;
+        sprites::set_timing(&resources::half_folder(widget, half), path.as_str(), &delays)?;
         resources::list(widget)
     })
     .await
@@ -820,8 +832,9 @@ async fn set_sprite_timing(id: String, half: resources::Half, path: String, dela
 #[tauri::command]
 #[specta::specta]
 async fn use_as_sprite(id: String, half: resources::Half, path: String, cutting: sprites::Cutting) -> Result<resources::Renamed, LibraryError> {
+    let path = resources::resource_path(&path)?;
     in_resources(id, move |widget| {
-        let path = sprites::use_as_sprite(&resources::half_folder(widget, half), &resources::checked_path(&path)?, cutting)?;
+        let path = sprites::use_as_sprite(&resources::half_folder(widget, half), path.as_str(), cutting)?;
         Ok(resources::Renamed { path, list: resources::list(widget)? })
     })
     .await
@@ -839,20 +852,22 @@ async fn pick_resource_files(app: AppHandle) -> Result<Vec<String>, LibraryError
 #[tauri::command]
 #[specta::specta]
 async fn make_resource_folder(id: String, half: resources::Half, parent: String, name: String) -> Result<resources::ResourceList, LibraryError> {
-    in_resources(id, move |folder| resources::make_folder(folder, half, &joined(&parent, &resources::plain_name(&name)?))).await
+    let path = resources::resource_path(&joined(&parent, &resources::plain_name(&name)?))?;
+    in_resources(id, move |folder| resources::make_folder(folder, half, &path)).await
 }
 
 /// Gives a file or folder a new name, made plain, in the same folder.
 #[tauri::command]
 #[specta::specta]
 async fn rename_resource(id: String, half: resources::Half, path: String, name: String) -> Result<resources::Renamed, LibraryError> {
+    let from = resources::resource_path(&path)?;
+    let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+    let plain = resources::plain_name(&name)?;
+    let plain = if sprites::is_sheet(&path) && !sprites::is_sheet(&plain) { format!("{plain}.sprite.json") } else { plain };
+    let to = resources::resource_path(&joined(parent, &plain))?;
     in_resources(id, move |folder| {
-        let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
-        let plain = resources::plain_name(&name)?;
-        let plain = if sprites::is_sheet(&path) && !sprites::is_sheet(&plain) { format!("{plain}.sprite.json") } else { plain };
-        let to = joined(parent, &plain);
-        let list = resources::move_to(folder, half, &path, half, &to)?;
-        Ok(resources::Renamed { path: to, list })
+        let list = resources::move_to(folder, half, &from, half, &to)?;
+        Ok(resources::Renamed { path: to.as_str().to_owned(), list })
     })
     .await
 }
@@ -861,19 +876,21 @@ async fn rename_resource(id: String, half: resources::Half, path: String, name: 
 #[tauri::command]
 #[specta::specta]
 async fn move_resource(id: String, from_half: resources::Half, from: String, to_half: resources::Half, to: String) -> Result<resources::ResourceList, LibraryError> {
+    let (from, to) = (resources::resource_path(&from)?, resources::resource_path(&to)?);
     in_resources(id, move |folder| resources::move_to(folder, from_half, &from, to_half, &to)).await
 }
 
 #[tauri::command]
 #[specta::specta]
 async fn delete_resource(id: String, half: resources::Half, path: String) -> Result<resources::DeletedResource, LibraryError> {
+    let (id, path) = (library::parse_id(&id)?, resources::resource_path(&path)?);
     in_library(move |root| resources::delete(&library::resources_folder(root, &id)?, &library::deleted_folder(root, &id), half, &path)).await
 }
 
-/// Undoes a delete.
 #[tauri::command]
 #[specta::specta]
 async fn restore_resource(id: String, token: String) -> Result<resources::ResourceList, LibraryError> {
+    let id = library::parse_id(&id)?;
     in_library(move |root| resources::restore(&library::resources_folder(root, &id)?, &library::deleted_folder(root, &id), &token)).await
 }
 
@@ -884,6 +901,7 @@ fn joined(parent: &str, name: &str) -> String {
 #[tauri::command]
 #[specta::specta]
 async fn save_widget(stills: State<'_, stills::Stills>, id: String, edit: SourceEdit) -> Result<WidgetSummary, LibraryError> {
+    let id = library::parse_id(&id)?;
     let saved = in_library(move |root| library::save_widget(root, &id, edit)).await?;
     stills.saved(saved.id.clone());
     Ok(saved)
@@ -928,7 +946,8 @@ async fn refresh_half_types(
     options: String,
     host: String,
 ) -> Result<Vec<MessageProblem>, LibraryError> {
-    let (id, folder) = in_library(move |root| library::package_folder(root, &id)).await?;
+    let package = in_library(move |root| library::package_folder(root, &library::parse_id(&id)?)).await?;
+    let (id, folder) = (package.id, package.path);
     let [bridge, options, host] = [&bridge, &options, &host].map(|s| Some(s.as_str()).filter(|s| !glassdeck_package::is_blank_script(s)));
     let halves = HalfTypes::of(bridge, options, host);
     let problems = halves.bridge_problems().iter().map(|p| MessageProblem { line: p.line, column: p.column, message: p.message.clone() }).collect();
@@ -947,12 +966,13 @@ fn format_luau(text: String) -> Result<String, format::FormatError> {
 #[tauri::command]
 #[specta::specta]
 async fn check_widget(known: State<'_, lsp::PackageTypes>, id: String) -> Result<WidgetCheck, LibraryError> {
-    let (id, checked) = in_library(move |root| {
-        let folder = library::widget_folder(root, &id)?;
+    let id = library::parse_id(&id)?;
+    let widget = id.clone();
+    let checked = in_library(move |root| {
+        let folder = library::widget_folder(root, &widget)?;
         let unavailable = |reason: String| LibraryError::CheckerUnavailable { reason };
         let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?).map_err(|e| unavailable(format!("{e:#}")))?;
-        let checked = glassdeck_slang::pack::widget_problems(&luau, &folder).map_err(|e| unavailable(format!("{e:#}")))?;
-        Ok((library::package_folder(root, &id)?.0, checked))
+        glassdeck_slang::pack::widget_problems(&luau, &folder).map_err(|e| unavailable(format!("{e:#}")))
     })
     .await?;
     known.set(id, checked.types);
@@ -979,6 +999,7 @@ async fn preview_widget(
     values: serde_json::Map<String, serde_json::Value>,
     run: preview::PreviewRun,
 ) -> Result<(), LibraryError> {
+    let id = library::parse_id(&id)?;
     let folder = in_library(move |root| library::widget_folder(root, &id)).await?;
     preview.send(preview::Command::Show { run, folder, files, size, values });
     Ok(())
@@ -1009,6 +1030,7 @@ async fn effect_source(effect: PreviewedEffect) -> Result<EffectSource, LibraryE
         PreviewedEffect::Saved { id } => (id, None),
         PreviewedEffect::Edited { id, edit } => (id, Some(edit)),
     };
+    let id = library::parse_id(&id)?;
     let folder = in_library(move |root| effects::effect_folder(root, &id)).await?;
     Ok(EffectSource::Folder { folder, edit })
 }
@@ -1052,13 +1074,14 @@ async fn effect_still(preview: State<'_, EffectPreview>, effect: PreviewedEffect
 #[specta::specta]
 async fn export_package(app: AppHandle, conversions: State<'_, Conversions>, id: String) -> Result<Option<String>, LibraryError> {
     conversions.check_done(&id)?;
-    let checked = id.clone();
-    let (qualified, _) = in_library(move |root| library::package_folder(root, &checked)).await?;
-    let Some(out) = pick(app, move |dialog| dialog.add_filter("Glassdeck package", &[Deck::EXTENSION]).set_file_name(Deck::file_name(&qualified)).blocking_save_file()).await? else {
+    let id = library::parse_id(&id)?;
+    let package = in_library(move |root| library::package_folder(root, &id)).await?;
+    let name = Deck::file_name(&package.id);
+    let Some(out) = pick(app, move |dialog| dialog.add_filter("Glassdeck package", &[Deck::EXTENSION]).set_file_name(name).blocking_save_file()).await? else {
         return Ok(None);
     };
-    in_library(move |root| {
-        export(root, &id, &out, &native_libraries()?)?;
+    in_library(move |_| {
+        export(&package, &out, &native_libraries()?)?;
         Ok(Some(out.display().to_string()))
     })
     .await

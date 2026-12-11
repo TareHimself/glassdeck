@@ -10,6 +10,7 @@ use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
 use image::{ImageEncoder, RgbImage};
 use image::imageops::FilterType;
+use glassdeck_package::QualifiedId;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -116,14 +117,14 @@ fn read_record(folder: &Path) -> Result<ImageRecord, LibraryError> {
     serde_json::from_str(&text).map_err(|e| LibraryError::Unreadable { folder: folder.display().to_string(), reason: format!("{IMAGE_RECORD}: {e}") })
 }
 
-pub fn read_image(root: &Path, id: &str) -> Result<ImageBackground, LibraryError> {
+pub fn read_image(root: &Path, id: &QualifiedId) -> Result<ImageBackground, LibraryError> {
     let folder = typed_background(root, id, BackgroundKind::Image)?;
     let path = folder.join(IMAGE_FILE).display().to_string();
     Ok(ImageBackground { background: background_summary(&folder)?, record: read_record(&folder)?, path, width: PANEL.0, height: PANEL.1 })
 }
 
 /// Puts a new picture in place of the background's.
-pub fn replace(root: &Path, id: &str, source: &Path) -> Result<ImageBackground, LibraryError> {
+pub fn replace(root: &Path, id: &QualifiedId, source: &Path) -> Result<ImageBackground, LibraryError> {
     let folder = typed_background(root, id, BackgroundKind::Image)?;
     write(&folder, &prepare(source)?)?;
     read_image(root, id)

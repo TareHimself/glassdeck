@@ -34,8 +34,8 @@ pub struct LibraryCopies(Arc<Mutex<BTreeMap<String, Hashed>>>);
 impl LibraryCopies {
     pub fn find(&self, root: &Path, ids: Vec<String>) -> Result<BTreeMap<String, LibraryCopy>, LibraryError> {
         let copy = |id: String| {
-            let copy = match library::package_folder(root, &id) {
-                Ok((_, folder)) => self.hash(&id, &folder).map_or_else(
+            let copy = match library::package_folder(root, &library::parse_id(&id)?) {
+                Ok(folder) => self.hash(&id, &folder.path).map_or_else(
                     |e| {
                         eprintln!("error: working out the content hash of {id}: {e:#}");
                         LibraryCopy::Unusable

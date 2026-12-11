@@ -298,40 +298,50 @@ pub fn create_widget(root: &Path, new: NewWidget) -> Result<WidgetSummary, Libra
     summarize(&folder)?.ok_or_else(|| LibraryError::Unreadable { folder: folder.display().to_string(), reason: "the new widget didn't read back".into() })
 }
 
-/// The folder of an existing package of any type, by qualified id.
-pub fn package_folder(root: &Path, id: &str) -> Result<(QualifiedId, PathBuf), LibraryError> {
-    let id = QualifiedId::parse(id).map_err(|e| LibraryError::InvalidId { reason: format!("{e:#}") })?;
-    let folder = root.join(id.as_str());
-    if !folder.join(MANIFEST).is_file() {
+/// A package's id as the frontend sends it, parsed where a command takes it.
+pub fn parse_id(id: &str) -> Result<QualifiedId, LibraryError> {
+    QualifiedId::parse(id).map_err(|e| LibraryError::InvalidId { reason: format!("{e:#}") })
+}
+
+/// An existing package's folder, with the id it's named for.
+pub struct PackageFolder {
+    pub id: QualifiedId,
+    pub path: PathBuf,
+}
+
+/// The folder of an existing package of any type.
+pub fn package_folder(root: &Path, id: &QualifiedId) -> Result<PackageFolder, LibraryError> {
+    let path = root.join(id.as_str());
+    if !path.join(MANIFEST).is_file() {
         return Err(LibraryError::NotFound { id: id.to_string() });
     }
-    Ok((id, folder))
+    Ok(PackageFolder { id: id.clone(), path })
 }
 
 /// Where a widget's deleted resources wait for an undo: beside the library, so they're on its drive but
 /// never in the widget. `id` is an existing package's.
-pub fn deleted_folder(root: &Path, id: &str) -> PathBuf {
-    root.with_file_name("deleted").join(id)
+pub fn deleted_folder(root: &Path, id: &QualifiedId) -> PathBuf {
+    root.with_file_name("deleted").join(id.as_str())
 }
 
-/// The folder of an existing package of one type, by qualified id.
-pub fn typed_folder(root: &Path, id: &str, package_type: PackageType) -> Result<PathBuf, LibraryError> {
-    match package_folder(root, id)? {
-        (id, folder) if id.package_type() == package_type => Ok(folder),
-        (id, _) => Err(LibraryError::NotFound { id: id.to_string() }),
+/// The folder of an existing package of one type.
+pub fn typed_folder(root: &Path, id: &QualifiedId, package_type: PackageType) -> Result<PathBuf, LibraryError> {
+    if id.package_type() != package_type {
+        return Err(LibraryError::NotFound { id: id.to_string() });
     }
+    Ok(package_folder(root, id)?.path)
 }
 
-pub fn widget_folder(root: &Path, id: &str) -> Result<PathBuf, LibraryError> {
+pub fn widget_folder(root: &Path, id: &QualifiedId) -> Result<PathBuf, LibraryError> {
     typed_folder(root, id, PackageType::Widget)
 }
 
 /// The folder of a widget or key effect: the packages whose resources the gallery edits.
-pub fn resources_folder(root: &Path, id: &str) -> Result<PathBuf, LibraryError> {
-    match package_folder(root, id)? {
-        (id, folder) if matches!(id.package_type(), PackageType::Widget | PackageType::Effect) => Ok(folder),
-        (id, _) => Err(LibraryError::NotFound { id: id.to_string() }),
+pub fn resources_folder(root: &Path, id: &QualifiedId) -> Result<PathBuf, LibraryError> {
+    if !matches!(id.package_type(), PackageType::Widget | PackageType::Effect) {
+        return Err(LibraryError::NotFound { id: id.to_string() });
     }
+    Ok(package_folder(root, id)?.path)
 }
 
 static EDITING: Mutex<()> = Mutex::new(());
@@ -381,13 +391,13 @@ fn free_copy_id(root: &Path, id: &QualifiedId) -> QualifiedId {
 }
 
 /// Copies a package of any type under the next free `-copy` id, titled "<title> copy".
-pub fn duplicate_package(root: &Path, id: &str) -> Result<QualifiedId, LibraryError> {
-    let (original, from) = package_folder(root, id)?;
-    let copy = free_copy_id(root, &original);
+pub fn duplicate_package(root: &Path, id: &QualifiedId) -> Result<QualifiedId, LibraryError> {
+    let from = package_folder(root, id)?.path;
+    let copy = free_copy_id(root, id);
     let staging = root.join(format!(".new-{copy}"));
     copy_folder(&from, &staging)?;
     let mut deck = read_manifest(&staging)?;
-    let title = deck.get("title").and_then(|t| t.as_str()).unwrap_or(id).to_owned();
+    let title = deck.get("title").and_then(|t| t.as_str()).unwrap_or(id.as_str()).to_owned();
     deck.insert("id".into(), json!(copy.id().as_str()));
     deck.insert("title".into(), json!(format!("{title} copy")));
     write_manifest(&staging, &deck)?;
@@ -396,12 +406,12 @@ pub fn duplicate_package(root: &Path, id: &str) -> Result<QualifiedId, LibraryEr
     Ok(copy)
 }
 
-pub fn rename_package(root: &Path, id: &str, title: &str) -> Result<(), LibraryError> {
+pub fn rename_package(root: &Path, id: &QualifiedId, title: &str) -> Result<(), LibraryError> {
     let title = title.trim();
     if title.is_empty() {
         return Err(LibraryError::InvalidTitle { reason: "Give it a title".into() });
     }
-    let (_, folder) = package_folder(root, id)?;
+    let folder = package_folder(root, id)?.path;
     let _editing = editing();
     let mut deck = read_manifest(&folder)?;
     deck.insert("title".into(), json!(title));
@@ -409,14 +419,13 @@ pub fn rename_package(root: &Path, id: &str, title: &str) -> Result<(), LibraryE
 }
 
 /// Moves the package's folder to the Recycle Bin, so a mistaken delete can be undone there.
-pub fn delete_package(root: &Path, id: &str) -> Result<(), LibraryError> {
-    let (_, folder) = package_folder(root, id)?;
+pub fn delete_package(root: &Path, id: &QualifiedId) -> Result<(), LibraryError> {
+    let folder = package_folder(root, id)?.path;
     trash::delete(&folder).map_err(|e| LibraryError::Io { reason: format!("moving {} to the Recycle Bin: {e}", folder.display()) })
 }
 
-pub fn export_widget(root: &Path, id: &str, out: &Path) -> Result<Deck, LibraryError> {
-    let folder = widget_folder(root, id)?;
-    glassdeck_package::pack_folder(&folder, out).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
+pub fn export_widget(folder: &Path, out: &Path) -> Result<Deck, LibraryError> {
+    glassdeck_package::pack_folder(folder, out).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
 }
 
 /// Unpacks a widget `.deck` as a source folder.
@@ -496,21 +505,25 @@ pub(crate) fn write_sources(folder: &Path, edit: SourceEdit, names: &[&str]) -> 
     write_manifest(folder, &deck)
 }
 
-pub fn read_widget(root: &Path, id: &str) -> Result<WidgetSource, LibraryError> {
+pub fn read_widget(root: &Path, id: &QualifiedId) -> Result<WidgetSource, LibraryError> {
     let folder = widget_folder(root, id)?;
-    let widget = summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_owned() })?;
+    let widget = summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })?;
     Ok(WidgetSource { widget, files: read_sources(&folder, &SCRIPTS)? })
 }
 
-pub fn save_widget(root: &Path, id: &str, edit: SourceEdit) -> Result<WidgetSummary, LibraryError> {
+pub fn save_widget(root: &Path, id: &QualifiedId, edit: SourceEdit) -> Result<WidgetSummary, LibraryError> {
     let folder = widget_folder(root, id)?;
     write_sources(&folder, edit, &SCRIPTS)?;
-    summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_owned() })
+    summarize(&folder)?.ok_or(LibraryError::NotFound { id: id.to_string() })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn id(text: &str) -> QualifiedId {
+        QualifiedId::parse(text).unwrap()
+    }
 
     fn new(sizing: Sizing) -> NewWidget {
         NewWidget { title: "Weather \"now\"".into(), id: "local.user.weather".into(), sizing }
@@ -577,11 +590,11 @@ mod tests {
         let root = std::env::temp_dir().join(format!("glassdeck-library-actions-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         create_widget(&root, new(Sizing::Any { size: SIZE })).unwrap();
-        assert_eq!(duplicate_package(&root, "widget.local.user.weather").unwrap().as_str(), "widget.local.user.weather-copy");
-        assert_eq!(duplicate_package(&root, "widget.local.user.weather").unwrap().as_str(), "widget.local.user.weather-copy-2");
-        rename_package(&root, "widget.local.user.weather-copy", "Sky").unwrap();
+        assert_eq!(duplicate_package(&root, &id("widget.local.user.weather")).unwrap().as_str(), "widget.local.user.weather-copy");
+        assert_eq!(duplicate_package(&root, &id("widget.local.user.weather")).unwrap().as_str(), "widget.local.user.weather-copy-2");
+        rename_package(&root, &id("widget.local.user.weather-copy"), "Sky").unwrap();
         assert!(list_widgets(&root).unwrap().widgets.iter().any(|w| w.title == "Sky" && w.id == "widget.local.user.weather-copy"));
-        assert!(matches!(rename_package(&root, "widget.local.user.weather-copy", " "), Err(LibraryError::InvalidTitle { .. })));
+        assert!(matches!(rename_package(&root, &id("widget.local.user.weather-copy"), " "), Err(LibraryError::InvalidTitle { .. })));
         let deck = root.join("out.deck");
         let folder = root.join("widget.local.user.weather");
         let mut source = read_manifest(&folder).unwrap();
@@ -589,7 +602,7 @@ mod tests {
         source.insert("preview_at".into(), json!(1.5));
         write_manifest(&folder, &source).unwrap();
         fs::write(folder.join("LICENSE"), "MIT License").unwrap();
-        export_widget(&root, "widget.local.user.weather", &deck).unwrap();
+        export_widget(&root.join("widget.local.user.weather"), &deck).unwrap();
         assert!(matches!(import_widget(&root, &deck), Err(LibraryError::AlreadyExists { .. })));
         let elsewhere = root.join("elsewhere");
         let imported = import_widget(&elsewhere, &deck).unwrap();
@@ -599,7 +612,7 @@ mod tests {
             assert_eq!(fs::read(copy.join(name)).unwrap(), fs::read(folder.join(name)).unwrap(), "{name}");
         }
         assert_eq!(fs::read_dir(&copy).unwrap().count(), 3);
-        assert!(matches!(widget_folder(&root, "widget.local.user.nope"), Err(LibraryError::NotFound { .. })));
+        assert!(matches!(widget_folder(&root, &id("widget.local.user.nope")), Err(LibraryError::NotFound { .. })));
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -608,17 +621,17 @@ mod tests {
         let root = std::env::temp_dir().join(format!("glassdeck-library-editor-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         create_widget(&root, new(Sizing::Fixed { size: SIZE })).unwrap();
-        let source = read_widget(&root, "widget.local.user.weather").unwrap();
+        let source = read_widget(&root, &id("widget.local.user.weather")).unwrap();
         let names: Vec<&str> = source.files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, SCRIPTS);
         assert!(!source.widget.runs_on_host, "an empty host.luau is no host half");
         let host = SourceFile { name: HOST_SCRIPT.into(), text: "script.every(1, function() end)\n".into() };
-        let saved = save_widget(&root, "widget.local.user.weather", SourceEdit { title: "Sky".into(), version: "1.1.0".into(), files: vec![host] }).unwrap();
+        let saved = save_widget(&root, &id("widget.local.user.weather"), SourceEdit { title: "Sky".into(), version: "1.1.0".into(), files: vec![host] }).unwrap();
         assert_eq!((saved.title.as_str(), saved.version.as_str(), saved.runs_on_host), ("Sky", "1.1.0", true));
         let bad_version = SourceEdit { title: "Sky".into(), version: "1.1".into(), files: vec![] };
-        assert!(matches!(save_widget(&root, "widget.local.user.weather", bad_version), Err(LibraryError::InvalidVersion { .. })));
+        assert!(matches!(save_widget(&root, &id("widget.local.user.weather"), bad_version), Err(LibraryError::InvalidVersion { .. })));
         let stray = SourceEdit { title: "Sky".into(), version: "1.1.0".into(), files: vec![SourceFile { name: "../x.luau".into(), text: String::new() }] };
-        assert!(save_widget(&root, "widget.local.user.weather", stray).is_err());
+        assert!(save_widget(&root, &id("widget.local.user.weather"), stray).is_err());
         fs::remove_dir_all(&root).unwrap();
     }
 }

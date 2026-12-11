@@ -229,10 +229,10 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Request>) {
 }
 
 fn try_package(app: &AppHandle, id: &str, saved: bool, native: Option<&Path>, slang: &mut Option<Slang>) {
-    let result = library::root().map_err(|e| anyhow::anyhow!("{e:?}")).and_then(|root| {
-        let checks = || trial::passes_checks(&root, id, native.context("the native libraries' folder isn't known")?);
-        let tried = trial::try_package(&root, id, saved, || loaded(slang, native), checks)?;
-        Ok((tried, trial::older_api(&library::package_folder(&root, id).map_err(|e| anyhow::anyhow!("{e:?}"))?.1)))
+    let result = library::root().and_then(|root| Ok((root, library::parse_id(id)?))).map_err(|e| anyhow::anyhow!("{e:?}")).and_then(|(root, qualified)| {
+        let checks = || trial::passes_checks(&root, &qualified, native.context("the native libraries' folder isn't known")?);
+        let tried = trial::try_package(&root, &qualified, saved, || loaded(slang, native), checks)?;
+        Ok((tried, trial::older_api(&library::package_folder(&root, &qualified).map_err(|e| anyhow::anyhow!("{e:?}"))?.path)))
     });
     match result {
         Ok((tried, older_api)) if tried || saved => {
@@ -251,10 +251,11 @@ fn render(id: &str, native: Option<&Path>, slang: &mut Option<Slang>) -> Result<
         let jpeg = crate::canvas_preview::render_still(loaded(slang, native)?, &backgrounds::canvas_template(), 0.0)?;
         return store(&root, id, None, OPAQUE_STILL, &jpeg);
     }
-    let (qualified, folder) = library::package_folder(&root, id).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let qualified = library::parse_id(id).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let folder = library::package_folder(&root, &qualified).map_err(|e| anyhow::anyhow!("{e:?}"))?.path;
     match qualified.package_type() {
         PackageType::Widget => {
-            let size = match library::read_widget(&root, id).map_err(|e| anyhow::anyhow!("{e:?}"))?.widget.sizing {
+            let size = match library::read_widget(&root, &qualified).map_err(|e| anyhow::anyhow!("{e:?}"))?.widget.sizing {
                 Sizing::Fixed { size } | Sizing::Range { size, .. } | Sizing::Any { size } => size,
             };
             store(&root, id, Some(&folder), WIDGET_STILL, &widget_still(&folder, size)?)
@@ -262,7 +263,7 @@ fn render(id: &str, native: Option<&Path>, slang: &mut Option<Slang>) -> Result<
         PackageType::Effect => bail!("{id} is a key effect, which plays in its preview instead of having a still"),
         PackageType::Background => match backgrounds::kind_of(&folder) {
             Some(BackgroundKind::Canvas) => {
-                let files = backgrounds::read_canvas(&root, id).map_err(|e| anyhow::anyhow!("{e:?}"))?.files;
+                let files = backgrounds::read_canvas(&root, &qualified).map_err(|e| anyhow::anyhow!("{e:?}"))?.files;
                 let at = glassdeck_package::DeckManifest::read(&folder)?.0.preview_at.unwrap_or(0.0);
                 store(&root, id, Some(&folder), OPAQUE_STILL, &crate::canvas_preview::render_still(loaded(slang, native)?, &files, at)?)
             }

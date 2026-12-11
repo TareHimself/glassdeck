@@ -83,9 +83,14 @@ pub fn half_folder(folder: &Path, half: Half) -> PathBuf {
     folder.join(ASSETS_FOLDER).join(half.kind().folder())
 }
 
-/// A path in a half that the gallery may touch: a checked resource name, so it stays inside the half.
-pub fn checked_path(path: &str) -> Result<String, LibraryError> {
-    ResourceName::parse(path).map(|name| name.as_str().to_owned()).map_err(|e| invalid(format!("{e:#}")))
+/// A path in a half that the gallery may touch: a resource name, so it stays inside the half.
+pub fn resource_path(path: &str) -> Result<ResourceName, LibraryError> {
+    ResourceName::parse(path).map_err(|e| invalid(format!("{e:#}")))
+}
+
+/// A folder in a half, or `None` for its top, which the frontend sends as "".
+pub fn folder_path(folder: &str) -> Result<Option<ResourceName>, LibraryError> {
+    if folder.is_empty() { Ok(None) } else { resource_path(folder).map(Some) }
 }
 
 /// A name typed or dropped in, as a resource name: lowercase, with anything else a name can't hold as `-`.
@@ -150,11 +155,11 @@ fn walk(dir: &Path, prefix: &str, half: Half, files: &mut Vec<ResourceFile>, fol
     Ok(())
 }
 
-pub fn read(folder: &Path, half: Half, path: &str) -> Result<Vec<u8>, LibraryError> {
-    let file = half_folder(folder, half).join(checked_path(path)?);
+pub fn read(folder: &Path, half: Half, path: &ResourceName) -> Result<Vec<u8>, LibraryError> {
+    let file = half_folder(folder, half).join(path.as_str());
     let len = fs::metadata(&file).map_err(io(format!("reading {}", file.display())))?.len();
     if len > MAX_READ_BYTES {
-        return Err(invalid(format!("{path} is too big to show")));
+        return Err(invalid(format!("{} is too big to show", path.as_str())));
     }
     fs::read(&file).map_err(io(format!("reading {}", file.display())))
 }
@@ -168,10 +173,10 @@ fn free_name(dir: &Path, name: &str) -> String {
     (1..).map(|n| if n == 1 { name.to_owned() } else { format!("{stem}-{n}{ext}") }).find(|n| !dir.join(n).exists()).expect("some name is free")
 }
 
-/// Copies files from disk into `into` (a folder in the half, or "" for its top); each keeps its name,
+/// Copies files from disk into `into` (a folder in the half, or `None` for its top); each keeps its name,
 /// made plain, with a number added if it's taken.
-pub fn add_files(folder: &Path, half: Half, into: &str, sources: &[String]) -> Result<ResourceList, LibraryError> {
-    let dir = if into.is_empty() { half_folder(folder, half) } else { half_folder(folder, half).join(checked_path(into)?) };
+pub fn add_files(folder: &Path, half: Half, into: Option<&ResourceName>, sources: &[String]) -> Result<ResourceList, LibraryError> {
+    let dir = in_half(folder, half, into);
     fs::create_dir_all(&dir).map_err(io(format!("creating {}", dir.display())))?;
     for source in sources {
         let source = Path::new(source);
@@ -185,19 +190,29 @@ pub fn add_files(folder: &Path, half: Half, into: &str, sources: &[String]) -> R
     list(folder)
 }
 
-pub fn make_folder(folder: &Path, half: Half, path: &str) -> Result<ResourceList, LibraryError> {
-    let dir = half_folder(folder, half).join(checked_path(path)?);
+/// A folder in a half, or its top for `None`.
+pub fn in_half(folder: &Path, half: Half, path: Option<&ResourceName>) -> PathBuf {
+    let top = half_folder(folder, half);
+    match path {
+        Some(path) => top.join(path.as_str()),
+        None => top,
+    }
+}
+
+pub fn make_folder(folder: &Path, half: Half, path: &ResourceName) -> Result<ResourceList, LibraryError> {
+    let dir = half_folder(folder, half).join(path.as_str());
     if dir.exists() {
-        return Err(invalid(format!("{path} is already there")));
+        return Err(invalid(format!("{} is already there", path.as_str())));
     }
     fs::create_dir_all(&dir).map_err(io(format!("creating {}", dir.display())))?;
     list(folder)
 }
 
 /// Moves or renames a file or folder, within its half or to the other one.
-pub fn move_to(folder: &Path, from_half: Half, from: &str, to_half: Half, to: &str) -> Result<ResourceList, LibraryError> {
-    let source = half_folder(folder, from_half).join(checked_path(from)?);
-    let target = half_folder(folder, to_half).join(checked_path(to)?);
+pub fn move_to(folder: &Path, from_half: Half, from: &ResourceName, to_half: Half, to: &ResourceName) -> Result<ResourceList, LibraryError> {
+    let (from, to) = (from.as_str(), to.as_str());
+    let source = half_folder(folder, from_half).join(from);
+    let target = half_folder(folder, to_half).join(to);
     if !source.exists() {
         return Err(invalid(format!("{from} isn't there")));
     }
@@ -240,8 +255,9 @@ fn moved_parts(from_root: &Path, from: &str, to: &str) -> Result<Vec<(String, St
 }
 
 /// Moves a file or folder into `deleted`, where `restore` finds it by the token, until the editor next opens.
-pub fn delete(folder: &Path, deleted: &Path, half: Half, path: &str) -> Result<DeletedResource, LibraryError> {
-    let source = half_folder(folder, half).join(checked_path(path)?);
+pub fn delete(folder: &Path, deleted: &Path, half: Half, path: &ResourceName) -> Result<DeletedResource, LibraryError> {
+    let path = path.as_str();
+    let source = half_folder(folder, half).join(path);
     if !source.exists() {
         return Err(invalid(format!("{path} isn't there")));
     }
@@ -305,6 +321,10 @@ mod tests {
     use super::*;
     use image::ImageEncoder;
 
+    fn name(text: &str) -> ResourceName {
+        ResourceName::parse(text).unwrap()
+    }
+
     struct Scratch(PathBuf);
 
     impl Scratch {
@@ -339,12 +359,12 @@ mod tests {
         assert_eq!(paths(&listed), [(Half::Keyboard, "icons/rain.svg", "icons.rain"), (Half::Keyboard, "run.sprite.json", "run")]);
         assert!(matches!(listed.files[1].sprite, Some(SpriteView::Ready { cell_w: 2, ref delays, .. }) if delays.len() == 3));
 
-        assert!(move_to(&scratch.0, Half::Keyboard, "run.sprite.json", Half::Keyboard, "walk.json").is_err(), "a sprite stays a sprite");
-        move_to(&scratch.0, Half::Keyboard, "run.sprite.json", Half::Keyboard, "pets/walk.sprite.json").unwrap();
+        assert!(move_to(&scratch.0, Half::Keyboard, &name("run.sprite.json"), Half::Keyboard, &name("walk.json")).is_err(), "a sprite stays a sprite");
+        move_to(&scratch.0, Half::Keyboard, &name("run.sprite.json"), Half::Keyboard, &name("pets/walk.sprite.json")).unwrap();
         assert!(root.join("pets/walk.sprite.1.png").is_file() && !root.join("run.sprite.1.png").exists());
 
         let deleted = scratch.0.join("deleted");
-        let gone = delete(&scratch.0, &deleted, Half::Keyboard, "pets/walk.sprite.json").unwrap();
+        let gone = delete(&scratch.0, &deleted, Half::Keyboard, &name("pets/walk.sprite.json")).unwrap();
         assert!(!root.join("pets/walk.sprite.1.png").exists());
         restore(&scratch.0, &deleted, &gone.token).unwrap();
         assert!(root.join("pets/walk.sprite.1.png").is_file());
@@ -362,13 +382,13 @@ mod tests {
     #[test]
     fn moves_between_folders_and_halves() {
         let scratch = Scratch::new("move");
-        make_folder(&scratch.0, Half::Keyboard, "icons/night").unwrap();
-        let list = move_to(&scratch.0, Half::Keyboard, "icons/rain.svg", Half::Keyboard, "icons/night/rain.svg").unwrap();
+        make_folder(&scratch.0, Half::Keyboard, &name("icons/night")).unwrap();
+        let list = move_to(&scratch.0, Half::Keyboard, &name("icons/rain.svg"), Half::Keyboard, &name("icons/night/rain.svg")).unwrap();
         assert_eq!(paths(&list), [(Half::Keyboard, "icons/night/rain.svg", "icons.night.rain")]);
-        let list = move_to(&scratch.0, Half::Keyboard, "icons", Half::Host, "art").unwrap();
+        let list = move_to(&scratch.0, Half::Keyboard, &name("icons"), Half::Host, &name("art")).unwrap();
         assert_eq!(paths(&list), [(Half::Host, "art/night/rain.svg", "art.night.rain")]);
-        assert!(move_to(&scratch.0, Half::Host, "art", Half::Host, "art/inner").is_err());
-        assert!(move_to(&scratch.0, Half::Host, "../x", Half::Host, "y").is_err());
+        assert!(move_to(&scratch.0, Half::Host, &name("art"), Half::Host, &name("art/inner")).is_err());
+        assert!(resource_path("../x").is_err());
     }
 
     #[test]
@@ -379,16 +399,16 @@ mod tests {
         fs::create_dir_all(&library).unwrap();
         fs::create_dir_all(&widget).unwrap();
         fs::rename(scratch.0.join("assets"), widget.join("assets")).unwrap();
-        let aside = crate::library::deleted_folder(&library, "widget.local.user.clock");
+        let aside = crate::library::deleted_folder(&library, &glassdeck_package::QualifiedId::parse("widget.local.user.clock").unwrap());
         assert!(!aside.starts_with(&library), "a widget's folder is only its own files");
 
-        let deleted = delete(&widget, &aside, Half::Keyboard, "icons").unwrap();
+        let deleted = delete(&widget, &aside, Half::Keyboard, &name("icons")).unwrap();
         assert!(deleted.list.files.is_empty());
         let list = restore(&widget, &aside, &deleted.token).unwrap();
         assert_eq!(paths(&list), [(Half::Keyboard, "icons/rain.svg", "icons.rain")]);
         assert!(restore(&widget, &aside, "../x").is_err());
 
-        delete(&widget, &aside, Half::Keyboard, "icons").unwrap();
+        delete(&widget, &aside, Half::Keyboard, &name("icons")).unwrap();
         forget_deleted(&aside).unwrap();
         assert!(!aside.exists());
     }
@@ -399,7 +419,7 @@ mod tests {
         let source = scratch.0.join("Rain Drop.SVG");
         fs::write(&source, "<svg/>").unwrap();
         let from = source.display().to_string();
-        add_files(&scratch.0, Half::Keyboard, "icons", &[from.clone(), from]).unwrap();
+        add_files(&scratch.0, Half::Keyboard, Some(&name("icons")), &[from.clone(), from]).unwrap();
         let list = list(&scratch.0).unwrap();
         let names: Vec<&str> = list.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(names, ["icons/rain-drop-2.svg", "icons/rain-drop.svg", "icons/rain.svg"]);
