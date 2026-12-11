@@ -288,12 +288,15 @@ impl Storage for Store {
         self.save_platform_code(code)
     }
 
-    fn read_refinement(&mut self, record: &mut [u8; REFINEMENT_RECORD_LEN]) -> StoredRefinement {
+    fn read_refinement<'a>(
+        &mut self,
+        buf: &'a mut [u8; REFINEMENT_RECORD_LEN],
+    ) -> StoredRefinement<'a> {
         if !self.mounted {
             return StoredRefinement::Unavailable;
         }
         // SAFETY: as in `read_exact`.
-        unsafe {
+        let (size, read) = unsafe {
             match gd_lfs_open(REFINEMENT.as_ptr(), LFS_O_RDONLY) {
                 LFS_ERR_OK => {}
                 LFS_ERR_NOENT => return StoredRefinement::Absent,
@@ -301,26 +304,20 @@ impl Storage for Store {
                 _ => return StoredRefinement::Unavailable,
             }
             let size = gd_lfs_size();
-            let state = if size == REFINEMENT_RECORD_LEN as i32 {
-                if gd_lfs_read(record.as_mut_ptr().cast(), size as u32) == size {
-                    if RefinementRecord::parse(record).is_ok() {
-                        StoredRefinement::Installed
-                    } else {
-                        StoredRefinement::Invalid
-                    }
-                } else {
-                    StoredRefinement::Unavailable
-                }
-            } else if size >= 0 {
-                StoredRefinement::Invalid
-            } else {
-                StoredRefinement::Unavailable
-            };
-            if gd_lfs_close() == LFS_ERR_OK {
-                state
-            } else {
-                StoredRefinement::Unavailable
+            let read = size == REFINEMENT_RECORD_LEN as i32
+                && gd_lfs_read(buf.as_mut_ptr().cast(), size as u32) == size;
+            if gd_lfs_close() != LFS_ERR_OK {
+                return StoredRefinement::Unavailable;
             }
+            (size, read)
+        };
+        let buf: &'a [u8; REFINEMENT_RECORD_LEN] = buf;
+        if read {
+            RefinementRecord::parse(buf).map_or(StoredRefinement::Invalid, StoredRefinement::Installed)
+        } else if size >= 0 && size != REFINEMENT_RECORD_LEN as i32 {
+            StoredRefinement::Invalid
+        } else {
+            StoredRefinement::Unavailable
         }
     }
 

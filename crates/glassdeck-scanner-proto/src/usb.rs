@@ -543,8 +543,8 @@ impl<'a> RefinementRecord<'a> {
         self.bytes
     }
 
-    pub fn payload(&self) -> &'a [u8] {
-        &self.bytes[REFINEMENT_HEADER_LEN..]
+    pub fn payload(&self) -> &'a [u8; REFINEMENT_PAYLOAD_LEN] {
+        self.bytes.last_chunk().expect("the payload ends the record")
     }
 
     pub fn payload_crc(&self) -> u32 {

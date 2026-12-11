@@ -23,12 +23,10 @@ use sweeper::{Readings, Sweeper};
 use timing::{LoopTiming, Outbox, PassClock, Stage};
 use glassdeck_scanner_dsp::commands::{self, AfterAnswer, Storage, StoredRefinement};
 use glassdeck_scanner_dsp::layout::SENSORS;
-use glassdeck_scanner_dsp::refine::MODEL_LEN;
 use glassdeck_scanner_dsp::scanner::{HidReport, HidScheduler, Runtime};
 use glassdeck_scanner_proto::keymap::MAX_BLOB;
 use glassdeck_scanner_proto::usb::{
-    FIRMWARE_MAX_REQUEST, FIRMWARE_PACKET, REFINEMENT_HEADER_LEN, REFINEMENT_RECORD_LEN, Received,
-    Receiver, Reply, Transmitter,
+    FIRMWARE_MAX_REQUEST, FIRMWARE_PACKET, Received, Receiver, Reply, Transmitter,
 };
 use glassdeck_scanner_proto::usb_descriptors;
 use glassdeck_scanner_usb::Scanner;
@@ -260,11 +258,9 @@ fn main() -> ! {
     if store.is_mounted() {
         let scratch: &mut [u8; MAX_BLOB] = commands.transmitter.payload_mut();
         store.load_boot_state(rt, scratch);
-        let record: &mut [u8; REFINEMENT_RECORD_LEN] =
-            (&mut scratch[..REFINEMENT_RECORD_LEN]).try_into().unwrap();
-        if store.read_refinement(record) == StoredRefinement::Installed {
-            let model: &[u8; MODEL_LEN] = record[REFINEMENT_HEADER_LEN..].try_into().unwrap();
-            rt.install_refinement(model);
+        let buf = scratch.first_chunk_mut().expect("the scratch holds a refinement record");
+        if let StoredRefinement::Installed(record) = store.read_refinement(buf) {
+            rt.install_refinement(record.payload());
         }
     }
 

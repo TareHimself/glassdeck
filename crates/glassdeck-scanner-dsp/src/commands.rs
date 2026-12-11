@@ -4,11 +4,10 @@
 
 use glassdeck_scanner_proto::keymap::{Keymap, ProfileSettings};
 use glassdeck_scanner_proto::usb::{
-    Command, CommandCode, REFINEMENT_HEADER_LEN, REFINEMENT_RECORD_LEN, RefinementRecord,
-    RefinementState, Reply, RuntimeState, u32_argument,
+    Command, CommandCode, REFINEMENT_RECORD_LEN, RefinementRecord, RefinementState, Reply,
+    RuntimeState, u32_argument,
 };
 
-use crate::refine::MODEL_LEN;
 use crate::scanner::Runtime;
 
 /// Where commands save what they change. Each returns whether the write succeeded; the
@@ -19,17 +18,19 @@ pub trait Storage {
     fn save_profile_settings(&mut self, upload: &[u8]) -> bool;
     fn save_language(&mut self, code: u32) -> bool;
     fn save_platform(&mut self, code: u32) -> bool;
-    /// Reads the stored refinement record into `record`; only [`StoredRefinement::Installed`]
-    /// leaves a record that checks out.
-    fn read_refinement(&mut self, record: &mut [u8; REFINEMENT_RECORD_LEN]) -> StoredRefinement;
+    /// Reads the stored refinement record into `buf`.
+    fn read_refinement<'a>(
+        &mut self,
+        buf: &'a mut [u8; REFINEMENT_RECORD_LEN],
+    ) -> StoredRefinement<'a>;
     /// Replaces the stored refinement record in one step.
     fn install_refinement(&mut self, record: &RefinementRecord<'_>) -> bool;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StoredRefinement {
+pub enum StoredRefinement<'a> {
     Absent,
-    Installed,
+    Installed(RefinementRecord<'a>),
     Invalid,
     Unavailable,
 }
@@ -138,17 +139,15 @@ pub fn answer<const MAX: usize>(
             Answer::ack(RefinementState::LEN)
         }
         Command::GetPressRefinement => {
-            let record: &mut [u8; REFINEMENT_RECORD_LEN] =
-                (&mut out[..REFINEMENT_RECORD_LEN]).try_into().unwrap();
-            match storage.read_refinement(record) {
-                StoredRefinement::Installed => Answer::ack(REFINEMENT_RECORD_LEN),
+            let buf = out.first_chunk_mut().expect("a reply holds a refinement record");
+            match storage.read_refinement(buf) {
+                StoredRefinement::Installed(_) => Answer::ack(REFINEMENT_RECORD_LEN),
                 _ => Answer::NAK,
             }
         }
         Command::PutPressRefinement => match RefinementRecord::parse(payload) {
             Ok(record) if storage.install_refinement(&record) => {
-                let model: &[u8; MODEL_LEN] = record.payload().try_into().unwrap();
-                rt.install_refinement(model);
+                rt.install_refinement(record.payload());
                 Answer::ack(0)
             }
             _ => Answer::NAK,
@@ -185,15 +184,14 @@ fn refinement_state<const MAX: usize>(
     storage: &mut impl Storage,
     scratch: &mut [u8; MAX],
 ) -> RefinementState {
-    let record: &mut [u8; REFINEMENT_RECORD_LEN] =
-        (&mut scratch[..REFINEMENT_RECORD_LEN]).try_into().unwrap();
-    match storage.read_refinement(record) {
+    let buf = scratch.first_chunk_mut().expect("a reply holds a refinement record");
+    match storage.read_refinement(buf) {
         StoredRefinement::Absent => RefinementState::Absent,
         StoredRefinement::Invalid => RefinementState::Invalid,
         StoredRefinement::Unavailable => RefinementState::StorageUnavailable,
-        StoredRefinement::Installed => RefinementState::Installed {
+        StoredRefinement::Installed(record) => RefinementState::Installed {
             active: rt.refinement.is_some(),
-            payload_crc: u32::from_le_bytes(record[12..REFINEMENT_HEADER_LEN].try_into().unwrap()),
+            payload_crc: record.payload_crc(),
         },
     }
 }
@@ -252,15 +250,17 @@ mod tests {
             self.platform = Some(code);
             !self.broken
         }
-        fn read_refinement(
+        fn read_refinement<'a>(
             &mut self,
-            record: &mut [u8; REFINEMENT_RECORD_LEN],
-        ) -> StoredRefinement {
+            buf: &'a mut [u8; REFINEMENT_RECORD_LEN],
+        ) -> StoredRefinement<'a> {
             match &self.refinement {
                 None => StoredRefinement::Absent,
                 Some(r) => {
-                    record.copy_from_slice(r);
-                    StoredRefinement::Installed
+                    buf.copy_from_slice(r);
+                    let buf: &'a [u8; REFINEMENT_RECORD_LEN] = buf;
+                    RefinementRecord::parse(buf)
+                        .map_or(StoredRefinement::Invalid, StoredRefinement::Installed)
                 }
             }
         }
