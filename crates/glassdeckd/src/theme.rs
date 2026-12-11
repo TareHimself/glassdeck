@@ -108,34 +108,19 @@ impl ActiveTheme {
         if theme.format != THEME_FORMAT_VERSION {
             return Err(bad_request(format!("theme format {} is not the {THEME_FORMAT_VERSION} this build reads", theme.format)));
         }
-        let id = |text: &str| QualifiedId::parse(text).map_err(|e| bad_request(format!("{e:#}")));
-        let background = id(&theme.background.package)?;
-        if background.package_type() != PackageType::Background {
-            return Err(bad_request(format!("{background} is a widget, not a background")));
-        }
-        if background.as_str() != BUILT_IN_BACKGROUND && !packages.contains_key(&background) {
-            return Err(bad_request(format!("{background} isn't held; push its .deck with the theme")));
-        }
+        let background = held_entry(&theme.background.package, PackageType::Background, packages)?;
         let stream = theme.stream.as_deref().map(StreamName::parse).transpose().map_err(|e| bad_request(format!("{e:#}")))?;
         let mut widgets = Vec::with_capacity(theme.widgets.len());
         for widget in &theme.widgets {
             let placement = Placement { x: widget.x, y: widget.y, w: widget.w, h: widget.h };
-            widgets.push((placement, Entry { package: id(&widget.package)?, options: widget.options.clone() }));
+            let package = QualifiedId::parse(&widget.package).map_err(|e| bad_request(format!("{e:#}")))?;
+            widgets.push((placement, Entry { package, options: widget.options.clone() }));
         }
         let layout: Vec<PlacedWidget> = widgets.iter().map(|(placement, e)| PlacedWidget { package: e.package.clone(), placement: *placement }).collect();
         check_widgets(&layout, |id| packages.get(id).and_then(|i| i.package.manifest().widget().copied()))
             .map_err(|e| bad_request(format!("{e:#}")))?;
         let effect = match &theme.effect {
-            Some(effect) => {
-                let package = id(&effect.package)?;
-                if package.package_type() != PackageType::Effect {
-                    return Err(bad_request(format!("{package} isn't a key effect")));
-                }
-                if package.as_str() != BUILT_IN_EFFECT && !packages.contains_key(&package) {
-                    return Err(bad_request(format!("{package} isn't held; push its .deck with the theme")));
-                }
-                Some(Entry { package, options: effect.options.clone() })
-            }
+            Some(effect) => Some(Entry { package: held_entry(&effect.package, PackageType::Effect, packages)?, options: effect.options.clone() }),
             None => None,
         };
         Ok(Self { background: Entry { package: background, options: theme.background.options.clone() }, stream, widgets, effect })
@@ -148,9 +133,8 @@ impl ActiveTheme {
 
     /// The ids of every package the theme uses, the built-in background and effect aside.
     pub fn package_ids(&self) -> BTreeSet<String> {
-        let background = (self.background.package.as_str() != BUILT_IN_BACKGROUND).then(|| self.background.package.to_string());
-        let effect = self.effect.as_ref().filter(|effect| effect.package.as_str() != BUILT_IN_EFFECT).map(|effect| effect.package.to_string());
-        background.into_iter().chain(self.widgets.iter().map(|(_, e)| e.package.to_string())).chain(effect).collect()
+        let entries = std::iter::once(&self.background).chain(self.widgets.iter().map(|(_, e)| e)).chain(&self.effect);
+        entries.map(|entry| &entry.package).filter(|id| !is_built_in(id)).map(QualifiedId::to_string).collect()
     }
 
     /// The layout as the Link carries it.
@@ -218,10 +202,40 @@ impl Current {
     }
 }
 
+/// The packages `theme` names, before they're checked: its background, widgets and key effect.
+fn named_in(theme: &Theme) -> BTreeSet<&str> {
+    let widgets = theme.widgets.iter().map(|w| w.package.as_str());
+    std::iter::once(theme.background.package.as_str()).chain(widgets).chain(theme.effect.as_ref().map(|e| e.package.as_str())).collect()
+}
+
 /// Why the theme's packages don't open. None if they all do.
 fn unreadable_in(theme: &Theme, packages: &Packages) -> Option<String> {
-    let used: BTreeSet<&str> = std::iter::once(theme.background.package.as_str()).chain(theme.widgets.iter().map(|w| w.package.as_str())).collect();
-    by_reason(used.into_iter().filter_map(|id| Some((id.to_owned(), packages.unreadable.get(id)?.root_cause().to_string()))))
+    by_reason(named_in(theme).into_iter().filter_map(|id| Some((id.to_owned(), packages.unreadable.get(id)?.root_cause().to_string()))))
+}
+
+/// Built-in packages need no `.deck`.
+fn is_built_in(id: &QualifiedId) -> bool {
+    [BUILT_IN_BACKGROUND, BUILT_IN_EFFECT].contains(&id.as_str())
+}
+
+/// Parses a theme entry's id: a `wanted` package that's built in or held.
+fn held_entry(text: &str, wanted: PackageType, packages: &HashMap<QualifiedId, Installed>) -> Result<QualifiedId> {
+    let package = QualifiedId::parse(text).map_err(|e| bad_request(format!("{e:#}")))?;
+    if package.package_type() != wanted {
+        return Err(bad_request(format!("{package} is {}, not {}", a_kind_of(package.package_type()), a_kind_of(wanted))));
+    }
+    if !is_built_in(&package) && !packages.contains_key(&package) {
+        return Err(bad_request(format!("{package} isn't held; push its .deck with the theme")));
+    }
+    Ok(package)
+}
+
+fn a_kind_of(package_type: PackageType) -> &'static str {
+    match package_type {
+        PackageType::Background => "a background",
+        PackageType::Widget => "a widget",
+        PackageType::Effect => "a key effect",
+    }
 }
 
 /// Why the keyboard can't be given the theme's packages. None if it can.
@@ -277,7 +291,7 @@ mod tests {
         let active = ActiveTheme::check(&theme, &packages).unwrap();
         assert_eq!(active.effect_name().as_deref(), Some(BUILT_IN_EFFECT));
         assert!(active.package_ids().is_empty(), "the ring is built in");
-        for (package, why) in [("effect.local.user.sparkle", "isn't held"), ("widget.local.user.clock", "isn't a key effect")] {
+        for (package, why) in [("effect.local.user.sparkle", "isn't held"), ("widget.local.user.clock", "is a widget, not a key effect")] {
             theme.effect = Some(ThemeEffect { package: package.into(), options: Map::new() });
             assert!(format!("{:?}", ActiveTheme::check(&theme, &packages).err().expect("refused")).contains(why), "{package}");
         }
@@ -328,6 +342,19 @@ mod tests {
         let problem = unreadable.problem().unwrap();
         let reason = problem.strip_prefix(&format!("{clock}, {weather}: ")).expect(problem);
         assert!(!reason.contains("widget.") && !reason.contains("; "), "{problem}");
+    }
+
+    #[test]
+    fn an_unreadable_key_effect_is_named_with_its_reason() {
+        let sparkle = "effect.local.user.sparkle";
+        let theme = Theme { effect: Some(ThemeEffect { package: sparkle.into(), options: Map::new() }), ..Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT) };
+        let folder = std::env::temp_dir().join(format!("glassdeckd-unreadable-effect-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(format!("{sparkle}.deck")), "not a package").unwrap();
+        let packages = packages(&folder).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        let current = Current::restored(theme, &packages, &none_held("unreadable-effect").1);
+        assert!(current.problem().unwrap().starts_with(&format!("{sparkle}: ")), "{:?}", current.problem());
     }
 
     struct Scratch(std::path::PathBuf);
