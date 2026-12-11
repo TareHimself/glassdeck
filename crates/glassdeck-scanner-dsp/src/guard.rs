@@ -2,6 +2,15 @@
 
 use crate::rapid::KeyMotion;
 
+/// The travel a new press needs while drift correction wants a strong signal, before position gain.
+const STRONG_PRESS: u32 = 1000;
+/// The travel a protected held key needs to stay down, before position gain.
+const PROTECTED_HOLD: u32 = 600;
+/// A release counts at once below this percentage of the release point.
+const CLEAR_RELEASE_PERCENT: i32 = 75;
+/// A press counts at once above this percentage of the actuation point.
+const CLEAR_PRESS_PERCENT: i32 = 175;
+
 /// Applies the temporary calibration guards to the decision signal only; row motion keeps the
 /// original flux. A key held through a guarded interval keeps its release protection until it's up.
 #[allow(clippy::too_many_arguments)]
@@ -23,11 +32,11 @@ pub fn guard_key_signal(
     let flux32 = flux as u32;
     if !down {
         *protected_held = 0;
-        if mask_presses || (require_strong_signal && flux32 < (1000 * weight) >> 8) {
+        if mask_presses || (require_strong_signal && flux32 < (STRONG_PRESS * weight) >> 8) {
             return 0;
         }
     } else if require_strong_signal || *protected_held != 0 {
-        if flux32 < (600 * weight) >> 8 {
+        if flux32 < (PROTECTED_HOLD * weight) >> 8 {
             return 0;
         }
         if rapid && peak > flux {
@@ -47,9 +56,9 @@ pub const CHORD_CONFIRM_US: u32 = 16_000;
 /// confirmation.
 pub fn is_clear_change(down: bool, travel: i32, actuation: i32, release: i32) -> bool {
     if down {
-        100 * travel < 75 * release
+        100 * travel < CLEAR_RELEASE_PERCENT * release
     } else {
-        100 * travel > 175 * actuation
+        100 * travel > CLEAR_PRESS_PERCENT * actuation
     }
 }
 

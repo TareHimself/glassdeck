@@ -245,6 +245,19 @@ mod function {
     pub const PLATFORM_WINDOWS: u8 = 0x0A;
 }
 
+/// Platform codes as `SET_PLATFORM` and the key state carry them.
+mod platform {
+    pub const WINDOWS: u32 = 1;
+    pub const MACOS: u32 = 2;
+    pub const LINUX: u32 = 3;
+}
+
+/// The switch feel whose travel is boosted on boards with scaled calibration factors.
+const BOOSTED_FEEL: u8 = 2;
+const FEEL_BOOST_Q8: u32 = 307;
+/// The calibration version whose factors are scaled down as they load.
+const SCALED_CALIBRATION: u32 = 2;
+
 const ROW_GAIN: [u16; ROWS] = [256, 253, 250, 246, 242, 234];
 /// Wide off-center keys by layout (ISO, other) and row, which get a further 224/256 gain.
 const REDUCED: [[u16; ROWS]; 2] = [
@@ -265,9 +278,13 @@ fn report_flux(value: i32) -> u16 {
     value.clamp(0, u16::MAX as i32) as u16
 }
 
+fn feel_boosted(feel: u8, cal: &Calibration) -> bool {
+    feel == BOOSTED_FEEL && cal.loaded_from_flash && cal.version == SCALED_CALIBRATION
+}
+
 fn apply_feel(flux: i32, stronger: bool) -> i32 {
     if stronger {
-        ((flux as u32).wrapping_mul(307) as i32) >> 8
+        ((flux as u32).wrapping_mul(FEEL_BOOST_Q8) as i32) >> 8
     } else {
         flux
     }
@@ -503,9 +520,9 @@ impl Runtime {
             }
             function::PLATFORM_LINUX | function::PLATFORM_MACOS | function::PLATFORM_WINDOWS => {
                 let platform = match code {
-                    function::PLATFORM_LINUX => 3,
-                    function::PLATFORM_MACOS => 2,
-                    _ => 1,
+                    function::PLATFORM_LINUX => platform::LINUX,
+                    function::PLATFORM_MACOS => platform::MACOS,
+                    _ => platform::WINDOWS,
                 };
                 if self.platform_code != platform {
                     self.platform_code = platform;
@@ -888,7 +905,7 @@ impl Runtime {
             self.reload_actuation();
             self.last_scan_mode = act_mode as u16;
         }
-        let stronger = self.switch_feel == 2 && self.cal.loaded_from_flash && self.cal.version == 2;
+        let stronger = feel_boosted(self.switch_feel, &self.cal);
         let mut n_keys = if self.refinement_active {
             self.scan_refined(lv, act_mode, stronger)
         } else {

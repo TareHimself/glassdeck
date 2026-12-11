@@ -20,6 +20,54 @@ const HISTORY: usize = 30;
 const ID_SENSORS: [usize; 2] = [5, 106];
 const POLL_MS: u32 = 100;
 
+/// Where an ID sensor's reading says which magnet is under it, with a margin to keep it.
+struct IdLevels {
+    /// Polarity 1 above this.
+    high: u16,
+    /// Polarity 2 below this.
+    low: u16,
+    /// A steady polarity 1 is dropped at or below this.
+    high_floor: u16,
+    /// A steady polarity 2 is dropped above this.
+    low_ceiling: u16,
+}
+
+/// By ID sensor: layout, then feel.
+const ID_LEVELS: [IdLevels; 2] = [
+    IdLevels {
+        high: 2540,
+        low: 2037,
+        high_floor: 2439,
+        low_ceiling: 2137,
+    },
+    IdLevels {
+        high: 2020,
+        low: 1518,
+        high_floor: 1919,
+        low_ceiling: 1618,
+    },
+];
+/// An ID reading this far from its median isn't steady.
+const ID_NOISE: u32 = 31;
+/// An ID reading this far from its median means the magnet moved.
+const ID_MOVED: u32 = 250;
+/// A key sensor that changes this much between scans is moving.
+const MOVING: i32 = 60;
+/// The field at the board's ends that keeps a frame attached.
+const KEEP_LEFT_ABOVE: i32 = 2100;
+const KEEP_RIGHT_AT_MOST: i32 = 1899;
+/// The stronger field a frame needs to attach.
+const ATTACH_LEFT_ABOVE: i32 = 2200;
+const ATTACH_RIGHT_BELOW: i32 = 1800;
+/// Scans without movement after which a frame with readable IDs attaches.
+const STILL_SCANS_TO_ATTACH: u8 = 3;
+/// Scans with readable IDs after which a frame attaches even while keys move.
+const WAITING_SCANS_TO_ATTACH: u8 = 10;
+/// Scans without readable IDs after which an attached frame detaches.
+const MISSING_SCANS_TO_DETACH: u8 = 4;
+/// Scans both IDs must have stayed steady for before they count as settling.
+const SETTLED_SCANS: u32 = 9;
+
 /// Zeroed at power-up, not on detach.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Detector {
@@ -53,6 +101,11 @@ impl Default for Detector {
             frame: Frame::default(),
         }
     }
+}
+
+/// Scans since history slot `j` was written: 0 for the newest.
+fn scans_since(next: u8, j: usize) -> u32 {
+    ((next as usize + 2 * HISTORY - 1 - j) % HISTORY) as u32
 }
 
 fn upper_median(values: &[u16]) -> i32 {
@@ -94,34 +147,31 @@ impl Detector {
             for j in 0..HISTORY {
                 let delta = (self.history[i][j] as i32 - median).unsigned_abs();
                 deviation[i] = deviation[i].max(delta);
-                let since = ((self.next as usize + 59 - j) % HISTORY) as u32;
-                if delta > 31 && age[i] > since {
+                let since = scans_since(self.next, j);
+                if delta > ID_NOISE && age[i] > since {
                     age[i] = since;
                 }
             }
         }
 
-        let one_moved = old.attached && ((deviation[0] > 250) != (deviation[1] > 250));
-        let polarity = [
-            if id[0] > 2540 {
+        let one_moved = old.attached && ((deviation[0] > ID_MOVED) != (deviation[1] > ID_MOVED));
+        let polarity: [u8; 2] = core::array::from_fn(|i| {
+            if id[i] > ID_LEVELS[i].high {
                 1
-            } else if id[0] < 2037 {
+            } else if id[i] < ID_LEVELS[i].low {
                 2
             } else {
                 0
-            },
-            if id[1] > 2020 {
-                1
-            } else if id[1] < 1518 {
-                2
-            } else {
-                0
-            },
-        ];
+            }
+        });
         for i in 0..2 {
-            let (high_floor, low_ceiling) = if i == 1 { (1919, 1618) } else { (2439, 2137) };
-            if deviation[i] > 31 {
-                if deviation[i] > 250
+            let IdLevels {
+                high_floor,
+                low_ceiling,
+                ..
+            } = ID_LEVELS[i];
+            if deviation[i] > ID_NOISE {
+                if deviation[i] > ID_MOVED
                     && !one_moved
                     && (!old.attached || self.stable_id[i] != polarity[i])
                 {
@@ -138,7 +188,7 @@ impl Detector {
 
         let moving = (0..KEY_SENSORS)
             .filter(|&i| {
-                !ID_SENSORS.contains(&i) && (raw[i] as i32 - self.previous[i] as i32).abs() > 60
+                !ID_SENSORS.contains(&i) && (raw[i] as i32 - self.previous[i] as i32).abs() > MOVING
             })
             .count();
         self.previous = *raw;
@@ -151,16 +201,19 @@ impl Detector {
         let left = upper_median(&raw[..5]);
         let right = upper_median(&raw[107..112]);
         let field = if old.attached {
-            left > 2100 && right <= 1899
+            left > KEEP_LEFT_ABOVE && right <= KEEP_RIGHT_AT_MOST
         } else {
-            left > 2200 && right < 1800
+            left > ATTACH_LEFT_ABOVE && right < ATTACH_RIGHT_BELOW
         };
         let stress = self.stress_frame as u8;
         let layout = if field { self.stable_id[0] } else { stress };
         let feel = if field { self.stable_id[1] } else { stress };
         let mut frame = old;
         if layout != 0 && feel != 0 {
-            if old.attached || self.stable_scans >= 3 || self.wait_scans >= 10 {
+            if old.attached
+                || self.stable_scans >= STILL_SCANS_TO_ATTACH
+                || self.wait_scans >= WAITING_SCANS_TO_ATTACH
+            {
                 frame.attached = true;
                 frame.layout = layout;
                 frame.feel = feel;
@@ -171,7 +224,7 @@ impl Detector {
             }
         } else if !old.attached || {
             self.missing_scans += 1;
-            self.missing_scans >= 4
+            self.missing_scans >= MISSING_SCANS_TO_DETACH
         } {
             frame.attached = false;
             frame.layout = 0;
@@ -185,7 +238,11 @@ impl Detector {
             3
         } else if !field {
             0
-        } else if polarity[0] != 0 && polarity[1] != 0 && age[0] > 9 && age[1] > 9 {
+        } else if polarity[0] != 0
+            && polarity[1] != 0
+            && age[0] > SETTLED_SCANS
+            && age[1] > SETTLED_SCANS
+        {
             2
         } else {
             1
