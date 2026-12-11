@@ -6,7 +6,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
-use glassdeck_package::{MAX_CELL_SIDE, SpriteFile, SpriteSheet, png_size, sprite_part, ResourceName, path_key};
+use glassdeck_package::{MAX_CELL_SIDE, SpriteFile, SpriteSheet, SpriteSheetName, png_size, ResourceName, path_key};
 use image::codecs::gif::GifDecoder;
 use image::codecs::png::PngEncoder;
 use image::imageops::FilterType;
@@ -66,16 +66,13 @@ pub fn view(half_root: &Path, path: &str) -> SpriteView {
 
 fn read_view(half_root: &Path, path: &str) -> anyhow::Result<SpriteView> {
     let sheet = SpriteSheet::parse(&fs::read(half_root.join(path))?)?;
-    let name = ResourceName::parse(path)?;
-    let mut paths = Vec::new();
-    let mut sizes = Vec::new();
-    for number in 1.. {
-        let part = sprite_part(&name, number)?;
-        let Ok(bytes) = fs::read(half_root.join(part.as_str())) else { break };
+    let name = SpriteSheetName::of(ResourceName::parse(path)?)?;
+    let found = name.parts(|part| {
+        let Ok(bytes) = fs::read(half_root.join(part.as_str())) else { return Ok(None) };
         let size = png_size(&bytes).ok_or_else(|| anyhow::anyhow!("{} isn't a PNG", part.as_str()))?;
-        paths.push(part.as_str().to_owned());
-        sizes.push(size);
-    }
+        Ok(Some((part.as_str().to_owned(), size)))
+    });
+    let (paths, sizes): (Vec<String>, Vec<(u32, u32)>) = found.collect::<anyhow::Result<Vec<_>>>()?.into_iter().unzip();
     let layout = sheet.layout(&sizes)?;
     let parts = paths.into_iter().zip(&layout.grids).map(|(path, &(columns, rows))| SpritePart { path, columns, rows }).collect();
     Ok(SpriteView::Ready { cell_w: layout.cell.0, cell_h: layout.cell.1, parts, delays: layout.delays, delay: sheet.delay_ms })
@@ -83,16 +80,9 @@ fn read_view(half_root: &Path, path: &str) -> anyhow::Result<SpriteView> {
 
 /// A sprite's parts, beside its sheet, numbered from 1 for as long as they're there.
 pub fn part_paths(half_root: &Path, sheet: &str) -> Result<Vec<String>, LibraryError> {
-    let name = ResourceName::parse(sheet).map_err(|e| invalid(format!("{e:#}")))?;
-    let mut parts = Vec::new();
-    for number in 1.. {
-        let part = sprite_part(&name, number).map_err(|e| invalid(format!("{e:#}")))?;
-        if !half_root.join(part.as_str()).is_file() {
-            return Ok(parts);
-        }
-        parts.push(part.as_str().to_owned());
-    }
-    unreachable!("parts are counted until one is missing")
+    let name = ResourceName::parse(sheet).and_then(SpriteSheetName::of).map_err(|e| invalid(format!("{e:#}")))?;
+    let found = name.parts(|part| Ok(half_root.join(part.as_str()).is_file().then(|| part.as_str().to_owned())));
+    found.collect::<anyhow::Result<_>>().map_err(|e| invalid(format!("{e:#}")))
 }
 
 pub fn is_sheet(path: &str) -> bool {

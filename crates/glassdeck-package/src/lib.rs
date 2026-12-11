@@ -42,7 +42,7 @@ pub use manifest::{
 };
 pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, path_key, resource_definitions, resource_key};
 pub use pictures::{BoardPictures, PART_SIDE, Picture, PictureEncoder, recut_sprite, slot_of};
-pub use sprite::{DEFAULT_DELAY_MS, MAX_CELL_SIDE, SpriteFile, SpriteLayout, SpriteSheet, png_size, sprite_part};
+pub use sprite::{DEFAULT_DELAY_MS, MAX_CELL_SIDE, SpriteFile, SpriteLayout, SpriteSheet, SpriteSheetName, png_size};
 pub use zip::{ALIGNMENT, Entry, check_name};
 
 use entry::{EntryKind, EntryName};
@@ -326,7 +326,10 @@ impl Deck {
             };
             match SpriteFile::of(file.as_str()) {
                 Some(SpriteFile::Part { .. }) => {}
-                Some(SpriteFile::Sheet { .. }) => self.write_sprite(&mut writer, file, pictures).with_context(|| format!("cutting {name} into slots"))?,
+                Some(SpriteFile::Sheet { .. }) => {
+                    let sheet = SpriteSheetName::of(file.clone())?;
+                    self.write_sprite(&mut writer, &sheet, pictures).with_context(|| format!("cutting {name} into slots"))?
+                }
                 None if file.as_str().ends_with(".png") => {
                     let picture = Picture::decode_png(&self.bytes(name.as_str())?).with_context(|| format!("reading {name}"))?;
                     let encoded = pictures.encode(&picture.rgba, picture.width, picture.height).with_context(|| format!("encoding {name}"))?;
@@ -345,22 +348,23 @@ impl Deck {
 }
 
 impl Deck {
-    fn write_sprite(&self, writer: &mut PackageWriter<BoardFormat>, sheet_name: &ResourceName, pictures: &dyn PictureEncoder) -> Result<()> {
-        let entry = |name: &ResourceName| Resource { kind: ResourceKind::Keyboard, name: name.clone() }.entry();
-        let sheet = SpriteSheet::parse(&self.bytes(&entry(sheet_name))?)?;
-        let mut parts = Vec::new();
-        for number in 1.. {
-            let part = entry(&sprite_part(sheet_name, number)?);
-            if !self.entries.contains_key(part.as_str()) {
-                break;
-            }
-            parts.push(Picture::decode_png(&self.bytes(&part)?).with_context(|| format!("reading {part}"))?);
-        }
+    fn write_sprite(&self, writer: &mut PackageWriter<BoardFormat>, sheet_name: &SpriteSheetName, pictures: &dyn PictureEncoder) -> Result<()> {
+        let entry = |name: ResourceName| Resource { kind: ResourceKind::Keyboard, name }.entry();
+        let sheet = SpriteSheet::parse(&self.bytes(&entry(sheet_name.name().clone()))?)?;
+        let parts = sheet_name
+            .parts(|part| {
+                let part = entry(part);
+                if !self.entries.contains_key(part.as_str()) {
+                    return Ok(None);
+                }
+                Picture::decode_png(&self.bytes(&part)?).with_context(|| format!("reading {part}")).map(Some)
+            })
+            .collect::<Result<Vec<_>>>()?;
         let layout = sheet.layout(&parts.iter().map(|p| (p.width, p.height)).collect::<Vec<_>>())?;
         let (json, cut) = recut_sprite(&sheet, &layout, &parts)?;
-        writer.add_bytes(&entry(sheet_name), &json)?;
+        writer.add_bytes(&entry(sheet_name.name().clone()), &json)?;
         for (number, part) in (1..).zip(&cut) {
-            let name = entry(&sprite_part(sheet_name, number)?);
+            let name = entry(sheet_name.part(number));
             writer.add_bytes(&name, &pictures.encode(&part.rgba, part.width, part.height).with_context(|| format!("encoding {name}"))?)?;
         }
         Ok(())

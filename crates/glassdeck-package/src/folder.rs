@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::entry::{EntryKind, EntryName};
 use crate::resource::{Resource, ResourceKind, ResourceName, ResourceTree};
-use crate::sprite::{SpriteFile, SpriteSheet, png_size, sprite_part};
+use crate::sprite::{SpriteFile, SpriteSheet, SpriteSheetName, png_size};
 use crate::{
     ASSETS_FOLDER, ApiVersion, Deck, DeckFormat, EntryReader, Format, MANIFEST, Manifest, PackageId, PackageType, PackageWriter, SourceCanvas, Version, format,
 };
@@ -180,14 +180,15 @@ fn check_resources(folder: &Path) -> Result<()> {
 pub fn sprite_note(folder: &Path, sprite: &Resource) -> Result<String> {
     let read = |resource: &Resource| fs::read(folder.join(resource.entry())).with_context(|| format!("reading {resource}"));
     let sheet = SpriteSheet::parse(&read(sprite)?)?;
-    let mut sizes = Vec::new();
-    for number in 1.. {
-        let part = Resource { kind: sprite.kind, name: sprite_part(&sprite.name, number)? };
-        if !folder.join(part.entry()).is_file() {
-            break;
-        }
-        sizes.push(png_size(&read(&part)?).with_context(|| format!("{part} isn't a PNG"))?);
-    }
+    let sizes = SpriteSheetName::of(sprite.name.clone())?
+        .parts(|part| {
+            let part = Resource { kind: sprite.kind, name: part };
+            if !folder.join(part.entry()).is_file() {
+                return Ok(None);
+            }
+            png_size(&read(&part)?).with_context(|| format!("{part} isn't a PNG")).map(Some)
+        })
+        .collect::<Result<Vec<_>>>()?;
     let layout = sheet.layout(&sizes)?;
     let (w, h) = layout.cell;
     let seconds = format!("{:.3}", layout.duration_ms() as f64 / 1000.0);
@@ -203,20 +204,23 @@ fn check_sprites(resources: &[(Resource, PathBuf)]) -> Result<()> {
             Some(SpriteFile::Sheet { .. }) => {
                 let sheet = SpriteSheet::parse(&fs::read(path).with_context(|| format!("reading {}", path.display()))?).with_context(|| resource.to_string())?;
                 ensure!(sheet.slot.is_none(), "{resource}: slot is only in a board's sprites");
-                let mut sizes = Vec::new();
-                for number in 1.. {
-                    let part = Resource { kind: resource.kind, name: sprite_part(&resource.name, number)? };
-                    let Some((_, part_path)) = resources.iter().find(|(r, _)| *r == part) else { break };
-                    let bytes = fs::read(part_path).with_context(|| format!("reading {}", part_path.display()))?;
-                    sizes.push(png_size(&bytes).with_context(|| format!("{part} isn't a PNG"))?);
-                }
-                ensure!(!sizes.is_empty(), "{resource} has no parts: its first is {}", Resource { kind: resource.kind, name: sprite_part(&resource.name, 1)? });
+                let sheet_name = SpriteSheetName::of(resource.name.clone())?;
+                let sizes = sheet_name
+                    .parts(|part| {
+                        let part = Resource { kind: resource.kind, name: part };
+                        let Some((_, part_path)) = resources.iter().find(|(r, _)| *r == part) else { return Ok(None) };
+                        let bytes = fs::read(part_path).with_context(|| format!("reading {}", part_path.display()))?;
+                        png_size(&bytes).with_context(|| format!("{part} isn't a PNG")).map(Some)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                ensure!(!sizes.is_empty(), "{resource} has no parts: its first is {}", Resource { kind: resource.kind, name: sheet_name.part(1) });
                 sheet.layout(&sizes).with_context(|| resource.to_string())?;
             }
             Some(SpriteFile::Part { stem, number }) => {
-                let sheet = Resource { kind: resource.kind, name: ResourceName::parse(&format!("{stem}.sprite.json"))? };
+                let sheet_name = SpriteSheetName::of(ResourceName::parse(&format!("{stem}.sprite.json"))?)?;
+                let sheet = Resource { kind: resource.kind, name: sheet_name.name().clone() };
                 ensure!(has(&sheet), "{resource} is a sprite's part, but there's no {sheet}");
-                let before = Resource { kind: resource.kind, name: sprite_part(&sheet.name, number.max(2) - 1)? };
+                let before = Resource { kind: resource.kind, name: sheet_name.part(number.max(2) - 1) };
                 ensure!(number == 1 || has(&before), "{resource} has no {before} before it");
             }
             None => {}
