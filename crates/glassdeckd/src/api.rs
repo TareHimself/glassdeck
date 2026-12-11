@@ -473,8 +473,13 @@ async fn authorize(State(api): State<Arc<Api>>, request: Request, next: Next) ->
 
 /// Runs glassdeckd's blocking work for one request off the async threads.
 async fn blocking<T: Send + 'static>(api: Arc<Api>, work: impl FnOnce(&Api) -> Result<T> + Send + 'static) -> Reply<T> {
-    match tokio::task::spawn_blocking(move || work(&api)).await {
-        Ok(result) => Ok(Json(result?)),
+    Ok(Json(off_async(move || work(&api)).await?))
+}
+
+/// Runs `work` on tokio's blocking pool. A panic in it fails the request like any other error.
+async fn off_async<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T, Failure> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => Ok(result?),
         Err(e) => Err(anyhow!("the request's handler panicked: {e}").into()),
     }
 }
@@ -495,12 +500,8 @@ async fn list_streams(State(api): State<Arc<Api>>) -> Reply<Streams> {
 /// WHEP: the page's SDP offer in, the answer out, and the session's URL to DELETE when it's done.
 async fn whep_offer(State(api): State<Arc<Api>>, axum::extract::Path(name): axum::extract::Path<String>, offer: String) -> Result<Response, Failure> {
     let offer = crate::whep::Offer::parse(&offer).map_err(|e| crate::error::bad_request(format!("{e:#}")))?;
-    let looked_up = Arc::clone(&api);
-    let named = name.clone();
-    let stream = match tokio::task::spawn_blocking(move || looked_up.attached_stream(&named)).await {
-        Ok(result) => result?,
-        Err(e) => return Err(anyhow!("the request's handler panicked: {e}").into()),
-    };
+    let (looked_up, named) = (Arc::clone(&api), name.clone());
+    let stream = off_async(move || looked_up.attached_stream(&named)).await?;
     let feed = crate::whep::Feed::for_offer(&offer, stream.codec()).map_err(|e| crate::error::bad_request(format!("{e:#}")))?;
     let (session, answer) = match (stream, feed) {
         (Stream::Monitor(stream), feed) => {
@@ -536,10 +537,7 @@ async fn whep_end(State(api): State<Arc<Api>>, axum::extract::Path((_name, sessi
 }
 
 async fn stream_snapshot(State(api): State<Arc<Api>>, axum::extract::Path(name): axum::extract::Path<String>) -> Result<Response, Failure> {
-    let jpeg = match tokio::task::spawn_blocking(move || api.stream_snapshot(&name)).await {
-        Ok(result) => result?,
-        Err(e) => return Err(anyhow!("the request's handler panicked: {e}").into()),
-    };
+    let jpeg = off_async(move || api.stream_snapshot(&name)).await?;
     Ok(([(axum::http::header::CONTENT_TYPE, "image/jpeg")], jpeg).into_response())
 }
 

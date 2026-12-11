@@ -271,7 +271,7 @@ impl Store {
         let path = self.path(&update.build.id);
         match self.load(&update.build.id)? {
             Some(_) => {}
-            None => self.write(&path, &update.bytes)?,
+            None => glassdeck_paths::write_atomically(&path, &update.bytes)?,
         }
         Ok(path)
     }
@@ -303,7 +303,7 @@ impl Store {
     }
 
     fn set_history(&self, history: &History) -> Result<()> {
-        self.write(&self.0.join(HISTORY), &serde_json::to_vec_pretty(history)?)
+        Ok(glassdeck_paths::write_atomically(&self.0.join(HISTORY), &serde_json::to_vec_pretty(history)?)?)
     }
 
     /// Deletes the packages `history` doesn't need. Anything that isn't named like one is left alone.
@@ -317,13 +317,6 @@ impl Store {
             }
         }
         Ok(())
-    }
-
-    fn write(&self, path: &Path, bytes: &[u8]) -> Result<()> {
-        fs::create_dir_all(&self.0).with_context(|| format!("creating {}", self.0.display()))?;
-        let staging = path.with_extension("tmp");
-        fs::write(&staging, bytes).with_context(|| format!("writing {}", staging.display()))?;
-        fs::rename(&staging, path).with_context(|| format!("moving {} into place", path.display()))
     }
 }
 

@@ -2209,6 +2209,7 @@ dependencies = [
  "glassdeck-luau",
  "glassdeck-messages",
  "glassdeck-package",
+ "glassdeck-paths",
  "glassdeck-platform",
  "image",
  "mlua",
@@ -2264,6 +2265,7 @@ name = "glassdeck-package"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "glassdeck-paths",
  "glassdeck-proto",
  "png",
  "serde",

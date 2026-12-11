@@ -113,12 +113,7 @@ impl BlockList {
     }
 
     pub fn save(&self) -> Result<()> {
-        if let Some(folder) = self.file.parent() {
-            fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-        }
-        let staging = self.file.with_extension("json.tmp");
-        fs::write(&staging, serde_json::to_vec_pretty(&self.all())?).with_context(|| format!("writing {}", staging.display()))?;
-        fs::rename(&staging, &self.file).with_context(|| format!("moving {} into place", self.file.display()))
+        Ok(glassdeck_paths::write_atomically(&self.file, &serde_json::to_vec_pretty(&self.all())?)?)
     }
 }
 

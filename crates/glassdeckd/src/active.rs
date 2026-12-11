@@ -155,10 +155,7 @@ impl ActivePackages {
     }
 
     fn save(&self) -> Result<()> {
-        let record = self.folder.join(RECORD);
-        let staging = record.with_extension("json.tmp");
-        fs::write(&staging, serde_json::to_vec_pretty(&self.held)?).with_context(|| format!("writing {}", staging.display()))?;
-        fs::rename(&staging, &record).with_context(|| format!("moving {} into place", record.display()))
+        Ok(glassdeck_paths::write_atomically(&self.folder.join(RECORD), &serde_json::to_vec_pretty(&self.held)?)?)
     }
 }
 

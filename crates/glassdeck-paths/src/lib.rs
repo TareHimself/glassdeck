@@ -1,6 +1,7 @@
 //! Where Glassdeck keeps its files on the PC: one folder, `%APPDATA%\Glassdeck`. Only [`DataFolder::cache`]
 //! can be deleted safely.
 
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -84,6 +85,20 @@ impl DataFolder {
     }
 }
 
+/// Writes `bytes` to `file` through a copy beside it, so a crash mid-write leaves the old file whole.
+/// Makes the folder if it isn't there.
+pub fn write_atomically(file: &Path, bytes: &[u8]) -> io::Result<()> {
+    let failed = |doing: String| move |e: io::Error| io::Error::new(e.kind(), format!("{doing}: {e}"));
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder).map_err(failed(format!("creating {}", folder.display())))?;
+    }
+    let mut staging = file.as_os_str().to_owned();
+    staging.push(".tmp");
+    let staging = PathBuf::from(staging);
+    fs::write(&staging, bytes).map_err(failed(format!("writing {}", staging.display())))?;
+    fs::rename(&staging, file).map_err(failed(format!("moving {} into place", file.display())))
+}
+
 #[cfg(not(windows))]
 fn app_package() -> io::Result<Option<String>> {
     Ok(None)
@@ -135,5 +150,17 @@ mod tests {
         assert_eq!(DataFolder::around(&data.library()), data);
         let kept = [data.library(), data.theme(), data.backups(), data.keyboard_updates(), data.keyboard_lock(), data.api(), data.active(), data.app()];
         assert!(kept.iter().all(|path| !path.starts_with(data.cache())));
+    }
+
+    #[test]
+    fn a_file_written_atomically_is_replaced_whole_with_nothing_left_beside_it() {
+        let folder = std::env::temp_dir().join(format!("glassdeck-paths-atomic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let file = folder.join("new").join("state.json");
+        write_atomically(&file, b"first").unwrap();
+        write_atomically(&file, b"second").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"second");
+        assert_eq!(fs::read_dir(folder.join("new")).unwrap().count(), 1);
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

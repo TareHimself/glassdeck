@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -136,21 +136,11 @@ impl Store {
 
     fn write(&mut self) -> Result<()> {
         if let Some(file) = &self.file {
-            write_atomically(file, &serde_json::to_string_pretty(&self.values).context("encoding a store")?)?;
+            glassdeck_paths::write_atomically(file, serde_json::to_string_pretty(&self.values).context("encoding a store")?.as_bytes())?;
         }
         self.unwritten_since = None;
         Ok(())
     }
-}
-
-/// Writes beside the file first, so a crash mid-write leaves the old store whole.
-fn write_atomically(file: &Path, text: &str) -> Result<()> {
-    if let Some(folder) = file.parent() {
-        fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-    }
-    let partial = file.with_extension("json.partial");
-    fs::write(&partial, text).with_context(|| format!("writing {}", partial.display()))?;
-    fs::rename(&partial, file).with_context(|| format!("replacing {}", file.display()))
 }
 
 /// `store.get(key)` and `store.set(key, value)` over one package's store.

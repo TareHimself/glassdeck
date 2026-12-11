@@ -271,12 +271,7 @@ pub fn load(path: &Path) -> Result<Theme> {
 }
 
 pub fn save(path: &Path, theme: &Theme) -> Result<()> {
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-    }
-    let staging = path.with_extension("json.tmp");
-    fs::write(&staging, serde_json::to_vec_pretty(theme)?).with_context(|| format!("writing {}", staging.display()))?;
-    fs::rename(&staging, path).with_context(|| format!("moving {} into place", path.display()))
+    Ok(glassdeck_paths::write_atomically(path, &serde_json::to_vec_pretty(theme)?)?)
 }
 
 #[cfg(test)]
