@@ -28,6 +28,7 @@ use glassdeck_proto::ScriptTarget;
 use crate::blocked::BlockedPackages;
 use crate::platform::Doorbell;
 use crate::upstream::Upstream;
+use crate::whole_file;
 
 /// How often the profile and module folder are checked for changes.
 const RESCAN: Duration = Duration::from_secs(1);
@@ -297,19 +298,19 @@ impl Host {
         }
     }
 
-    fn start_instance(&self, index: usize, widget: &PlacedWidget, installed: Installed, saved: Option<Vec<u8>>) -> Instance {
+    fn start_instance(&self, instance: usize, widget: &PlacedWidget, installed: Installed, saved: Option<Vec<u8>>) -> Instance {
         match self.config.blocked.error(&installed.package) {
-            Some(error) => Instance::blocked(index, widget, installed, &error),
-            None => Instance::start(index, widget, installed, saved, None),
+            Some(error) => Instance::blocked(instance, widget, installed, &error),
+            None => Instance::start(instance, widget, installed, saved, None),
         }
     }
 
     /// What each widget's script sent its host half.
     fn send_messages(&mut self) {
-        for (number, instance) in self.instances.iter_mut().enumerate() {
-            let number = u16::try_from(number).expect("layouts hold at most u16::MAX widgets");
-            for sent in instance.take_messages() {
-                self.upstream.script_message(ScriptTarget::Widget(number), sent.message, sent.payload);
+        for (instance, running) in self.instances.iter_mut().enumerate() {
+            let instance = u16::try_from(instance).expect("layouts hold at most u16::MAX widgets");
+            for sent in running.take_messages() {
+                self.upstream.script_message(ScriptTarget::Widget(instance), sent.message, sent.payload);
             }
         }
     }
@@ -358,11 +359,11 @@ impl Host {
 
     fn publish(&mut self) {
         let none = LiveCache::default();
-        for (number, instance) in self.instances.iter_mut().enumerate() {
-            let live = u16::try_from(number).ok().and_then(|n| self.live.get(&n)).unwrap_or(&none);
-            if let Some(look) = instance.draw(&self.config.font, live, self.config.drawing) {
-                let Placement { x, y, w, h } = instance.placement;
-                self.changes.put(Change::Put { layer: layer_of(number), at: Rect { x, y, w, h }, look });
+        for (instance, running) in self.instances.iter_mut().enumerate() {
+            let live = u16::try_from(instance).ok().and_then(|instance| self.live.get(&instance)).unwrap_or(&none);
+            if let Some(look) = running.draw(&self.config.font, live, self.config.drawing) {
+                let Placement { x, y, w, h } = running.placement;
+                self.changes.put(Change::Put { layer: layer_of(instance), at: Rect { x, y, w, h }, look });
             }
         }
     }
@@ -384,8 +385,8 @@ impl Host {
         }
     }
 
-    fn take_down(&self, number: usize) {
-        self.changes.put(Change::Remove { layer: layer_of(number) });
+    fn take_down(&self, instance: usize) {
+        self.changes.put(Change::Remove { layer: layer_of(instance) });
     }
 
     /// Saves a new layout from the host and runs it; an unchanged one isn't written again.
@@ -461,13 +462,13 @@ impl Host {
     /// reach them from the host half as data. Others restart, carrying over what `unload` saved when it is the same module.
     fn apply(&mut self, layout: Vec<PlacedWidget>, packages: HashMap<QualifiedId, Installed>) {
         let mut old: Vec<Option<Instance>> = std::mem::take(&mut self.instances).into_iter().map(Some).collect();
-        for (index, widget) in layout.iter().enumerate() {
+        for (instance, widget) in layout.iter().enumerate() {
             let installed = packages[&widget.package].clone();
-            let previous = old.get_mut(index).and_then(Option::take);
-            let instance = match previous {
+            let previous = old.get_mut(instance).and_then(Option::take);
+            let running = match previous {
                 Some(mut kept) if kept.package == widget.package.as_str() && kept.installed.same_version(&installed) => {
                     if kept.placement != widget.placement {
-                        self.take_down(index);
+                        self.take_down(instance);
                         match (kept.placement.w, kept.placement.h) == (widget.placement.w, widget.placement.h) {
                             true => kept.move_to(widget.placement),
                             false => kept.resize(widget.placement),
@@ -476,28 +477,28 @@ impl Host {
                     kept
                 }
                 Some(replaced) => {
-                    self.take_down(index);
+                    self.take_down(instance);
                     let same_module = replaced.package == widget.package.as_str();
                     let saved = replaced.unload();
-                    self.start_instance(index, widget, installed, if same_module { saved } else { None })
+                    self.start_instance(instance, widget, installed, if same_module { saved } else { None })
                 }
-                None => self.start_instance(index, widget, installed, None),
+                None => self.start_instance(instance, widget, installed, None),
             };
-            self.instances.push(instance);
+            self.instances.push(running);
         }
-        for (index, removed) in old.into_iter().enumerate() {
+        for (instance, removed) in old.into_iter().enumerate() {
             let Some(removed) = removed else { continue };
-            self.take_down(index);
+            self.take_down(instance);
             drop(removed.unload());
         }
         let count = self.instances.len();
-        self.live.retain(|number, _| usize::from(*number) < count);
+        self.live.retain(|instance, _| usize::from(*instance) < count);
     }
 }
 
 /// Widgets later in the layout go on top.
-fn layer_of(number: usize) -> u32 {
-    u32::try_from(number).expect("layouts hold at most u16::MAX widgets")
+fn layer_of(instance: usize) -> u32 {
+    u32::try_from(instance).expect("layouts hold at most u16::MAX widgets")
 }
 
 #[derive(Serialize, Deserialize)]
@@ -529,10 +530,7 @@ fn write_layout(state: &Path, layout: &[PlacedWidget]) -> Result<()> {
         .iter()
         .map(|w| SavedWidget { package: w.package.to_string(), x: w.placement.x, y: w.placement.y, w: w.placement.w, h: w.placement.h })
         .collect();
-    let path = state.join(LAYOUT_FILE);
-    let staging = state.join(format!("{LAYOUT_FILE}.tmp"));
-    fs::write(&staging, serde_json::to_vec(&saved)?).with_context(|| format!("writing {}", staging.display()))?;
-    fs::rename(&staging, &path).with_context(|| format!("moving {} into place", path.display()))
+    whole_file::write(&state.join(LAYOUT_FILE), &serde_json::to_vec(&saved)?)
 }
 
 #[cfg(test)]

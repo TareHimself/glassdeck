@@ -24,7 +24,7 @@ use glassdeck_layout::{Layout, Variant};
 use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
 use glassdeck_luau::options::read_values;
 use glassdeck_luau::{PackageResources, Print};
-use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
+use glassdeck_proto::compositor::{MAX_SCRIPT_PAYLOAD_LEN, PanelRect};
 use glassdeck_package::{Board, Deck, EffectArea, EffectProgram, EffectShaderFiles, PANEL, pack_folder};
 use glassdeck_slang::compile::{Compilers, LoadWhenNeeded};
 use serde::{Deserialize, Serialize};
@@ -347,9 +347,9 @@ fn open(board: Option<&Path>, canvas: &Canvas, print: Option<Print>) -> Result<P
 }
 
 /// Key `key` of the layout, in panel pixels.
-fn key_at(layout: &Layout, key: u16) -> Option<[u16; 4]> {
+fn key_at(layout: &Layout, key: u16) -> Option<PanelRect> {
     let rect = layout.keys.get(usize::from(key))?;
-    Some([rect.x, rect.y, rect.width, rect.height].map(|side| side.round() as u16))
+    Some(PanelRect::rounded(rect.x, rect.y, rect.width, rect.height))
 }
 
 fn still_key() -> u16 {
@@ -368,7 +368,7 @@ fn still(canvas: &mut Canvas, effect: &mut PreviewEffect) -> Result<Option<Effec
     let mut presses = Presses::new(effect.lifetime());
     presses.down(key, at, since);
     let Some(drawn) = effect.frame(&mut presses, canvas, since + STILL_AGE)? else { return Ok(None) };
-    let [x, y, w, h] = at.map(|side| f32::from(side) * EFFECT_SCALE);
+    let [x, y, w, h] = at.sides().map(|side| f32::from(side) * EFFECT_SCALE);
     let room = h * AROUND_KEY;
     let around = Rect { x: (x - room).max(0.0) as u32, y: (y - room).max(0.0) as u32, w: (w + 2.0 * room) as u32, h: (h + 2.0 * room) as u32 };
     let Some(part) = Rect { x: drawn.x, y: drawn.y, w: drawn.width, h: drawn.height }.intersection(around) else { return Ok(None) };
@@ -639,7 +639,7 @@ end)
     #[test]
     fn the_ring_draws_a_still_around_the_j_key() {
         let picture = still_of("ring", EffectSource::BuiltIn).expect("the ring draws at 0.2 s");
-        let [x, y, w, h] = key_at(&Layout::new(LAYOUT), still_key()).unwrap().map(|side| (f32::from(side) * EFFECT_SCALE) as u32);
+        let [x, y, w, h] = key_at(&Layout::new(LAYOUT), still_key()).unwrap().sides().map(|side| (f32::from(side) * EFFECT_SCALE) as u32);
         assert!(picture.x <= x && picture.y <= y && picture.x + picture.width >= x + w && picture.y + picture.height >= y + h, "{:?}", (picture.x, picture.y, picture.width, picture.height));
     }
 

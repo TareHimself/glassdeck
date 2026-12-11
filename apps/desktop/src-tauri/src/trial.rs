@@ -19,6 +19,7 @@ use glassdeck_package::{API, BlockList, Blocked, Deck, DeckManifest, PackageType
 use glassdeck_paths::DataFolder;
 use glassdeck_slang::Slang;
 use glassdeck_gpu::key_effects::{EFFECT_SCALE, KeyEffect, Press, Stage};
+use glassdeck_proto::compositor::PanelRect;
 use glassdeck_widget::{Drawing, Drawn, Installed, Instance, LiveCache};
 use serde::Serialize;
 use specta::Type;
@@ -290,7 +291,7 @@ fn try_effect(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
         Err(e) => return Ok(Trial::failed(&e)),
     };
     let since = Instant::now();
-    let press = Press { key: 0, at: [100, 500, 105, 105], since, stage: Stage::Held };
+    let press = Press { key: 0, at: PanelRect { x: 100, y: 500, width: 105, height: 105 }, since, stage: Stage::Held };
     Ok(effect.draw(&press, since + STEP, (960, 540), EFFECT_SCALE).map_or_else(|e| Trial::failed(&e), |_| Trial::Works))
 }
 

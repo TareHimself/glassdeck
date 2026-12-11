@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use resvg::tiny_skia::Pixmap;
 
-use crate::request;
+use crate::whole_file;
 
 /// The package makes this. A reboot clears /run.
 pub const REQUEST: &str = "/run/glassdeck-screenshot";
@@ -26,7 +26,7 @@ pub fn as_seen(mut pixels: Vec<u32>, turned: bool) -> Vec<u32> {
 
 /// Saves premultiplied ARGB pixels.
 pub fn save(size: (u32, u32), pixels: &[u32], picture: &Path) -> Result<()> {
-    request::write_whole(picture, &png(size, pixels)?)
+    whole_file::write(picture, &png(size, pixels)?)
 }
 
 fn png((width, height): (u32, u32), pixels: &[u32]) -> Result<Vec<u8>> {

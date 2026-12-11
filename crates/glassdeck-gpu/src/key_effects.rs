@@ -14,6 +14,7 @@ use glassdeck_draw::gl::PressValues;
 use glassdeck_layout::{KEY_RADIUS, Variant};
 use glassdeck_luau::{PackageResources, Print};
 use glassdeck_package::{Board, EffectArea};
+use glassdeck_proto::compositor::PanelRect;
 use glassdeck_widget::{Area, Color, Drawn, EffectScript, Paint, PressView, Shape, load_font};
 
 use crate::widgets::rect::Rect;
@@ -108,8 +109,7 @@ pub fn step(since: Instant, stage: Stage, event: Event, lifetime: Lifetime) -> O
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Press {
     pub key: u16,
-    /// The key in upright panel pixels: x, y, width, height
-    pub at: [u16; 4],
+    pub at: PanelRect,
     pub since: Instant,
     pub stage: Stage,
 }
@@ -127,7 +127,7 @@ impl Presses {
     }
 
     /// A key that's already held stays one press; one that's fading starts another over it.
-    pub fn down(&mut self, key: u16, at: [u16; 4], now: Instant) {
+    pub fn down(&mut self, key: u16, at: PanelRect, now: Instant) {
         if self.live.values().any(|press| press.key == key && press.stage == Stage::Held) {
             return;
         }
@@ -177,7 +177,7 @@ impl Presses {
 
 /// The key of `press` on a layer drawn at `scale` times the panel's size.
 fn key_on_layer(press: &Press, scale: f32) -> Area {
-    let [x, y, w, h] = press.at.map(|side| f32::from(side) * scale);
+    let [x, y, w, h] = press.at.sides().map(|side| f32::from(side) * scale);
     Area { x, y, w, h }
 }
 
@@ -252,7 +252,7 @@ pub fn press_view(press: &Press, at: Rect, key_area: Area, now: Instant, scale: 
 
 /// `press` at `now` as a shader effect's `Press` has it: in panel pixels, `released` negative while held.
 pub fn press_values(press: &Press, now: Instant) -> PressValues {
-    let [x, y, w, h] = press.at.map(f32::from);
+    let [x, y, w, h] = press.at.sides().map(f32::from);
     let released = match press.stage {
         Stage::Held => -1.0,
         Stage::Released { at } => now.saturating_duration_since(at).as_secs_f32(),
@@ -392,10 +392,14 @@ fn with_alpha(color: Color, alpha: f32) -> Color {
 mod tests {
     use super::*;
 
+    fn rect(x: u16, y: u16, width: u16, height: u16) -> PanelRect {
+        PanelRect { x, y, width, height }
+    }
+
     #[test]
     fn a_shader_gets_its_press_in_panel_pixels_and_released_only_once_up() {
         let since = Instant::now();
-        let held = Press { key: 52, at: [100, 500, 105, 105], since, stage: Stage::Held };
+        let held = Press { key: 52, at: rect(100, 500, 105, 105), since, stage: Stage::Held };
         let values = press_values(&held, since + Duration::from_millis(250));
         assert_eq!((values.key_index, values.key_center, values.key_size), (52, [152.5, 552.5], [105.0, 105.0]));
         assert!((values.age - 0.25).abs() < 1e-6 && values.released < 0.0);
@@ -454,11 +458,11 @@ mod tests {
     fn a_held_key_is_one_press_and_a_fading_one_starts_another() {
         let now = Instant::now();
         let mut presses = Presses::new(BUILT_IN_LIFETIME);
-        presses.down(7, [0, 0, 10, 10], now);
-        presses.down(7, [0, 0, 10, 10], now);
+        presses.down(7, rect(0, 0, 10, 10), now);
+        presses.down(7, rect(0, 0, 10, 10), now);
         assert_eq!(presses.iter().count(), 1);
         presses.up(7, now + Duration::from_millis(50));
-        presses.down(7, [0, 0, 10, 10], now + Duration::from_millis(60));
+        presses.down(7, rect(0, 0, 10, 10), now + Duration::from_millis(60));
         assert_eq!(presses.iter().count(), 2);
         presses.up(7, now + Duration::from_millis(70));
         assert_eq!(presses.tick(now + Duration::from_millis(500)), [0]);
@@ -470,8 +474,8 @@ mod tests {
     fn an_effect_can_finish_a_press_early() {
         let now = Instant::now();
         let mut presses = Presses::new(Lifetime { at_least: Duration::ZERO, linger: Duration::from_secs(10) });
-        presses.down(3, [0, 0, 10, 10], now);
-        presses.down(4, [0, 0, 10, 10], now);
+        presses.down(3, rect(0, 0, 10, 10), now);
+        presses.down(4, rect(0, 0, 10, 10), now);
         presses.finish(0);
         assert_eq!(presses.iter().map(|(layer, press)| (layer, press.key)).collect::<Vec<_>>(), [(1, 4)]);
         presses.finish(0);
@@ -481,7 +485,7 @@ mod tests {
     #[test]
     fn a_scripted_effect_sees_its_key_in_its_box() {
         let since = Instant::now();
-        let press = Press { key: 9, at: [100, 200, 100, 100], since, stage: Stage::Released { at: since + Duration::from_millis(300) } };
+        let press = Press { key: 9, at: rect(100, 200, 100, 100), since, stage: Stage::Released { at: since + Duration::from_millis(300) } };
         let (area, key) = drawing_area(EffectArea::Key, &press, (960, 540), 0.5).unwrap();
         assert_eq!(area, Rect { x: 0, y: 0, w: 200, h: 250 }, "two keys round it, cut at the top left");
         assert_eq!(key, Area { x: 50.0, y: 100.0, w: 50.0, h: 50.0 });
@@ -493,7 +497,7 @@ mod tests {
 
     #[test]
     fn a_wide_keys_area_stays_around_it() {
-        let space = Press { key: 80, at: [600, 900, 660, 100], since: Instant::now(), stage: Stage::Held };
+        let space = Press { key: 80, at: rect(600, 900, 660, 100), since: Instant::now(), stage: Stage::Held };
         let (area, key) = drawing_area(EffectArea::Key, &space, (960, 540), 0.5).unwrap();
         assert_eq!(area, Rect { x: 200, y: 350, w: 530, h: 190 }, "100 either side, and cut at the bottom");
         assert_eq!(key, Area { x: 100.0, y: 100.0, w: 330.0, h: 50.0 });
@@ -501,7 +505,7 @@ mod tests {
 
     #[test]
     fn a_whole_board_effect_draws_anywhere_with_the_key_where_it_is() {
-        let press = Press { key: 9, at: [100, 200, 100, 100], since: Instant::now(), stage: Stage::Held };
+        let press = Press { key: 9, at: rect(100, 200, 100, 100), since: Instant::now(), stage: Stage::Held };
         let (area, key) = drawing_area(EffectArea::Board, &press, (960, 540), 0.5).unwrap();
         assert_eq!(area, Rect { x: 0, y: 0, w: 960, h: 540 });
         assert_eq!(key, Area { x: 50.0, y: 100.0, w: 50.0, h: 50.0 });
@@ -518,7 +522,7 @@ mod tests {
         let keymap = glassdeck_layout::keymap::Keymap::default_for(Variant::Ansi);
         let h = (0..keymap.keys()).find(|&key| keymap.label(0, key) == "H").unwrap();
         let key = &glassdeck_layout::Layout::new(Variant::Ansi).keys[h];
-        let at = [key.x, key.y, key.width, key.height].map(|side| side.round() as u16);
+        let at = PanelRect::rounded(key.x, key.y, key.width, key.height);
         let since = Instant::now();
         let held = Press { key: h as u16, at, since, stage: Stage::Held };
         let lit = effect.draw(&held, since + Duration::from_millis(100), (960, 540), EFFECT_SCALE).unwrap().unwrap();
@@ -543,7 +547,7 @@ mod tests {
         let mut effect = KeyEffect::scripted(&scratch.join("sparkle.board"), Variant::Ansi, None).unwrap();
         assert_eq!(effect.lifetime(), Lifetime { at_least: Duration::ZERO, linger: Duration::from_secs_f32(0.6) }, "from its manifest");
         let since = Instant::now();
-        let press = Press { key: 30, at: [100, 500, 105, 105], since, stage: Stage::Held };
+        let press = Press { key: 30, at: rect(100, 500, 105, 105), since, stage: Stage::Held };
         let first = effect.draw(&press, since, (960, 540), 0.5).unwrap().unwrap();
         assert!(!first.done);
         let [Shape::Bitmap { area, part: Some(_), .. }] = first.shapes.as_slice() else { panic!("one sprite cell, not {:?}", first.shapes) };
@@ -556,7 +560,7 @@ mod tests {
     #[test]
     fn a_press_lights_its_key_and_its_ring_spreads_and_fades() {
         let since = Instant::now();
-        let press = Press { key: 1, at: [100, 200, 100, 100], since, stage: Stage::Held };
+        let press = Press { key: 1, at: rect(100, 200, 100, 100), since, stage: Stage::Held };
         let (area, shapes) = look(&press, since, (1920, 1080), 1.0).unwrap();
         assert_eq!(area, Rect { x: 0, y: 100, w: 300, h: 300 });
         let [Shape::Rect { area: lit, .. }, Shape::Arc { cx, cy, r, color, .. }] = &shapes[..] else { panic!("{shapes:?}") };
@@ -573,7 +577,7 @@ mod tests {
 
     #[test]
     fn a_half_size_layer_draws_everything_at_half_size() {
-        let press = Press { key: 1, at: [100, 200, 100, 100], since: Instant::now(), stage: Stage::Held };
+        let press = Press { key: 1, at: rect(100, 200, 100, 100), since: Instant::now(), stage: Stage::Held };
         let (area, shapes) = look(&press, press.since, (960, 540), 0.5).unwrap();
         assert_eq!(area, Rect { x: 0, y: 50, w: 150, h: 150 });
         let [Shape::Rect { area: lit, radius, .. }, Shape::Arc { r, width, .. }] = &shapes[..] else { panic!("{shapes:?}") };
@@ -582,9 +586,9 @@ mod tests {
 
     #[test]
     fn a_ring_near_the_edge_is_cut_to_the_screen() {
-        let press = Press { key: 0, at: [0, 980, 100, 100], since: Instant::now(), stage: Stage::Held };
+        let press = Press { key: 0, at: rect(0, 980, 100, 100), since: Instant::now(), stage: Stage::Held };
         let (area, _) = look(&press, press.since, (1920, 1080), 1.0).unwrap();
         assert_eq!(area, Rect { x: 0, y: 880, w: 200, h: 200 });
-        assert!(look(&Press { at: [3000, 3000, 10, 10], ..press }, press.since, (1920, 1080), 1.0).is_none());
+        assert!(look(&Press { at: rect(3000, 3000, 10, 10), ..press }, press.since, (1920, 1080), 1.0).is_none());
     }
 }

@@ -7,12 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, ensure};
+use glassdeck_gpu::job::{Display, Job};
 use glassdeck_layout::Variant;
 use glassdeck_package::{Board, PackageType, QualifiedId};
-use glassdeck_proto::{BUILT_IN_EFFECT, Kind};
+use glassdeck_proto::{BUILT_IN_EFFECT, ScriptKind};
 
 use crate::effect_feed::EffectFeed;
 use crate::platform::{KeyEffects, Registrar};
+use crate::whole_file;
 
 /// The file in the state folder that remembers the chosen effect
 const SAVED_FILE: &str = "effect";
@@ -75,19 +77,11 @@ pub enum KeyEffectChoice {
 
 impl KeyEffectChoice {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub fn renderer_args(&self) -> Vec<String> {
+    pub fn job(&self, display: Display) -> Job {
         match self {
-            Self::BuiltIn => vec!["--built-in-effect".into()],
-            Self::Scripted { board, layout } => vec!["--effect".into(), board.display().to_string(), "--layout".into(), layout_name(*layout).into()],
+            Self::BuiltIn => Job::BuiltInEffect { display },
+            Self::Scripted { board, layout } => Job::Effect { board: board.clone(), layout: (*layout).into(), display },
         }
-    }
-}
-
-/// How glassdeck-gpu's `--layout` names `layout`.
-pub fn layout_name(layout: Variant) -> &'static str {
-    match layout {
-        Variant::Ansi => "ansi",
-        Variant::Iso => "iso",
     }
 }
 
@@ -183,10 +177,10 @@ impl KeyEffectSlot {
 
     /// A message from the effect's host half: handed to the effect if it's running, and a state kept for
     /// whenever it starts again.
-    pub fn script_message(&self, kind: Kind, message: u16, payload: Vec<u8>) -> Result<()> {
+    pub fn script_message(&self, kind: ScriptKind, message: u16, payload: Vec<u8>) -> Result<()> {
         let mut slot = self.lock();
         let delivered = slot.live().map_or(Ok(()), |running| running.deliver_message(message, &payload));
-        if kind == Kind::KeyboardState {
+        if kind == ScriptKind::KeyboardState {
             slot.states.insert(message, payload);
         }
         delivered
@@ -222,13 +216,13 @@ fn read_saved(state: &Path) -> Result<EffectSelection> {
 }
 
 fn write_saved(state: &Path, selection: &EffectSelection) -> Result<()> {
-    let staging = state.join(format!("{SAVED_FILE}.tmp"));
-    fs::write(&staging, selection.saved_as()).context("remembering the key effect")?;
-    fs::rename(&staging, state.join(SAVED_FILE)).context("remembering the key effect")
+    whole_file::write(&state.join(SAVED_FILE), selection.saved_as().as_bytes()).context("remembering the key effect")
 }
 
 #[cfg(test)]
 mod tests {
+    use glassdeck_gpu::job::{KeyboardLayout, PanelRotation};
+
     use super::*;
     use crate::effect_feed::EffectFrame;
     use crate::platform::Doorbell;
@@ -262,10 +256,11 @@ mod tests {
         let EffectSelection::Package(id) = &sparkle else { unreachable!() };
         fs::write(packages.join(Board::file_name(id)), b"board").unwrap();
         let choice = sparkle.choice(&packages, Variant::Iso).unwrap().unwrap();
-        let args = choice.renderer_args();
-        assert_eq!((args[0].as_str(), &args[2..]), ("--effect", &["--layout".to_owned(), "iso".to_owned()][..]));
+        let display = Display { compositor_fd: 3, panel_rotation: PanelRotation::Turned180 };
+        let board = packages.join(Board::file_name(id));
+        assert_eq!(choice.job(display), Job::Effect { board, layout: KeyboardLayout::Iso, display });
         assert_eq!(EffectSelection::Off.choice(&packages, Variant::Ansi).unwrap(), None);
-        assert_eq!(KeyEffectChoice::BuiltIn.renderer_args(), ["--built-in-effect"]);
+        assert_eq!(KeyEffectChoice::BuiltIn.job(display), Job::BuiltInEffect { display });
         fs::remove_dir_all(&packages).unwrap();
     }
 }

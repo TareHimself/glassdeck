@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 use drm::buffer::{Buffer, DrmFourcc, DrmModifier, Handle as BufferHandle, PlanarBuffer};
 use drm::control::atomic::AtomicModeReq;
 
-use crate::PanelRotation;
+use glassdeck_gpu::job::PanelRotation;
 use drm::control::dumbbuffer::DumbBuffer;
 use drm::control::property::{Value, ValueType};
 use drm::control::{
@@ -179,8 +179,8 @@ impl KeyLayer {
 /// The whole key layer, drawn by the GPU: widgets, with the labels over them.
 struct GpuWidgets {
     painter: WidgetPainter,
-    /// The label plane's IN_FENCE_FD, so a commit can wait for the GPU instead of this thread
-    in_fence: Option<property::Handle>,
+    /// The label plane's IN_FENCE_FD, so a commit can wait for the GPU instead of this thread, or why it has none
+    in_fence: Result<property::Handle>,
 }
 
 impl GpuWidgets {
@@ -200,7 +200,7 @@ impl GpuWidgets {
             Ok((fd, layout))
         };
         let painter = WidgetPainter::new([export(&surfaces[0])?, export(&surfaces[1])?], rect, turned)?;
-        let in_fence = property_handle(card, plane, "IN_FENCE_FD").ok();
+        let in_fence = property_handle(card, plane, "IN_FENCE_FD");
         Ok(Self { painter, in_fence })
     }
 }
@@ -253,7 +253,6 @@ pub struct Compositor {
     framebuffers: HashMap<u64, framebuffer::Handle>,
     outcomes: Vec<Outcome>,
     keys: KeyLayer,
-    /// `None` when the GPU can't draw into the key layer; widgets are then written there by the CPU
     widgets: Widgets,
     label_layers: LabelLayers,
     doorbell: Arc<Doorbell>,
@@ -316,7 +315,10 @@ impl Compositor {
         let buffers = [Surface::new(&card, size, &image)?, Surface::new(&card, size, &image)?];
         let widgets = match GpuWidgets::open(&card, label_plane, &buffers, size, turned) {
             Ok(widgets) => {
-                println!("Widgets: drawn by the GPU with Murrine{}", if widgets.in_fence.is_some() { ", fenced" } else { "" });
+                match &widgets.in_fence {
+                    Ok(_) => println!("Widgets: drawn by the GPU with Murrine, fenced"),
+                    Err(e) => println!("Widgets: drawn by the GPU with Murrine, not fenced: {e:#}"),
+                }
                 Widgets::Gpu(widgets)
             }
             Err(e) => {
@@ -518,9 +520,9 @@ impl Compositor {
             let back = 1 - self.keys.front;
             let fb = self.keys.prepare_back();
             if let Widgets::Gpu(widgets) = &mut self.widgets {
-                let done = widgets.painter.draw(back, widgets.in_fence.is_some())?;
-                if let (Done::After(fence), Some(in_fence)) = (done, widgets.in_fence) {
-                    request.add_property(self.keys.plane, in_fence, Value::SignedRange(fence.as_raw_fd() as i64));
+                let done = widgets.painter.draw(back, widgets.in_fence.is_ok())?;
+                if let (Done::After(fence), Ok(in_fence)) = (done, &widgets.in_fence) {
+                    request.add_property(self.keys.plane, *in_fence, Value::SignedRange(fence.as_raw_fd() as i64));
                     waiting_on = Some(fence);
                 }
             }

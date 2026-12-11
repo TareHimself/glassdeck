@@ -1,6 +1,7 @@
 mod blocked;
 mod director;
 mod effect_feed;
+mod handover;
 mod indicator;
 mod key_effect;
 mod kept_locale;
@@ -27,11 +28,11 @@ mod screen;
 mod screenshot;
 mod sessions;
 mod stats;
-mod switching;
 mod update;
 mod upstream;
 #[cfg(any(target_os = "linux", test))]
 mod usb_link;
+mod whole_file;
 mod widgets;
 
 #[cfg(target_os = "linux")]
@@ -51,6 +52,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use glassdeck_gpu::job::{KeyboardLayout, PanelRotation};
 use glassdeck_luau::placement::{Placement, PlacedWidget};
 use glassdeck_package::QualifiedId;
 use glassdeck_proto::connection::{Connection, Reading};
@@ -59,13 +61,13 @@ use glassdeck_proto::{Action, Message, Mode, PACED_PLAYOUT_DELAY_US, PutFile, Sc
 use blocked::BlockedPackages;
 use director::{Director, SharedDirector, lock};
 use effect_feed::{EffectFeed, EffectFrame, EffectTimes};
-use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Rect, Variant};
+use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Variant};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::usage::KeysByUsage;
 use glassdeck_scanner_proto::key_states::ScannerKeyState;
 use key_effect::KeyEffectSlot;
 use local::BackgroundKeys;
-use key_presses::{KeyChange, ReportStats};
+use key_presses::ReportStats;
 use indicator::{Busy, Indicator, UploadProgress};
 use mailbox::{Mailbox, Mailboxes, ShownFrame, Taken, Timing};
 use overlay::{Labels, Overlay};
@@ -76,7 +78,7 @@ use put::{Folders, QUEUED_PIECES};
 use screen::Event;
 use sessions::Listener;
 use stats::{FrameTimes, LatencyStats};
-use switching::Switching;
+use handover::Handover;
 use mailbox::FeedId;
 use upstream::Upstream;
 use widgets::{Change, Changes, Input};
@@ -120,31 +122,6 @@ struct Cli {
     /// Where the keyboard keeps its own state: the chosen background and the widget layout
     #[arg(long, default_value = platform::DEFAULT_STATE)]
     state: PathBuf,
-}
-
-/// How the panel is mounted. Flux's keyboard has it upside down (its Weston config says
-/// `transform=rotate-180`), so the display controller turns every plane.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum PanelRotation {
-    #[value(name = "0")]
-    Upright,
-    #[value(name = "180")]
-    Turned180,
-}
-
-#[derive(Clone, Copy, clap::ValueEnum)]
-enum KeyboardLayout {
-    Ansi,
-    Iso,
-}
-
-impl From<KeyboardLayout> for Variant {
-    fn from(layout: KeyboardLayout) -> Self {
-        match layout {
-            KeyboardLayout::Ansi => Variant::Ansi,
-            KeyboardLayout::Iso => Variant::Iso,
-        }
-    }
 }
 
 fn main() {
@@ -266,28 +243,24 @@ impl KeyFollower {
                 self.changes.put(change);
             }
         }
-        let changed = key_presses::changes(&self.down, &report.down);
+        let changed = key_presses::changes(&self.down, &report.down, &self.layout.keys);
         self.count(&report, changed.len());
         self.down = report.down;
-        let presses: Vec<(u16, bool, [u16; 4])> = changed
-            .into_iter()
-            .filter_map(|KeyChange { key, down }| Some((u16::try_from(key).ok()?, down, panel_pixels(self.layout.keys.get(key)?))))
-            .collect();
         let (feed, failed) = (&self.effect_feed, &mut self.effects_failed);
         self.effects.with_running(|effects| {
-            for &(key, down, at) in &presses {
-                if down {
+            for &change in &changed {
+                if change.down {
                     feed.pressed(unix_micros());
                 }
-                if let Err(e) = effects.key(key, down, at)
+                if let Err(e) = effects.key(change)
                     && !std::mem::replace(failed, true)
                 {
                     eprintln!("error: telling the key effects about a key: {e:#}");
                 }
             }
         });
-        for &(key, down, at) in &presses {
-            if let Err(e) = self.background_keys.key(key, down, at)
+        for &change in &changed {
+            if let Err(e) = self.background_keys.key(change)
                 && !std::mem::replace(&mut self.background_failed, true)
             {
                 eprintln!("error: telling the background about a key: {e:#}");
@@ -310,11 +283,6 @@ impl KeyFollower {
         }
         self.counted_since = Instant::now();
     }
-}
-
-/// x, y, width and height, rounded to whole panel pixels.
-fn panel_pixels(rect: &Rect) -> [u16; 4] {
-    [rect.x, rect.y, rect.width, rect.height].map(|side| side.round().clamp(0.0, f32::from(u16::MAX)) as u16)
 }
 
 pub(crate) use glassdeck_widget::load_font;
@@ -354,7 +322,6 @@ fn accept_loop(
     }
     let mut digests = put::Digests::default();
     loop {
-        let mut state = SessionState::Idle;
         let result = listener.accept().and_then(|(session, from)| {
             println!("Sender connected from {from}");
             upstream.connected(Arc::clone(&session));
@@ -367,7 +334,7 @@ fn accept_loop(
                 let inventory = Message::Inventory { packages: digests.inventory(folders)? };
                 upstream.send(&inventory).context("telling the host what's installed")?;
                 upstream.send(&blocked.message()).context("telling the host what's blocked")?;
-                let served = serve(&*session, mailboxes, director, widgets, &pieces, upstream, folders, blocked, effects, locale, &mut state);
+                let served = serve(&*session, mailboxes, director, widgets, &pieces, upstream, folders, blocked, effects, locale);
                 drop(pieces);
                 served
             });
@@ -379,9 +346,7 @@ fn accept_loop(
             Ok(()) => println!("Sender disconnected"),
             Err(e) => eprintln!("error: {e:#}"),
         }
-        if matches!(state, SessionState::Streaming(_)) {
-            report(lock(director).handle(Event::StreamEnded));
-        }
+        report(lock(director).handle(Event::SenderGone));
     }
 }
 
@@ -417,8 +382,23 @@ struct Playback {
     mailbox: Arc<Mailbox>,
 }
 
+/// What a connection is doing: nothing, or playing a stream.
+enum Session {
+    Idle,
+    Streaming(Playback),
+}
+
+impl Session {
+    fn state(&self) -> SessionState {
+        match self {
+            Self::Idle => SessionState::Idle,
+            Self::Streaming(playback) => SessionState::Streaming(playback.info),
+        }
+    }
+}
+
 fn serve(
-    session: &dyn Connection,
+    connection: &dyn Connection,
     mailboxes: &Mailboxes,
     director: &SharedDirector,
     widgets: &Sender<Input>,
@@ -428,14 +408,12 @@ fn serve(
     blocked: &BlockedPackages,
     effects: &KeyEffectSlot,
     locale: &kept_locale::KeptLocale,
-    state: &mut SessionState,
 ) -> Result<()> {
-    let mut playback: Option<Playback> = None;
+    let mut session = Session::Idle;
 
-    while let Some(message) = Message::read_from(&mut Reading(session))? {
+    while let Some(message) = Message::read_from(&mut Reading(connection))? {
         let received_us = unix_micros();
-        let (next, action) = step(*state, &message)?;
-        *state = next;
+        let (next, action) = step(session.state(), &message)?;
         match action {
             Action::Begin(info) => {
                 let mailbox = mailboxes.open();
@@ -443,10 +421,10 @@ fn serve(
                 lock(director).handle(Event::StreamStarted)?;
                 let decoder = Decoder::new(&info)?;
                 println!("Stream {}: {:?} {}x{} {:?} via {}", info.stream_id, info.codec, info.width, info.height, info.mode, decoder.name);
-                playback = Some(Playback { info, decoder, clock: None, mailbox });
+                session = Session::Streaming(Playback { info, decoder, clock: None, mailbox });
             }
             Action::Decode(frame) => {
-                let playback = playback.as_mut().expect("session is streaming");
+                let Session::Streaming(playback) = &mut session else { unreachable!("step decodes only while streaming") };
                 for picture in playback.decoder.decode(&frame.payload, frame.time_us)? {
                     let timing = match playback.info.mode {
                         Mode::Live { clock_offset_us } => Timing::Live {
@@ -465,7 +443,7 @@ fn serve(
             }
             Action::End => {
                 println!("Stream ended");
-                playback = None;
+                session = Session::Idle;
                 lock(director).handle(Event::StreamEnded)?;
             }
             Action::SelectBackground(name) => report(lock(director).select(name)),
@@ -483,7 +461,7 @@ fn serve(
             },
             Action::BackgroundData(payload) => report(lock(director).background_data(payload.to_vec())),
             Action::EffectData(payload) => report(effects.effect_data(payload.to_vec())),
-            Action::ModuleData { instance, payload } => {
+            Action::WidgetData { instance, payload } => {
                 widgets.send(Input::Data { instance, payload: payload.to_vec() }).context("the widget thread has stopped")?
             }
             Action::ScriptMessage { to: ScriptTarget::Background, kind, message, payload } => {
@@ -493,7 +471,7 @@ fn serve(
             Action::ScriptMessage { to: ScriptTarget::Widget(instance), message, payload, .. } => widgets
                 .send(Input::Message { instance, message, payload: payload.to_vec() })
                 .context("the widget thread has stopped")?,
-            Action::ModuleResource { instance, name, data } => widgets
+            Action::WidgetResource { instance, name, data } => widgets
                 .send(Input::Resource { instance, name: name.to_owned(), data: data.to_vec() })
                 .context("the widget thread has stopped")?,
             Action::HostTime { unix_ms, utc_offset_s } => keep_host_time(unix_ms, utc_offset_s),
@@ -509,6 +487,7 @@ fn serve(
                 upstream.send(&reply).context("answering a clock probe")?;
             }
         }
+        debug_assert_eq!(session.state(), next, "the session moves as step says");
     }
     Ok(())
 }
@@ -544,9 +523,7 @@ fn compose_loop(
     let mut stats_since = Instant::now();
     let mut in_flight: HashMap<u64, (FeedId, Timing)> = HashMap::new();
     let mut next_token = 0;
-    let mut switch = Switching::BLANK;
-    // The feed whose first picture went up in place of what was there, until a picture of it is on screen
-    let mut taking_over: Option<FeedId> = None;
+    let mut feeds = Handover::<FeedId>::default();
     let mut line = Indicator::idle(Instant::now());
     let mut line_on_panel = line.pixels();
     // Key effect pictures, with when the key press each is the first to show went down, and when each was
@@ -565,15 +542,14 @@ fn compose_loop(
             compositor.show_changes(changed)?;
         }
         for event in switches {
-            switch = switching::step(switch, event).0;
+            feeds = handover::step(feeds, event).handover;
         }
         for (feed, ShownFrame { picture, timing }) in frames {
-            let (next, effect) = switching::step(switch, switching::Event::Picture(feed));
-            switch = next;
-            match effect {
-                Some(switching::Effect::Show) => {}
-                Some(switching::Effect::TakeOver) => taking_over = Some(feed),
-                Some(switching::Effect::Drop) | None => continue,
+            let step = handover::step(feeds, handover::Event::Picture(feed));
+            feeds = step.handover;
+            match step.effect {
+                Some(handover::Effect::Show | handover::Effect::TakeOver) => {}
+                Some(handover::Effect::Drop | handover::Effect::Up) | None => continue,
             }
             in_flight.insert(next_token, (feed, timing));
             compositor.submit(picture, next_token)?;
@@ -592,7 +568,7 @@ fn compose_loop(
         let now = Instant::now();
         let busy = match uploads.get() {
             Some(fraction) => Busy::Uploading(fraction),
-            None if switch.waiting() => Busy::Waiting,
+            None if feeds.waiting() => Busy::Waiting,
             None => Busy::Idle,
         };
         line = line.advance(now, busy);
@@ -622,7 +598,9 @@ fn compose_loop(
             stats = match outcome {
                 Outcome::Presented { token, at_us } => {
                     let (feed, timing) = in_flight.remove(&token).context("presented an unknown picture")?;
-                    if taking_over.take_if(|incoming| *incoming == feed).is_some() {
+                    let step = handover::step(feeds, handover::Event::Presented(feed));
+                    feeds = step.handover;
+                    if step.effect == Some(handover::Effect::Up) {
                         // It's gone only at shutdown, when nobody needs to hear.
                         let _ = on_screen.send(feed);
                     }

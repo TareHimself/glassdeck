@@ -139,39 +139,45 @@ fn find_moov(source: &(impl ReadAt + ?Sized)) -> Result<Vec<u8>> {
     bail!("the MP4 has no moov box")
 }
 
-fn child<'a>(data: &'a [u8], path: &[&[u8; 4]]) -> Result<&'a [u8]> {
+/// The box at `path` inside `data`, or `None` when one on the way isn't there. A box that can't be
+/// read is an error, not a missing one.
+fn child<'a>(data: &'a [u8], path: &[&[u8; 4]]) -> Result<Option<&'a [u8]>> {
     let mut current = data;
     for kind in path {
-        current = boxes(current)?
-            .find(|b| b.kind == **kind)
-            .map(|b| b.body)
-            .with_context(|| format!("missing {} box", String::from_utf8_lossy(*kind)))?;
+        match boxes(current)?.find(|b| b.kind == **kind) {
+            Some(found) => current = found.body,
+            None => return Ok(None),
+        }
     }
-    Ok(current)
+    Ok(Some(current))
+}
+
+fn required<'a>(data: &'a [u8], path: &[&[u8; 4]]) -> Result<&'a [u8]> {
+    child(data, path)?.with_context(|| {
+        let names: Vec<_> = path.iter().map(|kind| String::from_utf8_lossy(*kind)).collect();
+        format!("missing {} box", names.join("/"))
+    })
 }
 
 fn is_video(trak: &[u8]) -> Result<bool> {
-    let hdlr = child(trak, &[b"mdia", b"hdlr"])?;
+    let hdlr = required(trak, &[b"mdia", b"hdlr"])?;
     Ok(hdlr.get(8..12) == Some(b"vide"))
 }
 
 fn parse_track(trak: &[u8]) -> Result<VideoTrack> {
-    let mdia = child(trak, &[b"mdia"])?;
-    let timescale = timescale(child(mdia, &[b"mdhd"])?)?;
-    let stbl = child(mdia, &[b"minf", b"stbl"])?;
-    let entry = SampleEntry::parse(child(stbl, &[b"stsd"])?)?;
+    let mdia = required(trak, &[b"mdia"])?;
+    let timescale = timescale(required(mdia, &[b"mdhd"])?)?;
+    let stbl = required(mdia, &[b"minf", b"stbl"])?;
+    let entry = SampleEntry::parse(required(stbl, &[b"stsd"])?)?;
 
-    let sizes = sample_sizes(child(stbl, &[b"stsz"])?)?;
-    let deltas = expand_runs(child(stbl, &[b"stts"])?, sizes.len())?;
-    let composition = match child(stbl, &[b"ctts"]) {
-        Ok(ctts) => composition_offsets(ctts, sizes.len())?,
-        Err(_) => vec![0; sizes.len()],
+    let sizes = sample_sizes(required(stbl, &[b"stsz"])?)?;
+    let deltas = expand_runs(required(stbl, &[b"stts"])?, sizes.len())?;
+    let composition = match child(stbl, &[b"ctts"])? {
+        Some(ctts) => composition_offsets(ctts, sizes.len())?,
+        None => vec![0; sizes.len()],
     };
     let offsets = sample_offsets(stbl, &sizes)?;
-    let sync = match child(stbl, &[b"stss"]) {
-        Ok(stss) => Some(sync_samples(stss)?),
-        Err(_) => None,
-    };
+    let sync = child(stbl, &[b"stss"])?.map(sync_samples).transpose()?;
 
     let to_us = |ticks: i128| (ticks * 1_000_000 / timescale as i128).max(0) as u64;
     let mut decode_time: i128 = 0;
@@ -232,8 +238,8 @@ impl SampleEntry {
         let (width, height) = (be_u16(fields, 24)?, be_u16(fields, 26)?);
         let children = &entry.body[VISUAL_SAMPLE_ENTRY_LEN..];
         let (codec, config) = match &entry.kind {
-            b"avc1" | b"avc3" => (Codec::H264, child(children, &[b"avcC"])?),
-            b"hvc1" | b"hev1" => (Codec::Hevc, child(children, &[b"hvcC"])?),
+            b"avc1" | b"avc3" => (Codec::H264, required(children, &[b"avcC"])?),
+            b"hvc1" | b"hev1" => (Codec::Hevc, required(children, &[b"hvcC"])?),
             other => bail!("video is {}, not H.264 or HEVC", String::from_utf8_lossy(other)),
         };
         let (nal_length_size, parameter_sets) = match codec {
@@ -315,14 +321,14 @@ fn composition_offsets(ctts: &[u8], samples: usize) -> Result<Vec<i64>> {
 }
 
 fn sample_offsets(stbl: &[u8], sizes: &[u32]) -> Result<Vec<u64>> {
-    let chunks: Vec<u64> = match (child(stbl, &[b"stco"]), child(stbl, &[b"co64"])) {
-        (Ok(stco), _) => {
+    let chunks: Vec<u64> = match (child(stbl, &[b"stco"])?, child(stbl, &[b"co64"])?) {
+        (Some(stco), _) => {
             (0..be_u32(stco, 4)? as usize).map(|i| be_u32(stco, 8 + 4 * i).map(u64::from)).collect::<Result<_>>()?
         }
-        (_, Ok(co64)) => (0..be_u32(co64, 4)? as usize).map(|i| be_u64(co64, 8 + 8 * i)).collect::<Result<_>>()?,
-        _ => bail!("the video track has no chunk offsets"),
+        (None, Some(co64)) => (0..be_u32(co64, 4)? as usize).map(|i| be_u64(co64, 8 + 8 * i)).collect::<Result<_>>()?,
+        (None, None) => bail!("the video track has no chunk offsets"),
     };
-    let stsc = child(stbl, &[b"stsc"])?;
+    let stsc = required(stbl, &[b"stsc"])?;
     let runs: Vec<(u32, u32)> = (0..be_u32(stsc, 4)? as usize)
         .map(|i| Ok((be_u32(stsc, 8 + 12 * i)?, be_u32(stsc, 12 + 12 * i)?)))
         .collect::<Result<_>>()?;
@@ -457,6 +463,15 @@ mod tests {
         let file = sample_mp4(0);
         let track = VideoTrack::read(file.as_slice()).unwrap();
         assert!(track.access_unit(track.samples[1], &[0, 0, 0, 9, 0x41]).is_err());
+    }
+
+    #[test]
+    fn a_box_that_cant_be_read_is_an_error_not_a_missing_box() {
+        let stbl = full_box(b"stsz", 0, &words(&[0, 0]));
+        assert_eq!(child(&stbl, &[b"ctts"]).unwrap(), None);
+        let corrupt = [&stbl[..], &[0, 0, 0, 99], b"ctts"].concat();
+        assert!(child(&corrupt, &[b"ctts"]).is_err());
+        assert!(required(&stbl, &[b"ctts"]).unwrap_err().to_string().contains("missing ctts box"));
     }
 
     #[test]

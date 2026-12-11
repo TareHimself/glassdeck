@@ -5,35 +5,82 @@
 
 use std::fmt;
 
-use crate::Kind;
+use crate::{u32_at, u64_at};
 
 pub const VERSION: u8 = 1;
-pub const HEADER_LEN: usize = 4;
 /// Room for the longest message: `Data` at its largest.
-pub const MAX_MESSAGE_LEN: usize = HEADER_LEN + MAX_DATA_LEN;
+pub const MAX_MESSAGE_LEN: usize = Header::LEN + MAX_DATA_LEN;
 /// What a canvas's host half may send in one `Data`; it's latest-wins state, not a file.
 pub const MAX_DATA_LEN: usize = 60 * 1024;
 
-const KIND_REGISTER: u8 = 1;
-const KIND_PRESENT: u8 = 2;
-const KIND_REGISTERED: u8 = 3;
-const KIND_REFUSED: u8 = 4;
-const KIND_RELEASED: u8 = 5;
-const KIND_DATA: u8 = 6;
-const KIND_SCRIPT_MESSAGE: u8 = 7;
-const KIND_SCRIPT_CRASHED: u8 = 9;
-const KIND_KEY: u8 = 10;
-const KIND_CLEAR: u8 = 11;
 /// key, down, then the key's x, y, width and height
 const KEY_LEN: usize = 11;
 const REGISTER_LEN: usize = 28;
 const ID_LEN: usize = 4;
-/// kind, message number; `ToCompositor`'s has no kind, since a canvas only sends `HostEvent`s
-const SCRIPT_MESSAGE_FIXED_LEN: usize = 3;
+/// The message number
+const SCRIPT_MESSAGE_FIXED_LEN: usize = 2;
 /// The most a canvas script message's values may pack to, so the message fits one datagram.
 pub const MAX_SCRIPT_PAYLOAD_LEN: usize = MAX_DATA_LEN - SCRIPT_MESSAGE_FIXED_LEN;
 /// Plenty for a reason, and far inside one datagram
-const MAX_REASON_LEN: usize = 512 - HEADER_LEN;
+const MAX_REASON_LEN: usize = 512 - Header::LEN;
+
+/// What a socket message is, by its number. Each kind goes one way only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MessageKind {
+    Register = 1,
+    Present = 2,
+    Registered = 3,
+    Refused = 4,
+    Released = 5,
+    Data = 6,
+    ScriptMessage = 7,
+    ScriptCrashed = 9,
+    Key = 10,
+    Clear = 11,
+}
+
+impl MessageKind {
+    const ALL: [Self; 10] = [
+        Self::Register,
+        Self::Present,
+        Self::Registered,
+        Self::Refused,
+        Self::Released,
+        Self::Data,
+        Self::ScriptMessage,
+        Self::ScriptCrashed,
+        Self::Key,
+        Self::Clear,
+    ];
+
+    pub fn from_byte(byte: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| *kind as u8 == byte)
+    }
+}
+
+/// The 4 bytes before every message's body: `VERSION`, the kind, then two zero bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub kind: MessageKind,
+}
+
+impl Header {
+    pub const LEN: usize = 4;
+
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        [VERSION, self.kind as u8, 0, 0]
+    }
+
+    pub fn decode(bytes: [u8; Self::LEN]) -> Result<Self, CompositorProtoError> {
+        let [version, kind, _, _] = bytes;
+        if version != VERSION {
+            return Err(CompositorProtoError::UnsupportedVersion(version));
+        }
+        let kind = MessageKind::from_byte(kind).ok_or(CompositorProtoError::UnknownKind(kind))?;
+        Ok(Self { kind })
+    }
+}
 
 /// A single-plane buffer layout; its fd travels beside the message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,21 +124,50 @@ pub enum FromCompositor {
     /// What the canvas's host half sent, for its script: MessagePack, at most `MAX_DATA_LEN` bytes.
     Data(Vec<u8>),
     /// A message from the canvas's host half, for its script's `bridge.on_<message>`.
-    ScriptMessage { kind: Kind, message: u16, payload: Vec<u8> },
-    /// A key went down or up, for a key effect. `at` is the key in upright panel pixels: x, y, width, height.
-    Key { key: u16, down: bool, at: [u16; 4] },
+    ScriptMessage { message: u16, payload: Vec<u8> },
+    Key(KeyChange),
+}
+
+/// A place on the panel, upright, in whole pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PanelRect {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+}
+
+impl PanelRect {
+    /// Each side rounded to a whole pixel, and held inside what a `u16` holds.
+    pub fn rounded(x: f32, y: f32, width: f32, height: f32) -> Self {
+        let pixels = |side: f32| side.round().clamp(0.0, f32::from(u16::MAX)) as u16;
+        Self { x: pixels(x), y: pixels(y), width: pixels(width), height: pixels(height) }
+    }
+
+    pub fn sides(&self) -> [u16; 4] {
+        [self.x, self.y, self.width, self.height]
+    }
+}
+
+/// A key went down or up, for a key effect or a canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyChange {
+    /// In the layout's key order
+    pub key: u16,
+    pub down: bool,
+    pub at: PanelRect,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CompositorProtoError {
     UnsupportedVersion(u8),
     UnknownKind(u8),
-    BadLength { kind: u8, len: usize },
+    WrongDirection(MessageKind),
+    BadLength { kind: MessageKind, len: usize },
     TooShort(usize),
     ReasonNotUtf8,
     DataTooLong(usize),
     ScriptPayloadTooLong(usize),
-    BadScriptKind(u8),
 }
 
 impl fmt::Display for CompositorProtoError {
@@ -99,14 +175,14 @@ impl fmt::Display for CompositorProtoError {
         match self {
             Self::UnsupportedVersion(v) => write!(f, "unsupported compositor protocol version {v} (expected {VERSION})"),
             Self::UnknownKind(k) => write!(f, "unknown compositor message kind {k}"),
-            Self::BadLength { kind, len } => write!(f, "compositor message kind {kind} has invalid length {len}"),
+            Self::WrongDirection(kind) => write!(f, "a {kind:?} compositor message sent the wrong way"),
+            Self::BadLength { kind, len } => write!(f, "a {kind:?} compositor message has invalid length {len}"),
             Self::TooShort(len) => write!(f, "compositor message of {len} bytes is shorter than its header"),
             Self::ReasonNotUtf8 => write!(f, "refusal reason is not UTF-8"),
             Self::DataTooLong(len) => write!(f, "{len} bytes of canvas data is more than the {MAX_DATA_LEN} a message holds"),
             Self::ScriptPayloadTooLong(len) => {
                 write!(f, "a canvas message of {len} bytes is more than the {MAX_SCRIPT_PAYLOAD_LEN} one message holds")
             }
-            Self::BadScriptKind(k) => write!(f, "a canvas message of unknown kind {k}"),
         }
     }
 }
@@ -129,34 +205,47 @@ impl ToCompositor {
                     body.extend_from_slice(&field.to_le_bytes());
                 }
                 body.extend_from_slice(&layout.modifier.to_le_bytes());
-                with_header(KIND_REGISTER, &body)
+                with_header(MessageKind::Register, &body)
             }
-            Self::Present(id) => with_header(KIND_PRESENT, &id.to_le_bytes()),
-            Self::ScriptCrashed { error } => with_header(KIND_SCRIPT_CRASHED, truncate_utf8(error, MAX_REASON_LEN).as_bytes()),
-            Self::Clear => with_header(KIND_CLEAR, &[]),
+            Self::Present(id) => with_header(MessageKind::Present, &id.to_le_bytes()),
+            Self::ScriptCrashed { error } => with_header(MessageKind::ScriptCrashed, truncate_utf8(error, MAX_REASON_LEN).as_bytes()),
+            Self::Clear => with_header(MessageKind::Clear, &[]),
         }
     }
 
     pub fn decode(message: &[u8]) -> Result<Self, CompositorProtoError> {
         let (kind, body) = split_header(message)?;
-        let bad_length = || CompositorProtoError::BadLength { kind, len: body.len() };
+        let fits = |fits: bool| if fits { Ok(()) } else { Err(CompositorProtoError::BadLength { kind, len: body.len() }) };
         match kind {
-            KIND_REGISTER if body.len() == REGISTER_LEN => Ok(Self::Register(BufferLayout {
-                width: u32_at(body, 0),
-                height: u32_at(body, 4),
-                fourcc: u32_at(body, 8),
-                stride: u32_at(body, 12),
-                offset: u32_at(body, 16),
-                modifier: u64::from_le_bytes(body[20..28].try_into().expect("8 bytes")),
-            })),
-            KIND_PRESENT if body.len() == ID_LEN => Ok(Self::Present(u32_at(body, 0))),
-            KIND_SCRIPT_CRASHED => {
+            MessageKind::Register => {
+                fits(body.len() == REGISTER_LEN)?;
+                Ok(Self::Register(BufferLayout {
+                    width: u32_at(body, 0),
+                    height: u32_at(body, 4),
+                    fourcc: u32_at(body, 8),
+                    stride: u32_at(body, 12),
+                    offset: u32_at(body, 16),
+                    modifier: u64_at(body, 20),
+                }))
+            }
+            MessageKind::Present => {
+                fits(body.len() == ID_LEN)?;
+                Ok(Self::Present(u32_at(body, 0)))
+            }
+            MessageKind::ScriptCrashed => {
                 let error = std::str::from_utf8(body).map_err(|_| CompositorProtoError::ReasonNotUtf8)?;
                 Ok(Self::ScriptCrashed { error: error.to_owned() })
             }
-            KIND_CLEAR if body.is_empty() => Ok(Self::Clear),
-            KIND_REGISTER | KIND_PRESENT | KIND_CLEAR => Err(bad_length()),
-            other => Err(CompositorProtoError::UnknownKind(other)),
+            MessageKind::Clear => {
+                fits(body.is_empty())?;
+                Ok(Self::Clear)
+            }
+            MessageKind::Registered
+            | MessageKind::Refused
+            | MessageKind::Released
+            | MessageKind::Data
+            | MessageKind::ScriptMessage
+            | MessageKind::Key => Err(CompositorProtoError::WrongDirection(kind)),
         }
     }
 }
@@ -171,76 +260,74 @@ impl FromCompositor {
     }
 
     /// Refused rather than cut when it's too long for one message.
-    pub fn script_message(kind: Kind, message: u16, payload: Vec<u8>) -> Result<Self, CompositorProtoError> {
+    pub fn script_message(message: u16, payload: Vec<u8>) -> Result<Self, CompositorProtoError> {
         script_payload_fits(&payload)?;
-        Ok(Self::ScriptMessage { kind, message, payload })
+        Ok(Self::ScriptMessage { message, payload })
     }
 
     pub fn encode(&self) -> Vec<u8> {
         match self {
-            Self::Registered(id) => with_header(KIND_REGISTERED, &id.to_le_bytes()),
-            Self::Refused { reason } => with_header(KIND_REFUSED, truncate_utf8(reason, MAX_REASON_LEN).as_bytes()),
-            Self::Released(id) => with_header(KIND_RELEASED, &id.to_le_bytes()),
-            Self::Data(payload) => with_header(KIND_DATA, payload),
-            Self::ScriptMessage { kind, message, payload } => {
-                let kind = Kind::ALL.iter().position(|k| k == kind).expect("Kind::ALL lists every kind") as u8;
-                with_header(KIND_SCRIPT_MESSAGE, &[&[kind], message.to_le_bytes().as_slice(), payload].concat())
+            Self::Registered(id) => with_header(MessageKind::Registered, &id.to_le_bytes()),
+            Self::Refused { reason } => with_header(MessageKind::Refused, truncate_utf8(reason, MAX_REASON_LEN).as_bytes()),
+            Self::Released(id) => with_header(MessageKind::Released, &id.to_le_bytes()),
+            Self::Data(payload) => with_header(MessageKind::Data, payload),
+            Self::ScriptMessage { message, payload } => {
+                with_header(MessageKind::ScriptMessage, &[message.to_le_bytes().as_slice(), payload].concat())
             }
-            Self::Key { key, down, at } => {
+            Self::Key(KeyChange { key, down, at }) => {
                 let mut body = Vec::with_capacity(KEY_LEN);
                 body.extend_from_slice(&key.to_le_bytes());
                 body.push(u8::from(*down));
-                for side in at {
+                for side in at.sides() {
                     body.extend_from_slice(&side.to_le_bytes());
                 }
-                with_header(KIND_KEY, &body)
+                with_header(MessageKind::Key, &body)
             }
         }
     }
 
     pub fn decode(message: &[u8]) -> Result<Self, CompositorProtoError> {
         let (kind, body) = split_header(message)?;
-        let bad_length = || CompositorProtoError::BadLength { kind, len: body.len() };
+        let fits = |fits: bool| if fits { Ok(()) } else { Err(CompositorProtoError::BadLength { kind, len: body.len() }) };
         match kind {
-            KIND_REGISTERED if body.len() == ID_LEN => Ok(Self::Registered(u32_at(body, 0))),
-            KIND_RELEASED if body.len() == ID_LEN => Ok(Self::Released(u32_at(body, 0))),
-            KIND_REFUSED => {
+            MessageKind::Registered => {
+                fits(body.len() == ID_LEN)?;
+                Ok(Self::Registered(u32_at(body, 0)))
+            }
+            MessageKind::Released => {
+                fits(body.len() == ID_LEN)?;
+                Ok(Self::Released(u32_at(body, 0)))
+            }
+            MessageKind::Refused => {
                 let reason = std::str::from_utf8(body).map_err(|_| CompositorProtoError::ReasonNotUtf8)?;
                 Ok(Self::Refused { reason: reason.to_owned() })
             }
-            KIND_DATA if body.len() <= MAX_DATA_LEN => Ok(Self::Data(body.to_vec())),
-            KIND_DATA => Err(CompositorProtoError::DataTooLong(body.len())),
-            KIND_SCRIPT_MESSAGE if body.len() >= SCRIPT_MESSAGE_FIXED_LEN => Ok(Self::ScriptMessage {
-                kind: *Kind::ALL.get(usize::from(body[0])).ok_or(CompositorProtoError::BadScriptKind(body[0]))?,
-                message: u16::from_le_bytes([body[1], body[2]]),
-                payload: body[SCRIPT_MESSAGE_FIXED_LEN..].to_vec(),
-            }),
-            KIND_SCRIPT_MESSAGE => Err(bad_length()),
-            KIND_KEY if body.len() == KEY_LEN && body[2] <= 1 => {
-                let u16_at = |at: usize| u16::from_le_bytes([body[at], body[at + 1]]);
-                Ok(Self::Key { key: u16_at(0), down: body[2] == 1, at: [u16_at(3), u16_at(5), u16_at(7), u16_at(9)] })
+            MessageKind::Data if body.len() <= MAX_DATA_LEN => Ok(Self::Data(body.to_vec())),
+            MessageKind::Data => Err(CompositorProtoError::DataTooLong(body.len())),
+            MessageKind::ScriptMessage => {
+                fits(body.len() >= SCRIPT_MESSAGE_FIXED_LEN)?;
+                Ok(Self::ScriptMessage { message: u16::from_le_bytes([body[0], body[1]]), payload: body[SCRIPT_MESSAGE_FIXED_LEN..].to_vec() })
             }
-            KIND_REGISTERED | KIND_RELEASED | KIND_KEY => Err(bad_length()),
-            other => Err(CompositorProtoError::UnknownKind(other)),
+            MessageKind::Key => {
+                fits(body.len() == KEY_LEN && body[2] <= 1)?;
+                let u16_at = |at: usize| u16::from_le_bytes([body[at], body[at + 1]]);
+                let at = PanelRect { x: u16_at(3), y: u16_at(5), width: u16_at(7), height: u16_at(9) };
+                Ok(Self::Key(KeyChange { key: u16_at(0), down: body[2] == 1, at }))
+            }
+            MessageKind::Register | MessageKind::Present | MessageKind::ScriptCrashed | MessageKind::Clear => {
+                Err(CompositorProtoError::WrongDirection(kind))
+            }
         }
     }
 }
 
-fn with_header(kind: u8, body: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(HEADER_LEN + body.len());
-    out.extend_from_slice(&[VERSION, kind, 0, 0]);
-    out.extend_from_slice(body);
-    out
+fn with_header(kind: MessageKind, body: &[u8]) -> Vec<u8> {
+    [&Header { kind }.encode()[..], body].concat()
 }
 
-fn split_header(message: &[u8]) -> Result<(u8, &[u8]), CompositorProtoError> {
-    if message.len() < HEADER_LEN {
-        return Err(CompositorProtoError::TooShort(message.len()));
-    }
-    if message[0] != VERSION {
-        return Err(CompositorProtoError::UnsupportedVersion(message[0]));
-    }
-    Ok((message[1], &message[HEADER_LEN..]))
+fn split_header(message: &[u8]) -> Result<(MessageKind, &[u8]), CompositorProtoError> {
+    let (&header, body) = message.split_first_chunk().ok_or(CompositorProtoError::TooShort(message.len()))?;
+    Ok((Header::decode(header)?.kind, body))
 }
 
 fn truncate_utf8(text: &str, max_len: usize) -> &str {
@@ -251,10 +338,6 @@ fn truncate_utf8(text: &str, max_len: usize) -> &str {
     &text[..end]
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,6 +346,10 @@ mod tests {
 
     fn layout() -> BufferLayout {
         BufferLayout { width: 1920, height: 1080, fourcc: XR24, stride: 7680, offset: 0, modifier: 0 }
+    }
+
+    fn key(key: u16, down: bool, [x, y, width, height]: [u16; 4]) -> FromCompositor {
+        FromCompositor::Key(KeyChange { key, down, at: PanelRect { x, y, width, height } })
     }
 
     #[test]
@@ -280,10 +367,10 @@ mod tests {
             FromCompositor::Released(7),
             FromCompositor::Refused { reason: "plane rejected XR24 linear".into() },
             FromCompositor::Data(vec![0x81, 0xa1, b'a', 1]),
-            FromCompositor::ScriptMessage { kind: Kind::KeyboardState, message: 2, payload: vec![9] },
-            FromCompositor::ScriptMessage { kind: Kind::KeyboardEvent, message: 0, payload: Vec::new() },
-            FromCompositor::Key { key: 46, down: true, at: [612, 735, 104, 104] },
-            FromCompositor::Key { key: 0, down: false, at: [0, 0, 1, 1] },
+            FromCompositor::ScriptMessage { message: 2, payload: vec![9] },
+            FromCompositor::ScriptMessage { message: 0, payload: Vec::new() },
+            key(46, true, [612, 735, 104, 104]),
+            key(0, false, [0, 0, 1, 1]),
         ] {
             assert_eq!(FromCompositor::decode(&message.encode()), Ok(message.clone()));
         }
@@ -310,7 +397,21 @@ mod tests {
         assert_eq!(FromCompositor::Refused { reason: "no".into() }.encode(), [1, 4, 0, 0, b'n', b'o']);
         assert_eq!(FromCompositor::Released(258).encode(), [1, 5, 0, 0, 2, 1, 0, 0]);
         assert_eq!(ToCompositor::Clear.encode(), [1, 11, 0, 0]);
-        assert_eq!(FromCompositor::Key { key: 258, down: true, at: [1, 2, 3, 4] }.encode(), [1, 10, 0, 0, 2, 1, 1, 1, 0, 2, 0, 3, 0, 4, 0]);
+        assert_eq!(FromCompositor::ScriptMessage { message: 258, payload: vec![9] }.encode(), [1, 7, 0, 0, 2, 1, 9]);
+        assert_eq!(key(258, true, [1, 2, 3, 4]).encode(), [1, 10, 0, 0, 2, 1, 1, 1, 0, 2, 0, 3, 0, 4, 0]);
+    }
+
+    #[test]
+    fn a_panel_rect_rounds_to_pixels_inside_a_u16() {
+        assert_eq!(PanelRect::rounded(1.4, 1.6, -3.0, 70_000.0), PanelRect { x: 1, y: 2, width: 0, height: u16::MAX });
+    }
+
+    #[test]
+    fn kinds_keep_their_numbers() {
+        let numbers: Vec<u8> = MessageKind::ALL.iter().map(|kind| *kind as u8).collect();
+        assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 7, 9, 10, 11]);
+        let known: Vec<MessageKind> = (0..=u8::MAX).filter_map(MessageKind::from_byte).collect();
+        assert_eq!(known, MessageKind::ALL);
     }
 
     #[test]
@@ -318,12 +419,13 @@ mod tests {
         assert_eq!(ToCompositor::decode(&[1, 2]), Err(CompositorProtoError::TooShort(2)));
         assert_eq!(ToCompositor::decode(&[2, 2, 0, 0, 1, 0, 0, 0]), Err(CompositorProtoError::UnsupportedVersion(2)));
         assert_eq!(ToCompositor::decode(&[1, 99, 0, 0]), Err(CompositorProtoError::UnknownKind(99)));
-        assert_eq!(ToCompositor::decode(&[1, 2, 0, 0, 1]), Err(CompositorProtoError::BadLength { kind: KIND_PRESENT, len: 1 }));
-        assert_eq!(ToCompositor::decode(&FromCompositor::Released(1).encode()), Err(CompositorProtoError::UnknownKind(5)));
+        assert_eq!(ToCompositor::decode(&[1, 2, 0, 0, 1]), Err(CompositorProtoError::BadLength { kind: MessageKind::Present, len: 1 }));
+        assert_eq!(ToCompositor::decode(&FromCompositor::Released(1).encode()), Err(CompositorProtoError::WrongDirection(MessageKind::Released)));
+        assert_eq!(FromCompositor::decode(&ToCompositor::Clear.encode()), Err(CompositorProtoError::WrongDirection(MessageKind::Clear)));
         assert_eq!(FromCompositor::decode(&[1, 4, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
         assert_eq!(ToCompositor::decode(&[1, 9, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
-        assert_eq!(ToCompositor::decode(&[1, 11, 0, 0, 0]), Err(CompositorProtoError::BadLength { kind: KIND_CLEAR, len: 1 }));
-        let mut not_a_bool = FromCompositor::Key { key: 1, down: true, at: [0; 4] }.encode();
+        assert_eq!(ToCompositor::decode(&[1, 11, 0, 0, 0]), Err(CompositorProtoError::BadLength { kind: MessageKind::Clear, len: 1 }));
+        let mut not_a_bool = key(1, true, [0; 4]).encode();
         not_a_bool[6] = 2;
         assert!(FromCompositor::decode(&not_a_bool).is_err());
     }
@@ -333,8 +435,8 @@ mod tests {
         assert_eq!(FromCompositor::data(vec![0; MAX_DATA_LEN + 1]), Err(CompositorProtoError::DataTooLong(MAX_DATA_LEN + 1)));
         assert!(FromCompositor::data(vec![0; MAX_DATA_LEN]).is_ok());
         let too_long = MAX_SCRIPT_PAYLOAD_LEN + 1;
-        assert_eq!(FromCompositor::script_message(Kind::KeyboardEvent, 0, vec![0; too_long]), Err(CompositorProtoError::ScriptPayloadTooLong(too_long)));
-        let longest = FromCompositor::script_message(Kind::KeyboardEvent, 0, vec![0; MAX_SCRIPT_PAYLOAD_LEN]).unwrap();
+        assert_eq!(FromCompositor::script_message(0, vec![0; too_long]), Err(CompositorProtoError::ScriptPayloadTooLong(too_long)));
+        let longest = FromCompositor::script_message(0, vec![0; MAX_SCRIPT_PAYLOAD_LEN]).unwrap();
         assert_eq!(longest.encode().len(), MAX_MESSAGE_LEN);
     }
 

@@ -9,6 +9,7 @@ use std::thread::{self, JoinHandle};
 use anyhow::{Context, Result, anyhow, bail};
 use glassdeck_layout::Variant;
 use glassdeck_package::{Content, Entry, Kind, Board};
+use glassdeck_proto::compositor::KeyChange;
 use glassdeck_proto::{Mode, StreamInfo};
 
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
@@ -29,9 +30,8 @@ impl BackgroundKeys {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = sink;
     }
 
-    /// A key went down or up; `at` is where it is in upright panel pixels.
-    pub fn key(&self, key: u16, down: bool, at: [u16; 4]) -> Result<()> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).send_key(key, down, at)
+    pub fn key(&self, change: KeyChange) -> Result<()> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).send_key(change)
     }
 }
 
@@ -46,15 +46,16 @@ pub enum LocalBackground {
 }
 
 impl LocalBackground {
-    /// `stopped` runs if the background ends by itself, never after `stop`.
+    /// `background` was opened from `path`, which a renderer opens again in its own process. `stopped`
+    /// runs if the background ends by itself, never after `stop`.
     pub fn start(
         path: &Path,
+        background: Arc<Board>,
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
         layout: Variant,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
-        let background = Board::open(path)?;
         let entry = match &background.manifest().kind {
             Kind::Widget(_) => bail!("{} is a widget, not a background", background.id()),
             Kind::Effect(_) => bail!("{} is a key effect, not a background", background.id()),

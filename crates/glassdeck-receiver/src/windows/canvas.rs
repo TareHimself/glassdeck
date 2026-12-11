@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use glassdeck_package::{CanvasFiles, Board};
+use glassdeck_proto::compositor::KeyChange;
 use glassdeck_proto::unix_micros;
 use glassdeck_gpu::offscreen::Offscreen;
 use glassdeck_draw::render_size;
@@ -22,9 +23,9 @@ use super::decode::Picture;
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
 
 /// The built-in gradient, shown whenever nothing else owns the screen.
-pub struct FallbackCanvas(PreviewCanvas);
+pub struct BuiltInCanvas(PreviewCanvas);
 
-impl FallbackCanvas {
+impl BuiltInCanvas {
     pub fn start(
         _registrar: Registrar,
         mailbox: Arc<Mailbox>,
@@ -79,7 +80,7 @@ impl CanvasBackground {
 pub struct KeySink;
 
 impl KeySink {
-    pub fn send_key(&self, _key: u16, _down: bool, _at: [u16; 4]) -> Result<()> {
+    pub fn send_key(&self, _change: KeyChange) -> Result<()> {
         Ok(())
     }
 }

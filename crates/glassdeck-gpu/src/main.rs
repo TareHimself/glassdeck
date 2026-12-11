@@ -5,105 +5,46 @@
 #[cfg(target_os = "linux")]
 mod compositor;
 
-use clap::Parser;
+use glassdeck_gpu::job::Job;
 
-#[derive(Parser)]
-#[command(about = "The keyboard's GPU renderer: draws the built-in canvas, a canvas or image background, or key effects for the receiver")]
-struct Cli {
-    /// The receiver's compositor socket, which it passes when it starts us
-    #[arg(long)]
-    compositor_fd: Option<i32>,
-    /// Draw this canvas background (.board) instead of the built-in gradient
-    #[arg(long, conflicts_with = "image")]
-    canvas: Option<std::path::PathBuf>,
-    /// Show this image background (.board): drawn once, then left on screen
-    #[arg(long)]
-    image: Option<std::path::PathBuf>,
-    /// Draw the built-in key effect, from the key presses the receiver sends
-    #[arg(long, conflicts_with_all = ["canvas", "image"])]
-    built_in_effect: bool,
-    /// Draw this key effect (.board), a script or a shader, from the key presses the receiver sends
-    #[arg(long, conflicts_with_all = ["canvas", "image", "built_in_effect"])]
-    effect: Option<std::path::PathBuf>,
-    /// The keyboard's physical layout, which places script.keys for a canvas or key effect
-    #[arg(long, value_enum, default_value_t = KeyLayout::Ansi)]
-    layout: KeyLayout,
-    /// Draw this many frames with no receiver, then print what they cost
-    #[arg(long)]
-    bench: Option<u32>,
-    /// Draw one frame at 10 s and write it here as raw RGBA, to compare canvases
-    #[arg(long)]
-    snapshot: Option<std::path::PathBuf>,
-    /// Which driver draws a canvas or image on the keyboard's GPU
-    #[arg(long, value_enum, default_value_t = Driver::Murrine)]
-    driver: Driver,
-    /// How the panel is mounted; on Flux's keyboard it's turned, and the video plane can't turn
-    #[arg(long, value_enum, default_value_t = PanelRotation::Upright)]
-    panel_rotation: PanelRotation,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-enum KeyLayout {
-    Ansi,
-    Iso,
-}
-
-impl From<KeyLayout> for glassdeck_layout::Variant {
-    fn from(layout: KeyLayout) -> Self {
-        match layout {
-            KeyLayout::Ansi => Self::Ansi,
-            KeyLayout::Iso => Self::Iso,
-        }
-    }
-}
-
-/// Which driver draws a canvas or image on the keyboard's GPU.
-#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-enum Driver {
-    /// ARM's
-    Gl,
-    Murrine,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-enum PanelRotation {
-    #[value(name = "0")]
-    Upright,
-    #[value(name = "180")]
-    Turned180,
-}
-
-/// On the PC only --snapshot works, through the same shader and script the keyboard runs.
+/// On the PC only a snapshot works, through the same shader and script the keyboard runs.
 #[cfg(windows)]
 fn main() -> anyhow::Result<()> {
-    use anyhow::Context;
-    use glassdeck_package::{CanvasFiles, Board};
+    use anyhow::{Context, bail};
+    use glassdeck_gpu::image::{ImageProgram, Picture};
     use glassdeck_gpu::offscreen::Offscreen;
     use glassdeck_gpu::program::CanvasProgram;
+    use glassdeck_package::{Board, CanvasFiles, Content, Kind};
 
-    let cli = Cli::parse();
-    let path = cli.snapshot.context("on the PC, glassdeck-gpu only takes --snapshot")?;
-    if let Some(image) = &cli.image {
-        use glassdeck_gpu::image::{ImageProgram, Picture};
-        let picture = Picture::read(&Board::open(image)?)?;
-        let size = (picture.width, picture.height);
-        let offscreen = Offscreen::new(size)?;
-        ImageProgram::new(&offscreen.gl, &picture)?.draw(&offscreen.gl, offscreen.framebuffer(), size);
-        let rgba: Vec<u8> = offscreen.read_rgb().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
-        return std::fs::write(&path, rgba).with_context(|| format!("writing {}", path.display()));
-    }
-    let files = match &cli.canvas {
-        Some(canvas) => CanvasFiles::read(&Board::open(canvas)?)?,
-        None => glassdeck_gpu::built_in()?,
+    let Job::Snapshot { out, board, layout, .. } = Job::from_command_line() else {
+        bail!("on the PC, glassdeck-gpu only takes snapshot");
     };
-    let size = glassdeck_draw::render_size(files.canvas.scale);
-    let offscreen = Offscreen::new(size)?;
-    println!("glassdeck-gpu: {} at {}x{}", offscreen.renderer_name(), size.0, size.1);
-    let mut canvas = CanvasProgram::new(&offscreen.gl, files, None, cli.layout.into())?;
-    canvas.draw(&offscreen.gl, offscreen.framebuffer(), size, 10.0)?;
+    let package = match &board {
+        Some(path) => Board::open(path)?,
+        None => glassdeck_gpu::built_in_package()?,
+    };
+    let offscreen = match &package.manifest().kind {
+        Kind::Background(Content::Image { .. }) => {
+            let picture = Picture::read(&package)?;
+            let size = (picture.width, picture.height);
+            let offscreen = Offscreen::new(size)?;
+            ImageProgram::new(&offscreen.gl, &picture)?.draw(&offscreen.gl, offscreen.framebuffer(), size);
+            offscreen
+        }
+        Kind::Background(Content::Canvas(_)) => {
+            let files = CanvasFiles::read(&package)?;
+            let size = glassdeck_draw::render_size(files.canvas.scale);
+            let offscreen = Offscreen::new(size)?;
+            println!("glassdeck-gpu: {} at {}x{}", offscreen.renderer_name(), size.0, size.1);
+            let mut canvas = CanvasProgram::new(&offscreen.gl, files, None, layout.into())?;
+            canvas.draw(&offscreen.gl, offscreen.framebuffer(), size, 10.0)?;
+            offscreen
+        }
+        _ => bail!("{} is neither a canvas nor an image", package.id()),
+    };
     // Fragment row 0 first, as the keyboard's snapshots come out of glReadPixels, so the two compare directly.
     let rgba: Vec<u8> = offscreen.read_rgb().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
-    std::fs::write(&path, rgba).with_context(|| format!("writing {}", path.display()))
+    std::fs::write(&out, rgba).with_context(|| format!("writing {}", out.display()))
 }
 
 #[cfg(target_os = "linux")]
@@ -111,23 +52,24 @@ fn main() -> anyhow::Result<()> {
     if let Err(e) = glassdeck_luau::take_locale_from_environment() {
         eprintln!("error: {e:#}; scripts use the default locale");
     }
-    linux::run(Cli::parse())
+    linux::run(Job::from_command_line())
 }
 
 #[cfg(target_os = "linux")]
 mod linux {
     use std::os::fd::AsFd;
+    use std::path::Path;
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use anyhow::{Context, Result, bail, ensure};
+    use anyhow::{Context, Result, bail};
     use glassdeck_package::{Board, Content, Kind};
-    use glassdeck_proto::compositor::FromCompositor;
+    use glassdeck_proto::compositor::{FromCompositor, KeyChange};
 
-    use super::{Cli, Driver, PanelRotation};
     use crate::compositor::{Compositor, Received};
     use glassdeck_gpu::gpu::{BufferFormat, DisplayBuffer, Gpu};
     use glassdeck_gpu::image::Picture;
+    use glassdeck_gpu::job::{Display, Driver, Job, KeyboardLayout, PanelRotation};
     use glassdeck_gpu::live::{self, Buffers, GpuDriver, LiveCanvas};
     use glassdeck_gpu::key_effects::{EFFECT_SCALE, KEEP_ON, Layer, LayerAction, LayerEvent, Presses, layer_step};
     use glassdeck_gpu::effect_layer::{LayerEffect, Painter};
@@ -163,73 +105,84 @@ mod linux {
             format!("{:.1} ms on average, {:.1} ms at worst", ms(self.total) / f64::from(self.count.max(1)), ms(self.worst))
         }
     }
-    const DISPLAY_NEEDS_MURRINE: &str = "the display only takes compressed pictures, which only Murrine draws";
     const STATS_EVERY: Duration = Duration::from_secs(5);
 
-    pub fn run(cli: Cli) -> Result<()> {
+    pub fn run(job: Job) -> Result<()> {
         let gpu = Gpu::open()?;
-        let driver = match cli.driver {
-            Driver::Gl => GpuDriver::Arms,
-            Driver::Murrine => GpuDriver::Murrine,
-        };
-        let effect = match (&cli.effect, cli.built_in_effect) {
-            (Some(board), _) => Some(LayerEffect::open(board, cli.layout.into(), EFFECT_SCALE)?),
-            (None, true) => Some(LayerEffect::built_in(EFFECT_SCALE)),
-            (None, false) => None,
-        };
-        if let Some(effect) = effect {
-            let fd = cli.compositor_fd.context("key effects need --compositor-fd (from the receiver)")?;
-            // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
-            let compositor = unsafe { Compositor::from_fd(fd) };
-            return key_effects(&gpu, &compositor, cli.panel_rotation == PanelRotation::Turned180, effect).inspect_err(|e| {
-                if let Some(ScriptCrashed(error)) = e.downcast_ref() {
-                    compositor.script_crashed(error);
-                }
-            });
-        }
-        if let Some(path) = &cli.image {
-            let fd = cli.compositor_fd.context("an image background needs --compositor-fd (from the receiver)")?;
-            // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
-            let compositor = unsafe { Compositor::from_fd(fd) };
-            return show_image(&gpu, &compositor, path, cli.panel_rotation, driver);
-        }
-        // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
-        let compositor = cli.compositor_fd.map(|fd| unsafe { Compositor::from_fd(fd) });
-        draw_canvas(&cli, &gpu, driver, compositor.as_ref()).inspect_err(|e| {
-            if let (Some(compositor), Some(ScriptCrashed(error))) = (&compositor, e.downcast_ref()) {
-                compositor.script_crashed(error);
+        match job {
+            Job::Canvas { board, layout, display } => {
+                let compositor = connect(display);
+                show_canvas(&gpu, &compositor, board.as_deref(), layout, display.panel_rotation).inspect_err(tell_crash(&compositor))
             }
-        })
+            Job::Image { board, display } => show_image(&gpu, &connect(display), &board, display.panel_rotation),
+            Job::BuiltInEffect { display } => show_effects(&gpu, display, LayerEffect::built_in(EFFECT_SCALE)),
+            Job::Effect { board, layout, display } => show_effects(&gpu, display, LayerEffect::open(&board, layout.into(), EFFECT_SCALE)?),
+            Job::Bench { frames, board, layout, driver } => {
+                let (mut canvas, _) = open_canvas(&gpu, board.as_deref(), layout, Target::Offscreen(driver))?;
+                bench(&gpu, &mut canvas, frames)
+            }
+            Job::Snapshot { out, board, layout, driver } => {
+                let (mut canvas, _) = open_canvas(&gpu, board.as_deref(), layout, Target::Offscreen(driver))?;
+                snapshot(&gpu, &mut canvas, &out)
+            }
+        }
     }
 
-    fn draw_canvas(cli: &Cli, gpu: &Gpu, driver: GpuDriver, compositor: Option<&Compositor>) -> Result<()> {
-        let package = match &cli.canvas {
+    fn connect(display: Display) -> Compositor {
+        // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
+        unsafe { Compositor::from_fd(display.compositor_fd) }
+    }
+
+    fn tell_crash(compositor: &Compositor) -> impl Fn(&anyhow::Error) + '_ {
+        |e| {
+            if let Some(ScriptCrashed(error)) = e.downcast_ref() {
+                compositor.script_crashed(error);
+            }
+        }
+    }
+
+    /// Where a canvas's frames go. Only Murrine draws the compressed pictures the display takes.
+    enum Target {
+        Display(PanelRotation),
+        Offscreen(Driver),
+    }
+
+    /// The canvas, ready to draw, and its frame rate.
+    fn open_canvas(gpu: &Gpu, board: Option<&Path>, layout: KeyboardLayout, target: Target) -> Result<(LiveCanvas, u32)> {
+        let package = match board {
             Some(path) => Board::open(path).with_context(|| format!("opening the canvas {}", path.display()))?,
             None => glassdeck_gpu::built_in_package()?,
         };
         let Kind::Background(Content::Canvas(details)) = &package.manifest().kind else { bail!("{} isn't a canvas", package.id()) };
-        let fps = details.frame_rate;
         let size = glassdeck_draw::render_size(details.scale);
-        let buffers = match compositor {
-            Some(_) => {
-                ensure!(driver == GpuDriver::Murrine, DISPLAY_NEEDS_MURRINE);
-                Buffers::Compressed((0..BUFFERS).map(|_| gpu.compressed(size.0, size.1)).collect::<Result<_>>()?)
+        let (buffers, turned, driver) = match target {
+            Target::Display(rotation) => {
+                let buffers = (0..BUFFERS).map(|_| gpu.compressed(size.0, size.1)).collect::<Result<_>>()?;
+                (Buffers::Compressed(buffers), rotation == PanelRotation::Turned180, GpuDriver::Murrine)
             }
-            None => Buffers::Linear((0..BUFFERS).map(|_| gpu.target(size.0, size.1, BufferFormat::Xrgb8888)).collect::<Result<_>>()?),
+            Target::Offscreen(driver) => {
+                let buffers = (0..BUFFERS).map(|_| gpu.target(size.0, size.1, BufferFormat::Xrgb8888)).collect::<Result<_>>()?;
+                let driver = match driver {
+                    Driver::Gl => GpuDriver::Arms,
+                    Driver::Murrine => GpuDriver::Murrine,
+                };
+                (Buffers::Linear(buffers), false, driver)
+            }
         };
         let modifier = buffers.shared()[0].1.modifier;
-        // Only a canvas on the display is turned.
-        let turned = compositor.is_some() && cli.panel_rotation == PanelRotation::Turned180;
-        let mut canvas = LiveCanvas::new(gpu, &package, buffers, size, turned, driver, cli.layout.into())?;
+        let canvas = LiveCanvas::new(gpu, &package, buffers, size, turned, driver, layout.into())?;
         println!("glassdeck-gpu: {} at {}x{}, modifier {modifier:#x}, drawn with {}", gpu.renderer_name(), size.0, size.1, canvas.driver());
-        if let Some(path) = &cli.snapshot {
-            return snapshot(gpu, &mut canvas, path);
-        }
-        match (compositor, cli.bench) {
-            (Some(compositor), None) => present(gpu, &mut canvas, compositor, fps),
-            (None, Some(frames)) => bench(gpu, &mut canvas, frames),
-            _ => bail!("give either --compositor-fd (from the receiver) or --bench"),
-        }
+        Ok((canvas, details.frame_rate))
+    }
+
+    fn show_canvas(gpu: &Gpu, compositor: &Compositor, board: Option<&Path>, layout: KeyboardLayout, rotation: PanelRotation) -> Result<()> {
+        let (mut canvas, fps) = open_canvas(gpu, board, layout, Target::Display(rotation))?;
+        present(gpu, &mut canvas, compositor, fps)
+    }
+
+    fn show_effects(gpu: &Gpu, display: Display, effect: LayerEffect) -> Result<()> {
+        let compositor = connect(display);
+        key_effects(gpu, &compositor, display.panel_rotation == PanelRotation::Turned180, effect).inspect_err(tell_crash(&compositor))
     }
 
     fn present(gpu: &Gpu, canvas: &mut LiveCanvas, compositor: &Compositor, fps: u32) -> Result<()> {
@@ -252,11 +205,11 @@ mod linux {
                     canvas.state.deliver_options(&payload)?;
                     continue;
                 }
-                Received::Message(FromCompositor::ScriptMessage { message, payload, .. }) => {
+                Received::Message(FromCompositor::ScriptMessage { message, payload }) => {
                     canvas.state.deliver_message(message, &payload)?;
                     continue;
                 }
-                Received::Message(FromCompositor::Key { key, down, .. }) => {
+                Received::Message(FromCompositor::Key(KeyChange { key, down, .. })) => {
                     canvas.state.deliver_key(key, down)?;
                     continue;
                 }
@@ -282,13 +235,12 @@ mod linux {
 
     /// Draws the picture once into one buffer and presents it; the compositor keeps showing it, so all
     /// that's left is to answer until the receiver closes the socket.
-    fn show_image(gpu: &Gpu, compositor: &Compositor, path: &std::path::Path, rotation: PanelRotation, driver: GpuDriver) -> Result<()> {
-        ensure!(driver == GpuDriver::Murrine, DISPLAY_NEEDS_MURRINE);
+    fn show_image(gpu: &Gpu, compositor: &Compositor, path: &Path, rotation: PanelRotation) -> Result<()> {
         let picture = Picture::read(&Board::open(path)?).with_context(|| format!("opening the image {}", path.display()))?;
         let buffer = live::image_for_display(gpu, &picture, rotation == PanelRotation::Turned180)?;
         let id = compositor.register(buffer.dma_buf.as_fd(), buffer.layout)?;
         compositor.present(id)?;
-        println!("glassdeck-gpu: image {}x{} shown, drawn with {}", picture.width, picture.height, driver.name());
+        println!("glassdeck-gpu: image {}x{} shown, drawn with {}", picture.width, picture.height, GpuDriver::Murrine.name());
         loop {
             match compositor.receive(true)? {
                 Received::Closed => return Ok(()),
@@ -339,14 +291,14 @@ mod linux {
                     free.push(ids.iter().position(|&known| known == id).context("released a buffer we never registered")?);
                     continue;
                 }
-                Received::Message(FromCompositor::Key { key, down: true, at }) => {
+                Received::Message(FromCompositor::Key(KeyChange { key, down: true, at })) => {
                     let now = Instant::now();
                     key_at.get_or_insert(now);
                     painter.deliver_key(key, true)?;
                     presses.down(key, at, now);
                     continue;
                 }
-                Received::Message(FromCompositor::Key { key, down: false, .. }) => {
+                Received::Message(FromCompositor::Key(KeyChange { key, down: false, .. })) => {
                     painter.deliver_key(key, false)?;
                     presses.up(key, Instant::now());
                     continue;
@@ -355,7 +307,7 @@ mod linux {
                     painter.deliver_options(&payload)?;
                     continue;
                 }
-                Received::Message(FromCompositor::ScriptMessage { message, payload, .. }) => {
+                Received::Message(FromCompositor::ScriptMessage { message, payload }) => {
                     painter.deliver_message(message, &payload)?;
                     continue;
                 }
@@ -421,7 +373,7 @@ mod linux {
         Ok(())
     }
 
-    fn snapshot(gpu: &Gpu, canvas: &mut LiveCanvas, path: &std::path::Path) -> Result<()> {
+    fn snapshot(gpu: &Gpu, canvas: &mut LiveCanvas, path: &Path) -> Result<()> {
         use glow::HasContext;
         canvas.draw(gpu, 0, 10.0)?;
         let target = &canvas.targets()?[0];

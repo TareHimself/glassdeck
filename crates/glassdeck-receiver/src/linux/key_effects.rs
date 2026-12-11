@@ -4,9 +4,10 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use glassdeck_proto::compositor::KeyChange;
 
 use super::compositor::Registrar;
-use super::renderer::{RendererProcess, Shows, rotation_arg};
+use super::renderer::{RendererProcess, Shows, display};
 use crate::effect_feed::EffectFeed;
 use crate::key_effect::KeyEffectChoice;
 
@@ -24,9 +25,8 @@ impl KeyEffects {
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
-        let mut args = effect.renderer_args();
-        args.push(rotation_arg(&registrar));
-        RendererProcess::start(LABEL, &program.to_string_lossy(), &args, registrar, Shows::KeyEffects(feed), stopped).map(Self)
+        let job = effect.job(display(&registrar));
+        RendererProcess::start(LABEL, &program.to_string_lossy(), &job, registrar, Shows::KeyEffects(feed), stopped).map(Self)
     }
 
     /// Options from the effect's host half, for its script.
@@ -48,8 +48,7 @@ impl KeyEffects {
         self.0.has_ended()
     }
 
-    /// `key` went down or up; `at` is where it is in upright panel pixels.
-    pub fn key(&self, key: u16, down: bool, at: [u16; 4]) -> Result<()> {
-        self.0.send_key(key, down, at)
+    pub fn key(&self, change: KeyChange) -> Result<()> {
+        self.0.send_key(change)
     }
 }

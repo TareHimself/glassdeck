@@ -9,7 +9,7 @@ use std::fmt;
 use std::io::{self, Read};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use glassdeck_messages::Kind;
+pub use glassdeck_messages::ScriptKind;
 
 pub use session::{Action, SessionError, SessionState, step};
 
@@ -52,8 +52,6 @@ pub const WIRE: u32 = 0xebfe_497b;
 pub const VERSION: LinkVersion = LinkVersion { release: RELEASE, wire: WIRE };
 /// Every message's first byte, which no older Link's header starts with
 const MAGIC: u8 = 0xC7;
-/// `MAGIC`, the kind, two bytes of padding, then the body's length
-pub const HEADER_LEN: usize = 8;
 pub const MAX_BODY_LEN: u32 = 8 * 1024 * 1024;
 /// The built-in canvas's package id: the default background, always on the keyboard and never a file.
 pub const BUILT_IN_BACKGROUND: &str = "background.core.glassdeck.gradient";
@@ -69,28 +67,6 @@ pub const PACED_SEND_AHEAD_US: u64 = 400_000;
 /// ...and the receiver starts this far behind the first frame. It must exceed the send-ahead.
 pub const PACED_PLAYOUT_DELAY_US: u64 = 500_000;
 
-const KIND_STREAM_START: u8 = 1;
-const KIND_FRAME: u8 = 2;
-const KIND_STREAM_END: u8 = 3;
-const KIND_CLOCK_PROBE: u8 = 4;
-const KIND_CLOCK_REPLY: u8 = 5;
-const KIND_SELECT_BACKGROUND: u8 = 6;
-const KIND_MODULE_DATA: u8 = 7;
-const KIND_PUT_FILE: u8 = 8;
-const KIND_PUT_DONE: u8 = 9;
-const KIND_PUT_REFUSED: u8 = 10;
-const KIND_MODULE_RESOURCE: u8 = 11;
-const KIND_BACKGROUND_DATA: u8 = 12;
-const KIND_SET_WIDGETS: u8 = 13;
-const KIND_INVENTORY: u8 = 14;
-const KIND_REMOVE_PACKAGES: u8 = 15;
-const KIND_SCRIPT_MESSAGE: u8 = 16;
-const KIND_HOST_TIME: u8 = 17;
-const KIND_BLOCKED: u8 = 18;
-const KIND_SELECT_EFFECT: u8 = 19;
-const KIND_HELLO: u8 = 20;
-const KIND_EFFECT_DATA: u8 = 21;
-const KIND_HOST_LOCALE: u8 = 22;
 const STREAM_START_LEN: usize = 20;
 const FRAME_FIXED_LEN: usize = 20;
 const STREAM_END_LEN: usize = 4;
@@ -99,7 +75,7 @@ const CLOCK_REPLY_LEN: usize = 16;
 const HOST_TIME_LEN: usize = 12;
 /// The release's three parts, then the wire
 const HELLO_LEN: usize = 10;
-const MODULE_DATA_FIXED_LEN: usize = 4;
+const WIDGET_DATA_FIXED_LEN: usize = 4;
 /// tag (target and kind), instance, message number
 const SCRIPT_MESSAGE_FIXED_LEN: usize = 5;
 /// A script message's first byte: whose it is in the low bits, then its kind
@@ -107,7 +83,7 @@ const SCRIPT_TARGET_BITS: u8 = 0b11;
 const SCRIPT_TO_WIDGET: u8 = 1;
 const SCRIPT_TO_EFFECT: u8 = 2;
 const SCRIPT_KIND_SHIFT: u8 = 2;
-const MODULE_RESOURCE_FIXED_LEN: usize = 4;
+const WIDGET_RESOURCE_FIXED_LEN: usize = 4;
 const TARGET_FIXED_LEN: usize = 4;
 const PUT_FILE_FIXED_LEN: usize = TARGET_FIXED_LEN + 16;
 const TARGET_PACKAGE: u8 = 1;
@@ -119,6 +95,95 @@ const LIST_FIXED_LEN: usize = 4;
 /// The digest, then the name's length
 const HELD_FIXED_LEN: usize = 9;
 const FLAG_KEYFRAME: u8 = 0b0000_0001;
+
+/// What a message is, by its number on the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum MessageKind {
+    StreamStart = 1,
+    Frame = 2,
+    StreamEnd = 3,
+    ClockProbe = 4,
+    ClockReply = 5,
+    SelectBackground = 6,
+    WidgetData = 7,
+    PutFile = 8,
+    PutDone = 9,
+    PutRefused = 10,
+    WidgetResource = 11,
+    BackgroundData = 12,
+    SetWidgets = 13,
+    Inventory = 14,
+    RemovePackages = 15,
+    ScriptMessage = 16,
+    HostTime = 17,
+    Blocked = 18,
+    SelectEffect = 19,
+    Hello = 20,
+    EffectData = 21,
+    HostLocale = 22,
+}
+
+impl MessageKind {
+    const ALL: [Self; 22] = [
+        Self::StreamStart,
+        Self::Frame,
+        Self::StreamEnd,
+        Self::ClockProbe,
+        Self::ClockReply,
+        Self::SelectBackground,
+        Self::WidgetData,
+        Self::PutFile,
+        Self::PutDone,
+        Self::PutRefused,
+        Self::WidgetResource,
+        Self::BackgroundData,
+        Self::SetWidgets,
+        Self::Inventory,
+        Self::RemovePackages,
+        Self::ScriptMessage,
+        Self::HostTime,
+        Self::Blocked,
+        Self::SelectEffect,
+        Self::Hello,
+        Self::EffectData,
+        Self::HostLocale,
+    ];
+
+    pub fn from_byte(byte: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| *kind as u8 == byte)
+    }
+}
+
+/// The 8 bytes before every message's body: `MAGIC`, the kind, two zero bytes and the body's length
+/// as a little-endian `u32`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub kind: MessageKind,
+    pub body_len: u32,
+}
+
+impl Header {
+    pub const LEN: usize = 8;
+
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        let [a, b, c, d] = self.body_len.to_le_bytes();
+        [MAGIC, self.kind as u8, 0, 0, a, b, c, d]
+    }
+
+    pub fn decode(bytes: [u8; Self::LEN]) -> Result<Self, ProtoError> {
+        let [magic, kind, _, _, len @ ..] = bytes;
+        if magic != MAGIC {
+            return Err(ProtoError::NotThisLink(magic));
+        }
+        let body_len = u32::from_le_bytes(len);
+        if body_len > MAX_BODY_LEN {
+            return Err(ProtoError::BodyTooLarge(body_len));
+        }
+        let kind = MessageKind::from_byte(kind).ok_or(ProtoError::UnknownKind(kind))?;
+        Ok(Self { kind, body_len })
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Codec {
@@ -280,7 +345,7 @@ pub enum Message {
     },
     /// Host to keyboard: what a widget's `host.luau` sent, for the instance numbered by its place in
     /// the widget list. `payload` is MessagePack.
-    ModuleData {
+    WidgetData {
         instance: u16,
         payload: Vec<u8>,
     },
@@ -298,7 +363,7 @@ pub enum Message {
     },
     /// Host to keyboard: a resource a widget's host half made at run time, such as album art, for
     /// its keyboard half to draw. Empty `data` removes it.
-    ModuleResource {
+    WidgetResource {
         instance: u16,
         name: String,
         data: Vec<u8>,
@@ -316,7 +381,7 @@ pub enum Message {
     /// in the file; `payload` its values, packed by position (`glassdeck_messages::encode`).
     ScriptMessage {
         to: ScriptTarget,
-        kind: Kind,
+        kind: ScriptKind,
         message: u16,
         payload: Vec<u8>,
     },
@@ -337,20 +402,20 @@ pub enum Message {
 }
 
 /// A script message's first bytes: whose it is, how it travels, and its number in `bridge.luau`.
-pub(crate) fn encode_script_header(out: &mut Vec<u8>, to: ScriptTarget, kind: Kind, message: u16) {
+pub(crate) fn encode_script_header(out: &mut Vec<u8>, to: ScriptTarget, kind: ScriptKind, message: u16) {
     let (target, instance) = match to {
         ScriptTarget::Background => (0, 0),
         ScriptTarget::Widget(instance) => (SCRIPT_TO_WIDGET, instance),
         ScriptTarget::Effect => (SCRIPT_TO_EFFECT, 0),
     };
-    let kind_bits = Kind::ALL.iter().position(|k| *k == kind).expect("Kind::ALL lists every kind") as u8;
+    let kind_bits = ScriptKind::ALL.iter().position(|k| *k == kind).expect("ScriptKind::ALL lists every kind") as u8;
     out.push(target | kind_bits << SCRIPT_KIND_SHIFT);
     out.extend_from_slice(&instance.to_le_bytes());
     out.extend_from_slice(&message.to_le_bytes());
 }
 
 /// Reads what `encode_script_header` wrote: `header` is its `SCRIPT_MESSAGE_FIXED_LEN` bytes.
-pub(crate) fn decode_script_header(header: &[u8]) -> Result<(ScriptTarget, Kind, u16), ProtoError> {
+pub(crate) fn decode_script_header(header: &[u8]) -> Result<(ScriptTarget, ScriptKind, u16), ProtoError> {
     let tag = header[0];
     let to = match tag & SCRIPT_TARGET_BITS {
         0 => ScriptTarget::Background,
@@ -358,7 +423,7 @@ pub(crate) fn decode_script_header(header: &[u8]) -> Result<(ScriptTarget, Kind,
         SCRIPT_TO_EFFECT => ScriptTarget::Effect,
         _ => return Err(ProtoError::BadScriptTarget),
     };
-    let kind = *Kind::ALL.get(usize::from(tag >> SCRIPT_KIND_SHIFT)).ok_or(ProtoError::BadScriptKind)?;
+    let kind = *ScriptKind::ALL.get(usize::from(tag >> SCRIPT_KIND_SHIFT)).ok_or(ProtoError::BadScriptKind)?;
     Ok((to, kind, u16::from_le_bytes([header[3], header[4]])))
 }
 
@@ -369,7 +434,7 @@ pub enum ProtoError {
     NotThisLink(u8),
     UnknownKind(u8),
     BodyTooLarge(u32),
-    BadBodyLength { kind: u8, len: usize },
+    BadBodyLength { kind: MessageKind, len: usize },
     UnknownCodec(u8),
     UnknownMode(u8),
     BackgroundNameNotUtf8,
@@ -388,7 +453,7 @@ impl fmt::Display for ProtoError {
             Self::NotThisLink(first) => write!(f, "a message from an older Link (it starts with {first}, not {MAGIC})"),
             Self::UnknownKind(k) => write!(f, "unknown message kind {k}"),
             Self::BodyTooLarge(len) => write!(f, "message body of {len} bytes exceeds {MAX_BODY_LEN}"),
-            Self::BadBodyLength { kind, len } => write!(f, "message kind {kind} has invalid body length {len}"),
+            Self::BadBodyLength { kind, len } => write!(f, "a {kind:?} message has invalid body length {len}"),
             Self::UnknownCodec(c) => write!(f, "unknown codec {c}"),
             Self::UnknownMode(m) => write!(f, "unknown mode {m}"),
             Self::BackgroundNameNotUtf8 => write!(f, "background name is not UTF-8"),
@@ -448,11 +513,11 @@ impl Mode {
 impl Message {
     /// The message with its header, written straight into one buffer so a frame's payload is copied once.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(HEADER_LEN + self.body_len_hint());
-        out.extend_from_slice(&[MAGIC, 0, 0, 0, 0, 0, 0, 0]);
-        out[1] = self.write_body(&mut out);
-        let len = u32::try_from(out.len() - HEADER_LEN).expect("a message body fits in 4 GiB");
-        out[4..HEADER_LEN].copy_from_slice(&len.to_le_bytes());
+        let mut out = Vec::with_capacity(Header::LEN + self.body_len_hint());
+        out.resize(Header::LEN, 0);
+        let kind = self.write_body(&mut out);
+        let body_len = u32::try_from(out.len() - Header::LEN).expect("a message body fits in 4 GiB");
+        out[..Header::LEN].copy_from_slice(&Header { kind, body_len }.encode());
         out
     }
 
@@ -460,9 +525,9 @@ impl Message {
         match self {
             Self::Frame(frame) => FRAME_FIXED_LEN + frame.payload.len(),
             Self::PutFile(put) => put.data.len() + 64,
-            Self::ModuleData { payload, .. } | Self::BackgroundData { payload } | Self::EffectData { payload } => payload.len() + 4,
+            Self::WidgetData { payload, .. } | Self::BackgroundData { payload } | Self::EffectData { payload } => payload.len() + 4,
             Self::ScriptMessage { payload, .. } => payload.len() + SCRIPT_MESSAGE_FIXED_LEN,
-            Self::ModuleResource { name, data, .. } => name.len() + data.len() + 4,
+            Self::WidgetResource { name, data, .. } => name.len() + data.len() + 4,
             Self::SetWidgets { widgets } => SET_WIDGETS_FIXED_LEN + widgets.iter().map(|w| WIDGET_SLOT_FIXED_LEN + w.package.len()).sum::<usize>(),
             Self::Inventory { packages } => LIST_FIXED_LEN + packages.iter().map(|p| HELD_FIXED_LEN + p.name.len()).sum::<usize>(),
             Self::RemovePackages { names } => LIST_FIXED_LEN + names.iter().map(|n| 1 + n.len()).sum::<usize>(),
@@ -471,7 +536,7 @@ impl Message {
     }
 
     /// Appends the body to `out` and returns the message's kind.
-    fn write_body(&self, out: &mut Vec<u8>) -> u8 {
+    fn write_body(&self, out: &mut Vec<u8>) -> MessageKind {
         match self {
             Self::StreamStart(info) => {
                 let (mode, clock_offset_us) = info.mode.to_wire();
@@ -482,7 +547,7 @@ impl Message {
                 out.extend_from_slice(&info.width.to_le_bytes());
                 out.extend_from_slice(&info.height.to_le_bytes());
                 out.extend_from_slice(&clock_offset_us.to_le_bytes());
-                KIND_STREAM_START
+                MessageKind::StreamStart
             }
             Self::Frame(frame) => {
                 out.extend_from_slice(&frame.stream_id.to_le_bytes());
@@ -491,66 +556,66 @@ impl Message {
                 out.push(if frame.keyframe { FLAG_KEYFRAME } else { 0 });
                 out.extend_from_slice(&[0, 0, 0]);
                 out.extend_from_slice(&frame.payload);
-                KIND_FRAME
+                MessageKind::Frame
             }
             Self::StreamEnd { stream_id } => {
                 out.extend_from_slice(&stream_id.to_le_bytes());
-                KIND_STREAM_END
+                MessageKind::StreamEnd
             }
             Self::ClockProbe { sent_us } => {
                 out.extend_from_slice(&sent_us.to_le_bytes());
-                KIND_CLOCK_PROBE
+                MessageKind::ClockProbe
             }
             Self::ClockReply { probe_sent_us, received_us } => {
                 out.extend_from_slice(&probe_sent_us.to_le_bytes());
                 out.extend_from_slice(&received_us.to_le_bytes());
-                KIND_CLOCK_REPLY
+                MessageKind::ClockReply
             }
             Self::SelectBackground { name } => {
                 out.extend_from_slice(name.as_bytes());
-                KIND_SELECT_BACKGROUND
+                MessageKind::SelectBackground
             }
             Self::SelectEffect { name } => {
                 out.extend_from_slice(name.as_deref().unwrap_or_default().as_bytes());
-                KIND_SELECT_EFFECT
+                MessageKind::SelectEffect
             }
-            Self::ModuleData { instance, payload } => {
+            Self::WidgetData { instance, payload } => {
                 out.extend_from_slice(&instance.to_le_bytes());
                 out.extend_from_slice(&[0, 0]);
                 out.extend_from_slice(payload);
-                KIND_MODULE_DATA
+                MessageKind::WidgetData
             }
             Self::BackgroundData { payload } => {
                 out.extend_from_slice(payload);
-                KIND_BACKGROUND_DATA
+                MessageKind::BackgroundData
             }
             Self::EffectData { payload } => {
                 out.extend_from_slice(payload);
-                KIND_EFFECT_DATA
+                MessageKind::EffectData
             }
             Self::ScriptMessage { to, kind, message, payload } => {
                 encode_script_header(out, *to, *kind, *message);
                 out.extend_from_slice(payload);
-                KIND_SCRIPT_MESSAGE
+                MessageKind::ScriptMessage
             }
             Self::HostTime { unix_ms, utc_offset_s } => {
                 out.extend_from_slice(&unix_ms.to_le_bytes());
                 out.extend_from_slice(&utc_offset_s.to_le_bytes());
-                KIND_HOST_TIME
+                MessageKind::HostTime
             }
             Self::HostLocale { language, hour24, fahrenheit, decimal } => {
                 out.push(u8::from(*hour24) | u8::from(*fahrenheit) << 1);
                 out.push(u8::try_from(language.len()).expect("a locale's name is at most 85 characters"));
                 out.extend_from_slice(language.as_bytes());
                 out.extend_from_slice(decimal.as_bytes());
-                KIND_HOST_LOCALE
+                MessageKind::HostLocale
             }
             Self::Hello { version } => {
                 for part in version.release {
                     out.extend_from_slice(&part.to_le_bytes());
                 }
                 out.extend_from_slice(&version.wire.to_le_bytes());
-                KIND_HELLO
+                MessageKind::Hello
             }
             Self::SetWidgets { widgets } => {
                 let count = u16::try_from(widgets.len()).expect("a layout holds at most u16::MAX widgets");
@@ -563,7 +628,7 @@ impl Message {
                     out.push(u8::try_from(slot.package.len()).expect("package ids are at most 255 bytes"));
                     out.extend_from_slice(slot.package.as_bytes());
                 }
-                KIND_SET_WIDGETS
+                MessageKind::SetWidgets
             }
             Self::Inventory { packages } => {
                 write_count(out, packages.len());
@@ -571,7 +636,7 @@ impl Message {
                     out.extend_from_slice(&held.digest.to_le_bytes());
                     write_name(out, &held.name);
                 }
-                KIND_INVENTORY
+                MessageKind::Inventory
             }
             Self::Blocked { packages } => {
                 write_count(out, packages.len());
@@ -579,14 +644,14 @@ impl Message {
                     out.extend_from_slice(&u16::try_from(text.len()).expect("a blocked package's texts are short").to_le_bytes());
                     out.extend_from_slice(text.as_bytes());
                 }
-                KIND_BLOCKED
+                MessageKind::Blocked
             }
             Self::RemovePackages { names } => {
                 write_count(out, names.len());
                 for name in names {
                     write_name(out, name);
                 }
-                KIND_REMOVE_PACKAGES
+                MessageKind::RemovePackages
             }
             Self::PutFile(put) => {
                 let (head, name) = encode_target(&put.target);
@@ -595,56 +660,62 @@ impl Message {
                 out.extend_from_slice(&put.total.to_le_bytes());
                 out.extend_from_slice(name);
                 out.extend_from_slice(&put.data);
-                KIND_PUT_FILE
+                MessageKind::PutFile
             }
             Self::PutDone { target } => {
                 let (head, name) = encode_target(target);
                 out.extend_from_slice(&head);
                 out.extend_from_slice(name);
-                KIND_PUT_DONE
+                MessageKind::PutDone
             }
             Self::PutRefused { target, reason } => {
                 let (head, name) = encode_target(target);
                 out.extend_from_slice(&head);
                 out.extend_from_slice(name);
                 out.extend_from_slice(reason.as_bytes());
-                KIND_PUT_REFUSED
+                MessageKind::PutRefused
             }
-            Self::ModuleResource { instance, name, data } => {
+            Self::WidgetResource { instance, name, data } => {
                 let len = u8::try_from(name.len()).expect("live resource names are at most 255 bytes");
                 out.extend_from_slice(&instance.to_le_bytes());
                 out.extend_from_slice(&[len, 0]);
                 out.extend_from_slice(name.as_bytes());
                 out.extend_from_slice(data);
-                KIND_MODULE_RESOURCE
+                MessageKind::WidgetResource
             }
         }
     }
 
     /// Reads one message; `Ok(None)` on a clean end of stream between messages.
     pub fn read_from(reader: &mut impl Read) -> Result<Option<Self>, ProtoError> {
-        let mut header = [0u8; HEADER_LEN];
-        match reader.read_exact(&mut header) {
+        let mut bytes = [0u8; Header::LEN];
+        match reader.read_exact(&mut bytes) {
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
             other => other?,
         }
-        let (kind, len) = parse_header(&header)?;
-        let mut body = vec![0u8; len as usize];
+        let header = Header::decode(bytes)?;
+        let mut body = vec![0u8; header.body_len as usize];
         reader.read_exact(&mut body)?;
-        Self::parse_body(kind, body).map(Some)
+        Self::parse_body(header.kind, body).map(Some)
     }
 
-    fn parse_body(kind: u8, body: Vec<u8>) -> Result<Self, ProtoError> {
-        let bad_length = || ProtoError::BadBodyLength { kind, len: body.len() };
+    fn parse_body(kind: MessageKind, body: Vec<u8>) -> Result<Self, ProtoError> {
+        let len = body.len();
+        let bad_length = move || ProtoError::BadBodyLength { kind, len };
+        let fits = move |fits: bool| if fits { Ok(()) } else { Err(bad_length()) };
         match kind {
-            KIND_STREAM_START if body.len() == STREAM_START_LEN => Ok(Self::StreamStart(StreamInfo {
-                stream_id: u32_at(&body, 0),
-                codec: Codec::from_wire(body[4])?,
-                mode: Mode::from_wire(body[5], u64_at(&body, 12) as i64)?,
-                width: u16::from_le_bytes([body[8], body[9]]),
-                height: u16::from_le_bytes([body[10], body[11]]),
-            })),
-            KIND_FRAME if body.len() >= FRAME_FIXED_LEN => {
+            MessageKind::StreamStart => {
+                fits(len == STREAM_START_LEN)?;
+                Ok(Self::StreamStart(StreamInfo {
+                    stream_id: u32_at(&body, 0),
+                    codec: Codec::from_wire(body[4])?,
+                    mode: Mode::from_wire(body[5], u64_at(&body, 12) as i64)?,
+                    width: u16::from_le_bytes([body[8], body[9]]),
+                    height: u16::from_le_bytes([body[10], body[11]]),
+                }))
+            }
+            MessageKind::Frame => {
+                fits(len >= FRAME_FIXED_LEN)?;
                 let mut body = body;
                 let payload = body.split_off(FRAME_FIXED_LEN);
                 Ok(Self::Frame(Frame {
@@ -655,81 +726,101 @@ impl Message {
                     payload,
                 }))
             }
-            KIND_STREAM_END if body.len() == STREAM_END_LEN => Ok(Self::StreamEnd { stream_id: u32_at(&body, 0) }),
-            KIND_CLOCK_PROBE if body.len() == CLOCK_PROBE_LEN => Ok(Self::ClockProbe { sent_us: u64_at(&body, 0) }),
-            KIND_HELLO if body.len() == HELLO_LEN => {
+            MessageKind::StreamEnd => {
+                fits(len == STREAM_END_LEN)?;
+                Ok(Self::StreamEnd { stream_id: u32_at(&body, 0) })
+            }
+            MessageKind::ClockProbe => {
+                fits(len == CLOCK_PROBE_LEN)?;
+                Ok(Self::ClockProbe { sent_us: u64_at(&body, 0) })
+            }
+            MessageKind::Hello => {
+                fits(len == HELLO_LEN)?;
                 let part = |at: usize| u16::from_le_bytes([body[at], body[at + 1]]);
                 Ok(Self::Hello { version: LinkVersion { release: [part(0), part(2), part(4)], wire: u32_at(&body, 6) } })
             }
-            KIND_HOST_LOCALE => {
+            MessageKind::HostLocale => {
                 let (&[flags, language_len], rest) = body.split_first_chunk::<2>().ok_or_else(bad_length)?;
-                if flags > 0b11 {
-                    return Err(bad_length());
-                }
+                fits(flags <= 0b11)?;
                 let (language, decimal) = rest.split_at_checked(usize::from(language_len)).ok_or_else(bad_length)?;
                 let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).map_err(|_| ProtoError::TextNotUtf8);
                 Ok(Self::HostLocale { language: text(language)?, hour24: flags & 1 != 0, fahrenheit: flags & 0b10 != 0, decimal: text(decimal)? })
             }
-            KIND_HOST_TIME if body.len() == HOST_TIME_LEN => {
+            MessageKind::HostTime => {
+                fits(len == HOST_TIME_LEN)?;
                 Ok(Self::HostTime { unix_ms: u64_at(&body, 0), utc_offset_s: i32::from_le_bytes([body[8], body[9], body[10], body[11]]) })
             }
-            KIND_CLOCK_REPLY if body.len() == CLOCK_REPLY_LEN => {
+            MessageKind::ClockReply => {
+                fits(len == CLOCK_REPLY_LEN)?;
                 Ok(Self::ClockReply { probe_sent_us: u64_at(&body, 0), received_us: u64_at(&body, 8) })
             }
-            KIND_SELECT_BACKGROUND => {
+            MessageKind::SelectBackground => {
                 let name = String::from_utf8(body).map_err(|_| ProtoError::BackgroundNameNotUtf8)?;
                 Ok(Self::SelectBackground { name })
             }
-            KIND_SELECT_EFFECT => {
+            MessageKind::SelectEffect => {
                 let name = String::from_utf8(body).map_err(|_| ProtoError::TextNotUtf8)?;
                 Ok(Self::SelectEffect { name: Some(name).filter(|name| !name.is_empty()) })
             }
-            KIND_MODULE_DATA if body.len() >= MODULE_DATA_FIXED_LEN => {
+            MessageKind::WidgetData => {
+                fits(len >= WIDGET_DATA_FIXED_LEN)?;
                 let mut body = body;
-                let payload = body.split_off(MODULE_DATA_FIXED_LEN);
-                Ok(Self::ModuleData { instance: u16::from_le_bytes([body[0], body[1]]), payload })
+                let payload = body.split_off(WIDGET_DATA_FIXED_LEN);
+                Ok(Self::WidgetData { instance: u16::from_le_bytes([body[0], body[1]]), payload })
             }
-            KIND_BACKGROUND_DATA => Ok(Self::BackgroundData { payload: body }),
-            KIND_EFFECT_DATA => Ok(Self::EffectData { payload: body }),
-            KIND_SCRIPT_MESSAGE if body.len() >= SCRIPT_MESSAGE_FIXED_LEN => {
+            MessageKind::BackgroundData => Ok(Self::BackgroundData { payload: body }),
+            MessageKind::EffectData => Ok(Self::EffectData { payload: body }),
+            MessageKind::ScriptMessage => {
+                fits(len >= SCRIPT_MESSAGE_FIXED_LEN)?;
                 let mut body = body;
                 let payload = body.split_off(SCRIPT_MESSAGE_FIXED_LEN);
-                let (to, kind, message) = decode_script_header(&body)?;
-                Ok(Self::ScriptMessage { to, kind, message, payload })
+                let (to, script_kind, message) = decode_script_header(&body)?;
+                Ok(Self::ScriptMessage { to, kind: script_kind, message, payload })
             }
-            KIND_SET_WIDGETS if body.len() >= SET_WIDGETS_FIXED_LEN => decode_widgets(&body).map(|widgets| Self::SetWidgets { widgets }),
-            KIND_INVENTORY if body.len() >= LIST_FIXED_LEN => decode_inventory(&body).map(|packages| Self::Inventory { packages }),
-            KIND_BLOCKED if body.len() >= LIST_FIXED_LEN => decode_blocked(&body).map(|packages| Self::Blocked { packages }),
-            KIND_REMOVE_PACKAGES if body.len() >= LIST_FIXED_LEN => decode_names(&body).map(|names| Self::RemovePackages { names }),
-            KIND_PUT_FILE if body.len() >= PUT_FILE_FIXED_LEN => {
+            MessageKind::SetWidgets => {
+                fits(len >= SET_WIDGETS_FIXED_LEN)?;
+                decode_widgets(&body).map(|widgets| Self::SetWidgets { widgets })
+            }
+            MessageKind::Inventory => {
+                fits(len >= LIST_FIXED_LEN)?;
+                decode_inventory(&body).map(|packages| Self::Inventory { packages })
+            }
+            MessageKind::Blocked => {
+                fits(len >= LIST_FIXED_LEN)?;
+                decode_blocked(&body).map(|packages| Self::Blocked { packages })
+            }
+            MessageKind::RemovePackages => {
+                fits(len >= LIST_FIXED_LEN)?;
+                decode_names(&body).map(|names| Self::RemovePackages { names })
+            }
+            MessageKind::PutFile => {
+                fits(len >= PUT_FILE_FIXED_LEN)?;
                 let (target, name_end) = decode_target(&body, PUT_FILE_FIXED_LEN)?;
                 let (offset, total) = (u64_at(&body, 4), u64_at(&body, 12));
                 let mut body = body;
                 Ok(Self::PutFile(PutFile { target, offset, total, data: body.split_off(name_end) }))
             }
-            KIND_PUT_DONE if body.len() >= TARGET_FIXED_LEN => match decode_target(&body, TARGET_FIXED_LEN)? {
-                (target, name_end) if name_end == body.len() => Ok(Self::PutDone { target }),
-                _ => Err(bad_length()),
-            },
-            KIND_PUT_REFUSED if body.len() >= TARGET_FIXED_LEN => {
+            MessageKind::PutDone => {
+                fits(len >= TARGET_FIXED_LEN)?;
+                let (target, name_end) = decode_target(&body, TARGET_FIXED_LEN)?;
+                fits(name_end == len)?;
+                Ok(Self::PutDone { target })
+            }
+            MessageKind::PutRefused => {
+                fits(len >= TARGET_FIXED_LEN)?;
                 let (target, name_end) = decode_target(&body, TARGET_FIXED_LEN)?;
                 let reason = String::from_utf8(body[name_end..].to_vec()).map_err(|_| ProtoError::TextNotUtf8)?;
                 Ok(Self::PutRefused { target, reason })
             }
-            KIND_MODULE_RESOURCE if body.len() >= MODULE_RESOURCE_FIXED_LEN => {
-                let name_end = MODULE_RESOURCE_FIXED_LEN + body[2] as usize;
-                let name = body.get(MODULE_RESOURCE_FIXED_LEN..name_end).ok_or_else(bad_length)?;
+            MessageKind::WidgetResource => {
+                fits(len >= WIDGET_RESOURCE_FIXED_LEN)?;
+                let name_end = WIDGET_RESOURCE_FIXED_LEN + body[2] as usize;
+                let name = body.get(WIDGET_RESOURCE_FIXED_LEN..name_end).ok_or_else(bad_length)?;
                 let name = String::from_utf8(name.to_vec()).map_err(|_| ProtoError::TextNotUtf8)?;
                 let instance = u16::from_le_bytes([body[0], body[1]]);
                 let mut body = body;
-                Ok(Self::ModuleResource { instance, name, data: body.split_off(name_end) })
+                Ok(Self::WidgetResource { instance, name, data: body.split_off(name_end) })
             }
-            KIND_STREAM_START | KIND_FRAME | KIND_STREAM_END | KIND_CLOCK_PROBE | KIND_CLOCK_REPLY | KIND_MODULE_DATA | KIND_PUT_FILE
-            | KIND_PUT_DONE | KIND_PUT_REFUSED | KIND_MODULE_RESOURCE | KIND_SET_WIDGETS | KIND_INVENTORY | KIND_REMOVE_PACKAGES
-            | KIND_HOST_TIME | KIND_HELLO | KIND_SCRIPT_MESSAGE | KIND_BLOCKED => {
-                Err(bad_length())
-            }
-            other => Err(ProtoError::UnknownKind(other)),
         }
     }
 }
@@ -843,23 +934,11 @@ fn decode_widgets(body: &[u8]) -> Result<Vec<WidgetSlot>, ProtoError> {
     Ok(widgets)
 }
 
-/// The kind and the body's length.
-fn parse_header(header: &[u8; HEADER_LEN]) -> Result<(u8, u32), ProtoError> {
-    if header[0] != MAGIC {
-        return Err(ProtoError::NotThisLink(header[0]));
-    }
-    let len = u32_at(header, 4);
-    if len > MAX_BODY_LEN {
-        return Err(ProtoError::BodyTooLarge(len));
-    }
-    Ok((header[1], len))
-}
-
-fn u32_at(bytes: &[u8], at: usize) -> u32 {
+pub(crate) fn u32_at(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"))
 }
 
-fn u64_at(bytes: &[u8], at: usize) -> u64 {
+pub(crate) fn u64_at(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes[at..at + 8].try_into().expect("8 bytes"))
 }
 
@@ -872,14 +951,33 @@ pub fn unix_micros() -> u64 {
 mod tests {
     use super::*;
 
+    fn framed(kind: MessageKind, body: &[u8]) -> Vec<u8> {
+        let body_len = u32::try_from(body.len()).unwrap();
+        [&Header { kind, body_len }.encode()[..], body].concat()
+    }
+
+    fn kind_of(message: &Message) -> MessageKind {
+        Header::decode(message.encode()[..Header::LEN].try_into().unwrap()).unwrap().kind
+    }
+
+    #[test]
+    fn the_header_is_magic_kind_and_length() {
+        let header = Header { kind: MessageKind::Frame, body_len: 0x0001_0203 };
+        assert_eq!(header.encode(), [MAGIC, 2, 0, 0, 3, 2, 1, 0]);
+        assert_eq!(Header::decode(header.encode()).unwrap(), header);
+    }
+
+    #[test]
+    fn kinds_keep_their_numbers() {
+        let numbers: Vec<u8> = MessageKind::ALL.iter().map(|kind| *kind as u8).collect();
+        assert_eq!(numbers, (1..=22).collect::<Vec<u8>>());
+        let known: Vec<MessageKind> = (0..=u8::MAX).filter_map(MessageKind::from_byte).collect();
+        assert_eq!(known, MessageKind::ALL);
+    }
+
     #[test]
     fn a_locale_that_doesnt_add_up_is_refused() {
-        let frame = |body: &[u8]| {
-            let mut bytes = vec![MAGIC, KIND_HOST_LOCALE, 0, 0];
-            bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
-            bytes.extend_from_slice(body);
-            bytes
-        };
+        let frame = |body: &[u8]| framed(MessageKind::HostLocale, body);
         for body in [&[][..], &[0b100, 0], &[1, 9, b'e', b'n']] {
             assert!(Message::read_from(&mut frame(body).as_slice()).is_err(), "{body:?}");
         }
@@ -938,10 +1036,10 @@ mod tests {
         };
         round_trip(Message::Blocked { packages: vec![blocked("widget.local.user.clock", &"long ".repeat(200)), blocked("background.a.b.c", "")] });
         round_trip(Message::Blocked { packages: vec![] });
-        round_trip(Message::ModuleData { instance: 3, payload: vec![0x81, 0xa3, b'c', b'p', b'u', 0x2a] });
-        round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: Kind::KeyboardEvent, message: 7, payload: vec![1, 6] });
-        round_trip(Message::ScriptMessage { to: ScriptTarget::Background, kind: Kind::HostEvent, message: 0, payload: Vec::new() });
-        round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(u16::MAX), kind: Kind::KeyboardState, message: 3, payload: vec![9] });
+        round_trip(Message::WidgetData { instance: 3, payload: vec![0x81, 0xa3, b'c', b'p', b'u', 0x2a] });
+        round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: ScriptKind::KeyboardEvent, message: 7, payload: vec![1, 6] });
+        round_trip(Message::ScriptMessage { to: ScriptTarget::Background, kind: ScriptKind::HostEvent, message: 0, payload: Vec::new() });
+        round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(u16::MAX), kind: ScriptKind::KeyboardState, message: 3, payload: vec![9] });
         round_trip(Message::PutFile(PutFile {
             target: FileTarget::Package("background.local.converted.late-night.board".into()),
             offset: 262_144,
@@ -951,11 +1049,11 @@ mod tests {
         round_trip(Message::PutFile(PutFile { target: FileTarget::Package("a.b.board".into()), offset: 0, total: 0, data: vec![] }));
         round_trip(Message::PutDone { target: FileTarget::Package("dev.glassdeck.cpu-meter.board".into()) });
         round_trip(Message::PutRefused { target: FileTarget::Package("a.b.board".into()), reason: "no space left".into() });
-        round_trip(Message::ModuleResource { instance: 4, name: "cover".into(), data: vec![0x89, b'P', b'N', b'G'] });
-        round_trip(Message::ModuleResource { instance: 4, name: "cover".into(), data: vec![] });
+        round_trip(Message::WidgetResource { instance: 4, name: "cover".into(), data: vec![0x89, b'P', b'N', b'G'] });
+        round_trip(Message::WidgetResource { instance: 4, name: "cover".into(), data: vec![] });
         round_trip(Message::BackgroundData { payload: vec![0x81, 0xa1, b'a', 1] });
         round_trip(Message::EffectData { payload: vec![0x81, 0xa1, b'b', 2] });
-        round_trip(Message::ScriptMessage { to: ScriptTarget::Effect, kind: Kind::KeyboardState, message: 4, payload: vec![5] });
+        round_trip(Message::ScriptMessage { to: ScriptTarget::Effect, kind: ScriptKind::KeyboardState, message: 4, payload: vec![5] });
         samples
     }
 
@@ -972,12 +1070,80 @@ mod tests {
     #[test]
     fn the_wire_fingerprint_is_recorded() {
         let samples = wire_samples();
-        let sampled: std::collections::BTreeSet<u8> = samples.iter().map(|message| message.encode()[1]).collect();
-        let known: std::collections::BTreeSet<u8> =
-            (0..=u8::MAX).filter(|&kind| !matches!(Message::parse_body(kind, Vec::new()), Err(ProtoError::UnknownKind(_)))).collect();
-        assert_eq!(sampled, known, "every kind of message has a sample");
+        let sampled: std::collections::BTreeSet<MessageKind> = samples.iter().map(kind_of).collect();
+        assert_eq!(sampled, MessageKind::ALL.into(), "every kind of message has a sample");
         let fingerprint = fingerprint(&samples);
         assert_eq!(WIRE, fingerprint, "the wire changed: set WIRE to {fingerprint:#010x}");
+    }
+
+    fn one_of_each_kind() -> Vec<Message> {
+        vec![
+            Message::StreamStart(StreamInfo { stream_id: 4, codec: Codec::H264, mode: Mode::Live { clock_offset_us: -1_093_250 }, width: 1920, height: 1080 }),
+            Message::Frame(Frame { stream_id: 3, seq: 9, time_us: 1_234_567, keyframe: true, payload: vec![0, 0, 0, 1, 0x65] }),
+            Message::StreamEnd { stream_id: 3 },
+            Message::ClockProbe { sent_us: 1_795_567_092_181_099 },
+            Message::ClockReply { probe_sent_us: 1, received_us: 1_795_567_093_267_780 },
+            Message::SelectBackground { name: "background.local.a.b".into() },
+            Message::WidgetData { instance: 3, payload: vec![0x81, 0xa3, b'c', b'p', b'u', 0x2a] },
+            Message::PutFile(PutFile { target: FileTarget::Package("a.b.board".into()), offset: 262_144, total: 300_000, data: vec![1, 2, 3] }),
+            Message::PutDone { target: FileTarget::Package("a.b.board".into()) },
+            Message::PutRefused { target: FileTarget::Package("a.b.board".into()), reason: "no space left".into() },
+            Message::WidgetResource { instance: 4, name: "cover".into(), data: vec![0x89, b'P', b'N', b'G'] },
+            Message::BackgroundData { payload: vec![0x81, 0xa1, b'a', 1] },
+            Message::SetWidgets { widgets: vec![WidgetSlot { package: "widget.local.user.clock".into(), x: 792, y: 16, w: 320, h: 160 }] },
+            Message::Inventory { packages: vec![HeldPackage { name: "a.b.board".into(), digest: 0x0123_4567_89ab_cdef }] },
+            Message::RemovePackages { names: vec!["a.b.board".into(), "c.d.board".into()] },
+            Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: ScriptKind::KeyboardEvent, message: 7, payload: vec![1, 6] },
+            Message::HostTime { unix_ms: 1_795_852_800_123, utc_offset_s: -8 * 3600 },
+            Message::Blocked {
+                packages: vec![BlockedPackage {
+                    package: "widget.a.b.c".into(),
+                    deck: "0123456789abcdef".into(),
+                    made_for: "0.1.0".into(),
+                    crashed_on: "0.2.0".into(),
+                    error: "gone".into(),
+                }],
+            },
+            Message::SelectEffect { name: Some("effect.local.user.sparkle".into()) },
+            Message::Hello { version: LinkVersion { release: [1, 2, 3], wire: 0x0405_0607 } },
+            Message::EffectData { payload: vec![0x81, 0xa1, b'b', 2] },
+            Message::HostLocale { language: "en-US".into(), hour24: false, fahrenheit: true, decimal: ".".into() },
+        ]
+    }
+
+    /// What each of `one_of_each_kind` was on the wire before its header was a type, byte for byte.
+    const GOLDEN: [&str; 22] = [
+        "c7010000140000000400000001010000800738047e51efffffffffff",
+        "c702000019000000030000000900000087d6120000000000010000000000000165",
+        "c70300000400000003000000",
+        "c7040000080000006b28b30a0f610600",
+        "c705000010000000010000000000000044bdc30a0f610600",
+        "c7060000140000006261636b67726f756e642e6c6f63616c2e612e62",
+        "c70700000a0000000300000081a36370752a",
+        "c708000020000000010900000000040000000000e093040000000000612e622e626f617264010203",
+        "c70900000d00000001090000612e622e626f617264",
+        "c70a00001a00000001090000612e622e626f6172646e6f207370616365206c656674",
+        "c70b00000d00000004000500636f76657289504e47",
+        "c70c00000400000081a16101",
+        "c70d00002400000001000000180310004001a000177769646765742e6c6f63616c2e757365722e636c6f636b",
+        "c70e00001600000001000000efcdab896745230109612e622e626f617264",
+        "c70f0000180000000200000009612e622e626f61726409632e642e626f617264",
+        "c71000000700000005020007000106",
+        "c71100000c0000007b102b21a2010000808fffff",
+        "c712000038000000010000000c007769646765742e612e622e631000303132333435363738396162636465660500302e312e300500302e322e300400676f6e65",
+        "c7130000190000006566666563742e6c6f63616c2e757365722e737061726b6c65",
+        "c71400000a00000001000200030007060504",
+        "c71500000400000081a16202",
+        "c7160000080000000205656e2d55532e",
+    ];
+
+    #[test]
+    fn every_kind_of_message_keeps_its_bytes() {
+        for (message, golden) in one_of_each_kind().into_iter().zip(GOLDEN) {
+            let hex: String = message.encode().iter().map(|byte| format!("{byte:02x}")).collect();
+            assert_eq!(hex, golden, "{message:?}");
+            assert_eq!(Message::read_from(&mut message.encode().as_slice()).unwrap(), Some(message));
+        }
     }
 
     #[test]
@@ -1008,8 +1174,7 @@ mod tests {
 
     #[test]
     fn refuses_unknown_kinds_codecs_and_bad_lengths() {
-        let mut unknown = Message::StreamEnd { stream_id: 1 }.encode();
-        unknown[1] = 77;
+        let unknown = [MAGIC, 77, 0, 0, 0, 0, 0, 0];
         assert!(matches!(Message::read_from(&mut unknown.as_slice()), Err(ProtoError::UnknownKind(77))));
 
         let mut start = Message::StreamStart(StreamInfo {
@@ -1020,34 +1185,30 @@ mod tests {
             height: 2,
         })
         .encode();
-        start[HEADER_LEN + 4] = 9;
+        start[Header::LEN + 4] = 9;
         assert!(matches!(Message::read_from(&mut start.as_slice()), Err(ProtoError::UnknownCodec(9))));
 
-        let mut short = Message::StreamEnd { stream_id: 1 }.encode();
-        short[4] = 2;
-        short.truncate(HEADER_LEN + 2);
-        assert!(matches!(Message::read_from(&mut short.as_slice()), Err(ProtoError::BadBodyLength { kind: KIND_STREAM_END, len: 2 })));
+        let short = framed(MessageKind::StreamEnd, &[1, 0]);
+        assert!(matches!(Message::read_from(&mut short.as_slice()), Err(ProtoError::BadBodyLength { kind: MessageKind::StreamEnd, len: 2 })));
     }
 
     #[test]
     fn refuses_malformed_file_targets() {
         let mut unknown_target = Message::PutDone { target: FileTarget::Package("a.b.board".into()) }.encode();
-        unknown_target[HEADER_LEN] = 9;
+        unknown_target[Header::LEN] = 9;
         assert!(matches!(Message::read_from(&mut unknown_target.as_slice()), Err(ProtoError::BadFileTarget)));
-        let mut short_widgets = Message::SetWidgets { widgets: vec![WidgetSlot { package: "a.b".into(), x: 0, y: 0, w: 8, h: 8 }] }.encode();
-        short_widgets.pop();
-        short_widgets[4] -= 1;
+        let widgets = Message::SetWidgets { widgets: vec![WidgetSlot { package: "a.b".into(), x: 0, y: 0, w: 8, h: 8 }] }.encode();
+        let short_widgets = framed(MessageKind::SetWidgets, &widgets[Header::LEN..widgets.len() - 1]);
         assert!(matches!(Message::read_from(&mut short_widgets.as_slice()), Err(ProtoError::BadWidgetList)));
 
         let mut long_name = Message::PutDone { target: FileTarget::Package("a.b.board".into()) }.encode();
-        long_name[HEADER_LEN + 1] = 200;
+        long_name[Header::LEN + 1] = 200;
         assert!(matches!(Message::read_from(&mut long_name.as_slice()), Err(ProtoError::BadFileTarget)));
     }
 
     #[test]
     fn refuses_oversized_bodies() {
-        let mut bytes = Message::StreamEnd { stream_id: 1 }.encode();
-        bytes[4..8].copy_from_slice(&(MAX_BODY_LEN + 1).to_le_bytes());
-        assert!(matches!(Message::read_from(&mut bytes.as_slice()), Err(ProtoError::BodyTooLarge(_))));
+        let huge = Header { kind: MessageKind::StreamEnd, body_len: MAX_BODY_LEN + 1 }.encode();
+        assert!(matches!(Message::read_from(&mut huge.as_slice()), Err(ProtoError::BodyTooLarge(_))));
     }
 }

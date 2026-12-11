@@ -4,17 +4,12 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+use glassdeck_layout::Rect;
 use glassdeck_layout::usage::{KeysByUsage, Usage};
+use glassdeck_proto::compositor::{KeyChange, PanelRect};
 use glassdeck_scanner_proto::flux::{FluxKeyState, LEFT_SHIFT, RIGHT_SHIFT};
 use glassdeck_scanner_proto::key_states::ScannerKeyState;
 use glassdeck_scanner_proto::serial::KeyState;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KeyChange {
-    /// In the layout's key order
-    pub key: usize,
-    pub down: bool,
-}
 
 /// One key state, from either firmware, in the layout's terms.
 pub struct KeyReport {
@@ -54,11 +49,17 @@ fn keys_down(state: &FluxKeyState, keys: &KeysByUsage) -> BTreeSet<usize> {
     usages.chain(modifiers).flat_map(|usage| keys.keys(usage).iter().copied()).collect()
 }
 
-/// What changed from `before` to `now`: the keys that went up, then the ones that went down.
-pub fn changes(before: &BTreeSet<usize>, now: &BTreeSet<usize>) -> Vec<KeyChange> {
-    let up = before.difference(now).map(|&key| KeyChange { key, down: false });
-    let down = now.difference(before).map(|&key| KeyChange { key, down: true });
-    up.chain(down).collect()
+/// What changed from `before` to `now`: the keys that went up, then the ones that went down, each
+/// where `keys` places it. A key `keys` doesn't place is left out.
+pub fn changes(before: &BTreeSet<usize>, now: &BTreeSet<usize>, keys: &[Rect]) -> Vec<KeyChange> {
+    let up = before.difference(now).map(|&key| (key, false));
+    let down = now.difference(before).map(|&key| (key, true));
+    up.chain(down)
+        .filter_map(|(key, down)| {
+            let at = keys.get(key)?;
+            Some(KeyChange { key: u16::try_from(key).ok()?, down, at: PanelRect::rounded(at.x, at.y, at.width, at.height) })
+        })
+        .collect()
 }
 
 /// How the key scanner reports, for the log: how often, how many keys change in each report, and
@@ -246,9 +247,11 @@ mod tests {
 
     #[test]
     fn only_what_changed_is_reported() {
+        let keys: Vec<Rect> = (0..10).map(|key| Rect { x: key as f32 * 10.4, y: 5.0, width: 9.6, height: 9.6 }).collect();
         let before: BTreeSet<usize> = [3, 7].into();
-        let now: BTreeSet<usize> = [7, 9].into();
-        assert_eq!(changes(&before, &now), [KeyChange { key: 3, down: false }, KeyChange { key: 9, down: true }]);
-        assert_eq!(changes(&now, &now), []);
+        let now: BTreeSet<usize> = [7, 9, 12].into();
+        let at = |x| PanelRect { x, y: 5, width: 10, height: 10 };
+        assert_eq!(changes(&before, &now, &keys), [KeyChange { key: 3, down: false, at: at(31) }, KeyChange { key: 9, down: true, at: at(94) }]);
+        assert_eq!(changes(&now, &now, &keys), []);
     }
 }

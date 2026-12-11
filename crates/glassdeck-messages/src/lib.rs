@@ -20,7 +20,7 @@ pub use parse::parse;
 
 /// How a message travels, by the half it goes to and whether only its latest value matters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
+pub enum ScriptKind {
     /// To the keyboard; only the latest matters, so a newer value replaces one not yet sent
     KeyboardState,
     /// To the keyboard; every one arrives, in order
@@ -29,23 +29,23 @@ pub enum Kind {
     HostEvent,
 }
 
-impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::KeyboardState, Kind::KeyboardEvent, Kind::HostEvent];
+impl ScriptKind {
+    pub const ALL: [ScriptKind; 3] = [ScriptKind::KeyboardState, ScriptKind::KeyboardEvent, ScriptKind::HostEvent];
 
     /// Its wrapper type's name in `bridge.luau`.
     pub fn wrapper(self) -> &'static str {
         match self {
-            Kind::KeyboardState => "KeyboardState",
-            Kind::KeyboardEvent => "KeyboardEvent",
-            Kind::HostEvent => "HostEvent",
+            ScriptKind::KeyboardState => "KeyboardState",
+            ScriptKind::KeyboardEvent => "KeyboardEvent",
+            ScriptKind::HostEvent => "HostEvent",
         }
     }
 
     /// The half that receives it.
     pub fn to(self) -> Half {
         match self {
-            Kind::KeyboardState | Kind::KeyboardEvent => Half::Keyboard,
-            Kind::HostEvent => Half::Host,
+            ScriptKind::KeyboardState | ScriptKind::KeyboardEvent => Half::Keyboard,
+            ScriptKind::HostEvent => Half::Host,
         }
     }
 }
@@ -68,7 +68,7 @@ pub enum Shape {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
     pub name: String,
-    pub kind: Kind,
+    pub kind: ScriptKind,
     pub shape: Shape,
 }
 
