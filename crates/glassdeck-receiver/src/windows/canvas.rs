@@ -23,9 +23,9 @@ use super::decode::Picture;
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
 
 /// The built-in gradient, shown whenever nothing else owns the screen.
-pub struct FallbackCanvas(PreviewCanvas);
+pub struct BuiltInCanvas(PreviewCanvas);
 
-impl FallbackCanvas {
+impl BuiltInCanvas {
     pub fn start(
         _registrar: Registrar,
         mailbox: Arc<Mailbox>,

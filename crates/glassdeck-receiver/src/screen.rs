@@ -75,7 +75,7 @@ impl fmt::Display for Selection {
 pub enum Screen {
     /// The built-in canvas: chosen, or shown because nothing else can be. `recent` is a background that
     /// stopped on its own; it's retried when a stream ends.
-    Fallback { recent: Option<BackgroundName> },
+    BuiltIn { recent: Option<BackgroundName> },
     /// A PC stream; `recent` comes back when it ends.
     Stream { recent: Option<BackgroundName> },
     /// A background playing on the keyboard itself.
@@ -99,7 +99,7 @@ pub enum Effect {
     /// Start this background, to take over the screen once it has a picture.
     Start(BackgroundName),
     /// The same for the built-in canvas.
-    ShowFallback,
+    ShowBuiltIn,
     /// Stop whatever was starting: a stream takes over instead.
     Abandon,
     /// Persist the choice, so the keyboard plays it after a restart.
@@ -128,35 +128,35 @@ impl Screen {
     pub fn at_boot(remembered: Option<Selection>) -> (Self, Vec<Effect>) {
         match remembered {
             Some(Selection::File(background)) => (Self::Local(background.clone()), vec![Effect::Start(background)]),
-            Some(Selection::BuiltIn) | None => (Self::Fallback { recent: None }, vec![Effect::ShowFallback]),
+            Some(Selection::BuiltIn) | None => (Self::BuiltIn { recent: None }, vec![Effect::ShowBuiltIn]),
         }
     }
 }
 
 /// Every change of screen owner goes through here; the test walks the full table.
 pub fn step(screen: Screen, event: Event) -> Result<(Screen, Vec<Effect>), ScreenError> {
-    use Effect::{Abandon, Remember, ShowFallback, Start};
-    use Screen::{Fallback, Local, Stream};
+    use Effect::{Abandon, Remember, ShowBuiltIn, Start};
+    use Screen::{BuiltIn, Local, Stream};
     Ok(match (screen, event) {
-        (Fallback { recent }, Event::StreamStarted) => (Stream { recent }, vec![Abandon]),
+        (BuiltIn { recent }, Event::StreamStarted) => (Stream { recent }, vec![Abandon]),
         (Local(background), Event::StreamStarted) => (Stream { recent: Some(background) }, vec![Abandon]),
         (stream @ Stream { .. }, Event::StreamStarted) => (stream, vec![]),
 
         (Stream { recent: Some(background) }, Event::StreamEnded | Event::SenderGone) => (Local(background.clone()), vec![Start(background)]),
-        (Stream { recent: None }, Event::StreamEnded | Event::SenderGone) => (Fallback { recent: None }, vec![ShowFallback]),
-        (Fallback { .. } | Local(_), Event::StreamEnded) => return Err(ScreenError::NoStreamToEnd),
-        (screen @ (Fallback { .. } | Local(_)), Event::SenderGone) => (screen, vec![]),
+        (Stream { recent: None }, Event::StreamEnded | Event::SenderGone) => (BuiltIn { recent: None }, vec![ShowBuiltIn]),
+        (BuiltIn { .. } | Local(_), Event::StreamEnded) => return Err(ScreenError::NoStreamToEnd),
+        (screen @ (BuiltIn { .. } | Local(_)), Event::SenderGone) => (screen, vec![]),
 
         (Local(running), Event::BackgroundSelected(Selection::File(background))) if running == background => (Local(running), vec![]),
-        (Fallback { .. } | Local(_), Event::BackgroundSelected(Selection::File(background))) => {
+        (BuiltIn { .. } | Local(_), Event::BackgroundSelected(Selection::File(background))) => {
             (Local(background.clone()), vec![Remember(Selection::File(background.clone())), Start(background)])
         }
-        (Fallback { .. }, Event::BackgroundSelected(Selection::BuiltIn)) => (Fallback { recent: None }, vec![Remember(Selection::BuiltIn)]),
-        (Local(_), Event::BackgroundSelected(Selection::BuiltIn)) => (Fallback { recent: None }, vec![Remember(Selection::BuiltIn), ShowFallback]),
+        (BuiltIn { .. }, Event::BackgroundSelected(Selection::BuiltIn)) => (BuiltIn { recent: None }, vec![Remember(Selection::BuiltIn)]),
+        (Local(_), Event::BackgroundSelected(Selection::BuiltIn)) => (BuiltIn { recent: None }, vec![Remember(Selection::BuiltIn), ShowBuiltIn]),
         (Stream { .. }, Event::BackgroundSelected(selection)) => (Stream { recent: selection.file() }, vec![Remember(selection)]),
 
-        (Local(background), Event::BackgroundStopped) => (Fallback { recent: Some(background) }, vec![ShowFallback]),
-        (Fallback { .. } | Stream { .. }, Event::BackgroundStopped) => return Err(ScreenError::NoBackgroundRunning),
+        (Local(background), Event::BackgroundStopped) => (BuiltIn { recent: Some(background) }, vec![ShowBuiltIn]),
+        (BuiltIn { .. } | Stream { .. }, Event::BackgroundStopped) => return Err(ScreenError::NoBackgroundRunning),
     })
 }
 
@@ -172,12 +172,12 @@ mod tests {
 
     #[test]
     fn walks_the_whole_transition_table() {
-        use Effect::{Abandon, Remember, ShowFallback, Start};
+        use Effect::{Abandon, Remember, ShowBuiltIn, Start};
         use Event::{BackgroundSelected, BackgroundStopped, SenderGone, StreamEnded, StreamStarted};
         use ScreenError::{NoBackgroundRunning, NoStreamToEnd};
         let (a, b) = (background("background.local.a.one"), background("background.local.b.two"));
-        let fallback = Screen::Fallback { recent: None };
-        let fallback_after_a = Screen::Fallback { recent: Some(a.clone()) };
+        let built_in = Screen::BuiltIn { recent: None };
+        let built_in_after_a = Screen::BuiltIn { recent: Some(a.clone()) };
         let stream = Screen::Stream { recent: None };
         let stream_over_a = Screen::Stream { recent: Some(a.clone()) };
         let local_a = Screen::Local(a.clone());
@@ -186,28 +186,28 @@ mod tests {
         let select_built_in = || BackgroundSelected(Selection::BuiltIn);
         let remember_b = || Remember(Selection::File(b.clone()));
         let table: Vec<Row> = vec![
-            (fallback.clone(), StreamStarted, Ok((stream.clone(), vec![Abandon]))),
-            (fallback_after_a.clone(), StreamStarted, Ok((stream_over_a.clone(), vec![Abandon]))),
+            (built_in.clone(), StreamStarted, Ok((stream.clone(), vec![Abandon]))),
+            (built_in_after_a.clone(), StreamStarted, Ok((stream_over_a.clone(), vec![Abandon]))),
             (local_a.clone(), StreamStarted, Ok((stream_over_a.clone(), vec![Abandon]))),
             (stream.clone(), StreamStarted, Ok((stream.clone(), vec![]))),
             (stream_over_a.clone(), StreamEnded, Ok((local_a.clone(), vec![Start(a.clone())]))),
-            (stream.clone(), StreamEnded, Ok((fallback.clone(), vec![ShowFallback]))),
-            (fallback.clone(), StreamEnded, Err(NoStreamToEnd)),
+            (stream.clone(), StreamEnded, Ok((built_in.clone(), vec![ShowBuiltIn]))),
+            (built_in.clone(), StreamEnded, Err(NoStreamToEnd)),
             (local_a.clone(), StreamEnded, Err(NoStreamToEnd)),
             (stream_over_a.clone(), SenderGone, Ok((local_a.clone(), vec![Start(a.clone())]))),
-            (stream.clone(), SenderGone, Ok((fallback.clone(), vec![ShowFallback]))),
-            (fallback_after_a.clone(), SenderGone, Ok((fallback_after_a.clone(), vec![]))),
+            (stream.clone(), SenderGone, Ok((built_in.clone(), vec![ShowBuiltIn]))),
+            (built_in_after_a.clone(), SenderGone, Ok((built_in_after_a.clone(), vec![]))),
             (local_a.clone(), SenderGone, Ok((local_a.clone(), vec![]))),
-            (fallback.clone(), select_b(), Ok((local_b.clone(), vec![remember_b(), Start(b.clone())]))),
-            (fallback_after_a.clone(), select_b(), Ok((local_b.clone(), vec![remember_b(), Start(b.clone())]))),
+            (built_in.clone(), select_b(), Ok((local_b.clone(), vec![remember_b(), Start(b.clone())]))),
+            (built_in_after_a.clone(), select_b(), Ok((local_b.clone(), vec![remember_b(), Start(b.clone())]))),
             (local_a.clone(), select_b(), Ok((local_b.clone(), vec![remember_b(), Start(b.clone())]))),
             (local_b.clone(), select_b(), Ok((local_b.clone(), vec![]))),
             (stream_over_a.clone(), select_b(), Ok((Screen::Stream { recent: Some(b.clone()) }, vec![remember_b()]))),
-            (fallback_after_a.clone(), select_built_in(), Ok((fallback.clone(), vec![Remember(Selection::BuiltIn)]))),
-            (local_a.clone(), select_built_in(), Ok((fallback.clone(), vec![Remember(Selection::BuiltIn), ShowFallback]))),
+            (built_in_after_a.clone(), select_built_in(), Ok((built_in.clone(), vec![Remember(Selection::BuiltIn)]))),
+            (local_a.clone(), select_built_in(), Ok((built_in.clone(), vec![Remember(Selection::BuiltIn), ShowBuiltIn]))),
             (stream_over_a.clone(), select_built_in(), Ok((stream.clone(), vec![Remember(Selection::BuiltIn)]))),
-            (local_a.clone(), BackgroundStopped, Ok((fallback_after_a.clone(), vec![ShowFallback]))),
-            (fallback.clone(), BackgroundStopped, Err(NoBackgroundRunning)),
+            (local_a.clone(), BackgroundStopped, Ok((built_in_after_a.clone(), vec![ShowBuiltIn]))),
+            (built_in.clone(), BackgroundStopped, Err(NoBackgroundRunning)),
             (stream.clone(), BackgroundStopped, Err(NoBackgroundRunning)),
         ];
         for (from, event, expected) in table {
@@ -219,8 +219,8 @@ mod tests {
     fn boots_into_the_remembered_background_or_the_built_in_canvas() {
         let a = background("background.local.a.one");
         assert_eq!(Screen::at_boot(Some(Selection::File(a.clone()))), (Screen::Local(a.clone()), vec![Effect::Start(a)]));
-        assert_eq!(Screen::at_boot(Some(Selection::BuiltIn)), (Screen::Fallback { recent: None }, vec![Effect::ShowFallback]));
-        assert_eq!(Screen::at_boot(None), (Screen::Fallback { recent: None }, vec![Effect::ShowFallback]));
+        assert_eq!(Screen::at_boot(Some(Selection::BuiltIn)), (Screen::BuiltIn { recent: None }, vec![Effect::ShowBuiltIn]));
+        assert_eq!(Screen::at_boot(None), (Screen::BuiltIn { recent: None }, vec![Effect::ShowBuiltIn]));
     }
 
     #[test]

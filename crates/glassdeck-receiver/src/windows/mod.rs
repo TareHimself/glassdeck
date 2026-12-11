@@ -7,7 +7,7 @@ mod yuv;
 pub use compositor::Compositor;
 pub use doorbell::Doorbell;
 pub use decode::{Decoder, Picture, init_decoder_thread};
-pub use canvas::{CanvasBackground, FallbackCanvas, ImageBackground, KeySink};
+pub use canvas::{CanvasBackground, BuiltInCanvas, ImageBackground, KeySink};
 
 /// The window has no shared buffers to register; it exists so both platforms build the same director.
 #[derive(Clone)]

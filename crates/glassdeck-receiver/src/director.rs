@@ -21,7 +21,7 @@ use crate::blocked::BlockedPackages;
 use crate::handover::{self, Fed, Handover};
 use crate::local::LocalBackground;
 use crate::mailbox::{FeedId, Mailboxes};
-use crate::platform::{FallbackCanvas, Registrar};
+use crate::platform::{BuiltInCanvas, Registrar};
 use crate::screen::{BackgroundName, Effect, Event, Screen, Selection, step};
 use crate::local::BackgroundKeys;
 use crate::whole_file;
@@ -40,7 +40,7 @@ struct Stopped {
 enum Source {
     /// A background playing here, and the board it was started from, which may have been replaced since
     Background { name: BackgroundName, background: LocalBackground, board: Board },
-    BuiltIn(FallbackCanvas),
+    BuiltIn(BuiltInCanvas),
 }
 
 /// A source, the feed its pictures come in, and when it started.
@@ -356,7 +356,7 @@ impl Director {
         let feed = mailbox.feed();
         let report = self.report_for(feed);
         self.mailboxes.expect(feed);
-        match FallbackCanvas::start(self.registrar.clone(), mailbox, self.layout, report) {
+        match BuiltInCanvas::start(self.registrar.clone(), mailbox, self.layout, report) {
             Ok(canvas) => {
                 self.follow(handover::Event::Expect(Playing { feed, started: Instant::now(), source: Source::BuiltIn(canvas) }));
             }
@@ -383,7 +383,7 @@ impl Director {
                         failed_start = Some(e.context(format!("starting {background}")));
                     }
                 }
-                Effect::ShowFallback => self.start_built_in()?,
+                Effect::ShowBuiltIn => self.start_built_in()?,
                 Effect::Abandon => self.abandon(),
             }
         }

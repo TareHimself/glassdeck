@@ -13,9 +13,9 @@ use crate::mailbox::Mailbox;
 
 const RENDERER: &str = "glassdeck-gpu";
 
-pub struct FallbackCanvas(RendererProcess);
+pub struct BuiltInCanvas(RendererProcess);
 
-impl FallbackCanvas {
+impl BuiltInCanvas {
     pub fn start(
         registrar: Registrar,
         mailbox: Arc<Mailbox>,
