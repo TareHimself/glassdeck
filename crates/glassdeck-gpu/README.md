@@ -6,22 +6,22 @@ On the PC, the desktop app's canvas and key effect previews and the receiver's W
 
 ## Running it
 
-The receiver passes `--compositor-fd` with one of `--canvas <board>`, `--image <board>`, `--effect <board>` or `--built-in-effect`, or none of them for the built-in gradient. `--layout ansi|iso` places `script.keys`, and `--panel-rotation 180` turns what it draws for Flux's upside-down panel.
+Each run does one job, named first: `canvas`, `image`, `effect` or `built-in-effect`. `canvas --board <board>` draws that canvas, and `canvas` alone draws the built-in gradient. The receiver adds `--compositor-fd`, and `--panel-rotation 180` for Flux's upside-down panel, and `--layout ansi|iso` places `script.keys`. The receiver builds these arguments from the same `Job` type glassdeck-gpu reads them into, in `src/job.rs`.
 
-There are two more modes for working on canvases:
+There are two more jobs for working on canvases:
 
 ```sh
-glassdeck-gpu --bench 600 --canvas bg.board        # on the keyboard with no receiver, prints what the frames cost
-glassdeck-gpu --snapshot out.rgba --canvas bg.board   # one frame at 10 s, as raw RGBA
+glassdeck-gpu bench --frames 600 --board bg.board        # on the keyboard with no receiver, prints what the frames cost
+glassdeck-gpu snapshot --out out.rgba --board bg.board   # one frame at 10 s, as raw RGBA
 ```
 
-On Windows only `--snapshot` works. It runs the same shaders and script, and writes the first row of fragments first as the keyboard does, so the two pictures compare directly.
+On Windows only `snapshot` works, and it takes an image background too. It runs the same shaders and script, and writes the first row of fragments first as the keyboard does, so the two pictures compare directly.
 
 The keyboard build comes from `sh device/keyboard-build.sh glassdeck-receiver glassdeck-gpu`, and goes on the keyboard with the receiver. See [On the keyboard](../glassdeck-receiver/README.md#on-the-keyboard) in glassdeck-receiver's README.
 
 ## Drivers
 
-On the keyboard, [Murrine](../murrine/README.md) draws everything glassdeck-gpu puts on the display. Backgrounds go on the display's video layer, which only takes compressed (AFBC) RGB buffers, and only Murrine draws into those. So `--driver gl`, which picks ARM's driver, only works off-screen with `--bench` or `--snapshot`. Murrine draws a canvas from the Murrine code in its `.board`, compiled on the host when the board was built. Nothing switches drivers. If Murrine fails, the canvas stops with an error as if its script had failed, and the receiver picks what to show next.
+On the keyboard, [Murrine](../murrine/README.md) draws everything glassdeck-gpu puts on the display. Backgrounds go on the display's video layer, which only takes compressed (AFBC) RGB buffers, and only Murrine draws into those. So only `bench` and `snapshot`, which draw off-screen, take `--driver`, and `--driver gl` picks ARM's driver. Murrine draws a canvas from the Murrine code in its `.board`, compiled on the host when the board was built. Nothing switches drivers. If Murrine fails, the canvas stops with an error as if its script had failed, and the receiver picks what to show next.
 
 The program still opens GL and GBM when it draws with Murrine, because GBM allocates the display buffers. ARM's libgbm won't allocate the compressed layout, so a compressed buffer is a linear allocation with enough rows to hold one. `libgbm` and `libEGL` load at run time, so the cross-build needs neither.
 

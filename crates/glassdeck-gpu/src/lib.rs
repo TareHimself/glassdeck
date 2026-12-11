@@ -16,6 +16,7 @@ pub mod effect_layer;
 mod murrine_image;
 pub mod gpu_shape;
 pub mod image;
+pub mod job;
 pub mod key_effects;
 #[cfg(windows)]
 pub mod offscreen;

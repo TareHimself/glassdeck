@@ -52,6 +52,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use glassdeck_gpu::job::{KeyboardLayout, PanelRotation};
 use glassdeck_luau::placement::{Placement, PlacedWidget};
 use glassdeck_package::QualifiedId;
 use glassdeck_proto::connection::{Connection, Reading};
@@ -121,31 +122,6 @@ struct Cli {
     /// Where the keyboard keeps its own state: the chosen background and the widget layout
     #[arg(long, default_value = platform::DEFAULT_STATE)]
     state: PathBuf,
-}
-
-/// How the panel is mounted. Flux's keyboard has it upside down (its Weston config says
-/// `transform=rotate-180`), so the display controller turns every plane.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum PanelRotation {
-    #[value(name = "0")]
-    Upright,
-    #[value(name = "180")]
-    Turned180,
-}
-
-#[derive(Clone, Copy, clap::ValueEnum)]
-enum KeyboardLayout {
-    Ansi,
-    Iso,
-}
-
-impl From<KeyboardLayout> for Variant {
-    fn from(layout: KeyboardLayout) -> Self {
-        match layout {
-            KeyboardLayout::Ansi => Variant::Ansi,
-            KeyboardLayout::Iso => Variant::Iso,
-        }
-    }
 }
 
 fn main() {

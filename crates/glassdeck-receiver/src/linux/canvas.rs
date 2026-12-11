@@ -4,11 +4,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use glassdeck_gpu::job::Job;
 use glassdeck_layout::Variant;
 
 use super::compositor::Registrar;
-use super::renderer::{KeySink, RendererProcess, Shows, rotation_arg};
-use crate::key_effect::layout_name;
+use super::renderer::{KeySink, RendererProcess, Shows, display};
 use crate::mailbox::Mailbox;
 
 const RENDERER: &str = "glassdeck-gpu";
@@ -23,8 +23,8 @@ impl BuiltInCanvas {
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
-        let args = [format!("--layout={}", layout_name(layout)), rotation_arg(&registrar)];
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, Shows::Background(mailbox), stopped).map(Self)
+        let job = Job::Canvas { board: None, layout: layout.into(), display: display(&registrar) };
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &job, registrar, Shows::Background(mailbox), stopped).map(Self)
     }
 
     pub fn stop(self) {
@@ -45,8 +45,8 @@ impl CanvasBackground {
     ) -> Result<Self> {
         println!("Local background {}: canvas", background.display());
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
-        let args = [format!("--canvas={}", background.display()), format!("--layout={}", layout_name(layout)), rotation_arg(&registrar)];
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, Shows::Background(mailbox), stopped).map(Self)
+        let job = Job::Canvas { board: Some(background.to_owned()), layout: layout.into(), display: display(&registrar) };
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &job, registrar, Shows::Background(mailbox), stopped).map(Self)
     }
 
     /// Where keys go for the canvas's script, while it runs.
@@ -81,8 +81,8 @@ impl ImageBackground {
     ) -> Result<Self> {
         println!("Local background {}: image", background.display());
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
-        let args = [format!("--image={}", background.display()), rotation_arg(&registrar)];
-        RendererProcess::start(RENDERER, &program.to_string_lossy(), &args, registrar, Shows::Background(mailbox), stopped).map(Self)
+        let job = Job::Image { board: background.to_owned(), display: display(&registrar) };
+        RendererProcess::start(RENDERER, &program.to_string_lossy(), &job, registrar, Shows::Background(mailbox), stopped).map(Self)
     }
 
     pub fn stop(self) {

@@ -35,8 +35,8 @@ pub struct Compositor {
 }
 
 impl Compositor {
-    pub fn open(labels: Option<Labels>, rotation: crate::PanelRotation) -> Result<Self> {
-        if rotation != crate::PanelRotation::Upright {
+    pub fn open(labels: Option<Labels>, rotation: glassdeck_gpu::job::PanelRotation) -> Result<Self> {
+        if rotation != glassdeck_gpu::job::PanelRotation::Upright {
             anyhow::bail!("the desktop window only shows the panel upright");
         }
         let options = WindowOptions { resize: true, scale_mode: ScaleMode::AspectRatioStretch, ..WindowOptions::default() };

@@ -13,6 +13,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use glassdeck_gpu::job::{Display, Job};
 use glassdeck_gpu::state::ScriptCrashed;
 use glassdeck_proto::compositor::{BufferId, FromCompositor, KeyChange, MAX_MESSAGE_LEN, ToCompositor};
 use rustix::io::Errno;
@@ -21,11 +22,10 @@ use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
 use super::Picture;
 use super::compositor::{Registrar, SharedBuffer};
-use crate::PanelRotation;
 use crate::effect_feed::EffectFeed;
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
 
-/// The renderer finds its end of the socket here, as `--compositor-fd` says.
+/// The renderer finds its end of the socket here, as its job's `Display` says.
 const RENDERER_SOCKET_FD: i32 = 3;
 /// Our end is moved above the standard descriptors, so placing the child's end at 3 never overwrites it.
 const FIRST_SPARE_FD: i32 = 10;
@@ -38,13 +38,10 @@ pub enum Shows {
     KeyEffects(Arc<EffectFeed>),
 }
 
-/// Renderers turn what they draw themselves, as they draw it, so the display shows it as it is.
-pub fn rotation_arg(registrar: &Registrar) -> String {
-    let degrees = match registrar.rotation() {
-        PanelRotation::Upright => 0,
-        PanelRotation::Turned180 => 180,
-    };
-    format!("--panel-rotation={degrees}")
+/// How a renderer reaches the display. Renderers turn what they draw themselves, as they draw it,
+/// so the display shows it as it is.
+pub fn display(registrar: &Registrar) -> Display {
+    Display { compositor_fd: RENDERER_SOCKET_FD, panel_rotation: registrar.rotation() }
 }
 
 /// A Rust panic's exit code
@@ -136,12 +133,12 @@ pub struct RendererProcess {
 }
 
 impl RendererProcess {
-    /// Runs `program` as the renderer user with `--compositor-fd` added. `stopped` runs if it ends by
-    /// itself, never after `stop`.
+    /// Runs `program` for `job` as the renderer user, with the socket where [`display`] says.
+    /// `stopped` runs if it ends by itself, never after `stop`.
     pub fn start(
         label: &'static str,
         program: &str,
-        args: &[String],
+        job: &Job,
         registrar: Registrar,
         shows: Shows,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
@@ -152,7 +149,7 @@ impl RendererProcess {
         let theirs_raw = theirs.as_raw_fd();
         let (uid, gid) = renderer_account()?;
         let mut command = Command::new(program);
-        command.arg(format!("--compositor-fd={RENDERER_SOCKET_FD}")).args(args);
+        command.args(job.args());
         command.env(glassdeck_luau::LOCALE_VARIABLE, glassdeck_luau::current_locale().encode());
         // std drops every supplementary group when it sets the uid, leaving the user's own group.
         command.uid(uid).gid(gid);
