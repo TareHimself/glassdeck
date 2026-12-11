@@ -14,6 +14,11 @@ pub const MURRINE_EFFECT_CODE: u32 = 0xed39_472b;
 /// takes only if they're its own.
 pub const MURRINE_CODE: u32 = MURRINE_CANVAS_CODE ^ MURRINE_EFFECT_CODE.rotate_left(16);
 const INFO: &str = "murrine/info.json";
+
+/// Whether `board` has Murrine code.
+pub(crate) fn is_in(board: &Board) -> bool {
+    board.entry(INFO).is_some()
+}
 /// Each file of code. The biggest in the repo is about 8 KB.
 const MAX_CODE_LEN: u64 = 1 << 20;
 

@@ -24,6 +24,13 @@ pub struct CanvasState {
     begun: bool,
 }
 
+/// Which inputs a frame carries.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Changes {
+    Only,
+    Everything,
+}
+
 /// A canvas's script is broken, rather than the GPU, the display or a call that took too long.
 #[derive(Debug)]
 pub struct ScriptCrashed(pub String);
@@ -68,6 +75,16 @@ impl CanvasState {
     /// Runs the script for the frame at `seconds`. `None` if it would look the same as the last one, so
     /// it needn't be drawn.
     pub fn step(&mut self, seconds: f32) -> Result<Option<Step>> {
+        self.advance(seconds, Changes::Only)
+    }
+
+    /// Runs the script for the frame at `seconds`, as `step` does, but always gives a frame, with every
+    /// input's latest value in it as if each had changed: for a host that's drawing from nothing.
+    pub fn step_with_everything(&mut self, seconds: f32) -> Result<Step> {
+        Ok(self.advance(seconds, Changes::Everything)?.expect("a frame with everything in it is never skipped"))
+    }
+
+    fn advance(&mut self, seconds: f32, give: Changes) -> Result<Option<Step>> {
         let delta = self.last.map_or(0.0, |last| seconds - last);
         self.last = Some(seconds);
         let changes = match &self.script {
@@ -81,11 +98,15 @@ impl CanvasState {
             }
             None => BTreeMap::new(),
         };
-        if self.begun && changes.is_empty() && !self.animated {
+        if self.begun && changes.is_empty() && !self.animated && give == Changes::Only {
             return Ok(None);
         }
         let clock = Clock { seconds, delta, index: self.index };
         self.values.extend(changes.clone());
+        let changes = match give {
+            Changes::Only => changes,
+            Changes::Everything => self.values.clone(),
+        };
         self.index = self.index.wrapping_add(1);
         self.begun = true;
         Ok(Some(Step { clock, changes }))
@@ -250,6 +271,18 @@ mod tests {
         assert_eq!(state.step(1.0).unwrap().unwrap().changes, level(0.75));
         assert_eq!(state.step(2.0).unwrap(), None);
         assert_eq!(state.inputs(), &level(0.75));
+    }
+
+    #[test]
+    fn a_frame_with_everything_carries_inputs_that_didnt_change() {
+        let script = "inputs.level = 0.5\nscript.on_frame(function() end)";
+        let mut state = CanvasState::new(&files("", Some(script)), None, Variant::Ansi).unwrap();
+        state.step(0.0).unwrap().unwrap();
+        assert_eq!(state.step(1.0).unwrap(), None);
+        let everything = state.step_with_everything(2.0).unwrap();
+        assert_eq!(everything.clock, Clock { seconds: 2.0, delta: 1.0, index: 1 });
+        assert_eq!(everything.changes, Values::from([("level".to_owned(), InputValue::Float(vec![0.5]))]));
+        assert_eq!(state.step(3.0).unwrap(), None);
     }
 
     #[test]

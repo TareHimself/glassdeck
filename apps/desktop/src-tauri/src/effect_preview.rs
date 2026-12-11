@@ -312,7 +312,7 @@ impl Boards {
         }
         let board = slot.join("preview.board");
         let deck = pack_folder(&copy, &slot.join("preview.deck"))?;
-        drop(deck.write_board(&board, LoadWhenNeeded::new(|| self.compilers()), glassdeck_package::BoardPictures::AsTheyAre)?);
+        drop(deck.write_board(&board, LoadWhenNeeded::new(|| self.compilers(), glassdeck_proto::RunsOn::Keyboard), glassdeck_package::BoardPictures::AsTheyAre)?);
         Ok(Some(board))
     }
 

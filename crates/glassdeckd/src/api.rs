@@ -21,7 +21,7 @@ use glassdeck_api::{
     ThemeApplied, ThemePush,
 };
 use glassdeck_capture::monitors;
-use glassdeck_proto::{FileTarget, LARGE_FILE_BYTES};
+use glassdeck_proto::{FileTarget, LARGE_FILE_BYTES, RunsOn};
 use glassdeck_package::keyboard_build::Versions;
 use glassdeck_package::{Board, QualifiedId};
 use tokio::sync::broadcast;
@@ -35,7 +35,7 @@ use crate::link::Uplink;
 use crate::module_host::HostCommand;
 use crate::runner::{Choice, Reached, Runner};
 use crate::attached::{Attachments, Change};
-use crate::streams::{self, MonitorStream, Playing, Stream, StreamName, monitor_streams};
+use crate::streams::{self, HostCanvas, MonitorStream, Playing, Stream, StreamName, monitor_streams};
 use crate::theme::{self, ActiveTheme, Current};
 
 /// How long starting a source may take before the client is told it's still starting (CEF is the slow one).
@@ -196,6 +196,8 @@ impl Api {
                 return Ok(());
             }
         };
+        let held = self.active.lock().expect("active packages poisoned");
+        self.runner.set_background(host_canvas(active, &held)?)?;
         if let Some(name) = &active.stream {
             match self.find_stream(name)? {
                 Some(stream) => {
@@ -228,8 +230,10 @@ impl Api {
         let installed = theme::installed(held.folder())?;
         let active = ActiveTheme::check(&theme, &installed)?;
         theme::refuse_secret_values(&active, &installed)?;
+        refuse_host_only_on_the_keyboard(&active, &held)?;
         let stream_before = guard.active().and_then(|before| before.stream.clone());
         self.sync_keyboard(&active, &held)?;
+        self.runner.set_background(host_canvas(&active, &held)?)?;
         let found = match &active.stream {
             Some(name) => self.find_stream(name)?,
             None => None,
@@ -277,7 +281,7 @@ impl Api {
                 }
             }
         }
-        self.uplink.select_background(active.background.package.to_string());
+        self.uplink.select_background(active.background.package.to_string(), active.runs_on);
         self.uplink.set_widgets(active.slots());
         self.uplink.select_effect(active.effect_name());
         if let Some(inventory) = self.uplink.inventory() {
@@ -437,6 +441,27 @@ impl Api {
     }
 }
 
+/// Refuses a canvas set to run on the keyboard when its board has no Murrine code, as the keyboard
+/// can't draw it.
+fn refuse_host_only_on_the_keyboard(active: &ActiveTheme, held: &ActivePackages) -> Result<()> {
+    let id = &active.background.package;
+    let Some((board, _)) = held.board(id).filter(|_| active.runs_on == RunsOn::Keyboard) else { return Ok(()) };
+    if glassdeck_package::Board::open(&board)?.host_only() {
+        return Err(crate::error::bad_request(format!("Murrine can't compile {id}, so only this device can draw it")));
+    }
+    Ok(())
+}
+
+/// The canvas the host draws for `active`, if the host draws it.
+fn host_canvas(active: &ActiveTheme, held: &ActivePackages) -> Result<Option<HostCanvas>> {
+    if active.runs_on == RunsOn::Keyboard {
+        return Ok(None);
+    }
+    let id = &active.background.package;
+    let (board, digest) = held.board(id).with_context(|| format!("glassdeckd holds no copy of {id}"))?;
+    Ok(Some(HostCanvas { board, digest }))
+}
+
 /// What a new theme did to the stream, for `PUT /theme` to wait for.
 enum StreamChange {
     None,
@@ -585,11 +610,12 @@ mod tests {
         let active = ActivePackages::open(folder.join("active")).unwrap();
         let current = Current::restored(theme::load(&theme_file).unwrap(), &theme::packages(active.folder()).unwrap(), &active);
 
-        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}));
+        let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}));
         let (events, inbox) = mpsc::channel();
         let (feeds, attachments) = (Feeds::new(String::new()), Attachments::new(String::new(), mpsc::channel().0));
         let status = Arc::new(StatusBoard::new(|_| {}));
-        let runner = Runner::start(Arc::clone(&uplink), String::new(), events, inbox, status, Arc::clone(&feeds), Arc::clone(&attachments)).unwrap();
+        let canvas_frames = Arc::new(crate::worker::CanvasFrames::default());
+        let runner = Runner::start(Arc::clone(&uplink), String::new(), events, inbox, status, Arc::clone(&feeds), Arc::clone(&attachments), canvas_frames).unwrap();
         let (module_host, commands) = mpsc::channel();
         let api = Api {
             token: String::new(),

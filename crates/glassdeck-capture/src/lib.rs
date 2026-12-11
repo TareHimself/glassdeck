@@ -6,7 +6,7 @@ mod background_source;
 mod background_stream;
 pub mod clock;
 mod desktop;
-mod gpu;
+pub mod gpu;
 pub mod link;
 pub mod monitors;
 pub mod pipeline;

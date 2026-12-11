@@ -137,7 +137,17 @@ impl StreamClock {
     }
 }
 
+/// A stream that shows over the keyboard's background.
 pub fn run(source: Source, out: Box<dyn StreamOut>) -> Result<()> {
+    stream(source, false, out)
+}
+
+/// The host's pictures of the canvas it draws as the keyboard's background.
+pub fn run_host_canvas(source: Box<dyn FrameSource>, out: Box<dyn StreamOut>) -> Result<()> {
+    stream(Source::Frames(source), true, out)
+}
+
+fn stream(source: Source, background: bool, out: Box<dyn StreamOut>) -> Result<()> {
     let format = match &source {
         Source::Frames(frames) => frames.format(),
         Source::Encoded(encoded) => encoded.format(),
@@ -147,7 +157,7 @@ pub fn run(source: Source, out: Box<dyn StreamOut>) -> Result<()> {
         StreamClock::Wall => Mode::Live { clock_offset_us: UNSYNCED_CLOCK_OFFSET_US },
         StreamClock::FromFirstFrame | StreamClock::Presentation => Mode::Paced,
     };
-    let info = StreamInfo { stream_id: new_stream_id(), codec: format.codec, mode, width: format.width, height: format.height };
+    let info = StreamInfo { stream_id: new_stream_id(), codec: format.codec, mode, width: format.width, height: format.height, background };
 
     let (tx, rx) = mpsc::sync_channel(QUEUED_FRAMES);
     let network = thread::spawn(move || send_loop(out, info, clock, rx));

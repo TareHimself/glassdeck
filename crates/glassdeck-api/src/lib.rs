@@ -192,6 +192,19 @@ pub struct ThemeBackground {
     /// Chosen values by option path, as in [`OptionView::value`]
     #[serde(default)]
     pub options: serde_json::Map<String, Json>,
+    /// Where it's drawn. Only a canvas can run on the host.
+    #[serde(default)]
+    pub runs_on: RunsOn,
+}
+
+/// Where a canvas background is drawn: on the keyboard, or on the host, which streams its pictures to
+/// the keyboard. Its `keyboard.luau` runs on the keyboard either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RunsOn {
+    #[default]
+    Keyboard,
+    Host,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -222,7 +235,7 @@ impl Theme {
     pub fn starting(built_in_background: &str, built_in_effect: &str) -> Self {
         Self {
             format: THEME_FORMAT_VERSION,
-            background: ThemeBackground { package: built_in_background.to_owned(), options: Default::default() },
+            background: ThemeBackground { package: built_in_background.to_owned(), options: Default::default(), runs_on: RunsOn::Keyboard },
             stream: None,
             widgets: Vec::new(),
             effect: Some(ThemeEffect { package: built_in_effect.to_owned(), options: Default::default() }),

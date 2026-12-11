@@ -16,7 +16,7 @@ use anyhow::{Context, Result};
 pub use compositor::{Compositor, Registrar};
 pub use doorbell::Doorbell;
 pub use mpp::Decoder;
-pub use canvas::{CanvasBackground, BuiltInCanvas, ImageBackground};
+pub use canvas::{BuiltInCanvas, CanvasBackground, HostCanvasScript, ImageBackground};
 pub use renderer::KeySink;
 pub use usb_link::start_usb_link;
 pub use scanner_uart::follow_scanner;

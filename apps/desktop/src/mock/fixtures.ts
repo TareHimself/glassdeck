@@ -43,7 +43,7 @@ export const BACKGROUNDS: BackgroundSummary[] = [
 
 export const THEME: Theme = {
   format: 1,
-  background: { package: BUILT_IN_BACKGROUND, options: {} },
+  background: { package: BUILT_IN_BACKGROUND, options: {}, runs_on: "keyboard" },
   stream: null,
   widgets: [{ package: "widget.local.user.clock", x: 8, y: 21, w: 320, h: 160, options: {} }],
   effect: { package: "effect.local.user.sparkle", options: {} },

@@ -229,6 +229,7 @@ impl Attachment {
                     mode: Mode::Live { clock_offset_us: UNSYNCED_CLOCK_OFFSET_US },
                     width: format.width,
                     height: format.height,
+                    background: false,
                 });
                 for tap in &mut self.taps {
                     (tap.needs_start, tap.waiting_for_keyframe) = (true, true);

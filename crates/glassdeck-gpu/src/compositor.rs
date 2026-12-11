@@ -8,6 +8,7 @@ use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use glassdeck_proto::CanvasFrame;
 use glassdeck_proto::compositor::{BufferId, BufferLayout, FromCompositor, MAX_MESSAGE_LEN, ToCompositor};
 use rustix::io::Errno;
 use rustix::net::{RecvAncillaryBuffer, RecvFlags, SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
@@ -44,7 +45,7 @@ impl Compositor {
         loop {
             match self.read(true)? {
                 Received::Message(FromCompositor::Registered(id)) => return Ok(id),
-                Received::Message(message @ (FromCompositor::Data(_) | FromCompositor::ScriptMessage { .. } | FromCompositor::Key(_))) => {
+                Received::Message(message @ (FromCompositor::Data(_) | FromCompositor::ScriptMessage { .. } | FromCompositor::Key(_) | FromCompositor::SendEverything)) => {
                     self.pending.borrow_mut().push_back(message);
                 }
                 Received::Message(FromCompositor::Refused { reason }) => bail!("the receiver refused our buffer: {reason}"),
@@ -63,6 +64,12 @@ impl Compositor {
 
     pub fn present(&self, id: BufferId) -> Result<()> {
         rustix::net::send(&self.socket, &ToCompositor::Present(id).encode(), SendFlags::NOSIGNAL).context("presenting")?;
+        Ok(())
+    }
+
+    /// A frame for the host to draw, of a canvas that runs on the host.
+    pub fn send_frame(&self, frame: CanvasFrame) -> Result<()> {
+        rustix::net::send(&self.socket, &ToCompositor::CanvasFrame(frame).encode(), SendFlags::NOSIGNAL).context("sending a frame for the host")?;
         Ok(())
     }
 

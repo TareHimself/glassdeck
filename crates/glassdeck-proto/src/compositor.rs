@@ -5,11 +5,11 @@
 
 use std::fmt;
 
-use crate::{u32_at, u64_at};
+use crate::{CanvasFrame, u32_at, u64_at};
 
 pub const VERSION: u8 = 1;
-/// Room for the longest message: `Data` at its largest.
-pub const MAX_MESSAGE_LEN: usize = Header::LEN + MAX_DATA_LEN;
+/// Room for the longest message: a `CanvasFrame` at its largest.
+pub const MAX_MESSAGE_LEN: usize = Header::LEN + CanvasFrame::MAX_LEN;
 /// What a canvas's host half may send in one `Data`; it's latest-wins state, not a file.
 pub const MAX_DATA_LEN: usize = 60 * 1024;
 
@@ -41,10 +41,12 @@ pub enum MessageKind {
     Key = 10,
     Clear = 11,
     Shown = 12,
+    CanvasFrame = 13,
+    SendEverything = 14,
 }
 
 impl MessageKind {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 13] = [
         Self::Register,
         Self::Present,
         Self::Registered,
@@ -56,6 +58,8 @@ impl MessageKind {
         Self::Key,
         Self::Clear,
         Self::Shown,
+        Self::CanvasFrame,
+        Self::SendEverything,
     ];
 
     pub fn from_byte(byte: u8) -> Option<Self> {
@@ -101,7 +105,7 @@ pub struct BufferLayout {
 pub type BufferId = u32;
 
 /// Renderer to receiver.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ToCompositor {
     /// Answered with `Registered` or `Refused`, in order.
     Register(BufferLayout),
@@ -113,6 +117,8 @@ pub enum ToCompositor {
     /// There's nothing to show: the layer comes off the screen until the next `Present`. Only the key
     /// effect layer can be cleared.
     Clear,
+    /// A frame for the host to draw, from a canvas that runs on the host; such a renderer draws nothing.
+    CanvasFrame(CanvasFrame),
 }
 
 /// Receiver to renderer.
@@ -133,6 +139,9 @@ pub enum FromCompositor {
     /// One of the renderer's buffers reached the screen at the vblank `at_ns` (CLOCK_MONOTONIC), and
     /// vblanks come `every_ns` apart.
     Shown { at_ns: u64, every_ns: u64 },
+    /// The host started drawing again, with nothing: the next `CanvasFrame` carries every input, even
+    /// if nothing changed.
+    SendEverything,
 }
 
 /// A place on the panel, upright, in whole pixels.
@@ -175,6 +184,7 @@ pub enum CompositorProtoError {
     ReasonNotUtf8,
     DataTooLong(usize),
     ScriptPayloadTooLong(usize),
+    BadCanvasFrame(usize),
 }
 
 impl fmt::Display for CompositorProtoError {
@@ -190,6 +200,7 @@ impl fmt::Display for CompositorProtoError {
             Self::ScriptPayloadTooLong(len) => {
                 write!(f, "a canvas message of {len} bytes is more than the {MAX_SCRIPT_PAYLOAD_LEN} one message holds")
             }
+            Self::BadCanvasFrame(len) => write!(f, "a canvas frame of {len} bytes doesn't add up"),
         }
     }
 }
@@ -217,6 +228,11 @@ impl ToCompositor {
             Self::Present(id) => with_header(MessageKind::Present, &id.to_le_bytes()),
             Self::ScriptCrashed { error } => with_header(MessageKind::ScriptCrashed, truncate_utf8(error, MAX_REASON_LEN).as_bytes()),
             Self::Clear => with_header(MessageKind::Clear, &[]),
+            Self::CanvasFrame(frame) => {
+                let mut body = Vec::new();
+                frame.write(&mut body);
+                with_header(MessageKind::CanvasFrame, &body)
+            }
         }
     }
 
@@ -247,13 +263,15 @@ impl ToCompositor {
                 fits(body.is_empty())?;
                 Ok(Self::Clear)
             }
+            MessageKind::CanvasFrame => CanvasFrame::read(body).map(Self::CanvasFrame).ok_or(CompositorProtoError::BadCanvasFrame(body.len())),
             MessageKind::Registered
             | MessageKind::Refused
             | MessageKind::Released
             | MessageKind::Data
             | MessageKind::ScriptMessage
             | MessageKind::Key
-            | MessageKind::Shown => Err(CompositorProtoError::WrongDirection(kind)),
+            | MessageKind::Shown
+            | MessageKind::SendEverything => Err(CompositorProtoError::WrongDirection(kind)),
         }
     }
 }
@@ -292,6 +310,7 @@ impl FromCompositor {
                 with_header(MessageKind::Key, &body)
             }
             Self::Shown { at_ns, every_ns } => with_header(MessageKind::Shown, &[at_ns.to_le_bytes(), every_ns.to_le_bytes()].concat()),
+            Self::SendEverything => with_header(MessageKind::SendEverything, &[]),
         }
     }
 
@@ -327,7 +346,11 @@ impl FromCompositor {
                 fits(body.len() == SHOWN_LEN)?;
                 Ok(Self::Shown { at_ns: u64_at(body, 0), every_ns: u64_at(body, 8) })
             }
-            MessageKind::Register | MessageKind::Present | MessageKind::ScriptCrashed | MessageKind::Clear => {
+            MessageKind::SendEverything => {
+                fits(body.is_empty())?;
+                Ok(Self::SendEverything)
+            }
+            MessageKind::Register | MessageKind::Present | MessageKind::ScriptCrashed | MessageKind::Clear | MessageKind::CanvasFrame => {
                 Err(CompositorProtoError::WrongDirection(kind))
             }
         }
@@ -372,6 +395,8 @@ mod tests {
             ToCompositor::Present(7),
             ToCompositor::ScriptCrashed { error: "keyboard.luau:3: no".into() },
             ToCompositor::Clear,
+            ToCompositor::CanvasFrame(CanvasFrame { seconds: 2.5, delta: 0.25, index: 9, inputs: vec![crate::InputWords { input: 1, words: vec![3, 4] }] }),
+            ToCompositor::CanvasFrame(CanvasFrame { seconds: 0.0, delta: 0.0, index: 0, inputs: Vec::new() }),
         ] {
             assert_eq!(ToCompositor::decode(&message.encode()), Ok(message.clone()));
         }
@@ -385,6 +410,7 @@ mod tests {
             key(46, true, [612, 735, 104, 104]),
             key(0, false, [0, 0, 1, 1]),
             FromCompositor::Shown { at_ns: 81_234_567_890, every_ns: 16_666_666 },
+            FromCompositor::SendEverything,
         ] {
             assert_eq!(FromCompositor::decode(&message.encode()), Ok(message.clone()));
         }
@@ -411,6 +437,7 @@ mod tests {
         assert_eq!(FromCompositor::Refused { reason: "no".into() }.encode(), [1, 4, 0, 0, b'n', b'o']);
         assert_eq!(FromCompositor::Released(258).encode(), [1, 5, 0, 0, 2, 1, 0, 0]);
         assert_eq!(ToCompositor::Clear.encode(), [1, 11, 0, 0]);
+        assert_eq!(FromCompositor::SendEverything.encode(), [1, 14, 0, 0]);
         assert_eq!(FromCompositor::ScriptMessage { message: 258, payload: vec![9] }.encode(), [1, 7, 0, 0, 2, 1, 9]);
         assert_eq!(key(258, true, [1, 2, 3, 4]).encode(), [1, 10, 0, 0, 2, 1, 1, 1, 0, 2, 0, 3, 0, 4, 0]);
     }
@@ -423,7 +450,7 @@ mod tests {
     #[test]
     fn kinds_keep_their_numbers() {
         let numbers: Vec<u8> = MessageKind::ALL.iter().map(|kind| *kind as u8).collect();
-        assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12]);
+        assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14]);
         let known: Vec<MessageKind> = (0..=u8::MAX).filter_map(MessageKind::from_byte).collect();
         assert_eq!(known, MessageKind::ALL);
     }
@@ -436,10 +463,15 @@ mod tests {
         assert_eq!(ToCompositor::decode(&[1, 2, 0, 0, 1]), Err(CompositorProtoError::BadLength { kind: MessageKind::Present, len: 1 }));
         assert_eq!(ToCompositor::decode(&FromCompositor::Released(1).encode()), Err(CompositorProtoError::WrongDirection(MessageKind::Released)));
         assert_eq!(FromCompositor::decode(&ToCompositor::Clear.encode()), Err(CompositorProtoError::WrongDirection(MessageKind::Clear)));
+        let empty_frame = ToCompositor::CanvasFrame(CanvasFrame { seconds: 0.0, delta: 0.0, index: 0, inputs: Vec::new() });
+        assert_eq!(FromCompositor::decode(&empty_frame.encode()), Err(CompositorProtoError::WrongDirection(MessageKind::CanvasFrame)));
+        assert_eq!(ToCompositor::decode(&FromCompositor::SendEverything.encode()), Err(CompositorProtoError::WrongDirection(MessageKind::SendEverything)));
         assert_eq!(FromCompositor::decode(&[1, 4, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
         assert_eq!(FromCompositor::decode(&[1, 12, 0, 0, 1]), Err(CompositorProtoError::BadLength { kind: MessageKind::Shown, len: 1 }));
         assert_eq!(ToCompositor::decode(&[1, 9, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
         assert_eq!(ToCompositor::decode(&[1, 11, 0, 0, 0]), Err(CompositorProtoError::BadLength { kind: MessageKind::Clear, len: 1 }));
+        assert_eq!(ToCompositor::decode(&[1, 13, 0, 0, 0]), Err(CompositorProtoError::BadCanvasFrame(1)));
+        assert_eq!(FromCompositor::decode(&[1, 14, 0, 0, 0]), Err(CompositorProtoError::BadLength { kind: MessageKind::SendEverything, len: 1 }));
         let mut not_a_bool = key(1, true, [0; 4]).encode();
         not_a_bool[6] = 2;
         assert!(FromCompositor::decode(&not_a_bool).is_err());
@@ -452,7 +484,14 @@ mod tests {
         let too_long = MAX_SCRIPT_PAYLOAD_LEN + 1;
         assert_eq!(FromCompositor::script_message(0, vec![0; too_long]), Err(CompositorProtoError::ScriptPayloadTooLong(too_long)));
         let longest = FromCompositor::script_message(0, vec![0; MAX_SCRIPT_PAYLOAD_LEN]).unwrap();
-        assert_eq!(longest.encode().len(), MAX_MESSAGE_LEN);
+        assert_eq!(longest.encode().len(), Header::LEN + MAX_DATA_LEN);
+    }
+
+    #[test]
+    fn the_largest_canvas_frame_fits_one_message() {
+        let inputs = (0..16 * 1024).map(|input| crate::InputWords { input: input as u16, words: vec![1] }).collect();
+        let largest = ToCompositor::CanvasFrame(CanvasFrame { seconds: 1.0, delta: 1.0, index: 1, inputs });
+        assert_eq!(largest.encode().len(), MAX_MESSAGE_LEN);
     }
 
     #[test]

@@ -10,8 +10,8 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use glassdeck_api::{THEME_FORMAT_VERSION, Theme};
 use glassdeck_luau::placement::{Placement, PlacedWidget, check_widgets};
-use glassdeck_package::{Deck, PackageType, QualifiedId};
-use glassdeck_proto::{BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, WidgetSlot};
+use glassdeck_package::{Content, Deck, Kind, PackageType, QualifiedId};
+use glassdeck_proto::{BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, RunsOn, WidgetSlot};
 use serde_json::{Map, Value as Json};
 
 use crate::active::{ActivePackages, AppliedCopy};
@@ -99,6 +99,8 @@ pub struct Entry {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActiveTheme {
     pub background: Entry,
+    /// Where the background is drawn: the host only ever draws a canvas
+    pub runs_on: RunsOn,
     pub stream: Option<StreamName>,
     pub widgets: Vec<(Placement, Entry)>,
     pub effect: Option<Entry>,
@@ -111,6 +113,7 @@ impl ActiveTheme {
         let effect = QualifiedId::parse(BUILT_IN_EFFECT).expect("the built-in effect's id is qualified");
         Self {
             background: Entry { package, options: Chosen::new() },
+            runs_on: RunsOn::Keyboard,
             stream: None,
             widgets: Vec::new(),
             effect: Some(Entry { package: effect, options: Chosen::new() }),
@@ -124,6 +127,14 @@ impl ActiveTheme {
             return Err(bad_request(format!("theme format {} is not the {THEME_FORMAT_VERSION} this build reads", theme.format)));
         }
         let background = held_entry(&theme.background.package, PackageType::Background, packages)?;
+        let runs_on = match theme.background.runs_on {
+            glassdeck_api::RunsOn::Keyboard => RunsOn::Keyboard,
+            glassdeck_api::RunsOn::Host => RunsOn::Host,
+        };
+        let canvas = packages.get(&background).is_some_and(|i| matches!(i.package.manifest().kind, Kind::Background(Content::Canvas(_))));
+        if runs_on == RunsOn::Host && !canvas {
+            return Err(bad_request(format!("{background} isn't a canvas, so only the keyboard can play it")));
+        }
         let stream = theme.stream.as_deref().map(StreamName::parse).transpose().map_err(|e| bad_request(format!("{e:#}")))?;
         let mut widgets = Vec::with_capacity(theme.widgets.len());
         for widget in &theme.widgets {
@@ -138,7 +149,7 @@ impl ActiveTheme {
             Some(effect) => Some(Entry { package: held_entry(&effect.package, PackageType::Effect, packages)?, options: effect.options.clone() }),
             None => None,
         };
-        Ok(Self { background: Entry { package: background, options: theme.background.options.clone() }, stream, widgets, effect })
+        Ok(Self { background: Entry { package: background, options: theme.background.options.clone() }, runs_on, stream, widgets, effect })
     }
 
     /// The background, then the widgets in order, then the key effect.
@@ -322,13 +333,16 @@ mod tests {
         assert_eq!(active.background.package.as_str(), BUILT_IN_BACKGROUND);
         assert!(active.slots().is_empty());
 
-        let missing = Theme { background: ThemeBackground { package: "background.local.converted.nope".into(), options: Map::new() }, ..starting.clone() };
+        let background = |package: &str, runs_on| ThemeBackground { package: package.into(), options: Map::new(), runs_on };
+        let missing = Theme { background: background("background.local.converted.nope", glassdeck_api::RunsOn::Keyboard), ..starting.clone() };
         assert!(format!("{:#}", ActiveTheme::check(&missing, &packages).unwrap_err()).contains("isn't held"));
         let widget = ThemeWidget { package: "widget.local.user.clock".into(), x: 0, y: 0, w: 8, h: 8, options: Map::new() };
         let unknown_widget = Theme { widgets: vec![widget], ..starting.clone() };
         assert!(format!("{:#}", ActiveTheme::check(&unknown_widget, &packages).unwrap_err()).contains("no widget"));
-        let widget_as_background = Theme { background: ThemeBackground { package: "widget.local.user.clock".into(), options: Map::new() }, ..starting.clone() };
+        let widget_as_background = Theme { background: background("widget.local.user.clock", glassdeck_api::RunsOn::Keyboard), ..starting.clone() };
         assert!(format!("{:#}", ActiveTheme::check(&widget_as_background, &packages).unwrap_err()).contains("not a background"));
+        let gradient_on_the_host = Theme { background: background(BUILT_IN_BACKGROUND, glassdeck_api::RunsOn::Host), ..starting.clone() };
+        assert!(format!("{:#}", ActiveTheme::check(&gradient_on_the_host, &packages).unwrap_err()).contains("isn't a canvas"));
         let bad_stream = Theme { stream: Some("Big Screen".into()), ..starting };
         assert!(ActiveTheme::check(&bad_stream, &packages).is_err());
     }

@@ -63,7 +63,7 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use anyhow::{Context, Result, bail};
-    use glassdeck_package::{Board, Content, Kind};
+    use glassdeck_package::{Board, CanvasFiles, Content, Kind};
     use glassdeck_proto::compositor::{FromCompositor, KeyChange};
 
     use crate::compositor::{Compositor, Received};
@@ -73,8 +73,9 @@ mod linux {
     use glassdeck_gpu::live::{self, Buffers, GpuDriver, LiveCanvas};
     use glassdeck_gpu::key_effects::{EFFECT_SCALE, KEEP_ON, Layer, LayerAction, LayerEvent, Presses, layer_step};
     use glassdeck_gpu::effect_layer::{LayerEffect, Painter};
+    use glassdeck_gpu::host_frame;
     use glassdeck_gpu::pacing::{Pacing, Vblanks};
-    use glassdeck_gpu::state::ScriptCrashed;
+    use glassdeck_gpu::state::{CanvasState, ScriptCrashed};
     use glassdeck_gpu::widgets::screen::Screen;
     use glassdeck_package::PANEL;
 
@@ -109,31 +110,38 @@ mod linux {
     const STATS_EVERY: Duration = Duration::from_secs(5);
 
     pub fn run(job: Job) -> Result<()> {
-        let gpu = Gpu::open()?;
         match job {
             Job::Canvas { board, layout, display } => {
-                let compositor = connect(display);
+                let gpu = Gpu::open()?;
+                let compositor = connect(display.compositor_fd);
                 show_canvas(&gpu, &compositor, board.as_deref(), layout, display.panel_rotation).inspect_err(tell_crash(&compositor))
             }
-            Job::Image { board, display } => show_image(&gpu, &connect(display), &board, display.panel_rotation),
-            Job::BuiltInEffect { display } => show_effects(&gpu, display, LayerEffect::built_in(EFFECT_SCALE)),
+            Job::ScriptForHost { board, layout, compositor_fd } => {
+                let compositor = connect(compositor_fd);
+                script_for_host(&board, layout, &compositor).inspect_err(tell_crash(&compositor))
+            }
+            Job::Image { board, display } => show_image(&Gpu::open()?, &connect(display.compositor_fd), &board, display.panel_rotation),
+            Job::BuiltInEffect { display } => show_effects(&Gpu::open()?, display, LayerEffect::built_in(EFFECT_SCALE)),
             Job::Effect { board, layout, font, display } => {
+                let gpu = Gpu::open()?;
                 show_effects(&gpu, display, LayerEffect::open(&board, layout.into(), EFFECT_SCALE, || font_from(&font))?)
             }
             Job::Bench { frames, board, layout, driver } => {
+                let gpu = Gpu::open()?;
                 let (mut canvas, _) = open_canvas(&gpu, board.as_deref(), layout, Target::Offscreen(driver))?;
                 bench(&gpu, &mut canvas, frames)
             }
             Job::Snapshot { out, board, layout, driver } => {
+                let gpu = Gpu::open()?;
                 let (mut canvas, _) = open_canvas(&gpu, board.as_deref(), layout, Target::Offscreen(driver))?;
                 snapshot(&gpu, &mut canvas, &out)
             }
         }
     }
 
-    fn connect(display: Display) -> Compositor {
+    fn connect(compositor_fd: i32) -> Compositor {
         // SAFETY: the receiver hands us this socket at this number and nothing else owns it.
-        unsafe { Compositor::from_fd(display.compositor_fd) }
+        unsafe { Compositor::from_fd(compositor_fd) }
     }
 
     fn tell_crash(compositor: &Compositor) -> impl Fn(&anyhow::Error) + '_ {
@@ -189,7 +197,7 @@ mod linux {
     }
 
     fn show_effects(gpu: &Gpu, display: Display, effect: LayerEffect) -> Result<()> {
-        let compositor = connect(display);
+        let compositor = connect(display.compositor_fd);
         key_effects(gpu, &compositor, display.panel_rotation == PanelRotation::Turned180, effect).inspect_err(tell_crash(&compositor))
     }
 
@@ -235,7 +243,10 @@ mod linux {
                     pacing.shown(vblanks(at_ns, every_ns)?);
                     continue;
                 }
-                Received::Message(other) => bail!("the receiver sent {other:?} outside registration"),
+                Received::Message(message @ (FromCompositor::Registered(_) | FromCompositor::Refused { .. })) => {
+                    bail!("the receiver sent {message:?} outside registration")
+                }
+                Received::Message(message @ FromCompositor::SendEverything) => bail!("the receiver sent {message:?} to a canvas the keyboard draws"),
                 Received::Nothing => {}
             }
             if next.is_none_or(|next| next > Instant::now()) {
@@ -255,6 +266,56 @@ mod linux {
         }
     }
 
+    /// Runs the canvas's script at its frame rate and sends each frame for the host to draw. It draws
+    /// nothing itself, so it never opens the GPU.
+    fn script_for_host(path: &Path, layout: KeyboardLayout, compositor: &Compositor) -> Result<()> {
+        let files = CanvasFiles::read(&Board::open(path).with_context(|| format!("opening the canvas {}", path.display()))?)?;
+        let mut state = CanvasState::new(&files, None, layout.into())?;
+        let period = Duration::from_secs_f64(1.0 / f64::from(files.canvas.frame_rate));
+        println!("glassdeck-gpu: running {}'s script; the host draws it", path.display());
+        let started = Instant::now();
+        let mut due = started;
+        let mut everything = false;
+        loop {
+            match compositor.receive(false)? {
+                Received::Closed => return Ok(()),
+                Received::Message(FromCompositor::Data(payload)) => {
+                    state.deliver_options(&payload)?;
+                    continue;
+                }
+                Received::Message(FromCompositor::ScriptMessage { message, payload }) => {
+                    state.deliver_message(message, &payload)?;
+                    continue;
+                }
+                Received::Message(FromCompositor::Key(KeyChange { key, down, .. })) => {
+                    state.deliver_key(key, down)?;
+                    continue;
+                }
+                Received::Message(FromCompositor::SendEverything) => {
+                    everything = true;
+                    continue;
+                }
+                Received::Message(
+                    message @ (FromCompositor::Registered(_) | FromCompositor::Refused { .. } | FromCompositor::Released(_) | FromCompositor::Shown { .. }),
+                ) => bail!("the receiver sent {message:?} to a canvas the host draws"),
+                Received::Nothing => {}
+            }
+            let now = Instant::now();
+            if due > now {
+                thread::sleep(due - now);
+            }
+            due = (due + period).max(Instant::now());
+            let seconds = started.elapsed().as_secs_f32();
+            let step = match std::mem::take(&mut everything) {
+                true => Some(state.step_with_everything(seconds)?),
+                false => state.step(seconds)?,
+            };
+            if let Some(step) = step {
+                compositor.send_frame(host_frame::frame_of(&files.canvas.inputs, &step))?;
+            }
+        }
+    }
+
     /// Draws the picture once into one buffer and presents it; the compositor keeps showing it, so all
     /// that's left is to answer until the receiver closes the socket.
     fn show_image(gpu: &Gpu, compositor: &Compositor, path: &Path, rotation: PanelRotation) -> Result<()> {
@@ -268,7 +329,9 @@ mod linux {
                 Received::Closed => return Ok(()),
                 Received::Message(FromCompositor::Released(_) | FromCompositor::Data(_) | FromCompositor::ScriptMessage { .. } | FromCompositor::Shown { .. })
                 | Received::Nothing => {}
-                Received::Message(other) => bail!("the receiver sent {other:?} outside registration"),
+                Received::Message(
+                    message @ (FromCompositor::Registered(_) | FromCompositor::Refused { .. } | FromCompositor::Key(_) | FromCompositor::SendEverything),
+                ) => bail!("the receiver sent {message:?} outside registration"),
             }
         }
     }
@@ -347,7 +410,9 @@ mod linux {
                     painter.deliver_message(message, &payload)?;
                     continue;
                 }
-                Received::Message(other) => bail!("the receiver sent {other:?} to a key effect"),
+                Received::Message(message @ (FromCompositor::Registered(_) | FromCompositor::Refused { .. } | FromCompositor::SendEverything)) => {
+                    bail!("the receiver sent {message:?} to a key effect")
+                }
                 Received::Nothing => {}
             }
             let now = Instant::now();

@@ -15,12 +15,14 @@ use glassdeck_proto::unix_micros;
 use glassdeck_gpu::offscreen::Offscreen;
 use glassdeck_draw::render_size;
 use glassdeck_gpu::program::CanvasProgram;
+use glassdeck_gpu::state::CanvasState;
 use glassdeck_layout::Variant;
 
 use super::Registrar;
 use super::decode::Picture;
 
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
+use crate::upstream::{FrameSent, Upstream};
 
 /// The built-in gradient, shown whenever nothing else owns the screen.
 pub struct BuiltInCanvas(PreviewCanvas);
@@ -89,6 +91,106 @@ impl KeySink {
 enum ToCanvas {
     Data(Vec<u8>),
     Message { message: u16, payload: Vec<u8> },
+}
+
+/// What reaches the script of a canvas the host draws.
+enum ToScript {
+    Input(ToCanvas),
+    SendEverything,
+}
+
+/// The script of a canvas the host draws, on a thread of its own; its frames go to the host.
+pub struct HostCanvasScript {
+    stop: Arc<AtomicBool>,
+    inbox: Sender<ToScript>,
+    thread: JoinHandle<()>,
+}
+
+impl HostCanvasScript {
+    pub fn start(
+        background: &Path,
+        _registrar: Registrar,
+        upstream: Arc<Upstream>,
+        layout: Variant,
+        stopped: impl FnOnce(anyhow::Error) + Send + 'static,
+    ) -> Result<Self> {
+        println!("Background {}: canvas, drawn on the host", background.display());
+        let files = CanvasFiles::read(&Board::open(background)?)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let asked = Arc::clone(&stop);
+        let (inbox, arriving) = mpsc::channel();
+        let thread = thread::Builder::new().name("host canvas script".into()).spawn(move || {
+            let error = match run_for_host(files, layout, &upstream, &asked, &arriving) {
+                Ok(()) => return,
+                Err(e) => e,
+            };
+            if !asked.load(Ordering::Relaxed) {
+                stopped(error);
+            }
+        })?;
+        Ok(Self { stop, inbox, thread })
+    }
+
+    pub fn key_sink(&self) -> KeySink {
+        KeySink
+    }
+
+    pub fn deliver(&self, payload: &[u8]) -> Result<()> {
+        self.send(ToScript::Input(ToCanvas::Data(payload.to_vec())))
+    }
+
+    pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
+        self.send(ToScript::Input(ToCanvas::Message { message, payload: payload.to_vec() }))
+    }
+
+    /// The host started drawing from nothing, so the next frame carries every input.
+    pub fn send_everything(&self) -> Result<()> {
+        self.send(ToScript::SendEverything)
+    }
+
+    fn send(&self, input: ToScript) -> Result<()> {
+        self.inbox.send(input).map_err(|_| anyhow!("the host canvas's script has stopped"))
+    }
+
+    pub fn stop(self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if self.thread.join().is_err() {
+            eprintln!("error: the host canvas script thread panicked");
+        }
+    }
+}
+
+/// Runs the script at the canvas's frame rate, as glassdeck-gpu --host-draws does on the keyboard.
+fn run_for_host(files: CanvasFiles, layout: Variant, upstream: &Upstream, stop: &AtomicBool, inbox: &Receiver<ToScript>) -> Result<()> {
+    let period = Duration::from_secs_f64(1.0 / f64::from(files.canvas.frame_rate));
+    let mut state = CanvasState::new(&files, None, layout)?;
+    let started = Instant::now();
+    let mut due = started;
+    let mut everything = false;
+    while !stop.load(Ordering::Relaxed) {
+        while let Ok(input) = inbox.try_recv() {
+            match input {
+                ToScript::Input(ToCanvas::Data(payload)) => state.deliver_options(&payload)?,
+                ToScript::Input(ToCanvas::Message { message, payload }) => state.deliver_message(message, &payload)?,
+                ToScript::SendEverything => everything = true,
+            }
+        }
+        let seconds = started.elapsed().as_secs_f32();
+        let step = match std::mem::take(&mut everything) {
+            true => Some(state.step_with_everything(seconds)?),
+            false => state.step(seconds)?,
+        };
+        if let Some(step) = step {
+            everything = upstream.canvas_frame(glassdeck_gpu::host_frame::frame_of(&files.canvas.inputs, &step)) == FrameSent::Dropped;
+        }
+        due += period;
+        let now = Instant::now();
+        match due.checked_duration_since(now) {
+            Some(wait) => thread::sleep(wait),
+            None => due = now,
+        }
+    }
+    Ok(())
 }
 
 struct PreviewCanvas {

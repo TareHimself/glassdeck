@@ -157,7 +157,7 @@ export function ChooseBackground() {
   const current = draft?.background.package;
 
   const pick = (background: BackgroundSummary) => {
-    if (background.id !== current) setDraft((d) => ({ ...d, background: { package: background.id, options: {} } }));
+    if (background.id !== current) setDraft((d) => ({ ...d, background: { package: background.id, options: {}, runs_on: "keyboard" } }));
     void navigate("/");
   };
 

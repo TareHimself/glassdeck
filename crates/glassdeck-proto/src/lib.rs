@@ -48,7 +48,7 @@ impl LinkVersion {
 /// The release the Link last shipped in
 pub const RELEASE: [u16; 3] = [0, 1, 0];
 /// The fingerprint of the wire, which `the_wire_fingerprint_is_recorded` keeps up to date
-pub const WIRE: u32 = 0x6316_af86;
+pub const WIRE: u32 = 0xa707_b07a;
 pub const VERSION: LinkVersion = LinkVersion { release: RELEASE, wire: WIRE };
 /// Every message's first byte, which no older Link's header starts with
 const MAGIC: u8 = 0xC7;
@@ -95,6 +95,15 @@ const LIST_FIXED_LEN: usize = 4;
 /// The digest, then the name's length
 const HELD_FIXED_LEN: usize = 9;
 const FLAG_KEYFRAME: u8 = 0b0000_0001;
+const FLAG_BACKGROUND: u8 = 0b0000_0001;
+const RUNS_ON_KEYBOARD: u8 = 0;
+const RUNS_ON_HOST: u8 = 1;
+/// seconds, delta, index, then the count of inputs and padding
+const CANVAS_FRAME_FIXED_LEN: usize = 16;
+/// The most words of inputs a canvas has, as Murrine takes no more
+const MAX_INPUT_WORDS: usize = 16 * 1024;
+/// An input's place, then how many words it has
+const INPUT_WORDS_FIXED_LEN: usize = 4;
 
 /// What a message is, by its number on the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -122,10 +131,11 @@ pub enum MessageKind {
     Hello = 20,
     EffectData = 21,
     HostLocale = 22,
+    CanvasFrame = 23,
 }
 
 impl MessageKind {
-    const ALL: [Self; 22] = [
+    const ALL: [Self; 23] = [
         Self::StreamStart,
         Self::Frame,
         Self::StreamEnd,
@@ -148,6 +158,7 @@ impl MessageKind {
         Self::Hello,
         Self::EffectData,
         Self::HostLocale,
+        Self::CanvasFrame,
     ];
 
     pub fn from_byte(byte: u8) -> Option<Self> {
@@ -208,6 +219,33 @@ pub struct StreamInfo {
     pub mode: Mode,
     pub width: u16,
     pub height: u16,
+    /// The pictures are the background, a canvas the host draws, rather than a stream that overrides it.
+    pub background: bool,
+}
+
+/// Where a canvas background is drawn: on the keyboard, or on the host, which streams its pictures back.
+/// Its script runs on the keyboard either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RunsOn {
+    #[default]
+    Keyboard,
+    Host,
+}
+
+/// One input's new value as the 32-bit words Murrine takes, by the input's place in the canvas's list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InputWords {
+    pub input: u16,
+    pub words: Vec<u32>,
+}
+
+/// One frame of a canvas the host draws: its clock, and the inputs its script changed since the last.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasFrame {
+    pub seconds: f32,
+    pub delta: f32,
+    pub index: u32,
+    pub inputs: Vec<InputWords>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,7 +334,7 @@ pub enum ScriptTarget {
     Effect,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Message {
     /// The receiver's first message in a session: the Link it speaks
     Hello {
@@ -317,9 +355,10 @@ pub enum Message {
         received_us: u64,
     },
     /// Host to keyboard: play this background package, by id, whenever no stream is open, and remember
-    /// it across restarts.
+    /// it across restarts. A canvas the host draws comes back as a stream marked as the background.
     SelectBackground {
         name: String,
+        runs_on: RunsOn,
     },
     /// Host to keyboard: draw this key effect package, by id, for every key press, or none, and
     /// remember it across restarts.
@@ -398,6 +437,8 @@ pub enum Message {
         fahrenheit: bool,
         decimal: String,
     },
+    /// Keyboard to host: a frame for the host to draw, of the canvas background that runs on it.
+    CanvasFrame(CanvasFrame),
 }
 
 /// A script message's first bytes: whose it is, how it travels, and its number in `bridge.luau`.
@@ -530,6 +571,9 @@ impl Message {
             Self::SetWidgets { widgets } => SET_WIDGETS_FIXED_LEN + widgets.iter().map(|w| WIDGET_SLOT_FIXED_LEN + w.package.len()).sum::<usize>(),
             Self::Inventory { packages } => LIST_FIXED_LEN + packages.iter().map(|p| HELD_FIXED_LEN + p.name.len()).sum::<usize>(),
             Self::RemovePackages { names } => LIST_FIXED_LEN + names.iter().map(|n| 1 + n.len()).sum::<usize>(),
+            Self::CanvasFrame(frame) => {
+                CANVAS_FRAME_FIXED_LEN + frame.inputs.iter().map(|input| INPUT_WORDS_FIXED_LEN + input.words.len() * 4).sum::<usize>()
+            }
             _ => 64,
         }
     }
@@ -542,7 +586,7 @@ impl Message {
                 out.extend_from_slice(&info.stream_id.to_le_bytes());
                 out.push(info.codec.to_wire());
                 out.push(mode);
-                out.extend_from_slice(&[0, 0]);
+                out.extend_from_slice(&[if info.background { FLAG_BACKGROUND } else { 0 }, 0]);
                 out.extend_from_slice(&info.width.to_le_bytes());
                 out.extend_from_slice(&info.height.to_le_bytes());
                 out.extend_from_slice(&clock_offset_us.to_le_bytes());
@@ -570,9 +614,17 @@ impl Message {
                 out.extend_from_slice(&received_us.to_le_bytes());
                 MessageKind::ClockReply
             }
-            Self::SelectBackground { name } => {
+            Self::SelectBackground { name, runs_on } => {
+                out.push(match runs_on {
+                    RunsOn::Keyboard => RUNS_ON_KEYBOARD,
+                    RunsOn::Host => RUNS_ON_HOST,
+                });
                 out.extend_from_slice(name.as_bytes());
                 MessageKind::SelectBackground
+            }
+            Self::CanvasFrame(frame) => {
+                frame.write(out);
+                MessageKind::CanvasFrame
             }
             Self::SelectEffect { name } => {
                 out.extend_from_slice(name.as_deref().unwrap_or_default().as_bytes());
@@ -704,13 +756,14 @@ impl Message {
         let fits = move |fits: bool| if fits { Ok(()) } else { Err(bad_length()) };
         match kind {
             MessageKind::StreamStart => {
-                fits(len == STREAM_START_LEN)?;
+                fits(len == STREAM_START_LEN && body[6] & !FLAG_BACKGROUND == 0)?;
                 Ok(Self::StreamStart(StreamInfo {
                     stream_id: u32_at(&body, 0),
                     codec: Codec::from_wire(body[4])?,
                     mode: Mode::from_wire(body[5], u64_at(&body, 12) as i64)?,
                     width: u16::from_le_bytes([body[8], body[9]]),
                     height: u16::from_le_bytes([body[10], body[11]]),
+                    background: body[6] & FLAG_BACKGROUND != 0,
                 }))
             }
             MessageKind::Frame => {
@@ -754,9 +807,16 @@ impl Message {
                 Ok(Self::ClockReply { probe_sent_us: u64_at(&body, 0), received_us: u64_at(&body, 8) })
             }
             MessageKind::SelectBackground => {
-                let name = String::from_utf8(body).map_err(|_| ProtoError::BackgroundNameNotUtf8)?;
-                Ok(Self::SelectBackground { name })
+                let (&runs_on, name) = body.split_first().ok_or_else(bad_length)?;
+                let runs_on = match runs_on {
+                    RUNS_ON_KEYBOARD => RunsOn::Keyboard,
+                    RUNS_ON_HOST => RunsOn::Host,
+                    _ => return Err(bad_length()),
+                };
+                let name = String::from_utf8(name.to_vec()).map_err(|_| ProtoError::BackgroundNameNotUtf8)?;
+                Ok(Self::SelectBackground { name, runs_on })
             }
+            MessageKind::CanvasFrame => CanvasFrame::read(&body).ok_or_else(bad_length).map(Self::CanvasFrame),
             MessageKind::SelectEffect => {
                 let name = String::from_utf8(body).map_err(|_| ProtoError::TextNotUtf8)?;
                 Ok(Self::SelectEffect { name: Some(name).filter(|name| !name.is_empty()) })
@@ -821,6 +881,55 @@ impl Message {
                 Ok(Self::WidgetResource { instance, name, data: body.split_off(name_end) })
             }
         }
+    }
+}
+
+impl CanvasFrame {
+    /// The most a frame can take: every input of the largest canvas Murrine takes, each one word long.
+    pub const MAX_LEN: usize = CANVAS_FRAME_FIXED_LEN + MAX_INPUT_WORDS * (INPUT_WORDS_FIXED_LEN + 4);
+
+    /// Its encoding, as the Link and the compositor socket carry it.
+    pub fn write(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.seconds.to_le_bytes());
+        out.extend_from_slice(&self.delta.to_le_bytes());
+        out.extend_from_slice(&self.index.to_le_bytes());
+        out.extend_from_slice(&u16::try_from(self.inputs.len()).expect("a canvas has at most u16::MAX inputs").to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        for input in &self.inputs {
+            out.extend_from_slice(&input.input.to_le_bytes());
+            out.extend_from_slice(&u16::try_from(input.words.len()).expect("an input is at most u16::MAX words").to_le_bytes());
+            for word in &input.words {
+                out.extend_from_slice(&word.to_le_bytes());
+            }
+        }
+    }
+
+    /// What `write` wrote; `None` if it doesn't add up.
+    pub fn read(body: &[u8]) -> Option<Self> {
+        let fixed = body.get(..CANVAS_FRAME_FIXED_LEN)?;
+        let count = u16::from_le_bytes([fixed[12], fixed[13]]);
+        let mut at = CANVAS_FRAME_FIXED_LEN;
+        let mut inputs = Vec::with_capacity(usize::from(count));
+        for _ in 0..count {
+            let head = body.get(at..at + INPUT_WORDS_FIXED_LEN)?;
+            let (input, len) = (u16::from_le_bytes([head[0], head[1]]), usize::from(u16::from_le_bytes([head[2], head[3]])));
+            at += INPUT_WORDS_FIXED_LEN;
+            let words = body.get(at..at + len * 4)?;
+            inputs.push(InputWords { input, words: words.as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes(*word)).collect() });
+            at += len * 4;
+        }
+        let float = |at: usize| f32::from_le_bytes([fixed[at], fixed[at + 1], fixed[at + 2], fixed[at + 3]]);
+        (at == body.len()).then(|| Self { seconds: float(0), delta: float(4), index: u32_at(fixed, 8), inputs })
+    }
+
+    /// This frame's changes and then `later`'s, as one frame at `later`'s time, for a host too slow to
+    /// draw both. Its delta covers both frames.
+    pub fn then(self, later: Self) -> Self {
+        let Self { seconds, delta, index, inputs } = later;
+        let mut merged: std::collections::BTreeMap<u16, Vec<u32>> = self.inputs.into_iter().map(|input| (input.input, input.words)).collect();
+        merged.extend(inputs.into_iter().map(|input| (input.input, input.words)));
+        let inputs = merged.into_iter().map(|(input, words)| InputWords { input, words }).collect();
+        Self { seconds, delta: self.delta + delta, index, inputs }
     }
 }
 
@@ -969,7 +1078,7 @@ mod tests {
     #[test]
     fn kinds_keep_their_numbers() {
         let numbers: Vec<u8> = MessageKind::ALL.iter().map(|kind| *kind as u8).collect();
-        assert_eq!(numbers, (1..=22).collect::<Vec<u8>>());
+        assert_eq!(numbers, (1..=23).collect::<Vec<u8>>());
         let known: Vec<MessageKind> = (0..=u8::MAX).filter_map(MessageKind::from_byte).collect();
         assert_eq!(known, MessageKind::ALL);
     }
@@ -992,13 +1101,22 @@ mod tests {
     fn wire_samples() -> Vec<Message> {
         let mut samples = vec![Message::Hello { version: LinkVersion { release: [1, 2, 3], wire: 0x0405_0607 } }];
         let mut round_trip = |message: Message| samples.push(message);
-        round_trip(Message::StreamStart(StreamInfo { stream_id: 3, codec: Codec::Hevc, mode: Mode::Paced, width: 1920, height: 1080 }));
+        round_trip(Message::StreamStart(StreamInfo { stream_id: 3, codec: Codec::Hevc, mode: Mode::Paced, width: 1920, height: 1080, background: false }));
         round_trip(Message::StreamStart(StreamInfo {
             stream_id: 4,
             codec: Codec::H264,
             mode: Mode::Live { clock_offset_us: -1_093_250 },
             width: 1920,
             height: 1080,
+            background: false,
+        }));
+        round_trip(Message::StreamStart(StreamInfo {
+            stream_id: 5,
+            codec: Codec::Hevc,
+            mode: Mode::Live { clock_offset_us: 12 },
+            width: 960,
+            height: 540,
+            background: true,
         }));
         round_trip(Message::Frame(Frame { stream_id: 3, seq: 9, time_us: 1_234_567, keyframe: true, payload: vec![0, 0, 0, 1, 0x65] }));
         round_trip(Message::StreamEnd { stream_id: 3 });
@@ -1008,7 +1126,15 @@ mod tests {
         round_trip(Message::HostTime { unix_ms: 0, utc_offset_s: 5 * 3600 + 1800 });
         round_trip(Message::HostLocale { language: "en-US".into(), hour24: false, fahrenheit: true, decimal: ".".into() });
         round_trip(Message::HostLocale { language: "de-DE".into(), hour24: true, fahrenheit: false, decimal: ",".into() });
-        round_trip(Message::SelectBackground { name: "background.local.converted.late-night".into() });
+        round_trip(Message::SelectBackground { name: "background.local.converted.late-night".into(), runs_on: RunsOn::Keyboard });
+        round_trip(Message::SelectBackground { name: "background.local.user.black-hole".into(), runs_on: RunsOn::Host });
+        round_trip(Message::CanvasFrame(CanvasFrame {
+            seconds: 12.5,
+            delta: 1.0 / 60.0,
+            index: 750,
+            inputs: vec![InputWords { input: 0, words: vec![0.25f32.to_bits(), 0.5f32.to_bits()] }, InputWords { input: 3, words: vec![7] }],
+        }));
+        round_trip(Message::CanvasFrame(CanvasFrame { seconds: 0.0, delta: 0.0, index: 0, inputs: vec![] }));
         round_trip(Message::SelectEffect { name: Some("effect.local.user.sparkle".into()) });
         round_trip(Message::SelectEffect { name: None });
         round_trip(Message::SetWidgets {
@@ -1087,12 +1213,19 @@ mod tests {
 
     fn one_of_each_kind() -> Vec<Message> {
         vec![
-            Message::StreamStart(StreamInfo { stream_id: 4, codec: Codec::H264, mode: Mode::Live { clock_offset_us: -1_093_250 }, width: 1920, height: 1080 }),
+            Message::StreamStart(StreamInfo {
+                stream_id: 4,
+                codec: Codec::H264,
+                mode: Mode::Live { clock_offset_us: -1_093_250 },
+                width: 1920,
+                height: 1080,
+                background: false,
+            }),
             Message::Frame(Frame { stream_id: 3, seq: 9, time_us: 1_234_567, keyframe: true, payload: vec![0, 0, 0, 1, 0x65] }),
             Message::StreamEnd { stream_id: 3 },
             Message::ClockProbe { sent_us: 1_795_567_092_181_099 },
             Message::ClockReply { probe_sent_us: 1, received_us: 1_795_567_093_267_780 },
-            Message::SelectBackground { name: "background.local.a.b".into() },
+            Message::SelectBackground { name: "background.local.a.b".into(), runs_on: RunsOn::Keyboard },
             Message::WidgetData { instance: 3, payload: vec![0x81, 0xa3, b'c', b'p', b'u', 0x2a] },
             Message::PutFile(PutFile { target: FileTarget::Package("a.b.board".into()), offset: 262_144, total: 300_000, data: vec![1, 2, 3] }),
             Message::PutDone { target: FileTarget::Package("a.b.board".into()) },
@@ -1117,17 +1250,18 @@ mod tests {
             Message::Hello { version: LinkVersion { release: [1, 2, 3], wire: 0x0405_0607 } },
             Message::EffectData { payload: vec![0x81, 0xa1, b'b', 2] },
             Message::HostLocale { language: "en-US".into(), hour24: false, fahrenheit: true, decimal: ".".into() },
+            Message::CanvasFrame(CanvasFrame { seconds: 12.5, delta: 0.25, index: 750, inputs: vec![InputWords { input: 3, words: vec![7] }] }),
         ]
     }
 
-    /// What each of `one_of_each_kind` was on the wire before its header was a type, byte for byte.
-    const GOLDEN: [&str; 22] = [
+    /// What each of `one_of_each_kind` is on the wire, byte for byte.
+    const GOLDEN: [&str; 23] = [
         "c7010000140000000400000001010000800738047e51efffffffffff",
         "c702000019000000030000000900000087d6120000000000010000000000000165",
         "c70300000400000003000000",
         "c7040000080000006b28b30a0f610600",
         "c705000010000000010000000000000044bdc30a0f610600",
-        "c7060000140000006261636b67726f756e642e6c6f63616c2e612e62",
+        "c706000015000000006261636b67726f756e642e6c6f63616c2e612e62",
         "c70700000a0000000300000081a36370752a",
         "c708000020000000010900000000040000000000e093040000000000612e622e626f617264010203",
         "c70900000d00000001090000612e622e626f617264",
@@ -1144,6 +1278,7 @@ mod tests {
         "c71400000a00000001000200030007060504",
         "c71500000400000081a16202",
         "c7160000080000000205656e2d55532e",
+        "c717000018000000000048410000803eee020000010000000300010007000000",
     ];
 
     #[test]
@@ -1192,13 +1327,45 @@ mod tests {
             mode: Mode::Live { clock_offset_us: 0 },
             width: 2,
             height: 2,
+            background: false,
         })
         .encode();
+        let mut unknown_flag = start.clone();
+        unknown_flag[Header::LEN + 6] = 0b10;
+        assert!(matches!(
+            Message::read_from(&mut unknown_flag.as_slice()),
+            Err(ProtoError::BadBodyLength { kind: MessageKind::StreamStart, .. })
+        ));
         start[Header::LEN + 4] = 9;
         assert!(matches!(Message::read_from(&mut start.as_slice()), Err(ProtoError::UnknownCodec(9))));
 
         let short = framed(MessageKind::StreamEnd, &[1, 0]);
         assert!(matches!(Message::read_from(&mut short.as_slice()), Err(ProtoError::BadBodyLength { kind: MessageKind::StreamEnd, len: 2 })));
+    }
+
+    #[test]
+    fn frames_merge_into_one_with_the_latest_of_each_input() {
+        let words = |input, word| InputWords { input, words: vec![word] };
+        let first = CanvasFrame { seconds: 1.0, delta: 0.25, index: 4, inputs: vec![words(0, 1), words(3, 2)] };
+        let second = CanvasFrame { seconds: 1.5, delta: 0.5, index: 5, inputs: vec![words(3, 9), words(1, 7)] };
+        let merged = CanvasFrame { seconds: 1.5, delta: 0.75, index: 5, inputs: vec![words(0, 1), words(1, 7), words(3, 9)] };
+        assert_eq!(first.then(second), merged);
+    }
+
+    #[test]
+    fn refuses_malformed_canvas_frames_and_selections() {
+        let bad_length = |bytes: &[u8], kind: MessageKind| {
+            assert!(matches!(Message::read_from(&mut &bytes[..]), Err(ProtoError::BadBodyLength { kind: got, .. }) if got == kind));
+        };
+        let frame = Message::CanvasFrame(CanvasFrame { seconds: 1.0, delta: 0.5, index: 2, inputs: vec![InputWords { input: 1, words: vec![1, 2] }] });
+        let body = &frame.encode()[Header::LEN..];
+        bad_length(&framed(MessageKind::CanvasFrame, &body[..body.len() - 1]), MessageKind::CanvasFrame);
+        bad_length(&framed(MessageKind::CanvasFrame, &[body, &[0]].concat()), MessageKind::CanvasFrame);
+
+        let mut nowhere = Message::SelectBackground { name: "background.a.b.c".into(), runs_on: RunsOn::Host }.encode();
+        nowhere[Header::LEN] = 7;
+        bad_length(&nowhere, MessageKind::SelectBackground);
+        bad_length(&framed(MessageKind::SelectBackground, &[]), MessageKind::SelectBackground);
     }
 
     #[test]

@@ -892,6 +892,12 @@ export type ResourceList = {
 	problems: string[],
 };
 
+/**
+ *  Where a canvas background is drawn: on the keyboard, or on the host, which streams its pictures to
+ *  the keyboard. Its `keyboard.luau` runs on the keyboard either way.
+ */
+export type RunsOn = "keyboard" | "host";
+
 /**  The key scanner by what it's doing. */
 export type Scanner = 
 /**  Its firmware answers. `serial` is its USB serial, which names the keyboard's backup folder. */
@@ -1059,6 +1065,8 @@ export type ThemeBackground = {
 	package: string,
 	/**  Chosen values by option path, as in [`OptionView::value`] */
 	options?: { [key in string]: Value },
+	/**  Where it's drawn. Only a canvas can run on the host. */
+	runs_on?: RunsOn,
 };
 
 export type ThemeEffect = {

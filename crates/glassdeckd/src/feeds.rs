@@ -10,7 +10,7 @@ use glassdeck_capture::sources::SourceRequest;
 use glassdeck_proto::Message;
 use tokio::sync::mpsc;
 
-use crate::worker::WorkerProcess;
+use crate::worker::{WorkerProcess, WorkerRequest};
 
 /// Frames a viewer may fall behind by; past that it skips to the next keyframe.
 const VIEWER_QUEUE: usize = 8;
@@ -191,7 +191,8 @@ impl Feeds {
 
     fn start_preview(self: &Arc<Self>, state: &mut State, request: &SourceRequest) -> Result<()> {
         state.next_preview += 1;
-        let (process, listener) = WorkerProcess::spawn(format!("Preview {}", state.next_preview), request, &self.token)?;
+        let worker = WorkerRequest::Source { request: request.clone() };
+        let (process, listener) = WorkerProcess::spawn(format!("Preview {}", state.next_preview), &worker, &self.token)?;
         state.previews.push(Feeding { process: Arc::clone(&process), request: request.clone() });
         let feeds = Arc::clone(self);
         thread::Builder::new().name(process.label.to_lowercase()).spawn(move || {

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{Frame, ScriptKind, Message, PutFile, ScriptTarget, StreamInfo};
+use crate::{Frame, ScriptKind, Message, PutFile, RunsOn, ScriptTarget, StreamInfo};
 
 /// Where a receiver is in a connection's sequence of streams.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,8 +20,9 @@ pub enum Action<'a> {
     AnswerProbe {
         probe_sent_us: u64,
     },
-    /// Make this the background shown when no stream is open; the session itself doesn't change.
-    SelectBackground(&'a str),
+    /// Make this the background shown when no stream is open, drawn where it runs; the session itself
+    /// doesn't change.
+    SelectBackground { name: &'a str, runs_on: RunsOn },
     /// Draw this key effect for key presses, or none, and remember it; the session doesn't change.
     SelectEffect(Option<&'a str>),
     /// Run these widgets, in order, and remember them.
@@ -67,6 +68,8 @@ pub enum SessionError {
     UnexpectedReply,
     /// A `HostEvent` only travels from the keyboard to the host.
     HostEventToKeyboard,
+    /// A canvas frame only travels from the keyboard to the host.
+    CanvasFrameToKeyboard,
 }
 
 impl fmt::Display for SessionError {
@@ -78,6 +81,7 @@ impl fmt::Display for SessionError {
             Self::ProbeWhileStreaming => write!(f, "clock probe received while a stream is open"),
             Self::UnexpectedReply => write!(f, "replies only travel from receiver to sender"),
             Self::HostEventToKeyboard => write!(f, "a HostEvent only travels from the keyboard to the host"),
+            Self::CanvasFrameToKeyboard => write!(f, "a canvas frame only travels from the keyboard to the host"),
         }
     }
 }
@@ -99,7 +103,8 @@ pub fn step<'a>(state: SessionState, message: &'a Message) -> Result<(SessionSta
         (_, Message::ScriptMessage { to, kind, message, payload }) => {
             Ok((state, Action::ScriptMessage { to: *to, kind: *kind, message: *message, payload }))
         }
-        (_, Message::SelectBackground { name }) => Ok((state, Action::SelectBackground(name))),
+        (_, Message::CanvasFrame(_)) => Err(SessionError::CanvasFrameToKeyboard),
+        (_, Message::SelectBackground { name, runs_on }) => Ok((state, Action::SelectBackground { name, runs_on: *runs_on })),
         (_, Message::SelectEffect { name }) => Ok((state, Action::SelectEffect(name.as_deref()))),
         (_, Message::SetWidgets { widgets }) => Ok((state, Action::SetWidgets(widgets))),
         (_, Message::Blocked { packages }) => Ok((state, Action::Blocked(packages))),
@@ -137,7 +142,7 @@ mod tests {
     use crate::{Codec, FileTarget, Mode};
 
     fn info(stream_id: u32) -> StreamInfo {
-        StreamInfo { stream_id, codec: Codec::H264, mode: Mode::Live { clock_offset_us: 0 }, width: 2, height: 2 }
+        StreamInfo { stream_id, codec: Codec::H264, mode: Mode::Live { clock_offset_us: 0 }, width: 2, height: 2, background: false }
     }
 
     fn frame(stream_id: u32) -> Message {
@@ -156,7 +161,7 @@ mod tests {
             Ok((next, Action::Decode(_))) => Expect::Moves(next, "decode"),
             Ok((next, Action::End)) => Expect::Moves(next, "end"),
             Ok((next, Action::AnswerProbe { .. })) => Expect::Moves(next, "answer probe"),
-            Ok((next, Action::SelectBackground(_))) => Expect::Moves(next, "select background"),
+            Ok((next, Action::SelectBackground { .. })) => Expect::Moves(next, "select background"),
             Ok((next, Action::SelectEffect(_))) => Expect::Moves(next, "select effect"),
             Ok((next, Action::SetWidgets(_))) => Expect::Moves(next, "set widgets"),
             Ok((next, Action::Blocked(_))) => Expect::Moves(next, "blocked"),
@@ -180,7 +185,8 @@ mod tests {
         let b = info(2);
         let probe = Message::ClockProbe { sent_us: 5 };
         let reply = Message::ClockReply { probe_sent_us: 5, received_us: 6 };
-        let select = Message::SelectBackground { name: "a.b".into() };
+        let select = Message::SelectBackground { name: "a.b".into(), runs_on: RunsOn::Host };
+        let canvas_frame = Message::CanvasFrame(crate::CanvasFrame { seconds: 0.0, delta: 0.0, index: 0, inputs: vec![] });
         let effect = Message::SelectEffect { name: Some("effect.a.b".into()) };
         let data = Message::WidgetData { instance: 0, payload: vec![0xc0] };
         let put = Message::PutFile(PutFile { target: FileTarget::Package("a.b.board".into()), offset: 0, total: 1, data: vec![b'{'] });
@@ -192,6 +198,8 @@ mod tests {
         let time = Message::HostTime { unix_ms: 1, utc_offset_s: 3600 };
         let blocked = Message::Blocked { packages: vec![] };
         let table = [
+            (Idle, canvas_frame.clone(), Expect::Refused(SessionError::CanvasFrameToKeyboard)),
+            (Streaming(a), canvas_frame, Expect::Refused(SessionError::CanvasFrameToKeyboard)),
             (Idle, blocked.clone(), Expect::Moves(Idle, "blocked")),
             (Streaming(a), blocked, Expect::Moves(Streaming(a), "blocked")),
             (Idle, time.clone(), Expect::Moves(Idle, "host time")),

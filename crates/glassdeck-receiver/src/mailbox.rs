@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Instant;
 
 use crate::handover::Event;
 use crate::platform::{Doorbell, Picture};
@@ -27,8 +28,15 @@ impl FeedId {
 /// One feed's newest picture, so a slow display skips its frames instead of falling behind.
 pub struct Mailbox {
     feed: FeedId,
-    slot: Mutex<(Option<ShownFrame>, u32)>,
+    slot: Mutex<Slot>,
     doorbell: Arc<Doorbell>,
+}
+
+#[derive(Default)]
+struct Slot {
+    frame: Option<ShownFrame>,
+    replaced: u32,
+    last_put: Option<Instant>,
 }
 
 impl Mailbox {
@@ -37,17 +45,27 @@ impl Mailbox {
     }
 
     pub fn put(&self, frame: ShownFrame) {
-        let mut slot = self.slot.lock().expect("mailbox poisoned");
-        if slot.0.replace(frame).is_some() {
-            slot.1 += 1;
+        let mut slot = self.lock();
+        if slot.frame.replace(frame).is_some() {
+            slot.replaced += 1;
         }
+        slot.last_put = Some(Instant::now());
         drop(slot);
         self.doorbell.ring();
     }
 
+    /// When its newest picture came, if one has.
+    pub fn last_put(&self) -> Option<Instant> {
+        self.lock().last_put
+    }
+
     fn take(&self) -> (Option<ShownFrame>, u32) {
-        let mut slot = self.slot.lock().expect("mailbox poisoned");
-        (slot.0.take(), std::mem::take(&mut slot.1))
+        let mut slot = self.lock();
+        (slot.frame.take(), std::mem::take(&mut slot.replaced))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Slot> {
+        self.slot.lock().expect("mailbox poisoned")
     }
 }
 
@@ -83,7 +101,7 @@ impl Mailboxes {
         let mut feeds = self.lock();
         let feed = FeedId(feeds.next);
         feeds.next += 1;
-        let mailbox = Arc::new(Mailbox { feed, slot: Mutex::new((None, 0)), doorbell: Arc::clone(&self.doorbell) });
+        let mailbox = Arc::new(Mailbox { feed, slot: Mutex::default(), doorbell: Arc::clone(&self.doorbell) });
         feeds.open.push(Arc::downgrade(&mailbox));
         mailbox
     }

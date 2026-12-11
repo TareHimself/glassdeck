@@ -2,7 +2,7 @@
 
 use glassdeck_proto::Message;
 
-use super::{LinkDown, Room, Uplink};
+use super::{LinkDown, Room, StreamSession, Uplink};
 
 /// How the Link is keeping up with the frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,24 +36,25 @@ fn step_pace(pace: Pace, keyframe: bool, room: Room) -> (Pace, Take) {
 pub struct LinkFeed<'a> {
     uplink: &'a Uplink,
     pace: Pace,
+    stream: StreamSession,
 }
 
 impl<'a> LinkFeed<'a> {
     pub fn new(uplink: &'a Uplink) -> Self {
-        Self { uplink, pace: Pace::KeepingUp }
+        Self { uplink, pace: Pace::KeepingUp, stream: StreamSession::default() }
     }
 
     pub fn offer(&mut self, message: Message, ask_keyframe: impl FnOnce()) -> Result<(), LinkDown> {
         let take = match &message {
             Message::Frame(frame) => {
-                let (next, take) = step_pace(self.pace, frame.keyframe, self.uplink.stream_room()?);
+                let (next, take) = step_pace(self.pace, frame.keyframe, self.uplink.stream_room(&mut self.stream)?);
                 self.pace = next;
                 take
             }
             _ => Take::Send,
         };
         match take {
-            Take::Send => self.uplink.push_stream_now(message),
+            Take::Send => self.uplink.push_stream_now(message, &mut self.stream),
             Take::Skip => Ok(()),
             Take::SkipAndAskKeyframe => {
                 ask_keyframe();
@@ -97,7 +98,7 @@ mod tests {
         let frame = |seq, keyframe| Message::Frame(glassdeck_proto::Frame { stream_id: 1, seq, time_us: 0, keyframe, payload: vec![] });
         let (done, finished) = std::sync::mpsc::channel();
         thread::spawn(move || {
-            let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {});
+            let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
             uplink.connect_for_test();
             let mut link = LinkFeed::new(&uplink);
             for seq in 0..100 {

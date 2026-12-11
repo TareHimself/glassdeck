@@ -9,6 +9,7 @@ mod api;
 mod config;
 mod error;
 mod feeds;
+mod host_canvas;
 mod link;
 mod module_host;
 mod restarts;
@@ -158,6 +159,8 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let heard = module_host.clone();
     let keyboard_news = module_host.clone();
     let keyboard_blocked = module_host.clone();
+    let canvas_frames = Arc::new(worker::CanvasFrames::default());
+    let drawing = Arc::clone(&canvas_frames);
     let uplink = Arc::new(Uplink::new(
         move |connection| {
             if connection == KeyboardLink::Connected {
@@ -175,6 +178,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
         move |packages| {
             let _ = keyboard_blocked.send(module_host::HostCommand::Blocked(packages));
         },
+        move |frame| drawing.deliver(frame),
     ));
     let (tell_keyboard, tell_clients) = (Arc::clone(&uplink), published.clone());
     let blocked = Arc::new(BlockedPackages::open(paths.blocked.clone(), move |all| {
@@ -193,7 +197,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let stream_port = stream_listener.local_addr()?.port();
     let serving = Arc::clone(&attachments);
     thread::Builder::new().name("attached streams".into()).spawn(move || serving.serve(stream_listener))?;
-    let runner = Runner::start(Arc::clone(&uplink), token.clone(), events, inbox, status, Arc::clone(&feeds), Arc::clone(&attachments))?;
+    let runner = Runner::start(Arc::clone(&uplink), token.clone(), events, inbox, status, Arc::clone(&feeds), Arc::clone(&attachments), canvas_frames)?;
     let linked = Arc::clone(&uplink);
     let (keyboard, rate) = (config.keyboard, config.link_bytes_per_sec);
     thread::Builder::new().name("link".into()).spawn(move || link::run(&linked, keyboard, rate))?;

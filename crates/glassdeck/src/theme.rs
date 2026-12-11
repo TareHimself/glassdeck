@@ -66,7 +66,7 @@ pub fn set_background(choice: &str) -> Result<()> {
             } else {
                 QualifiedId::parse(background)?
             };
-            theme.background = glassdeck_api::ThemeBackground { package: package.to_string(), options: Map::new() };
+            theme.background = glassdeck_api::ThemeBackground { package: package.to_string(), options: Map::new(), runs_on: glassdeck_api::RunsOn::Keyboard };
         }
     }
     let applied: ThemeApplied = client::put("/theme", &ThemePush { theme: theme.clone(), packages: boards.packages.clone() })?;

@@ -11,6 +11,8 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 clap.workspace = true
 getrandom = "0.4.3"
 glassdeck-capture.workspace = true
+glassdeck-draw.workspace = true
+glassdeck-gpu.workspace = true
 glassdeck-stream.workspace = true
 glassdeck-host.workspace = true
 glassdeck-luau.workspace = true

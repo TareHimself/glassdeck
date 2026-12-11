@@ -26,6 +26,16 @@ pub enum Job {
         #[command(flatten)]
         display: Display,
     },
+    /// Run a canvas's script only, and send each frame for the host to draw: the canvas runs on the host
+    ScriptForHost {
+        #[arg(long)]
+        board: PathBuf,
+        #[arg(long, value_enum, default_value_t = KeyboardLayout::Ansi)]
+        layout: KeyboardLayout,
+        /// The receiver's compositor socket, open at this number when it starts glassdeck-gpu
+        #[arg(long)]
+        compositor_fd: i32,
+    },
     /// Draw the built-in key effect on its layer, from the key presses the receiver sends
     BuiltInEffect {
         #[command(flatten)]
@@ -152,6 +162,10 @@ impl Job {
                 args.extend(["image".into(), path("board", board)]);
                 args.extend(display.args());
             }
+            Self::ScriptForHost { board, layout, compositor_fd } => {
+                args.extend(["script-for-host".into(), path("board", board), value("layout", *layout)]);
+                args.push(format!("--compositor-fd={compositor_fd}").into());
+            }
             Self::BuiltInEffect { display } => {
                 args.push("built-in-effect".into());
                 args.extend(display.args());
@@ -211,6 +225,7 @@ mod tests {
             Job::Canvas { board: None, layout: KeyboardLayout::Ansi, display: DISPLAY },
             Job::Canvas { board: Some("/packages/background.a.b.c.board".into()), layout: KeyboardLayout::Iso, display: DISPLAY },
             Job::Image { board: "picture.board".into(), display: Display { compositor_fd: 4, panel_rotation: PanelRotation::Upright } },
+            Job::ScriptForHost { board: "/packages/background.a.b.c.board".into(), layout: KeyboardLayout::Iso, compositor_fd: 5 },
             Job::BuiltInEffect { display: DISPLAY },
             Job::Effect { board: "sparkle.board".into(), layout: KeyboardLayout::Iso, font: "/usr/lib/glassdeck/font.otf".into(), display: DISPLAY },
             Job::Bench { frames: 600, board: None, layout: KeyboardLayout::Ansi, driver: Driver::Gl },
