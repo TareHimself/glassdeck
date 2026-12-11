@@ -18,6 +18,7 @@ use glassdeck_package::Board;
 use glassdeck_proto::ScriptKind;
 
 use crate::blocked::BlockedPackages;
+use crate::handover::{self, Fed, Handover};
 use crate::local::LocalBackground;
 use crate::mailbox::{FeedId, Mailboxes};
 use crate::platform::{FallbackCanvas, Registrar};
@@ -76,12 +77,17 @@ impl Playing {
     }
 }
 
+impl Fed for Playing {
+    fn feed(&self) -> FeedId {
+        self.feed
+    }
+}
+
 pub struct Director {
     screen: Screen,
-    /// What's on screen, or was last: it runs until what replaces it has a picture up.
-    shown: Option<Playing>,
-    /// Started, and waiting for its first picture to take over the screen.
-    incoming: Option<Playing>,
+    /// What's on screen, or was last, which runs until what replaces it has a picture up, and what's
+    /// starting to take its place
+    playing: Handover<Playing>,
     /// The selected background's latest data from the host, handed to it again whenever it starts.
     background_data: Option<Vec<u8>>,
     /// The selected canvas's latest value of each `KeyboardState`, by message number, handed over like `background_data`.
@@ -119,8 +125,7 @@ impl Director {
         let (stopped, reports) = mpsc::channel::<Stopped>();
         let director = Arc::new(Mutex::new(Self {
             screen,
-            shown: None,
-            incoming: None,
+            playing: Handover::default(),
             background_data: None,
             background_states: BTreeMap::new(),
             packages,
@@ -174,7 +179,7 @@ impl Director {
 
     /// The selected background: the one coming, or else the one on screen.
     fn selected(&self) -> Option<&LocalBackground> {
-        self.incoming.as_ref().or(self.shown.as_ref()).and_then(Playing::background)
+        self.playing.latest().and_then(Playing::background)
     }
 
     /// What the selected canvas's host half sent: kept, and handed to the canvas if it's running.
@@ -201,7 +206,7 @@ impl Director {
     /// A package file was replaced. A background running from it starts again from the new one, and
     /// takes over from the old one once it has a picture.
     pub fn board_replaced(&mut self, file_name: &str) -> Result<()> {
-        let running = [&self.incoming, &self.shown].into_iter().flatten().find_map(|playing| match &playing.source {
+        let running = self.playing.iter().find_map(|playing| match &playing.source {
             Source::Background { name, .. } if name.file_name() == file_name => Some(name.clone()),
             _ => None,
         });
@@ -213,54 +218,51 @@ impl Director {
 
     /// Stops a background whose package is blocked now. The built-in canvas shows instead.
     pub fn stop_blocked(&mut self) -> Result<()> {
-        let blocked = |playing: &Option<Playing>| match playing.as_ref().map(|playing| &playing.source) {
-            Some(Source::Background { board, .. }) => self.blocked.error(board),
-            _ => None,
-        };
-        if let Some(error) = blocked(&self.incoming) {
-            let incoming = self.incoming.take().expect("it was just looked at");
-            eprintln!("error: {} is stopped, because it crashed: {error}", incoming.describe());
-            incoming.stop();
+        if let Some((feed, error)) = self.blocked_error(self.playing.incoming()) {
+            eprintln!("error: {error}");
+            self.follow(handover::Event::Stopped(feed));
             return self.handle(Event::BackgroundStopped);
         }
-        if let Some(error) = blocked(&self.shown) {
-            let shown = self.shown.take().expect("it was just looked at");
-            eprintln!("error: {} is stopped, because it crashed: {error}", shown.describe());
-            shown.stop();
-            if self.incoming.is_none() {
+        if let Some((feed, error)) = self.blocked_error(self.playing.shown()) {
+            eprintln!("error: {error}");
+            self.follow(handover::Event::Stopped(feed));
+            if self.playing.incoming().is_none() {
                 return self.handle(Event::BackgroundStopped);
             }
         }
         Ok(())
     }
 
-    /// A feed's first picture went up, or it took over the screen. If it's the one coming, it's what's
-    /// shown now; any other is a stream's, which replaces whatever was shown.
-    /// `feed`'s first picture is up in place of what was there, which can stop now.
+    /// `playing`'s feed and why it has to stop, if it's a background whose package is blocked now.
+    fn blocked_error(&self, playing: Option<&Playing>) -> Option<(FeedId, String)> {
+        let playing = playing?;
+        let Source::Background { board, .. } = &playing.source else { return None };
+        let error = self.blocked.error(board)?;
+        Some((playing.feed, format!("{} is stopped, because it crashed: {error}", playing.describe())))
+    }
+
+    /// `feed`'s first picture is up in place of what was there, which can stop now. If it was coming,
+    /// it's what's shown; any other feed is a stream's.
     fn on_screen(&mut self, feed: FeedId) {
-        if self.shown.as_ref().is_some_and(|shown| shown.feed == feed) {
-            return;
-        }
-        let replacement = self.incoming.take_if(|incoming| incoming.feed == feed);
-        if let Some(playing) = &replacement {
+        if self.follow(handover::Event::TookOver(feed)) == Some(handover::Effect::Up)
+            && let Some(playing) = self.playing.shown()
+        {
             println!("On screen: {}, {} ms after it started", playing.describe(), playing.started.elapsed().as_millis());
-        }
-        if let Some(replaced) = std::mem::replace(&mut self.shown, replacement) {
-            replaced.stop();
         }
     }
 
+    /// Moves the handover on, and stops whatever it lets go.
+    fn follow(&mut self, event: handover::Event<Playing>) -> Option<handover::Effect> {
+        let step = handover::step(std::mem::take(&mut self.playing), event);
+        self.playing = step.handover;
+        for playing in step.let_go {
+            playing.stop();
+        }
+        step.effect
+    }
+
     fn stopped_by_itself(&mut self, report: Stopped) -> Result<()> {
-        let playing = if self.incoming.as_ref().is_some_and(|incoming| incoming.feed == report.feed) {
-            self.incoming.take()
-        } else if self.shown.as_ref().is_some_and(|shown| shown.feed == report.feed) {
-            self.shown.take()
-        } else {
-            None
-        };
-        let Some(playing) = playing else { return Ok(()) };
-        // What's being replaced anyway needs nothing in its place.
-        let owned_the_screen = self.incoming.is_none();
+        let Some(playing) = self.playing.iter().find(|playing| playing.feed == report.feed) else { return Ok(()) };
         let stopped = match &playing.source {
             Source::Background { name, board, .. } => {
                 eprintln!("error: the local background stopped: {:#}", report.error);
@@ -274,8 +276,9 @@ impl Director {
                 None
             }
         };
-        playing.stop();
-        if !owned_the_screen {
+        self.follow(handover::Event::Stopped(report.feed));
+        // What's being replaced anyway needs nothing in its place.
+        if self.playing.incoming().is_some() {
             return Ok(());
         }
         match (stopped, &self.screen) {
@@ -299,10 +302,10 @@ impl Director {
     /// Starts `name` to take over the screen. If it's already on screen, that's kept, unless it has to restart.
     fn start_background(&mut self, name: &BackgroundName, restart: Restart) -> Result<()> {
         if restart == Restart::IfNotRunning {
-            if self.incoming.as_ref().is_some_and(|incoming| incoming.is_background(name)) {
+            if self.playing.incoming().is_some_and(|incoming| incoming.is_background(name)) {
                 return Ok(());
             }
-            if let Some(shown) = self.shown.as_ref().filter(|shown| shown.is_background(name)) {
+            if let Some(shown) = self.playing.shown().filter(|shown| shown.is_background(name)) {
                 self.mailboxes.expect(shown.feed);
                 self.abandon();
                 return Ok(());
@@ -330,16 +333,20 @@ impl Director {
                 eprintln!("error: handing {} message {message}: {e:#}", board.id());
             }
         }
-        self.incoming = Some(Playing { feed, started: Instant::now(), source: Source::Background { name: name.clone(), background, board } });
+        self.follow(handover::Event::Expect(Playing {
+            feed,
+            started: Instant::now(),
+            source: Source::Background { name: name.clone(), background, board },
+        }));
         Ok(())
     }
 
     /// Starts the built-in canvas to take over the screen, unless it's on screen already.
     fn start_built_in(&mut self) -> Result<()> {
-        if self.incoming.as_ref().is_some_and(|incoming| matches!(incoming.source, Source::BuiltIn(_))) {
+        if self.playing.incoming().is_some_and(|incoming| matches!(incoming.source, Source::BuiltIn(_))) {
             return Ok(());
         }
-        if let Some(shown) = self.shown.as_ref().filter(|shown| matches!(shown.source, Source::BuiltIn(_))) {
+        if let Some(shown) = self.playing.shown().filter(|shown| matches!(shown.source, Source::BuiltIn(_))) {
             self.mailboxes.expect(shown.feed);
             self.abandon();
             return Ok(());
@@ -350,7 +357,9 @@ impl Director {
         let report = self.report_for(feed);
         self.mailboxes.expect(feed);
         match FallbackCanvas::start(self.registrar.clone(), mailbox, self.layout, report) {
-            Ok(canvas) => self.incoming = Some(Playing { feed, started: Instant::now(), source: Source::BuiltIn(canvas) }),
+            Ok(canvas) => {
+                self.follow(handover::Event::Expect(Playing { feed, started: Instant::now(), source: Source::BuiltIn(canvas) }));
+            }
             Err(e) => {
                 eprintln!("error: showing the built-in canvas: {e:#}");
                 self.mailboxes.stop_waiting();
@@ -361,9 +370,7 @@ impl Director {
 
     /// Stops whatever was starting.
     fn abandon(&mut self) {
-        if let Some(incoming) = self.incoming.take() {
-            incoming.stop();
-        }
+        self.follow(handover::Event::Cancel);
     }
 
     fn apply(&mut self, effects: Vec<Effect>) -> Result<()> {

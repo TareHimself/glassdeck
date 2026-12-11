@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, Weak};
 
+use crate::handover::Event;
 use crate::platform::{Doorbell, Picture};
-use crate::switching::Event;
 
 pub enum Timing {
     Live { capture_us: u64, received_us: u64, decoded_us: u64 },
@@ -55,7 +55,7 @@ impl Mailbox {
 pub struct Taken {
     /// Feeds to take over the screen once they have a picture, or the end of a wait, oldest first.
     /// A feed's came before any of its pictures.
-    pub switches: Vec<Event>,
+    pub switches: Vec<Event<FeedId>>,
     pub frames: Vec<(FeedId, ShownFrame)>,
     /// Pictures replaced in their feed before the compose loop took them
     pub replaced: u32,
@@ -64,7 +64,7 @@ pub struct Taken {
 struct Feeds {
     next: u64,
     open: Vec<Weak<Mailbox>>,
-    switches: Vec<Event>,
+    switches: Vec<Event<FeedId>>,
 }
 
 /// Every feed's mailbox. A feed's mailbox goes when its producer drops it.
@@ -98,7 +98,7 @@ impl Mailboxes {
         self.switch(Event::Cancel);
     }
 
-    fn switch(&self, event: Event) {
+    fn switch(&self, event: Event<FeedId>) {
         self.lock().switches.push(event);
         self.doorbell.ring();
     }

@@ -1,6 +1,7 @@
 mod blocked;
 mod director;
 mod effect_feed;
+mod handover;
 mod indicator;
 mod key_effect;
 mod kept_locale;
@@ -27,7 +28,6 @@ mod screen;
 mod screenshot;
 mod sessions;
 mod stats;
-mod switching;
 mod update;
 mod upstream;
 #[cfg(any(target_os = "linux", test))]
@@ -77,7 +77,7 @@ use put::{Folders, QUEUED_PIECES};
 use screen::Event;
 use sessions::Listener;
 use stats::{FrameTimes, LatencyStats};
-use switching::Switching;
+use handover::Handover;
 use mailbox::FeedId;
 use upstream::Upstream;
 use widgets::{Change, Changes, Input};
@@ -547,9 +547,7 @@ fn compose_loop(
     let mut stats_since = Instant::now();
     let mut in_flight: HashMap<u64, (FeedId, Timing)> = HashMap::new();
     let mut next_token = 0;
-    let mut switch = Switching::BLANK;
-    // The feed whose first picture went up in place of what was there, until a picture of it is on screen
-    let mut taking_over: Option<FeedId> = None;
+    let mut feeds = Handover::<FeedId>::default();
     let mut line = Indicator::idle(Instant::now());
     let mut line_on_panel = line.pixels();
     // Key effect pictures, with when the key press each is the first to show went down, and when each was
@@ -568,15 +566,14 @@ fn compose_loop(
             compositor.show_changes(changed)?;
         }
         for event in switches {
-            switch = switching::step(switch, event).0;
+            feeds = handover::step(feeds, event).handover;
         }
         for (feed, ShownFrame { picture, timing }) in frames {
-            let (next, effect) = switching::step(switch, switching::Event::Picture(feed));
-            switch = next;
-            match effect {
-                Some(switching::Effect::Show) => {}
-                Some(switching::Effect::TakeOver) => taking_over = Some(feed),
-                Some(switching::Effect::Drop) | None => continue,
+            let step = handover::step(feeds, handover::Event::Picture(feed));
+            feeds = step.handover;
+            match step.effect {
+                Some(handover::Effect::Show | handover::Effect::TakeOver) => {}
+                Some(handover::Effect::Drop | handover::Effect::Up) | None => continue,
             }
             in_flight.insert(next_token, (feed, timing));
             compositor.submit(picture, next_token)?;
@@ -595,7 +592,7 @@ fn compose_loop(
         let now = Instant::now();
         let busy = match uploads.get() {
             Some(fraction) => Busy::Uploading(fraction),
-            None if switch.waiting() => Busy::Waiting,
+            None if feeds.waiting() => Busy::Waiting,
             None => Busy::Idle,
         };
         line = line.advance(now, busy);
@@ -625,7 +622,9 @@ fn compose_loop(
             stats = match outcome {
                 Outcome::Presented { token, at_us } => {
                     let (feed, timing) = in_flight.remove(&token).context("presented an unknown picture")?;
-                    if taking_over.take_if(|incoming| *incoming == feed).is_some() {
+                    let step = handover::step(feeds, handover::Event::Presented(feed));
+                    feeds = step.handover;
+                    if step.effect == Some(handover::Effect::Up) {
                         // It's gone only at shutdown, when nobody needs to hear.
                         let _ = on_screen.send(feed);
                     }
