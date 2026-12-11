@@ -4,8 +4,8 @@ import type { ConversionState, Theme } from "../src/bindings";
 
 test("Apply to keyboard waits for a conversion and setup, then stays off only while the keyboard has this exact background", () => {
   const upToDate = { converting: false, needsSetup: false, onKeyboard: true, unsaved: false, changed: false, applying: false };
-  expect(applyState(upToDate)).toBe("on keyboard");
-  expect(applyState({ ...upToDate, applying: true })).toBe("on keyboard");
+  expect(applyState(upToDate)).toBe("up to date");
+  expect(applyState({ ...upToDate, applying: true })).toBe("up to date");
   expect(applyState({ ...upToDate, converting: true, needsSetup: true })).toBe("converting");
   expect(applyState({ ...upToDate, needsSetup: true, applying: true })).toBe("set up");
   expect(applyState({ ...upToDate, onKeyboard: false })).toBe("ready");
@@ -96,11 +96,11 @@ test("the Overview notices a saved background edit, and undoing it", async ({ pa
   };
   await page.goto("/backgrounds/background.local.user.aurora");
   await canApply(page).click();
-  await expect(page.getByRole("button", { name: "On the keyboard" })).toBeDisabled();
+  await expect(upToDate(page)).toBeDisabled();
   await editAndSave("z");
   await expect(canApply(page)).toBeEnabled();
   await editAndSave("Backspace");
-  await expect(page.getByRole("button", { name: "On the keyboard" })).toBeDisabled();
+  await expect(upToDate(page)).toBeDisabled();
 
   await editAndSave("z");
   await page.getByRole("link", { name: "← Backgrounds" }).click();
@@ -168,12 +168,12 @@ test("Apply turns on if the connected keyboard doesn't have a package", async ({
   await expect(upToDate(page)).toBeDisabled();
 });
 
-test("a background that isn't on the keyboard applies, then reads On the keyboard until it's edited", async ({ page }) => {
+test("a background that isn't on the keyboard applies, then reads Keyboard up to date until it's edited", async ({ page }) => {
   await page.goto("/backgrounds/background.local.user.aurora");
   const apply = page.getByRole("button", { name: "Apply to keyboard" });
   await expect(apply).toBeEnabled();
   await apply.click();
-  await expect(page.getByRole("button", { name: "On the keyboard" })).toBeDisabled();
+  await expect(upToDate(page)).toBeDisabled();
 
   await page.locator(".monaco-editor .view-lines").click();
   await page.keyboard.press("Control+End");
@@ -181,19 +181,19 @@ test("a background that isn't on the keyboard applies, then reads On the keyboar
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeEnabled();
   await page.getByRole("button", { name: "Apply to keyboard" }).click();
   await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "On the keyboard" })).toBeDisabled();
+  await expect(upToDate(page)).toBeDisabled();
 });
 
-test("a key effect that isn't on the keyboard applies from its editor, then reads On the keyboard until it's edited", async ({ page }) => {
+test("a key effect that isn't on the keyboard applies from its editor, then reads Keyboard up to date until it's edited", async ({ page }) => {
   await page.goto("/effects/effect.local.user.glow");
   await expect(page.getByRole("heading", { name: "Glow" })).toBeVisible();
   await page.getByRole("button", { name: "Apply to keyboard" }).click();
-  await expect(page.getByRole("button", { name: "On the keyboard" })).toBeDisabled();
+  await expect(upToDate(page)).toBeDisabled();
 
   await page.getByRole("region", { name: "Settings" }).getByLabel("Linger").fill("1.5");
   await page.getByRole("button", { name: "Apply to keyboard" }).click();
   await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "On the keyboard" })).toBeDisabled();
+  await expect(upToDate(page)).toBeDisabled();
 
   await page.getByRole("link", { name: "Effects" }).first().click();
   await page.getByRole("link", { name: /Sparkle/ }).click();
@@ -201,10 +201,10 @@ test("a key effect that isn't on the keyboard applies from its editor, then read
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeEnabled();
 });
 
-test("the theme's key effect reads On the keyboard in its editor", async ({ page }) => {
+test("the theme's key effect reads Keyboard up to date in its editor", async ({ page }) => {
   await page.goto("/effects/effect.local.user.sparkle");
   await expect(page.getByRole("heading", { name: "Sparkle" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "On the keyboard" })).toBeDisabled();
+  await expect(upToDate(page)).toBeDisabled();
 });
 
 test("a canvas that couldn't be compiled for Murrine isn't applied, and says why", async ({ page }) => {

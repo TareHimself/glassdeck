@@ -139,7 +139,7 @@ function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyState, "
           </Button>
         </>
       );
-    case "on keyboard":
+    case "up to date":
       return (
         <Button variant="quiet" className={styles.upToDate} disabled>
           Keyboard up to date
