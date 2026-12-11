@@ -3,7 +3,7 @@
 //! run by glassdeck-host. One thread owns the context. Frames go out as JPEGs, the inputs the script
 //! wrote a few times a second, and prints and errors as log lines.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -34,7 +34,7 @@ use tauri_specta::Event as _;
 use crate::effect_preview::LAYOUT;
 use crate::library::SourceFile;
 use crate::secrets::ChosenSecrets;
-use crate::preview::{LogLevel, LogSource, PreviewRun};
+use crate::preview::{Heard, LogLevel, LogSource, PreviewRun, changed_since};
 use crate::trial::{self, Trial};
 
 /// The fastest the preview draws, whatever the canvas asks for.
@@ -244,9 +244,7 @@ struct Running {
     /// Send every input on the next frame, not only the ones just written: a held run's new viewer has none
     resend: bool,
     package: Option<String>,
-    /// The options last chosen, given again when a secret is
-    chosen: serde_json::Map<String, serde_json::Value>,
-    secrets: Secrets,
+    heard: Option<Heard>,
     /// What `keyboard.luau` was last sent from the options, given again when it restarts
     keyboard_options: Option<Vec<u8>>,
 }
@@ -297,9 +295,9 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
             Ok(Command::SecretChosen(package)) => {
                 if let Some(r) = &mut running
                     && r.package.as_deref() == Some(package.as_str())
+                    && let Some(values) = r.heard.as_ref().map(|heard| heard.values.clone())
                 {
-                    let chosen = r.chosen.clone();
-                    apply_options(&cx, r, &chosen);
+                    apply_options(&cx, r, &values);
                 }
             }
             Ok(Command::Play(play)) => {
@@ -474,18 +472,25 @@ fn readings(fields: &[InputField], written: &BTreeMap<String, InputValue>) -> Ve
 }
 
 fn apply_options(cx: &Session, r: &mut Running, values: &serde_json::Map<String, serde_json::Value>) {
-    r.chosen = values.clone();
     let Some(host) = &r.host else { return };
-    if let Some(package) = &r.package {
-        match cx.secrets.for_host(package, host.first()) {
-            Ok(secrets) => r.secrets = secrets,
-            Err(e) => cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}")),
+    let secrets = match r.package.as_deref().map(|package| cx.secrets.for_host(package, host.first())) {
+        Some(Ok(secrets)) => secrets,
+        Some(Err(e)) => {
+            cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}"));
+            r.heard.as_ref().map(|heard| heard.secrets.clone()).unwrap_or_default()
         }
+        None => Secrets::new(),
+    };
+    let now = Heard { values: values.clone(), secrets };
+    let changed = changed_since(r.heard.as_ref(), &now);
+    if changed.as_ref().is_some_and(BTreeSet::is_empty) {
+        return;
     }
-    let chosen = read_values("preview", host.first(), values.iter());
-    if let Err(e) = host.apply_options(&chosen, &r.secrets, None) {
+    let chosen = read_values("preview", host.first(), now.values.iter());
+    if let Err(e) = host.apply_options(&chosen, &now.secrets, changed.as_ref()) {
         cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}"));
     }
+    r.heard = Some(now);
 }
 
 /// The editor's text for one script, or `None` when it's missing or blank.
@@ -672,8 +677,7 @@ fn show(cx: &mut Session, package: Option<String>, files: &[SourceFile], values:
         inputs_sent: None,
         resend: false,
         package,
-        chosen: serde_json::Map::new(),
-        secrets: Secrets::new(),
+        heard: None,
         keyboard_options: None,
     };
     apply_options(cx, &mut running, values);
