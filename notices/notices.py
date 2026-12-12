@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
@@ -232,10 +233,15 @@ def run(command: list[str], folder: Path = REPO) -> str:
 
 
 def cargo_about(program: RustProgram) -> dict:
-    return json.loads(run([
-        "cargo", "about", "generate", "--format", "json", "--locked", "--fail",
-        "-c", str(ABOUT_CONFIG), "-m", str(REPO / program.manifest), "--target", program.target,
-    ]))
+    # Started from PowerShell, cargo-about refuses to write to a pipe.
+    with tempfile.TemporaryDirectory() as folder:
+        output = Path(folder) / "about.json"
+        run([
+            "cargo", "about", "generate", "--format", "json", "--locked", "--fail",
+            "-c", str(ABOUT_CONFIG), "-m", str(REPO / program.manifest), "--target", program.target,
+            "-o", str(output),
+        ])
+        return json.loads(output.read_text("utf-8"))
 
 
 def licence_files(crate_dir: Path) -> list[Path]:
