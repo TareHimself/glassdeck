@@ -1,6 +1,7 @@
 //! Key effects: glassdeck-gpu draws them on their own layer, in its effect mode, from the key presses
 //! it's sent. It's a separate program, as canvases are, so an effect that fails stops only itself.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -22,10 +23,12 @@ impl KeyEffects {
         registrar: Registrar,
         feed: Arc<EffectFeed>,
         effect: &KeyEffectChoice,
+        font: Option<&Path>,
         stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let program = std::env::current_exe().context("finding the receiver")?.with_file_name(RENDERER);
-        let job = effect.job(display(&registrar));
+        let font = font.context("key effects draw text with a font file, and the receiver has none")?;
+        let job = effect.job(display(&registrar), font);
         RendererProcess::start(LABEL, &program.to_string_lossy(), &job, registrar, Shows::KeyEffects(feed), stopped).map(Self)
     }
 

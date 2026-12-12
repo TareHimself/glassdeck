@@ -17,6 +17,11 @@ pub const DEFAULT_LISTEN: &str = "127.0.0.1:7878";
 pub const DEFAULT_PACKAGES: &str = r"C:\ProgramData\Glassdeck\packages";
 pub const DEFAULT_STATE: &str = r"C:\ProgramData\Glassdeck\state";
 
+/// The built-in font; the preview starts no key effects, so it needs no file.
+pub fn default_font() -> anyhow::Result<(&'static fontdue::Font, Option<std::path::PathBuf>)> {
+    Ok((crate::built_in_font(), None))
+}
+
 /// Windows stops the other threads before any library cleans up.
 pub fn exit_now(status: i32) -> ! {
     std::process::exit(status)
@@ -54,6 +59,7 @@ impl KeyEffects {
         _registrar: Registrar,
         _feed: std::sync::Arc<crate::effect_feed::EffectFeed>,
         _effect: &crate::key_effect::KeyEffectChoice,
+        _font: Option<&std::path::Path>,
         _stopped: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> anyhow::Result<Self> {
         anyhow::bail!("key effects are only on the keyboard")

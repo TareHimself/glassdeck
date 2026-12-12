@@ -87,6 +87,11 @@ impl CanvasScript {
         self.vm.next_timer()
     }
 
+    /// Whether `script.on_frame` is set, so any frame may write inputs.
+    pub fn hears_frames(&self) -> bool {
+        self.on_frame.callback().is_some()
+    }
+
     /// The inputs written since the last call, each with its latest value.
     pub fn take_changes(&self) -> BTreeMap<String, InputValue> {
         std::mem::take(&mut self.inputs.borrow_mut().changed)

@@ -331,7 +331,7 @@ fn open(board: Option<&Path>, canvas: &Canvas, print: Option<Print>) -> Result<P
     let package = Board::open(board)?;
     if package.manifest().effect().map(|details| details.program) != Some(EffectProgram::Shader) {
         drop(package);
-        return Ok(PreviewEffect::Shapes { effect: Box::new(KeyEffect::scripted(board, LAYOUT, print)?), screen: Screen::new(layer_size()) });
+        return Ok(PreviewEffect::Shapes { effect: Box::new(KeyEffect::scripted(board, LAYOUT, print, glassdeck_widget::built_in_font())?), screen: Screen::new(layer_size()) });
     }
     let files = EffectShaderFiles::read(&package)?;
     let program = GlEffect::new(&canvas.offscreen.gl, &files.fragment)?;

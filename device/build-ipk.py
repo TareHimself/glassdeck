@@ -93,10 +93,12 @@ def tar_gz(folder: Path | None, mtime: int, name: str = "") -> bytes:
             info.uid = info.gid = 0
             info.uname = info.gname = "root"
             info.mtime = mtime
-            # Windows has no Unix modes: it would make folders (even /usr) 0777 and no file executable.
+            # Windows has no Unix modes: it would make everything world-writable (even /usr) and no file executable.
             script = path.is_file() and is_script(path)
             if path.is_dir() or script or is_elf(path) or path.parent.name in {"bin", "init.d"}:
                 info.mode = 0o755
+            else:
+                info.mode = 0o644
             if path.is_file():
                 data = contents(path)
                 info.size = len(data)

@@ -73,6 +73,7 @@ mod linux {
     use glassdeck_gpu::live::{self, Buffers, GpuDriver, LiveCanvas};
     use glassdeck_gpu::key_effects::{EFFECT_SCALE, KEEP_ON, Layer, LayerAction, LayerEvent, Presses, layer_step};
     use glassdeck_gpu::effect_layer::{LayerEffect, Painter};
+    use glassdeck_gpu::pacing::{Pacing, Vblanks};
     use glassdeck_gpu::state::ScriptCrashed;
     use glassdeck_gpu::widgets::screen::Screen;
     use glassdeck_package::PANEL;
@@ -116,7 +117,9 @@ mod linux {
             }
             Job::Image { board, display } => show_image(&gpu, &connect(display), &board, display.panel_rotation),
             Job::BuiltInEffect { display } => show_effects(&gpu, display, LayerEffect::built_in(EFFECT_SCALE)),
-            Job::Effect { board, layout, display } => show_effects(&gpu, display, LayerEffect::open(&board, layout.into(), EFFECT_SCALE)?),
+            Job::Effect { board, layout, font, display } => {
+                show_effects(&gpu, display, LayerEffect::open(&board, layout.into(), EFFECT_SCALE, || font_from(&font))?)
+            }
             Job::Bench { frames, board, layout, driver } => {
                 let (mut canvas, _) = open_canvas(&gpu, board.as_deref(), layout, Target::Offscreen(driver))?;
                 bench(&gpu, &mut canvas, frames)
@@ -180,6 +183,11 @@ mod linux {
         present(gpu, &mut canvas, compositor, fps)
     }
 
+    /// The font file a script effect draws text with, kept while the process runs.
+    fn font_from(file: &Path) -> Result<&'static fontdue::Font> {
+        Ok(Box::leak(Box::new(glassdeck_widget::load_font(file)?)))
+    }
+
     fn show_effects(gpu: &Gpu, display: Display, effect: LayerEffect) -> Result<()> {
         let compositor = connect(display);
         key_effects(gpu, &compositor, display.panel_rotation == PanelRotation::Turned180, effect).inspect_err(tell_crash(&compositor))
@@ -190,11 +198,18 @@ mod linux {
         let mut free: Vec<usize> = (0..ids.len()).collect();
         let period = Duration::from_secs_f64(1.0 / f64::from(fps));
         let started = Instant::now();
-        let mut due = started;
+        let mut pacing = Pacing::new(period, started);
         let mut stats = Stats::new();
+        // Whether the script heard something since the last frame; the first frame always draws.
+        let mut stirred = true;
         loop {
-            let wait = free.is_empty();
-            match compositor.receive(wait)? {
+            let next = if free.is_empty() { None } else { canvas.state.next_draw(pacing.next_start(), stirred) };
+            let received = match next {
+                Some(next) if next <= Instant::now() => compositor.receive(false)?,
+                Some(next) => receive_until(compositor, Some(next))?,
+                None => compositor.receive(true)?,
+            };
+            match received {
                 Received::Closed => return Ok(()),
                 Received::Message(FromCompositor::Released(id)) => {
                     let index = ids.iter().position(|&known| known == id).context("released a buffer we never registered")?;
@@ -203,25 +218,32 @@ mod linux {
                 }
                 Received::Message(FromCompositor::Data(payload)) => {
                     canvas.state.deliver_options(&payload)?;
+                    stirred = true;
                     continue;
                 }
                 Received::Message(FromCompositor::ScriptMessage { message, payload }) => {
                     canvas.state.deliver_message(message, &payload)?;
+                    stirred = true;
                     continue;
                 }
                 Received::Message(FromCompositor::Key(KeyChange { key, down, .. })) => {
                     canvas.state.deliver_key(key, down)?;
+                    stirred = true;
+                    continue;
+                }
+                Received::Message(FromCompositor::Shown { at_ns, every_ns }) => {
+                    pacing.shown(vblanks(at_ns, every_ns)?);
                     continue;
                 }
                 Received::Message(other) => bail!("the receiver sent {other:?} outside registration"),
                 Received::Nothing => {}
             }
-            let now = Instant::now();
-            if due > now {
-                thread::sleep(due - now);
+            if next.is_none_or(|next| next > Instant::now()) {
+                continue;
             }
-            due = (due + period).max(Instant::now());
-            let index = free.pop().expect("a free buffer, waited for above");
+            pacing.frame_started(Instant::now());
+            stirred = false;
+            let index = free.pop().expect("a free buffer, as there was a next frame");
             let drawn = canvas.draw(gpu, index, started.elapsed().as_secs_f32())?;
             match drawn {
                 Some(took) => {
@@ -244,10 +266,20 @@ mod linux {
         loop {
             match compositor.receive(true)? {
                 Received::Closed => return Ok(()),
-                Received::Message(FromCompositor::Released(_) | FromCompositor::Data(_) | FromCompositor::ScriptMessage { .. }) | Received::Nothing => {}
+                Received::Message(FromCompositor::Released(_) | FromCompositor::Data(_) | FromCompositor::ScriptMessage { .. } | FromCompositor::Shown { .. })
+                | Received::Nothing => {}
                 Received::Message(other) => bail!("the receiver sent {other:?} outside registration"),
             }
         }
+    }
+
+    /// The vblanks a `Shown` gives, on this process's clock: the receiver's is CLOCK_MONOTONIC too.
+    fn vblanks(at_ns: u64, every_ns: u64) -> Result<Vblanks> {
+        let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+        let now_ns = now.tv_sec as u64 * 1_000_000_000 + now.tv_nsec as u64;
+        let ago = Duration::from_nanos(now_ns.saturating_sub(at_ns));
+        let at = Instant::now().checked_sub(ago).context("a vblank from before this process's clock began")?;
+        Vblanks::new(at, Duration::from_nanos(every_ns)).context("the receiver's vblanks are 0 ns apart")
     }
 
     /// Waits for a message until `until`, or for as long as it takes without one.
@@ -271,7 +303,7 @@ mod linux {
         let mut presses = Presses::new(painter.lifetime());
         let mut free: Vec<usize> = (0..buffers.len()).collect();
         let mut layer = Layer::Off;
-        let mut due = Instant::now();
+        let mut pacing = Pacing::new(EFFECT_FRAME, Instant::now());
         // The first key down not yet in a frame handed over
         let mut key_at: Option<Instant> = None;
         let (mut drawing, mut handing, mut stats_since) = (Durations::default(), Durations::default(), Instant::now());
@@ -289,6 +321,10 @@ mod linux {
                 Received::Closed => return Ok(()),
                 Received::Message(FromCompositor::Released(id)) => {
                     free.push(ids.iter().position(|&known| known == id).context("released a buffer we never registered")?);
+                    continue;
+                }
+                Received::Message(FromCompositor::Shown { at_ns, every_ns }) => {
+                    pacing.shown(vblanks(at_ns, every_ns)?);
                     continue;
                 }
                 Received::Message(FromCompositor::Key(KeyChange { key, down: true, at })) => {
@@ -328,11 +364,12 @@ mod linux {
             }
             let Some(index) = free.pop() else { continue };
             // A new press is drawn at once; only frames that just move effects on wait for their turn.
-            if due > now && key_at.is_none() {
-                thread::sleep(due - now);
+            let start = pacing.next_start();
+            if start > now && key_at.is_none() {
+                thread::sleep(start - now);
             }
-            due = (due + EFFECT_FRAME).max(Instant::now());
             let now = Instant::now();
+            pacing.frame_started(now);
             if stats_since.elapsed() >= EFFECT_STATS_EVERY {
                 if handing.count > 0 {
                     println!(

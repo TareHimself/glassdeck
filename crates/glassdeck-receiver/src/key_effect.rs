@@ -77,10 +77,11 @@ pub enum KeyEffectChoice {
 
 impl KeyEffectChoice {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub fn job(&self, display: Display) -> Job {
+    /// `font`: the file a script effect draws text with.
+    pub fn job(&self, display: Display, font: &Path) -> Job {
         match self {
             Self::BuiltIn => Job::BuiltInEffect { display },
-            Self::Scripted { board, layout } => Job::Effect { board: board.clone(), layout: (*layout).into(), display },
+            Self::Scripted { board, layout } => Job::Effect { board: board.clone(), layout: (*layout).into(), font: font.to_owned(), display },
         }
     }
 }
@@ -93,6 +94,8 @@ pub struct KeyEffectSlot {
     packages: PathBuf,
     state: PathBuf,
     layout: Variant,
+    /// The file key effects draw text with
+    font: Option<PathBuf>,
 }
 
 /// The running effect, and what the selected effect's host half sent: its latest options, and the latest
@@ -120,8 +123,8 @@ impl Slot {
 
 impl KeyEffectSlot {
     /// Starts the effect the keyboard last chose: none if the host never chose one.
-    pub fn start_saved(registrar: Registrar, feed: Arc<EffectFeed>, packages: &Path, state: &Path, layout: Variant) -> Self {
-        let slot = Self { slot: Mutex::default(), registrar, feed, packages: packages.to_owned(), state: state.to_owned(), layout };
+    pub fn start_saved(registrar: Registrar, feed: Arc<EffectFeed>, packages: &Path, state: &Path, layout: Variant, font: Option<PathBuf>) -> Self {
+        let slot = Self { slot: Mutex::default(), registrar, feed, packages: packages.to_owned(), state: state.to_owned(), layout, font };
         if let Err(e) = read_saved(state).and_then(|saved| slot.run(&saved)) {
             eprintln!("error: starting the remembered key effect: {e:#}");
         }
@@ -153,7 +156,7 @@ impl KeyEffectSlot {
 
     /// Starts the renderer for `choice`, and hands it what the effect's host half has sent.
     fn start(&self, choice: &KeyEffectChoice, slot: &Slot) -> Result<KeyEffects> {
-        let effects = KeyEffects::start(self.registrar.clone(), Arc::clone(&self.feed), choice, stopped_by_itself(Arc::clone(&self.feed)))?;
+        let effects = KeyEffects::start(self.registrar.clone(), Arc::clone(&self.feed), choice, self.font.as_deref(), stopped_by_itself(Arc::clone(&self.feed)))?;
         if let Some(payload) = &slot.data
             && let Err(e) = effects.deliver(payload)
         {
@@ -258,9 +261,10 @@ mod tests {
         let choice = sparkle.choice(&packages, Variant::Iso).unwrap().unwrap();
         let display = Display { compositor_fd: 3, panel_rotation: PanelRotation::Turned180 };
         let board = packages.join(Board::file_name(id));
-        assert_eq!(choice.job(display), Job::Effect { board, layout: KeyboardLayout::Iso, display });
+        let font = Path::new("/usr/lib/glassdeck/NotoSansJP-Bold.otf");
+        assert_eq!(choice.job(display, font), Job::Effect { board, layout: KeyboardLayout::Iso, font: font.to_owned(), display });
         assert_eq!(EffectSelection::Off.choice(&packages, Variant::Ansi).unwrap(), None);
-        assert_eq!(KeyEffectChoice::BuiltIn.job(display), Job::BuiltInEffect { display });
+        assert_eq!(KeyEffectChoice::BuiltIn.job(display, font), Job::BuiltInEffect { display });
         fs::remove_dir_all(&packages).unwrap();
     }
 }

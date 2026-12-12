@@ -286,7 +286,7 @@ fn try_widget(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
 fn try_effect(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
     let board = scratch.0.join("trial.board");
     drop(deck.write_board(&board, glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre)?);
-    let mut effect = match KeyEffect::scripted(&board, crate::effect_preview::LAYOUT, None) {
+    let mut effect = match KeyEffect::scripted(&board, crate::effect_preview::LAYOUT, None, glassdeck_widget::built_in_font()) {
         Ok(effect) => effect,
         Err(e) => return Ok(Trial::failed(&e)),
     };

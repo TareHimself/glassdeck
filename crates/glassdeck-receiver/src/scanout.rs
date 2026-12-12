@@ -2,6 +2,8 @@
 //! effect picture or the effect layer taken off, and a redrawn key layer, in any mix. Pictures are named
 //! by token, which no two share whatever their layer; the compositor carries out the effects.
 
+use std::time::Duration;
+
 /// What a commit does to the key effect layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EffectsChange {
@@ -173,6 +175,11 @@ fn flipped(before: OnScreen, incoming: Update, queued: Option<Update>) -> (Scano
     }
 }
 
+/// The time between vblanks: every pixel of every line, blank ones too, at the pixel clock.
+pub fn vblank_every(clock_khz: u32, htotal: u16, vtotal: u16) -> Option<Duration> {
+    (clock_khz > 0).then(|| Duration::from_nanos(u64::from(htotal) * u64::from(vtotal) * 1_000_000 / u64::from(clock_khz)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::Effect::{Commit, Drop, KeysFlipped, Presented, Release};
@@ -285,5 +292,11 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn vblanks_come_at_the_mode_s_pixel_clock() {
+        assert_eq!(vblank_every(148_500, 2200, 1125), Some(Duration::from_nanos(16_666_666)));
+        assert_eq!(vblank_every(0, 2200, 1125), None);
     }
 }

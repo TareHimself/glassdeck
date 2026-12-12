@@ -37,6 +37,9 @@ pub enum Job {
         board: PathBuf,
         #[arg(long, value_enum, default_value_t = KeyboardLayout::Ansi)]
         layout: KeyboardLayout,
+        /// The .ttf or .otf a script effect draws text with
+        #[arg(long)]
+        font: PathBuf,
         #[command(flatten)]
         display: Display,
     },
@@ -153,8 +156,8 @@ impl Job {
                 args.push("built-in-effect".into());
                 args.extend(display.args());
             }
-            Self::Effect { board, layout, display } => {
-                args.extend(["effect".into(), path("board", board), value("layout", *layout)]);
+            Self::Effect { board, layout, font, display } => {
+                args.extend(["effect".into(), path("board", board), value("layout", *layout), path("font", font)]);
                 args.extend(display.args());
             }
             Self::Bench { frames, board, layout, driver } => {
@@ -209,7 +212,7 @@ mod tests {
             Job::Canvas { board: Some("/packages/background.a.b.c.board".into()), layout: KeyboardLayout::Iso, display: DISPLAY },
             Job::Image { board: "picture.board".into(), display: Display { compositor_fd: 4, panel_rotation: PanelRotation::Upright } },
             Job::BuiltInEffect { display: DISPLAY },
-            Job::Effect { board: "sparkle.board".into(), layout: KeyboardLayout::Iso, display: DISPLAY },
+            Job::Effect { board: "sparkle.board".into(), layout: KeyboardLayout::Iso, font: "/usr/lib/glassdeck/font.otf".into(), display: DISPLAY },
             Job::Bench { frames: 600, board: None, layout: KeyboardLayout::Ansi, driver: Driver::Gl },
             Job::Snapshot { out: "out.rgba".into(), board: Some("bg.board".into()), layout: KeyboardLayout::Iso, driver: Driver::Murrine },
         ];

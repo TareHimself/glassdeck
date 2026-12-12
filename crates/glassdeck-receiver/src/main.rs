@@ -6,6 +6,9 @@ mod indicator;
 mod key_effect;
 mod kept_locale;
 mod key_presses;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod kept_framebuffers;
 mod local;
 mod mailbox;
 mod mp4;
@@ -68,7 +71,7 @@ use glassdeck_scanner_proto::key_states::ScannerKeyState;
 use key_effect::KeyEffectSlot;
 use local::BackgroundKeys;
 use key_presses::ReportStats;
-use indicator::{Busy, Indicator, UploadProgress};
+use indicator::{Busy, Indicator, Look, UploadProgress};
 use mailbox::{Mailbox, Mailboxes, ShownFrame, Taken, Timing};
 use overlay::{Labels, Overlay};
 use platform::{Compositor, Decoder};
@@ -96,7 +99,8 @@ struct Cli {
     /// instead of TCP (the keyboard only)
     #[arg(long)]
     usb_function: Option<PathBuf>,
-    /// A .ttf or .otf to draw labels and widgets with, instead of the built-in Noto Sans JP Bold
+    /// The .ttf or .otf that labels, widgets and key effects draw with. Without it, the keyboard's
+    /// Noto Sans JP Bold beside the receiver; the PC's preview has it built in.
     #[arg(long)]
     font: Option<PathBuf>,
     /// Show the stream without key labels
@@ -139,9 +143,9 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     update::exit_when_replaced()?;
     platform::report_running_build();
-    let font = match cli.font.as_deref() {
-        Some(path) => kept_for_good(load_font(path)?),
-        None => built_in_font(),
+    let (font, font_file) = match cli.font.clone() {
+        Some(file) => (kept_for_good(load_font(&file)?), Some(file)),
+        None => platform::default_font()?,
     };
     let variant = Variant::from(cli.layout);
     let keymap = keymap(cli.keymap.as_deref(), variant);
@@ -150,7 +154,7 @@ fn run() -> Result<()> {
     let changes = Arc::new(Changes::new(compositor.doorbell()));
     let effect_feed = Arc::new(EffectFeed::new(compositor.doorbell()));
     let upstream = Upstream::start().context("starting to send to the host")?;
-    let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant));
+    let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant, font_file));
     let background_keys = Arc::new(BackgroundKeys::default());
     if let Some(uart) = cli.scanner_uart.clone() {
         let keys = KeyFollower {
@@ -235,17 +239,10 @@ impl KeyFollower {
         move |state| self.report(state)
     }
 
+    /// The presses go out first: relabelling draws every key Shift changes, which a key effect
+    /// shouldn't wait for.
     fn report(&mut self, state: &ScannerKeyState) {
         let report = key_presses::key_report(state, &self.keys, self.layout.keys.len());
-        if let Some(labels) = &self.labels
-            && self.shift != Some(report.shift)
-        {
-            self.shift = Some(report.shift);
-            let labelled = overlay::shift_changes(&labels.keymap, labels.variant, report.shift);
-            for change in Overlay::key_labels(labels, &labelled, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
-                self.changes.put(change);
-            }
-        }
         let changed = key_presses::changes(&self.down, &report.down, &self.layout.keys);
         self.count(&report, changed.len());
         self.down = report.down;
@@ -269,6 +266,19 @@ impl KeyFollower {
                 eprintln!("error: telling the background about a key: {e:#}");
             }
         }
+        self.relabel(report.shift);
+    }
+
+    fn relabel(&mut self, shift: bool) {
+        let Some(labels) = &self.labels else { return };
+        if self.shift == Some(shift) {
+            return;
+        }
+        self.shift = Some(shift);
+        let labelled = overlay::shift_changes(&labels.keymap, labels.variant, shift);
+        for change in Overlay::key_labels(labels, &labelled, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
+            self.changes.put(change);
+        }
     }
 }
 
@@ -288,10 +298,12 @@ impl KeyFollower {
     }
 }
 
-pub(crate) use glassdeck_widget::{built_in_font, load_font};
+#[cfg(any(windows, test))]
+pub(crate) use glassdeck_widget::built_in_font;
+pub(crate) use glassdeck_widget::load_font;
 
 /// A font the receiver was started with, shared like the built-in one for as long as the receiver runs.
-fn kept_for_good(font: fontdue::Font) -> &'static fontdue::Font {
+pub(crate) fn kept_for_good(font: fontdue::Font) -> &'static fontdue::Font {
     Box::leak(Box::new(font))
 }
 
@@ -533,7 +545,7 @@ fn compose_loop(
     let mut next_token = 0;
     let mut feeds = Handover::<FeedId>::default();
     let mut line = Indicator::idle(Instant::now());
-    let mut line_on_panel = line.pixels();
+    let mut line_on_panel = Look::BLANK;
     // Key effect pictures, with when the key press each is the first to show went down, and when each was
     // handed over
     let mut effect_tokens: HashMap<u64, (Option<u64>, u64)> = HashMap::new();
@@ -580,10 +592,10 @@ fn compose_loop(
             None => Busy::Idle,
         };
         line = line.advance(now, busy);
-        let pixels = line.pixels();
-        if pixels != line_on_panel {
-            compositor.show_changes(vec![Change::Label { at: Indicator::rect(), pixels: pixels.clone() }])?;
-            line_on_panel = pixels;
+        let look = line.look();
+        if look != line_on_panel {
+            compositor.show_changes(vec![Change::Label { at: Indicator::rect(), pixels: look.pixels() }])?;
+            line_on_panel = look;
         }
         for outcome in compositor.poll()? {
             let token = match outcome {
@@ -627,7 +639,8 @@ fn compose_loop(
         }
         if idle {
             let until_stats = STATS_INTERVAL.saturating_sub(stats_since.elapsed());
-            compositor.wait(if line.moving() { until_stats.min(indicator::FRAME) } else { until_stats })?;
+            let until_line = line.next_change().map(|at| at.saturating_duration_since(Instant::now()));
+            compositor.wait(until_line.map_or(until_stats, |until_line| until_line.min(until_stats)))?;
         }
 
         if effect_report_since.elapsed() >= EFFECT_REPORT_EVERY {

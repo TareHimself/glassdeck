@@ -93,6 +93,17 @@ impl Drop for SharedPicture {
     }
 }
 
+impl SharedPicture {
+    /// Tells the renderer this picture reached the screen at the vblank `at` (CLOCK_MONOTONIC), and that
+    /// vblanks come `every` apart, so it can time its frames to them.
+    pub fn shown(&self, at: Duration, every: Duration) {
+        let shown = FromCompositor::Shown { at_ns: at.as_nanos() as u64, every_ns: every.as_nanos() as u64 };
+        match send(&self.socket, &shown) {
+            Ok(()) | Err(RendererGone) => {}
+        }
+    }
+}
+
 /// The renderer closed its end; its buffers no longer need handing back.
 struct RendererGone;
 

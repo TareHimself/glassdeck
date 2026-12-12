@@ -34,8 +34,9 @@ use super::{Doorbell, Picture};
 use super::mpp::{Color, Encoding, Range};
 use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
-use crate::scanout::{Effect, EffectsChange, Event, Scanout, Update, step};
+use crate::scanout::{Effect, EffectsChange, Event, Scanout, Update, step, vblank_every};
 use crate::compressed::{AFBC_16X16_SPARSE, FrameLayout, rotation};
+use crate::kept_framebuffers::{Freed, KeptFramebuffers};
 use crate::{request, screenshot};
 use crate::widgets::flat::Flat;
 use crate::widgets::{Change, LabelLayers, LayerChange};
@@ -110,25 +111,48 @@ impl Drop for Mapped {
 }
 
 /// The key layer: widgets and the labels over them, double-buffered so a frame is never drawn into the
-/// buffer on screen. `mirror` holds the latest content; each buffer lists the regions it lacks.
+/// buffer on screen.
 struct KeyLayer {
     plane: plane::Handle,
     fb_id: property::Handle,
     buffers: [Surface; 2],
     front: usize,
-    mirror: Vec<u32>,
-    width: u32,
-    stale: [Vec<Rect>; 2],
+    size: (u32, u32),
     /// The primary plane can't turn, so labels are drawn already turned when the panel is.
     turned: bool,
 }
 
 impl KeyLayer {
-    /// Replaces what's `at` with `pixels`, as premultiplied ARGB.
-    fn write(&mut self, at: Rect, mut pixels: Vec<u32>) -> Result<()> {
-        let size = (self.width, self.mirror.len() as u32 / self.width);
+    /// What's on screen, the right way up. Nothing draws into that buffer until it's off screen.
+    fn on_screen(&mut self) -> Vec<u32> {
+        let (width, rows) = (self.size.0 as usize, self.size.1 as usize);
+        let surface = &mut self.buffers[self.front];
+        let stride = surface.stride;
+        let mut pixels: Vec<u32> = surface.pixels.words().chunks(stride).take(rows).flat_map(|row| &row[..width]).copied().collect();
+        if self.turned {
+            pixels.reverse();
+        }
+        pixels
+    }
+}
+
+/// The key layer's latest content, kept by the CPU when it draws the widgets: each buffer lists the
+/// regions it lacks, copied in before it goes on screen.
+struct Mirror {
+    pixels: Vec<u32>,
+    stale: [Vec<Rect>; 2],
+}
+
+impl Mirror {
+    fn new(pixels: Vec<u32>) -> Self {
+        Self { pixels, stale: [Vec::new(), Vec::new()] }
+    }
+
+    /// Replaces what's `at` on `keys` with `pixels`, as premultiplied ARGB.
+    fn write(&mut self, keys: &KeyLayer, at: Rect, mut pixels: Vec<u32>) -> Result<()> {
+        let size = keys.size;
         ensure!(Rect::of_size(size).contains(at) && pixels.len() as u64 == at.pixels(), "{} pixels at {at:?} don't fit the {size:?} key layer", pixels.len());
-        let region = if self.turned {
+        let region = if keys.turned {
             // A half turn puts the pixels in reverse, at the mirrored position.
             pixels.reverse();
             at.turned(size)
@@ -136,8 +160,8 @@ impl KeyLayer {
             at
         };
         for (row, pixels) in pixels.chunks_exact(region.w as usize).enumerate() {
-            let start = (region.y as usize + row) * self.width as usize + region.x as usize;
-            self.mirror[start..start + pixels.len()].copy_from_slice(pixels);
+            let start = (region.y as usize + row) * size.0 as usize + region.x as usize;
+            self.pixels[start..start + pixels.len()].copy_from_slice(pixels);
         }
         for stale in &mut self.stale {
             stale.push(region);
@@ -145,34 +169,18 @@ impl KeyLayer {
         Ok(())
     }
 
-    /// What's on screen, the right way up. Nothing draws into that buffer until it's off screen.
-    fn on_screen(&mut self) -> Vec<u32> {
-        let width = self.width as usize;
-        let surface = &mut self.buffers[self.front];
-        let stride = surface.stride;
-        let rows = self.mirror.len() / width;
-        let mut pixels: Vec<u32> = surface.pixels.words().chunks(stride).take(rows).flat_map(|row| &row[..width]).copied().collect();
-        if self.turned {
-            pixels.reverse();
-        }
-        pixels
-    }
-
-    /// Brings the back buffer up to date and returns its framebuffer, to be committed.
-    fn prepare_back(&mut self) -> framebuffer::Handle {
-        let back = 1 - self.front;
-        let regions = std::mem::take(&mut self.stale[back]);
-        let surface = &mut self.buffers[back];
+    /// Brings buffer `index` of a key layer `width` wide up to date.
+    fn fill(&mut self, width: u32, index: usize, surface: &mut Surface) {
+        let regions = std::mem::take(&mut self.stale[index]);
         let stride = surface.stride;
         let words = surface.pixels.words();
         for region in regions {
             for row in region.y as usize..(region.y + region.h) as usize {
                 let (x, w) = (region.x as usize, region.w as usize);
-                let from = row * self.width as usize + x;
-                words[row * stride + x..][..w].copy_from_slice(&self.mirror[from..from + w]);
+                let from = row * width as usize + x;
+                words[row * stride + x..][..w].copy_from_slice(&self.pixels[from..from + w]);
             }
         }
-        surface.fb
     }
 }
 
@@ -209,13 +217,13 @@ impl GpuWidgets {
 enum Widgets {
     Gpu(GpuWidgets),
     /// On the key layer, with the labels
-    Cpu(Flat),
+    Cpu { flat: Flat, mirror: Mirror },
 }
 
 /// Puts what's now in each of the key layer's `changed` parts on it.
-fn show_flat(keys: &mut KeyLayer, flat: &Flat, changed: impl IntoIterator<Item = Rect>) -> Result<()> {
+fn show_flat(mirror: &mut Mirror, keys: &KeyLayer, flat: &Flat, changed: impl IntoIterator<Item = Rect>) -> Result<()> {
     for part in changed {
-        keys.write(part, flat.blended(part))?;
+        mirror.write(keys, part, flat.blended(part))?;
     }
     Ok(())
 }
@@ -249,14 +257,16 @@ pub struct Compositor {
     applied_color: Option<Color>,
     scanout: Scanout,
     pictures: HashMap<u64, Picture>,
-    /// Framebuffers made for decoded pictures; shared buffers keep theirs for their whole life.
-    framebuffers: HashMap<u64, framebuffer::Handle>,
+    /// Framebuffers made for decoded pictures, kept per decoder buffer; shared buffers keep theirs for their whole life.
+    decoded: KeptFramebuffers<BufferHandle, FrameLayout, framebuffer::Handle>,
     outcomes: Vec<Outcome>,
     keys: KeyLayer,
     widgets: Widgets,
     label_layers: LabelLayers,
     doorbell: Arc<Doorbell>,
     rotation: PanelRotation,
+    /// From the display mode
+    vblank_every: Duration,
 }
 
 impl Compositor {
@@ -323,7 +333,7 @@ impl Compositor {
             }
             Err(e) => {
                 eprintln!("error: widgets are drawn by the CPU: {e:#}");
-                Widgets::Cpu(Flat::default())
+                Widgets::Cpu { flat: Flat::default(), mirror: Mirror::new(image) }
             }
         };
         card.set_crtc(crtc, Some(buffers[0].fb), (0, 0), &[connector.handle()], Some(mode))
@@ -333,9 +343,7 @@ impl Compositor {
             fb_id: property_handle(&card, label_plane, "FB_ID")?,
             buffers,
             front: 0,
-            mirror: image,
-            width: size.0,
-            stale: [Vec::new(), Vec::new()],
+            size,
             turned,
         };
         println!("Display: {}x{}@{} via CRTC {crtc:?}, backgrounds on plane {background:?}, key effects on plane {effects:?}", size.0, size.1, mode.vrefresh());
@@ -350,13 +358,14 @@ impl Compositor {
             applied_color: None,
             scanout: Scanout::BLANK,
             pictures: HashMap::new(),
-            framebuffers: HashMap::new(),
+            decoded: KeptFramebuffers::new(),
             outcomes: Vec::new(),
             keys,
             widgets,
             label_layers: LabelLayers::default(),
             doorbell: Arc::new(Doorbell::new()?),
             rotation,
+            vblank_every: vblank_every(mode.clock(), mode.hsync().2, mode.vsync().2).context("the display mode has no pixel clock")?,
         };
         // The buffers already show these labels; as layers, every redraw keeps them over the widgets.
         compositor.change_key_layer(starting_labels)?;
@@ -372,19 +381,19 @@ impl Compositor {
             return Ok(());
         }
         self.pictures.insert(token, picture);
-        self.apply(Event::Submitted(token), 0)
+        self.apply(Event::Submitted(token), None)
     }
 
     /// Hands over a key effect picture without waiting, as `submit` does a background's.
     pub fn submit_effect(&mut self, picture: Picture, token: u64) -> Result<()> {
         ensure!(matches!(picture, Picture::Shared(_)), "a key effect picture comes from a renderer");
         self.pictures.insert(token, picture);
-        self.apply(Event::EffectsSubmitted(token), 0)
+        self.apply(Event::EffectsSubmitted(token), None)
     }
 
     /// Takes the key effect layer off the screen until the next effect picture.
     pub fn effects_off(&mut self) -> Result<()> {
-        self.apply(Event::EffectsOff, 0)
+        self.apply(Event::EffectsOff, None)
     }
 
     /// Whether the video layer takes decoded pictures laid out like this one. Each layout gets one test
@@ -393,9 +402,12 @@ impl Compositor {
         if let Some(&known) = self.showable.get(&picture.layout) {
             return Ok(known);
         }
-        let fb = compressed_framebuffer(&self.card, picture)?;
+        let (handle, fb) = self.decoded_framebuffer(picture)?;
         let tested = self.card.atomic_commit(AtomicCommitFlags::TEST_ONLY, self.video_layer_request(fb, &picture.layout));
-        self.card.destroy_framebuffer(fb).context("freeing a test framebuffer")?;
+        if self.decoded.get(handle, picture.layout).is_none() {
+            self.card.destroy_framebuffer(fb).context("freeing a test framebuffer")?;
+            self.close_unless_kept(handle)?;
+        }
         match &tested {
             Ok(()) => println!("Video: the display shows {:?}", picture.layout),
             Err(e) => eprintln!("error: the display won't show {:?}, so its pictures are dropped: {e}", picture.layout),
@@ -407,7 +419,7 @@ impl Compositor {
     /// Puts changes on the key layer at the next commit.
     pub fn show_changes(&mut self, changes: Vec<Change>) -> Result<()> {
         self.change_key_layer(changes)?;
-        self.apply(Event::KeysChanged, 0)
+        self.apply(Event::KeysChanged, None)
     }
 
     /// Widgets and labels are layers alike, labels on top, so a widget under a key never covers its label.
@@ -422,14 +434,14 @@ impl Compositor {
                     }
                 }
                 (Widgets::Gpu(widgets), LayerChange::Remove { layer }) => widgets.painter.remove(layer),
-                (Widgets::Cpu(flat), LayerChange::Put { layer, at, look }) => {
+                (Widgets::Cpu { flat, mirror }, LayerChange::Put { layer, at, look }) => {
                     let Drawn::Pixels(pixels) = look else { bail!("a scene can't go on the key layer, only pixels") };
                     let before = flat.put(layer, at, pixels)?;
-                    show_flat(&mut self.keys, flat, before.into_iter().chain([at]))?;
+                    show_flat(mirror, &self.keys, flat, before.into_iter().chain([at]))?;
                 }
-                (Widgets::Cpu(flat), LayerChange::Remove { layer }) => {
+                (Widgets::Cpu { flat, mirror }, LayerChange::Remove { layer }) => {
                     let before = flat.remove(layer);
-                    show_flat(&mut self.keys, flat, before)?;
+                    show_flat(mirror, &self.keys, flat, before)?;
                 }
             }
         }
@@ -455,25 +467,36 @@ impl Compositor {
                     if let Widgets::Gpu(widgets) = &mut self.widgets {
                         widgets.painter.check()?;
                     }
-                    self.apply(Event::FlipDone, flip_wall_time_us(flip.duration))?;
+                    self.apply(Event::FlipDone, Some(flip.duration))?;
                 }
             }
         }
         Ok(())
     }
 
-    fn apply(&mut self, event: Event, flipped_at_us: u64) -> Result<()> {
+    /// `flipped`: when the flip that `event` reports happened, on CLOCK_MONOTONIC.
+    fn apply(&mut self, event: Event, flipped: Option<Duration>) -> Result<()> {
         let (next, effects) = step(self.scanout, event)?;
         self.scanout = next;
         for effect in effects {
             match effect {
                 Effect::Commit(update) => self.commit(update)?,
-                Effect::Presented(token) => self.outcomes.push(Outcome::Presented { token, at_us: flipped_at_us }),
+                Effect::Presented(token) => {
+                    let flipped = flipped.context("a picture reached the screen without a flip")?;
+                    if let Some(Picture::Shared(picture)) = self.pictures.get(&token) {
+                        picture.shown(flipped, self.vblank_every);
+                    }
+                    self.outcomes.push(Outcome::Presented { token, at_us: flip_wall_time_us(flipped) });
+                }
                 Effect::Release(token) => {
                     let picture = self.pictures.remove(&token).context("released a picture that was never submitted")?;
                     if let Picture::Decoded(_) = picture {
-                        let fb = self.framebuffers.remove(&token).context("released a picture with no framebuffer")?;
-                        self.card.destroy_framebuffer(fb)?;
+                        for Freed { fb, handle } in self.decoded.released(token)? {
+                            self.card.destroy_framebuffer(fb).context("freeing a decoded picture's framebuffer")?;
+                            if let Some(handle) = handle {
+                                self.card.close_buffer(handle).context("closing a decoded picture's buffer")?;
+                            }
+                        }
                     }
                 }
                 Effect::Drop(token) => {
@@ -518,14 +541,17 @@ impl Compositor {
         }
         if update.keys {
             let back = 1 - self.keys.front;
-            let fb = self.keys.prepare_back();
-            if let Widgets::Gpu(widgets) = &mut self.widgets {
-                let done = widgets.painter.draw(back, widgets.in_fence.is_ok())?;
-                if let (Done::After(fence), Ok(in_fence)) = (done, &widgets.in_fence) {
-                    request.add_property(self.keys.plane, *in_fence, Value::SignedRange(fence.as_raw_fd() as i64));
-                    waiting_on = Some(fence);
+            match &mut self.widgets {
+                Widgets::Gpu(widgets) => {
+                    let done = widgets.painter.draw(back, widgets.in_fence.is_ok())?;
+                    if let (Done::After(fence), Ok(in_fence)) = (done, &widgets.in_fence) {
+                        request.add_property(self.keys.plane, *in_fence, Value::SignedRange(fence.as_raw_fd() as i64));
+                        waiting_on = Some(fence);
+                    }
                 }
+                Widgets::Cpu { mirror, .. } => mirror.fill(self.keys.size.0, back, &mut self.keys.buffers[back]),
             }
+            let fb = self.keys.buffers[back].fb;
             request.add_property(self.keys.plane, self.keys.fb_id, Value::Framebuffer(Some(fb)));
             let mut part = AtomicModeReq::new();
             part.add_property(self.keys.plane, self.keys.fb_id, Value::Framebuffer(Some(fb)));
@@ -537,11 +563,34 @@ impl Compositor {
         committed.with_context(|| format!("committing to the display, which then says: {}", self.test_each(&parts, whole_request)))
     }
 
+    /// The framebuffer for `picture`'s decoder buffer, kept or new, and the handle the buffer was imported
+    /// as. Importing a buffer already imported gives its open handle again.
+    fn decoded_framebuffer(&self, picture: &super::mpp::Picture) -> Result<(BufferHandle, framebuffer::Handle)> {
+        let handle = self.card.prime_fd_to_buffer(picture.dma_buf()).context("importing the decoded picture")?;
+        if let Some(fb) = self.decoded.get(handle, picture.layout) {
+            return Ok((handle, fb));
+        }
+        match self.card.add_planar_framebuffer(&Afbc { layout: picture.layout, handle }, FbCmd2Flags::MODIFIERS) {
+            Ok(fb) => Ok((handle, fb)),
+            Err(e) => {
+                self.close_unless_kept(handle)?;
+                Err(e).context("wrapping the decoded picture in a framebuffer")
+            }
+        }
+    }
+
+    fn close_unless_kept(&self, handle: BufferHandle) -> Result<()> {
+        if self.decoded.holds(handle) {
+            return Ok(());
+        }
+        self.card.close_buffer(handle).context("closing an imported picture")
+    }
+
     /// Which framebuffer the picture `token` is in, for messages.
     fn framebuffer_of(&self, token: u64) -> String {
         let fb = match self.pictures.get(&token) {
             Some(Picture::Shared(shared)) => Some(shared.buffer.fb),
-            Some(Picture::Decoded(_)) => self.framebuffers.get(&token).copied(),
+            Some(Picture::Decoded(_)) => self.decoded.framebuffer_of(token),
             None => None,
         };
         fb.map_or_else(|| format!("picture {token}, with no framebuffer"), |fb| format!("picture {token}, framebuffer {}", u32::from(fb)))
@@ -564,10 +613,10 @@ impl Compositor {
         let picture = self.pictures.get(&token).context("committing a picture that was never submitted")?;
         match picture {
             Picture::Decoded(decoded) => {
-                let fb = compressed_framebuffer(&self.card, decoded)?;
-                self.framebuffers.insert(token, fb);
-                let mut request = self.video_layer_request(fb, &decoded.layout);
-                let color = decoded.color();
+                let (handle, fb) = self.decoded_framebuffer(decoded)?;
+                let (layout, color) = (decoded.layout, decoded.color());
+                self.decoded.committed(token, handle, layout, fb);
+                let mut request = self.video_layer_request(fb, &layout);
                 if self.applied_color != Some(color) {
                     let (encoding, range) = color_names(color);
                     let encoding = enum_value(&self.card, self.background.color_encoding, encoding)?;
@@ -656,7 +705,7 @@ impl Compositor {
     pub fn widget_drawing(&self) -> Drawing {
         match self.widgets {
             Widgets::Gpu(_) => Drawing::Gpu,
-            Widgets::Cpu(_) => Drawing::Cpu,
+            Widgets::Cpu { .. } => Drawing::Cpu,
         }
     }
 
@@ -667,17 +716,6 @@ impl Compositor {
     pub fn set_status(&mut self, _status: &str) {}
 }
 
-fn compressed_framebuffer(card: &Card, picture: &super::mpp::Picture) -> Result<framebuffer::Handle> {
-    let handle = card.prime_fd_to_buffer(picture.dma_buf()).context("importing the decoded picture")?;
-    let fb = card.add_planar_framebuffer(&Afbc { layout: picture.layout, handle }, FbCmd2Flags::MODIFIERS);
-    let closed = card.close_buffer(handle);
-    let fb = fb.context("wrapping the decoded picture in a framebuffer")?;
-    if let Err(e) = closed {
-        card.destroy_framebuffer(fb).context("freeing a framebuffer")?;
-        return Err(e).context("closing the imported picture");
-    }
-    Ok(fb)
-}
 
 /// A renderer's buffer, wrapped in a framebuffer once and shown as often as it is presented.
 pub struct SharedBuffer {

@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use fontdue::Font;
 use glassdeck_draw::Clock;
 use glassdeck_package::{Board, EffectArea, EffectProgram, EffectShaderFiles};
 use glassdeck_proto::compositor::BufferLayout;
@@ -29,13 +30,14 @@ pub enum LayerEffect {
 }
 
 impl LayerEffect {
-    pub fn open(board: &Path, layout: glassdeck_layout::Variant, scale: f32) -> Result<Self> {
+    /// `font`: what a script effect draws text with, read only for one.
+    pub fn open(board: &Path, layout: glassdeck_layout::Variant, scale: f32, font: impl FnOnce() -> Result<&'static Font>) -> Result<Self> {
         let package = Board::open(board)?;
         if package.manifest().effect().map(|details| details.program) == Some(EffectProgram::Shader) {
             return Ok(Self::Shader { files: EffectShaderFiles::read(&package)?, scale, layout });
         }
         drop(package);
-        Ok(Self::Shapes { effect: KeyEffect::scripted(board, layout, None)?, scale })
+        Ok(Self::Shapes { effect: KeyEffect::scripted(board, layout, None, font()?)?, scale })
     }
 
     /// The ring, drawn when the theme has no key effect.

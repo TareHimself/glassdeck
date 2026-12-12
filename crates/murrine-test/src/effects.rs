@@ -14,6 +14,7 @@ use glassdeck_gpu::gpu::{BufferFormat, DisplayBuffer, Gpu};
 use glassdeck_gpu::key_effects::Presses;
 use glassdeck_gpu::widgets::screen::Screen;
 use glassdeck_layout::{Layout, Variant};
+use glassdeck_widget::built_in_font;
 use glassdeck_package::{EffectArea, PANEL};
 use glassdeck_platform::{LocalMachine, Machine};
 use glassdeck_proto::compositor::PanelRect;
@@ -81,7 +82,7 @@ pub fn run(folder: &Path) -> Result<()> {
     for board in boards(folder)? {
         let name = board.file_stem().context("an effect has no name")?.to_string_lossy().into_owned();
         bench(&gpu, &mut watch, &board, &name, None).with_context(|| format!("timing {name}"))?;
-        if matches!(LayerEffect::open(&board, Variant::Ansi, 0.5)?, LayerEffect::Shader { .. }) {
+        if matches!(LayerEffect::open(&board, Variant::Ansi, 0.5, || Ok(built_in_font()))?, LayerEffect::Shader { .. }) {
             bench(&gpu, &mut watch, &board, &format!("{name} on the whole board"), Some(EffectArea::Board)).with_context(|| format!("timing {name} on the whole board"))?;
         }
     }
@@ -93,7 +94,7 @@ fn bench(gpu: &Gpu, watch: &mut Watch, board: &Path, name: &str, area: Option<Ef
     for scenario in scenarios(keys.len()) {
         for scale in SCALES {
             let size = ((f32::from(PANEL.0) * scale).round() as u32, (f32::from(PANEL.1) * scale).round() as u32);
-            let mut effect = LayerEffect::open(board, Variant::Ansi, scale)?;
+            let mut effect = LayerEffect::open(board, Variant::Ansi, scale, || Ok(built_in_font()))?;
             if let (Some(area), LayerEffect::Shader { files, .. }) = (area, &mut effect) {
                 files.details.area = area;
             }
