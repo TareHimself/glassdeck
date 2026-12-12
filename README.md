@@ -58,7 +58,18 @@ The [docs site](https://tarehimself.github.io/glassdeck/) shows how to write you
 
 ## Installation
 
-There's no release yet, so build Glassdeck from source as [Development](#development) describes. You need a Windows PC and a Flux keyboard. Glassdeck is pre-release, so build the app, glassdeckd and the keyboard's programs from the same commit.
+There's no release yet. Every push to this repo builds Glassdeck, and each run of the [builds workflow](https://github.com/TareHimself/glassdeck/actions/workflows/builds.yml) keeps its downloads for 7 days. You need a Windows PC, a Flux keyboard and a GitHub account.
+
+1. Open the newest run on `main` and download `glassdeck-desktop`. It has the app, glassdeckd and the `glassdeck` CLI, and in `packages` the keyboard build from the same commit.
+2. Unzip it and start `glassdeck-desktop.exe`. The app starts glassdeckd for you.
+3. Before you change anything, back up the keyboard from the app's Keyboard page. The page takes you through installing the driver the key scanner needs.
+4. The app's Install Glassdeck button doesn't work yet, so install from a terminal in the unzipped folder, then restart the keyboard.
+
+   ```powershell
+   .\glassdeck.exe keyboard install packages\glassdeck-bootstrap.ipk
+   ```
+
+To build Glassdeck yourself, see [Development](#development).
 
 ## Feedback
 
@@ -140,6 +151,7 @@ Tests that need a GPU or `ffmpeg` on `PATH` are ignored by default. Add `-- --ig
 | `device/` | Keyboard build scripts and `.ipk` packaging |
 | `firmware/` | The key scanner's firmware, its own Cargo workspace |
 | `notices/` | Each build's third-party notices, and the check that keeps their licences to an accepted list |
+| `builds/` | Puts each CI build's files together for download |
 | `content/` | Sample widgets, canvases and key effects, and a theme that uses them |
 
 ## License
