@@ -1,7 +1,1 @@
-# silo refuses recipes with Windows line endings
-*.py text eol=lf
-# The built-in gradient is compared byte for byte with what its board was made from
-content/canvases/gradient/** text eol=lf
-# Compared byte for byte with what the app generates, and with the shader the built-in gradient packs
-apps/desktop/src/bindings.ts text eol=lf
-apps/desktop/e2e/fixtures/gradient.essl text eol=lf
+* text=auto eol=lf
