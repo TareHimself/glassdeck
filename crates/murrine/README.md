@@ -51,7 +51,7 @@ sh device/build-packages.sh
 cargo run -p glassdeck -- keyboard murrine-test
 ```
 
-`keyboard-build.sh` needs Rockchip MPP fetched once with `--fetch-mpp`, as for the receiver. The `canvases.sh` step is optional and Windows only. It adds the canvases and the PC's pictures of them, and needs the Docker image that `run.sh` builds. The last step installs the package, waits for the report, and saves it to `murrine-test.txt`, which must not exist yet.
+The `canvases.sh` step is optional and Windows only. It adds the canvases and the PC's pictures of them, and needs the Docker image that `run.sh` builds. The last step installs the package, waits for the report, and saves it to `murrine-test.txt`, which must not exist yet.
 
 ## Licences
 
