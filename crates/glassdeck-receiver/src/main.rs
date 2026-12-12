@@ -6,6 +6,9 @@ mod indicator;
 mod key_effect;
 mod kept_locale;
 mod key_presses;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod kept_framebuffers;
 mod local;
 mod mailbox;
 mod mp4;

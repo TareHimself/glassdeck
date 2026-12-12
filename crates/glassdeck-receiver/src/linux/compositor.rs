@@ -36,6 +36,7 @@ use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
 use crate::scanout::{Effect, EffectsChange, Event, Scanout, Update, step};
 use crate::compressed::{AFBC_16X16_SPARSE, FrameLayout, rotation};
+use crate::kept_framebuffers::{Freed, KeptFramebuffers};
 use crate::{request, screenshot};
 use crate::widgets::flat::Flat;
 use crate::widgets::{Change, LabelLayers, LayerChange};
@@ -256,8 +257,8 @@ pub struct Compositor {
     applied_color: Option<Color>,
     scanout: Scanout,
     pictures: HashMap<u64, Picture>,
-    /// Framebuffers made for decoded pictures; shared buffers keep theirs for their whole life.
-    framebuffers: HashMap<u64, framebuffer::Handle>,
+    /// Framebuffers made for decoded pictures, kept per decoder buffer; shared buffers keep theirs for their whole life.
+    decoded: KeptFramebuffers<BufferHandle, FrameLayout, framebuffer::Handle>,
     outcomes: Vec<Outcome>,
     keys: KeyLayer,
     widgets: Widgets,
@@ -355,7 +356,7 @@ impl Compositor {
             applied_color: None,
             scanout: Scanout::BLANK,
             pictures: HashMap::new(),
-            framebuffers: HashMap::new(),
+            decoded: KeptFramebuffers::new(),
             outcomes: Vec::new(),
             keys,
             widgets,
@@ -398,9 +399,12 @@ impl Compositor {
         if let Some(&known) = self.showable.get(&picture.layout) {
             return Ok(known);
         }
-        let fb = compressed_framebuffer(&self.card, picture)?;
+        let (handle, fb) = self.decoded_framebuffer(picture)?;
         let tested = self.card.atomic_commit(AtomicCommitFlags::TEST_ONLY, self.video_layer_request(fb, &picture.layout));
-        self.card.destroy_framebuffer(fb).context("freeing a test framebuffer")?;
+        if self.decoded.get(handle, picture.layout).is_none() {
+            self.card.destroy_framebuffer(fb).context("freeing a test framebuffer")?;
+            self.close_unless_kept(handle)?;
+        }
         match &tested {
             Ok(()) => println!("Video: the display shows {:?}", picture.layout),
             Err(e) => eprintln!("error: the display won't show {:?}, so its pictures are dropped: {e}", picture.layout),
@@ -477,8 +481,12 @@ impl Compositor {
                 Effect::Release(token) => {
                     let picture = self.pictures.remove(&token).context("released a picture that was never submitted")?;
                     if let Picture::Decoded(_) = picture {
-                        let fb = self.framebuffers.remove(&token).context("released a picture with no framebuffer")?;
-                        self.card.destroy_framebuffer(fb)?;
+                        for Freed { fb, handle } in self.decoded.released(token)? {
+                            self.card.destroy_framebuffer(fb).context("freeing a decoded picture's framebuffer")?;
+                            if let Some(handle) = handle {
+                                self.card.close_buffer(handle).context("closing a decoded picture's buffer")?;
+                            }
+                        }
                     }
                 }
                 Effect::Drop(token) => {
@@ -545,11 +553,34 @@ impl Compositor {
         committed.with_context(|| format!("committing to the display, which then says: {}", self.test_each(&parts, whole_request)))
     }
 
+    /// The framebuffer for `picture`'s decoder buffer, kept or new, and the handle the buffer was imported
+    /// as. Importing a buffer already imported gives its open handle again.
+    fn decoded_framebuffer(&self, picture: &super::mpp::Picture) -> Result<(BufferHandle, framebuffer::Handle)> {
+        let handle = self.card.prime_fd_to_buffer(picture.dma_buf()).context("importing the decoded picture")?;
+        if let Some(fb) = self.decoded.get(handle, picture.layout) {
+            return Ok((handle, fb));
+        }
+        match self.card.add_planar_framebuffer(&Afbc { layout: picture.layout, handle }, FbCmd2Flags::MODIFIERS) {
+            Ok(fb) => Ok((handle, fb)),
+            Err(e) => {
+                self.close_unless_kept(handle)?;
+                Err(e).context("wrapping the decoded picture in a framebuffer")
+            }
+        }
+    }
+
+    fn close_unless_kept(&self, handle: BufferHandle) -> Result<()> {
+        if self.decoded.holds(handle) {
+            return Ok(());
+        }
+        self.card.close_buffer(handle).context("closing an imported picture")
+    }
+
     /// Which framebuffer the picture `token` is in, for messages.
     fn framebuffer_of(&self, token: u64) -> String {
         let fb = match self.pictures.get(&token) {
             Some(Picture::Shared(shared)) => Some(shared.buffer.fb),
-            Some(Picture::Decoded(_)) => self.framebuffers.get(&token).copied(),
+            Some(Picture::Decoded(_)) => self.decoded.framebuffer_of(token),
             None => None,
         };
         fb.map_or_else(|| format!("picture {token}, with no framebuffer"), |fb| format!("picture {token}, framebuffer {}", u32::from(fb)))
@@ -572,10 +603,10 @@ impl Compositor {
         let picture = self.pictures.get(&token).context("committing a picture that was never submitted")?;
         match picture {
             Picture::Decoded(decoded) => {
-                let fb = compressed_framebuffer(&self.card, decoded)?;
-                self.framebuffers.insert(token, fb);
-                let mut request = self.video_layer_request(fb, &decoded.layout);
-                let color = decoded.color();
+                let (handle, fb) = self.decoded_framebuffer(decoded)?;
+                let (layout, color) = (decoded.layout, decoded.color());
+                self.decoded.committed(token, handle, layout, fb);
+                let mut request = self.video_layer_request(fb, &layout);
                 if self.applied_color != Some(color) {
                     let (encoding, range) = color_names(color);
                     let encoding = enum_value(&self.card, self.background.color_encoding, encoding)?;
@@ -675,17 +706,6 @@ impl Compositor {
     pub fn set_status(&mut self, _status: &str) {}
 }
 
-fn compressed_framebuffer(card: &Card, picture: &super::mpp::Picture) -> Result<framebuffer::Handle> {
-    let handle = card.prime_fd_to_buffer(picture.dma_buf()).context("importing the decoded picture")?;
-    let fb = card.add_planar_framebuffer(&Afbc { layout: picture.layout, handle }, FbCmd2Flags::MODIFIERS);
-    let closed = card.close_buffer(handle);
-    let fb = fb.context("wrapping the decoded picture in a framebuffer")?;
-    if let Err(e) = closed {
-        card.destroy_framebuffer(fb).context("freeing a framebuffer")?;
-        return Err(e).context("closing the imported picture");
-    }
-    Ok(fb)
-}
 
 /// A renderer's buffer, wrapped in a framebuffer once and shown as often as it is presented.
 pub struct SharedBuffer {
