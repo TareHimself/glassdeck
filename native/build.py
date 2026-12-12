@@ -23,8 +23,10 @@ def modules() -> list[Path]:
 def build(module: Path) -> dict:
     report_dir = NATIVE_DIR / "build-report" / module.name
     result = subprocess.run(["silo", "build", str(module), "--report", str(report_dir)], cwd=NATIVE_DIR, check=False)
+    if result.returncode != 0:
+        sys.exit(f"{module.name} failed to build: silo exited with {result.returncode}. See its output above, and {report_dir}")
     report = json.loads((report_dir / "report.json").read_text())
-    if result.returncode != 0 or not report["ok"]:
+    if not report["ok"]:
         sys.exit(f"{module.name} failed to build; see {report_dir}")
     return report
 

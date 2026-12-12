@@ -1,0 +1,156 @@
+name: builds
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: builds-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_VERSION: 1.100.0
+
+jobs:
+  label:
+    # Pull requests from this repo already built on push.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    outputs:
+      label: ${{ steps.label.outputs.label }}
+    steps:
+      - id: label
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -n "$PR" ]; then from="pr$PR"; else from=$(printf %s "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9-' '-'); fi
+          echo "label=$from.$(printf %s "$SHA" | cut -c1-7)" >> "$GITHUB_OUTPUT"
+
+  desktop:
+    # The app backs up and updates the keyboard with the keyboard build it carries.
+    needs: [label, keyboard]
+    runs-on: windows-2025
+    # The first natives build compiles Mesa; later runs restore it from the cache.
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal --no-self-update
+          rustup default $env:RUST_VERSION
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: natives
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/native
+          key: natives-windows-2025-${{ hashFiles('native/**') }}
+      - if: steps.natives.outputs.cache-hit != 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Natives
+        if: steps.natives.outputs.cache-hit != 'true'
+        working-directory: native
+        run: |
+          uv run silo profile detect --compiler msvc
+          uv run python build.py
+      # Saved straight away, so a later failure doesn't throw away a Mesa build.
+      - if: steps.natives.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/native
+          key: ${{ steps.natives.outputs.cache-primary-key }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: apps/desktop/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - name: The app
+        working-directory: apps/desktop
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm tauri build --no-bundle
+      - name: glassdeckd and the CLI
+        run: cargo build --release -p glassdeckd -p glassdeck
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-about@0.9.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.keyboard.outputs.name }}
+          path: target/builds/${{ needs.keyboard.outputs.name }}
+      - id: gather
+        env:
+          LABEL: ${{ needs.label.outputs.label }}
+          KEYBOARD: target/builds/${{ needs.keyboard.outputs.name }}
+        run: |
+          $name = python builds/gather.py desktop --label $env:LABEL --packages $env:KEYBOARD
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "name=$name" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.gather.outputs.name }}
+          path: target/builds/${{ steps.gather.outputs.name }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  keyboard:
+    needs: label
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      name: ${{ steps.gather.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The receiver and glassdeck-gpu, in the keyboard's build image
+        run: sh device/keyboard-build.sh glassdeck-receiver glassdeck-gpu
+      - name: Packages
+        run: sh device/build-packages.sh
+      - name: Rust, for the notices
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-about@0.9.3
+      - id: gather
+        run: echo "name=$(python3 builds/gather.py keyboard)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.gather.outputs.name }}
+          path: target/builds/${{ steps.gather.outputs.name }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  scanner:
+    needs: label
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The firmware, in its build image
+        run: sh firmware/build.sh
+      - name: Rust, for the notices
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-about@0.9.3
+      - id: gather
+        env:
+          LABEL: ${{ needs.label.outputs.label }}
+        run: echo "name=$(python3 builds/gather.py scanner --label "$LABEL")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.gather.outputs.name }}
+          path: target/builds/${{ steps.gather.outputs.name }}/
+          if-no-files-found: error
+          retention-days: 7
