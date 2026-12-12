@@ -77,9 +77,11 @@ This puts the backup's firmware back. It checks that the keyboard's calibration 
 
 ### Crash drill
 
-The firmware counts crashes in a watchdog register. After three in a row it reboots into the boot ROM by itself, so a broken build can be replaced without opening the keyboard. Ten seconds of normal running clears the count.
+The firmware counts crashes in a watchdog register. After three in a row it reboots into the boot ROM by itself, so a broken build can be replaced without opening the keyboard. `flash` and `restore` both work from there. Ten seconds of normal running clears the count.
 
-`sh firmware/build.sh --features crash-drill` builds an image that crashes at every start. Once flashed, it should end up in the boot ROM (the RPI-RP2 drive) by its third start, with no button pressed. Then run `restore`. The drill build overwrites `glassdeck-scanner.uf2`, so build again without the feature before you flash the real firmware.
+What crashed last stays in flash. `glassdeck scanner version` prints it, and the app's Keyboard page shows it, with a Restart key scanner button while the scanner waits in its boot ROM. Putting stock back with `restore` clears it.
+
+`sh firmware/build.sh --features crash-drill` builds an image that crashes at every start. Once flashed, it should end up in the boot ROM (the RPI-RP2 drive) by its third start, with no button pressed. Then flash the real firmware. The drill build overwrites `glassdeck-scanner.uf2`, so build again without the feature first.
 
 ### If the calibration is lost
 

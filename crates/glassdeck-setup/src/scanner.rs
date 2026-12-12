@@ -745,10 +745,10 @@ pub fn leave_boot_rom() -> Result<()> {
     Ok(())
 }
 
-/// Gets the keyboard into its boot ROM. With `allow_boot_rom`, a lone RP2040 already in its
-/// boot ROM (as after three crashes in a row) is taken to be this keyboard; the calibration
-/// check that follows proves it or stops.
-fn into_boot_rom(backup: &Backup, allow_boot_rom: bool, notes: Notes) -> Result<BootRom> {
+/// Gets the keyboard into its boot ROM. A lone RP2040 already in its boot ROM (as after three
+/// crashes in a row) is taken to be this keyboard; the calibration check that follows proves it
+/// or stops.
+fn into_boot_rom(backup: &Backup, notes: Notes) -> Result<BootRom> {
     match (key_scanners()?, picoboot::ports()?.as_slice()) {
         (1, []) => {
             let pipe = UsbPipe::open()?;
@@ -761,7 +761,7 @@ fn into_boot_rom(backup: &Backup, allow_boot_rom: bool, notes: Notes) -> Result<
             }
             reboot_to_boot_rom(pipe, notes)
         }
-        (0, [port]) if allow_boot_rom => {
+        (0, [port]) => {
             said(notes, "the key scanner is already in its boot ROM");
             open_boot_rom(port)
         }
@@ -874,7 +874,7 @@ pub fn flash(uf2: &Path, backup: &Backup, notes: Notes) -> Result<()> {
     let image = fs::read(uf2).with_context(|| format!("reading {}", uf2.display()))?;
     let image = FirmwareImage::parse(image)
         .with_context(|| format!("{} can't be flashed; nothing was written", uf2.display()))?;
-    let rom = into_boot_rom(backup, false, notes)?;
+    let rom = into_boot_rom(backup, notes)?;
     let (mut rom, _) = check_same_keyboard(rom, backup, notes)?;
     write_sectors(&mut rom, image.sectors(), notes).context(
         "the firmware is only partly written. Put the backup's back with `glassdeck scanner restore`. If it \
@@ -928,7 +928,7 @@ fn rewrite(rom: &mut BootRom, backup: &Backup, sectors: &[usize], notes: Notes) 
 /// Puts the backup's firmware (and with `settings`, its settings partition) back, rewriting
 /// only the sectors that differ.
 pub fn restore(backup: &Backup, settings: bool, notes: Notes) -> Result<()> {
-    let rom = into_boot_rom(backup, true, notes)?;
+    let rom = into_boot_rom(backup, notes)?;
     let (rom, live_partition) = check_same_keyboard(rom, backup, notes)?;
     let refusal = if settings {
         None
