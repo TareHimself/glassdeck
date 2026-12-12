@@ -18,6 +18,8 @@ use glassdeck_proto::Message;
 use glassdeck_stream::{Codec, Control, Frame, Mode, Sender, StreamFormat, ToHost};
 use glassdeck_wallpaper_engine::engine::{self, Install};
 use glassdeck_wallpaper_engine::Item;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT};
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 
 use scene::SceneSource;
 
@@ -34,9 +36,16 @@ fn main() {
     if let Err(e) = stopping::listen() {
         eprintln!("error: {e:#}. Stop it with stream:none first, or Wallpaper Engine may be left muted");
     }
+    let mut engine = match EngineProcess::new() {
+        Ok(engine) => engine,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            return;
+        }
+    };
     let mut said = String::new();
     loop {
-        let now = match attend() {
+        let now = match attend(&mut engine) {
             Ok(why) => why,
             Err(e) => format!("error: {e:#}"),
         };
@@ -54,16 +63,16 @@ fn main() {
 }
 
 /// One attachment, from waiting for Wallpaper Engine to the stream detaching. Returns why it ended.
-fn attend() -> Result<String> {
+fn attend(engine: &mut EngineProcess) -> Result<String> {
     let install = engine::install()?.context("Wallpaper Engine isn't installed in any Steam library")?;
-    if !engine_running()? {
+    if !engine.running() {
         return Ok("Waiting for Wallpaper Engine to start".to_owned());
     }
     let (controls, sender) = glassdeck_stream::attach_local(NAME, Mode::Live, CODEC)?;
     println!("Attached {NAME}");
     let events = follow(controls)?;
     let mut session = Session { install, sender, active: false, shown: None, encoding: None };
-    let ended = session.run(&events);
+    let ended = session.run(&events, engine);
     let stopped = session.stop_encoding();
     stopping::session_ended();
     stopped?;
@@ -111,7 +120,7 @@ struct Session {
 }
 
 impl Session {
-    fn run(&mut self, events: &mpsc::Receiver<Event>) -> Result<String> {
+    fn run(&mut self, events: &mpsc::Receiver<Event>, engine: &mut EngineProcess) -> Result<String> {
         loop {
             let event = match events.recv_timeout(LOOK_EVERY) {
                 Ok(event) => event,
@@ -125,7 +134,7 @@ impl Session {
                 Event::Closed(why) => return Ok(why),
                 Event::Stop => return Ok("Stopped".to_owned()),
                 Event::Look => {
-                    if !engine_running()? {
+                    if !engine.running() {
                         return Ok("Wallpaper Engine stopped; detached".to_owned());
                     }
                 }
@@ -222,10 +231,55 @@ fn settings() -> EncoderSettings {
     }
 }
 
-fn engine_running() -> Result<bool> {
-    let mut system = sysinfo::System::new().context("listing processes")?;
-    system.refresh_processes(sysinfo::ProcessesToUpdate::All, false);
-    Ok(system.processes_by_exact_name(OsStr::new(engine::EXE)).next().is_some())
+/// Wallpaper Engine's process: found by name among every process (about 6 ms), then held, so asking
+/// whether it has exited takes microseconds.
+struct EngineProcess {
+    system: sysinfo::System,
+    found: Option<HeldProcess>,
+}
+
+impl EngineProcess {
+    fn new() -> Result<Self> {
+        Ok(Self { system: sysinfo::System::new().context("listing processes")?, found: None })
+    }
+
+    fn running(&mut self) -> bool {
+        if self.found.as_ref().is_some_and(HeldProcess::running) {
+            return true;
+        }
+        self.system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing());
+        let Some(pid) = self.system.processes_by_exact_name(OsStr::new(engine::EXE)).next().map(sysinfo::Process::pid) else {
+            self.found = None;
+            return false;
+        };
+        // Unheld, the next look finds it by name again.
+        self.found = HeldProcess::open(pid.as_u32());
+        true
+    }
+}
+
+struct HeldProcess(HANDLE);
+
+impl HeldProcess {
+    fn open(pid: u32) -> Option<Self> {
+        // SAFETY: asks only to wait on the process; the handle is closed on drop.
+        unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }.ok().map(Self)
+    }
+
+    fn running(&self) -> bool {
+        // SAFETY: the handle is open until drop.
+        let waited = unsafe { WaitForSingleObject(self.0, 0) };
+        waited == WAIT_TIMEOUT
+    }
+}
+
+impl Drop for HeldProcess {
+    fn drop(&mut self) {
+        // SAFETY: opened by `open` and closed only here.
+        if let Err(e) = unsafe { CloseHandle(self.0) } {
+            eprintln!("error: letting go of Wallpaper Engine's process: {e}");
+        }
+    }
 }
 
 /// The encoder's stream, as stream protocol v1.
