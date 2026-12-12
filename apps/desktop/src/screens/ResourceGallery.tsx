@@ -3,6 +3,7 @@ import { commands, type Half, type ResourceFile, type ResourceList } from "../bi
 import { usePathDrop } from "../fileDrop";
 import { BROWSING, nextMode, type GalleryMode, type Target } from "../galleryMode";
 import { describeLibraryError, type Answer } from "../library";
+import { fileSrc } from "../previews";
 import { changedLine, movesFor, rewrite, usageLine, usages, type ResourceMove } from "../resourceRefs";
 import styles from "./ResourceGallery.module.css";
 import { AddGifDialog, SHEET_SUFFIX, SpritePlayer, TimingDialog, UseAsSpriteDialog, sizeText, spriteFacts } from "./Sprites";
@@ -78,16 +79,23 @@ function useThumbs(id: string, files: ResourceFile[]) {
       const at = `${file.half}:${file.path}:${file.bytes}`;
       if (kindOf(file.path) !== "image" || asked.current.has(at)) continue;
       asked.current.add(at);
-      void commands.readResource(id, file.half, file.path).then((result) => {
-        if (result.status === "error") return;
-        const type = file.path.toLowerCase().endsWith(".svg") ? "image/svg+xml" : "";
-        const url = URL.createObjectURL(new Blob([new Uint8Array(result.data)], { type }));
-        urls.current.push(url);
-        const declared = type ? svgSize(new TextDecoder().decode(new Uint8Array(result.data))) : null;
+      const show = (url: string, declared: { w: number; h: number } | null) => {
         const img = new Image();
         img.onload = () => setThumbs((t) => new Map(t).set(`${file.half}:${file.path}`, { url, ...(declared ?? { w: img.naturalWidth, h: img.naturalHeight }) }));
         img.onerror = () => setThumbs((t) => new Map(t).set(`${file.half}:${file.path}`, { url, w: 0, h: 0 }));
         img.src = url;
+      };
+      if (!file.path.toLowerCase().endsWith(".svg")) {
+        void commands.resourceFile(id, file.half, file.path).then((result) => {
+          if (result.status === "ok") show(fileSrc(result.data, file.bytes), null);
+        });
+        continue;
+      }
+      void commands.readResource(id, file.half, file.path).then((result) => {
+        if (result.status === "error") return;
+        const url = URL.createObjectURL(new Blob([result.data], { type: "image/svg+xml" }));
+        urls.current.push(url);
+        show(url, svgSize(result.data));
       });
     }
   }, [id, files]);

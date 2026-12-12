@@ -4,6 +4,7 @@ import { Button } from "../components/Button";
 import { Dialog } from "../components/Dialog";
 import { Problem } from "../components/Problem";
 import { describeLibraryError } from "../library";
+import { fileSrc } from "../previews";
 import styles from "./Sprites.module.css";
 
 export type ReadySprite = Extract<SpriteView, { state: "ready" }>;
@@ -34,21 +35,11 @@ export function usePartUrls(id: string, half: Half, sprite: ReadySprite, version
   const key = sprite.parts.map((p) => p.path).join("|");
   useEffect(() => {
     let live = true;
-    const made: string[] = [];
-    void Promise.all(sprite.parts.map((p) => commands.readResource(id, half, p.path))).then((results) => {
-      if (!live) return;
-      setUrls(
-        results.map((r) => {
-          if (r.status === "error") return "";
-          const url = URL.createObjectURL(new Blob([new Uint8Array(r.data)], { type: "image/png" }));
-          made.push(url);
-          return url;
-        }),
-      );
+    void Promise.all(sprite.parts.map((p) => commands.resourceFile(id, half, p.path))).then((results) => {
+      if (live) setUrls(results.map((r) => (r.status === "ok" ? fileSrc(r.data, version) : "")));
     });
     return () => {
       live = false;
-      made.forEach((url) => URL.revokeObjectURL(url));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, half, key, version]);
@@ -111,7 +102,6 @@ export function AddGifDialog({ id, half, folder, source, onDone }: { id: string;
   const [asSprite, setAsSprite] = useState(true);
   const [step, setStep] = useState(0);
   const [adding, setAdding] = useState(false);
-  const [url, setUrl] = useState<string | null>(null);
   const still = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -120,8 +110,6 @@ export function AddGifDialog({ id, half, folder, source, onDone }: { id: string;
 
   useEffect(() => {
     if (!facts) return;
-    const made = URL.createObjectURL(new Blob([new Uint8Array(facts.bytes)], { type: "image/gif" }));
-    setUrl(made);
     const img = new Image();
     img.onload = () => {
       const canvas = still.current;
@@ -130,9 +118,9 @@ export function AddGifDialog({ id, half, folder, source, onDone }: { id: string;
       canvas.height = img.naturalHeight;
       canvas.getContext("2d")?.drawImage(img, 0, 0);
     };
-    img.src = made;
-    return () => URL.revokeObjectURL(made);
+    img.src = fileSrc(facts.path);
   }, [facts]);
+  const url = facts && fileSrc(facts.path);
 
   const sizes = facts
     ? SIZE_STEPS.map((s) => ({ w: Math.max(1, Math.min(MAX_CELL_SIDE, Math.round(facts.width * s))), h: Math.max(1, Math.min(MAX_CELL_SIDE, Math.round(facts.height * s))) })).filter(

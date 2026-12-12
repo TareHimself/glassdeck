@@ -350,6 +350,11 @@ function showWidgetLayer(widgets: PlacedSource[], run: number) {
   });
 }
 
+/** A mock resource's bytes the way the real app hands the page a file: a URL it can load. */
+function pngDataUrl(bytes: number[]): string {
+  return `data:image/png;base64,${btoa(String.fromCharCode(...bytes))}`;
+}
+
 /** Sends each placed widget `frames` more tiles, one every `everyMs`, the way a running widget layer does. */
 async function playWidgetFrames(frames: number, everyMs: number) {
   const layer = state.widgetLayer;
@@ -749,13 +754,15 @@ const handlers: Record<string, (args: Args) => unknown> = {
   stop_widget_layer: () => undefined,
   read_widget: ({ id }) => ({ widget: widget(id as string), files: widgetFiles(id as string) }),
   list_resources: ({ id }) => resourceList(id as string),
-  read_resource: ({ id, half, path }) => {
+  read_resource: ({ id, half, path }) => resourcesOf(id as string).files.find((f) => f.half === half && f.path === path)?.text ?? "",
+  resource_file: ({ id, half, path }) => {
     const file = resourcesOf(id as string).files.find((f) => f.half === half && f.path === path);
-    return file?.bytes ?? Array.from(new TextEncoder().encode(file?.text ?? ""));
+    if (!file?.bytes) throw { kind: "invalid_resource", reason: `${path as string} isn't in the resources` } satisfies LibraryError;
+    return pngDataUrl(file.bytes);
   },
   gif_facts: ({ source }) => {
     const name = plainName((source as string).split(/[\\/]/).pop()?.replace(/\.gif$/i, "") ?? "");
-    return { name, width: 96, height: 64, frames: MOCK_GIF_FRAMES, first_frame_bytes: 9 * 1024, bytes: equalizerPart(96, 64, 1, 1) };
+    return { name, width: 96, height: 64, frames: MOCK_GIF_FRAMES, first_frame_bytes: 9 * 1024, path: pngDataUrl(equalizerPart(96, 64, 1, 1)) };
   },
   add_gif: ({ id, half, folder, source, how }) => {
     const r = resourcesOf(id as string);

@@ -511,7 +511,7 @@ fn canvas_template() -> Vec<SourceFile> {
 async fn video_facts(app: AppHandle, path: String) -> Result<VideoFacts, LibraryError> {
     let file = PathBuf::from(&path);
     let facts = in_library(move |_| videos::facts(&file)).await?;
-    app.asset_protocol_scope().allow_file(&path).map_err(|e| LibraryError::Io { reason: format!("allowing {path} for playback: {e}") })?;
+    allow_file(&app, Path::new(&path))?;
     Ok(facts)
 }
 
@@ -530,9 +530,7 @@ async fn read_video(app: AppHandle, conversions: State<'_, Conversions>, id: Str
     let conversions = conversions.inner().clone();
     let video = in_library(move |root| videos::read_video(root, &id, &conversions)).await?;
     if let Some(converted) = &video.video {
-        app.asset_protocol_scope()
-            .allow_file(&converted.path)
-            .map_err(|e| LibraryError::Io { reason: format!("allowing {} for playback: {e}", converted.path) })?;
+        allow_file(&app, Path::new(&converted.path))?;
     }
     Ok(video)
 }
@@ -787,12 +785,27 @@ async fn list_resources(id: String) -> Result<resources::ResourceList, LibraryEr
     in_resources(id, resources::list).await
 }
 
-/// A resource's bytes, for its thumbnail.
+/// A resource's text, such as an SVG's, which the gallery reads for its size.
 #[tauri::command]
 #[specta::specta]
-async fn read_resource(id: String, half: resources::Half, path: String) -> Result<Vec<u8>, LibraryError> {
+async fn read_resource(id: String, half: resources::Half, path: String) -> Result<String, LibraryError> {
     let path = resources::resource_path(&path)?;
-    in_resources(id, move |folder| resources::read(folder, half, &path)).await
+    in_resources(id, move |folder| resources::read_text(folder, half, &path)).await
+}
+
+/// Where a resource's file is, allowed for the webview to load as a picture.
+#[tauri::command]
+#[specta::specta]
+async fn resource_file(app: AppHandle, id: String, half: resources::Half, path: String) -> Result<String, LibraryError> {
+    let path = resources::resource_path(&path)?;
+    let file = in_resources(id, move |folder| resources::file(folder, half, &path)).await?;
+    allow_file(&app, &file)?;
+    Ok(file.to_string_lossy().into_owned())
+}
+
+/// Lets the webview load `file` through the asset protocol, whose scope starts empty.
+fn allow_file(app: &AppHandle, file: &Path) -> Result<(), LibraryError> {
+    app.asset_protocol_scope().allow_file(file).map_err(|e| LibraryError::Io { reason: format!("allowing {} for the app to show: {e}", file.display()) })
 }
 
 /// Copies files from disk into a folder of the half ("" for its top).
@@ -806,9 +819,12 @@ async fn add_resource_files(id: String, half: resources::Half, folder: String, s
 /// What the add-GIF dialog shows of the GIF at `source`, added to `folder`.
 #[tauri::command]
 #[specta::specta]
-async fn gif_facts(id: String, half: resources::Half, folder: String, source: String) -> Result<sprites::GifFacts, LibraryError> {
+async fn gif_facts(app: AppHandle, id: String, half: resources::Half, folder: String, source: String) -> Result<sprites::GifFacts, LibraryError> {
     let folder = resources::folder_path(&folder)?;
-    in_resources(id, move |widget| sprites::gif_facts(&resources::in_half(widget, half, folder.as_ref()), Path::new(&source))).await
+    let file = PathBuf::from(&source);
+    let facts = in_resources(id, move |widget| sprites::gif_facts(&resources::in_half(widget, half, folder.as_ref()), Path::new(&source))).await?;
+    allow_file(&app, &file)?;
+    Ok(facts)
 }
 
 /// Adds a GIF to `folder` as a sprite or as its first frame.
@@ -1235,6 +1251,7 @@ fn bindings() -> Builder<tauri::Wry> {
             delete_resource,
             restore_resource,
             gif_facts,
+            resource_file,
             add_gif,
             set_sprite_timing,
             use_as_sprite,

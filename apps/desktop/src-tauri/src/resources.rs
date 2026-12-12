@@ -13,7 +13,7 @@ use specta::Type;
 use crate::library::{LibraryError, io};
 use crate::sprites::{self, SpriteView};
 
-/// Thumbnails read the file whole, so anything bigger shows its kind instead.
+/// The gallery reads an SVG whole for its size, so a bigger one shows its kind instead.
 const MAX_READ_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -155,13 +155,22 @@ fn walk(dir: &Path, prefix: &str, half: Half, files: &mut Vec<ResourceFile>, fol
     Ok(())
 }
 
-pub fn read(folder: &Path, half: Half, path: &ResourceName) -> Result<Vec<u8>, LibraryError> {
+pub fn read_text(folder: &Path, half: Half, path: &ResourceName) -> Result<String, LibraryError> {
     let file = half_folder(folder, half).join(path.as_str());
     let len = fs::metadata(&file).map_err(io(format!("reading {}", file.display())))?.len();
     if len > MAX_READ_BYTES {
         return Err(invalid(format!("{} is too big to show", path.as_str())));
     }
-    fs::read(&file).map_err(io(format!("reading {}", file.display())))
+    fs::read_to_string(&file).map_err(io(format!("reading {}", file.display())))
+}
+
+/// Where a resource's file is, once it's known to be there.
+pub fn file(folder: &Path, half: Half, path: &ResourceName) -> Result<PathBuf, LibraryError> {
+    let file = half_folder(folder, half).join(path.as_str());
+    if !file.is_file() {
+        return Err(invalid(format!("{} isn't in the resources", path.as_str())));
+    }
+    Ok(file)
 }
 
 /// `name` in `dir`, or `name-2`, `name-3`... before its extension, whichever isn't taken.

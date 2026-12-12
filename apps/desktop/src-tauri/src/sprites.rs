@@ -140,8 +140,8 @@ pub struct GifFacts {
     /// After runs of the same picture are made one
     pub frames: u32,
     pub first_frame_bytes: u32,
-    /// The GIF itself, for the dialog to play
-    pub bytes: Vec<u8>,
+    /// Where the GIF is, allowed for the dialog to play
+    pub path: String,
 }
 
 pub fn gif_facts(half_dir: &Path, source: &Path) -> Result<GifFacts, LibraryError> {
@@ -154,7 +154,7 @@ pub fn gif_facts(half_dir: &Path, source: &Path) -> Result<GifFacts, LibraryErro
         height: gif.height,
         frames: gif.frames.len() as u32,
         first_frame_bytes: u32::try_from(first.len()).unwrap_or(u32::MAX),
-        bytes,
+        path: source.to_string_lossy().into_owned(),
     })
 }
 
