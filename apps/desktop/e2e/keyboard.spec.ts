@@ -86,6 +86,66 @@ test("on Glassdeck, the page shows the keyboard and asks before restoring", asyn
   await expect(page.getByRole("img", { name: "Needs setup" })).toHaveCount(0);
 });
 
+/** Sets what the mock key scanner is doing, as the mock backend names it. */
+async function withScanner(page: Page, scanner: "crashed" | "stopped" | "waiting" | "driver_missing") {
+  await page.addInitScript((s) => localStorage.setItem("glassdeck.mock.scanner", s), scanner);
+}
+
+const MOCK_CRASH = "Panicked at src/sweeper.rs:212:17, 38 s after starting, build ea909cb";
+
+test("a key scanner that stopped after crashing says where, and Restart brings it back", async ({ page }) => {
+  await withKeyboard(page, "glassdeck");
+  await withScanner(page, "stopped");
+  await page.goto("/keyboard");
+  const scanner = section(page, "Key scanner");
+  await expect(scanner.getByText("Crashed 3 times and stopped")).toBeVisible();
+  await expect(scanner.getByText("Typing won't work until it gets a new image.")).toBeVisible();
+  await expect(scanner.getByText(MOCK_CRASH)).toBeVisible();
+  await expect(scanner.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+  await expect(section(page, "Details").getByText("In its boot ROM")).toBeVisible();
+  const order = await page.getByRole("region").evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")));
+  expect(order).toEqual(["Key scanner", "Software", "Details", "Backups", "Restore Flux software"]);
+  await scanner.getByRole("button", { name: "Restart key scanner" }).click();
+  await expect(scanner.getByText("Crashed 3 times and stopped")).toHaveCount(0);
+  await expect(scanner.getByText(MOCK_CRASH)).toBeVisible();
+  await expect(section(page, "Details").getByText("glassdeck-scanner 0.0.1")).toBeVisible();
+});
+
+test("a dismissed crash stays dismissed on this PC", async ({ page }) => {
+  await withKeyboard(page, "glassdeck");
+  await withScanner(page, "crashed");
+  await page.goto("/keyboard");
+  const scanner = section(page, "Key scanner");
+  await expect(scanner.getByRole("status")).toHaveText(MOCK_CRASH);
+  await scanner.getByRole("button", { name: "Dismiss" }).click();
+  await expect(scanner).toHaveCount(0);
+  await page.reload();
+  await expect(section(page, "Details").getByText("glassdeck-scanner 0.0.1")).toBeVisible();
+  await expect(section(page, "Key scanner")).toHaveCount(0);
+});
+
+test("without the boot ROM's driver, the page says how to get it instead of offering Restart", async ({ page }) => {
+  await withKeyboard(page, "glassdeck");
+  await withScanner(page, "driver_missing");
+  await page.goto("/keyboard");
+  const scanner = section(page, "Key scanner");
+  await expect(scanner.getByText("In its boot ROM")).toBeVisible();
+  await expect(scanner.getByText("Typing won't work until it restarts.")).toBeVisible();
+  await expect(scanner.getByText("Windows needs a driver to restart the key scanner")).toBeVisible();
+  await expect(scanner.getByRole("button", { name: "Restart key scanner" })).toHaveCount(0);
+});
+
+test("a restart that fails says why", async ({ page }) => {
+  await withKeyboard(page, "glassdeck");
+  await withScanner(page, "waiting");
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.fail", JSON.stringify({ restart_key_scanner: { kind: "failed", reason: "the key scanner's firmware didn't appear within 20s" } })));
+  await page.goto("/keyboard");
+  const scanner = section(page, "Key scanner");
+  await scanner.getByRole("button", { name: "Restart key scanner" }).click();
+  await expect(scanner.getByRole("alert")).toContainText("the key scanner's firmware didn't appear within 20s");
+  await expect(scanner.getByText("In its boot ROM")).toBeVisible();
+});
+
 test("importing a backup made elsewhere unlocks Install", async ({ page }) => {
   await withKeyboard(page, "flux");
   await page.goto("/keyboard");

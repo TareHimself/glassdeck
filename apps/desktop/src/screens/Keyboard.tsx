@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { commands, type BackupSummary, type Keyboard as KeyboardInfo, type UpdateChange } from "../bindings";
+import { commands, type BackupSummary, type Crash, type Keyboard as KeyboardInfo, type Scanner, type UpdateChange } from "../bindings";
 import { Button } from "../components/Button";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, importBackup, installedOf, mine, nextRun, rowState, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
+import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, dismissCrash, importBackup, installedOf, mine, nextRun, refreshKeyboard, restartKeyScanner, rowState, scannerSerial, shownCrash, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
 import { checkAgain, describeBuild, sameChange, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardUpdate, useUpdating } from "../keyboardUpdate";
 import styles from "./Keyboard.module.css";
 
@@ -110,10 +110,21 @@ function Row({ name, icon, detail, problem, light, children }: { name: string; i
 type FluxKeyboard = Extract<KeyboardInfo, { software: "flux" }>;
 type GlassdeckKeyboard = Extract<KeyboardInfo, { software: "glassdeck" }>;
 
+function scannerFirmware(scanner: Scanner): string {
+  switch (scanner.state) {
+    case "running":
+      return scanner.firmware;
+    case "in_boot_rom":
+      return "In its boot ROM";
+    case "missing":
+      return "Not answering";
+  }
+}
+
 function rowDetail(row: BackupStep, state: RowState, run: Run, keyboard: FluxKeyboard): string {
   switch (state) {
     case "done":
-      return row.steps[0] === "scanner_found" ? `Flux firmware ${keyboard.firmware ?? ""}`.trim() : row.done;
+      return row.steps[0] === "scanner_found" && keyboard.scanner.state === "running" ? `Flux firmware ${keyboard.scanner.firmware}` : row.done;
     case "running":
       return row.running;
     case "waiting":
@@ -133,27 +144,95 @@ function CurrentBackupStep({ run, keyboard }: { run: Run; keyboard: FluxKeyboard
   const moving = run.state === "running" ? transfer(run.progress) : null;
   return (
     <Step title={row.title} state={state} detail={rowDetail(row, state, run, keyboard)} amount={moving?.amount} percent={moving?.percent}>
-      {state === "waiting" && (
-        <div className={styles.needsYou}>
-          <div className={styles.name}>Windows needs a driver to read the key scanner's memory</div>
-          <ol className={styles.todo}>
-            <li>Open Zadig and turn on Options › List All Devices</li>
-            <li>
-              Pick <strong>RP2 Boot (Interface 1)</strong>, driver <strong>WinUSB</strong>, then Install Driver
-            </li>
-            <li>Come back here</li>
-          </ol>
-          <div className={styles.actions}>
-            <button type="button" className={styles.retry} onClick={() => void startBackup()}>
-              Try again
-            </button>
-            <a className={styles.zadig} href={ZADIG_URL} target="_blank" rel="noreferrer">
-              Get Zadig
-            </a>
-          </div>
-        </div>
-      )}
+      {state === "waiting" && <DriverSteps need="Windows needs a driver to read the key scanner's memory" onTryAgain={() => void startBackup()} />}
     </Step>
+  );
+}
+
+/** Installing WinUSB on the RP2040's boot ROM with Zadig, which reading or restarting it needs. */
+function DriverSteps({ need, onTryAgain }: { need: string; onTryAgain: () => void }) {
+  return (
+    <div className={styles.needsYou}>
+      <div className={styles.name}>{need}</div>
+      <ol className={styles.todo}>
+        <li>Open Zadig and turn on Options › List All Devices</li>
+        <li>
+          Pick <strong>RP2 Boot (Interface 1)</strong>, driver <strong>WinUSB</strong>, then Install Driver
+        </li>
+        <li>Come back here</li>
+      </ol>
+      <div className={styles.actions}>
+        <button type="button" className={styles.retry} onClick={onTryAgain}>
+          Try again
+        </button>
+        <a className={styles.zadig} href={ZADIG_URL} target="_blank" rel="noreferrer">
+          Get Zadig
+        </a>
+      </div>
+    </div>
+  );
+}
+
+function LastCrash({ crash, dismissable }: { crash: Crash; dismissable: boolean }) {
+  return (
+    <Row light name="Last crash" detail={crash.what}>
+      {dismissable && (
+        <Button className={styles.small} onClick={() => dismissCrash(crash.id)}>
+          Dismiss
+        </Button>
+      )}
+    </Row>
+  );
+}
+
+/** The key scanner, when there's something to say: it's in its boot ROM, or it crashed. */
+function KeyScanner({ scanner }: { scanner: Scanner }) {
+  const dismissed = useKeyboard((s) => s.dismissed);
+  const [restarting, setRestarting] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  if (scanner.state === "missing") return null;
+  if (scanner.state === "running") {
+    const crash = shownCrash(scanner.last_crash, dismissed);
+    return (
+      crash && (
+        <Group name="Key scanner">
+          <LastCrash crash={crash} dismissable />
+        </Group>
+      )
+    );
+  }
+  const restart = async () => {
+    setRestarting(true);
+    setProblem(await restartKeyScanner());
+    setRestarting(false);
+  };
+  const { read } = scanner;
+  const stopped = read.state === "stopped";
+  const crash = stopped ? read.last_crash : read.state === "waiting" ? shownCrash(read.last_crash, dismissed) : null;
+  return (
+    <Group
+      name="Key scanner"
+      after={
+        <>
+          {read.state === "failed" && <Problem>{read.reason}</Problem>}
+          {problem && <Problem>{problem}</Problem>}
+        </>
+      }
+    >
+      <Row
+        name={stopped ? `Crashed ${read.crashes} times and stopped` : "In its boot ROM"}
+        detail={restarting ? "Restarting…" : stopped ? "Typing won't work until it gets a new image." : "Typing won't work until it restarts."}
+        problem={!restarting}
+      >
+        {read.state !== "driver_missing" && (
+          <Button variant="primary" className={styles.action} disabled={restarting} onClick={() => void restart()}>
+            Restart key scanner
+          </Button>
+        )}
+      </Row>
+      {read.state === "driver_missing" && <DriverSteps need="Windows needs a driver to restart the key scanner" onTryAgain={() => void refreshKeyboard()} />}
+      {crash && <LastCrash crash={crash} dismissable={!stopped} />}
+    </Group>
   );
 }
 
@@ -176,12 +255,13 @@ function backupTime(backup: BackupSummary): string {
 }
 
 function Details({ keyboard }: { keyboard: FluxKeyboard | GlassdeckKeyboard }) {
-  const { serial, firmware, computer } = keyboard;
+  const { scanner, computer } = keyboard;
+  const serial = scannerSerial(scanner);
   const glassdeck = installedOf(keyboard);
   const facts: [string, string][] = [];
   if (keyboard.software === "glassdeck") facts.push(["Glassdeck", glassdeck?.build ? describeBuild(glassdeck.build) : "Unknown"]);
   if (serial) facts.push(["Serial", serial]);
-  facts.push(["Key scanner firmware", firmware ?? "Not answering"]);
+  facts.push(["Key scanner firmware", scannerFirmware(scanner)]);
   if (computer) facts.push(["Free space", `${(computer.free_bytes / GIB).toFixed(1)} GB`]);
   return (
     <Group name="Details">
@@ -389,6 +469,7 @@ function Restore() {
 function Installed({ keyboard }: { keyboard: GlassdeckKeyboard }) {
   return (
     <>
+      <KeyScanner scanner={keyboard.scanner} />
       <Software keyboard={keyboard} />
       <Details keyboard={keyboard} />
       <Backups />

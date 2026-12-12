@@ -45,3 +45,6 @@ tokio = { version = "1", features = ["time"] }
 trash = "5.4.0"
 windows.workspace = true
 stylua = { version = "2", default-features = false, features = ["luau"] }
+
+[dev-dependencies]
+glassdeck-scanner-proto.workspace = true

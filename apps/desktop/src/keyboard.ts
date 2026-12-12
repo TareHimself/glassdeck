@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { commands, events, type BackupSummary, type InstalledGlassdeck, type Keyboard, type KeyboardError, type SetupStep, type SetupUpdate } from "./bindings";
+import { commands, events, type BackupSummary, type Crash, type InstalledGlassdeck, type Keyboard, type KeyboardError, type Scanner, type SetupStep, type SetupUpdate } from "./bindings";
 
 export type RowState = "pending" | "running" | "waiting" | "done" | "failed";
 
@@ -113,6 +113,7 @@ export function describeKeyboardError(error: KeyboardError | string): string {
 }
 
 const FOLDER_KEY = "glassdeck.backupsFolder";
+const DISMISSED_KEY = "glassdeck.dismissedCrashes";
 
 type Store = {
   /** null until the first look. */
@@ -124,9 +125,11 @@ type Store = {
   /** Why the backups couldn't be listed last time, if they couldn't. */
   backupsError: string | null;
   run: Run;
+  /** The ids of the key scanner crashes dismissed on this PC. */
+  dismissed: string[];
 };
 
-export const useKeyboard = create<Store>(() => ({ keyboard: null, lookError: null, folder: null, backups: [], backupsError: null, run: IDLE }));
+export const useKeyboard = create<Store>(() => ({ keyboard: null, lookError: null, folder: null, backups: [], backupsError: null, run: IDLE, dismissed: [] }));
 
 export async function refreshKeyboard() {
   const looked = await commands.keyboard();
@@ -169,7 +172,7 @@ export async function followKeyboard(): Promise<() => void> {
   });
   const saved = localStorage.getItem(FOLDER_KEY);
   const folder = saved ?? (await commands.defaultBackupsFolder().then((r) => (r.status === "ok" ? r.data : null)));
-  useKeyboard.setState({ folder });
+  useKeyboard.setState({ folder, dismissed: JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]") as string[] });
   void refreshBackups();
   void refreshKeyboard();
   const timer = window.setInterval(() => {
@@ -181,9 +184,33 @@ export async function followKeyboard(): Promise<() => void> {
   };
 }
 
-/** The key scanner's USB serial, which names the keyboard's backup folder. */
+/** The key scanner's USB serial, which names the keyboard's backup folder. Only its firmware says it. */
+export function scannerSerial(scanner: Scanner): string | null {
+  return scanner.state === "running" ? scanner.serial : null;
+}
+
 function serialOf(keyboard: Keyboard | null): string | null {
-  return keyboard && keyboard.software !== "absent" ? keyboard.serial : null;
+  if (!keyboard || keyboard.software === "absent") return null;
+  return keyboard.software === "unknown" ? keyboard.serial : scannerSerial(keyboard.scanner);
+}
+
+/** `crash`, unless it was dismissed on this PC. */
+export function shownCrash(crash: Crash | null, dismissed: string[]): Crash | null {
+  return crash && !dismissed.includes(crash.id) ? crash : null;
+}
+
+/** Hides this crash on this PC from now on. Nothing is written to the key scanner. */
+export function dismissCrash(id: string) {
+  const dismissed = [...useKeyboard.getState().dismissed, id];
+  localStorage.setItem(DISMISSED_KEY, JSON.stringify(dismissed));
+  useKeyboard.setState({ dismissed });
+}
+
+/** Restarts the key scanner from its boot ROM and looks again; why it failed, or null. */
+export async function restartKeyScanner(): Promise<string | null> {
+  const restarted = await commands.restartKeyScanner();
+  await refreshKeyboard();
+  return restarted.status === "error" ? describeKeyboardError(restarted.error) : null;
 }
 
 /** What Glassdeck on the keyboard says about itself, when it says. */
