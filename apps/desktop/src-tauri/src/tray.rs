@@ -71,4 +71,19 @@ fn set_previews_visible(app: &AppHandle, visible: bool) {
     app.state::<preview::Preview>().send(preview::Command::Visible(visible));
     app.state::<canvas_preview::CanvasPreview>().send(canvas_preview::Command::Visible(visible));
     app.state::<widget_layer::WidgetLayer>().send(widget_layer::Command::Visible(visible));
+    set_page_visible(app, visible);
+}
+
+/// WebView2 doesn't see its window hidden or minimized. Told, the page's `document.hidden` follows, so the
+/// keyboard look pauses, and the page stops drawing.
+fn set_page_visible(app: &AppHandle, visible: bool) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    let told = window.with_webview(move |webview| {
+        if let Err(e) = unsafe { webview.controller().SetIsVisible(visible) } {
+            eprintln!("telling the page it's shown ({visible}): {e}");
+        }
+    });
+    if let Err(e) = told {
+        eprintln!("reaching the page to say it's shown ({visible}): {e}");
+    }
 }
