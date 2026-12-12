@@ -55,7 +55,9 @@ jobs:
       - name: Natives
         if: steps.natives.outputs.cache-hit != 'true'
         working-directory: native
-        run: uv run python build.py
+        run: |
+          uv run silo profile detect --compiler msvc
+          uv run python build.py
       # Saved straight away, so a later failure doesn't throw away a Mesa build.
       - if: steps.natives.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

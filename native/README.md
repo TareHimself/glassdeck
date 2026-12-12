@@ -6,10 +6,11 @@ Three are small C libraries that wrap Slang's compiler, Luau's type checker and 
 
 ## Build
 
-You need `uv` and Python 3.13 or later. uv fetches silo from git, at the commit `pyproject.toml` pins.
+You need `uv`, Python 3.13 or later, and Visual Studio's C++ tools. uv fetches silo from git, at the commit `pyproject.toml` pins. The first time, let silo find your compiler, then build.
 
 ```sh
 cd native
+uv run silo profile detect --compiler msvc
 uv run python build.py
 ```
 
