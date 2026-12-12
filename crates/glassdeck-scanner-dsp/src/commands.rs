@@ -2,6 +2,7 @@
 //! changes the runtime and saves it, or reads it back. Storage is behind [`Storage`], so this runs
 //! the same on the board and in tests.
 
+use glassdeck_scanner_proto::crash::RECORD_LEN;
 use glassdeck_scanner_proto::keymap::{Keymap, ProfileSettings};
 use glassdeck_scanner_proto::usb::{
     Command, CommandCode, REFINEMENT_RECORD_LEN, RefinementRecord, RefinementState, Reply,
@@ -30,6 +31,8 @@ pub trait Storage {
     /// Replaces the stored refinement record in one step.
     #[must_use]
     fn install_refinement(&mut self, record: &RefinementRecord<'_>) -> bool;
+    /// The crash sector's bytes as flash holds them, erased or not.
+    fn last_crash(&self) -> [u8; RECORD_LEN];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,8 +136,14 @@ pub fn answer<const MAX: usize>(
             }
             _ => Answer::NAK,
         },
-        Command::PressRefinementStatus | Command::GetPressRefinement if !payload.is_empty() => {
+        Command::PressRefinementStatus | Command::GetPressRefinement | Command::GetLastCrash
+            if !payload.is_empty() =>
+        {
             Answer::NAK
+        }
+        Command::GetLastCrash => {
+            out[..RECORD_LEN].copy_from_slice(&storage.last_crash());
+            Answer::ack(RECORD_LEN)
         }
         Command::PressRefinementStatus => {
             let state = refinement_state(rt, storage, out);
@@ -204,6 +213,7 @@ fn refinement_state<const MAX: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glassdeck_scanner_proto::crash::{Commit, CrashKind, CrashRecord, Stage};
     use glassdeck_scanner_proto::usb::{
         FIRMWARE_MAX_REQUEST, FIRMWARE_PACKET, Received, Receiver, response_packets,
     };
@@ -235,6 +245,7 @@ mod tests {
         language: Option<u32>,
         platform: Option<u32>,
         refinement: Option<Vec<u8>>,
+        crash: Option<[u8; RECORD_LEN]>,
         broken: bool,
     }
 
@@ -272,6 +283,9 @@ mod tests {
         fn install_refinement(&mut self, record: &RefinementRecord<'_>) -> bool {
             self.refinement = Some(record.bytes().to_vec());
             !self.broken
+        }
+        fn last_crash(&self) -> [u8; RECORD_LEN] {
+            self.crash.unwrap_or([0xFF; RECORD_LEN])
         }
     }
 
@@ -421,6 +435,20 @@ mod tests {
         let mut export = [0; ProfileSettings::MAX_EXPORT_LEN];
         let len = s.rt.profile_settings().encode_export(&mut export);
         assert_eq!(s.request(Command::FileToHost, &[]), ack(&export[..len]));
+    }
+
+    #[test]
+    fn the_last_crash_is_the_crash_sector_as_flash_holds_it() {
+        let mut s = Scanner::new();
+        assert_eq!(s.request(Command::GetLastCrash, &[]), ack(&[0xFF; RECORD_LEN]));
+        let record = CrashRecord {
+            commit: Commit::head("ea909cb"),
+            uptime_ms: 4_000,
+            kind: CrashKind::Hang { stage: Stage::Finish },
+        };
+        s.flash.crash = Some(record.encode());
+        assert_eq!(s.request(Command::GetLastCrash, &[]), ack(&record.encode()));
+        assert_eq!(s.request(Command::GetLastCrash, &[0]), nak());
     }
 
     #[test]
