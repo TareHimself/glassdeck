@@ -72,8 +72,10 @@ windows = { version = "0.62.2", features = [
 ] }
 
 # Dev builds draw widget and canvas previews live: unoptimised drawing and PNG encoding lag the app.
+# Dependencies keep line tables, enough for backtraces, without full debug info to link.
 [profile.dev.package."*"]
 opt-level = 2
+debug = "line-tables-only"
 
 [profile.dev.package.glassdeck-widget]
 opt-level = 2
