@@ -3,29 +3,13 @@
 
 use core::fmt::Write;
 
+use glassdeck_scanner_proto::crash::Stage;
 use rp2040_hal::pac;
 
-/// The parts of a main-loop pass, in the order they run.
-#[derive(Clone, Copy)]
-pub enum Stage {
-    /// USB polling, commands and serial-link replies.
-    Usb,
-    Sweep,
-    /// Keyframe detection, and a rest measurement when a frame attaches.
-    Frame,
-    /// `process_scan`: travel, key decisions, keymap and the HID report.
-    Scan,
-    /// `finish_scan`: drift, recovery and idle re-learning, and any flash saves.
-    Finish,
-    Hid,
-    /// Key-state and sensor messages to the keyboard's computer.
-    Link,
-}
+const STAGES: usize = Stage::ALL.len();
 
-const STAGES: usize = 7;
-const NAMES: [&str; STAGES] = ["usb", "sweep", "frame", "scan", "finish", "hid", "link"];
-
-/// One pass's stage times. Each [`PassClock::end`] closes a stage and starts the next.
+/// One pass's stage times. Each [`PassClock::end`] closes a stage and starts the next, and
+/// tells recovery which stage runs, so a hang names it.
 pub struct PassClock {
     last_us: u64,
     stage_us: [u32; STAGES],
@@ -33,6 +17,7 @@ pub struct PassClock {
 
 impl PassClock {
     pub fn start(now_us: u64) -> Self {
+        crate::recovery::running(Stage::Usb, now_us);
         Self {
             last_us: now_us,
             stage_us: [0; STAGES],
@@ -42,6 +27,7 @@ impl PassClock {
     pub fn end(&mut self, stage: Stage, now_us: u64) {
         self.stage_us[stage as usize] += (now_us - self.last_us) as u32;
         self.last_us = now_us;
+        crate::recovery::running(stage.next(), now_us);
     }
 }
 
@@ -95,12 +81,12 @@ impl LoopTiming {
                 crate::stack::used(),
                 crate::stack::size()
             );
-            for (name, total) in NAMES.iter().zip(self.stage_total_us) {
-                let _ = write!(out, " {name} {}", total / passes);
+            for (stage, total) in Stage::ALL.iter().zip(self.stage_total_us) {
+                let _ = write!(out, " {} {}", stage.name(), total / passes);
             }
             let _ = write!(out, "\r\nmax");
-            for (name, max) in NAMES.iter().zip(self.stage_max_us) {
-                let _ = write!(out, " {name} {max}");
+            for (stage, max) in Stage::ALL.iter().zip(self.stage_max_us) {
+                let _ = write!(out, " {} {max}", stage.name());
             }
             let _ = write!(out, "\r\n");
         }

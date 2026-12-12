@@ -22,10 +22,11 @@ use core::fmt::Write as _;
 
 use board::{RestMeasurement, Sweep};
 use sweeper::{Readings, Sweeper};
-use timing::{LoopTiming, Outbox, PassClock, Stage};
+use timing::{LoopTiming, Outbox, PassClock};
 use glassdeck_scanner_dsp::commands::{self, AfterAnswer, Storage, StoredRefinement};
 use glassdeck_scanner_dsp::layout::SENSORS;
 use glassdeck_scanner_dsp::scanner::{HidReport, HidScheduler, Runtime};
+use glassdeck_scanner_proto::crash::Stage;
 use glassdeck_scanner_proto::keymap::MAX_BLOB;
 use glassdeck_scanner_proto::usb::{
     FIRMWARE_MAX_REQUEST, FIRMWARE_PACKET, Received, Receiver, Reply, Transmitter,
@@ -205,7 +206,7 @@ fn reset_computer(link: &mut link::Link, bridge_ack_expires_us: &mut u64) {
 #[cortex_m_rt::entry]
 fn main() -> ! {
     stack::paint();
-    recovery::check_boot();
+    let mut unlogged_crash = recovery::boot();
     #[cfg(feature = "crash-drill")]
     recovery::crash_drill();
     let mut pac = pac::Peripherals::take().expect("taken once");
@@ -420,6 +421,8 @@ fn main() -> ! {
         let log_open = scanner.log_open();
         if !log_open {
             log.clear();
+        } else if let Some(crash) = unlogged_crash.take() {
+            let _ = write!(log, "restarted after it {crash}\r\n");
         }
         timing.report(now_ms, log_open.then_some(&mut *log));
         #[cfg(feature = "profile")]
