@@ -280,7 +280,7 @@ fn rest_reference_name(keyframe: Keyframe) -> RestReferenceName {
 
 impl Storage for Store {
     fn last_crash(&self) -> [u8; RECORD_LEN] {
-        crate::recovery::stored_crash()
+        crate::recovery::stored_sector().record()
     }
 
     fn save_keymap(&mut self, blob: &[u8]) -> bool {

@@ -256,6 +256,64 @@ impl fmt::Display for CrashRecord {
     }
 }
 
+/// The flash sector just below littlefs, which holds the factory calibration.
+pub const CRASH_SECTOR: u32 = 0x00EF_F000;
+/// Crashes in a row, without a healthy run between them, after which the scanner stops in its
+/// USB boot ROM.
+pub const CRASHES_BEFORE_STOPPING: u32 = 3;
+const PAGE_LEN: usize = 256;
+/// The crash sector's bytes in use: a page for the last crash, then a page that says whether the
+/// scanner stopped.
+pub const HEAD_LEN: usize = 2 * PAGE_LEN;
+const STOPPED: [u8; 4] = *b"STOP";
+
+/// The start of the crash sector, as flash holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CrashSector([u8; HEAD_LEN]);
+
+impl CrashSector {
+    pub fn new(head: [u8; HEAD_LEN]) -> Self {
+        Self(head)
+    }
+
+    pub fn bytes(&self) -> &[u8; HEAD_LEN] {
+        &self.0
+    }
+
+    /// The last crash's bytes: a [`CrashRecord`] or erased flash.
+    pub fn record(&self) -> [u8; RECORD_LEN] {
+        let mut record = [0; RECORD_LEN];
+        record.copy_from_slice(&self.0[..RECORD_LEN]);
+        record
+    }
+
+    /// Whether the scanner stopped in its boot ROM after crashing too often. Its next start
+    /// clears this.
+    pub fn stopped(&self) -> bool {
+        self.0[PAGE_LEN..PAGE_LEN + STOPPED.len()] == STOPPED
+    }
+
+    /// What the sector should hold once a start has handled `crash`, the crash it follows. The
+    /// same crash as the stored one leaves the record alone, so a crash loop writes once.
+    pub fn after_start(&self, crash: Option<&CrashRecord>, stopping: bool) -> Self {
+        let mut next = *self;
+        let stored = CrashRecord::parse(&self.record()).ok().flatten();
+        if let Some(crash) = crash
+            && !stored.is_some_and(|stored| stored.same_crash(crash))
+        {
+            next.0[..PAGE_LEN].fill(0xFF);
+            next.0[..RECORD_LEN].copy_from_slice(&crash.encode());
+        }
+        if stopping != self.stopped() {
+            next.0[PAGE_LEN..].fill(0xFF);
+            if stopping {
+                next.0[PAGE_LEN..PAGE_LEN + STOPPED.len()].copy_from_slice(&STOPPED);
+            }
+        }
+        next
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,5 +420,45 @@ mod tests {
             .to_string(),
             "stopped responding in its finish stage, 12 s after starting, build ea909cb-changed"
         );
+    }
+
+    const ERASED: CrashSector = CrashSector([0xFF; HEAD_LEN]);
+
+    #[test]
+    fn a_new_crash_is_written_and_the_same_one_again_changes_nothing() {
+        let crash = record(panic_at("src/main.rs"));
+        let written = ERASED.after_start(Some(&crash), false);
+        assert_eq!(CrashRecord::parse(&written.record()), Ok(Some(crash)));
+        assert!(written.bytes()[RECORD_LEN..].iter().all(|&b| b == 0xFF));
+        let later = CrashRecord {
+            uptime_ms: 99_000,
+            ..crash
+        };
+        assert_eq!(written.after_start(Some(&later), false), written);
+        let other = record(CrashKind::Fault { pc: 4, lr: 8 });
+        assert_eq!(
+            CrashRecord::parse(&written.after_start(Some(&other), false).record()),
+            Ok(Some(other))
+        );
+    }
+
+    #[test]
+    fn stopping_marks_the_sector_and_the_next_start_clears_the_mark() {
+        let crash = record(panic_at("src/main.rs"));
+        let stopped = ERASED.after_start(Some(&crash), true);
+        assert!(stopped.stopped());
+        assert_eq!(stopped.after_start(Some(&crash), true), stopped);
+        let restarted = stopped.after_start(None, false);
+        assert!(!restarted.stopped());
+        assert_eq!(restarted, ERASED.after_start(Some(&crash), false));
+    }
+
+    #[test]
+    fn a_start_with_nothing_to_keep_leaves_any_bytes_alone() {
+        let mut head = [0x5A; HEAD_LEN];
+        head[..4].copy_from_slice(&MAGIC);
+        let unknown = CrashSector::new(head);
+        assert!(!unknown.stopped());
+        assert_eq!(unknown.after_start(None, false), unknown);
     }
 }

@@ -2,19 +2,20 @@
 //! which can't be overwritten, so a fixed image can be flashed without opening the keyboard.
 //! Panics and watchdog timeouts count in a watchdog scratch register, which survives those
 //! resets; a power-on or a healthy run clears it. What crashed survives the reset in RAM, and
-//! the next start keeps it in one flash sector for the app to read.
+//! the next start keeps it in one flash sector for the app to read, along with a mark when the
+//! scanner stops in its boot ROM.
 
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use glassdeck_scanner_proto::crash::{
-    Commit, CrashKind, CrashRecord, RECORD_LEN, SourceFile, Stage,
+    CRASH_SECTOR, CRASHES_BEFORE_STOPPING, Commit, CrashKind, CrashRecord, CrashSector, HEAD_LEN,
+    RECORD_LEN, SourceFile, Stage,
 };
 use rp2040_hal::pac;
 
 use crate::{board, storage};
 
-const CRASHES_TO_BOOTLOADER: u32 = 3;
 /// How long the loop must run before earlier crashes are forgotten.
 pub const HEALTHY_AFTER_MS: u32 = 10_000;
 /// Longer than any loop pass, littlefs compaction included.
@@ -23,10 +24,10 @@ const MAGIC: u32 = 0x6C61_7300;
 const COUNT_MASK: u32 = 0xFF;
 
 const SECTOR_SIZE: u32 = 4096;
-const PAGE_SIZE: usize = 256;
-/// The sector just below littlefs, which holds the factory calibration and is never written
-/// here. memory.x ends the image below this sector.
-const CRASH_SECTOR: u32 = storage::PARTITION_OFFSET - SECTOR_SIZE;
+const _: () = assert!(
+    CRASH_SECTOR + SECTOR_SIZE == storage::PARTITION_OFFSET,
+    "the crash sector sits just below littlefs, and memory.x ends the image below it"
+);
 const RUNNING_MAGIC: u32 = 0x5275_6E21;
 
 #[repr(C)]
@@ -86,10 +87,13 @@ pub fn boot() -> Option<CrashRecord> {
         (0, None)
     };
     clear_slot();
-    if let Some(record) = &crash {
-        keep(record);
+    let stopping = count >= CRASHES_BEFORE_STOPPING;
+    let stored = stored_sector();
+    let next = stored.after_start(crash.as_ref(), stopping);
+    if next != stored {
+        write_sector(&next);
     }
-    if count >= CRASHES_TO_BOOTLOADER {
+    if stopping {
         enter_usb_boot();
     }
     set_crashes(count);
@@ -144,29 +148,20 @@ pub fn running(stage: Stage, now_us: u64) {
     }
 }
 
-/// Writes `record` to the crash sector unless it already holds the same crash, so a crash loop
-/// at one place writes once.
-fn keep(record: &CrashRecord) {
-    if let Ok(Some(stored)) = CrashRecord::parse(&stored_crash())
-        && stored.same_crash(record)
-    {
-        return;
-    }
-    let mut page = [0xFF; PAGE_SIZE];
-    page[..RECORD_LEN].copy_from_slice(&record.encode());
+fn write_sector(sector: &CrashSector) {
     // SAFETY: one sector below littlefs and past the image's end (memory.x), programmed from a
     // RAM buffer. Nothing else runs yet, so nothing reads flash while XIP is off.
     cortex_m::interrupt::free(|_| unsafe {
         rp2040_flash::flash::flash_range_erase(CRASH_SECTOR, SECTOR_SIZE, true);
-        rp2040_flash::flash::flash_range_program(CRASH_SECTOR, &page, true);
+        rp2040_flash::flash::flash_range_program(CRASH_SECTOR, sector.bytes(), true);
     });
 }
 
-/// The crash sector's first bytes, read past the XIP cache so a fresh write shows.
-pub fn stored_crash() -> [u8; RECORD_LEN] {
-    let at = (storage::XIP_NOCACHE_NOALLOC + CRASH_SECTOR) as *const [u8; RECORD_LEN];
+/// Read past the XIP cache, so a fresh write shows.
+pub fn stored_sector() -> CrashSector {
+    let at = (storage::XIP_NOCACHE_NOALLOC + CRASH_SECTOR) as *const [u8; HEAD_LEN];
     // SAFETY: mapped flash, which is always readable.
-    unsafe { at.read_volatile() }
+    CrashSector::new(unsafe { at.read_volatile() })
 }
 
 /// Crashes at every start, to check that the third start in a row enters the boot ROM.
