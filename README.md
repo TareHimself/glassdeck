@@ -82,17 +82,7 @@ cargo build
 
 The first `cargo build` also downloads and builds CEF for glassdeck-cef. Nothing uses that crate right now, so you can skip it with `cargo build --workspace --exclude glassdeck-cef`, and the same for `cargo test`.
 
-### 2. Run glassdeckd and the app
-
-Start glassdeckd from the repo root in one terminal.
-
-```sh
-cargo run -p glassdeckd -- run
-```
-
-It connects to the keyboard over USB. To use a stand-in board on your network instead, pass `--keyboard <ip>:7878`. Leave out `--log` while you set up, because it sends the output to `%APPDATA%\Glassdeck\glassdeckd\logs\glassdeckd.log` and closes the console.
-
-Start the app in a second terminal.
+### 2. Run the app
 
 ```sh
 cd apps/desktop
@@ -100,9 +90,17 @@ pnpm install
 pnpm tauri dev
 ```
 
+If glassdeckd isn't running, the app starts the one `cargo build` put in `target/debug`. That glassdeckd connects to the keyboard over USB, writes its output to `%APPDATA%\Glassdeck\logs\glassdeckd.log`, and keeps running after you close the app. To watch its output, start it yourself from the repo root before the app.
+
+```sh
+cargo run -p glassdeckd -- run
+```
+
+To use a stand-in board on your network instead of USB, add `--keyboard <ip>:7878`.
+
 To try the app with no keyboard or glassdeckd, run `pnpm dev:mock` instead. It serves the app with a fake backend at `http://localhost:1421`.
 
-Run both from a normal terminal. On Windows, programs started by a packaged app get their own copy of `%APPDATA%`, so Glassdeck won't start from one.
+Run the app from a normal terminal. On Windows, programs started by a packaged app get their own copy of `%APPDATA%`, so Glassdeck won't start from one.
 
 ### 3. Put Glassdeck on the keyboard
 

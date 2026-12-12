@@ -81,7 +81,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e:#}");
-            ExitCode::FAILURE
+            if e.is::<system::AlreadyRunning>() { ExitCode::from(glassdeck_api::ALREADY_RUNNING_EXIT_CODE) } else { ExitCode::FAILURE }
         }
     }
 }
@@ -145,7 +145,7 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     // Before the console goes to the log, so a bad config.json is reported where glassdeckd was started.
     let config = config::load(&paths, keyboard)?;
     if log {
-        system::log_to(&paths.log)?;
+        glassdeck_platform::log::to_file(&paths.log)?;
     }
     println!("glassdeckd: keyboard at {}, theme {}", config.keyboard, paths.theme.display());
 

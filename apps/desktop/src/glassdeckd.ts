@@ -3,6 +3,7 @@ import { commands, events, type Event, type GlassdeckdError, type GlassdeckdUpda
 
 export type Connection =
   | { state: "connecting" }
+  | { state: "starting" }
   | { state: "syncing" }
   | { state: "connected"; status: Status }
   | { state: "lost"; error: GlassdeckdError };
@@ -14,6 +15,8 @@ export type ConnectionChange = GlassdeckdUpdate | { state: "first_status"; answe
 
 export function nextConnection(current: Connection, change: ConnectionChange): Connection {
   switch (change.state) {
+    case "starting":
+      return { state: "starting" };
     case "connected":
       return { state: "syncing" };
     case "lost":
@@ -23,7 +26,9 @@ export function nextConnection(current: Connection, change: ConnectionChange): C
     case "first_status":
       // An update that arrived while it was asked is newer.
       if (current.state !== "connecting") return current;
-      return change.answer.status === "ok" ? { state: "connected", status: change.answer.data } : { state: "lost", error: change.answer.error };
+      if (change.answer.status === "ok") return { state: "connected", status: change.answer.data };
+      // When it isn't running, the app starts it and says so in an update.
+      return change.answer.error.kind === "not_running" ? current : { state: "lost", error: change.answer.error };
   }
 }
 
@@ -55,6 +60,8 @@ export function describeError(error: GlassdeckdError): string {
   switch (error.kind) {
     case "not_running":
       return "glassdeckd isn't running";
+    case "wont_start":
+      return `glassdeckd won't start: ${error.reason}`;
     case "unreachable":
       return `glassdeckd didn't answer: ${error.reason}`;
     case "refused":
@@ -129,6 +136,7 @@ export async function followGlassdeckd(): Promise<() => void> {
     } else if (payload.state === "message" && payload.event.type === "streams") {
       useGlassdeckd.setState({ streams: payload.event.streams.streams });
     } else if (payload.state === "message" && payload.event.type === "status") {
+      useGlassdeckd.setState(({ theme }) => ({ theme: theme.state === "failed" ? { state: "loading" } : theme }));
       void refreshTheme();
     }
   });

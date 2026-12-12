@@ -23,11 +23,12 @@ import { BACK_TO_OVERVIEW, PageHeader } from "../components/PageHeader";
 import { Select } from "../components/Select";
 import { IncompatibleSign } from "../components/Incompatible";
 import { BackgroundThumb, StreamLayer } from "../components/Thumbs";
+import { Loading } from "../components/Loading";
 import { Problem } from "../components/Problem";
 import { applyState, useApplyTheme, useNeedsApplying, type ApplyState } from "../applying";
 import { setDraft, sameTheme, useSeededDraft } from "../draft";
 import { nextPreviewRun } from "../previews";
-import { describeError, refreshStreams, shownTheme, themeProblem, useGlassdeckd } from "../glassdeckd";
+import { describeError, refreshStreams, shownTheme, themeProblem, useGlassdeckd, type ActiveTheme, type Connection } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { useUpdating } from "../keyboardUpdate";
 import { BUILT_IN, describeLibraryError, useBuiltInBackground, type Answer } from "../library";
@@ -453,6 +454,21 @@ function WidgetFrame({ index, widget, ghost, title, summary, panelWidth, onDrag,
   );
 }
 
+/** What the Overview waits for before it has a theme to show, or null when it isn't waiting. */
+function waitingFor(connection: Connection, theme: ActiveTheme): string | null {
+  switch (connection.state) {
+    case "starting":
+      return "Starting glassdeckd";
+    case "connecting":
+    case "syncing":
+      return "Connecting to glassdeckd";
+    case "lost":
+      return null;
+    case "connected":
+      return theme.state === "loading" ? "Loading the theme" : null;
+  }
+}
+
 export function Overview() {
   const connection = useGlassdeckd((s) => s.connection);
   const active = useGlassdeckd((s) => s.theme);
@@ -525,10 +541,22 @@ export function Overview() {
     );
   }
   if (!draft) {
+    const waiting = waitingFor(connection, active);
     return (
       <div className={styles.page}>
         <PageHeader title="Overview" />
-        {active.state === "failed" && <Problem>{describeError(active.error)}</Problem>}
+        {waiting !== null ? (
+          <div className={styles.columns}>
+            <section aria-label="Keyboard preview" className={styles.preview}>
+              <div className={styles.panel}>
+                <Loading label={waiting} />
+              </div>
+            </section>
+            <aside className={styles.aside} />
+          </div>
+        ) : (
+          active.state === "failed" && <Problem>{describeError(active.error)}</Problem>
+        )}
       </div>
     );
   }

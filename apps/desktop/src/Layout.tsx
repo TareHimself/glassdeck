@@ -13,6 +13,8 @@ function linkSummary(connection: Connection): { on: boolean; label: string; deta
     case "connecting":
     case "syncing":
       return { on: false, label: "Connecting", detail: { kind: "text", text: "glassdeckd" } };
+    case "starting":
+      return { on: false, label: "Connecting", detail: { kind: "text", text: "Starting glassdeckd" } };
     case "lost":
       return { on: false, label: "No glassdeckd", detail: { kind: "text", text: describeError(connection.error) } };
     case "connected": {

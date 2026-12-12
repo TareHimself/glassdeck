@@ -74,7 +74,7 @@ impl Paths {
             active: data.active(),
             blocked: own.join("blocked.json"),
             api: data.api(),
-            log: own.join("logs").join("glassdeckd.log"),
+            log: data.glassdeckd_log(),
             stores: own.join("store"),
         })
     }
