@@ -1316,8 +1316,8 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show(app)))
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let app = window.app_handle();
                 match app.state::<Settings>().on_close() {
@@ -1325,9 +1325,15 @@ fn main() {
                     OnClose::Quit => quit::ask(app),
                 }
             }
+            tauri::WindowEvent::Resized(_) => match window.is_minimized() {
+                Ok(minimized) => tray::follow_minimized(window.app_handle(), minimized),
+                Err(e) => eprintln!("reading whether the window is minimized: {e}"),
+            },
+            _ => {}
         })
         .manage(Settings::open(&data.app()))
         .manage(Quit::default())
+        .manage(tray::Minimized::default())
         .manage(Glassdeckd::new(data.glassdeckd_log()))
         .manage(keyboard::Running::default())
         .manage(LibraryCopies::default())

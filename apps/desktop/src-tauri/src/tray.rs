@@ -1,5 +1,8 @@
 //! The tray icon. Closing the window hides the app there, unless it's set to quit, and its previews
-//! stop drawing until it's shown again. The keyboard never notices; glassdeckd runs it either way.
+//! stop drawing until it's shown again, as they do while it's minimized. The keyboard never notices;
+//! glassdeckd runs it either way.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -51,6 +54,17 @@ pub fn hide(app: &AppHandle) {
         eprintln!("hiding the window: {e}");
     }
     set_previews_visible(app, false);
+}
+
+/// Whether the window was minimized when it last changed size.
+#[derive(Default)]
+pub struct Minimized(AtomicBool);
+
+/// Minimizing stops the previews as hiding to the tray does, and restoring starts them again.
+pub fn follow_minimized(app: &AppHandle, minimized: bool) {
+    if app.state::<Minimized>().0.swap(minimized, Ordering::Relaxed) != minimized {
+        set_previews_visible(app, !minimized);
+    }
 }
 
 fn set_previews_visible(app: &AppHandle, visible: bool) {
