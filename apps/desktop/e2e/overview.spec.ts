@@ -190,6 +190,21 @@ test("a background's options open in a drawer, change the draft, and reset", asy
   await expect(widgetsCard(page)).toBeVisible();
 });
 
+test("moving a background's slider changes its running preview instead of starting it again", async ({ page }) => {
+  await backgroundCard(page).getByRole("link", { name: "Change" }).click();
+  await page.getByRole("button", { name: /Aurora/ }).click();
+  await backgroundCard(page).getByRole("button", { name: "Options" }).click();
+  const drawer = page.getByRole("region", { name: "Aurora options" });
+  await expect(drawer).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.glassdeckMock?.canvasRuns())).toBeGreaterThan(0);
+  const runs = await page.evaluate(() => window.glassdeckMock?.canvasRuns());
+
+  for (const speed of ["1.25", "1.5", "1.75"]) await drawer.getByLabel("Speed").fill(speed);
+
+  await expect.poll(() => page.evaluate(() => window.glassdeckMock?.canvasOptions().at(-1))).toMatchObject({ speed: 1.75 });
+  expect(await page.evaluate(() => window.glassdeckMock?.canvasRuns())).toBe(runs);
+});
+
 test("a background without options has its Options button turned off", async ({ page }) => {
   await expect(backgroundCard(page).getByText("Gradient")).toBeVisible();
   await expect(backgroundCard(page).getByRole("button", { name: "Options" })).toBeDisabled();

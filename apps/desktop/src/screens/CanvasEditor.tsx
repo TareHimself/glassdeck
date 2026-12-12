@@ -167,7 +167,7 @@ export function CanvasEditor({ id }: { id: string }) {
   const choose = (path: string, value: Value) => {
     const next = { ...chosen, [path]: value };
     setChosen(next);
-    void commands.canvasOptions(next);
+    live.options(next);
   };
 
   if (loaded.state === "failed")
