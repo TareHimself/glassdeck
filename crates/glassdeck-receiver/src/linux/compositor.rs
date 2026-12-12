@@ -34,7 +34,7 @@ use super::{Doorbell, Picture};
 use super::mpp::{Color, Encoding, Range};
 use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
-use crate::scanout::{Effect, EffectsChange, Event, Scanout, Update, step, vblank_every};
+use crate::scanout::{CommitTally, Effect, EffectsChange, Event, Scanout, Update, next_commit, step, vblank_every};
 use crate::compressed::{AFBC_16X16_SPARSE, FrameLayout, rotation};
 use crate::kept_framebuffers::{Freed, KeptFramebuffers};
 use crate::{request, screenshot};
@@ -267,6 +267,11 @@ pub struct Compositor {
     rotation: PanelRotation,
     /// From the display mode
     vblank_every: Duration,
+    /// When the last flip happened, on CLOCK_MONOTONIC
+    last_vblank: Option<Duration>,
+    /// The vblank the commit in flight is for, unless it went at once
+    in_flight_for: Option<Duration>,
+    tally: CommitTally,
 }
 
 impl Compositor {
@@ -366,6 +371,9 @@ impl Compositor {
             doorbell: Arc::new(Doorbell::new()?),
             rotation,
             vblank_every: vblank_every(mode.clock(), mode.hsync().2, mode.vsync().2).context("the display mode has no pixel clock")?,
+            last_vblank: None,
+            in_flight_for: None,
+            tally: CommitTally::default(),
         };
         // The buffers already show these labels; as layers, every redraw keeps them over the widgets.
         compositor.change_key_layer(starting_labels)?;
@@ -448,6 +456,25 @@ impl Compositor {
         Ok(())
     }
 
+    /// Commits everything waiting for the next vblank once its deadline has come.
+    pub fn commit_when_due(&mut self) -> Result<()> {
+        if !self.scanout.waits_for_deadline() {
+            return Ok(());
+        }
+        let now = monotonic_now();
+        let next = next_commit(now, self.last_vblank, self.vblank_every);
+        if next.at > now {
+            return Ok(());
+        }
+        self.in_flight_for = next.for_vblank;
+        self.apply(Event::Deadline, None)
+    }
+
+    /// How the commits flipped since the last call went.
+    pub fn take_commit_summary(&mut self) -> Option<String> {
+        std::mem::take(&mut self.tally).summary()
+    }
+
     /// Collects finished page flips and what became of every picture since the last call.
     pub fn poll(&mut self) -> Result<Vec<Outcome>> {
         self.read_events()?;
@@ -467,6 +494,8 @@ impl Compositor {
                     if let Widgets::Gpu(widgets) = &mut self.widgets {
                         widgets.painter.check()?;
                     }
+                    self.tally = self.tally.flipped(flip.duration, self.in_flight_for.take(), self.vblank_every);
+                    self.last_vblank = Some(flip.duration);
                     self.apply(Event::FlipDone, Some(flip.duration))?;
                 }
             }
@@ -689,8 +718,14 @@ impl Compositor {
         Arc::clone(&self.doorbell)
     }
 
-    /// Sleeps until a page flip finishes, the doorbell rings, or `timeout` passes.
+    /// Sleeps until a page flip finishes, the doorbell rings, `timeout` passes, or what waits is due.
     pub fn wait(&mut self, timeout: Duration) -> Result<()> {
+        let timeout = if self.scanout.waits_for_deadline() {
+            let now = monotonic_now();
+            timeout.min(next_commit(now, self.last_vblank, self.vblank_every).at.saturating_sub(now))
+        } else {
+            timeout
+        };
         let timeout = Timespec::try_from(timeout).context("the compose loop's wait is too long")?;
         let mut fds = [PollFd::new(&*self.card, PollFlags::IN), PollFd::new(&*self.doorbell, PollFlags::IN)];
         match rustix::event::poll(&mut fds, Some(&timeout)) {
@@ -969,9 +1004,13 @@ fn color_names(color: Color) -> (&'static str, &'static str) {
 
 /// Flip events carry CLOCK_MONOTONIC; latency figures use the wall clock.
 fn flip_wall_time_us(flipped: Duration) -> u64 {
+    wall_time_us(flipped.as_micros() as u64, monotonic_now().as_micros() as u64, unix_micros())
+}
+
+/// The clock page flips are timed by.
+fn monotonic_now() -> Duration {
     let now = clock_gettime(ClockId::Monotonic);
-    let now_monotonic_us = now.tv_sec as u64 * 1_000_000 + now.tv_nsec as u64 / 1_000;
-    wall_time_us(flipped.as_micros() as u64, now_monotonic_us, unix_micros())
+    Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
 }
 
 fn wall_time_us(event_monotonic_us: u64, now_monotonic_us: u64, now_wall_us: u64) -> u64 {

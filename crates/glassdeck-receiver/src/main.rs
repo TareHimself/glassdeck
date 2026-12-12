@@ -597,6 +597,7 @@ fn compose_loop(
             compositor.show_changes(vec![Change::Label { at: Indicator::rect(), pixels: look.pixels() }])?;
             line_on_panel = look;
         }
+        compositor.commit_when_due()?;
         for outcome in compositor.poll()? {
             let token = match outcome {
                 Outcome::Presented { token, .. } | Outcome::Dropped { token } => token,
@@ -645,6 +646,9 @@ fn compose_loop(
 
         if effect_report_since.elapsed() >= EFFECT_REPORT_EVERY {
             if let Some(summary) = effect_times.take_summary() {
+                println!("{summary}");
+            }
+            if let Some(summary) = compositor.take_commit_summary() {
                 println!("{summary}");
             }
             effect_report_since = Instant::now();
