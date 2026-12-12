@@ -17,6 +17,8 @@ pub const MAX_DATA_LEN: usize = 60 * 1024;
 const KEY_LEN: usize = 11;
 const REGISTER_LEN: usize = 28;
 const ID_LEN: usize = 4;
+/// The vblank's time, then the time between vblanks
+const SHOWN_LEN: usize = 16;
 /// The message number
 const SCRIPT_MESSAGE_FIXED_LEN: usize = 2;
 /// The most a canvas script message's values may pack to, so the message fits one datagram.
@@ -38,10 +40,11 @@ pub enum MessageKind {
     ScriptCrashed = 9,
     Key = 10,
     Clear = 11,
+    Shown = 12,
 }
 
 impl MessageKind {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Register,
         Self::Present,
         Self::Registered,
@@ -52,6 +55,7 @@ impl MessageKind {
         Self::ScriptCrashed,
         Self::Key,
         Self::Clear,
+        Self::Shown,
     ];
 
     pub fn from_byte(byte: u8) -> Option<Self> {
@@ -126,6 +130,9 @@ pub enum FromCompositor {
     /// A message from the canvas's host half, for its script's `bridge.on_<message>`.
     ScriptMessage { message: u16, payload: Vec<u8> },
     Key(KeyChange),
+    /// One of the renderer's buffers reached the screen at the vblank `at_ns` (CLOCK_MONOTONIC), and
+    /// vblanks come `every_ns` apart.
+    Shown { at_ns: u64, every_ns: u64 },
 }
 
 /// A place on the panel, upright, in whole pixels.
@@ -245,7 +252,8 @@ impl ToCompositor {
             | MessageKind::Released
             | MessageKind::Data
             | MessageKind::ScriptMessage
-            | MessageKind::Key => Err(CompositorProtoError::WrongDirection(kind)),
+            | MessageKind::Key
+            | MessageKind::Shown => Err(CompositorProtoError::WrongDirection(kind)),
         }
     }
 }
@@ -283,6 +291,7 @@ impl FromCompositor {
                 }
                 with_header(MessageKind::Key, &body)
             }
+            Self::Shown { at_ns, every_ns } => with_header(MessageKind::Shown, &[at_ns.to_le_bytes(), every_ns.to_le_bytes()].concat()),
         }
     }
 
@@ -313,6 +322,10 @@ impl FromCompositor {
                 let u16_at = |at: usize| u16::from_le_bytes([body[at], body[at + 1]]);
                 let at = PanelRect { x: u16_at(3), y: u16_at(5), width: u16_at(7), height: u16_at(9) };
                 Ok(Self::Key(KeyChange { key: u16_at(0), down: body[2] == 1, at }))
+            }
+            MessageKind::Shown => {
+                fits(body.len() == SHOWN_LEN)?;
+                Ok(Self::Shown { at_ns: u64_at(body, 0), every_ns: u64_at(body, 8) })
             }
             MessageKind::Register | MessageKind::Present | MessageKind::ScriptCrashed | MessageKind::Clear => {
                 Err(CompositorProtoError::WrongDirection(kind))
@@ -371,6 +384,7 @@ mod tests {
             FromCompositor::ScriptMessage { message: 0, payload: Vec::new() },
             key(46, true, [612, 735, 104, 104]),
             key(0, false, [0, 0, 1, 1]),
+            FromCompositor::Shown { at_ns: 81_234_567_890, every_ns: 16_666_666 },
         ] {
             assert_eq!(FromCompositor::decode(&message.encode()), Ok(message.clone()));
         }
@@ -409,7 +423,7 @@ mod tests {
     #[test]
     fn kinds_keep_their_numbers() {
         let numbers: Vec<u8> = MessageKind::ALL.iter().map(|kind| *kind as u8).collect();
-        assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 7, 9, 10, 11]);
+        assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12]);
         let known: Vec<MessageKind> = (0..=u8::MAX).filter_map(MessageKind::from_byte).collect();
         assert_eq!(known, MessageKind::ALL);
     }
@@ -423,6 +437,7 @@ mod tests {
         assert_eq!(ToCompositor::decode(&FromCompositor::Released(1).encode()), Err(CompositorProtoError::WrongDirection(MessageKind::Released)));
         assert_eq!(FromCompositor::decode(&ToCompositor::Clear.encode()), Err(CompositorProtoError::WrongDirection(MessageKind::Clear)));
         assert_eq!(FromCompositor::decode(&[1, 4, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
+        assert_eq!(FromCompositor::decode(&[1, 12, 0, 0, 1]), Err(CompositorProtoError::BadLength { kind: MessageKind::Shown, len: 1 }));
         assert_eq!(ToCompositor::decode(&[1, 9, 0, 0, 0xff]), Err(CompositorProtoError::ReasonNotUtf8));
         assert_eq!(ToCompositor::decode(&[1, 11, 0, 0, 0]), Err(CompositorProtoError::BadLength { kind: MessageKind::Clear, len: 1 }));
         let mut not_a_bool = key(1, true, [0; 4]).encode();

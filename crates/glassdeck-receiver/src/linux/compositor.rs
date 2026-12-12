@@ -34,7 +34,7 @@ use super::{Doorbell, Picture};
 use super::mpp::{Color, Encoding, Range};
 use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
-use crate::scanout::{Effect, EffectsChange, Event, Scanout, Update, step};
+use crate::scanout::{Effect, EffectsChange, Event, Scanout, Update, step, vblank_every};
 use crate::compressed::{AFBC_16X16_SPARSE, FrameLayout, rotation};
 use crate::kept_framebuffers::{Freed, KeptFramebuffers};
 use crate::{request, screenshot};
@@ -265,6 +265,8 @@ pub struct Compositor {
     label_layers: LabelLayers,
     doorbell: Arc<Doorbell>,
     rotation: PanelRotation,
+    /// From the display mode
+    vblank_every: Duration,
 }
 
 impl Compositor {
@@ -363,6 +365,7 @@ impl Compositor {
             label_layers: LabelLayers::default(),
             doorbell: Arc::new(Doorbell::new()?),
             rotation,
+            vblank_every: vblank_every(mode.clock(), mode.hsync().2, mode.vsync().2).context("the display mode has no pixel clock")?,
         };
         // The buffers already show these labels; as layers, every redraw keeps them over the widgets.
         compositor.change_key_layer(starting_labels)?;
@@ -378,19 +381,19 @@ impl Compositor {
             return Ok(());
         }
         self.pictures.insert(token, picture);
-        self.apply(Event::Submitted(token), 0)
+        self.apply(Event::Submitted(token), None)
     }
 
     /// Hands over a key effect picture without waiting, as `submit` does a background's.
     pub fn submit_effect(&mut self, picture: Picture, token: u64) -> Result<()> {
         ensure!(matches!(picture, Picture::Shared(_)), "a key effect picture comes from a renderer");
         self.pictures.insert(token, picture);
-        self.apply(Event::EffectsSubmitted(token), 0)
+        self.apply(Event::EffectsSubmitted(token), None)
     }
 
     /// Takes the key effect layer off the screen until the next effect picture.
     pub fn effects_off(&mut self) -> Result<()> {
-        self.apply(Event::EffectsOff, 0)
+        self.apply(Event::EffectsOff, None)
     }
 
     /// Whether the video layer takes decoded pictures laid out like this one. Each layout gets one test
@@ -416,7 +419,7 @@ impl Compositor {
     /// Puts changes on the key layer at the next commit.
     pub fn show_changes(&mut self, changes: Vec<Change>) -> Result<()> {
         self.change_key_layer(changes)?;
-        self.apply(Event::KeysChanged, 0)
+        self.apply(Event::KeysChanged, None)
     }
 
     /// Widgets and labels are layers alike, labels on top, so a widget under a key never covers its label.
@@ -464,20 +467,27 @@ impl Compositor {
                     if let Widgets::Gpu(widgets) = &mut self.widgets {
                         widgets.painter.check()?;
                     }
-                    self.apply(Event::FlipDone, flip_wall_time_us(flip.duration))?;
+                    self.apply(Event::FlipDone, Some(flip.duration))?;
                 }
             }
         }
         Ok(())
     }
 
-    fn apply(&mut self, event: Event, flipped_at_us: u64) -> Result<()> {
+    /// `flipped`: when the flip that `event` reports happened, on CLOCK_MONOTONIC.
+    fn apply(&mut self, event: Event, flipped: Option<Duration>) -> Result<()> {
         let (next, effects) = step(self.scanout, event)?;
         self.scanout = next;
         for effect in effects {
             match effect {
                 Effect::Commit(update) => self.commit(update)?,
-                Effect::Presented(token) => self.outcomes.push(Outcome::Presented { token, at_us: flipped_at_us }),
+                Effect::Presented(token) => {
+                    let flipped = flipped.context("a picture reached the screen without a flip")?;
+                    if let Some(Picture::Shared(picture)) = self.pictures.get(&token) {
+                        picture.shown(flipped, self.vblank_every);
+                    }
+                    self.outcomes.push(Outcome::Presented { token, at_us: flip_wall_time_us(flipped) });
+                }
                 Effect::Release(token) => {
                     let picture = self.pictures.remove(&token).context("released a picture that was never submitted")?;
                     if let Picture::Decoded(_) = picture {

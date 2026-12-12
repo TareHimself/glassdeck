@@ -20,6 +20,7 @@ pub mod job;
 pub mod key_effects;
 #[cfg(windows)]
 pub mod offscreen;
+pub mod pacing;
 pub mod program;
 pub mod script;
 pub mod state;
