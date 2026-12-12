@@ -16,6 +16,7 @@ mod vectors;
 
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::LazyLock;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result, anyhow};
@@ -30,12 +31,19 @@ pub use live::LiveCache;
 /// Noto Sans JP Bold (SIL Open Font License, `fonts/OFL.txt`): Latin, Cyrillic and Japanese.
 const BUILT_IN_FONT: &[u8] = include_bytes!("../fonts/NotoSansJP-Bold.otf");
 
-/// The font at `path`, or the built-in one.
-pub fn load_font(path: Option<&Path>) -> Result<Font> {
-    let bytes = match path {
-        Some(path) => std::fs::read(path).with_context(|| format!("reading font {}", path.display()))?,
-        None => BUILT_IN_FONT.to_vec(),
-    };
+static BUILT_IN: LazyLock<Font> = LazyLock::new(|| parse_font(BUILT_IN_FONT.to_vec()).expect("the built-in font parses"));
+
+/// The built-in font, parsed on first use and shared: a parse takes about 100 ms and holds the whole font.
+pub fn built_in_font() -> &'static Font {
+    &BUILT_IN
+}
+
+/// The font file at `path`.
+pub fn load_font(path: &Path) -> Result<Font> {
+    parse_font(std::fs::read(path).with_context(|| format!("reading font {}", path.display()))?)
+}
+
+fn parse_font(bytes: Vec<u8>) -> Result<Font> {
     Font::from_bytes(bytes, FontSettings::default()).map_err(|e| anyhow!("parsing the font: {e}"))
 }
 

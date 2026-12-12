@@ -113,7 +113,7 @@ pub(crate) type Out = Rc<dyn Fn(PreviewChange)>;
 /// What the preview thread holds for the whole session.
 pub(crate) struct Session {
     out: Out,
-    font: fontdue::Font,
+    font: &'static fontdue::Font,
     services: Services,
     scratch: PathBuf,
     /// Wakes the preview thread for `net` answers; stills have none and never wait
@@ -200,7 +200,7 @@ impl Session {
     }
 
     fn with_media(out: Out, media: Media, wake: Option<Wake>) -> Result<Self> {
-        let font = glassdeck_widget::load_font(None)?;
+        let font = glassdeck_widget::built_in_font();
         static SESSIONS: AtomicU32 = AtomicU32::new(0);
         let session = SESSIONS.fetch_add(1, Ordering::Relaxed);
         let scratch = std::env::temp_dir().join(format!("glassdeck-preview-{}-{session}", std::process::id()));
@@ -247,7 +247,7 @@ pub(crate) fn step(cx: &Session, r: &mut Running) -> Drawn {
     let frame_dt = r.instance.wants_frame().then(|| r.last_frame.map_or(FRAME, |at| now - at));
     r.last_frame = frame_dt.map(|_| now);
     r.instance.tick(now, frame_dt);
-    let tile = r.instance.draw(&cx.font, &r.live, Drawing::Cpu);
+    let tile = r.instance.draw(cx.font, &r.live, Drawing::Cpu);
     if let Some(error) = r.instance.error() {
         if r.reported.as_deref() == Some(error) {
             return Drawn::Nothing;

@@ -566,7 +566,7 @@ mod tests {
         let files: [(&str, &[u8]); 3] = [("keyboard/cells.sprite.json", json), ("keyboard/cells.sprite.1.png", &cell_sheet(4, 2)), ("keyboard/logo.png", &cell_sheet(1, 1))];
         let (_scratch, installed) = module_with_pictures("astc-board", script, None, &files, glassdeck_package::BoardPictures::ForTheKeyboard(&BlankAstc));
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        let drawn = instance.draw(&font(), &LiveCache::default(), Drawing::Gpu).expect("the first draw");
+        let drawn = instance.draw(font(), &LiveCache::default(), Drawing::Gpu).expect("the first draw");
         assert_eq!(instance.error(), None);
         let Drawn::Scene(shapes) = drawn else { panic!("drawn for the GPU, so a scene") };
         let [Shape::Bitmap { bitmap: logo, part: None, filter: crate::Filter::Linear, .. }, Shape::Bitmap { bitmap: cells, part: Some(part), filter: crate::Filter::Pixel, .. }] = shapes.as_slice() else {
@@ -579,7 +579,7 @@ mod tests {
 
         let (_scratch, installed) = module_with_pictures("astc-cpu", script, None, &files, glassdeck_package::BoardPictures::ForTheKeyboard(&BlankAstc));
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
+        instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
         assert!(instance.error().is_some_and(|e| e.contains("only the GPU draws")), "{:?}", instance.error());
     }
 
@@ -587,8 +587,8 @@ mod tests {
         PlacedWidget { package: glassdeck_package::QualifiedId::parse("widget.local.user.test").unwrap(), placement: Placement { x: 0, y: 0, w: 64, h: 32 } }
     }
 
-    fn font() -> Font {
-        crate::load_font(None).unwrap()
+    fn font() -> &'static Font {
+        crate::built_in_font()
     }
 
     fn pixels(drawn: &Drawn) -> &[u32] {
@@ -616,14 +616,14 @@ mod tests {
         "##;
         let (_scratch, installed) = module("draws", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        let first = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
+        let first = instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
         assert_eq!(opaque_pixels(&first), 32 * 32);
-        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none());
+        assert!(instance.draw(font(), &LiveCache::default(), Drawing::Cpu).is_none());
 
         instance.deliver_options(&rmpv_map_n(3));
-        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none(), "options alone don't redraw");
+        assert!(instance.draw(font(), &LiveCache::default(), Drawing::Cpu).is_none(), "options alone don't redraw");
         instance.deliver_options(&rmpv_map_n(5));
-        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_some());
+        assert!(instance.draw(font(), &LiveCache::default(), Drawing::Cpu).is_some());
     }
 
     #[test]
@@ -650,11 +650,11 @@ mod tests {
             }
         };
         send(&mut instance, 1);
-        assert_eq!(opaque_pixels(&instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw")), 1);
-        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none(), "a message alone doesn't redraw");
+        assert_eq!(opaque_pixels(&instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw")), 1);
+        assert!(instance.draw(font(), &LiveCache::default(), Drawing::Cpu).is_none(), "a message alone doesn't redraw");
 
         send(&mut instance, 5);
-        assert_eq!(opaque_pixels(&instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("asked for")), 5);
+        assert_eq!(opaque_pixels(&instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("asked for")), 5);
         assert!(matches!(instance.run, Run::Running(_)));
     }
 
@@ -669,15 +669,15 @@ mod tests {
         "##;
         let (_scratch, installed) = module("moves", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        assert_eq!(opaque_pixels(&instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw")), 1);
+        assert_eq!(opaque_pixels(&instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw")), 1);
         instance.move_to(Placement { x: 10, ..widget().placement });
-        assert_eq!(opaque_pixels(&instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("painted again")), 1);
-        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none());
+        assert_eq!(opaque_pixels(&instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("painted again")), 1);
+        assert!(instance.draw(font(), &LiveCache::default(), Drawing::Cpu).is_none());
         instance.repaint();
-        assert_eq!(opaque_pixels(&instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("painted again")), 1);
+        assert_eq!(opaque_pixels(&instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("painted again")), 1);
 
         instance.resize(Placement { w: 48, ..widget().placement });
-        assert_eq!(opaque_pixels(&instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("drawn at its new size")), 2);
+        assert_eq!(opaque_pixels(&instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("drawn at its new size")), 2);
     }
 
     #[test]
@@ -691,7 +691,7 @@ mod tests {
         let first = Instance::start(0, &widget(), installed.clone(), None, None);
         let saved = first.unload();
         let mut second = Instance::start(0, &widget(), installed, saved, None);
-        let tile = second.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
+        let tile = second.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
         assert_eq!(opaque_pixels(&tile), 2, "count was 1, then 2 after the reload");
 
         let (_scratch, installed) = module("no-draw", "script.on_resize(function() end)");
@@ -720,7 +720,7 @@ mod tests {
         "##;
         let (_scratch, installed) = module_with("image", script, &[("keyboard/icons/dot.svg", svg.as_bytes())]);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
+        let tile = instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
         assert!(matches!(instance.run, Run::Running(_)));
         assert_eq!(opaque_pixels(&tile), 16 * 16);
     }
@@ -771,7 +771,7 @@ mod tests {
             end)
         "#;
         let (_scratch, mut instance) = sprite_instance("sprite-cpu", script);
-        let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
+        let tile = instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
         assert_eq!(instance.error(), None);
         let pixels = pixels(&tile);
         for (left, index) in [(0, 2), (32, 1)] {
@@ -787,7 +787,7 @@ mod tests {
     fn a_filter_is_one_of_three() {
         let script = r#"script.on_draw(function(ui) ui:sprite(sprite.manual(script.resources.cells), { frame = 1, filter = "smooth" }) end)"#;
         let (_scratch, mut instance) = sprite_instance("sprite-filter", script);
-        drop(instance.draw(&font(), &LiveCache::default(), Drawing::Gpu));
+        drop(instance.draw(font(), &LiveCache::default(), Drawing::Gpu));
         assert!(instance.error().is_some_and(|e| e.contains(r#"filter is "linear", "nearest" or "pixel""#)), "{:?}", instance.error());
     }
 
@@ -799,7 +799,7 @@ mod tests {
             script.on_draw(function(ui) ui:sprite(cells, { time = 0.85, size = 24 }) end)
         "#;
         let (_scratch, mut instance) = sprite_instance("sprite-gpu", script);
-        let drawn = instance.draw(&font(), &LiveCache::default(), Drawing::Gpu).expect("the first draw");
+        let drawn = instance.draw(font(), &LiveCache::default(), Drawing::Gpu).expect("the first draw");
         assert_eq!(instance.error(), None);
         let Drawn::Scene(shapes) = drawn else { panic!("drawn for the GPU, so a scene") };
         let [Shape::Bitmap { bitmap, part: Some(part), .. }] = shapes.as_slice() else { panic!("one cell of a bitmap, not {} shapes", shapes.len()) };
@@ -823,7 +823,7 @@ mod tests {
             script.on_draw(function(ui) ui:row({ align = "start" }, function() ui:sprite(cells, { frame = 2 }) end) end)
         "#;
         let (_scratch, mut instance) = sprite_instance("sprite-row", script);
-        let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
+        let tile = instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
         assert_eq!(instance.error(), None);
         let opaque: Vec<u32> = pixels(&tile).iter().copied().filter(|p| *p >> 24 == 0xFF).collect();
         assert_eq!(opaque.len(), 8 * 8);
@@ -854,7 +854,7 @@ script.on_draw(function(ui) end)"), *error))
 script.on_draw(function(ui) {call} end)"), *error)));
         for (n, (script, error)) in scripts.enumerate() {
             let (_scratch, mut instance) = sprite_instance(&format!("sprite-refused-{n}"), &script);
-            instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
+            instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
             let said = instance.error().unwrap_or("no error");
             assert!(said.contains(error), "{script}\nsaid: {said}");
         }
@@ -868,16 +868,16 @@ script.on_draw(function(ui) {call} end)"), *error)));
         "#;
         let (_scratch, mut instance) = sprite_instance("sprite-redraw", script);
         let before = Instant::now();
-        instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
+        instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
         let drawn = Instant::now();
         assert_eq!(instance.error(), None);
         let due = instance.next_timer().expect("a redraw when frame 2 ends");
         let left = Duration::from_millis(250);
         assert!(before + left <= due && due <= drawn + left, "{:?} after the draw started", due - before);
         instance.tick(due - Duration::from_millis(1), None);
-        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none(), "not due yet");
+        assert!(instance.draw(font(), &LiveCache::default(), Drawing::Cpu).is_none(), "not due yet");
         instance.tick(due, None);
-        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_some(), "due");
+        assert!(instance.draw(font(), &LiveCache::default(), Drawing::Cpu).is_some(), "due");
     }
 
     #[test]
@@ -889,7 +889,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         let noto = include_bytes!("../fonts/NotoSansJP-Bold.otf");
         let (_scratch, installed) = module_with("font", script, &[("keyboard/fonts/noto.otf", noto)]);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
+        let tile = instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("the first draw");
         assert!(matches!(instance.run, Run::Running(_)));
         assert!(opaque_pixels(&tile) > 0);
     }
@@ -902,7 +902,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         "##;
         let (_scratch, installed) = module_with("bad-font", script, &[("keyboard/fonts/bad.ttf", b"not a font")]);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
+        instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
         assert!(
             matches!(instance.run, Run::Failed(Failed { error: ref m, .. }) if m.contains("as a font")),
             "{:?}",
@@ -928,20 +928,20 @@ script.on_draw(function(ui) {call} end)"), *error)));
         let (_scratch, installed) = module("live", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
         let mut live = LiveCache::default();
-        assert_eq!(opaque_pixels(&instance.draw(&font(), &live, Drawing::Cpu).expect("the first draw")), 0);
+        assert_eq!(opaque_pixels(&instance.draw(font(), &live, Drawing::Cpu).expect("the first draw")), 0);
 
         let cover = LiveName::parse("cover").unwrap();
         let mut green = resvg::tiny_skia::Pixmap::new(4, 4).unwrap();
         green.fill(resvg::tiny_skia::Color::from_rgba8(0, 255, 0, 255));
         live.put(cover.clone(), green.encode_png().unwrap()).unwrap();
         instance.live_changed(std::slice::from_ref(&cover));
-        let tile = instance.draw(&font(), &live, Drawing::Cpu).expect("painted again with the new resource, without running the script");
+        let tile = instance.draw(font(), &live, Drawing::Cpu).expect("painted again with the new resource, without running the script");
         assert!(matches!(instance.run, Run::Running(_)));
         assert_eq!(opaque_pixels(&tile), 16 * 16);
 
         live.put(cover.clone(), Vec::new()).unwrap();
         instance.live_changed(&[cover]);
-        assert_eq!(opaque_pixels(&instance.draw(&font(), &live, Drawing::Cpu).expect("a redraw after removal")), 0);
+        assert_eq!(opaque_pixels(&instance.draw(font(), &live, Drawing::Cpu).expect("a redraw after removal")), 0);
     }
 
     #[test]
@@ -949,9 +949,9 @@ script.on_draw(function(ui) {call} end)"), *error)));
         let script = "script.on_draw(function() while true do end end)";
         let (_scratch, installed) = module("endless", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
+        let tile = instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("an error tile");
         assert!(pixels(&tile).iter().any(|p| *p != 0));
-        assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_none());
+        assert!(instance.draw(font(), &LiveCache::default(), Drawing::Cpu).is_none());
         assert!(matches!(instance.run, Run::Failed(Failed { error: ref m, .. }) if m.contains("used more than 100 ms of CPU time")));
         assert_eq!(instance.crash(), None, "it may only mean the machine was busy");
     }
@@ -961,7 +961,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         [Drawing::Cpu, Drawing::Gpu].map(|drawing| {
             let (_scratch, installed) = module(&format!("{name}-{drawing:?}"), script);
             let mut instance = Instance::start(0, &widget(), installed, None, None);
-            assert!(instance.draw(&font(), &LiveCache::default(), drawing).is_some(), "{name} draws its error or itself");
+            assert!(instance.draw(font(), &LiveCache::default(), drawing).is_some(), "{name} draws its error or itself");
             instance.error().unwrap_or("none").to_owned()
         })
     }
@@ -1056,7 +1056,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
             let (_scratch, installed) = module(&format!("memory-{name}"), &script);
             let mut instance = Instance::start(0, &widget(), installed, None, None);
             for _ in 0..20_000 {
-                instance.draw(&font, &live, Drawing::Gpu);
+                instance.draw(font, &live, Drawing::Gpu);
                 if instance.error().is_some() {
                     break;
                 }
@@ -1079,7 +1079,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         let mut instance = Instance::start(0, &widget(), installed, None, None);
         let (font, live) = (font(), LiveCache::default());
         for _ in 0..1_000 {
-            instance.draw(&font, &live, Drawing::Gpu);
+            instance.draw(font, &live, Drawing::Gpu);
             assert_eq!(instance.error(), None);
         }
     }
@@ -1113,7 +1113,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         let script = "script.on_draw(function(ui) for i = 1, 60 do ui:text(i .. string.rep('M', 30), { font_size = 512 }) end end)";
         let (_scratch, installed) = module("pixels", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        instance.draw(&font(), &LiveCache::default(), Drawing::Gpu);
+        instance.draw(font(), &LiveCache::default(), Drawing::Gpu);
         assert!(instance.error().unwrap().contains("too many pixels"), "{:?}", instance.error());
     }
 
@@ -1127,7 +1127,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         for drawing in [Drawing::Cpu, Drawing::Gpu] {
             let (_scratch, installed) = module_with(&format!("big-{drawing:?}"), script, &[("keyboard/big.png", &png)]);
             let mut instance = Instance::start(0, &widget(), installed, None, None);
-            assert!(instance.draw(&font(), &LiveCache::default(), drawing).is_some());
+            assert!(instance.draw(font(), &LiveCache::default(), drawing).is_some());
             assert!(instance.error().unwrap().contains("20000x20000 is too big to draw"), "{:?}", instance.error());
         }
     }
@@ -1144,7 +1144,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         let mut broken = Instance::start(0, &widget(), installed, None, None);
         broken.with_live(|_| panic!("inside the widget"));
         assert!(broken.error().unwrap().contains("inside the widget"));
-        assert!(broken.draw(&font(), &LiveCache::default(), Drawing::Gpu).is_some(), "its error tile");
+        assert!(broken.draw(font(), &LiveCache::default(), Drawing::Gpu).is_some(), "its error tile");
         broken.tick(Instant::now(), None);
         assert_eq!(broken.unload(), None);
     }
@@ -1164,7 +1164,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
                 let installed = Installed { package: Rc::clone(&package), modified };
                 let placed = PlacedWidget { placement: Placement { x: 0, y: 0, w, h }, ..widget() };
                 let mut instance = Instance::start(0, &placed, installed, None, None);
-                let tile = instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).expect("a first draw");
+                let tile = instance.draw(font(), &LiveCache::default(), Drawing::Cpu).expect("a first draw");
                 assert!(instance.error().is_none(), "{name} at {w}x{h}: {:?}", instance.error());
                 assert!(pixels(&tile).iter().any(|p| *p >> 24 != 0), "{name} at {w}x{h} drew nothing");
                 if let Some(shots) = std::env::var_os("GLASSDECK_WIDGET_SHOTS") {
@@ -1192,7 +1192,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         "#;
         let (_scratch, installed) = module("outside", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
+        instance.draw(font(), &LiveCache::default(), Drawing::Cpu);
         instance.deliver_options(&rmpv_map_n(1));
         assert!(matches!(instance.run, Run::Failed(Failed { error: ref m, .. }) if m.contains("only works inside script.on_draw")));
     }
@@ -1202,7 +1202,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
         let script = "script.on_draw(function(ui) ui:text('hi', { colour = '#fff' }) end)";
         let (_scratch, installed) = module("typo", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
+        instance.draw(font(), &LiveCache::default(), Drawing::Cpu);
         assert!(matches!(instance.run, Run::Failed(Failed { error: ref m, .. }) if m.contains("unknown option colour")));
     }
 
@@ -1219,12 +1219,12 @@ script.on_draw(function(ui) {call} end)"), *error)));
         "#;
         let (_scratch, installed) = module("frames", script);
         let mut instance = Instance::start(0, &widget(), installed, None, None);
-        instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
+        instance.draw(font(), &LiveCache::default(), Drawing::Cpu);
         let now = Instant::now();
         for expected in [true, true, false] {
             assert_eq!(instance.wants_frame(), expected);
             instance.tick(now, Some(Duration::from_millis(16)));
-            assert_eq!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_some(), expected);
+            assert_eq!(instance.draw(font(), &LiveCache::default(), Drawing::Cpu).is_some(), expected);
         }
     }
 
@@ -1234,7 +1234,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
             let script = format!("script.on_draw(function(ui) ui:text({title:?}, {{ size = vector.create(64, 20), overflow = 'scroll' }}) end)");
             let (_scratch, installed) = module("scroll", &script);
             let mut instance = Instance::start(0, &widget(), installed, None, None);
-            assert!(instance.draw(&font(), &LiveCache::default(), Drawing::Cpu).is_some());
+            assert!(instance.draw(font(), &LiveCache::default(), Drawing::Cpu).is_some());
             assert_eq!(instance.wants_frame(), scrolls, "{title}");
         }
     }
@@ -1250,7 +1250,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
             let script = format!("script.on_draw(function(ui) ui:text('x', {options}) end)");
             let (_scratch, installed) = module("text-options", &script);
             let mut instance = Instance::start(0, &widget(), installed, None, None);
-            instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
+            instance.draw(font(), &LiveCache::default(), Drawing::Cpu);
             assert!(instance.error().is_some_and(|e| e.contains(says)), "{options}: {:?}", instance.error());
         }
     }
@@ -1266,7 +1266,7 @@ script.on_draw(function() error('boom') end)";
         let mut instance = Instance::start(0, &widget(), installed, None, Some(print));
         assert_eq!(*printed.borrow(), ["hello	2	true"]);
         assert_eq!(instance.error(), None);
-        instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
+        instance.draw(font(), &LiveCache::default(), Drawing::Cpu);
         assert!(instance.error().is_some_and(|e| e.contains("boom")));
     }
 
@@ -1285,7 +1285,7 @@ script.on_draw(function() error('boom') end)";
             let modified = fs::metadata(&out).unwrap().modified().unwrap();
             let placed = PlacedWidget { package: id, placement: Placement { x: 0, y: 0, w: 320, h: 160 } };
             let mut instance = Instance::start(0, &placed, Installed { package: Rc::new(package), modified }, None, None);
-            instance.draw(&font(), &LiveCache::default(), Drawing::Cpu);
+            instance.draw(font(), &LiveCache::default(), Drawing::Cpu);
             assert!(matches!(instance.run, Run::Running(_)), "{} doesn't run", folder.display());
             drop(instance);
             fs::remove_file(&out).unwrap();

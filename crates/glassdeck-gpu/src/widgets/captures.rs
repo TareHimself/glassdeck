@@ -11,7 +11,7 @@ use glassdeck_luau::messages::read_messages;
 use glassdeck_luau::placement::{PlacedWidget, Placement};
 use glassdeck_messages::{Shape as Carries, Value as Carried, encode};
 use glassdeck_package::pack_folder;
-use glassdeck_widget::{Drawing, Drawn, Installed, Instance, LiveCache, load_font};
+use glassdeck_widget::{Drawing, Drawn, Installed, Instance, LiveCache, built_in_font};
 use serde_json::{Value, json};
 
 use super::plan::{Planner, Scene};
@@ -117,7 +117,7 @@ fn run(sample: &Sample) -> Vec<Shape> {
         instance.deliver_message(number, &encode(&message.shape, &carried(&message.shape, value)));
     }
     instance.tick(Instant::now(), Some(Duration::from_millis(16)));
-    let drawn = instance.draw(&load_font(None).unwrap(), &live, Drawing::Gpu);
+    let drawn = instance.draw(built_in_font(), &live, Drawing::Gpu);
     assert_eq!(instance.error(), None, "{}", sample.name);
     let Some(Drawn::Scene(shapes)) = drawn else { panic!("{} didn't draw a scene", sample.name) };
     drop(instance);

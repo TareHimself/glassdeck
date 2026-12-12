@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use glassdeck_widget::{Command, Shadow, VectorPath, load_font, rasterised_and_scene};
+use glassdeck_widget::{Command, Shadow, VectorPath, built_in_font, rasterised_and_scene};
 use serde_json::{Value, json};
 
 use super::tests::{SIZE, color, commands, gradients, groups, paths, shadows};
@@ -32,7 +32,7 @@ pub(super) struct Scene {
 
 pub(super) fn scenes() -> Vec<Scene> {
     let drawn = |name, area, turned, atlas, commands: &[Command]| {
-        let (mut rasterised, shapes) = rasterised_and_scene(commands, area, &load_font(None).unwrap()).unwrap();
+        let (mut rasterised, shapes) = rasterised_and_scene(commands, area, built_in_font()).unwrap();
         if turned {
             rasterised.reverse();
         }
