@@ -46,7 +46,7 @@ pub struct CanvasSources<'a> {
 }
 
 impl CanvasSources<'_> {
-    fn source(&self) -> CanvasSource {
+    pub fn source(&self) -> CanvasSource {
         CanvasSource { shader: self.shader.to_owned(), scripted: self.keyboard.is_some() }
     }
 }
@@ -130,7 +130,7 @@ fn shader_script_halves(sources: &CanvasSources) -> Result<(String, HalfTypes)> 
 }
 
 /// `path` is what Slang's messages call the shader.
-pub(crate) fn compile_arm(slang: &Slang, source: &CanvasSource, path: &str) -> Result<ArmCode> {
+pub fn compile_arm(slang: &Slang, source: &CanvasSource, path: &str) -> Result<ArmCode> {
     let shader = Source { name: "canvas", path, text: &source.shader };
     let shape = read_shape(slang, shader, source.scripted)?;
     let mut passes = shape
