@@ -30,6 +30,8 @@ pub enum Command {
     PressRefinementStatus = 112,
     PutPressRefinement = 113,
     GetPressRefinement = 114,
+    /// The crash sector's bytes, a `crash::CrashRecord` or erased flash.
+    GetLastCrash = 115,
 }
 
 impl Command {
@@ -50,6 +52,7 @@ impl Command {
             112 => PressRefinementStatus,
             113 => PutPressRefinement,
             114 => GetPressRefinement,
+            115 => GetLastCrash,
             _ => return None,
         })
     }
@@ -59,7 +62,9 @@ impl Command {
     fn takes_payload(code: u8, bytes: u32, max: usize) -> bool {
         match Self::from_code(code) {
             Some(Self::PutPressRefinement) => bytes as usize == REFINEMENT_RECORD_LEN,
-            Some(Self::PressRefinementStatus | Self::GetPressRefinement) => false,
+            Some(Self::PressRefinementStatus | Self::GetPressRefinement | Self::GetLastCrash) => {
+                false
+            }
             _ => bytes as usize <= max,
         }
     }

@@ -78,6 +78,9 @@ pub fn run(command: ScannerCommand) -> Result<()> {
                 ),
                 (CommandSet::Keyglass, None) => println!("runtime state: not answered"),
             }
+            if let Some(crash) = identity.last_crash {
+                println!("last crash: {crash}");
+            }
         }
         ScannerCommand::Backup { dir } => {
             let described = scanner::backup(&dir, notes)?;

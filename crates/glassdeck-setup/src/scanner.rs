@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
+use glassdeck_scanner_proto::crash::{
+    CRASH_SECTOR, CRASHES_BEFORE_STOPPING, CrashRecord, CrashSector, HEAD_LEN, ParseError,
+};
 use glassdeck_scanner_proto::keymap::{Keymap, ProfileSettings};
 use glassdeck_scanner_proto::usb::{
     Command, FIRMWARE_PACKET, PID, REFINEMENT_RECORD_LEN, RefinementState, Reply, RuntimeState, VID,
@@ -141,6 +144,10 @@ impl CommandSet {
     }
 }
 
+/// How Glassdeck's own firmware starts its version. Only it keeps crashes, and other
+/// Keyglass-derived firmware may not answer a command it doesn't know.
+pub const GLASSDECK_FIRMWARE: &str = "glassdeck-scanner ";
+
 /// The profile file's number. Flux's own firmware refuses `FILE_TO_HOST` without it.
 const PROFILE_FILE: [u8; 4] = 0u32.to_le_bytes();
 
@@ -172,6 +179,40 @@ fn runtime_state(pipe: &mut impl Pipe) -> Result<Option<RuntimeState>> {
         .transpose()
 }
 
+/// A crash the key scanner recorded. `id` is the same for the same record, whether it was read
+/// from the firmware or through the boot ROM.
+#[derive(Clone, Debug)]
+pub struct LastCrash {
+    pub id: u64,
+    pub record: Result<CrashRecord, ParseError>,
+}
+
+impl LastCrash {
+    /// `None` when `bytes` hold no crash.
+    fn read(bytes: &[u8]) -> Option<Self> {
+        let record = CrashRecord::parse(bytes).transpose()?;
+        Some(Self {
+            id: fingerprint(bytes),
+            record,
+        })
+    }
+}
+
+/// Reads after "it", as in "the key scanner restarted after it panicked at ...".
+impl std::fmt::Display for LastCrash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.record {
+            Ok(record) => record.fmt(f),
+            Err(why) => write!(f, "crashed, but the record of it is damaged: {why}"),
+        }
+    }
+}
+
+/// `None` from Glassdeck builds from before crashes were kept, which refuse the command.
+fn last_crash(pipe: &mut impl Pipe) -> Result<Option<LastCrash>> {
+    Ok(optional(pipe, Command::GetLastCrash)?.and_then(|bytes| LastCrash::read(&bytes)))
+}
+
 /// What the key scanner says about itself.
 #[derive(Clone, Debug)]
 pub struct Identity {
@@ -180,22 +221,106 @@ pub struct Identity {
     pub usb_serial: Option<String>,
     /// Only Keyglass-derived firmware has it.
     pub state: Option<RuntimeState>,
+    pub last_crash: Option<LastCrash>,
 }
 
 pub fn identify() -> Result<Identity> {
     let mut pipe = UsbPipe::open()?;
-    let firmware = firmware_version(&mut pipe)?;
+    let usb_serial = pipe.serial.clone();
+    ask_identity(&mut pipe, usb_serial)
+}
+
+fn ask_identity(pipe: &mut impl Pipe, usb_serial: Option<String>) -> Result<Identity> {
+    let firmware = firmware_version(pipe)?;
     let commands = CommandSet::of(&firmware);
     let state = match commands {
         CommandSet::Flux => None,
-        CommandSet::Keyglass => runtime_state(&mut pipe)?,
+        CommandSet::Keyglass => runtime_state(pipe)?,
+    };
+    let last_crash = if firmware.starts_with(GLASSDECK_FIRMWARE) {
+        last_crash(pipe)?
+    } else {
+        None
     };
     Ok(Identity {
         firmware,
         commands,
-        usb_serial: pipe.serial,
+        usb_serial,
         state,
+        last_crash,
     })
+}
+
+/// What the crash sector says while the key scanner waits in its boot ROM.
+#[derive(Debug)]
+pub enum BootRomRead {
+    /// It crashed `crashes` times in a row and stopped.
+    Stopped {
+        crashes: u32,
+        last_crash: Option<LastCrash>,
+    },
+    /// There for something else, such as a flash that didn't finish.
+    Waiting {
+        last_crash: Option<LastCrash>,
+    },
+    /// The boot ROM didn't open, which on Windows means it has no driver.
+    DriverMissing,
+    Failed(anyhow::Error),
+}
+
+impl BootRomRead {
+    fn of(sector: &CrashSector) -> Self {
+        let last_crash = LastCrash::read(&sector.record());
+        if sector.stopped() {
+            Self::Stopped {
+                crashes: CRASHES_BEFORE_STOPPING,
+                last_crash,
+            }
+        } else {
+            Self::Waiting { last_crash }
+        }
+    }
+}
+
+/// The key scanner by what it's doing, as far as USB shows.
+#[derive(Debug)]
+pub enum Found {
+    Running(Identity),
+    InBootRom(BootRomRead),
+    /// Not on USB, or its firmware doesn't answer.
+    Missing,
+}
+
+/// Looks for the key scanner's firmware, then for an RP2040 in its boot ROM.
+pub fn find() -> Result<Found> {
+    if let Ok(identity) = identify() {
+        return Ok(Found::Running(identity));
+    }
+    Ok(match picoboot::ports()?.as_slice() {
+        [] => Found::Missing,
+        [port] => Found::InBootRom(read_crash_sector(port)),
+        more => Found::InBootRom(BootRomRead::Failed(anyhow!(
+            "{} RP2040s are in their boot ROM; unplug all but this keyboard",
+            more.len()
+        ))),
+    })
+}
+
+/// Opens the boot ROM once, unlike a backup, which waits for Windows to set it up.
+fn read_crash_sector(port: &Port) -> BootRomRead {
+    let Ok(mut rom) = BootRom::open(port) else {
+        return BootRomRead::DriverMissing;
+    };
+    match rom.read_flash(CRASH_SECTOR, HEAD_LEN as u32, |_| {}) {
+        Ok(head) => match head.try_into() {
+            Ok(head) => BootRomRead::of(&CrashSector::new(head)),
+            Err(head) => BootRomRead::Failed(anyhow!(
+                "the boot ROM sent {} bytes of the crash sector",
+                head.len()
+            )),
+        },
+        Err(e) => BootRomRead::Failed(e.context("reading the crash sector")),
+    }
 }
 
 /// What a finished backup records about the keyboard it came from.
@@ -616,14 +741,19 @@ pub fn in_boot_rom() -> bool {
 /// Leaves the boot ROM and waits for the firmware to answer.
 pub fn leave_boot_rom() -> Result<()> {
     open_boot_rom(&only_boot_rom()?)?.reboot()?;
-    wait_for_firmware("the key scanner's firmware")?;
-    Ok(())
+    match wait_for_firmware("the key scanner's firmware") {
+        Ok(_) => Ok(()),
+        Err(_) if in_boot_rom() => {
+            bail!("the key scanner crashed again as it started, and went back to its boot ROM")
+        }
+        Err(e) => Err(e),
+    }
 }
 
-/// Gets the keyboard into its boot ROM. With `allow_boot_rom`, a lone RP2040 already in its
-/// boot ROM (as after three crashes in a row) is taken to be this keyboard; the calibration
-/// check that follows proves it or stops.
-fn into_boot_rom(backup: &Backup, allow_boot_rom: bool, notes: Notes) -> Result<BootRom> {
+/// Gets the keyboard into its boot ROM. A lone RP2040 already in its boot ROM (as after three
+/// crashes in a row) is taken to be this keyboard; the calibration check that follows proves it
+/// or stops.
+fn into_boot_rom(backup: &Backup, notes: Notes) -> Result<BootRom> {
     match (key_scanners()?, picoboot::ports()?.as_slice()) {
         (1, []) => {
             let pipe = UsbPipe::open()?;
@@ -636,7 +766,7 @@ fn into_boot_rom(backup: &Backup, allow_boot_rom: bool, notes: Notes) -> Result<
             }
             reboot_to_boot_rom(pipe, notes)
         }
-        (0, [port]) if allow_boot_rom => {
+        (0, [port]) => {
             said(notes, "the key scanner is already in its boot ROM");
             open_boot_rom(port)
         }
@@ -749,7 +879,7 @@ pub fn flash(uf2: &Path, backup: &Backup, notes: Notes) -> Result<()> {
     let image = fs::read(uf2).with_context(|| format!("reading {}", uf2.display()))?;
     let image = FirmwareImage::parse(image)
         .with_context(|| format!("{} can't be flashed; nothing was written", uf2.display()))?;
-    let rom = into_boot_rom(backup, false, notes)?;
+    let rom = into_boot_rom(backup, notes)?;
     let (mut rom, _) = check_same_keyboard(rom, backup, notes)?;
     write_sectors(&mut rom, image.sectors(), notes).context(
         "the firmware is only partly written. Put the backup's back with `glassdeck scanner restore`. If it \
@@ -803,7 +933,7 @@ fn rewrite(rom: &mut BootRom, backup: &Backup, sectors: &[usize], notes: Notes) 
 /// Puts the backup's firmware (and with `settings`, its settings partition) back, rewriting
 /// only the sectors that differ.
 pub fn restore(backup: &Backup, settings: bool, notes: Notes) -> Result<()> {
-    let rom = into_boot_rom(backup, true, notes)?;
+    let rom = into_boot_rom(backup, notes)?;
     let (rom, live_partition) = check_same_keyboard(rom, backup, notes)?;
     let refusal = if settings {
         None
@@ -958,6 +1088,7 @@ fn start_backup_firmware(
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use glassdeck_scanner_proto::crash::{Commit, CrashKind, RECORD_LEN};
     use glassdeck_scanner_proto::usb::{Header, response_packets};
     use std::collections::VecDeque;
 
@@ -1027,6 +1158,87 @@ pub mod tests {
         assert!(
             pipe.answers.is_empty(),
             "the trailing zero-length packet is read too"
+        );
+    }
+
+    #[test]
+    fn the_last_crash_is_asked_and_firmware_without_one_refuses() {
+        let crash = CrashRecord {
+            commit: Commit::head("ea909cb"),
+            uptime_ms: 4_000,
+            kind: CrashKind::Fault {
+                pc: 0x1000_0400,
+                lr: 0x1000_0201,
+            },
+        };
+        let mut pipe = Fake::default();
+        pipe.answer(Reply::Ack, &crash.encode(), false);
+        pipe.answer(Reply::Ack, &[0xFF; RECORD_LEN], false);
+        pipe.answer(Reply::Nak, &[], false);
+        let read = last_crash(&mut pipe).unwrap().unwrap();
+        assert_eq!(read.record, Ok(crash));
+        assert_eq!(
+            read.to_string(),
+            "faulted at 0x10000400 (lr 0x10000201), 4 s after starting, build ea909cb"
+        );
+        assert!(last_crash(&mut pipe).unwrap().is_none(), "erased flash");
+        assert!(last_crash(&mut pipe).unwrap().is_none(), "older firmware");
+    }
+
+    #[test]
+    fn only_glassdecks_own_firmware_is_asked_for_its_last_crash() {
+        let mut pipe = Fake::default();
+        pipe.answer(Reply::Ack, b"keyglass 1.2.0\0", false);
+        pipe.answer(Reply::Nak, &[], false);
+        let other = ask_identity(&mut pipe, None).unwrap();
+        assert!(other.last_crash.is_none());
+        assert!(pipe.answers.is_empty());
+        assert_eq!(
+            pipe.sent.len(),
+            4,
+            "the version and the runtime state, nothing more"
+        );
+        let crash = CrashRecord {
+            commit: Commit::head("ea909cb"),
+            uptime_ms: 0,
+            kind: CrashKind::Fault { pc: 4, lr: 8 },
+        };
+        pipe.answer(Reply::Ack, b"glassdeck-scanner 0.0.1+ea909cb\0", false);
+        pipe.answer(Reply::Nak, &[], false);
+        pipe.answer(Reply::Ack, &crash.encode(), false);
+        let ours = ask_identity(&mut pipe, None).unwrap();
+        assert_eq!(ours.last_crash.unwrap().record, Ok(crash));
+    }
+
+    #[test]
+    fn the_boot_rom_read_says_whether_it_stopped_and_names_a_crash_as_the_firmware_does() {
+        let crash = CrashRecord {
+            commit: Commit::head("ea909cb"),
+            uptime_ms: 0,
+            kind: CrashKind::Fault { pc: 4, lr: 8 },
+        };
+        let erased = CrashSector::new([0xFF; HEAD_LEN]);
+        assert!(matches!(
+            BootRomRead::of(&erased),
+            BootRomRead::Waiting { last_crash: None }
+        ));
+        let stopped = erased.after_start(Some(&crash), true);
+        let BootRomRead::Stopped {
+            crashes: 3,
+            last_crash: Some(read),
+        } = BootRomRead::of(&stopped)
+        else {
+            panic!("a stopped sector with a crash reads as stopped");
+        };
+        assert_eq!(read.record, Ok(crash));
+        assert_eq!(read.id, LastCrash::read(&crash.encode()).unwrap().id);
+        let mut damaged = crash.encode();
+        damaged[30] ^= 1;
+        let damaged = LastCrash::read(&damaged).unwrap();
+        assert_eq!(damaged.record, Err(ParseError::Checksum));
+        assert_eq!(
+            damaged.to_string(),
+            "crashed, but the record of it is damaged: the crash record's checksum doesn't match"
         );
     }
 

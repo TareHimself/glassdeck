@@ -2131,6 +2131,7 @@ dependencies = [
  "glassdeck-paths",
  "glassdeck-platform",
  "glassdeck-proto",
+ "glassdeck-scanner-proto",
  "glassdeck-setup",
  "glassdeck-slang",
  "glassdeck-widget",

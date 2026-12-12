@@ -3,6 +3,7 @@
 //! speaks them. Ported from Keyglass (`keyboard/firmware`, MIT OR Apache-2.0, see LICENSE.keyglass); see
 //! `docs/protocol/uart.md` there.
 
+pub mod crash;
 pub mod flux;
 pub mod hdlc;
 pub mod key_states;

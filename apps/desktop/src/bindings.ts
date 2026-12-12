@@ -168,6 +168,8 @@ export const commands = {
 	checkUpdateAgain: (options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("check_update_again", undefined, options)),
 	/**  Checks the backup a restore would use in full; restoring itself isn't built yet. */
 	restoreFluxSoftware: (backup: string, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("restore_flux_software", { backup }, options)),
+	/**  Restarts the key scanner from its boot ROM, and waits for its firmware to answer. */
+	restartKeyScanner: (options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("restart_key_scanner", undefined, options)),
 	/**
 	 *  Asks for a backup made elsewhere: a zip, or with `folder`, a backup folder. `None` when the
 	 *  dialog is cancelled.
@@ -296,6 +298,15 @@ export type BlockedPackage = {
 	error: string,
 };
 
+/**  What the key scanner's crash sector says while it's in its boot ROM. */
+export type BootRomRead = 
+/**  It crashed `crashes` times in a row and stopped. */
+{ state: "stopped"; crashes: number; last_crash: Crash | null } | 
+/**  There for something else, such as a flash that didn't finish. */
+{ state: "waiting"; last_crash: Crash | null } | 
+/**  Windows has no driver for the boot ROM, so it can't be read or restarted. */
+{ state: "driver_missing" } | { state: "failed"; reason: string };
+
 export type CanvasChange = 
 /**
  *  A run's shaders, compiled to GLSL ES 3.00 (what the keyboard runs, and WebGL2 too): the passes
@@ -347,6 +358,16 @@ export type ConvertedVideo = {
 	facts: VideoFacts,
 	/**  Base64 JPEG */
 	preview: string | null,
+};
+
+/**
+ *  A crash the key scanner recorded. `id` is the same for the same record, so a dismissed crash
+ *  stays dismissed.
+ */
+export type Crash = {
+	id: string,
+	/**  One sentence, such as "Panicked at src/main.rs:120:9, 12 s after starting, build ea909cb". */
+	what: string,
 };
 
 /**  How a PNG is cut into frames: `across` by `down` cells, of which the first `frames` play. */
@@ -574,7 +595,7 @@ export type Keyboard =
 /**  No keyboard is plugged in, or neither chip answers. */
 { software: "absent" } | 
 /**  Flux's own firmware and display software: Glassdeck isn't on it yet. */
-{ software: "flux"; serial: string | null; firmware: string | null; computer: Computer } | { software: "glassdeck"; serial: string | null; firmware: string | null; computer: Computer | null; 
+{ software: "flux"; scanner: Scanner; computer: Computer } | { software: "glassdeck"; scanner: Scanner; computer: Computer | null; 
 /**  `None` if its computer didn't answer, or says Glassdeck's boot guard isn't there. */
 glassdeck: InstalledGlassdeck | null } | 
 /**  The key scanner answers but the keyboard's computer doesn't, so what it starts can't be told. */
@@ -858,6 +879,15 @@ export type ResourceList = {
 	/**  What keeps a half's `script.resources` from being typed, such as two files with one key */
 	problems: string[],
 };
+
+/**  The key scanner by what it's doing. */
+export type Scanner = 
+/**  Its firmware answers. `serial` is its USB serial, which names the keyboard's backup folder. */
+{ state: "running"; firmware: string; serial: string | null; last_crash: Crash | null } | 
+/**  In the RP2040's boot ROM, so typing doesn't work. */
+{ state: "in_boot_rom"; read: BootRomRead } | 
+/**  Not on USB, or its firmware doesn't answer. */
+{ state: "missing" };
 
 export type ScriptError = {
 	/**  The script it's in, such as `keyboard.luau`, when Luau named it */

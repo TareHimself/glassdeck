@@ -13,6 +13,7 @@ import type {
   GlassdeckOffer,
   Keyboard,
   KeyboardError,
+  Scanner,
   UpdateChange,
   UpdateProgress,
   SetupStep,
@@ -192,8 +193,14 @@ function mockBackup(folder: string, created: number): BackupSummary {
 type Software = Keyboard["software"];
 
 /** The plugged-in keyboard; a test picks Flux software with `localStorage["glassdeck.mock.keyboard"] = "flux"` before loading. */
+/** What the mock key scanner is doing: `crashed` runs with a last crash, `stopped` stopped after crashing. */
+type MockScanner = "running" | "crashed" | "stopped" | "waiting" | "driver_missing";
+
+const MOCK_CRASH = { id: "4f1c2a9be03d7718", what: "Panicked at src/sweeper.rs:212:17, 38 s after starting, build ea909cb" };
+
 const keyboard = {
   software: ((localStorage.getItem("glassdeck.mock.keyboard") as Software | null) ?? "glassdeck") satisfies Software,
+  scanner: (localStorage.getItem("glassdeck.mock.scanner") as MockScanner | null) ?? "running",
   driverMissing: localStorage.getItem("glassdeck.mock.driver") !== "ready",
   backups: [] as BackupSummary[],
   running: false,
@@ -215,6 +222,21 @@ function startMockUpdate(asked: UpdateChange | "check again") {
   return null;
 }
 
+function mockScanner(firmware: string): Scanner {
+  switch (keyboard.scanner) {
+    case "running":
+      return { state: "running", firmware, serial: MOCK_SERIAL, last_crash: null };
+    case "crashed":
+      return { state: "running", firmware, serial: MOCK_SERIAL, last_crash: MOCK_CRASH };
+    case "stopped":
+      return { state: "in_boot_rom", read: { state: "stopped", crashes: 3, last_crash: MOCK_CRASH } };
+    case "waiting":
+      return { state: "in_boot_rom", read: { state: "waiting", last_crash: null } };
+    case "driver_missing":
+      return { state: "in_boot_rom", read: { state: "driver_missing" } };
+  }
+}
+
 function mockKeyboard(): Keyboard {
   const computer = { bridge: "1.4.8", display: "1.4.19", free_bytes: 5_900_000_000 };
   switch (keyboard.software) {
@@ -223,9 +245,9 @@ function mockKeyboard(): Keyboard {
     case "unknown":
       return { software: "unknown", serial: MOCK_SERIAL, firmware: "1.4.9.D" };
     case "flux":
-      return { software: "flux", serial: MOCK_SERIAL, firmware: "1.4.9.D", computer };
+      return { software: "flux", scanner: mockScanner("1.4.9.D"), computer };
     case "glassdeck":
-      return { software: "glassdeck", serial: MOCK_SERIAL, firmware: "glassdeck-scanner 0.0.1", computer, glassdeck: { build: keyboard.build, offer: keyboard.offer } };
+      return { software: "glassdeck", scanner: mockScanner("glassdeck-scanner 0.0.1"), computer, glassdeck: { build: keyboard.build, offer: keyboard.offer } };
   }
 }
 
@@ -820,6 +842,12 @@ const handlers: Record<string, (args: Args) => unknown> = {
   check_update_again: () => startMockUpdate("check again"),
   restore_flux_software: () => {
     throw { kind: "unavailable", reason: `The backup of ${MOCK_SERIAL} checked out, but restoring isn't ready yet` };
+  },
+  restart_key_scanner: () => {
+    if (keyboard.running) throw { kind: "busy" };
+    if (keyboard.scanner === "driver_missing") throw { kind: "failed", reason: "claiming the boot ROM's PICOBOOT interface: it has no driver" };
+    keyboard.scanner = keyboard.scanner === "stopped" ? "crashed" : "running";
+    return null;
   },
   pick_backup: ({ folder }) => (folder ? "F:\\keyboard-backups\\" + MOCK_SERIAL : "F:\\backups\\copy.zip"),
   import_backup: ({ folder }) => {

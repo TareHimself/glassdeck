@@ -173,6 +173,14 @@ async fn restore_flux_software(backup: String) -> Result<(), keyboard::KeyboardE
     })
 }
 
+/// Restarts the key scanner from its boot ROM, and waits for its firmware to answer.
+#[tauri::command]
+#[specta::specta]
+async fn restart_key_scanner(running: State<'_, keyboard::Running>) -> Result<(), keyboard::KeyboardError> {
+    let running = running.inner().clone();
+    in_keyboard("restarting the key scanner", move || keyboard::restart_scanner(&running)).await
+}
+
 /// Asks for a backup made elsewhere: a zip, or with `folder`, a backup folder. `None` when the
 /// dialog is cancelled.
 #[tauri::command]
@@ -1251,6 +1259,7 @@ fn bindings() -> Builder<tauri::Wry> {
             update_glassdeck,
             check_update_again,
             restore_flux_software,
+            restart_key_scanner,
             pick_backup,
             import_backup,
             export_backup,

@@ -13,6 +13,7 @@ use glassdeck_setup::archive::Contents;
 use glassdeck_setup::backups::{self, BackedUp, Saved};
 use glassdeck_setup::setup::{Event, Packages, Step};
 use glassdeck_setup::turn::Turn;
+use glassdeck_setup::scanner::GLASSDECK_FIRMWARE;
 use glassdeck_setup::{Note, scanner};
 use serde::Serialize;
 use specta::Type;
@@ -21,8 +22,6 @@ use tauri_specta::Event as _;
 
 use crate::keyboard_update::{self, InstalledGlassdeck};
 use crate::quit::Busy;
-
-const GLASSDECK_FIRMWARE: &str = "glassdeck-scanner ";
 
 /// What the stock bridge on the keyboard's computer reports.
 #[derive(Clone, Debug, Serialize, Type)]
@@ -40,10 +39,9 @@ pub enum Keyboard {
     /// No keyboard is plugged in, or neither chip answers.
     Absent,
     /// Flux's own firmware and display software: Glassdeck isn't on it yet.
-    Flux { serial: Option<String>, firmware: Option<String>, computer: Computer },
+    Flux { scanner: Scanner, computer: Computer },
     Glassdeck {
-        serial: Option<String>,
-        firmware: Option<String>,
+        scanner: Scanner,
         computer: Option<Computer>,
         /// `None` if its computer didn't answer, or says Glassdeck's boot guard isn't there.
         glassdeck: Option<InstalledGlassdeck>,
@@ -52,10 +50,83 @@ pub enum Keyboard {
     Unknown { serial: Option<String>, firmware: String },
 }
 
-/// What the key scanner says about itself.
-struct Scanned {
-    firmware: String,
-    serial: Option<String>,
+/// The key scanner by what it's doing.
+#[derive(Clone, Debug, Serialize, Type)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Scanner {
+    /// Its firmware answers. `serial` is its USB serial, which names the keyboard's backup folder.
+    Running { firmware: String, serial: Option<String>, last_crash: Option<Crash> },
+    /// In the RP2040's boot ROM, so typing doesn't work.
+    InBootRom { read: BootRomRead },
+    /// Not on USB, or its firmware doesn't answer.
+    Missing,
+}
+
+impl Scanner {
+    /// Only Glassdeck's firmware names itself so, or stops in its boot ROM after crashing.
+    fn is_glassdecks(&self) -> bool {
+        match self {
+            Self::Running { firmware, .. } => firmware.starts_with(GLASSDECK_FIRMWARE),
+            Self::InBootRom { read: BootRomRead::Stopped { .. } } => true,
+            Self::InBootRom { .. } | Self::Missing => false,
+        }
+    }
+}
+
+impl From<scanner::Found> for Scanner {
+    fn from(found: scanner::Found) -> Self {
+        match found {
+            scanner::Found::Running(identity) => Self::Running {
+                firmware: identity.firmware,
+                serial: identity.usb_serial,
+                last_crash: identity.last_crash.map(Crash::from),
+            },
+            scanner::Found::InBootRom(read) => Self::InBootRom { read: read.into() },
+            scanner::Found::Missing => Self::Missing,
+        }
+    }
+}
+
+/// What the key scanner's crash sector says while it's in its boot ROM.
+#[derive(Clone, Debug, Serialize, Type)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum BootRomRead {
+    /// It crashed `crashes` times in a row and stopped.
+    Stopped { crashes: u32, last_crash: Option<Crash> },
+    /// There for something else, such as a flash that didn't finish.
+    Waiting { last_crash: Option<Crash> },
+    /// Windows has no driver for the boot ROM, so it can't be read or restarted.
+    DriverMissing,
+    Failed { reason: String },
+}
+
+impl From<scanner::BootRomRead> for BootRomRead {
+    fn from(read: scanner::BootRomRead) -> Self {
+        match read {
+            scanner::BootRomRead::Stopped { crashes, last_crash } => Self::Stopped { crashes, last_crash: last_crash.map(Crash::from) },
+            scanner::BootRomRead::Waiting { last_crash } => Self::Waiting { last_crash: last_crash.map(Crash::from) },
+            scanner::BootRomRead::DriverMissing => Self::DriverMissing,
+            scanner::BootRomRead::Failed(e) => Self::Failed { reason: format!("{e:#}") },
+        }
+    }
+}
+
+/// A crash the key scanner recorded. `id` is the same for the same record, so a dismissed crash
+/// stays dismissed.
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct Crash {
+    pub id: String,
+    /// One sentence, such as "Panicked at src/main.rs:120:9, 12 s after starting, build ea909cb".
+    pub what: String,
+}
+
+impl From<scanner::LastCrash> for Crash {
+    fn from(crash: scanner::LastCrash) -> Self {
+        let text = crash.to_string();
+        let mut chars = text.chars();
+        let what = chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect());
+        Self { id: format!("{:016x}", crash.id), what }
+    }
 }
 
 /// What the keyboard's computer says: its versions, and Glassdeck when its boot guard is there.
@@ -65,21 +136,19 @@ struct Answered {
 }
 
 /// Glassdeck when anything shows it: a Link that answers at all (even with another version), the
-/// computer's boot guard, or the key scanner's firmware. A Link that doesn't answer shows nothing,
-/// since glassdeckd may just not be running; only the computer saying it has no guard means Flux.
+/// computer's boot guard, or the key scanner. A Link that doesn't answer shows nothing, since
+/// glassdeckd may just not be running; only the computer saying it has no guard means Flux.
 /// `link` is `None` when glassdeckd couldn't be asked.
-fn told(scanned: Option<Scanned>, answered: Option<Answered>, link: Option<KeyboardLink>) -> Keyboard {
+fn told(scanner: Scanner, answered: Option<Answered>, link: Option<KeyboardLink>) -> Keyboard {
     let link_answers = matches!(link, Some(KeyboardLink::Connected | KeyboardLink::Incompatible { .. }));
-    let scanner_is_ours = scanned.as_ref().is_some_and(|s| s.firmware.starts_with(GLASSDECK_FIRMWARE));
-    let shows_glassdeck = link_answers || scanner_is_ours;
-    let (serial, firmware) = scanned.map_or((None, None), |s| (s.serial, Some(s.firmware)));
+    let shows_glassdeck = link_answers || scanner.is_glassdecks();
     match answered {
-        Some(Answered { computer, glassdeck: None }) if !shows_glassdeck => Keyboard::Flux { serial, firmware, computer },
-        Some(Answered { computer, glassdeck }) => Keyboard::Glassdeck { serial, firmware, computer: Some(computer), glassdeck },
-        None if shows_glassdeck => Keyboard::Glassdeck { serial, firmware, computer: None, glassdeck: None },
-        None => match firmware {
-            Some(firmware) => Keyboard::Unknown { serial, firmware },
-            None => Keyboard::Absent,
+        Some(Answered { computer, glassdeck: None }) if !shows_glassdeck => Keyboard::Flux { scanner, computer },
+        Some(Answered { computer, glassdeck }) => Keyboard::Glassdeck { scanner, computer: Some(computer), glassdeck },
+        None if shows_glassdeck => Keyboard::Glassdeck { scanner, computer: None, glassdeck: None },
+        None => match scanner {
+            Scanner::Running { firmware, serial, .. } => Keyboard::Unknown { serial, firmware },
+            Scanner::InBootRom { .. } | Scanner::Missing => Keyboard::Absent,
         },
     }
 }
@@ -93,7 +162,7 @@ pub fn look(running: &Running, glassdeckd: Option<&Status>) -> Result<Keyboard, 
     }
     let _turn = take_turn()?;
     let link = glassdeckd.map(|status| status.link.connection.clone());
-    let scanned = scanner::identify().ok().map(|i| Scanned { firmware: i.firmware, serial: i.usb_serial });
+    let found = scanner::find().map_err(failed)?;
     let answered = Bridge::open()
         .and_then(|mut b| {
             let (versions, installed) = (bridge::versions(&mut b)?, bridge::glassdeck_installed(&mut b)?);
@@ -106,7 +175,13 @@ pub fn look(running: &Running, glassdeckd: Option<&Status>) -> Result<Keyboard, 
             Ok(Answered { computer, glassdeck })
         })
         .ok();
-    Ok(told(scanned, answered, link))
+    Ok(told(found.into(), answered, link))
+}
+
+/// Restarts the key scanner from its boot ROM into the image it has, and waits for it to answer.
+pub fn restart_scanner(running: &Running) -> Result<(), KeyboardError> {
+    let _using = running.start()?;
+    scanner::leave_boot_rom().map_err(failed)
 }
 
 fn take_turn() -> Result<Turn, KeyboardError> {
@@ -343,12 +418,16 @@ mod tests {
         assert!(!running.is_running());
     }
 
-    fn scanned(firmware: &str) -> Option<Scanned> {
-        Some(Scanned { firmware: firmware.into(), serial: None })
+    fn scanned(firmware: &str) -> Scanner {
+        Scanner::Running { firmware: firmware.into(), serial: None, last_crash: None }
     }
 
-    fn stock() -> Option<Scanned> {
+    fn stock() -> Scanner {
         scanned("1.4.9.D")
+    }
+
+    fn in_boot_rom(read: BootRomRead) -> Scanner {
+        Scanner::InBootRom { read }
     }
 
     /// The computer answering, with Glassdeck's boot guard there or not.
@@ -369,7 +448,7 @@ mod tests {
 
     #[test]
     fn a_link_that_answers_means_glassdeck() {
-        assert_eq!(software(told(None, None, Some(KeyboardLink::Connected))), "glassdeck");
+        assert_eq!(software(told(Scanner::Missing, None, Some(KeyboardLink::Connected))), "glassdeck");
         let incompatible = KeyboardLink::Incompatible { keyboard: None, host: "0.1.0+1a2b3c4d".into(), behind: glassdeck_api::Behind::Keyboard };
         assert_eq!(software(told(stock(), answered(false), Some(incompatible))), "glassdeck");
     }
@@ -381,7 +460,30 @@ mod tests {
             assert_eq!(software(told(stock(), answered(false), link.clone())), "flux", "the computer says there's no guard");
             assert_eq!(software(told(stock(), None, link.clone())), "unknown", "the computer didn't answer");
             assert_eq!(software(told(scanned("glassdeck-scanner 0.0.1"), None, link.clone())), "glassdeck");
-            assert_eq!(software(told(None, None, link)), "absent");
+            assert_eq!(software(told(Scanner::Missing, None, link)), "absent");
         }
+    }
+
+    #[test]
+    fn a_scanner_stopped_after_crashing_shows_glassdeck_and_one_waiting_in_its_boot_rom_says_nothing() {
+        let stopped = || in_boot_rom(BootRomRead::Stopped { crashes: 3, last_crash: None });
+        let waiting = || in_boot_rom(BootRomRead::Waiting { last_crash: None });
+        assert_eq!(software(told(stopped(), answered(false), None)), "glassdeck");
+        assert_eq!(software(told(stopped(), None, None)), "glassdeck");
+        assert_eq!(software(told(waiting(), answered(false), None)), "flux");
+        assert_eq!(software(told(waiting(), None, None)), "absent");
+        assert_eq!(software(told(in_boot_rom(BootRomRead::DriverMissing), answered(true), None)), "glassdeck");
+    }
+
+    #[test]
+    fn a_crash_reads_as_a_sentence_with_an_id_for_its_record() {
+        use glassdeck_scanner_proto::crash::{Commit, CrashKind, CrashRecord, ParseError, Stage};
+        use glassdeck_setup::scanner::LastCrash;
+        let hang = CrashRecord { commit: Commit::head("ea909cb"), uptime_ms: 61_000, kind: CrashKind::Hang { stage: Stage::Hid } };
+        let read = Crash::from(LastCrash { id: 0xAB, record: Ok(hang) });
+        assert_eq!(read.id, "00000000000000ab");
+        assert_eq!(read.what, "Stopped responding in its hid stage, 61 s after starting, build ea909cb");
+        let damaged = Crash::from(LastCrash { id: 1, record: Err(ParseError::Checksum) });
+        assert_eq!(damaged.what, "Crashed, but the record of it is damaged: the crash record's checksum doesn't match");
     }
 }

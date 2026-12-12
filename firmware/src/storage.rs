@@ -10,6 +10,7 @@ use glassdeck_scanner_dsp::commands::{Storage, StoredRefinement};
 use glassdeck_scanner_dsp::keyframe::Keyframe;
 use glassdeck_scanner_dsp::rest;
 use glassdeck_scanner_dsp::scanner::Runtime;
+use glassdeck_scanner_proto::crash::RECORD_LEN;
 use glassdeck_scanner_proto::keymap::{Keymap, MAX_BLOB, ProfileSettings};
 use glassdeck_scanner_proto::usb::{REFINEMENT_RECORD_LEN, RefinementRecord};
 
@@ -18,7 +19,7 @@ const BLOCK_SIZE: u32 = 4096;
 const BLOCK_COUNT: u32 = 256;
 /// Some units were formatted one block short; the stock store mounts either.
 const SHORT_BLOCK_COUNT: u32 = 255;
-const XIP_NOCACHE_NOALLOC: u32 = 0x1300_0000;
+pub const XIP_NOCACHE_NOALLOC: u32 = 0x1300_0000;
 
 const LFS_ERR_OK: i32 = 0;
 const LFS_ERR_IO: i32 = -5;
@@ -278,6 +279,10 @@ fn rest_reference_name(keyframe: Keyframe) -> RestReferenceName {
 }
 
 impl Storage for Store {
+    fn last_crash(&self) -> [u8; RECORD_LEN] {
+        crate::recovery::stored_sector().record()
+    }
+
     fn save_keymap(&mut self, blob: &[u8]) -> bool {
         self.write_file(KEYMAP, blob)
     }
