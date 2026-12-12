@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use glassdeck_gpu::widgets::murrine_display::MurrineDisplay;
-use glassdeck_gpu::widgets::plan::Scene;
 use glassdeck_gpu::widgets::rect::Rect;
 use glassdeck_gpu::widgets::screen::Screen;
 use glassdeck_proto::compositor::BufferLayout;
@@ -14,15 +13,6 @@ use glassdeck_widget::Drawn;
 
 /// How often the time the GPU spends on widgets is logged.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
-/// Longer than any redraw takes, even behind a canvas's
-const FENCE_WAIT: Duration = Duration::from_secs(1);
-
-/// What the display must wait for before it shows a buffer the painter drew into.
-pub enum Done {
-    Now,
-    /// The GPU is still drawing; this fence signals when it's done
-    After(OwnedFd),
-}
 
 /// What drawing the widgets cost the GPU since the last report.
 #[derive(Default)]
@@ -67,23 +57,22 @@ impl WidgetPainter {
         self.screen.remove(layer);
     }
 
-    /// Brings key layer buffer `index` up to date: only what changed since it was last drawn is drawn
-    /// again. With `fenced`, hands back a fence for the display to wait on; otherwise waits for the GPU
-    /// itself, so the buffer is whole before it's shown.
-    pub fn draw(&mut self, index: usize, fenced: bool) -> Result<Done> {
+    /// Hands the GPU what changed in key layer buffer `index` since it was last drawn. The fence signals
+    /// once the GPU is done, and then `check` says whether it worked; None when nothing changed.
+    pub fn draw(&mut self, index: usize) -> Result<Option<OwnedFd>> {
         let started = Instant::now();
         let cpu_started = thread_cpu_time();
         let stale = self.screen.take_stale(index)?;
         if stale.is_empty() {
-            return Ok(Done::Now);
+            return Ok(None);
         }
         let unused = self.screen.take_unused();
         let murrine = self.murrine.take().context("drawing the widgets failed before")?;
-        let (murrine, done) = redraw_murrine(murrine, index, &self.screen.scenes(), &stale, &unused, self.turned, fenced).context("Murrine drawing the widgets")?;
+        let (murrine, done) = murrine.redraw(index, &self.screen.scenes(), &stale, &unused, self.turned).context("Murrine drawing the widgets")?;
         self.murrine = Some(murrine);
         let drawn = started.elapsed();
         self.record(started.elapsed(), drawn, thread_cpu_time().saturating_sub(cpu_started));
-        Ok(done)
+        Ok(Some(done.into()))
     }
 
     /// Waits for what Murrine last drew, if it hasn't been checked, and checks that it worked.
@@ -135,24 +124,6 @@ impl WidgetPainter {
             *times = GpuTimes { since: Some(now), ..GpuTimes::default() };
         }
     }
-}
-
-/// Gives Murrine back only if it worked.
-fn redraw_murrine(
-    murrine: &'static mut MurrineDisplay,
-    index: usize,
-    scenes: &[Scene],
-    stale: &[Rect],
-    unused: &[u64],
-    turned: bool,
-    fenced: bool,
-) -> Result<(&'static mut MurrineDisplay, Done)> {
-    let (murrine, fence) = murrine.redraw(index, scenes, stale, unused, turned)?;
-    if fenced {
-        return Ok((murrine, Done::After(fence.into())));
-    }
-    fence.wait(FENCE_WAIT)?;
-    Ok((murrine, Done::Now))
 }
 
 /// The GPU's clock and load from its devfreq governor, as `devfreq` reports them, if it does.

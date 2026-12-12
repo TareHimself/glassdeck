@@ -1,3 +1,6 @@
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod back_buffer;
 mod blocked;
 mod director;
 mod effect_feed;

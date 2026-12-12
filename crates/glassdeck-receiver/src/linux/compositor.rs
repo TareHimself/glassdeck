@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::ptr::NonNull;
@@ -29,9 +29,10 @@ use rustix::io::Errno;
 use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 use rustix::time::{ClockId, clock_gettime};
 
-use super::widget_painter::{Done, WidgetPainter};
+use super::widget_painter::WidgetPainter;
 use super::{Doorbell, Picture};
 use super::mpp::{Color, Encoding, Range};
+use crate::back_buffer::{self, BackBuffer};
 use crate::overlay::{Labels, Overlay};
 use crate::presentation::Outcome;
 use crate::scanout::{CommitTally, Effect, EffectsChange, Event, Scanout, Update, next_commit, step, vblank_every};
@@ -184,38 +185,27 @@ impl Mirror {
     }
 }
 
-/// The whole key layer, drawn by the GPU: widgets, with the labels over them.
-struct GpuWidgets {
-    painter: WidgetPainter,
-    /// The label plane's IN_FENCE_FD, so a commit can wait for the GPU instead of this thread, or why it has none
-    in_fence: Result<property::Handle>,
-}
-
-impl GpuWidgets {
-    fn open(card: &Card, plane: plane::Handle, surfaces: &[Surface; 2], screen: (u32, u32), turned: bool) -> Result<Self> {
-        let rect = Rect::of_size(screen);
-        let export = |surface: &Surface| -> Result<(OwnedFd, BufferLayout)> {
-            let flags = (OFlags::CLOEXEC | OFlags::RDWR).bits();
-            let fd = card.buffer_to_prime_fd(surface._buffer.handle(), flags).context("sharing a key layer buffer with the GPU")?;
-            let layout = BufferLayout {
-                width: screen.0,
-                height: screen.1,
-                fourcc: DrmFourcc::Argb8888 as u32,
-                stride: surface._buffer.pitch(),
-                offset: 0,
-                modifier: LINEAR,
-            };
-            Ok((fd, layout))
+/// Draws the whole key layer with the GPU: widgets, with the labels over them.
+fn paint_on_gpu(card: &Card, surfaces: &[Surface; 2], screen: (u32, u32), turned: bool) -> Result<WidgetPainter> {
+    let export = |surface: &Surface| -> Result<(OwnedFd, BufferLayout)> {
+        let flags = (OFlags::CLOEXEC | OFlags::RDWR).bits();
+        let fd = card.buffer_to_prime_fd(surface._buffer.handle(), flags).context("sharing a key layer buffer with the GPU")?;
+        let layout = BufferLayout {
+            width: screen.0,
+            height: screen.1,
+            fourcc: DrmFourcc::Argb8888 as u32,
+            stride: surface._buffer.pitch(),
+            offset: 0,
+            modifier: LINEAR,
         };
-        let painter = WidgetPainter::new([export(&surfaces[0])?, export(&surfaces[1])?], rect, turned)?;
-        let in_fence = property_handle(card, plane, "IN_FENCE_FD");
-        Ok(Self { painter, in_fence })
-    }
+        Ok((fd, layout))
+    };
+    WidgetPainter::new([export(&surfaces[0])?, export(&surfaces[1])?], Rect::of_size(screen), turned)
 }
 
 /// What draws the widgets
 enum Widgets {
-    Gpu(GpuWidgets),
+    Gpu(WidgetPainter),
     /// On the key layer, with the labels
     Cpu { flat: Flat, mirror: Mirror },
 }
@@ -261,6 +251,7 @@ pub struct Compositor {
     decoded: KeptFramebuffers<BufferHandle, FrameLayout, framebuffer::Handle>,
     outcomes: Vec<Outcome>,
     keys: KeyLayer,
+    back_buffer: BackBuffer<OwnedFd>,
     widgets: Widgets,
     label_layers: LabelLayers,
     doorbell: Arc<Doorbell>,
@@ -328,13 +319,10 @@ impl Compositor {
             image.reverse();
         }
         let buffers = [Surface::new(&card, size, &image)?, Surface::new(&card, size, &image)?];
-        let widgets = match GpuWidgets::open(&card, label_plane, &buffers, size, turned) {
-            Ok(widgets) => {
-                match &widgets.in_fence {
-                    Ok(_) => println!("Widgets: drawn by the GPU with Murrine, fenced"),
-                    Err(e) => println!("Widgets: drawn by the GPU with Murrine, not fenced: {e:#}"),
-                }
-                Widgets::Gpu(widgets)
+        let widgets = match paint_on_gpu(&card, &buffers, size, turned) {
+            Ok(painter) => {
+                println!("Widgets: drawn by the GPU with Murrine");
+                Widgets::Gpu(painter)
             }
             Err(e) => {
                 eprintln!("error: widgets are drawn by the CPU: {e:#}");
@@ -366,6 +354,7 @@ impl Compositor {
             decoded: KeptFramebuffers::new(),
             outcomes: Vec::new(),
             keys,
+            back_buffer: BackBuffer::Drawn,
             widgets,
             label_layers: LabelLayers::default(),
             doorbell: Arc::new(Doorbell::new()?),
@@ -424,24 +413,62 @@ impl Compositor {
         Ok(tested.is_ok())
     }
 
-    /// Puts changes on the key layer at the next commit.
+    /// Puts changes on the key layer: its back buffer is drawn now if it's free, and goes up once drawn.
     pub fn show_changes(&mut self, changes: Vec<Change>) -> Result<()> {
         self.change_key_layer(changes)?;
-        self.apply(Event::KeysChanged, None)
+        self.back_buffer_event(back_buffer::Event::LooksChanged)?;
+        self.draw_back_buffer()
+    }
+
+    /// Starts drawing the key layer's back buffer, if looks changed and the scanout isn't holding it.
+    fn draw_back_buffer(&mut self) -> Result<()> {
+        if !self.back_buffer.is_behind() || self.scanout.holds_back_buffer() {
+            return Ok(());
+        }
+        let back = 1 - self.keys.front;
+        let done = match &mut self.widgets {
+            Widgets::Gpu(painter) => painter.draw(back)?,
+            Widgets::Cpu { mirror, .. } => {
+                mirror.fill(self.keys.size.0, back, &mut self.keys.buffers[back]);
+                None
+            }
+        };
+        self.back_buffer_event(back_buffer::Event::DrawStarted(done))
+    }
+
+    /// Hands the key layer's back buffer to the scanout once the GPU has drawn it, and checks that worked.
+    fn finish_back_buffer(&mut self) -> Result<()> {
+        let Some(done) = self.back_buffer.drawing() else { return Ok(()) };
+        if !signalled(done)? {
+            return Ok(());
+        }
+        if let Widgets::Gpu(painter) = &mut self.widgets {
+            painter.check()?;
+        }
+        self.back_buffer_event(back_buffer::Event::DrawFinished)
+    }
+
+    fn back_buffer_event(&mut self, event: back_buffer::Event<OwnedFd>) -> Result<()> {
+        let (next, show) = back_buffer::step(std::mem::replace(&mut self.back_buffer, BackBuffer::Drawn), event)?;
+        self.back_buffer = next;
+        if show.is_some() {
+            self.apply(Event::KeysChanged, None)?;
+        }
+        Ok(())
     }
 
     /// Widgets and labels are layers alike, labels on top, so a widget under a key never covers its label.
     fn change_key_layer(&mut self, changes: Vec<Change>) -> Result<()> {
         for change in changes {
             match (&mut self.widgets, self.label_layers.layer_change(change)) {
-                (Widgets::Gpu(widgets), LayerChange::Put { layer, at, look }) => {
+                (Widgets::Gpu(painter), LayerChange::Put { layer, at, look }) => {
                     // One bad widget isn't drawn, and the rest still are.
-                    if let Err(e) = widgets.painter.put(layer, at, look) {
+                    if let Err(e) = painter.put(layer, at, look) {
                         eprintln!("error: a widget or label can't be drawn: {e:#}");
-                        widgets.painter.remove(layer);
+                        painter.remove(layer);
                     }
                 }
-                (Widgets::Gpu(widgets), LayerChange::Remove { layer }) => widgets.painter.remove(layer),
+                (Widgets::Gpu(painter), LayerChange::Remove { layer }) => painter.remove(layer),
                 (Widgets::Cpu { flat, mirror }, LayerChange::Put { layer, at, look }) => {
                     let Drawn::Pixels(pixels) = look else { bail!("a scene can't go on the key layer, only pixels") };
                     let before = flat.put(layer, at, pixels)?;
@@ -475,9 +502,12 @@ impl Compositor {
         std::mem::take(&mut self.tally).summary()
     }
 
-    /// Collects finished page flips and what became of every picture since the last call.
+    /// Collects finished page flips and what became of every picture since the last call, and moves the
+    /// key layer's back buffer along.
     pub fn poll(&mut self) -> Result<Vec<Outcome>> {
         self.read_events()?;
+        self.finish_back_buffer()?;
+        self.draw_back_buffer()?;
         Ok(std::mem::take(&mut self.outcomes))
     }
 
@@ -490,10 +520,6 @@ impl Compositor {
             };
             for event in events {
                 if let DrmEvent::PageFlip(flip) = event {
-                    // Only one commit is ever in flight, so nothing has been drawn since the one that flipped.
-                    if let Widgets::Gpu(widgets) = &mut self.widgets {
-                        widgets.painter.check()?;
-                    }
                     self.tally = self.tally.flipped(flip.duration, self.in_flight_for.take(), self.vblank_every);
                     self.last_vblank = Some(flip.duration);
                     self.apply(Event::FlipDone, Some(flip.duration))?;
@@ -539,8 +565,6 @@ impl Compositor {
     }
 
     fn commit(&mut self, update: Update) -> Result<()> {
-        // The GPU's fence stays open until the commit has taken it
-        let mut waiting_on: Option<OwnedFd> = None;
         let mut parts: Vec<(String, AtomicModeReq)> = Vec::new();
         let mut request = match update.background {
             Some(token) => {
@@ -569,18 +593,7 @@ impl Compositor {
             None => {}
         }
         if update.keys {
-            let back = 1 - self.keys.front;
-            match &mut self.widgets {
-                Widgets::Gpu(widgets) => {
-                    let done = widgets.painter.draw(back, widgets.in_fence.is_ok())?;
-                    if let (Done::After(fence), Ok(in_fence)) = (done, &widgets.in_fence) {
-                        request.add_property(self.keys.plane, *in_fence, Value::SignedRange(fence.as_raw_fd() as i64));
-                        waiting_on = Some(fence);
-                    }
-                }
-                Widgets::Cpu { mirror, .. } => mirror.fill(self.keys.size.0, back, &mut self.keys.buffers[back]),
-            }
-            let fb = self.keys.buffers[back].fb;
+            let fb = self.keys.buffers[1 - self.keys.front].fb;
             request.add_property(self.keys.plane, self.keys.fb_id, Value::Framebuffer(Some(fb)));
             let mut part = AtomicModeReq::new();
             part.add_property(self.keys.plane, self.keys.fb_id, Value::Framebuffer(Some(fb)));
@@ -588,7 +601,6 @@ impl Compositor {
         }
         let whole_request = request.clone();
         let committed = self.card.atomic_commit(AtomicCommitFlags::NONBLOCK | AtomicCommitFlags::PAGE_FLIP_EVENT, request);
-        drop(waiting_on);
         committed.with_context(|| format!("committing to the display, which then says: {}", self.test_each(&parts, whole_request)))
     }
 
@@ -718,7 +730,8 @@ impl Compositor {
         Arc::clone(&self.doorbell)
     }
 
-    /// Sleeps until a page flip finishes, the doorbell rings, `timeout` passes, or what waits is due.
+    /// Sleeps until a page flip finishes, the doorbell rings, the GPU finishes the key layer, `timeout`
+    /// passes, or what waits is due.
     pub fn wait(&mut self, timeout: Duration) -> Result<()> {
         let timeout = if self.scanout.waits_for_deadline() {
             let now = monotonic_now();
@@ -727,7 +740,8 @@ impl Compositor {
             timeout
         };
         let timeout = Timespec::try_from(timeout).context("the compose loop's wait is too long")?;
-        let mut fds = [PollFd::new(&*self.card, PollFlags::IN), PollFd::new(&*self.doorbell, PollFlags::IN)];
+        let mut fds = vec![PollFd::new(&*self.card, PollFlags::IN), PollFd::new(&*self.doorbell, PollFlags::IN)];
+        fds.extend(self.back_buffer.drawing().map(|done| PollFd::new(done, PollFlags::IN)));
         match rustix::event::poll(&mut fds, Some(&timeout)) {
             Ok(_) | Err(Errno::INTR) => {}
             Err(e) => return Err(e).context("waiting for the display"),
@@ -1008,6 +1022,16 @@ fn flip_wall_time_us(flipped: Duration) -> u64 {
 }
 
 /// The clock page flips are timed by.
+/// Whether a GPU fence has signalled, without waiting.
+fn signalled(fence: &OwnedFd) -> Result<bool> {
+    let mut fds = [PollFd::new(fence, PollFlags::IN)];
+    match rustix::event::poll(&mut fds, Some(&Timespec { tv_sec: 0, tv_nsec: 0 })) {
+        Ok(ready) => Ok(ready > 0),
+        Err(Errno::INTR) => Ok(false),
+        Err(e) => Err(e).context("checking whether the GPU drew the key layer"),
+    }
+}
+
 fn monotonic_now() -> Duration {
     let now = clock_gettime(ClockId::Monotonic);
     Duration::new(now.tv_sec as u64, now.tv_nsec as u32)

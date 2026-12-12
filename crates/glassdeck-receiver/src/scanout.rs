@@ -7,8 +7,7 @@
 
 use std::time::Duration;
 
-/// How long before a vblank everything waiting for it is committed: time to draw the widgets and program
-/// the display.
+/// How long before a vblank everything waiting for it is committed: time to program the display.
 const COMMIT_LEAD: Duration = Duration::from_millis(4);
 /// A commit started closer to its vblank than this may miss it.
 const COMMIT_TAKES: Duration = Duration::from_millis(2);
@@ -94,6 +93,15 @@ impl Scanout {
     pub fn waits_for_deadline(&self) -> bool {
         matches!(self, Scanout::Waiting { .. })
     }
+
+    /// Whether the key layer's back buffer waits to go up or is on its way, so nothing may draw into it.
+    pub fn holds_back_buffer(&self) -> bool {
+        match self {
+            Scanout::Steady { .. } => false,
+            Scanout::Waiting { next, .. } => next.keys,
+            Scanout::Flipping { incoming, queued, .. } => incoming.keys || queued.is_some_and(|queued| queued.keys),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,7 +112,7 @@ pub enum Event {
     EffectsSubmitted(u64),
     /// The key effects have nothing to show
     EffectsOff,
-    /// The key layer's back buffer has new content to show
+    /// The key layer's back buffer is drawn, ready to show
     KeysChanged,
     FlipDone,
     /// The time to commit what waits for the next vblank
@@ -399,6 +407,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_back_buffer_is_held_from_when_it_waits_to_go_up_until_it_flips() {
+        let on_screen = shown(Some(1), None);
+        assert!(!Steady { on_screen }.holds_back_buffer());
+        assert!(!waiting(on_screen, video(2)).holds_back_buffer());
+        assert!(waiting(on_screen, KEYS).holds_back_buffer());
+        assert!(!flipping(on_screen, video(2), None).holds_back_buffer());
+        assert!(!flipping(on_screen, video(2), Some(video(3))).holds_back_buffer());
+        assert!(flipping(on_screen, KEYS, None).holds_back_buffer());
+        assert!(flipping(on_screen, video(2), Some(KEYS)).holds_back_buffer());
     }
 
     #[test]
