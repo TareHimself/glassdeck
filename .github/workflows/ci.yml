@@ -31,6 +31,8 @@ jobs:
           rustup toolchain install $env:RUST_VERSION --profile minimal --no-self-update
           rustup default $env:RUST_VERSION
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Everything but the crates below
         run: cargo test --workspace --exclude glassdeck-cef --exclude glassdeck-gpu --exclude glassdeck-desktop --no-fail-fast
       # These need OpenGL 4.3, and the runners have no GPU (plan step 4: software OpenGL).
@@ -52,6 +54,8 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
           rustup default "$RUST_VERSION"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The crates that build on Linux. The receiver and display-test need Rockchip MPP, which only the keyboard image has.
       - name: Shared and keyboard crates
         run: >
@@ -111,6 +115,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: firmware
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: flip-link, the firmware's linker
         run: cargo install flip-link --version 0.1.12 --locked
       - name: Build
