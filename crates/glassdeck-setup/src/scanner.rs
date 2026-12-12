@@ -741,8 +741,13 @@ pub fn in_boot_rom() -> bool {
 /// Leaves the boot ROM and waits for the firmware to answer.
 pub fn leave_boot_rom() -> Result<()> {
     open_boot_rom(&only_boot_rom()?)?.reboot()?;
-    wait_for_firmware("the key scanner's firmware")?;
-    Ok(())
+    match wait_for_firmware("the key scanner's firmware") {
+        Ok(_) => Ok(()),
+        Err(_) if in_boot_rom() => {
+            bail!("the key scanner crashed again as it started, and went back to its boot ROM")
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Gets the keyboard into its boot ROM. A lone RP2040 already in its boot ROM (as after three
