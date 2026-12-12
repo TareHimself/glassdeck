@@ -124,6 +124,17 @@ impl CanvasState {
         self.script.as_ref().and_then(CanvasScript::next_timer)
     }
 
+    /// Whether it changes only when its script hears something: a timer, a key, a message or options.
+    fn still(&self) -> bool {
+        !self.animated && self.script.as_ref().is_none_or(|script| !script.hears_frames())
+    }
+
+    /// When it should next draw, with its frame rate allowing one at `due`. `stirred`: its script has
+    /// heard something since it last drew. None: nothing but the receiver can change it.
+    pub fn next_draw(&self, due: Instant, stirred: bool) -> Option<Instant> {
+        if stirred || !self.still() { Some(due) } else { self.next_timer().map(|timer| timer.max(due)) }
+    }
+
     /// A message from the host half; a canvas without a script has no `bridge.luau` to send it one.
     pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
         match &self.script {
@@ -154,6 +165,8 @@ fn may_read_clock(essl: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use glassdeck_draw::InputValue;
     use glassdeck_package::{InputField, InputKind};
 
@@ -194,6 +207,31 @@ mod tests {
         let first = state.step(5.0).unwrap().unwrap();
         assert_eq!(first, Step { clock: Clock { seconds: 5.0, delta: 0.0, index: 0 }, changes: BTreeMap::new() });
         assert_eq!(state.step(6.0).unwrap(), None);
+    }
+
+    #[test]
+    fn a_still_canvas_waits_for_its_script_to_hear_something() {
+        let due = Instant::now();
+        let state = CanvasState::new(&files("", None), None, Variant::Ansi).unwrap();
+        assert_eq!((state.next_draw(due, false), state.next_draw(due, true)), (None, Some(due)));
+
+        let state = CanvasState::new(&files("", Some("inputs.level = 0\nscript.every(60, function() inputs.level = 1 end)")), None, Variant::Ansi).unwrap();
+        let timer = state.next_timer().unwrap();
+        assert!(timer > due);
+        assert_eq!(state.next_draw(due, false), Some(timer));
+        assert_eq!(state.next_draw(timer + Duration::from_secs(1), false), Some(timer + Duration::from_secs(1)), "the frame rate still holds it back");
+    }
+
+    #[test]
+    fn a_canvas_that_moves_draws_at_its_frame_rate() {
+        let due = Instant::now();
+        let clock = CanvasState::new(&files("frame_0.time_0", None), None, Variant::Ansi).unwrap();
+        let frames = CanvasState::new(&files("", Some("inputs.level = 0\nscript.on_frame(function() end)")), None, Variant::Ansi).unwrap();
+        let later = CanvasState::new(&files("", Some("inputs.level = 0\nscript.every(60, function() script.on_frame(function() end) end)")), None, Variant::Ansi).unwrap();
+        assert_eq!((clock.next_draw(due, false), frames.next_draw(due, false)), (Some(due), Some(due)));
+        assert_ne!(later.next_draw(due, false), Some(due));
+        later.run_due_timers(later.next_timer().unwrap()).unwrap();
+        assert_eq!(later.next_draw(due, false), Some(due), "on_frame set from a timer counts from then on");
     }
 
     #[test]

@@ -192,9 +192,16 @@ mod linux {
         let started = Instant::now();
         let mut due = started;
         let mut stats = Stats::new();
+        // Whether the script heard something since the last frame; the first frame always draws.
+        let mut stirred = true;
         loop {
-            let wait = free.is_empty();
-            match compositor.receive(wait)? {
+            let next = if free.is_empty() { None } else { canvas.state.next_draw(due, stirred) };
+            let received = match next {
+                Some(next) if next <= Instant::now() => compositor.receive(false)?,
+                Some(next) => receive_until(compositor, Some(next))?,
+                None => compositor.receive(true)?,
+            };
+            match received {
                 Received::Closed => return Ok(()),
                 Received::Message(FromCompositor::Released(id)) => {
                     let index = ids.iter().position(|&known| known == id).context("released a buffer we never registered")?;
@@ -203,25 +210,28 @@ mod linux {
                 }
                 Received::Message(FromCompositor::Data(payload)) => {
                     canvas.state.deliver_options(&payload)?;
+                    stirred = true;
                     continue;
                 }
                 Received::Message(FromCompositor::ScriptMessage { message, payload }) => {
                     canvas.state.deliver_message(message, &payload)?;
+                    stirred = true;
                     continue;
                 }
                 Received::Message(FromCompositor::Key(KeyChange { key, down, .. })) => {
                     canvas.state.deliver_key(key, down)?;
+                    stirred = true;
                     continue;
                 }
                 Received::Message(other) => bail!("the receiver sent {other:?} outside registration"),
                 Received::Nothing => {}
             }
-            let now = Instant::now();
-            if due > now {
-                thread::sleep(due - now);
+            if next.is_none_or(|next| next > Instant::now()) {
+                continue;
             }
             due = (due + period).max(Instant::now());
-            let index = free.pop().expect("a free buffer, waited for above");
+            stirred = false;
+            let index = free.pop().expect("a free buffer, as there was a next frame");
             let drawn = canvas.draw(gpu, index, started.elapsed().as_secs_f32())?;
             match drawn {
                 Some(took) => {
