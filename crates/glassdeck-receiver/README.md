@@ -11,7 +11,6 @@ glassdeck-bootstrap's launcher (`device/packages/glassdeck-bootstrap`) starts th
 Run these from the repo root in Git Bash or WSL to build for the keyboard and update it.
 
 ```sh
-sh device/keyboard-build.sh --fetch-mpp root@<board>   # once, copies Rockchip MPP into target/keyboard-sysroot
 sh device/update-keyboard.sh
 ```
 

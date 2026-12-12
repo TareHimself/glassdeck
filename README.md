@@ -72,7 +72,6 @@ Report bugs and ideas in [GitHub issues](https://github.com/TareHimself/glassdec
 - Node 22+ and pnpm, for the app
 - `uv` with Python 3.13+, to build the native libraries and CEF. uv fetches the silo version that `native/pyproject.toml` pins.
 - Docker, to build the keyboard's programs
-- Rockchip MPP headers, to build the receiver. The keyboard has no SSH, so copy them once from another board that has MPP. An Orange Pi 3B works.
 
 ### 1. Build the PC side
 
@@ -110,7 +109,6 @@ Run both from a normal terminal. On Windows, programs started by a packaged app 
 The keyboard's programs build in Docker against the stock keyboard's glibc 2.36. Run these from the repo root in Git Bash or WSL. They build the keyboard's programs and every `.ipk` into `target/packages`.
 
 ```sh
-sh device/keyboard-build.sh --fetch-mpp root@<board>    # once, copies Rockchip MPP into target/keyboard-sysroot
 sh device/keyboard-build.sh glassdeck-receiver glassdeck-gpu
 sh device/build-packages.sh
 ```

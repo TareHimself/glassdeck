@@ -52,7 +52,7 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
           rustup default "$RUST_VERSION"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # The crates that build on Linux. The receiver and display-test need Rockchip MPP (plan step 5).
+      # The crates that build on Linux. The receiver and display-test need Rockchip MPP, which only the keyboard image has.
       - name: Shared and keyboard crates
         run: >
           cargo test --no-fail-fast
