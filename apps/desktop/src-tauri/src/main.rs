@@ -46,6 +46,7 @@ use quit::{Busy, Quit, QuitState, Task};
 use serde::Serialize;
 use settings::{AppSettings, OnClose, Settings, SettingsError};
 use specta::Type;
+#[cfg(any(debug_assertions, test))]
 use specta_typescript::Typescript;
 use std::path::{Path, PathBuf};
 
@@ -55,6 +56,7 @@ use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 use windows::core::{HSTRING, w};
 use tauri_specta::{Builder, ErrorHandlingMode, Event as _, collect_commands, collect_events};
 
+#[cfg(any(debug_assertions, test))]
 const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/bindings.ts");
 
 #[tauri::command]
