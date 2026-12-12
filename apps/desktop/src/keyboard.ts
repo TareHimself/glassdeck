@@ -161,7 +161,12 @@ export async function changeFolder(): Promise<string | null> {
 
 const LOOK_EVERY_MS = 10_000;
 
-/** Looks at the keyboard now and every few seconds, and follows backup runs. */
+/** A look opens USB to the scanner and the keyboard, so none while the window is hidden or minimized, or a backup runs. */
+function lookIfShown() {
+  if (!document.hidden && useKeyboard.getState().run.state !== "running") void refreshKeyboard();
+}
+
+/** Looks at the keyboard now, every few seconds while the window shows, and when it's shown again; follows backup runs. */
 export async function followKeyboard(): Promise<() => void> {
   const unlisten = await events.setupUpdate.listen(({ payload }) => {
     useKeyboard.setState(({ run }) => ({ run: nextRun(run, payload) }));
@@ -175,12 +180,12 @@ export async function followKeyboard(): Promise<() => void> {
   useKeyboard.setState({ folder, dismissed: JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]") as string[] });
   void refreshBackups();
   void refreshKeyboard();
-  const timer = window.setInterval(() => {
-    if (useKeyboard.getState().run.state !== "running") void refreshKeyboard();
-  }, LOOK_EVERY_MS);
+  const timer = window.setInterval(lookIfShown, LOOK_EVERY_MS);
+  document.addEventListener("visibilitychange", lookIfShown);
   return () => {
     unlisten();
     window.clearInterval(timer);
+    document.removeEventListener("visibilitychange", lookIfShown);
   };
 }
 
