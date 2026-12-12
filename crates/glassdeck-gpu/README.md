@@ -1,6 +1,6 @@
 # glassdeck-gpu
 
-The keyboard's GPU renderer, and the library under it. On the keyboard, glassdeck-receiver starts a `glassdeck-gpu` process for each canvas or image background, including the built-in gradient, and another for the key effect, so a canvas or key effect that fails stops only itself. The receiver also uses the library to draw widgets.
+Draws canvases, picture backgrounds and key effects on the keyboard. Each one runs in its own `glassdeck-gpu` process, so one that fails stops only itself. The receiver also uses it as a library to draw widgets.
 
 On the PC, the desktop app's previews and the receiver's Windows preview use the library, so a canvas runs the same way there as on the keyboard.
 
@@ -31,7 +31,7 @@ On Windows, the image and widget tests draw with OpenGL, so they need a GPU. CI 
 cargo run -p glassdeck -- board content/canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board
 ```
 
-`testdata/widgets` and `testdata/captures` hold widget drawings that the tests here check on the PC, and that murrine-test checks on the keyboard with its own reader, so a change to their format needs a change there too. After changing a scene, the painter or a sample widget, write them again on Windows.
+`testdata/widgets` and `testdata/captures` hold widget drawings that the tests here check on the PC, and that murrine-test checks on the keyboard with its own reader, so a change to their format needs a change there too. After changing a scene, how widgets are drawn, or a sample widget, write them again on Windows.
 
 ```sh
 cargo test -p glassdeck-gpu --lib write_the_scenes -- --ignored
@@ -39,4 +39,4 @@ cargo test -p glassdeck-gpu --lib write_the_captures -- --ignored
 cargo test -p glassdeck-gpu --lib write_the_stack -- --ignored
 ```
 
-These write new pictures too, so a painter bug would end up in them without failing a test. Look at what changed before you commit.
+These write new pictures too, so a drawing bug would end up in them without failing a test. Look at what changed before you commit.

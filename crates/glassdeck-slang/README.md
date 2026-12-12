@@ -22,7 +22,7 @@ cargo test -p glassdeck-slang
 cargo test -p glassdeck-slang -- --ignored     # needs the native libraries in GLASSDECK_NATIVE or target/native
 ```
 
-Run the ignored tests after changing Slang, `glassdeck.slang`, the glue, or glassdeck-shaderc and its options. When the code a compiler makes changes, they fail and print the new fingerprint to record, and the command to run if the built-in gradient would come out differently. A normal test fails after any edit to `glassdeck.slang` until you've run the ignored tests, so that step can't be skipped. Another fails with a new API fingerprint whenever the Slang module or the Luau API types change (see [glassdeck-package](../glassdeck-package/README.md#versions)).
+Run the ignored tests after changing Slang, `glassdeck.slang`, or glassdeck-shaderc and its options. When the code a compiler makes changes, they fail and print the new fingerprint to record, and the command to run if the built-in gradient would come out differently. A normal test fails after any edit to `glassdeck.slang` until you've run the ignored tests, so that step can't be skipped. Another fails with a new API fingerprint whenever the Slang module or the Luau API types change (see [glassdeck-package](../glassdeck-package/README.md#versions)).
 
 ## PCG3D
 

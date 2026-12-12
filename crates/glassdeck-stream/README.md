@@ -1,8 +1,6 @@
 # glassdeck-stream
 
-A client for glassdeckd's stream protocol. A program on your PC uses it to attach a named stream to glassdeckd, and then any theme can show that stream on the keyboard and the app can preview it. [glassdeck-wallpaper-engine-stream](../glassdeck-wallpaper-engine-stream) is one example.
-
-You only have to encode while someone is watching.
+Lets a program on your PC give glassdeckd its own video, as a named stream. Any theme can then show that stream on the keyboard, and the app can preview it. [glassdeck-wallpaper-engine-stream](../glassdeck-wallpaper-engine-stream) is one example.
 
 ```rust
 use glassdeck_stream::{Codec, Control, Mode};
@@ -18,7 +16,7 @@ while let Some(control) = controls.recv()? {
 }
 ```
 
-`attach_local` gets the stream port and token from glassdeckd's `api.json`. You get `Activate` when the keyboard or a preview starts showing the stream, and `Deactivate` when the last one stops.
+You get `Activate` when the keyboard or a preview starts showing the stream, and `Deactivate` when the last one stops, so you only encode while someone is watching.
 
 Send a still (a JPEG) when you attach, and again whenever the picture changes. Previews show it until video arrives.
 

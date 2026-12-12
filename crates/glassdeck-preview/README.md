@@ -1,6 +1,6 @@
 # glassdeck-preview
 
-The app's canvas preview built as WebAssembly, drawing into a `<canvas>` through WebGL2. It takes the same events as `apps/desktop/src/canvasRenderer.ts`, so it can stand in for that file while the app's Rust side keeps running `keyboard.luau`. The app doesn't load it.
+A WebAssembly build of the app's canvas preview, drawing into a `<canvas>` through WebGL2. It could replace `apps/desktop/src/canvasRenderer.ts`, but the app doesn't use it.
 
 Build it, then generate its JavaScript bindings.
 

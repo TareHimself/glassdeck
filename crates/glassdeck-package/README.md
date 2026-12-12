@@ -7,7 +7,7 @@ glassdeck pack content/widgets/clock                         # writes content/wi
 glassdeck board content/widgets/clock --out clock.board      # packs, then builds the board
 ```
 
-[schemas/manifest.schema.json](schemas/manifest.schema.json) describes `manifest.json`, and the sample manifests in `content/` name it in `$schema` so editors can check them. Change it along with the code.
+[schemas/manifest.schema.json](schemas/manifest.schema.json) describes `manifest.json`, and the sample manifests in `content/` name it in `$schema` so editors can check them. Change the schema along with the code.
 
 ## Versions
 

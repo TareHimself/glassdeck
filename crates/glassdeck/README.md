@@ -2,7 +2,7 @@
 
 The `glassdeck` command line program, for developers. It only runs on Windows. The theme, status and stream commands go through [glassdeckd](../glassdeckd), so it has to be running for those. The rest pack packages on your PC or work on the keyboard over USB, without glassdeckd.
 
-From the repo, run it with `cargo run -p glassdeck -- <command>`, and add `--help` to any command for its options. Start it from your own terminal. Windows can redirect `%APPDATA%` to a private copy for programs that a packaged (MSIX) app starts, and the CLI reads glassdeckd's `api.json` from `%APPDATA%`, so it stops with an error when a packaged app started it.
+From the repo, run it with `cargo run -p glassdeck -- <command>`, and add `--help` to any command for its options. Start it from your own terminal. It stops with an error if a packaged (MSIX) app started it, because on Windows those programs get a private copy of `%APPDATA%`, where it can't find glassdeckd.
 
 ## The active theme
 
@@ -17,9 +17,9 @@ glassdeck options --widget 0 look.tint "#ff8000"
 glassdeck theme my-theme.json --library my-library
 ```
 
-`bg` and `effect` take a package glassdeckd already holds, or a `.deck` file, which the CLI builds and sends with the theme. `stream:<name>` sets the stream, which covers the background whenever it's available, and `stream:none` removes it. Setting one leaves the other alone.
+`bg` and `effect` take a package glassdeckd already has, or a `.deck` file. `bg stream:<name>` shows that stream over the background whenever the stream is running, and leaves the background as it was. `bg stream:none` turns the stream off.
 
-`options` checks a value against the package's `options.luau` before sending anything, as the app does. `glassdeck status` prints the Link, the stream, the background and any blocked packages.
+`options` prints the background's options, or a widget's with `--widget N` (its place in the theme, counting from 0). Add a name and a value to set one, as in the example. The value is checked against the package's `options.luau` before anything is sent. `glassdeck status` prints whether the keyboard is connected, what it's showing, and any blocked packages.
 
 ## Packing and recording
 

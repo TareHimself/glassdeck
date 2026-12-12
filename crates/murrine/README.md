@@ -1,6 +1,6 @@
 # murrine
 
-Murrine is our own driver for the keyboard's Mali-G52 GPU. It works through ARM's kernel driver on `/dev/mali0`, and fills in the GPU's jobs the way Mesa's Panfrost code does. glassdeck-gpu uses it for everything the GPU draws for the display. On the PC, glassdeck-slang uses it to check that the driver can run a package's compiled code before it goes in a `.board`.
+Murrine is our own driver for the keyboard's Mali-G52 GPU. It works through ARM's kernel driver on `/dev/mali0`, and sets up the GPU's work the same way Mesa's Panfrost driver does. glassdeck-gpu uses it for everything the GPU draws for the display. On the PC, glassdeck-slang uses it to check that the driver can run a package's compiled code before it goes in a `.board`.
 
 It's made for this one board, and stops with an error on any other GPU or kernel driver version. Only the parts that open the GPU need Linux, so glassdeck-slang and the tests can use the rest on the PC.
 
@@ -12,7 +12,7 @@ Murrine doesn't compile shaders. Its code comes from [glassdeck-shaderc](../../n
 
 Our own shaders are compiled in Docker by `sh native/glassdeck-shaderc/run.sh`, and the output is committed in `native/glassdeck-shaderc/compiled/`. Canvases and shader key effects are compiled on the PC when their `.board` is built, so boards have to be built again after the compiler changes.
 
-## Descriptors
+## Generated code
 
 `src/v7.rs` and `tests/v7/readers.rs` are generated from Mesa's `v7.xml` in `genxml/mesa-26.3.1`, so don't edit them by hand. `generate.py` writes them again, or with `--check` fails if they're out of date. It needs `rustfmt`.
 

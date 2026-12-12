@@ -1,12 +1,14 @@
 # Glassdeck desktop app
 
-The Tauri app where you edit widgets, backgrounds and key effects, place them on the keyboard, and press Apply to keyboard. The app keeps the library, the theme and every package's options. glassdeckd holds the Link to the keyboard, so Apply to keyboard goes through glassdeckd's local API, at the address the app reads from `api.json`. For setup, backups and keyboard updates, the app connects to the keyboard over USB itself, through glassdeck-setup, the same code the CLI uses.
+The app where you make widgets, backgrounds and key effects, lay them out on a picture of the keyboard's screen, and send the result with Apply to keyboard. It also backs up and updates the keyboard.
 
-`src-tauri/` is the Rust side (the `glassdeck-desktop` crate) and `src/` is the React and TypeScript window. The app keeps its files under `%APPDATA%\Glassdeck`, with the library in `library\`, one folder per package. Keyboard backups go in `backups\` there, unless you pick another folder.
+Apply to keyboard goes through glassdeckd, so glassdeckd has to be running. Backups and updates don't need it.
+
+`src-tauri/` is the Rust side and `src/` is the React window. Your library is in `%APPDATA%\Glassdeck\library`, one folder per package. Backups go in `%APPDATA%\Glassdeck\backups` unless you choose another folder.
 
 ## Run
 
-You need Node 22 or later, pnpm, and a running glassdeckd (`cargo run -p glassdeckd -- run` from the repo root). Checks, canvas previews and the editors also need the native libraries and language servers in `target/native` (see [native/README.md](../../native/README.md)).
+You need Node 22 or later, pnpm, and a running glassdeckd (`cargo run -p glassdeckd -- run` from the repo root). Script checks, canvas previews and the editors also need the native libraries and language servers in `target/native` (see [native/README.md](../../native/README.md)).
 
 ```sh
 pnpm install
@@ -25,13 +27,13 @@ A debug run rewrites `src/bindings.ts`, the TypeScript types and commands that t
 pnpm dev:mock
 ```
 
-This serves the window at `http://localhost:1421` with an in-memory backend from `src/mock/` in place of Tauri. It has a sample library, a fake glassdeckd and keyboard, generated preview frames and a small fake language server, so you don't need glassdeckd, a keyboard or the native libraries.
+This serves the app at `http://localhost:1421` with a fake backend from `src/mock/` in place of Tauri. It has a sample library and stands in for glassdeckd, the keyboard and the language servers, so you need none of them, or the native libraries.
 
 ```sh
 pnpm test:e2e
 ```
 
-This runs the Playwright tests in `e2e/` against that mode, in the Edge already installed on your PC, so Playwright downloads no browser. A test can change the fake keyboard and other state through `window.glassdeckMock`. If the window calls a command that has no handler in `src/mock/backend.ts`, the call throws, so add a handler with every new command.
+This runs the Playwright tests in `e2e/` against that mode, in the Edge already installed on your PC, so Playwright downloads no browser. A test can change the fake keyboard and other state through `window.glassdeckMock`. If the app calls a command that has no handler in `src/mock/backend.ts`, the call throws, so add a handler with every new command.
 
 ## Icon
 

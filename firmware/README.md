@@ -34,7 +34,7 @@ The USB tests plug the device into a pretend PC that enumerates it the way Windo
 
 `crates/glassdeck-scanner-proto/vectors/` holds the stock byte formats for the serial link, the USB commands, the HID report and Microsoft OS 2.0 descriptors, and keymaps. The keyboard's Linux side and Keyglass's tools only work with these exact bytes.
 
-`crates/glassdeck-scanner-dsp/snapshots/` holds a hash of every scan's outputs and state for generated typing. After a deliberate change in behaviour, record them again and commit them with the change.
+`crates/glassdeck-scanner-dsp/snapshots/` holds hashes of what the key logic does with simulated typing, scan by scan. When you change its behaviour on purpose, record them again and commit them with the change.
 
 ```sh
 UPDATE_SNAPSHOTS=1 cargo test -p glassdeck-scanner-dsp

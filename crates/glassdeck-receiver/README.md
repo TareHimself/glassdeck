@@ -1,12 +1,12 @@
 # glassdeck-receiver
 
-The keyboard's end of the Link. It takes sessions from glassdeckd on your PC, plays streams and backgrounds, runs widgets and key effects, and draws them on the panel with the key labels on top. On Windows the same crate builds a preview window that stands in for the keyboard.
+The main Glassdeck program on the keyboard. It gets themes and streams from glassdeckd on your PC, runs the widgets and key effects, and puts the final picture on the screen with the key labels on top. On Windows it builds as a preview window that stands in for the keyboard.
 
 It reads which keys are held from the key scanner, for key labels and key effects. Nothing typed is kept or logged.
 
 ## On the keyboard
 
-glassdeck-bootstrap's launcher (`device/packages/glassdeck-bootstrap`) starts the receiver at boot in place of Flux's UI, and starts it again whenever it exits. The receiver's output goes to `/home/root/glassdeck/receiver.log`, and after a crash the launcher adds the last lines and the kernel's to `crash.log` beside it. `glassdeck keyboard logs` prints the end of both.
+glassdeck-bootstrap's launcher (`device/packages/glassdeck-bootstrap`) starts the receiver at boot in place of Flux's UI, and starts it again whenever it exits. The receiver's output goes to `/home/root/glassdeck/receiver.log`, and after a crash the launcher copies the receiver's last log lines and the kernel's into `crash.log` beside it. `glassdeck keyboard logs` prints the end of both.
 
 Run these from the repo root in Git Bash or WSL to build for the keyboard and update it.
 

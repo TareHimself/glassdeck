@@ -1,10 +1,10 @@
 # glassdeck-platform
 
-Reads the machine a program runs on through one API on every OS, so the script APIs built on it stay the same wherever Glassdeck runs. glassdeckd and the app use it on Windows, and the keyboard uses it on Linux.
+Reads things like CPU load and memory the same way on Windows and on the keyboard's Linux, so scripts get the same `system` API on your PC and on the keyboard.
 
-Media controls, volume and the regional format only work on Windows. The keyboard gets your PC's regional format over the Link instead.
+Media controls, volume and the regional format only work on Windows. The keyboard uses your PC's regional format, which glassdeckd sends it.
 
-Windows only lets programs running as administrator read temperatures, so there are none on Windows.
+Windows only lets programs running as administrator read temperatures, so scripts get no temperatures on Windows.
 
 ## Testing
 

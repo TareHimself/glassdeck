@@ -1,8 +1,8 @@
 # glassdeck-messages
 
-Reads a package's `bridge.luau`, which lists the messages its keyboard half and its host half send each other, and encodes and decodes those messages. Both halves use it. It has its own parser for the small part of Luau that `bridge.luau` uses, with no Luau library, so it builds for the keyboard too.
+A package's scripts on the keyboard and on your PC send each other messages, which its `bridge.luau` lists. This crate reads that file, and packs and unpacks the messages on both sides. It reads `bridge.luau` without a Luau library, so it also builds for the keyboard.
 
-It also writes the Luau types each half's script sees for its messages, which the editors and the script checker use. How to write a `bridge.luau` is on the [docs site](https://tarehimself.github.io/glassdeck/).
+It also makes the Luau types for those messages, for the editors and the script checker. How to write a `bridge.luau` is on the [docs site](https://tarehimself.github.io/glassdeck/).
 
 ## Testing
 
