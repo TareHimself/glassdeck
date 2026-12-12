@@ -136,6 +136,7 @@ export async function followGlassdeckd(): Promise<() => void> {
     } else if (payload.state === "message" && payload.event.type === "streams") {
       useGlassdeckd.setState({ streams: payload.event.streams.streams });
     } else if (payload.state === "message" && payload.event.type === "status") {
+      useGlassdeckd.setState(({ theme }) => ({ theme: theme.state === "failed" ? { state: "loading" } : theme }));
       void refreshTheme();
     }
   });

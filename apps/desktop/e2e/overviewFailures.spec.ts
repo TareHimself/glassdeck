@@ -11,6 +11,22 @@ test("a theme that can't be read says why", async ({ page }) => {
   await expect(page.getByRole("alert").filter({ hasText: "glassdeckd sent something unexpected: the theme isn't JSON" })).toBeVisible();
 });
 
+test("while glassdeckd starts, the Overview waits for it instead of saying it isn't running", async ({ page }) => {
+  const notRunning = { kind: "not_running", reason: "nothing listens on its port" };
+  await failing(page, { theme: notRunning, status: notRunning });
+  await page.goto("/");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("status").filter({ hasText: "Connecting to glassdeckd" })).toBeVisible();
+
+  await page.evaluate(() => window.glassdeckMock?.startGlassdeckd());
+  await expect(main.getByRole("status").filter({ hasText: "Starting glassdeckd" })).toBeVisible();
+  await expect(main.getByText("glassdeckd isn't running")).toHaveCount(0);
+
+  await page.evaluate(() => window.glassdeckMock?.glassdeckdAnswers());
+  await expect(main.getByRole("heading", { name: "Background", exact: true })).toBeVisible();
+  await expect(main.getByRole("status")).toHaveCount(0);
+});
+
 test("a library that can't be listed says why once, and nothing reads as missing", async ({ page }) => {
   const denied = { kind: "io", reason: "reading the library: access denied" };
   await failing(page, { list_backgrounds: denied, list_widgets: denied, list_effects: denied });
