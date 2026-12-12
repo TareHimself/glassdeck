@@ -123,6 +123,16 @@ impl Compositor {
         Ok(std::mem::take(&mut self.outcomes))
     }
 
+    /// Pictures show as they come: minifb has no vblanks to commit before.
+    pub fn commit_when_due(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    /// Nothing waits for a deadline here, so there's nothing to report.
+    pub fn take_commit_summary(&mut self) -> Option<String> {
+        None
+    }
+
     pub fn doorbell(&self) -> Arc<Doorbell> {
         Arc::clone(&self.doorbell)
     }
