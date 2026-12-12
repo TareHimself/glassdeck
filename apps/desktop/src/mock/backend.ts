@@ -87,6 +87,7 @@ const state = {
   canvas: null as { id: string; run: number; started: number; timer: number } | null,
   canvasRuns: 0,
   canvasOptions: [] as unknown[],
+  widgetLayer: null as { run: number; widgets: PlacedSource[] } | null,
   nextLspSession: 1,
   /** Copies a failed duplicate left half made, which the library can't read. */
   halfCopies: [] as string[],
@@ -339,6 +340,7 @@ function stopCanvas() {
 
 /** Each placed widget's first tile, the way the widget layer sends them. */
 function showWidgetLayer(widgets: PlacedSource[], run: number) {
+  state.widgetLayer = { run, widgets };
   widgets.forEach((placed, index) => {
     const found = state.widgets.find((w) => w.id === placed.package);
     const update = found
@@ -346,6 +348,23 @@ function showWidgetLayer(widgets: PlacedSource[], run: number) {
       : { state: "stopped", index, reason: `${placed.package} isn't in the library` };
     void emit("widget-layer-update", { run, change: update });
   });
+}
+
+/** Sends each placed widget `frames` more tiles, one every `everyMs`, the way a running widget layer does. */
+async function playWidgetFrames(frames: number, everyMs: number) {
+  const layer = state.widgetLayer;
+  if (!layer) throw new Error("no widget layer is running");
+  const tiles = layer.widgets.map(({ package: id, size }) => {
+    const found = state.widgets.find((w) => w.id === id);
+    return { size, drawn: found ? Array.from({ length: frames }, (_, i) => widgetTile(found.title, size.w, size.h, i + 1)) : [] };
+  });
+  for (let frame = 0; frame < frames; frame++) {
+    tiles.forEach(({ size, drawn }, index) => {
+      const png = drawn[frame];
+      if (png) void emit("widget-layer-update", { run: layer.run, change: { state: "tile", index, width: size.w, height: size.h, png } });
+    });
+    await new Promise((done) => window.setTimeout(done, everyMs));
+  }
 }
 
 /**
@@ -1033,7 +1052,7 @@ function sendTried(id: string, older_api: OlderApi | null) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[] };
+    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames };
   }
 }
 
@@ -1064,5 +1083,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions };
+  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames };
 }

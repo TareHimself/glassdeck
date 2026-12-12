@@ -14,6 +14,7 @@ import {
   type ScriptError,
   type UnreadablePackage,
 } from "./bindings";
+import { Latest } from "./latest";
 import { describeLibraryError } from "./library";
 import { nextPreviewRun } from "./previews";
 
@@ -133,8 +134,9 @@ export type EffectRun = { state: "running" } | { state: "failed"; error: ScriptE
  * The one key effect preview, drawing `effect` while it isn't null: started again whenever `key`
  * changes. `press` sends a key of the layout going down or up; `picture` is what's drawn now.
  */
+/** `picture` changes every frame while a key effect plays, so only the components that read it with `useLatest` draw again. */
 export function useEffectPreview(effect: PreviewedEffect | null, key: string, onLog?: (text: string) => void) {
-  const [picture, setPicture] = useState<EffectPicture | null>(null);
+  const [picture] = useState(() => new Latest<EffectPicture | null>(null));
   const [run, setRun] = useState<EffectRun>({ state: "running" });
   const current = useRef<number | null>(null);
   const log = useRef(onLog);
@@ -148,13 +150,13 @@ export function useEffectPreview(effect: PreviewedEffect | null, key: string, on
       const change = payload.change;
       switch (change.state) {
         case "frame":
-          return setPicture(change.picture);
+          return picture.set(change.picture);
         case "cleared":
-          return setPicture(null);
+          return picture.set(null);
         case "log":
           return log.current?.(change.text);
         case "failed":
-          setPicture(null);
+          picture.set(null);
           return setRun({ state: "failed", error: change.error });
       }
     });
@@ -166,7 +168,7 @@ export function useEffectPreview(effect: PreviewedEffect | null, key: string, on
 
   useEffect(() => {
     const wanted = latest.current;
-    setPicture(null);
+    picture.set(null);
     setRun({ state: "running" });
     if (!wanted) {
       current.current = null;

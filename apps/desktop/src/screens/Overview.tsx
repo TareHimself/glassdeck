@@ -9,6 +9,7 @@ import {
   PANEL_SIZE,
   SMALLEST_WIDGET,
   type BackgroundSummary,
+  type EffectPicture,
   type EffectSummary,
   type LibraryError,
   type PanelLayout,
@@ -34,6 +35,7 @@ import { useUpdating } from "../keyboardUpdate";
 import { BUILT_IN, describeLibraryError, useBuiltInBackground, type Answer } from "../library";
 import { previewedOf, RING_TITLE, useEffectPreview, useEffectStill } from "../effects";
 import { pngUrl } from "../previews";
+import { Latest, useLatest } from "../latest";
 import { dragTo, nudged, snapTargets, wholeArea, type Box, type Drag, type Guide } from "../placement";
 import { BackgroundOptionsDrawer, useBackgroundOptionsSource } from "./BackgroundOptionsDrawer";
 import { SelectedWidget } from "./SelectedWidget";
@@ -168,11 +170,36 @@ function tileOf(tile: Tile | undefined, title: string) {
 
 type Tile = { png: string } | { stopped: string };
 
-type WidgetTiles = { state: "running"; tiles: Tile[] } | { state: "failed"; error: LibraryError };
+/** Each placed widget's latest tile, by its place in the theme's widgets. */
+class Tiles {
+  private readonly latest: Latest<Tile | undefined>[] = [];
 
-/** Every placed widget running at once; each one's latest tile, by its place in the theme's widgets. */
-function useWidgetTiles(widgets: ThemeWidget[]): WidgetTiles {
-  const [tiles, setTiles] = useState<WidgetTiles>({ state: "running", tiles: [] });
+  at(index: number): Latest<Tile | undefined> {
+    return (this.latest[index] ??= new Latest<Tile | undefined>(undefined));
+  }
+
+  /** Forgets the tiles of widgets past the first `count`. */
+  keep(count: number) {
+    for (const tile of this.latest.slice(count)) tile.set(undefined);
+  }
+}
+
+/** One widget's tile: a new frame draws this again, and not the Overview. */
+function WidgetTile({ tile, title }: { tile: Latest<Tile | undefined>; title: string }) {
+  return tileOf(useLatest(tile), title);
+}
+
+/** The key effect's latest frame: a new frame draws this again, and not the Overview. */
+function EffectLayer({ picture }: { picture: Latest<EffectPicture | null> }) {
+  const shown = useLatest(picture);
+  if (!shown) return null;
+  return <img className={styles.effect} alt="" data-layer="key-effect" src={pngUrl(shown.png)} style={onLayer({ x: shown.x, y: shown.y, w: shown.width, h: shown.height })} />;
+}
+
+/** Every placed widget running at once, and why they couldn't start, if they couldn't. */
+function useWidgetTiles(widgets: ThemeWidget[]): { tiles: Tiles; failed: LibraryError | null } {
+  const [tiles] = useState(() => new Tiles());
+  const [failed, setFailed] = useState<LibraryError | null>(null);
   const key = JSON.stringify(widgets.map((w) => [w.package, w.w, w.h, w.options]));
   const run = useRef<PreviewRun | null>(null);
 
@@ -180,31 +207,27 @@ function useWidgetTiles(widgets: ThemeWidget[]): WidgetTiles {
     const listening = events.widgetLayerUpdate.listen(({ payload }) => {
       if (payload.run !== run.current) return;
       const change = payload.change;
-      setTiles((all) => {
-        if (all.state !== "running") return all;
-        const next = [...all.tiles];
-        next[change.index] = change.state === "tile" ? { png: change.png } : { stopped: change.reason };
-        return { state: "running", tiles: next };
-      });
+      tiles.at(change.index).set(change.state === "tile" ? { png: change.png } : { stopped: change.reason });
     });
     return () => {
       void listening.then((unlisten) => unlisten());
       void commands.stopWidgetLayer();
     };
-  }, []);
+  }, [tiles]);
 
   useEffect(() => {
-    setTiles((all) => ({ state: "running", tiles: all.state === "running" ? all.tiles.slice(0, widgets.length) : [] }));
+    setFailed(null);
+    tiles.keep(widgets.length);
     const started = nextPreviewRun();
     run.current = started;
     const placed = widgets.map((w) => ({ package: w.package, size: { w: w.w, h: w.h }, values: w.options ?? {} }));
     void commands.previewWidgetLayer(placed, started).then((result) => {
-      if (result.status === "error" && run.current === started) setTiles({ state: "failed", error: result.error });
+      if (result.status === "error" && run.current === started) setFailed(result.error);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  return tiles;
+  return { tiles, failed };
 }
 
 /** One of the library's lists, as the Overview loads it. */
@@ -523,7 +546,7 @@ export function Overview() {
   const known = draft ? library.backgrounds.find((b) => b.id === draft.background.package) : undefined;
   const backgroundId = draft?.background.package ?? BUILT_IN_BACKGROUND;
   const background = known ?? { ...BUILT_IN, id: backgroundId, title: library.read.backgrounds ? MISSING_BACKGROUND : backgroundId };
-  const tiles = useWidgetTiles(placedWidgets);
+  const { tiles, failed: tilesFailed } = useWidgetTiles(placedWidgets);
   const optionsSource = useBackgroundOptionsSource(background);
   const [optionsOpen, setOptionsOpen] = useState(false);
   useEffect(() => setOptionsOpen(false), [background.id]);
@@ -592,7 +615,7 @@ export function Overview() {
       {library.problems.map((text) => (
         <Problem key={text}>{text}</Problem>
       ))}
-      {tiles.state === "failed" && <Problem>{describeLibraryError(tiles.error)}</Problem>}
+      {tilesFailed && <Problem>{describeLibraryError(tilesFailed)}</Problem>}
 
       <div className={styles.columns}>
         <section aria-label="Keyboard preview" className={styles.preview}>
@@ -601,15 +624,7 @@ export function Overview() {
               <BackgroundThumb className={styles.layer} background={background} values={draft.background.options ?? {}} live={!liveStream} />
               {liveStream && <StreamLayer key={liveStream} className={styles.layer} name={liveStream} />}
               {/* Over the background and under the widgets and keys, as on the keyboard */}
-              {effectPreview.picture && (
-                <img
-                  className={styles.effect}
-                  alt=""
-                  data-layer="key-effect"
-                  src={pngUrl(effectPreview.picture.png)}
-                  style={onLayer({ x: effectPreview.picture.x, y: effectPreview.picture.y, w: effectPreview.picture.width, h: effectPreview.picture.height })}
-                />
-              )}
+              <EffectLayer picture={effectPreview.picture} />
               {area && <div className={styles.area} style={placed(area)} />}
               {layout &&
                 placedWidgets.map((widget, i) => {
@@ -629,7 +644,7 @@ export function Overview() {
                         if (e.key === "Delete" || e.key === "Backspace") removeWidget(i);
                       }}
                     >
-                      {tileOf(tiles.state === "running" ? tiles.tiles[i] : undefined, titleOf(widget.package))}
+                      <WidgetTile tile={tiles.at(i)} title={titleOf(widget.package)} />
                     </div>
                   );
                 })}
