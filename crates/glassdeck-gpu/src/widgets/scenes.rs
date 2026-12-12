@@ -1,5 +1,5 @@
 //! Scenes for checking Murrine against this painter: what its shader is given, and the picture
-//! this painter draws. `testdata/widgets` holds them, in the format README.md describes. Here they're
+//! this painter draws. `testdata/widgets` holds them, as `write_the_scenes` writes them. Here they're
 //! also drawn with the same shader maths, as desktop GL.
 
 use std::path::PathBuf;

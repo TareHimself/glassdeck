@@ -1,30 +1,23 @@
 # Glassdeck
 
-The Flux keyboard has a 1920x1080 screen under its keys. Glassdeck is new software for that screen. You lay out what it shows in an app on your PC, then press Apply to keyboard to put it there.
+[![CI](https://github.com/TareHimself/glassdeck/actions/workflows/ci.yml/badge.svg)](https://github.com/TareHimself/glassdeck/actions/workflows/ci.yml)
+[![Docs](https://github.com/TareHimself/glassdeck/actions/workflows/docs.yml/badge.svg)](https://tarehimself.github.io/glassdeck/)
+
+Software for the 1920x1080 screen under the Flux keyboard's keys. You design what the screen shows in an app on your PC, and Apply to keyboard puts it on the keyboard.
 
 ![The Glassdeck app's Overview with the Aurora canvas, five widgets and the Ripple key effect](docs/pictures/app-overview.webp)
 
-Glassdeck is pre-release, so the app, glassdeckd and the keyboard's programs need to come from the same version of the repo.
+## Highlights
 
-## What goes on the screen
+- Backgrounds from a video, a picture, a live view of one of your monitors, or a Slang shader that the keyboard's GPU draws.
+- Widgets written in Luau that you place anywhere on the screen. A widget can run a second script on your PC to send it things like the CPU load or the weather.
+- Key effects that play under the key labels as you type.
+- An editor for each, with a preview that updates as you type. The keyboard only changes when you press Apply to keyboard.
+- Keyboard backups and updates, with a way back to the last build that worked.
 
-A background fills the screen behind the keys. It can be a video, a picture, or a canvas, which is a Slang shader the keyboard's GPU draws live. You can also stream one of your monitors to the screen instead.
+## Overview
 
-![The canvas editor with the Aurora sample's Slang source and its live preview](docs/pictures/canvas-editor.webp)
-
-Widgets sit in boxes you place, usually in the band above the function keys. A widget is a Luau script that draws on the keyboard. When it needs something from your PC, like the CPU load or the weather, it has a second script, `host.luau`, that runs on your PC and sends it over.
-
-![The widget editor with the Weather sample's keyboard.luau, its preview and its Place option](docs/pictures/widget-editor.webp)
-
-A key effect plays under the key labels each time you press a key.
-
-![The effect editor with the Ripple sample, mid-ripple after pressing H, J and K in its preview](docs/pictures/effect-editor.webp)
-
-You make all of these in the app, which previews your changes as you type. Nothing reaches the keyboard until you press Apply to keyboard.
-
-The [docs site](https://tarehimself.github.io/glassdeck/) explains how to write your own, and `content/` has the samples in these pictures.
-
-## How it fits together
+Glassdeck takes over the keyboard's screen from Flux's own software. A program on your PC sends the keyboard what to show, and the keyboard draws it with Murrine, our own driver for its Mali-G52 GPU.
 
 ```mermaid
 flowchart LR
@@ -39,21 +32,47 @@ flowchart LR
   d -- Link, over USB --> r
 ```
 
-On your PC, glassdeckd runs in the background. It keeps the USB connection to the keyboard, remembers the theme you last applied, runs each package's `host.luau`, and streams monitors. The desktop app keeps your library and themes, and sends a theme to glassdeckd when you press Apply to keyboard. The `glassdeck` CLI talks to glassdeckd as well.
+glassdeckd runs in the background on your PC. It holds the USB connection to the keyboard, keeps the last theme you applied, runs each package's `host.luau` and streams your monitors. The app keeps your library and themes, and sends a theme to glassdeckd when you press Apply to keyboard. The `glassdeck` CLI goes through glassdeckd too.
 
-On the keyboard, glassdeck-receiver shows streams and video backgrounds, runs the widgets, and puts everything on the display. glassdeck-gpu draws canvas and picture backgrounds and key effects. Both draw through Murrine, our own driver for the keyboard's Mali-G52 GPU.
+On the keyboard, glassdeck-receiver plays streams and video backgrounds, runs the widgets and puts the final picture on the display. glassdeck-gpu draws canvases, picture backgrounds and key effects.
 
-## Getting started
+### Author
+
+Glassdeck is made by [TareHimself](https://github.com/TareHimself). The key layout and the key scanner's firmware come from Keyglass.
+
+## Usage
+
+The background fills the screen behind the keys. It can be a video, a picture, one of your monitors streamed live, or a canvas, which is a Slang shader the keyboard's GPU draws.
+
+![The canvas editor with the Aurora sample's Slang source and its live preview](docs/pictures/canvas-editor.webp)
+
+Widgets are Luau scripts that draw in boxes you place, usually in the strip above the function keys. A widget that needs something from your PC comes with a second script, `host.luau`, which runs on the PC and sends it over.
+
+![The widget editor with the Weather sample's keyboard.luau, its preview and its Place option](docs/pictures/widget-editor.webp)
+
+A key effect plays under the key labels when you press a key.
+
+![The effect editor with the Ripple sample, mid-ripple after pressing H, J and K in its preview](docs/pictures/effect-editor.webp)
+
+The [docs site](https://tarehimself.github.io/glassdeck/) shows how to write your own, and the samples in these pictures are in `content/`.
+
+## Installation
+
+There's no release yet, so build Glassdeck from source as [Development](#development) describes. You need a Windows PC and a Flux keyboard. Glassdeck is pre-release, so build the app, glassdeckd and the keyboard's programs from the same commit.
+
+## Feedback
+
+Report bugs and ideas in [GitHub issues](https://github.com/TareHimself/glassdeck/issues).
+
+## Development
 
 ### What you need
 
-| Tool | For |
-|---|---|
-| Windows, Rust (stable) | everything on your PC |
-| `uv` (Python 3.13+) | silo, which builds the native libraries and CEF. uv fetches the silo that `native/pyproject.toml` pins |
-| Node 22+ and pnpm | the desktop app |
-| Docker | building the keyboard's programs |
-| Rockchip MPP headers, copied once over SSH from a board that has MPP (an Orange Pi 3B works, the keyboard itself has no SSH) | building the receiver |
+- Windows and stable Rust
+- Node 22+ and pnpm, for the app
+- `uv` with Python 3.13+, to build the native libraries and CEF. uv fetches the silo version that `native/pyproject.toml` pins.
+- Docker, to build the keyboard's programs
+- Rockchip MPP headers, to build the receiver. The keyboard has no SSH, so copy them once from another board that has MPP. An Orange Pi 3B works.
 
 ### 1. Build the PC side
 
@@ -62,19 +81,19 @@ cd native && uv run python build.py && cd ..   # Slang, the Luau checker and the
 cargo build
 ```
 
-`cargo build` also builds glassdeck-cef, which downloads and builds CEF the first time. Nothing uses it, so you can leave it out with `cargo build --workspace --exclude glassdeck-cef`, and the same for `cargo test`.
+The first `cargo build` also downloads and builds CEF for glassdeck-cef. Nothing uses that crate right now, so you can skip it with `cargo build --workspace --exclude glassdeck-cef`, and the same for `cargo test`.
 
 ### 2. Run glassdeckd and the app
 
-Start glassdeckd in one terminal, from the repo root.
+Start glassdeckd from the repo root in one terminal.
 
 ```sh
 cargo run -p glassdeckd -- run
 ```
 
-It talks to the keyboard over USB. To use a stand-in board on the network instead, pass `--keyboard <ip>:7878`. Leave out `--log` while you set up, because with it the output goes to `%APPDATA%\Glassdeck\glassdeckd\logs\glassdeckd.log` and the console closes.
+It connects to the keyboard over USB. To use a stand-in board on your network instead, pass `--keyboard <ip>:7878`. Leave out `--log` while you set up, because it sends the output to `%APPDATA%\Glassdeck\glassdeckd\logs\glassdeckd.log` and closes the console.
 
-Then start the app in another terminal.
+Start the app in a second terminal.
 
 ```sh
 cd apps/desktop
@@ -82,13 +101,13 @@ pnpm install
 pnpm tauri dev
 ```
 
-With no keyboard or glassdeckd at all, `pnpm dev:mock` serves the app with a fake backend at `http://localhost:1421`.
+To try the app with no keyboard or glassdeckd, run `pnpm dev:mock` instead. It serves the app with a fake backend at `http://localhost:1421`.
 
-Start both from your own terminal. Windows can give programs started by a packaged app their own copy of `%APPDATA%`, so Glassdeck refuses to start from one.
+Run both from a normal terminal. On Windows, programs started by a packaged app get their own copy of `%APPDATA%`, so Glassdeck won't start from one.
 
 ### 3. Put Glassdeck on the keyboard
 
-Builds for the keyboard run in Docker against the stock keyboard's glibc 2.36. From the repo root, in Git Bash or WSL, build the keyboard's programs and every `.ipk` into `target/packages`:
+The keyboard's programs build in Docker against the stock keyboard's glibc 2.36. Run these from the repo root in Git Bash or WSL. They build the keyboard's programs and every `.ipk` into `target/packages`.
 
 ```sh
 sh device/keyboard-build.sh --fetch-mpp root@<board>    # once, copies Rockchip MPP into target/keyboard-sysroot
@@ -96,31 +115,25 @@ sh device/keyboard-build.sh glassdeck-receiver glassdeck-gpu
 sh device/build-packages.sh
 ```
 
-Back up the keyboard from the app's Keyboard page before you change anything. It uses `glassdeck-backup.ipk` from `target/packages`, and walks you through the driver the key scanner needs. Then install:
+Before you change anything, back up the keyboard from the app's Keyboard page. The backup uses `glassdeck-backup.ipk` from `target/packages`, and the page takes you through installing the driver the key scanner needs. The app's Install Glassdeck button doesn't work yet, so install with the CLI.
 
 ```sh
 cargo run -p glassdeck -- keyboard install target/packages/glassdeck-bootstrap.ipk
 ```
 
-Restart the keyboard. The install takes effect at the next boot, and the keyboard goes back to Flux's own software by itself after two boots where Glassdeck doesn't come up. `cargo run -p glassdeck -- keyboard logs` shows the install, launcher and receiver logs. The app's Install Glassdeck button isn't ready yet, so install with the CLI.
+Restart the keyboard to start Glassdeck. If Glassdeck doesn't come up on two boots in a row, the keyboard goes back to Flux's own software by itself. `cargo run -p glassdeck -- keyboard logs` shows the install, launcher and receiver logs.
 
-After that, `sh device/update-keyboard.sh` builds Glassdeck and updates the keyboard. It waits until the new build has been up for a minute, and prints whether the keyboard needs a restart too. If the update doesn't work, `cargo run -p glassdeck -- keyboard rollback` goes back to the last build that did. The first update from a build without an ID needs `--no-rollback`, so keep its `.ipk` and go back with `keyboard install`.
+From then on, `sh device/update-keyboard.sh` builds Glassdeck and updates the keyboard. It waits until the new build has been up for a minute, then prints whether the keyboard needs a restart as well. If an update goes wrong, `cargo run -p glassdeck -- keyboard rollback` goes back to the last build that worked. Updating from a build that has no ID needs `--no-rollback`, so keep that build's `.ipk` to go back to it with `keyboard install`.
 
-## Tests
+### Tests
 
 ```sh
 cargo test --workspace --exclude glassdeck-cef
 ```
 
-Some tests are ignored by default because they need a GPU or `ffmpeg` on `PATH`. Run them with:
+Tests that need a GPU or `ffmpeg` on `PATH` are ignored by default. Add `-- --ignored` to run them. The app has its own tests, described in [apps/desktop](apps/desktop/README.md).
 
-```sh
-cargo test --workspace --exclude glassdeck-cef -- --ignored
-```
-
-The app's own tests are in [apps/desktop](apps/desktop/README.md).
-
-## Layout
+### Layout
 
 | Path | Contents |
 |---|---|
