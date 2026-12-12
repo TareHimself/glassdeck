@@ -68,7 +68,7 @@ use glassdeck_scanner_proto::key_states::ScannerKeyState;
 use key_effect::KeyEffectSlot;
 use local::BackgroundKeys;
 use key_presses::ReportStats;
-use indicator::{Busy, Indicator, UploadProgress};
+use indicator::{Busy, Indicator, Look, UploadProgress};
 use mailbox::{Mailbox, Mailboxes, ShownFrame, Taken, Timing};
 use overlay::{Labels, Overlay};
 use platform::{Compositor, Decoder};
@@ -533,7 +533,7 @@ fn compose_loop(
     let mut next_token = 0;
     let mut feeds = Handover::<FeedId>::default();
     let mut line = Indicator::idle(Instant::now());
-    let mut line_on_panel = line.pixels();
+    let mut line_on_panel = Look::BLANK;
     // Key effect pictures, with when the key press each is the first to show went down, and when each was
     // handed over
     let mut effect_tokens: HashMap<u64, (Option<u64>, u64)> = HashMap::new();
@@ -580,10 +580,10 @@ fn compose_loop(
             None => Busy::Idle,
         };
         line = line.advance(now, busy);
-        let pixels = line.pixels();
-        if pixels != line_on_panel {
-            compositor.show_changes(vec![Change::Label { at: Indicator::rect(), pixels: pixels.clone() }])?;
-            line_on_panel = pixels;
+        let look = line.look();
+        if look != line_on_panel {
+            compositor.show_changes(vec![Change::Label { at: Indicator::rect(), pixels: look.pixels() }])?;
+            line_on_panel = look;
         }
         for outcome in compositor.poll()? {
             let token = match outcome {
@@ -627,7 +627,8 @@ fn compose_loop(
         }
         if idle {
             let until_stats = STATS_INTERVAL.saturating_sub(stats_since.elapsed());
-            compositor.wait(if line.moving() { until_stats.min(indicator::FRAME) } else { until_stats })?;
+            let until_line = line.next_change().map(|at| at.saturating_duration_since(Instant::now()));
+            compositor.wait(until_line.map_or(until_stats, |until_line| until_line.min(until_stats)))?;
         }
 
         if effect_report_since.elapsed() >= EFFECT_REPORT_EVERY {

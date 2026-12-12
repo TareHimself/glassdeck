@@ -12,7 +12,7 @@ use crate::platform::Doorbell;
 
 pub const SHOW_AFTER: Duration = Duration::from_millis(400);
 /// How often a moving line is redrawn
-pub const FRAME: Duration = Duration::from_millis(16);
+const FRAME: Duration = Duration::from_millis(16);
 const FADE_IN: Duration = Duration::from_millis(200);
 const FADE_OUT: Duration = Duration::from_millis(250);
 const HEIGHT: u32 = 4;
@@ -94,13 +94,23 @@ impl Indicator {
         Self { busy_since, shape, opacity, at: now, epoch: self.epoch }
     }
 
-    /// Whether it may look different a frame later.
-    pub fn moving(self) -> bool {
-        self.busy_since.is_some() || self.opacity > 0.0
+    /// When it may next look different with nothing new arriving: none while it's gone, or shows an
+    /// upload, whose progress rings the doorbell when it moves.
+    pub fn next_change(self) -> Option<Instant> {
+        let shown = self.opacity > 0.0;
+        let fading = match self.busy_since {
+            Some(_) => shown && self.opacity < 1.0,
+            None => shown,
+        };
+        let sweeping = self.busy_since.is_some() && shown && self.shape == Busy::Waiting;
+        if fading || sweeping {
+            return Some(self.at + FRAME);
+        }
+        self.busy_since.filter(|_| !shown).map(|since| (since + SHOW_AFTER).max(self.at + FRAME))
     }
 
-    /// The line's pixels: premultiplied ARGB, row by row, filling `rect()`.
-    pub fn pixels(self) -> Vec<u32> {
+    /// What it shows; every blank line looks the same.
+    pub fn look(self) -> Look {
         let (from, to) = match self.shape {
             Busy::Idle => (0.0, 0.0),
             Busy::Uploading(fraction) => (0.0, fraction.clamp(0.0, 1.0)),
@@ -110,13 +120,30 @@ impl Indicator {
                 (left.max(0.0), (left + SWEEP_SHARE).min(1.0))
             }
         };
-        let width = WIDTH as f32;
         let alpha = OPACITY * self.opacity;
+        if alpha == 0.0 || from >= to { Look::BLANK } else { Look { from, to, alpha } }
+    }
+}
+
+/// The line's lit span, as shares of the width, and its alpha.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    from: f32,
+    to: f32,
+    alpha: f32,
+}
+
+impl Look {
+    pub const BLANK: Self = Self { from: 0.0, to: 0.0, alpha: 0.0 };
+
+    /// Premultiplied ARGB, row by row, filling `Indicator::rect()`.
+    pub fn pixels(self) -> Vec<u32> {
+        let width = WIDTH as f32;
         let row: Vec<u32> = (0..WIDTH)
             .map(|x| {
                 let (left, right) = (x as f32, x as f32 + 1.0);
-                let covered = (right.min(to * width) - left.max(from * width)).clamp(0.0, 1.0);
-                premultiplied(alpha * covered)
+                let covered = (right.min(self.to * width) - left.max(self.from * width)).clamp(0.0, 1.0);
+                premultiplied(self.alpha * covered)
             })
             .collect();
         row.repeat(HEIGHT as usize)
@@ -135,7 +162,7 @@ mod tests {
     const MS: fn(u64) -> Duration = Duration::from_millis;
 
     fn lit(indicator: Indicator) -> usize {
-        indicator.pixels()[..WIDTH as usize].iter().filter(|&&pixel| pixel != 0).count()
+        indicator.look().pixels()[..WIDTH as usize].iter().filter(|&&pixel| pixel != 0).count()
     }
 
     #[test]
@@ -148,7 +175,37 @@ mod tests {
         }
         line = line.advance(start + MS(410), Busy::Idle);
         assert_eq!(lit(line), 0);
-        assert!(!line.moving(), "nothing is left to fade");
+        assert_eq!(line.next_change(), None, "nothing is left to fade");
+    }
+
+    #[test]
+    fn a_wait_wakes_once_when_the_line_may_show() {
+        let start = Instant::now();
+        let line = Indicator::idle(start).advance(start, Busy::Waiting);
+        assert_eq!((line.look(), line.next_change()), (Look::BLANK, Some(start + SHOW_AFTER)));
+        let line = line.advance(start + MS(100), Busy::Waiting);
+        assert_eq!(line.next_change(), Some(start + SHOW_AFTER));
+    }
+
+    #[test]
+    fn a_still_upload_needs_no_wakes() {
+        let start = Instant::now();
+        let mut line = Indicator::idle(start);
+        for ms in (0..=700).step_by(16) {
+            line = line.advance(start + MS(ms), Busy::Uploading(0.5));
+        }
+        let look = line.look();
+        line = line.advance(start + MS(5000), Busy::Uploading(0.5));
+        assert_eq!((line.look(), line.next_change()), (look, None));
+        line = line.advance(start + MS(5010), Busy::Uploading(0.6));
+        assert_ne!(line.look(), look);
+    }
+
+    #[test]
+    fn a_line_that_is_gone_is_blank() {
+        let line = Indicator::idle(Instant::now());
+        assert_eq!((line.look(), line.next_change()), (Look::BLANK, None));
+        assert!(Look::BLANK.pixels().iter().all(|&pixel| pixel == 0));
     }
 
     #[test]
@@ -160,12 +217,12 @@ mod tests {
         }
         assert!((line.opacity - 1.0).abs() < 1e-6);
         assert_eq!(lit(line), WIDTH as usize / 2);
-        assert_eq!(line.pixels()[0], premultiplied(OPACITY));
+        assert_eq!(line.look().pixels()[0], premultiplied(OPACITY));
         line = line.advance(start + MS(800), Busy::Idle);
-        assert!(line.opacity > 0.0 && line.moving(), "it fades out instead of vanishing");
+        assert!(line.opacity > 0.0 && line.next_change().is_some(), "it fades out instead of vanishing");
         assert_eq!(lit(line), WIDTH as usize / 2, "it keeps its shape while it fades");
         line = line.advance(start + MS(1100), Busy::Idle);
-        assert_eq!((line.opacity, lit(line), line.moving()), (0.0, 0, false));
+        assert_eq!((line.opacity, lit(line), line.next_change()), (0.0, 0, None));
     }
 
     #[test]
@@ -175,7 +232,7 @@ mod tests {
         let mut lit_anywhere = vec![false; WIDTH as usize];
         for ms in (0..3200).step_by(8) {
             line = line.advance(start + MS(ms), Busy::Waiting);
-            for (x, pixel) in line.pixels()[..WIDTH as usize].iter().enumerate() {
+            for (x, pixel) in line.look().pixels()[..WIDTH as usize].iter().enumerate() {
                 lit_anywhere[x] |= *pixel != 0;
             }
             assert!(lit(line) <= (SWEEP_SHARE * WIDTH as f32) as usize + 2);
@@ -186,7 +243,6 @@ mod tests {
     #[test]
     fn the_line_fills_the_bottom_rows() {
         assert_eq!(Indicator::rect(), Rect { x: 0, y: 1076, w: 1920, h: 4 });
-        let line = Indicator::idle(Instant::now());
-        assert_eq!(line.pixels().len(), (WIDTH * HEIGHT) as usize);
+        assert_eq!(Look::BLANK.pixels().len(), (WIDTH * HEIGHT) as usize);
     }
 }
