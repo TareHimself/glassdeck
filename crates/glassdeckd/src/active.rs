@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::thread::ScopedJoinHandle;
 use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result, ensure};
@@ -119,8 +120,7 @@ impl ActivePackages {
         }
 
         let (new_deck, new_board) = (Staged::copy(deck_path, &held_deck)?, Staged::copy(board_path, &held_board)?);
-        check_pair(id, (deck_path, &new_deck.0), (board_path, &new_board.0))?;
-        let (content_hash, board_digest) = (Deck::open(&new_deck.0)?.content_hash()?, file_digest(&new_board.0)?);
+        let (content_hash, board_digest) = checked_hashes(id, (deck_path, &new_deck.0), (board_path, &new_board.0))?;
         // Without a record, a pair that's only half moved is never used
         self.content_hashes.remove(id);
         if self.held.remove(id).is_some() {
@@ -163,6 +163,23 @@ fn source_of(path: &Path) -> Result<Source> {
     let modified_ms = meta.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let path = fs::canonicalize(path).with_context(|| format!("finding {}", path.display()))?;
     Ok(Source { path, len: meta.len(), modified_ms })
+}
+
+/// `check_pair`, then the deck's content hash and the board's digest. Each reads a whole file, a video's
+/// hundreds of MB, so the three run at once.
+fn checked_hashes(id: &QualifiedId, deck: (&Path, &Path), board: (&Path, &Path)) -> Result<(String, u64)> {
+    let (checked, content_hash, board_digest) = std::thread::scope(|s| {
+        let checked = s.spawn(|| check_pair(id, deck, board));
+        let content_hash = s.spawn(|| Deck::open(deck.1)?.content_hash());
+        let board_digest = file_digest(board.1);
+        (joined(checked), joined(content_hash), board_digest)
+    });
+    checked?;
+    Ok((content_hash?, board_digest?))
+}
+
+fn joined<T>(thread: ScopedJoinHandle<'_, T>) -> T {
+    thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 /// Checks that copies of a pushed deck and board are both `id`'s, and that the board was made from the

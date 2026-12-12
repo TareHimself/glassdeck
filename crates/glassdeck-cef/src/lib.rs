@@ -1,5 +1,6 @@
 //! CEF glue, used by nothing since web backgrounds were removed; kept so a web source can come back. Renders a
 //! page offscreen with Chromium into shared GPU textures and encodes them like any `FrameSource`.
+#![cfg(feature = "cef")]
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Arc;

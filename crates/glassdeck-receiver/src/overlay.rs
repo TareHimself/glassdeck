@@ -21,7 +21,7 @@ const LABEL_ALPHA: u8 = 217;
 /// What the key labels need: a font and which keyboard layout to place them on.
 #[derive(Clone)]
 pub struct Labels {
-    pub font: Font,
+    pub font: &'static Font,
     pub variant: Variant,
     /// What each key does, so remapping a key relabels it
     pub keymap: Keymap,
@@ -97,7 +97,7 @@ impl Overlay {
             .map(|(cap, label)| {
                 let (w, h) = (cap.w.max(0) as usize, cap.h.max(0) as usize);
                 let mut canvas = Canvas { width: w, height: h, pixels: Vec::new() };
-                canvas.keycap(&labels.font, Rect { x: 0, y: 0, ..cap }, label, scale_x, scale_y);
+                canvas.keycap(labels.font, Rect { x: 0, y: 0, ..cap }, label, scale_x, scale_y);
                 let mut pixels = vec![0u32; w * h];
                 for p in &canvas.pixels {
                     let dst = &mut pixels[p.index as usize];
@@ -309,11 +309,11 @@ mod tests {
 
     #[test]
     fn labels_sit_in_the_middle_of_their_key() {
-        let font = crate::load_font(None).unwrap();
+        let font = crate::built_in_font();
         let cap = Rect { x: 40, y: 20, w: 200, h: 106 };
         for label in ["H", "Esc", "Backspace"] {
             let mut canvas = Canvas { width: 300, height: 150, pixels: Vec::new() };
-            canvas.keycap(&font, cap, label, 1.0, 1.0);
+            canvas.keycap(font, cap, label, 1.0, 1.0);
             let ink: Vec<(i32, i32)> = canvas
                 .pixels
                 .iter()
@@ -325,7 +325,7 @@ mod tests {
             assert!((middle_x - (cap.x as f32 + cap.w as f32 / 2.0)).abs() <= 2.0, "{label} spans {left}..{right}");
         }
         let mut canvas = Canvas { width: 300, height: 150, pixels: Vec::new() };
-        canvas.keycap(&font, cap, "H", 1.0, 1.0);
+        canvas.keycap(font, cap, "H", 1.0, 1.0);
         let rows: Vec<i32> = canvas
             .pixels
             .iter()

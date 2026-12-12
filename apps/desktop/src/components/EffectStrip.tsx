@@ -1,6 +1,7 @@
 import type { KeyboardEvent, ReactNode } from "react";
 import { EFFECT_ROOM_AROUND_KEY, type EffectPicture } from "../bindings";
 import type { LayerKey, LayerRect } from "../effects";
+import { useLatest, type Latest } from "../latest";
 import { pngUrl } from "../previews";
 import { classes } from "./classes";
 import styles from "./EffectStrip.module.css";
@@ -29,6 +30,11 @@ function placed(rect: LayerRect, origin: { x: number; y: number }, scale: number
 function drawingArea({ rect }: LayerKey): LayerRect {
   const room = rect.h * EFFECT_ROOM_AROUND_KEY;
   return { x: rect.x - room, y: rect.y - room, w: rect.w + 2 * room, h: rect.h + 2 * room };
+}
+
+/** An `EffectStrip` following a running preview: each frame draws the strip again, and not the screen around it. */
+export function LiveEffectStrip({ picture, ...strip }: Omit<Props, "picture"> & { picture: Latest<EffectPicture | null> }) {
+  return <EffectStrip {...strip} picture={useLatest(picture)} />;
 }
 
 /** H, J, K and L on the gradient, with a key effect drawn around them as the keyboard would. */

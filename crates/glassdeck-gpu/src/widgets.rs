@@ -1130,7 +1130,7 @@ mod captures;
 
 #[cfg(all(test, windows))]
 mod tests {
-    use glassdeck_widget::{Align, Area, Color, Command, Effect, Paint, Shadow, VectorPath, load_font, rasterised_and_scene};
+    use glassdeck_widget::{Align, Area, Color, Command, Effect, Paint, Shadow, VectorPath, built_in_font, rasterised_and_scene};
 
     use super::*;
     use crate::offscreen::Offscreen;
@@ -1235,8 +1235,8 @@ mod tests {
 
     #[test]
     fn the_gpu_draws_what_the_rasteriser_draws() {
-        let font = load_font(None).unwrap();
-        let (argb, shapes) = rasterised_and_scene(&commands(), SIZE, &font).unwrap();
+        let font = built_in_font();
+        let (argb, shapes) = rasterised_and_scene(&commands(), SIZE, font).unwrap();
         // The rasteriser's premultiplied ARGB is the picture over black, as the cleared framebuffer is.
         let cpu: Vec<u32> = argb.iter().map(|p| p & 0x00ff_ffff).collect();
         let gpu = gpu_drawing(&shapes, false);
@@ -1246,8 +1246,8 @@ mod tests {
 
     #[test]
     fn the_gpu_draws_paths_as_the_rasteriser_does() {
-        let font = load_font(None).unwrap();
-        let (argb, shapes) = rasterised_and_scene(&paths(), SIZE, &font).unwrap();
+        let font = built_in_font();
+        let (argb, shapes) = rasterised_and_scene(&paths(), SIZE, font).unwrap();
         let cpu: Vec<u32> = argb.iter().map(|p| p & 0x00ff_ffff).collect();
         let gpu = gpu_drawing(&shapes, false);
         let (mean, far) = difference(&cpu, &gpu);
@@ -1297,8 +1297,8 @@ mod tests {
 
     #[test]
     fn the_gpu_draws_groups_as_the_rasteriser_does() {
-        let font = load_font(None).unwrap();
-        let (argb, shapes) = rasterised_and_scene(&groups(), SIZE, &font).unwrap();
+        let font = built_in_font();
+        let (argb, shapes) = rasterised_and_scene(&groups(), SIZE, font).unwrap();
         let cpu: Vec<u32> = argb.iter().map(|p| p & 0x00ff_ffff).collect();
         let gpu = gpu_drawing(&shapes, false);
         let (mean, far) = difference(&cpu, &gpu);
@@ -1307,8 +1307,8 @@ mod tests {
 
     #[test]
     fn a_turned_panel_turns_groups_too() {
-        let font = load_font(None).unwrap();
-        let (argb, shapes) = rasterised_and_scene(&groups(), SIZE, &font).unwrap();
+        let font = built_in_font();
+        let (argb, shapes) = rasterised_and_scene(&groups(), SIZE, font).unwrap();
         let cpu: Vec<u32> = argb.iter().rev().map(|p| p & 0x00ff_ffff).collect();
         let gpu = gpu_drawing(&shapes, true);
         let (mean, far) = difference(&cpu, &gpu);
@@ -1317,8 +1317,8 @@ mod tests {
 
     #[test]
     fn the_gpu_draws_shadows_as_the_rasteriser_does() {
-        let font = load_font(None).unwrap();
-        let (argb, shapes) = rasterised_and_scene(&shadows(), SIZE, &font).unwrap();
+        let font = built_in_font();
+        let (argb, shapes) = rasterised_and_scene(&shadows(), SIZE, font).unwrap();
         let cpu: Vec<u32> = argb.iter().map(|p| p & 0x00ff_ffff).collect();
         let gpu = gpu_drawing(&shapes, false);
         let (mean, far) = difference(&cpu, &gpu);
@@ -1327,8 +1327,8 @@ mod tests {
 
     #[test]
     fn the_gpu_draws_gradients_as_the_rasteriser_does() {
-        let font = load_font(None).unwrap();
-        let (argb, shapes) = rasterised_and_scene(&gradients(), SIZE, &font).unwrap();
+        let font = built_in_font();
+        let (argb, shapes) = rasterised_and_scene(&gradients(), SIZE, font).unwrap();
         let cpu: Vec<u32> = argb.iter().map(|p| p & 0x00ff_ffff).collect();
         let gpu = gpu_drawing(&shapes, false);
         let (mean, far) = difference(&cpu, &gpu);
@@ -1337,8 +1337,8 @@ mod tests {
 
     #[test]
     fn a_turned_panel_gets_the_same_drawing_a_half_turn_round() {
-        let font = load_font(None).unwrap();
-        let (argb, shapes) = rasterised_and_scene(&commands(), SIZE, &font).unwrap();
+        let font = built_in_font();
+        let (argb, shapes) = rasterised_and_scene(&commands(), SIZE, font).unwrap();
         let cpu: Vec<u32> = argb.iter().rev().map(|p| p & 0x00ff_ffff).collect();
         let gpu = gpu_drawing(&shapes, true);
         let (mean, far) = difference(&cpu, &gpu);

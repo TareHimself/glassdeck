@@ -12,7 +12,8 @@ use glassdeck_proto::{Codec, Frame, Message, Mode, PACED_SEND_AHEAD_US, StreamIn
 
 use crate::link::new_stream_id;
 
-const STATS_INTERVAL: Duration = Duration::from_secs(1);
+/// A stream sends 30 to 60 frames a second for hours, so its log line sums up a minute.
+const STATS_INTERVAL: Duration = Duration::from_secs(60);
 const QUEUED_FRAMES: usize = 4;
 const SEND_AHEAD: Duration = Duration::from_micros(PACED_SEND_AHEAD_US);
 

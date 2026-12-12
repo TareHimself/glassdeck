@@ -87,6 +87,7 @@ const state = {
   canvas: null as { id: string; run: number; started: number; timer: number } | null,
   canvasRuns: 0,
   canvasOptions: [] as unknown[],
+  widgetLayer: null as { run: number; widgets: PlacedSource[] } | null,
   nextLspSession: 1,
   /** Copies a failed duplicate left half made, which the library can't read. */
   halfCopies: [] as string[],
@@ -339,6 +340,7 @@ function stopCanvas() {
 
 /** Each placed widget's first tile, the way the widget layer sends them. */
 function showWidgetLayer(widgets: PlacedSource[], run: number) {
+  state.widgetLayer = { run, widgets };
   widgets.forEach((placed, index) => {
     const found = state.widgets.find((w) => w.id === placed.package);
     const update = found
@@ -346,6 +348,28 @@ function showWidgetLayer(widgets: PlacedSource[], run: number) {
       : { state: "stopped", index, reason: `${placed.package} isn't in the library` };
     void emit("widget-layer-update", { run, change: update });
   });
+}
+
+/** A mock resource's bytes the way the real app hands the page a file: a URL it can load. */
+function pngDataUrl(bytes: number[]): string {
+  return `data:image/png;base64,${btoa(String.fromCharCode(...bytes))}`;
+}
+
+/** Sends each placed widget `frames` more tiles, one every `everyMs`, the way a running widget layer does. */
+async function playWidgetFrames(frames: number, everyMs: number) {
+  const layer = state.widgetLayer;
+  if (!layer) throw new Error("no widget layer is running");
+  const tiles = layer.widgets.map(({ package: id, size }) => {
+    const found = state.widgets.find((w) => w.id === id);
+    return { size, drawn: found ? Array.from({ length: frames }, (_, i) => widgetTile(found.title, size.w, size.h, i + 1)) : [] };
+  });
+  for (let frame = 0; frame < frames; frame++) {
+    tiles.forEach(({ size, drawn }, index) => {
+      const png = drawn[frame];
+      if (png) void emit("widget-layer-update", { run: layer.run, change: { state: "tile", index, width: size.w, height: size.h, png } });
+    });
+    await new Promise((done) => window.setTimeout(done, everyMs));
+  }
 }
 
 /**
@@ -730,13 +754,15 @@ const handlers: Record<string, (args: Args) => unknown> = {
   stop_widget_layer: () => undefined,
   read_widget: ({ id }) => ({ widget: widget(id as string), files: widgetFiles(id as string) }),
   list_resources: ({ id }) => resourceList(id as string),
-  read_resource: ({ id, half, path }) => {
+  read_resource: ({ id, half, path }) => resourcesOf(id as string).files.find((f) => f.half === half && f.path === path)?.text ?? "",
+  resource_file: ({ id, half, path }) => {
     const file = resourcesOf(id as string).files.find((f) => f.half === half && f.path === path);
-    return file?.bytes ?? Array.from(new TextEncoder().encode(file?.text ?? ""));
+    if (!file?.bytes) throw { kind: "invalid_resource", reason: `${path as string} isn't in the resources` } satisfies LibraryError;
+    return pngDataUrl(file.bytes);
   },
   gif_facts: ({ source }) => {
     const name = plainName((source as string).split(/[\\/]/).pop()?.replace(/\.gif$/i, "") ?? "");
-    return { name, width: 96, height: 64, frames: MOCK_GIF_FRAMES, first_frame_bytes: 9 * 1024, bytes: equalizerPart(96, 64, 1, 1) };
+    return { name, width: 96, height: 64, frames: MOCK_GIF_FRAMES, first_frame_bytes: 9 * 1024, path: pngDataUrl(equalizerPart(96, 64, 1, 1)) };
   },
   add_gif: ({ id, half, folder, source, how }) => {
     const r = resourcesOf(id as string);
@@ -1033,7 +1059,7 @@ function sendTried(id: string, older_api: OlderApi | null) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[] };
+    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames };
   }
 }
 
@@ -1064,5 +1090,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions };
+  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames };
 }

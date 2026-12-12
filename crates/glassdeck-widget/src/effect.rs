@@ -170,8 +170,8 @@ mod tests {
     use super::*;
     use glassdeck_package::{Resource, ResourceName};
 
-    fn font() -> Font {
-        crate::load_font(None).unwrap()
+    fn font() -> &'static Font {
+        crate::built_in_font()
     }
 
     /// A PNG of two 8x8 cells, red then blue.
@@ -209,15 +209,15 @@ mod tests {
             end)
         "#;
         let mut effect = EffectScript::start(script, None, resources(), Variant::Ansi, None).unwrap();
-        let held = effect.draw_press(&press(0.1, None), (80, 80), &font()).unwrap();
+        let held = effect.draw_press(&press(0.1, None), (80, 80), font()).unwrap();
         let [Shape::Bitmap { area, part: Some(part), .. }] = held.shapes.as_slice() else { panic!("one sprite cell, not {:?}", held.shapes) };
         assert_eq!(*area, Area { x: 20.0, y: 20.0, w: 40.0, h: 40.0 });
         assert_eq!(part.x, 1, "the first cell, inside its padding");
         assert!(!held.done);
-        let released = effect.draw_press(&press(0.5, Some(0.2)), (80, 80), &font()).unwrap();
+        let released = effect.draw_press(&press(0.5, Some(0.2)), (80, 80), font()).unwrap();
         let [Shape::Bitmap { part: Some(part), .. }] = released.shapes.as_slice() else { panic!("one sprite cell") };
         assert_eq!(part.x, 11, "the second cell");
-        assert!(effect.draw_press(&press(1.5, Some(1.0)), (80, 80), &font()).unwrap().done);
+        assert!(effect.draw_press(&press(1.5, Some(1.0)), (80, 80), font()).unwrap().done);
     }
 
     #[test]
@@ -236,7 +236,7 @@ mod tests {
             radius = glassdeck_layout::KEY_RADIUS,
         );
         let mut effect = EffectScript::start(&script, None, resources(), Variant::Ansi, None).unwrap();
-        let drawn = effect.draw_press(&press(0.1, None), (80, 80), &font()).unwrap();
+        let drawn = effect.draw_press(&press(0.1, None), (80, 80), font()).unwrap();
         let [Shape::Rect { area, .. }] = drawn.shapes.as_slice() else { panic!("one rect, not {:?}", drawn.shapes) };
         assert_eq!((area.x, area.y), (board[1].x - 100.0, board[1].y - 100.0), "the second key, in panel pixels, placed from the press's area");
     }
@@ -251,7 +251,7 @@ mod tests {
         "#;
         let mut effect = EffectScript::start(script, None, resources(), Variant::Ansi, None).unwrap();
         effect.deliver_key(4, true).unwrap();
-        effect.draw_press(&press(0.1, None), (80, 80), &font()).unwrap();
+        effect.draw_press(&press(0.1, None), (80, 80), font()).unwrap();
         assert!(effect.next_timer().is_some());
     }
 
@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn a_script_error_comes_back_as_an_error() {
         let mut effect = EffectScript::start("script.on_draw_press(function() error('broken') end)", None, resources(), Variant::Ansi, None).unwrap();
-        let error = effect.draw_press(&press(0.0, None), (80, 80), &font()).err().expect("an error");
+        let error = effect.draw_press(&press(0.0, None), (80, 80), font()).err().expect("an error");
         assert!(format!("{error:#}").contains("broken"), "{error:#}");
     }
 }

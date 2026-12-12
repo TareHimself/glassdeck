@@ -125,7 +125,7 @@ pub struct Uplink {
 }
 
 /// Each key's latest value, kept after it's sent so a reconnect brings the keyboard up to date. A new
-/// value replaces one that hasn't been sent yet.
+/// value replaces one that hasn't been sent yet, and one the keyboard already has isn't sent again.
 struct LatestWins<K> {
     kept: BTreeMap<K, Kept>,
 }
@@ -143,6 +143,9 @@ impl<K> Default for LatestWins<K> {
 
 impl<K: Ord + Clone> LatestWins<K> {
     fn put(&mut self, key: K, value: Vec<u8>) {
+        if self.kept.get(&key).is_some_and(|kept| kept.value == value) {
+            return;
+        }
         self.kept.insert(key, Kept { value, unsent: true });
     }
 
@@ -1267,6 +1270,20 @@ mod tests {
         values.forget_where(|key| *key == 1);
         assert_eq!(values.take_next(), Some((2, vec![2])));
         assert_eq!(values.take_next(), None);
+    }
+
+    #[test]
+    fn a_value_the_keyboard_already_has_isnt_sent_again() {
+        let mut values = LatestWins::default();
+        values.put(1, vec![7]);
+        assert_eq!(values.take_next(), Some((1, vec![7])));
+        values.put(1, vec![7]);
+        assert_eq!(values.take_next(), None);
+        values.put(1, vec![8]);
+        values.put(1, vec![7]);
+        assert_eq!(values.take_next(), Some((1, vec![7])), "a change that was undone before it went still goes");
+        values.resend_all();
+        assert_eq!(values.take_next(), Some((1, vec![7])), "a reconnect still gets everything");
     }
 
     #[test]

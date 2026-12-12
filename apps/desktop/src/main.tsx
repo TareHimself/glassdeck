@@ -7,19 +7,22 @@ import { followGlassdeckd } from "./glassdeckd";
 import { followKeyboard } from "./keyboard";
 import { followUpdates } from "./keyboardUpdate";
 import { followQuitting } from "./quit";
-import { BackgroundEditor } from "./screens/BackgroundEditor";
 import { Backgrounds, ChooseBackground } from "./screens/Backgrounds";
-import { EffectEditor } from "./screens/EffectEditor";
 import { ChooseEffect, Effects } from "./screens/Effects";
 import { Keyboard } from "./screens/Keyboard";
 import { Overview } from "./screens/Overview";
 import { Settings } from "./screens/Settings";
-import { WidgetEditor } from "./screens/WidgetEditor";
 import { AddWidget, Widgets } from "./screens/Widgets";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
-import "./monaco";
 import "./theme.css";
+
+/** The editors bring Monaco, the biggest part of the app, so they load the first time one opens. */
+const editors = {
+  widget: async () => ({ Component: (await import("./screens/WidgetEditor")).WidgetEditor }),
+  background: async () => ({ Component: (await import("./screens/BackgroundEditor")).BackgroundEditor }),
+  effect: async () => ({ Component: (await import("./screens/EffectEditor")).EffectEditor }),
+};
 
 const router = createBrowserRouter([
   {
@@ -27,11 +30,11 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <Overview /> },
       { path: "widgets", element: <Widgets /> },
-      { path: "widgets/:id", element: <WidgetEditor /> },
+      { path: "widgets/:id", lazy: editors.widget },
       { path: "backgrounds", element: <Backgrounds /> },
-      { path: "backgrounds/:id", element: <BackgroundEditor /> },
+      { path: "backgrounds/:id", lazy: editors.background },
       { path: "effects", element: <Effects /> },
-      { path: "effects/:id", element: <EffectEditor /> },
+      { path: "effects/:id", lazy: editors.effect },
       { path: "keyboard", element: <Keyboard /> },
       { path: "settings", element: <Settings /> },
     ],

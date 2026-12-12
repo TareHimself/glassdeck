@@ -6,6 +6,9 @@ use serde_json::Value;
 
 /// CEF comes from silo: the recipe in cef/ builds CEF's C++ wrapper, and the store holds the result.
 fn main() {
+    if std::env::var_os("CARGO_FEATURE_CEF").is_none() {
+        return;
+    }
     println!("cargo:rerun-if-changed=src/web_shim.cpp");
     println!("cargo:rerun-if-env-changed=SILO");
     println!("cargo:rerun-if-changed=cef/silopkg.py");

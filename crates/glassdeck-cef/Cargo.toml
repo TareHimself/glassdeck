@@ -5,12 +5,16 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-glassdeck-capture.workspace = true
-glassdeck-package.workspace = true
-glassdeck-proto.workspace = true
-serde_json.workspace = true
-windows.workspace = true
+anyhow = { workspace = true, optional = true }
+glassdeck-capture = { workspace = true, optional = true }
+glassdeck-package = { workspace = true, optional = true }
+glassdeck-proto = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+windows = { workspace = true, optional = true }
+
+[features]
+# Off, the crate is empty, so workspace builds and editors never download and build CEF.
+cef = ["dep:anyhow", "dep:glassdeck-capture", "dep:glassdeck-package", "dep:glassdeck-proto", "dep:serde_json", "dep:windows"]
 
 [build-dependencies]
 cc = "1.11.3"

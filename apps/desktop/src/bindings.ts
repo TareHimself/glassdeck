@@ -102,8 +102,8 @@ export const commands = {
 	effectStill: (effect: PreviewedEffect, options?: InvokeOptions) => typedError<EffectPicture | null, StillError>(__TAURI_INVOKE("effect_still", { effect }, options)),
 	/**  The widget's resources, each with its key in `script.resources`. */
 	listResources: (id: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("list_resources", { id }, options)),
-	/**  A resource's bytes, for its thumbnail. */
-	readResource: (id: string, half: Half, path: string, options?: InvokeOptions) => typedError<number[], LibraryError>(__TAURI_INVOKE("read_resource", { id, half, path }, options)),
+	/**  A resource's text, such as an SVG's, which the gallery reads for its size. */
+	readResource: (id: string, half: Half, path: string, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("read_resource", { id, half, path }, options)),
 	/**  Copies files from disk into a folder of the half ("" for its top). */
 	addResourceFiles: (id: string, half: Half, folder: string, sources: string[], options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("add_resource_files", { id, half, folder, sources }, options)),
 	/**  Asks for files to add as resources; empty when the dialog is cancelled. */
@@ -118,6 +118,8 @@ export const commands = {
 	restoreResource: (id: string, token: string, options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("restore_resource", { id, token }, options)),
 	/**  What the add-GIF dialog shows of the GIF at `source`, added to `folder`. */
 	gifFacts: (id: string, half: Half, folder: string, source: string, options?: InvokeOptions) => typedError<GifFacts, LibraryError>(__TAURI_INVOKE("gif_facts", { id, half, folder, source }, options)),
+	/**  Where a resource's file is, allowed for the webview to load as a picture. */
+	resourceFile: (id: string, half: Half, path: string, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("resource_file", { id, half, path }, options)),
 	/**  Adds a GIF to `folder` as a sprite or as its first frame. */
 	addGif: (id: string, half: Half, folder: string, source: string, how: GifAs, options?: InvokeOptions) => typedError<Renamed, LibraryError>(__TAURI_INVOKE("add_gif", { id, half, folder, source, how }, options)),
 	/**  Sets each frame's delay, in ms, of the sprite at `path`. */
@@ -505,8 +507,8 @@ export type GifFacts = {
 	/**  After runs of the same picture are made one */
 	frames: number,
 	first_frame_bytes: number,
-	/**  The GIF itself, for the dialog to play */
-	bytes: number[],
+	/**  Where the GIF is, allowed for the dialog to play */
+	path: string,
 };
 
 /**  A build of Glassdeck for the keyboard, as the page shows it. */

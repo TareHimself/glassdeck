@@ -15,7 +15,7 @@ use glassdeck_layout::{KEY_RADIUS, Variant};
 use glassdeck_luau::{PackageResources, Print};
 use glassdeck_package::{Board, EffectArea};
 use glassdeck_proto::compositor::PanelRect;
-use glassdeck_widget::{Area, Color, Drawn, EffectScript, Paint, PressView, Shape, load_font};
+use glassdeck_widget::{Area, Color, Drawn, EffectScript, Paint, PressView, Shape, built_in_font};
 
 use crate::widgets::rect::Rect;
 use crate::widgets::screen::Screen;
@@ -284,7 +284,7 @@ pub struct PressLook {
 #[expect(clippy::large_enum_variant, reason = "there's one, for the life of the process")]
 pub enum KeyEffect {
     BuiltIn,
-    Scripted { script: EffectScript, area: EffectArea, linger: Duration, font: Font },
+    Scripted { script: EffectScript, area: EffectArea, linger: Duration, font: &'static Font },
 }
 
 impl KeyEffect {
@@ -336,7 +336,7 @@ impl KeyEffect {
         let messages = board.bridge_script()?;
         let script = EffectScript::start(&source, messages.as_deref(), PackageResources::of(&board), layout, print)
             .with_context(|| format!("starting the key effect {}", board.id()))?;
-        Ok(Self::Scripted { script, area: details.area, linger: Duration::from_secs_f32(details.linger), font: load_font(None)? })
+        Ok(Self::Scripted { script, area: details.area, linger: Duration::from_secs_f32(details.linger), font: built_in_font() })
     }
 
     pub fn lifetime(&self) -> Lifetime {

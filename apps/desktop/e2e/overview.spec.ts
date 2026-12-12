@@ -65,6 +65,14 @@ test("Delete on a widget in the panel removes it", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeEnabled();
 });
 
+test("a running widget's new frames show on its tile", async ({ page }) => {
+  const tile = page.getByRole("button", { name: "Select Clock" }).getByRole("img");
+  await expect(tile).toBeVisible();
+  const first = await tile.getAttribute("src");
+  await page.evaluate(() => window.glassdeckMock?.playWidgetFrames(2, 30));
+  await expect(tile).not.toHaveAttribute("src", first ?? "");
+});
+
 test("dragging a widget moves it freely, by whole pixels", async ({ page }) => {
   const tile = page.getByRole("button", { name: "Select Clock" });
   const box = await tile.boundingBox();

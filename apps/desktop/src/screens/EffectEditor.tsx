@@ -4,7 +4,7 @@ import { useApplyTheme } from "../applying";
 import { commands, type Draws, type EffectCheck, type Program } from "../bindings";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { Button } from "../components/Button";
-import { EffectStrip } from "../components/EffectStrip";
+import { LiveEffectStrip } from "../components/EffectStrip";
 import { IncompatibleNote } from "../components/Incompatible";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
@@ -199,7 +199,7 @@ export function EffectEditor() {
               <span className={styles.hint}>Click or type</span>
             </div>
             <div className={styles.stage}>
-              <EffectStrip className={styles.strip} keys={keys} picture={preview.picture} onKey={press} outlined={draws === "around_key" ? pressed : null} />
+              <LiveEffectStrip className={styles.strip} keys={keys} picture={preview.picture} onKey={press} outlined={draws === "around_key" ? pressed : null} />
               <RunNote status={runStatus} />
             </div>
           </section>

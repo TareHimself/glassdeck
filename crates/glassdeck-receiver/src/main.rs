@@ -139,10 +139,13 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     update::exit_when_replaced()?;
     platform::report_running_build();
-    let font = load_font(cli.font.as_deref())?;
+    let font = match cli.font.as_deref() {
+        Some(path) => kept_for_good(load_font(path)?),
+        None => built_in_font(),
+    };
     let variant = Variant::from(cli.layout);
     let keymap = keymap(cli.keymap.as_deref(), variant);
-    let labels = (!cli.no_labels).then(|| Labels { font: font.clone(), variant, keymap: keymap.clone() });
+    let labels = (!cli.no_labels).then(|| Labels { font, variant, keymap: keymap.clone() });
     let compositor = Compositor::open(labels.clone(), cli.panel_rotation)?;
     let changes = Arc::new(Changes::new(compositor.doorbell()));
     let effect_feed = Arc::new(EffectFeed::new(compositor.doorbell()));
@@ -285,7 +288,12 @@ impl KeyFollower {
     }
 }
 
-pub(crate) use glassdeck_widget::load_font;
+pub(crate) use glassdeck_widget::{built_in_font, load_font};
+
+/// A font the receiver was started with, shared like the built-in one for as long as the receiver runs.
+fn kept_for_good(font: fontdue::Font) -> &'static fontdue::Font {
+    Box::leak(Box::new(font))
+}
 
 /// The keyboard's own keymap, or the built-in default when there's none or it can't be read; a
 /// bad keymap must not leave the keys unlabelled, so it's reported and the default is used.

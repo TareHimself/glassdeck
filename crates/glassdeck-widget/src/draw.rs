@@ -920,7 +920,7 @@ mod tests {
             shadow: None,
         }];
         let no_assets = |resource: &ResourceRef| -> Result<Option<Vec<u8>>> { bail!("no {resource}") };
-        let tile = render(&commands, (8, 8), &test_font(), &mut ResourceCache::new(), &no_assets, &mut Scrolls::default(), Instant::now()).unwrap();
+        let tile = render(&commands, (8, 8), test_font(), &mut ResourceCache::new(), &no_assets, &mut Scrolls::default(), Instant::now()).unwrap();
         let argb = to_argb(&tile);
         assert_eq!(argb[3 * 8 + 3], 0xFF_FF_00_00);
         assert_eq!(argb[0], 0);
@@ -938,7 +938,7 @@ mod tests {
             max: Some(8.0),
         }];
         let no_assets = |resource: &ResourceRef| -> Result<Option<Vec<u8>>> { bail!("no {resource}") };
-        let tile = render(&commands, (8, 8), &test_font(), &mut ResourceCache::new(), &no_assets, &mut Scrolls::default(), Instant::now()).unwrap();
+        let tile = render(&commands, (8, 8), test_font(), &mut ResourceCache::new(), &no_assets, &mut Scrolls::default(), Instant::now()).unwrap();
         let argb = to_argb(&tile);
         assert_eq!(argb[7 * 8 + 4], 0xFF_00_00_FF, "below the line");
         assert_eq!(argb[8 + 4], 0, "above the line");
@@ -950,7 +950,7 @@ mod tests {
         let missing = ResourceRef::Packaged(glassdeck_package::Resource { kind: glassdeck_package::ResourceKind::Keyboard, name });
         let commands = [Command::Image { resource: missing, area: Area { x: 0.0, y: 0.0, w: 4.0, h: 4.0 }, radius: 0.0, filter: Filter::Linear }];
         let no_assets = |resource: &ResourceRef| -> Result<Option<Vec<u8>>> { bail!("no {resource}") };
-        assert!(render(&commands, (8, 8), &test_font(), &mut ResourceCache::new(), &no_assets, &mut Scrolls::default(), Instant::now()).is_err());
+        assert!(render(&commands, (8, 8), test_font(), &mut ResourceCache::new(), &no_assets, &mut Scrolls::default(), Instant::now()).is_err());
     }
 
     #[test]
@@ -958,7 +958,7 @@ mod tests {
         let cover = ResourceRef::Live(glassdeck_luau::LiveName::parse("cover").unwrap());
         let commands = [Command::Image { resource: cover, area: Area { x: 0.0, y: 0.0, w: 4.0, h: 4.0 }, radius: 0.0, filter: Filter::Linear }];
         let not_yet = |_: &ResourceRef| -> Result<Option<Vec<u8>>> { Ok(None) };
-        let tile = render(&commands, (8, 8), &test_font(), &mut ResourceCache::new(), &not_yet, &mut Scrolls::default(), Instant::now()).unwrap();
+        let tile = render(&commands, (8, 8), test_font(), &mut ResourceCache::new(), &not_yet, &mut Scrolls::default(), Instant::now()).unwrap();
         assert!(tile.pixels().iter().all(|p| p.alpha() == 0));
     }
 
@@ -970,8 +970,8 @@ mod tests {
         blend(&mut pixmap, 5, 5, Color::WHITE, 255);
     }
 
-    fn test_font() -> Font {
-        crate::load_font(None).unwrap()
+    fn test_font() -> &'static Font {
+        crate::built_in_font()
     }
 
     #[test]

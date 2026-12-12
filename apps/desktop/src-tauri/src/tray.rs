@@ -1,5 +1,8 @@
 //! The tray icon. Closing the window hides the app there, unless it's set to quit, and its previews
-//! stop drawing until it's shown again. The keyboard never notices; glassdeckd runs it either way.
+//! stop drawing until it's shown again, as they do while it's minimized. The keyboard never notices;
+//! glassdeckd runs it either way.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -53,8 +56,34 @@ pub fn hide(app: &AppHandle) {
     set_previews_visible(app, false);
 }
 
+/// Whether the window was minimized when it last changed size.
+#[derive(Default)]
+pub struct Minimized(AtomicBool);
+
+/// Minimizing stops the previews as hiding to the tray does, and restoring starts them again.
+pub fn follow_minimized(app: &AppHandle, minimized: bool) {
+    if app.state::<Minimized>().0.swap(minimized, Ordering::Relaxed) != minimized {
+        set_previews_visible(app, !minimized);
+    }
+}
+
 fn set_previews_visible(app: &AppHandle, visible: bool) {
     app.state::<preview::Preview>().send(preview::Command::Visible(visible));
     app.state::<canvas_preview::CanvasPreview>().send(canvas_preview::Command::Visible(visible));
     app.state::<widget_layer::WidgetLayer>().send(widget_layer::Command::Visible(visible));
+    set_page_visible(app, visible);
+}
+
+/// WebView2 doesn't see its window hidden or minimized. Told, the page's `document.hidden` follows, so the
+/// keyboard look pauses, and the page stops drawing.
+fn set_page_visible(app: &AppHandle, visible: bool) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    let told = window.with_webview(move |webview| {
+        if let Err(e) = unsafe { webview.controller().SetIsVisible(visible) } {
+            eprintln!("telling the page it's shown ({visible}): {e}");
+        }
+    });
+    if let Err(e) = told {
+        eprintln!("reaching the page to say it's shown ({visible}): {e}");
+    }
 }

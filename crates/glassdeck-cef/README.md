@@ -5,12 +5,12 @@ Renders a web page off-screen with CEF (Chromium) and encodes it as a stream, fo
 ## Building
 
 ```sh
-cargo build -p glassdeck-cef
+cargo build -p glassdeck-cef --features cef
 ```
 
 The build script runs `silo build` on the recipe in `cef/` through `uv`, with the silo version that `native/pyproject.toml` pins. Set `SILO` to a silo checkout to build with that instead. The recipe downloads Spotify's prebuilt CEF the first time. The script copies CEF's DLLs and data files into `target/<profile>/`, because CEF loads them from beside the program.
 
-`glassdeck-cef` is a workspace member, so `cargo test --workspace` builds it too. Add `--exclude glassdeck-cef` if you don't have `uv` or don't want CEF downloaded.
+Without the `cef` feature the crate is empty, so `cargo build`, `cargo test --workspace` and editors don't download CEF.
 
 ## Using it in a program
 

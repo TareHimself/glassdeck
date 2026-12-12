@@ -245,7 +245,7 @@ pub fn start_host(deck: &Rc<Deck>, message_limit: Option<usize>) -> Result<Optio
 fn try_widget(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
     let board = deck.write_board(&scratch.0.join("trial.board"), glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre)?;
     let size = deck.manifest().widget().context("it isn't a widget")?.size;
-    let font = glassdeck_widget::load_font(None)?;
+    let font = glassdeck_widget::built_in_font();
     let host = match start_host(deck, None) {
         Ok(host) => host,
         Err(e) => return Ok(Trial::failed(&e)),
@@ -265,7 +265,7 @@ fn try_widget(deck: &Rc<Deck>, scratch: &Scratch) -> Result<Trial> {
         }
         let frame = instance.wants_frame().then(|| last.replace(Some(now)).map_or(STEP, |at| now - at));
         instance.tick(now, frame);
-        let drawn = instance.draw(&font, &live, Drawing::Cpu);
+        let drawn = instance.draw(font, &live, Drawing::Cpu);
         if let Some(error) = instance.error() {
             let error = error.to_owned();
             return Ok(if instance.crash().is_some() { Trial::Crashed(error) } else { Trial::Unknown(error) });

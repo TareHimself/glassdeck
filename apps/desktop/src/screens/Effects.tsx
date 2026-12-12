@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { commands, type EffectSummary, type Program } from "../bindings";
 import { Button } from "../components/Button";
-import { EffectStrip } from "../components/EffectStrip";
+import { EffectStrip, LiveEffectStrip } from "../components/EffectStrip";
 import { IncompatibleSign } from "../components/Incompatible";
 import { LibraryCard, type CardUse } from "../components/LibraryCard";
 import { PageHeader } from "../components/PageHeader";
@@ -46,7 +46,7 @@ function LiveStrip({ id, keys, className }: { id: string; keys: LayerKey[]; clas
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [j?.index]);
-  return <EffectStrip className={className} keys={keys} picture={picture} />;
+  return <LiveEffectStrip className={className} keys={keys} picture={picture} />;
 }
 
 function StillStrip({ id, keys, className }: { id: string; keys: LayerKey[]; className?: string }) {

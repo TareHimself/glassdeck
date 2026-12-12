@@ -3,7 +3,7 @@
 //! run by glassdeck-host. One thread owns the context. Frames go out as JPEGs, the inputs the script
 //! wrote a few times a second, and prints and errors as log lines.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -21,9 +21,9 @@ use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
 use glassdeck_luau::Print;
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 use glassdeck_luau::options::read_values;
-use glassdeck_package::{CanvasFiles, Deck, HOST_SCRIPT, InputField, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, TargetFormat, is_blank_script};
+use glassdeck_package::{ArmCode, CanvasFiles, CanvasSource, Deck, HOST_SCRIPT, InputField, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, TargetFormat, is_blank_script};
 use glassdeck_slang::Slang;
-use glassdeck_slang::pack::{CANVAS_SOURCE, CanvasSources, compile_canvas};
+use glassdeck_slang::pack::{CANVAS_SOURCE, CanvasSources, compile_arm};
 use image::RgbImage;
 use image::codecs::jpeg::JpegEncoder;
 use serde::Serialize;
@@ -170,8 +170,30 @@ struct Session {
     out: Out,
     native: Option<PathBuf>,
     slang: Option<Slang>,
+    shaders: CompiledShaders,
     services: Services,
     wake: Wake,
+}
+
+/// How many compiled shaders a session keeps: a canvas shown again, back on the Overview or a library
+/// card hovered again, starts without Slang.
+const KEPT_SHADERS: usize = 8;
+
+/// The shaders a session compiled lately, the newest last.
+#[derive(Default)]
+struct CompiledShaders(VecDeque<(CanvasSource, ArmCode)>);
+
+impl CompiledShaders {
+    fn get(&self, source: &CanvasSource) -> Option<&ArmCode> {
+        self.0.iter().find(|(kept, _)| kept == source).map(|(_, code)| code)
+    }
+
+    fn keep(&mut self, source: CanvasSource, code: ArmCode) {
+        if self.0.len() == KEPT_SHADERS {
+            self.0.pop_front();
+        }
+        self.0.push_back((source, code));
+    }
 }
 
 /// The canvas's clock: it runs while playing and holds still while paused.
@@ -226,11 +248,7 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
             eprintln!("emitting a canvas preview update: {e}");
         }
     });
-    let media = Media::start().unwrap_or_else(|e| {
-        out(CanvasChange::Log { source: LogSource::Host, level: LogLevel::Error, text: format!("media isn't available: {e:#}") });
-        Media::nothing()
-    });
-    let mut cx = Session { out, native, slang: None, services: Services::new(media, Stores::in_memory()), wake };
+    let mut cx = Session { out, native, slang: None, shaders: CompiledShaders::default(), services: Services::new(Media::watched(), Stores::in_memory()), wake };
     let mut running: Option<Running> = None;
     let mut playing = true;
     let mut hidden = false;
@@ -337,6 +355,16 @@ impl Session {
             self.slang = Some(Slang::load(native).context("loading Slang")?);
         }
         Ok(self.slang.as_ref().expect("loaded above"))
+    }
+
+    /// The shader's code, compiled now unless this session compiled the same shader lately.
+    fn code(&mut self, source: &CanvasSource) -> Result<ArmCode> {
+        if let Some(code) = self.shaders.get(source) {
+            return Ok(code.clone());
+        }
+        let code = compile_arm(self.slang()?, source, CANVAS_SOURCE)?;
+        self.shaders.keep(source.clone(), code.clone());
+        Ok(code)
     }
 }
 
@@ -446,24 +474,32 @@ struct Compiled<'a> {
 }
 
 fn compile<'a>(slang: &Slang, files: &'a [SourceFile]) -> Result<Compiled<'a>> {
+    let sources = sources_of(files)?;
+    let code = compile_arm(slang, &sources.source(), CANVAS_SOURCE)?;
+    Ok(compiled(code, &sources))
+}
+
+fn sources_of(files: &[SourceFile]) -> Result<CanvasSources<'_>> {
     let shader = files.iter().find(|f| f.name == CANVAS_SOURCE).map(|f| f.text.as_str()).with_context(|| format!("there's no {CANVAS_SOURCE}"))?;
-    let sources = CanvasSources {
+    Ok(CanvasSources {
         shader,
         path: CANVAS_SOURCE,
         keyboard: script(files, KEYBOARD_SCRIPT),
         options: script(files, OPTIONS_SCRIPT),
         host: script(files, HOST_SCRIPT),
         messages: script(files, glassdeck_package::BRIDGE_SCRIPT),
-    };
-    let compiled = compile_canvas(slang, &sources)?;
-    let canvas_files = CanvasFiles {
-        canvas: compiled.code.canvas,
-        fragment: compiled.code.fragment,
-        passes: compiled.code.passes,
+    })
+}
+
+fn compiled<'a>(code: ArmCode, sources: &CanvasSources<'a>) -> Compiled<'a> {
+    let files = CanvasFiles {
+        canvas: code.canvas,
+        fragment: code.fragment,
+        passes: code.passes,
         script: sources.keyboard.map(str::to_owned),
         messages: sources.messages.map(str::to_owned),
     };
-    Ok(Compiled { files: canvas_files, options: sources.options, host: sources.host })
+    Compiled { files, options: sources.options, host: sources.host }
 }
 
 /// The canvas at `at` seconds, as a JPEG: options at their defaults, and nothing from the PC (no
@@ -583,7 +619,8 @@ fn program_change(files: &CanvasFiles) -> CanvasChange {
 
 /// Compiles the editor's files and starts the canvas and its host half.
 fn show(cx: &mut Session, files: &[SourceFile], values: &serde_json::Map<String, serde_json::Value>) -> Result<Running> {
-    let compiled = compile(cx.slang()?, files)?;
+    let canvas = sources_of(files)?;
+    let compiled = compiled(cx.code(&canvas.source())?, &canvas);
     let sources = (compiled.options, compiled.host);
     let files = compiled.files;
     let script = load_script(cx, &files)?;
@@ -691,6 +728,7 @@ mod tests {
             out: Rc::new(move |update| sink.borrow_mut().push(update)),
             native: Some(native),
             slang: None,
+            shaders: CompiledShaders::default(),
             services: Services::new(Media::nothing(), Stores::in_memory()),
             wake: Arc::new(|| {}),
         };
@@ -729,6 +767,35 @@ mod tests {
         files.iter_mut().find(|f| f.name == HOST_SCRIPT).expect("the template has a host.luau").text = fetching.into();
         let jpeg = render_still(&slang, &files, 0.0).expect("a still, though host.luau would reach the network");
         assert_eq!(&jpeg[..3], &[0xFF, 0xD8, 0xFF], "a JPEG");
+    }
+
+    #[test]
+    fn a_session_keeps_its_last_shaders_and_drops_the_oldest() {
+        let source = |n: usize| CanvasSource { shader: format!("shader {n}"), scripted: false };
+        let code = |n: usize| ArmCode {
+            canvas: glassdeck_package::Canvas { scale: 1.0, frame_rate: 30, inputs: Vec::new(), targets: Vec::new(), passes: Vec::new() },
+            fragment: format!("code {n}"),
+            passes: Vec::new(),
+        };
+        let mut shaders = CompiledShaders::default();
+        for n in 0..=KEPT_SHADERS {
+            shaders.keep(source(n), code(n));
+        }
+        assert_eq!(shaders.get(&source(0)), None, "the oldest went to make room");
+        assert_eq!(shaders.get(&source(1)), Some(&code(1)));
+        assert_eq!(shaders.get(&source(KEPT_SHADERS)), Some(&code(KEPT_SHADERS)));
+        assert_eq!(shaders.get(&CanvasSource { shader: "shader 1".into(), scripted: true }), None, "a script changes the glue, so the code");
+    }
+
+    #[test]
+    fn showing_a_canvas_again_reuses_its_compiled_shader() {
+        let Some(native) = native_for_tests() else { return };
+        let (mut cx, _) = recording(native);
+        let files = ink_files();
+        let values = serde_json::Map::new();
+        drop(show(&mut cx, &files, &values).unwrap());
+        drop(show(&mut cx, &files, &values).unwrap());
+        assert_eq!(cx.shaders.0.len(), 1, "compiled once");
     }
 
     /// A key clicked on the preview reaches Ink's keyboard.luau, which hands where it is to the shader in

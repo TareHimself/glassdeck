@@ -187,7 +187,7 @@ pub struct Config {
     pub packages: PathBuf,
     /// Where the keyboard keeps its own state: the widget layout, here
     pub state: PathBuf,
-    pub font: Font,
+    pub font: &'static Font,
     /// Whether widgets go to the compositor as pixels or as scenes for its GPU
     pub drawing: Drawing,
     pub blocked: Arc<BlockedPackages>,
@@ -361,7 +361,7 @@ impl Host {
         let none = LiveCache::default();
         for (instance, running) in self.instances.iter_mut().enumerate() {
             let live = u16::try_from(instance).ok().and_then(|instance| self.live.get(&instance)).unwrap_or(&none);
-            if let Some(look) = running.draw(&self.config.font, live, self.config.drawing) {
+            if let Some(look) = running.draw(self.config.font, live, self.config.drawing) {
                 let Placement { x, y, w, h } = running.placement;
                 self.changes.put(Change::Put { layer: layer_of(instance), at: Rect { x, y, w, h }, look });
             }
@@ -569,7 +569,7 @@ mod tests {
         let config = Config {
             packages: folder.join("packages"),
             state: folder.join("state"),
-            font: glassdeck_widget::load_font(None).unwrap(),
+            font: glassdeck_widget::built_in_font(),
             drawing: Drawing::Cpu,
             blocked: Arc::clone(&blocked),
         };
@@ -619,7 +619,7 @@ mod tests {
         let mut promised = keyboard("promised", "0.3.0", FAILS_ON_A_TIMER);
         promised.host.instances[0].tick(Instant::now() + Duration::from_secs(5), None);
         let mut slow = keyboard("slow", "0.1.0", NEVER_ENDS);
-        slow.host.instances[0].draw(&glassdeck_widget::load_font(None).unwrap(), &LiveCache::default(), Drawing::Cpu);
+        slow.host.instances[0].draw(glassdeck_widget::built_in_font(), &LiveCache::default(), Drawing::Cpu);
         for keyboard in [&mut promised, &mut slow] {
             keyboard.host.block_crashed();
             assert_eq!(errors(&keyboard.host), [true, false]);
