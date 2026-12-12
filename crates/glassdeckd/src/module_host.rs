@@ -5,13 +5,12 @@
 //! and package installs while running, and restarts only what changed, and what failed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Instant, SystemTime};
 
 use anyhow::Result;
 use glassdeck_luau::messages::Sent;
@@ -28,9 +27,6 @@ use crate::blocked::BlockedPackages;
 use crate::link::{Selected, Uplink};
 use crate::restarts::Restarts;
 use crate::theme::{self, ActiveTheme, Chosen};
-
-/// How often the profile and module folder are checked for changes.
-const RESCAN: Duration = Duration::from_secs(1);
 
 /// What the API tells the module host.
 pub enum HostCommand {
@@ -85,8 +81,6 @@ struct Host {
     /// Whether the keyboard is there, for host sides started later; it isn't until the Link says so.
     keyboard: bool,
     restarts: Restarts,
-    /// The packages folder as the last scan saw it, to notice installs.
-    seen: Option<Vec<(PathBuf, SystemTime)>>,
 }
 
 /// A running host side, and what it was started from.
@@ -175,17 +169,14 @@ fn widget_changes<R: AsRef<SideEntry>, W: AsRef<SideEntry>>(mut running: BTreeMa
 
 impl Host {
     fn new(packages: PathBuf, theme: ActiveTheme, uplink: Arc<Uplink>, blocked: Arc<BlockedPackages>, services: Services, wake: Wake) -> Self {
-        Self { packages, theme, uplink, blocked, newly_blocked: false, services, wake, selected: BTreeMap::new(), widgets: BTreeMap::new(), keyboard: false, restarts: Restarts::default(), seen: None }
+        Self { packages, theme, uplink, blocked, newly_blocked: false, services, wake, selected: BTreeMap::new(), widgets: BTreeMap::new(), keyboard: false, restarts: Restarts::default() }
     }
 
+    /// Packages only arrive with a new theme, so between commands only timers need it awake.
     fn run(mut self, commands: &Receiver<HostCommand>) {
-        let mut next_scan = Instant::now();
+        self.sync(Instant::now());
         loop {
             let now = Instant::now();
-            if now >= next_scan {
-                self.rescan();
-                next_scan = now + RESCAN;
-            }
             self.start_failed_again(now);
             self.run_each(now, |side| side.run_timers(now));
             if std::mem::take(&mut self.newly_blocked) {
@@ -201,9 +192,12 @@ impl Host {
                 .chain(self.restarts.next_due())
                 .chain(self.services.stores.next_write())
                 .chain(self.newly_blocked.then_some(now))
-                .min()
-                .map_or(next_scan, |at| at.min(next_scan));
-            match commands.recv_timeout(wake.saturating_duration_since(Instant::now())) {
+                .min();
+            let command = match wake {
+                Some(at) => commands.recv_timeout(at.saturating_duration_since(Instant::now())),
+                None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match command {
                 Ok(HostCommand::Theme(theme)) => {
                     self.theme = theme;
                     self.background_selected(Instant::now());
@@ -334,15 +328,6 @@ impl Host {
         }
     }
 
-    fn rescan(&mut self) {
-        let snapshot = snapshot(&self.packages);
-        if self.seen.as_ref() == Some(&snapshot) {
-            return;
-        }
-        self.seen = Some(snapshot);
-        self.sync(Instant::now());
-    }
-
     /// Syncs first, so an updated background isn't sent what its old host side said.
     fn background_selected(&mut self, now: Instant) {
         self.sync(now);
@@ -468,22 +453,11 @@ impl Host {
     }
 }
 
-fn snapshot(packages: &Path) -> Vec<(PathBuf, SystemTime)> {
-    let modified = |path: &Path| fs::metadata(path).and_then(|m| m.modified()).ok();
-    let mut found: Vec<(PathBuf, SystemTime)> = fs::read_dir(packages)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| Deck::is_file(path))
-        .filter_map(|path| modified(&path).map(|at| (path, at)))
-        .collect();
-    found.sort();
-    found
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
