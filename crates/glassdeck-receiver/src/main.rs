@@ -99,7 +99,8 @@ struct Cli {
     /// instead of TCP (the keyboard only)
     #[arg(long)]
     usb_function: Option<PathBuf>,
-    /// A .ttf or .otf to draw labels and widgets with, instead of the built-in Noto Sans JP Bold
+    /// The .ttf or .otf that labels, widgets and key effects draw with. Without it, the keyboard's
+    /// Noto Sans JP Bold beside the receiver; the PC's preview has it built in.
     #[arg(long)]
     font: Option<PathBuf>,
     /// Show the stream without key labels
@@ -142,9 +143,9 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     update::exit_when_replaced()?;
     platform::report_running_build();
-    let font = match cli.font.as_deref() {
-        Some(path) => kept_for_good(load_font(path)?),
-        None => built_in_font(),
+    let (font, font_file) = match cli.font.clone() {
+        Some(file) => (kept_for_good(load_font(&file)?), Some(file)),
+        None => platform::default_font()?,
     };
     let variant = Variant::from(cli.layout);
     let keymap = keymap(cli.keymap.as_deref(), variant);
@@ -153,7 +154,7 @@ fn run() -> Result<()> {
     let changes = Arc::new(Changes::new(compositor.doorbell()));
     let effect_feed = Arc::new(EffectFeed::new(compositor.doorbell()));
     let upstream = Upstream::start().context("starting to send to the host")?;
-    let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant));
+    let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant, font_file));
     let background_keys = Arc::new(BackgroundKeys::default());
     if let Some(uart) = cli.scanner_uart.clone() {
         let keys = KeyFollower {
@@ -297,10 +298,12 @@ impl KeyFollower {
     }
 }
 
-pub(crate) use glassdeck_widget::{built_in_font, load_font};
+#[cfg(any(windows, test))]
+pub(crate) use glassdeck_widget::built_in_font;
+pub(crate) use glassdeck_widget::load_font;
 
 /// A font the receiver was started with, shared like the built-in one for as long as the receiver runs.
-fn kept_for_good(font: fontdue::Font) -> &'static fontdue::Font {
+pub(crate) fn kept_for_good(font: fontdue::Font) -> &'static fontdue::Font {
     Box::leak(Box::new(font))
 }
 

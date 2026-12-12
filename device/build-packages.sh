@@ -48,4 +48,6 @@ rm -rf "$stage"
 mkdir -p "$stage"
 cp -r device/packages/glassdeck-bootstrap/. "$stage/"
 cp target/keyboard/glassdeck-receiver target/keyboard/glassdeck-gpu "$stage/data/usr/lib/glassdeck/"
+# One copy of the font, beside the programs that draw with it, and its licence
+cp crates/glassdeck-widget/fonts/NotoSansJP-Bold.otf crates/glassdeck-widget/fonts/OFL.txt "$stage/data/usr/lib/glassdeck/"
 "$python" device/build-ipk.py "$stage" -o "$out/glassdeck-bootstrap.ipk" --commit "$commit"

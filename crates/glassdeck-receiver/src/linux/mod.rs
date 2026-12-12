@@ -25,6 +25,14 @@ pub use key_effects::KeyEffects;
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:7878";
 pub const DEFAULT_PACKAGES: &str = "/var/lib/glassdeck/packages";
 pub const DEFAULT_STATE: &str = "/var/lib/glassdeck/state";
+/// Shipped beside the receiver, as glassdeck-gpu is
+const FONT_FILE: &str = "NotoSansJP-Bold.otf";
+
+/// The font beside the receiver, and its file, which key effect renderers read too.
+pub fn default_font() -> Result<(&'static fontdue::Font, Option<std::path::PathBuf>)> {
+    let file = std::env::current_exe().context("finding the receiver")?.with_file_name(FONT_FILE);
+    Ok((crate::kept_for_good(crate::load_font(&file)?), Some(file)))
+}
 
 /// What the compositor shows: our own decoder's output, or a buffer from a renderer on the keyboard.
 pub enum Picture {

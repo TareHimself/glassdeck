@@ -116,7 +116,9 @@ mod linux {
             }
             Job::Image { board, display } => show_image(&gpu, &connect(display), &board, display.panel_rotation),
             Job::BuiltInEffect { display } => show_effects(&gpu, display, LayerEffect::built_in(EFFECT_SCALE)),
-            Job::Effect { board, layout, display } => show_effects(&gpu, display, LayerEffect::open(&board, layout.into(), EFFECT_SCALE)?),
+            Job::Effect { board, layout, font, display } => {
+                show_effects(&gpu, display, LayerEffect::open(&board, layout.into(), EFFECT_SCALE, || font_from(&font))?)
+            }
             Job::Bench { frames, board, layout, driver } => {
                 let (mut canvas, _) = open_canvas(&gpu, board.as_deref(), layout, Target::Offscreen(driver))?;
                 bench(&gpu, &mut canvas, frames)
@@ -178,6 +180,11 @@ mod linux {
     fn show_canvas(gpu: &Gpu, compositor: &Compositor, board: Option<&Path>, layout: KeyboardLayout, rotation: PanelRotation) -> Result<()> {
         let (mut canvas, fps) = open_canvas(gpu, board, layout, Target::Display(rotation))?;
         present(gpu, &mut canvas, compositor, fps)
+    }
+
+    /// The font file a script effect draws text with, kept while the process runs.
+    fn font_from(file: &Path) -> Result<&'static fontdue::Font> {
+        Ok(Box::leak(Box::new(glassdeck_widget::load_font(file)?)))
     }
 
     fn show_effects(gpu: &Gpu, display: Display, effect: LayerEffect) -> Result<()> {

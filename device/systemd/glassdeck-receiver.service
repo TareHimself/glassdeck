@@ -6,7 +6,7 @@ StartLimitIntervalSec=0
 
 [Service]
 WorkingDirectory=/opt/glassdeck/local
-ExecStart=/opt/glassdeck/local/target/release/glassdeck-receiver
+ExecStart=/opt/glassdeck/local/target/release/glassdeck-receiver --font /opt/glassdeck/local/crates/glassdeck-widget/fonts/NotoSansJP-Bold.otf
 Restart=always
 RestartSec=2
 

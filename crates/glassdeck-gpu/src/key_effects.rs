@@ -15,7 +15,7 @@ use glassdeck_layout::{KEY_RADIUS, Variant};
 use glassdeck_luau::{PackageResources, Print};
 use glassdeck_package::{Board, EffectArea};
 use glassdeck_proto::compositor::PanelRect;
-use glassdeck_widget::{Area, Color, Drawn, EffectScript, Paint, PressView, Shape, built_in_font};
+use glassdeck_widget::{Area, Color, Drawn, EffectScript, Paint, PressView, Shape};
 
 use crate::widgets::rect::Rect;
 use crate::widgets::screen::Screen;
@@ -328,15 +328,15 @@ impl KeyEffect {
 
     /// A script effect from its `.board`, which says where it draws and how long a press lingers.
     /// `layout` places `script.keys`. `print` takes what the script prints, instead of the process's own
-    /// output.
-    pub fn scripted(board: &Path, layout: Variant, print: Option<Print>) -> Result<Self> {
+    /// output. `font` draws its text.
+    pub fn scripted(board: &Path, layout: Variant, print: Option<Print>, font: &'static Font) -> Result<Self> {
         let board = Rc::new(Board::open(board)?);
         let details = *board.manifest().effect().with_context(|| format!("{} isn't a key effect", board.id()))?;
         let source = board.keyboard_script()?.with_context(|| format!("{} has no keyboard.luau", board.id()))?;
         let messages = board.bridge_script()?;
         let script = EffectScript::start(&source, messages.as_deref(), PackageResources::of(&board), layout, print)
             .with_context(|| format!("starting the key effect {}", board.id()))?;
-        Ok(Self::Scripted { script, area: details.area, linger: Duration::from_secs_f32(details.linger), font: built_in_font() })
+        Ok(Self::Scripted { script, area: details.area, linger: Duration::from_secs_f32(details.linger), font })
     }
 
     pub fn lifetime(&self) -> Lifetime {
@@ -390,6 +390,8 @@ fn with_alpha(color: Color, alpha: f32) -> Color {
 
 #[cfg(test)]
 mod tests {
+    use glassdeck_widget::built_in_font;
+
     use super::*;
 
     fn rect(x: u16, y: u16, width: u16, height: u16) -> PanelRect {
@@ -518,7 +520,7 @@ mod tests {
         std::fs::create_dir_all(&scratch).unwrap();
         let deck = glassdeck_package::pack_folder(&folder, &scratch.join("neon-trace.deck")).unwrap();
         deck.write_board(&scratch.join("neon-trace.board"), glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre).unwrap();
-        let mut effect = KeyEffect::scripted(&scratch.join("neon-trace.board"), Variant::Ansi, None).unwrap();
+        let mut effect = KeyEffect::scripted(&scratch.join("neon-trace.board"), Variant::Ansi, None, built_in_font()).unwrap();
         let keymap = glassdeck_layout::keymap::Keymap::default_for(Variant::Ansi);
         let h = (0..keymap.keys()).find(|&key| keymap.label(0, key) == "H").unwrap();
         let key = &glassdeck_layout::Layout::new(Variant::Ansi).keys[h];
@@ -544,7 +546,7 @@ mod tests {
         std::fs::create_dir_all(&scratch).unwrap();
         let deck = glassdeck_package::pack_folder(&folder, &scratch.join("sparkle.deck")).unwrap();
         deck.write_board(&scratch.join("sparkle.board"), glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre).unwrap();
-        let mut effect = KeyEffect::scripted(&scratch.join("sparkle.board"), Variant::Ansi, None).unwrap();
+        let mut effect = KeyEffect::scripted(&scratch.join("sparkle.board"), Variant::Ansi, None, built_in_font()).unwrap();
         assert_eq!(effect.lifetime(), Lifetime { at_least: Duration::ZERO, linger: Duration::from_secs_f32(0.6) }, "from its manifest");
         let since = Instant::now();
         let press = Press { key: 30, at: rect(100, 500, 105, 105), since, stage: Stage::Held };
