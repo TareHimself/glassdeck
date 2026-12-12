@@ -1,4 +1,4 @@
-//! Reads the widget scenes in `crates/glassdeck-gpu/testdata/widgets`, whose README has their format.
+//! Reads the widget scenes that glassdeck-gpu's `write_the_scenes` writes to its `testdata/widgets`.
 //! It refuses any that would have the shader read outside its memory, since nothing checks that later.
 
 use anyhow::{Context, Result, ensure};

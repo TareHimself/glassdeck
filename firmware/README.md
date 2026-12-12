@@ -1,16 +1,18 @@
 # Key scanner firmware
 
-Firmware for the keyboard's RP2040, the chip that reads the 160 Hall-effect sensors and shows up on your PC as the USB keyboard. It's written in Rust, ported from Keyglass's C firmware. It reports its version as `glassdeck-scanner 0.0.1+<commit>`, with `-changed` after the commit if the firmware's code had uncommitted edits when it was built.
+Firmware for the keyboard's RP2040, the chip that reads the 160 Hall-effect sensors and shows up on your PC as the USB keyboard. It's written in Rust, ported from Keyglass's C firmware.
 
-This folder has the parts tied to the board, such as the sensor sweep, USB and the serial link to the keyboard's Linux side. The key logic is in `crates/glassdeck-scanner-dsp`, the wire formats are in `crates/glassdeck-scanner-proto` and the USB device is in `crates/glassdeck-scanner-usb`, so all three can be tested on your PC.
+This folder has the parts tied to the board. The key logic, the byte formats and the USB device are in crates of their own, so they can be tested on your PC.
 
 ## The calibration at the end of flash
 
 The key scanner has 16 MiB of flash. The last 1 MiB, from `0xF00000`, is a littlefs partition with the keymap, profiles and other settings, and the factory calibration of this keyboard's sensors. The calibration is different on every board and can't be remade. If it's erased or overwritten, the only way back is a backup of that same keyboard.
 
-The firmware never writes the calibration files, and `memory.x` ends the image at `0xF00000`, so a build that grows too big fails to link instead of running into the partition.
+The firmware never writes the calibration files. `memory.x` ends the image below the partition and the sector that records the last crash, so a build that grows too big fails to link instead of running into either.
 
-The RP2040's boot ROM writes each block of a `.uf2` wherever the block points, so a bad file can overwrite the calibration or run from RAM and erase the whole flash. Never copy a `.uf2` onto the RPI-RP2 drive yourself, and never flash one you don't know, such as `flash_nuke.uf2`. Use `glassdeck scanner flash`, which only runs with a complete backup of the same keyboard. It reads the keyboard's calibration before writing anything and stops if it doesn't match the backup. It also refuses a `.uf2` that isn't ordinary RP2040 firmware or has a block outside the first 15 MiB, and it writes through the USB connection it checked, reading each sector back. It can't check what a firmware does once it runs, so only flash firmware you built or trust.
+The RP2040's boot ROM writes each block of a `.uf2` wherever the block points, so a bad file can overwrite the calibration or run from RAM and erase the whole flash. Never copy a `.uf2` onto the RPI-RP2 drive yourself, and never flash one you don't know, such as `flash_nuke.uf2`.
+
+Use `glassdeck scanner flash`, which only runs with a complete backup of the same keyboard. Before it writes anything, it reads the keyboard's calibration and stops if it doesn't match the backup. It also rejects a `.uf2` that isn't ordinary RP2040 firmware or has a block outside the first 15 MiB, and it writes through the USB connection it checked, reading each sector back. It can't check what a firmware does once it runs, so only flash firmware you built or trust.
 
 Keep a copy of every backup somewhere other than this PC.
 
@@ -30,7 +32,9 @@ cargo test -p glassdeck-scanner-dsp -p glassdeck-scanner-proto -p glassdeck-scan
 
 The USB tests plug the device into a pretend PC that enumerates it the way Windows does, through a pretend RP2040 USB controller. They catch a descriptor the PC can't get or an interface that moved, but not a fault in the RP2040's own USB driver.
 
-`crates/glassdeck-scanner-proto/vectors/` holds the stock byte formats for the serial link, the USB commands, the HID report and Microsoft OS 2.0 descriptors, and keymaps. The keyboard's Linux side and Keyglass's tools only work with these exact bytes. `crates/glassdeck-scanner-dsp/snapshots/` holds a hash of every scan's outputs and state for generated typing. After a deliberate change in behaviour, record them again and commit them with the change:
+`crates/glassdeck-scanner-proto/vectors/` holds the stock byte formats for the serial link, the USB commands, the HID report and Microsoft OS 2.0 descriptors, and keymaps. The keyboard's Linux side and Keyglass's tools only work with these exact bytes.
+
+`crates/glassdeck-scanner-dsp/snapshots/` holds a hash of every scan's outputs and state for generated typing. After a deliberate change in behaviour, record them again and commit them with the change.
 
 ```sh
 UPDATE_SNAPSHOTS=1 cargo test -p glassdeck-scanner-dsp
@@ -46,12 +50,12 @@ Backups read the flash through the boot ROM's USB interface (PICOBOOT, the one p
    ```powershell
    glassdeck scanner bootloader
    ```
-2. Run [Zadig](https://zadig.akeo.ie). Choose **Options > List All Devices**, pick **RP2 Boot (Interface 1)**, choose **WinUSB**, and click **Install**.
+2. Run [Zadig](https://zadig.akeo.ie). Choose Options > List All Devices, pick RP2 Boot (Interface 1), choose WinUSB, and click Install Driver.
 3. Unplug the keyboard and plug it back in so it starts its firmware again.
 
 ### Every flash
 
-1. Back up to a new folder. The command refuses a folder that already exists.
+1. Back up to a new folder. The command stops if the folder already exists.
    ```powershell
    glassdeck scanner backup D:\keyboard-backups\stock
    ```
@@ -73,13 +77,13 @@ Backups read the flash through the boot ROM's USB interface (PICOBOOT, the one p
 glassdeck scanner restore --backup D:\keyboard-backups\stock
 ```
 
-This puts the backup's firmware back. It checks that the keyboard's calibration matches the backup, rewrites only the 4 KiB sectors that differ, reads each one back and reboots. It works from the running firmware or from the boot ROM, for example after a crash loop. The settings partition stays as it is unless you add `--settings`, which also puts back the backup's keymap, profiles and rest references. Without `--settings`, it refuses if the keymap in flash is one the stock firmware can't read.
+This puts the backup's firmware back. It checks that the keyboard's calibration matches the backup, rewrites only the 4 KiB sectors that differ, reads each one back and reboots. It works from the running firmware or from the boot ROM, for example after a crash loop. The settings partition stays as it is unless you add `--settings`, which also puts back the backup's keymap, profiles and rest references. Without `--settings`, it stops without writing anything if the keymap in flash is one the stock firmware can't read.
 
 ### Crash drill
 
 The firmware counts crashes in a watchdog register. After three in a row it reboots into the boot ROM by itself, so a broken build can be replaced without opening the keyboard. `flash` and `restore` both work from there. Ten seconds of normal running clears the count.
 
-What crashed last stays in flash. `glassdeck scanner version` prints it, and the app's Keyboard page shows it, with a Restart key scanner button while the scanner waits in its boot ROM. Putting stock back with `restore` clears it.
+The last crash is recorded in flash. `glassdeck scanner version` prints it, and the app's Keyboard page shows it, with a Restart key scanner button while the scanner waits in its boot ROM. Putting stock back with `restore` clears it.
 
 `sh firmware/build.sh --features crash-drill` builds an image that crashes at every start. Once flashed, it should end up in the boot ROM (the RPI-RP2 drive) by its third start, with no button pressed. Then flash the real firmware. The drill build overwrites `glassdeck-scanner.uf2`, so build again without the feature first.
 
@@ -91,12 +95,12 @@ glassdeck scanner restore-calibration --backup D:\keyboard-backups\stock --save-
 
 This puts the backup's whole settings partition back, so the keymap, profiles and rest references go back too. **It has never been run on a real keyboard.**
 
-1. It only goes on if the running firmware's USB serial is the backup's.
+1. It only continues if the running firmware's USB serial matches the backup's.
 2. It saves all 16 MiB of flash to the new file given by `--save-current`.
 3. It stops if the keyboard's calibration still loads, whether or not it's the backup's.
 4. It rewrites the sectors that differ, reads the whole partition back, and checks that it matches the backup.
 
-The boot ROM can't report which keyboard it belongs to, so every command that reboots into it only uses the one on the same USB port, and stops if it isn't there. If you used a reset button, plug the keyboard back in without pressing it. If its firmware won't start at all (for example, the whole flash was erased), **unplug every other RP2040** and add `--put-firmware-back`. That saves the flash, stops if a calibration still loads, then puts the backup's firmware back and starts it to read the serial. It checks the calibration again before it writes the partition. Another RP2040 left plugged in could have its firmware overwritten.
+The boot ROM can't report which keyboard it belongs to, so every command that reboots into it only uses a boot ROM on the same USB port, and stops if there isn't one. If you used a reset button, plug the keyboard back in without pressing it. If its firmware won't start at all (for example, the whole flash was erased), **unplug every other RP2040** and add `--put-firmware-back`. That saves the flash, stops if a calibration still loads, then puts the backup's firmware back and starts it to read the serial. It checks the calibration again before it writes the partition. Another RP2040 left plugged in could have its firmware overwritten.
 
 ### If something goes wrong
 

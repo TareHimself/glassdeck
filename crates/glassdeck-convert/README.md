@@ -1,19 +1,17 @@
 # glassdeck-convert
 
-Turns a video file into a background `.deck`. Host only. The CLI's `glassdeck convert`, the desktop app's video import and glassdeck-wallpaper-engine use it, each passing its own id and title in `Details`.
+Turns a video file into a background `.deck` on the PC. The CLI's `glassdeck convert`, the desktop app's video import and glassdeck-wallpaper-engine all use it.
 
 ```sh
 glassdeck convert clip.mp4                 # writes background.local.converted.clip.deck here
 glassdeck convert clip.mp4 --mbps 20 --out clip.deck
 ```
 
-A video that already meets the background spec, H.264 or HEVC at 1920x1080, is copied without re-encoding. Anything else, or any trimmed part of a video, is re-encoded to HEVC at 1920x1080 with a keyframe every 2 seconds, cropped and scaled to fill the panel. `--mbps` (12 by default) is the bitrate for that re-encode, which needs an HEVC encoder on your PC.
+A video that's already H.264 or HEVC at 1920x1080 is copied as it is. Anything else, or a trimmed part of a video, is cropped and scaled to fill the panel and re-encoded to HEVC at `--mbps`, which needs an HEVC encoder on your PC.
 
-Only the picture is kept. A video's sound and its details, such as its title or where it was filmed, don't end up in the `.deck`. The test checks this against `testdata/hidden-details.mp4`.
+Only the picture is kept. A video's sound and its details, such as its title or where it was filmed, don't end up in the `.deck`.
 
-Videos only work on Windows, where Media Foundation reads and encodes them. The crate builds on other platforms too, but every video call there fails with "videos aren't supported on <os> yet".
-
-`cache_dir()` is `%APPDATA%\Glassdeck\cache\wallpapers`, where glassdeck-capture keeps the background it builds the first time a wallpaper is streamed.
+Videos only work on Windows, where Media Foundation reads and encodes them. The crate builds on other platforms, but every video call there fails.
 
 ## Testing
 

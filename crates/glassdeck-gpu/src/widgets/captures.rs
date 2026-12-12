@@ -1,6 +1,6 @@
 //! What the widgets in `content/widgets/` draw with made-up data, and scenes with what they don't use: groups,
 //! and a picture too big for the atlas. They're kept in `testdata/captures`, so the same shapes can be
-//! drawn here and on the keyboard. README.md has the format.
+//! drawn here and on the keyboard, in the format `write_the_captures` and `write_the_stack` write.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
