@@ -91,8 +91,6 @@ cd native && uv run python build.py && cd ..   # Slang, the Luau checker and the
 cargo build
 ```
 
-The first `cargo build` also downloads and builds CEF for glassdeck-cef. Nothing uses that crate right now, so you can skip it with `cargo build --workspace --exclude glassdeck-cef`, and the same for `cargo test`.
-
 ### 2. Run the app
 
 ```sh
@@ -135,7 +133,7 @@ From then on, `sh device/update-keyboard.sh` builds Glassdeck and updates the ke
 ### Tests
 
 ```sh
-cargo test --workspace --exclude glassdeck-cef
+cargo test --workspace
 ```
 
 Tests that need a GPU or `ffmpeg` on `PATH` are ignored by default. Add `-- --ignored` to run them. The app has its own tests, described in [apps/desktop](apps/desktop/README.md).

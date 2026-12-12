@@ -34,7 +34,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Everything but the crates below
-        run: cargo test --workspace --exclude glassdeck-cef --exclude glassdeck-gpu --exclude glassdeck-desktop --no-fail-fast
+        run: cargo test --workspace --exclude glassdeck-gpu --exclude glassdeck-desktop --no-fail-fast
       # These need OpenGL 4.3, and the runners have no GPU (plan step 4: software OpenGL).
       - name: glassdeck-gpu, without its OpenGL tests
         run: |
