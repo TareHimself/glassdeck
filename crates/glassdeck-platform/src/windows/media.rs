@@ -16,8 +16,8 @@ use crate::media::{MediaAction, NowPlaying, Snapshot, Timeline, Track};
 
 const POLL: Duration = Duration::from_secs(1);
 
-/// Until every `Media` handle is gone.
-pub fn watch(snapshot: &Snapshot, actions: &Receiver<MediaAction>) -> Result<()> {
+/// Until `wanted` says nothing reads any more.
+pub fn watch(snapshot: &Snapshot, actions: &Receiver<MediaAction>, wanted: &dyn Fn() -> bool) -> Result<()> {
     // SAFETY: once, on this thread, before any WinRT call.
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok().context("starting COM")?;
     let manager = SessionManager::RequestAsync()?.join().context("opening the media controls")?;
@@ -44,6 +44,9 @@ pub fn watch(snapshot: &Snapshot, actions: &Receiver<MediaAction>) -> Result<()>
             }
         };
         snapshot.lock().expect("media poisoned").clone_from(&last);
+        if !wanted() {
+            return Ok(());
+        }
         match actions.recv_timeout(POLL) {
             Ok(action) => {
                 if let Err(e) = perform(&manager, action) {

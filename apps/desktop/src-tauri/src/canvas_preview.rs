@@ -226,11 +226,7 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
             eprintln!("emitting a canvas preview update: {e}");
         }
     });
-    let media = Media::start().unwrap_or_else(|e| {
-        out(CanvasChange::Log { source: LogSource::Host, level: LogLevel::Error, text: format!("media isn't available: {e:#}") });
-        Media::nothing()
-    });
-    let mut cx = Session { out, native, slang: None, services: Services::new(media, Stores::in_memory()), wake };
+    let mut cx = Session { out, native, slang: None, services: Services::new(Media::watched(), Stores::in_memory()), wake };
     let mut running: Option<Running> = None;
     let mut playing = true;
     let mut hidden = false;

@@ -191,11 +191,7 @@ fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake) {
 
 impl Session {
     pub(crate) fn new(out: Out, wake: Wake) -> Result<Self> {
-        let media = Media::start().unwrap_or_else(|e| {
-            out(PreviewChange::Log { source: LogSource::Host, level: LogLevel::Error, text: format!("media isn't available: {e:#}") });
-            Media::nothing()
-        });
-        Self::with_media(out, media, Some(wake))
+        Self::with_media(out, Media::watched(), Some(wake))
     }
 
     /// A session that reports nothing playing, for stills: widgets draw their placeholders.

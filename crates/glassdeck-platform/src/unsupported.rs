@@ -9,7 +9,7 @@ pub mod media {
 
     use crate::media::{MediaAction, Snapshot};
 
-    pub fn watch(_snapshot: &Snapshot, _actions: &Receiver<MediaAction>) -> Result<()> {
+    pub fn watch(_snapshot: &Snapshot, _actions: &Receiver<MediaAction>, _wanted: &dyn Fn() -> bool) -> Result<()> {
         bail!("media controls aren't available on this machine")
     }
 }
