@@ -235,17 +235,10 @@ impl KeyFollower {
         move |state| self.report(state)
     }
 
+    /// The presses go out first: relabelling draws every key Shift changes, which a key effect
+    /// shouldn't wait for.
     fn report(&mut self, state: &ScannerKeyState) {
         let report = key_presses::key_report(state, &self.keys, self.layout.keys.len());
-        if let Some(labels) = &self.labels
-            && self.shift != Some(report.shift)
-        {
-            self.shift = Some(report.shift);
-            let labelled = overlay::shift_changes(&labels.keymap, labels.variant, report.shift);
-            for change in Overlay::key_labels(labels, &labelled, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
-                self.changes.put(change);
-            }
-        }
         let changed = key_presses::changes(&self.down, &report.down, &self.layout.keys);
         self.count(&report, changed.len());
         self.down = report.down;
@@ -268,6 +261,19 @@ impl KeyFollower {
             {
                 eprintln!("error: telling the background about a key: {e:#}");
             }
+        }
+        self.relabel(report.shift);
+    }
+
+    fn relabel(&mut self, shift: bool) {
+        let Some(labels) = &self.labels else { return };
+        if self.shift == Some(shift) {
+            return;
+        }
+        self.shift = Some(shift);
+        let labelled = overlay::shift_changes(&labels.keymap, labels.variant, shift);
+        for change in Overlay::key_labels(labels, &labelled, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
+            self.changes.put(change);
         }
     }
 }
