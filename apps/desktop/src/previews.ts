@@ -82,6 +82,8 @@ export function nextPreviewRun(): PreviewRun {
 export type CanvasClaim = {
   /** Draws these files: a new run, started now if this claim owns the preview, or when it next does. */
   show: (files: SourceFile[], values: Values) => void;
+  /** New option values for the run `show` started, which keeps running. Before any `show`, there's no run to change. */
+  options: (values: Values) => void;
   release: () => void;
 };
 
@@ -112,6 +114,11 @@ export function claimCanvas(onChange: (change: CanvasChange) => void): CanvasCla
     show: (files, values) => {
       claim.wanted = { files, values };
       if (claims.at(-1) === claim) startOwner();
+    },
+    options: (values) => {
+      if (!claim.wanted) return;
+      claim.wanted = { ...claim.wanted, values };
+      if (claims.at(-1) === claim) void commands.canvasOptions(values);
     },
     release: () => {
       const owned = claims.at(-1) === claim;
@@ -189,24 +196,33 @@ export function useLiveCanvas(onChange?: (change: CanvasChange) => void) {
     claim.current?.show(files, values);
   }, []);
 
-  return { ref: setElement, status, drawing: status.state === "playing", show };
+  const options = useCallback((values: Values) => {
+    if (wanted.current) wanted.current = { ...wanted.current, values };
+    claim.current?.options(values);
+  }, []);
+
+  return { ref: setElement, status, drawing: status.state === "playing", show, options };
 }
 
 /** The canvas `id` drawn live into a `<canvas>`, while mounted. */
 export function useLivePackageCanvas(id: string, values: Values = {}) {
   const live = useLiveCanvas();
+  const latestValues = useRef(values);
+  latestValues.current = values;
   const valuesKey = JSON.stringify(values);
-  const { show } = live;
+  const { show, options } = live;
   useEffect(() => {
     let alive = true;
     void canvasFiles(id).then((files) => {
-      if (alive && files.length > 0) show(files, values);
+      if (alive && files.length > 0) show(files, latestValues.current);
     });
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, valuesKey, show]);
+  }, [id, show]);
+  useEffect(() => {
+    options(latestValues.current);
+  }, [valuesKey, options]);
   return live;
 }
 
