@@ -110,25 +110,48 @@ impl Drop for Mapped {
 }
 
 /// The key layer: widgets and the labels over them, double-buffered so a frame is never drawn into the
-/// buffer on screen. `mirror` holds the latest content; each buffer lists the regions it lacks.
+/// buffer on screen.
 struct KeyLayer {
     plane: plane::Handle,
     fb_id: property::Handle,
     buffers: [Surface; 2],
     front: usize,
-    mirror: Vec<u32>,
-    width: u32,
-    stale: [Vec<Rect>; 2],
+    size: (u32, u32),
     /// The primary plane can't turn, so labels are drawn already turned when the panel is.
     turned: bool,
 }
 
 impl KeyLayer {
-    /// Replaces what's `at` with `pixels`, as premultiplied ARGB.
-    fn write(&mut self, at: Rect, mut pixels: Vec<u32>) -> Result<()> {
-        let size = (self.width, self.mirror.len() as u32 / self.width);
+    /// What's on screen, the right way up. Nothing draws into that buffer until it's off screen.
+    fn on_screen(&mut self) -> Vec<u32> {
+        let (width, rows) = (self.size.0 as usize, self.size.1 as usize);
+        let surface = &mut self.buffers[self.front];
+        let stride = surface.stride;
+        let mut pixels: Vec<u32> = surface.pixels.words().chunks(stride).take(rows).flat_map(|row| &row[..width]).copied().collect();
+        if self.turned {
+            pixels.reverse();
+        }
+        pixels
+    }
+}
+
+/// The key layer's latest content, kept by the CPU when it draws the widgets: each buffer lists the
+/// regions it lacks, copied in before it goes on screen.
+struct Mirror {
+    pixels: Vec<u32>,
+    stale: [Vec<Rect>; 2],
+}
+
+impl Mirror {
+    fn new(pixels: Vec<u32>) -> Self {
+        Self { pixels, stale: [Vec::new(), Vec::new()] }
+    }
+
+    /// Replaces what's `at` on `keys` with `pixels`, as premultiplied ARGB.
+    fn write(&mut self, keys: &KeyLayer, at: Rect, mut pixels: Vec<u32>) -> Result<()> {
+        let size = keys.size;
         ensure!(Rect::of_size(size).contains(at) && pixels.len() as u64 == at.pixels(), "{} pixels at {at:?} don't fit the {size:?} key layer", pixels.len());
-        let region = if self.turned {
+        let region = if keys.turned {
             // A half turn puts the pixels in reverse, at the mirrored position.
             pixels.reverse();
             at.turned(size)
@@ -136,8 +159,8 @@ impl KeyLayer {
             at
         };
         for (row, pixels) in pixels.chunks_exact(region.w as usize).enumerate() {
-            let start = (region.y as usize + row) * self.width as usize + region.x as usize;
-            self.mirror[start..start + pixels.len()].copy_from_slice(pixels);
+            let start = (region.y as usize + row) * size.0 as usize + region.x as usize;
+            self.pixels[start..start + pixels.len()].copy_from_slice(pixels);
         }
         for stale in &mut self.stale {
             stale.push(region);
@@ -145,34 +168,18 @@ impl KeyLayer {
         Ok(())
     }
 
-    /// What's on screen, the right way up. Nothing draws into that buffer until it's off screen.
-    fn on_screen(&mut self) -> Vec<u32> {
-        let width = self.width as usize;
-        let surface = &mut self.buffers[self.front];
-        let stride = surface.stride;
-        let rows = self.mirror.len() / width;
-        let mut pixels: Vec<u32> = surface.pixels.words().chunks(stride).take(rows).flat_map(|row| &row[..width]).copied().collect();
-        if self.turned {
-            pixels.reverse();
-        }
-        pixels
-    }
-
-    /// Brings the back buffer up to date and returns its framebuffer, to be committed.
-    fn prepare_back(&mut self) -> framebuffer::Handle {
-        let back = 1 - self.front;
-        let regions = std::mem::take(&mut self.stale[back]);
-        let surface = &mut self.buffers[back];
+    /// Brings buffer `index` of a key layer `width` wide up to date.
+    fn fill(&mut self, width: u32, index: usize, surface: &mut Surface) {
+        let regions = std::mem::take(&mut self.stale[index]);
         let stride = surface.stride;
         let words = surface.pixels.words();
         for region in regions {
             for row in region.y as usize..(region.y + region.h) as usize {
                 let (x, w) = (region.x as usize, region.w as usize);
-                let from = row * self.width as usize + x;
-                words[row * stride + x..][..w].copy_from_slice(&self.mirror[from..from + w]);
+                let from = row * width as usize + x;
+                words[row * stride + x..][..w].copy_from_slice(&self.pixels[from..from + w]);
             }
         }
-        surface.fb
     }
 }
 
@@ -209,13 +216,13 @@ impl GpuWidgets {
 enum Widgets {
     Gpu(GpuWidgets),
     /// On the key layer, with the labels
-    Cpu(Flat),
+    Cpu { flat: Flat, mirror: Mirror },
 }
 
 /// Puts what's now in each of the key layer's `changed` parts on it.
-fn show_flat(keys: &mut KeyLayer, flat: &Flat, changed: impl IntoIterator<Item = Rect>) -> Result<()> {
+fn show_flat(mirror: &mut Mirror, keys: &KeyLayer, flat: &Flat, changed: impl IntoIterator<Item = Rect>) -> Result<()> {
     for part in changed {
-        keys.write(part, flat.blended(part))?;
+        mirror.write(keys, part, flat.blended(part))?;
     }
     Ok(())
 }
@@ -323,7 +330,7 @@ impl Compositor {
             }
             Err(e) => {
                 eprintln!("error: widgets are drawn by the CPU: {e:#}");
-                Widgets::Cpu(Flat::default())
+                Widgets::Cpu { flat: Flat::default(), mirror: Mirror::new(image) }
             }
         };
         card.set_crtc(crtc, Some(buffers[0].fb), (0, 0), &[connector.handle()], Some(mode))
@@ -333,9 +340,7 @@ impl Compositor {
             fb_id: property_handle(&card, label_plane, "FB_ID")?,
             buffers,
             front: 0,
-            mirror: image,
-            width: size.0,
-            stale: [Vec::new(), Vec::new()],
+            size,
             turned,
         };
         println!("Display: {}x{}@{} via CRTC {crtc:?}, backgrounds on plane {background:?}, key effects on plane {effects:?}", size.0, size.1, mode.vrefresh());
@@ -422,14 +427,14 @@ impl Compositor {
                     }
                 }
                 (Widgets::Gpu(widgets), LayerChange::Remove { layer }) => widgets.painter.remove(layer),
-                (Widgets::Cpu(flat), LayerChange::Put { layer, at, look }) => {
+                (Widgets::Cpu { flat, mirror }, LayerChange::Put { layer, at, look }) => {
                     let Drawn::Pixels(pixels) = look else { bail!("a scene can't go on the key layer, only pixels") };
                     let before = flat.put(layer, at, pixels)?;
-                    show_flat(&mut self.keys, flat, before.into_iter().chain([at]))?;
+                    show_flat(mirror, &self.keys, flat, before.into_iter().chain([at]))?;
                 }
-                (Widgets::Cpu(flat), LayerChange::Remove { layer }) => {
+                (Widgets::Cpu { flat, mirror }, LayerChange::Remove { layer }) => {
                     let before = flat.remove(layer);
-                    show_flat(&mut self.keys, flat, before)?;
+                    show_flat(mirror, &self.keys, flat, before)?;
                 }
             }
         }
@@ -518,14 +523,17 @@ impl Compositor {
         }
         if update.keys {
             let back = 1 - self.keys.front;
-            let fb = self.keys.prepare_back();
-            if let Widgets::Gpu(widgets) = &mut self.widgets {
-                let done = widgets.painter.draw(back, widgets.in_fence.is_ok())?;
-                if let (Done::After(fence), Ok(in_fence)) = (done, &widgets.in_fence) {
-                    request.add_property(self.keys.plane, *in_fence, Value::SignedRange(fence.as_raw_fd() as i64));
-                    waiting_on = Some(fence);
+            match &mut self.widgets {
+                Widgets::Gpu(widgets) => {
+                    let done = widgets.painter.draw(back, widgets.in_fence.is_ok())?;
+                    if let (Done::After(fence), Ok(in_fence)) = (done, &widgets.in_fence) {
+                        request.add_property(self.keys.plane, *in_fence, Value::SignedRange(fence.as_raw_fd() as i64));
+                        waiting_on = Some(fence);
+                    }
                 }
+                Widgets::Cpu { mirror, .. } => mirror.fill(self.keys.size.0, back, &mut self.keys.buffers[back]),
             }
+            let fb = self.keys.buffers[back].fb;
             request.add_property(self.keys.plane, self.keys.fb_id, Value::Framebuffer(Some(fb)));
             let mut part = AtomicModeReq::new();
             part.add_property(self.keys.plane, self.keys.fb_id, Value::Framebuffer(Some(fb)));
@@ -656,7 +664,7 @@ impl Compositor {
     pub fn widget_drawing(&self) -> Drawing {
         match self.widgets {
             Widgets::Gpu(_) => Drawing::Gpu,
-            Widgets::Cpu(_) => Drawing::Cpu,
+            Widgets::Cpu { .. } => Drawing::Cpu,
         }
     }
 
