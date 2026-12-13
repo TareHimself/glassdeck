@@ -46,6 +46,8 @@ pub struct Keys {
     /// When `pending` began to differ from `down`; unused while they agree.
     pub since_us: [u32; MAX_ROW_KEYS],
     pub reversal: [Reversal; MAX_ROW_KEYS],
+    /// Last scan's travel, to tell a key's own movement from the row's.
+    pub travel: [i32; MAX_ROW_KEYS],
 }
 
 /// Rapid-trigger travel above which a key stays down whatever it reverses by.
@@ -53,6 +55,8 @@ const DEEP: i32 = 820;
 const MIN_RESET: i32 = 120;
 /// How long a rapid key's partial release or re-press must hold before it commits.
 const RAPID_CONFIRM_US: u32 = 4_000;
+/// The most a key moves in one scan from sensor noise alone.
+const ROW_MOTION_FLOOR: i32 = 16;
 
 impl Settings {
     /// Applies the key's position gain to thresholds that are already resolved. Leaves key state
@@ -126,6 +130,8 @@ impl Keys {
             return;
         }
         let occupied = (0..n).filter(|&i| self.down[i] || self.pending[i]).count();
+        let row_falls = falls_the_row_explains(&self.travel[..n], flux);
+        self.travel[..n].copy_from_slice(flux);
         for (i, &f) in flux.iter().enumerate() {
             let (a, h) = (settings.actuation[i] as i32, settings.release_depth[i] as i32);
             let press = press_threshold(a, row, occupied);
@@ -133,6 +139,7 @@ impl Keys {
                 let next = self.reversal[i].step(
                     self.down[i],
                     f,
+                    row_falls[i],
                     press,
                     a,
                     h,
@@ -162,6 +169,31 @@ impl Keys {
     }
 }
 
+/// How far each key fell this scan because another key in its row moved. A key's travel is read
+/// from the field on both sides of it across the whole row, so a key pressed elsewhere in the row
+/// can pull it down. A fall counts as the row's when another key moved at least twice as far, by
+/// more than noise; otherwise the key moved on its own and the result is 0.
+fn falls_the_row_explains(before: &[i32], now: &[i32]) -> [i32; MAX_ROW_KEYS] {
+    let mut falls = [0; MAX_ROW_KEYS];
+    let (mut largest, mut largest_key, mut second) = (0, None, 0);
+    for (k, (&b, &f)) in before.iter().zip(now).enumerate() {
+        let motion = (f - b).abs();
+        if motion > largest {
+            (second, largest, largest_key) = (largest, motion, Some(k));
+        } else if motion > second {
+            second = motion;
+        }
+    }
+    for (k, (&b, &f)) in before.iter().zip(now).enumerate() {
+        let others = if largest_key == Some(k) { second } else { largest };
+        let fall = b - f;
+        if fall > 0 && others > ROW_MOTION_FLOOR && others >= 2 * fall {
+            falls[k] = fall;
+        }
+    }
+    falls
+}
+
 /// A busier row needs more travel to press.
 fn press_threshold(a: i32, row: usize, occupied: usize) -> i32 {
     let (extra, cap) = match (row == SPACE_ROW, occupied) {
@@ -176,12 +208,14 @@ fn press_threshold(a: i32, row: usize, occupied: usize) -> i32 {
 impl Reversal {
     /// An armed first press is immediate. A partial release or re-press must be proposed for
     /// `RAPID_CONFIRM_US`. Very deep in its travel a key stays down whatever small reversal it
-    /// makes.
+    /// makes. A held key's peak comes down with `row_fall`, so another key's press in the row
+    /// isn't read as this key lifting.
     #[allow(clippy::too_many_arguments)]
     fn step(
         &mut self,
         down: bool,
         f: i32,
+        row_fall: i32,
         press: i32,
         a: i32,
         h: i32,
@@ -199,7 +233,7 @@ impl Reversal {
             }
             self.peak = self.peak.max(f);
         } else if down {
-            self.peak = self.peak.max(f);
+            self.peak = (self.peak - row_fall).max(f);
             if f < (self.peak as u32).wrapping_sub(sensitivity as u32) as i32
                 || (f <= a && f < reset)
             {
@@ -454,6 +488,53 @@ mod tests {
         let mut row = Row::new(TOP, &[rapid(650, 100)], true);
         row.run(0, &[1150], 1);
         assert!(row.run(0, &[830], 10).iter().all(|&down| down));
+    }
+
+    #[test]
+    fn a_held_rapid_key_stays_down_while_another_key_in_its_row_pulls_it_down() {
+        let mut row = Row::new(TOP, &[rapid(336, 254), fixed(509, 222), fixed(509, 222)], true);
+        row.run(0, &[600, 0, 0], 3);
+        let downs: Vec<bool> = (1..=40)
+            .flat_map(|step| row.run(0, &[600 - 9 * step, 0, 30 * step], 1))
+            .collect();
+        assert!(downs.iter().all(|&down| down));
+        assert!(row.run(0, &[240, 0, 1200], 20).iter().all(|&down| down));
+    }
+
+    #[test]
+    fn a_held_rapid_key_lifting_faster_than_its_row_moves_still_releases() {
+        let mut row = Row::new(TOP, &[rapid(336, 254), fixed(509, 222), fixed(509, 222)], true);
+        row.run(0, &[600, 0, 0], 3);
+        let downs: Vec<bool> = (1..=14)
+            .flat_map(|step| row.run(0, &[600 - 40 * step.min(8), 0, 20 * step], 1))
+            .collect();
+        assert_eq!(downs.iter().position(|&down| !down), Some(10));
+    }
+
+    #[test]
+    fn a_held_rapid_key_lifting_on_its_own_after_the_row_settles_releases() {
+        let mut row = Row::new(TOP, &[rapid(336, 254), fixed(509, 222), fixed(509, 222)], true);
+        row.run(0, &[600, 0, 0], 3);
+        for step in 1..=40 {
+            row.run(0, &[600 - 9 * step, 0, 30 * step], 1);
+        }
+        assert_eq!(row.run(0, &[0, 0, 1200], 5), [true, true, true, true, false]);
+    }
+
+    #[test]
+    fn noise_is_not_row_motion() {
+        let before = [600, 0, 0, 1200];
+        let now = [588, 10, -12, 1190];
+        assert_eq!(falls_the_row_explains(&before, &now), [0; MAX_ROW_KEYS]);
+    }
+
+    #[test]
+    fn a_fall_counts_as_the_rows_only_while_another_key_moves_twice_as_far() {
+        let before = [600, 0, 500];
+        assert_eq!(falls_the_row_explains(&before, &[590, 0, 530])[0], 10);
+        assert_eq!(falls_the_row_explains(&before, &[585, 0, 530])[0], 15);
+        assert_eq!(falls_the_row_explains(&before, &[584, 0, 530])[0], 0);
+        assert_eq!(falls_the_row_explains(&before, &[590, 0, 530])[2], 0);
     }
 
     #[test]
