@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 /**
  * The built-in gradient's real shader (e2e/fixtures/gradient.essl, Slang's output as packed in
- * builtin/gradient.board) drawn by the app's WebGL renderer in Chromium, the engine WebView2 runs.
+ * builtin/gradient.board) drawn by the app's WebGL renderer (glassdeck-preview's WebAssembly) in Chromium, the engine WebView2 runs.
  */
 test("the gradient's real Slang shader draws in WebGL2 with its inputs", async ({ page }) => {
   await page.goto("/");
@@ -11,7 +11,7 @@ test("the gradient's real Slang shader draws in WebGL2 with its inputs", async (
     const fragment: string = (await import("/e2e/fixtures/gradient.essl?raw")).default;
     const canvas = document.createElement("canvas");
     document.body.append(canvas);
-    const renderer = new CanvasRenderer(canvas);
+    const renderer = await CanvasRenderer.create(canvas);
     renderer.useProgram({ fragment, width: 960, height: 540, passes: [], targets: [] });
     const float = (values: number[]) => ({ kind: "float" as const, values });
     renderer.frame({
@@ -49,7 +49,7 @@ test("an array input reaches the shader", async ({ page }) => {
     const fragment: string = (await import("/e2e/fixtures/spectrum.essl?raw")).default;
     const canvas = document.createElement("canvas");
     document.body.append(canvas);
-    const renderer = new CanvasRenderer(canvas);
+    const renderer = await CanvasRenderer.create(canvas);
     renderer.useProgram({ fragment, width: 960, height: 540, passes: [], targets: [] });
     const levels = Array.from({ length: 24 }, (_, i) => (i < 12 ? 0.9 : 0));
     renderer.frame({ time: 1, delta: 0, index: 0, inputs: [{ name: "levels", value: { kind: "array", values: levels } }] });
@@ -77,7 +77,7 @@ test("a feedback target keeps last frame's picture", async ({ page }) => {
     const fragment: string = (await import("/e2e/fixtures/flow.essl?raw")).default;
     const canvas = document.createElement("canvas");
     document.body.append(canvas);
-    const renderer = new CanvasRenderer(canvas);
+    const renderer = await CanvasRenderer.create(canvas);
     renderer.useProgram({
       fragment,
       width: 480,

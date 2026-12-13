@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result, ensure};
 use glassdeck_draw::gl::GlCanvas;
+use glow::HasContext;
 use glassdeck_draw::{Clock, InputValue, PANEL, Step, Values, render_size};
 use glassdeck_package::{Canvas, CanvasFiles, Pass, RenderTarget, TargetFormat};
 use serde::Deserialize;
@@ -141,6 +142,16 @@ impl CanvasPreview {
         self.values.extend(changes.clone());
         let step = Step { clock: Clock { seconds: time, delta, index }, changes };
         canvas.draw(&self.gl, None, self.size, &step, &self.values).map_err(js)
+    }
+
+    /// Blanks the screen until the next program draws, without dropping the current one.
+    pub fn clear(&self) {
+        // SAFETY: the context is this preview's own and current.
+        unsafe {
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            self.gl.clear_color(0.0, 0.0, 0.0, 0.0);
+            self.gl.clear(glow::COLOR_BUFFER_BIT);
+        }
     }
 
     pub fn dispose(&mut self) {

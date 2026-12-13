@@ -24,6 +24,7 @@ ABOUT_CONFIG = Path(__file__).resolve().parent / "about.toml"
 WINDOWS = "x86_64-pc-windows-msvc"
 KEYBOARD = "aarch64-unknown-linux-gnu"
 SCANNER = "thumbv6m-none-eabi"
+WEBASSEMBLY = "wasm32-unknown-unknown"
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,7 @@ ARTIFACTS = {
             RustProgram("apps/desktop/src-tauri/Cargo.toml", WINDOWS),
             RustProgram("crates/glassdeckd/Cargo.toml", WINDOWS),
             RustProgram("crates/glassdeck/Cargo.toml", WINDOWS),
+            RustProgram("crates/glassdeck-preview/Cargo.toml", WEBASSEMBLY),
         ),
         frontends=("apps/desktop",),
         natives=NATIVES,
