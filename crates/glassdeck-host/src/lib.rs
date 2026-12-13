@@ -1,7 +1,7 @@
 //! A package's host half: its options (from `options.luau`) and its `host.luau`, which talks to the
-//! keyboard half over `bridge`. A package with options but no `host.luau` gets an implicit one that
-//! forwards them as they are, to the keyboard's `script.on_options`. glassdeckd runs these for the active setup and sends what they make over
-//! the Link; the desktop app runs one in the widget editor's preview.
+//! keyboard half over `bridge`. Each half hears the options in its own `script.on_options`, and only
+//! `host.luau` gets the secrets. glassdeckd runs these for the active setup and sends what they make over
+//! the Link; the desktop app runs one in each preview.
 
 mod api;
 mod audio;
@@ -19,7 +19,7 @@ use anyhow::{Context, Result};
 use glassdeck_luau::events::{Event, install_events};
 use glassdeck_luau::json::json_api;
 use glassdeck_luau::waiting::Waits;
-use glassdeck_luau::options::{OptionsScript, Panel, Secrets, Values, any_function, changed_table, options_table};
+use glassdeck_luau::options::{OptionsScript, Panel, Secrets, Values, any_function, changed_table, current_changed_table, options_table};
 use glassdeck_luau::messages::{ScriptMessages, Sending, Sent, read_messages};
 use glassdeck_luau::{LuaResultExt, PackageResources, Print, Vm, encode, system_api};
 use glassdeck_messages::Half;
@@ -48,8 +48,8 @@ impl Services {
     }
 }
 
-/// The implicit host's latest options, waiting to be taken; newer ones replace them.
-type Slot = Rc<RefCell<Option<Vec<u8>>>>;
+/// The keyboard half's latest options, waiting to be taken; newer ones replace them.
+type Slot = RefCell<Option<Vec<u8>>>;
 
 /// A running `host.luau`.
 struct HostVm {
@@ -68,8 +68,8 @@ struct HostVm {
 /// A package's host side: what it declares the user can set, and who turns that into data.
 pub struct HostSide {
     pub label: String,
-    options: Option<Declared>,
-    run: Run,
+    options: Option<PackageOptions>,
+    host: Option<HostVm>,
     scrub: Scrub,
 }
 
@@ -103,18 +103,45 @@ impl Scrub {
     }
 }
 
-struct Declared {
+/// A package's `options.luau`, and what it last sent the keyboard half.
+pub struct PackageOptions {
     script: OptionsScript,
     first: Panel,
+    /// Encodes the keyboard half's options, which never pass through `host.luau`
+    encoder: Vm,
+    for_keyboard: Slot,
 }
 
-enum Run {
-    Script(HostVm),
-    /// No `host.luau`: the options go as they are, encoded in this VM.
-    Forward {
-        vm: Vm,
-        slot: Slot,
-    },
+impl PackageOptions {
+    pub fn new(source: &str) -> Result<Self> {
+        let script = OptionsScript::new(source);
+        let first = script.first_pass().context("options.luau")?;
+        Ok(Self { script, first, encoder: Vm::new()?, for_keyboard: Slot::default() })
+    }
+
+    pub fn first(&self) -> &Panel {
+        &self.first
+    }
+
+    /// Runs `options.luau` on `values` (resolved by `first`), and gives `keyboard.luau` its
+    /// `{ options, changed }` without the secrets. A change to secrets alone gives it nothing.
+    pub fn apply(&self, values: &Values, changed: Option<&BTreeSet<String>>) -> Result<()> {
+        self.script.run(&self.first, values)?;
+        if changed.is_some_and(|changed| changed.iter().all(|path| self.first.is_secret(path))) {
+            return Ok(());
+        }
+        let lua = self.encoder.lua();
+        let sent = lua.create_table().lua_context("creating the keyboard's options")?;
+        sent.raw_set("options", options_table(lua, &self.first, values, &Secrets::new())?).lua_context("filling the keyboard's options")?;
+        sent.raw_set("changed", current_changed_table(lua, &self.first, changed)?).lua_context("filling the keyboard's options")?;
+        *self.for_keyboard.borrow_mut() = Some(encode(Value::Table(sent))?);
+        Ok(())
+    }
+
+    /// The keyboard half's options since the last call, the latest only.
+    pub fn take_for_keyboard(&self) -> Option<Vec<u8>> {
+        self.for_keyboard.borrow_mut().take()
+    }
 }
 
 /// What a host side is made from.
@@ -145,31 +172,26 @@ impl HostSide {
         if options.is_none() && host.is_none() {
             return Ok(None);
         }
-        let options = match options {
-            Some(source) => {
-                let script = OptionsScript::new(&source);
-                let first = script.first_pass().context("options.luau")?;
-                first.check_secrets_have_a_host(host.is_some())?;
-                Some(Declared { script, first })
-            }
-            None => None,
-        };
+        let options = options.as_deref().map(PackageOptions::new).transpose()?;
+        if let Some(options) = &options {
+            options.first().check_secrets_have_a_host(host.is_some())?;
+        }
         let scrub = Scrub::default();
-        let run = match host {
+        let host = match host {
             Some(script) => {
                 let sockets = websocket::Sockets::new(wake.clone());
                 let print = Some(scrub.print(print));
-                Run::Script(HostVm::start(&script, messages.as_deref(), Net::new(wake, print.clone()), sockets, resources, message_limit, print, services, package.as_ref())?)
+                Some(HostVm::start(&script, messages.as_deref(), Net::new(wake, print.clone()), sockets, resources, message_limit, print, services, package.as_ref())?)
             }
-            None => Run::Forward { vm: Vm::new()?, slot: Rc::default() },
+            None => None,
         };
-        Ok(Some(Self { label, options, run, scrub }))
+        Ok(Some(Self { label, options, host, scrub }))
     }
 
     /// The keyboard came or went: `keyboard.connected()` follows it, and `script.on_keyboard` hears
     /// each change. A host side without `host.luau` has nobody to tell.
     pub fn set_keyboard(&self, connected: bool) -> Result<()> {
-        let Run::Script(host) = &self.run else { return Ok(()) };
+        let Some(host) = &self.host else { return Ok(()) };
         let Some(connected) = keyboard_change(host.keyboard.get(), connected) else { return Ok(()) };
         host.keyboard.set(connected);
         let Some(on_keyboard) = host.on_keyboard.callback() else { return Ok(()) };
@@ -177,11 +199,11 @@ impl HostSide {
     }
 
     pub fn first(&self) -> &Panel {
-        self.options.as_ref().map_or(&NO_OPTIONS, |o| &o.first)
+        self.options.as_ref().map_or(&NO_OPTIONS, PackageOptions::first)
     }
 
-    /// `script.on_options(options, changed)`, or the options sent as they are. Only `host.luau` gets
-    /// `secrets`; the options sent as they are never hold any.
+    /// Each half's `script.on_options(options, changed)`. Only `host.luau` gets `secrets`; the keyboard
+    /// half's options wait in `take_options`, and a change to secrets alone leaves them be.
     pub fn apply_options(&self, chosen: &Values, secrets: &Secrets, changed: Option<&BTreeSet<String>>) -> Result<()> {
         let first = self.first();
         let resolved = first.resolve(chosen);
@@ -189,74 +211,50 @@ impl HostSide {
             eprintln!("Options: {}: {why}; the default applies", self.label);
         }
         if let Some(options) = &self.options {
-            options.script.run(first, &resolved.values)?;
+            options.apply(&resolved.values, changed)?;
         }
-        match &self.run {
-            Run::Script(host) => {
-                self.scrub.hide(secrets);
-                let Some(on_options) = host.on_options.callback() else { return Ok(()) };
-                let lua = host.vm.lua();
-                let args = (options_table(lua, first, &resolved.values, secrets)?, changed_table(lua, first, changed)?);
-                self.scrub.result(host.vm.run(&on_options, args).context("in script.on_options"))
-            }
-            Run::Forward { vm, slot } => {
-                if self.options.is_none() {
-                    return Ok(());
-                }
-                *slot.borrow_mut() = Some(encode(Value::Table(options_table(vm.lua(), first, &resolved.values, &Secrets::new())?))?);
-                Ok(())
-            }
-        }
+        let Some(host) = &self.host else { return Ok(()) };
+        self.scrub.hide(secrets);
+        let Some(on_options) = host.on_options.callback() else { return Ok(()) };
+        let lua = host.vm.lua();
+        let args = (options_table(lua, first, &resolved.values, secrets)?, changed_table(lua, first, changed)?);
+        self.scrub.result(host.vm.run(&on_options, args).context("in script.on_options"))
     }
 
-    /// The implicit host's options since the last call, the latest only; a `host.luau` sends its own messages.
+    /// The keyboard half's options since the last call, the latest only.
     pub fn take_options(&self) -> Option<Vec<u8>> {
-        match &self.run {
-            Run::Script(_) => None,
-            Run::Forward { slot, .. } => slot.borrow_mut().take(),
-        }
+        self.options.as_ref().and_then(PackageOptions::take_for_keyboard)
     }
 
     /// What `host.luau` sent the keyboard half since the last call.
     pub fn take_messages(&self) -> Vec<Sent> {
-        match &self.run {
-            Run::Script(host) => host.messages.take_sent(),
-            Run::Forward { .. } => Vec::new(),
-        }
+        self.host.as_ref().map_or_else(Vec::new, |host| host.messages.take_sent())
     }
 
     /// A message from the keyboard half, to `host.luau`'s `bridge.on_<message>` callback.
     pub fn deliver_message(&self, message: u16, payload: &[u8]) -> Result<()> {
-        match &self.run {
-            Run::Script(host) => self.scrub.result(host.messages.deliver(&host.vm, message, payload)),
-            Run::Forward { .. } => Ok(()),
-        }
+        let Some(host) = &self.host else { return Ok(()) };
+        self.scrub.result(host.messages.deliver(&host.vm, message, payload))
     }
 
     pub fn take_live(&self) -> BTreeMap<String, Vec<u8>> {
-        match &self.run {
-            Run::Script(host) => std::mem::take(&mut *host.live.borrow_mut()),
-            Run::Forward { .. } => BTreeMap::new(),
-        }
+        self.host.as_ref().map_or_else(BTreeMap::new, |host| std::mem::take(&mut *host.live.borrow_mut()))
     }
 
     /// Resumes the callbacks whose `net` answers have arrived; an error means the script failed and should stop.
     pub fn run_answers(&self) -> Result<()> {
-        let Run::Script(host) = &self.run else { return Ok(()) };
+        let Some(host) = &self.host else { return Ok(()) };
         self.scrub.result(host.run_answers())
     }
 
     /// Runs due timers; an error means the script failed and should stop.
     pub fn run_timers(&self, now: Instant) -> Result<()> {
-        let Run::Script(host) = &self.run else { return Ok(()) };
+        let Some(host) = &self.host else { return Ok(()) };
         self.scrub.result(host.vm.run_due_timers(now))
     }
 
     pub fn next_timer(&self) -> Option<Instant> {
-        match &self.run {
-            Run::Script(host) => host.vm.next_timer(),
-            Run::Forward { .. } => None,
-        }
+        self.host.as_ref().and_then(|host| host.vm.next_timer())
     }
 }
 
@@ -412,6 +410,24 @@ mod tests {
     }
 
     #[test]
+    fn the_keyboard_half_gets_the_options_without_secrets_even_with_a_host_luau() {
+        let side = weather(Some("script.on_options(function() end)"), None).unwrap().unwrap();
+        side.apply_options(&Values::new(), &token("hunter2"), None).unwrap();
+        let vm = Vm::new().unwrap();
+        let Value::Table(sent) = glassdeck_luau::decode(vm.lua(), &side.take_options().expect("the keyboard's options")).unwrap() else { panic!("a table") };
+        let (options, changed): (Table, Table) = (sent.get("options").unwrap(), sent.get("changed").unwrap());
+        assert_eq!(options.get::<String>("city").unwrap(), "London");
+        assert!(changed.get::<bool>("city").unwrap());
+        assert!(options.get::<Value>("token").unwrap().is_nil() && changed.get::<Value>("token").unwrap().is_nil(), "no secret reaches the keyboard");
+        assert!(side.take_options().is_none(), "taken once");
+
+        side.apply_options(&Values::new(), &token("swordfish"), Some(&BTreeSet::from(["token".to_owned()]))).unwrap();
+        assert!(side.take_options().is_none(), "a new secret alone sends the keyboard nothing");
+        side.apply_options(&Values::from([("city".to_owned(), glassdeck_luau::options::OptionValue::Text("Lagos".into()))]), &token("swordfish"), Some(&BTreeSet::from(["city".to_owned()]))).unwrap();
+        assert!(side.take_options().is_some());
+    }
+
+    #[test]
     fn a_secret_without_a_host_luau_is_refused() {
         let error = weather(None, None).err().expect("refused").to_string();
         assert!(error.contains("only host.luau can read secrets"), "{error}");
@@ -463,7 +479,7 @@ mod tests {
     }
 
     fn global<T: mlua::FromLua>(side: &HostSide, name: &str) -> T {
-        let Run::Script(host) = &side.run else { panic!("a script runs") };
+        let host = side.host.as_ref().expect("a script runs");
         host.vm.lua().globals().get(name).unwrap()
     }
 

@@ -48,7 +48,7 @@ impl LinkVersion {
 /// The release the Link last shipped in
 pub const RELEASE: [u16; 3] = [0, 1, 0];
 /// The fingerprint of the wire, which `the_wire_fingerprint_is_recorded` keeps up to date
-pub const WIRE: u32 = 0xebfe_497b;
+pub const WIRE: u32 = 0x6316_af86;
 pub const VERSION: LinkVersion = LinkVersion { release: RELEASE, wire: WIRE };
 /// Every message's first byte, which no older Link's header starts with
 const MAGIC: u8 = 0xC7;
@@ -343,8 +343,8 @@ pub enum Message {
     RemovePackages {
         names: Vec<String>,
     },
-    /// Host to keyboard: what a widget's `host.luau` sent, for the instance numbered by its place in
-    /// the widget list. `payload` is MessagePack.
+    /// Host to keyboard: a widget's options for its `keyboard.luau`, for the instance numbered by its
+    /// place in the widget list. `payload` is `{ options, changed }` in MessagePack, without secrets.
     WidgetData {
         instance: u16,
         payload: Vec<u8>,
@@ -368,12 +368,11 @@ pub enum Message {
         name: String,
         data: Vec<u8>,
     },
-    /// Host to keyboard: what the selected canvas background's host half sent (or its options, with no
-    /// host half), for its keyboard script. `payload` is MessagePack.
+    /// Host to keyboard: the selected canvas background's options for its `keyboard.luau`, like `WidgetData`'s.
     BackgroundData {
         payload: Vec<u8>,
     },
-    /// What the key effect's host half sends its script: its options
+    /// Host to keyboard: the key effect's options for its `keyboard.luau`, like `WidgetData`'s.
     EffectData {
         payload: Vec<u8>,
     },
@@ -1036,7 +1035,7 @@ mod tests {
         };
         round_trip(Message::Blocked { packages: vec![blocked("widget.local.user.clock", &"long ".repeat(200)), blocked("background.a.b.c", "")] });
         round_trip(Message::Blocked { packages: vec![] });
-        round_trip(Message::WidgetData { instance: 3, payload: vec![0x81, 0xa3, b'c', b'p', b'u', 0x2a] });
+        round_trip(Message::WidgetData { instance: 3, payload: options_sent(b'c', 0x2a) });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(2), kind: ScriptKind::KeyboardEvent, message: 7, payload: vec![1, 6] });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Background, kind: ScriptKind::HostEvent, message: 0, payload: Vec::new() });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Widget(u16::MAX), kind: ScriptKind::KeyboardState, message: 3, payload: vec![9] });
@@ -1051,10 +1050,20 @@ mod tests {
         round_trip(Message::PutRefused { target: FileTarget::Package("a.b.board".into()), reason: "no space left".into() });
         round_trip(Message::WidgetResource { instance: 4, name: "cover".into(), data: vec![0x89, b'P', b'N', b'G'] });
         round_trip(Message::WidgetResource { instance: 4, name: "cover".into(), data: vec![] });
-        round_trip(Message::BackgroundData { payload: vec![0x81, 0xa1, b'a', 1] });
-        round_trip(Message::EffectData { payload: vec![0x81, 0xa1, b'b', 2] });
+        round_trip(Message::BackgroundData { payload: options_sent(b'a', 1) });
+        round_trip(Message::EffectData { payload: options_sent(b'b', 2) });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Effect, kind: ScriptKind::KeyboardState, message: 4, payload: vec![5] });
         samples
+    }
+
+    /// `{ options = { [key] = value }, changed = { [key] = true } }` in MessagePack
+    fn options_sent(key: u8, value: u8) -> Vec<u8> {
+        let mut sent = vec![0x82, 0xa7];
+        sent.extend(b"options");
+        sent.extend([0x81, 0xa1, key, value, 0xa7]);
+        sent.extend(b"changed");
+        sent.extend([0x81, 0xa1, key, 0xc3]);
+        sent
     }
 
     #[test]

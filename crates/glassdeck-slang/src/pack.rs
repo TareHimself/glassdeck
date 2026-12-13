@@ -78,7 +78,7 @@ impl ScriptSources {
     }
 
     pub(crate) fn halves(&self) -> HalfTypes {
-        HalfTypes::of(self.bridge.as_deref(), self.options.as_deref(), self.host.as_deref())
+        HalfTypes::of(self.bridge.as_deref(), self.options.as_deref())
     }
 }
 
@@ -127,7 +127,7 @@ fn shader_script_halves(sources: &CanvasSources) -> Result<(String, HalfTypes)> 
         None => Panel { items: Vec::new() },
     };
     panel.check_secrets_have_a_host(sources.host.is_some())?;
-    Ok((panel.definitions(), HalfTypes::of(sources.messages, sources.options, sources.host)))
+    Ok((panel.definitions(), HalfTypes::of(sources.messages, sources.options)))
 }
 
 /// `path` is what Slang's messages call the shader.

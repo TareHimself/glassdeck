@@ -203,7 +203,7 @@ impl Panel {
         self.secrets().iter().any(|secret| secret.path.as_str() == path)
     }
 
-    /// Without a `host.luau`, the implicit host could only send a secret on to the keyboard.
+    /// Only `host.luau` can read a secret, so a secret in a package without one would go unread.
     pub fn check_secrets_have_a_host(&self, has_host: bool) -> Result<()> {
         let paths: Vec<&str> = self.secrets().into_iter().map(|secret| secret.path.as_str()).collect();
         if has_host || paths.is_empty() {
@@ -250,8 +250,8 @@ impl Panel {
 }
 
 impl Panel {
-    /// `options.d.luau`: `Options` (what `host.luau` gets), `Changed` (the same shape, as booleans) and
-    /// `Current` (what `options.luau` reads: `Options` without its secrets).
+    /// `options.d.luau`: `Options` (what `host.luau` gets), `Changed` (the same shape, as booleans),
+    /// `Current` (what `options.luau` and `keyboard.luau` read: `Options` without its secrets) and `CurrentChanged`.
     pub fn definitions(&self) -> String {
         fn fields(items: &[Item], depth: usize, leaf: &dyn Fn(Leaf) -> Option<String>, out: &mut String) {
             let indent = "    ".repeat(depth);
@@ -293,6 +293,11 @@ impl Panel {
         out.push_str("}\n\nexport type Current = {\n");
         fields(&self.items, 1, &|leaf| match leaf {
             Leaf::Option(o) => Some(option(&o.kind)),
+            Leaf::Secret(_) => None,
+        }, &mut out);
+        out.push_str("}\n\nexport type CurrentChanged = {\n");
+        fields(&self.items, 1, &|leaf| match leaf {
+            Leaf::Option(_) => Some("boolean".to_owned()),
             Leaf::Secret(_) => None,
         }, &mut out);
         out.push_str("}\n");
@@ -468,6 +473,14 @@ pub fn changed_secrets(before: &Secrets, now: &Secrets) -> BTreeSet<String> {
 /// or every one `true` when `changed` is `None` (the first call).
 pub fn changed_table(lua: &Lua, panel: &Panel, changed: Option<&BTreeSet<String>>) -> Result<Table> {
     nested(lua, &panel.items, &|leaf| Ok(Value::Boolean(changed.is_none_or(|c| c.contains(leaf.path().as_str())))))
+}
+
+/// `changed_table` without the secrets, for `keyboard.luau`.
+pub fn current_changed_table(lua: &Lua, panel: &Panel, changed: Option<&BTreeSet<String>>) -> Result<Table> {
+    nested(lua, &panel.items, &|leaf| match leaf {
+        Leaf::Option(option) => Ok(Value::Boolean(changed.is_none_or(|c| c.contains(option.path.as_str())))),
+        Leaf::Secret(_) => Ok(Value::Nil),
+    })
 }
 
 fn nested(lua: &Lua, items: &[Item], leaf: &dyn Fn(Leaf) -> mlua::Result<Value>) -> Result<Table> {

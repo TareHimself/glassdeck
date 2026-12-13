@@ -433,7 +433,7 @@ mod tests {
         let id = QualifiedId::parse("widget.local.user.clock").unwrap();
         let known = PackageTypes::default();
         let untyped = known.current(&id, &folder).unwrap();
-        let halves = HalfTypes::of(Some("export type city = HostEvent<string>"), None, None);
+        let halves = HalfTypes::of(Some("export type city = HostEvent<string>"), None);
         known.set_halves(id.clone(), &folder, halves.clone()).unwrap();
         let changed = known.current(&id, &folder).unwrap();
         assert_ne!(changed, untyped);

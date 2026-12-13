@@ -18,9 +18,9 @@ static REPEATABLE: LazyLock<String> = LazyLock::new(|| Standard::Repeatable.defi
 
 /// A background's: it has no files of its own.
 const NO_RESOURCES: &str = "export type KeyboardResources = {}\nexport type HostResources = {}\n";
-const NO_FORWARDED_OPTIONS: &str = "declare extern type OptionsEvent with\nend\n";
+const NO_KEYBOARD_OPTIONS: &str = "declare extern type OptionsEvent with\nend\n";
 const ANY_INPUTS: &str = "declare inputs: any\n";
-const ANY_OPTIONS: &str = "export type Options = any\n\nexport type Changed = any\n";
+const ANY_OPTIONS: &str = "export type Options = any\n\nexport type Changed = any\n\nexport type Current = any\n\nexport type CurrentChanged = any\n";
 
 /// Which API a package's `keyboard.luau` gets, with a canvas's or shader effect's inputs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,30 +49,29 @@ impl KeyboardApi {
     }
 }
 
-/// What each half's script hears from the other: `bridge.luau`'s messages, and on the keyboard the
-/// options, if they're forwarded. Also what's wrong with `bridge.luau`.
+/// What each half's script hears: `bridge.luau`'s messages, and on the keyboard `script.on_options` if
+/// there are options. Also what's wrong with `bridge.luau`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HalfTypes {
     keyboard_messages: String,
     host_messages: String,
-    forwarded_options: &'static str,
+    keyboard_options: &'static str,
     bridge_problems: Vec<Problem>,
 }
 
 impl HalfTypes {
-    /// There are no messages without a `bridge.luau`, or if it has problems. Every script is None if it's
-    /// missing or blank. The options are only forwarded without a `host.luau` to take them.
-    pub fn of(bridge: Option<&str>, options: Option<&str>, host: Option<&str>) -> Self {
+    /// There are no messages without a `bridge.luau`, or if it has problems. Each script is None if it's
+    /// missing or blank.
+    pub fn of(bridge: Option<&str>, options: Option<&str>) -> Self {
         let (messages, bridge_problems) = match bridge.map(glassdeck_messages::parse) {
             Some(Ok(messages)) => (messages, Vec::new()),
             Some(Err(problems)) => (Default::default(), problems),
             None => (Default::default(), Vec::new()),
         };
-        let forwarded = options.is_some() && host.is_none();
         Self {
             keyboard_messages: glassdeck_messages::definitions(&messages, Half::Keyboard),
             host_messages: glassdeck_messages::definitions(&messages, Half::Host),
-            forwarded_options: if forwarded { definitions::FORWARDED_OPTIONS } else { NO_FORWARDED_OPTIONS },
+            keyboard_options: if options.is_some() { definitions::KEYBOARD_OPTIONS } else { NO_KEYBOARD_OPTIONS },
             bridge_problems,
         }
     }
@@ -155,7 +154,7 @@ impl ScriptTypes {
     fn text(&self, source: TypeSource) -> &str {
         match source {
             TypeSource::Api(text) | TypeSource::Plain(text) => text,
-            TypeSource::ForwardedOptions => self.halves.forwarded_options,
+            TypeSource::KeyboardOptions => self.halves.keyboard_options,
             TypeSource::Made(Made::Standard) => &STANDARD,
             TypeSource::Made(Made::RepeatableStandard) => &REPEATABLE,
             TypeSource::Made(Made::Options) => &self.options,
@@ -244,9 +243,9 @@ mod tests {
 
     #[test]
     fn bridge_problems_come_with_the_types_they_leave_empty() {
-        assert!(!HalfTypes::of(Some("export type city = Nothing<string>"), None, None).bridge_problems().is_empty());
-        assert!(HalfTypes::of(Some("export type city = HostEvent<string>"), None, None).bridge_problems().is_empty());
-        assert!(HalfTypes::of(None, None, None).bridge_problems().is_empty());
+        assert!(!HalfTypes::of(Some("export type city = Nothing<string>"), None).bridge_problems().is_empty());
+        assert!(HalfTypes::of(Some("export type city = HostEvent<string>"), None).bridge_problems().is_empty());
+        assert!(HalfTypes::of(None, None).bridge_problems().is_empty());
     }
 
     #[test]
@@ -272,7 +271,7 @@ mod tests {
         const DRAWN: &[&str] = &["widget", "script effect"];
         const SHADED: &[&str] = &["shader effect", "canvas"];
         let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
-        let halves = HalfTypes::of(None, None, None);
+        let halves = HalfTypes::of(None, None);
         let folder = Path::new("no-such-folder");
         let kinds = [
             ("widget", ScriptTypes::widget(ANY_OPTIONS.into(), halves.clone(), folder)),
@@ -310,10 +309,11 @@ mod tests {
 
     #[test]
     #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
-    fn the_keyboard_half_only_has_on_options_if_theyre_forwarded() {
+    fn the_keyboard_half_has_on_options_if_there_are_options() {
         let luau = glassdeck_luau_check::LuauChecker::load(&crate::test_native()).unwrap();
-        let (options, host) = (Some("option('speed', field.range(1, 0, 2))"), Some("print('host')"));
-        let typed = "export type Options = { speed: number }\nexport type Changed = { speed: boolean }\n";
+        let options = Some("option('speed', field.range(1, 0, 2)) secret('token')");
+        let typed = "export type Options = { speed: number, token: string? }\nexport type Changed = { speed: boolean, token: boolean }\n\
+            export type Current = { speed: number }\nexport type CurrentChanged = { speed: boolean }\n";
         let folder = Path::new("no-such-folder");
         let problems = |halves: HalfTypes, line: &str| {
             let widget = ScriptTypes::widget(typed.into(), halves.clone(), folder);
@@ -321,17 +321,20 @@ mod tests {
             let text = format!("--!strict\n{line}\n");
             [widget, canvas].map(|types| luau.check(&types.definitions(ScriptFile::Keyboard), LuauFile { name: "keyboard.luau", text: &text }).unwrap().len())
         };
-        let right = "script.on_options(function(options) local speed: number = options.speed end)";
-        assert_eq!(problems(HalfTypes::of(None, options, None), right), [0, 0]);
-        for halves in [HalfTypes::of(None, None, None), HalfTypes::of(None, options, host), HalfTypes::of(None, None, host)] {
-            assert!(problems(halves, right).iter().all(|&count| count > 0));
+        let right = "script.on_options(function(options, changed) local speed: number = options.speed local moved: boolean = changed.speed end)";
+        assert_eq!(problems(HalfTypes::of(None, options), right), [0, 0]);
+        assert!(problems(HalfTypes::of(None, None), right).iter().all(|&count| count > 0));
+        for wrong in [
+            "script.on_options(function(options) print(options.sped) end)",
+            "script.on_options(function(options) print(options.token) end)",
+            "script.on_options(function(_, changed) print(changed.token) end)",
+            "script.on_option(function() end)",
+        ] {
+            assert!(problems(HalfTypes::of(None, options), wrong).iter().all(|&count| count > 0), "{wrong}");
         }
-        for wrong in ["script.on_options(function(options) print(options.sped) end)", "script.on_option(function() end)"] {
-            assert!(problems(HalfTypes::of(None, options, None), wrong).iter().all(|&count| count > 0), "{wrong}");
-        }
-        assert_eq!(problems(HalfTypes::of(None, options, None), "script.on_draw(function(ui) ui:text('hi') end)")[0], 0);
-        assert_eq!(problems(HalfTypes::of(None, None, host), "script.on_frame(function(frame) local t: number = frame.time end)")[1], 0);
-        assert!(problems(HalfTypes::of(None, options, None), "script.on_draw(function(ui) ui:nothing() end)")[0] > 0);
+        assert_eq!(problems(HalfTypes::of(None, options), "script.on_draw(function(ui) ui:text('hi') end)")[0], 0);
+        assert_eq!(problems(HalfTypes::of(None, None), "script.on_frame(function(frame) local t: number = frame.time end)")[1], 0);
+        assert!(problems(HalfTypes::of(None, options), "script.on_draw(function(ui) ui:nothing() end)")[0] > 0);
     }
 
     #[test]

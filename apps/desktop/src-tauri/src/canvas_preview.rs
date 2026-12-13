@@ -3,7 +3,7 @@
 //! run by glassdeck-host. One thread owns the context. Frames go out as JPEGs, the inputs the script
 //! wrote a few times a second, and prints and errors as log lines.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,7 +17,7 @@ use glassdeck_draw::{InputValue, render_size};
 use glassdeck_gpu::program::CanvasProgram;
 use glassdeck_gpu::script::CanvasScript;
 use glassdeck_gpu::state::ScriptCrashed;
-use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
+use glassdeck_host::{HostSide, Media, PackageOptions, Services, Sources, Stores, Wake};
 use glassdeck_luau::Print;
 use glassdeck_proto::compositor::MAX_SCRIPT_PAYLOAD_LEN;
 use glassdeck_luau::options::{Secrets, read_values};
@@ -34,7 +34,7 @@ use tauri_specta::Event as _;
 use crate::effect_preview::LAYOUT;
 use crate::library::SourceFile;
 use crate::secrets::ChosenSecrets;
-use crate::preview::{LogLevel, LogSource, PreviewRun};
+use crate::preview::{Heard, LogLevel, LogSource, PreviewRun, changed_since};
 use crate::trial::{self, Trial};
 
 /// The fastest the preview draws, whatever the canvas asks for.
@@ -244,9 +244,9 @@ struct Running {
     /// Send every input on the next frame, not only the ones just written: a held run's new viewer has none
     resend: bool,
     package: Option<String>,
-    /// The options last chosen, given again when a secret is
-    chosen: serde_json::Map<String, serde_json::Value>,
-    secrets: Secrets,
+    heard: Option<Heard>,
+    /// What `keyboard.luau` was last sent from the options, given again when it restarts
+    keyboard_options: Option<Vec<u8>>,
 }
 
 fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wake, secrets: Arc<ChosenSecrets>) {
@@ -295,9 +295,9 @@ fn run(app: AppHandle, native: Option<PathBuf>, rx: Receiver<Command>, wake: Wak
             Ok(Command::SecretChosen(package)) => {
                 if let Some(r) = &mut running
                     && r.package.as_deref() == Some(package.as_str())
+                    && let Some(values) = r.heard.as_ref().map(|heard| heard.values.clone())
                 {
-                    let chosen = r.chosen.clone();
-                    apply_options(&cx, r, &chosen);
+                    apply_options(&cx, r, &values);
                 }
             }
             Ok(Command::Play(play)) => {
@@ -411,6 +411,7 @@ fn step(cx: &Session, r: &mut Running, playing: bool) -> Result<()> {
             if let Some(script) = &r.script {
                 script.deliver_options(&payload)?;
             }
+            r.keyboard_options = Some(payload);
             r.next_frame = now;
         }
     }
@@ -471,18 +472,25 @@ fn readings(fields: &[InputField], written: &BTreeMap<String, InputValue>) -> Ve
 }
 
 fn apply_options(cx: &Session, r: &mut Running, values: &serde_json::Map<String, serde_json::Value>) {
-    r.chosen = values.clone();
     let Some(host) = &r.host else { return };
-    if let Some(package) = &r.package {
-        match cx.secrets.for_host(package, host.first()) {
-            Ok(secrets) => r.secrets = secrets,
-            Err(e) => cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}")),
+    let secrets = match r.package.as_deref().map(|package| cx.secrets.for_host(package, host.first())) {
+        Some(Ok(secrets)) => secrets,
+        Some(Err(e)) => {
+            cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}"));
+            r.heard.as_ref().map(|heard| heard.secrets.clone()).unwrap_or_default()
         }
+        None => Secrets::new(),
+    };
+    let now = Heard { values: values.clone(), secrets };
+    let changed = changed_since(r.heard.as_ref(), &now);
+    if changed.as_ref().is_some_and(BTreeSet::is_empty) {
+        return;
     }
-    let chosen = read_values("preview", host.first(), values.iter());
-    if let Err(e) = host.apply_options(&chosen, &r.secrets, None) {
+    let chosen = read_values("preview", host.first(), now.values.iter());
+    if let Err(e) = host.apply_options(&chosen, &now.secrets, changed.as_ref()) {
         cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}"));
     }
+    r.heard = Some(now);
 }
 
 /// The editor's text for one script, or `None` when it's missing or blank.
@@ -532,24 +540,12 @@ fn compiled<'a>(code: ArmCode, sources: &CanvasSources<'a>) -> Compiled<'a> {
 pub fn render_still(slang: &Slang, files: &[SourceFile], at: f32) -> Result<Vec<u8>> {
     let compiled = compile(slang, files)?;
     let offscreen = Offscreen::new(render_size(compiled.files.canvas.scale))?;
-    let messages = compiled.files.messages.clone();
     let mut program = CanvasProgram::new(&offscreen.gl, compiled.files, None, LAYOUT)?;
-    let sources = Sources {
-        label: "host.luau".into(),
-        options: compiled.options.map(str::to_owned),
-        host: None,
-        resources: None,
-        message_limit: Some(MAX_SCRIPT_PAYLOAD_LEN),
-        print: None,
-        messages,
-        wake: None,
-        package: None,
-    };
-    if compiled.host.is_none()
-        && let Some(host) = HostSide::start(sources, &Services::new(Media::nothing(), Stores::in_memory()))?
-    {
-        host.apply_options(&read_values("still", host.first(), serde_json::Map::new().iter()), &Secrets::new(), None)?;
-        if let Some(payload) = host.take_options() {
+    if let Some(source) = compiled.options {
+        let options = PackageOptions::new(source)?;
+        let defaults = options.first().resolve(&read_values("still", options.first(), serde_json::Map::new().iter())).values;
+        options.apply(&defaults, None)?;
+        if let Some(payload) = options.take_for_keyboard() {
             program.state.deliver_options(&payload)?;
         }
     }
@@ -681,8 +677,8 @@ fn show(cx: &mut Session, package: Option<String>, files: &[SourceFile], values:
         inputs_sent: None,
         resend: false,
         package,
-        chosen: serde_json::Map::new(),
-        secrets: Secrets::new(),
+        heard: None,
+        keyboard_options: None,
     };
     apply_options(cx, &mut running, values);
     Ok(running)
@@ -699,6 +695,9 @@ fn load_script(cx: &Session, files: &CanvasFiles) -> Result<Option<CanvasScript>
 /// Starts the canvas's script over from its first frame, at time 0.
 fn restart(cx: &Session, r: &mut Running, playing: bool) -> Result<()> {
     r.script = load_script(cx, &r.files)?;
+    if let (Some(script), Some(payload)) = (&r.script, &r.keyboard_options) {
+        script.deliver_options(payload)?;
+    }
     r.last = None;
     r.index = 0;
     r.started = false;

@@ -1,8 +1,7 @@
 //! The module host: runs the host side of the active theme's background and of each of its widgets,
-//! and hands what each sends to the Link. A host side is a package's options (from
-//! `options.luau`) and its `host.luau`, which turns them into data for the keyboard; a package with
-//! options but no `host.luau` gets an implicit one that forwards them as they are. Picks up new themes
-//! and package installs while running, and restarts only what changed, and what failed.
+//! and hands what each sends to the Link. A host side is a package's options (from `options.luau`)
+//! and its `host.luau`; the keyboard half gets the options too, without the secrets. Picks up new
+//! themes and package installs while running, and restarts only what changed, and what failed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -592,18 +591,32 @@ mod tests {
         let heard = |host: &Host| host.services.stores.open(Some(&package)).unwrap().borrow().get("heard").cloned();
         let now = Instant::now();
 
+        let vm = glassdeck_luau::Vm::new().unwrap();
+        let keyboard_heard = |host: &Host| {
+            host.flush();
+            host.uplink.take_unsent_widget_options(0).map(|payload| {
+                let mlua::Value::Table(sent) = glassdeck_luau::decode(vm.lua(), &payload).unwrap() else { panic!("a table") };
+                let options: mlua::Table = sent.get("options").unwrap();
+                assert!(options.get::<mlua::Value>("token").unwrap().is_nil(), "no secret goes to the keyboard");
+                options.get::<String>("city").unwrap()
+            })
+        };
+
         set("first");
         assert!(host.sync(now));
         assert_eq!(heard(&host), Some(serde_json::json!("first!")));
+        assert_eq!(keyboard_heard(&host).as_deref(), Some("London"), "keyboard.luau hears the options too");
         assert!(host.sync(now));
         assert_eq!(heard(&host), Some(serde_json::json!("first!")), "nothing changed");
         set("second");
         assert!(host.sync(now));
         assert_eq!(heard(&host), Some(serde_json::json!("first! second!")));
+        assert_eq!(keyboard_heard(&host), None, "a new secret alone sends the keyboard nothing");
         store.delete(&name).unwrap();
         host.theme.widgets[0].1.options = serde_json::json!({ "city": "Paris" }).as_object().cloned().unwrap();
         assert!(host.sync(now));
         assert_eq!(heard(&host), Some(serde_json::json!("first! second! nil!")), "one call for the option and the secret");
+        assert_eq!(keyboard_heard(&host).as_deref(), Some("Paris"));
         fs::remove_dir_all(folder).unwrap();
     }
 

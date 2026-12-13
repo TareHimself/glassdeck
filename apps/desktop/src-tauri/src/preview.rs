@@ -3,6 +3,7 @@
 //! straight to `keyboard.luau`, as the Link would carry it. Each new frame is sent as a PNG, and what
 //! the scripts print, and the errors that stop them, as log lines.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::cell::Cell;
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result};
 use base64::Engine;
 use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
-use glassdeck_luau::options::{Secrets, read_values};
+use glassdeck_luau::options::{Secrets, changed_secrets, read_values};
 use glassdeck_luau::placement::{PlacedWidget, Placement};
 use glassdeck_luau::{LiveName, PackageResources, Print};
 use glassdeck_package::{QualifiedId, pack_folder};
@@ -134,9 +135,22 @@ pub(crate) struct Running {
     pub(crate) last_frame: Option<Instant>,
     /// The package's qualified id, whose secrets host.luau gets
     package: String,
-    /// The options last chosen, given again when a secret is
-    values: serde_json::Map<String, serde_json::Value>,
-    secrets: Secrets,
+    heard: Option<Heard>,
+}
+
+/// The options and secrets a preview's scripts last heard.
+pub(crate) struct Heard {
+    pub(crate) values: serde_json::Map<String, serde_json::Value>,
+    pub(crate) secrets: Secrets,
+}
+
+/// Which options and secrets differ from what was `heard`, worked out as glassdeckd does. `None` the first
+/// time, when they all count as changed.
+pub(crate) fn changed_since(heard: Option<&Heard>, now: &Heard) -> Option<BTreeSet<String>> {
+    heard.map(|before| {
+        let options = before.values.keys().chain(now.values.keys()).filter(|path| before.values.get(*path) != now.values.get(*path));
+        options.cloned().chain(changed_secrets(&before.secrets, &now.secrets)).collect()
+    })
 }
 
 fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake, secrets: Arc<ChosenSecrets>) {
@@ -312,16 +326,24 @@ fn deliver(cx: &Session, r: &mut Running) {
 }
 
 pub(crate) fn apply_options(cx: &Session, r: &mut Running, values: &serde_json::Map<String, serde_json::Value>) {
-    r.values = values.clone();
     let Some(host) = &r.host else { return };
-    match cx.secrets.for_host(&r.package, host.first()) {
-        Ok(secrets) => r.secrets = secrets,
-        Err(e) => cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}")),
+    let secrets = match cx.secrets.for_host(&r.package, host.first()) {
+        Ok(secrets) => secrets,
+        Err(e) => {
+            cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}"));
+            r.heard.as_ref().map(|heard| heard.secrets.clone()).unwrap_or_default()
+        }
+    };
+    let now = Heard { values: values.clone(), secrets };
+    let changed = changed_since(r.heard.as_ref(), &now);
+    if changed.as_ref().is_some_and(BTreeSet::is_empty) {
+        return;
     }
-    let chosen = read_values("preview", host.first(), values.iter());
-    if let Err(e) = host.apply_options(&chosen, &r.secrets, None) {
+    let chosen = read_values("preview", host.first(), now.values.iter());
+    if let Err(e) = host.apply_options(&chosen, &now.secrets, changed.as_ref()) {
         cx.log(LogSource::Host, LogLevel::Error, format!("{e:#}"));
     }
+    r.heard = Some(now);
 }
 
 /// Secrets for a session that has none: stills, and tests.
@@ -331,8 +353,9 @@ pub(crate) fn no_secrets() -> Arc<ChosenSecrets> {
 
 /// Gives host.luau its options again, with the secret just typed in, if `package` is the one running.
 pub(crate) fn secret_chosen(cx: &Session, r: &mut Running, package: &str) {
-    if r.package == package {
-        let values = r.values.clone();
+    if r.package == package
+        && let Some(values) = r.heard.as_ref().map(|heard| heard.values.clone())
+    {
         apply_options(cx, r, &values);
     }
 }
@@ -392,8 +415,7 @@ pub(crate) fn show(
         reported: None,
         last_frame: None,
         package: qualified,
-        values: serde_json::Map::new(),
-        secrets: Secrets::new(),
+        heard: None,
     };
     apply_options(cx, &mut running, values);
     Ok(running)
@@ -438,6 +460,7 @@ mod tests {
 
     use super::*;
     use crate::library::{NewWidget, Sizing, create_widget};
+    use glassdeck_platform::secrets::{Secret, SecretName};
 
     fn session() -> (Session, Rc<RefCell<Vec<PreviewChange>>>) {
         let seen = Rc::new(RefCell::new(Vec::new()));
@@ -511,26 +534,79 @@ script.on_draw(function(ui) ui:text(text) host.bridge.drawn({ width = ui.size.x 
     }
 
     #[test]
-    fn with_a_blank_host_luau_the_options_arrive_in_script_on_options() {
+    fn both_halves_hear_the_options_in_their_own_script_on_options() {
         let root = std::env::temp_dir().join(format!("glassdeck-preview-options-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let folder = new_widget(&root);
         let keyboard = SourceFile {
             name: "keyboard.luau".into(),
             text: "local text = ''
-script.on_options(function(o) text = o.label print('label', text) end)
+script.on_options(function(o, changed) text = o.label print('keyboard', text, changed.label) end)
 script.on_draw(function(ui) ui:text(text) end)
 ".into(),
         };
+        let host = SourceFile { name: "host.luau".into(), text: "script.on_options(function(o) print('host', o.label) end)\n".into() };
         let options = SourceFile { name: "options.luau".into(), text: "option(\"label\", \"Label\", field.text(\"Sky\"))
+secret(\"token\", \"Token\")
 ".into() };
         let (cx, seen) = session();
         let values = serde_json::json!({ "label": "Hi" });
-        let mut running = show(&cx, "test", &folder, &[keyboard, options], Dims { w: 320, h: 160 }, values.as_object().unwrap()).unwrap();
+        let mut running = show(&cx, "test", &folder, &[keyboard, host, options], Dims { w: 320, h: 160 }, values.as_object().unwrap()).unwrap();
         assert!(matches!(step(&cx, &mut running), Drawn::Frame { .. }));
         let seen = seen.borrow();
         let prints: Vec<&str> = seen.iter().filter_map(|u| match u { PreviewChange::Log { level: LogLevel::Print, text, .. } => Some(text.as_str()), _ => None }).collect();
-        assert_eq!(prints, ["label	Hi"], "{seen:#?}");
+        assert_eq!(prints, ["host	Hi", "keyboard	Hi	true"], "{seen:#?}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn later_options_say_only_what_changed_as_glassdeckd_does() {
+        let root = std::env::temp_dir().join(format!("glassdeck-preview-changed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let folder = new_widget(&root);
+        let keyboard = SourceFile {
+            name: "keyboard.luau".into(),
+            text: "script.on_options(function(o, changed) print('keyboard', changed.label, changed.seconds) end)
+script.on_draw(function(ui) end)
+".into(),
+        };
+        let host = SourceFile {
+            name: "host.luau".into(),
+            text: "script.on_options(function(o, changed) print('host', changed.label, changed.seconds, changed.token) end)\n".into(),
+        };
+        let options = SourceFile {
+            name: "options.luau".into(),
+            text: "option(\"label\", \"Label\", field.text(\"Sky\"))
+option(\"seconds\", \"Show seconds\", field.toggle(false))
+secret(\"token\", \"Token\")
+"
+            .into(),
+        };
+        let (cx, seen) = session();
+        let prints = |from: usize| -> Vec<String> {
+            seen.borrow()[from..].iter().filter_map(|u| match u { PreviewChange::Log { level: LogLevel::Print, text, .. } => Some(text.clone()), _ => None }).collect()
+        };
+        let first = serde_json::json!({ "label": "Hi" });
+        let mut running = show(&cx, "test", &folder, &[keyboard, host, options], Dims { w: 320, h: 160 }, first.as_object().unwrap()).unwrap();
+        step(&cx, &mut running);
+        assert_eq!(prints(0), ["host	true	true	true", "keyboard	true	true"]);
+
+        let toggled = serde_json::json!({ "label": "Hi", "seconds": true });
+        let from = seen.borrow().len();
+        apply_options(&cx, &mut running, toggled.as_object().unwrap());
+        step(&cx, &mut running);
+        assert_eq!(prints(from), ["host	false	true	false", "keyboard	false	true"]);
+
+        let from = seen.borrow().len();
+        apply_options(&cx, &mut running, toggled.as_object().unwrap());
+        step(&cx, &mut running);
+        assert_eq!(prints(from), Vec::<String>::new(), "nothing changed, so nothing is heard");
+
+        let from = seen.borrow().len();
+        cx.secrets.choose(SecretName::new("widget.local.user.sky", "token").unwrap(), Secret::new("abc".into()).unwrap());
+        secret_chosen(&cx, &mut running, "widget.local.user.sky");
+        step(&cx, &mut running);
+        assert_eq!(prints(from), ["host	false	false	true"], "a secret reaches host.luau only");
         fs::remove_dir_all(&root).unwrap();
     }
 

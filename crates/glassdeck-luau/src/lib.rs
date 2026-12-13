@@ -1,5 +1,5 @@
 //! The Luau core both module hosts share: VM setup, the hang guard, timers, the `bridge` between a
-//! package's halves, and the plain-data encoding the implicit host forwards options in.
+//! package's halves, and the plain-data encoding the keyboard half's options go in.
 
 pub mod color;
 pub mod events;

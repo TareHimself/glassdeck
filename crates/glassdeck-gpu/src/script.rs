@@ -55,7 +55,7 @@ impl CanvasScript {
         Ok(Self { messages, frame, on_frame, on_options, keys, vm, inputs: state })
     }
 
-    /// The options from the implicit host (a blank `host.luau`), to `script.on_options` if it registered one.
+    /// The options from the host side, `{ options, changed }`, to `script.on_options` if it registered one.
     pub fn deliver_options(&self, payload: &[u8]) -> Result<()> {
         deliver_options(&self.vm, &self.on_options, payload).map(drop)
     }
@@ -209,7 +209,7 @@ mod tests {
 
         script.frame(0.0, 0.0, 0, Instant::now()).unwrap();
         assert_eq!(script.take_changes()["roseAt"], InputValue::Float(vec![0.5, 0.4]));
-        script.deliver_options(&payload("return { speed = 2 }")).unwrap();
+        script.deliver_options(&payload("return { options = { speed = 2 }, changed = { speed = true } }")).unwrap();
         script.frame(std::f32::consts::FRAC_PI_4, 0.0, 1, Instant::now()).unwrap();
         let InputValue::Float(at) = &script.take_changes()["roseAt"] else { panic!() };
         assert!((at[0] - 0.6).abs() < 1e-5, "speed 2 moved it a quarter turn: {at:?}");
@@ -239,7 +239,7 @@ mod tests {
         let script = CanvasScript::load("inputs.night = color.hex('#000')", None, &fields(), None, Variant::Ansi).unwrap();
         script.take_changes();
         script.frame(1.0, 0.1, 1, Instant::now()).unwrap();
-        script.deliver_options(&payload("return { a = 1 }")).unwrap();
+        script.deliver_options(&payload("return { options = { a = 1 }, changed = { a = true } }")).unwrap();
         assert!(script.take_changes().is_empty());
     }
 

@@ -4,7 +4,7 @@ script.every(1, function()
     script.redraw()
 end)
 
--- options.luau's options, forwarded as they are (no host.luau)
+-- options.luau's options
 script.on_options(function(options)
     seconds = options.seconds
     script.redraw()

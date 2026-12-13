@@ -125,7 +125,7 @@ pub enum FromCompositor {
     },
     /// The renderer may draw into this buffer again.
     Released(BufferId),
-    /// What the canvas's host half sent, for its script: MessagePack, at most `MAX_DATA_LEN` bytes.
+    /// The canvas's options for its script, `{ options, changed }` in MessagePack, at most `MAX_DATA_LEN` bytes.
     Data(Vec<u8>),
     /// A message from the canvas's host half, for its script's `bridge.on_<message>`.
     ScriptMessage { message: u16, payload: Vec<u8> },

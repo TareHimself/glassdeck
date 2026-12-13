@@ -215,6 +215,8 @@ struct Host {
     draw_due: bool,
     /// Each instance's live resources, by its number in the layout.
     live: HashMap<u16, LiveCache>,
+    /// Each instance's latest options, by its number in the layout, given again when it restarts
+    options: HashMap<u16, Vec<u8>>,
 }
 
 impl Host {
@@ -234,6 +236,7 @@ impl Host {
             last_publish: None,
             draw_due: true,
             live: HashMap::new(),
+            options: HashMap::new(),
         }
     }
 
@@ -318,8 +321,11 @@ impl Host {
     fn handle(&mut self, input: Input) {
         match input {
             Input::Data { instance, payload } => match self.instances.get_mut(usize::from(instance)) {
-                Some(target) => target.deliver_options(&payload),
-                None => eprintln!("error: data for widget {instance}, but the profile has {}", self.instances.len()),
+                Some(target) => {
+                    target.deliver_options(&payload);
+                    self.options.insert(instance, payload);
+                }
+                None => eprintln!("error: options for widget {instance}, but the profile has {}", self.instances.len()),
             },
             Input::Message { instance, message, payload } => match self.instances.get_mut(usize::from(instance)) {
                 Some(target) => target.deliver_message(message, &payload),
@@ -458,8 +464,8 @@ impl Host {
         Ok(packages)
     }
 
-    /// Keeps instances whose module didn't change, telling them about moves and resizes; their options
-    /// reach them from the host half as data. Others restart, carrying over what `unload` saved when it is the same module.
+    /// Keeps instances whose module didn't change, telling them about moves and resizes. Others restart,
+    /// carrying over what `unload` saved and the latest options when it is the same module.
     fn apply(&mut self, layout: Vec<PlacedWidget>, packages: HashMap<QualifiedId, Installed>) {
         let mut old: Vec<Option<Instance>> = std::mem::take(&mut self.instances).into_iter().map(Some).collect();
         for (instance, widget) in layout.iter().enumerate() {
@@ -480,7 +486,14 @@ impl Host {
                     self.take_down(instance);
                     let same_module = replaced.package == widget.package.as_str();
                     let saved = replaced.unload();
-                    self.start_instance(instance, widget, installed, if same_module { saved } else { None })
+                    let mut started = self.start_instance(instance, widget, installed, if same_module { saved } else { None });
+                    let number = u16::try_from(instance).expect("layouts hold at most u16::MAX widgets");
+                    if !same_module {
+                        self.options.remove(&number);
+                    } else if let Some(options) = self.options.get(&number) {
+                        started.deliver_options(options);
+                    }
+                    started
                 }
                 None => self.start_instance(instance, widget, installed, None),
             };
@@ -493,6 +506,7 @@ impl Host {
         }
         let count = self.instances.len();
         self.live.retain(|instance, _| usize::from(*instance) < count);
+        self.options.retain(|instance, _| usize::from(*instance) < count);
     }
 }
 
@@ -625,6 +639,25 @@ mod tests {
             assert_eq!(errors(&keyboard.host), [true, false]);
             assert_eq!(keyboard.blocked.message(), glassdeck_proto::Message::Blocked { packages: vec![] });
         }
+    }
+
+    #[test]
+    fn a_restarted_widget_hears_its_latest_options_again_as_all_changed() {
+        const HEARS: &str = "script.on_draw(function(ui) end) script.on_options(function(o, changed) if o.n == 5 and changed.n then error('heard 5') end end)";
+        let Keyboard { folder, host, .. } = &mut keyboard("options", "0.3.0", WORKS);
+        let mut sent = vec![0x82, 0xa7];
+        sent.extend(b"options");
+        sent.extend([0x81, 0xa1, b'n', 5, 0xa7]);
+        sent.extend(b"changed");
+        sent.extend([0x81, 0xa1, b'n', 0xc2]);
+        host.handle(Input::Data { instance: 0, payload: sent });
+        assert_eq!(errors(host), [false, false]);
+
+        install(folder, "0.3.0", HEARS);
+        host.seen = None;
+        host.rescan();
+        assert_eq!(errors(host), [true, false], "only the first one had options");
+        assert!(host.instances[0].error().is_some_and(|error| error.contains("heard 5")), "{:?}", host.instances[0].error());
     }
 
     #[test]
