@@ -231,11 +231,20 @@ async fn in_keyboard<T: Send + 'static>(doing: &str, call: impl FnOnce() -> Resu
 #[tauri::command]
 #[specta::specta]
 fn reveal_backup(file: String) -> Result<(), keyboard::KeyboardError> {
-    std::process::Command::new("explorer")
-        .arg(format!("/select,{file}"))
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("opening Explorer: {e}") })
+    reveal_in_explorer(Path::new(&file)).map_err(|e| keyboard::KeyboardError::Failed { reason: format!("opening Explorer: {e}") })
+}
+
+/// Opens Explorer with `path` selected. Explorer only reads `/select,"path"`, which `Command::arg` can't write: it
+/// quotes the whole argument once the path has a space.
+#[cfg(windows)]
+fn reveal_in_explorer(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn().map(|_| ())
+}
+
+#[cfg(not(windows))]
+fn reveal_in_explorer(_path: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Explorer is only on Windows"))
 }
 
 #[tauri::command]
@@ -772,11 +781,7 @@ async fn reveal_package(id: String) -> Result<(), LibraryError> {
     let id = library::parse_id(&id)?;
     in_library(move |root| {
         let folder = library::package_folder(root, &id)?.path;
-        std::process::Command::new("explorer")
-            .arg(format!("/select,{}", folder.display()))
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| LibraryError::Io { reason: format!("opening Explorer: {e}") })
+        reveal_in_explorer(&folder).map_err(|e| LibraryError::Io { reason: format!("opening Explorer: {e}") })
     })
     .await
 }
