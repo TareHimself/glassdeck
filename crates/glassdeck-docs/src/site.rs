@@ -137,6 +137,7 @@ pub const PAGES: &[Spec] = &[
         shows: &[
             (OA, "option"),
             (OA, "field"),
+            (OA, "secret"),
             (OA, "section"),
             (OA, "heading"),
             (OA, "OptionHandle"),

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result, anyhow};
 use glassdeck_api::BlockedPackage;
 use glassdeck_host::{HostSide, Services, Sources};
-use glassdeck_luau::options::read_values;
+use glassdeck_luau::options::{Secrets, read_values};
 use glassdeck_luau::placement::{PlacedWidget, Placement};
 use glassdeck_luau::{LiveName, PackageResources, Print, is_crash};
 use glassdeck_package::{API, BlockList, Blocked, Deck, DeckManifest, PackageType, QualifiedId, Unpromised, pack_folder, unpromised};
@@ -236,7 +236,7 @@ pub fn start_host(deck: &Rc<Deck>, message_limit: Option<usize>) -> Result<Optio
     };
     let host = HostSide::start(sources, &Services::new(glassdeck_host::Media::nothing(), glassdeck_host::Stores::in_memory()))?;
     if let Some(host) = &host {
-        host.apply_options(&read_values("trial", host.first(), serde_json::Map::new().iter()), None)?;
+        host.apply_options(&read_values("trial", host.first(), serde_json::Map::new().iter()), &Secrets::new(), None)?;
     }
     Ok(host)
 }

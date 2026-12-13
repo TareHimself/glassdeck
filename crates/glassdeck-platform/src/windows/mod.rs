@@ -23,6 +23,7 @@ use crate::{Battery, Gpu, Sensor, parse};
 pub mod audio;
 pub mod media;
 pub mod preferences;
+pub mod secrets;
 
 pub struct GpuReader(Option<Counters>);
 

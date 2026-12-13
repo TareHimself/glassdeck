@@ -4,6 +4,7 @@ import { checkLibrary } from "./applying";
 import { useSaveShortcut } from "./components/SourcePanel";
 import { formatScripts } from "./formatting";
 import { describeLibraryError, type Answer } from "./library";
+import { useSecrets } from "./secrets";
 import type { Chosen } from "./screens/OptionControls";
 
 /** How long an edit has to stay before the preview or options run it. */
@@ -115,17 +116,18 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
   return { loaded, files, setFiles, title, setTitle, version, setVersion, check, runCheck, problem, setProblem, filesSaved, dirty, save, pack };
 }
 
-/** The panel `options.luau` makes with `chosen`, made again a moment after the script is edited. */
-export function useOptionsPanel(source: string | undefined, chosen: Chosen): OptionsPanel | null {
+/** The panel package `id`'s `options.luau` makes with `chosen`, made again a moment after the script is edited. */
+export function useOptionsPanel(id: string, source: string | undefined, chosen: Chosen): OptionsPanel | null {
   const [panel, setPanel] = useState<OptionsPanel | null>(null);
   const chosenKey = JSON.stringify(chosen);
+  const secretsChosen = useSecrets((s) => s.chosen);
   const lastSource = useRef(source);
   useEffect(() => {
     const edited = lastSource.current !== source;
     lastSource.current = source;
-    const timer = setTimeout(() => void commands.widgetOptions(source ?? "", chosen).then(setPanel), edited ? EDIT_SETTLE_MS : 0);
+    const timer = setTimeout(() => void commands.widgetOptions(id, source ?? "", chosen).then(setPanel), edited ? EDIT_SETTLE_MS : 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, chosenKey]);
+  }, [id, source, chosenKey, secretsChosen]);
   return panel;
 }

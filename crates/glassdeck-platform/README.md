@@ -6,10 +6,12 @@ Media controls, volume and the regional format only work on Windows. The keyboar
 
 Windows only lets programs running as administrator read temperatures, so scripts get no temperatures on Windows.
 
+Secret options, like API tokens, are kept in the OS's own store. On Windows that's Credential Manager, for you on this PC. Other OSes have no store yet, so saving a secret there fails.
+
 ## Testing
 
 ```sh
 cargo test -p glassdeck-platform
 ```
 
-Every OS's parsers build on every OS, so their tests run on any machine.
+Every OS's parsers build on every OS, so their tests run on any machine. On Windows, the Credential Manager test writes a few credentials under `Glassdeck/widget.test.glassdeck.*` and deletes them again.

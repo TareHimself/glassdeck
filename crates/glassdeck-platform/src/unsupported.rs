@@ -1,6 +1,6 @@
-//! Media controls, speakers and regional settings where this crate can't read them yet: Linux (the
-//! keyboard has none of them; it hears the PC's locale over the Link) and any other OS. Each says so
-//! instead of pretending.
+//! Media controls, speakers, regional settings and secrets where this crate can't reach them yet:
+//! Linux (the keyboard has none of them; it hears the PC's locale over the Link) and any other OS.
+//! Each says so instead of pretending.
 
 pub mod media {
     use std::sync::mpsc::Receiver;
@@ -21,6 +21,53 @@ pub mod preferences {
 
     pub fn locale() -> Result<Locale> {
         bail!("the regional settings aren't available on this machine")
+    }
+}
+
+pub mod secrets {
+    use anyhow::{Result, bail};
+
+    use crate::secrets::{Secret, SecretName, SecretStore};
+
+    pub struct Store;
+
+    fn unsupported<T>() -> Result<T> {
+        bail!("secrets aren't supported on {} yet", std::env::consts::OS)
+    }
+
+    impl SecretStore for Store {
+        fn read(&self, _name: &SecretName) -> Result<Option<Secret>> {
+            unsupported()
+        }
+
+        fn write(&self, _name: &SecretName, _secret: &Secret) -> Result<()> {
+            unsupported()
+        }
+
+        fn delete(&self, _name: &SecretName) -> Result<()> {
+            unsupported()
+        }
+
+        fn delete_package(&self, _package: &str) -> Result<()> {
+            unsupported()
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn every_call_says_secrets_arent_supported() {
+            let name = SecretName::new("widget.local.user.weather", "token").unwrap();
+            let errors = [
+                Store.read(&name).unwrap_err(),
+                Store.write(&name, &Secret::new("x".into()).unwrap()).unwrap_err(),
+                Store.delete(&name).unwrap_err(),
+                Store.delete_package("widget.local.user.weather").unwrap_err(),
+            ];
+            assert!(errors.iter().all(|e| e.to_string().starts_with("secrets aren't supported on")), "{errors:?}");
+        }
     }
 }
 

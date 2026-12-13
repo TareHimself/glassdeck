@@ -17,6 +17,7 @@ use tauri::AppHandle;
 use tauri_specta::Event as _;
 
 use crate::library::Dims;
+use crate::secrets::ChosenSecrets;
 use crate::preview::{self, Drawn, PreviewChange, PreviewRun, Running, Session};
 
 const IDLE: Duration = Duration::from_secs(1);
@@ -48,6 +49,8 @@ pub enum WidgetLayerChange {
 pub enum Command {
     /// The theme's widgets, each with its library folder when it has one
     Show(PreviewRun, Vec<(Option<PathBuf>, PlacedSource)>),
+    /// A secret of this package was typed in: its host halves get it
+    SecretChosen(String),
     Stop,
     /// A `net` answer arrived for one of the widgets' host halves
     Answered,
@@ -58,13 +61,13 @@ pub enum Command {
 pub struct WidgetLayer(Mutex<Sender<Command>>);
 
 impl WidgetLayer {
-    pub fn start(app: AppHandle) -> Self {
+    pub fn start(app: AppHandle, secrets: Arc<ChosenSecrets>) -> Self {
         let (tx, rx) = mpsc::channel();
         let answered = tx.clone();
         let wake: Wake = Arc::new(move || drop(answered.send(Command::Answered)));
         std::thread::Builder::new()
             .name("widget layer".into())
-            .spawn(move || run(app, rx, wake))
+            .spawn(move || run(app, rx, wake, secrets))
             .expect("starting the widget layer thread");
         Self(Mutex::new(tx))
     }
@@ -84,7 +87,7 @@ struct Slot {
     running: Option<Running>,
 }
 
-fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake) {
+fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake, secrets: Arc<ChosenSecrets>) {
     let current = Cell::new(PreviewRun(0));
     let emit = |change: WidgetLayerChange| {
         if let Err(e) = (WidgetLayerUpdate { run: current.get(), change }).emit(&app) {
@@ -95,7 +98,7 @@ fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake) {
         if let PreviewChange::Log { source, text, .. } = update {
             eprintln!("overview widget, {source:?}: {text}");
         }
-    }), wake) {
+    }), wake, secrets) {
         Ok(cx) => cx,
         Err(e) => return eprintln!("widget layer: {e:#}"),
     };
@@ -109,6 +112,11 @@ fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake) {
             Ok(Command::Show(run, widgets)) => {
                 current.set(run);
                 slots = arrange(&cx, &emit, slots, widgets);
+            }
+            Ok(Command::SecretChosen(package)) => {
+                for running in slots.iter_mut().filter_map(|slot| slot.running.as_mut()) {
+                    preview::secret_chosen(&cx, running, &package);
+                }
             }
             Ok(Command::Stop) => slots.clear(),
             Ok(Command::Visible(visible)) => hidden = !visible,
@@ -200,7 +208,7 @@ mod tests {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&seen);
         let emit = move |update: WidgetLayerChange| sink.borrow_mut().push(update);
-        let cx = Session::new(Rc::new(|_| {}), Arc::new(|| {})).unwrap();
+        let cx = Session::new(Rc::new(|_| {}), Arc::new(|| {}), crate::preview::no_secrets()).unwrap();
         let folder = |id: &str| Some(root.join(id));
         let widgets = vec![
             (folder("widget.local.user.sky"), placed("widget.local.user.sky", 320)),

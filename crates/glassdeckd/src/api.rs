@@ -225,7 +225,9 @@ impl Api {
             let id = QualifiedId::parse(id).map_err(|e| crate::error::bad_request(format!("{e:#}")))?;
             held.take_in(&id, pushed)?;
         }
-        let active = ActiveTheme::check(&theme, &theme::installed(held.folder())?)?;
+        let installed = theme::installed(held.folder())?;
+        let active = ActiveTheme::check(&theme, &installed)?;
+        theme::refuse_secret_values(&active, &installed)?;
         let stream_before = guard.active().and_then(|before| before.stream.clone());
         self.sync_keyboard(&active, &held)?;
         let found = match &active.stream {

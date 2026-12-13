@@ -19,6 +19,7 @@ mod preview;
 mod quit;
 mod resources;
 mod script_errors;
+mod secrets;
 mod settings;
 mod sprites;
 mod stills;
@@ -33,6 +34,7 @@ use widget_layer::{PlacedSource, WidgetLayer, WidgetLayerUpdate};
 use videos::{ConversionState, Conversions, VideoBackground, VideoCut, VideoFacts, VideoUpdate};
 use glassdeck_api::{PushedPackage, Status, Streams, Theme, ThemeApplied, ThemePush};
 use glassdeck_paths::DataFolder;
+use glassdeck_platform::secrets::{Secret, SecretName};
 use glassdeck_slang::compile::{AstcPictures, Compilers, build_board};
 use glassdeck_slang::types::HalfTypes;
 use glassdeck_package::{Board, Deck, PackageType};
@@ -43,12 +45,14 @@ use outbox::{Inputs, Outbox};
 use effect_preview::{EffectPicture, EffectPreview, EffectPreviewUpdate, EffectSource, PreviewedEffect, StillError};
 use preview::{Preview, PreviewUpdate};
 use quit::{Busy, Quit, QuitState, Task};
+use secrets::ChosenSecrets;
 use serde::Serialize;
 use settings::{AppSettings, OnClose, Settings, SettingsError};
 use specta::Type;
 #[cfg(any(debug_assertions, test))]
 use specta_typescript::Typescript;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
@@ -273,6 +277,8 @@ async fn stream_snapshot(glassdeckd: State<'_, Glassdeckd>, name: String) -> Res
 enum ApplyError {
     /// A package couldn't be packed from the library
     Library { error: LibraryError },
+    /// A secret typed into the app couldn't be stored
+    Secrets { reason: String },
     Glassdeckd { error: GlassdeckdError },
 }
 
@@ -298,6 +304,7 @@ async fn apply_theme(
     glassdeckd: State<'_, Glassdeckd>,
     conversions: State<'_, Conversions>,
     copies: State<'_, LibraryCopies>,
+    secrets: State<'_, Arc<ChosenSecrets>>,
     theme: Theme,
 ) -> Result<Applied, ApplyError> {
     let busy = Busy::start(&app, Task::Apply);
@@ -340,6 +347,7 @@ async fn apply_theme(
     })
     .await
     .map_err(|error| ApplyError::Library { error })?;
+    secrets.store_chosen().map_err(|e| ApplyError::Secrets { reason: format!("{e:#}") })?;
     let theme = glassdeckd.put_theme(&ThemePush { theme, packages }).await.map_err(|error| ApplyError::Glassdeckd { error })?;
     busy.completed();
     Ok(Applied { theme })
@@ -620,11 +628,12 @@ async fn check_canvas(known: State<'_, lsp::PackageTypes>, id: String) -> Result
 #[specta::specta]
 fn preview_canvas(
     preview: State<'_, CanvasPreview>,
+    id: Option<String>,
     files: Vec<SourceFile>,
     values: serde_json::Map<String, serde_json::Value>,
     run: preview::PreviewRun,
 ) {
-    preview.send(canvas_preview::Command::Show { run, files, values });
+    preview.send(canvas_preview::Command::Show { run, package: id, files, values });
 }
 
 #[tauri::command]
@@ -741,9 +750,11 @@ async fn rename_package(id: String, title: String) -> Result<(), LibraryError> {
 
 #[tauri::command]
 #[specta::specta]
-async fn delete_package(id: String) -> Result<(), LibraryError> {
+async fn delete_package(secrets: State<'_, Arc<ChosenSecrets>>, id: String) -> Result<(), LibraryError> {
     let id = library::parse_id(&id)?;
-    in_library(move |root| library::delete_package(root, &id)).await
+    let deleted = id.clone();
+    in_library(move |root| library::delete_package(root, &deleted)).await?;
+    secrets.forget(id.as_str()).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
 }
 
 #[tauri::command]
@@ -1005,11 +1016,40 @@ async fn check_widget(known: State<'_, lsp::PackageTypes>, id: String) -> Result
 
 #[tauri::command]
 #[specta::specta]
-async fn widget_options(source: String, values: serde_json::Map<String, serde_json::Value>) -> OptionsPanel {
+async fn widget_options(app: AppHandle, id: String, source: String, values: serde_json::Map<String, serde_json::Value>) -> OptionsPanel {
+    let secrets = Arc::clone(&app.state::<Arc<ChosenSecrets>>());
+    let is_set = move |path: &str| secrets.is_set(&SecretName::new(&id, path)?);
     // It runs the package's script, which mustn't be able to hold up the window
-    tauri::async_runtime::spawn_blocking(move || options::options_panel(&source, &values))
+    tauri::async_runtime::spawn_blocking(move || options::options_panel(&source, &values, &is_set))
         .await
         .unwrap_or_else(|e| OptionsPanel::Failed { reason: e.to_string() })
+}
+
+/// Holds a secret typed into the app until Apply stores it. Previews of its package use it from now on.
+#[tauri::command]
+#[specta::specta]
+fn choose_secret(
+    secrets: State<'_, Arc<ChosenSecrets>>,
+    widget: State<'_, Preview>,
+    layer: State<'_, WidgetLayer>,
+    canvas: State<'_, CanvasPreview>,
+    id: String,
+    path: String,
+    value: String,
+) -> Result<(), LibraryError> {
+    let refused = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
+    secrets.choose(SecretName::new(&id, &path).map_err(refused)?, Secret::new(value).map_err(refused)?);
+    widget.send(preview::Command::SecretChosen(id.clone()));
+    layer.send(widget_layer::Command::SecretChosen(id.clone()));
+    canvas.send(canvas_preview::Command::SecretChosen(id));
+    Ok(())
+}
+
+/// The packages with a secret that Apply hasn't stored yet.
+#[tauri::command]
+#[specta::specta]
+fn waiting_secrets(secrets: State<'_, Arc<ChosenSecrets>>) -> Vec<String> {
+    secrets.waiting_packages().into_iter().collect()
 }
 
 /// Starts the preview of a widget with the editor's unsaved scripts; frames arrive as `PreviewUpdate`s.
@@ -1259,6 +1299,8 @@ fn bindings() -> Builder<tauri::Wry> {
             format_luau,
             refresh_half_types,
             widget_options,
+            choose_secret,
+            waiting_secrets,
             preview_widget,
             preview_resize,
             preview_options,
@@ -1309,6 +1351,7 @@ fn show_cant_start(why: &str) {
 
 fn main() {
     let bindings = bindings();
+    let secrets = Arc::new(ChosenSecrets::new(glassdeck_platform::secrets::system()));
     #[cfg(debug_assertions)]
     bindings.export(Typescript::default(), BINDINGS).expect("exporting TypeScript bindings");
 
@@ -1354,15 +1397,16 @@ fn main() {
         .manage(Glassdeckd::new(data.glassdeckd_log()))
         .manage(keyboard::Running::default())
         .manage(LibraryCopies::default())
+        .manage(Arc::clone(&secrets))
         .invoke_handler(bindings.invoke_handler())
         .setup(move |app| {
             bindings.mount_events(app);
             tray::install(app.handle())?;
-            app.manage(Preview::start(app.handle().clone()));
+            app.manage(Preview::start(app.handle().clone(), Arc::clone(&secrets)));
             app.manage(EffectPreview::start(app.handle().clone(), native_libraries().ok()));
             app.manage(Conversions::default());
-            app.manage(WidgetLayer::start(app.handle().clone()));
-            app.manage(CanvasPreview::start(app.handle().clone(), native_libraries().ok()));
+            app.manage(WidgetLayer::start(app.handle().clone(), Arc::clone(&secrets)));
+            app.manage(CanvasPreview::start(app.handle().clone(), native_libraries().ok(), Arc::clone(&secrets)));
             app.manage(stills::Stills::start(app.handle().clone(), native_libraries().ok()));
             if let Ok(root) = library::root() {
                 let scope = app.asset_protocol_scope();

@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { BACK_TO_OVERVIEW } from "../components/PageHeader";
 import { commands, type OptionsPanel, type ThemeWidget, type Value, type WidgetSummary } from "../bindings";
 import { describeLibraryError } from "../library";
+import { chooseSecret, useSecrets } from "../secrets";
 import { OptionControls } from "./OptionControls";
 import styles from "./SelectedWidget.module.css";
 
@@ -30,21 +31,29 @@ function Options({ id, chosen, onChange }: { id: string; chosen: Record<string, 
   const source = useOptionsSource(id);
   const [panel, setPanel] = useState<OptionsPanel | null>(null);
   const chosenKey = JSON.stringify(chosen);
+  const secretsChosen = useSecrets((s) => s.chosen);
   useEffect(() => {
     if (source.state !== "ready") return;
     let current = true;
-    void commands.widgetOptions(source.source, chosen).then((p) => current && setPanel(p));
+    void commands.widgetOptions(id, source.source, chosen).then((p) => current && setPanel(p));
     return () => {
       current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, chosenKey]);
+  }, [source, chosenKey, secretsChosen]);
 
   if (source.state === "failed") return <div className={styles.failed}>{source.reason}</div>;
   if (!panel) return null;
   if (panel.state === "failed") return <div className={styles.failed}>{panel.reason}</div>;
   if (panel.items.length === 0) return <div className={styles.none}>This widget has no options.</div>;
-  return <OptionControls items={panel.items} chosen={chosen} onChange={(path, value) => onChange({ ...chosen, [path]: value })} />;
+  return (
+    <OptionControls
+      items={panel.items}
+      chosen={chosen}
+      onChange={(path, value) => onChange({ ...chosen, [path]: value })}
+      onSecret={(path, value) => void chooseSecret(id, path, value)}
+    />
+  );
 }
 
 export function SelectedWidget({

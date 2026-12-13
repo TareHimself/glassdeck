@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use glassdeck_api::{NO_STREAM, PushedPackage, ShowState, Theme, ThemeApplied, ThemePush};
 use glassdeck_luau::options::{Item, Kind, OptionValue, OptionsScript, Panel, Values, read_values};
 use glassdeck_package::{Board, Deck, QualifiedId};
+use glassdeck_platform::secrets::{self, SecretName};
 use serde_json::{Map, Value, json};
 
 use crate::{board, client};
@@ -144,6 +145,7 @@ impl Drop for Boards {
 /// One theme entry's options: whose they are, the package's script, its first pass, and the stored values.
 struct Owner {
     label: String,
+    package: QualifiedId,
     script: OptionsScript,
     first: Panel,
     stored: Map<String, Value>,
@@ -166,7 +168,25 @@ fn owner(theme: &Theme, widget: Option<usize>) -> Result<Owner> {
     let source = package.options_script()?.with_context(|| format!("{label} has no options"))?;
     let script = OptionsScript::new(&source);
     let first = script.first_pass()?;
-    Ok(Owner { label, script, first, stored: stored.clone() })
+    Ok(Owner { label, package: id, script, first, stored: stored.clone() })
+}
+
+/// Whether each secret is set, by path, as `glassdeck options` shows it.
+fn secret_states(owner: &Owner) -> BTreeMap<String, String> {
+    let store = secrets::system();
+    owner
+        .first
+        .secrets()
+        .into_iter()
+        .map(|secret| {
+            let state = match SecretName::new(owner.package.as_str(), secret.path.as_str()).and_then(|name| store.read(&name)) {
+                Ok(Some(_)) => "set".to_owned(),
+                Ok(None) => "not set".to_owned(),
+                Err(e) => format!("can't tell: {e:#}"),
+            };
+            (secret.path.to_string(), state)
+        })
+        .collect()
 }
 
 pub fn show_options(widget: Option<usize>) -> Result<()> {
@@ -175,7 +195,7 @@ pub fn show_options(widget: Option<usize>) -> Result<()> {
     let resolved = owner.first.resolve(&read_values(&owner.label, &owner.first, owner.stored.iter()));
     let panel = owner.script.run(&owner.first, &resolved.values)?;
     println!("Options for {}", owner.label);
-    print_items(&panel.items, &resolved.values, 1);
+    print_items(&panel.items, &resolved.values, &secret_states(&owner), 1);
     for dropped in &resolved.dropped {
         println!("  (dropped a stored value: {dropped})");
     }
@@ -186,6 +206,9 @@ pub fn show_options(widget: Option<usize>) -> Result<()> {
 pub fn set_option(widget: Option<usize>, path: &str, typed: Option<&str>) -> Result<()> {
     let mut theme: Theme = client::get("/theme")?;
     let owner = owner(&theme, widget)?;
+    if owner.first.is_secret(path) {
+        bail!("{path} is a secret, so it's set in the app");
+    }
     let option = owner.first.options().into_iter().find(|o| o.path.as_str() == path).with_context(|| format!("{} has no option {path}", owner.label))?;
     let value = typed.map(|text| parse_typed(&option.kind, text)).transpose().with_context(|| path.to_owned())?;
     if let Some(value) = &value
@@ -224,14 +247,19 @@ fn parse_typed(kind: &Kind, text: &str) -> Result<OptionValue> {
     OptionValue::from_json(kind, &json)
 }
 
-/// The panel as the app would draw it: sections indented, hidden options marked.
-fn print_items(items: &[Item], values: &Values, depth: usize) {
+/// The panel as the app would draw it: sections indented, hidden options marked, secrets only as set or not.
+fn print_items(items: &[Item], values: &Values, secrets: &BTreeMap<String, String>, depth: usize) {
     let indent = "  ".repeat(depth);
     for item in items {
         match item {
             Item::Section { path, label, items } => {
                 println!("{indent}{label} ({path})");
-                print_items(items, values, depth + 1);
+                print_items(items, values, secrets, depth + 1);
+            }
+            Item::Secret(secret) => {
+                let state = secrets.get(secret.path.as_str()).map_or("not set", String::as_str);
+                let hidden = if secret.visible { "" } else { "  [hidden]" };
+                println!("{indent}{}: {state}  ({}, secret){hidden}", secret.label, secret.path);
             }
             Item::Heading(text) => println!("{indent}-- {text} --"),
             Item::Option(option) => {
