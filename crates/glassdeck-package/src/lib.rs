@@ -415,6 +415,11 @@ impl Board {
     pub fn was_made_from(&self, deck: &Deck) -> Result<bool> {
         Ok(self.about.digest == deck.digest()?)
     }
+
+    /// A canvas board without Murrine code, which only the host can draw.
+    pub fn host_only(&self) -> bool {
+        matches!(self.manifest.kind, Kind::Background(Content::Canvas(_))) && !murrine::is_in(self)
+    }
 }
 
 /// Builds `<path>.tmp` with the manifest first, then renames it over `path`.
@@ -736,7 +741,7 @@ pub(crate) mod tests {
             let canvas = Canvas { scale: 0.5, frame_rate: 30, inputs: vec![], targets: vec![], passes: vec![] };
             let function = MurrineFunction { json: "{}".into(), vertex: vec![1], fragment: vec![2], pilot: None };
             let murrine = MurrineCode::new(vec![function]);
-            Ok(CanvasCode { arm: ArmCode { canvas, fragment: "gl".into(), passes: vec![] }, murrine })
+            Ok(CanvasCode { arm: ArmCode { canvas, fragment: "gl".into(), passes: vec![] }, murrine: Some(murrine) })
         }
 
         fn compile_effect(self, source: &EffectSource) -> Result<EffectCode> {
@@ -821,9 +826,30 @@ pub(crate) mod tests {
         let files = CanvasFiles::read(&board).unwrap();
         assert_eq!((files.fragment.as_str(), files.script.as_deref()), ("gl", Some("extra")));
         assert!(MurrineCode::read(&board, &files.canvas).is_ok());
+        assert!(!board.host_only());
 
         let plain = canvas_deck(&Scratch::new("board-plain"), &[]);
         assert_eq!(plain.unwrap().manifest(), deck.manifest());
+    }
+
+    #[test]
+    fn a_canvas_board_without_murrine_code_is_only_for_the_host() {
+        let scratch = Scratch::new("host-only");
+        let deck = canvas_deck(&scratch, &[KEYBOARD_SCRIPT]).unwrap();
+        struct WithoutMurrine;
+        impl BoardCompiler for WithoutMurrine {
+            fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode> {
+                Ok(CanvasCode { murrine: None, ..TestCompiler { scripted: true }.compile_canvas(source)? })
+            }
+
+            fn compile_effect(self, _: &EffectSource) -> Result<EffectCode> {
+                unreachable!("a canvas compiles as a canvas")
+            }
+        }
+        let board = deck.write_board(&scratch.0.join("glow.board"), WithoutMurrine, crate::BoardPictures::AsTheyAre).unwrap();
+        assert!(board.host_only());
+        assert!(!board.entry_names().any(|name| name.starts_with("murrine/")));
+        assert_eq!(CanvasFiles::read(&board).unwrap().fragment, "gl");
     }
 
     #[test]

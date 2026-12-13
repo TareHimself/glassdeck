@@ -15,6 +15,7 @@ pub mod effect_layer;
 #[cfg(target_os = "linux")]
 mod murrine_image;
 pub mod gpu_shape;
+pub mod host_frame;
 pub mod image;
 pub mod job;
 pub mod key_effects;

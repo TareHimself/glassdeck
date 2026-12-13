@@ -36,7 +36,7 @@ pub fn pack(folder: &Path, out: &Path) -> Result<Deck> {
 pub fn build(deck: &Deck, out: &Path) -> Result<Board> {
     let native = native_libraries()?;
     let pictures = AstcPictures::load(&native).with_context(|| native_missing(&native))?;
-    build_board(deck, out, compilers, &pictures)
+    build_board(deck, out, compilers, &pictures, glassdeck_proto::RunsOn::Keyboard)
 }
 
 /// `glassdeck board`: for what's built into programs and for tests, as nothing imports a board.

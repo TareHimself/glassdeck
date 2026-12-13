@@ -308,6 +308,11 @@ async fn apply_theme(
     theme: Theme,
 ) -> Result<Applied, ApplyError> {
     let busy = Busy::start(&app, Task::Apply);
+    let background = theme.background.package.clone();
+    let background_runs_on = match theme.background.runs_on {
+        glassdeck_api::RunsOn::Keyboard => glassdeck_proto::RunsOn::Keyboard,
+        glassdeck_api::RunsOn::Host => glassdeck_proto::RunsOn::Host,
+    };
     let effect = theme.effect.as_ref().map(|effect| effect.package.clone()).filter(|id| id != glassdeck_proto::BUILT_IN_EFFECT);
     let used = std::iter::once(theme.background.package.clone())
         .filter(|id| id != glassdeck_proto::BUILT_IN_BACKGROUND)
@@ -331,13 +336,17 @@ async fn apply_theme(
             let deck = outbox.folder().join(Deck::file_name(&package.id));
             let board = outbox.folder().join(Board::file_name(&package.id));
             let inputs = Inputs { content_hash: copies.hash(&id, &package.path).map_err(failed)?, builder: builder.clone() };
-            if !outbox.is_current(&id, &inputs, &deck, &board).map_err(failed)? {
+            let runs_on = if id == background { background_runs_on } else { glassdeck_proto::RunsOn::Keyboard };
+            // A board built for the host may lack what the keyboard needs to draw it.
+            let current = outbox.is_current(&id, &inputs, &deck, &board).map_err(failed)?
+                && !(runs_on == glassdeck_proto::RunsOn::Keyboard && id == background && Board::open(&board).map_err(failed)?.host_only());
+            if !current {
                 let pictures = match &mut pictures {
                     Some(loaded) => loaded,
                     None => pictures.insert(AstcPictures::load(&native).map_err(|e| LibraryError::Io { reason: format!("loading the picture encoder: {e:#}") })?),
                 };
                 let packed = export(&package, &deck, &native)?;
-                build_board(&packed, &board, || Compilers::load(&native), pictures).map_err(failed)?;
+                build_board(&packed, &board, || Compilers::load(&native), pictures, runs_on).map_err(failed)?;
                 outbox.record(&id, inputs, &deck, &board).map_err(failed)?;
             }
             paths.insert(id, PushedPackage { deck: deck.display().to_string(), board: board.display().to_string() });

@@ -24,18 +24,20 @@ use super::Picture;
 use super::compositor::{Registrar, SharedBuffer};
 use crate::effect_feed::EffectFeed;
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
+use crate::upstream::{FrameSent, Upstream};
 
-/// The renderer finds its end of the socket here, as its job's `Display` says.
-const RENDERER_SOCKET_FD: i32 = 3;
+/// The renderer finds its end of the socket here, as its job says.
+pub(super) const RENDERER_SOCKET_FD: i32 = 3;
 /// Our end is moved above the standard descriptors, so placing the child's end at 3 never overwrites it.
 const FIRST_SPARE_FD: i32 = 10;
 /// The unprivileged user renderers run as; it may use the GPU and display, nothing else of ours.
 pub const RENDERER_USER: &str = "glassdeck-renderer";
 
-/// Where a renderer's pictures go.
+/// Where a renderer's pictures go, or for a canvas the host draws, its frames.
 pub enum Shows {
     Background(Arc<Mailbox>),
     KeyEffects(Arc<EffectFeed>),
+    ToHost(Arc<Upstream>),
 }
 
 /// How a renderer reaches the display. Renderers turn what they draw themselves, as they draw it,
@@ -213,6 +215,11 @@ impl RendererProcess {
         send(&self.socket, &message).map_err(|RendererGone| anyhow!("{} hung up", self.label))
     }
 
+    /// Asks a canvas the host draws to put every input in its next frame.
+    pub fn send_everything(&self) -> Result<()> {
+        send(&self.socket, &FromCompositor::SendEverything).map_err(|RendererGone| anyhow!("{} hung up", self.label))
+    }
+
     /// A key went down or up, for a key effect renderer.
     pub fn send_key(&self, change: KeyChange) -> Result<()> {
         send(&self.socket, &FromCompositor::Key(change)).map_err(|RendererGone| anyhow!("{} hung up", self.label))
@@ -309,12 +316,21 @@ fn serve(
                 match shows {
                     Shows::Background(mailbox) => mailbox.put(ShownFrame { picture, timing: Timing::Paced { late_us: 0 } }),
                     Shows::KeyEffects(feed) => feed.show(picture),
+                    Shows::ToHost(_) => bail!("{label} presented a picture of a canvas the host draws"),
                 }
             }
             ToCompositor::ScriptCrashed { error } => return Err(ScriptCrashed(error).into()),
             ToCompositor::Clear => match shows {
                 Shows::KeyEffects(feed) => feed.off(),
-                Shows::Background(_) => bail!("{label} cleared the background, which only the key effect layer can do"),
+                Shows::Background(_) | Shows::ToHost(_) => bail!("{label} cleared the background, which only the key effect layer can do"),
+            },
+            ToCompositor::CanvasFrame(frame) => match shows {
+                Shows::ToHost(upstream) => {
+                    if upstream.canvas_frame(frame) == FrameSent::Dropped {
+                        send(socket, &FromCompositor::SendEverything).map_err(|RendererGone| anyhow!("{label} hung up"))?;
+                    }
+                }
+                Shows::Background(_) | Shows::KeyEffects(_) => bail!("{label} sent a frame for the host, but it draws its own"),
             },
         }
     }

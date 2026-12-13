@@ -208,6 +208,7 @@ fn run() -> Result<()> {
         Arc::clone(&mailboxes),
         variant,
         background_keys,
+        Arc::clone(&upstream),
         screen_owners,
     )?;
     let (producers, progress) = (Arc::clone(&mailboxes), Arc::clone(&uploads));
@@ -369,7 +370,7 @@ fn accept_loop(
             Ok(()) => println!("Sender disconnected"),
             Err(e) => eprintln!("error: {e:#}"),
         }
-        report(lock(director).handle(Event::SenderGone));
+        report(lock(director).sender_gone());
     }
 }
 
@@ -440,10 +441,15 @@ fn serve(
         match action {
             Action::Begin(info) => {
                 let mailbox = mailboxes.open();
-                mailboxes.expect(mailbox.feed());
-                lock(director).handle(Event::StreamStarted)?;
+                if info.background {
+                    lock(director).host_pictures_began(Arc::clone(&mailbox));
+                } else {
+                    mailboxes.expect(mailbox.feed());
+                    lock(director).handle(Event::StreamStarted)?;
+                }
                 let decoder = Decoder::new(&info)?;
-                println!("Stream {}: {:?} {}x{} {:?} via {}", info.stream_id, info.codec, info.width, info.height, info.mode, decoder.name);
+                let what = if info.background { "the host's pictures of the background" } else { "a stream" };
+                println!("Stream {}, {what}: {:?} {}x{} {:?} via {}", info.stream_id, info.codec, info.width, info.height, info.mode, decoder.name);
                 session = Session::Streaming(Playback { info, decoder, clock: None, mailbox });
             }
             Action::Decode(frame) => {
@@ -465,11 +471,14 @@ fn serve(
                 }
             }
             Action::End => {
-                println!("Stream ended");
-                session = Session::Idle;
-                lock(director).handle(Event::StreamEnded)?;
+                let Session::Streaming(ended) = std::mem::replace(&mut session, Session::Idle) else { unreachable!("step ends only a stream") };
+                println!("Stream {} ended", ended.info.stream_id);
+                match ended.info.background {
+                    true => lock(director).host_pictures_ended()?,
+                    false => lock(director).handle(Event::StreamEnded)?,
+                }
             }
-            Action::SelectBackground(name) => report(lock(director).select(name)),
+            Action::SelectBackground { name, runs_on } => report(lock(director).select(name, runs_on)),
             Action::SelectEffect(name) => report(effects.select(name)),
             Action::Blocked(packages) => {
                 if blocked.heard(packages) {

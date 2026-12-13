@@ -141,7 +141,7 @@ fn play_video(background: &Board, entry: Entry, mailbox: &Mailbox, stop: &Atomic
     platform::init_decoder_thread()?;
     let video = BackgroundEntry { background, entry };
     let track = VideoTrack::read(&video).context("reading the background's video")?;
-    let info = StreamInfo { stream_id: 0, codec: track.codec, mode: Mode::Paced, width: track.width, height: track.height };
+    let info = StreamInfo { stream_id: 0, codec: track.codec, mode: Mode::Paced, width: track.width, height: track.height, background: false };
     let mut decoder = Decoder::new(&info)?;
     println!(
         "Local background {}: {:?} {}x{}, {} frames, {:.1} s via {}",

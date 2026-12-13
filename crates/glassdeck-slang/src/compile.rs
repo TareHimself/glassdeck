@@ -7,6 +7,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
+use glassdeck_proto::RunsOn;
 use glassdeck_package::{
     ArmCode, Board, BoardCompiler, BoardPictures, PictureEncoder, CanvasCode, CanvasSource, Deck, EFFECT_SOURCE, EffectArmCode, EffectCode, EffectSource, MurrineCode, MurrineFunction,
 };
@@ -225,12 +226,27 @@ impl Compilers {
     pub fn effect_murrine(&self, source: &EffectSource) -> Result<MurrineFunction> {
         self.saved.get(&MurrineEffectCompiler { slang: &self.slang, shaderc: &self.shaderc }, source)
     }
+
+    /// A canvas's code for both drivers. A canvas the host draws goes without Murrine code when Murrine
+    /// can't compile it, as the keyboard never draws it.
+    pub fn canvas(&self, source: &CanvasSource, runs_on: RunsOn) -> Result<CanvasCode> {
+        let arm = self.arm(source).context("compiling the canvas for ARM's driver")?;
+        let murrine = match (self.murrine(source).context("compiling the canvas for Murrine"), runs_on) {
+            (Ok(murrine), _) => Some(murrine),
+            (Err(e), RunsOn::Keyboard) => return Err(e),
+            (Err(e), RunsOn::Host) => {
+                eprintln!("warning: only the host can draw this canvas: {e:#}");
+                None
+            }
+        };
+        Ok(CanvasCode { arm, murrine })
+    }
 }
 
 /// Makes the keyboard's `.board` from a `.deck`. `compilers` are only loaded for a canvas or a shader
-/// effect, which are compiled for both drivers.
-pub fn build_board(deck: &Deck, out: &Path, compilers: impl FnOnce() -> Result<Compilers>, pictures: &AstcPictures) -> Result<Board> {
-    deck.write_board(out, LoadWhenNeeded::new(compilers), BoardPictures::ForTheKeyboard(pictures))
+/// effect, which are compiled for both drivers. `runs_on` says who draws a canvas.
+pub fn build_board(deck: &Deck, out: &Path, compilers: impl FnOnce() -> Result<Compilers>, pictures: &AstcPictures, runs_on: RunsOn) -> Result<Board> {
+    deck.write_board(out, LoadWhenNeeded::new(compilers, runs_on), BoardPictures::ForTheKeyboard(pictures))
 }
 
 /// A board's pictures as the keyboard's GPU reads them: an ASTC 4x4 `.astc` file, squeezed by zstd.
@@ -255,12 +271,10 @@ impl PictureEncoder for AstcPictures {
     }
 }
 
-/// A canvas's or shader effect's code for both drivers.
+/// A canvas's or shader effect's code for both drivers, for a canvas the keyboard draws.
 impl BoardCompiler for &Compilers {
     fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode> {
-        let arm = self.arm(source).context("compiling the canvas for ARM's driver")?;
-        let murrine = self.murrine(source).context("compiling the canvas for Murrine")?;
-        Ok(CanvasCode { arm, murrine })
+        self.canvas(source, RunsOn::Keyboard)
     }
 
     fn compile_effect(self, source: &EffectSource) -> Result<EffectCode> {
@@ -270,25 +284,28 @@ impl BoardCompiler for &Compilers {
     }
 }
 
-/// Compilers that `load` loads only if the deck has code to compile.
-pub struct LoadWhenNeeded<F>(F);
+/// Compilers that `load` loads only if the deck has code to compile, for a canvas drawn where `runs_on` says.
+pub struct LoadWhenNeeded<F> {
+    load: F,
+    runs_on: RunsOn,
+}
 
 impl<F> LoadWhenNeeded<F> {
-    pub fn new<C: Borrow<Compilers>>(load: F) -> Self
+    pub fn new<C: Borrow<Compilers>>(load: F, runs_on: RunsOn) -> Self
     where
         F: FnOnce() -> Result<C>,
     {
-        Self(load)
+        Self { load, runs_on }
     }
 }
 
 impl<F: FnOnce() -> Result<C>, C: Borrow<Compilers>> BoardCompiler for LoadWhenNeeded<F> {
     fn compile_canvas(self, source: &CanvasSource) -> Result<CanvasCode> {
-        (self.0)()?.borrow().compile_canvas(source)
+        (self.load)()?.borrow().canvas(source, self.runs_on)
     }
 
     fn compile_effect(self, source: &EffectSource) -> Result<EffectCode> {
-        (self.0)()?.borrow().compile_effect(source)
+        (self.load)()?.borrow().compile_effect(source)
     }
 }
 
@@ -533,7 +550,7 @@ mod tests {
         let native = crate::test_native();
         let scratch = Scratch::new("gradient");
         let deck = glassdeck_package::pack_folder(&folder, &scratch.0.join("gradient.deck")).unwrap();
-        let board = build_board(&deck, &scratch.0.join("gradient.board"), || Compilers::load(&native), &AstcPictures::load(&native).unwrap()).unwrap();
+        let board = build_board(&deck, &scratch.0.join("gradient.board"), || Compilers::load(&native), &AstcPictures::load(&native).unwrap(), RunsOn::Keyboard).unwrap();
         let now = fs::read(board.path().unwrap()).unwrap();
         let before = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../glassdeck-gpu/builtin/gradient.board")).unwrap();
         assert!(now == before, "build it again: glassdeck board content/canvases/gradient --out crates/glassdeck-gpu/builtin/gradient.board");

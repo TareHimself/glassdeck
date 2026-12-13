@@ -61,10 +61,11 @@ impl Decoder {
             let transform: IMFTransform = activate.ActivateObject()?;
             // Low-latency mode skips B-frame reordering, which paced files need.
             if matches!(info.mode, Mode::Live { .. }) {
-                transform
-                    .cast::<ICodecAPI>()?
-                    .SetValue(&CODECAPI_AVLowLatencyMode, &variant_u32(1))
-                    .context("decoder refused low-latency mode")?;
+                match transform.cast::<ICodecAPI>() {
+                    Ok(settings) => settings.SetValue(&CODECAPI_AVLowLatencyMode, &variant_u32(1)).context("decoder refused low-latency mode")?,
+                    // HEVC Video Extensions' decoder takes no settings at all.
+                    Err(_) => println!("{name} has no low-latency mode, so live pictures may show a little late"),
+                }
             }
 
             let input = MFCreateMediaType()?;

@@ -7,10 +7,21 @@ use std::{io, thread};
 
 use anyhow::{Result, bail};
 use glassdeck_proto::connection::Connection;
-use glassdeck_proto::{ScriptKind, Message, ScriptTarget};
+use glassdeck_proto::{CanvasFrame, Message, ScriptKind, ScriptTarget};
 
 /// The most that can wait. Past this the host has stopped reading, so the session is closed.
 const MOST_WAITING: usize = 4 * 1024 * 1024;
+/// A canvas frame is dropped instead once this much waits, so a slow link never closes the session.
+const MOST_WAITING_FOR_A_FRAME: usize = 256 * 1024;
+
+/// Whether a frame for the host went on its way. A dropped frame's changes never reach the host, so the
+/// next frame has to carry every input.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameSent {
+    Queued,
+    Dropped,
+}
 
 #[derive(Default)]
 pub struct Upstream {
@@ -91,6 +102,22 @@ impl Upstream {
         let message = Message::ScriptMessage { to: from, kind: ScriptKind::HostEvent, message, payload };
         if let Err(e) = self.send(&message) {
             eprintln!("error: sending a script message to the host: {e:#}");
+        }
+    }
+
+    /// A frame of the canvas the host draws. With no host connected, or the host behind, it's dropped.
+    pub fn canvas_frame(&self, frame: CanvasFrame) -> FrameSent {
+        let outbox = self.lock();
+        if outbox.session.is_none() || outbox.bytes > MOST_WAITING_FOR_A_FRAME {
+            return FrameSent::Dropped;
+        }
+        drop(outbox);
+        match self.send(&Message::CanvasFrame(frame)) {
+            Ok(()) => FrameSent::Queued,
+            Err(e) => {
+                eprintln!("error: sending a canvas frame to the host: {e:#}");
+                FrameSent::Dropped
+            }
         }
     }
 
@@ -233,6 +260,21 @@ mod tests {
         assert!((60..=70).contains(&queued), "{queued} messages of 60 KB fit in 4 MiB");
         assert!(session.is_closed());
         assert!(upstream.send(&event(1)).unwrap_err().to_string().contains("no host"));
+    }
+
+    #[test]
+    fn canvas_frames_are_dropped_instead_of_closing_a_slow_session() {
+        let upstream = Upstream::start().unwrap();
+        let frame = || CanvasFrame { seconds: 1.0, delta: 0.5, index: 2, inputs: vec![] };
+        assert_eq!(upstream.canvas_frame(frame()), FrameSent::Dropped, "no host is connected");
+        let session = Session::connect(&upstream);
+        assert_eq!(upstream.canvas_frame(frame()), FrameSent::Queued);
+        while upstream.lock().bytes <= MOST_WAITING_FOR_A_FRAME {
+            upstream.send(&big()).unwrap();
+        }
+        assert_eq!(upstream.canvas_frame(frame()), FrameSent::Dropped);
+        assert!(!session.is_closed());
+        assert_eq!(session.next(), Message::CanvasFrame(frame()));
     }
 
     #[test]

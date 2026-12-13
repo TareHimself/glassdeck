@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { Link, useLocation } from "react-router";
 import {
   BUILT_IN_BACKGROUND,
@@ -15,6 +15,7 @@ import {
   type PanelLayout,
   type PanelRect,
   type PreviewRun,
+  type RunsOn,
   type StreamEntry,
   type ThemeWidget,
   type WidgetSummary,
@@ -22,6 +23,7 @@ import {
 import { Button } from "../components/Button";
 import { BACK_TO_OVERVIEW, PageHeader } from "../components/PageHeader";
 import { Select } from "../components/Select";
+import { Segments } from "../components/Segments";
 import { IncompatibleSign } from "../components/Incompatible";
 import { BackgroundThumb, StreamLayer } from "../components/Thumbs";
 import { Loading } from "../components/Loading";
@@ -240,6 +242,33 @@ function listed<T, L>(answer: Answer<L>, items: (list: L) => T[]): Listed<T> {
 
 const itemsOf = <T,>(list: Listed<T>): T[] => (list.state === "ready" ? list.items : []);
 
+const RUNS_ON: { value: RunsOn; name: ReactNode }[] = [
+  {
+    value: "keyboard",
+    name: (
+      <>
+        <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7">
+          <rect x="1.5" y="5" width="19" height="12" rx="2.5" />
+          <path d="M5 9h1M8 9h1M11 9h1M14 9h1M17 9h1M7 13h8" />
+        </svg>
+        Keyboard
+      </>
+    ),
+  },
+  {
+    value: "host",
+    name: (
+      <>
+        <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7">
+          <rect x="2" y="3" width="18" height="12" rx="2" />
+          <path d="M8 19h6M11 15v4" />
+        </svg>
+        This device
+      </>
+    ),
+  },
+];
+
 function useLibrary() {
   const [backgrounds, setBackgrounds] = useState<Listed<BackgroundSummary>>({ state: "loading" });
   const [widgets, setWidgets] = useState<Listed<WidgetSummary>>({ state: "loading" });
@@ -353,7 +382,22 @@ function StreamCard({ chosen, attached, streams }: { chosen: string | null; atta
   );
 }
 
-function BackgroundCard({ background, editable, hasOptions, onOptions }: { background: BackgroundSummary; editable: boolean; hasOptions: boolean; onOptions: () => void }) {
+function BackgroundCard({
+  background,
+  editable,
+  hasOptions,
+  onOptions,
+  runsOn,
+  onRunsOn,
+}: {
+  background: BackgroundSummary;
+  editable: boolean;
+  hasOptions: boolean;
+  onOptions: () => void;
+  /** Where it's drawn, or null when only the keyboard can draw it */
+  runsOn: RunsOn | null;
+  onRunsOn: (runsOn: RunsOn) => void;
+}) {
   return (
     <section className={styles.card}>
       <h2 className={styles.cardTitle}>Background</h2>
@@ -379,6 +423,7 @@ function BackgroundCard({ background, editable, hasOptions, onOptions }: { backg
           Options
         </Button>
       </div>
+      {runsOn && <Segments fill label="Runs on" options={RUNS_ON} value={runsOn} onChange={onRunsOn} />}
     </section>
   );
 }
@@ -548,6 +593,7 @@ export function Overview() {
   const background = known ?? { ...BUILT_IN, id: backgroundId, title: library.read.backgrounds ? MISSING_BACKGROUND : backgroundId };
   const { tiles, failed: tilesFailed } = useWidgetTiles(placedWidgets);
   const optionsSource = useBackgroundOptionsSource(background);
+  const canRunOnHost = known?.kind === "canvas" && known.id !== BUILT_IN_BACKGROUND;
   const [optionsOpen, setOptionsOpen] = useState(false);
   useEffect(() => setOptionsOpen(false), [background.id]);
 
@@ -697,7 +743,14 @@ export function Overview() {
           ) : (
             <>
               <StreamCard chosen={draft.stream ?? null} attached={attached} streams={streams} />
-              <BackgroundCard background={background} editable={!!known && background.id !== BUILT_IN_BACKGROUND} hasOptions={!!optionsSource} onOptions={() => setOptionsOpen(true)} />
+              <BackgroundCard
+                background={background}
+                editable={!!known && background.id !== BUILT_IN_BACKGROUND}
+                hasOptions={!!optionsSource}
+                onOptions={() => setOptionsOpen(true)}
+                runsOn={canRunOnHost ? (draft.background.runs_on ?? "keyboard") : null}
+                onRunsOn={(runs_on) => setDraft((d) => ({ ...d, background: { ...d.background, runs_on } }))}
+              />
               <EffectCard id={effectId} title={effectTitle} saved={savedEffect} />
               <WidgetsCard widgets={placedWidgets} selected={selected} onSelect={setSelected} titleOf={titleOf} summaryOf={summaryOf} />
               {selected !== null && selectedWidget && (

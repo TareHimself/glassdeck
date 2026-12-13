@@ -2,6 +2,7 @@
 //! ones other programs attach (see `attached`).
 
 use std::fmt;
+use std::path::PathBuf;
 
 use anyhow::{Result, ensure};
 use glassdeck_capture::EncoderKind;
@@ -76,11 +77,13 @@ impl Stream {
     }
 }
 
-/// What the runner plays: a source in a worker it starts, or a stream a program attached.
+/// What the runner plays: a source in a worker it starts, a stream a program attached, or the canvas
+/// the host draws as the keyboard's background.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Playing {
     Source(SourceRequest),
     Attached(StreamName),
+    Canvas(HostCanvas),
 }
 
 impl fmt::Display for Playing {
@@ -88,8 +91,16 @@ impl fmt::Display for Playing {
         match self {
             Self::Source(request) => write!(f, "{}", request.play),
             Self::Attached(name) => write!(f, "attached stream {name}"),
+            Self::Canvas(canvas) => write!(f, "canvas {}", canvas.board.display()),
         }
     }
+}
+
+/// A canvas the host draws as the keyboard's background: its board, and which copy of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostCanvas {
+    pub board: PathBuf,
+    pub digest: u64,
 }
 
 /// Every stream there now: monitors first, then attached streams.
