@@ -109,6 +109,12 @@ pub fn write_atomically(file: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(&staging, file).map_err(failed(format!("moving {} into place", file.display())))
 }
 
+/// The Cargo `target` folder a dev build of a program runs from, given the program's folder (`target/debug` or
+/// `target/release`). None for a program that was shipped, so it uses what was shipped beside it.
+pub fn cargo_target(program_folder: &Path) -> Option<&Path> {
+    program_folder.parent().filter(|target| target.join("CACHEDIR.TAG").is_file())
+}
+
 #[cfg(not(windows))]
 fn app_package() -> io::Result<Option<String>> {
     Ok(None)
@@ -160,6 +166,22 @@ mod tests {
         assert_eq!(DataFolder::around(&data.library()), data);
         let kept = [data.library(), data.theme(), data.backups(), data.keyboard_updates(), data.keyboard_lock(), data.api(), data.active(), data.app()];
         assert!(kept.iter().all(|path| !path.starts_with(data.cache())));
+    }
+
+    #[test]
+    fn only_a_program_in_a_cargo_target_folder_is_a_dev_build() {
+        let folder = std::env::temp_dir().join(format!("glassdeck-paths-target-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let target = folder.join("target");
+        fs::create_dir_all(target.join("release")).unwrap();
+        fs::create_dir_all(folder.join("native")).unwrap();
+        let shipped = folder.join("glassdeck-desktop");
+        fs::create_dir_all(&shipped).unwrap();
+        assert_eq!(cargo_target(&target.join("release")), None);
+        fs::write(target.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
+        assert_eq!(cargo_target(&target.join("release")), Some(target.as_path()));
+        assert_eq!(cargo_target(&shipped), None);
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

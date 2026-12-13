@@ -951,17 +951,15 @@ async fn save_widget(stills: State<'_, stills::Stills>, id: String, edit: Source
     Ok(saved)
 }
 
-/// Where the native libraries are: `GLASSDECK_NATIVE`, else beside this program, else (a dev build in
-/// `target/debug`) `target/native`.
+/// Where the native libraries are: `GLASSDECK_NATIVE`, else `target/native` for a dev build, else beside this program.
 fn native_libraries() -> Result<PathBuf, LibraryError> {
     if let Some(dir) = std::env::var_os("GLASSDECK_NATIVE") {
         return Ok(PathBuf::from(dir));
     }
     let unavailable = |reason: String| LibraryError::CheckerUnavailable { reason };
     let exe = std::env::current_exe().map_err(|e| unavailable(format!("finding this program: {e}")))?;
-    let beside = exe.parent().ok_or_else(|| unavailable("this program has no folder".into()))?.to_path_buf();
-    let dev = beside.join("..").join("native");
-    Ok(if dev.is_dir() { dev } else { beside })
+    let beside = exe.parent().ok_or_else(|| unavailable("this program has no folder".into()))?;
+    Ok(glassdeck_paths::cargo_target(beside).map_or_else(|| beside.to_path_buf(), |target| target.join("native")))
 }
 
 /// What checking a widget found, each problem as "name:line:column: message", and how many scripts it checked.
