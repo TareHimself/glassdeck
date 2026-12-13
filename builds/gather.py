@@ -2,8 +2,11 @@
 Build first, as builds.yml does.
 
     python builds/gather.py keyboard
-    python builds/gather.py desktop --label main.abc1234 --packages target/builds/glassdeck-keyboard-<id>
+    python builds/gather.py desktop --label main.abc1234
+    python builds/gather.py packages target/builds/glassdeck-desktop-<version>+main.abc1234 target/builds/glassdeck-keyboard-<id>
     python builds/gather.py scanner --label main.abc1234
+
+`packages` is its own step so CI can build the desktop without waiting for the keyboard.
 """
 
 import argparse
@@ -24,7 +27,6 @@ PACKAGES = REPO / "target" / "packages"
 class Build:
     name: str
     files: list[Path]
-    packages: list[Path]
 
 
 class Missing(Exception):
@@ -35,18 +37,14 @@ def version(manifest: Path) -> str:
     return tomllib.loads(manifest.read_text("utf-8"))["package"]["version"]
 
 
-def desktop(label: str, keyboard_build: Path) -> Build:
+def desktop(label: str) -> Build:
     release = REPO / "target" / "release"
     programs = [release / f"{name}.exe" for name in ("glassdeck-desktop", "glassdeckd", "glassdeck")]
     if not NATIVE.is_dir():
         raise Missing(f"{NATIVE} doesn't exist: build the natives with native/build.py")
     natives = sorted(file for file in NATIVE.iterdir() if file.is_file())
-    ipks = sorted(keyboard_build.glob("*.ipk"))
-    if not ipks:
-        raise Missing(f"{keyboard_build} has no .ipk: gather the keyboard build first")
-    packages = ipks + [keyboard_build / "NOTICES.md"]
     name = f"glassdeck-desktop-{version(REPO / 'apps/desktop/src-tauri/Cargo.toml')}+{label}"
-    return Build(name, programs + natives, packages)
+    return Build(name, programs + natives)
 
 
 def keyboard() -> Build:
@@ -54,16 +52,16 @@ def keyboard() -> Build:
     if not build.is_file():
         raise Missing(f"{build} doesn't exist: build the packages with device/build-packages.sh")
     build_id = json.loads(build.read_text("utf-8"))["id"]
-    return Build(f"glassdeck-keyboard-{build_id}", sorted(PACKAGES.glob("*.ipk")), [])
+    return Build(f"glassdeck-keyboard-{build_id}", sorted(PACKAGES.glob("*.ipk")))
 
 
 def scanner(label: str) -> Build:
     uf2 = REPO / "firmware/target/thumbv6m-none-eabi/release/glassdeck-scanner.uf2"
-    return Build(f"glassdeck-scanner-{version(REPO / 'firmware/Cargo.toml')}+{label}", [uf2], [])
+    return Build(f"glassdeck-scanner-{version(REPO / 'firmware/Cargo.toml')}+{label}", [uf2])
 
 
 def gather(artifact: str, build: Build) -> None:
-    missing = [str(file) for file in build.files + build.packages if not file.is_file()]
+    missing = [str(file) for file in build.files if not file.is_file()]
     if missing:
         raise Missing("not built:\n  " + "\n  ".join(missing))
     out = REPO / "target" / "builds" / build.name
@@ -71,33 +69,49 @@ def gather(artifact: str, build: Build) -> None:
     out.mkdir(parents=True)
     for file in build.files:
         shutil.copy2(file, out / file.name)
-    if build.packages:
-        (out / "packages").mkdir()
-    for file in build.packages:
-        shutil.copy2(file, out / "packages" / file.name)
     notices = [sys.executable, str(REPO / "notices/notices.py"), "write", artifact, "--out", str(out / "NOTICES.md")]
     subprocess.run(notices, check=True, stdout=sys.stderr)
 
 
+def carry_packages(desktop_build: Path, keyboard_build: Path) -> None:
+    if not (desktop_build / "glassdeck-desktop.exe").is_file():
+        raise Missing(f"{desktop_build} has no glassdeck-desktop.exe: gather the desktop build first")
+    ipks = sorted(keyboard_build.glob("*.ipk"))
+    if not ipks:
+        raise Missing(f"{keyboard_build} has no .ipk: gather the keyboard build first")
+    notices = keyboard_build / "NOTICES.md"
+    if not notices.is_file():
+        raise Missing(f"{notices} doesn't exist: gather the keyboard build first")
+    packages = desktop_build / "packages"
+    shutil.rmtree(packages, ignore_errors=True)
+    packages.mkdir()
+    for file in ipks + [notices]:
+        shutil.copy2(file, packages / file.name)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Gather one build's files for upload")
-    parser.add_argument("artifact", choices=("desktop", "keyboard", "scanner"))
-    parser.add_argument("--label", help="where the build is from and its commit, like main.abc1234 or pr42.abc1234")
-    parser.add_argument("--packages", type=Path, help="the gathered keyboard build, which the desktop build carries in packages/")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for artifact in ("desktop", "keyboard", "scanner"):
+        command = commands.add_parser(artifact, help=f"gather the {artifact} build")
+        if artifact != "keyboard":
+            command.add_argument("--label", required=True, help="where the build is from and its commit, like main.abc1234 or pr42.abc1234")
+    carry = commands.add_parser("packages", help="put a gathered keyboard build in a gathered desktop build's packages/")
+    carry.add_argument("desktop_build", type=Path)
+    carry.add_argument("keyboard_build", type=Path)
     arguments = parser.parse_args()
-    if arguments.artifact != "keyboard" and not arguments.label:
-        parser.error(f"{arguments.artifact} needs --label")
-    if arguments.artifact == "desktop" and not arguments.packages:
-        parser.error("desktop needs --packages")
     try:
-        match arguments.artifact:
+        match arguments.command:
+            case "packages":
+                carry_packages(arguments.desktop_build, arguments.keyboard_build)
+                return
             case "desktop":
-                build = desktop(arguments.label, arguments.packages)
+                build = desktop(arguments.label)
             case "keyboard":
                 build = keyboard()
             case "scanner":
                 build = scanner(arguments.label)
-        gather(arguments.artifact, build)
+        gather(arguments.command, build)
     except Missing as missing:
         sys.exit(f"gather: {missing}")
     print(build.name)
