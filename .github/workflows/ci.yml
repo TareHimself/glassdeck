@@ -64,10 +64,6 @@ jobs:
           -p glassdeck-package -p glassdeck-paths -p glassdeck-platform -p glassdeck-proto -p glassdeck-scanner-dsp
           -p glassdeck-scanner-proto -p glassdeck-scanner-usb -p glassdeck-setup -p glassdeck-slang -p glassdeck-stream -p glassdeck-widget
           -p glassdeck-host -p glassdeck-gpu -p murrine -p murrine-test
-      - name: The app's preview, as WebAssembly
-        run: |
-          rustup target add wasm32-unknown-unknown
-          cargo check --target wasm32-unknown-unknown -p glassdeck-preview
 
   frontend:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
@@ -78,6 +74,16 @@ jobs:
         working-directory: apps/desktop
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust, for the canvas preview's WebAssembly
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal --target wasm32-unknown-unknown --no-self-update
+          rustup default $env:RUST_VERSION
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: wasm-bindgen@0.2.130
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: apps/desktop/package.json
@@ -87,6 +93,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: apps/desktop/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - run: pnpm preview-wasm
       - run: pnpm typecheck
       # Against the mock backend, in the runner's own Edge.
       - run: pnpm exec playwright test

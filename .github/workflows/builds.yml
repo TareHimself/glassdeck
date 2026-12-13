@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Rust
         run: |
-          rustup toolchain install $env:RUST_VERSION --profile minimal --no-self-update
+          rustup toolchain install $env:RUST_VERSION --profile minimal --target wasm32-unknown-unknown --no-self-update
           rustup default $env:RUST_VERSION
       # rust-cache doesn't save over an exact key match, so a change to how this job builds needs a new key.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -77,6 +77,9 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: wasm-bindgen@0.2.130
       # One cargo build for all three, so the crates they share compile once with the same features.
       - name: The app, glassdeckd and the CLI
         working-directory: apps/desktop

@@ -8,7 +8,7 @@ Apply to keyboard goes through glassdeckd, which the app starts if it isn't runn
 
 ## Run
 
-You need Node 22 or later, pnpm, and glassdeckd built with `cargo build -p glassdeckd` from the repo root. Script checks, canvas previews and the editors also need the native libraries and language servers in `target/native` (see [native/README.md](../../native/README.md)).
+You need Node 22 or later, pnpm, and glassdeckd built with `cargo build -p glassdeckd` from the repo root. The canvas preview is Rust built as WebAssembly, so every `pnpm` script below also needs the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`) and `wasm-bindgen`, at the version `Cargo.lock` has for it (`cargo install wasm-bindgen-cli --version <that version>`). Script checks, canvas previews and the editors also need the native libraries and language servers in `target/native` (see [native/README.md](../../native/README.md)).
 
 ```sh
 pnpm install
@@ -29,7 +29,7 @@ A debug run rewrites `src/bindings.ts`, the TypeScript types and commands that t
 pnpm dev:mock
 ```
 
-This serves the app at `http://localhost:1421` with a fake backend from `src/mock/` in place of Tauri. It has a sample library and stands in for glassdeckd, the keyboard and the language servers, so you need none of them, or the native libraries.
+This serves the app at `http://localhost:1421` with a fake backend from `src/mock/` in place of Tauri. It has a sample library and stands in for glassdeckd, the keyboard and the language servers, so you need none of them, or the native libraries. You still need Rust and wasm-bindgen for the canvas preview.
 
 ```sh
 pnpm test:e2e

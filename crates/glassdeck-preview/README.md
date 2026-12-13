@@ -1,12 +1,7 @@
 # glassdeck-preview
 
-A WebAssembly build of the app's canvas preview, drawing into a `<canvas>` through WebGL2. It could replace `apps/desktop/src/canvasRenderer.ts`, but the app doesn't use it.
+The app's canvas preview as WebAssembly: glassdeck-draw's `GlCanvas` drawing into a `<canvas>` through WebGL2, so the preview and the keyboard's GL path run the same drawing code. `apps/desktop/src/canvasRenderer.ts` wraps it.
 
-Build it, then generate its JavaScript bindings.
+`pnpm preview-wasm` in `apps/desktop` builds it and writes its JavaScript bindings to `src/generated/glassdeck-preview`. The app's `dev`, `dev:mock`, `build` and `test:e2e` scripts run it first. It needs the `wasm32-unknown-unknown` Rust target and `wasm-bindgen` at the same version as the crate's `wasm-bindgen` dependency.
 
-```sh
-cargo build --release --target wasm32-unknown-unknown -p glassdeck-preview
-wasm-bindgen --target web --out-dir <folder> target/wasm32-unknown-unknown/release/glassdeck_preview.wasm
-```
-
-On other targets the crate is empty, so `cargo test --workspace` builds it as nothing. It has no tests, and CI checks that it builds with `cargo check --target wasm32-unknown-unknown -p glassdeck-preview`.
+On other targets the crate is empty, so `cargo test --workspace` builds it as nothing. The app's Playwright tests in `e2e/canvas.spec.ts` draw real canvas shaders with it.

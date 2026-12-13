@@ -158,40 +158,50 @@ export function useLiveCanvas(onChange?: (change: CanvasChange) => void) {
   useEffect(() => {
     if (!element) return;
     const report = (text: string) => listener.current?.({ state: "log", source: "keyboard", level: "error", text });
-    let renderer: CanvasRenderer;
-    try {
-      renderer = new CanvasRenderer(element);
-    } catch (e) {
+    const fail = (e: unknown) => {
       const reason = e instanceof Error ? e.message : String(e);
       report(reason);
       setStatus(broken(reason));
-      return;
-    }
-    const own = claimCanvas((change) => {
-      try {
-        if (change.state === "program") renderer.useProgram(change);
-        if (change.state === "frame") {
-          renderer.frame({ time: change.time ?? 0, delta: change.delta ?? 0, index: change.index, inputs: change.inputs });
-          setStatus(PLAYING);
+    };
+    let alive = true;
+    let own: CanvasClaim | null = null;
+    let renderer: CanvasRenderer | null = null;
+    CanvasRenderer.create(element).then(
+      (created) => {
+        if (!alive) {
+          created.dispose();
+          return;
         }
-        if (change.state === "cleared") renderer.clear();
-        if (change.state === "failed") setStatus(broken(errorLine(change.error)));
-        // A held edit keeps the last working run, unless there is none yet
-        if (change.state === "held") setStatus((s) => (s.state === "playing" ? s : broken(errorLine(change.error))));
-      } catch (e) {
-        console.error("drawing a canvas preview:", e);
-        const reason = e instanceof Error ? e.message : String(e);
-        report(reason);
-        setStatus(broken(reason));
-      }
-      listener.current?.(change);
-    });
-    claim.current = own;
-    if (wanted.current) own.show(wanted.current.files, wanted.current.values, wanted.current.id);
+        renderer = created;
+        own = claimCanvas((change) => {
+          try {
+            if (change.state === "program") created.useProgram(change);
+            if (change.state === "frame") {
+              created.frame({ time: change.time ?? 0, delta: change.delta ?? 0, index: change.index, inputs: change.inputs });
+              setStatus(PLAYING);
+            }
+            if (change.state === "cleared") created.clear();
+            if (change.state === "failed") setStatus(broken(errorLine(change.error)));
+            // A held edit keeps the last working run, unless there is none yet
+            if (change.state === "held") setStatus((s) => (s.state === "playing" ? s : broken(errorLine(change.error))));
+          } catch (e) {
+            console.error("drawing a canvas preview:", e);
+            fail(e);
+          }
+          listener.current?.(change);
+        });
+        claim.current = own;
+        if (wanted.current) own.show(wanted.current.files, wanted.current.values, wanted.current.id);
+      },
+      (e: unknown) => alive && fail(e),
+    );
     return () => {
-      own.release();
-      if (claim.current === own) claim.current = null;
-      renderer.dispose();
+      alive = false;
+      if (own) {
+        own.release();
+        if (claim.current === own) claim.current = null;
+      }
+      renderer?.dispose();
       setStatus(STARTING);
     };
   }, [element]);

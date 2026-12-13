@@ -5,10 +5,11 @@
   "type": "module",
   "packageManager": "pnpm@11.5.2",
   "scripts": {
-    "dev": "vite",
-    "dev:mock": "vite --mode mock --port 1421",
-    "test:e2e": "playwright test",
-    "build": "tsc --noEmit && vite build",
+    "dev": "pnpm preview-wasm && vite",
+    "dev:mock": "pnpm preview-wasm && vite --mode mock --port 1421",
+    "test:e2e": "pnpm preview-wasm && playwright test",
+    "build": "pnpm preview-wasm && tsc --noEmit && vite build",
+    "preview-wasm": "node scripts/preview-wasm.mjs",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri"
   },
