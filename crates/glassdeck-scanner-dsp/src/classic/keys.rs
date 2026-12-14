@@ -58,7 +58,25 @@ const RAPID_CONFIRM_US: u32 = 4_000;
 /// The most a key moves in one scan from sensor noise alone.
 const ROW_MOTION_FLOOR: i32 = 16;
 
+/// The release depth that keeps a fixed key's release point at the same share of its actuation
+/// point once that point moves to `to`.
+pub fn moved_release_depth(actuation: u16, release_depth: u16, to: u16) -> u16 {
+    (release_depth as u32 * to as u32 / actuation.max(1) as u32) as u16
+}
+
 impl Settings {
+    /// Moves the key's actuation point to `to`, after position gain.
+    pub fn override_actuation(&mut self, col: usize, to: u16) {
+        if col >= MAX_ROW_KEYS {
+            return;
+        }
+        if !self.rapid[col] {
+            self.release_depth[col] =
+                moved_release_depth(self.actuation[col], self.release_depth[col], to);
+        }
+        self.actuation[col] = to;
+    }
+
     /// Applies the key's position gain to thresholds that are already resolved. Leaves key state
     /// alone.
     pub fn apply_position_gain(&mut self, layout: KeyframeLayout, row: usize, col: usize) {

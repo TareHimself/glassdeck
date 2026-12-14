@@ -10,7 +10,7 @@ use glassdeck_scanner_proto::keymap::{
 use glassdeck_scanner_proto::serial::{
     self, FunctionEvents, KeyState, KeyframeLayout, KeyframePhase, SensorReadings,
 };
-use glassdeck_scanner_proto::usb::{KeyTravel, Release};
+use glassdeck_scanner_proto::usb::{KeyTravel, OverrideDepth, Release};
 
 use crate::calibration::{Calibration, UNITY_Q8};
 use crate::classic::{self, Keys, Neighbors, Settings, Thresholds};
@@ -235,6 +235,11 @@ pub struct Runtime {
     pub limits: [KeyLimits; MAX_KEYS],
     /// Keys the last scan read, in keymap order.
     pub scanned_keys: usize,
+    /// Actuation points set over USB, after position gain. Kept across keymap and mode changes,
+    /// lost on restart.
+    pub actuation_overrides: [Option<OverrideDepth>; MAX_KEYS],
+    /// Each key's actuation point from the keymap, after position gain, whether overridden or not.
+    pub keymap_actuation: [u16; MAX_KEYS],
     pub motion: [KeyMotion; MAX_KEYS],
     pub rapid: [RapidState; MAX_KEYS],
     pub key_pressed: [bool; MAX_KEYS],
@@ -314,6 +319,8 @@ impl Default for Runtime {
             travel_peak: [0; MAX_KEYS],
             limits: [KeyLimits::UNSCANNED; MAX_KEYS],
             scanned_keys: 0,
+            actuation_overrides: [None; MAX_KEYS],
+            keymap_actuation: [0; MAX_KEYS],
             motion: [KeyMotion::default(); MAX_KEYS],
             rapid: [RapidState::default(); MAX_KEYS],
             key_pressed: [false; MAX_KEYS],
@@ -712,8 +719,19 @@ impl Runtime {
         };
         let rapid = matches!(setting, Actuation::Rapid { .. });
         let gain = position_gain(layout, row, col);
-        let act = with_gain(stored_actuation, gain);
-        let release_depth = with_gain(stored_release_depth, gain);
+        let (act, release_depth) = (
+            with_gain(stored_actuation, gain),
+            with_gain(stored_release_depth, gain),
+        );
+        self.keymap_actuation[k] = act;
+        let (act, release_depth) = match self.actuation_overrides[k] {
+            Some(to) if rapid => (to.get(), release_depth),
+            Some(to) => (
+                to.get(),
+                classic::moved_release_depth(act, release_depth, to.get()),
+            ),
+            None => (act, release_depth),
+        };
         self.limits[k] = KeyLimits::new(act, release_depth, rapid, stored_release_depth);
         let flux = self.guard_flux(
             row,
@@ -788,6 +806,10 @@ impl Runtime {
                         c,
                         setting,
                     );
+                    self.keymap_actuation[base + c] = self.classic_settings[r].actuation[c];
+                    if let Some(to) = self.actuation_overrides[base + c] {
+                        self.classic_settings[r].override_actuation(c, to.get());
+                    }
                 }
             }
             classic::condition_row(r, &mut field[..width], &mut travel[..n]);
@@ -1235,9 +1257,22 @@ impl Runtime {
             travel: self.flux[k],
             peak: self.travel_peak[k],
             actuation: self.limits[k].actuation,
+            keymap_actuation: self.keymap_actuation[k],
             release: self.limits[k].release,
             pressed: self.key_pressed[k],
+            overridden: self.actuation_overrides[k].is_some(),
         })
+    }
+
+    /// Moves key `k`'s actuation point until the scanner restarts, or back to the keymap's with
+    /// `None`; whether `k` is a key.
+    pub fn set_key_actuation(&mut self, k: usize, to: Option<OverrideDepth>) -> bool {
+        let Some(slot) = self.actuation_overrides.get_mut(k) else {
+            return false;
+        };
+        *slot = to;
+        self.reload_actuation();
+        true
     }
 
     /// Starts the next peaks from the current travel, once a reader has the last ones.
@@ -1548,7 +1583,7 @@ mod tests {
         let keys: Vec<KeyTravel> = rt.key_travel().collect();
         assert_eq!(keys.len(), expected.len());
         for (key, (r, c, act, depth)) in keys.iter().zip(expected) {
-            assert_eq!(key.actuation, act, "row {r} key {c}");
+            assert_eq!((key.actuation, key.keymap_actuation), (act, act), "row {r} key {c}");
             let s = &rt.classic_settings[r];
             let release = if s.rapid[c] {
                 Release::Sensitivity(s.sensitivity[c])
@@ -1562,6 +1597,48 @@ mod tests {
         rt.restart_travel_peaks();
         rt.process_scan(&rest);
         assert_eq!(rt.key_travel().nth(3).unwrap().peak, rt.flux[3]);
+    }
+
+    #[test]
+    fn an_actuation_override_moves_one_key_and_survives_a_mode_change() {
+        let (mut rt, rest) = attached();
+        let k = 3;
+        let before: Vec<KeyTravel> = rt.key_travel().collect();
+        let Release::At(release) = before[k].release else {
+            panic!("key {k} is rapid in keymap1");
+        };
+        assert!(rt.set_key_actuation(k, OverrideDepth::new(400)));
+        rt.process_scan(&rest);
+        let after: Vec<KeyTravel> = rt.key_travel().collect();
+        assert_eq!(after[k].actuation, 400);
+        assert_eq!(after[k].keymap_actuation, before[k].actuation);
+        assert!(after[k].overridden);
+        let depth = before[k].actuation - release;
+        let moved = classic::moved_release_depth(before[k].actuation, depth, 400);
+        assert_eq!(after[k].release, Release::At(400 - moved));
+        for (i, (a, b)) in after.iter().zip(&before).enumerate() {
+            if i != k {
+                assert_eq!(
+                    (a.actuation, a.release, a.overridden),
+                    (b.actuation, b.release, false),
+                    "key {i}"
+                );
+            }
+        }
+
+        rt.active_actuation_mode = 1;
+        rt.process_scan(&rest);
+        assert_eq!(rt.key_travel().nth(k).unwrap().actuation, 400);
+
+        rt.active_actuation_mode = 0;
+        assert!(rt.set_key_actuation(k, None));
+        rt.process_scan(&rest);
+        let back = KeyTravel {
+            peak: rt.travel_peak[k],
+            ..before[k]
+        };
+        assert_eq!(rt.key_travel().nth(k).unwrap(), back);
+        assert!(!rt.set_key_actuation(MAX_KEYS, None));
     }
 
     #[test]
