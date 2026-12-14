@@ -186,6 +186,14 @@ async fn restart_key_scanner(running: State<'_, keyboard::Running>) -> Result<()
     in_keyboard("restarting the key scanner", move || keyboard::restart_scanner(&running)).await
 }
 
+/// Each key's travel, read from the key scanner's RAM.
+#[tauri::command]
+#[specta::specta]
+async fn key_travel(running: State<'_, keyboard::Running>) -> Result<keyboard::TravelRead, keyboard::KeyboardError> {
+    let running = running.inner().clone();
+    in_keyboard("reading key travel", move || keyboard::key_travel(&running)).await
+}
+
 /// Asks for a backup made elsewhere: a zip, or with `folder`, a backup folder. `None` when the
 /// dialog is cancelled.
 #[tauri::command]
@@ -1356,6 +1364,7 @@ fn bindings() -> Builder<tauri::Wry> {
             check_update_again,
             restore_flux_software,
             restart_key_scanner,
+            key_travel,
             pick_backup,
             import_backup,
             export_backup,

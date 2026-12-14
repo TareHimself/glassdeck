@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { commands, type BackupSummary, type Crash, type Keyboard as KeyboardInfo, type Scanner, type UpdateChange } from "../bindings";
-import { Button } from "../components/Button";
+import { Button, ButtonLink } from "../components/Button";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, dismissCrash, importBackup, installedOf, mine, nextRun, refreshKeyboard, restartKeyScanner, rowState, scannerSerial, shownCrash, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
@@ -466,12 +466,27 @@ function Restore() {
   );
 }
 
+function KeyTravelLink() {
+  return (
+    <section aria-label="Key travel" className={styles.section}>
+      <div className={styles.group}>
+        <Row name="Key travel">
+          <ButtonLink to="/keyboard/travel" className={styles.action}>
+            Open
+          </ButtonLink>
+        </Row>
+      </div>
+    </section>
+  );
+}
+
 function Installed({ keyboard }: { keyboard: GlassdeckKeyboard }) {
   return (
     <>
       <KeyScanner scanner={keyboard.scanner} />
       <Software keyboard={keyboard} />
       <Details keyboard={keyboard} />
+      <KeyTravelLink />
       <Backups />
       <Restore />
     </>

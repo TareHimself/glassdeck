@@ -176,6 +176,8 @@ export const commands = {
 	restoreFluxSoftware: (backup: string, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("restore_flux_software", { backup }, options)),
 	/**  Restarts the key scanner from its boot ROM, and waits for its firmware to answer. */
 	restartKeyScanner: (options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("restart_key_scanner", undefined, options)),
+	/**  Each key's travel, read from the key scanner's RAM. */
+	keyTravel: (options?: InvokeOptions) => typedError<TravelRead, KeyboardError>(__TAURI_INVOKE("key_travel", undefined, options)),
 	/**
 	 *  Asks for a backup made elsewhere: a zip, or with `folder`, a backup folder. `None` when the
 	 *  dialog is cancelled.
@@ -614,6 +616,16 @@ export type InstalledGlassdeck = {
 	offer: GlassdeckOffer,
 };
 
+/**  One key's travel, in the units the keymap's actuation depths use. */
+export type KeyTravel = {
+	travel: number,
+	/**  The deepest travel since the last read. */
+	peak: number,
+	actuation: number,
+	release: Release,
+	pressed: boolean,
+};
+
 /**
  *  The keyboard by what it runs, as far as the host can tell. `serial` is the key scanner's USB
  *  serial, which names the keyboard's backup folder.
@@ -893,6 +905,13 @@ export type QuitState =
 /**  It didn't complete while the app waited, so the user decides whether to quit. */
 { state: "failed"; task: Task };
 
+/**  When a key lets go, in key travel units. */
+export type Release = 
+/**  Below this travel. */
+{ kind: "at"; travel: number } | 
+/**  Rapid trigger: this far back up from its deepest point. */
+{ kind: "sensitivity"; distance: number };
+
 export type Renamed = {
 	/**  The name it got, made plain */
 	path: string,
@@ -1117,6 +1136,10 @@ export type ThemeWidget = {
 
 /**  Why a library folder can't be opened as its package. */
 export type Unopenable = "needs_newer_glassdeck" | "manifest_mistake" | "files_unreadable";
+
+export type TravelRead = 
+/**  In the order of `PanelLayout::keys`. */
+{ state: "keys"; keys: KeyTravel[]; actuation_mode: number } | { state: "not_reported"; firmware: string };
 
 /**  A library folder that can't be read. The rest still list. */
 export type UnreadablePackage = {

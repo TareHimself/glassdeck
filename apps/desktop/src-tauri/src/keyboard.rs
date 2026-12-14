@@ -185,6 +185,66 @@ pub fn restart_scanner(running: &Running) -> Result<(), KeyboardError> {
     scanner::leave_boot_rom().map_err(failed("restarting the key scanner"))
 }
 
+/// When a key lets go, in key travel units.
+#[derive(Clone, Copy, Debug, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Release {
+    /// Below this travel.
+    At { travel: u16 },
+    /// Rapid trigger: this far back up from its deepest point.
+    Sensitivity { distance: u16 },
+}
+
+/// One key's travel, in the units the keymap's actuation depths use.
+#[derive(Clone, Copy, Debug, Serialize, Type)]
+pub struct KeyTravel {
+    pub travel: u16,
+    /// The deepest travel since the last read.
+    pub peak: u16,
+    pub actuation: u16,
+    pub release: Release,
+    pub pressed: bool,
+}
+
+impl From<glassdeck_scanner_proto::usb::KeyTravel> for KeyTravel {
+    fn from(key: glassdeck_scanner_proto::usb::KeyTravel) -> Self {
+        use glassdeck_scanner_proto::usb::Release as Wire;
+        Self {
+            travel: key.travel,
+            peak: key.peak,
+            actuation: key.actuation,
+            release: match key.release {
+                Wire::At(travel) => Release::At { travel },
+                Wire::Sensitivity(distance) => Release::Sensitivity { distance },
+            },
+            pressed: key.pressed,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Type)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum TravelRead {
+    /// In the order of `PanelLayout::keys`.
+    Keys { keys: Vec<KeyTravel>, actuation_mode: u32 },
+    NotReported { firmware: String },
+}
+
+/// Reads each key's travel from the key scanner's RAM.
+pub fn key_travel(running: &Running) -> Result<TravelRead, KeyboardError> {
+    let _looking = running.looking.lock().unwrap_or_else(PoisonError::into_inner);
+    if running.is_running() {
+        return Err(KeyboardError::Busy);
+    }
+    let _turn = take_turn()?;
+    Ok(match scanner::key_travel().map_err(failed)? {
+        scanner::TravelRead::Keys { keys, actuation_mode } => {
+            TravelRead::Keys { keys: keys.into_iter().map(KeyTravel::from).collect(), actuation_mode }
+        }
+        scanner::TravelRead::NotReported { firmware } => TravelRead::NotReported { firmware },
+    })
+}
+
 fn take_turn() -> Result<Turn, KeyboardError> {
     Turn::try_take().map_err(failed("taking the keyboard's turn"))?.ok_or(KeyboardError::InUse)
 }

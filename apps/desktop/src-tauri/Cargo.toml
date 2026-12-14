@@ -27,6 +27,7 @@ glassdeck-package.workspace = true
 glassdeck-docs.workspace = true
 glassdeck-paths.workspace = true
 glassdeck-proto.workspace = true
+glassdeck-scanner-proto.workspace = true
 glassdeck-setup.workspace = true
 glassdeck-slang.workspace = true
 glassdeck-widget.workspace = true
@@ -48,5 +49,3 @@ trash = "5.4.0"
 windows.workspace = true
 stylua = { version = "2", default-features = false, features = ["luau"] }
 
-[dev-dependencies]
-glassdeck-scanner-proto.workspace = true

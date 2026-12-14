@@ -10,6 +10,7 @@ import { followQuitting } from "./quit";
 import { Backgrounds, ChooseBackground } from "./screens/Backgrounds";
 import { ChooseEffect, Effects } from "./screens/Effects";
 import { Keyboard } from "./screens/Keyboard";
+import { KeyTravel } from "./screens/KeyTravel";
 import { Overview } from "./screens/Overview";
 import { Settings } from "./screens/Settings";
 import { AddWidget, Widgets } from "./screens/Widgets";
@@ -36,6 +37,7 @@ const router = createBrowserRouter([
       { path: "effects", element: <Effects /> },
       { path: "effects/:id", lazy: editors.effect },
       { path: "keyboard", element: <Keyboard /> },
+      { path: "keyboard/travel", element: <KeyTravel /> },
       { path: "settings", element: <Settings /> },
     ],
   },

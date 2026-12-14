@@ -2,6 +2,8 @@ import { emit } from "@tauri-apps/api/event";
 import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { BUILT_IN_BACKGROUND } from "../bindings";
 import type {
+  KeyTravel,
+  TravelRead,
   AppliedPackage,
   AppSettings,
   BackgroundSummary,
@@ -248,6 +250,31 @@ function mockScanner(firmware: string): Scanner {
     case "driver_missing":
       return { state: "in_boot_rom", read: { state: "driver_missing" } };
   }
+}
+
+/** L presses that stop short of its actuation point, as the keyboard that asked for this view does, and one hard press that gets there. */
+const L_PEAKS = [612, 605, 618, 702, 609, 615];
+const PRESS_READS = 8;
+const L_EVERY = 20;
+const J_EVERY = 13;
+let travelReads = 0;
+
+function pressAt(read: number, every: number, peak: number): number {
+  const into = read % every;
+  return into < PRESS_READS ? Math.round(peak * Math.sin((Math.PI * into) / PRESS_READS)) : 0;
+}
+
+function mockKeyTravel(): TravelRead {
+  const read = travelReads++;
+  const l = PANEL_LAYOUT.labels.indexOf("L");
+  const j = PANEL_LAYOUT.labels.indexOf("J");
+  const lTravel = pressAt(read, L_EVERY, L_PEAKS[Math.floor(read / L_EVERY) % L_PEAKS.length] ?? 0);
+  const jTravel = pressAt(read + 5, J_EVERY, 980);
+  const keys: KeyTravel[] = PANEL_LAYOUT.keys.map((_, i) => {
+    const travel = i === l ? lTravel : i === j ? jTravel : 0;
+    return { travel, peak: travel, actuation: 650, release: { kind: "at", travel: 434 }, pressed: travel >= 650 };
+  });
+  return { state: "keys", keys, actuation_mode: 0 };
 }
 
 function mockKeyboard(): Keyboard {
@@ -912,6 +939,12 @@ const handlers: Record<string, (args: Args) => unknown> = {
   check_update_again: () => startMockUpdate("check again"),
   restore_flux_software: () => {
     throw { kind: "restore_not_ready" } satisfies KeyboardError;
+  },
+  key_travel: () => {
+    if (keyboard.running) throw { kind: "busy" };
+    if (keyboard.software === "absent") throw { kind: "failed", reason: "no key scanner on USB (looked for 3761:4015); is the keyboard plugged in?" };
+    if (keyboard.software !== "glassdeck") return { state: "not_reported", firmware: "1.4.9.D" };
+    return mockKeyTravel();
   },
   restart_key_scanner: () => {
     if (keyboard.running) throw { kind: "busy" };

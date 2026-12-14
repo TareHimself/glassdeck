@@ -16,7 +16,8 @@ use glassdeck_scanner_proto::crash::{
 };
 use glassdeck_scanner_proto::keymap::{Keymap, ProfileSettings};
 use glassdeck_scanner_proto::usb::{
-    Command, FIRMWARE_PACKET, PID, REFINEMENT_RECORD_LEN, RefinementState, Reply, RuntimeState, VID,
+    Command, FIRMWARE_PACKET, KeyTravel, KeyTravelAnswer, PID, REFINEMENT_RECORD_LEN,
+    RefinementState, Reply, RuntimeState, VID,
 };
 use glassdeck_scanner_proto::usb_descriptors::{
     EP_COMMANDS_IN, EP_COMMANDS_OUT, INTERFACE_COMMANDS,
@@ -211,6 +212,30 @@ impl std::fmt::Display for LastCrash {
 /// `None` from Glassdeck builds from before crashes were kept, which refuse the command.
 fn last_crash(pipe: &mut impl Pipe) -> Result<Option<LastCrash>> {
     Ok(optional(pipe, Command::GetLastCrash)?.and_then(|bytes| LastCrash::read(&bytes)))
+}
+
+/// Each key's travel, from firmware that reports it.
+pub enum TravelRead {
+    /// `keys` in keymap order: the order of `glassdeck_layout::Layout::keys`.
+    Keys { keys: Vec<KeyTravel>, actuation_mode: u32 },
+    /// Flux's firmware, or a Glassdeck build from before key travel.
+    NotReported { firmware: String },
+}
+
+/// Reads the key scanner's RAM; it writes nothing.
+pub fn key_travel() -> Result<TravelRead> {
+    let mut pipe = UsbPipe::open()?;
+    let firmware = firmware_version(&mut pipe)?;
+    if !firmware.starts_with(GLASSDECK_FIRMWARE) {
+        return Ok(TravelRead::NotReported { firmware });
+    }
+    let Some(data) = optional(&mut pipe, Command::GetKeyTravel)? else {
+        return Ok(TravelRead::NotReported { firmware });
+    };
+    let answer = KeyTravelAnswer::parse(&data).context("a key travel answer that doesn't read")?;
+    let keys = answer.keys().collect();
+    let state = runtime_state(&mut pipe)?.context("a key scanner that reports key travel but not its runtime state")?;
+    Ok(TravelRead::Keys { keys, actuation_mode: state.actuation_mode })
 }
 
 /// What the key scanner says about itself.
