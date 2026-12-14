@@ -2,7 +2,15 @@ import { expect, test, type Page } from "@playwright/test";
 import type { KeyTravel } from "../src/bindings";
 import { NO_HISTORY, nextHistory, TRACE_SAMPLES } from "../src/keyTravel";
 
-const key = (travel: number, peak = travel): KeyTravel => ({ travel, peak, actuation: 650, release: { kind: "at", travel: 434 }, pressed: travel >= 650 });
+const key = (travel: number, peak = travel): KeyTravel => ({
+  travel,
+  peak,
+  actuation: 650,
+  keymap_actuation: 650,
+  release: { kind: "at", travel: 434 },
+  pressed: travel >= 650,
+  overridden: false,
+});
 
 test("a press ends when the key lets go, keeping its deepest read, even one between reads", () => {
   const reads = [key(0), key(300), key(200, 610), key(40), key(0)];
@@ -50,4 +58,37 @@ test("Flux's firmware doesn't report key travel, and the page says so", async ({
   await withKeyboard(page, "flux");
   await page.goto("/keyboard/travel");
   await expect(page.getByText("The key scanner's firmware (1.4.9.D) doesn't report key travel.")).toBeVisible();
+});
+
+test("a typed actuation point moves L, and Reset puts the keymap's back", async ({ page }) => {
+  await withKeyboard(page, "glassdeck");
+  await page.goto("/keyboard/travel");
+  const selected = page.getByRole("region", { name: "Selected key" });
+  const reset = selected.getByRole("button", { name: "Reset" });
+  await expect(selected.getByText("Keymap 650")).toBeVisible();
+  await expect(reset).toBeDisabled();
+  const typed = selected.getByRole("spinbutton", { name: "Actuation point" });
+  await typed.fill("560");
+  await typed.press("Enter");
+  await expect(selected.getByText("560", { exact: true })).toBeVisible();
+  await expect(reset).toBeEnabled();
+  await expect(selected.getByText("Pressed", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await reset.click();
+  await expect(selected.getByText("650", { exact: true })).toBeVisible();
+  await expect(reset).toBeDisabled();
+});
+
+test("the slider sends when it's let go, and a point out of range is refused", async ({ page }) => {
+  await withKeyboard(page, "glassdeck");
+  await page.goto("/keyboard/travel");
+  const selected = page.getByRole("region", { name: "Selected key" });
+  const slider = selected.getByRole("slider", { name: "Actuation point" });
+  await slider.focus();
+  await slider.press("ArrowLeft");
+  await expect(selected.getByText("640", { exact: true })).toBeVisible();
+  const typed = selected.getByRole("spinbutton", { name: "Actuation point" });
+  await typed.fill("100");
+  await typed.press("Enter");
+  await expect(page.getByText("Use a whole number from 200 to 1200.")).toBeVisible();
+  await expect(selected.getByText("640", { exact: true })).toBeVisible();
 });

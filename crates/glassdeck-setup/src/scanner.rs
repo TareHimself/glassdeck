@@ -16,7 +16,7 @@ use glassdeck_scanner_proto::crash::{
 };
 use glassdeck_scanner_proto::keymap::{Keymap, ProfileSettings};
 use glassdeck_scanner_proto::usb::{
-    Command, FIRMWARE_PACKET, KeyTravel, KeyTravelAnswer, PID, REFINEMENT_RECORD_LEN,
+    ActuationOverride, Command, FIRMWARE_PACKET, KeyTravel, KeyTravelAnswer, PID, REFINEMENT_RECORD_LEN,
     RefinementState, Reply, RuntimeState, VID,
 };
 use glassdeck_scanner_proto::usb_descriptors::{
@@ -236,6 +236,29 @@ pub fn key_travel() -> Result<TravelRead> {
     let keys = answer.keys().collect();
     let state = runtime_state(&mut pipe)?.context("a key scanner that reports key travel but not its runtime state")?;
     Ok(TravelRead::Keys { keys, actuation_mode: state.actuation_mode })
+}
+
+/// Whether the key scanner took the actuation points.
+pub enum ActuationsSet {
+    Set,
+    /// Flux's firmware, or a Glassdeck build from before actuation overrides.
+    NotSupported { firmware: String },
+}
+
+/// Moves each key's actuation point in the key scanner's RAM, until it restarts; it writes nothing
+/// to flash.
+pub fn set_key_actuations(changes: &[ActuationOverride]) -> Result<ActuationsSet> {
+    let mut pipe = UsbPipe::open()?;
+    let firmware = firmware_version(&mut pipe)?;
+    if !firmware.starts_with(GLASSDECK_FIRMWARE) {
+        return Ok(ActuationsSet::NotSupported { firmware });
+    }
+    for change in changes {
+        if let (Reply::Nak, _) = request(&mut pipe, Command::SetKeyActuation, &change.encode())? {
+            return Ok(ActuationsSet::NotSupported { firmware });
+        }
+    }
+    Ok(ActuationsSet::Set)
 }
 
 /// What the key scanner says about itself.

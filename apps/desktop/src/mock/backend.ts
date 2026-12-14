@@ -258,6 +258,9 @@ const PRESS_READS = 8;
 const L_EVERY = 20;
 const J_EVERY = 13;
 let travelReads = 0;
+const KEYMAP_ACTUATION = 650;
+const KEYMAP_RELEASE = 434;
+const movedActuations = new Map<number, number>();
 
 function pressAt(read: number, every: number, peak: number): number {
   const into = read % every;
@@ -272,7 +275,18 @@ function mockKeyTravel(): TravelRead {
   const jTravel = pressAt(read + 5, J_EVERY, 980);
   const keys: KeyTravel[] = PANEL_LAYOUT.keys.map((_, i) => {
     const travel = i === l ? lTravel : i === j ? jTravel : 0;
-    return { travel, peak: travel, actuation: 650, release: { kind: "at", travel: 434 }, pressed: travel >= 650 };
+    const moved = movedActuations.get(i);
+    const actuation = moved ?? KEYMAP_ACTUATION;
+    const release = Math.round(actuation - ((KEYMAP_ACTUATION - KEYMAP_RELEASE) * actuation) / KEYMAP_ACTUATION);
+    return {
+      travel,
+      peak: travel,
+      actuation,
+      keymap_actuation: KEYMAP_ACTUATION,
+      release: { kind: "at", travel: release },
+      pressed: travel >= actuation,
+      overridden: moved !== undefined,
+    };
   });
   return { state: "keys", keys, actuation_mode: 0 };
 }
@@ -945,6 +959,13 @@ const handlers: Record<string, (args: Args) => unknown> = {
     if (keyboard.software === "absent") throw { kind: "failed", reason: "no key scanner on USB (looked for 3761:4015); is the keyboard plugged in?" };
     if (keyboard.software !== "glassdeck") return { state: "not_reported", firmware: "1.4.9.D" };
     return mockKeyTravel();
+  },
+  set_key_actuation: ({ key, to }) => {
+    if (keyboard.running) throw { kind: "busy" };
+    if (keyboard.software !== "glassdeck") throw { kind: "unavailable", reason: "The key scanner's firmware (1.4.9.D) can't move actuation points." };
+    if (to === null) movedActuations.delete(key as number);
+    else movedActuations.set(key as number, to as number);
+    return null;
   },
   restart_key_scanner: () => {
     if (keyboard.running) throw { kind: "busy" };

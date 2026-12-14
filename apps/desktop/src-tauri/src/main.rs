@@ -9,6 +9,7 @@ mod format;
 mod videos;
 mod glassdeckd;
 mod images;
+mod key_actuations;
 mod keyboard;
 mod keyboard_update;
 mod library;
@@ -194,6 +195,16 @@ async fn key_travel(running: State<'_, keyboard::Running>) -> Result<keyboard::T
     in_keyboard("reading key travel", move || keyboard::key_travel(&running)).await
 }
 
+/// Moves a key's actuation point, in the key scanner's RAM, or back to the keymap's with `None`.
+#[tauri::command]
+#[specta::specta]
+async fn set_key_actuation(app: AppHandle, key: u8, to: Option<u16>) -> Result<(), keyboard::KeyboardError> {
+    in_keyboard("moving the actuation point", move || {
+        keyboard::set_key_actuation(&app.state::<keyboard::Running>(), &app.state::<key_actuations::KeyActuations>(), key, to)
+    })
+    .await
+}
+
 /// Asks for a backup made elsewhere: a zip, or with `folder`, a backup folder. `None` when the
 /// dialog is cancelled.
 #[tauri::command]
@@ -250,6 +261,26 @@ async fn save_keyboard_logs(app: AppHandle, running: State<'_, keyboard::Running
         Ok(Some(target.display().to_string()))
     })
     .await
+}
+
+const KEEP_KEY_ACTUATIONS_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Sends moved actuation points the key scanner lost, for as long as the app runs. A failure is
+/// logged when it differs from the last one, so an unplugged keyboard doesn't fill the log.
+fn keep_key_actuations(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last_failure = None;
+        loop {
+            std::thread::sleep(KEEP_KEY_ACTUATIONS_EVERY);
+            let kept = keyboard::keep_key_actuations(&app.state::<keyboard::Running>(), &app.state::<key_actuations::KeyActuations>()).err().map(|e| format!("{e:?}"));
+            if let Some(failure) = &kept
+                && last_failure.as_ref() != Some(failure)
+            {
+                eprintln!("sending moved actuation points: {failure}");
+            }
+            last_failure = kept;
+        }
+    });
 }
 
 /// Runs a keyboard call off the async runtime; `doing` names it if the call can't finish.
@@ -1365,6 +1396,7 @@ fn bindings() -> Builder<tauri::Wry> {
             restore_flux_software,
             restart_key_scanner,
             key_travel,
+            set_key_actuation,
             pick_backup,
             import_backup,
             export_backup,
@@ -1442,12 +1474,14 @@ fn main() {
         .manage(tray::Minimized::default())
         .manage(Glassdeckd::new(data.glassdeckd_log()))
         .manage(keyboard::Running::default())
+        .manage(key_actuations::KeyActuations::open(&data.app()))
         .manage(LibraryCopies::default())
         .manage(Arc::clone(&secrets))
         .invoke_handler(bindings.invoke_handler())
         .setup(move |app| {
             bindings.mount_events(app);
             tray::install(app.handle())?;
+            keep_key_actuations(app.handle().clone());
             app.manage(Preview::start(app.handle().clone(), Arc::clone(&secrets)));
             app.manage(EffectPreview::start(app.handle().clone(), native_libraries().ok()));
             app.manage(Conversions::default());

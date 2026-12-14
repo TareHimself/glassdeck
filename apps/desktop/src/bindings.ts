@@ -178,6 +178,8 @@ export const commands = {
 	restartKeyScanner: (options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("restart_key_scanner", undefined, options)),
 	/**  Each key's travel, read from the key scanner's RAM. */
 	keyTravel: (options?: InvokeOptions) => typedError<TravelRead, KeyboardError>(__TAURI_INVOKE("key_travel", undefined, options)),
+	/**  Moves a key's actuation point, in the key scanner's RAM, or back to the keymap's with `None`. */
+	setKeyActuation: (key: number, to: number | null, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("set_key_actuation", { key, to }, options)),
 	/**
 	 *  Asks for a backup made elsewhere: a zip, or with `folder`, a backup folder. `None` when the
 	 *  dialog is cancelled.
@@ -622,8 +624,12 @@ export type KeyTravel = {
 	/**  The deepest travel since the last read. */
 	peak: number,
 	actuation: number,
+	/**  What `actuation` is when the user hasn't moved it. */
+	keymap_actuation: number,
 	release: Release,
 	pressed: boolean,
+	/**  The user moved `actuation` from the keymap's point. */
+	overridden: boolean,
 };
 
 /**

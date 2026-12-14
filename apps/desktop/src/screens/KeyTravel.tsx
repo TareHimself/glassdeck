@@ -12,6 +12,8 @@ import styles from "./KeyTravel.module.css";
 const READ_GAP_MS = 30;
 const TRACE_WIDTH = 800;
 const TRACE_HEIGHT = 200;
+const LOWEST_ACTUATION = 200;
+const DEEPEST_ACTUATION = 1200;
 
 type Reading = { read: TravelRead | null; histories: KeyHistory[]; problem: string | null };
 
@@ -85,7 +87,7 @@ function KeyMap({ layout, keys, scale, selected, onPick }: { layout: PanelLayout
               {key && (
                 <>
                   <span className={styles.fill} data-pressed={key.pressed || undefined} style={{ height: percentOf(key.travel, scale) }} />
-                  <span className={styles.actuation} style={{ bottom: percentOf(key.actuation, scale) }} />
+                  <span className={styles.actuation} data-set={key.overridden || undefined} style={{ bottom: percentOf(key.actuation, scale) }} />
                 </>
               )}
               <span className={styles.keyLabel}>{label}</span>
@@ -106,8 +108,81 @@ function KeyMap({ layout, keys, scale, selected, onPick }: { layout: PanelLayout
           <span className={styles.line} />
           Actuation point
         </span>
+        <span className={styles.legendItem}>
+          <span className={styles.line} data-set />
+          Set here
+        </span>
       </div>
     </section>
+  );
+}
+
+/** A typed or dragged point, until it's sent. */
+type Draft = number | null;
+
+function ActuationControl({ index, keyNow }: { index: number; keyNow: Key }) {
+  const [draft, setDraft] = useState<Draft>(null);
+  const [typed, setTyped] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const shown = draft ?? keyNow.actuation;
+  const send = async (to: number | null) => {
+    const result = await commands.setKeyActuation(index, to);
+    setProblem(result.status === "error" ? describeKeyboardError(result.error) : null);
+    setDraft(null);
+  };
+  const sendDraft = () => {
+    if (draft !== null && draft !== keyNow.actuation) void send(draft);
+    else setDraft(null);
+  };
+  const sendTyped = () => {
+    if (typed === null) return;
+    const value = Number(typed);
+    setTyped(null);
+    if (!Number.isInteger(value) || value < LOWEST_ACTUATION || value > DEEPEST_ACTUATION) {
+      setProblem(`Use a whole number from ${LOWEST_ACTUATION} to ${DEEPEST_ACTUATION}.`);
+      return;
+    }
+    if (value !== keyNow.actuation) void send(value);
+  };
+  return (
+    <>
+      <div className={styles.control}>
+        <label htmlFor="actuation" className={styles.controlName}>
+          Actuation point
+        </label>
+        <input
+          id="actuation"
+          type="range"
+          min={LOWEST_ACTUATION}
+          max={DEEPEST_ACTUATION}
+          step={10}
+          value={shown}
+          className={styles.slider}
+          onChange={(e) => setDraft(Number(e.target.value))}
+          onPointerUp={sendDraft}
+          onKeyUp={sendDraft}
+        />
+        <input
+          type="number"
+          aria-label="Actuation point"
+          min={LOWEST_ACTUATION}
+          max={DEEPEST_ACTUATION}
+          value={typed ?? String(shown)}
+          className={styles.number}
+          data-set={keyNow.overridden || undefined}
+          onChange={(e) => setTyped(e.target.value)}
+          onBlur={sendTyped}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") sendTyped();
+          }}
+        />
+        <span className={styles.keymap}>Keymap {keyNow.keymap_actuation}</span>
+        <Button className={styles.reset} disabled={!keyNow.overridden} onClick={() => void send(null)}>
+          Reset
+        </Button>
+      </div>
+      {problem && <Problem>{problem}</Problem>}
+    </>
   );
 }
 
@@ -115,11 +190,11 @@ function releaseStat(key: Key): [string, string] {
   return key.release.kind === "at" ? ["Release point", String(key.release.travel)] : ["Releases after rising", String(key.release.distance)];
 }
 
-function Selected({ label, keyNow, history, scale }: { label: string; keyNow: Key; history: KeyHistory; scale: number }) {
+function Selected({ index, label, keyNow, history, scale }: { index: number; label: string; keyNow: Key; history: KeyHistory; scale: number }) {
   const short = history.highest > 0 && history.highest < keyNow.actuation;
   const stats: [string, string, string?][] = [
     ["Travel", String(keyNow.travel)],
-    ["Actuation point", String(keyNow.actuation)],
+    ["Actuation point", String(keyNow.actuation), keyNow.overridden ? styles.set : undefined],
     releaseStat(keyNow),
     ["Last peak", history.lastPeak === null ? "-" : String(history.lastPeak)],
     ["Highest", history.highest > 0 ? String(history.highest) : "-", short ? styles.short : undefined],
@@ -136,6 +211,7 @@ function Selected({ label, keyNow, history, scale }: { label: string; keyNow: Ke
           </div>
         ))}
       </div>
+      <ActuationControl key={index} index={index} keyNow={keyNow} />
       <svg viewBox={`0 0 ${TRACE_WIDTH} ${TRACE_HEIGHT}`} preserveAspectRatio="none" role="img" aria-label={`Travel of ${label} over the last 4 seconds`} className={styles.trace}>
         <line x1="0" x2={TRACE_WIDTH} y1={heightOf(keyNow.actuation, scale, TRACE_HEIGHT)} y2={heightOf(keyNow.actuation, scale, TRACE_HEIGHT)} className={styles.actuationLine} />
         {keyNow.release.kind === "at" && (
@@ -196,7 +272,7 @@ export function KeyTravel() {
       {layout && read?.state === "keys" && (
         <>
           <KeyMap layout={layout} keys={keys} scale={scale} selected={selected} onPick={setPicked} />
-          {keyNow && <Selected label={layout.labels[selected] || "Space"} keyNow={keyNow} history={histories[selected] ?? NO_HISTORY} scale={scale} />}
+          {keyNow && <Selected index={selected} label={layout.labels[selected] || "Space"} keyNow={keyNow} history={histories[selected] ?? NO_HISTORY} scale={scale} />}
         </>
       )}
     </div>

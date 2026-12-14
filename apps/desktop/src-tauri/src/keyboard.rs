@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Context as _;
 use glassdeck_api::{KeyboardLink, Status};
+use glassdeck_scanner_proto::usb::{ActuationOverride, OverrideDepth};
 use glassdeck_setup::bridge::{self, Bridge, Package};
 use glassdeck_setup::archive::Contents;
 use glassdeck_setup::backups::{self, BackedUp, Saved};
@@ -20,6 +21,7 @@ use specta::Type;
 use tauri::AppHandle;
 use tauri_specta::Event as _;
 
+use crate::key_actuations::{self, KeyActuations};
 use crate::keyboard_update::{self, InstalledGlassdeck};
 use crate::logged::logged;
 use crate::quit::Busy;
@@ -202,8 +204,12 @@ pub struct KeyTravel {
     /// The deepest travel since the last read.
     pub peak: u16,
     pub actuation: u16,
+    /// What `actuation` is when the user hasn't moved it.
+    pub keymap_actuation: u16,
     pub release: Release,
     pub pressed: bool,
+    /// The user moved `actuation` from the keymap's point.
+    pub overridden: bool,
 }
 
 impl From<glassdeck_scanner_proto::usb::KeyTravel> for KeyTravel {
@@ -213,11 +219,13 @@ impl From<glassdeck_scanner_proto::usb::KeyTravel> for KeyTravel {
             travel: key.travel,
             peak: key.peak,
             actuation: key.actuation,
+            keymap_actuation: key.keymap_actuation,
             release: match key.release {
                 Wire::At(travel) => Release::At { travel },
                 Wire::Sensitivity(distance) => Release::Sensitivity { distance },
             },
             pressed: key.pressed,
+            overridden: key.overridden,
         }
     }
 }
@@ -243,6 +251,54 @@ pub fn key_travel(running: &Running) -> Result<TravelRead, KeyboardError> {
         }
         scanner::TravelRead::NotReported { firmware } => TravelRead::NotReported { firmware },
     })
+}
+
+/// Moves `key`'s actuation point to `to`, or back to the keymap's with `None`. It's saved first,
+/// so the app sends it again if the key scanner can't take it now.
+pub fn set_key_actuation(running: &Running, kept: &KeyActuations, key: u8, to: Option<u16>) -> Result<(), KeyboardError> {
+    let to = match to {
+        Some(depth) => Some(OverrideDepth::new(depth).ok_or_else(|| KeyboardError::Failed {
+            reason: format!("an actuation point must be at least {}", OverrideDepth::MIN),
+        })?),
+        None => None,
+    };
+    kept.save(key, to).map_err(|reason| KeyboardError::Failed { reason })?;
+    let _looking = running.looking.lock().unwrap_or_else(PoisonError::into_inner);
+    if running.is_running() {
+        return Err(KeyboardError::Busy);
+    }
+    let _turn = take_turn()?;
+    match scanner::set_key_actuations(&[ActuationOverride { key, to }]).map_err(failed)? {
+        scanner::ActuationsSet::Set => Ok(()),
+        scanner::ActuationsSet::NotSupported { firmware } => Err(KeyboardError::Unavailable {
+            reason: format!("The key scanner's firmware ({firmware}) can't move actuation points."),
+        }),
+    }
+}
+
+/// Sends the actuation points the key scanner lost, as after it restarts. Does nothing while the
+/// keyboard is busy or nothing is moved.
+pub fn keep_key_actuations(running: &Running, kept: &KeyActuations) -> Result<(), KeyboardError> {
+    let moved = kept.get().map_err(|reason| KeyboardError::Failed { reason })?;
+    if moved.is_empty() {
+        return Ok(());
+    }
+    let _looking = running.looking.lock().unwrap_or_else(PoisonError::into_inner);
+    if running.is_running() {
+        return Ok(());
+    }
+    let Some(_turn) = Turn::try_take().map_err(failed)? else {
+        return Ok(());
+    };
+    let scanner::TravelRead::Keys { keys, .. } = scanner::key_travel().map_err(failed)? else {
+        return Ok(());
+    };
+    let changes = key_actuations::out_of_step(&moved, &keys);
+    if changes.is_empty() {
+        return Ok(());
+    }
+    scanner::set_key_actuations(&changes).map_err(failed)?;
+    Ok(())
 }
 
 fn take_turn() -> Result<Turn, KeyboardError> {
