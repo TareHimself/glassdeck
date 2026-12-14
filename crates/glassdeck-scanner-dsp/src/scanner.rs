@@ -10,6 +10,7 @@ use glassdeck_scanner_proto::keymap::{
 use glassdeck_scanner_proto::serial::{
     self, FunctionEvents, KeyState, KeyframeLayout, KeyframePhase, SensorReadings,
 };
+use glassdeck_scanner_proto::usb::{KeyTravel, Release};
 
 use crate::calibration::{Calibration, UNITY_Q8};
 use crate::classic::{self, Keys, Neighbors, Settings, Thresholds};
@@ -187,6 +188,32 @@ pub struct Lifecycle {
     pub calibrated: bool,
 }
 
+/// A key's actuation depth and how it lets go, after position gain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyLimits {
+    pub actuation: u16,
+    pub release: Release,
+}
+
+impl KeyLimits {
+    /// Before a key's first scan. Zero bytes, like the rest of [`Runtime::DEFAULT`].
+    const UNSCANNED: Self = Self {
+        actuation: 0,
+        release: Release::At(0),
+    };
+
+    fn new(actuation: u16, release_depth: u16, rapid: bool, sensitivity: u16) -> Self {
+        Self {
+            actuation,
+            release: if rapid {
+                Release::Sensitivity(sensitivity)
+            } else {
+                Release::At(actuation.saturating_sub(release_depth))
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Runtime {
     pub lifecycle: Lifecycle,
@@ -202,6 +229,12 @@ pub struct Runtime {
     pub raw_adc: [u16; SENSORS],
     pub sensor_scaled: [i32; SENSORS],
     pub flux: [u16; MAX_KEYS],
+    /// The deepest `flux` since the travel was last read, for the key travel view.
+    pub travel_peak: [u16; MAX_KEYS],
+    /// The depths each key was judged against in the last scan.
+    pub limits: [KeyLimits; MAX_KEYS],
+    /// Keys the last scan read, in keymap order.
+    pub scanned_keys: usize,
     pub motion: [KeyMotion; MAX_KEYS],
     pub rapid: [RapidState; MAX_KEYS],
     pub key_pressed: [bool; MAX_KEYS],
@@ -278,6 +311,9 @@ impl Default for Runtime {
             raw_adc: [0; SENSORS],
             sensor_scaled: [0; SENSORS],
             flux: [0; MAX_KEYS],
+            travel_peak: [0; MAX_KEYS],
+            limits: [KeyLimits::UNSCANNED; MAX_KEYS],
+            scanned_keys: 0,
             motion: [KeyMotion::default(); MAX_KEYS],
             rapid: [RapidState::default(); MAX_KEYS],
             key_pressed: [false; MAX_KEYS],
@@ -678,6 +714,7 @@ impl Runtime {
         let gain = position_gain(layout, row, col);
         let act = with_gain(stored_actuation, gain);
         let release_depth = with_gain(stored_release_depth, gain);
+        self.limits[k] = KeyLimits::new(act, release_depth, rapid, stored_release_depth);
         let flux = self.guard_flux(
             row,
             col,
@@ -790,6 +827,12 @@ impl Runtime {
                 .step(&cfg, r, held, &travel[..n], self.scan_us);
             for c in 0..n {
                 let k = base + c;
+                self.limits[k] = KeyLimits::new(
+                    cfg.actuation[c],
+                    cfg.release_depth[c],
+                    cfg.rapid[c],
+                    cfg.sensitivity[c],
+                );
                 let (down, pending) = (
                     self.classic_keys[r].down[c],
                     self.classic_keys[r].pending[c],
@@ -1011,6 +1054,7 @@ impl Runtime {
         self.key_bitmap = [0; 32];
         self.flux = [0; MAX_KEYS];
         let Some(keyframe) = self.keyframe.attached() else {
+            self.scanned_keys = 0;
             self.fixed_change_since_us = [None; MAX_KEYS];
             self.key_pressed = [false; MAX_KEYS];
             self.rapid = [RapidState::default(); MAX_KEYS];
@@ -1037,6 +1081,10 @@ impl Runtime {
         } else {
             self.scan_classic(layout, lv, act_mode, stronger)
         };
+        self.scanned_keys = n_keys.min(MAX_KEYS);
+        for k in 0..self.scanned_keys {
+            self.travel_peak[k] = self.travel_peak[k].max(self.flux[k]);
+        }
 
         let Some(lv) = lv else {
             self.clear_actions();
@@ -1179,6 +1227,22 @@ impl Runtime {
             module_types: 0,
             module_buttons: 0,
         }
+    }
+
+    /// Each key the last scan read, for `GET_KEY_TRAVEL`.
+    pub fn key_travel(&self) -> impl ExactSizeIterator<Item = KeyTravel> + '_ {
+        (0..self.scanned_keys).map(|k| KeyTravel {
+            travel: self.flux[k],
+            peak: self.travel_peak[k],
+            actuation: self.limits[k].actuation,
+            release: self.limits[k].release,
+            pressed: self.key_pressed[k],
+        })
+    }
+
+    /// Starts the next peaks from the current travel, once a reader has the last ones.
+    pub fn restart_travel_peaks(&mut self) {
+        self.travel_peak = self.flux;
     }
 
     pub fn sensor_readings(&self, seq: u32) -> SensorReadings {
@@ -1475,6 +1539,29 @@ mod tests {
         let rest = rt.baseline_adc;
         rt.process_scan(&rest);
         (rt, rest)
+    }
+
+    #[test]
+    fn key_travel_reports_every_scanned_key_against_the_depths_it_was_judged_by() {
+        let (mut rt, rest) = attached();
+        let expected = expected(&rt, 0);
+        let keys: Vec<KeyTravel> = rt.key_travel().collect();
+        assert_eq!(keys.len(), expected.len());
+        for (key, (r, c, act, depth)) in keys.iter().zip(expected) {
+            assert_eq!(key.actuation, act, "row {r} key {c}");
+            let s = &rt.classic_settings[r];
+            let release = if s.rapid[c] {
+                Release::Sensitivity(s.sensitivity[c])
+            } else {
+                Release::At(act - depth)
+            };
+            assert_eq!(key.release, release, "row {r} key {c}");
+        }
+        rt.travel_peak[3] = 900;
+        assert_eq!(rt.key_travel().nth(3).unwrap().peak, 900);
+        rt.restart_travel_peaks();
+        rt.process_scan(&rest);
+        assert_eq!(rt.key_travel().nth(3).unwrap().peak, rt.flux[3]);
     }
 
     #[test]

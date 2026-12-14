@@ -32,6 +32,8 @@ pub enum Command {
     GetPressRefinement = 114,
     /// The crash sector's bytes, a `crash::CrashRecord` or erased flash.
     GetLastCrash = 115,
+    /// Each key's travel and the depths it's judged against, from RAM.
+    GetKeyTravel = 116,
 }
 
 impl Command {
@@ -53,6 +55,7 @@ impl Command {
             113 => PutPressRefinement,
             114 => GetPressRefinement,
             115 => GetLastCrash,
+            116 => GetKeyTravel,
             _ => return None,
         })
     }
@@ -62,9 +65,12 @@ impl Command {
     fn takes_payload(code: u8, bytes: u32, max: usize) -> bool {
         match Self::from_code(code) {
             Some(Self::PutPressRefinement) => bytes as usize == REFINEMENT_RECORD_LEN,
-            Some(Self::PressRefinementStatus | Self::GetPressRefinement | Self::GetLastCrash) => {
-                false
-            }
+            Some(
+                Self::PressRefinementStatus
+                | Self::GetPressRefinement
+                | Self::GetLastCrash
+                | Self::GetKeyTravel,
+            ) => false,
             _ => bytes as usize <= max,
         }
     }
@@ -502,6 +508,113 @@ fn words<const N: usize, const BYTES: usize>(values: [u32; N]) -> [u8; BYTES] {
     out
 }
 
+/// When a key lets go: below a fixed depth, or a distance back up from its deepest point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Release {
+    At(u16),
+    /// Rapid trigger.
+    Sensitivity(u16),
+}
+
+/// One key in the `GET_KEY_TRAVEL` answer, in the units the keymap's actuation depths use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyTravel {
+    pub travel: u16,
+    /// The deepest travel since the last `GET_KEY_TRAVEL`.
+    pub peak: u16,
+    /// After position gain, as the scan compares it.
+    pub actuation: u16,
+    pub release: Release,
+    pub pressed: bool,
+}
+
+const PRESSED: u8 = 1;
+const RAPID: u8 = 2;
+
+impl KeyTravel {
+    pub const LEN: usize = 9;
+
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        let (release, rapid) = match self.release {
+            Release::At(depth) => (depth, 0),
+            Release::Sensitivity(distance) => (distance, RAPID),
+        };
+        let mut out = [0; Self::LEN];
+        out[0..2].copy_from_slice(&self.travel.to_le_bytes());
+        out[2..4].copy_from_slice(&self.peak.to_le_bytes());
+        out[4..6].copy_from_slice(&self.actuation.to_le_bytes());
+        out[6..8].copy_from_slice(&release.to_le_bytes());
+        out[8] = rapid | if self.pressed { PRESSED } else { 0 };
+        out
+    }
+
+    fn parse(p: &[u8; Self::LEN]) -> Option<Self> {
+        let half = |at: usize| u16::from_le_bytes([p[at], p[at + 1]]);
+        let flags = p[8];
+        if flags & !(PRESSED | RAPID) != 0 {
+            return None;
+        }
+        Some(Self {
+            travel: half(0),
+            peak: half(2),
+            actuation: half(4),
+            release: if flags & RAPID != 0 {
+                Release::Sensitivity(half(6))
+            } else {
+                Release::At(half(6))
+            },
+            pressed: flags & PRESSED != 0,
+        })
+    }
+}
+
+pub const KEY_TRAVEL_FORMAT: u8 = 1;
+const KEY_TRAVEL_HEADER_LEN: usize = 2;
+
+/// The `GET_KEY_TRAVEL` answer: the format, the key count, then each key in keymap order.
+pub struct KeyTravelAnswer<'a> {
+    keys: &'a [[u8; KeyTravel::LEN]],
+}
+
+impl<'a> KeyTravelAnswer<'a> {
+    pub const fn len(keys: usize) -> usize {
+        KEY_TRAVEL_HEADER_LEN + keys * KeyTravel::LEN
+    }
+
+    /// Writes the answer for `keys` to `out`; the bytes written, or `None` when they don't fit.
+    pub fn encode(keys: impl ExactSizeIterator<Item = KeyTravel>, out: &mut [u8]) -> Option<usize> {
+        let len = Self::len(keys.len());
+        let count = u8::try_from(keys.len()).ok()?;
+        let out = out.get_mut(..len)?;
+        out[0] = KEY_TRAVEL_FORMAT;
+        out[1] = count;
+        let slots = out[KEY_TRAVEL_HEADER_LEN..]
+            .as_chunks_mut::<{ KeyTravel::LEN }>()
+            .0;
+        for (slot, key) in slots.iter_mut().zip(keys) {
+            *slot = key.encode();
+        }
+        Some(len)
+    }
+
+    pub fn parse(payload: &'a [u8]) -> Option<Self> {
+        let (&[format, count], rest) = payload.split_first_chunk::<KEY_TRAVEL_HEADER_LEN>()?;
+        if format != KEY_TRAVEL_FORMAT || rest.len() != count as usize * KeyTravel::LEN {
+            return None;
+        }
+        let (keys, _) = rest.as_chunks::<{ KeyTravel::LEN }>();
+        keys.iter()
+            .all(|k| KeyTravel::parse(k).is_some())
+            .then_some(Self { keys })
+    }
+
+    pub fn keys(&self) -> impl ExactSizeIterator<Item = KeyTravel> + 'a {
+        self.keys
+            .iter()
+            .map(|k| KeyTravel::parse(k).expect("checked in parse"))
+    }
+}
+
 pub const REFINEMENT_FORMAT: u32 = 1;
 pub const REFINEMENT_HEADER_LEN: usize = 16;
 pub const REFINEMENT_PAYLOAD_LEN: usize = 1456;
@@ -900,6 +1013,34 @@ mod tests {
                 Some(refinement)
             );
         }
+        let keys = [
+            KeyTravel {
+                travel: 612,
+                peak: 640,
+                actuation: 650,
+                release: Release::At(434),
+                pressed: false,
+            },
+            KeyTravel {
+                travel: 900,
+                peak: 1010,
+                actuation: 336,
+                release: Release::Sensitivity(254),
+                pressed: true,
+            },
+        ];
+        let mut out = [0; 64];
+        let len = KeyTravelAnswer::encode(keys.into_iter(), &mut out).unwrap();
+        assert_eq!(len, KeyTravelAnswer::len(2));
+        let answer = KeyTravelAnswer::parse(&out[..len]).unwrap();
+        assert!(answer.keys().eq(keys));
+        assert!(KeyTravelAnswer::parse(&out[..len - 1]).is_none());
+        out[len - 1] |= 4;
+        assert!(KeyTravelAnswer::parse(&out[..len]).is_none());
+        assert_eq!(
+            KeyTravelAnswer::encode(keys.into_iter(), &mut out[..10]),
+            None
+        );
         assert_eq!(u32_argument(&[1, 0, 0, 0, 9]), Some(1));
         assert_eq!(u32_argument(&[1, 0]), None);
     }

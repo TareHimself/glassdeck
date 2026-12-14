@@ -5,8 +5,8 @@
 use glassdeck_scanner_proto::crash::RECORD_LEN;
 use glassdeck_scanner_proto::keymap::{Keymap, ProfileSettings};
 use glassdeck_scanner_proto::usb::{
-    Command, CommandCode, REFINEMENT_RECORD_LEN, RefinementRecord, RefinementState, Reply,
-    RuntimeState, u32_argument,
+    Command, CommandCode, KeyTravelAnswer, REFINEMENT_RECORD_LEN, RefinementRecord,
+    RefinementState, Reply, RuntimeState, u32_argument,
 };
 
 use crate::scanner::Runtime;
@@ -189,6 +189,16 @@ pub fn answer<const MAX: usize>(
             Answer::ack(RuntimeState::LEN)
         }
         Command::GetRuntimeState => Answer::NAK,
+        Command::GetKeyTravel if payload.is_empty() => {
+            match KeyTravelAnswer::encode(rt.key_travel(), out) {
+                Some(len) => {
+                    rt.restart_travel_peaks();
+                    Answer::ack(len)
+                }
+                None => Answer::NAK,
+            }
+        }
+        Command::GetKeyTravel => Answer::NAK,
     }
 }
 
@@ -392,6 +402,13 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn key_travel_without_a_frame_has_no_keys_and_takes_no_payload() {
+        let mut s = Scanner::new();
+        assert_eq!(s.request(Command::GetKeyTravel, &[]), ack(&[1, 0]));
+        assert_eq!(s.request(Command::GetKeyTravel, &[1]), nak());
     }
 
     #[test]
