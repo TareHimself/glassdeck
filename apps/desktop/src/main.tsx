@@ -12,6 +12,10 @@ import { ChooseEffect, Effects } from "./screens/Effects";
 import { Keyboard } from "./screens/Keyboard";
 import { KeyActuation } from "./screens/KeyActuation";
 import { Overview } from "./screens/Overview";
+import { KeyLayersTab } from "./screens/KeyLayersTab";
+import { KeySets } from "./screens/KeySets";
+import { LayerEditor } from "./screens/LayerEditor";
+import { Layers } from "./screens/Layers";
 import { Settings } from "./screens/Settings";
 import { AddWidget, Widgets } from "./screens/Widgets";
 import "@fontsource-variable/inter";
@@ -23,6 +27,7 @@ const editors = {
   widget: async () => ({ Component: (await import("./screens/WidgetEditor")).WidgetEditor }),
   background: async () => ({ Component: (await import("./screens/BackgroundEditor")).BackgroundEditor }),
   effect: async () => ({ Component: (await import("./screens/EffectEditor")).EffectEditor }),
+  keySet: async () => ({ Component: (await import("./screens/KeySetEditor")).KeySetEditor }),
 };
 
 const router = createBrowserRouter([
@@ -30,12 +35,18 @@ const router = createBrowserRouter([
     element: <Layout />,
     children: [
       { index: true, element: <Overview /> },
+      { path: "key-layers", element: <KeyLayersTab /> },
       { path: "widgets", element: <Widgets /> },
       { path: "widgets/:id", lazy: editors.widget },
       { path: "backgrounds", element: <Backgrounds /> },
       { path: "backgrounds/:id", lazy: editors.background },
       { path: "effects", element: <Effects /> },
       { path: "effects/:id", lazy: editors.effect },
+      { path: "layers", element: <Layers /> },
+      { path: "layers/new", element: <LayerEditor /> },
+      { path: "layers/:id", element: <LayerEditor /> },
+      { path: "key-sets", element: <KeySets /> },
+      { path: "key-sets/:id", lazy: editors.keySet },
       { path: "keyboard", element: <Keyboard /> },
       { path: "keyboard/actuation", element: <KeyActuation /> },
       { path: "settings", element: <Settings /> },

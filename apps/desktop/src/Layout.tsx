@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { NavLink, Outlet } from "react-router";
+import { NavLink, Outlet, useMatch } from "react-router";
 import { describeError, keyboardLabel, useGlassdeckd, type Connection } from "./glassdeckd";
 import { installedOf, useKeyboard } from "./keyboard";
 import { useUpdating } from "./keyboardUpdate";
@@ -94,7 +94,25 @@ const SETTINGS_ICON = (
   </NavIcon>
 );
 
+const LAYERS_ICON = (
+  <NavIcon>
+    <path d="M9 2l7 3.5-7 3.5-7-3.5z" />
+    <path d="M2 9l7 3.5 7-3.5" />
+    <path d="M2 12.5l7 3.5 7-3.5" />
+  </NavIcon>
+);
+
+const KEY_SETS_ICON = (
+  <NavIcon>
+    <rect x="2" y="2" width="6" height="6" rx="1.5" />
+    <rect x="10" y="2" width="6" height="6" rx="1.5" />
+    <rect x="2" y="10" width="6" height="6" rx="1.5" />
+    <rect x="10" y="10" width="6" height="6" rx="1.5" />
+  </NavIcon>
+);
+
 export function Layout() {
+  const onKeyLayersTab = useMatch("/key-layers") !== null;
   const connection = useGlassdeckd((s) => s.connection);
   const link = linkSummary(connection);
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
@@ -103,7 +121,7 @@ export function Layout() {
   return (
     <div className={styles.shell}>
       <nav aria-label="Main" className={styles.sidebar}>
-        <NavLink className={styles.item} to="/" end>
+        <NavLink className={({ isActive }) => (isActive || onKeyLayersTab ? `${styles.item} active` : styles.item)} to="/" end>
           {OVERVIEW_ICON}
           Overview
         </NavLink>
@@ -118,6 +136,14 @@ export function Layout() {
         <NavLink className={styles.item} to="/backgrounds">
           {BACKGROUNDS_ICON}
           Backgrounds
+        </NavLink>
+        <NavLink className={styles.item} to="/layers">
+          {LAYERS_ICON}
+          Layers
+        </NavLink>
+        <NavLink className={styles.item} to="/key-sets">
+          {KEY_SETS_ICON}
+          Key sets
         </NavLink>
         <NavLink className={styles.item} to="/keyboard">
           {KEYBOARD_ICON}

@@ -3,6 +3,9 @@ import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks"
 import { BUILT_IN_BACKGROUND } from "../bindings";
 import type {
   KeyTravel,
+  KeySetSummary,
+  Layer,
+  NewKeySet,
   TravelRead,
   AppliedPackage,
   AppSettings,
@@ -45,7 +48,7 @@ import type {
   VideoUpdate,
   WidgetSummary,
 } from "../bindings";
-import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, RIPPLE_SHADER, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WEATHER_OPTIONS, WIDGETS } from "./fixtures";
+import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, KEY_SET_FILES, KEY_SETS, LAYERS, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, RIPPLE_SHADER, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WEATHER_OPTIONS, WIDGETS } from "./fixtures";
 import { canvasFrame, effectRing, equalizerPart, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
 
 const STALE_FRAME = staleFrame();
@@ -76,6 +79,9 @@ const state = {
   widgets: structuredClone(WIDGETS),
   backgrounds: structuredClone(BACKGROUNDS),
   effects: structuredClone(EFFECTS),
+  layers: structuredClone(LAYERS),
+  keySets: structuredClone(KEY_SETS),
+  keySetFiles: new Map<string, SourceFile[]>(),
   /** The key effect preview's run, while one is shown */
   effectRun: null as number | null,
   theme: structuredClone(THEME),
@@ -708,6 +714,42 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return copies;
   },
   list_widgets: () => ({ widgets: state.widgets, unreadable: [...unreadable("widget"), ...halfCopies("widget")] }),
+  list_layers: () => ({ layers: [...state.layers].sort((a, b) => a.layer.name.toLowerCase().localeCompare(b.layer.name.toLowerCase()) || a.id.localeCompare(b.id)), unreadable: [] }),
+  save_layer: ({ id, layer }) => {
+    const saved = layer as Layer;
+    if (saved.name.trim() === "") throw { kind: "invalid_title", reason: "Give the layer a name" } satisfies LibraryError;
+    const taken = (slug: string) => state.layers.some((l) => l.id === slug);
+    let newId = id as string | null;
+    if (newId === null) {
+      const base = saved.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "layer";
+      newId = base;
+      for (let n = 2; taken(newId); n++) newId = `${base}-${n}`;
+      state.layers.push({ id: newId, layer: structuredClone(saved) });
+    } else {
+      const found = state.layers.find((l) => l.id === newId);
+      if (!found) throw { kind: "not_found", id: newId } satisfies LibraryError;
+      found.layer = structuredClone(saved);
+    }
+    return newId;
+  },
+  delete_layer: ({ id }) => {
+    state.layers = state.layers.filter((l) => l.id !== id);
+    return null;
+  },
+  list_key_sets: () => ({ sets: state.keySets, unreadable: [] }),
+  create_key_set: ({ keySet: created }) => {
+    const { title, id } = created as NewKeySet;
+    const made: KeySetSummary = { id: `key_set.${id}`, title, version: "1.0.0", built_in: false, problem: null, keys: [{ id: "main", title, prevents_default: true }] };
+    state.keySets.push(made);
+    return made;
+  },
+  read_key_set: ({ id }) => ({ key_set: keySet(id as string), files: state.keySetFiles.get(id as string) ?? structuredClone(KEY_SET_FILES) }),
+  save_key_set: ({ id, edit }) => {
+    const { title, version, files } = edit as SourceEdit;
+    state.keySetFiles.set(id as string, files);
+    return Object.assign(keySet(id as string), { title, version });
+  },
+  check_key_set: () => ({ problems: [], checked: 1 }),
   list_effects: () => ({ effects: state.effects, unreadable: halfCopies("effect") }),
   create_effect: ({ effect: created }) => {
     const { title, id, program } = created as NewEffect;
@@ -1024,6 +1066,12 @@ function fakeLanguageServer(session: number, request: LspRequest) {
 }
 
 /** `?unreadable` adds a package of each type that can't be read. */
+function keySet(id: string): KeySetSummary {
+  const found = state.keySets.find((s) => s.id === id && !s.built_in);
+  if (!found) throw { kind: "not_found", id } satisfies LibraryError;
+  return found;
+}
+
 function unreadable(type: "widget" | "background") {
   if (!new URLSearchParams(window.location.search).has("unreadable")) return [];
   return [{ id: `${type}.local.user.newer`, why: "needs_newer_glassdeck" }] satisfies UnreadablePackage[];
@@ -1150,7 +1198,7 @@ function sendTried(id: string, older_api: OlderApi | null) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames };
+    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames; appliedTheme: () => Theme; layers: () => typeof state.layers };
   }
 }
 
@@ -1181,5 +1229,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames };
+  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames, appliedTheme: () => state.theme, layers: () => state.layers };
 }

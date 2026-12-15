@@ -411,9 +411,9 @@ pub fn widget_folder(root: &Path, id: &QualifiedId) -> Result<PathBuf, LibraryEr
     typed_folder(root, id, PackageType::Widget)
 }
 
-/// The folder of a widget or key effect: the packages whose resources the gallery edits.
+/// The folder of a widget, key effect or key set: the packages whose resources the gallery edits.
 pub fn resources_folder(root: &Path, id: &QualifiedId) -> Result<PathBuf, LibraryError> {
-    if !matches!(id.package_type(), PackageType::Widget | PackageType::Effect) {
+    if !matches!(id.package_type(), PackageType::Widget | PackageType::Effect | PackageType::KeySet) {
         return Err(LibraryError::NotFound { id: id.to_string() });
     }
     Ok(package_folder(root, id)?.path)

@@ -1,4 +1,4 @@
-import { BUILT_IN_BACKGROUND, type BackgroundSummary, type EffectSummary, type PanelLayout, type PanelRect, type SourceFile, type Status, type StreamEntry, type Theme, type WidgetSummary } from "../bindings";
+import { BUILT_IN_BACKGROUND, type BackgroundSummary, type EffectSummary, type KeySetSummary, type LayerItem, type Placed, type SetKey, type Value, type PanelLayout, type PanelRect, type SourceFile, type Status, type StreamEntry, type Theme, type WidgetSummary } from "../bindings";
 
 export const WIDGETS: WidgetSummary[] = [
   { id: "widget.local.user.clock", title: "Clock", version: "1.0.0", sizing: { kind: "range", size: { w: 320, h: 160 }, min: { w: 160, h: 80 }, max: { w: 640, h: 248 } }, has_options: true, runs_on_host: false, preview: null, older_api: null },
@@ -47,6 +47,7 @@ export const THEME: Theme = {
   stream: null,
   widgets: [{ package: "widget.local.user.clock", x: 8, y: 21, w: 320, h: 160, options: {} }],
   effect: { package: "effect.local.user.sparkle", options: {} },
+  stacks: { base: [{ layer: "music", priority: "high", controlled: false }, { layer: "desk", priority: "normal", controlled: false }], fn: [{ layer: "fn-tools", priority: "normal", controlled: false }] },
 };
 
 export const STATUS: Status = {
@@ -185,4 +186,42 @@ const KEYS = ansiKeys();
 const WIDGET_AREA_GAP_ABOVE_KEYS = 80;
 
 /** As glassdeck-layout gives it: the widget area spans the panel from its top to Keyglass's divide above the keys. */
-export const PANEL_LAYOUT: PanelLayout = { keys: KEYS, labels: KEY_LABELS, widget_area: { x: 0, y: 0, w: 1920, h: (KEYS[0]?.y ?? 0) - WIDGET_AREA_GAP_ABOVE_KEYS } };
+/** Each key's slot name, as `key_layers::slot_names` gives them for the default keymap: the Fn keys have none. */
+const SLOTS: (string | null)[] = ["KC_ESCAPE", "KC_F1", "KC_F2", "KC_F3", "KC_F4", "KC_F5", "KC_F6", "KC_F7", "KC_F8", "KC_F9", "KC_F10", "KC_F11", "KC_F12", "KC_PRINT_SCREEN", "KC_INSERT", "KC_DELETE", "KC_GRAVE", "KC_1", "KC_2", "KC_3", "KC_4", "KC_5", "KC_6", "KC_7", "KC_8", "KC_9", "KC_0", "KC_MINUS", "KC_EQUAL", "KC_BACKSPACE", "KC_HOME", "KC_TAB", "KC_Q", "KC_W", "KC_E", "KC_R", "KC_T", "KC_Y", "KC_U", "KC_I", "KC_O", "KC_P", "KC_LEFT_BRACKET", "KC_RIGHT_BRACKET", "KC_BACKSLASH", "KC_END", "KC_CAPS_LOCK", "KC_A", "KC_S", "KC_D", "KC_F", "KC_G", "KC_H", "KC_J", "KC_K", "KC_L", "KC_SEMICOLON", "KC_QUOTE", "KC_ENTER", "KC_PAGE_UP", "KC_LEFT_SHIFT", "KC_Z", "KC_X", "KC_C", "KC_V", "KC_B", "KC_N", "KC_M", "KC_COMMA", "KC_DOT", "KC_SLASH", "KC_RIGHT_SHIFT", "KC_UP", "KC_PAGE_DOWN", "KC_LEFT_CTRL", null, "KC_LEFT_GUI", "KC_LEFT_ALT", "KC_SPACE", "KC_RIGHT_ALT", null, "KC_RIGHT_CTRL", "KC_LEFT", "KC_DOWN", "KC_RIGHT"];
+
+export const PANEL_LAYOUT: PanelLayout = { keys: KEYS, labels: KEY_LABELS, slots: SLOTS, widget_area: { x: 0, y: 0, w: 1920, h: (KEYS[0]?.y ?? 0) - WIDGET_AREA_GAP_ABOVE_KEYS } };
+
+const SET_KEYS = (keys: [string, string, boolean][]): SetKey[] => keys.map(([id, title, prevents_default]) => ({ id, title, prevents_default }));
+
+/** Built-in sets first, then the library's, as `list_key_sets` sends them. */
+export const KEY_SETS: KeySetSummary[] = [
+  { id: "builtin", title: "Built in", version: "", built_in: true, problem: null, keys: SET_KEYS([["image", "Image", false], ["send", "Send", true], ["blank", "Blank", true], ["lock", "Lock", true], ["dim", "Dim", true], ["bright", "Bright", true], ["sleep", "Sleep", true]]) },
+  { id: "media-icons", title: "Media icons", version: "", built_in: true, problem: null, keys: SET_KEYS([["prev", "Previous", false], ["play", "Play", false], ["next", "Next", false], ["mute", "Mute", false], ["vol-down", "Volume down", false], ["vol-up", "Volume up", false]]) },
+  { id: "key_set.local.user.obs", title: "OBS", version: "1.0.0", built_in: false, problem: null, keys: SET_KEYS([["record", "Record", true], ["scene-1", "Scene 1", true], ["scene-2", "Scene 2", true], ["replay", "Replay", true]]) },
+  { id: "key_set.local.user.spotify", title: "Spotify", version: "1.0.0", built_in: false, problem: null, keys: SET_KEYS([["prev", "Previous", true], ["play", "Play", true], ["next", "Next", true]]) },
+];
+
+const placed = (set: string, key: string, options: Record<string, Value> = {}): Placed => ({ set, key, options });
+
+export const LAYERS: LayerItem[] = [
+  { id: "desk", layer: { name: "Desk", sets: { builtin: {}, "media-icons": {} }, slots: { KC_F5: placed("media-icons", "prev"), KC_F6: placed("media-icons", "play"), KC_F7: placed("builtin", "lock"), KC_F11: placed("media-icons", "vol-down"), KC_F12: placed("media-icons", "vol-up") } } },
+  { id: "music", layer: { name: "Music", sets: { "key_set.local.user.spotify": {} }, slots: { KC_F7: placed("key_set.local.user.spotify", "prev"), KC_F8: placed("key_set.local.user.spotify", "play"), KC_F9: placed("key_set.local.user.spotify", "next") } } },
+  { id: "streaming", layer: { name: "Streaming", sets: { "key_set.local.user.obs": {} }, slots: { KC_F1: placed("key_set.local.user.obs", "record"), KC_F2: placed("key_set.local.user.obs", "scene-1"), KC_F3: placed("key_set.local.user.obs", "scene-2"), KC_F4: placed("key_set.local.user.obs", "replay") } } },
+  { id: "fn-tools", layer: { name: "Fn tools", sets: { builtin: {} }, slots: { KC_F1: placed("builtin", "dim"), KC_F2: placed("builtin", "bright"), KC_DELETE: placed("builtin", "sleep") } } },
+];
+
+export const KEY_SET_FILES: SourceFile[] = [
+  {
+    name: "keyboard.luau",
+    text: `script.key("record", {
+    title = "Record",
+    prevents_default = true,
+    create = function(key: Key)
+        key.on_draw(function(ui: Ui)
+            ui:text("Record", { size = ui.size, font_size = ui.size.y * 0.25, align = "center" })
+        end)
+    end,
+})
+`,
+  },
+];

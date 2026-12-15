@@ -21,7 +21,7 @@ import {
   type WidgetSummary,
 } from "../bindings";
 import { Button } from "../components/Button";
-import { BACK_TO_OVERVIEW, PageHeader } from "../components/PageHeader";
+import { BACK_TO_OVERVIEW } from "../components/PageHeader";
 import { Select } from "../components/Select";
 import { Segments } from "../components/Segments";
 import { IncompatibleSign } from "../components/Incompatible";
@@ -43,6 +43,8 @@ import { BackgroundOptionsDrawer, useBackgroundOptionsSource } from "./Backgroun
 import { SelectedWidget } from "./SelectedWidget";
 import { gripsFor, SelectionFrame } from "./SelectionFrame";
 import { addedWidget } from "./Widgets";
+import { OverviewHeader } from "./OverviewHeader";
+import { useDraftLayers } from "../keyLayers";
 import styles from "./Overview.module.css";
 
 
@@ -131,7 +133,7 @@ function useWidth(): [(element: HTMLElement | null) => void, number] {
 }
 
 /** The Overview's Apply to keyboard, which sends the draft. */
-function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyState, "converting">; updating: boolean; onApply: () => void }) {
+export function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyState, "converting">; updating: boolean; onApply: () => void }) {
   switch (state) {
     case "set up":
       return (
@@ -581,7 +583,8 @@ export function Overview() {
   const liveStream = attached ? draft?.stream : null;
   const edited = useMemo(() => !!draft && !!shown && !sameTheme(draft, shown), [draft, shown]);
   const effectId = draft?.effect?.package ?? null;
-  const changed = useNeedsApplying(draft ? [draft.background.package, ...placedWidgets.map((w) => w.package), ...(effectId ? [effectId] : [])] : []);
+  const draftLayers = useDraftLayers(draft);
+  const changed = useNeedsApplying(draft ? [draft.background.package, ...placedWidgets.map((w) => w.package), ...(effectId ? [effectId] : []), ...draftLayers.keySets] : []);
   const effectPreview = useEffectPreview(effectId ? previewedOf(effectId) : null, effectId ?? "");
   /** A clicked key goes to the key effect and to a canvas background, as a real press does on the keyboard. */
   const press = (key: number, down: boolean) => {
@@ -604,7 +607,7 @@ export function Overview() {
   if (connection.state === "lost") {
     return (
       <div className={styles.page}>
-        <PageHeader title="Overview" />
+        <OverviewHeader />
         <Problem>{describeError(connection.error)}</Problem>
       </div>
     );
@@ -613,7 +616,7 @@ export function Overview() {
     const waiting = waitingFor(connection, active);
     return (
       <div className={styles.page}>
-        <PageHeader title="Overview" />
+        <OverviewHeader />
         {waiting !== null ? (
           <div className={styles.columns}>
             <section aria-label="Keyboard preview" className={styles.preview}>
@@ -642,12 +645,11 @@ export function Overview() {
 
   return (
     <div className={styles.page}>
-      <PageHeader
-        title="Overview"
+      <OverviewHeader
         actions={
           <>
             <Button onClick={() => setShowKeys(!showKeys)}>{showKeys ? "Hide keys" : "Show keys"}</Button>
-            <ApplyDraft state={applyState({ converting: false, needsSetup, onKeyboard: cantShow === null, unsaved: edited, changed, applying })} updating={updating} onApply={() => void apply()} />
+            <ApplyDraft state={applyState({ converting: false, needsSetup, onKeyboard: cantShow === null, unsaved: edited, changed: changed || draftLayers.edited, applying })} updating={updating} onApply={() => void apply()} />
           </>
         }
       />

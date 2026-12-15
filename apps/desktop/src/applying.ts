@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, commands, events, type AppliedPackage, type LibraryCopy, type Theme } from "./bindings";
 import { useDraft } from "./draft";
 import { activeTheme, describeError, keyboardProblem, useGlassdeckd } from "./glassdeckd";
+import { rememberAppliedLayers } from "./keyLayers";
 import { describeLibraryError } from "./library";
 import { refreshWaitingSecrets, useSecrets } from "./secrets";
 
@@ -108,6 +109,7 @@ export function useApplyTheme() {
     void refreshWaitingSecrets();
     if (result.status === "ok") {
       setProblem(null);
+      void rememberAppliedLayers(theme);
       return true;
     }
     const error = result.error;

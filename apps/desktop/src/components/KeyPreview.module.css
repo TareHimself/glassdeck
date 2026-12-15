@@ -1,0 +1,86 @@
+.panel {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  container-type: inline-size;
+  border: 1px solid #2a303b;
+  box-shadow: 0 0 0 6px var(--surface);
+  background: radial-gradient(circle 50cqw at 30% 40%, rgba(214, 107, 120, 0.55), transparent), radial-gradient(circle 56cqw at 80% 70%, rgba(13, 92, 133, 0.7), transparent), linear-gradient(180deg, #0f0a29, #3d1c73);
+}
+
+.key {
+  position: absolute;
+  margin: 0;
+  box-sizing: border-box;
+  border-radius: 0.7cqw;
+  background: rgba(6, 4, 20, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.88);
+  font-family: var(--font);
+  font-size: 0.9cqw;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.4cqw;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.corner {
+  position: absolute;
+  left: 0.45cqw;
+  top: 0.25cqw;
+  font-size: 0.55cqw;
+  opacity: 0.6;
+}
+
+.face {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2cqw;
+}
+
+.icon {
+  width: 1.55cqw;
+  height: 1.55cqw;
+}
+
+.caption {
+  font-size: 0.6cqw;
+  opacity: 0.8;
+}
+
+.mini {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  overflow: hidden;
+  container-type: inline-size;
+  border: 1px solid #2a303b;
+  background: linear-gradient(180deg, #0f0a29, #3d1c73);
+}
+
+.miniKey {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 0.7cqw;
+  background: rgba(6, 4, 20, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.miniKey[data-placed] {
+  background: rgba(141, 188, 255, 0.28);
+  border: 1px solid rgba(141, 188, 255, 0.7);
+}
+
+.miniIcon {
+  width: 3.2cqw;
+  height: 3.2cqw;
+}

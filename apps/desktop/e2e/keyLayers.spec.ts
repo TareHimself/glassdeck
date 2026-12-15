@@ -1,0 +1,122 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { StackEntry } from "../src/bindings";
+import { dropped, ordered } from "../src/keyLayers";
+
+const entry = (layer: string, priority: StackEntry["priority"]): StackEntry => ({ layer, priority, controlled: false });
+
+test("the keyboard reads a stack by priority, then in the order listed", () => {
+  const stack = [entry("desk", "normal"), entry("game", "low"), entry("music", "high"), entry("meet", "normal")];
+  expect(ordered(stack).map((e) => e.layer)).toEqual(["music", "desk", "meet", "game"]);
+});
+
+test("a dropped layer takes the priority of where it lands, before or after a row or at the end of a group", () => {
+  const stack = [entry("music", "high"), entry("desk", "normal"), entry("meet", "normal")];
+  expect(dropped(stack, "desk", { over: "meet", priority: "normal", after: true }).map((e) => e.layer)).toEqual(["music", "meet", "desk"]);
+  expect(dropped(stack, "meet", { over: "music", priority: "high", after: false })).toEqual([entry("meet", "high"), entry("music", "high"), entry("desk", "normal")]);
+  expect(dropped(stack, "music", { over: null, priority: "low", after: true }).at(-1)).toEqual(entry("music", "low"));
+  expect(dropped(stack, "desk", { over: "desk", priority: "normal", after: true })).toBe(stack);
+});
+
+const toKeyLayers = async (page: Page) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Overview" }).getByRole("link", { name: "Key layers" }).click();
+};
+
+test("the Key layers tab shows each stack's layers by priority and applies the changes made there", async ({ page }) => {
+  await toKeyLayers(page);
+  await expect(page.getByRole("heading", { name: "Base layers" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove Music from Base" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Apply to keyboard" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Fn held" }).click();
+  await expect(page.getByRole("heading", { name: "Fn layers" })).toBeVisible();
+  await page.getByRole("button", { name: "Add a layer" }).click();
+  await expect(page.getByRole("option", { name: /Fn tools/ })).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("searchbox", { name: "Search layers" }).fill("stream");
+  await page.getByRole("option", { name: /Streaming/ }).click();
+  await page.getByRole("group", { name: "How Streaming turns on" }).getByRole("button", { name: "Controlled" }).click();
+  await expect(page.getByRole("link", { name: "Edit" })).toHaveAttribute("href", "/layers/streaming");
+
+  await page.getByRole("button", { name: "Apply to keyboard" }).click();
+  await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeVisible();
+  const applied = await page.evaluate(() => window.glassdeckMock?.appliedTheme().stacks?.fn);
+  expect(applied).toEqual([entry("fn-tools", "normal"), { layer: "streaming", priority: "normal", controlled: true }]);
+
+  await page.getByRole("button", { name: "Remove Streaming from Fn" }).click();
+  await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeVisible();
+});
+
+test("an edited layer the theme uses needs applying again", async ({ page }) => {
+  await toKeyLayers(page);
+  await page.getByRole("button", { name: "Remove Desk from Base" }).click();
+  await page.getByRole("button", { name: "Apply to keyboard" }).click();
+  await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Layers", exact: true }).click();
+  await page.getByRole("link", { name: "Edit Music" }).click();
+  await page.getByRole("textbox", { name: "Layer name" }).fill("Music keys");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Overview" }).first().click();
+  await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeVisible();
+});
+
+test("the Layer editor places a picked key on the keys clicked, with a Send key's code and label", async ({ page }) => {
+  await page.goto("/layers");
+  await page.getByRole("link", { name: "New layer" }).click();
+  await page.getByRole("textbox", { name: "Layer name" }).fill("Shortcuts");
+  await expect(page.getByText("Add a key set to pick its keys.")).toBeVisible();
+
+  await page.getByRole("searchbox", { name: "Search key sets" }).fill("built");
+  await page.getByRole("option", { name: /Built in/ }).click();
+  await page.getByRole("button", { name: /^Send/ }).click();
+  await expect(page.getByText("Click keys to place Send")).toBeVisible();
+  await page.getByRole("button", { name: "F8", exact: true }).click();
+  await page.getByRole("button", { name: "F9", exact: true }).click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByText("2 keys placed")).toBeVisible();
+
+  await page.getByRole("textbox", { name: "Code" }).fill("kc_f13");
+  await page.getByLabel("Label").fill("Go");
+  await expect(page.getByText("Prevented")).toBeVisible();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page).toHaveURL(/\/layers\/shortcuts$/);
+  await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
+
+  const saved = await page.evaluate(() => window.glassdeckMock?.layers().find((l) => l.id === "shortcuts")?.layer);
+  expect(saved?.sets).toEqual({ builtin: {} });
+  expect(saved?.slots.KC_F8).toEqual({ set: "builtin", key: "send", options: {} });
+  expect(saved?.slots.KC_F9).toEqual({ set: "builtin", key: "send", options: { code: "KC_F13", label: "Go" } });
+
+  await page.getByRole("button", { name: "Remove from this layer" }).click();
+  await expect(page.getByText("Nothing here in this layer. Pick a key below the preview, then click here.")).toBeVisible();
+  await page.getByRole("button", { name: "Take Built in out of this layer" }).click();
+  await expect(page.getByText("0 keys placed")).toBeVisible();
+});
+
+test("the Layers library searches and deletes layers", async ({ page }) => {
+  await page.goto("/layers");
+  await expect(page.getByRole("article")).toHaveCount(4);
+  await page.getByRole("searchbox", { name: "Search layers" }).fill("zzz");
+  await expect(page.getByText("No layers match “zzz”")).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search layers" }).fill("");
+  await page.getByRole("button", { name: "Delete Streaming" }).click();
+  await expect(page.getByRole("article")).toHaveCount(3);
+});
+
+test("the Key sets library lists the built-in sets first, and a new key set opens in the code editor", async ({ page }) => {
+  await page.goto("/key-sets");
+  const cards = page.getByRole("article");
+  await expect(cards.first()).toContainText("Built in");
+  await expect(cards.first()).toContainText("+3");
+  await expect(page.getByRole("link", { name: "Edit Built in" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Edit OBS" })).toBeVisible();
+
+  await page.getByRole("button", { name: "New key set" }).click();
+  await page.getByLabel("Title").fill("Teams");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(/\/key-sets\/key_set\.local\.user\.teams$/);
+  await expect(page.getByRole("heading", { name: "Teams" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "keyboard.luau" })).toBeVisible();
+});

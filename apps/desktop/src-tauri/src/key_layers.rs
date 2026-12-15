@@ -1,0 +1,380 @@
+//! The library's layers (`.layer.json` files) and key sets, as the Layers and Key sets screens show them.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use glassdeck_key_layers::built_in::{BUILT_IN_SET, MEDIA_ICONS_SET};
+use glassdeck_key_layers::doc::{layer_file_name, LayerFile, PlacedKey, SetSettings, LAYERS_FOLDER, LAYER_FORMAT};
+use glassdeck_layout::keymap::{KeyAction, Keymap};
+use glassdeck_package::{new_manifest, write_details, DeckFormat, DeckManifest, Kind, KeySetDetails, PackageId, PackageType, QualifiedId, API, KEYBOARD_SCRIPT, MANIFEST};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value as Json};
+use specta::Type;
+
+use crate::library::{self, first_version, io, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage};
+
+const LAYER_EXTENSION: &str = ".layer.json";
+
+/// A layer as the screens edit it: the file's fields, without its format.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+pub struct Layer {
+    pub name: String,
+    /// Each key set the layer uses, with its settings in this layer
+    pub sets: BTreeMap<String, Map<String, Json>>,
+    /// By slot name, as [`PanelLayout::slots`](crate::PanelLayout) names them
+    pub slots: BTreeMap<String, Placed>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+pub struct Placed {
+    pub set: String,
+    pub key: String,
+    pub options: Map<String, Json>,
+}
+
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct LayerItem {
+    pub id: String,
+    pub layer: Layer,
+}
+
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct LayerList {
+    pub layers: Vec<LayerItem>,
+    pub unreadable: Vec<UnreadablePackage>,
+}
+
+impl From<LayerFile> for Layer {
+    fn from(file: LayerFile) -> Self {
+        Self {
+            name: file.name,
+            sets: file.sets.into_iter().map(|(id, settings)| (id, settings.options)).collect(),
+            slots: file.slots.into_iter().map(|(slot, p)| (slot, Placed { set: p.set, key: p.key, options: p.options })).collect(),
+        }
+    }
+}
+
+impl From<Layer> for LayerFile {
+    fn from(layer: Layer) -> Self {
+        Self {
+            format: LAYER_FORMAT,
+            name: layer.name.trim().to_owned(),
+            sets: layer.sets.into_iter().map(|(id, options)| (id, SetSettings { options })).collect(),
+            slots: layer.slots.into_iter().map(|(slot, p)| (slot, PlacedKey { set: p.set, key: p.key, options: p.options })).collect(),
+        }
+    }
+}
+
+fn layers_folder(root: &Path) -> PathBuf {
+    root.join(LAYERS_FOLDER)
+}
+
+fn layer_path(root: &Path, id: &str) -> Result<PathBuf, LibraryError> {
+    let name = layer_file_name(id).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
+    Ok(layers_folder(root).join(name))
+}
+
+pub fn list_layers(root: &Path) -> Result<LayerList, LibraryError> {
+    let folder = layers_folder(root);
+    let entries = match fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(LayerList { layers: Vec::new(), unreadable: Vec::new() }),
+        Err(e) => return Err(io(format!("reading {}", folder.display()))(e)),
+    };
+    let (mut layers, mut unreadable) = (Vec::new(), Vec::new());
+    for entry in entries {
+        let path = entry.map_err(io(format!("reading {}", folder.display())))?.path();
+        let Some(id) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(LAYER_EXTENSION)).map(str::to_owned) else { continue };
+        match read_layer_file(&path) {
+            Ok(file) => layers.push(LayerItem { id, layer: file.into() }),
+            Err(reason) => unreadable.push(UnreadablePackage { id, reason }),
+        }
+    }
+    layers.sort_by(|a, b| (a.layer.name.to_lowercase(), &a.id).cmp(&(b.layer.name.to_lowercase(), &b.id)));
+    unreadable.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(LayerList { layers, unreadable })
+}
+
+fn read_layer_file(path: &Path) -> Result<LayerFile, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Saves `layer` as `id`, or as a new layer named for it when `id` is None. Returns its id.
+pub fn save_layer(root: &Path, id: Option<String>, layer: Layer) -> Result<String, LibraryError> {
+    if layer.name.trim().is_empty() {
+        return Err(LibraryError::InvalidTitle { reason: "Give the layer a name".into() });
+    }
+    let id = match id {
+        Some(id) => id,
+        None => free_layer_id(root, &layer.name)?,
+    };
+    let path = layer_path(root, &id)?;
+    let file = LayerFile::from(layer);
+    let folder = layers_folder(root);
+    fs::create_dir_all(&folder).map_err(io(format!("creating {}", folder.display())))?;
+    let text = serde_json::to_vec_pretty(&file).map_err(|e| LibraryError::Io { reason: e.to_string() })?;
+    glassdeck_paths::write_atomically(&path, &text).map_err(|e| LibraryError::Io { reason: format!("writing {}: {e:#}", path.display()) })?;
+    Ok(id)
+}
+
+/// The layer's name as an id, with -2, -3 and on when that's taken.
+fn free_layer_id(root: &Path, name: &str) -> Result<String, LibraryError> {
+    let base = layer_id_of(name);
+    for n in 1.. {
+        let id = if n == 1 { base.clone() } else { format!("{base}-{n}") };
+        if !layer_path(root, &id)?.exists() {
+            return Ok(id);
+        }
+    }
+    unreachable!("some suffix is free")
+}
+
+fn layer_id_of(name: &str) -> String {
+    let mut id = String::new();
+    for c in name.to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            id.push(c);
+        } else if !id.ends_with('-') && !id.is_empty() {
+            id.push('-');
+        }
+    }
+    let id = id.trim_end_matches('-').to_owned();
+    if id.is_empty() { "layer".into() } else { id }
+}
+
+pub fn delete_layer(root: &Path, id: &str) -> Result<(), LibraryError> {
+    let path = layer_path(root, id)?;
+    if !path.is_file() {
+        return Err(LibraryError::NotFound { id: id.to_owned() });
+    }
+    trash::delete(&path).map_err(|e| LibraryError::Io { reason: format!("moving {} to the Recycle Bin: {e}", path.display()) })
+}
+
+/// One key a set offers, as the screens list it.
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct SetKey {
+    pub id: String,
+    pub title: String,
+    /// While it's shown, the slot's own code isn't sent
+    pub prevents_default: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct KeySetSummary {
+    pub id: String,
+    pub title: String,
+    /// Empty for a built-in set
+    pub version: String,
+    pub built_in: bool,
+    pub keys: Vec<SetKey>,
+    /// Why its keys can't be listed: its script failed before it declared them
+    pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct KeySetList {
+    pub sets: Vec<KeySetSummary>,
+    pub unreadable: Vec<UnreadablePackage>,
+}
+
+fn built_in_sets() -> Vec<KeySetSummary> {
+    let keys = |list: &[(&str, &str, bool)]| list.iter().map(|&(id, title, prevents_default)| SetKey { id: id.into(), title: title.into(), prevents_default }).collect();
+    vec![
+        KeySetSummary {
+            id: BUILT_IN_SET.into(),
+            title: "Built in".into(),
+            version: String::new(),
+            built_in: true,
+            keys: keys(&[("image", "Image", false), ("send", "Send", true), ("blank", "Blank", true), ("lock", "Lock", true), ("dim", "Dim", true), ("bright", "Bright", true), ("sleep", "Sleep", true)]),
+            problem: None,
+        },
+        KeySetSummary {
+            id: MEDIA_ICONS_SET.into(),
+            title: "Media icons".into(),
+            version: String::new(),
+            built_in: true,
+            keys: keys(&[("prev", "Previous", false), ("play", "Play", false), ("next", "Next", false), ("mute", "Mute", false), ("vol-down", "Volume down", false), ("vol-up", "Volume up", false)]),
+            problem: None,
+        },
+    ]
+}
+
+/// The library's key sets after the built-in ones, each with the keys its script declares.
+pub fn list_key_sets(root: &Path, scratch: &Path) -> Result<KeySetList, LibraryError> {
+    let (mut sets, unreadable) = library::list_packages(root, PackageType::KeySet, |folder| summarize_key_set(folder, scratch))?;
+    sets.sort_by_key(|s| s.title.to_lowercase());
+    Ok(KeySetList { sets: built_in_sets().into_iter().chain(sets).collect(), unreadable })
+}
+
+fn summarize_key_set(folder: &Path, scratch: &Path) -> Result<Option<KeySetSummary>, LibraryError> {
+    let unreadable = |reason: String| LibraryError::Unreadable { folder: folder.display().to_string(), reason };
+    if !folder.join(MANIFEST).is_file() {
+        return Ok(None);
+    }
+    let (deck, _) = DeckManifest::read(folder).map_err(|e| unreadable(format!("{e:#}")))?;
+    if deck.kind != PackageType::KeySet {
+        return Ok(None);
+    }
+    let id = QualifiedId::new(deck.kind, &deck.id);
+    let (keys, problem) = match declared(folder, &id, scratch) {
+        Ok(keys) => (keys, None),
+        Err(e) => (Vec::new(), Some(format!("{e:#}"))),
+    };
+    Ok(Some(KeySetSummary { id: id.to_string(), title: deck.title.clone(), version: deck.version.to_string(), built_in: false, keys, problem }))
+}
+
+/// Packs the folder and runs its script's top level, as glassdeckd does, for the keys it declares.
+fn declared(folder: &Path, id: &QualifiedId, scratch: &Path) -> anyhow::Result<Vec<SetKey>> {
+    fs::create_dir_all(scratch)?;
+    let deck_path = scratch.join(glassdeck_package::Deck::file_name(id));
+    let deck = Rc::new(glassdeck_package::pack_folder(folder, &deck_path)?);
+    let declared = glassdeck_widget::key_set::declare(&deck);
+    drop(deck);
+    let _ = fs::remove_file(&deck_path);
+    Ok(declared?.into_iter().map(|(id, key)| SetKey { id, title: key.title, prevents_default: key.prevents_default }).collect())
+}
+
+/// The scripts a key set's editor shows: only `keyboard.luau` runs in a key set.
+const SCRIPTS: [&str; 1] = [KEYBOARD_SCRIPT];
+
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct KeySetSource {
+    pub key_set: KeySetSummary,
+    pub files: Vec<SourceFile>,
+}
+
+fn summarized(folder: &Path, id: &QualifiedId, scratch: &Path) -> Result<KeySetSummary, LibraryError> {
+    summarize_key_set(folder, scratch)?.ok_or(LibraryError::NotFound { id: id.to_string() })
+}
+
+pub fn read_key_set(root: &Path, id: &QualifiedId, scratch: &Path) -> Result<KeySetSource, LibraryError> {
+    let folder = library::typed_folder(root, id, PackageType::KeySet)?;
+    Ok(KeySetSource { key_set: summarized(&folder, id, scratch)?, files: library::read_sources(&folder, &SCRIPTS)? })
+}
+
+pub fn save_key_set(root: &Path, id: &QualifiedId, edit: SourceEdit, scratch: &Path) -> Result<KeySetSummary, LibraryError> {
+    let folder = library::typed_folder(root, id, PackageType::KeySet)?;
+    library::write_sources(&folder, edit, &SCRIPTS)?;
+    summarized(&folder, id, scratch)
+}
+
+#[derive(Clone, Debug, Deserialize, Type)]
+pub struct NewKeySet {
+    pub title: String,
+    pub id: String,
+}
+
+/// A new key set whose script declares one key that draws its title.
+pub fn create_key_set(root: &Path, new: NewKeySet, scratch: &Path) -> Result<KeySetSummary, LibraryError> {
+    let title = new.title.trim().to_owned();
+    if title.is_empty() {
+        return Err(LibraryError::InvalidTitle { reason: "Give the key set a title".into() });
+    }
+    let id = PackageId::parse(new.id.trim()).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
+    let qualified = QualifiedId::new(PackageType::KeySet, &id);
+    let folder = root.join(qualified.as_str());
+    if folder.exists() {
+        return Err(LibraryError::AlreadyExists { id: qualified.to_string() });
+    }
+    let details = write_details::<DeckFormat>(&Kind::KeySet(KeySetDetails {})).expect("a key set's details serialize");
+    let manifest = new_manifest(&id, &title, &first_version(), Some(API), PackageType::KeySet, Some(details));
+    let staging = root.join(format!(".new-{}", qualified.as_str()));
+    fs::create_dir_all(&staging).map_err(io(format!("creating {}", staging.display())))?;
+    for (name, text) in [(MANIFEST, manifest_text(&manifest)), (KEYBOARD_SCRIPT, starting_script(&title))] {
+        let path = staging.join(name);
+        fs::write(&path, text).map_err(io(format!("writing {}", path.display())))?;
+    }
+    fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
+    summarize_key_set(&folder, scratch)?.ok_or_else(|| LibraryError::Unreadable { folder: folder.display().to_string(), reason: "the new key set didn't read back".into() })
+}
+
+fn starting_script(title: &str) -> String {
+    let title = luau_string(title);
+    format!(
+        "script.key(\"main\", {{\n    title = {title},\n    prevents_default = true,\n    create = function(key: Key)\n        key.on_draw(function(ui: Ui)\n            ui:text({title}, {{ size = ui.size, font_size = ui.size.y * 0.25, align = \"center\" }})\n        end)\n    end,\n}})\n"
+    )
+}
+
+/// What each key on the panel is called in a layer file, or None for a key that switches layers and
+/// can't take a placement. A key sending a code the keymap has only once is named by its code.
+pub fn slot_names(keymap: &Keymap) -> Vec<Option<String>> {
+    let base = keymap.base();
+    base.iter()
+        .enumerate()
+        .map(|(i, action)| match action {
+            KeyAction::Layer { .. } => None,
+            KeyAction::Key { code, .. } if base.iter().position(|a| matches!(a, KeyAction::Key { code: c, .. } if c == code)) == Some(i) => Some(code.clone()),
+            _ => Some(format!("key:{i}")),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("glassdeck-key-layers-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        root
+    }
+
+    #[test]
+    fn layers_save_under_a_free_id_and_list_back() {
+        let root = scratch("layers");
+        let layer = Layer { name: "Music keys".into(), sets: BTreeMap::from([("media-icons".into(), Map::new())]), slots: BTreeMap::from([("KC_F8".into(), Placed { set: "media-icons".into(), key: "play".into(), options: Map::new() })]) };
+        assert_eq!(save_layer(&root, None, layer.clone()).unwrap(), "music-keys");
+        assert_eq!(save_layer(&root, None, layer.clone()).unwrap(), "music-keys-2");
+        let listed = list_layers(&root).unwrap();
+        assert_eq!(listed.layers.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["music-keys", "music-keys-2"]);
+        assert_eq!(listed.layers[0].layer, layer);
+        assert!(save_layer(&root, Some("music-keys".into()), Layer { name: " ".into(), ..layer }).is_err(), "a name is needed");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_new_key_set_lists_with_the_key_its_script_declares() {
+        let root = scratch("sets");
+        let made = create_key_set(&root, NewKeySet { title: "Spotify".into(), id: "local.user.spotify".into() }, &root.join(".scratch")).unwrap();
+        assert_eq!(made.problem, None);
+        assert_eq!(made.keys, [SetKey { id: "main".into(), title: "Spotify".into(), prevents_default: true }]);
+        let listed = list_key_sets(&root, &root.join(".scratch")).unwrap();
+        assert_eq!(listed.sets.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["builtin", "media-icons", "key_set.local.user.spotify"]);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_saved_key_set_lists_the_keys_its_new_script_declares() {
+        let root = scratch("edit");
+        let scratch = root.join(".scratch");
+        let made = create_key_set(&root, NewKeySet { title: "OBS".into(), id: "local.user.obs".into() }, &scratch).unwrap();
+        let id = QualifiedId::parse(&made.id).unwrap();
+        let read = read_key_set(&root, &id, &scratch).unwrap();
+        assert_eq!(read.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), [KEYBOARD_SCRIPT]);
+        let script = "script.key(\"record\", { title = \"Record\", prevents_default = true, create = function(key: Key) end })\nscript.key(\"replay\", { title = \"Replay\", create = function(key: Key) end })\n";
+        let edit = |text: &str| SourceEdit { title: "OBS".into(), version: "1.0.1".into(), files: vec![SourceFile { name: KEYBOARD_SCRIPT.into(), text: text.into() }] };
+        let saved = save_key_set(&root, &id, edit(script), &scratch).unwrap();
+        assert_eq!(saved.version, "1.0.1");
+        assert_eq!(saved.keys, [SetKey { id: "record".into(), title: "Record".into(), prevents_default: true }, SetKey { id: "replay".into(), title: "Replay".into(), prevents_default: false }]);
+        let broken = save_key_set(&root, &id, edit("error(\"no\")"), &scratch).unwrap();
+        assert!(broken.problem.is_some(), "a script that fails before declaring says why");
+        assert!(read_key_set(&root, &QualifiedId::parse("widget.local.user.obs").unwrap(), &scratch).is_err(), "only key sets open here");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn slots_are_named_by_code_and_fn_takes_none() {
+        let keymap = Keymap::default_for(glassdeck_layout::Variant::Ansi);
+        let names = slot_names(&keymap);
+        assert_eq!(names[1].as_deref(), Some("KC_F1"));
+        assert!(names.iter().any(Option::is_none), "the Fn keys switch layers");
+        for (i, name) in names.iter().enumerate() {
+            if let Some(name) = name {
+                assert_eq!(glassdeck_key_layers::doc::SlotName::parse(name).unwrap().resolve(&keymap).map(|s| s.index()), Some(i), "{name}");
+            }
+        }
+    }
+}

@@ -29,6 +29,16 @@ export const commands = {
 	libraryCopies: (ids: string[], options?: InvokeOptions) => typedError<{ [key in string]: LibraryCopy }, LibraryError>(__TAURI_INVOKE("library_copies", { ids }, options)),
 	listWidgets: (options?: InvokeOptions) => typedError<WidgetList, LibraryError>(__TAURI_INVOKE("list_widgets", undefined, options)),
 	createWidget: (widget: NewWidget, options?: InvokeOptions) => typedError<WidgetSummary, LibraryError>(__TAURI_INVOKE("create_widget", { widget }, options)),
+	listLayers: (options?: InvokeOptions) => typedError<LayerList, LibraryError>(__TAURI_INVOKE("list_layers", undefined, options)),
+	/**  Saves a layer, as a new one when `id` is null. Returns its id. */
+	saveLayer: (id: string | null, layer: Layer, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("save_layer", { id, layer }, options)),
+	deleteLayer: (id: string, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("delete_layer", { id }, options)),
+	listKeySets: (options?: InvokeOptions) => typedError<KeySetList, LibraryError>(__TAURI_INVOKE("list_key_sets", undefined, options)),
+	createKeySet: (keySet: NewKeySet, options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("create_key_set", { keySet }, options)),
+	readKeySet: (id: string, options?: InvokeOptions) => typedError<KeySetSource, LibraryError>(__TAURI_INVOKE("read_key_set", { id }, options)),
+	saveKeySet: (id: string, edit: SourceEdit, options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("save_key_set", { id, edit }, options)),
+	/**  luau-check over a key set's scripts, typed as a key set's. */
+	checkKeySet: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_key_set", { id }, options)),
 	/**  Copies a widget or background; the copy's qualified id. */
 	duplicatePackage: (id: string, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("duplicate_package", { id }, options)),
 	renamePackage: (id: string, title: string, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("rename_package", { id, title }, options)),
@@ -618,6 +628,27 @@ export type InstalledGlassdeck = {
 	offer: GlassdeckOffer,
 };
 
+export type KeySetList = {
+	sets: KeySetSummary[],
+	unreadable: UnreadablePackage[],
+};
+
+export type KeySetSource = {
+	key_set: KeySetSummary,
+	files: SourceFile[],
+};
+
+export type KeySetSummary = {
+	id: string,
+	title: string,
+	/**  Empty for a built-in set */
+	version: string,
+	built_in: boolean,
+	keys: SetKey[],
+	/**  Why its keys can't be listed: its script failed before it declared them */
+	problem: string | null,
+};
+
 /**  One key's travel, in the units the keymap's actuation depths use. */
 export type KeyTravel = {
 	travel: number,
@@ -667,6 +698,25 @@ export type KeyboardLink = { state: "connected" } |
  *  its Link is from before receivers said theirs.
  */
 { state: "incompatible"; keyboard: string | null; host: string; behind: Behind };
+
+/**  A layer as the screens edit it: the file's fields, without its format. */
+export type Layer = {
+	name: string,
+	/**  Each key set the layer uses, with its settings in this layer */
+	sets: { [key in string]: { [key in string]: Value } },
+	/**  By slot name, as [`PanelLayout::slots`](crate::PanelLayout) names them */
+	slots: { [key in string]: Placed },
+};
+
+export type LayerItem = {
+	id: string,
+	layer: Layer,
+};
+
+export type LayerList = {
+	layers: LayerItem[],
+	unreadable: UnreadablePackage[],
+};
 
 export type LayerPriority = "high" | "normal" | "low";
 
@@ -785,6 +835,11 @@ export type NewEffect = {
 	program: Program,
 };
 
+export type NewKeySet = {
+	title: string,
+	id: string,
+};
+
 export type NewWidget = {
 	title: string,
 	id: string,
@@ -836,6 +891,8 @@ export type PanelLayout = {
 	keys: PanelRect[],
 	/**  Each key's label from the keymap's base layer, in the same order as `keys` */
 	labels: string[],
+	/**  Each key's name in a layer file, or null for a key that switches layers */
+	slots: (string | null)[],
 	widget_area: PanelRect,
 };
 
@@ -845,6 +902,12 @@ export type PanelRect = {
 	y: number | null,
 	w: number | null,
 	h: number | null,
+};
+
+export type Placed = {
+	set: string,
+	key: string,
+	options: { [key in string]: Value },
 };
 
 /**  One placed widget as the Overview's draft has it. */
@@ -981,6 +1044,14 @@ export type SecretView = {
 	set: boolean,
 	visible: boolean,
 	hint: string | null,
+};
+
+/**  One key a set offers, as the screens list it. */
+export type SetKey = {
+	id: string,
+	title: string,
+	/**  While it's shown, the slot's own code isn't sent */
+	prevents_default: boolean,
 };
 
 /**  Why they couldn't be read or saved. */

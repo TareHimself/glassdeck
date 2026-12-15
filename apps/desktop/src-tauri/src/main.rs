@@ -10,6 +10,7 @@ mod videos;
 mod glassdeckd;
 mod images;
 mod key_actuations;
+mod key_layers;
 mod keyboard;
 mod keyboard_update;
 mod library;
@@ -462,6 +463,77 @@ async fn library_copies(copies: State<'_, LibraryCopies>, ids: Vec<String>) -> R
     in_library(move |root| copies.find(root, ids)).await
 }
 
+/// Where the declarations pass packs key sets to run them.
+fn key_set_scratch() -> PathBuf {
+    std::env::temp_dir().join(format!("glassdeck-key-sets-{}", std::process::id()))
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn list_layers() -> Result<key_layers::LayerList, LibraryError> {
+    in_library(key_layers::list_layers).await
+}
+
+/// Saves a layer, as a new one when `id` is null. Returns its id.
+#[tauri::command]
+#[specta::specta]
+async fn save_layer(id: Option<String>, layer: key_layers::Layer) -> Result<String, LibraryError> {
+    in_library(move |root| key_layers::save_layer(root, id, layer)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn delete_layer(id: String) -> Result<(), LibraryError> {
+    in_library(move |root| key_layers::delete_layer(root, &id)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn list_key_sets() -> Result<key_layers::KeySetList, LibraryError> {
+    in_library(|root| key_layers::list_key_sets(root, &key_set_scratch())).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn read_key_set(id: String) -> Result<key_layers::KeySetSource, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| {
+        resources::forget_deleted(&library::deleted_folder(root, &id))?;
+        key_layers::read_key_set(root, &id, &key_set_scratch())
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn save_key_set(id: String, edit: SourceEdit) -> Result<key_layers::KeySetSummary, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| key_layers::save_key_set(root, &id, edit, &key_set_scratch())).await
+}
+
+/// luau-check over a key set's scripts, typed as a key set's.
+#[tauri::command]
+#[specta::specta]
+async fn check_key_set(known: State<'_, lsp::PackageTypes>, id: String) -> Result<WidgetCheck, LibraryError> {
+    let id = library::parse_id(&id)?;
+    let key_set = id.clone();
+    let checked = in_library(move |root| {
+        let folder = library::typed_folder(root, &key_set, glassdeck_package::PackageType::KeySet)?;
+        let unavailable = |reason: String| LibraryError::CheckerUnavailable { reason };
+        let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?).map_err(|e| unavailable(format!("{e:#}")))?;
+        glassdeck_slang::pack::key_set_problems(&luau, &folder).map_err(|e| unavailable(format!("{e:#}")))
+    })
+    .await?;
+    known.set(id, checked.types);
+    Ok(WidgetCheck { problems: checked.check.problems, checked: checked.check.checked.len() as u32 })
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn create_key_set(key_set: key_layers::NewKeySet) -> Result<key_layers::KeySetSummary, LibraryError> {
+    in_library(move |root| key_layers::create_key_set(root, key_set, &key_set_scratch())).await
+}
+
 #[tauri::command]
 #[specta::specta]
 async fn list_widgets() -> Result<library::WidgetList, LibraryError> {
@@ -767,6 +839,8 @@ struct PanelLayout {
     keys: Vec<PanelRect>,
     /// Each key's label from the keymap's base layer, in the same order as `keys`
     labels: Vec<String>,
+    /// Each key's name in a layer file, or null for a key that switches layers
+    slots: Vec<Option<String>>,
     widget_area: PanelRect,
 }
 
@@ -780,6 +854,7 @@ fn panel_layout() -> PanelLayout {
     PanelLayout {
         keys: layout.keys.iter().map(rect).collect(),
         labels: (0..layout.keys.len()).map(|key| keymap.label(0, key)).collect(),
+        slots: key_layers::slot_names(&keymap),
         widget_area: rect(&layout.widget_area),
     }
 }
@@ -1313,6 +1388,14 @@ fn bindings() -> Builder<tauri::Wry> {
             library_copies,
             list_widgets,
             create_widget,
+            list_layers,
+            save_layer,
+            delete_layer,
+            list_key_sets,
+            create_key_set,
+            read_key_set,
+            save_key_set,
+            check_key_set,
             duplicate_package,
             rename_package,
             delete_package,
