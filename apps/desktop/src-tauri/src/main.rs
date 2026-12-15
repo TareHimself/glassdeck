@@ -12,6 +12,7 @@ mod images;
 mod keyboard;
 mod keyboard_update;
 mod library;
+mod logged;
 mod lsp;
 mod options;
 mod outbox;
@@ -39,6 +40,8 @@ use glassdeck_slang::compile::{AstcPictures, Compilers, build_board};
 use glassdeck_slang::types::HalfTypes;
 use glassdeck_package::{Board, Deck, PackageType};
 use glassdeckd::{Glassdeckd, GlassdeckdError, GlassdeckdUpdate};
+use anyhow::Context as _;
+use logged::logged;
 use library::{Dims, LibraryError, NewWidget, SourceFile, SourceEdit, WidgetSource, WidgetSummary};
 use options::OptionsPanel;
 use outbox::{Inputs, Outbox};
@@ -164,19 +167,15 @@ async fn back_up_keyboard(app: AppHandle, running: State<'_, keyboard::Running>,
 #[tauri::command]
 #[specta::specta]
 fn install_glassdeck() -> Result<(), keyboard::KeyboardError> {
-    Err(keyboard::KeyboardError::Unavailable {
-        reason: "Installing from the app isn't ready yet".into(),
-    })
+    Err(keyboard::KeyboardError::InstallNotReady)
 }
 
 /// Checks the backup a restore would use in full; restoring itself isn't built yet.
 #[tauri::command]
 #[specta::specta]
 async fn restore_flux_software(backup: String) -> Result<(), keyboard::KeyboardError> {
-    let contents = in_keyboard("checking the backup", move || keyboard::check_for_restore(Path::new(&backup))).await?;
-    Err(keyboard::KeyboardError::Unavailable {
-        reason: format!("The backup of {} checked out, but restoring isn't ready yet", contents.serial),
-    })
+    in_keyboard("checking the backup", move || keyboard::check_for_restore(Path::new(&backup))).await?;
+    Err(keyboard::KeyboardError::RestoreNotReady)
 }
 
 /// Restarts the key scanner from its boot ROM, and waits for its firmware to answer.
@@ -214,7 +213,32 @@ async fn export_backup(app: AppHandle, file: String) -> Result<Option<String>, k
         return Ok(None);
     };
     in_keyboard("exporting the backup", move || {
-        std::fs::copy(&source, &target).map_err(|e| keyboard::KeyboardError::Failed { reason: format!("copying the backup: {e}") })?;
+        std::fs::copy(&source, &target).with_context(|| format!("copying {} to {}", source.display(), target.display())).map_err(keyboard::failed("exporting the backup"))?;
+        Ok(Some(target.display().to_string()))
+    })
+    .await
+}
+
+/// Shows the app's log selected in Explorer.
+#[tauri::command]
+#[specta::specta]
+fn reveal_app_log() -> Result<(), logged::AppLogError> {
+    let data = DataFolder::find().map_err(|e| logged("finding the app's folder", &e.into(), logged::AppLogError::Failed))?;
+    let file = logged::app_log(&data.logs())?;
+    reveal_in_explorer(&file).map_err(|e| logged("showing the app log in Explorer", &e.into(), logged::AppLogError::Failed))
+}
+
+/// Downloads Glassdeck's logs from the keyboard into a zip the user picks. `None` when the dialog is cancelled.
+#[tauri::command]
+#[specta::specta]
+async fn save_keyboard_logs(app: AppHandle, running: State<'_, keyboard::Running>) -> Result<Option<String>, keyboard::KeyboardError> {
+    let name = format!("glassdeck-keyboard-logs-{}.zip", chrono::Local::now().format("%Y-%m-%d-%H%M"));
+    let Some(target) = pick(app, move |dialog| dialog.set_file_name(&name).add_filter("Zip", &["zip"]).blocking_save_file()).await? else {
+        return Ok(None);
+    };
+    let running = running.inner().clone();
+    in_keyboard("saving the keyboard's logs", move || {
+        keyboard::save_logs(&running, &target)?;
         Ok(Some(target.display().to_string()))
     })
     .await
@@ -224,14 +248,14 @@ async fn export_backup(app: AppHandle, file: String) -> Result<Option<String>, k
 async fn in_keyboard<T: Send + 'static>(doing: &str, call: impl FnOnce() -> Result<T, keyboard::KeyboardError> + Send + 'static) -> Result<T, keyboard::KeyboardError> {
     tauri::async_runtime::spawn_blocking(call)
         .await
-        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("{doing}: {e}") })?
+        .map_err(|e| logged(doing, &e.into(), keyboard::KeyboardError::Failed))?
 }
 
 /// Shows the backup's zip selected in Explorer.
 #[tauri::command]
 #[specta::specta]
 fn reveal_backup(file: String) -> Result<(), keyboard::KeyboardError> {
-    reveal_in_explorer(Path::new(&file)).map_err(|e| keyboard::KeyboardError::Failed { reason: format!("opening Explorer: {e}") })
+    reveal_in_explorer(Path::new(&file)).map_err(|e| logged("showing the backup in Explorer", &e.into(), keyboard::KeyboardError::Failed))
 }
 
 /// Opens Explorer with `path` selected. Explorer only reads `/select,"path"`, which `Command::arg` can't write: it
@@ -1201,27 +1225,27 @@ async fn import_widget(app: AppHandle) -> Result<Option<WidgetSummary>, LibraryE
 }
 
 /// A file dialog that couldn't be shown or gave a path that isn't a file's, as opposed to one that was cancelled.
-struct PickFailed(String);
+struct PickFailed(anyhow::Error);
 
 impl From<PickFailed> for LibraryError {
-    fn from(PickFailed(reason): PickFailed) -> Self {
-        LibraryError::Io { reason }
+    fn from(PickFailed(why): PickFailed) -> Self {
+        LibraryError::Io { reason: format!("{why:#}") }
     }
 }
 
 impl From<PickFailed> for keyboard::KeyboardError {
-    fn from(PickFailed(reason): PickFailed) -> Self {
-        keyboard::KeyboardError::Failed { reason }
+    fn from(PickFailed(why): PickFailed) -> Self {
+        logged("picking a file", &why, keyboard::KeyboardError::Failed)
     }
 }
 
 /// Shows a file dialog off the async runtime, which it would block.
 async fn in_dialog<T: Send + 'static>(app: AppHandle, show: impl FnOnce(FileDialogBuilder<tauri::Wry>) -> T + Send + 'static) -> Result<T, PickFailed> {
-    tauri::async_runtime::spawn_blocking(move || show(app.dialog().file())).await.map_err(|e| PickFailed(format!("the file dialog: {e}")))
+    tauri::async_runtime::spawn_blocking(move || show(app.dialog().file())).await.map_err(|e| PickFailed(anyhow::Error::from(e).context("the file dialog")))
 }
 
 fn path_of(picked: FilePath) -> Result<PathBuf, PickFailed> {
-    picked.into_path().map_err(|e| PickFailed(format!("the picked file: {e}")))
+    picked.into_path().map_err(|e| PickFailed(anyhow::Error::from(e).context("the picked file")))
 }
 
 /// The path picked in a file dialog, or `None` when it was cancelled.
@@ -1336,6 +1360,8 @@ fn bindings() -> Builder<tauri::Wry> {
             import_backup,
             export_backup,
             reveal_backup,
+            reveal_app_log,
+            save_keyboard_logs,
         ])
         .events(collect_events![GlassdeckdUpdate, PreviewUpdate, EffectPreviewUpdate, CanvasUpdate, VideoUpdate, WidgetLayerUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, keyboard::SetupUpdate, keyboard_update::UpdateProgress, QuitState])
         .constant("PANEL_SIZE", library::panel_size())
@@ -1374,7 +1400,7 @@ fn main() {
         }
     };
     if !glassdeck_platform::log::has_output()
-        && let Err(e) = glassdeck_platform::log::to_file(&data.logs().join("app.log"))
+        && let Err(e) = glassdeck_platform::log::to_file(&data.logs().join(logged::APP_LOG))
     {
         show_cant_start(&format!("{e:#}"));
         std::process::exit(1);

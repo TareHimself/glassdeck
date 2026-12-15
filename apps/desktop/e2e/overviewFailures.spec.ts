@@ -5,14 +5,14 @@ const failing = (page: Page, commands: Record<string, unknown>) =>
 
 const effectCard = (page: Page) => page.locator("section", { has: page.getByRole("heading", { name: "Key effect", exact: true }) });
 
-test("a theme that can't be read says why", async ({ page }) => {
-  await failing(page, { theme: { kind: "bad_answer", reason: "the theme isn't JSON" } });
+test("a theme that can't be read says so", async ({ page }) => {
+  await failing(page, { theme: { kind: "bad_answer" } });
   await page.goto("/");
-  await expect(page.getByRole("alert").filter({ hasText: "glassdeckd sent something unexpected: the theme isn't JSON" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "glassdeckd sent an answer the app can't read." })).toBeVisible();
 });
 
 test("while glassdeckd starts, the Overview waits for it instead of saying it isn't running", async ({ page }) => {
-  const notRunning = { kind: "not_running", reason: "nothing listens on its port" };
+  const notRunning = { kind: "not_running" };
   await failing(page, { theme: notRunning, status: notRunning });
   await page.goto("/");
   const main = page.getByRole("main");

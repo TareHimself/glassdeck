@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use glassdeck_api::HostVersions;
 use glassdeck_package::keyboard_build::{Build, BuildApi, BuildId, BuildLink, Versions};
 use glassdeck_setup::Note;
@@ -17,7 +17,8 @@ use specta::Type;
 use tauri::AppHandle;
 use tauri_specta::Event as _;
 
-use crate::keyboard::{KeyboardError, Running, packages_dir};
+use crate::keyboard::{KeyboardError, Running, failed, packages_dir};
+use crate::logged::logged;
 use crate::quit::Busy;
 
 const PACKAGE: &str = "glassdeck-bootstrap.ipk";
@@ -56,8 +57,12 @@ pub enum GlassdeckOffer {
     GlassdeckdFirst,
     /// `commit` is what `change.to` was built from.
     Update { change: UpdateChange, commit: String },
-    /// Why it can't tell, such as when the app has no package.
-    Unknown { reason: String },
+    /// The package that comes with the app isn't there, or can't be read.
+    PackageMissing,
+    /// The package that comes with the app was built for another version of it.
+    PackageFromOtherVersion,
+    /// The keyboard or the update store didn't answer; the log says why.
+    CantCheck,
 }
 
 /// The update the user is shown, which they send back to accept it.
@@ -126,35 +131,56 @@ pub enum UpdateProgress {
     /// How far the upload has got.
     Sent { text: String },
     Finished,
-    Failed { stage: UpdateStage, nothing_changed: bool, reason: String },
+    Failed { stage: UpdateStage, nothing_changed: bool },
+}
+
+/// Why the package that comes with the app can't be used.
+enum PackageProblem {
+    Missing(anyhow::Error),
+    FromOtherVersion,
 }
 
 /// The package that comes with the app, read again only when its file changes.
-fn package() -> Result<Arc<Update>> {
+fn package() -> Result<Arc<Update>, PackageProblem> {
+    let path = packages_dir().map_err(PackageProblem::Missing)?.join(PACKAGE);
+    let update = read_if_changed(&path).map_err(PackageProblem::Missing)?;
+    if update.build().versions != Versions::CURRENT {
+        return Err(PackageProblem::FromOtherVersion);
+    }
+    Ok(update)
+}
+
+fn read_if_changed(path: &Path) -> Result<Arc<Update>> {
     type Read = (PathBuf, SystemTime, u64, Arc<Update>);
     static LAST: Mutex<Option<Read>> = Mutex::new(None);
-    let path = packages_dir()?.join(PACKAGE);
-    let file = std::fs::metadata(&path).with_context(|| format!("finding the keyboard's package, {}", path.display()))?;
+    let file = std::fs::metadata(path).with_context(|| format!("finding the keyboard's package, {}", path.display()))?;
     let (modified, len) = (file.modified()?, file.len());
     let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((from, at, size, update)) = &*last
-        && *from == path
+        && from == path
         && *at == modified
         && *size == len
     {
         return Ok(Arc::clone(update));
     }
-    let update = Arc::new(read_package(&path)?);
-    *last = Some((path, modified, len, Arc::clone(&update)));
+    let update = Arc::new(Update::read(path)?);
+    *last = Some((path.to_owned(), modified, len, Arc::clone(&update)));
     Ok(update)
 }
 
-fn read_package(path: &Path) -> Result<Update> {
-    let update = Update::read(path)?;
-    if update.build().versions != Versions::CURRENT {
-        bail!("the keyboard's package isn't from this version of the app");
+/// What the offer says when the package can't be used, after logging why.
+fn offer_without(problem: PackageProblem) -> GlassdeckOffer {
+    match problem {
+        PackageProblem::Missing(e) => logged("checking for a keyboard update", &e, GlassdeckOffer::PackageMissing),
+        PackageProblem::FromOtherVersion => GlassdeckOffer::PackageFromOtherVersion,
     }
-    Ok(update)
+}
+
+fn refused(problem: PackageProblem) -> KeyboardError {
+    match problem {
+        PackageProblem::Missing(e) => logged("starting a keyboard update", &e, KeyboardError::PackagesMissing),
+        PackageProblem::FromOtherVersion => KeyboardError::PackagesMissing,
+    }
 }
 
 fn parse_versions(versions: &HostVersions) -> Result<Versions> {
@@ -168,26 +194,35 @@ fn parse_versions(versions: &HostVersions) -> Result<Versions> {
 pub fn look(bridge: &mut Bridge, glassdeckd: Option<&HostVersions>) -> InstalledGlassdeck {
     let reported = bridge::running(bridge);
     let build = reported.as_ref().ok().and_then(installed);
-    let offer = reported
-        .and_then(|reported| look_for_update(&reported, glassdeckd))
-        .unwrap_or_else(|e| GlassdeckOffer::Unknown { reason: format!("{e:#}") });
+    let offer = match reported {
+        Ok(reported) => look_for_update(&reported, glassdeckd),
+        Err(e) => logged("asking the keyboard what it runs", &e, GlassdeckOffer::CantCheck),
+    };
     InstalledGlassdeck { build, offer }
 }
 
-fn look_for_update(reported: &Reported, glassdeckd: Option<&HostVersions>) -> Result<GlassdeckOffer> {
-    let store = Store::shared()?;
-    update::settle(&store, reported)?;
-    let package = package()?;
-    let offer = offer(&store, package.build(), reported, glassdeckd.map(parse_versions).transpose()?.as_ref())?;
-    Ok(GlassdeckOffer::new(offer, package.build()))
+fn look_for_update(reported: &Reported, glassdeckd: Option<&HostVersions>) -> GlassdeckOffer {
+    let package = match package() {
+        Ok(package) => package,
+        Err(problem) => return offer_without(problem),
+    };
+    let offered = || -> Result<Offer> {
+        let store = Store::shared()?;
+        update::settle(&store, reported)?;
+        offer(&store, package.build(), reported, glassdeckd.map(parse_versions).transpose()?.as_ref())
+    };
+    match offered() {
+        Ok(offer) => GlassdeckOffer::new(offer, package.build()),
+        Err(e) => logged("checking for a keyboard update", &e, GlassdeckOffer::CantCheck),
+    }
 }
 
 /// Starts the update the user accepted. How it goes arrives as [`UpdateProgress`]es.
 pub fn start(app: AppHandle, running: Running, accepted: UpdateChange, glassdeckd: Option<HostVersions>, busy: Busy) -> Result<(), KeyboardError> {
-    let accepted = Change::try_from(accepted).map_err(failed)?;
-    let glassdeckd = glassdeckd.as_ref().map(parse_versions).transpose().map_err(failed)?;
-    let package = package().map_err(failed)?;
-    let store = Store::shared().map_err(failed)?;
+    let accepted = Change::try_from(accepted).map_err(failed("reading the accepted update"))?;
+    let glassdeckd = glassdeckd.as_ref().map(parse_versions).transpose().map_err(failed("reading glassdeckd's versions"))?;
+    let package = package().map_err(refused)?;
+    let store = Store::shared().map_err(failed("opening the keyboard update store"))?;
     run(app, running, busy, move |on_event| {
         update::update_accepted(&mut UsbKeyboard::default(), &store, &package, &accepted, glassdeckd.as_ref(), Waits::default(), on_event)
     })
@@ -195,7 +230,7 @@ pub fn start(app: AppHandle, running: Running, accepted: UpdateChange, glassdeck
 
 /// Carries on confirming the last update, without installing it again.
 pub fn check_again(app: AppHandle, running: Running, busy: Busy) -> Result<(), KeyboardError> {
-    let store = Store::shared().map_err(failed)?;
+    let store = Store::shared().map_err(failed("opening the keyboard update store"))?;
     run(app, running, busy, move |on_event| update::check_again(&mut UsbKeyboard::default(), &store, Waits::default(), on_event))
 }
 
@@ -223,21 +258,17 @@ fn run(app: AppHandle, running: Running, busy: Busy, update: impl FnOnce(update:
             }
         })
         .map(|_| ())
-        .map_err(|e| KeyboardError::Failed { reason: format!("starting the update: {e}") })
+        .map_err(|e| logged("starting the update", &e.into(), KeyboardError::Failed))
 }
 
 fn ended(result: Result<(), Failure>) -> UpdateProgress {
     match result {
         Ok(()) => UpdateProgress::Finished,
         Err(failure) => {
-            eprintln!("error: updating the keyboard: {:#}", failure.why);
-            UpdateProgress::Failed { stage: failure.at.into(), nothing_changed: failure.nothing_changed(), reason: format!("{:#}", failure.why) }
+            let failed = UpdateProgress::Failed { stage: failure.at.into(), nothing_changed: failure.nothing_changed() };
+            logged("updating the keyboard", &failure.why, failed)
         }
     }
-}
-
-fn failed(e: anyhow::Error) -> KeyboardError {
-    KeyboardError::Failed { reason: format!("{e:#}") }
 }
 
 #[cfg(test)]

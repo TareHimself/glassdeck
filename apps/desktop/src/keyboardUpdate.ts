@@ -7,7 +7,7 @@ export type UpdateRun =
   | { state: "idle" }
   | { state: "running"; stage: UpdateStage; sent: string | null }
   /** Stopped before anything changed. */
-  | { state: "not_started"; reason: string }
+  | { state: "not_started"; reason: string | null }
   /** It may still be installed. */
   | { state: "unconfirmed"; stage: UpdateStage; reason: string | null };
 
@@ -30,7 +30,7 @@ export function nextUpdate(run: UpdateRun, progress: UpdateProgress): UpdateRun 
       return { state: "idle" };
     case "failed":
       return progress.nothing_changed
-        ? { state: "not_started", reason: progress.reason }
+        ? { state: "not_started", reason: null }
         : { state: "unconfirmed", stage: progress.stage, reason: null };
   }
 }
@@ -79,8 +79,12 @@ function offered(offer: GlassdeckOffer | null): SoftwareView {
       return plain("Update glassdeckd before the keyboard", { kind: "update_off" });
     case "update":
       return { ...plain(describeBuild({ id: offer.change.to, commit: offer.commit }), { kind: "update", change: offer.change }), name: "New update" };
-    case "unknown":
-      return { ...plain(offer.reason), problem: true };
+    case "package_missing":
+      return { ...plain("Can't check for updates. The app's keyboard files are missing. Reinstall the app."), problem: true };
+    case "package_from_other_version":
+      return { ...plain("Can't check for updates. The app's keyboard files are from another version. Reinstall the app."), problem: true };
+    case "cant_check":
+      return { ...plain("Can't reach the keyboard."), problem: true };
   }
 }
 

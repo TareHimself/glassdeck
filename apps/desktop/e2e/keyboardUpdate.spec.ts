@@ -142,8 +142,9 @@ test("an update that doesn't start says nothing changed, and only tries the same
   expect(await asked(page)).toEqual([CHANGE, CHANGE]);
 
   const other = update({ from: "34a4ec6227ad5ab9", can_go_back: false });
-  await send(page, { state: "failed", stage: "checking", nothing_changed: true, reason: "the keyboard has changed" }, other);
-  await expect(software(page).getByText("the keyboard has changed")).toBeVisible();
+  await send(page, { state: "failed", stage: "checking", nothing_changed: true }, other);
+  await expect(status(page)).toHaveText("The update didn't start. Nothing changed.");
+  await expect(heading(page, "Couldn't check the keyboard")).toBeVisible();
   await button(page, "Try again").click();
   await expect(status(page)).toHaveText(NEW_BUILD);
   expect(await asked(page)).toHaveLength(2);
@@ -153,7 +154,7 @@ test("an update that can't be confirmed is checked again, not installed again", 
   await open(page, update());
   await button(page, "Update").click();
   await stage(page, "uploading");
-  await send(page, { state: "failed", stage: "uploading", nothing_changed: false, reason: "cut off" }, { state: "unfinished" });
+  await send(page, { state: "failed", stage: "uploading", nothing_changed: false }, { state: "unfinished" });
   await expect(status(page)).toHaveText(NOT_CONFIRMED);
   await expect(heading(page, "Upload failed")).toBeVisible();
   await expect(heading(page, "Uploading…")).toHaveCount(0);
@@ -162,7 +163,7 @@ test("an update that can't be confirmed is checked again, not installed again", 
   await button(page, "Check again").click();
   expect(await asked(page)).toEqual([CHANGE, "check again"]);
   await expect(heading(page, "Installing…")).toBeVisible();
-  await send(page, { state: "failed", stage: "staying_up", nothing_changed: false, reason: "it stopped" });
+  await send(page, { state: "failed", stage: "staying_up", nothing_changed: false });
   await expect(heading(page, "Couldn't verify the update")).toBeVisible();
   await expect(heading(page, "Verifying…")).toHaveCount(0);
   await expect(heading(page, "About a minute")).toHaveCount(0);
@@ -192,7 +193,9 @@ test("the page says what else has to happen", async ({ page }) => {
   for (const [offer, text] of [
     [{ state: "app_is_older" }, "Update the Glassdeck app to match the keyboard"],
     [{ state: "starting" }, "Starting…"],
-    [{ state: "unknown", reason: "the keyboard's package is missing" }, "the keyboard's package is missing"],
+    [{ state: "package_missing" }, "Can't check for updates. The app's keyboard files are missing. Reinstall the app."],
+    [{ state: "package_from_other_version" }, "Can't check for updates. The app's keyboard files are from another version. Reinstall the app."],
+    [{ state: "cant_check" }, "Can't reach the keyboard."],
   ] as [GlassdeckOffer, string][]) {
     await look(page, offer);
     await expect(status(page)).toHaveText(text);

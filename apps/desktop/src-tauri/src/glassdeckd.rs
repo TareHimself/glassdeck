@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use anyhow::{Context as _, anyhow};
 use futures_util::StreamExt;
 use glassdeck_api::{ApiError, ApiFile, Event, Status, Streams, Theme, ThemeApplied, ThemePush};
 use serde::Serialize;
@@ -10,6 +11,8 @@ use tauri::AppHandle;
 use tauri_specta::Event as _;
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStderr, Command};
+
+use crate::logged::logged;
 
 const RECONNECT_AFTER: Duration = Duration::from_secs(2);
 /// Long enough not to keep starting a glassdeckd that fails as it starts.
@@ -24,15 +27,15 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GlassdeckdError {
     /// No readable `api.json`, or nothing answers at its port, so glassdeckd isn't running
-    NotRunning { reason: String },
+    NotRunning,
     /// glassdeckd wasn't running, and starting it from beside the app didn't work
-    WontStart { reason: String },
+    WontStart,
     /// glassdeckd stopped answering partway, or took too long
-    Unreachable { reason: String },
+    Unreachable,
     /// glassdeckd answered with a refusal
     Refused { error: ApiError },
     /// glassdeckd answered with something that isn't what the API promises
-    BadAnswer { reason: String },
+    BadAnswer,
 }
 
 /// What the frontend hears about the connection to glassdeckd and what it sends.
@@ -51,10 +54,15 @@ struct Endpoint {
 }
 
 fn endpoint() -> Result<Endpoint, GlassdeckdError> {
-    let not_running = |reason: String| GlassdeckdError::NotRunning { reason };
-    let path = glassdeck_api::api_file().map_err(|e| not_running(format!("{e:#}")))?;
-    let text = std::fs::read_to_string(&path).map_err(|e| not_running(format!("reading {}: {e}", path.display())))?;
-    let file: ApiFile = serde_json::from_str(&text).map_err(|e| not_running(format!("parsing {}: {e}", path.display())))?;
+    let path = glassdeck_api::api_file().map_err(|e| logged("finding glassdeckd's api.json", &e, GlassdeckdError::NotRunning))?;
+    let file = std::fs::read_to_string(&path)
+        .with_context(|| format!("reading {}", path.display()))
+        .and_then(|text| serde_json::from_str::<ApiFile>(&text).with_context(|| format!("parsing {}", path.display())));
+    // A missing api.json is how glassdeckd says it isn't running, so only a broken one is logged.
+    let file = file.map_err(|e| match e.downcast_ref::<std::io::Error>().map(std::io::Error::kind) {
+        Some(std::io::ErrorKind::NotFound) => GlassdeckdError::NotRunning,
+        _ => logged("finding glassdeckd", &e, GlassdeckdError::NotRunning),
+    })?;
     Ok(Endpoint { base: format!("http://127.0.0.1:{}", file.port), token: file.token })
 }
 
@@ -84,7 +92,7 @@ impl Glassdeckd {
 
     async fn fetch<T: serde::de::DeserializeOwned>(&self, route: &str) -> Result<T, GlassdeckdError> {
         let reply = send(self.get(route)?).await?;
-        reply.json().await.map_err(|e| GlassdeckdError::BadAnswer { reason: e.to_string() })
+        reply.json().await.map_err(|e| bad_answer(&format!("reading glassdeckd's answer to {route}"), e.into()))
     }
 
     pub async fn status(&self) -> Result<Status, GlassdeckdError> {
@@ -104,13 +112,14 @@ impl Glassdeckd {
         let at = endpoint()?;
         let offer = self.http.post(format!("{}/streams/{name}/whep", at.base)).bearer_auth(at.token).header(reqwest::header::CONTENT_TYPE, "application/sdp").body(offer);
         let reply = send(offer).await?;
-        let bad = |reason: String| GlassdeckdError::BadAnswer { reason };
-        let location = reply.headers().get(reqwest::header::LOCATION).and_then(|l| l.to_str().ok()).ok_or_else(|| bad("a WHEP answer without a Location".into()))?;
+        let doing = format!("watching the {name} stream");
+        let bad = |e: anyhow::Error| bad_answer(&doing, e);
+        let location = reply.headers().get(reqwest::header::LOCATION).and_then(|l| l.to_str().ok()).ok_or_else(|| bad(anyhow!("a WHEP answer without a Location")))?;
         let session = location
             .rsplit_once("/whep/")
             .and_then(|(_, id)| id.parse().ok())
-            .ok_or_else(|| bad(format!("a WHEP Location that isn't a session: {location}")))?;
-        let answer = reply.text().await.map_err(|e| bad(e.to_string()))?;
+            .ok_or_else(|| bad(anyhow!("a WHEP Location that isn't a session: {location}")))?;
+        let answer = reply.text().await.map_err(|e| bad(e.into()))?;
         Ok(Watching { stream: name.to_owned(), session, answer })
     }
 
@@ -130,7 +139,7 @@ impl Glassdeckd {
     pub async fn put_theme(&self, push: &ThemePush) -> Result<ThemeApplied, GlassdeckdError> {
         let at = endpoint()?;
         let reply = send(self.http.put(format!("{}/theme", at.base)).bearer_auth(at.token).json(push)).await?;
-        reply.json().await.map_err(|e| GlassdeckdError::BadAnswer { reason: e.to_string() })
+        reply.json().await.map_err(|e| bad_answer("reading glassdeckd's answer to a theme", e.into()))
     }
 
     /// Relays `/events` to the frontend for as long as the app runs, reconnecting after each loss and starting
@@ -138,12 +147,13 @@ impl Glassdeckd {
     pub async fn relay_events(&self, app: AppHandle) {
         loop {
             let wait = match self.follow_events(&app).await {
-                GlassdeckdError::NotRunning { .. } => {
+                GlassdeckdError::NotRunning => {
                     emit(&app, GlassdeckdUpdate::Starting);
                     match self.start().await {
                         Ok(()) => continue,
-                        Err(reason) => {
-                            emit(&app, GlassdeckdUpdate::Lost { error: GlassdeckdError::WontStart { reason } });
+                        Err(why) => {
+                            let error = logged("starting glassdeckd", &anyhow!(why), GlassdeckdError::WontStart);
+                            emit(&app, GlassdeckdUpdate::Lost { error });
                             START_AGAIN_AFTER
                         }
                     }
@@ -207,11 +217,11 @@ impl Glassdeckd {
             for data in frames {
                 match serde_json::from_str::<Box<Event>>(&data) {
                     Ok(event) => emit(app, GlassdeckdUpdate::Message { event }),
-                    Err(e) => return GlassdeckdError::BadAnswer { reason: format!("an event that doesn't parse: {e}") },
+                    Err(e) => return bad_answer("reading glassdeckd's events", anyhow::Error::from(e).context("an event that doesn't parse")),
                 }
             }
         }
-        GlassdeckdError::Unreachable { reason: "glassdeckd closed the event stream".into() }
+        logged("following glassdeckd's events", &anyhow!("glassdeckd closed the event stream"), GlassdeckdError::Unreachable)
     }
 }
 
@@ -221,12 +231,17 @@ fn emit(app: &AppHandle, update: GlassdeckdUpdate) {
     }
 }
 
+/// Nothing answering at all means glassdeckd isn't running, which isn't worth logging.
 fn unreachable(e: reqwest::Error) -> GlassdeckdError {
     if e.is_connect() {
-        GlassdeckdError::NotRunning { reason: e.to_string() }
+        GlassdeckdError::NotRunning
     } else {
-        GlassdeckdError::Unreachable { reason: e.to_string() }
+        logged("talking to glassdeckd", &e.into(), GlassdeckdError::Unreachable)
     }
+}
+
+fn bad_answer(doing: &str, why: anyhow::Error) -> GlassdeckdError {
+    logged(doing, &why, GlassdeckdError::BadAnswer)
 }
 
 /// glassdeckd sits beside the app, in a zip and in a dev build's target folder alike. It writes to its log,
@@ -278,7 +293,7 @@ async fn refusal(reply: reqwest::Response) -> GlassdeckdError {
     let status = reply.status();
     match reply.json::<ApiError>().await {
         Ok(error) => GlassdeckdError::Refused { error },
-        Err(e) => GlassdeckdError::BadAnswer { reason: format!("HTTP {status} without an ApiError body: {e}") },
+        Err(e) => bad_answer("reading glassdeckd's refusal", anyhow::Error::from(e).context(format!("HTTP {status} without an ApiError body"))),
     }
 }
 

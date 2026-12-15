@@ -9,6 +9,8 @@ tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
 anyhow.workspace = true
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 fontdue.workspace = true
 futures-util = "0.3.31"
 glassdeck-api.workspace = true

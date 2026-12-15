@@ -190,6 +190,10 @@ export const commands = {
 	exportBackup: (file: string, options?: InvokeOptions) => typedError<string | null, KeyboardError>(__TAURI_INVOKE("export_backup", { file }, options)),
 	/**  Shows the backup's zip selected in Explorer. */
 	revealBackup: (file: string, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("reveal_backup", { file }, options)),
+	/**  Shows the app's log selected in Explorer. */
+	revealAppLog: (options?: InvokeOptions) => typedError<null, AppLogError>(__TAURI_INVOKE("reveal_app_log", undefined, options)),
+	/**  Downloads Glassdeck's logs from the keyboard into a zip the user picks. `None` when the dialog is cancelled. */
+	saveKeyboardLogs: (options?: InvokeOptions) => typedError<string | null, KeyboardError>(__TAURI_INVOKE("save_keyboard_logs", undefined, options)),
 };
 
 /** Events */
@@ -234,6 +238,10 @@ export type ApiError = {
 	/**  Says what went wrong, for showing to the user as is */
 	error: string,
 };
+
+export type AppLogError = 
+/**  A dev build writes to its console instead, and a built app only once it has started. */
+{ kind: "not_written" } | { kind: "failed" };
 
 export type AppSettings = {
 	on_close: OnClose,
@@ -313,7 +321,7 @@ export type BootRomRead =
 /**  There for something else, such as a flash that didn't finish. */
 { state: "waiting"; last_crash: Crash | null } | 
 /**  Windows has no driver for the boot ROM, so it can't be read or restarted. */
-{ state: "driver_missing" } | { state: "failed"; reason: string };
+{ state: "driver_missing" } | { state: "failed" };
 
 export type CanvasChange = 
 /**
@@ -527,21 +535,25 @@ export type GlassdeckBuild = {
 export type GlassdeckOffer = { state: "unfinished" } | { state: "up_to_date" } | { state: "replug" } | { state: "starting" } | { state: "app_is_older" } | { state: "glassdeckd_first" } | 
 /**  `commit` is what `change.to` was built from. */
 { state: "update"; change: UpdateChange; commit: string } | 
-/**  Why it can't tell, such as when the app has no package. */
-{ state: "unknown"; reason: string };
+/**  The package that comes with the app isn't there, or can't be read. */
+{ state: "package_missing" } | 
+/**  The package that comes with the app was built for another version of it. */
+{ state: "package_from_other_version" } | 
+/**  The keyboard or the update store didn't answer; the log says why. */
+{ state: "cant_check" };
 
 /**  Why a call to glassdeckd didn't get an answer. */
 export type GlassdeckdError = 
 /**  No readable `api.json`, or nothing answers at its port, so glassdeckd isn't running */
-{ kind: "not_running"; reason: string } | 
+{ kind: "not_running" } | 
 /**  glassdeckd wasn't running, and starting it from beside the app didn't work */
-{ kind: "wont_start"; reason: string } | 
+{ kind: "wont_start" } | 
 /**  glassdeckd stopped answering partway, or took too long */
-{ kind: "unreachable"; reason: string } | 
+{ kind: "unreachable" } | 
 /**  glassdeckd answered with a refusal */
 { kind: "refused"; error: ApiError } | 
 /**  glassdeckd answered with something that isn't what the API promises */
-{ kind: "bad_answer"; reason: string };
+{ kind: "bad_answer" };
 
 /**  What the frontend hears about the connection to glassdeckd and what it sends. */
 export type GlassdeckdUpdate = { state: "starting" } | { state: "connected" } | { state: "message"; event: Event } | { state: "lost"; error: GlassdeckdError };
@@ -616,8 +628,12 @@ export type KeyboardError =
 { kind: "busy" } | 
 /**  Another Glassdeck program is using it. */
 { kind: "in_use" } | 
-/**  Not possible yet, and why. */
-{ kind: "unavailable"; reason: string } | { kind: "failed"; reason: string };
+/**  The keyboard packages that come with the app aren't there, or can't be read. */
+{ kind: "packages_missing" } | { kind: "install_not_ready" } | 
+/**  The backup checked out, but restoring it isn't built yet. */
+{ kind: "restore_not_ready" } | 
+/**  What failed is in the log. */
+{ kind: "failed" };
 
 /**  Whether glassdeckd can talk to the keyboard. */
 export type KeyboardLink = { state: "connected" } | 
@@ -926,9 +942,7 @@ export type SecretView = {
 };
 
 /**  Why they couldn't be read or saved. */
-export type SettingsError = {
-	reason: string,
-};
+export type SettingsError = { kind: "unreadable" } | { kind: "not_saved" };
 
 /**  Setup's steps as the frontend names them. */
 export type SetupStep = "scanner_found" | "scanner_driver" | "scanner_backup" | "bridge_found" | "probe" | "linux_backup";
@@ -937,7 +951,7 @@ export type SetupUpdate = { state: "started"; step: SetupStep } |
 /**  Something that happened, or with `progress`, how far a transfer has got. */
 { state: "note"; step: SetupStep; text: string; progress: boolean } | 
 /**  What the user has to do before the backup can go on; the run has stopped. */
-{ state: "needs_you"; step: SetupStep; todo: string[] } | { state: "finished"; step: SetupStep } | { state: "failed"; step: SetupStep; reason: string } | 
+{ state: "needs_you"; step: SetupStep; todo: string[] } | { state: "finished"; step: SetupStep } | { state: "failed"; step: SetupStep } | 
 /**  Every step is done and the backup is saved, checked, as this zip. */
 { state: "backed_up"; file: string } | 
 /**  The run is over, however it ended. */
@@ -1104,7 +1118,7 @@ export type UpdateChange = {
 
 export type UpdateProgress = { state: "stage"; stage: UpdateStage } | 
 /**  How far the upload has got. */
-{ state: "sent"; text: string } | { state: "finished" } | { state: "failed"; stage: UpdateStage; nothing_changed: boolean; reason: string };
+{ state: "sent"; text: string } | { state: "finished" } | { state: "failed"; stage: UpdateStage; nothing_changed: boolean };
 
 export type UpdateStage = "checking" | "uploading" | "starting" | "staying_up";
 

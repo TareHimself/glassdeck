@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { QuitState } from "../src/bindings";
 import { didntComplete, waitingFor } from "../src/quit";
+import { keyboardLogsBlocked } from "../src/screens/Settings";
 
 const tray = (page: Page) => page.getByRole("radio", { name: "Keep running in the tray" });
 const quit = (page: Page) => page.getByRole("radio", { name: /^Quit Glassdeck/ });
@@ -22,11 +23,10 @@ test("closing the window keeps the app in the tray until Quit is chosen, and the
   await expect(quit(page)).toBeChecked();
 });
 
-test("settings that can't be read say why, and choosing one replaces them", async ({ page }) => {
-  const reason = "reading the settings in settings.json: expected value at line 1";
-  await page.addInitScript((reason) => localStorage.setItem("glassdeck.mock.settings-problem", reason), reason);
+test("settings that can't be read say so, and choosing one replaces them", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.settings-problem", ""));
   await page.goto("/settings");
-  await expect(page.getByRole("alert")).toHaveText(reason);
+  await expect(page.getByRole("alert")).toHaveText("Your settings couldn't be read. Choosing one saves them again.");
   await expect(tray(page)).not.toBeChecked();
   await expect(quit(page)).not.toBeChecked();
   await tray(page).click();
@@ -35,12 +35,11 @@ test("settings that can't be read say why, and choosing one replaces them", asyn
 });
 
 test("a choice that can't be saved isn't shown as chosen", async ({ page }) => {
-  const reason = "writing settings.json: access is denied";
-  await page.addInitScript((reason) => localStorage.setItem("glassdeck.mock.settings-refused", reason), reason);
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.settings-refused", ""));
   await page.goto("/settings");
   await expect(tray(page)).toBeChecked();
   await quit(page).click();
-  await expect(page.getByRole("alert")).toHaveText(reason);
+  await expect(page.getByRole("alert")).toHaveText("That setting couldn't be saved.");
   await expect(tray(page)).toBeChecked();
   await expect(quit(page)).not.toBeChecked();
 });
@@ -119,4 +118,35 @@ test("the quit dialog goes over any other dialog", async ({ page }) => {
   await setQuit(page, { state: "waiting", tasks: ["apply"] });
   await page.getByRole("dialog", { name: "Waiting for Apply to complete" }).getByRole("button", { name: "Keep open" }).click();
   await expect(page.getByRole("dialog", { name: "New widget" })).toBeVisible();
+});
+
+const logs = (page: Page) => page.getByRole("region", { name: "Logs" });
+const download = (page: Page) => logs(page).getByRole("button", { name: "Download from keyboard…" });
+
+test("the app log shows in its folder, and the keyboard's logs download from it", async ({ page }) => {
+  await page.goto("/settings");
+  await logs(page).getByRole("button", { name: "Show in folder" }).click();
+  await expect(download(page)).toBeEnabled();
+  await download(page).click();
+  await expect.poll(() => page.evaluate(() => window.glassdeckMock?.logsAsked())).toEqual(["reveal app log", "save keyboard logs"]);
+  await expect(logs(page).getByRole("alert")).toHaveCount(0);
+});
+
+test("without a keyboard running Glassdeck, its logs are greyed out and the tooltip says why", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.keyboard", "absent"));
+  await page.goto("/settings");
+  await expect(download(page)).toBeDisabled();
+  await download(page).locator("..").hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Connect the keyboard to download them");
+});
+
+test("keyboard logs need Glassdeck and its computer answering", () => {
+  const computer = { bridge: "1.4.8", display: "1.4.19", free_bytes: 0 };
+  const scanner = { state: "missing" } as const;
+  expect(keyboardLogsBlocked(null)).toBe("Connect the keyboard to download them");
+  expect(keyboardLogsBlocked({ software: "absent" })).toBe("Connect the keyboard to download them");
+  expect(keyboardLogsBlocked({ software: "unknown", serial: null, firmware: "1.4.9.D" })).toBe("Connect the keyboard to download them");
+  expect(keyboardLogsBlocked({ software: "flux", scanner, computer })).toBe("Set up Glassdeck on the keyboard to download them");
+  expect(keyboardLogsBlocked({ software: "glassdeck", scanner, computer: null, glassdeck: null })).toBe("Connect the keyboard to download them");
+  expect(keyboardLogsBlocked({ software: "glassdeck", scanner, computer, glassdeck: null })).toBeNull();
 });

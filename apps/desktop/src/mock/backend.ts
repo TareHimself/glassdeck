@@ -18,6 +18,7 @@ import type {
   UpdateProgress,
   SetupStep,
   SetupUpdate,
+  SettingsError,
   Dims,
   EffectEdit,
   EffectPicture,
@@ -79,8 +80,10 @@ const state = {
   /** What's been saved in each package, or changed by another program. */
   contents: new Map<string, string>(),
   settings: { on_close: "tray" } as AppSettings,
-  /** Why the settings can't be read, until they're saved. */
-  settingsProblem: localStorage.getItem("glassdeck.mock.settings-problem"),
+  /** Whether the settings can't be read, until they're saved. */
+  settingsProblem: localStorage.getItem("glassdeck.mock.settings-problem") !== null,
+  /** What the app asked about logs. */
+  logsAsked: [] as ("reveal app log" | "save keyboard logs")[],
   quit: JSON.parse(localStorage.getItem("glassdeck.mock.quit") ?? '{"state":"open"}') as QuitState,
   /** What the quit dialog asked for. */
   quitAsked: [] as ("quit" | "keep open")[],
@@ -627,15 +630,22 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return { theme: { stream: null } };
   },
   settings: () => {
-    if (state.settingsProblem) throw { reason: state.settingsProblem };
+    if (state.settingsProblem) throw { kind: "unreadable" } satisfies SettingsError;
     return state.settings;
   },
   save_settings: ({ changed }) => {
-    const refused = localStorage.getItem("glassdeck.mock.settings-refused");
-    if (refused) throw { reason: refused };
+    if (localStorage.getItem("glassdeck.mock.settings-refused") !== null) throw { kind: "not_saved" } satisfies SettingsError;
     state.settings = changed as AppSettings;
-    state.settingsProblem = null;
+    state.settingsProblem = false;
     return null;
+  },
+  reveal_app_log: () => {
+    state.logsAsked.push("reveal app log");
+    return null;
+  },
+  save_keyboard_logs: () => {
+    state.logsAsked.push("save keyboard logs");
+    return "F:\\logs\\glassdeck-keyboard-logs.zip";
   },
   quit_state: async () => {
     const now = state.quit;
@@ -895,16 +905,16 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return null;
   },
   install_glassdeck: () => {
-    throw { kind: "unavailable", reason: "Installing from the app isn't ready yet" };
+    throw { kind: "install_not_ready" } satisfies KeyboardError;
   },
   update_glassdeck: ({ change }) => startMockUpdate(change as UpdateChange),
   check_update_again: () => startMockUpdate("check again"),
   restore_flux_software: () => {
-    throw { kind: "unavailable", reason: `The backup of ${MOCK_SERIAL} checked out, but restoring isn't ready yet` };
+    throw { kind: "restore_not_ready" } satisfies KeyboardError;
   },
   restart_key_scanner: () => {
     if (keyboard.running) throw { kind: "busy" };
-    if (keyboard.scanner === "driver_missing") throw { kind: "failed", reason: "claiming the boot ROM's PICOBOOT interface: it has no driver" };
+    if (keyboard.scanner === "driver_missing") throw { kind: "failed" } satisfies KeyboardError;
     keyboard.scanner = keyboard.scanner === "stopped" ? "crashed" : "running";
     return null;
   },
@@ -1085,7 +1095,7 @@ function sendTried(id: string, older_api: OlderApi | null) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames };
+    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames };
   }
 }
 
@@ -1116,5 +1126,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames };
+  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames };
 }

@@ -26,12 +26,12 @@ test("on Flux software, the page offers a backup and keeps Install locked", asyn
   expect(order).toEqual(["Software", "Details", "Backups"]);
 });
 
-test("a folder dialog that fails says why", async ({ page }) => {
+test("a folder dialog that fails says so and points at the log", async ({ page }) => {
   await withKeyboard(page, "flux");
-  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.fail", JSON.stringify({ pick_backups_folder: { kind: "failed", reason: "the file dialog: it crashed" } })));
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.fail", JSON.stringify({ pick_backups_folder: { kind: "failed" } })));
   await page.goto("/keyboard");
   await section(page, "Backups").getByRole("button", { name: "Change" }).click();
-  await expect(section(page, "Backups").getByText("the file dialog: it crashed")).toBeVisible();
+  await expect(section(page, "Backups").getByText("Something went wrong. The app log has the details.")).toBeVisible();
 });
 
 test("a keyboard whose computer doesn't answer isn't offered setup", async ({ page }) => {
@@ -135,14 +135,14 @@ test("without the boot ROM's driver, the page says how to get it instead of offe
   await expect(scanner.getByRole("button", { name: "Restart key scanner" })).toHaveCount(0);
 });
 
-test("a restart that fails says why", async ({ page }) => {
+test("a restart that fails says so", async ({ page }) => {
   await withKeyboard(page, "glassdeck");
   await withScanner(page, "waiting");
-  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.fail", JSON.stringify({ restart_key_scanner: { kind: "failed", reason: "the key scanner's firmware didn't appear within 20s" } })));
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.fail", JSON.stringify({ restart_key_scanner: { kind: "failed" } })));
   await page.goto("/keyboard");
   const scanner = section(page, "Key scanner");
   await scanner.getByRole("button", { name: "Restart key scanner" }).click();
-  await expect(scanner.getByRole("alert")).toContainText("the key scanner's firmware didn't appear within 20s");
+  await expect(scanner.getByRole("alert")).toContainText("Something went wrong. The app log has the details.");
   await expect(scanner.getByText("In its boot ROM")).toBeVisible();
 });
 
@@ -182,7 +182,7 @@ test("a backup run takes each event only in the states its table lists", () => {
     note: { state: "note", step: "probe", text: "reading flash: 1.00 / 16.00 MiB", progress: true },
     needs_you: { state: "needs_you", step: "scanner_driver", todo: ["Install WinUSB"] },
     finished: { state: "finished", step: "probe" },
-    failed: { state: "failed", step: "probe", reason: "no answer" },
+    failed: { state: "failed", step: "probe" },
     backed_up: { state: "backed_up", file: "backup.zip" },
     ended: { state: "ended" },
     refused: { state: "refused", reason: "busy" },
@@ -210,7 +210,8 @@ test("a backup run keeps what it finished, and starts over after it stops", () =
   expect(rowState(BACKUP_ROWS[1]!, run)).toBe("waiting");
   run = nextRun(run, { state: "started", step: "scanner_found" });
   expect(run).toEqual({ state: "running", finished: [], current: "scanner_found", progress: null });
-  run = nextRun(nextRun(run, { state: "failed", step: "scanner_found", reason: "gone" }), { state: "ended" });
+  run = nextRun(nextRun(run, { state: "failed", step: "scanner_found" }), { state: "ended" });
   expect(rowState(BACKUP_ROWS[0]!, run)).toBe("failed");
+  expect(run.state === "failed" && run.reason).toBe("The backup didn't finish. Try again.");
   expect(nextRun(run, { state: "refused", reason: "busy" })).toEqual({ state: "failed", finished: [], current: null, reason: "busy" });
 });

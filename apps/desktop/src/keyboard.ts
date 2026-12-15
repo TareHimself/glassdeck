@@ -29,6 +29,8 @@ export type RunEvent = SetupUpdate | { state: "refused"; reason: string };
 
 export const IDLE: Run = { state: "idle" };
 
+const BACKUP_FAILED = "The backup didn't finish. Try again.";
+
 /** The run states each event may arrive in. Any other is out of order. */
 export const RUN_MOVES: Record<RunEvent["state"], readonly Run["state"][]> = {
   started: ["idle", "running", "needs_you", "failed", "backed_up"],
@@ -54,7 +56,7 @@ export function nextRun(run: Run, event: RunEvent): Run {
     case "finished":
       return { state: "running", finished: [...finished, event.step], current: null, progress: null };
     case "failed":
-      return { state: "failed", finished, current: run.state === "running" ? run.current : null, reason: event.reason };
+      return { state: "failed", finished, current: run.state === "running" ? run.current : null, reason: BACKUP_FAILED };
     case "backed_up":
       return { state: "backed_up", file: event.file };
     case "ended":
@@ -106,9 +108,14 @@ export function describeKeyboardError(error: KeyboardError | string): string {
       return "The keyboard is already being backed up or updated";
     case "in_use":
       return "Another Glassdeck command is using the keyboard";
-    case "unavailable":
+    case "packages_missing":
+      return "The app's keyboard files are missing. Reinstall the app.";
+    case "install_not_ready":
+      return "Installing from the app isn't ready yet";
+    case "restore_not_ready":
+      return "The backup checked out, but restoring isn't ready yet";
     case "failed":
-      return error.reason;
+      return "Something went wrong. The app log has the details.";
   }
 }
 

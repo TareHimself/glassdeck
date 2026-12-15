@@ -10,6 +10,8 @@ use glassdeck_paths::write_atomically;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::logged::logged;
+
 const FILE: &str = "settings.json";
 
 /// What closing the window does.
@@ -40,16 +42,11 @@ impl From<Saved> for AppSettings {
 }
 
 /// Why they couldn't be read or saved.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
-pub struct SettingsError {
-    pub reason: String,
-}
-
-impl From<anyhow::Error> for SettingsError {
-    fn from(e: anyhow::Error) -> Self {
-        eprintln!("error: {e:#}");
-        Self { reason: format!("{e:#}") }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SettingsError {
+    Unreadable,
+    NotSaved,
 }
 
 pub struct Settings {
@@ -61,7 +58,7 @@ impl Settings {
     /// `folder` is the app's own.
     pub fn open(folder: &Path) -> Self {
         let file = folder.join(FILE);
-        let current = Mutex::new(read(&file).map_err(SettingsError::from));
+        let current = Mutex::new(read(&file).map_err(|e| logged("reading the settings", &e, SettingsError::Unreadable)));
         Self { file, current }
     }
 
@@ -77,7 +74,7 @@ impl Settings {
     /// Replaces whatever was there, even if it couldn't be read. If they can't be saved, nothing changes.
     pub fn save(&self, settings: AppSettings) -> Result<(), SettingsError> {
         let mut current = self.lock();
-        write(&self.file, &settings)?;
+        write(&self.file, &settings).map_err(|e| logged("saving the settings", &e, SettingsError::NotSaved))?;
         *current = Ok(settings);
         Ok(())
     }
@@ -150,7 +147,7 @@ mod tests {
         for text in ["{", r#"{ "on_close": "explode" }"#] {
             fs::write(scratch.0.join(FILE), text).unwrap();
             let settings = Settings::open(&scratch.0);
-            assert!(settings.get().unwrap_err().reason.contains(FILE), "{text}");
+            assert_eq!(settings.get(), Err(SettingsError::Unreadable), "{text}");
             assert_eq!(settings.on_close(), OnClose::Tray);
             settings.save(QUIT).unwrap();
             assert_eq!((settings.get(), Settings::open(&scratch.0).get()), (Ok(QUIT), Ok(QUIT)));
