@@ -466,12 +466,12 @@ function Restore() {
   );
 }
 
-function KeyTravelLink() {
+function KeyActuationLink() {
   return (
-    <section aria-label="Key travel" className={styles.section}>
+    <section aria-label="Key actuation" className={styles.section}>
       <div className={styles.group}>
-        <Row name="Key travel">
-          <ButtonLink to="/keyboard/travel" className={styles.action}>
+        <Row name="Key actuation">
+          <ButtonLink to="/keyboard/actuation" className={styles.action}>
             Open
           </ButtonLink>
         </Row>
@@ -486,7 +486,7 @@ function Installed({ keyboard }: { keyboard: GlassdeckKeyboard }) {
       <KeyScanner scanner={keyboard.scanner} />
       <Software keyboard={keyboard} />
       <Details keyboard={keyboard} />
-      <KeyTravelLink />
+      <KeyActuationLink />
       <Backups />
       <Restore />
     </>

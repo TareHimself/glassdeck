@@ -32,11 +32,11 @@ async function withKeyboard(page: Page, software: "flux" | "glassdeck") {
   await page.addInitScript((s) => localStorage.setItem("glassdeck.mock.keyboard", s), software);
 }
 
-test("the Keyboard page opens key travel, which starts on L and shows it stopping short", async ({ page }) => {
+test("the Keyboard page opens key actuation, which starts on L and shows it stopping short", async ({ page }) => {
   await withKeyboard(page, "glassdeck");
   await page.goto("/keyboard");
-  await page.getByRole("region", { name: "Key travel" }).getByRole("link", { name: "Open" }).click();
-  await expect(page.getByRole("heading", { name: "Key travel" })).toBeVisible();
+  await page.getByRole("region", { name: "Key actuation" }).getByRole("link", { name: "Open" }).click();
+  await expect(page.getByRole("heading", { name: "Key actuation" })).toBeVisible();
   await expect(page.getByText("Actuation mode 0")).toBeVisible();
   const selected = page.getByRole("region", { name: "Selected key" });
   await expect(selected.getByRole("heading", { name: "L", exact: true })).toBeVisible();
@@ -47,7 +47,7 @@ test("the Keyboard page opens key travel, which starts on L and shows it stoppin
 
 test("picking another key shows it, and Pause stops the reads", async ({ page }) => {
   await withKeyboard(page, "glassdeck");
-  await page.goto("/keyboard/travel");
+  await page.goto("/keyboard/actuation");
   await page.getByRole("button", { name: "J", exact: true }).click();
   await expect(page.getByRole("region", { name: "Selected key" }).getByRole("heading", { name: "J", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Pause" }).click();
@@ -56,13 +56,13 @@ test("picking another key shows it, and Pause stops the reads", async ({ page })
 
 test("Flux's firmware doesn't report key travel, and the page says so", async ({ page }) => {
   await withKeyboard(page, "flux");
-  await page.goto("/keyboard/travel");
+  await page.goto("/keyboard/actuation");
   await expect(page.getByText("The key scanner's firmware (1.4.9.D) doesn't report key travel.")).toBeVisible();
 });
 
 test("a typed actuation point moves L, and Reset puts the keymap's back", async ({ page }) => {
   await withKeyboard(page, "glassdeck");
-  await page.goto("/keyboard/travel");
+  await page.goto("/keyboard/actuation");
   const selected = page.getByRole("region", { name: "Selected key" });
   const reset = selected.getByRole("button", { name: "Reset" });
   await expect(selected.getByText("Keymap 650")).toBeVisible();
@@ -80,7 +80,7 @@ test("a typed actuation point moves L, and Reset puts the keymap's back", async 
 
 test("the slider sends when it's let go, and a point out of range is refused", async ({ page }) => {
   await withKeyboard(page, "glassdeck");
-  await page.goto("/keyboard/travel");
+  await page.goto("/keyboard/actuation");
   const selected = page.getByRole("region", { name: "Selected key" });
   const slider = selected.getByRole("slider", { name: "Actuation point" });
   await slider.focus();

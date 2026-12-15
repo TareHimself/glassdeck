@@ -6,7 +6,7 @@ import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { describeKeyboardError } from "../keyboard";
 import { heightOf, NO_HISTORY, nextHistories, scaleOf, tracePoints, type KeyHistory } from "../keyTravel";
-import styles from "./KeyTravel.module.css";
+import styles from "./KeyActuation.module.css";
 
 /** The pause between one read finishing and the next starting. */
 const READ_GAP_MS = 30;
@@ -241,7 +241,7 @@ function firstKey(layout: PanelLayout): number {
   return Math.max(0, layout.labels.indexOf("L"));
 }
 
-export function KeyTravel() {
+export function KeyActuation() {
   const [paused, setPaused] = useState(false);
   const [layout, setLayout] = useState<PanelLayout | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
@@ -256,7 +256,7 @@ export function KeyTravel() {
   return (
     <div className={styles.page}>
       <PageHeader
-        title="Key travel"
+        title="Key actuation"
         back={{ to: "/keyboard", label: "Keyboard" }}
         actions={
           <div className={styles.actions}>
