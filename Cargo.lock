@@ -2035,6 +2035,7 @@ dependencies = [
  "glassdeck-api",
  "glassdeck-capture",
  "glassdeck-convert",
+ "glassdeck-key-layers",
  "glassdeck-luau",
  "glassdeck-luau-check",
  "glassdeck-package",
@@ -2126,6 +2127,7 @@ dependencies = [
  "glassdeck-draw",
  "glassdeck-gpu",
  "glassdeck-host",
+ "glassdeck-key-layers",
  "glassdeck-layout",
  "glassdeck-luau",
  "glassdeck-luau-check",
@@ -2229,7 +2231,9 @@ dependencies = [
 name = "glassdeck-key-layers"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "glassdeck-layout",
+ "serde",
  "serde_json",
 ]
 
@@ -2327,6 +2331,7 @@ name = "glassdeck-receiver"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "cc",
  "clap 4.6.9",
  "drm",
@@ -2487,6 +2492,7 @@ dependencies = [
  "glassdeck-draw",
  "glassdeck-gpu",
  "glassdeck-host",
+ "glassdeck-key-layers",
  "glassdeck-luau",
  "glassdeck-package",
  "glassdeck-paths",

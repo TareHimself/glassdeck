@@ -8,6 +8,7 @@ license = "MIT"
 
 [workspace.dependencies]
 anyhow = "1.0.105"
+base64 = "0.23.1"
 clap = { version = "4.6.9", features = ["derive"] }
 glassdeck-api = { path = "crates/glassdeck-api" }
 glassdeck-astc = { path = "crates/glassdeck-astc" }

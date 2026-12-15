@@ -6,6 +6,9 @@ use std::fmt;
 
 use glassdeck_layout::keymap::Keymap;
 
+pub mod built_in;
+pub mod doc;
+
 /// The key scanner's keymap and masks both have room for this many keys per firmware layer.
 pub const MAX_SLOTS: usize = 96;
 
