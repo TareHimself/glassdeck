@@ -3,6 +3,7 @@ use fontdue::Font;
 use crate::widgets::Change;
 use glassdeck_layout::{KEY_RADIUS, Layout, PANEL_HEIGHT, PANEL_WIDTH, Variant};
 
+use glassdeck_key_layers::{Shown, Slot};
 use glassdeck_layout::keymap::Keymap;
 
 /// Keycaps as the app's Overview draws them, in panel pixels: a translucent cap with a faint
@@ -30,14 +31,15 @@ pub struct Labels {
 /// The ISO Enter key spans two of the layout's rectangles; only the upper one is labelled.
 const ISO_ENTER_LOWER_HALF: usize = 59;
 
-/// The keys whose label differs while Shift is held, each with the label it shows now: shifted
-/// when `shift`, the base label again when not.
-pub fn shift_changes(keymap: &Keymap, variant: Variant, shift: bool) -> Vec<(usize, String)> {
-    (0..keymap.keys())
+/// The new label of each changed key Glassdeck labels. A placed key draws itself, so it gets none.
+pub fn label_changes(variant: Variant, shown: &[Shown], changed: &[Slot]) -> Vec<(usize, String)> {
+    changed
+        .iter()
+        .map(|slot| slot.index())
         .filter(|&key| !(variant == Variant::Iso && key == ISO_ENTER_LOWER_HALF))
-        .filter_map(|key| {
-            let (base, shifted) = (keymap.label(0, key), keymap.shifted_label(0, key));
-            (base != shifted).then(|| (key, if shift { shifted } else { base }))
+        .filter_map(|key| match shown.get(key)? {
+            Shown::Keyboard(label) => Some((key, label.clone())),
+            Shown::Placed(_) => None,
         })
         .collect()
 }
@@ -289,15 +291,14 @@ mod tests {
     }
 
     #[test]
-    fn shift_changes_only_the_keys_whose_label_does_and_back() {
-        let keymap = Keymap::default_for(Variant::Ansi);
-        let held = shift_changes(&keymap, Variant::Ansi, true);
-        let released = shift_changes(&keymap, Variant::Ansi, false);
-        assert_eq!(held.len(), 21, "13 on the number row, 3 brackets, 2 by Enter, 3 by Right Shift");
-        assert!(held.contains(&(17, "!".into())) && held.contains(&(70, "?".into())));
-        assert!(!held.iter().any(|(key, _)| *key == 32), "letters already show capitals");
-        assert_eq!(held.iter().map(|(k, _)| k).collect::<Vec<_>>(), released.iter().map(|(k, _)| k).collect::<Vec<_>>());
-        assert!(released.contains(&(17, "1".into())));
+    fn the_iso_enters_lower_half_and_placed_keys_get_no_label() {
+        use glassdeck_key_layers::{KeyId, Options, Placement, SetId};
+        let placed = Shown::Placed(Placement { set: SetId("s".into()), key: KeyId("k".into()), prevents_default: false, options: Options::new() });
+        let mut shown = vec![Shown::Keyboard("A".into()); 60];
+        shown[3] = placed;
+        let changed: Vec<Slot> = [2, 3, ISO_ENTER_LOWER_HALF].into_iter().filter_map(Slot::new).collect();
+        assert_eq!(label_changes(Variant::Iso, &shown, &changed), [(2, "A".to_owned())]);
+        assert_eq!(label_changes(Variant::Ansi, &shown, &changed), [(2, "A".to_owned()), (ISO_ENTER_LOWER_HALF, "A".to_owned())]);
     }
 
     #[test]

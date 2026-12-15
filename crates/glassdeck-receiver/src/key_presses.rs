@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+use glassdeck_key_layers::FwLayer;
 use glassdeck_layout::Rect;
 use glassdeck_layout::usage::{KeysByUsage, Usage};
 use glassdeck_proto::compositor::{KeyChange, PanelRect};
@@ -18,6 +19,8 @@ pub struct KeyReport {
     pub scanner_ms: Option<u32>,
     pub down: BTreeSet<usize>,
     pub shift: bool,
+    /// Oates doesn't say, so its reports are always Base
+    pub layer: FwLayer,
 }
 
 /// `key_count` is the layout's: Keyglass's key bits are in the same order, row by row.
@@ -28,12 +31,19 @@ pub fn key_report(state: &ScannerKeyState, keys: &KeysByUsage, key_count: usize)
             scanner_ms: None,
             down: keys_down(state, keys),
             shift: state.shift(),
+            layer: FwLayer::Base,
         },
         ScannerKeyState::Keyglass(state) => {
             let down = physical_keys_down(state, key_count);
             let shift_keys = [LEFT_SHIFT, RIGHT_SHIFT].map(|bit| Usage::Modifier(bit.trailing_zeros() as u8));
             let shift = shift_keys.iter().flat_map(|&usage| keys.keys(usage)).any(|key| down.contains(key));
-            KeyReport { sequence: state.seq, scanner_ms: Some(state.uptime_ms), down, shift }
+            KeyReport {
+                sequence: state.seq,
+                scanner_ms: Some(state.uptime_ms),
+                down,
+                shift,
+                layer: FwLayer::from_active_layers(state.active_layers),
+            }
         }
     }
 }
@@ -180,7 +190,7 @@ mod tests {
     }
 
     fn report(sequence: u32, scanner_ms: Option<u32>) -> KeyReport {
-        KeyReport { sequence, scanner_ms, down: BTreeSet::new(), shift: false }
+        KeyReport { sequence, scanner_ms, down: BTreeSet::new(), shift: false, layer: FwLayer::Base }
     }
 
     #[test]
@@ -194,6 +204,9 @@ mod tests {
         assert!(!report.shift);
         assert_eq!((report.sequence, report.scanner_ms), (5, Some(77)));
         assert!(key_report(&ScannerKeyState::Keyglass(keyglass(&[shift], 0)), &keys, 85).shift);
+        assert_eq!(report.layer, FwLayer::Base);
+        let fn_held = KeyState { active_layers: 0b11, ..keyglass(&[fn_key], 0) };
+        assert_eq!(key_report(&ScannerKeyState::Keyglass(fn_held), &keys, 85).layer, FwLayer::Fn);
     }
 
     #[test]

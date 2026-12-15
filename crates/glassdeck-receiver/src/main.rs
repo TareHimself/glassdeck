@@ -9,6 +9,7 @@ mod indicator;
 mod key_effect;
 mod kept_locale;
 mod key_presses;
+mod keymap_file;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod kept_framebuffers;
@@ -68,6 +69,7 @@ use blocked::BlockedPackages;
 use director::{Director, SharedDirector, lock};
 use effect_feed::{EffectFeed, EffectFrame, EffectTimes};
 use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Variant};
+use glassdeck_key_layers::{FwLayer, Shown};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::usage::KeysByUsage;
 use glassdeck_scanner_proto::key_states::ScannerKeyState;
@@ -113,11 +115,12 @@ struct Cli {
     #[arg(long, value_enum, default_value_t = PanelRotation::Upright)]
     panel_rotation: PanelRotation,
     /// The keyboard's own keymap document (Flux keeps it at /home/root/flux/config/keymap.json), so
-    /// the labels follow remapped keys; without it, or if it can't be read, the built-in default
+    /// the labels follow remapped keys, also when it changes; without it, or if it can't be read,
+    /// the built-in default
     #[arg(long)]
     keymap: Option<PathBuf>,
     /// The key scanner's serial link (/dev/ttyS3 on the keyboard), read for the keys held down;
-    /// Shift relabels the keys with their shifted characters
+    /// Shift relabels the keys with their shifted characters, Fn with the keymap's Fn layer
     #[arg(long)]
     scanner_uart: Option<PathBuf>,
     /// The keyboard's physical layout, which places the key labels
@@ -161,6 +164,10 @@ fn run() -> Result<()> {
     let background_keys = Arc::new(BackgroundKeys::default());
     if let Some(uart) = cli.scanner_uart.clone() {
         let keys = KeyFollower {
+            shown: glassdeck_key_layers::view(&[], &keymap, FwLayer::Base, false),
+            layer: FwLayer::Base,
+            shift: false,
+            keymap_file: cli.keymap.clone().map(|path| keymap_file::KeymapFile::new(path, variant, Instant::now())),
             labels,
             keys: KeysByUsage::new(&keymap),
             layout: Layout::new(variant),
@@ -168,7 +175,6 @@ fn run() -> Result<()> {
             effect_feed: Arc::clone(&effect_feed),
             background_keys: Arc::clone(&background_keys),
             changes: Arc::clone(&changes),
-            shift: None,
             down: BTreeSet::new(),
             effects_failed: false,
             background_failed: false,
@@ -218,17 +224,21 @@ fn run() -> Result<()> {
     compose_loop(&mailboxes, &changes, &uploads, &effect_feed, &on_screen, compositor)
 }
 
-/// Follows the key scanner: relabels the keys while Shift is held, and sends key presses to the key
-/// effects and the background. Nothing it hears is kept or logged.
+/// Follows the key scanner: relabels the keys while Shift or Fn is held, and sends key presses to the
+/// key effects and the background. Nothing it hears is kept or logged.
 struct KeyFollower {
     labels: Option<Labels>,
+    keymap_file: Option<keymap_file::KeymapFile>,
+    /// What each key shows now, for the firmware layer and Shift below
+    shown: Vec<Shown>,
+    layer: FwLayer,
+    shift: bool,
     keys: KeysByUsage,
     layout: Layout,
     effects: Arc<KeyEffectSlot>,
     effect_feed: Arc<EffectFeed>,
     background_keys: Arc<BackgroundKeys>,
     changes: Arc<Changes>,
-    shift: Option<bool>,
     down: BTreeSet<usize>,
     /// Said once, so a stopped effect renderer doesn't fill the log
     effects_failed: bool,
@@ -243,7 +253,7 @@ impl KeyFollower {
         move |state| self.report(state)
     }
 
-    /// The presses go out first: relabelling draws every key Shift changes, which a key effect
+    /// The presses go out first: relabelling draws every key Shift or Fn changes, which a key effect
     /// shouldn't wait for.
     fn report(&mut self, state: &ScannerKeyState) {
         let report = key_presses::key_report(state, &self.keys, self.layout.keys.len());
@@ -270,19 +280,29 @@ impl KeyFollower {
                 eprintln!("error: telling the background about a key: {e:#}");
             }
         }
-        self.relabel(report.shift);
+        if (report.layer, report.shift) != (self.layer, self.shift) {
+            (self.layer, self.shift) = (report.layer, report.shift);
+            self.relabel();
+        }
+        if let Some(keymap) = self.keymap_file.as_mut().and_then(|file| file.reread(Instant::now())) {
+            self.keys = KeysByUsage::new(&keymap);
+            if let Some(labels) = &mut self.labels {
+                labels.keymap = keymap;
+            }
+            self.relabel();
+        }
     }
 
-    fn relabel(&mut self, shift: bool) {
+    /// Redraws the keys whose label changed.
+    fn relabel(&mut self) {
         let Some(labels) = &self.labels else { return };
-        if self.shift == Some(shift) {
-            return;
-        }
-        self.shift = Some(shift);
-        let labelled = overlay::shift_changes(&labels.keymap, labels.variant, shift);
+        let shown = glassdeck_key_layers::view(&[], &labels.keymap, self.layer, self.shift);
+        let changed = glassdeck_key_layers::changed(&self.shown, &shown);
+        let labelled = overlay::label_changes(labels.variant, &shown, &changed);
         for change in Overlay::key_labels(labels, &labelled, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
             self.changes.put(change);
         }
+        self.shown = shown;
     }
 }
 
@@ -315,7 +335,7 @@ pub(crate) fn kept_for_good(font: fontdue::Font) -> &'static fontdue::Font {
 /// bad keymap must not leave the keys unlabelled, so it's reported and the default is used.
 fn keymap(path: Option<&std::path::Path>, variant: Variant) -> Keymap {
     let Some(path) = path else { return Keymap::default_for(variant) };
-    match std::fs::read_to_string(path).map_err(anyhow::Error::from).and_then(|text| Keymap::parse(&text, variant)) {
+    match keymap_file::read(path, variant) {
         Ok(keymap) => {
             println!("Key labels from {}", path.display());
             keymap
