@@ -10,9 +10,11 @@ import styles from "./KeyLibrary.module.css";
 const SHOWN_KEYS = 4;
 
 function KeyIcons({ set }: { set: KeySetSummary }) {
+  const [all, setAll] = useState(false);
+  const hidden = set.keys.length - SHOWN_KEYS;
   return (
     <div className={styles.icons}>
-      {set.keys.slice(0, SHOWN_KEYS).map((key) => {
+      {(all ? set.keys : set.keys.slice(0, SHOWN_KEYS)).map((key) => {
         const icon = iconOf(set.id, key.id);
         return (
           <span key={key.id} title={key.title} className={styles.icon}>
@@ -26,7 +28,11 @@ function KeyIcons({ set }: { set: KeySetSummary }) {
           </span>
         );
       })}
-      {set.keys.length > SHOWN_KEYS && <span className={styles.more}>+{set.keys.length - SHOWN_KEYS}</span>}
+      {hidden > 0 && (
+        <button type="button" className={styles.more} onClick={() => setAll(!all)} aria-expanded={all} aria-label={all ? `Show only ${SHOWN_KEYS} keys` : `Show all ${set.keys.length} keys`}>
+          {all ? "Less" : `+${hidden}`}
+        </button>
+      )}
     </div>
   );
 }

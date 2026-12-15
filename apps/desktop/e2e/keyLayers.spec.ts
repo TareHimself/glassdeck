@@ -110,6 +110,11 @@ test("the Key sets library lists the built-in sets first, and a new key set open
   const cards = page.getByRole("article");
   await expect(cards.first()).toContainText("Built in");
   await expect(cards.first()).toContainText("+3");
+  await expect(cards.first().locator("[title]")).toHaveCount(4);
+  await page.getByRole("button", { name: "Show all 7 keys" }).click();
+  await expect(cards.first().locator("[title]")).toHaveCount(7);
+  await page.getByRole("button", { name: "Show only 4 keys" }).first().click();
+  await expect(cards.first().locator("[title]")).toHaveCount(4);
   await expect(page.getByRole("link", { name: "Edit Built in" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Edit OBS" })).toBeVisible();
 
