@@ -290,7 +290,9 @@ pub fn push_theme_file(file: &Path, library: &Path) -> Result<()> {
     let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let theme: Theme = serde_json::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
     let effect = theme.effect.as_ref().map(|effect| &effect.package);
-    let ids = std::iter::once(&theme.background.package).chain(theme.widgets.iter().map(|w| &w.package)).chain(effect);
+    let layers = library_layers(&theme, library)?;
+    let key_sets = layer_key_sets(&layers)?;
+    let ids = std::iter::once(&theme.background.package).chain(theme.widgets.iter().map(|w| &w.package)).chain(effect).chain(&key_sets);
     let mut boards = Boards::new()?;
     for id in ids {
         let id = QualifiedId::parse(id)?;
@@ -300,7 +302,6 @@ pub fn push_theme_file(file: &Path, library: &Path) -> Result<()> {
             anyhow::ensure!(holds == id, "{} holds {holds}, not {id}", path.display());
         }
     }
-    let layers = library_layers(&theme, library)?;
     let applied: ThemeApplied = client::put("/theme", &ThemePush { theme, packages: boards.packages.clone(), layers })?;
     println!("Pushed {}{}", file.display(), if applied.stream.is_some() { ", with its stream" } else { "" });
     Ok(())
@@ -317,6 +318,17 @@ fn library_layers(theme: &Theme, library: &Path) -> Result<BTreeMap<String, Stri
         }
     }
     Ok(layers)
+}
+
+/// The key set packages the layers use, built-in sets aside.
+fn layer_key_sets(layers: &BTreeMap<String, String>) -> Result<Vec<String>> {
+    let mut sets = std::collections::BTreeSet::new();
+    for path in layers.values() {
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
+        let layer: glassdeck_key_layers::doc::LayerFile = serde_json::from_str(&text).with_context(|| format!("parsing {path}"))?;
+        sets.extend(layer.sets.into_keys().filter(|set| !glassdeck_key_layers::built_in::BuiltInKey::is_built_in_set(set)));
+    }
+    Ok(sets.into_iter().collect())
 }
 
 fn absolute(path: &Path) -> Result<String> {

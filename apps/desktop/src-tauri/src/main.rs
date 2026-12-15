@@ -387,7 +387,7 @@ async fn apply_theme(
         glassdeck_api::RunsOn::Host => glassdeck_proto::RunsOn::Host,
     };
     let effect = theme.effect.as_ref().map(|effect| effect.package.clone()).filter(|id| id != glassdeck_proto::BUILT_IN_EFFECT);
-    let used = std::iter::once(theme.background.package.clone())
+    let mut used = std::iter::once(theme.background.package.clone())
         .filter(|id| id != glassdeck_proto::BUILT_IN_BACKGROUND)
         .chain(theme.widgets.iter().map(|w| w.package.clone()))
         .chain(effect)
@@ -397,6 +397,7 @@ async fn apply_theme(
     }
     let stacked: Vec<String> = theme.stacks.base.iter().chain(&theme.stacks.fn_).map(|entry| entry.layer.clone()).collect();
     let layers = in_library(move |root| library::layer_files(root, &stacked)).await.map_err(|error| ApplyError::Library { error })?;
+    used.extend(library::layer_key_sets(layers.values()).map_err(|error| ApplyError::Library { error })?);
     let copies = copies.inner().clone();
     let packages = in_library(move |root| {
         let failed = |e: anyhow::Error| library::failed("applying the theme")(e);
@@ -440,7 +441,7 @@ async fn apply_theme(
 
 fn export(package: &library::PackageFolder, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
     match package.id.package_type() {
-        PackageType::Widget => library::export_widget(&package.path, out),
+        PackageType::Widget | PackageType::KeySet => library::export_widget(&package.path, out),
         PackageType::Effect => effects::export_effect(&package.path, out),
         PackageType::Background => backgrounds::export_background(package, out, native),
     }

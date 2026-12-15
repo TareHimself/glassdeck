@@ -17,10 +17,12 @@ pub struct ScannerOut {
 struct Out {
     port: Option<Box<dyn Write + Send>>,
     mask: KeyMask,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard has a key scanner link"))]
     last_sequence: Option<u32>,
 }
 
 impl ScannerOut {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard has a key scanner link"))]
     pub fn connected(&self, port: Box<dyn Write + Send>) -> Result<()> {
         let mut out = self.lock();
         out.port = Some(port);
@@ -35,6 +37,7 @@ impl ScannerOut {
     }
 
     /// A key state's sequence number; one that goes back means the scanner restarted and lost the mask.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the keyboard has a key scanner link"))]
     pub fn heard(&self, sequence: u32) -> Result<()> {
         let mut out = self.lock();
         let restarted = out.last_sequence.is_some_and(|last| sequence < last);

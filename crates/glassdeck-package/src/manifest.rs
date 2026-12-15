@@ -53,6 +53,7 @@ fn details_format<F: Format>(kind: PackageType, content: Option<&str>) -> Result
     Ok(match (kind, content) {
         (PackageType::Widget, _) => 1,
         (PackageType::Effect, _) => 1,
+        (PackageType::KeySet, _) => 1,
         (PackageType::Background, Some("canvas")) => F::CANVAS_DETAILS,
         (PackageType::Background, Some("video")) => 1,
         (PackageType::Background, Some("image")) => 2,
@@ -91,7 +92,13 @@ pub enum Kind<C> {
     Widget(WidgetSize),
     /// Draws around each key press, on the key effect layer
     Effect(EffectDetails),
+    /// Keys its `keyboard.luau` declares with `script.key`, which layers place on the keyboard
+    KeySet(KeySetDetails),
 }
+
+/// A key set says nothing about itself here: its keys are what its script declares.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeySetDetails {}
 
 impl<C> Kind<C> {
     pub fn package_type(&self) -> PackageType {
@@ -99,6 +106,7 @@ impl<C> Kind<C> {
             Kind::Background(_) => PackageType::Background,
             Kind::Widget(_) => PackageType::Widget,
             Kind::Effect(_) => PackageType::Effect,
+            Kind::KeySet(_) => PackageType::KeySet,
         }
     }
 }
@@ -109,6 +117,7 @@ pub enum PackageType {
     Background,
     Widget,
     Effect,
+    KeySet,
 }
 
 impl PackageType {
@@ -117,11 +126,12 @@ impl PackageType {
             PackageType::Background => "background",
             PackageType::Widget => "widget",
             PackageType::Effect => "effect",
+            PackageType::KeySet => "key_set",
         }
     }
 
     fn parse(text: &str) -> Option<Self> {
-        [PackageType::Background, PackageType::Widget, PackageType::Effect].into_iter().find(|t| t.as_str() == text)
+        [PackageType::Background, PackageType::Widget, PackageType::Effect, PackageType::KeySet].into_iter().find(|t| t.as_str() == text)
     }
 }
 
@@ -430,14 +440,14 @@ impl<C> Manifest<C> {
     pub fn widget(&self) -> Option<&WidgetSize> {
         match &self.kind {
             Kind::Widget(size) => Some(size),
-            Kind::Background(_) | Kind::Effect(_) => None,
+            Kind::Background(_) | Kind::Effect(_) | Kind::KeySet(_) => None,
         }
     }
 
     pub fn effect(&self) -> Option<&EffectDetails> {
         match &self.kind {
             Kind::Effect(details) => Some(details),
-            Kind::Background(_) | Kind::Widget(_) => None,
+            Kind::Background(_) | Kind::Widget(_) | Kind::KeySet(_) => None,
         }
     }
 }

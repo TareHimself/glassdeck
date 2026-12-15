@@ -5,11 +5,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use glassdeck_api::{LayerPriority, THEME_FORMAT_VERSION, Theme, ThemeStacks};
-use glassdeck_key_layers::doc::{EntryDoc, KeyLayersDoc, LayerFile, PriorityDoc, StacksDoc};
+use glassdeck_key_layers::built_in::BuiltInKey;
+use glassdeck_key_layers::doc::{DeclaredKeys, EntryDoc, KeyLayersDoc, LayerFile, PriorityDoc, StacksDoc};
 use glassdeck_luau::placement::{Placement, PlacedWidget, check_widgets};
 use glassdeck_package::{Content, Deck, Kind, PackageType, QualifiedId};
 use glassdeck_proto::{BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, RunsOn, WidgetSlot};
@@ -108,7 +110,7 @@ pub struct ActiveTheme {
     pub stream: Option<StreamName>,
     pub widgets: Vec<(Placement, Entry)>,
     pub effect: Option<Entry>,
-    /// The layers the stacks use, and the stacks, as the keyboard is sent them
+    /// The layers the stacks use, the stacks, and what the key sets they use declare, as the keyboard is sent them
     pub key_layers: KeyLayersDoc,
 }
 
@@ -156,7 +158,7 @@ impl ActiveTheme {
             Some(effect) => Some(Entry { package: held_entry(&effect.package, PackageType::Effect, packages)?, options: effect.options.clone() }),
             None => None,
         };
-        let key_layers = key_layers(&theme.stacks, layers)?;
+        let key_layers = key_layers(&theme.stacks, layers, packages)?;
         Ok(Self { background: Entry { package: background, options: theme.background.options.clone() }, runs_on, stream, widgets, effect, key_layers })
     }
 
@@ -170,10 +172,11 @@ impl ActiveTheme {
         self.effect.as_ref().map(|effect| effect.package.to_string())
     }
 
-    /// The ids of every package the theme uses, the built-in background and effect aside.
+    /// The ids of every package the theme uses, the built-in background and effect aside, and the key sets its layers use.
     pub fn package_ids(&self) -> BTreeSet<QualifiedId> {
         let entries = std::iter::once(&self.background).chain(self.widgets.iter().map(|(_, e)| e)).chain(&self.effect);
-        entries.map(|entry| &entry.package).filter(|id| !is_built_in(id)).cloned().collect()
+        let key_sets = self.key_layers.key_sets.keys().map(|set| QualifiedId::parse(set).expect("checked when the theme was"));
+        entries.map(|entry| &entry.package).filter(|id| !is_built_in(id)).cloned().chain(key_sets).collect()
     }
 
     /// The layout as the Link carries it.
@@ -274,6 +277,7 @@ fn a_kind_of(package_type: PackageType) -> &'static str {
         PackageType::Background => "a background",
         PackageType::Widget => "a widget",
         PackageType::Effect => "a key effect",
+        PackageType::KeySet => "a key set",
     }
 }
 
@@ -295,8 +299,8 @@ fn by_reason(problems: impl Iterator<Item = (String, String)>) -> Option<String>
     (!problems.is_empty()).then(|| problems.join("; "))
 }
 
-/// The layers `stacks` use, from `layers`, with the stacks, once they check out.
-fn key_layers(stacks: &ThemeStacks, layers: &Layers) -> Result<KeyLayersDoc> {
+/// The layers `stacks` use, from `layers`, with the stacks and the keys of the key sets they use, once they check out.
+fn key_layers(stacks: &ThemeStacks, layers: &Layers, packages: &HashMap<QualifiedId, Installed>) -> Result<KeyLayersDoc> {
     let entries = |stack: &[glassdeck_api::StackEntry]| -> Vec<EntryDoc> {
         stack
             .iter()
@@ -320,9 +324,21 @@ fn key_layers(stacks: &ThemeStacks, layers: &Layers) -> Result<KeyLayersDoc> {
             Ok((id.clone(), file.clone()))
         })
         .collect::<Result<_>>()?;
-    let doc = KeyLayersDoc { layers, stacks };
+    let mut doc = KeyLayersDoc { layers, stacks, key_sets: BTreeMap::new() };
+    let sets: BTreeSet<&String> = doc.layers.values().flat_map(|layer| layer.sets.keys()).filter(|set| !BuiltInKey::is_built_in_set(set)).collect();
+    let key_sets = sets.into_iter().map(|set| Ok((set.clone(), declared_keys(set, packages)?))).collect::<Result<_>>()?;
+    doc.key_sets = key_sets;
     doc.check().map_err(|e| bad_request(format!("{e:#}")))?;
     Ok(doc)
+}
+
+/// What a held key set's script declares, from its first run.
+fn declared_keys(set: &str, packages: &HashMap<QualifiedId, Installed>) -> Result<DeclaredKeys> {
+    let id = held_entry(set, PackageType::KeySet, packages)?;
+    let installed = &packages[&id];
+    let path = installed.package.path().with_context(|| format!("{id} has no file"))?;
+    let deck = Rc::new(Deck::open(path)?);
+    glassdeck_widget::key_set::declare(&deck).map_err(|e| bad_request(format!("{id}'s keyboard.luau: {e:#}")))
 }
 
 /// The layer files a push names, by id.
@@ -395,6 +411,39 @@ mod tests {
         bad.slots.values_mut().for_each(|placed| placed.key = "rewind".into());
         let refused = format!("{:#}", ActiveTheme::check(&theme, &HashMap::new(), &Layers::from([("music".to_owned(), bad)])).unwrap_err());
         assert!(refused.contains("no key rewind"), "{refused}");
+    }
+
+    #[test]
+    fn a_layers_key_set_must_be_held_and_declare_the_keys_it_places() {
+        let folder = std::env::temp_dir().join(format!("glassdeckd-key-set-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let source = folder.join("source");
+        fs::create_dir_all(&source).unwrap();
+        let manifest = r#"{ "format": 1, "api": "0.3.0", "id": "local.user.test", "title": "Test", "version": "1.0.0", "type": "key_set", "details": { "format": 1 } }"#;
+        fs::write(source.join("manifest.json"), manifest).unwrap();
+        fs::write(source.join("keyboard.luau"), r#"script.key("play", { title = "Play", prevents_default = true, create = function() end })"#).unwrap();
+        let path = folder.join("key_set.local.user.test.deck");
+        glassdeck_package::pack_folder(&source, &path).unwrap();
+        let set = "key_set.local.user.test";
+        let layer = |key: &str| -> LayerFile {
+            serde_json::from_str(&format!(r#"{{ "format": 1, "name": "Keys", "sets": {{ "{set}": {{}} }}, "slots": {{ "KC_F8": {{ "set": "{set}", "key": "{key}" }} }} }}"#)).unwrap()
+        };
+        let mut theme = Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT);
+        theme.stacks.base = vec![glassdeck_api::StackEntry { layer: "keys".into(), priority: LayerPriority::High, controlled: false }];
+        let layers = Layers::from([("keys".to_owned(), layer("play"))]);
+
+        let refused = format!("{:#}", ActiveTheme::check(&theme, &HashMap::new(), &layers).unwrap_err());
+        assert!(refused.contains("isn't held"), "{refused}");
+
+        let installed = Installed { package: Deck::open(&path).unwrap(), modified: SystemTime::now() };
+        let packages = HashMap::from([(QualifiedId::parse(set).unwrap(), installed)]);
+        let active = ActiveTheme::check(&theme, &packages, &layers).unwrap();
+        assert_eq!(active.key_layers.key_sets[set]["play"].title, "Play");
+        assert_eq!(active.package_ids().into_iter().map(|id| id.as_str().to_owned()).collect::<Vec<_>>(), [set], "the set goes to the keyboard");
+
+        let refused = format!("{:#}", ActiveTheme::check(&theme, &packages, &Layers::from([("keys".to_owned(), layer("pause"))])).unwrap_err());
+        assert!(refused.contains("pause"), "{refused}");
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

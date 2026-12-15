@@ -26,6 +26,7 @@ const ANY_OPTIONS: &str = "export type Options = any\n\nexport type Changed = an
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum KeyboardApi {
     Widget,
+    KeySet,
     ScriptEffect,
     Canvas { inputs: String },
     ShaderEffect { inputs: String },
@@ -35,6 +36,7 @@ impl KeyboardApi {
     fn api(&self) -> ScriptApi {
         match self {
             KeyboardApi::Widget => ScriptApi::Widget,
+            KeyboardApi::KeySet => ScriptApi::KeySet,
             KeyboardApi::ScriptEffect => ScriptApi::ScriptEffect,
             KeyboardApi::Canvas { .. } => ScriptApi::Canvas,
             KeyboardApi::ShaderEffect { .. } => ScriptApi::ShaderEffect,
@@ -44,7 +46,7 @@ impl KeyboardApi {
     fn inputs(&self) -> Option<&str> {
         match self {
             KeyboardApi::Canvas { inputs } | KeyboardApi::ShaderEffect { inputs } => Some(inputs),
-            KeyboardApi::Widget | KeyboardApi::ScriptEffect => None,
+            KeyboardApi::Widget | KeyboardApi::KeySet | KeyboardApi::ScriptEffect => None,
         }
     }
 }
@@ -103,6 +105,10 @@ impl ScriptTypes {
         Self { keyboard: KeyboardApi::Widget, options, halves, resources: ResourceTypes::read(folder) }
     }
 
+    pub(crate) fn key_set(options: String, halves: HalfTypes, folder: &Path) -> Self {
+        Self { keyboard: KeyboardApi::KeySet, options, halves, resources: ResourceTypes::read(folder) }
+    }
+
     pub(crate) fn effect(options: String, halves: HalfTypes, folder: &Path) -> Self {
         Self { keyboard: KeyboardApi::ScriptEffect, options, halves, resources: ResourceTypes::read(folder) }
     }
@@ -113,6 +119,7 @@ impl ScriptTypes {
         let halves = ScriptSources::read(folder)?.halves();
         Ok(match package {
             PackageType::Widget => Self::widget(ANY_OPTIONS.into(), halves, folder),
+            PackageType::KeySet => Self::key_set(ANY_OPTIONS.into(), halves, folder),
             PackageType::Effect if folder.join(EFFECT_SOURCE).is_file() => Self::shader_effect(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves),
             PackageType::Effect => Self::effect(ANY_OPTIONS.into(), halves, folder),
             PackageType::Background => Self::canvas(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves),
@@ -126,7 +133,7 @@ impl ScriptTypes {
     /// With the widget's `assets/` as they are now.
     pub fn with_resources(self, folder: &Path) -> Self {
         match self.keyboard {
-            KeyboardApi::Widget | KeyboardApi::ScriptEffect => Self { resources: ResourceTypes::read(folder), ..self },
+            KeyboardApi::Widget | KeyboardApi::KeySet | KeyboardApi::ScriptEffect => Self { resources: ResourceTypes::read(folder), ..self },
             KeyboardApi::Canvas { .. } | KeyboardApi::ShaderEffect { .. } => self,
         }
     }

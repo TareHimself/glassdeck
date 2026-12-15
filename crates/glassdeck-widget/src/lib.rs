@@ -5,6 +5,7 @@
 mod draw;
 mod effect;
 mod instance;
+pub mod key_set;
 mod layout;
 mod live;
 mod path;

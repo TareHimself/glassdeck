@@ -134,6 +134,13 @@ impl Overlay {
             .collect()
     }
 
+    /// The size a key's cap is drawn at on a `width` by `height` key layer.
+    pub fn cap_size(labels: &Labels, key: usize, width: usize, height: usize) -> Option<(u32, u32)> {
+        let (scale_x, scale_y) = (width as f32 / PANEL_WIDTH, height as f32 / PANEL_HEIGHT);
+        let cap = cap_rect(Layout::new(labels.variant).keys.get(key)?, scale_x, scale_y);
+        Some((u32::try_from(cap.w).ok()?.max(1), u32::try_from(cap.h).ok()?.max(1)))
+    }
+
     #[cfg(windows)]
     pub fn fits(&self, width: usize, height: usize) -> bool {
         (self.width, self.height) == (width, height)

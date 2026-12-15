@@ -1,9 +1,10 @@
 //! What each key shows: Keyboard's label, or the key the top active key layer places there. The key
 //! scanner says Fn and Shift, the host sends the layers, and the keymap file says what keys send.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::Sender;
 
 use anyhow::{Context, Result};
 use glassdeck_key_layers::built_in::BuiltInKey;
@@ -11,12 +12,16 @@ use glassdeck_key_layers::doc::{CheckedDoc, KeyLayersDoc};
 use glassdeck_key_layers::{FwLayer, Library, Placement, Shown, Slot, Stacks};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::{PANEL_HEIGHT, PANEL_WIDTH};
-use glassdeck_scanner_proto::serial::KeyMask;
+use glassdeck_layout::usage::SendUsage;
+use glassdeck_scanner_proto::serial::{KeyMask, SendKey, SentKey};
+use glassdeck_widget::key_set::ShownKey;
+use resvg::tiny_skia::Pixmap;
 
 use crate::key_icons::Icon;
 use crate::overlay::{Cap, Face, Labels, Overlay};
 use crate::scanner_out::ScannerOut;
 use crate::whole_file;
+use crate::widgets::Input;
 use crate::widgets::Changes;
 
 const SAVED: &str = "key-layers.json";
@@ -34,6 +39,24 @@ pub struct KeyCaps {
     changes: Arc<Changes>,
     scanner: Arc<ScannerOut>,
     saved: PathBuf,
+    /// The widget thread, which runs key sets' scripts, once it's started
+    scripts: Option<Sender<Input>>,
+    /// The key sets' keys shown, as the widget thread was last told
+    scripted: ShownScripts,
+    /// Keys down now that a built-in key or a key set answered, by slot
+    pressed: BTreeMap<usize, PressedBy>,
+}
+
+/// Shown keys from key set packages, by key set.
+pub type ShownScripts = BTreeMap<String, Vec<ShownKey>>;
+
+/// Who answered a key going down, so its release goes to the same place even if what's shown changed.
+#[derive(Clone, Debug, PartialEq)]
+enum PressedBy {
+    /// A built-in key, holding these down
+    BuiltIn(Vec<SendUsage>),
+    /// A key set's key
+    Script(String),
 }
 
 impl KeyCaps {
@@ -52,6 +75,9 @@ impl KeyCaps {
             changes,
             scanner,
             saved: state.join(SAVED),
+            scripts: None,
+            scripted: ShownScripts::new(),
+            pressed: BTreeMap::new(),
         };
         match kept(&caps.saved) {
             Ok(Some(doc)) => caps.use_doc(doc),
@@ -69,6 +95,87 @@ impl KeyCaps {
     }
 
     /// Shows the host's layers and keeps them for the next start.
+    /// From now on, key sets' keys run on the widget thread.
+    pub fn run_scripts_on(&mut self, widgets: Sender<Input>) {
+        self.scripts = Some(widgets);
+        self.scripted.clear();
+        self.publish_scripted();
+    }
+
+    /// A key went down or up: a built-in key sends its codes, a key set's key hears it.
+    pub fn press(&mut self, slot: usize, down: bool) {
+        let by = if down { self.pressed_by(slot) } else { self.pressed.remove(&slot) };
+        let Some(by) = by else { return };
+        match &by {
+            PressedBy::BuiltIn(usages) => {
+                let ordered: Vec<SendUsage> = if down { usages.clone() } else { usages.iter().rev().copied().collect() };
+                for usage in ordered {
+                    if let Err(e) = self.scanner.send(SendKey { key: sent_key(usage), down }) {
+                        eprintln!("error: {e:#}");
+                    }
+                }
+            }
+            PressedBy::Script(set) => {
+                if let Some(scripts) = &self.scripts {
+                    let _ = scripts.send(Input::KeyPress { set: set.clone(), slot, down });
+                }
+            }
+        }
+        if down {
+            self.pressed.insert(slot, by);
+        }
+    }
+
+    /// Who answers `slot` going down now, if anything besides the keymap does.
+    fn pressed_by(&self, slot: usize) -> Option<PressedBy> {
+        let Some(Shown::Placed(placement)) = self.shown.get(slot) else { return None };
+        Some(match BuiltInKey::find(&placement.set.0, &placement.key.0) {
+            Some(key) => PressedBy::BuiltIn(key.sends(&placement.options).expect("checked with the doc")),
+            None => PressedBy::Script(placement.set.0.clone()),
+        })
+    }
+
+    /// A key set's key drew `picture`; it goes on the cap if the key is still shown there.
+    pub fn scripted_drawn(&mut self, set: &str, key: &ShownKey, picture: Pixmap) {
+        let Some(labels) = &self.labels else { return };
+        let still_shown = matches!(self.shown.get(key.slot), Some(Shown::Placed(p)) if p.set.0 == set && p.key.0 == key.key && p.options == key.options && p.set_options == key.set_options);
+        if !still_shown {
+            return;
+        }
+        let name = self.keymap.label(self.layer.keymap_layer(), key.slot);
+        let cap = Cap::Placed { name, face: Face::Picture(Arc::new(picture)) };
+        for change in Overlay::caps(labels, &[(key.slot, cap)], PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
+            self.changes.put(change);
+        }
+    }
+
+    /// The key sets' keys shown now, by key set.
+    fn shown_scripts(&self) -> ShownScripts {
+        let Some(labels) = &self.labels else { return ShownScripts::new() };
+        let mut scripts = ShownScripts::new();
+        for (slot, shown) in self.shown.iter().enumerate() {
+            let Shown::Placed(p) = shown else { continue };
+            if BuiltInKey::find(&p.set.0, &p.key.0).is_some() {
+                continue;
+            }
+            let Some(size) = Overlay::cap_size(labels, slot, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) else { continue };
+            let key = ShownKey { slot, key: p.key.0.clone(), options: p.options.clone(), set_options: p.set_options.clone(), size };
+            scripts.entry(p.set.0.clone()).or_default().push(key);
+        }
+        scripts
+    }
+
+    fn publish_scripted(&mut self) {
+        let scripted = self.shown_scripts();
+        if scripted == self.scripted {
+            return;
+        }
+        if let Some(scripts) = &self.scripts {
+            let _ = scripts.send(Input::ShownKeys(scripted.clone()));
+        }
+        self.scripted = scripted;
+    }
+
     pub fn set_layers(&mut self, payload: &[u8]) -> Result<()> {
         let doc = checked(payload)?;
         if self.doc.as_ref() == Some(&doc) {
@@ -126,6 +233,7 @@ impl KeyCaps {
             }
         }
         self.shown = shown;
+        self.publish_scripted();
     }
 
     fn cap(&self, slot: Slot, shown: &Shown) -> Cap {
@@ -133,6 +241,13 @@ impl KeyCaps {
             Shown::Keyboard(label) => Cap::Label(label.clone()),
             Shown::Placed(placement) => cap_of(placement, self.keymap.label(self.layer.keymap_layer(), slot.index())),
         }
+    }
+}
+
+fn sent_key(usage: SendUsage) -> SentKey {
+    match usage {
+        SendUsage::Key(key) => SentKey::Keyboard(key),
+        SendUsage::Consumer(usage) => SentKey::Consumer(usage),
     }
 }
 
@@ -187,7 +302,7 @@ fn cap_of(placement: &Placement, name: String) -> Cap {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use glassdeck_layout::Variant;
     use glassdeck_layout::keymap::KeyAction;
@@ -197,7 +312,7 @@ mod tests {
             "music": { "format": 1, "name": "Music", "sets": { "media-icons": {}, "builtin": {} },
                 "slots": { "KC_F8": { "set": "media-icons", "key": "play" }, "KC_F9": { "set": "builtin", "key": "blank" } } },
             "game": { "format": 1, "name": "Game", "sets": { "builtin": {} },
-                "slots": { "KC_F8": { "set": "builtin", "key": "send", "options": { "label": "Go" } } } } },
+                "slots": { "KC_F8": { "set": "builtin", "key": "send", "options": { "label": "Go", "code": "KC_F13" } } } } },
         "stacks": {
             "base": [ { "layer": "music" }, { "layer": "game", "controlled": true } ],
             "fn": [ { "layer": "game" } ] }
@@ -211,6 +326,84 @@ mod tests {
 
     fn slot_of(keymap: &Keymap, code: &str) -> usize {
         keymap.base().iter().position(|a| matches!(a, KeyAction::Key { code: c, .. } if c == code)).unwrap()
+    }
+
+    pub(crate) const PLUGIN_DOC: &str = r#"{
+        "layers": {
+            "keys": { "format": 1, "name": "Keys",
+                "sets": { "key_set.local.user.test": { "options": { "account": "a" } }, "builtin": {} },
+                "slots": {
+                    "KC_F8": { "set": "key_set.local.user.test", "key": "play", "options": { "color": "red" } },
+                    "KC_F9": { "set": "builtin", "key": "send", "options": { "label": "F13", "code": "KC_F13" } } } } },
+        "stacks": { "base": [{ "layer": "keys" }] },
+        "key_sets": { "key_set.local.user.test": { "play": { "title": "Play", "prevents_default": true } } }
+    }"#;
+
+    #[derive(Clone, Default)]
+    struct Wire(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Wire {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Wire {
+        fn sends(&self) -> Vec<SendKey> {
+            use glassdeck_scanner_proto::hdlc::{Decoder, SERIAL_MAX_PAYLOAD};
+            use glassdeck_scanner_proto::serial::HostMessage;
+            let mut decoder = Decoder::<SERIAL_MAX_PAYLOAD>::default();
+            let mut sends = Vec::new();
+            for byte in std::mem::take(&mut *self.0.lock().unwrap()) {
+                if let Some(Ok(payload)) = decoder.push(byte)
+                    && let Ok(HostMessage::Send(send)) = HostMessage::parse(payload)
+                {
+                    sends.push(send);
+                }
+            }
+            sends
+        }
+    }
+
+    #[test]
+    fn a_key_sets_key_is_run_on_the_widget_thread_and_hears_its_own_release() {
+        let folder = scratch("scripted");
+        let keymap = Keymap::default_for(Variant::Ansi);
+        let labels = Labels { font: glassdeck_widget::built_in_font(), variant: Variant::Ansi, keymap: keymap.clone() };
+        let changes = Arc::new(Changes::new(Arc::new(crate::platform::Doorbell::new().unwrap())));
+        let (scanner, wire) = (Arc::new(ScannerOut::default()), Wire::default());
+        scanner.connected(Box::new(wire.clone())).unwrap();
+        let mut caps = KeyCaps::start(Some(labels), keymap, changes, Arc::clone(&scanner), &folder);
+        let (widgets, inputs) = std::sync::mpsc::channel();
+        caps.run_scripts_on(widgets);
+        caps.set_layers(PLUGIN_DOC.as_bytes()).unwrap();
+        let (f8, f9) = (slot_of(&caps.keymap, "KC_F8"), slot_of(&caps.keymap, "KC_F9"));
+
+        let Ok(Input::ShownKeys(shown)) = inputs.try_recv() else { panic!("the widget thread hears what's shown") };
+        let keys = &shown["key_set.local.user.test"];
+        assert_eq!((keys.len(), keys[0].slot, keys[0].key.as_str()), (1, f8, "play"));
+        assert_eq!(keys[0].set_options["account"], "a");
+        assert!(keys[0].size.0 > 10 && keys[0].size.1 > 10);
+
+        caps.press(f8, true);
+        assert!(matches!(inputs.try_recv(), Ok(Input::KeyPress { slot, down: true, .. }) if slot == f8));
+        caps.follow(FwLayer::Fn, false);
+        assert!(matches!(inputs.try_recv(), Ok(Input::ShownKeys(shown)) if shown.is_empty()), "Fn's stack shows no key set's key");
+        caps.press(f8, false);
+        assert!(matches!(inputs.try_recv(), Ok(Input::KeyPress { slot, down: false, .. }) if slot == f8), "the release still reaches the key");
+        caps.follow(FwLayer::Base, false);
+        let _ = inputs.try_recv();
+
+        caps.press(f9, true);
+        caps.follow(FwLayer::Fn, false);
+        caps.press(f9, false);
+        let f13 = SentKey::Keyboard(0x68);
+        assert_eq!(wire.sends(), [SendKey { key: f13, down: true }, SendKey { key: f13, down: false }], "Send's code, let go even after Fn");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     fn caps(folder: &Path) -> KeyCaps {
@@ -282,6 +475,7 @@ mod tests {
             key: glassdeck_key_layers::KeyId(key.into()),
             prevents_default: false,
             options: serde_json::from_str(options).unwrap(),
+            set_options: glassdeck_key_layers::Options::new(),
         };
         assert_eq!(cap_of(&placement("builtin", "blank", "{}"), "F9".into()), Cap::Nothing);
         assert_eq!(cap_of(&placement("builtin", "send", r#"{"label":"Go"}"#), "F8".into()), Cap::Placed { name: "F8".into(), face: Face::Text("Go".into()) });

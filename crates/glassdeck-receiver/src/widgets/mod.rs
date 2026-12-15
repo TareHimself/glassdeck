@@ -3,6 +3,7 @@
 
 
 pub mod flat;
+mod key_sets;
 
 use std::collections::HashMap;
 use std::fs;
@@ -26,9 +27,12 @@ use glassdeck_widget::{Drawing, Drawn, Installed, Instance, LiveCache};
 use glassdeck_proto::ScriptTarget;
 
 use crate::blocked::BlockedPackages;
+use crate::key_caps::{KeyCaps, ShownScripts};
+use crate::scanner_out::ScannerOut;
 use crate::platform::Doorbell;
 use crate::upstream::Upstream;
 use crate::whole_file;
+use key_sets::KeySets;
 
 /// How often the profile and module folder are checked for changes.
 const RESCAN: Duration = Duration::from_secs(1);
@@ -181,6 +185,14 @@ pub enum Input {
     SetWidgets(Vec<PlacedWidget>),
     /// More packages are blocked
     BlockedChanged,
+    /// The key sets' keys the layers show now
+    ShownKeys(ShownScripts),
+    /// A shown key of `set` went down or up
+    KeyPress {
+        set: String,
+        slot: usize,
+        down: bool,
+    },
 }
 
 pub struct Config {
@@ -191,6 +203,10 @@ pub struct Config {
     /// Whether widgets go to the compositor as pixels or as scenes for its GPU
     pub drawing: Drawing,
     pub blocked: Arc<BlockedPackages>,
+    /// Where key sets' keys put what they draw
+    pub caps: Arc<Mutex<KeyCaps>>,
+    /// Where key sets' keys send keys to the PC
+    pub scanner: Arc<ScannerOut>,
 }
 
 pub fn start(config: Config, changes: Arc<Changes>, upstream: Arc<Upstream>) -> Result<Sender<Input>> {
@@ -217,6 +233,7 @@ struct Host {
     live: HashMap<u16, LiveCache>,
     /// Each instance's latest options, by its number in the layout, given again when it restarts
     options: HashMap<u16, Vec<u8>>,
+    key_sets: KeySets,
 }
 
 impl Host {
@@ -225,6 +242,7 @@ impl Host {
             eprintln!("error: forgetting the saved widget layout: {e:#}");
             Vec::new()
         });
+        let key_sets = KeySets::new(Arc::clone(&config.caps), Arc::clone(&config.scanner));
         Self {
             config,
             changes,
@@ -237,6 +255,7 @@ impl Host {
             draw_due: true,
             live: HashMap::new(),
             options: HashMap::new(),
+            key_sets,
         }
     }
 
@@ -334,18 +353,24 @@ impl Host {
             Input::Resource { instance, name, data } => self.store_live(instance, &name, data),
             Input::SetWidgets(layout) => self.set_layout(layout),
             Input::BlockedChanged => self.stop_blocked(),
+            Input::ShownKeys(shown) => self.key_sets.show(shown, &self.config.packages),
+            Input::KeyPress { set, slot, down } => self.key_sets.press(&set, slot, down),
         }
     }
 
     fn next_wake(&self) -> Option<Instant> {
-        let timers = self.instances.iter().filter_map(Instance::next_timer).min();
-        let frame = self.instances.iter().any(Instance::wants_frame).then(|| self.last_frame.map_or_else(Instant::now, |at| at + FRAME));
+        let timers = self.instances.iter().filter_map(Instance::next_timer).chain(self.key_sets.next_timer()).min();
+        let frame = self.wants_frame().then(|| self.last_frame.map_or_else(Instant::now, |at| at + FRAME));
         let held_draw = self.draw_due.then(|| self.last_publish.map_or_else(Instant::now, |at| at + FRAME));
         timers.into_iter().chain(frame).chain(held_draw).min()
     }
 
+    fn wants_frame(&self) -> bool {
+        self.instances.iter().any(Instance::wants_frame) || self.key_sets.wants_frame()
+    }
+
     fn tick(&mut self, now: Instant) {
-        let animating = self.instances.iter().any(Instance::wants_frame);
+        let animating = self.wants_frame();
         let frame_dt = match (animating, self.last_frame) {
             (false, _) => {
                 self.last_frame = None;
@@ -361,6 +386,7 @@ impl Host {
         for instance in &mut self.instances {
             instance.tick(now, frame_dt);
         }
+        self.key_sets.tick(now, frame_dt);
     }
 
     fn publish(&mut self) {
@@ -372,6 +398,7 @@ impl Host {
                 self.changes.put(Change::Put { layer: layer_of(instance), at: Rect { x, y, w, h }, look });
             }
         }
+        self.key_sets.publish(self.config.font);
     }
 
     /// Kept by instance number, not in the instance, so a resource that arrives before its widget
@@ -414,6 +441,7 @@ impl Host {
             return;
         }
         self.seen = Some(snapshot);
+        self.key_sets.reload(&self.config.packages);
         match self.load() {
             Ok(packages) => self.apply(self.layout.clone(), packages),
             Err(e) => {
@@ -580,14 +608,19 @@ mod tests {
 
     fn start(folder: &Path) -> (Arc<BlockedPackages>, Host) {
         let blocked = Arc::new(BlockedPackages::open(&folder.join("state"), Arc::default()));
+        let changes = Arc::new(Changes::new(Arc::new(Doorbell::new().unwrap())));
+        let keymap = glassdeck_layout::keymap::Keymap::default_for(glassdeck_layout::Variant::Ansi);
+        let scanner = Arc::new(ScannerOut::default());
+        let caps = KeyCaps::start(None, keymap, Arc::clone(&changes), Arc::clone(&scanner), &folder.join("state"));
         let config = Config {
             packages: folder.join("packages"),
             state: folder.join("state"),
             font: glassdeck_widget::built_in_font(),
             drawing: Drawing::Cpu,
             blocked: Arc::clone(&blocked),
+            caps: Arc::new(Mutex::new(caps)),
+            scanner,
         };
-        let changes = Arc::new(Changes::new(Arc::new(Doorbell::new().unwrap())));
         (blocked, Host::new(config, changes, Arc::default()))
     }
 

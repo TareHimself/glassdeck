@@ -116,6 +116,8 @@ pub mod definitions {
     pub const KEYS: &str = include_str!("../../glassdeck-luau/types/keys.d.luau");
     /// A widget's `keyboard.luau`: its `script` table and the host half's messages
     pub const WIDGET: &str = include_str!("../../glassdeck-luau/types/widget.d.luau");
+    /// A key set's `keyboard.luau`: `script.key` and `Key`
+    pub const KEY_SET: &str = include_str!("../../glassdeck-luau/types/key-set.d.luau");
     /// A script key effect's `keyboard.luau`: its `script` table and `Press`
     pub const SCRIPT_EFFECT: &str = include_str!("../../glassdeck-luau/types/script-effect.d.luau");
     /// `options.luau`'s `current`, typed by the options' own types without their secrets
@@ -127,6 +129,7 @@ pub mod definitions {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
     pub enum ScriptApi {
         Widget,
+        KeySet,
         ScriptEffect,
         ShaderEffect,
         Canvas,
@@ -186,8 +189,9 @@ pub mod definitions {
     ];
 
     impl ScriptApi {
-        pub const ALL: [ScriptApi; 7] = [
+        pub const ALL: [ScriptApi; 8] = [
             ScriptApi::Widget,
+            ScriptApi::KeySet,
             ScriptApi::ScriptEffect,
             ScriptApi::ShaderEffect,
             ScriptApi::Canvas,
@@ -202,6 +206,7 @@ pub mod definitions {
             let keys = api("keys.d.luau", KEYS);
             match self {
                 ScriptApi::Widget => keyboard(&[made("resources.d.luau", Made::Resources), api("drawing.d.luau", DRAWING), api("widget.d.luau", WIDGET)]),
+                ScriptApi::KeySet => keyboard(&[made("resources.d.luau", Made::Resources), api("drawing.d.luau", DRAWING), api("key-set.d.luau", KEY_SET)]),
                 ScriptApi::ScriptEffect => keyboard(&[
                     keys,
                     made("resources.d.luau", Made::Resources),

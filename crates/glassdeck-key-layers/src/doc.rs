@@ -56,6 +56,19 @@ pub struct PlacedKey {
 pub struct KeyLayersDoc {
     pub layers: BTreeMap<String, LayerFile>,
     pub stacks: StacksDoc,
+    /// The keys each installed key set the layers use declares, by set then key id. Built-in sets aren't listed.
+    #[serde(default)]
+    pub key_sets: BTreeMap<String, DeclaredKeys>,
+}
+
+pub type DeclaredKeys = BTreeMap<String, DeclaredKey>;
+
+/// What a key set's `script.key` says about one key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredKey {
+    pub title: String,
+    pub prevents_default: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,13 +171,9 @@ struct CheckedLayer {
 }
 
 /// The keys only a package declares, so far none: plugin keys come with `script.key`.
-fn declared(set: &str, key: &str) -> Option<bool> {
-    BuiltInKey::find(set, key).map(BuiltInKey::prevents_default)
-}
-
 impl KeyLayersDoc {
     pub fn check(&self) -> Result<CheckedDoc, DocError> {
-        let layers = self.layers.iter().map(|(id, file)| Ok((LayerId(id.clone()), check_layer(id, file)?))).collect::<Result<BTreeMap<_, _>, DocError>>()?;
+        let layers = self.layers.iter().map(|(id, file)| Ok((LayerId(id.clone()), self.check_layer(id, file)?))).collect::<Result<BTreeMap<_, _>, DocError>>()?;
         let entries = |stack: &[EntryDoc]| {
             stack
                 .iter()
@@ -182,25 +191,42 @@ impl KeyLayersDoc {
     }
 }
 
-fn check_layer(id: &str, file: &LayerFile) -> Result<CheckedLayer, DocError> {
-    if file.format != LAYER_FORMAT {
-        return Err(error(format!("the layer {id} has format {}, not the {LAYER_FORMAT} this build reads", file.format)));
-    }
-    let sets = file.sets.iter().map(|(set, settings)| (SetId(set.clone()), settings.options.clone())).collect();
-    let mut slots = Vec::with_capacity(file.slots.len());
-    for (name, placed) in &file.slots {
-        let slot = SlotName::parse(name)?;
-        if !file.sets.contains_key(&placed.set) {
-            return Err(error(format!("the layer {id} places a key from {} on {name} but doesn't use that key set", placed.set)));
+impl KeyLayersDoc {
+    fn check_layer(&self, id: &str, file: &LayerFile) -> Result<CheckedLayer, DocError> {
+        if file.format != LAYER_FORMAT {
+            return Err(error(format!("the layer {id} has format {}, not the {LAYER_FORMAT} this build reads", file.format)));
         }
-        let prevents_default = declared(&placed.set, &placed.key).ok_or_else(|| error(format!("{} has no key {}", placed.set, placed.key)))?;
-        if BuiltInKey::find(&placed.set, &placed.key) == Some(BuiltInKey::Image) {
-            BuiltInKey::picture(&placed.options).map_err(|why| error(format!("{name} in the layer {id}: {why}")))?;
+        if let Some(set) = file.sets.keys().find(|set| !BuiltInKey::is_built_in_set(set) && !self.key_sets.contains_key(*set)) {
+            return Err(error(format!("the layer {id} uses the key set {set}, which isn't installed")));
         }
-        let placement = Placement { set: SetId(placed.set.clone()), key: KeyId(placed.key.clone()), prevents_default, options: placed.options.clone() };
-        slots.push((slot, placement));
+        let sets = file.sets.iter().map(|(set, settings)| (SetId(set.clone()), settings.options.clone())).collect();
+        let mut slots = Vec::with_capacity(file.slots.len());
+        for (name, placed) in &file.slots {
+            let slot = SlotName::parse(name)?;
+            if !file.sets.contains_key(&placed.set) {
+                return Err(error(format!("the layer {id} places a key from {} on {name} but doesn't use that key set", placed.set)));
+            }
+            let prevents_default = self.declared(&placed.set, &placed.key).ok_or_else(|| error(format!("{} has no key {}", placed.set, placed.key)))?;
+            match BuiltInKey::find(&placed.set, &placed.key) {
+                Some(BuiltInKey::Image) => BuiltInKey::picture(&placed.options).map(drop),
+                Some(key) => key.sends(&placed.options).map(drop),
+                None => Ok(()),
+            }
+            .map_err(|why| error(format!("{name} in the layer {id}: {why}")))?;
+            let set_options = file.sets[&placed.set].options.clone();
+            let placement = Placement { set: SetId(placed.set.clone()), key: KeyId(placed.key.clone()), prevents_default, options: placed.options.clone(), set_options };
+            slots.push((slot, placement));
+        }
+        Ok(CheckedLayer { name: file.name.clone(), sets, slots })
     }
-    Ok(CheckedLayer { name: file.name.clone(), sets, slots })
+
+    /// Whether `set`'s `key` prevents the default action, if the set has that key.
+    fn declared(&self, set: &str, key: &str) -> Option<bool> {
+        match BuiltInKey::find(set, key) {
+            Some(built_in) => Some(built_in.prevents_default()),
+            None => self.key_sets.get(set)?.get(key).map(|declared| declared.prevents_default),
+        }
+    }
 }
 
 /// The layers on this keyboard's slots, and the slot names its keymap has no key for.
@@ -243,7 +269,7 @@ fn slot_name_text(name: &SlotName) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::built_in::{BUILT_IN_SET, MEDIA_ICONS_SET};
+    use crate::built_in::MEDIA_ICONS_SET;
     use glassdeck_layout::Variant;
 
     fn doc(json: &str) -> KeyLayersDoc {
@@ -256,7 +282,7 @@ mod tests {
                 "sets": { "media-icons": {}, "builtin": {} },
                 "slots": {
                     "KC_F7": { "set": "media-icons", "key": "prev" },
-                    "key:20": { "set": "builtin", "key": "send", "options": { "label": "Hi" } } } } },
+                    "key:20": { "set": "builtin", "key": "send", "options": { "label": "Hi", "code": "KC_F13" } } } } },
         "stacks": { "base": [ { "layer": "music", "priority": "high", "controlled": true } ], "fn": [ { "layer": "music" } ] }
     }"#;
 
@@ -294,7 +320,19 @@ mod tests {
         assert!(refused(MUSIC.replace("key:20", "key:96")).contains("isn't a key position"));
         assert!(refused(MUSIC.replace("KC_F7", "F7")).contains("neither a code"));
         assert!(refused(MUSIC.replace("\"format\": 1", "\"format\": 2")).contains("format 2"));
-        assert!(refused(MUSIC.replace(MEDIA_ICONS_SET, "widget.local.user.spotify").replace(BUILT_IN_SET, "builtin")).contains("has no key"));
+        assert!(refused(MUSIC.replace(MEDIA_ICONS_SET, "key_set.local.user.spotify")).contains("isn't installed"));
+    }
+
+    #[test]
+    fn a_plugin_key_is_checked_against_what_its_set_declares() {
+        let spotify = "key_set.local.user.spotify";
+        let mut doc = doc(&MUSIC.replace(MEDIA_ICONS_SET, spotify).replace("\"key\": \"prev\"", "\"key\": \"play_pause\""));
+        let play_pause = DeclaredKey { title: "Play/Pause".into(), prevents_default: true };
+        doc.key_sets.insert(spotify.into(), [("play_pause".into(), play_pause)].into());
+        let placed = doc.check().unwrap().place(&Keymap::default_for(Variant::Ansi));
+        assert!(placed.library[&LayerId("music".into())].slots.values().any(|p| p.set.0 == spotify && p.prevents_default));
+        doc.key_sets.get_mut(spotify).unwrap().clear();
+        assert!(doc.check().unwrap_err().0.contains("has no key play_pause"));
     }
 
     #[test]

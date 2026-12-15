@@ -2465,6 +2465,7 @@ dependencies = [
  "anyhow",
  "fontdue",
  "glassdeck-astc",
+ "glassdeck-key-layers",
  "glassdeck-layout",
  "glassdeck-luau",
  "glassdeck-messages",
@@ -2474,6 +2475,7 @@ dependencies = [
  "png",
  "resvg",
  "serde",
+ "serde_json",
  "taffy",
  "zstd",
 ]
@@ -2499,6 +2501,7 @@ dependencies = [
  "glassdeck-platform",
  "glassdeck-proto",
  "glassdeck-stream",
+ "glassdeck-widget",
  "image",
  "mlua",
  "nusb",

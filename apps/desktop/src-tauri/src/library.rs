@@ -370,6 +370,17 @@ pub fn layer_files(root: &Path, ids: &[String]) -> Result<std::collections::BTre
     Ok(files)
 }
 
+/// The key set packages the layer files at `paths` use, built-in sets aside.
+pub fn layer_key_sets<'a>(paths: impl IntoIterator<Item = &'a String>) -> Result<std::collections::BTreeSet<String>, LibraryError> {
+    let mut sets = std::collections::BTreeSet::new();
+    for path in paths {
+        let text = fs::read_to_string(path).map_err(|e| LibraryError::Io { reason: format!("reading {path}: {e}") })?;
+        let layer: glassdeck_key_layers::doc::LayerFile = serde_json::from_str(&text).map_err(|e| LibraryError::Io { reason: format!("{path}: {e}") })?;
+        sets.extend(layer.sets.into_keys().filter(|set| !glassdeck_key_layers::built_in::BuiltInKey::is_built_in_set(set)));
+    }
+    Ok(sets)
+}
+
 pub struct PackageFolder {
     pub id: QualifiedId,
     pub path: PathBuf,

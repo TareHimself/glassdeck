@@ -1,10 +1,21 @@
 //! The key sets Glassdeck ships, which need no package: "Built in" and "Media icons".
 
+use glassdeck_layout::usage::{SendUsage, send_usage};
+
 pub const BUILT_IN_SET: &str = "builtin";
 pub const MEDIA_ICONS_SET: &str = "media-icons";
 /// An Image key's picture: a PNG, base64 in its `picture` option
 pub const PICTURE_OPTION: &str = "picture";
 pub const MAX_PICTURE_BYTES: usize = 256 * 1024;
+/// A Send key's QMK code, such as `KC_F13`, in its `code` option
+pub const CODE_OPTION: &str = "code";
+
+/// Windows locks with Win+L.
+const LEFT_GUI: u8 = 0xe3;
+const L: u8 = 0x0f;
+const BRIGHTNESS_UP: u16 = 0x6f;
+const BRIGHTNESS_DOWN: u16 = 0x70;
+const SLEEP: u16 = 0x32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuiltInKey {
@@ -47,6 +58,10 @@ impl BuiltInKey {
         ALL.iter().find(|(s, k, _)| *s == set && *k == key).map(|(_, _, found)| *found)
     }
 
+    pub fn is_built_in_set(set: &str) -> bool {
+        set == BUILT_IN_SET || set == MEDIA_ICONS_SET
+    }
+
     /// An Image key's PNG, from its options.
     pub fn picture(options: &crate::Options) -> Result<Vec<u8>, String> {
         use base64::Engine;
@@ -56,6 +71,22 @@ impl BuiltInKey {
             return Err(format!("an Image key's picture is {} KiB; at most {} KiB fit", png.len() / 1024, MAX_PICTURE_BYTES / 1024));
         }
         Ok(png)
+    }
+
+    /// What the key holds down on the PC while it's pressed, in the order it presses them. Nothing for
+    /// keys that only change a key's look, and for Blank.
+    pub fn sends(self, options: &crate::Options) -> Result<Vec<SendUsage>, String> {
+        Ok(match self {
+            Self::Send => {
+                let code = options.get(CODE_OPTION).and_then(|v| v.as_str()).ok_or("a Send key needs a code")?;
+                vec![send_usage(code).ok_or_else(|| format!("a Send key's code {code} isn't one the keyboard can send"))?]
+            }
+            Self::Lock => vec![SendUsage::Key(LEFT_GUI), SendUsage::Key(L)],
+            Self::Dim => vec![SendUsage::Consumer(BRIGHTNESS_DOWN)],
+            Self::Bright => vec![SendUsage::Consumer(BRIGHTNESS_UP)],
+            Self::Sleep => vec![SendUsage::Consumer(SLEEP)],
+            Self::Image | Self::Blank | Self::Previous | Self::Play | Self::Next | Self::Mute | Self::VolumeDown | Self::VolumeUp => Vec::new(),
+        })
     }
 
     /// Media icons only change a key's look; the rest replace what it sends.
@@ -79,5 +110,18 @@ mod tests {
     fn as_the_mock_has_it_send_blank_and_the_shortcuts_prevent() {
         let prevents: Vec<&str> = ALL.iter().filter(|(_, _, key)| key.prevents_default()).map(|(_, id, _)| *id).collect();
         assert_eq!(prevents, ["send", "blank", "lock", "dim", "bright", "sleep"]);
+    }
+
+    #[test]
+    fn keys_that_prevent_send_something_instead_except_blank() {
+        let none = crate::Options::new();
+        for (_, id, key) in ALL.iter().filter(|(_, _, key)| key.prevents_default() && !matches!(key, BuiltInKey::Send | BuiltInKey::Blank)) {
+            assert!(!key.sends(&none).unwrap().is_empty(), "{id}");
+        }
+        assert_eq!(BuiltInKey::Blank.sends(&none), Ok(Vec::new()));
+        let code = |code: &str| serde_json::json!({ CODE_OPTION: code }).as_object().unwrap().clone();
+        assert_eq!(BuiltInKey::Send.sends(&code("KC_F13")), Ok(vec![SendUsage::Key(0x68)]));
+        assert!(BuiltInKey::Send.sends(&none).unwrap_err().contains("needs a code"));
+        assert!(BuiltInKey::Send.sends(&code("KC_FN")).unwrap_err().contains("isn't one"));
     }
 }

@@ -194,8 +194,11 @@ fn run() -> Result<()> {
         font,
         drawing: compositor.widget_drawing(),
         blocked: Arc::clone(&blocked),
+        caps: Arc::clone(&caps),
+        scanner: Arc::clone(&scanner),
     };
     let widgets = widgets::start(config, Arc::clone(&changes), Arc::clone(&upstream))?;
+    caps.lock().expect("key caps poisoned").run_scripts_on(widgets.clone());
     let listener: Box<dyn Listener> = match &cli.usb_function {
         Some(function) => Box::new(platform::start_usb_link(function)?),
         None => {
@@ -278,6 +281,9 @@ impl KeyFollower {
             }
         }
         let mut caps = self.caps.lock().expect("key caps poisoned");
+        for change in &changed {
+            caps.press(usize::from(change.key), change.down);
+        }
         caps.follow(report.layer, report.shift);
         if let Some(keymap) = self.keymap_file.as_mut().and_then(|file| file.reread(Instant::now())) {
             self.keys = KeysByUsage::new(&keymap);

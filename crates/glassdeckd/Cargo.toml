@@ -17,6 +17,7 @@ glassdeck-gpu.workspace = true
 glassdeck-stream.workspace = true
 glassdeck-host.workspace = true
 glassdeck-luau.workspace = true
+glassdeck-widget.workspace = true
 glassdeck-platform.workspace = true
 glassdeck-package.workspace = true
 glassdeck-proto.workspace = true

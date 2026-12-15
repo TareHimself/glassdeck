@@ -80,6 +80,8 @@ pub struct Placement {
     /// The key's own declaration: while it shows, the slot's stock code isn't sent
     pub prevents_default: bool,
     pub options: Options,
+    /// Its key set's settings in the layer that places it
+    pub set_options: Options,
 }
 
 /// A library item: the key sets it uses, each with its set-wide settings, and their keys on slots.
@@ -204,7 +206,7 @@ mod tests {
     }
 
     fn key(name: &str, prevents_default: bool) -> Placement {
-        Placement { set: SetId("set".into()), key: KeyId(name.into()), prevents_default, options: Options::new() }
+        Placement { set: SetId("set".into()), key: KeyId(name.into()), prevents_default, options: Options::new(), set_options: Options::new() }
     }
 
     fn layer(slots: &[(usize, Placement)]) -> Layer {
