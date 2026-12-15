@@ -8,7 +8,8 @@ use glassdeck_scanner_proto::keymap::{
     MAX_PROFILES, MacroStep, Profile, ProfileSettings, Section,
 };
 use glassdeck_scanner_proto::serial::{
-    self, FunctionEvents, KeyState, KeyframeLayout, KeyframePhase, SensorReadings,
+    self, FunctionEvents, KeyMask, KeyState, KeyframeLayout, KeyframePhase, SendKey,
+    SensorReadings,
 };
 use glassdeck_scanner_proto::usb::{KeyTravel, OverrideDepth, Release};
 
@@ -22,6 +23,7 @@ use crate::keyframe::{Detector, Keyframe, KeyframeState};
 use crate::layout::{
     ByLayout, KEY_SENSORS, MAX_COLS, ROW_LEN, ROWS, SENSOR_MAP, SENSORS, position_gain,
 };
+use crate::sent::SentKeys;
 use crate::rapid::{KeyMotion, RapidInput, RapidState, neighbor_delta, update_row_motion};
 use crate::refine::{MODEL_LEN, Model, RefineRow};
 use crate::rest;
@@ -138,6 +140,8 @@ pub struct MacroPlayback {
 
 /// Keys fall through to layer 0 even when it isn't an active layer.
 const FALLBACK_LAYER: u32 = 1;
+/// The keymap layer the Fn key holds, which [`KeyMask`] calls Fn.
+const FN_LAYER: u32 = 1 << 1;
 
 /// The layers one scan's latching builds up.
 struct LayerMasks {
@@ -268,6 +272,9 @@ pub struct Runtime {
     pub platform_code: u32,
     pub active_profile: u32,
     pub macro_playback: Option<MacroPlayback>,
+    /// Keys left to scripts on the Linux side. RAM only.
+    pub key_mask: KeyMask,
+    pub sent: SentKeys,
     pub macro_clock_updated: bool,
     pub macro_hid_ready: bool,
     pub macro_clock_ms: u32,
@@ -344,6 +351,8 @@ impl Default for Runtime {
             platform_code: 0,
             active_profile: 0,
             macro_playback: None,
+            key_mask: KeyMask::default(),
+            sent: SentKeys::default(),
             macro_clock_updated: false,
             macro_hid_ready: true,
             macro_clock_ms: 0,
@@ -417,6 +426,22 @@ fn scale_sensors(
             _ => scaled + 3,
         }
     })
+}
+
+/// Adds an NKRO bitmap's keys to a report, modifiers included, the first six in `keycodes`.
+fn add_bitmap(bitmap: &[u8; 32], out: &mut HidReport, nk: &mut usize) {
+    for u in 1..=0xFFusize {
+        if bitmap[u >> 3] & (1 << (u & 7)) == 0 {
+            continue;
+        }
+        set_bit(&mut out.nkro_bitmap, u);
+        if (0xE0..=0xE7).contains(&u) {
+            out.modifiers |= 1 << (u - 0xE0);
+        } else if u < 0xE0 && *nk < 6 && !out.keycodes[..*nk].contains(&(u as u8)) {
+            out.keycodes[*nk] = u as u8;
+            *nk += 1;
+        }
+    }
 }
 
 fn set_bit(bitmap: &mut [u8; 32], bit: usize) {
@@ -1023,6 +1048,10 @@ impl Runtime {
             if !self.key_pressed[k] || self.latched[k].is_some() {
                 continue;
             }
+            if self.key_mask.scripted(masks.effective & FN_LAYER != 0, k) {
+                self.latched[k] = Some(KeyCode::Nothing);
+                continue;
+            }
             let kc = self.lookup(lv, masks.lookup, k);
             self.latched[k] = Some(kc);
             match kc {
@@ -1119,6 +1148,7 @@ impl Runtime {
         self.latch_actions(&lv, layout, n_keys, &mut masks);
         self.effective_layer_bitfield = masks.effective;
         self.advance_macro(&lv);
+        self.sent.start_report(self.macro_hid_ready);
         self.build_report(&lv, n_keys, &mut out);
         out
     }
@@ -1199,19 +1229,28 @@ impl Runtime {
             }
         }
         if let Some(playback) = &self.macro_playback {
-            for u in 1..=0xFFusize {
-                if playback.nkro_bitmap[u >> 3] & (1 << (u & 7)) == 0 {
-                    continue;
-                }
-                set_bit(&mut out.nkro_bitmap, u);
-                if (0xE0..=0xE7).contains(&u) {
-                    out.modifiers |= 1 << (u - 0xE0);
-                } else if u < 0xE0 && nk < 6 && !out.keycodes[..nk].contains(&(u as u8)) {
-                    out.keycodes[nk] = u as u8;
-                    nk += 1;
-                }
+            add_bitmap(&playback.nkro_bitmap, out, &mut nk);
+        }
+        add_bitmap(&self.sent.keyboard(), out, &mut nk);
+        if out.consumer_usage == 0 {
+            out.consumer_usage = self.sent.consumer();
+        }
+    }
+
+    /// Leaves key slots to scripts. A held key that becomes scripted lets go, so the PC never sees
+    /// it stuck; Fn and other layer keys always stay the keymap's.
+    pub fn set_key_mask(&mut self, mask: KeyMask) {
+        self.key_mask = mask;
+        let fn_layer = self.effective_layer_bitfield & FN_LAYER != 0;
+        for (k, latched) in self.latched.iter_mut().enumerate() {
+            if mask.scripted(fn_layer, k) && !matches!(latched, None | Some(KeyCode::Layer { .. })) {
+                *latched = Some(KeyCode::Nothing);
             }
         }
+    }
+
+    pub fn send_key(&mut self, send: SendKey) {
+        self.sent.apply(send);
     }
 
     pub fn key_state(&self, seq: u32, timestamp_ms: u32) -> KeyState {
@@ -1487,6 +1526,7 @@ impl HidScheduler {
 mod tests {
     use super::*;
     use crate::testing_runtime::input;
+    use glassdeck_scanner_proto::serial::SentKey;
 
     #[test]
     fn the_constant_default_is_the_default() {
@@ -1639,6 +1679,53 @@ mod tests {
         };
         assert_eq!(rt.key_travel().nth(k).unwrap(), back);
         assert!(!rt.set_key_actuation(MAX_KEYS, None));
+    }
+
+    /// `rest` with key `c` of row `r` pressed `travel` deep, as the sensors on either side see it.
+    fn pressing(rest: &[u16; SENSORS], r: usize, c: usize, travel: i32) -> [u16; SENSORS] {
+        let mut raw = *rest;
+        let (left, right) = (SENSOR_MAP[ANSI][r][c] as usize, SENSOR_MAP[ANSI][r][c + 1] as usize);
+        raw[left] = (raw[left] as i32 + travel / 2) as u16;
+        raw[right] = (raw[right] as i32 - travel / 2) as u16;
+        raw
+    }
+
+    fn scans(rt: &mut Runtime, raw: &[u16; SENSORS], n: usize) -> HidReport {
+        (0..n).map(|_| rt.process_scan(raw)).last().unwrap()
+    }
+
+    #[test]
+    fn a_scripted_key_sends_nothing_and_a_held_one_lets_go() {
+        let (mut rt, rest) = attached();
+        let down = pressing(&rest, 2, 3, 1600);
+        let typed = scans(&mut rt, &down, 20);
+        let k = (0..MAX_KEYS).find(|&k| rt.key_pressed[k]).expect("the press registers");
+        assert_ne!(typed.nkro_bitmap, [0; 32], "a stock key types");
+
+        let mut mask = KeyMask::default();
+        mask.layers[0][k / 8] |= 1 << (k % 8);
+        rt.set_key_mask(mask);
+        assert_eq!(scans(&mut rt, &down, 2).nkro_bitmap, [0; 32], "held, it lets go");
+        assert!(rt.key_pressed[k], "Linux still sees it held");
+        scans(&mut rt, &rest, 20);
+        assert_eq!(scans(&mut rt, &down, 20).nkro_bitmap, [0; 32], "pressed again, it stays quiet");
+
+        rt.set_key_mask(KeyMask::default());
+        assert_eq!(scans(&mut rt, &down, 2).nkro_bitmap, [0; 32], "unmasked while held, no press out of nowhere");
+        scans(&mut rt, &rest, 20);
+        assert_eq!(scans(&mut rt, &down, 20), typed);
+    }
+
+    #[test]
+    fn a_sent_key_reaches_the_report() {
+        let (mut rt, rest) = attached();
+        rt.send_key(SendKey { key: SentKey::Keyboard(0x04), down: true });
+        rt.send_key(SendKey { key: SentKey::Keyboard(0x04), down: false });
+        rt.send_key(SendKey { key: SentKey::Consumer(0xCD), down: true });
+        let report = rt.process_scan(&rest);
+        assert_eq!((report.keycodes[0], report.consumer_usage), (0x04, 0xCD));
+        let report = rt.process_scan(&rest);
+        assert_eq!((report.keycodes[0], report.consumer_usage), (0, 0xCD));
     }
 
     #[test]

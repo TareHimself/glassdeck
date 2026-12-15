@@ -28,6 +28,7 @@ use glassdeck_scanner_dsp::layout::SENSORS;
 use glassdeck_scanner_dsp::scanner::{HidReport, HidScheduler, Runtime};
 use glassdeck_scanner_proto::crash::Stage;
 use glassdeck_scanner_proto::keymap::MAX_BLOB;
+use glassdeck_scanner_proto::serial::HostMessage;
 use glassdeck_scanner_proto::usb::{
     FIRMWARE_MAX_REQUEST, FIRMWARE_PACKET, Received, Receiver, Reply, Transmitter,
 };
@@ -330,11 +331,15 @@ fn main() -> ! {
 
         commands.service(board::now_ms(), &mut scanner, rt, &mut store, &mut pending);
 
-        link.receive(|response| {
-            if !response.rejected {
-                bridge_ack_expires_us = board::now_us() + BRIDGE_ACK_LIFETIME_US;
+        link.receive(|message| match message {
+            HostMessage::Response(response) => {
+                if !response.rejected {
+                    bridge_ack_expires_us = board::now_us() + BRIDGE_ACK_LIFETIME_US;
+                }
+                rt.handle_response(response);
             }
-            rt.handle_response(response);
+            HostMessage::Mask(mask) => rt.set_key_mask(*mask),
+            HostMessage::Send(send) => rt.send_key(*send),
         });
 
         if pending.enter_bootloader && !commands.transmitter.is_busy() {

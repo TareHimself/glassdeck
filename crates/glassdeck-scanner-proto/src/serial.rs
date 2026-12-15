@@ -267,6 +267,114 @@ impl Response {
     }
 }
 
+/// Bytes per firmware layer in a [`KeyMask`]: one bit per key slot.
+pub const KEY_MASK_BYTES: usize = 12;
+pub const KEY_MASK_LEN: usize = 1 + 2 * KEY_MASK_BYTES;
+pub const SEND_KEY_LEN: usize = 5;
+const MASK_TYPE: u8 = 118;
+const SEND_TYPE: u8 = 119;
+
+/// Which keys the scanner leaves to scripts, per firmware layer: `[0]` base, `[1]` Fn. Bit `k % 8`
+/// of byte `k / 8` is key slot `k`. RAM only; empty after a restart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyMask {
+    pub layers: [[u8; KEY_MASK_BYTES]; 2],
+}
+
+impl KeyMask {
+    pub fn scripted(&self, fn_layer: bool, key: usize) -> bool {
+        self.layers[usize::from(fn_layer)]
+            .get(key / 8)
+            .is_some_and(|byte| byte & (1 << (key % 8)) != 0)
+    }
+
+    pub fn encode(&self) -> [u8; KEY_MASK_LEN] {
+        let mut out = [0; KEY_MASK_LEN];
+        out[0] = MASK_TYPE;
+        out[1..1 + KEY_MASK_BYTES].copy_from_slice(&self.layers[0]);
+        out[1 + KEY_MASK_BYTES..].copy_from_slice(&self.layers[1]);
+        out
+    }
+
+    fn parse(p: &[u8; KEY_MASK_LEN]) -> Self {
+        Self {
+            layers: [array(p, 1), array(p, 1 + KEY_MASK_BYTES)],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SentKey {
+    /// A keyboard page usage, modifiers included.
+    Keyboard(u8),
+    Consumer(u16),
+}
+
+const KEYBOARD_PAGE: u8 = 0;
+const CONSUMER_PAGE: u8 = 1;
+
+/// A press or release the scanner puts in its own HID reports, as if a key sent it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SendKey {
+    pub key: SentKey,
+    pub down: bool,
+}
+
+impl SendKey {
+    pub fn encode(&self) -> [u8; SEND_KEY_LEN] {
+        let (page, usage) = match self.key {
+            SentKey::Keyboard(usage) => (KEYBOARD_PAGE, u16::from(usage)),
+            SentKey::Consumer(usage) => (CONSUMER_PAGE, usage),
+        };
+        let [low, high] = usage.to_le_bytes();
+        [SEND_TYPE, page, low, high, self.down as u8]
+    }
+
+    fn parse(p: &[u8; SEND_KEY_LEN]) -> Result<Self, ParseError> {
+        let usage = u16_at(p, 2);
+        let key = match (p[1], usage) {
+            (_, 0) => return Err(ParseError::BadValue { field: "usage", value: 0 }),
+            (KEYBOARD_PAGE, usage) => SentKey::Keyboard(u8::try_from(usage).map_err(|_| {
+                ParseError::BadValue {
+                    field: "keyboard usage",
+                    value: usage as u32,
+                }
+            })?),
+            (CONSUMER_PAGE, usage) => SentKey::Consumer(usage),
+            (page, _) => return Err(bad("page", page)),
+        };
+        Ok(Self {
+            key,
+            down: flag(p[4], "down")?,
+        })
+    }
+}
+
+/// What the Linux side sends the scanner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostMessage {
+    Response(Response),
+    Mask(KeyMask),
+    Send(SendKey),
+}
+
+impl HostMessage {
+    pub fn parse(payload: &[u8]) -> Result<Self, ParseError> {
+        match *payload.first().ok_or(ParseError::Empty)? {
+            MASK_TYPE => Ok(Self::Mask(KeyMask::parse(sized(payload)?))),
+            SEND_TYPE => SendKey::parse(sized(payload)?).map(Self::Send),
+            _ => Response::parse(payload).map(Self::Response),
+        }
+    }
+}
+
+fn sized<const N: usize>(payload: &[u8]) -> Result<&[u8; N], ParseError> {
+    payload.try_into().map_err(|_| ParseError::WrongLength {
+        expected: N,
+        got: payload.len(),
+    })
+}
+
 fn exact<const N: usize>(payload: &[u8], kind: MessageType) -> Result<&[u8; N], ParseError> {
     let got = MessageType::parse(*payload.first().ok_or(ParseError::Empty)?)?;
     if got != kind {
@@ -377,6 +485,29 @@ mod tests {
         };
         assert_eq!(KeyState::parse(&state.encode()), Ok(state));
         assert!(state.is_pressed(0) && !state.is_pressed(2) && !state.is_pressed(256));
+    }
+
+    #[test]
+    fn masks_and_sends_round_trip_and_bad_ones_are_refused() {
+        let mut mask = KeyMask::default();
+        mask.layers[1][10] = 1 << 4;
+        assert!(mask.scripted(true, 84) && !mask.scripted(false, 84) && !mask.scripted(true, 200));
+        assert_eq!(HostMessage::parse(&mask.encode()), Ok(HostMessage::Mask(mask)));
+        assert!(HostMessage::parse(&mask.encode()[..KEY_MASK_LEN - 1]).is_err());
+        for send in [
+            SendKey { key: SentKey::Keyboard(0xE1), down: true },
+            SendKey { key: SentKey::Consumer(0xCD), down: false },
+        ] {
+            assert_eq!(HostMessage::parse(&send.encode()), Ok(HostMessage::Send(send)));
+        }
+        assert!(HostMessage::parse(&[119, 0, 0, 1, 1]).is_err(), "keyboard usages fit a byte");
+        assert!(HostMessage::parse(&[119, 1, 0, 0, 1]).is_err(), "usage 0 is nothing");
+        assert!(HostMessage::parse(&[119, 2, 5, 0, 1]).is_err());
+        assert!(HostMessage::parse(&[119, 0, 5, 0, 2]).is_err());
+        assert_eq!(
+            HostMessage::parse(&[2, 0, 1, 0]).map(|m| matches!(m, HostMessage::Response(_))),
+            Ok(true)
+        );
     }
 
     #[test]

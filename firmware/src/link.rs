@@ -2,7 +2,7 @@
 //! wait in a queue that DMA drains, so the main loop never waits on the line unless it's full.
 
 use glassdeck_scanner_proto::hdlc::{self, Decoder, SERIAL_MAX_PAYLOAD};
-use glassdeck_scanner_proto::serial::{RESPONSE_LEN, Response, SENSOR_READINGS_LEN};
+use glassdeck_scanner_proto::serial::{HostMessage, SENSOR_READINGS_LEN};
 use core::sync::atomic::{Ordering, compiler_fence};
 use rp2040_hal::pac;
 
@@ -112,16 +112,15 @@ impl Link {
         self.in_flight = len;
     }
 
-    /// Reads every byte waiting, calling `on_response` for each valid response. Like the stock
-    /// firmware, frames that aren't a 4-byte response to a key-state or sensor message are dropped.
-    pub fn receive(&mut self, mut on_response: impl FnMut(&Response)) {
+    /// Reads every byte waiting, calling `on_message` for each valid message. Frames that aren't
+    /// one are dropped.
+    pub fn receive(&mut self, mut on_message: impl FnMut(&HostMessage)) {
         while uart().uartfr().read().rxfe().bit_is_clear() {
             let b = uart().uartdr().read().data().bits();
             if let Some(Ok(payload)) = self.decoder.push(b)
-                && payload.len() == RESPONSE_LEN
-                && let Ok(response) = Response::parse(payload)
+                && let Ok(message) = HostMessage::parse(payload)
             {
-                on_response(&response);
+                on_message(&message);
             }
         }
     }
