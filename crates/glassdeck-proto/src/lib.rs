@@ -48,7 +48,7 @@ impl LinkVersion {
 /// The release the Link last shipped in
 pub const RELEASE: [u16; 3] = [0, 1, 0];
 /// The fingerprint of the wire, which `the_wire_fingerprint_is_recorded` keeps up to date
-pub const WIRE: u32 = 0xa707_b07a;
+pub const WIRE: u32 = 0x1010_7767;
 pub const VERSION: LinkVersion = LinkVersion { release: RELEASE, wire: WIRE };
 /// Every message's first byte, which no older Link's header starts with
 const MAGIC: u8 = 0xC7;
@@ -132,10 +132,11 @@ pub enum MessageKind {
     EffectData = 21,
     HostLocale = 22,
     CanvasFrame = 23,
+    SetKeyLayers = 24,
 }
 
 impl MessageKind {
-    const ALL: [Self; 23] = [
+    const ALL: [Self; 24] = [
         Self::StreamStart,
         Self::Frame,
         Self::StreamEnd,
@@ -159,6 +160,7 @@ impl MessageKind {
         Self::EffectData,
         Self::HostLocale,
         Self::CanvasFrame,
+        Self::SetKeyLayers,
     ];
 
     pub fn from_byte(byte: u8) -> Option<Self> {
@@ -415,6 +417,11 @@ pub enum Message {
     EffectData {
         payload: Vec<u8>,
     },
+    /// Host to keyboard: the key layers and both stacks, as `glassdeck_key_layers::doc::KeyLayersDoc`
+    /// JSON, to show and remember across restarts.
+    SetKeyLayers {
+        payload: Vec<u8>,
+    },
     /// Either way: a message from `bridge.luau` between a package's two halves. `message` is its place
     /// in the file; `payload` its values, packed by position (`glassdeck_messages::encode`).
     ScriptMessage {
@@ -566,6 +573,7 @@ impl Message {
             Self::Frame(frame) => FRAME_FIXED_LEN + frame.payload.len(),
             Self::PutFile(put) => put.data.len() + 64,
             Self::WidgetData { payload, .. } | Self::BackgroundData { payload } | Self::EffectData { payload } => payload.len() + 4,
+            Self::SetKeyLayers { payload } => payload.len(),
             Self::ScriptMessage { payload, .. } => payload.len() + SCRIPT_MESSAGE_FIXED_LEN,
             Self::WidgetResource { name, data, .. } => name.len() + data.len() + 4,
             Self::SetWidgets { widgets } => SET_WIDGETS_FIXED_LEN + widgets.iter().map(|w| WIDGET_SLOT_FIXED_LEN + w.package.len()).sum::<usize>(),
@@ -643,6 +651,10 @@ impl Message {
             Self::EffectData { payload } => {
                 out.extend_from_slice(payload);
                 MessageKind::EffectData
+            }
+            Self::SetKeyLayers { payload } => {
+                out.extend_from_slice(payload);
+                MessageKind::SetKeyLayers
             }
             Self::ScriptMessage { to, kind, message, payload } => {
                 encode_script_header(out, *to, *kind, *message);
@@ -829,6 +841,7 @@ impl Message {
             }
             MessageKind::BackgroundData => Ok(Self::BackgroundData { payload: body }),
             MessageKind::EffectData => Ok(Self::EffectData { payload: body }),
+            MessageKind::SetKeyLayers => Ok(Self::SetKeyLayers { payload: body }),
             MessageKind::ScriptMessage => {
                 fits(len >= SCRIPT_MESSAGE_FIXED_LEN)?;
                 let mut body = body;
@@ -1078,7 +1091,7 @@ mod tests {
     #[test]
     fn kinds_keep_their_numbers() {
         let numbers: Vec<u8> = MessageKind::ALL.iter().map(|kind| *kind as u8).collect();
-        assert_eq!(numbers, (1..=23).collect::<Vec<u8>>());
+        assert_eq!(numbers, (1..=24).collect::<Vec<u8>>());
         let known: Vec<MessageKind> = (0..=u8::MAX).filter_map(MessageKind::from_byte).collect();
         assert_eq!(known, MessageKind::ALL);
     }
@@ -1178,6 +1191,7 @@ mod tests {
         round_trip(Message::WidgetResource { instance: 4, name: "cover".into(), data: vec![] });
         round_trip(Message::BackgroundData { payload: options_sent(b'a', 1) });
         round_trip(Message::EffectData { payload: options_sent(b'b', 2) });
+        round_trip(Message::SetKeyLayers { payload: br#"{"layers":{},"stacks":{}}"#.to_vec() });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Effect, kind: ScriptKind::KeyboardState, message: 4, payload: vec![5] });
         samples
     }
@@ -1251,11 +1265,12 @@ mod tests {
             Message::EffectData { payload: vec![0x81, 0xa1, b'b', 2] },
             Message::HostLocale { language: "en-US".into(), hour24: false, fahrenheit: true, decimal: ".".into() },
             Message::CanvasFrame(CanvasFrame { seconds: 12.5, delta: 0.25, index: 750, inputs: vec![InputWords { input: 3, words: vec![7] }] }),
+            Message::SetKeyLayers { payload: b"{}".to_vec() },
         ]
     }
 
     /// What each of `one_of_each_kind` is on the wire, byte for byte.
-    const GOLDEN: [&str; 23] = [
+    const GOLDEN: [&str; 24] = [
         "c7010000140000000400000001010000800738047e51efffffffffff",
         "c702000019000000030000000900000087d6120000000000010000000000000165",
         "c70300000400000003000000",
@@ -1279,6 +1294,7 @@ mod tests {
         "c71500000400000081a16202",
         "c7160000080000000205656e2d55532e",
         "c717000018000000000048410000803eee020000010000000300010007000000",
+        "c7180000020000007b7d",
     ];
 
     #[test]

@@ -355,6 +355,21 @@ pub fn parse_id(id: &str) -> Result<QualifiedId, LibraryError> {
     QualifiedId::parse(id).map_err(|e| LibraryError::InvalidId { reason: format!("{e:#}") })
 }
 
+/// The `.layer.json` of each of `ids`, by id, which all must be in the library.
+pub fn layer_files(root: &Path, ids: &[String]) -> Result<std::collections::BTreeMap<String, String>, LibraryError> {
+    let folder = root.join(glassdeck_key_layers::doc::LAYERS_FOLDER);
+    let mut files = std::collections::BTreeMap::new();
+    for id in ids {
+        let name = glassdeck_key_layers::doc::layer_file_name(id).map_err(|e| LibraryError::InvalidId { reason: e.to_string() })?;
+        let path = folder.join(name);
+        if !path.is_file() {
+            return Err(LibraryError::NotFound { id: id.clone() });
+        }
+        files.insert(id.clone(), path.display().to_string());
+    }
+    Ok(files)
+}
+
 pub struct PackageFolder {
     pub id: QualifiedId,
     pub path: PathBuf,

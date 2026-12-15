@@ -668,6 +668,8 @@ export type KeyboardLink = { state: "connected" } |
  */
 { state: "incompatible"; keyboard: string | null; host: string; behind: Behind };
 
+export type LayerPriority = "high" | "normal" | "low";
+
 export type LibraryCopy = { state: "found"; content_hash: string } | 
 /**  It can't be packed as it is, so applying it says why */
 { state: "unusable" } | 
@@ -1039,6 +1041,14 @@ delays: number[];
 /**  The delay most frames have, which the timing dialog edits as one */
 delay: number } | { state: "broken"; reason: string };
 
+export type StackEntry = {
+	/**  A layer's id in the library, such as `music` */
+	layer: string,
+	priority?: LayerPriority,
+	/**  Off until the theme's controller turns it on; otherwise on whenever the theme is */
+	controlled?: boolean,
+};
+
 export type Status = {
 	/**  The running glassdeckd's */
 	versions: HostVersions,
@@ -1106,6 +1116,8 @@ export type Theme = {
 	widgets?: ThemeWidget[],
 	/**  Drawn around each key press; none when left out */
 	effect?: ThemeEffect | null,
+	/**  The key layers over each firmware layer; none when left out */
+	stacks?: ThemeStacks,
 };
 
 /**  What `PUT /theme` did. */
@@ -1127,6 +1139,14 @@ export type ThemeEffect = {
 	/**  A key effect's qualified id, such as `effect.local.user.sparkle` */
 	package: string,
 	options?: { [key in string]: Value },
+};
+
+/**  Each firmware layer's library layers, top first. Keyboard is under both and isn't listed. */
+export type ThemeStacks = {
+	/**  Fn up */
+	base?: StackEntry[],
+	/**  Fn down */
+	fn?: StackEntry[],
 };
 
 export type ThemeWidget = {

@@ -182,6 +182,42 @@ pub struct Theme {
     /// Drawn around each key press; none when left out
     #[serde(default)]
     pub effect: Option<ThemeEffect>,
+    /// The key layers over each firmware layer; none when left out
+    #[serde(default)]
+    pub stacks: ThemeStacks,
+}
+
+/// Each firmware layer's library layers, top first. Keyboard is under both and isn't listed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeStacks {
+    /// Fn up
+    #[serde(default)]
+    pub base: Vec<StackEntry>,
+    /// Fn down
+    #[serde(default, rename = "fn")]
+    pub fn_: Vec<StackEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct StackEntry {
+    /// A layer's id in the library, such as `music`
+    pub layer: String,
+    #[serde(default)]
+    pub priority: LayerPriority,
+    /// Off until the theme's controller turns it on; otherwise on whenever the theme is
+    #[serde(default)]
+    pub controlled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerPriority {
+    High,
+    #[default]
+    Normal,
+    Low,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -239,6 +275,7 @@ impl Theme {
             stream: None,
             widgets: Vec::new(),
             effect: Some(ThemeEffect { package: built_in_effect.to_owned(), options: Default::default() }),
+            stacks: ThemeStacks::default(),
         }
     }
 }
@@ -252,6 +289,10 @@ pub struct ThemePush {
     /// Package id to its files
     #[serde(default)]
     pub packages: std::collections::BTreeMap<String, PushedPackage>,
+    /// Layers the stacks use, by id: the path of each `.layer.json`, readable by glassdeckd. One
+    /// left out is taken as glassdeckd last kept it.
+    #[serde(default)]
+    pub layers: std::collections::BTreeMap<String, String>,
 }
 
 /// The paths of one package's files, readable by glassdeckd. The client makes the `.board` from the `.deck`.

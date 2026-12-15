@@ -44,6 +44,11 @@ impl DataFolder {
         self.0.join("theme.json")
     }
 
+    /// The layers the applied theme's stacks use, as they were when it was applied.
+    pub fn key_layers(&self) -> PathBuf {
+        self.0.join("key-layers.json")
+    }
+
     /// Keyboard backups, unless the user picks another folder.
     pub fn backups(&self) -> PathBuf {
         self.0.join("backups")

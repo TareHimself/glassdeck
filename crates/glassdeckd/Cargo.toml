@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 glassdeck-paths.workspace = true
+glassdeck-key-layers.workspace = true
 anyhow.workspace = true
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 clap.workspace = true

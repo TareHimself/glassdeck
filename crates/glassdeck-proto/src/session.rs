@@ -44,6 +44,8 @@ pub enum Action<'a> {
     },
     BackgroundData(&'a [u8]),
     EffectData(&'a [u8]),
+    /// Show these key layers and remember them; the session doesn't change.
+    SetKeyLayers(&'a [u8]),
     /// Hand a script a message from its host half; scripts run whether or not a stream is open.
     ScriptMessage {
         to: ScriptTarget,
@@ -99,6 +101,7 @@ pub fn step<'a>(state: SessionState, message: &'a Message) -> Result<(SessionSta
         (_, Message::WidgetResource { instance, name, data }) => Ok((state, Action::WidgetResource { instance: *instance, name, data })),
         (_, Message::BackgroundData { payload }) => Ok((state, Action::BackgroundData(payload))),
         (_, Message::EffectData { payload }) => Ok((state, Action::EffectData(payload))),
+        (_, Message::SetKeyLayers { payload }) => Ok((state, Action::SetKeyLayers(payload))),
         (_, Message::ScriptMessage { kind: ScriptKind::HostEvent, .. }) => Err(SessionError::HostEventToKeyboard),
         (_, Message::ScriptMessage { to, kind, message, payload }) => {
             Ok((state, Action::ScriptMessage { to: *to, kind: *kind, message: *message, payload }))
@@ -171,6 +174,7 @@ mod tests {
             Ok((next, Action::WidgetResource { .. })) => Expect::Moves(next, "widget resource"),
             Ok((next, Action::BackgroundData(_))) => Expect::Moves(next, "background data"),
             Ok((next, Action::EffectData(_))) => Expect::Moves(next, "effect data"),
+            Ok((next, Action::SetKeyLayers(_))) => Expect::Moves(next, "key layers"),
             Ok((next, Action::ScriptMessage { .. })) => Expect::Moves(next, "script message"),
             Ok((next, Action::HostTime { .. })) => Expect::Moves(next, "host time"),
             Ok((next, Action::HostLocale { .. })) => Expect::Moves(next, "host locale"),

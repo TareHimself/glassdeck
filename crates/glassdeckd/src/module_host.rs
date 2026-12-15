@@ -553,6 +553,7 @@ mod tests {
             stream: None,
             widgets: scripts.iter().map(widget).collect(),
             effect: None,
+            key_layers: Default::default(),
         };
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
         let blocked = BlockedPackages::open(folder.join("blocked.json"), |_| {});

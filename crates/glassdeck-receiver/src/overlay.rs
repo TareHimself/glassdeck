@@ -3,7 +3,11 @@ use fontdue::Font;
 use crate::widgets::Change;
 use glassdeck_layout::{KEY_RADIUS, Layout, PANEL_HEIGHT, PANEL_WIDTH, Variant};
 
-use glassdeck_key_layers::{Shown, Slot};
+use std::sync::Arc;
+
+use resvg::tiny_skia::{FilterQuality, Paint, Pattern, Pixmap, SpreadMode, Transform};
+
+use crate::key_icons::{self, Icon};
 use glassdeck_layout::keymap::Keymap;
 
 /// Keycaps as the app's Overview draws them, in panel pixels: a translucent cap with a faint
@@ -18,6 +22,12 @@ const LABEL_PX: f32 = 17.0;
 const LABEL_SIDE_PAD: f32 = 11.0;
 const LABEL_COLOR: u32 = 0xFF_FF_FF;
 const LABEL_ALPHA: u8 = 217;
+/// A placed key's slot name, in its top left corner
+const NAME_PX: f32 = 11.0;
+const NAME_PAD: f32 = 9.0;
+const NAME_ALPHA: u8 = 140;
+/// An icon's side, as a share of the key's shorter side
+const ICON_SHARE: f32 = 0.42;
 
 /// What the key labels need: a font and which keyboard layout to place them on.
 #[derive(Clone)]
@@ -31,17 +41,24 @@ pub struct Labels {
 /// The ISO Enter key spans two of the layout's rectangles; only the upper one is labelled.
 const ISO_ENTER_LOWER_HALF: usize = 59;
 
-/// The new label of each changed key Glassdeck labels. A placed key draws itself, so it gets none.
-pub fn label_changes(variant: Variant, shown: &[Shown], changed: &[Slot]) -> Vec<(usize, String)> {
-    changed
-        .iter()
-        .map(|slot| slot.index())
-        .filter(|&key| !(variant == Variant::Iso && key == ISO_ENTER_LOWER_HALF))
-        .filter_map(|key| match shown.get(key)? {
-            Shown::Keyboard(label) => Some((key, label.clone())),
-            Shown::Placed(_) => None,
-        })
-        .collect()
+/// How Glassdeck draws one key.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cap {
+    /// Keyboard's own: the key's label in its middle
+    Label(String),
+    /// A key a key layer placed: the slot's name small in the top left, and the key's face
+    Placed { name: String, face: Face },
+    /// Nothing at all, not even the cap
+    Nothing,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Face {
+    Empty,
+    Text(String),
+    Icon(Icon),
+    /// Covers the whole cap, under the name
+    Picture(Arc<Pixmap>),
 }
 
 /// Labels from the keymap's base layer, in the layout's key order, until profiles bring their own.
@@ -85,21 +102,27 @@ impl Overlay {
     /// Every key's cap with its label, each covering just that key, as the key layer's label layers start.
     #[cfg_attr(windows, allow(dead_code))]
     pub fn all_key_labels(labels: &Labels, width: usize, height: usize) -> Vec<Change> {
-        let all: Vec<(usize, String)> = base_labels(&labels.keymap, labels.variant).into_iter().enumerate().collect();
-        Self::key_labels(labels, &all, width, height)
+        let all: Vec<(usize, Cap)> = base_labels(&labels.keymap, labels.variant).into_iter().map(Cap::Label).enumerate().collect();
+        Self::caps(labels, &all, width, height)
     }
 
-    /// Each changed key's cap redrawn with its new label, covering just that key.
-    pub fn key_labels(labels: &Labels, changes: &[(usize, String)], width: usize, height: usize) -> Vec<Change> {
+    /// Each changed key's cap redrawn, covering just that key. The ISO Enter's lower half is never drawn.
+    pub fn caps(labels: &Labels, changes: &[(usize, Cap)], width: usize, height: usize) -> Vec<Change> {
         let (scale_x, scale_y) = (width as f32 / PANEL_WIDTH, height as f32 / PANEL_HEIGHT);
         let layout = Layout::new(labels.variant);
         changes
             .iter()
-            .filter_map(|(key, label)| layout.keys.get(*key).map(|rect| (cap_rect(rect, scale_x, scale_y), label)))
-            .map(|(cap, label)| {
+            .filter(|(key, _)| !(labels.variant == Variant::Iso && *key == ISO_ENTER_LOWER_HALF))
+            .filter_map(|(key, look)| layout.keys.get(*key).map(|rect| (cap_rect(rect, scale_x, scale_y), look)))
+            .map(|(cap, look)| {
                 let (w, h) = (cap.w.max(0) as usize, cap.h.max(0) as usize);
                 let mut canvas = Canvas { width: w, height: h, pixels: Vec::new() };
-                canvas.keycap(labels.font, Rect { x: 0, y: 0, ..cap }, label, scale_x, scale_y);
+                let at_origin = Rect { x: 0, y: 0, ..cap };
+                match look {
+                    Cap::Label(label) => canvas.keycap(labels.font, at_origin, label, scale_x, scale_y),
+                    Cap::Placed { name, face } => canvas.placed(labels.font, at_origin, name, face, scale_x, scale_y),
+                    Cap::Nothing => {}
+                }
                 let mut pixels = vec![0u32; w * h];
                 for p in &canvas.pixels {
                     let dst = &mut pixels[p.index as usize];
@@ -191,6 +214,56 @@ impl Canvas {
         let label_px = fitted_size(font, label, LABEL_PX * scale_y, cap.w as f32 - 2.0 * LABEL_SIDE_PAD * scale_x);
         let (left, baseline) = centred(font, label, label_px, cap);
         self.text(font, label, left, baseline, label_px, LABEL_COLOR, LABEL_ALPHA);
+    }
+
+    /// A placed key: the cap, the slot's name small in its top left, and the key's face in its middle.
+    fn placed(&mut self, font: &Font, cap: Rect, name: &str, face: &Face, scale_x: f32, scale_y: f32) {
+        self.cap(cap, KEY_RADIUS * scale_y, CAP_BORDER_WIDTH * scale_y);
+        if let Face::Picture(picture) = face {
+            self.picture(cap, KEY_RADIUS * scale_y, picture);
+        }
+        let name_px = NAME_PX * scale_y;
+        let capital_height = font.metrics('H', name_px).height as f32;
+        let (left, top) = (cap.x as f32 + NAME_PAD * scale_x, cap.y as f32 + NAME_PAD * scale_y);
+        self.text(font, name, left, top + capital_height, name_px, LABEL_COLOR, NAME_ALPHA);
+        match face {
+            Face::Empty | Face::Picture(_) => {}
+            Face::Text(text) => {
+                let px = fitted_size(font, text, LABEL_PX * scale_y, cap.w as f32 - 2.0 * LABEL_SIDE_PAD * scale_x);
+                let (left, baseline) = centred(font, text, px, cap);
+                self.text(font, text, left, baseline, px, LABEL_COLOR, LABEL_ALPHA);
+            }
+            Face::Icon(icon) => {
+                let size = (cap.w.min(cap.h) as f32 * ICON_SHARE).round().max(1.0) as i32;
+                let (x0, y0) = (cap.x + (cap.w - size) / 2, cap.y + (cap.h - size) / 2);
+                for (i, coverage) in key_icons::coverage(*icon, size as u32).into_iter().enumerate() {
+                    let alpha = (u32::from(coverage) * u32::from(LABEL_ALPHA) / 255) as u8;
+                    self.plot(x0 + i as i32 % size, y0 + i as i32 / size, LABEL_COLOR, alpha);
+                }
+            }
+        }
+    }
+
+    /// `picture` scaled to cover the rounded cap, its middle kept.
+    fn picture(&mut self, r: Rect, radius: f32, picture: &Pixmap) {
+        let Some(mut covered) = Pixmap::new(r.w.max(1) as u32, r.h.max(1) as u32) else { return };
+        let scale = (r.w as f32 / picture.width() as f32).max(r.h as f32 / picture.height() as f32);
+        let (dx, dy) = ((r.w as f32 - picture.width() as f32 * scale) / 2.0, (r.h as f32 - picture.height() as f32 * scale) / 2.0);
+        let shader = Pattern::new(picture.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1.0, Transform::from_row(scale, 0.0, 0.0, scale, dx, dy));
+        let paint = Paint { shader, ..Paint::default() };
+        let whole = resvg::tiny_skia::Rect::from_xywh(0.0, 0.0, r.w as f32, r.h as f32).expect("a cap has a size");
+        covered.fill_rect(whole, &paint, Transform::identity(), None);
+        let (half_w, half_h) = (r.w as f32 / 2.0, r.h as f32 / 2.0);
+        let radius = radius.min(half_w).min(half_h);
+        let width = covered.width() as i32;
+        for (i, pixel) in covered.pixels().iter().enumerate() {
+            let (x, y) = (i as i32 % width, i as i32 / width);
+            let edge = rounded_box_distance(x as f32 + 0.5 - half_w, y as f32 + 0.5 - half_h, half_w, half_h, radius);
+            let inside = (0.5 - edge).clamp(0.0, 1.0);
+            let color = pixel.demultiply();
+            let rgb = u32::from(color.red()) << 16 | u32::from(color.green()) << 8 | u32::from(color.blue());
+            self.plot(r.x + x, r.y + y, rgb, (f32::from(color.alpha()) * inside) as u8);
+        }
     }
 
     /// A rounded keycap: the fill, then the border ring over it, both anti-aliased at the corners.
@@ -291,14 +364,41 @@ mod tests {
     }
 
     #[test]
-    fn the_iso_enters_lower_half_and_placed_keys_get_no_label() {
-        use glassdeck_key_layers::{KeyId, Options, Placement, SetId};
-        let placed = Shown::Placed(Placement { set: SetId("s".into()), key: KeyId("k".into()), prevents_default: false, options: Options::new() });
-        let mut shown = vec![Shown::Keyboard("A".into()); 60];
-        shown[3] = placed;
-        let changed: Vec<Slot> = [2, 3, ISO_ENTER_LOWER_HALF].into_iter().filter_map(Slot::new).collect();
-        assert_eq!(label_changes(Variant::Iso, &shown, &changed), [(2, "A".to_owned())]);
-        assert_eq!(label_changes(Variant::Ansi, &shown, &changed), [(2, "A".to_owned()), (ISO_ENTER_LOWER_HALF, "A".to_owned())]);
+    fn the_iso_enters_lower_half_is_never_drawn_and_nothing_draws_nothing() {
+        let labels = Labels { font: crate::built_in_font(), variant: Variant::Iso, keymap: Keymap::default_for(Variant::Iso) };
+        let caps = [(2, Cap::Label("A".into())), (3, Cap::Nothing), (ISO_ENTER_LOWER_HALF, Cap::Label("A".into()))];
+        let changes = Overlay::caps(&labels, &caps, PANEL_WIDTH as usize, PANEL_HEIGHT as usize);
+        assert_eq!(changes.len(), 2, "the lower half is left out");
+        let Change::Label { pixels, .. } = &changes[1] else { panic!("a cap") };
+        assert!(pixels.iter().all(|&p| p == 0), "nothing is drawn");
+    }
+
+    #[test]
+    fn a_placed_key_shows_its_name_top_left_and_its_icon_in_the_middle() {
+        let font = crate::built_in_font();
+        let cap = Rect { x: 0, y: 0, w: 120, h: 120 };
+        let ink = |face: &Face| {
+            let mut canvas = Canvas { width: 120, height: 120, pixels: Vec::new() };
+            canvas.placed(font, cap, "F8", face, 1.0, 1.0);
+            canvas.pixels.into_iter().filter(|p| p.color == LABEL_COLOR && p.alpha > CAP_BORDER_ALPHA).map(|p| ((p.index % 120) as i32, (p.index / 120) as i32)).collect::<Vec<_>>()
+        };
+        let name_only = ink(&Face::Empty);
+        assert!(name_only.iter().all(|&(x, y)| x < 40 && y < 30), "the name sits top left");
+        let with_icon = ink(&Face::Icon(Icon::Play));
+        let middle = with_icon.iter().filter(|&&(x, y)| (40..80).contains(&x) && (40..80).contains(&y)).count();
+        assert!(middle > 200, "the icon is in the middle: {middle}");
+    }
+
+    #[test]
+    fn a_picture_covers_the_cap_inside_its_rounded_corners() {
+        let mut green = Pixmap::new(8, 4).unwrap();
+        green.fill(resvg::tiny_skia::Color::from_rgba8(0, 255, 0, 255));
+        let mut canvas = Canvas { width: 100, height: 100, pixels: Vec::new() };
+        canvas.picture(Rect { x: 0, y: 0, w: 100, h: 100 }, 20.0, &green);
+        let alpha_at = |x: u32, y: u32| canvas.pixels.iter().find(|p| p.index == y * 100 + x).map_or(0, |p| p.alpha);
+        assert_eq!(alpha_at(50, 50), 255);
+        assert_eq!(alpha_at(0, 0), 0, "the corner is rounded off");
+        assert!(canvas.pixels.iter().all(|p| p.color == 0x00_FF_00));
     }
 
     #[test]

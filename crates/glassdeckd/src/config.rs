@@ -54,6 +54,8 @@ pub struct Paths {
     pub config: PathBuf,
     /// The active theme, as the app last pushed it
     pub theme: PathBuf,
+    /// The layers its stacks use, as the app last pushed them
+    pub key_layers: PathBuf,
     /// Copies of the active theme's packages; the app keeps the library
     pub active: PathBuf,
     /// The packages that aren't run any more
@@ -71,6 +73,7 @@ impl Paths {
         Ok(Self {
             config: own.join("config.json"),
             theme: data.theme(),
+            key_layers: data.key_layers(),
             active: data.active(),
             blocked: own.join("blocked.json"),
             api: data.api(),

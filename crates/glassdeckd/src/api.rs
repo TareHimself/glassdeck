@@ -61,6 +61,7 @@ pub struct Api {
     pub large_uploads: Mutex<usize>,
     /// Where the active theme is kept across restarts
     pub theme_file: PathBuf,
+    pub key_layers_file: PathBuf,
     /// Held while a theme is applied, so two never interleave, but not while its stream starts or stops.
     /// An upload can still take a while, so nothing on an async thread may lock it.
     pub theme: Mutex<Current>,
@@ -220,7 +221,10 @@ impl Api {
     /// date, and drops what the theme no longer uses, here and on the keyboard. What's applied only
     /// changes if that works, even if some packages were taken in.
     fn make_active(&self, push: ThemePush) -> Result<StreamChange> {
-        let ThemePush { theme, packages } = push;
+        let ThemePush { theme, packages, layers } = push;
+        let mut kept = theme::load_layers(&self.key_layers_file)?;
+        kept.extend(theme::read_layers(&layers)?);
+        let layers = kept;
         let mut guard = self.theme.lock().expect("theme poisoned");
         let mut held = self.active.lock().expect("active packages poisoned");
         for (id, pushed) in &packages {
@@ -228,7 +232,7 @@ impl Api {
             held.take_in(&id, pushed)?;
         }
         let installed = theme::installed(held.folder())?;
-        let active = ActiveTheme::check(&theme, &installed)?;
+        let active = ActiveTheme::check(&theme, &installed, &layers)?;
         theme::refuse_secret_values(&active, &installed)?;
         refuse_host_only_on_the_keyboard(&active, &held)?;
         let stream_before = guard.active().and_then(|before| before.stream.clone());
@@ -239,6 +243,7 @@ impl Api {
             None => None,
         };
         theme::save(&self.theme_file, &theme)?;
+        theme::save_layers(&self.key_layers_file, &active.key_layers.layers)?;
         if self.module_host.send(HostCommand::Theme(active.clone())).is_err() {
             eprintln!("error: the module host has stopped");
         }
@@ -283,6 +288,7 @@ impl Api {
         }
         self.uplink.select_background(active.background.package.to_string(), active.runs_on);
         self.uplink.set_widgets(active.slots());
+        self.uplink.set_key_layers(serde_json::to_vec(&active.key_layers)?);
         self.uplink.select_effect(active.effect_name());
         if let Some(inventory) = self.uplink.inventory() {
             let wanted: std::collections::BTreeSet<String> = needed.iter().map(Board::file_name).collect();
@@ -608,7 +614,7 @@ mod tests {
         let theme_file = folder.join("theme.json");
         theme::save(&theme_file, kept).unwrap();
         let active = ActivePackages::open(folder.join("active")).unwrap();
-        let current = Current::restored(theme::load(&theme_file).unwrap(), &theme::packages(active.folder()).unwrap(), &active);
+        let current = Current::restored(theme::load(&theme_file).unwrap(), &theme::packages(active.folder()).unwrap(), &active, &theme::Layers::new());
 
         let uplink = Arc::new(Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {}));
         let (events, inbox) = mpsc::channel();
@@ -624,6 +630,7 @@ mod tests {
             keyboard: crate::config::KeyboardAddress::Usb,
             active: Mutex::new(active),
             large_uploads: Mutex::new(0),
+            key_layers_file: folder.join("key-layers.json"),
             theme_file,
             theme_problem: Mutex::new(current.problem().map(str::to_owned)),
             applied: Mutex::default(),
@@ -666,7 +673,7 @@ mod tests {
         let ((first, first_hash), (second, second_hash)) = (clock("first", "return 1"), clock("second", "return 2"));
         let placed = ThemeWidget { package: id.into(), x: 0, y: 0, w: 64, h: 32, options: Default::default() };
         let theme = Theme { widgets: vec![placed], ..starting() };
-        let push = |pushed: &PushedPackage| api.apply_theme(ThemePush { theme: theme.clone(), packages: BTreeMap::from([(id.to_owned(), pushed.clone())]) });
+        let push = |pushed: &PushedPackage| api.apply_theme(ThemePush { theme: theme.clone(), packages: BTreeMap::from([(id.to_owned(), pushed.clone())]), layers: BTreeMap::new() });
         let keyboard_has = |pushed: &PushedPackage| {
             let digest = glassdeck_package::file_digest(Path::new(&pushed.board)).unwrap();
             api.uplink.answered(Message::Inventory { packages: vec![HeldPackage { name: board_name.clone(), digest }] });
@@ -698,10 +705,10 @@ mod tests {
         push(&second).unwrap();
         check(&second_hash, Some(true), "the same copy works this time");
         let held = ActivePackages::open(scratch.0.join("active")).unwrap();
-        let restored = Current::restored(theme::load(&api.theme_file).unwrap(), &theme::packages(held.folder()).unwrap(), &held);
+        let restored = Current::restored(theme::load(&api.theme_file).unwrap(), &theme::packages(held.folder()).unwrap(), &held, &theme::Layers::new());
         assert_eq!(restored.copies(&held), *api.applied.lock().unwrap(), "after a restart");
 
-        api.apply_theme(ThemePush { theme: starting(), packages: BTreeMap::new() }).unwrap();
+        api.apply_theme(ThemePush { theme: starting(), packages: BTreeMap::new(), layers: BTreeMap::new() }).unwrap();
         assert!(api.status().applied.is_empty(), "it isn't used any more");
     }
 
@@ -722,7 +729,7 @@ mod tests {
         let push = |theme: Theme| {
             let (answered, answer) = mpsc::channel();
             let api = Arc::clone(&api);
-            std::thread::spawn(move || answered.send(api.apply_theme(ThemePush { theme, packages: BTreeMap::new() })));
+            std::thread::spawn(move || answered.send(api.apply_theme(ThemePush { theme, packages: BTreeMap::new(), layers: BTreeMap::new() })));
             answer
         };
         let streaming = Theme { stream: Some("slow".into()), ..starting() };
@@ -747,7 +754,7 @@ mod tests {
             let (answered, answer) = mpsc::channel();
             let api = Arc::clone(&api);
             let theme = Theme { stream: Some("same".into()), ..starting() };
-            std::thread::spawn(move || answered.send(api.apply_theme(ThemePush { theme, packages: BTreeMap::new() })));
+            std::thread::spawn(move || answered.send(api.apply_theme(ThemePush { theme, packages: BTreeMap::new(), layers: BTreeMap::new() })));
             answer
         };
         let first = push();
@@ -774,10 +781,10 @@ mod tests {
         let api = Arc::new(api);
         let first = Arc::clone(&api);
         let old = Theme { stream: Some("old".into()), ..starting() };
-        std::thread::spawn(move || first.apply_theme(ThemePush { theme: old, packages: BTreeMap::new() }));
+        std::thread::spawn(move || first.apply_theme(ThemePush { theme: old, packages: BTreeMap::new(), layers: BTreeMap::new() }));
         assert_eq!(heard(), Ok(glassdeck_stream::Control::Activate));
         let gone = Theme { stream: Some("gone".into()), ..starting() };
-        let applied = api.apply_theme(ThemePush { theme: gone, packages: BTreeMap::new() }).unwrap();
+        let applied = api.apply_theme(ThemePush { theme: gone, packages: BTreeMap::new(), layers: BTreeMap::new() }).unwrap();
         assert_eq!(applied.stream, Some(ShowState::Unavailable));
         assert_eq!(heard(), Ok(glassdeck_stream::Control::Deactivate), "the old stream is still playing");
     }
@@ -819,7 +826,7 @@ mod tests {
         assert!(api.status().theme_problem.unwrap().contains("aurora"));
         assert_eq!((api.last_theme(), theme::load(&api.theme_file).unwrap()), (kept.clone(), kept.clone()));
 
-        let push = |theme: &Theme| api.apply_theme(ThemePush { theme: theme.clone(), packages: BTreeMap::new() });
+        let push = |theme: &Theme| api.apply_theme(ThemePush { theme: theme.clone(), packages: BTreeMap::new(), layers: BTreeMap::new() });
         assert!(push(&kept).is_err(), "its packages still aren't held");
         assert!(api.status().theme_problem.is_some());
         assert_eq!((api.last_theme(), theme::load(&api.theme_file).unwrap()), (kept.clone(), kept.clone()));

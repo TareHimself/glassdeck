@@ -247,6 +247,8 @@ struct Queues {
     background: Option<(String, RunsOn)>,
     /// The widget layout, kept like `background` for a reconnect
     widgets: Option<Vec<WidgetSlot>>,
+    /// The key layers as `SetKeyLayers` carries them, kept like `background` for a reconnect
+    key_layers: Option<Vec<u8>>,
     /// The PC's regional settings, once glassdeckd has read them, kept like `background` for a reconnect
     locale: Option<Message>,
     /// Kept like `background` for a reconnect
@@ -481,6 +483,16 @@ impl Uplink {
             queues.control.push_back(Message::SetWidgets { widgets: widgets.clone() });
         }
         queues.widgets = Some(widgets);
+        self.changed.notify_all();
+    }
+
+    /// The key layers the keyboard shows; sent now if connected, and again on every reconnect.
+    pub fn set_key_layers(&self, payload: Vec<u8>) {
+        let mut queues = self.lock();
+        if queues.connected() {
+            queues.control.push_back(Message::SetKeyLayers { payload: payload.clone() });
+        }
+        queues.key_layers = Some(payload);
         self.changed.notify_all();
     }
 
@@ -746,6 +758,9 @@ impl Uplink {
                 }
                 if let Some(widgets) = queues.widgets.clone() {
                     queues.control.push_back(Message::SetWidgets { widgets });
+                }
+                if let Some(payload) = queues.key_layers.clone() {
+                    queues.control.push_back(Message::SetKeyLayers { payload });
                 }
                 let effect = queues.effect.message();
                 queues.control.extend(effect);

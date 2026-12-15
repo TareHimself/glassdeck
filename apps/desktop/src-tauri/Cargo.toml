@@ -14,6 +14,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 fontdue.workspace = true
 futures-util = "0.3.31"
 glassdeck-api.workspace = true
+glassdeck-key-layers.workspace = true
 glassdeck-convert.workspace = true
 glassdeck-draw.workspace = true
 glassdeck-gpu.workspace = true
@@ -31,7 +32,7 @@ glassdeck-scanner-proto.workspace = true
 glassdeck-setup.workspace = true
 glassdeck-slang.workspace = true
 glassdeck-widget.workspace = true
-base64 = "0.23.1"
+base64.workspace = true
 mlua = { version = "0.12.3", features = ["luau", "serde"] }
 png = "0.18.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }

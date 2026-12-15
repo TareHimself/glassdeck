@@ -8,6 +8,8 @@ mod handover;
 mod indicator;
 mod key_effect;
 mod kept_locale;
+mod key_caps;
+mod key_icons;
 mod key_presses;
 mod keymap_file;
 #[cfg(any(target_os = "linux", test))]
@@ -53,7 +55,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender, SyncSender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -68,17 +70,17 @@ use glassdeck_proto::{Action, Message, Mode, PACED_PLAYOUT_DELAY_US, PutFile, Sc
 use blocked::BlockedPackages;
 use director::{Director, SharedDirector, lock};
 use effect_feed::{EffectFeed, EffectFrame, EffectTimes};
-use glassdeck_layout::{Layout, PANEL_HEIGHT, PANEL_WIDTH, Variant};
-use glassdeck_key_layers::{FwLayer, Shown};
+use glassdeck_layout::{Layout, Variant};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::usage::KeysByUsage;
 use glassdeck_scanner_proto::key_states::ScannerKeyState;
+use key_caps::KeyCaps;
 use key_effect::KeyEffectSlot;
 use local::BackgroundKeys;
 use key_presses::ReportStats;
 use indicator::{Busy, Indicator, Look, UploadProgress};
 use mailbox::{Mailbox, Mailboxes, ShownFrame, Taken, Timing};
-use overlay::{Labels, Overlay};
+use overlay::Labels;
 use platform::{Compositor, Decoder};
 use playout::{PlayoutClock, steady_micros, wait_until};
 use presentation::Outcome;
@@ -162,19 +164,16 @@ fn run() -> Result<()> {
     let upstream = Upstream::start().context("starting to send to the host")?;
     let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant, font_file));
     let background_keys = Arc::new(BackgroundKeys::default());
+    let caps = Arc::new(Mutex::new(KeyCaps::start(labels, keymap.clone(), Arc::clone(&changes), &cli.state)));
     if let Some(uart) = cli.scanner_uart.clone() {
         let keys = KeyFollower {
-            shown: glassdeck_key_layers::view(&[], &keymap, FwLayer::Base, false),
-            layer: FwLayer::Base,
-            shift: false,
+            caps: Arc::clone(&caps),
             keymap_file: cli.keymap.clone().map(|path| keymap_file::KeymapFile::new(path, variant, Instant::now())),
-            labels,
             keys: KeysByUsage::new(&keymap),
             layout: Layout::new(variant),
             effects: Arc::clone(&effects),
             effect_feed: Arc::clone(&effect_feed),
             background_keys: Arc::clone(&background_keys),
-            changes: Arc::clone(&changes),
             down: BTreeSet::new(),
             effects_failed: false,
             background_failed: false,
@@ -220,25 +219,20 @@ fn run() -> Result<()> {
     let (producers, progress) = (Arc::clone(&mailboxes), Arc::clone(&uploads));
     thread::Builder::new()
         .name("receive".into())
-        .spawn(move || accept_loop(&*listener, &producers, &director, &widgets, &folders, &upstream, &blocked, &progress, &effects, &locale))?;
+        .spawn(move || accept_loop(&*listener, &producers, &director, &widgets, &folders, &upstream, &blocked, &progress, &effects, &locale, &caps))?;
     compose_loop(&mailboxes, &changes, &uploads, &effect_feed, &on_screen, compositor)
 }
 
 /// Follows the key scanner: relabels the keys while Shift or Fn is held, and sends key presses to the
 /// key effects and the background. Nothing it hears is kept or logged.
 struct KeyFollower {
-    labels: Option<Labels>,
+    caps: Arc<Mutex<KeyCaps>>,
     keymap_file: Option<keymap_file::KeymapFile>,
-    /// What each key shows now, for the firmware layer and Shift below
-    shown: Vec<Shown>,
-    layer: FwLayer,
-    shift: bool,
     keys: KeysByUsage,
     layout: Layout,
     effects: Arc<KeyEffectSlot>,
     effect_feed: Arc<EffectFeed>,
     background_keys: Arc<BackgroundKeys>,
-    changes: Arc<Changes>,
     down: BTreeSet<usize>,
     /// Said once, so a stopped effect renderer doesn't fill the log
     effects_failed: bool,
@@ -280,29 +274,12 @@ impl KeyFollower {
                 eprintln!("error: telling the background about a key: {e:#}");
             }
         }
-        if (report.layer, report.shift) != (self.layer, self.shift) {
-            (self.layer, self.shift) = (report.layer, report.shift);
-            self.relabel();
-        }
+        let mut caps = self.caps.lock().expect("key caps poisoned");
+        caps.follow(report.layer, report.shift);
         if let Some(keymap) = self.keymap_file.as_mut().and_then(|file| file.reread(Instant::now())) {
             self.keys = KeysByUsage::new(&keymap);
-            if let Some(labels) = &mut self.labels {
-                labels.keymap = keymap;
-            }
-            self.relabel();
+            caps.set_keymap(keymap);
         }
-    }
-
-    /// Redraws the keys whose label changed.
-    fn relabel(&mut self) {
-        let Some(labels) = &self.labels else { return };
-        let shown = glassdeck_key_layers::view(&[], &labels.keymap, self.layer, self.shift);
-        let changed = glassdeck_key_layers::changed(&self.shown, &shown);
-        let labelled = overlay::label_changes(labels.variant, &shown, &changed);
-        for change in Overlay::key_labels(labels, &labelled, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
-            self.changes.put(change);
-        }
-        self.shown = shown;
     }
 }
 
@@ -359,6 +336,7 @@ fn accept_loop(
     uploads: &UploadProgress,
     effects: &KeyEffectSlot,
     locale: &kept_locale::KeptLocale,
+    caps: &Mutex<KeyCaps>,
 ) {
     if let Err(e) = platform::init_decoder_thread() {
         eprintln!("error: starting the decoder: {e:#}");
@@ -378,7 +356,7 @@ fn accept_loop(
                 let inventory = Message::Inventory { packages: digests.inventory(folders)? };
                 upstream.send(&inventory).context("telling the host what's installed")?;
                 upstream.send(&blocked.message()).context("telling the host what's blocked")?;
-                let served = serve(&*session, mailboxes, director, widgets, &pieces, upstream, folders, blocked, effects, locale);
+                let served = serve(&*session, mailboxes, director, widgets, &pieces, upstream, folders, blocked, effects, locale, caps);
                 drop(pieces);
                 served
             });
@@ -452,6 +430,7 @@ fn serve(
     blocked: &BlockedPackages,
     effects: &KeyEffectSlot,
     locale: &kept_locale::KeptLocale,
+    caps: &Mutex<KeyCaps>,
 ) -> Result<()> {
     let mut session = Session::Idle;
 
@@ -513,6 +492,7 @@ fn serve(
             },
             Action::BackgroundData(payload) => report(lock(director).background_data(payload.to_vec())),
             Action::EffectData(payload) => report(effects.effect_data(payload.to_vec())),
+            Action::SetKeyLayers(payload) => report(caps.lock().expect("key caps poisoned").set_layers(payload).context("the host's key layers")),
             Action::WidgetData { instance, payload } => {
                 widgets.send(Input::Data { instance, payload: payload.to_vec() }).context("the widget thread has stopped")?
             }
