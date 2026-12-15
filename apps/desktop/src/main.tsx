@@ -28,6 +28,7 @@ const editors = {
   background: async () => ({ Component: (await import("./screens/BackgroundEditor")).BackgroundEditor }),
   effect: async () => ({ Component: (await import("./screens/EffectEditor")).EffectEditor }),
   keySet: async () => ({ Component: (await import("./screens/KeySetEditor")).KeySetEditor }),
+  controller: async () => ({ Component: (await import("./screens/ControllerEditor")).ControllerEditor }),
 };
 
 const router = createBrowserRouter([
@@ -47,6 +48,7 @@ const router = createBrowserRouter([
       { path: "layers/:id", element: <LayerEditor /> },
       { path: "key-sets", element: <KeySets /> },
       { path: "key-sets/:id", lazy: editors.keySet },
+      { path: "controllers/:id", lazy: editors.controller },
       { path: "keyboard", element: <Keyboard /> },
       { path: "keyboard/actuation", element: <KeyActuation /> },
       { path: "settings", element: <Settings /> },

@@ -292,7 +292,7 @@ pub fn push_theme_file(file: &Path, library: &Path) -> Result<()> {
     let effect = theme.effect.as_ref().map(|effect| &effect.package);
     let layers = library_layers(&theme, library)?;
     let key_sets = layer_key_sets(&layers)?;
-    let ids = std::iter::once(&theme.background.package).chain(theme.widgets.iter().map(|w| &w.package)).chain(effect).chain(&key_sets);
+    let ids = std::iter::once(&theme.background.package).chain(theme.widgets.iter().map(|w| &w.package)).chain(effect).chain(&key_sets).chain(&theme.stacks.controller);
     let mut boards = Boards::new()?;
     for id in ids {
         let id = QualifiedId::parse(id)?;

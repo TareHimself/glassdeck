@@ -122,4 +122,7 @@ declare system: {
     temperatures: () -> { Temperature },
     -- The machine's operating system, its version, and the machine's network name.
     info: () -> MachineInfo,
+    -- The app in front on your PC, by its program's name without `.exe`, such as `"Spotify"`, or `nil` when
+    -- nothing is in front. Only `host.luau` can call it: the keyboard has no apps in front.
+    focused_app: () -> string?,
 }

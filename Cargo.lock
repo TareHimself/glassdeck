@@ -2342,6 +2342,7 @@ dependencies = [
  "glassdeck-key-layers",
  "glassdeck-layout",
  "glassdeck-luau",
+ "glassdeck-messages",
  "glassdeck-package",
  "glassdeck-proto",
  "glassdeck-scanner-proto",

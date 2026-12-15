@@ -187,11 +187,13 @@ impl<K: Ord + Clone> LatestWins<K> {
     }
 }
 
-/// The two scripts a theme picks one each of, whose host halves' data goes to the keyboard in messages of its own.
+/// The scripts a theme picks one each of. The background's and key effect's host halves' data goes to
+/// the keyboard in messages of its own; a controller has none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Selected {
     Background,
     Effect,
+    Controller,
 }
 
 impl Selected {
@@ -199,6 +201,7 @@ impl Selected {
         match self {
             Selected::Background => ScriptTarget::Background,
             Selected::Effect => ScriptTarget::Effect,
+            Selected::Controller => ScriptTarget::Controller,
         }
     }
 }
@@ -950,6 +953,7 @@ fn send(link: &Link, uplink: &Uplink, outgoing: Outgoing) -> Result<()> {
         Outgoing::WidgetData { instance, payload } => Message::WidgetData { instance, payload },
         Outgoing::SelectedData(Selected::Background, payload) => Message::BackgroundData { payload },
         Outgoing::SelectedData(Selected::Effect, payload) => Message::EffectData { payload },
+        Outgoing::SelectedData(Selected::Controller, _) => unreachable!("the module host sends no controller data"),
         Outgoing::ScriptMessage { to, sent: Sent { message, kind, payload } } => Message::ScriptMessage { to, kind, message, payload },
         Outgoing::WidgetResource { instance, name, data } => Message::WidgetResource { instance, name, data },
         Outgoing::Stream(Message::StreamStart(info @ StreamInfo { mode: Mode::Live { .. }, .. })) => {

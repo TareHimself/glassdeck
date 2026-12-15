@@ -48,7 +48,7 @@ impl LinkVersion {
 /// The release the Link last shipped in
 pub const RELEASE: [u16; 3] = [0, 1, 0];
 /// The fingerprint of the wire, which `the_wire_fingerprint_is_recorded` keeps up to date
-pub const WIRE: u32 = 0x1010_7767;
+pub const WIRE: u32 = 0xb44c_3004;
 pub const VERSION: LinkVersion = LinkVersion { release: RELEASE, wire: WIRE };
 /// Every message's first byte, which no older Link's header starts with
 const MAGIC: u8 = 0xC7;
@@ -82,6 +82,7 @@ const SCRIPT_MESSAGE_FIXED_LEN: usize = 5;
 const SCRIPT_TARGET_BITS: u8 = 0b11;
 const SCRIPT_TO_WIDGET: u8 = 1;
 const SCRIPT_TO_EFFECT: u8 = 2;
+const SCRIPT_TO_CONTROLLER: u8 = 3;
 const SCRIPT_KIND_SHIFT: u8 = 2;
 const WIDGET_RESOURCE_FIXED_LEN: usize = 4;
 const TARGET_FIXED_LEN: usize = 4;
@@ -327,13 +328,15 @@ impl PutFile {
     }
 }
 
-/// Whose script a script message is for: a widget by its place in the widget list, the background, or
-/// the key effect.
+/// Whose script a script message is for: a widget by its place in the widget list, the background, the
+/// key effect or the key layer controller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ScriptTarget {
     Background,
     Widget(u16),
     Effect,
+    /// The theme's key layer controller
+    Controller,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -454,6 +457,7 @@ pub(crate) fn encode_script_header(out: &mut Vec<u8>, to: ScriptTarget, kind: Sc
         ScriptTarget::Background => (0, 0),
         ScriptTarget::Widget(instance) => (SCRIPT_TO_WIDGET, instance),
         ScriptTarget::Effect => (SCRIPT_TO_EFFECT, 0),
+        ScriptTarget::Controller => (SCRIPT_TO_CONTROLLER, 0),
     };
     let kind_bits = ScriptKind::ALL.iter().position(|k| *k == kind).expect("ScriptKind::ALL lists every kind") as u8;
     out.push(target | kind_bits << SCRIPT_KIND_SHIFT);
@@ -468,7 +472,8 @@ pub(crate) fn decode_script_header(header: &[u8]) -> Result<(ScriptTarget, Scrip
         0 => ScriptTarget::Background,
         SCRIPT_TO_WIDGET => ScriptTarget::Widget(u16::from_le_bytes([header[1], header[2]])),
         SCRIPT_TO_EFFECT => ScriptTarget::Effect,
-        _ => return Err(ProtoError::BadScriptTarget),
+        SCRIPT_TO_CONTROLLER => ScriptTarget::Controller,
+        _ => unreachable!("two bits hold only these four"),
     };
     let kind = *ScriptKind::ALL.get(usize::from(tag >> SCRIPT_KIND_SHIFT)).ok_or(ProtoError::BadScriptKind)?;
     Ok((to, kind, u16::from_le_bytes([header[3], header[4]])))
@@ -489,7 +494,6 @@ pub enum ProtoError {
     BadWidgetList,
     BadList,
     BadScriptKind,
-    BadScriptTarget,
     TextNotUtf8,
     Io(io::Error),
 }
@@ -508,7 +512,6 @@ impl fmt::Display for ProtoError {
             Self::BadWidgetList => write!(f, "malformed widget list"),
             Self::BadList => write!(f, "malformed package list"),
             Self::BadScriptKind => write!(f, "a script message of no known kind"),
-            Self::BadScriptTarget => write!(f, "a script message for no known script"),
             Self::TextNotUtf8 => write!(f, "text is not UTF-8"),
             Self::Io(e) => write!(f, "{e}"),
         }
@@ -1193,6 +1196,7 @@ mod tests {
         round_trip(Message::EffectData { payload: options_sent(b'b', 2) });
         round_trip(Message::SetKeyLayers { payload: br#"{"layers":{},"stacks":{}}"#.to_vec() });
         round_trip(Message::ScriptMessage { to: ScriptTarget::Effect, kind: ScriptKind::KeyboardState, message: 4, payload: vec![5] });
+        round_trip(Message::ScriptMessage { to: ScriptTarget::Controller, kind: ScriptKind::KeyboardEvent, message: 1, payload: vec![6] });
         samples
     }
 

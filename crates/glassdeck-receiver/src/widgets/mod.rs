@@ -2,6 +2,7 @@
 //! compositor changes to put on the key layer. Profile and module changes are picked up while running.
 
 
+mod controller;
 pub mod flat;
 mod key_sets;
 
@@ -27,11 +28,13 @@ use glassdeck_widget::{Drawing, Drawn, Installed, Instance, LiveCache};
 use glassdeck_proto::ScriptTarget;
 
 use crate::blocked::BlockedPackages;
-use crate::key_caps::{KeyCaps, ShownScripts};
+use crate::key_caps::{ControllerWanted, KeyCaps, ShownScripts};
 use crate::scanner_out::ScannerOut;
 use crate::platform::Doorbell;
 use crate::upstream::Upstream;
 use crate::whole_file;
+use controller::Controllers;
+use glassdeck_proto::ScriptKind;
 use key_sets::KeySets;
 
 /// How often the profile and module folder are checked for changes.
@@ -193,6 +196,14 @@ pub enum Input {
         slot: usize,
         down: bool,
     },
+    /// The theme's controller, and the Controlled layers' names it switches
+    Controller(ControllerWanted),
+    /// A message from the controller's host half, for its `bridge.on_<message>`
+    ControllerMessage {
+        kind: ScriptKind,
+        message: u16,
+        payload: Vec<u8>,
+    },
 }
 
 pub struct Config {
@@ -234,6 +245,7 @@ struct Host {
     /// Each instance's latest options, by its number in the layout, given again when it restarts
     options: HashMap<u16, Vec<u8>>,
     key_sets: KeySets,
+    controllers: Controllers,
 }
 
 impl Host {
@@ -243,6 +255,7 @@ impl Host {
             Vec::new()
         });
         let key_sets = KeySets::new(Arc::clone(&config.caps), Arc::clone(&config.scanner));
+        let controllers = Controllers::new(Arc::clone(&config.caps));
         Self {
             config,
             changes,
@@ -256,6 +269,7 @@ impl Host {
             live: HashMap::new(),
             options: HashMap::new(),
             key_sets,
+            controllers,
         }
     }
 
@@ -355,11 +369,13 @@ impl Host {
             Input::BlockedChanged => self.stop_blocked(),
             Input::ShownKeys(shown) => self.key_sets.show(shown, &self.config.packages),
             Input::KeyPress { set, slot, down } => self.key_sets.press(&set, slot, down),
+            Input::Controller(wanted) => self.controllers.want(wanted, &self.config.packages),
+            Input::ControllerMessage { kind, message, payload } => self.controllers.message(kind, message, payload),
         }
     }
 
     fn next_wake(&self) -> Option<Instant> {
-        let timers = self.instances.iter().filter_map(Instance::next_timer).chain(self.key_sets.next_timer()).min();
+        let timers = self.instances.iter().filter_map(Instance::next_timer).chain(self.key_sets.next_timer()).chain(self.controllers.next_timer()).min();
         let frame = self.wants_frame().then(|| self.last_frame.map_or_else(Instant::now, |at| at + FRAME));
         let held_draw = self.draw_due.then(|| self.last_publish.map_or_else(Instant::now, |at| at + FRAME));
         timers.into_iter().chain(frame).chain(held_draw).min()
@@ -387,6 +403,7 @@ impl Host {
             instance.tick(now, frame_dt);
         }
         self.key_sets.tick(now, frame_dt);
+        self.controllers.tick(now);
     }
 
     fn publish(&mut self) {
@@ -399,6 +416,7 @@ impl Host {
             }
         }
         self.key_sets.publish(self.config.font);
+        self.controllers.publish();
     }
 
     /// Kept by instance number, not in the instance, so a resource that arrives before its widget
@@ -442,6 +460,7 @@ impl Host {
         }
         self.seen = Some(snapshot);
         self.key_sets.reload(&self.config.packages);
+        self.controllers.reload(&self.config.packages);
         match self.load() {
             Ok(packages) => self.apply(self.layout.clone(), packages),
             Err(e) => {

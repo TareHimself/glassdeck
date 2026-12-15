@@ -59,6 +59,9 @@ pub struct KeyLayersDoc {
     /// The keys each installed key set the layers use declares, by set then key id. Built-in sets aren't listed.
     #[serde(default)]
     pub key_sets: BTreeMap<String, DeclaredKeys>,
+    /// The controller package that turns the Controlled layers on and off, by qualified id
+    #[serde(default)]
+    pub controller: Option<String>,
 }
 
 pub type DeclaredKeys = BTreeMap<String, DeclaredKey>;
@@ -161,6 +164,7 @@ impl SlotName {
 pub struct CheckedDoc {
     layers: BTreeMap<LayerId, CheckedLayer>,
     stacks: Stacks,
+    controller: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -187,7 +191,7 @@ impl KeyLayersDoc {
                 .collect::<Result<Vec<_>, DocError>>()
         };
         let stacks = Stacks { base: entries(&self.stacks.base)?, fn_: entries(&self.stacks.fn_)? };
-        Ok(CheckedDoc { layers, stacks })
+        Ok(CheckedDoc { layers, stacks, controller: self.controller.clone() })
     }
 }
 
@@ -237,6 +241,11 @@ pub struct Placed {
 }
 
 impl CheckedDoc {
+    /// The controller package's qualified id, if the theme has one.
+    pub fn controller(&self) -> Option<&str> {
+        self.controller.as_deref()
+    }
+
     pub fn place(&self, keymap: &Keymap) -> Placed {
         let mut unplaced = Vec::new();
         let library = self

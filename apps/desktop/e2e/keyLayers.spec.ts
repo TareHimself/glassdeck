@@ -120,3 +120,25 @@ test("the Key sets library lists the built-in sets first, and a new key set open
   await expect(page.getByRole("heading", { name: "Teams" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "keyboard.luau" })).toBeVisible();
 });
+
+test("New makes the theme a controller and opens its code, and the row then edits it", async ({ page }) => {
+  await toKeyLayers(page);
+  await page.getByRole("button", { name: "Remove Music from Base" }).click();
+  await page.getByRole("button", { name: "Add a layer" }).click();
+  await page.getByRole("option", { name: /Music/ }).click();
+  await page.getByRole("group", { name: "How Music turns on" }).getByRole("button", { name: "Controlled" }).click();
+  await expect(page.getByText("Off until the controller turns it on")).toBeVisible();
+
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "My keys" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /host\.luau/ })).toBeVisible();
+  await page.getByRole("link", { name: "Key layers" }).click();
+
+  await expect(page.getByText("Off until the controller turns it on")).toHaveCount(0);
+  await expect(page.getByText("My keys")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Edit" }).last()).toHaveAttribute("href", "/controllers/controller.local.user.my-keys");
+  await page.getByRole("button", { name: "Apply to keyboard" }).click();
+  await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeVisible();
+  const applied = await page.evaluate(() => window.glassdeckMock?.appliedTheme().stacks?.controller);
+  expect(applied).toBe("controller.local.user.my-keys");
+});

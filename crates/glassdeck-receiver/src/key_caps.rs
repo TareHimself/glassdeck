@@ -45,6 +45,17 @@ pub struct KeyCaps {
     scripted: ShownScripts,
     /// Keys down now that a built-in key or a key set answered, by slot
     pressed: BTreeMap<usize, PressedBy>,
+    /// The Controlled layers' names the controller turned on
+    controlled: BTreeSet<String>,
+    /// The controller and the names it may switch, as the widget thread was last told
+    controller: ControllerWanted,
+}
+
+/// The theme's controller, by qualified id, and the names of the Controlled layers it switches.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ControllerWanted {
+    pub package: Option<String>,
+    pub names: BTreeSet<String>,
 }
 
 /// Shown keys from key set packages, by key set.
@@ -78,6 +89,8 @@ impl KeyCaps {
             scripts: None,
             scripted: ShownScripts::new(),
             pressed: BTreeMap::new(),
+            controlled: BTreeSet::new(),
+            controller: ControllerWanted::default(),
         };
         match kept(&caps.saved) {
             Ok(Some(doc)) => caps.use_doc(doc),
@@ -100,6 +113,21 @@ impl KeyCaps {
         self.scripts = Some(widgets);
         self.scripted.clear();
         self.publish_scripted();
+        if let Some(scripts) = &self.scripts
+            && self.controller != ControllerWanted::default()
+        {
+            let _ = scripts.send(Input::Controller(self.controller.clone()));
+        }
+    }
+
+    /// The controller turned these Controlled layers on, by name, and every other one off.
+    pub fn set_controlled(&mut self, names: BTreeSet<String>) {
+        if names == self.controlled {
+            return;
+        }
+        self.controlled = names;
+        self.redraw();
+        self.send_mask();
     }
 
     /// A key went down or up: a built-in key sends its codes, a key set's key hears it.
@@ -203,26 +231,52 @@ impl KeyCaps {
         if !placed.unplaced.is_empty() {
             println!("Key layers: no key sends {}, so nothing goes there", placed.unplaced.join(", "));
         }
+        let controller = ControllerWanted { package: doc.controller().map(str::to_owned), names: glassdeck_key_layers::controlled_names(&placed.stacks, &placed.library) };
         (self.library, self.stacks, self.doc) = (placed.library, placed.stacks, Some(doc));
         self.redraw();
+        self.send_mask();
+        self.publish_controller(controller);
+    }
+
+    fn send_mask(&self) {
         if let Err(e) = self.scanner.set_mask(self.key_mask()) {
             eprintln!("error: {e:#}");
         }
     }
 
+    /// A new controller starts with every Controlled layer off.
+    fn publish_controller(&mut self, wanted: ControllerWanted) {
+        if wanted == self.controller {
+            return;
+        }
+        if wanted.package != self.controller.package {
+            self.set_controlled(BTreeSet::new());
+        }
+        if let Some(scripts) = &self.scripts {
+            let _ = scripts.send(Input::Controller(wanted.clone()));
+        }
+        self.controller = wanted;
+    }
+
+    /// The Controlled layers that are on now.
+    fn controlled_on(&self) -> BTreeSet<glassdeck_key_layers::LayerId> {
+        glassdeck_key_layers::controlled_on(&self.stacks, &self.library, &self.controlled)
+    }
+
     /// The keys whose shown placement prevents the default action, on each firmware layer.
     pub fn key_mask(&self) -> KeyMask {
+        let on = self.controlled_on();
         let mask = |layer: FwLayer| {
-            let active = glassdeck_key_layers::active(self.stacks.on(layer), &self.library, &BTreeSet::new())
+            let active = glassdeck_key_layers::active(self.stacks.on(layer), &self.library, &on)
                 .expect("a checked doc's stacks only name layers it has");
             glassdeck_key_layers::mask(&active).0
         };
         KeyMask { layers: [mask(FwLayer::Base), mask(FwLayer::Fn)] }
     }
 
-    /// Controlled layers stay off until the theme's controller turns them on.
     fn redraw(&mut self) {
-        let active = glassdeck_key_layers::active(self.stacks.on(self.layer), &self.library, &BTreeSet::new())
+        let on = self.controlled_on();
+        let active = glassdeck_key_layers::active(self.stacks.on(self.layer), &self.library, &on)
             .expect("a checked doc's stacks only name layers it has");
         let shown = glassdeck_key_layers::view(&active, &self.keymap, self.layer, self.shift);
         let changed = glassdeck_key_layers::changed(&self.shown, &shown);

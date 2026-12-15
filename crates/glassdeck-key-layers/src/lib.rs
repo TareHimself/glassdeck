@@ -142,6 +142,20 @@ pub fn active<'a>(stack: &[Entry], library: &'a Library, controlled_on: &BTreeSe
     on.into_iter().map(|e| library.get(&e.layer).ok_or_else(|| MissingLayer(e.layer.clone()))).collect()
 }
 
+/// The names a controller switches Controlled layers by, from either stack.
+pub fn controlled_names(stacks: &Stacks, library: &Library) -> BTreeSet<String> {
+    controlled(stacks, library).map(|(_, layer)| layer.name.clone()).collect()
+}
+
+/// The Controlled layers a controller turned on, by name: one name turns on every Controlled layer called that.
+pub fn controlled_on(stacks: &Stacks, library: &Library, names: &BTreeSet<String>) -> BTreeSet<LayerId> {
+    controlled(stacks, library).filter(|(_, layer)| names.contains(&layer.name)).map(|(id, _)| id.clone()).collect()
+}
+
+fn controlled<'a>(stacks: &'a Stacks, library: &'a Library) -> impl Iterator<Item = (&'a LayerId, &'a Layer)> {
+    stacks.base.iter().chain(&stacks.fn_).filter(|e| e.controlled).filter_map(|e| library.get_key_value(&e.layer))
+}
+
 /// What a slot shows: the top active layer's placement, or Keyboard's label for it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shown {
@@ -256,6 +270,18 @@ mod tests {
         assert_eq!(active(&stack, &library, &BTreeSet::new()).unwrap(), [&library[&id("desk")]]);
         let on = BTreeSet::from([id("music")]);
         assert_eq!(active(&stack, &library, &on).unwrap(), [&library[&id("music")], &library[&id("desk")]]);
+    }
+
+    #[test]
+    fn a_controller_turns_layers_on_by_name_in_both_stacks() {
+        let mut library = library();
+        library.get_mut(&id("music")).unwrap().name = "Music".into();
+        library.get_mut(&id("game")).unwrap().name = "Music".into();
+        library.get_mut(&id("desk")).unwrap().name = "Desk".into();
+        let stacks = Stacks { base: vec![entry("music", Priority::Normal, true), entry("desk", Priority::Normal, false)], fn_: vec![entry("game", Priority::High, true)] };
+        assert_eq!(controlled_names(&stacks, &library), BTreeSet::from(["Music".to_owned()]), "Desk is Always");
+        let on = controlled_on(&stacks, &library, &BTreeSet::from(["Music".to_owned(), "Desk".to_owned()]));
+        assert_eq!(on, BTreeSet::from([id("game"), id("music")]));
     }
 
     #[test]

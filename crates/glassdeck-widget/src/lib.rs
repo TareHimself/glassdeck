@@ -2,6 +2,7 @@
 //! The keyboard's receiver runs it for every placed widget; the desktop app runs it for its preview,
 //! so the preview is exactly what the keyboard draws.
 
+pub mod controller;
 mod draw;
 mod effect;
 mod instance;

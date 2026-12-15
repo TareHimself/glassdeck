@@ -1,6 +1,6 @@
 import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Link } from "react-router";
-import { commands, type LayerItem, type PanelLayout, type StackEntry, type Theme } from "../bindings";
+import { Link, useNavigate } from "react-router";
+import { commands, type ControllerSummary, type LayerItem, type PanelLayout, type StackEntry, type Theme } from "../bindings";
 import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
 import { applyState, useApplyTheme, useNeedsApplying } from "../applying";
@@ -42,6 +42,23 @@ function withStack(theme: Theme, view: View, stack: StackEntry[]): Theme {
   return { ...theme, stacks: { ...theme.stacks, [view]: stack } };
 }
 
+/** The theme's controller as the library has it: null while it loads or when there's none. */
+function useController(id: string | null): { summary: ControllerSummary | null; missing: boolean } {
+  const [read, setRead] = useState<{ id: string; summary: ControllerSummary | null } | null>(null);
+  useEffect(() => {
+    if (!id) return;
+    let live = true;
+    void commands.readController(id).then((answer) => {
+      if (live) setRead({ id, summary: answer.status === "ok" ? answer.data.controller : null });
+    });
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  const known = id && read?.id === id ? read : null;
+  return { summary: known?.summary ?? null, missing: !!known && known.summary === null };
+}
+
 export function KeyLayersTab() {
   const draft = useSeededDraft();
   const shown = useGlassdeckd(shownTheme);
@@ -60,6 +77,10 @@ export function KeyLayersTab() {
   const [query, setQuery] = useState("");
   const [drag, setDrag] = useState<Dragging | null>(null);
   const { apply, applying, problem } = useApplyTheme();
+  const navigate = useNavigate();
+  const controllerId = draft?.stacks?.controller ?? null;
+  const controller = useController(controllerId);
+  const [creating, setCreating] = useState<string | null>(null);
 
   useEffect(() => {
     void commands.panelLayout().then(setLayout);
@@ -67,7 +88,7 @@ export function KeyLayersTab() {
 
   const layerById = (id: string): LayerItem | undefined => layers.find((l) => l.id === id);
   const draftLayers = useDraftLayers(draft);
-  const changed = useNeedsApplying(draft ? [draft.background.package, ...(draft.widgets ?? []).map((w) => w.package), ...(draft.effect ? [draft.effect.package] : []), ...draftLayers.keySets] : []);
+  const changed = useNeedsApplying(draft ? [draft.background.package, ...(draft.widgets ?? []).map((w) => w.package), ...(draft.effect ? [draft.effect.package] : []), ...draftLayers.keySets, ...(controllerId ? [controllerId] : [])] : []);
 
   if (!draft || !layout) {
     return (
@@ -128,12 +149,21 @@ export function KeyLayersTab() {
   const pickable = layers.filter((l) => !q || l.layer.name.toLowerCase().includes(q));
   const stackName = view === "fn" ? "Fn" : "Base";
 
+  const newController = async () => {
+    setCreating(null);
+    const made = await commands.createController();
+    if (made.status === "error") return setCreating(describeLibraryError(made.error));
+    setDraft((d) => ({ ...d, stacks: { ...d.stacks, controller: made.data.id } }));
+    void navigate(`/controllers/${made.data.id}`, { state: BACK_HERE });
+  };
+
   return (
     <div className={styles.page}>
       <OverviewHeader actions={<ApplyDraft state={state} updating={updating} onApply={() => void apply(draft)} />} />
       {problem && <Problem>{problem}</Problem>}
       {layersListed.state === "failed" && <Problem>{describeLibraryError(layersListed.error)}</Problem>}
       {setsListed.state === "failed" && <Problem>{describeLibraryError(setsListed.error)}</Problem>}
+      {creating && <Problem>{creating}</Problem>}
 
       <div className={styles.columns}>
         <section aria-label="Keyboard preview" className={styles.preview}>
@@ -249,7 +279,10 @@ export function KeyLayersTab() {
                             </button>
                             <button type="button" className={styles.pick} aria-pressed={isSelected} onClick={() => setSelected(isSelected ? null : entry.layer)}>
                               <div className={styles.rowName}>{layerName}</div>
-                              <div className={styles.rowSub}>{item ? keysLabel(Object.keys(item.layer.slots).length) : "Missing layer"}</div>
+                              <div className={styles.rowSub}>
+                                {item ? keysLabel(Object.keys(item.layer.slots).length) : "Missing layer"}
+                                {entry.controlled && !controllerId && " · Off until the controller turns it on"}
+                              </div>
                             </button>
                             <button
                               type="button"
@@ -300,6 +333,26 @@ export function KeyLayersTab() {
                   <span className={styles.rowSub}>Built in · The normal key look</span>
                 </span>
               </div>
+            </div>
+            <div className={styles.controller}>
+              <span className={styles.controllerLabel}>Controller</span>
+              {controllerId ? (
+                <>
+                  <span className={styles.controllerName}>{controller.summary?.title ?? (controller.missing ? `${controllerId} (missing)` : "")}</span>
+                  {!controller.missing && (
+                    <Link className={styles.controllerEdit} to={`/controllers/${controllerId}`} state={BACK_HERE}>
+                      Edit
+                    </Link>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className={styles.controllerName} />
+                  <button type="button" className={styles.controllerEdit} onClick={() => void newController()}>
+                    New
+                  </button>
+                </>
+              )}
             </div>
           </section>
         </aside>

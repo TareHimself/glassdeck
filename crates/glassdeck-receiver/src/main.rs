@@ -509,6 +509,9 @@ fn serve(
                 report(lock(director).script_message(kind, message, payload.to_vec()));
             }
             Action::ScriptMessage { to: ScriptTarget::Effect, kind, message, payload } => report(effects.script_message(kind, message, payload.to_vec())),
+            Action::ScriptMessage { to: ScriptTarget::Controller, kind, message, payload } => widgets
+                .send(Input::ControllerMessage { kind, message, payload: payload.to_vec() })
+                .context("the widget thread has stopped")?,
             Action::ScriptMessage { to: ScriptTarget::Widget(instance), message, payload, .. } => widgets
                 .send(Input::Message { instance, message, payload: payload.to_vec() })
                 .context("the widget thread has stopped")?,

@@ -197,6 +197,10 @@ pub struct ThemeStacks {
     /// Fn down
     #[serde(default, rename = "fn")]
     pub fn_: Vec<StackEntry>,
+    /// A controller's qualified id, such as `controller.local.user.my-keys`: the script that turns the
+    /// Controlled layers on and off. Without one they stay off.
+    #[serde(default)]
+    pub controller: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

@@ -53,6 +53,7 @@ const SH: &str = "shared.d.luau";
 const CM: &str = "common.d.luau";
 const KO: &str = "keyboard-options.d.luau";
 const KY: &str = "key-set.d.luau";
+const CT: &str = "controller.d.luau";
 
 /// One reference page.
 pub struct Spec {
@@ -79,6 +80,7 @@ pub const PAGES: &[Spec] = &[
     Spec { part_of: Some("script"), ..page(&KEYBOARD, "keys", "Keys", &[(KS, "Keys"), (KS, "Key")]) },
     Spec { label: Some("Widget script"), ..page(&KEYBOARD, "script", "script", &[(WI, "script"), (WI, "Widget")]) },
     Spec { label: Some("Key set script"), ..page(&KEYBOARD, "key-set", "script", &[(KY, "script"), (KY, "KeySet"), (KY, "KeyDefinition"), (KY, "Key")]) },
+    Spec { label: Some("Controller script"), ..page(&KEYBOARD, "controller", "layers", &[(CT, "layers"), (CT, "ControlledLayer"), (CT, "script"), (CT, "ControllerScript")]) },
     page(
         &KEYBOARD,
         "ui",
@@ -161,6 +163,7 @@ fn chip(script: ScriptApi) -> &'static str {
     match script {
         ScriptApi::Widget => "widget",
         ScriptApi::KeySet => "key set",
+        ScriptApi::Controller => "controller",
         ScriptApi::ScriptEffect => "effect",
         ScriptApi::ShaderEffect => "shader effect",
         ScriptApi::Canvas => "canvas",
@@ -1146,7 +1149,7 @@ end
     fn a_global_table_is_a_page_of_its_fields() {
         let pages = built(&[]).unwrap();
         let system = page_text(&pages, "reference/everywhere/system.md");
-        assert!(system.starts_with("---\ntitle: \"system\"\ncode: true\nscripts: [\"widget\",\"key set\",\"effect\",\"shader effect\",\"canvas\",\"host.luau\"]\nsidebar:\n  order: 2\ntableOfContents:\n  maxHeadingLevel: 2\n---\n\nThe machine this runs on\n\n"), "{system}");
+        assert!(system.starts_with("---\ntitle: \"system\"\ncode: true\nscripts: [\"widget\",\"key set\",\"controller\",\"effect\",\"shader effect\",\"canvas\",\"host.luau\"]\nsidebar:\n  order: 2\ntableOfContents:\n  maxHeadingLevel: 2\n---\n\nThe machine this runs on\n\n"), "{system}");
         assert!(system.contains("## system.uptime()\n\nseconds since it started\n\n```luau\nsystem.uptime(): number\n```\n"), "{system}");
     }
 

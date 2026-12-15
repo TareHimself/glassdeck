@@ -179,7 +179,7 @@ pub(crate) fn needed<F: Format>(kind: &Kind<F::Canvas>) -> Result<Vec<String>> {
         }
         Kind::Background(Content::Image { file }) => vec![file.clone()],
         Kind::Background(Content::Canvas(canvas)) => F::canvas_needs(canvas)?,
-        Kind::Widget(_) | Kind::KeySet(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => vec![KEYBOARD_SCRIPT.into()],
+        Kind::Widget(_) | Kind::KeySet(_) | Kind::Controller(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => vec![KEYBOARD_SCRIPT.into()],
         Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. }) => F::shader_effect_needs(),
     })
 }
@@ -195,7 +195,7 @@ pub(crate) fn may_hold<F: Format>(kind: &Kind<F::Canvas>, name: &EntryName) -> b
                 || match kind {
                     Kind::Background(Content::Canvas(canvas)) => F::canvas_may_hold(canvas, name.as_str()),
                     Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. }) => F::shader_effect_may_hold(name.as_str()),
-                    Kind::Background(Content::Video { .. } | Content::Image { .. }) | Kind::Widget(_) | Kind::KeySet(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => false,
+                    Kind::Background(Content::Video { .. } | Content::Image { .. }) | Kind::Widget(_) | Kind::KeySet(_) | Kind::Controller(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => false,
                 }
         }
     }

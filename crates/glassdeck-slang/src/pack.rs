@@ -271,6 +271,7 @@ pub fn check_package_scripts(luau: &LuauChecker, folder: &Path) -> Result<()> {
     let checked = match deck.kind {
         PackageType::Effect => effect_problems(luau, folder)?,
         PackageType::KeySet => key_set_problems(luau, folder)?,
+        PackageType::Controller => controller_problems(luau, folder)?,
         PackageType::Widget | PackageType::Background => widget_problems(luau, folder)?,
     };
     refuse_problems(deck.kind.as_str(), deck.api, &checked.check.problems)
@@ -302,6 +303,11 @@ pub fn effect_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScrip
 /// As `widget_problems`, for a key set, whose `keyboard.luau` declares keys.
 pub fn key_set_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScripts> {
     scripted_problems(luau, folder, ScriptTypes::key_set)
+}
+
+/// As `widget_problems`, for a controller, whose `keyboard.luau` switches layers.
+pub fn controller_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScripts> {
+    scripted_problems(luau, folder, ScriptTypes::controller)
 }
 
 fn scripted_problems(luau: &LuauChecker, folder: &Path, types_of: fn(String, HalfTypes, &Path) -> ScriptTypes) -> Result<CheckedScripts> {

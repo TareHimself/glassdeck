@@ -38,4 +38,5 @@ cc = "1.11.3"
 pkg-config = "0.3.34"
 
 [dev-dependencies]
+glassdeck-messages.workspace = true
 base64.workspace = true

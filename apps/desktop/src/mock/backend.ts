@@ -2,6 +2,7 @@ import { emit } from "@tauri-apps/api/event";
 import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { BUILT_IN_BACKGROUND } from "../bindings";
 import type {
+  ControllerSummary,
   KeyTravel,
   KeySetSummary,
   Layer,
@@ -48,7 +49,8 @@ import type {
   VideoUpdate,
   WidgetSummary,
 } from "../bindings";
-import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, KEY_SET_FILES, KEY_SETS, LAYERS, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, RIPPLE_SHADER, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WEATHER_OPTIONS, WIDGETS } from "./fixtures";
+import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, KEY_SET_FILES,
+  CONTROLLER_FILES, KEY_SETS, LAYERS, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, RIPPLE_SHADER, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WEATHER_OPTIONS, WIDGETS } from "./fixtures";
 import { canvasFrame, effectRing, equalizerPart, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
 
 const STALE_FRAME = staleFrame();
@@ -82,6 +84,8 @@ const state = {
   layers: structuredClone(LAYERS),
   keySets: structuredClone(KEY_SETS),
   keySetFiles: new Map<string, SourceFile[]>(),
+  controllers: [] as ControllerSummary[],
+  controllerFiles: new Map<string, SourceFile[]>(),
   /** The key effect preview's run, while one is shown */
   effectRun: null as number | null,
   theme: structuredClone(THEME),
@@ -750,6 +754,21 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return Object.assign(keySet(id as string), { title, version });
   },
   check_key_set: () => ({ problems: [], checked: 1 }),
+  create_controller: () => {
+    const taken = (id: string) => state.controllers.some((c) => c.id === id);
+    let id = "controller.local.user.my-keys";
+    for (let n = 2; taken(id); n++) id = `controller.local.user.my-keys-${n}`;
+    const made: ControllerSummary = { id, title: "My keys", version: "1.0.0" };
+    state.controllers.push(made);
+    return made;
+  },
+  read_controller: ({ id }) => ({ controller: controller(id as string), files: state.controllerFiles.get(id as string) ?? structuredClone(CONTROLLER_FILES) }),
+  save_controller: ({ id, edit }) => {
+    const { title, version, files } = edit as SourceEdit;
+    state.controllerFiles.set(id as string, files);
+    return Object.assign(controller(id as string), { title, version });
+  },
+  check_controller: () => ({ problems: [], checked: 3 }),
   list_effects: () => ({ effects: state.effects, unreadable: halfCopies("effect") }),
   create_effect: ({ effect: created }) => {
     const { title, id, program } = created as NewEffect;
@@ -1068,6 +1087,12 @@ function fakeLanguageServer(session: number, request: LspRequest) {
 /** `?unreadable` adds a package of each type that can't be read. */
 function keySet(id: string): KeySetSummary {
   const found = state.keySets.find((s) => s.id === id && !s.built_in);
+  if (!found) throw { kind: "not_found", id } satisfies LibraryError;
+  return found;
+}
+
+function controller(id: string): ControllerSummary {
+  const found = state.controllers.find((c) => c.id === id);
   if (!found) throw { kind: "not_found", id } satisfies LibraryError;
   return found;
 }

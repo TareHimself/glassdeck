@@ -225,3 +225,32 @@ export const KEY_SET_FILES: SourceFile[] = [
 `,
   },
 ];
+
+export const CONTROLLER_FILES: SourceFile[] = [
+  {
+    name: "keyboard.luau",
+    text: `-- The app each Controlled layer is for, by the layer's name, such as { Music = "Spotify" }.
+local apps: { [string]: string } = {}
+
+bridge.on_focus(function(app: string?)
+    for layer, wanted in apps do
+        layers.controlled[layer]:set_active(app == wanted)
+    end
+end)
+`,
+  },
+  {
+    name: "host.luau",
+    text: `local last: string? = nil
+
+script.every(0.5, function()
+    local app = system.focused_app()
+    if app ~= last then
+        last = app
+        keyboard.bridge.focus(app)
+    end
+end)
+`,
+  },
+  { name: "bridge.luau", text: "export type focus = KeyboardState<string?>\n" },
+];

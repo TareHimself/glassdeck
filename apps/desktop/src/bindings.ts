@@ -39,6 +39,12 @@ export const commands = {
 	saveKeySet: (id: string, edit: SourceEdit, options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("save_key_set", { id, edit }, options)),
 	/**  luau-check over a key set's scripts, typed as a key set's. */
 	checkKeySet: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_key_set", { id }, options)),
+	/**  A new controller, under the first free id. */
+	createController: (options?: InvokeOptions) => typedError<ControllerSummary, LibraryError>(__TAURI_INVOKE("create_controller", undefined, options)),
+	readController: (id: string, options?: InvokeOptions) => typedError<ControllerSource, LibraryError>(__TAURI_INVOKE("read_controller", { id }, options)),
+	saveController: (id: string, edit: SourceEdit, options?: InvokeOptions) => typedError<ControllerSummary, LibraryError>(__TAURI_INVOKE("save_controller", { id, edit }, options)),
+	/**  luau-check over a controller's scripts, typed as a controller's. */
+	checkController: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_controller", { id }, options)),
 	/**  Copies a widget or background; the copy's qualified id. */
 	duplicatePackage: (id: string, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("duplicate_package", { id }, options)),
 	renamePackage: (id: string, title: string, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("rename_package", { id, title }, options)),
@@ -387,6 +393,17 @@ export type Computer = {
 export type ConversionState = { state: "converting"; fraction: number | null } | 
 /**  The log says why */
 { state: "failed" };
+
+export type ControllerSource = {
+	controller: ControllerSummary,
+	files: SourceFile[],
+};
+
+export type ControllerSummary = {
+	id: string,
+	title: string,
+	version: string,
+};
 
 export type ConvertedVideo = {
 	path: string,
@@ -1218,6 +1235,11 @@ export type ThemeStacks = {
 	base?: StackEntry[],
 	/**  Fn down */
 	fn?: StackEntry[],
+	/**
+	 *  A controller's qualified id, such as `controller.local.user.my-keys`: the script that turns the
+	 *  Controlled layers on and off. Without one they stay off.
+	 */
+	controller?: string | null,
 };
 
 export type ThemeWidget = {

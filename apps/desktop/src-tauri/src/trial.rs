@@ -98,7 +98,7 @@ fn list_file(root: &Path) -> PathBuf {
 fn can_be_tried(folder: &Path, kind: PackageType) -> bool {
     match kind {
         PackageType::Widget => true,
-        PackageType::KeySet => false,
+        PackageType::KeySet | PackageType::Controller => false,
         PackageType::Effect => crate::effects::program_of(folder) == Some(glassdeck_package::EffectProgram::Script),
         PackageType::Background => backgrounds::kind_of(folder) == Some(BackgroundKind::Canvas),
     }
@@ -157,7 +157,7 @@ pub fn try_package<'a>(root: &Path, id: &QualifiedId, saved: bool, slang: impl F
     let trial = match id.package_type() {
         PackageType::Widget => try_widget(&deck, &scratch)?,
         PackageType::Effect => try_effect(&deck, &scratch)?,
-        PackageType::KeySet => unreachable!("key sets aren't tried, by can_be_tried"),
+        PackageType::KeySet | PackageType::Controller => unreachable!("key sets and controllers aren't tried, by can_be_tried"),
         PackageType::Background => {
             let files = backgrounds::read_canvas(root, id).map_err(|e| anyhow!("{e:?}"))?.files;
             crate::canvas_preview::try_canvas(slang()?, &files, &deck)?
@@ -214,6 +214,10 @@ pub fn passes_checks(root: &Path, id: &QualifiedId, native: &Path) -> Result<boo
         PackageType::KeySet => {
             let luau = glassdeck_luau_check::LuauChecker::load(native)?;
             Ok(glassdeck_slang::pack::key_set_problems(&luau, &folder)?.check.problems.is_empty())
+        }
+        PackageType::Controller => {
+            let luau = glassdeck_luau_check::LuauChecker::load(native)?;
+            Ok(glassdeck_slang::pack::controller_problems(&luau, &folder)?.check.problems.is_empty())
         }
         PackageType::Background => {
             let (check, _) = backgrounds::check_canvas(root, id, native).map_err(|e| anyhow!("{e:?}"))?;

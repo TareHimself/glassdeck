@@ -7,16 +7,17 @@ use std::os::windows::io::IntoRawHandle;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use windows::Win32::Foundation::{FILETIME, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
 use windows::Win32::System::Console::{FreeConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
-use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
 use windows::Win32::System::Performance::{
     PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery,
     PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
 };
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::core::{PCWSTR, w};
+use windows::core::{PCWSTR, PWSTR, w};
 
 use crate::{Battery, Gpu, Sensor, parse};
 
@@ -174,4 +175,29 @@ pub fn battery() -> Option<Battery> {
 
 pub fn temperatures() -> Vec<Sensor> {
     Vec::new()
+}
+
+pub fn focused_app() -> Result<Option<String>> {
+    // SAFETY: takes no arguments and only reads which window is in front.
+    let window = unsafe { GetForegroundWindow() };
+    if window.is_invalid() {
+        return Ok(None);
+    }
+    let mut process_id = 0u32;
+    // SAFETY: `window` came from GetForegroundWindow and `process_id` is valid to fill.
+    unsafe { GetWindowThreadProcessId(window, Some(&raw mut process_id)) };
+    if process_id == 0 {
+        return Ok(None);
+    }
+    // SAFETY: opens the process for reading its name only; closed below.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) }.context("opening the focused app's process")?;
+    let mut name = [0u16; 1024];
+    let mut length = name.len() as u32;
+    // SAFETY: `name` holds `length` characters and `process` is open.
+    let read = unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(name.as_mut_ptr()), &raw mut length) };
+    // SAFETY: opened above and not used after this.
+    unsafe { CloseHandle(process) }.context("closing the focused app's process")?;
+    read.context("reading the focused app's program")?;
+    let path = String::from_utf16(&name[..length as usize]).context("the focused app's program has a name that isn't text")?;
+    Ok(std::path::Path::new(&path).file_stem().map(|stem| stem.to_string_lossy().into_owned()))
 }

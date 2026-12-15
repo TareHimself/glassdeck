@@ -2,6 +2,7 @@
 
 mod backgrounds;
 mod canvas_preview;
+mod controllers;
 mod copies;
 mod effect_preview;
 mod effects;
@@ -392,6 +393,7 @@ async fn apply_theme(
         .filter(|id| id != glassdeck_proto::BUILT_IN_BACKGROUND)
         .chain(theme.widgets.iter().map(|w| w.package.clone()))
         .chain(effect)
+        .chain(theme.stacks.controller.clone())
         .collect::<std::collections::BTreeSet<String>>();
     for id in &used {
         conversions.check_done(id).map_err(|error| ApplyError::Library { error })?;
@@ -442,7 +444,7 @@ async fn apply_theme(
 
 fn export(package: &library::PackageFolder, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
     match package.id.package_type() {
-        PackageType::Widget | PackageType::KeySet => library::export_widget(&package.path, out),
+        PackageType::Widget | PackageType::KeySet | PackageType::Controller => library::export_widget(&package.path, out),
         PackageType::Effect => effects::export_effect(&package.path, out),
         PackageType::Background => backgrounds::export_background(package, out, native),
     }
@@ -532,6 +534,48 @@ async fn check_key_set(known: State<'_, lsp::PackageTypes>, id: String) -> Resul
 #[specta::specta]
 async fn create_key_set(key_set: key_layers::NewKeySet) -> Result<key_layers::KeySetSummary, LibraryError> {
     in_library(move |root| key_layers::create_key_set(root, key_set, &key_set_scratch())).await
+}
+
+/// A new controller, under the first free id.
+#[tauri::command]
+#[specta::specta]
+async fn create_controller() -> Result<controllers::ControllerSummary, LibraryError> {
+    in_library(controllers::create_controller).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn read_controller(id: String) -> Result<controllers::ControllerSource, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| {
+        resources::forget_deleted(&library::deleted_folder(root, &id))?;
+        controllers::read_controller(root, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn save_controller(id: String, edit: SourceEdit) -> Result<controllers::ControllerSummary, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| controllers::save_controller(root, &id, edit)).await
+}
+
+/// luau-check over a controller's scripts, typed as a controller's.
+#[tauri::command]
+#[specta::specta]
+async fn check_controller(known: State<'_, lsp::PackageTypes>, id: String) -> Result<WidgetCheck, LibraryError> {
+    let id = library::parse_id(&id)?;
+    let controller = id.clone();
+    let checked = in_library(move |root| {
+        let folder = library::typed_folder(root, &controller, glassdeck_package::PackageType::Controller)?;
+        let unavailable = |reason: String| LibraryError::CheckerUnavailable { reason };
+        let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?).map_err(|e| unavailable(format!("{e:#}")))?;
+        glassdeck_slang::pack::controller_problems(&luau, &folder).map_err(|e| unavailable(format!("{e:#}")))
+    })
+    .await?;
+    known.set(id, checked.types);
+    Ok(WidgetCheck { problems: checked.check.problems, checked: checked.check.checked.len() as u32 })
 }
 
 #[tauri::command]
@@ -1396,6 +1440,10 @@ fn bindings() -> Builder<tauri::Wry> {
             read_key_set,
             save_key_set,
             check_key_set,
+            create_controller,
+            read_controller,
+            save_controller,
+            check_controller,
             duplicate_package,
             rename_package,
             delete_package,

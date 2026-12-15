@@ -310,6 +310,7 @@ impl Host {
             ScriptTarget::Background => self.selected.get(&Selected::Background),
             ScriptTarget::Widget(number) => self.widgets.get(&number),
             ScriptTarget::Effect => self.selected.get(&Selected::Effect),
+            ScriptTarget::Controller => self.selected.get(&Selected::Controller),
         };
         let Some(Running { side, unpromised, .. }) = running else { return };
         if let Err(e) = side.deliver_message(sent.message, &sent.payload) {
@@ -335,8 +336,10 @@ impl Host {
             if !side.take_live().is_empty() {
                 eprintln!("error: {} can't use live resources", side.label);
             }
-            if let Some(payload) = side.take_options() {
-                self.uplink.put_selected_data(selected, payload);
+            match side.take_options() {
+                Some(_) if selected == Selected::Controller => eprintln!("error: {} can't have options", side.label),
+                Some(payload) => self.uplink.put_selected_data(selected, payload),
+                None => {}
             }
             for sent in side.take_messages() {
                 self.uplink.put_script_message(selected.target(), sent);
@@ -370,7 +373,11 @@ impl Host {
             let side = SideEntry { package: entry.package.clone(), modified: *modified, options: entry.options.clone() };
             Some(Wanted { entry: side, package: Rc::clone(package), unpromised })
         };
-        let selections = [(Selected::Background, wanted_for(&self.theme.background)), (Selected::Effect, self.theme.effect.as_ref().and_then(wanted_for))];
+        let selections = [
+            (Selected::Background, wanted_for(&self.theme.background)),
+            (Selected::Effect, self.theme.effect.as_ref().and_then(wanted_for)),
+            (Selected::Controller, self.theme.controller.as_ref().and_then(wanted_for)),
+        ];
         let mut wanted: BTreeMap<u16, Wanted> = BTreeMap::new();
         for (index, (_, entry)) in self.theme.widgets.iter().enumerate() {
             let number = u16::try_from(index).expect("themes hold at most u16::MAX widgets");
@@ -466,10 +473,11 @@ impl Host {
             ScriptTarget::Background => format!("background ({})", entry.package),
             ScriptTarget::Widget(number) => format!("widget {number} ({})", entry.package),
             ScriptTarget::Effect => format!("key effect ({})", entry.package),
+            ScriptTarget::Controller => format!("controller ({})", entry.package),
         };
         let started = (|| -> Result<Option<(HostSide, Secrets)>> {
             let (resources, message_limit) = match target {
-                ScriptTarget::Background | ScriptTarget::Effect => (Some(PackageResources::of(&package)), Some(MAX_SCRIPT_PAYLOAD_LEN)),
+                ScriptTarget::Background | ScriptTarget::Effect | ScriptTarget::Controller => (Some(PackageResources::of(&package)), Some(MAX_SCRIPT_PAYLOAD_LEN)),
                 ScriptTarget::Widget(_) => (Some(PackageResources::of(&package)), None),
             };
             let sources = Sources {
@@ -553,6 +561,7 @@ mod tests {
             stream: None,
             widgets: scripts.iter().map(widget).collect(),
             effect: None,
+            controller: None,
             key_layers: Default::default(),
         };
         let uplink = Uplink::new(|_| {}, || {}, |_, _| {}, |_| {}, |_| {});
@@ -717,6 +726,38 @@ mod tests {
         host.theme.effect = None;
         assert!(host.sync(now));
         assert!(!host.selected.contains_key(&Selected::Effect), "it stops with the effect");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_controllers_host_side_reads_the_focused_app_and_its_messages_are_for_the_controller() {
+        let (mut host, folder) = host("controller", &[]);
+        let source = folder.join("keys");
+        fs::create_dir_all(&source).unwrap();
+        let manifest = format!(
+            r#"{{ "format": 1, "api": "{}", "id": "local.user.keys", "title": "Keys", "version": "1.0.0", "type": "controller", "details": {{ "format": 1 }} }}"#,
+            glassdeck_package::API
+        );
+        let files = [
+            ("manifest.json", manifest.as_str()),
+            ("keyboard.luau", "bridge.on_focus(function(app) end)"),
+            ("bridge.luau", "export type focus = KeyboardState<string?>\n"),
+            ("host.luau", "keyboard.bridge.focus(system.focused_app())"),
+        ];
+        for (name, text) in files {
+            fs::write(source.join(name), text).unwrap();
+        }
+        let package = glassdeck_package::pack_folder(&source, &host.packages.join("controller.local.user.keys.deck")).unwrap();
+        host.theme.controller = Some(theme::Entry { package: package.id().clone(), options: Chosen::default() });
+        let now = Instant::now();
+        assert!(host.sync(now));
+        assert!(host.selected.contains_key(&Selected::Controller), "the controller's host side runs");
+        host.flush();
+        assert_eq!(host.uplink.take_unsent(Selected::Controller), (None, vec![0]), "its state goes to the controller");
+
+        host.theme.controller = None;
+        assert!(host.sync(now));
+        assert!(!host.selected.contains_key(&Selected::Controller));
         fs::remove_dir_all(folder).unwrap();
     }
 

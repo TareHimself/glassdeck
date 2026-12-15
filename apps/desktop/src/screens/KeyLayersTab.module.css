@@ -415,3 +415,47 @@
   min-width: 0;
   padding: 0 4px;
 }
+
+.controller {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 8px 4px;
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.controllerLabel {
+  color: var(--muted);
+}
+
+.controllerName {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.controllerEdit {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--sunken);
+  color: var(--ink);
+  text-decoration: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.controllerEdit:hover {
+  color: var(--ink);
+  border-color: var(--accent);
+}

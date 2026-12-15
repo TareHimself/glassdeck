@@ -15,7 +15,7 @@ thread_local! {
 
 type Read = fn(&Lua, &mut LocalMachine) -> mlua::Result<Value>;
 
-const CALLS: [(&str, Read); 9] = [
+const CALLS: [(&str, Read); 10] = [
     ("cpu", |lua, machine| cpu(lua, &machine.cpu())),
     ("memory", |lua, machine| memory(lua, machine.memory())),
     ("uptime", |_, machine| Ok(Value::Number(machine.uptime().map_err(runtime)?.as_secs_f64()))),
@@ -25,6 +25,7 @@ const CALLS: [(&str, Read); 9] = [
     ("battery", |lua, machine| machine.battery().map_or(Ok(Value::Nil), |reading| battery(lua, reading))),
     ("temperatures", |lua, machine| temperatures(lua, &machine.temperatures())),
     ("info", |lua, machine| info(lua, &machine.info().map_err(runtime)?)),
+    ("focused_app", |lua, machine| machine.focused_app().map_err(runtime)?.map_or(Ok(Value::Nil), |app| app.into_lua(lua))),
 ];
 
 /// `system.cpu()`, `system.memory()` and the rest. Reading the machine starts here, as starting is slow

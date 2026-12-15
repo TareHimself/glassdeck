@@ -116,6 +116,9 @@ pub trait Machine {
     fn battery(&self) -> Option<Battery>;
     fn temperatures(&self) -> Vec<Sensor>;
     fn info(&self) -> Result<Info>;
+    /// The program of the window in front, by its file name without `.exe`, such as `Spotify`. None
+    /// when no window is in front. A machine without windows, such as the keyboard, can't say.
+    fn focused_app(&self) -> Result<Option<String>>;
 }
 
 /// This machine. Making one is slow on Windows (the GPU's performance counters), so make it once and keep it.
@@ -200,11 +203,25 @@ impl Machine for LocalMachine {
             name: System::host_name().context("reading the machine's name")?,
         })
     }
+
+    fn focused_app(&self) -> Result<Option<String>> {
+        os::focused_app()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_focused_app_is_named_without_its_exe_and_only_a_pc_has_one() {
+        let app = os::focused_app();
+        if cfg!(windows) {
+            assert!(app.unwrap().is_none_or(|name| !name.is_empty() && !name.ends_with(".exe")));
+        } else {
+            assert!(app.is_err());
+        }
+    }
 
     #[test]
     fn a_thread_is_charged_for_work_and_not_for_waiting() {
