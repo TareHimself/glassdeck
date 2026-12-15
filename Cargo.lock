@@ -2226,6 +2226,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "glassdeck-key-layers"
+version = "0.1.0"
+dependencies = [
+ "glassdeck-layout",
+ "serde_json",
+]
+
+[[package]]
 name = "glassdeck-layout"
 version = "0.1.0"
 dependencies = [
@@ -2326,6 +2334,7 @@ dependencies = [
  "fontdue",
  "glassdeck-draw",
  "glassdeck-gpu",
+ "glassdeck-key-layers",
  "glassdeck-layout",
  "glassdeck-luau",
  "glassdeck-package",

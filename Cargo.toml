@@ -18,6 +18,7 @@ glassdeck-platform = { path = "crates/glassdeck-platform" }
 glassdeck-capture = { path = "crates/glassdeck-capture" }
 glassdeck-convert = { path = "crates/glassdeck-convert" }
 glassdeck-layout = { path = "crates/glassdeck-layout" }
+glassdeck-key-layers = { path = "crates/glassdeck-key-layers" }
 glassdeck-luau = { path = "crates/glassdeck-luau" }
 glassdeck-luau-check = { path = "crates/glassdeck-luau-check" }
 glassdeck-docs = { path = "crates/glassdeck-docs" }
