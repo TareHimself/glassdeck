@@ -16,6 +16,7 @@ use specta::Type;
 
 use crate::backgrounds::{BackgroundKind, BackgroundSummary, background_summary, typed_background};
 use crate::library::{LibraryError, io};
+use crate::logged::logged;
 
 pub const IMAGE_RECORD: &str = "image.json";
 pub const IMAGE_FILE: &str = "image.png";
@@ -53,11 +54,11 @@ fn open(source: &Path) -> Result<(String, image::DynamicImage), LibraryError> {
     let bad = |reason: String| LibraryError::BadImage { reason };
     let from = source.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| bad("Pick a picture file".into()))?;
     let picture = image::ImageReader::open(source)
-        .map_err(|e| bad(format!("{from} can't be opened: {e}")))?
+        .map_err(|e| logged(&format!("opening {}", source.display()), &e.into(), bad(format!("{from} can't be opened"))))?
         .with_guessed_format()
-        .map_err(|e| bad(format!("{from} can't be read: {e}")))?
+        .map_err(|e| logged(&format!("reading {}", source.display()), &e.into(), bad(format!("{from} can't be read"))))?
         .decode()
-        .map_err(|e| bad(format!("{from} isn't a picture the app can read: {e}")))?;
+        .map_err(|e| logged(&format!("decoding {}", source.display()), &e.into(), bad(format!("{from} isn't a picture the app can read"))))?;
     Ok((from, picture))
 }
 
@@ -67,7 +68,7 @@ fn filled(picture: &image::DynamicImage, size: (u32, u32), filter: FilterType) -
 }
 
 fn encoding_failed(e: image::ImageError) -> LibraryError {
-    LibraryError::BadImage { reason: format!("encoding the picture: {e}") }
+    logged("encoding a picture", &e.into(), LibraryError::Io)
 }
 
 fn png_of(picture: &RgbImage) -> Result<Vec<u8>, LibraryError> {
@@ -114,7 +115,7 @@ pub fn record_text(record: &ImageRecord) -> String {
 fn read_record(folder: &Path) -> Result<ImageRecord, LibraryError> {
     let path = folder.join(IMAGE_RECORD);
     let text = fs::read_to_string(&path).map_err(io(format!("reading {}", path.display())))?;
-    serde_json::from_str(&text).map_err(|e| LibraryError::Unreadable { folder: folder.display().to_string(), reason: format!("{IMAGE_RECORD}: {e}") })
+    serde_json::from_str(&text).map_err(|e| crate::library::unreadable_files(folder)(anyhow::Error::from(e).context(IMAGE_RECORD)))
 }
 
 pub fn read_image(root: &Path, id: &QualifiedId) -> Result<ImageBackground, LibraryError> {

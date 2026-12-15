@@ -20,6 +20,7 @@ use tauri_specta::Event as _;
 
 use crate::backgrounds::{BackgroundSummary, VIDEO_RECORD, background_summary, typed_background};
 use crate::library::{LibraryError, io, read_manifest};
+use crate::logged::logged;
 use crate::quit::{Busy, Task};
 
 pub const VIDEO_FILE: &str = "video.mp4";
@@ -40,7 +41,7 @@ pub struct VideoCut {
 
 impl VideoCut {
     fn parse(self, length: Option<f64>) -> Result<Cut, LibraryError> {
-        let bad = |reason: String| LibraryError::BadVideo { reason };
+        let bad = |reason: String| LibraryError::InvalidCut { reason };
         if !(0.0..=1.0).contains(&self.crop) {
             return Err(bad(format!("crop {} isn't between 0 and 1", self.crop)));
         }
@@ -77,7 +78,7 @@ pub struct VideoFacts {
 }
 
 pub fn facts(path: &Path) -> Result<VideoFacts, LibraryError> {
-    let bad = |e: anyhow::Error| LibraryError::BadVideo { reason: format!("{e:#}") };
+    let bad = |e: anyhow::Error| logged(&format!("reading the video {}", path.display()), &e, LibraryError::BadVideo);
     let probed = video::probe(path).map_err(bad)?;
     let length = video::duration(path).map_err(bad)?;
     let codec = match probed.codec {
@@ -98,7 +99,7 @@ pub fn facts(path: &Path) -> Result<VideoFacts, LibraryError> {
 
 /// The frame at `seconds`, as a base64 JPEG at most `width` wide.
 pub fn frame(path: &Path, seconds: f64, width: u32) -> Result<String, LibraryError> {
-    let bad = |e: anyhow::Error| LibraryError::BadVideo { reason: format!("{e:#}") };
+    let bad = |e: anyhow::Error| logged(&format!("reading a frame of {}", path.display()), &e, LibraryError::BadVideo);
     let (w, h, rgb) = video::frame_at(path, seconds).map_err(bad)?;
     Ok(base64::engine::general_purpose::STANDARD.encode(jpeg(w, h, rgb, width).map_err(bad)?))
 }
@@ -120,7 +121,7 @@ fn jpeg(width: u32, height: u32, rgb: Vec<u8>, at_most: u32) -> Result<Vec<u8>> 
 fn read_record(folder: &Path) -> Result<VideoRecord, LibraryError> {
     let path = folder.join(VIDEO_RECORD);
     let text = fs::read_to_string(&path).map_err(io(format!("reading {}", path.display())))?;
-    serde_json::from_str(&text).map_err(|e| LibraryError::Unreadable { folder: folder.display().to_string(), reason: format!("{VIDEO_RECORD}: {e}") })
+    serde_json::from_str(&text).map_err(|e| crate::library::unreadable_files(folder)(anyhow::Error::from(e).context(VIDEO_RECORD)))
 }
 
 pub fn record_text(record: &VideoRecord) -> String {
@@ -138,7 +139,7 @@ pub struct Conversion {
 /// Checks `source` and `cut` before anything is written, and writes the record for them.
 pub fn plan(id: &QualifiedId, folder: &Path, source: &Path, cut: VideoCut) -> Result<(VideoRecord, Conversion), LibraryError> {
     if !source.is_file() {
-        return Err(LibraryError::BadVideo { reason: format!("{} isn't a file", source.display()) });
+        return Err(logged("planning a video", &anyhow::anyhow!("{} isn't a file", source.display()), LibraryError::BadVideo));
     }
     let length = facts(source)?.length;
     let parsed = cut.parse(length)?;
@@ -151,7 +152,8 @@ pub fn plan(id: &QualifiedId, folder: &Path, source: &Path, cut: VideoCut) -> Re
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ConversionState {
     Converting { fraction: f32 },
-    Failed { reason: String },
+    /// The log says why
+    Failed,
 }
 
 #[derive(Clone, Debug, Serialize, Type, tauri_specta::Event)]
@@ -218,7 +220,7 @@ impl Conversions {
             };
             let state = match convert(&conversion, &progress) {
                 Ok(()) => None,
-                Err(e) => Some(ConversionState::Failed { reason: format!("{e:#}") }),
+                Err(e) => Some(logged(&format!("converting the video for {}", conversion.id), &e, ConversionState::Failed)),
             };
             let completed = state.is_none();
             jobs.set(&app, &conversion.id, state);
@@ -300,7 +302,7 @@ pub fn set_preview(root: &Path, id: &QualifiedId, seconds: f64) -> Result<String
         return Err(LibraryError::InvalidTime { reason: format!("{seconds} isn't a time from 0 seconds on") });
     }
     let folder = typed_background(root, id, crate::backgrounds::BackgroundKind::Video)?;
-    let bad = |e: anyhow::Error| LibraryError::BadVideo { reason: format!("{e:#}") };
+    let bad = |e: anyhow::Error| logged("setting a video's preview", &e, LibraryError::BadVideo);
     let jpeg = frame_jpeg(&folder, seconds).map_err(bad)?;
     let mut deck = read_manifest(&folder)?;
     deck.insert("preview_at".into(), serde_json::json!(seconds));
@@ -327,7 +329,7 @@ pub fn save_details(folder: &Path) -> Result<(), LibraryError> {
         let id = folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         return Err(LibraryError::StillConverting { id });
     }
-    let format = glassdeck_convert::video_format(&file).map_err(|e| LibraryError::BadVideo { reason: format!("{e:#}") })?;
+    let format = glassdeck_convert::video_format(&file).map_err(|e| logged("reading a converted video's format", &e, LibraryError::BadVideo))?;
     let content = Content::Video { file: VIDEO_FILE.into(), format };
     let details = write_details::<DeckFormat>(&Kind::Background(content)).expect("a video's details serialize");
     let mut deck = read_manifest(folder)?;
@@ -389,7 +391,7 @@ mod tests {
         let conversions = Conversions::default();
         let id = "background.local.user.film";
         assert!(conversions.check_done(id).is_ok(), "never converted");
-        conversions.0.lock().unwrap().insert(id.into(), ConversionState::Failed { reason: "broken".into() });
+        conversions.0.lock().unwrap().insert(id.into(), ConversionState::Failed);
         assert!(conversions.check_done(id).is_ok(), "a failed conversion can be replaced or applied as it was");
         conversions.0.lock().unwrap().insert(id.into(), ConversionState::Converting { fraction: 0.4 });
         assert!(matches!(conversions.check_done(id), Err(LibraryError::StillConverting { id: refused }) if refused == id));

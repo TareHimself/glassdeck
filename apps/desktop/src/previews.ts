@@ -11,6 +11,8 @@ type Values = { [key: string]: Value };
 /** What's been heard about a package's still, which is newer than its summary. */
 type StillNews = { state: "ready"; still: Still } | { state: "converting" } | { state: "failed"; reason: string };
 
+export const CONVERSION_FAILED = "The video couldn't be converted. The app log has the details.";
+
 const useStillNews = create<{ [id: string]: StillNews | undefined }>(() => ({}));
 const requested = new Set<string>();
 let listeningForStills = false;
@@ -29,7 +31,7 @@ function listenForStills() {
       useStillNews.setState({ [id]: undefined });
       void commands.requestStill(id);
     } else if (state.state === "failed") {
-      useStillNews.setState({ [id]: state });
+      useStillNews.setState({ [id]: { state: "failed", reason: CONVERSION_FAILED } });
     } else if (news(id)?.state !== "converting") {
       useStillNews.setState({ [id]: { state: "converting" } });
     }

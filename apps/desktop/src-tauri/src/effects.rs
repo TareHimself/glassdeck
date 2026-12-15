@@ -202,15 +202,14 @@ pub fn effect_folder(root: &Path, id: &QualifiedId) -> Result<PathBuf, LibraryEr
 }
 
 fn summarize(folder: &Path) -> Result<Option<EffectSummary>, LibraryError> {
-    let unreadable = |reason: String| LibraryError::Unreadable { folder: folder.display().to_string(), reason };
     if !folder.join(MANIFEST).is_file() {
         return Ok(None);
     }
-    let (deck, _) = DeckManifest::read(folder).map_err(|e| unreadable(format!("{e:#}")))?;
+    let (deck, _) = DeckManifest::read(folder).map_err(crate::library::bad_manifest(folder))?;
     if deck.kind != PackageType::Effect {
         return Ok(None);
     }
-    let checked = deck.manifest().map_err(|e| unreadable(format!("{e:#}")))?;
+    let checked = deck.manifest().map_err(crate::library::bad_manifest(folder))?;
     let details = checked.effect().expect("its type is effect");
     Ok(Some(EffectSummary {
         id: QualifiedId::new(deck.kind, &deck.id).to_string(),
@@ -257,7 +256,7 @@ pub fn create_effect(root: &Path, new: NewEffect) -> Result<EffectSummary, Libra
         fs::write(&path, text).map_err(io(format!("writing {}", path.display())))?;
     }
     fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
-    summarize(&folder)?.ok_or_else(|| LibraryError::Unreadable { folder: folder.display().to_string(), reason: "the new effect didn't read back".into() })
+    summarize(&folder)?.ok_or_else(|| crate::library::unreadable_files(&folder)(anyhow::anyhow!("the new effect didn't read back")))
 }
 
 pub fn read_effect(root: &Path, id: &QualifiedId) -> Result<EffectSource, LibraryError> {
@@ -278,14 +277,13 @@ pub fn copy_ring(root: &Path) -> Result<EffectSummary, LibraryError> {
 /// the shader doesn't compile.
 pub fn check_effect(root: &Path, id: &QualifiedId, native: &Path) -> Result<(EffectCheck, Option<glassdeck_slang::types::ScriptTypes>), LibraryError> {
     let folder = effect_folder(root, id)?;
-    let unavailable = |e: anyhow::Error| LibraryError::CheckerUnavailable { reason: format!("{e:#}") };
-    let luau = glassdeck_luau_check::LuauChecker::load(native).map_err(unavailable)?;
+    let luau = glassdeck_luau_check::LuauChecker::load(native).map_err(crate::library::checker_unavailable)?;
     if program_of(&folder) != Some(EffectProgram::Shader) {
-        let checked = glassdeck_slang::pack::effect_problems(&luau, &folder).map_err(unavailable)?;
+        let checked = glassdeck_slang::pack::effect_problems(&luau, &folder).map_err(crate::library::checker_unavailable)?;
         let check = EffectCheck { shader_error: None, problems: checked.check.problems, checked: checked.check.checked.len() as u32 };
         return Ok((check, Some(checked.types)));
     }
-    let slang = glassdeck_slang::Slang::load(native).map_err(unavailable)?;
+    let slang = glassdeck_slang::Slang::load(native).map_err(crate::library::checker_unavailable)?;
     let files = read_sources(&folder, &SHADER_FILES)?;
     let text = |name: &str| files.iter().find(|f| f.name == name).map(|f| f.text.as_str()).filter(|t| !glassdeck_package::is_blank_script(t));
     let sources = glassdeck_slang::pack::CanvasSources {
@@ -300,7 +298,7 @@ pub fn check_effect(root: &Path, id: &QualifiedId, native: &Path) -> Result<(Eff
         Ok(compiled) => compiled,
         Err(e) => return Ok((EffectCheck { shader_error: Some(format!("{e:#}")), problems: Vec::new(), checked: 0 }, None)),
     };
-    let check = glassdeck_slang::pack::canvas_problems(&luau, &compiled.types, &sources).map_err(unavailable)?;
+    let check = glassdeck_slang::pack::canvas_problems(&luau, &compiled.types, &sources).map_err(crate::library::checker_unavailable)?;
     Ok((EffectCheck { shader_error: None, problems: check.problems, checked: check.checked.len() as u32 }, Some(compiled.types)))
 }
 
@@ -314,9 +312,8 @@ pub fn save_effect(root: &Path, id: &QualifiedId, edit: EffectEdit) -> Result<Ef
 /// Writes the editor's scripts, title and version, and where and how long the effect draws, into an
 /// effect's folder: the library's, or the preview's copy of it.
 pub fn write_effect(folder: &Path, edit: EffectEdit) -> Result<(), LibraryError> {
-    let unreadable = |reason: String| LibraryError::Unreadable { folder: folder.display().to_string(), reason };
-    let (current, _) = DeckManifest::read(folder).map_err(|e| unreadable(format!("{e:#}")))?;
-    let program = current.manifest().map_err(|e| unreadable(format!("{e:#}")))?.effect().map(|details| details.program).ok_or_else(|| unreadable("it isn't a key effect".into()))?;
+    let (current, _) = DeckManifest::read(folder).map_err(crate::library::bad_manifest(folder))?;
+    let program = current.manifest().map_err(crate::library::bad_manifest(folder))?.effect().map(|details| details.program).ok_or_else(|| crate::library::unreadable_files(folder)(anyhow::anyhow!("it isn't a key effect")))?;
     let details = EffectDetails::new(program, edit.draws.into(), edit.linger).map_err(|reason| LibraryError::InvalidEffect { reason })?;
     write_sources(folder, edit.source, files_of(program.into()))?;
     let mut deck = read_manifest(folder)?;
@@ -326,15 +323,14 @@ pub fn write_effect(folder: &Path, edit: EffectEdit) -> Result<(), LibraryError>
 }
 
 pub fn export_effect(folder: &Path, out: &Path) -> Result<Deck, LibraryError> {
-    glassdeck_package::pack_folder(folder, out).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
+    glassdeck_package::pack_folder(folder, out).map_err(crate::library::failed("packing a key effect"))
 }
 
 /// Unpacks an effect `.deck` as a source folder.
 pub fn import_effect(root: &Path, deck: &Path) -> Result<EffectSummary, LibraryError> {
-    let not_an_effect = |reason: String| LibraryError::NotAnEffect { reason };
-    let package = Deck::open(deck).map_err(|e| not_an_effect(format!("{e:#}")))?;
+    let package = Deck::open(deck).map_err(crate::library::not_a_package)?;
     if package.manifest().effect().is_none() {
-        return Err(not_an_effect(format!("{} isn't a key effect", package.manifest().id)));
+        return Err(LibraryError::NotAnEffect { reason: format!("{} isn't a key effect", package.manifest().id) });
     }
     let folder = root.join(package.id().as_str());
     if folder.exists() {
@@ -345,7 +341,7 @@ pub fn import_effect(root: &Path, deck: &Path) -> Result<EffectSummary, LibraryE
         fs::remove_dir_all(&staging).map_err(io(format!("clearing {}", staging.display())))?;
     }
     fs::create_dir_all(root).map_err(io(format!("creating {}", root.display())))?;
-    package.unpack(&staging).map_err(|e| not_an_effect(format!("{e:#}")))?;
+    package.unpack(&staging).map_err(crate::library::not_a_package)?;
     fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
     summarize(&folder)?.ok_or(LibraryError::NotFound { id: package.id().to_string() })
 }

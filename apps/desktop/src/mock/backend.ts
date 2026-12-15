@@ -19,6 +19,7 @@ import type {
   SetupStep,
   SetupUpdate,
   SettingsError,
+  UnreadablePackage,
   Dims,
   EffectEdit,
   EffectPicture,
@@ -620,7 +621,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
       }
     }
     const murrine = localStorage.getItem("glassdeck.mock.murrine-fails");
-    if (murrine) throw { kind: "library", error: { kind: "io", reason: `compiling the canvas for Murrine: ${murrine}` } };
+    if (murrine) throw { kind: "library", error: { kind: "not_built", reason: `compiling the canvas for Murrine: ${murrine}` } };
     for (const key of state.secrets.waiting) state.secrets.stored.add(key);
     state.secrets.waiting.clear();
     state.theme = structuredClone(theme as Theme);
@@ -709,7 +710,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     const failure = localStorage.getItem("glassdeck.mock.duplicate-fails");
     if (!failure) return `${id as string}-copy`;
     state.halfCopies.push(`${id as string}-copy`);
-    throw { kind: "io", reason: failure };
+    throw { kind: "io" } satisfies LibraryError;
   },
   rename_package: ({ id, title }) => {
     const all: { id: string; title: string }[] = [...state.widgets, ...state.backgrounds];
@@ -871,7 +872,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   format_luau: ({ text }) => (text as string).replace(/[ \t]+$/gm, ""),
   widget_options: ({ id, source, values }) => optionsPanel(id as string, source as string, values as Args),
   choose_secret: ({ id, path, value }) => {
-    if (value === "") throw { kind: "io", reason: "a secret can't be empty" } satisfies LibraryError;
+    if (value === "") throw { kind: "invalid_secret", reason: "a secret can't be empty" } satisfies LibraryError;
     state.secrets.waiting.add(secretKey(id as string, path as string));
     return null;
   },
@@ -971,11 +972,11 @@ function fakeLanguageServer(session: number, request: LspRequest) {
 /** `?unreadable` adds a package of each type that can't be read. */
 function unreadable(type: "widget" | "background") {
   if (!new URLSearchParams(window.location.search).has("unreadable")) return [];
-  return [{ id: `${type}.local.user.newer`, reason: "manifest format 2 needs a newer Glassdeck (this one has 1)" }];
+  return [{ id: `${type}.local.user.newer`, why: "needs_newer_glassdeck" }] satisfies UnreadablePackage[];
 }
 
 function halfCopies(type: "widget" | "background" | "effect") {
-  return state.halfCopies.filter((id) => id.startsWith(`${type}.`)).map((id) => ({ id, reason: "it has no manifest.json" }));
+  return state.halfCopies.filter((id) => id.startsWith(`${type}.`)).map((id): UnreadablePackage => ({ id, why: "manifest_mistake" }));
 }
 
 const exported: string[] = [];

@@ -13,7 +13,7 @@ import { Tag } from "../components/Tag";
 import { setDraft, useSeededDraft } from "../draft";
 import { choiceId, choiceTitle, RING, STILL_LABEL, useEffectPreview, useEffects, useEffectStill, useStripKeys, previewedOf, type EffectChoice, type LayerKey } from "../effects";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
-import { describeLibraryError } from "../library";
+import { describeLibraryError, describeUnreadable } from "../library";
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { NewEffectDialog } from "./NewEffectDialog";
@@ -149,11 +149,7 @@ export function Effects() {
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
       {library.state === "ready" &&
-        library.unreadable.map(({ id, reason }) => (
-          <Problem key={id}>
-            {id}: {reason}
-          </Problem>
-        ))}
+        library.unreadable.map((unreadable) => <Problem key={unreadable.id}>{describeUnreadable(unreadable)}</Problem>)}
 
       <div className={styles.grid}>
         {shown.map((choice) => {

@@ -117,7 +117,7 @@ export function useApplyTheme() {
         setProblem(keyboard ?? describeError(error.error));
         break;
       case "secrets":
-        setProblem(error.reason);
+        setProblem("Your secrets couldn't be kept. The app log has the details.");
         break;
       case "library":
         setProblem(describeLibraryError(error.error));

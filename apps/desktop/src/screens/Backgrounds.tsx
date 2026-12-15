@@ -14,7 +14,7 @@ import { Segments } from "../components/Segments";
 import { setDraft, useSeededDraft } from "../draft";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { useIncompatible } from "../incompatible";
-import { describeLibraryError, useBuiltInBackground } from "../library";
+import { describeLibraryError, describeUnreadable, useBuiltInBackground } from "../library";
 import { convertedPercent, useConverting, type Converting } from "../conversions";
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
@@ -123,11 +123,7 @@ export function Backgrounds() {
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
       {library.state === "ready" &&
-        library.unreadable.map(({ id, reason }) => (
-          <Problem key={id}>
-            {id}: {reason}
-          </Problem>
-        ))}
+        library.unreadable.map((unreadable) => <Problem key={unreadable.id}>{describeUnreadable(unreadable)}</Problem>)}
 
       <div className={styles.grid}>
         {shown.map((background) => {

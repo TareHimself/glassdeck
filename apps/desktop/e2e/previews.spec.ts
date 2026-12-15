@@ -93,8 +93,8 @@ test("a video's card shows its conversion over the thumbnail, and fails with the
   await expect(card.getByRole("status")).toHaveText("Converting 10%");
   await expect(problem).toHaveCount(0);
 
-  await convert({ state: "failed", reason: "no video track" });
-  await expect(problem).toHaveAttribute("title", "no video track");
+  await convert({ state: "failed" });
+  await expect(problem).toHaveAttribute("title", "The video couldn't be converted. The app log has the details.");
   await convert(null);
   await expect(ring).toBeVisible();
 });

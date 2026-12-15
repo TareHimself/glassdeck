@@ -21,11 +21,28 @@ pub struct Manifest<C> {
     pub kind: Kind<C>,
 }
 
+/// A manifest written in a newer format than this build reads. Callers find it in an error's chain with `downcast_ref`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewerFormat {
+    pub what: String,
+    pub found: u64,
+    pub ours: u32,
+}
+
+impl std::fmt::Display for NewerFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { what, found, ours } = self;
+        write!(f, "{what} format {found} is from another version of Glassdeck (this one has {ours}): pack it again, or update Glassdeck")
+    }
+}
+
+impl std::error::Error for NewerFormat {}
+
 /// Checks a `format` against this build's.
 pub(crate) fn check_format(what: &str, found: Option<&Value>, ours: u32) -> Result<()> {
     match found.and_then(Value::as_u64) {
         Some(found) if found == u64::from(ours) => Ok(()),
-        Some(found) if found > u64::from(ours) => bail!("{what} format {found} is from another version of Glassdeck (this one has {ours}): pack it again, or update Glassdeck"),
+        Some(found) if found > u64::from(ours) => Err(NewerFormat { what: what.to_owned(), found, ours }.into()),
         Some(found) => bail!("{what} format {found} is too old (this Glassdeck has {ours})"),
         None => bail!("a format number is missing from the {what}, like \"format\": {ours}"),
     }

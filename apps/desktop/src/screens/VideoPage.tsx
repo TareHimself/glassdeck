@@ -1,3 +1,4 @@
+import { CONVERSION_FAILED } from "../previews";
 import { useApplyTheme } from "../applying";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -30,7 +31,7 @@ function ReplaceDialog({ id, onClose }: { id: string; onClose: () => void }) {
     if (!path) return;
     const facts = await commands.videoFacts(path);
     if (facts.status === "error") return setProblem(facts.error);
-    if (facts.data.length === null) return setProblem({ kind: "bad_video", reason: "The video's length can't be read" });
+    if (facts.data.length === null) return setProblem({ kind: "bad_video" });
     setProblem(null);
     setVideo({ path, facts: facts.data, cut: { crop: 0.5, start: 0, end: facts.data.length } });
   };
@@ -166,7 +167,7 @@ export function VideoPage({ id }: { id: string }) {
 
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
       {applying.problem && <Problem>{applying.problem}</Problem>}
-      {conversion?.state === "failed" && <Problem>{conversion.reason}</Problem>}
+      {conversion?.state === "failed" && <Problem>{CONVERSION_FAILED}</Problem>}
 
       <div className={styles.columns}>
         <section aria-label="Preview" className={styles.preview}>

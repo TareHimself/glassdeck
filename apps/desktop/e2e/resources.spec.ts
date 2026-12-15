@@ -174,11 +174,11 @@ test("a PNG becomes a sprite once it splits evenly", async ({ page }) => {
   await expect(page.getByRole("button", { name: "run.png" })).toBeHidden();
 });
 
-test("a file dialog that fails says why", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.fail", JSON.stringify({ pick_resource_files: { kind: "io", reason: "the file dialog: it crashed" } })));
+test("a file dialog that fails says so", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("glassdeck.mock.fail", JSON.stringify({ pick_resource_files: { kind: "io" } })));
   await openGallery(page);
   await page.getByRole("button", { name: "Add files" }).first().click();
-  await expect(page.getByRole("alert").filter({ hasText: "the file dialog: it crashed" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Something went wrong. The app log has the details." })).toBeVisible();
 });
 
 test("the gallery moves between modes only as its table lists", () => {

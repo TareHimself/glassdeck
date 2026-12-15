@@ -265,8 +265,11 @@ export type AppliedPackage = {
 export type ApplyError = 
 /**  A package couldn't be packed from the library */
 { kind: "library"; error: LibraryError } | 
-/**  A secret typed into the app couldn't be stored */
-{ kind: "secrets"; reason: string } | { kind: "glassdeckd"; error: GlassdeckdError };
+/**
+ *  A secret typed into the app couldn't be stored
+ *  Secrets couldn't be kept in Windows' credential store; the log says why
+ */
+{ kind: "secrets" } | { kind: "glassdeckd"; error: GlassdeckdError };
 
 export type BackgroundKind = "canvas" | "video" | "image";
 
@@ -367,7 +370,9 @@ export type Computer = {
 	free_bytes: number,
 };
 
-export type ConversionState = { state: "converting"; fraction: number | null } | { state: "failed"; reason: string };
+export type ConversionState = { state: "converting"; fraction: number | null } | 
+/**  The log says why */
+{ state: "failed" };
 
 export type ConvertedVideo = {
 	path: string,
@@ -652,26 +657,34 @@ export type LibraryCopy = { state: "found"; content_hash: string } |
 { state: "missing" };
 
 export type LibraryError = { kind: "invalid_title"; reason: string } | { kind: "invalid_id"; reason: string } | { kind: "invalid_size"; reason: string } | { kind: "already_exists"; id: string } | { kind: "not_found"; id: string } | 
-/**  A background's video file that can't be used */
-{ kind: "bad_video"; reason: string } | 
+/**  A background's video file that can't be read; the log says why */
+{ kind: "bad_video" } | 
+/**  A crop or loop that doesn't fit the video */
+{ kind: "invalid_cut"; reason: string } | 
 /**  A video background whose files change until its conversion ends */
 { kind: "still_converting"; id: string } | 
 /**  A picture for an image background that can't be read */
 { kind: "bad_image"; reason: string } | 
-/**  A `.deck` to import that isn't a widget package this build reads */
-{ kind: "not_a_widget"; reason: string } | 
-/**  A `.deck` to import that isn't a key effect this build reads */
-{ kind: "not_an_effect"; reason: string } | 
+/**  A file to import that isn't a `.deck` this build reads; the log says why */
+{ kind: "not_a_package" } | 
+/**  A `.deck` to import that holds another type of package */
+{ kind: "not_a_widget"; reason: string } | { kind: "not_an_effect"; reason: string } | 
 /**  A key effect setting out of range, such as its linger */
 { kind: "invalid_effect"; reason: string } | { kind: "invalid_version"; reason: string } | 
 /**  A preview time that isn't a number of seconds from 0 on */
 { kind: "invalid_time"; reason: string } | 
 /**  The type checker couldn't run, such as its native library missing */
-{ kind: "checker_unavailable"; reason: string } | 
-/**  A widget folder in the library that can't be read as one */
-{ kind: "unreadable"; folder: string; reason: string } | 
+{ kind: "checker_unavailable" } | 
+/**  A folder in the library that can't be opened as its package; `id` is the folder's name */
+{ kind: "unreadable"; id: string; why: Unopenable } | 
 /**  A resource name, move or file the gallery can't use */
-{ kind: "invalid_resource"; reason: string } | { kind: "io"; reason: string };
+{ kind: "invalid_resource"; reason: string } | 
+/**  A secret's name or value that can't be kept */
+{ kind: "invalid_secret"; reason: string } | 
+/**  A package whose board couldn't be built for the keyboard, mostly from its own shaders */
+{ kind: "not_built"; reason: string } | 
+/**  A file or folder that couldn't be read or written; the log says which. */
+{ kind: "io" };
 
 export type LinkStatus = {
 	/**  The keyboard's address, such as `10.0.0.186:7878` */
@@ -686,12 +699,14 @@ export type LogSource =
 "pack" | "keyboard" | "host";
 
 export type LspError = 
-/**  The server isn't installed beside the app, or wouldn't start */
-{ kind: "unavailable"; reason: string } | 
+/**  The server isn't installed beside the app, or wouldn't start; the log says why */
+{ kind: "unavailable" } | 
 /**  The package the editor asked about can't be found in the library */
 { kind: "library"; error: LibraryError } | 
 /**  The session has stopped, or never existed */
-{ kind: "no_session"; session: LspSession } | { kind: "io"; reason: string };
+{ kind: "no_session"; session: LspSession } | 
+/**  Its files or pipes failed; the log says how */
+{ kind: "io" };
 
 /**  A server's process ended; its session is gone. */
 export type LspExited = {
@@ -1100,11 +1115,14 @@ export type ThemeWidget = {
 	options?: { [key in string]: Value },
 };
 
+/**  Why a library folder can't be opened as its package. */
+export type Unopenable = "needs_newer_glassdeck" | "manifest_mistake" | "files_unreadable";
+
 /**  A library folder that can't be read. The rest still list. */
 export type UnreadablePackage = {
 	/**  Its folder's name, which is its id */
 	id: string,
-	reason: string,
+	why: Unopenable,
 };
 
 /**  The update the user is shown, which they send back to accept it. */

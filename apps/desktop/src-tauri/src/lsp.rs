@@ -1,6 +1,7 @@
 //! Language servers for the editors. Each runs as a child process speaking LSP over stdio; this relays
 //! its JSON-RPC messages to the webview and back unchanged, and knows nothing about any language.
 
+use crate::logged::logged;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -96,13 +97,14 @@ pub fn file_uri(path: &Path) -> String {
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LspError {
-    /// The server isn't installed beside the app, or wouldn't start
-    Unavailable { reason: String },
+    /// The server isn't installed beside the app, or wouldn't start; the log says why
+    Unavailable,
     /// The package the editor asked about can't be found in the library
     Library { error: LibraryError },
     /// The session has stopped, or never existed
     NoSession { session: LspSession },
-    Io { reason: String },
+    /// Its files or pipes failed; the log says how
+    Io,
 }
 
 /// One JSON-RPC message from a server.
@@ -194,9 +196,9 @@ pub fn launch(server: LspServer, types: &ScriptTypes, folder: &Path, native: &Pa
     };
     let program = native.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     if !program.is_file() {
-        return Err(LspError::Unavailable { reason: format!("{name} isn't installed in {}", native.display()) });
+        return Err(logged("starting a language server", &anyhow::anyhow!("{name} isn't installed in {}", native.display()), LspError::Unavailable));
     }
-    let io = |e: io::Error| LspError::Io { reason: format!("writing {name}'s temporary files: {e}") };
+    let io = |e: io::Error| logged(&format!("writing {name}'s temporary files"), &e.into(), LspError::Io);
     let files = TemporaryFolder::create(temporary).map_err(io)?;
     let mut args: Vec<OsString> = Vec::new();
     let mut settings = serde_json::Map::new();
@@ -205,7 +207,7 @@ pub fn launch(server: LspServer, types: &ScriptTypes, folder: &Path, native: &Pa
             let mut definitions = OsString::from(format!("--definitions:{DEFINITIONS}="));
             definitions.push(files.write("types.d.luau", &joined_definitions(types, script)).map_err(io)?);
             let docs = glassdeck_docs::luau_lsp_docs(DEFINITIONS, types.definitions(script).iter().map(|file| (file.name, file.text)))
-                .map_err(|e| LspError::Unavailable { reason: format!("reading the API's docs: {e:#}") })?;
+                .map_err(|e| logged("reading the API's docs", &e, LspError::Unavailable))?;
             let mut docs_file = OsString::from("--docs=");
             docs_file.push(files.write("docs.json", &docs).map_err(io)?);
             args.extend(["lsp".into(), "--stdio".into(), definitions, docs_file]);
@@ -310,7 +312,7 @@ impl Sessions {
         let mut command = Command::new(&launch.program);
         command.args(&launch.args).current_dir(&launch.folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         hide_console(&mut command);
-        let mut child = command.spawn().map_err(|e| LspError::Unavailable { reason: format!("starting {}: {e}", launch.program.display()) })?;
+        let mut child = command.spawn().map_err(|e| logged(&format!("starting {}", launch.program.display()), &e.into(), LspError::Unavailable))?;
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
             unreachable!("all three pipes were asked for");
         };
@@ -321,7 +323,7 @@ impl Sessions {
         let spawned = std::thread::Builder::new().name(format!("lsp {name} {}", session.0)).spawn(move || relay(session, stdout, &running, &*out));
         if let Err(e) = spawned {
             self.lock().remove(&session);
-            return Err(LspError::Io { reason: format!("starting the reader thread: {e}") });
+            return Err(logged("starting a language server's reader thread", &e.into(), LspError::Io));
         }
         let _ = std::thread::Builder::new().name(format!("lsp {name} {} stderr", session.0)).spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
@@ -334,7 +336,7 @@ impl Sessions {
     pub fn send(&self, session: LspSession, message: &str) -> Result<(), LspError> {
         let mut running = self.lock();
         let server = running.get_mut(&session).ok_or(LspError::NoSession { session })?;
-        server.stdin.write_all(&frame::encode(message)).and_then(|()| server.stdin.flush()).map_err(|e| LspError::Io { reason: format!("writing to the server: {e}") })
+        server.stdin.write_all(&frame::encode(message)).and_then(|()| server.stdin.flush()).map_err(|e| logged("writing to a language server", &e.into(), LspError::Io))
     }
 
     /// Ends the server; its `Output::Exited` says it was stopped.

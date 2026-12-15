@@ -27,18 +27,18 @@ test("while glassdeckd starts, the Overview waits for it instead of saying it is
   await expect(main.getByRole("status")).toHaveCount(0);
 });
 
-test("a library that can't be listed says why once, and nothing reads as missing", async ({ page }) => {
-  const denied = { kind: "io", reason: "reading the library: access denied" };
+test("a library that can't be listed says so once, and nothing reads as missing", async ({ page }) => {
+  const denied = { kind: "io" };
   await failing(page, { list_backgrounds: denied, list_widgets: denied, list_effects: denied });
   await page.goto("/");
-  await expect(page.getByRole("alert").filter({ hasText: "reading the library: access denied" })).toHaveCount(1);
+  await expect(page.getByRole("alert").filter({ hasText: "Something went wrong. The app log has the details." })).toHaveCount(1);
   await expect(effectCard(page)).toContainText("effect.local.user.sparkle");
   await expect(page.getByText("Missing effect")).toHaveCount(0);
 });
 
-test("widget previews that can't start say why", async ({ page }) => {
-  await failing(page, { preview_widget_layer: { kind: "io", reason: "the library's folder is gone" } });
+test("widget previews that can't start say so", async ({ page }) => {
+  await failing(page, { preview_widget_layer: { kind: "io" } });
   await page.goto("/");
-  await expect(page.getByRole("alert").filter({ hasText: "the library's folder is gone" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Something went wrong. The app log has the details." })).toBeVisible();
   await expect(page.getByRole("button", { name: "Select Clock" })).toContainText("Clock");
 });
