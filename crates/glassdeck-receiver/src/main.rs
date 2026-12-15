@@ -10,6 +10,7 @@ mod key_effect;
 mod kept_locale;
 mod key_caps;
 mod key_icons;
+mod scanner_out;
 mod key_presses;
 mod keymap_file;
 #[cfg(any(target_os = "linux", test))]
@@ -75,6 +76,7 @@ use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::usage::KeysByUsage;
 use glassdeck_scanner_proto::key_states::ScannerKeyState;
 use key_caps::KeyCaps;
+use scanner_out::ScannerOut;
 use key_effect::KeyEffectSlot;
 use local::BackgroundKeys;
 use key_presses::ReportStats;
@@ -164,7 +166,8 @@ fn run() -> Result<()> {
     let upstream = Upstream::start().context("starting to send to the host")?;
     let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant, font_file));
     let background_keys = Arc::new(BackgroundKeys::default());
-    let caps = Arc::new(Mutex::new(KeyCaps::start(labels, keymap.clone(), Arc::clone(&changes), &cli.state)));
+    let scanner = Arc::new(ScannerOut::default());
+    let caps = Arc::new(Mutex::new(KeyCaps::start(labels, keymap.clone(), Arc::clone(&changes), Arc::clone(&scanner), &cli.state)));
     if let Some(uart) = cli.scanner_uart.clone() {
         let keys = KeyFollower {
             caps: Arc::clone(&caps),
@@ -180,7 +183,7 @@ fn run() -> Result<()> {
             reports: ReportStats::default(),
             counted_since: Instant::now(),
         };
-        platform::follow_scanner(uart, keys.into_report())?;
+        platform::follow_scanner(uart, Arc::clone(&scanner), keys.into_report())?;
     }
     let folders = Folders { packages: cli.packages.clone() };
     let locale = kept_locale::KeptLocale::restore(&cli.state);

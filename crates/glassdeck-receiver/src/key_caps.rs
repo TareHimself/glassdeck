@@ -11,9 +11,11 @@ use glassdeck_key_layers::doc::{CheckedDoc, KeyLayersDoc};
 use glassdeck_key_layers::{FwLayer, Library, Placement, Shown, Slot, Stacks};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::{PANEL_HEIGHT, PANEL_WIDTH};
+use glassdeck_scanner_proto::serial::KeyMask;
 
 use crate::key_icons::Icon;
 use crate::overlay::{Cap, Face, Labels, Overlay};
+use crate::scanner_out::ScannerOut;
 use crate::whole_file;
 use crate::widgets::Changes;
 
@@ -30,12 +32,13 @@ pub struct KeyCaps {
     shift: bool,
     shown: Vec<Shown>,
     changes: Arc<Changes>,
+    scanner: Arc<ScannerOut>,
     saved: PathBuf,
 }
 
 impl KeyCaps {
     /// The layers kept from last time, drawn over the labels the key layer starts with.
-    pub fn start(labels: Option<Labels>, keymap: Keymap, changes: Arc<Changes>, state: &Path) -> Self {
+    pub fn start(labels: Option<Labels>, keymap: Keymap, changes: Arc<Changes>, scanner: Arc<ScannerOut>, state: &Path) -> Self {
         let shown = glassdeck_key_layers::view(&[], &keymap, FwLayer::Base, false);
         let mut caps = Self {
             labels,
@@ -47,6 +50,7 @@ impl KeyCaps {
             shift: false,
             shown,
             changes,
+            scanner,
             saved: state.join(SAVED),
         };
         match kept(&caps.saved) {
@@ -94,6 +98,19 @@ impl KeyCaps {
         }
         (self.library, self.stacks, self.doc) = (placed.library, placed.stacks, Some(doc));
         self.redraw();
+        if let Err(e) = self.scanner.set_mask(self.key_mask()) {
+            eprintln!("error: {e:#}");
+        }
+    }
+
+    /// The keys whose shown placement prevents the default action, on each firmware layer.
+    pub fn key_mask(&self) -> KeyMask {
+        let mask = |layer: FwLayer| {
+            let active = glassdeck_key_layers::active(self.stacks.on(layer), &self.library, &BTreeSet::new())
+                .expect("a checked doc's stacks only name layers it has");
+            glassdeck_key_layers::mask(&active).0
+        };
+        KeyMask { layers: [mask(FwLayer::Base), mask(FwLayer::Fn)] }
     }
 
     /// Controlled layers stay off until the theme's controller turns them on.
@@ -199,7 +216,7 @@ mod tests {
     fn caps(folder: &Path) -> KeyCaps {
         let keymap = Keymap::default_for(Variant::Ansi);
         let changes = Arc::new(Changes::new(Arc::new(crate::platform::Doorbell::new().unwrap())));
-        KeyCaps::start(None, keymap, changes, folder)
+        KeyCaps::start(None, keymap, changes, Arc::new(ScannerOut::default()), folder)
     }
 
     fn placed_key(caps: &KeyCaps, slot: usize) -> Option<&str> {
@@ -221,6 +238,10 @@ mod tests {
         caps.follow(FwLayer::Fn, false);
         assert_eq!(placed_key(&caps, f8), Some("send"), "Fn's stack has the game layer always on");
         assert_eq!(caps.shown[f9], Shown::Keyboard(caps.keymap.label(1, f9)));
+        let mask = caps.key_mask();
+        let scripted = |fn_layer, slot| mask.scripted(fn_layer, slot);
+        assert_eq!((scripted(false, f8), scripted(false, f9)), (false, true), "Play keeps F8's code; Blank prevents");
+        assert_eq!((scripted(true, f8), scripted(true, f9)), (true, false), "Send prevents; Keyboard is stock");
 
         let restarted = super::tests::caps(&folder);
         assert_eq!(placed_key(&restarted, f8), Some("play"));
