@@ -11,6 +11,9 @@ declare script: {
     -- Calls `callback` when the keyboard is unplugged or plugged back in. It isn't called when the script
     -- starts. A script starts as if the keyboard were plugged in, and gets `false` straight away if it isn't.
     on_keyboard: (callback: (connected: boolean) -> ()) -> (),
+    -- Calls `callback` each time a different app comes to the front of your PC, with its name as
+    -- `system.focused_app()` gives it. It isn't called when the script starts: ask `system.focused_app()` then.
+    on_focused_app: (callback: (app: string?) -> ()) -> (),
     -- Calls `callback` every `seconds` seconds until the script stops, starting one interval from now.
     -- A script can have up to 64 timers.
     every: (seconds: number, callback: () -> ()) -> (),

@@ -159,6 +159,10 @@ fn run(keyboard: Option<KeyboardAddress>, log: bool) -> Result<()> {
     let heard = module_host.clone();
     let keyboard_news = module_host.clone();
     let keyboard_blocked = module_host.clone();
+    let focus_news = module_host.clone();
+    if let Err(e) = glassdeck_platform::watch_focused_app(Box::new(move |app| drop(focus_news.send(module_host::HostCommand::FocusedApp(app))))) {
+        eprintln!("error: host scripts won't hear which app is in front: {e:#}");
+    }
     let canvas_frames = Arc::new(worker::CanvasFrames::default());
     let drawing = Arc::clone(&canvas_frames);
     let uplink = Arc::new(Uplink::new(

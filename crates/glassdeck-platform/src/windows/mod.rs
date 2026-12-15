@@ -10,7 +10,9 @@ use anyhow::{Context, Result, bail};
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
 use windows::Win32::System::Console::{FreeConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
 use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, MSG, WINEVENT_OUTOFCONTEXT};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
 use windows::Win32::System::Performance::{
     PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery,
@@ -200,4 +202,48 @@ pub fn focused_app() -> Result<Option<String>> {
     read.context("reading the focused app's program")?;
     let path = String::from_utf16(&name[..length as usize]).context("the focused app's program has a name that isn't text")?;
     Ok(std::path::Path::new(&path).file_stem().map(|stem| stem.to_string_lossy().into_owned()))
+}
+
+type FocusWatch = (Box<dyn Fn(Option<String>) + Send>, Option<String>);
+
+thread_local! {
+    static FOCUS_WATCH: std::cell::RefCell<Option<FocusWatch>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Calls `on_change` from its own thread each time a different app comes to the front, for as long as
+/// the program runs. Windows says so with EVENT_SYSTEM_FOREGROUND, so nothing is polled.
+pub fn watch_focused_app(on_change: Box<dyn Fn(Option<String>) + Send>) -> Result<()> {
+    let (started, ready) = std::sync::mpsc::channel();
+    std::thread::Builder::new().name("focused app".into()).spawn(move || {
+        FOCUS_WATCH.with(|watch| *watch.borrow_mut() = Some((on_change, focused_app().ok().flatten())));
+        // SAFETY: the callback only runs on this thread, while it pumps messages below.
+        let hook = unsafe { SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(foreground_changed), 0, 0, WINEVENT_OUTOFCONTEXT) };
+        if hook.is_invalid() {
+            let _ = started.send(Err(anyhow::anyhow!("Windows didn't let glassdeckd hear which app is in front")));
+            return;
+        }
+        let _ = started.send(Ok(()));
+        let mut message = MSG::default();
+        // SAFETY: a plain message loop on the thread that owns the hook.
+        while unsafe { GetMessageW(&raw mut message, None, 0, 0) }.as_bool() {
+            // SAFETY: `message` was just filled by GetMessageW.
+            unsafe { DispatchMessageW(&raw const message) };
+        }
+    })?;
+    ready.recv().context("the focused app watch stopped before it started")?
+}
+
+unsafe extern "system" fn foreground_changed(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    let app = match focused_app() {
+        Ok(app) => app,
+        Err(e) => return eprintln!("error: reading which app is in front: {e:#}"),
+    };
+    FOCUS_WATCH.with(|watch| {
+        if let Some((on_change, last)) = watch.borrow_mut().as_mut() {
+            if *last != app {
+                last.clone_from(&app);
+                on_change(app);
+            }
+        }
+    });
 }

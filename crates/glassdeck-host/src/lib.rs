@@ -63,6 +63,7 @@ struct HostVm {
     /// What `keyboard.connected()` answers; every script starts as if the keyboard were there.
     keyboard: Rc<Cell<bool>>,
     on_keyboard: Event,
+    on_focused_app: Event,
 }
 
 /// A package's host side: what it declares the user can set, and who turns that into data.
@@ -198,6 +199,13 @@ impl HostSide {
         self.scrub.result(host.vm.run(&on_keyboard, connected).context("in script.on_keyboard"))
     }
 
+    /// A different app came to the front of the PC, for `script.on_focused_app`.
+    pub fn set_focused_app(&self, app: Option<&str>) -> Result<()> {
+        let Some(host) = &self.host else { return Ok(()) };
+        let Some(on_focused_app) = host.on_focused_app.callback() else { return Ok(()) };
+        self.scrub.result(host.vm.run(&on_focused_app, app).context("in script.on_focused_app"))
+    }
+
     pub fn first(&self) -> &Panel {
         self.options.as_ref().map_or(&NO_OPTIONS, PackageOptions::first)
     }
@@ -299,14 +307,14 @@ impl HostVm {
         if let Some(resources) = &resources {
             vm.install_resources(&api, ResourceKind::Host, &[ResourceKind::Keyboard], resources)?;
         }
-        let (on_options, on_keyboard) = (Event::new("options"), Event::new("keyboard"));
-        install_events(lua, &api, &[&on_options, &on_keyboard])?;
+        let (on_options, on_keyboard, on_focused_app) = (Event::new("options"), Event::new("keyboard"), Event::new("focused_app"));
+        install_events(lua, &api, &[&on_options, &on_keyboard, &on_focused_app])?;
         let messages = ScriptMessages::install(lua, read_messages(messages)?, Half::Host, Sending::Messages { limit: message_limit })?;
         let keyboard = Rc::new(Cell::new(true));
         install_connected(lua, &keyboard)?;
         vm.seal()?;
         vm.load::<()>(script, "host.luau")?;
-        Ok(Self { messages, net, sockets, waits, vm, live, on_options, keyboard, on_keyboard })
+        Ok(Self { messages, net, sockets, waits, vm, live, on_options, keyboard, on_keyboard, on_focused_app })
     }
 }
 
@@ -495,6 +503,16 @@ mod tests {
         let heard: Vec<bool> = global::<Table>(&side, "heard").sequence_values().map(|v| v.unwrap()).collect();
         assert_eq!(heard, [false, true]);
         assert!(global::<bool>(&side, "seen"));
+    }
+
+    #[test]
+    fn on_focused_app_hears_each_app_that_comes_to_the_front() {
+        let side = host("heard = {}\nscript.on_focused_app(function(app) table.insert(heard, app or 'none') end)");
+        for app in [Some("Spotify"), None, Some("Code")] {
+            side.set_focused_app(app).unwrap();
+        }
+        let heard: Vec<String> = global::<Table>(&side, "heard").sequence_values().map(|v| v.unwrap()).collect();
+        assert_eq!(heard, ["Spotify", "none", "Code"]);
     }
 
     #[test]

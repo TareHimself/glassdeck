@@ -27,14 +27,10 @@ bridge.on_focus(function(app: string?)
 end)
 "#;
 
-const STARTING_HOST: &str = r#"local last: string? = nil
+const STARTING_HOST: &str = r#"keyboard.bridge.focus(system.focused_app())
 
-script.every(0.5, function()
-    local app = system.focused_app()
-    if app ~= last then
-        last = app
-        keyboard.bridge.focus(app)
-    end
+script.on_focused_app(function(app: string?)
+    keyboard.bridge.focus(app)
 end)
 "#;
 

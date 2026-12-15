@@ -42,6 +42,8 @@ pub enum HostCommand {
     Answered,
     /// The keyboard came or went, for every host side's `script.on_keyboard`
     Keyboard(bool),
+    /// A different app came to the front of the PC, for every host side's `script.on_focused_app`
+    FocusedApp(Option<String>),
 }
 
 /// Whether host scripts can reach the keyboard: only over a Link that's up and speaks our version.
@@ -225,6 +227,7 @@ impl Host {
                     self.keyboard = connected;
                     self.run_each(Instant::now(), |side| side.set_keyboard(connected));
                 }
+                Ok(HostCommand::FocusedApp(app)) => self.run_each(Instant::now(), |side| side.set_focused_app(app.as_deref())),
                 Ok(HostCommand::Answered) => self.run_each(Instant::now(), HostSide::run_answers),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,

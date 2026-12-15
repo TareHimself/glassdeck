@@ -31,6 +31,11 @@ pub mod secrets;
 #[allow(dead_code, reason = "each OS uses its own parsers, but all are built everywhere so their tests run on any machine")]
 mod parse;
 
+/// Calls `on_change` with the app's name each time a different app comes to the front of your PC.
+pub fn watch_focused_app(on_change: Box<dyn Fn(Option<String>) + Send>) -> Result<()> {
+    os::watch_focused_app(on_change)
+}
+
 /// The CPU time the calling thread has used, user and kernel together. Time it spent waiting doesn't count.
 pub fn thread_cpu_time() -> Result<Duration> {
     #[cfg(unix)]
@@ -221,6 +226,11 @@ mod tests {
         } else {
             assert!(app.is_err());
         }
+    }
+
+    #[test]
+    fn only_a_pc_can_watch_the_focused_app() {
+        assert_eq!(watch_focused_app(Box::new(|_| {})).is_ok(), cfg!(windows));
     }
 
     #[test]
