@@ -89,7 +89,6 @@
 }
 
 .detail {
-  font-family: var(--mono);
   font-size: 12px;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -111,6 +110,7 @@
 }
 
 .addressRow .detail {
+  font-family: var(--mono);
   flex: 1;
   min-width: 0;
 }
