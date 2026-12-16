@@ -46,6 +46,7 @@ import { addedWidget } from "./Widgets";
 import { OverviewHeader } from "./OverviewHeader";
 import { useDraftLayers } from "../keyLayers";
 import styles from "./Overview.module.css";
+import columns from "./OverviewColumns.module.css";
 
 
 /** What the background card says when the theme names a background that isn't in the library. */
@@ -606,7 +607,7 @@ export function Overview() {
 
   if (connection.state === "lost") {
     return (
-      <div className={styles.page}>
+      <div className={columns.page}>
         <OverviewHeader />
         <Problem>{describeError(connection.error)}</Problem>
       </div>
@@ -615,16 +616,16 @@ export function Overview() {
   if (!draft) {
     const waiting = waitingFor(connection, active);
     return (
-      <div className={styles.page}>
+      <div className={columns.page}>
         <OverviewHeader />
         {waiting !== null ? (
-          <div className={styles.columns}>
-            <section aria-label="Keyboard preview" className={styles.preview}>
+          <div className={columns.columns}>
+            <section aria-label="Keyboard preview" className={columns.preview}>
               <div className={styles.panel}>
                 <Loading label={waiting} />
               </div>
             </section>
-            <aside className={styles.aside} />
+            <aside className={columns.aside} />
           </div>
         ) : (
           active.state === "failed" && <Problem>{describeError(active.error)}</Problem>
@@ -644,7 +645,7 @@ export function Overview() {
   const area = layout?.widget_area;
 
   return (
-    <div className={styles.page}>
+    <div className={columns.page}>
       <OverviewHeader
         actions={
           <>
@@ -665,8 +666,8 @@ export function Overview() {
       ))}
       {tilesFailed && <Problem>{describeLibraryError(tilesFailed)}</Problem>}
 
-      <div className={styles.columns}>
-        <section aria-label="Keyboard preview" className={styles.preview}>
+      <div className={columns.columns}>
+        <section aria-label="Keyboard preview" className={columns.preview}>
           <div className={styles.stage}>
             <div className={styles.panel} ref={panelRef} onPointerDown={() => setSelected(null)}>
               <BackgroundThumb className={styles.layer} background={background} values={draft.background.options ?? {}} live={!liveStream} />
@@ -733,7 +734,7 @@ export function Overview() {
           </div>
         </section>
 
-        <aside className={styles.aside}>
+        <aside className={columns.aside}>
           {optionsOpen && optionsSource ? (
             <BackgroundOptionsDrawer
               background={background}

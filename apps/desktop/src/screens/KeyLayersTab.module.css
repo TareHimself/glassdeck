@@ -1,24 +1,3 @@
-.page {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.columns {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 20px;
-  align-items: flex-start;
-}
-
-.preview {
-  flex: 999 1 560px;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 .below {
   display: flex;
   flex-wrap: wrap;
@@ -60,13 +39,6 @@
 
 .panelNote {
   margin-left: auto;
-}
-
-.aside {
-  flex: 1 1 320px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
 }
 
 .card {

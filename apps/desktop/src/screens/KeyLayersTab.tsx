@@ -13,6 +13,7 @@ import { describeLibraryError } from "../library";
 import { ApplyDraft } from "./Overview";
 import { KEY_LAYERS_PATH, OverviewHeader } from "./OverviewHeader";
 import styles from "./KeyLayersTab.module.css";
+import columns from "./OverviewColumns.module.css";
 
 type View = "base" | "fn";
 
@@ -92,7 +93,7 @@ export function KeyLayersTab() {
 
   if (!draft || !layout) {
     return (
-      <div className={styles.page}>
+      <div className={columns.page}>
         <OverviewHeader />
         {active.state === "failed" && <Problem>{describeError(active.error)}</Problem>}
       </div>
@@ -158,15 +159,15 @@ export function KeyLayersTab() {
   };
 
   return (
-    <div className={styles.page}>
+    <div className={columns.page}>
       <OverviewHeader actions={<ApplyDraft state={state} updating={updating} onApply={() => void apply(draft)} />} />
       {problem && <Problem>{problem}</Problem>}
       {layersListed.state === "failed" && <Problem>{describeLibraryError(layersListed.error)}</Problem>}
       {setsListed.state === "failed" && <Problem>{describeLibraryError(setsListed.error)}</Problem>}
       {creating && <Problem>{creating}</Problem>}
 
-      <div className={styles.columns}>
-        <section aria-label="Keyboard preview" className={styles.preview}>
+      <div className={columns.columns}>
+        <section aria-label="Keyboard preview" className={columns.preview}>
           <KeyPreview
             layout={layout}
             label="Keyboard"
@@ -188,7 +189,7 @@ export function KeyLayersTab() {
           </div>
         </section>
 
-        <aside className={styles.aside}>
+        <aside className={columns.aside}>
           <section className={styles.card}>
             <div className={styles.cardHead}>
               <h2 className={styles.cardTitle}>{view === "fn" ? "Fn layers" : "Base layers"}</h2>
