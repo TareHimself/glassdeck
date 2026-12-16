@@ -89,8 +89,9 @@ export type RectOptions = Placement & Boxed & {
 -- keeps them hard but even, blending only along their edges, for pixel art.
 export type Filter = "linear" | "nearest" | "pixel"
 
--- Options for `ui:image`. `filter` is for PNGs and sprites.
-export type ImageOptions = Placement & Boxed & { radius: number?, filter: Filter? }
+-- Options for `ui:image`. `filter` is for PNGs and sprites. `tint` multiplies each pixel's colour, so a
+-- white icon comes out in the tint's colour and a translucent tint fades the picture.
+export type ImageOptions = Placement & Boxed & { radius: number?, filter: Filter?, tint: Color? }
 
 -- Options for `ui:sprite`. For a sprite from `sprite.auto`, `time` is how many seconds into the
 -- animation it is, and the animation loops. `ui:sprite` redraws when that frame ends. For one from

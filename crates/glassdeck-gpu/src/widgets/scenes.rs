@@ -142,7 +142,7 @@ fn sprites() -> Vec<Shape> {
     let sheet = Arc::new(Bitmap { key: 5, width: 2 * step, height: 2 * step, pixels: Pixels::Rgba(rgba) });
     let filtered = |index: u32, area, radius, clip, filter| {
         let part = BitmapPart { x: index % 2 * step + 1, y: index / 2 * step + 1, w: cell, h: cell };
-        Shape::Bitmap { bitmap: Arc::clone(&sheet), part: Some(part), area, radius, filter, clip }
+        Shape::Bitmap { bitmap: Arc::clone(&sheet), part: Some(part), area, radius, filter, clip, tint: None }
     };
     let sprite = |index, area, radius, clip| filtered(index, area, radius, clip, Filter::Linear);
     vec![
@@ -164,7 +164,7 @@ pub(super) fn picture(key: u64, (width, height): (u32, u32), area: Area, radius:
         [colour[0] * alpha / 255, colour[1] * alpha / 255, colour[2] * alpha / 255, alpha].map(|c| c as u8)
     };
     let rgba = (0..height).flat_map(|y| (0..width).flat_map(move |x| texel(x, y))).collect();
-    Shape::Bitmap { bitmap: Arc::new(Bitmap { key, width, height, pixels: Pixels::Rgba(rgba) }), part: None, area, radius, filter: Filter::Linear, clip }
+    Shape::Bitmap { bitmap: Arc::new(Bitmap { key, width, height, pixels: Pixels::Rgba(rgba) }), part: None, area, radius, filter: Filter::Linear, clip, tint: None }
 }
 
 /// What `testdata/widgets` holds for one scene: NAME.json and NAME.bin.

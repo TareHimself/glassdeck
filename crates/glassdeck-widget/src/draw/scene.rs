@@ -113,6 +113,9 @@ pub enum Shape {
         /// Last, and none when missing, so shapes saved before it still read
         #[cfg_attr(feature = "serde", serde(default))]
         part: Option<BitmapPart>,
+        /// Multiplies the bitmap's colours
+        #[cfg_attr(feature = "serde", serde(default))]
+        tint: Option<Color>,
     },
     /// An outline of quadratic curves (start, control, end), filled with the nonzero rule. A stroke
     /// comes as the outline of its stroke. `bounds` holds every curve; a gradient spreads over `area`.
@@ -132,8 +135,8 @@ impl Shape {
             Self::Graph { points, bottom, width, color, fill } => {
                 Self::Graph { points: points.into_iter().map(|(x, y)| (x * by, y * by)).collect(), bottom: bottom * by, width: width * by, color, fill }
             }
-            Self::Bitmap { bitmap, area: at, radius, filter, clip, part } => {
-                Self::Bitmap { bitmap, area: area(at), radius: radius * by, filter, clip: clip.map(|(left, right)| (left * by, right * by)), part }
+            Self::Bitmap { bitmap, area: at, radius, filter, clip, part, tint } => {
+                Self::Bitmap { bitmap, area: area(at), radius: radius * by, filter, clip: clip.map(|(left, right)| (left * by, right * by)), part, tint }
             }
             Self::Path { curves, bounds, area: at, paint } => {
                 Self::Path { curves: Arc::new(curves.iter().map(|curve| curve.map(|value| value * by)).collect()), bounds: area(bounds), area: area(at), paint }
@@ -207,7 +210,7 @@ fn shapes_of(
                     let at = (x + line.x - pan, y + line.y);
                     if let Some((bitmap, left, top)) = text_bitmap(cache, &mut face, &line.text, at, laid.px, *color)? {
                         let area = Area { x: left, y: top, w: bitmap.width as f32, h: bitmap.height as f32 };
-                        shapes.push(Shape::Bitmap { bitmap, part: None, area, radius: 0.0, filter: Filter::Linear, clip });
+                        shapes.push(Shape::Bitmap { bitmap, part: None, area, radius: 0.0, filter: Filter::Linear, clip, tint: None });
                     }
                 }
             }
@@ -235,22 +238,22 @@ fn shapes_of(
                     shapes.push(Shape::Graph { points, bottom: area.y + area.h, width: 2.0, color: *color, fill: *fill });
                 }
             }
-            Command::Image { resource, area, radius, filter } => {
+            Command::Image { resource, area, radius, filter, tint } => {
                 if let Some(bitmap) = image_bitmap(cache, images, resource, *area, read_resource)? {
-                    shapes.push(Shape::Bitmap { bitmap, part: None, area: *area, radius: *radius, filter: *filter, clip: None });
+                    shapes.push(Shape::Bitmap { bitmap, part: None, area: *area, radius: *radius, filter: *filter, clip: None, tint: *tint });
                 }
             }
-            Command::Sprite { sheet, index, area, radius, filter } if sheet.slot.is_some() => {
+            Command::Sprite { sheet, index, area, radius, filter, tint } if sheet.slot.is_some() => {
                 if let Some(bitmap) = image_bitmap(cache, images, &sheet.resource, *area, read_resource)? {
                     let (x, y) = sheet.cell_at(*index);
                     let part = BitmapPart { x, y, w: sheet.cell.0, h: sheet.cell.1 };
-                    shapes.push(Shape::Bitmap { bitmap, part: Some(part), area: *area, radius: *radius, filter: *filter, clip: None });
+                    shapes.push(Shape::Bitmap { bitmap, part: Some(part), area: *area, radius: *radius, filter: *filter, clip: None, tint: *tint });
                 }
             }
-            Command::Sprite { sheet, index, area, radius, filter } => {
+            Command::Sprite { sheet, index, area, radius, filter, tint } => {
                 if let Some(bitmap) = sheet_bitmap(cache, images, sheet, read_resource)? {
                     let part = padded_cell(sheet, *index);
-                    shapes.push(Shape::Bitmap { bitmap, part: Some(part), area: *area, radius: *radius, filter: *filter, clip: None });
+                    shapes.push(Shape::Bitmap { bitmap, part: Some(part), area: *area, radius: *radius, filter: *filter, clip: None, tint: *tint });
                 }
             }
             Command::Arc { cx, cy, r, from, to, width, color } => {

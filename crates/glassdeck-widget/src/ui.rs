@@ -137,9 +137,9 @@ pub enum Leaf {
 /// Drawing that fills whichever box it gets: one its options give at the top level, or one laid out.
 #[derive(Clone)]
 pub enum Figure {
-    Image { resource: ResourceRef, radius: f32, filter: Filter },
+    Image { resource: ResourceRef, radius: f32, filter: Filter, tint: Option<Color> },
     /// Cell `index` of `sheet`, counting from 0
-    Sprite { sheet: Sheet, index: u32, radius: f32, filter: Filter },
+    Sprite { sheet: Sheet, index: u32, radius: f32, filter: Filter, tint: Option<Color> },
     Bar { fraction: f32, color: Color },
     Graph { values: Vec<f32>, color: Color, fill: Option<Color>, min: Option<f32>, max: Option<f32> },
     Rect(Decor),
@@ -149,8 +149,8 @@ pub enum Figure {
 impl Figure {
     fn drawn_in(self, area: Area) -> Command {
         match self {
-            Figure::Image { resource, radius, filter } => Command::Image { resource, area, radius, filter },
-            Figure::Sprite { sheet, index, radius, filter } => Command::Sprite { sheet, index, area, radius, filter },
+            Figure::Image { resource, radius, filter, tint } => Command::Image { resource, area, radius, filter, tint },
+            Figure::Sprite { sheet, index, radius, filter, tint } => Command::Sprite { sheet, index, area, radius, filter, tint },
             Figure::Bar { fraction, color } => Command::Bar { fraction, area, color },
             Figure::Graph { values, color, fill, min, max } => Command::Graph { values, area, color, fill, min, max },
             Figure::Rect(Decor { fill, stroke, radius, shadow }) => Command::Rect { area, fill, stroke, radius, shadow },
@@ -707,14 +707,14 @@ impl UserData for Ui {
             })
         });
         methods.add_method("image", |_, ui, (handle, opts): (AnyUserData, Option<Table>)| {
-            ui.figure("image", opts, &["radius", "filter"], |o| {
-                Ok(Figure::Image { resource: resource_of(&handle)?, radius: o.number("radius", 0.0)?, filter: o.filter()? })
+            ui.figure("image", opts, &["radius", "filter", "tint"], |o| {
+                Ok(Figure::Image { resource: resource_of(&handle)?, radius: o.number("radius", 0.0)?, filter: o.filter()?, tint: o.color("tint")? })
             })
         });
         methods.add_method("sprite", |_, ui, (handle, opts): (AnyUserData, Option<Table>)| {
             let sprite = which(&handle)?;
             let picks = if sprite.is_ok() { "time" } else { "frame" };
-            ui.figure("sprite", opts, &["radius", "filter", picks], |o| {
+            ui.figure("sprite", opts, &["radius", "filter", "tint", picks], |o| {
                 let (frames, frame) = match &sprite {
                     Ok(auto) => {
                         let seconds = o.get::<f64>("time")?.ok_or_else(|| o.error("a sprite from sprite.auto needs time = seconds".into()))?;
@@ -725,7 +725,7 @@ impl UserData for Ui {
                     Err(manual) => (&manual.frames, manual.index(f64::from(o.number("frame", 1.0)?)).map_err(|e| o.error(e))?),
                 };
                 let (sheet, index) = frames.cell(frame);
-                Ok(Figure::Sprite { sheet, index, radius: o.number("radius", 0.0)?, filter: o.filter()? })
+                Ok(Figure::Sprite { sheet, index, radius: o.number("radius", 0.0)?, filter: o.filter()?, tint: o.color("tint")? })
             })
         });
         methods.add_method("path", |_, ui, (shape, opts): (Value, Option<Table>)| {

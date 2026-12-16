@@ -346,7 +346,7 @@ vec4 shadeBitmap_0(BufferedShape_0 shape_6, vec2 p_4)
     }
     vec2 _S29 = a_4.zw;
     vec2 _S30 = b_3.yz;
-    return BufferedShape_sampleImage_0(shape_6, mix(at_4.xy, at_4.zw, filtered_0((p_4 - a_4.xy) / _S29 * _S30, _S30, _S29 / _S30, b_3.w) / _S30)) * mask_0;
+    return BufferedShape_sampleImage_0(shape_6, mix(at_4.xy, at_4.zw, filtered_0((p_4 - a_4.xy) / _S29 * _S30, _S30, _S29 / _S30, b_3.w) / _S30)) * BufferedShape_first_get_0(shape_6) * mask_0;
 }
 
 float segment_0(vec2 at_5, vec2 from_0, vec2 to_0)
