@@ -17,6 +17,7 @@ import { describeLibraryError, describeUnreadable } from "../library";
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { NewEffectDialog } from "./NewEffectDialog";
+import pageStyles from "../components/Page.module.css";
 import styles from "./Effects.module.css";
 
 
@@ -132,7 +133,7 @@ export function Effects() {
   };
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <PageHeader
         title="Effects"
         actions={
@@ -190,7 +191,7 @@ export function ChooseEffect() {
   };
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <PageHeader back={{ to: "/", label: "Overview" }} title="Choose a key effect" />
       {search}
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}

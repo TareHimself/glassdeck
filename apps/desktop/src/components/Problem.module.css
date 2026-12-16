@@ -1,6 +1,6 @@
 .problem {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: #2e1a1a;
   color: var(--danger);
 }

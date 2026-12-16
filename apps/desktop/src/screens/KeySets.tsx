@@ -5,6 +5,7 @@ import { Problem } from "../components/Problem";
 import { iconOf, itemsOf, keysLabel, useKeySets } from "../keyLayers";
 import { describeLibraryError } from "../library";
 import { NewKeySetDialog } from "./NewKeySetDialog";
+import pageStyles from "../components/Page.module.css";
 import styles from "./KeyLibrary.module.css";
 
 const SHOWN_KEYS = 4;
@@ -47,7 +48,7 @@ export function KeySets() {
   const shown = sets.filter((s) => !q || s.title.toLowerCase().includes(q));
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <header className={styles.header}>
         <h1 className={styles.title}>Key sets</h1>
         <div className={styles.spacer} />

@@ -31,20 +31,6 @@
   color: var(--muted);
 }
 
-.card,
-.detail {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 16px;
-}
-
-.detail {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
 .map {
   position: relative;
   width: 100%;
@@ -53,7 +39,7 @@
 .key {
   position: absolute;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-inner);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   overflow: hidden;
@@ -103,10 +89,6 @@
   color: var(--muted);
 }
 
-.card .legend {
-  margin-top: 12px;
-}
-
 .legendItem {
   display: flex;
   align-items: center;
@@ -116,7 +98,7 @@
 .swatch {
   width: 10px;
   height: 10px;
-  border-radius: 3px;
+  border-radius: var(--radius-tiny);
   background: #3a4a66;
 }
 

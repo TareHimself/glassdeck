@@ -21,7 +21,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   background: rgba(6, 4, 20, 0.3);
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: rgba(255, 255, 255, 0.85);
@@ -43,5 +43,5 @@ button.key {
 
 .area {
   border: 1px dashed rgba(255, 255, 255, 0.35);
-  border-radius: 6px;
+  border-radius: var(--radius-inner);
 }

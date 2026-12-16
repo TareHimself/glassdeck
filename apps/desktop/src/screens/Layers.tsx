@@ -5,6 +5,7 @@ import { MiniKeyboard } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
 import { iconOf, itemsOf, keyOf, keysLabel, reloadLayers, useKeySets, useLayers } from "../keyLayers";
 import { describeLibraryError } from "../library";
+import pageStyles from "../components/Page.module.css";
 import styles from "./KeyLibrary.module.css";
 
 function TrashIcon() {
@@ -41,7 +42,7 @@ export function Layers() {
   const shown = layers.filter((l) => !q || l.layer.name.toLowerCase().includes(q));
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <header className={styles.header}>
         <h1 className={styles.title}>Layers</h1>
         <div className={styles.spacer} />

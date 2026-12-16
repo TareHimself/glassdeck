@@ -3,7 +3,7 @@
   align-items: center;
   justify-content: center;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-round);
   background: #1f2633;
   font-size: 12px;
   white-space: nowrap;

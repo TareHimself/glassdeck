@@ -5,6 +5,7 @@ import { commands, type OptionsPanel, type ThemeWidget, type Value, type WidgetS
 import { describeLibraryError } from "../library";
 import { chooseSecret, useSecrets } from "../secrets";
 import { OptionControls } from "./OptionControls";
+import { Card } from "../components/Card";
 import styles from "./SelectedWidget.module.css";
 
 const OPTIONS_SCRIPT = "options.luau";
@@ -68,7 +69,7 @@ export function SelectedWidget({
   onRemove: () => void;
 }) {
   return (
-    <section className={styles.card}>
+    <Card>
       <div className={styles.head}>
         <div className={styles.names}>
           <h2 className={styles.title}>{summary?.title ?? widget.package}</h2>
@@ -89,6 +90,6 @@ export function SelectedWidget({
       ) : (
         <div className={styles.none}>This widget has no options.</div>
       )}
-    </section>
+    </Card>
   );
 }

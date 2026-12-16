@@ -13,7 +13,7 @@
 .stage {
   position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   border: 1px solid #2a303b;
   background: #07080b;
   overflow: hidden;
@@ -45,7 +45,7 @@
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--sunken);
   border: 1px solid var(--line);
 }
@@ -71,7 +71,7 @@
 .choose {
   min-height: 36px;
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
 }
 
 .facts {

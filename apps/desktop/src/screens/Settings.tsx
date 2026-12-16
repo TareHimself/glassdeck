@@ -5,6 +5,8 @@ import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { Tooltip } from "../components/Tooltip";
 import { describeKeyboardError, useKeyboard } from "../keyboard";
+import pageStyles from "../components/Page.module.css";
+import { classes } from "../components/classes";
 import styles from "./Settings.module.css";
 
 const ON_CLOSE: { value: OnClose; name: string; detail?: string }[] = [
@@ -55,7 +57,7 @@ export function Settings() {
   };
 
   return (
-    <div className={styles.page}>
+    <div className={classes(pageStyles.page, pageStyles.narrow)}>
       <PageHeader title="Settings" />
       {problem && <Problem>{problem}</Problem>}
       <section className={styles.section}>

@@ -1,0 +1,21 @@
+.add {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--line-strong);
+  background: var(--sunken);
+  color: var(--ink);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.add:hover {
+  background: var(--raised);
+}
+
+.add[aria-expanded="true"] {
+  border-color: var(--accent);
+}

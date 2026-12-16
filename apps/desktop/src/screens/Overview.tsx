@@ -45,8 +45,10 @@ import { gripsFor, SelectionFrame } from "./SelectionFrame";
 import { addedWidget } from "./Widgets";
 import { OverviewHeader } from "./OverviewHeader";
 import { useDraftLayers } from "../keyLayers";
+import pageStyles from "../components/Page.module.css";
 import styles from "./Overview.module.css";
-import columns from "./OverviewColumns.module.css";
+import { Card } from "../components/Card";
+import { AddLink } from "../components/AddButton";
 
 
 /** What the background card says when the theme names a background that isn't in the library. */
@@ -363,13 +365,14 @@ function useArrowNudge(selected: number | null, panel: RefObject<HTMLDivElement 
 
 function StreamCard({ chosen, attached, streams }: { chosen: string | null; attached: boolean; streams: StreamEntry[] }) {
   return (
-    <section className={styles.card}>
-      <div className={styles.cardHead}>
-        <h2 className={styles.cardTitle}>Stream</h2>
+    <Card
+      title="Stream"
+      side={
         <span className={styles.live} data-live={attached || undefined} data-hidden={!chosen || undefined} aria-hidden={!chosen || undefined}>
           Live
         </span>
-      </div>
+      }
+    >
       <Select
         label="Stream"
         mono
@@ -381,7 +384,7 @@ function StreamCard({ chosen, attached, streams }: { chosen: string | null; atta
           ...streams.map((s) => ({ value: s.name, label: s.name })),
         ]}
       />
-    </section>
+    </Card>
   );
 }
 
@@ -402,8 +405,7 @@ function BackgroundCard({
   onRunsOn: (runsOn: RunsOn) => void;
 }) {
   return (
-    <section className={styles.card}>
-      <h2 className={styles.cardTitle}>Background</h2>
+    <Card title="Background">
       <div className={styles.current}>
         <BackgroundThumb className={styles.thumb} background={background} />
         <div className={styles.currentText}>
@@ -427,14 +429,13 @@ function BackgroundCard({
         </Button>
       </div>
       {runsOn && <Segments fill label="Runs on" options={RUNS_ON} value={runsOn} onChange={onRunsOn} />}
-    </section>
+    </Card>
   );
 }
 
 function EffectCard({ id, title, saved }: { id: string | null; title: string; saved: EffectSummary | undefined }) {
   return (
-    <section className={styles.card}>
-      <h2 className={styles.cardTitle}>Key effect</h2>
+    <Card title="Key effect">
       <div className={styles.current}>
         <div className={styles.effectThumb}>{id && <EffectThumb id={id} />}</div>
         <div className={styles.currentText}>
@@ -454,7 +455,7 @@ function EffectCard({ id, title, saved }: { id: string | null; title: string; sa
           <Button disabled>Edit</Button>
         )}
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -468,15 +469,7 @@ type WidgetsCardProps = {
 
 function WidgetsCard({ widgets, selected, onSelect, titleOf, summaryOf }: WidgetsCardProps) {
   return (
-    <section className={styles.card}>
-      <div className={styles.cardHead}>
-        <h2 className={styles.cardTitle}>Widgets</h2>
-        <Link className={styles.add} aria-label="Add widget" to="/choose/widget">
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
-            <path d="M8 3v10M3 8h10" />
-          </svg>
-        </Link>
-      </div>
+    <Card title="Widgets" side={<AddLink label="Add widget" to="/choose/widget" />}>
       <div className={styles.widgetList}>
         {widgets.map((widget, i) => (
           <button key={i} type="button" className={styles.widgetRow} aria-pressed={selected === i} onClick={() => onSelect(i)}>
@@ -490,7 +483,7 @@ function WidgetsCard({ widgets, selected, onSelect, titleOf, summaryOf }: Widget
           </button>
         ))}
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -607,7 +600,7 @@ export function Overview() {
 
   if (connection.state === "lost") {
     return (
-      <div className={columns.page}>
+      <div className={pageStyles.page}>
         <OverviewHeader />
         <Problem>{describeError(connection.error)}</Problem>
       </div>
@@ -616,16 +609,16 @@ export function Overview() {
   if (!draft) {
     const waiting = waitingFor(connection, active);
     return (
-      <div className={columns.page}>
+      <div className={pageStyles.page}>
         <OverviewHeader />
         {waiting !== null ? (
-          <div className={columns.columns}>
-            <section aria-label="Keyboard preview" className={columns.preview}>
+          <div className={pageStyles.columns}>
+            <section aria-label="Keyboard preview" className={pageStyles.main}>
               <div className={styles.panel}>
                 <Loading label={waiting} />
               </div>
             </section>
-            <aside className={columns.aside} />
+            <aside className={pageStyles.aside} />
           </div>
         ) : (
           active.state === "failed" && <Problem>{describeError(active.error)}</Problem>
@@ -645,7 +638,7 @@ export function Overview() {
   const area = layout?.widget_area;
 
   return (
-    <div className={columns.page}>
+    <div className={pageStyles.page}>
       <OverviewHeader
         actions={
           <>
@@ -666,8 +659,8 @@ export function Overview() {
       ))}
       {tilesFailed && <Problem>{describeLibraryError(tilesFailed)}</Problem>}
 
-      <div className={columns.columns}>
-        <section aria-label="Keyboard preview" className={columns.preview}>
+      <div className={pageStyles.columns}>
+        <section aria-label="Keyboard preview" className={pageStyles.main}>
           <div className={styles.stage}>
             <div className={styles.panel} ref={panelRef} onPointerDown={() => setSelected(null)}>
               <BackgroundThumb className={styles.layer} background={background} values={draft.background.options ?? {}} live={!liveStream} />
@@ -734,7 +727,7 @@ export function Overview() {
           </div>
         </section>
 
-        <aside className={columns.aside}>
+        <aside className={pageStyles.aside}>
           {optionsOpen && optionsSource ? (
             <BackgroundOptionsDrawer
               background={background}

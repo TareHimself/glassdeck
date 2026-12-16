@@ -7,86 +7,15 @@
   font-size: 13px;
 }
 
-.layerSwitch {
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-}
-
-.switchButton {
-  min-height: 36px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.switchButton[aria-pressed="true"] {
-  background: var(--selected);
-  color: var(--ink);
-}
-
-.switchButton[data-fn][aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
 .panelNote {
   margin-left: auto;
-}
-
-.card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.cardHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 0 2px 8px;
-}
-
-.cardTitle {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-}
-
-.add {
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  border: 1px solid var(--line-strong);
-  background: var(--sunken);
-  color: var(--ink);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.add[data-open] {
-  border-color: var(--accent);
 }
 
 .picker {
   margin: 2px 4px 6px;
   padding: 8px;
   border: 1px solid var(--line-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--sunken);
   display: flex;
   flex-direction: column;
@@ -96,7 +25,7 @@
 .pickSearch {
   min-height: 38px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   border: 1px solid var(--line-strong);
   background: var(--bg);
   color: var(--ink);
@@ -118,7 +47,7 @@
   gap: 8px;
   padding: 0 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-inner);
   background: transparent;
   color: var(--ink);
   text-align: left;
@@ -160,7 +89,7 @@
 
 .newLayer {
   min-height: 38px;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   border: 1px dashed var(--line-strong);
   color: var(--ink);
   text-decoration: none;
@@ -197,7 +126,7 @@
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
-  border-radius: 6px;
+  border-radius: var(--radius-inner);
 }
 
 .groupName[data-drop] {
@@ -208,7 +137,7 @@
   margin: 2px 4px;
   min-height: 40px;
   border: 1px dashed var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   color: #6f7a8b;
   font-size: 12px;
   display: flex;
@@ -225,7 +154,7 @@
   flex-direction: column;
   gap: 6px;
   padding: 4px;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
 }
 
 .row[data-selected] {
@@ -255,7 +184,7 @@
   width: 28px;
   height: 44px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-inner);
   background: transparent;
   color: #6f7a8b;
   cursor: grab;
@@ -270,7 +199,7 @@
   min-width: 0;
   min-height: 44px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-inner);
   background: transparent;
   color: var(--ink);
   text-align: left;
@@ -297,7 +226,7 @@
   width: 32px;
   height: 32px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
@@ -322,7 +251,7 @@
   display: flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   background: var(--sunken);
   border: 1px solid var(--line);
 }
@@ -331,7 +260,7 @@
   min-height: 32px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-inner);
   background: transparent;
   color: var(--muted);
   font-size: 12px;
@@ -347,7 +276,7 @@
 .edit {
   min-height: 36px;
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--ink);
@@ -414,7 +343,7 @@
 .controllerEdit {
   min-height: 32px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--ink);

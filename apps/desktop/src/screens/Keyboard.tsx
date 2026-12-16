@@ -5,6 +5,8 @@ import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, dismissCrash, importBackup, installedOf, mine, nextRun, refreshKeyboard, restartKeyScanner, rowState, scannerSerial, shownCrash, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
 import { checkAgain, describeBuild, sameChange, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardUpdate, useUpdating } from "../keyboardUpdate";
+import pageStyles from "../components/Page.module.css";
+import { classes } from "../components/classes";
 import styles from "./Keyboard.module.css";
 
 const ZADIG_URL = "https://zadig.akeo.ie";
@@ -497,7 +499,7 @@ export function Keyboard() {
   const keyboard = useKeyboard((s) => s.keyboard);
   const lookError = useKeyboard((s) => s.lookError);
   return (
-    <div className={styles.page}>
+    <div className={classes(pageStyles.page, pageStyles.narrow)}>
       <PageHeader title="Keyboard" />
       {keyboard === null || keyboard.software === "absent" ? (
         <div className={styles.hint}>{keyboard === null ? (lookError ?? "Looking for the keyboard…") : "No keyboard found. Plug it into this PC."}</div>

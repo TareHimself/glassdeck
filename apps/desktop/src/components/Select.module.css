@@ -6,7 +6,7 @@
   min-width: 0;
   min-height: 44px;
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--ink);
@@ -37,7 +37,7 @@
   min-width: var(--radix-select-trigger-width);
   max-height: var(--radix-select-content-available-height);
   padding: 6px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: #1b2029;
   border: 1px solid var(--line-strong);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
@@ -48,7 +48,7 @@
   align-items: center;
   min-height: 40px;
   padding: 0 12px;
-  border-radius: 7px;
+  border-radius: var(--radius-inner);
   color: var(--ink);
   outline: none;
   cursor: pointer;

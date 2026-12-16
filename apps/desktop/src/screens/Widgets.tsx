@@ -17,6 +17,7 @@ import { describeLibraryError, describeUnreadable, sizeLabel } from "../library"
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { NewWidgetDialog } from "./NewWidgetDialog";
+import pageStyles from "../components/Page.module.css";
 import styles from "./Widgets.module.css";
 
 type Library = { state: "loading" } | { state: "ready"; widgets: WidgetSummary[]; unreadable: UnreadablePackage[] } | { state: "failed"; error: LibraryError };
@@ -116,7 +117,7 @@ export function Widgets() {
   };
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <PageHeader
         title="Widgets"
         actions={
@@ -168,7 +169,7 @@ export function AddWidget() {
   };
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <PageHeader back={{ to: "/", label: "Overview" }} title="Add a widget" />
       {search}
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}

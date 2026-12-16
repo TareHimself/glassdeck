@@ -14,7 +14,7 @@
   width: 100%;
   background: var(--surface);
   border: 1px solid var(--line-strong);
-  border-radius: 16px;
+  border-radius: var(--radius-large);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
   padding: 22px;
   display: flex;
@@ -39,7 +39,7 @@
 .close {
   width: 40px;
   height: 40px;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   border: 0;
   background: transparent;
   color: var(--muted);

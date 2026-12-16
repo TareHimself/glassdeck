@@ -9,6 +9,8 @@ import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { describeLibraryError } from "../library";
 import { chooseLabel, usePicker } from "../picking";
+import { Card } from "../components/Card";
+import pageStyles from "../components/Page.module.css";
 import styles from "./VideoPage.module.css";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
@@ -39,7 +41,7 @@ export function ImagePage({ id }: { id: string }) {
   const { background, record, path, width, height } = loaded.image;
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <PageHeader
         back={back}
         title={background.title}
@@ -51,22 +53,23 @@ export function ImagePage({ id }: { id: string }) {
       {applying.problem && <Problem>{applying.problem}</Problem>}
       {replacing.problem && <Problem>{describeLibraryError(replacing.problem)}</Problem>}
 
-      <div className={styles.columns}>
-        <section aria-label="Preview" className={styles.preview}>
+      <div className={pageStyles.columns}>
+        <section aria-label="Preview" className={pageStyles.main}>
           <div className={styles.stage}>
             <img className={styles.video} alt={background.title} src={`${convertFileSrc(path)}?at=${loaded.at}`} />
             {replacing.picking.state === "loading" && <Loading label="Fitting the new picture to the keyboard" />}
           </div>
         </section>
 
-        <aside className={styles.aside}>
-          <section className={styles.card}>
-            <div className={styles.cardHead}>
-              <h2 className={styles.cardTitle}>Image</h2>
+        <aside className={pageStyles.aside}>
+          <Card
+            title="Image"
+            side={
               <Button className={styles.small} disabled={replacing.busy} onClick={() => void replacing.choose()}>
                 {chooseLabel(replacing.picking, "Replace file")}
               </Button>
-            </div>
+            }
+          >
             <div className={styles.facts}>
               <span className={styles.muted}>Size</span>
               <span>
@@ -75,7 +78,7 @@ export function ImagePage({ id }: { id: string }) {
               <span className={styles.muted}>From</span>
               <span className={styles.from}>{record.from}</span>
             </div>
-          </section>
+          </Card>
         </aside>
       </div>
     </div>

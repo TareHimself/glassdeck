@@ -1,7 +1,7 @@
 .panel {
   position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: 14px;
+  border-radius: var(--radius-large);
   overflow: hidden;
   container-type: inline-size;
   border: 1px solid #2a303b;
@@ -56,7 +56,7 @@
 .mini {
   position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   overflow: hidden;
   container-type: inline-size;
   border: 1px solid #2a303b;

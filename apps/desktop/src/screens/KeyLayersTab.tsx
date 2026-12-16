@@ -12,8 +12,11 @@ import { dropped, iconOf, itemsOf, keyOf, keysLabel, ordered, priorityOf, PRIORI
 import { describeLibraryError } from "../library";
 import { ApplyDraft } from "./Overview";
 import { KEY_LAYERS_PATH, OverviewHeader } from "./OverviewHeader";
+import pageStyles from "../components/Page.module.css";
 import styles from "./KeyLayersTab.module.css";
-import columns from "./OverviewColumns.module.css";
+import { Card } from "../components/Card";
+import { Segments } from "../components/Segments";
+import { AddButton } from "../components/AddButton";
 
 type View = "base" | "fn";
 
@@ -93,7 +96,7 @@ export function KeyLayersTab() {
 
   if (!draft || !layout) {
     return (
-      <div className={columns.page}>
+      <div className={pageStyles.page}>
         <OverviewHeader />
         {active.state === "failed" && <Problem>{describeError(active.error)}</Problem>}
       </div>
@@ -159,15 +162,15 @@ export function KeyLayersTab() {
   };
 
   return (
-    <div className={columns.page}>
+    <div className={pageStyles.page}>
       <OverviewHeader actions={<ApplyDraft state={state} updating={updating} onApply={() => void apply(draft)} />} />
       {problem && <Problem>{problem}</Problem>}
       {layersListed.state === "failed" && <Problem>{describeLibraryError(layersListed.error)}</Problem>}
       {setsListed.state === "failed" && <Problem>{describeLibraryError(setsListed.error)}</Problem>}
       {creating && <Problem>{creating}</Problem>}
 
-      <div className={columns.columns}>
-        <section aria-label="Keyboard preview" className={columns.preview}>
+      <div className={pageStyles.columns}>
+        <section aria-label="Keyboard preview" className={pageStyles.main}>
           <KeyPreview
             layout={layout}
             label="Keyboard"
@@ -177,38 +180,34 @@ export function KeyLayersTab() {
             }}
           />
           <div className={styles.below}>
-            <div role="group" aria-label="Firmware layer" className={styles.layerSwitch}>
-              <button type="button" aria-pressed={view === "base"} className={styles.switchButton} onClick={() => setView("base")}>
-                Base
-              </button>
-              <button type="button" aria-pressed={view === "fn"} className={styles.switchButton} data-fn onClick={() => setView("fn")}>
-                Fn held
-              </button>
-            </div>
+            <Segments
+              compact
+              label="Firmware layer"
+              options={[
+                { value: "base", name: "Base" },
+                { value: "fn", name: "Fn held", accent: true },
+              ]}
+              value={view}
+              onChange={setView}
+            />
             <span className={styles.panelNote}>1920 × 1080 panel, ANSI</span>
           </div>
         </section>
 
-        <aside className={columns.aside}>
-          <section className={styles.card}>
-            <div className={styles.cardHead}>
-              <h2 className={styles.cardTitle}>{view === "fn" ? "Fn layers" : "Base layers"}</h2>
-              <button
-                type="button"
-                className={styles.add}
-                data-open={picking || undefined}
+        <aside className={pageStyles.aside}>
+          <Card
+            title={view === "fn" ? "Fn layers" : "Base layers"}
+            side={
+              <AddButton
                 aria-expanded={picking}
                 aria-label="Add a layer"
                 onClick={() => {
                   setPicking(!picking);
                   setQuery("");
                 }}
-              >
-                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
-                  <path d="M8 3v10M3 8h10" />
-                </svg>
-              </button>
-            </div>
+              />
+            }
+          >
             {picking && (
               <div className={styles.picker}>
                 <input type="search" className={styles.pickSearch} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${layers.length} layers`} aria-label="Search layers" />
@@ -355,7 +354,7 @@ export function KeyLayersTab() {
                 </>
               )}
             </div>
-          </section>
+          </Card>
         </aside>
       </div>
     </div>

@@ -15,6 +15,9 @@ import { describeLibraryError } from "../library";
 import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check } from "../sourceEditor";
 import { OptionControls, type Chosen } from "./OptionControls";
 import { chooseSecret } from "../secrets";
+import { Card } from "../components/Card";
+import pageStyles from "../components/Page.module.css";
+import { classes } from "../components/classes";
 import styles from "./CanvasEditor.module.css";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
@@ -173,7 +176,7 @@ export function CanvasEditor({ id }: { id: string }) {
 
   if (loaded.state === "failed")
     return (
-      <div className={styles.page}>
+      <div className={pageStyles.page}>
         <PageHeader back={back} title="" />
         <Problem>{describeLibraryError(loaded.error)}</Problem>
       </div>
@@ -186,7 +189,7 @@ export function CanvasEditor({ id }: { id: string }) {
   const hasOptions = panel !== null && !(panel.state === "ready" && panel.items.length === 0);
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <PageHeader
         back={back}
         title={background.title}
@@ -205,7 +208,7 @@ export function CanvasEditor({ id }: { id: string }) {
       {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
       {applying.problem && <Problem>{applying.problem}</Problem>}
 
-      <div className={styles.columns}>
+      <div className={classes(pageStyles.columns, pageStyles.stretch)}>
         <SourcePanel
           className={styles.source}
           tabs={FILES}
@@ -250,11 +253,7 @@ export function CanvasEditor({ id }: { id: string }) {
             </div>
           </section>
 
-          <section aria-label="Inputs" className={styles.card}>
-            <div className={styles.cardHead}>
-              <h2 className={styles.cardTitle}>Inputs, live</h2>
-              <span className={styles.note}>set by keyboard.luau</span>
-            </div>
+          <Card label="Inputs" title="Inputs, live" side={<span className={styles.note}>set by keyboard.luau</span>}>
             <div className={styles.inputs}>
               {colors.map((input) => (
                 <div key={input.name} className={styles.input}>
@@ -270,20 +269,16 @@ export function CanvasEditor({ id }: { id: string }) {
                 </div>
               ))}
             </div>
-          </section>
+          </Card>
 
           {hasOptions && (
-            <section aria-label="Options" className={styles.card}>
-              <div className={styles.cardHead}>
-                <h2 className={styles.cardTitle}>Options</h2>
-                <span className={styles.note}>from options.luau</span>
-              </div>
+            <Card label="Options" title="Options" side={<span className={styles.note}>from options.luau</span>}>
               {panel.state === "ready" ? (
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
               ) : (
                 <div className={styles.failed}>{panel.reason}</div>
               )}
-            </section>
+            </Card>
           )}
         </div>
       </div>

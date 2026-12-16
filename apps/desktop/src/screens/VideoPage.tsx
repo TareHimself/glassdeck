@@ -11,6 +11,8 @@ import { Problem } from "../components/Problem";
 import { convertedPercent, type Converting } from "../conversions";
 import { describeLibraryError } from "../library";
 import { VideoCutter, type Chosen } from "./VideoCutter";
+import { Card } from "../components/Card";
+import pageStyles from "../components/Page.module.css";
 import styles from "./VideoPage.module.css";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
@@ -152,7 +154,7 @@ export function VideoPage({ id }: { id: string }) {
   const preview = staged?.jpeg ?? video?.preview ?? null;
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <PageHeader
         back={back}
         title={background.title}
@@ -169,8 +171,8 @@ export function VideoPage({ id }: { id: string }) {
       {applying.problem && <Problem>{applying.problem}</Problem>}
       {conversion?.state === "failed" && <Problem>{CONVERSION_FAILED}</Problem>}
 
-      <div className={styles.columns}>
-        <section aria-label="Preview" className={styles.preview}>
+      <div className={pageStyles.columns}>
+        <section aria-label="Preview" className={pageStyles.main}>
           <div className={styles.stage}>
             {video && !unplayable && (
               <video
@@ -220,25 +222,25 @@ export function VideoPage({ id }: { id: string }) {
           {unplayable && <span className={styles.muted}>This video can't play in the app</span>}
         </section>
 
-        <aside className={styles.aside}>
-          <section className={styles.card}>
-            <div className={styles.cardHead}>
-              <h2 className={styles.cardTitle}>Video</h2>
+        <aside className={pageStyles.aside}>
+          <Card
+            title="Video"
+            side={
               <Button className={styles.small} disabled={converting !== null} onClick={() => setReplacing(true)}>
                 Replace file
               </Button>
-            </div>
+            }
+          >
             {video ? <Facts facts={video.facts} from={record.from} /> : <span className={styles.from}>{record.from}</span>}
-          </section>
-          <section className={styles.card}>
-            <h2 className={styles.cardTitle}>Preview image</h2>
+          </Card>
+          <Card title="Preview image">
             <div className={styles.still}>
               <div className={styles.thumb}>{preview && <img alt="" src={`data:image/jpeg;base64,${preview}`} />}</div>
               <Button disabled={!video || unplayable} onClick={() => void grabFrame()}>
                 Use this frame
               </Button>
             </div>
-          </section>
+          </Card>
         </aside>
       </div>
 

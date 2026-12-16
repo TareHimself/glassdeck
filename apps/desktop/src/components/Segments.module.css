@@ -3,7 +3,7 @@
   align-self: flex-start;
   gap: 4px;
   padding: 4px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--sunken);
   border: 1px solid var(--line);
 }
@@ -14,7 +14,7 @@
   gap: 7px;
   min-height: 40px;
   padding: 0 16px;
-  border-radius: 7px;
+  border-radius: var(--radius-inner);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -22,9 +22,23 @@
   cursor: pointer;
 }
 
-.segment[data-state="on"] {
+a.segment {
+  text-decoration: none;
+}
+
+.segment:hover {
+  color: var(--ink);
+}
+
+.segment[data-state="on"],
+.segment[aria-current="page"] {
   background: var(--selected);
   color: var(--ink);
+}
+
+.segment[data-accent][data-state="on"] {
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 
 .segments[data-fill] {

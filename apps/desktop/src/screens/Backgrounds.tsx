@@ -20,6 +20,7 @@ import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { KIND_NAMES } from "./backgroundKinds";
 import { NewBackgroundDialog } from "./NewBackgroundDialog";
+import pageStyles from "../components/Page.module.css";
 import styles from "./Backgrounds.module.css";
 
 type Library = { state: "loading" } | { state: "ready"; backgrounds: BackgroundSummary[]; unreadable: UnreadablePackage[] } | { state: "failed"; error: LibraryError };
@@ -109,7 +110,7 @@ export function Backgrounds() {
   const openNew = () => setCreating({ state: "open", file: undefined, opened: Date.now() });
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <PageHeader
         title="Backgrounds"
         actions={
@@ -158,7 +159,7 @@ export function ChooseBackground() {
   };
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <PageHeader back={{ to: "/", label: "Overview" }} title="Choose a background" />
       {search}
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}

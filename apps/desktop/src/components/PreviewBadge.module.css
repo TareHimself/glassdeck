@@ -5,7 +5,7 @@
   z-index: 1;
   width: 32px;
   height: 32px;
-  border-radius: 999px;
+  border-radius: var(--radius-round);
   background: rgba(8, 10, 14, 0.72);
   color: #8dbcff;
   display: flex;
@@ -60,7 +60,7 @@
   z-index: 1;
   width: 32px;
   height: 32px;
-  border-radius: 999px;
+  border-radius: var(--radius-round);
   background: rgba(8, 10, 14, 0.72);
   color: var(--warn);
   display: flex;

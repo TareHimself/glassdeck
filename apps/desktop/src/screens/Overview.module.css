@@ -26,7 +26,7 @@
 .panel {
   position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: 14px;
+  border-radius: var(--radius-large);
   overflow: hidden;
   container-type: inline-size;
   border: 1px solid #2a303b;
@@ -115,7 +115,7 @@
   flex: none;
   width: 64px;
   height: 36px;
-  border-radius: 6px;
+  border-radius: var(--radius-inner);
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -125,24 +125,6 @@
 
 .effectStill {
   height: 100%;
-}
-
-.card {
-  position: relative;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.cardTitle {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
 }
 
 .current {
@@ -155,7 +137,7 @@
   flex: none;
   width: 64px;
   height: 36px;
-  border-radius: 6px;
+  border-radius: var(--radius-inner);
 }
 
 .currentText {
@@ -183,7 +165,7 @@
 
 .twoButtons > * {
   min-height: 40px;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
 }
 
 .linkButton {
@@ -197,7 +179,7 @@
 
 .live {
   padding: 3px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-round);
   border: 1px solid #3a4250;
   color: var(--muted);
   font-size: 12px;
@@ -231,7 +213,7 @@
   gap: 10px;
   min-height: 44px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
 }
 
 .widgetName {
@@ -255,25 +237,6 @@
   font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
-}
-
-.cardHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.add {
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  border: 1px solid var(--line-strong);
-  background: var(--sunken);
-  color: var(--ink);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .widgetRow[aria-pressed="true"] {

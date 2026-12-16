@@ -1,6 +1,6 @@
 .area {
   position: relative;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   overflow: hidden;
   border: 1px solid #2a303b;
   container-type: inline-size;
@@ -76,7 +76,7 @@
   width: 76px;
   min-height: 40px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--ink);

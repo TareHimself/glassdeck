@@ -1,28 +1,7 @@
-.page {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.columns {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  align-items: flex-start;
-}
-
-.preview {
-  flex: 999 1 560px;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
 .stage {
   position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: 12px;
+  border-radius: var(--radius);
   overflow: hidden;
   border: 1px solid #2a303b;
   background: #07080b;
@@ -54,13 +33,13 @@
 .bar {
   width: 46%;
   height: 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-tiny);
   background: var(--line);
 }
 
 .barFill {
   height: 100%;
-  border-radius: 3px;
+  border-radius: var(--radius-tiny);
   background: var(--ok);
 }
 
@@ -82,7 +61,7 @@
 .play {
   width: 44px;
   height: 44px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);
@@ -101,7 +80,7 @@
   position: relative;
   flex: 1 1 200px;
   height: 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-tiny);
   background: var(--line);
 }
 
@@ -110,45 +89,14 @@
   left: 0;
   top: 0;
   bottom: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-tiny);
   background: var(--accent);
-}
-
-.aside {
-  flex: 1 1 340px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.cardHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.cardTitle {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
 }
 
 .small {
   min-height: 36px;
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   font-size: 13px;
 }
 
@@ -180,7 +128,7 @@
   flex: none;
   width: 96px;
   height: 54px;
-  border-radius: 6px;
+  border-radius: var(--radius-inner);
   overflow: hidden;
   background: var(--sunken);
 }

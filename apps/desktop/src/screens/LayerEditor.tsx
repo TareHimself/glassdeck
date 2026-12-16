@@ -6,6 +6,8 @@ import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
 import { iconOf, itemsOf, keyOf, keysLabel, reloadLayers, useKeySets } from "../keyLayers";
 import { describeLibraryError } from "../library";
+import { Card } from "../components/Card";
+import pageStyles from "../components/Page.module.css";
 import styles from "./LayerEditor.module.css";
 
 const LIBRARY = { to: "/layers", label: "Layers" };
@@ -130,7 +132,7 @@ export function LayerEditor() {
 
   if (loaded.state === "failed")
     return (
-      <div className={styles.page}>
+      <div className={pageStyles.page}>
         <Link className={styles.back} to={back.to}>
           {back.label}
         </Link>
@@ -196,7 +198,7 @@ export function LayerEditor() {
   const slotLabel = slot === null ? "" : layout.labels[slot] || "Space";
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <header className={styles.header}>
         <Link className={styles.back} to={back.to}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -211,8 +213,8 @@ export function LayerEditor() {
       </header>
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
 
-      <div className={styles.columns}>
-        <section aria-label="Layer preview" className={styles.preview}>
+      <div className={pageStyles.columns}>
+        <section aria-label="Layer preview" className={pageStyles.main}>
           <KeyPreview layout={layout} label="Layer" looks={looks} onPress={press} />
           <div className={styles.below}>
             {armed && (
@@ -299,18 +301,16 @@ export function LayerEditor() {
           </section>
         </section>
 
-        <aside className={styles.aside}>
-          <section aria-label="Key set settings" className={styles.card}>
-            <h2 className={styles.cardTitle}>Key set settings</h2>
+        <aside className={pageStyles.aside}>
+          <Card label="Key set settings" title="Key set settings">
             {layerSets.map((setId) => (
               <div key={setId} className={styles.setSettings}>
                 <span className={styles.setSettingsName}>{setTitle(sets, setId)}</span>
                 <span className={styles.none}>No settings</span>
               </div>
             ))}
-          </section>
-          <section aria-label={slotLabel} className={styles.card}>
-            <h2 className={styles.cardTitle}>{slotLabel}</h2>
+          </Card>
+          <Card label={slotLabel} title={slotLabel}>
             {current ? (
               <>
                 <div className={styles.placed}>
@@ -352,7 +352,7 @@ export function LayerEditor() {
             ) : (
               <span className={styles.empty}>Nothing here in this layer. Pick a key below the preview, then click here.</span>
             )}
-          </section>
+          </Card>
         </aside>
       </div>
     </div>

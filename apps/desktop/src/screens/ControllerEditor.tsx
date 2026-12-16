@@ -8,6 +8,9 @@ import { SourcePanel, useDebugLog, type StatusTone } from "../components/SourceP
 import { describeLibraryError } from "../library";
 import { openedAs, useSourceEditor, type Check } from "../sourceEditor";
 import { ResourceGallery } from "./ResourceGallery";
+import { Card } from "../components/Card";
+import pageStyles from "../components/Page.module.css";
+import { classes } from "../components/classes";
 import styles from "./WidgetEditor.module.css";
 
 const BACK = { to: "/key-layers", label: "Key layers" };
@@ -48,7 +51,7 @@ export function ControllerEditor() {
   if (loaded.state === "loading") return <PageHeader back={back} title="" />;
   if (loaded.state === "failed")
     return (
-      <div className={styles.page}>
+      <div className={pageStyles.page}>
         <PageHeader back={back} title="" />
         <Problem>{describeLibraryError(loaded.error)}</Problem>
       </div>
@@ -58,7 +61,7 @@ export function ControllerEditor() {
   const tone: StatusTone = check.state === "done" ? (check.result.problems.length > 0 ? "problem" : "ok") : check.state === "unavailable" ? "problem" : undefined;
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <PageHeader
         back={back}
         title={controller.title}
@@ -76,7 +79,7 @@ export function ControllerEditor() {
 
       {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
 
-      <div className={styles.columns}>
+      <div className={classes(pageStyles.columns, pageStyles.stretch)}>
         <SourcePanel
           className={styles.source}
           tabs={SCRIPT_ORDER}
@@ -95,13 +98,15 @@ export function ControllerEditor() {
           }}
         />
 
-        <aside className={styles.aside}>
-          <section aria-label="Details" className={styles.details}>
-            <label htmlFor="ke-title">Title</label>
-            <label htmlFor="ke-version">Version</label>
-            <input id="ke-title" type="text" value={editor.title} onChange={(e) => editor.setTitle(e.target.value)} />
-            <input id="ke-version" type="text" data-mono value={editor.version} spellCheck={false} onChange={(e) => editor.setVersion(e.target.value)} />
-          </section>
+        <aside className={pageStyles.aside}>
+          <Card label="Details">
+            <div className={styles.details}>
+              <label htmlFor="ke-title">Title</label>
+              <label htmlFor="ke-version">Version</label>
+              <input id="ke-title" type="text" value={editor.title} onChange={(e) => editor.setTitle(e.target.value)} />
+              <input id="ke-version" type="text" data-mono value={editor.version} spellCheck={false} onChange={(e) => editor.setVersion(e.target.value)} />
+            </div>
+          </Card>
         </aside>
       </div>
     </div>

@@ -6,6 +6,7 @@ import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { describeKeyboardError } from "../keyboard";
 import { heightOf, NO_HISTORY, nextHistories, scaleOf, tracePoints, type KeyHistory } from "../keyTravel";
+import { Card } from "../components/Card";
 import styles from "./KeyActuation.module.css";
 
 /** The pause between one read finishing and the next starting. */
@@ -64,7 +65,7 @@ function KeyMap({ layout, keys, scale, selected, onPick }: { layout: PanelLayout
   const width = Math.max(...boxes.map((b) => b.left + b.width)) - left;
   const height = Math.max(...boxes.map((b) => b.top + b.height)) - top;
   return (
-    <section aria-label="Keys" className={styles.card}>
+    <Card label="Keys">
       <div className={styles.map} style={{ aspectRatio: `${width} / ${height}` }}>
         {boxes.map((box, i) => {
           const key = keys[i];
@@ -113,7 +114,7 @@ function KeyMap({ layout, keys, scale, selected, onPick }: { layout: PanelLayout
           Set here
         </span>
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -201,7 +202,7 @@ function Selected({ index, label, keyNow, history, scale }: { index: number; lab
     ["State", keyNow.pressed ? "Pressed" : "Up", keyNow.pressed ? styles.pressed : styles.up],
   ];
   return (
-    <section aria-label="Selected key" className={styles.detail}>
+    <Card label="Selected key">
       <div className={styles.stats}>
         <h2 className={styles.keyName}>{label}</h2>
         {stats.map(([name, value, tone]) => (
@@ -232,7 +233,7 @@ function Selected({ index, label, keyNow, history, scale }: { index: number; lab
           </span>
         )}
       </div>
-    </section>
+    </Card>
   );
 }
 

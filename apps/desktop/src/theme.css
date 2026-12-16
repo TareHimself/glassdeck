@@ -17,8 +17,13 @@
   --ok: #3ecf8e;
   --warn: #f0c46c;
   --danger: #ff8a7a;
+  --radius-large: 16px;
   --radius: 12px;
+  --radius-control: 10px;
   --radius-small: 8px;
+  --radius-inner: 6px;
+  --radius-tiny: 3px;
+  --radius-round: 999px;
   --font: "Inter Variable", "Segoe UI Variable", system-ui, sans-serif;
   --mono: "JetBrains Mono Variable", "Cascadia Mono", monospace;
 }

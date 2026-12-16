@@ -13,35 +13,6 @@
   font-weight: 700;
 }
 
-.tabs {
-  display: flex;
-  gap: 2px;
-  padding: 4px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-}
-
-.tab {
-  min-height: 36px;
-  padding: 0 16px;
-  border-radius: 7px;
-  color: var(--muted);
-  text-decoration: none;
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-}
-
-.tab:hover {
-  color: var(--ink);
-}
-
-.tab[aria-current="page"] {
-  background: var(--selected);
-  color: var(--ink);
-}
-
 .spacer {
   flex: 1;
 }

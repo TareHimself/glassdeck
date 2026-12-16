@@ -28,7 +28,7 @@ test("the Key layers tab shows each stack's layers by priority and applies the c
   await expect(page.getByRole("button", { name: "Remove Music from Base" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Fn held" }).click();
+  await page.getByRole("radio", { name: "Fn held" }).click();
   await expect(page.getByRole("heading", { name: "Fn layers" })).toBeVisible();
   await page.getByRole("button", { name: "Add a layer" }).click();
   await expect(page.getByRole("option", { name: /Fn tools/ })).toHaveAttribute("aria-disabled", "true");

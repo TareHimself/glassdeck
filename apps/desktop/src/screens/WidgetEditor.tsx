@@ -15,6 +15,9 @@ import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, typ
 import { OptionControls, type Chosen } from "./OptionControls";
 import { chooseSecret } from "../secrets";
 import { ResourceGallery } from "./ResourceGallery";
+import { Card } from "../components/Card";
+import pageStyles from "../components/Page.module.css";
+import { classes } from "../components/classes";
 import styles from "./WidgetEditor.module.css";
 
 const LIBRARY = { to: "/widgets", label: "Widgets" };
@@ -150,7 +153,7 @@ export function WidgetEditor() {
   if (loaded.state === "loading") return <PageHeader back={back} title="" />;
   if (loaded.state === "failed")
     return (
-      <div className={styles.page}>
+      <div className={pageStyles.page}>
         <PageHeader back={back} title="" />
         <Problem>{describeLibraryError(loaded.error)}</Problem>
       </div>
@@ -161,7 +164,7 @@ export function WidgetEditor() {
   const tone: StatusTone = check.state === "done" ? (check.result.problems.length > 0 ? "problem" : "ok") : check.state === "unavailable" ? "problem" : undefined;
 
   return (
-    <div className={styles.page}>
+    <div className={pageStyles.page}>
       <PageHeader
         back={back}
         title={widget.title}
@@ -180,7 +183,7 @@ export function WidgetEditor() {
       <IncompatibleNote pkg={widget} />
       {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
 
-      <div className={styles.columns}>
+      <div className={classes(pageStyles.columns, pageStyles.stretch)}>
         <SourcePanel
           className={styles.source}
           tabs={SCRIPT_ORDER}
@@ -200,17 +203,19 @@ export function WidgetEditor() {
           }}
         />
 
-        <aside className={styles.aside}>
-          <section aria-label="Preview" className={styles.card}>
-            <div className={styles.cardHead}>
-              <h2 className={styles.cardTitle}>Preview</h2>
-              {size && (
+        <aside className={pageStyles.aside}>
+          <Card
+            label="Preview"
+            title="Preview"
+            side={
+              size && (
                 <span className={styles.note}>
                   {size.w} × {size.h}
                   {scale < 1 ? `  at ${Math.round(scale * 100)}%` : ""}
                 </span>
-              )}
-            </div>
+              )
+            }
+          >
             <div className={styles.stage}>
               {size && (
                 <div className={styles.box} style={{ width: size.w * scale, height: size.h * scale }}>
@@ -229,27 +234,25 @@ export function WidgetEditor() {
                 </button>
               ))}
             </div>
-          </section>
+          </Card>
 
-          <section aria-label="Details" className={styles.details}>
-            <label htmlFor="we-title">Title</label>
-            <label htmlFor="we-version">Version</label>
-            <input id="we-title" type="text" value={editor.title} onChange={(e) => editor.setTitle(e.target.value)} />
-            <input id="we-version" type="text" data-mono value={editor.version} spellCheck={false} onChange={(e) => editor.setVersion(e.target.value)} />
-          </section>
+          <Card label="Details">
+            <div className={styles.details}>
+              <label htmlFor="we-title">Title</label>
+              <label htmlFor="we-version">Version</label>
+              <input id="we-title" type="text" value={editor.title} onChange={(e) => editor.setTitle(e.target.value)} />
+              <input id="we-version" type="text" data-mono value={editor.version} spellCheck={false} onChange={(e) => editor.setVersion(e.target.value)} />
+            </div>
+          </Card>
 
           {panel && !(panel.state === "ready" && panel.items.length === 0) && (
-            <section aria-label="Options" className={styles.options}>
-              <div className={styles.cardHead}>
-                <h2 className={styles.cardTitle}>Options</h2>
-                <span className={styles.note}>from options.luau</span>
-              </div>
+            <Card label="Options" title="Options" side={<span className={styles.note}>from options.luau</span>}>
               {panel.state === "ready" ? (
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
               ) : (
                 <div className={styles.failed}>{panel.reason}</div>
               )}
-            </section>
+            </Card>
           )}
         </aside>
       </div>

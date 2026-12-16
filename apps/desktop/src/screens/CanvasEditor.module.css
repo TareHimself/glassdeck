@@ -1,16 +1,3 @@
-.page {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.columns {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  align-items: stretch;
-}
-
 .source {
   flex: 1 1 440px;
 }
@@ -32,7 +19,7 @@
 .stage {
   position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: 12px;
+  border-radius: var(--radius);
   overflow: hidden;
   border: 1px solid #2a303b;
   background: var(--sunken);
@@ -55,7 +42,7 @@
 .area {
   position: absolute;
   border: 1px dashed rgba(255, 255, 255, 0.35);
-  border-radius: 6px;
+  border-radius: var(--radius-inner);
 }
 
 .controls {
@@ -68,7 +55,7 @@
 .play {
   width: 44px;
   height: 44px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);
@@ -81,7 +68,7 @@
 .control {
   min-height: 44px;
   padding: 0 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);
@@ -102,29 +89,6 @@
 
 .spacer {
   flex: 1;
-}
-
-.card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.cardHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.cardTitle {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
 }
 
 .note {
@@ -168,7 +132,7 @@
   flex: none;
   width: 20px;
   height: 20px;
-  border-radius: 5px;
+  border-radius: var(--radius-inner);
   border: 1px solid rgba(255, 255, 255, 0.15);
 }
 

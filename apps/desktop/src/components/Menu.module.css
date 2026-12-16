@@ -1,7 +1,7 @@
 .menu {
   min-width: 190px;
   padding: 6px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: #1b2029;
   border: 1px solid var(--line-strong);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
@@ -14,7 +14,7 @@
   align-items: center;
   min-height: 40px;
   padding: 0 12px;
-  border-radius: 7px;
+  border-radius: var(--radius-inner);
   border: 0;
   background: transparent;
   color: var(--ink);
