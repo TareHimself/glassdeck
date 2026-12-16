@@ -4,8 +4,11 @@ import { useApplyTheme } from "../applying";
 import { commands, type Draws, type EffectCheck, type Program } from "../bindings";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { Button } from "../components/Button";
+import { Card } from "../components/Card";
+import { classes } from "../components/classes";
 import { LiveEffectStrip } from "../components/EffectStrip";
 import { IncompatibleNote } from "../components/Incompatible";
+import pageStyles from "../components/Page.module.css";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { RunNote } from "../components/RunNote";
@@ -139,7 +142,7 @@ export function EffectEditor() {
   if (loaded.state === "loading") return <PageHeader back={back} title="" />;
   if (loaded.state === "failed")
     return (
-      <div className={widgetStyles.page}>
+      <div className={pageStyles.page}>
         <PageHeader back={back} title="" />
         <Problem>{describeLibraryError(loaded.error)}</Problem>
       </div>
@@ -148,7 +151,7 @@ export function EffectEditor() {
   const { summary: effect } = loaded;
 
   return (
-    <div className={widgetStyles.page}>
+    <div className={pageStyles.page}>
       <PageHeader
         back={back}
         title={effect.title}
@@ -167,7 +170,7 @@ export function EffectEditor() {
       {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
       {applying.problem && <Problem>{applying.problem}</Problem>}
 
-      <div className={widgetStyles.columns}>
+      <div className={classes(pageStyles.columns, pageStyles.stretch)}>
         <SourcePanel
           className={widgetStyles.source}
           tabs={order}
@@ -192,19 +195,15 @@ export function EffectEditor() {
           }
         />
 
-        <aside className={widgetStyles.aside}>
-          <section aria-label="Preview" className={widgetStyles.card}>
-            <div className={widgetStyles.cardHead}>
-              <h2 className={widgetStyles.cardTitle}>Preview</h2>
-              <span className={styles.hint}>Click or type</span>
-            </div>
+        <aside className={pageStyles.aside}>
+          <Card label="Preview" title="Preview" side={<span className={styles.hint}>Click or type</span>}>
             <div className={styles.stage}>
               <LiveEffectStrip className={styles.strip} keys={keys} picture={preview.picture} onKey={press} outlined={draws === "around_key" ? pressed : null} />
               <RunNote status={runStatus} />
             </div>
-          </section>
+          </Card>
 
-          <section aria-label="Settings" className={widgetStyles.card}>
+          <Card label="Settings">
             <div className={styles.setting}>
               <span className={styles.label}>Draws</span>
               <Segments compact fill label="Draws" options={DRAWS} value={draws} onChange={setDraws} />
@@ -218,14 +217,16 @@ export function EffectEditor() {
                 <span className={styles.unit}>seconds</span>
               </div>
             </div>
-          </section>
+          </Card>
 
-          <section aria-label="Details" className={widgetStyles.details}>
-            <label htmlFor="ee-title">Title</label>
-            <label htmlFor="ee-version">Version</label>
-            <input id="ee-title" type="text" value={editor.title} onChange={(e) => editor.setTitle(e.target.value)} />
-            <input id="ee-version" type="text" data-mono value={editor.version} spellCheck={false} onChange={(e) => editor.setVersion(e.target.value)} />
-          </section>
+          <Card label="Details">
+            <div className={widgetStyles.details}>
+              <label htmlFor="ee-title">Title</label>
+              <label htmlFor="ee-version">Version</label>
+              <input id="ee-title" type="text" value={editor.title} onChange={(e) => editor.setTitle(e.target.value)} />
+              <input id="ee-version" type="text" data-mono value={editor.version} spellCheck={false} onChange={(e) => editor.setVersion(e.target.value)} />
+            </div>
+          </Card>
         </aside>
       </div>
     </div>
