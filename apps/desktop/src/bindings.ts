@@ -322,7 +322,9 @@ export type BackupSummary = {
 };
 
 /**  Which side of an incompatible Link needs updating. */
-export type Behind = "keyboard" | "glassdeck";
+export type Behind = "keyboard" | "glassdeck" | 
+/**  Both are from the same release, and a release's builds can't be put in order. */
+"unknown";
 
 /**
  *  A package that isn't run any more. It was made for an older API, with no promise that it would work

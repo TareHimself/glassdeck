@@ -94,10 +94,10 @@ impl GlassdeckOffer {
     fn new(offer: Offer, package: &Build) -> Self {
         match offer {
             Offer::Unfinished => Self::Unfinished,
-            Offer::UpToDate | Offer::Replaced => Self::UpToDate,
+            Offer::UpToDate => Self::UpToDate,
             Offer::Replug => Self::Replug,
             Offer::Starting => Self::Starting,
-            Offer::AppIsOlder => Self::AppIsOlder,
+            Offer::AppIsOlder | Offer::Replaced => Self::AppIsOlder,
             Offer::GlassdeckdFirst => Self::GlassdeckdFirst,
             Offer::Update(change) => Self::Update { change: change.into(), commit: package.commit.clone() },
         }

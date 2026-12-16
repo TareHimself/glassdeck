@@ -122,6 +122,8 @@ pub struct AppliedPackage {
 pub enum Behind {
     Keyboard,
     Glassdeck,
+    /// Both are from the same release, and a release's builds can't be put in order.
+    Unknown,
 }
 
 /// What has to match between glassdeckd and the keyboard.

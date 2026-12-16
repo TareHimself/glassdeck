@@ -79,9 +79,14 @@ export function keyboardProblem(link: KeyboardLink): string | null {
     case "unreachable":
       return "The keyboard isn't answering. Check that it's on and on the same network as this PC.";
     case "incompatible":
-      return link.behind === "keyboard"
-        ? "The keyboard's Glassdeck software is older than this PC's. Update the keyboard, then apply again."
-        : "This PC's Glassdeck is older than the keyboard's. Update it, then apply again.";
+      switch (link.behind) {
+        case "keyboard":
+          return "The keyboard's Glassdeck software is older than this PC's. Update the keyboard, then apply again.";
+        case "glassdeck":
+          return "This PC's Glassdeck is older than the keyboard's. Update it, then apply again.";
+        case "unknown":
+          return "The keyboard and this PC have different builds of Glassdeck. Use the same build on both, then apply again.";
+      }
   }
 }
 
@@ -93,7 +98,14 @@ export function keyboardLabel(link: KeyboardLink): string {
     case "unreachable":
       return "Keyboard not connected";
     case "incompatible":
-      return link.behind === "keyboard" ? "Keyboard needs an update" : "Glassdeck needs an update";
+      switch (link.behind) {
+        case "keyboard":
+          return "Keyboard needs an update";
+        case "glassdeck":
+          return "Glassdeck needs an update";
+        case "unknown":
+          return "Builds don't match";
+      }
   }
 }
 

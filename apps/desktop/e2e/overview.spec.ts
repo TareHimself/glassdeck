@@ -96,6 +96,15 @@ test("an outdated keyboard is named, and Apply says to update it", async ({ page
   await expect(page.getByText(/Update the keyboard/)).toBeVisible();
 });
 
+test("builds of one release that don't match say so, without guessing which is older", async ({ page }) => {
+  await page.evaluate(() => window.glassdeckMock?.setKeyboard({ state: "incompatible", keyboard: "0.1.0+b44c3004", host: "0.1.0+10107767", behind: "unknown" }));
+  await expect(page.getByText("Builds don't match")).toBeVisible();
+  await backgroundCard(page).getByRole("link", { name: "Change" }).click();
+  await page.getByRole("button", { name: /Aurora/ }).click();
+  await page.getByRole("button", { name: "Apply to keyboard" }).click();
+  await expect(page.getByText(/different builds of Glassdeck/)).toBeVisible();
+});
+
 test("a theme that can't be shown is kept, says why, and can be applied again", async ({ page }) => {
   const reason = "widget.local.user.clock: it's made for an older API";
   const alert = page.getByRole("alert");

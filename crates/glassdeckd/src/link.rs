@@ -789,10 +789,11 @@ impl Uplink {
     }
 }
 
-/// The keyboard's Link can't be used: the keyboard needs updating, unless its release is newer than ours.
+/// The keyboard's Link can't be used. A keyboard that can't say its version is from before versions were sent.
 pub fn incompatible(keyboard: Option<glassdeck_proto::LinkVersion>) -> KeyboardLink {
     let behind = match keyboard {
         Some(keyboard) if keyboard.newer_release_than(&VERSION) => glassdeck_api::Behind::Glassdeck,
+        Some(keyboard) if !VERSION.newer_release_than(&keyboard) => glassdeck_api::Behind::Unknown,
         _ => glassdeck_api::Behind::Keyboard,
     };
     KeyboardLink::Incompatible { keyboard: keyboard.map(|version| version.to_string()), host: VERSION.to_string(), behind }
@@ -990,6 +991,18 @@ mod tests {
     use super::LinkEvent::{ConnectFailed, Connected as Up, Lost, PluggedIn, RetryDue};
     use super::LinkState::{Connected, Connecting, Disconnected};
     use super::*;
+
+    #[test]
+    fn says_which_side_is_behind_only_when_releases_tell() {
+        let behind = |release: [u16; 3]| match incompatible(Some(glassdeck_proto::LinkVersion { release, wire: VERSION.wire ^ 1 })) {
+            KeyboardLink::Incompatible { behind, .. } => behind,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(behind([VERSION.release[0] + 1, 0, 0]), glassdeck_api::Behind::Glassdeck);
+        assert_eq!(behind(VERSION.release), glassdeck_api::Behind::Unknown);
+        assert_eq!(behind([0, 0, 0]), glassdeck_api::Behind::Keyboard);
+        assert!(matches!(incompatible(None), KeyboardLink::Incompatible { behind: glassdeck_api::Behind::Keyboard, .. }));
+    }
 
     #[test]
     fn walks_the_whole_transition_table() {
