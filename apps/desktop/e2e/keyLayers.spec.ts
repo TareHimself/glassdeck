@@ -58,6 +58,7 @@ test("an edited layer the theme uses needs applying again", async ({ page }) => 
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
 
+  await page.getByRole("link", { name: "Layers" }).click();
   await page.getByRole("link", { name: "Overview" }).first().click();
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeVisible();
 });

@@ -61,6 +61,7 @@ test("a converting video can't be applied, replaced or picked, and its card show
   await convert({ state: "converting", fraction: 0.9 });
   await expect(page.getByRole("button", { name: "Converting… 90%" })).toBeDisabled();
 
+  await page.getByRole("link", { name: "Backgrounds" }).click();
   await toOverview(page);
   await page.locator('a[href="/choose/background"]').click();
   await expect(page.getByRole("heading", { name: "Choose a background" })).toBeVisible();
@@ -69,6 +70,7 @@ test("a converting video can't be applied, replaced or picked, and its card show
 
   await convert(null);
   await expect(page.getByRole("button", { name: /Rain on glass/ })).toBeVisible();
+  await page.goBack();
   await page.goBack();
   await page.goBack();
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeEnabled();
