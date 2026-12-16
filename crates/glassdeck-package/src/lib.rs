@@ -37,7 +37,7 @@ pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFr
 pub use folder::{DeckManifest, folder_resources, sprite_note, is_blank_script, new_manifest, pack_folder, read_script};
 pub use murrine::{MURRINE_CANVAS_CODE, MURRINE_CODE, MURRINE_EFFECT_CODE, MurrineCode, MurrineFunction};
 pub use manifest::{
-    Content, ControllerDetails, EffectArea, EffectDetails, EffectProgram, FrameRate, KeySetDetails, Kind, Manifest, NewerFormat, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
+    Content, ControllerDetails, DesignedKey, EffectArea, EffectDetails, EffectProgram, FrameRate, KeySetDetails, Kind, Manifest, NewerFormat, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
     WidgetSize, check, write_details,
 };
 pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, path_key, resource_definitions, resource_key};
@@ -342,7 +342,7 @@ impl Deck {
             Kind::Background(Content::Video { file, format }) => (Kind::Background(Content::Video { file: file.clone(), format: *format }), None),
             Kind::Background(Content::Image { file }) => (Kind::Background(Content::Image { file: file.clone() }), None),
             Kind::Widget(size) => (Kind::Widget(*size), None),
-            Kind::KeySet(details) => (Kind::KeySet(*details), None),
+            Kind::KeySet(details) => (Kind::KeySet(details.clone()), None),
             Kind::Controller(details) => (Kind::Controller(*details), None),
             Kind::Effect(details @ EffectDetails { program: EffectProgram::Shader, .. }) => {
                 let code = compiler.compile_effect(&EffectSource { shader: source(EFFECT_SOURCE)?, scripted })?;

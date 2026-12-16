@@ -127,6 +127,31 @@ test("the Key sets library lists the built-in sets first, and a new key set open
   await expect(page.getByRole("tab", { name: "keyboard.luau" })).toBeVisible();
 });
 
+test("a designed key picks a look from the resources and a tint, and saves with the set", async ({ page }) => {
+  await page.goto("/key-sets/key_set.local.user.obs");
+  await expect(page.getByRole("tab", { name: "keyboard.luau" })).toBeVisible();
+  await page.getByRole("radio", { name: /Designed/ }).click();
+  await page.getByRole("button", { name: "Add a designed key" }).click();
+  await expect(page.getByLabel("Title", { exact: true }).first()).toHaveValue("New key");
+  await page.getByRole("button", { name: /Change look/ }).click();
+  await page.getByRole("option", { name: /icons\/star/ }).click();
+  await expect(page.getByText("key-1 · icons/star.svg")).toBeVisible();
+  await expect(page.locator("#dk-tint")).toContainText("None");
+  await page.locator("#dk-tint").click();
+  await page.getByLabel("Hex").fill("#ff6a5c");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#dk-tint")).toContainText("#ff6a5c");
+
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
+  await page.getByRole("button", { name: "Remove tint" }).click();
+  await expect(page.locator("#dk-tint")).toContainText("None");
+  await expect(page.getByRole("button", { name: "Save" })).toBeVisible();
+
+  await page.getByRole("radio", { name: "Resources" }).click();
+  await expect(page.getByRole("region", { name: "Resources" })).toBeVisible();
+});
+
 test("New makes the theme a controller and opens its code, and the row then edits it", async ({ page }) => {
   await toKeyLayers(page);
   await page.getByRole("button", { name: "Remove Music from Base" }).click();

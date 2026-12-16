@@ -508,9 +508,16 @@ async fn read_key_set(id: String) -> Result<key_layers::KeySetSource, LibraryErr
 
 #[tauri::command]
 #[specta::specta]
-async fn save_key_set(id: String, edit: SourceEdit) -> Result<key_layers::KeySetSummary, LibraryError> {
+async fn save_key_set(id: String, edit: SourceEdit, designed: Vec<key_layers::DesignedKeyEdit>) -> Result<key_layers::KeySetSummary, LibraryError> {
     let id = library::parse_id(&id)?;
-    in_library(move |root| key_layers::save_key_set(root, &id, edit, &key_set_scratch())).await
+    in_library(move |root| key_layers::save_key_set(root, &id, edit, designed, &key_set_scratch())).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn draw_set_key(id: String, key: String, w: u32, h: u32, pressed: bool) -> Result<String, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| key_layers::draw_set_key(root, &id, &key, (w, h), pressed, &key_set_scratch())).await
 }
 
 /// luau-check over a key set's scripts, typed as a key set's.
@@ -1439,6 +1446,7 @@ fn bindings() -> Builder<tauri::Wry> {
             create_key_set,
             read_key_set,
             save_key_set,
+            draw_set_key,
             check_key_set,
             create_controller,
             read_controller,

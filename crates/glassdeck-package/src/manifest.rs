@@ -99,9 +99,24 @@ pub enum Kind<C> {
     Controller(ControllerDetails),
 }
 
-/// A key set says nothing about itself here: its keys are what its script declares.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KeySetDetails {}
+/// A key set's designed keys. Its scripted keys are what its script declares.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeySetDetails {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub designed: Vec<DesignedKey>,
+}
+
+/// A key that only shows one of the set's keyboard resources, maybe tinted, and types as the slot's own key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignedKey {
+    pub id: String,
+    pub title: String,
+    /// A keyboard resource's name, such as `icons/replay.svg` or `gifs/brb.sprite.json`
+    pub look: String,
+    /// `#rrggbbaa`, multiplying the look's colours
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<String>,
+}
 
 /// A controller says nothing about itself here either.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

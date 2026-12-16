@@ -89,7 +89,11 @@ function Track({ label, className, value, max, unit, onChange }: { label: string
  * A colour, and the picker it opens. `value` is `#rrggbbaa`. Without `alpha` there's no opacity to
  * pick, and a colour keeps what it has.
  */
-export function ColorField({ id, value, alpha, onChange }: { id: string; value: string; alpha: boolean; onChange: (value: string) => void }) {
+const PICKED_FROM_NONE = "#ffffffff";
+
+/** `value` null shows "None", and picking starts from white. */
+export function ColorField({ id, value: chosen, alpha, onChange }: { id: string; value: string | null; alpha: boolean; onChange: (value: string) => void }) {
+  const value = chosen ?? PICKED_FROM_NONE;
   // The hue and saturation aren't in the value of a grey, so what was picked is used while it still makes the value
   const [picked, setPicked] = useState(() => toHsva(value));
   const color = fromHsva(picked) === value ? picked : toHsva(value);
@@ -104,10 +108,10 @@ export function ColorField({ id, value, alpha, onChange }: { id: string; value: 
     <Popover.Root>
       <Popover.Trigger id={id} className={styles.field}>
         <span className={styles.chip}>
-          <span style={{ background: value }} />
+          <span style={{ background: chosen ?? "transparent" }} />
         </span>
-        <span className={styles.code}>{opaque}</span>
-        {percent < 100 && <span className={styles.percent}>{percent}%</span>}
+        <span className={styles.code}>{chosen === null ? "None" : opaque}</span>
+        {chosen !== null && percent < 100 && <span className={styles.percent}>{percent}%</span>}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content

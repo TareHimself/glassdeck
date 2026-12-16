@@ -36,7 +36,8 @@ export const commands = {
 	listKeySets: (options?: InvokeOptions) => typedError<KeySetList, LibraryError>(__TAURI_INVOKE("list_key_sets", undefined, options)),
 	createKeySet: (keySet: NewKeySet, options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("create_key_set", { keySet }, options)),
 	readKeySet: (id: string, options?: InvokeOptions) => typedError<KeySetSource, LibraryError>(__TAURI_INVOKE("read_key_set", { id }, options)),
-	saveKeySet: (id: string, edit: SourceEdit, options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("save_key_set", { id, edit }, options)),
+	saveKeySet: (id: string, edit: SourceEdit, designed: DesignedKeyEdit[], options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("save_key_set", { id, edit, designed }, options)),
+	drawSetKey: (id: string, key: string, w: number, h: number, pressed: boolean, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("draw_set_key", { id, key, w, h, pressed }, options)),
 	/**  luau-check over a key set's scripts, typed as a key set's. */
 	checkKeySet: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_key_set", { id }, options)),
 	/**  A new controller, under the first free id. */
@@ -439,6 +440,13 @@ export type DeletedResource = {
 	list: ResourceList,
 };
 
+/**  A designed key as the editor saves it. */
+export type DesignedKeyEdit = {
+	id: string,
+	title: string,
+	design: KeyDesign,
+};
+
 export type Dims = {
 	w: number,
 	h: number,
@@ -645,6 +653,14 @@ export type InstalledGlassdeck = {
 	/**  `None` if the keyboard can't say. */
 	build: GlassdeckBuild | null,
 	offer: GlassdeckOffer,
+};
+
+/**  A designed key's look: one of the set's keyboard resources, maybe tinted. */
+export type KeyDesign = {
+	/**  The resource's name, such as `icons/replay.svg` */
+	look: string,
+	/**  `#rrggbbaa` */
+	tint: string | null,
 };
 
 export type KeySetList = {
@@ -1071,6 +1087,8 @@ export type SetKey = {
 	title: string,
 	/**  While it's shown, the slot's own code isn't sent */
 	prevents_default: boolean,
+	/**  What a designed key shows. None for a key its script declares. */
+	design: KeyDesign | null,
 };
 
 /**  Why they couldn't be read or saved. */

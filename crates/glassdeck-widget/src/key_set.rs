@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use fontdue::Font;
 use glassdeck_key_layers::Options;
 use glassdeck_key_layers::doc::{DeclaredKey, DeclaredKeys};
@@ -15,7 +15,7 @@ use glassdeck_luau::json::json_to_value;
 use glassdeck_luau::keyboard::{KeyboardStart, KeyboardVm, start_keyboard};
 use glassdeck_luau::messages::Sending;
 use glassdeck_luau::{LuaResultExt, PackageResources, ResourceRef, Vm};
-use glassdeck_package::{Board, Format, Package, ResourceKind};
+use glassdeck_package::{Board, Format, Kind, Package, ResourceKind, SpriteFile, path_key};
 use mlua::{Function, Lua, Table};
 use resvg::tiny_skia::Pixmap;
 
@@ -139,6 +139,21 @@ impl KeySet {
         running.live.vm.next_timer().into_iter().chain(running.shown.values().filter_map(|shown| shown.ui.redraw_at())).min()
     }
 
+    /// One key's look, pressed or not, from a set started just for it.
+    pub fn draw_alone(installed: Installed, key: ShownKey, pressed: bool, font: &Font) -> Result<Pixmap> {
+        let mut set = Self::start(installed);
+        let slot = key.slot;
+        set.show(vec![key]);
+        if pressed {
+            set.press(slot, true);
+        }
+        let drawn = set.draw(font).pop();
+        if let Some(error) = set.error() {
+            bail!("{error}");
+        }
+        drawn.map(|(_, pixmap)| pixmap).context("the key drew nothing")
+    }
+
     pub fn wants_frame(&self) -> bool {
         self.run.as_ref().is_ok_and(|running| running.shown.values().any(|shown| shown.ui.wants_frame()))
     }
@@ -251,7 +266,7 @@ impl Running {
 
 impl Live {
     fn start<F: Format>(package: &Rc<Package<F>>) -> Result<Self> {
-        let source = package.keyboard_script()?.with_context(|| format!("{} has no keyboard.luau", package.id()))?;
+        let source = package.keyboard_script()?.unwrap_or_default();
         let bridge = package.bridge_script()?;
         let definitions = Rc::new(RefCell::new(BTreeMap::new()));
         let sends = Rc::new(RefCell::new(Vec::new()));
@@ -266,6 +281,7 @@ impl Live {
             install_send_api(lua, api, &sends, &held)?;
             vm.install_resources(api, ResourceKind::Keyboard, &[], &PackageResources::of(package))
         })?;
+        declare_designed(&vm, package)?;
         declaring.set(false);
         Ok(Self { definitions, sends, held, vm })
     }
@@ -292,6 +308,62 @@ impl Live {
         let cleanup = self.vm.call::<Option<Function>>(&create, (table, options, set_options)).with_context(|| format!("starting the key {}", key.key))?;
         Ok(Shown { key, handlers, cleanup, ui, images: ResourceCache::new(), scrolls: Scrolls::default() })
     }
+}
+
+/// Declares each designed key as a key that draws its look, the way `keyboard.luau` would.
+const DESIGNED_KEYS: &str = r#"
+local ICON_SHARE = 0.5
+return function(designed)
+    for _, d in designed do
+        local look = script.resources
+        for part in string.gmatch(d.path, "[^.]+") do
+            look = look[part]
+        end
+        local animation = if d.sprite then sprite.auto(look) else nil
+        local tint = if d.tint then color.hex(d.tint) else nil
+        script.key(d.id, {
+            title = d.title,
+            prevents_default = false,
+            create = function(key)
+                local shown_at = os.clock()
+                key.on_draw(function(ui)
+                    if animation then
+                        ui:sprite(animation, { time = os.clock() - shown_at, size = key.size, tint = tint })
+                    elseif d.icon then
+                        ui:image(look, { size = key.size * ICON_SHARE, offset = key.size * 0.5, pivot = 0.5, tint = tint })
+                    else
+                        ui:image(look, { size = key.size, tint = tint })
+                    end
+                end)
+                return nil
+            end,
+        })
+    end
+end
+"#;
+
+fn declare_designed<F: Format>(vm: &Vm, package: &Rc<Package<F>>) -> Result<()> {
+    let Kind::KeySet(details) = &package.manifest().kind else { return Ok(()) };
+    if details.designed.is_empty() {
+        return Ok(());
+    }
+    let resources = package.resources(ResourceKind::Keyboard);
+    let lua = vm.lua();
+    let list = lua.create_table().lua_context("listing designed keys")?;
+    for key in &details.designed {
+        ensure!(resources.iter().any(|name| name.as_str() == key.look), "the designed key {} shows {}, which isn't one of its resources", key.id, key.look);
+        let sprite = matches!(SpriteFile::of(&key.look), Some(SpriteFile::Sheet { .. }));
+        let entry = lua.create_table().lua_context("listing designed keys")?;
+        entry.raw_set("id", key.id.as_str()).lua_context("listing designed keys")?;
+        entry.raw_set("title", key.title.as_str()).lua_context("listing designed keys")?;
+        entry.raw_set("path", path_key(&key.look)).lua_context("listing designed keys")?;
+        entry.raw_set("sprite", sprite).lua_context("listing designed keys")?;
+        entry.raw_set("icon", key.look.ends_with(".svg")).lua_context("listing designed keys")?;
+        entry.raw_set("tint", key.tint.as_deref()).lua_context("listing designed keys")?;
+        list.raw_push(entry).lua_context("listing designed keys")?;
+    }
+    let declare: Function = vm.load(DESIGNED_KEYS, "designed keys")?;
+    vm.call::<()>(&declare, list).context("declaring the designed keys")
 }
 
 /// `script.key`, which only works while the script first runs.
@@ -400,15 +472,24 @@ mod tests {
     }
 
     fn key_set(name: &str, script: &str) -> (Scratch, Installed) {
+        designed_set(name, script, "[]", &[])
+    }
+
+    /// `designed`: the manifest's designed keys as JSON. `files`: keyboard resources and their bytes.
+    fn designed_set(name: &str, script: &str, designed: &str, files: &[(&str, &[u8])]) -> (Scratch, Installed) {
         let dir = std::env::temp_dir().join(format!("glassdeck-key-set-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("src")).unwrap();
-        fs::write(
-            dir.join("src/manifest.json"),
-            r#"{ "format": 1, "api": "0.3.0", "id": "local.user.test", "title": "Test", "version": "1.0.0", "type": "key_set", "details": { "format": 1 } }"#,
-        )
-        .unwrap();
+        let manifest = format!(
+            r#"{{ "format": 1, "api": "0.3.0", "id": "local.user.test", "title": "Test", "version": "1.0.0", "type": "key_set", "details": {{ "format": 1, "designed": {designed} }} }}"#
+        );
+        fs::write(dir.join("src/manifest.json"), manifest).unwrap();
         fs::write(dir.join("src/keyboard.luau"), script).unwrap();
+        for (file, bytes) in files {
+            let path = dir.join("src/assets/keyboard").join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
         let package = pack_folder(&dir.join("src"), &dir.join("keys.deck")).unwrap();
         let package = package.write_board(&dir.join("keys.board"), glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre).unwrap();
         let modified = fs::metadata(package.path().unwrap()).unwrap().modified().unwrap();
@@ -506,5 +587,39 @@ mod tests {
         let mut unknown = KeySet::start(installed);
         unknown.show(vec![shown(1, "rewind", "#ff0000")]);
         assert!(unknown.error().is_some_and(|e| e.contains("no key rewind")));
+    }
+
+    const WHITE_SQUARE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4" fill="#fff"/></svg>"##;
+
+    #[test]
+    fn a_designed_key_draws_its_look_tinted() {
+        let designed = r##"[{ "id": "replay", "title": "Replay", "look": "icons/replay.svg", "tint": "#ff0000ff" }]"##;
+        let (_scratch, installed) = designed_set("designed", "-- only designed keys", designed, &[("icons/replay.svg", WHITE_SQUARE)]);
+        let declared = declare(&installed.package).unwrap();
+        assert_eq!(declared["replay"], DeclaredKey { title: "Replay".into(), prevents_default: false });
+
+        let mut set = KeySet::start(installed);
+        set.show(vec![ShownKey { slot: 2, key: "replay".into(), options: Options::new(), set_options: Options::new(), size: (8, 8) }]);
+        let drawn = set.draw(crate::built_in_font());
+        assert_eq!(set.error(), None);
+        let middle = drawn[0].1.pixel(4, 4).unwrap();
+        assert_eq!((middle.red(), middle.green(), middle.blue(), middle.alpha()), (255, 0, 0, 255), "the icon, tinted red");
+        assert_eq!(drawn[0].1.pixel(0, 0).unwrap().alpha(), 0, "an icon takes half the key, centred");
+    }
+
+    #[test]
+    fn a_key_drawn_alone_can_be_pressed() {
+        let (_scratch, installed) = key_set("alone", PLAY);
+        let font = crate::built_in_font();
+        let up = KeySet::draw_alone(installed.clone(), shown(0, "play", "#ff0000"), false, font).unwrap();
+        let down = KeySet::draw_alone(installed, shown(0, "play", "#ff0000"), true, font).unwrap();
+        assert_eq!((red_columns(&up), red_columns(&down)), (5, 10));
+    }
+
+    #[test]
+    fn a_designed_key_needs_its_look() {
+        let designed = r#"[{ "id": "gone", "title": "Gone", "look": "icons/gone.svg" }]"#;
+        let (_scratch, installed) = designed_set("lookless", "-- only designed keys", designed, &[]);
+        assert!(format!("{:#}", declare(&installed.package).unwrap_err()).contains("isn't one of its resources"));
     }
 }

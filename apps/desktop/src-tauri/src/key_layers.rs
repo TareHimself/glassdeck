@@ -5,10 +5,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use base64::Engine;
+
 use glassdeck_key_layers::built_in::{BUILT_IN_SET, MEDIA_ICONS_SET};
 use glassdeck_key_layers::doc::{layer_file_name, LayerFile, PlacedKey, SetSettings, LAYERS_FOLDER, LAYER_FORMAT};
 use glassdeck_layout::keymap::{KeyAction, Keymap};
-use glassdeck_package::{new_manifest, write_details, DeckFormat, DeckManifest, Kind, KeySetDetails, PackageId, PackageType, QualifiedId, API, KEYBOARD_SCRIPT, MANIFEST};
+use glassdeck_package::{new_manifest, write_details, DeckFormat, DeckManifest, DesignedKey, Kind, KeySetDetails, PackageId, PackageType, QualifiedId, API, KEYBOARD_SCRIPT, MANIFEST};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use specta::Type;
@@ -160,6 +162,25 @@ pub struct SetKey {
     pub title: String,
     /// While it's shown, the slot's own code isn't sent
     pub prevents_default: bool,
+    /// What a designed key shows. None for a key its script declares.
+    pub design: Option<KeyDesign>,
+}
+
+/// A designed key's look: one of the set's keyboard resources, maybe tinted.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+pub struct KeyDesign {
+    /// The resource's name, such as `icons/replay.svg`
+    pub look: String,
+    /// `#rrggbbaa`
+    pub tint: Option<String>,
+}
+
+/// A designed key as the editor saves it.
+#[derive(Clone, Debug, PartialEq, Deserialize, Type)]
+pub struct DesignedKeyEdit {
+    pub id: String,
+    pub title: String,
+    pub design: KeyDesign,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]
@@ -181,7 +202,7 @@ pub struct KeySetList {
 }
 
 fn built_in_sets() -> Vec<KeySetSummary> {
-    let keys = |list: &[(&str, &str, bool)]| list.iter().map(|&(id, title, prevents_default)| SetKey { id: id.into(), title: title.into(), prevents_default }).collect();
+    let keys = |list: &[(&str, &str, bool)]| list.iter().map(|&(id, title, prevents_default)| SetKey { id: id.into(), title: title.into(), prevents_default, design: None }).collect();
     vec![
         KeySetSummary {
             id: BUILT_IN_SET.into(),
@@ -232,9 +253,14 @@ fn declared(folder: &Path, id: &QualifiedId, scratch: &Path) -> anyhow::Result<V
     let deck_path = scratch.join(glassdeck_package::Deck::file_name(id));
     let deck = Rc::new(glassdeck_package::pack_folder(folder, &deck_path)?);
     let declared = glassdeck_widget::key_set::declare(&deck);
+    let designed = match &deck.manifest().kind {
+        Kind::KeySet(details) => details.designed.clone(),
+        _ => Vec::new(),
+    };
     drop(deck);
     let _ = fs::remove_file(&deck_path);
-    Ok(declared?.into_iter().map(|(id, key)| SetKey { id, title: key.title, prevents_default: key.prevents_default }).collect())
+    let design_of = |id: &str| designed.iter().find(|d| d.id == id).map(|d| KeyDesign { look: d.look.clone(), tint: d.tint.clone() });
+    Ok(declared?.into_iter().map(|(id, key)| SetKey { design: design_of(&id), id, title: key.title, prevents_default: key.prevents_default }).collect())
 }
 
 /// The scripts a key set's editor shows: only `keyboard.luau` runs in a key set.
@@ -255,10 +281,60 @@ pub fn read_key_set(root: &Path, id: &QualifiedId, scratch: &Path) -> Result<Key
     Ok(KeySetSource { key_set: summarized(&folder, id, scratch)?, files: library::read_sources(&folder, &SCRIPTS)? })
 }
 
-pub fn save_key_set(root: &Path, id: &QualifiedId, edit: SourceEdit, scratch: &Path) -> Result<KeySetSummary, LibraryError> {
+pub fn save_key_set(root: &Path, id: &QualifiedId, edit: SourceEdit, designed: Vec<DesignedKeyEdit>, scratch: &Path) -> Result<KeySetSummary, LibraryError> {
     let folder = library::typed_folder(root, id, PackageType::KeySet)?;
+    let designed = designed_details(designed)?;
     library::write_sources(&folder, edit, &SCRIPTS)?;
+    let mut manifest = library::read_manifest(&folder)?;
+    let details = manifest.entry("details").or_insert_with(|| Json::Object(Map::new()));
+    let Json::Object(details) = details else { return Err(LibraryError::Io { reason: "the manifest's details aren't an object".into() }) };
+    if designed.is_empty() {
+        details.remove("designed");
+    } else {
+        details.insert("designed".into(), serde_json::to_value(designed).expect("designed keys serialize"));
+    }
+    library::write_manifest(&folder, &manifest)?;
     summarized(&folder, id, scratch)
+}
+
+/// The manifest's designed keys, each with an id and a title, no id twice.
+fn designed_details(designed: Vec<DesignedKeyEdit>) -> Result<Vec<DesignedKey>, LibraryError> {
+    let mut seen = std::collections::BTreeSet::new();
+    designed
+        .into_iter()
+        .map(|key| {
+            let (id, title) = (key.id.trim().to_owned(), key.title.trim().to_owned());
+            if title.is_empty() {
+                return Err(LibraryError::InvalidTitle { reason: "Give each designed key a title".into() });
+            }
+            if id.is_empty() || !seen.insert(id.clone()) {
+                return Err(LibraryError::InvalidId { reason: format!("Each designed key needs its own id, and {id:?} isn't") });
+            }
+            Ok(DesignedKey { id, title, look: key.design.look, tint: key.design.tint })
+        })
+        .collect()
+}
+
+/// A key as the saved set draws it, as a `data:` PNG URL. `w` and `h` are the key's size in pixels.
+pub fn draw_set_key(root: &Path, id: &QualifiedId, key: &str, (w, h): (u32, u32), pressed: bool, scratch: &Path) -> Result<String, LibraryError> {
+    let folder = library::typed_folder(root, id, PackageType::KeySet)?;
+    let drawn = draw_alone(&folder, id, key, (w, h), pressed, scratch).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })?;
+    Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(drawn)))
+}
+
+fn draw_alone(folder: &Path, id: &QualifiedId, key: &str, size: (u32, u32), pressed: bool, scratch: &Path) -> anyhow::Result<Vec<u8>> {
+    fs::create_dir_all(scratch)?;
+    let deck_path = scratch.join(glassdeck_package::Deck::file_name(id));
+    let board_path = deck_path.with_extension("board");
+    let deck = glassdeck_package::pack_folder(folder, &deck_path)?;
+    let board = deck.write_board(&board_path, glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre)?;
+    drop(deck);
+    let installed = glassdeck_widget::Installed { package: Rc::new(board), modified: std::time::SystemTime::now() };
+    let shown = glassdeck_widget::key_set::ShownKey { slot: 0, key: key.to_owned(), options: Map::new(), set_options: Map::new(), size };
+    let drawn = glassdeck_widget::key_set::KeySet::draw_alone(installed, shown, pressed, glassdeck_widget::built_in_font());
+    let _ = fs::remove_file(&deck_path);
+    let _ = fs::remove_file(&board_path);
+    Ok(drawn?.encode_png()?)
 }
 
 #[derive(Clone, Debug, Deserialize, Type)]
@@ -279,7 +355,7 @@ pub fn create_key_set(root: &Path, new: NewKeySet, scratch: &Path) -> Result<Key
     if folder.exists() {
         return Err(LibraryError::AlreadyExists { id: qualified.to_string() });
     }
-    let details = write_details::<DeckFormat>(&Kind::KeySet(KeySetDetails {})).expect("a key set's details serialize");
+    let details = write_details::<DeckFormat>(&Kind::KeySet(KeySetDetails::default())).expect("a key set's details serialize");
     let manifest = new_manifest(&id, &title, &first_version(), Some(API), PackageType::KeySet, Some(details));
     let staging = root.join(format!(".new-{}", qualified.as_str()));
     fs::create_dir_all(&staging).map_err(io(format!("creating {}", staging.display())))?;
@@ -340,7 +416,7 @@ mod tests {
         let root = scratch("sets");
         let made = create_key_set(&root, NewKeySet { title: "Spotify".into(), id: "local.user.spotify".into() }, &root.join(".scratch")).unwrap();
         assert_eq!(made.problem, None);
-        assert_eq!(made.keys, [SetKey { id: "main".into(), title: "Spotify".into(), prevents_default: true }]);
+        assert_eq!(made.keys, [SetKey { id: "main".into(), title: "Spotify".into(), prevents_default: true, design: None }]);
         let listed = list_key_sets(&root, &root.join(".scratch")).unwrap();
         assert_eq!(listed.sets.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["builtin", "media-icons", "key_set.local.user.spotify"]);
         fs::remove_dir_all(&root).unwrap();
@@ -356,12 +432,39 @@ mod tests {
         assert_eq!(read.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), [KEYBOARD_SCRIPT]);
         let script = "script.key(\"record\", { title = \"Record\", prevents_default = true, create = function(key: Key) end })\nscript.key(\"replay\", { title = \"Replay\", create = function(key: Key) end })\n";
         let edit = |text: &str| SourceEdit { title: "OBS".into(), version: "1.0.1".into(), files: vec![SourceFile { name: KEYBOARD_SCRIPT.into(), text: text.into() }] };
-        let saved = save_key_set(&root, &id, edit(script), &scratch).unwrap();
+        let saved = save_key_set(&root, &id, edit(script), Vec::new(), &scratch).unwrap();
         assert_eq!(saved.version, "1.0.1");
-        assert_eq!(saved.keys, [SetKey { id: "record".into(), title: "Record".into(), prevents_default: true }, SetKey { id: "replay".into(), title: "Replay".into(), prevents_default: false }]);
-        let broken = save_key_set(&root, &id, edit("error(\"no\")"), &scratch).unwrap();
+        assert_eq!(saved.keys, [SetKey { id: "record".into(), title: "Record".into(), prevents_default: true, design: None }, SetKey { id: "replay".into(), title: "Replay".into(), prevents_default: false, design: None }]);
+        let broken = save_key_set(&root, &id, edit("error(\"no\")"), Vec::new(), &scratch).unwrap();
         assert!(broken.problem.is_some(), "a script that fails before declaring says why");
         assert!(read_key_set(&root, &QualifiedId::parse("widget.local.user.obs").unwrap(), &scratch).is_err(), "only key sets open here");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_saved_key_set_keeps_its_designed_keys() {
+        let root = scratch("designed");
+        let scratch = root.join(".scratch");
+        let made = create_key_set(&root, NewKeySet { title: "OBS".into(), id: "local.user.obs-designed".into() }, &scratch).unwrap();
+        let id = QualifiedId::parse(&made.id).unwrap();
+        let folder = library::typed_folder(&root, &id, PackageType::KeySet).unwrap();
+        fs::create_dir_all(folder.join("assets/keyboard/icons")).unwrap();
+        fs::write(folder.join("assets/keyboard/icons/replay.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4" fill="#fff"/></svg>"##).unwrap();
+        let edit = SourceEdit { title: "OBS".into(), version: "1.0.0".into(), files: vec![SourceFile { name: KEYBOARD_SCRIPT.into(), text: String::new() }] };
+        let design = KeyDesign { look: "icons/replay.svg".into(), tint: Some("#ff0000ff".into()) };
+        let replay = DesignedKeyEdit { id: "replay".into(), title: "Replay".into(), design: design.clone() };
+        let saved = save_key_set(&root, &id, edit.clone(), vec![replay], &scratch).unwrap();
+        assert_eq!(saved.problem, None);
+        assert_eq!(saved.keys, [SetKey { id: "replay".into(), title: "Replay".into(), prevents_default: false, design: Some(design.clone()) }]);
+        assert!(draw_set_key(&root, &id, "replay", (24, 24), false, &scratch).unwrap().starts_with("data:image/png;base64,"));
+        assert!(draw_set_key(&root, &id, "gone", (24, 24), false, &scratch).is_err(), "a key the set doesn't have");
+
+        let twice = vec![
+            DesignedKeyEdit { id: "a".into(), title: "A".into(), design: design.clone() },
+            DesignedKeyEdit { id: "a".into(), title: "B".into(), design },
+        ];
+        assert!(matches!(save_key_set(&root, &id, edit.clone(), twice, &scratch), Err(LibraryError::InvalidId { .. })));
+        assert!(save_key_set(&root, &id, edit, Vec::new(), &scratch).unwrap().keys.is_empty(), "taking them all out empties the set");
         fs::remove_dir_all(&root).unwrap();
     }
 

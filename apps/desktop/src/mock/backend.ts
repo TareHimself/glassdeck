@@ -41,6 +41,7 @@ import type {
   PlacedSource,
   QuitState,
   SourceEdit,
+  DesignedKeyEdit,
   SourceFile,
   StillUpdate,
   Half,
@@ -50,7 +51,7 @@ import type {
   WidgetSummary,
 } from "../bindings";
 import { AURORA_OPTIONS, BACKGROUNDS, CANVAS_FILES, KEY_SET_FILES,
-  CONTROLLER_FILES, KEY_SETS, LAYERS, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, RIPPLE_SHADER, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WEATHER_OPTIONS, WIDGETS } from "./fixtures";
+  CONTROLLER_FILES, KEY_SETS, LAYERS, CLOCK_KEYBOARD, CLOCK_OPTIONS, EFFECTS, NOW_PLAYING_KEYBOARD, POMODORO_KEYBOARD, NOW_PLAYING_RESOURCES, PANEL_LAYOUT, OBS_RESOURCES, RIPPLE_SHADER, SPARKLE_KEYBOARD, STATUS, STREAMS, THEME, WEATHER_OPTIONS, WIDGETS } from "./fixtures";
 import { canvasFrame, effectRing, equalizerPart, monitorFrame, pictureFrame, staleFrame, widgetTile } from "./frames";
 
 const STALE_FRAME = staleFrame();
@@ -480,7 +481,7 @@ const resources = new Map<string, MockResources>();
 function resourcesOf(id: string): MockResources {
   let found = resources.get(id);
   if (!found) {
-    const files = id.endsWith(".now-playing") ? structuredClone(NOW_PLAYING_RESOURCES) : [];
+    const files = id.endsWith(".now-playing") ? structuredClone(NOW_PLAYING_RESOURCES) : id.endsWith(".obs") ? structuredClone(OBS_RESOURCES) : [];
     const folders = [...new Set(files.flatMap((f) => f.path.split("/").slice(0, -1).map((_, i, all) => `${f.half}:${all.slice(0, i + 1).join("/")}`)))].map((at) => {
       const [half, path] = at.split(":") as [Half, string];
       return { half, path };
@@ -743,15 +744,23 @@ const handlers: Record<string, (args: Args) => unknown> = {
   list_key_sets: () => ({ sets: state.keySets, unreadable: [] }),
   create_key_set: ({ keySet: created }) => {
     const { title, id } = created as NewKeySet;
-    const made: KeySetSummary = { id: `key_set.${id}`, title, version: "1.0.0", built_in: false, problem: null, keys: [{ id: "main", title, prevents_default: true }] };
+    const made: KeySetSummary = { id: `key_set.${id}`, title, version: "1.0.0", built_in: false, problem: null, keys: [{ id: "main", title, prevents_default: true, design: null }] };
     state.keySets.push(made);
     return made;
   },
   read_key_set: ({ id }) => ({ key_set: keySet(id as string), files: state.keySetFiles.get(id as string) ?? structuredClone(KEY_SET_FILES) }),
-  save_key_set: ({ id, edit }) => {
+  save_key_set: ({ id, edit, designed }) => {
     const { title, version, files } = edit as SourceEdit;
     state.keySetFiles.set(id as string, files);
-    return Object.assign(keySet(id as string), { title, version });
+    const set = keySet(id as string);
+    const scripted = set.keys.filter((k) => !k.design);
+    const designs = (designed as DesignedKeyEdit[]).map((k) => ({ id: k.id, title: k.title, prevents_default: false, design: k.design }));
+    return Object.assign(set, { title, version, keys: [...scripted, ...designs] });
+  },
+  draw_set_key: ({ key, pressed }) => {
+    const label = (key as string).replace(/-/g, " ");
+    const fill = pressed ? "#6aa8ff" : "#e9edf3";
+    return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><text x="32" y="38" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="${fill}">${label}</text></svg>`)}`;
   },
   check_key_set: () => ({ problems: [], checked: 1 }),
   create_controller: () => {

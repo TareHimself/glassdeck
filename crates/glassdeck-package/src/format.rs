@@ -179,7 +179,9 @@ pub(crate) fn needed<F: Format>(kind: &Kind<F::Canvas>) -> Result<Vec<String>> {
         }
         Kind::Background(Content::Image { file }) => vec![file.clone()],
         Kind::Background(Content::Canvas(canvas)) => F::canvas_needs(canvas)?,
-        Kind::Widget(_) | Kind::KeySet(_) | Kind::Controller(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => vec![KEYBOARD_SCRIPT.into()],
+        Kind::Widget(_) | Kind::Controller(_) | Kind::Effect(EffectDetails { program: EffectProgram::Script, .. }) => vec![KEYBOARD_SCRIPT.into()],
+        // A set of only designed keys has no code
+        Kind::KeySet(_) => Vec::new(),
         Kind::Effect(EffectDetails { program: EffectProgram::Shader, .. }) => F::shader_effect_needs(),
     })
 }

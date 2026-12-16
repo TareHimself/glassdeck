@@ -23,7 +23,7 @@ const DRAG_START_PX = 5;
 /** The dragged tile trails the pointer, so the folder under it still shows "Move here" */
 const GHOST_OFFSET_PX = 14;
 
-type Thumb = { url: string; w: number; h: number };
+export type Thumb = { url: string; w: number; h: number };
 type Toast = { text: string; undo: () => Promise<void> };
 
 const baseName = (path: string) => path.split("/").pop() ?? path;
@@ -38,7 +38,7 @@ function targetOf(element: HTMLElement): Target {
   return { half, folder: element.dataset.dropFolder ?? "" };
 }
 
-function kindOf(path: string): "sprite" | "image" | "font" | "data" {
+export function kindOf(path: string): "sprite" | "image" | "font" | "data" {
   if (path.endsWith(SHEET_SUFFIX)) return "sprite";
   if (IMAGE.test(path)) return "image";
   if (FONT.test(path)) return "font";
@@ -70,7 +70,7 @@ function svgSize(text: string): { w: number; h: number } | null {
 }
 
 /** Each image's thumbnail, read once per version of the file and let go when the gallery closes. */
-function useThumbs(id: string, files: ResourceFile[]) {
+export function useThumbs(id: string, files: ResourceFile[]) {
   const [thumbs, setThumbs] = useState<Map<string, Thumb>>(new Map());
   const asked = useRef(new Set<string>());
   const urls = useRef<string[]>([]);
@@ -103,7 +103,7 @@ function useThumbs(id: string, files: ResourceFile[]) {
   return thumbs;
 }
 
-function Preview({ id, file, thumb, size }: { id: string; file: ResourceFile; thumb: Thumb | undefined; size: number }) {
+export function ResourcePreview({ id, file, thumb, size }: { id: string; file: ResourceFile; thumb: Thumb | undefined; size: number }) {
   switch (kindOf(file.path)) {
     case "sprite":
       return file.sprite?.state === "ready" ? <SpritePlayer id={id} half={file.half} sprite={file.sprite} version={file.bytes} box={size} /> : <span className={styles.dataMark}>{"{ }"}</span>;
@@ -498,7 +498,7 @@ export function ResourceGallery({
             onClick={openTile(() => setPicked(f.path))}
           >
             <span className={styles.well}>
-              <Preview id={id} file={f} thumb={thumbs.get(`${f.half}:${f.path}`)} size={64} />
+              <ResourcePreview id={id} file={f} thumb={thumbs.get(`${f.half}:${f.path}`)} size={64} />
             </span>
             {renaming?.path === f.path ? (
               <RenameField value={renaming.name} label="Name" onChange={(name) => toMode({ kind: "renaming", path: f.path, name })} onDone={(keep) => (keep ? void commitRename() : toMode(BROWSING))} />
@@ -569,7 +569,7 @@ export function ResourceGallery({
       {selected && !empty && (
         <div className={styles.drawer} aria-label="Selected resource">
           <span className={styles.drawerThumb}>
-            <Preview id={id} file={selected} thumb={thumbs.get(`${selected.half}:${selected.path}`)} size={56} />
+            <ResourcePreview id={id} file={selected} thumb={thumbs.get(`${selected.half}:${selected.path}`)} size={56} />
           </span>
           <div className={styles.drawerText}>
             <div className={styles.drawerHead}>
@@ -605,7 +605,7 @@ export function ResourceGallery({
 
       {dragging && (
         <div className={styles.ghost} style={{ left: dragging.x + GHOST_OFFSET_PX, top: dragging.y + GHOST_OFFSET_PX }} aria-hidden="true">
-          <span className={styles.ghostWell}>{draggedFile ? <Preview id={id} file={draggedFile} thumb={thumbs.get(`${draggedFile.half}:${draggedFile.path}`)} size={48} /> : <FolderIcon />}</span>
+          <span className={styles.ghostWell}>{draggedFile ? <ResourcePreview id={id} file={draggedFile} thumb={thumbs.get(`${draggedFile.half}:${draggedFile.path}`)} size={48} /> : <FolderIcon />}</span>
           <div className={styles.ghostName}>{shownName(dragging.path)}</div>
         </div>
       )}

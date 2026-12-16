@@ -100,6 +100,16 @@ export const NOW_PLAYING_RESOURCES: { half: "keyboard" | "host"; path: string; t
   { half: "host", path: "codes.json", text: "{}" },
 ];
 
+const icon = (path: string) => svg(`<path d="${path}" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`);
+
+/** The OBS key set's pictures, white so a tint shows. */
+export const OBS_RESOURCES: { half: "keyboard" | "host"; path: string; text: string }[] = [
+  { half: "keyboard", path: "icons/replay.svg", text: icon("M14 32a18 18 0 1 0 6-13.4M14 10v10h10") },
+  { half: "keyboard", path: "icons/camera.svg", text: icon("M10 22h10l4-6h16l4 6h10v26H10zM32 42a8 8 0 1 0 0-16 8 8 0 0 0 0 16") },
+  { half: "keyboard", path: "icons/star.svg", text: icon("M32 10l6.5 13.5 14.5 2-10.5 10 2.5 14.5L32 43l-13 7 2.5-14.5-10.5-10 14.5-2z") },
+  { half: "keyboard", path: "icons/mic.svg", text: icon("M24 14a8 8 0 0 1 16 0v14a8 8 0 0 1-16 0zM16 28a16 16 0 0 0 32 0M32 44v10") },
+];
+
 /** Pomodoro is broken in the mock: it fails as soon as it draws. */
 export const POMODORO_KEYBOARD = `script.on_draw(function(ui: Ui)
     ui:text(nil.label)
@@ -191,13 +201,14 @@ const SLOTS: (string | null)[] = ["KC_ESCAPE", "KC_F1", "KC_F2", "KC_F3", "KC_F4
 
 export const PANEL_LAYOUT: PanelLayout = { keys: KEYS, labels: KEY_LABELS, slots: SLOTS, widget_area: { x: 0, y: 0, w: 1920, h: (KEYS[0]?.y ?? 0) - WIDGET_AREA_GAP_ABOVE_KEYS } };
 
-const SET_KEYS = (keys: [string, string, boolean][]): SetKey[] => keys.map(([id, title, prevents_default]) => ({ id, title, prevents_default }));
+const SET_KEYS = (keys: [string, string, boolean][]): SetKey[] => keys.map(([id, title, prevents_default]) => ({ id, title, prevents_default, design: null }));
+const DESIGNED = (id: string, title: string, look: string, tint: string | null = null): SetKey => ({ id, title, prevents_default: false, design: { look, tint } });
 
 /** Built-in sets first, then the library's, as `list_key_sets` sends them. */
 export const KEY_SETS: KeySetSummary[] = [
   { id: "builtin", title: "Built in", version: "", built_in: true, problem: null, keys: SET_KEYS([["image", "Image", false], ["send", "Send", true], ["blank", "Blank", true], ["lock", "Lock", true], ["dim", "Dim", true], ["bright", "Bright", true], ["sleep", "Sleep", true]]) },
   { id: "media-icons", title: "Media icons", version: "", built_in: true, problem: null, keys: SET_KEYS([["prev", "Previous", false], ["play", "Play", false], ["next", "Next", false], ["mute", "Mute", false], ["vol-down", "Volume down", false], ["vol-up", "Volume up", false]]) },
-  { id: "key_set.local.user.obs", title: "OBS", version: "1.0.0", built_in: false, problem: null, keys: SET_KEYS([["record", "Record", true], ["scene-1", "Scene 1", true], ["scene-2", "Scene 2", true], ["replay", "Replay", true]]) },
+  { id: "key_set.local.user.obs", title: "OBS", version: "1.0.0", built_in: false, problem: null, keys: [...SET_KEYS([["record", "Record", true], ["scene-1", "Scene 1", true], ["scene-2", "Scene 2", true]]), DESIGNED("replay", "Replay", "icons/replay.svg"), DESIGNED("clip", "Clip", "icons/camera.svg", "#3ecf8eff")] },
   { id: "key_set.local.user.spotify", title: "Spotify", version: "1.0.0", built_in: false, problem: null, keys: SET_KEYS([["prev", "Previous", true], ["play", "Play", true], ["next", "Next", true]]) },
 ];
 
