@@ -1,3 +1,4 @@
+import "@mantine/core/styles.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
@@ -21,7 +22,6 @@ import { Settings } from "./screens/Settings";
 import { AddWidget, Widgets } from "./screens/Widgets";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
-import "@mantine/core/styles.css";
 import "./theme.css";
 import { MantineProvider } from "@mantine/core";
 import { cssVariablesResolver, theme } from "./theme";

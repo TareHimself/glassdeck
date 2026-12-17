@@ -1,9 +1,15 @@
-import { ActionIcon, Button, createTheme, Input, Paper, TextInput, SegmentedControl, type CSSVariablesResolver, type MantineColorsTuple } from "@mantine/core";
+import { ActionIcon, Badge, Select, Title, Button, createTheme, Input, Menu, Modal, Paper, SegmentedControl, TextInput, Tooltip, type CSSVariablesResolver, type MantineColorsTuple } from "@mantine/core";
+import classes from "./theme.module.css";
 import tokens from "./tokens.json";
 import { tokenVariables } from "./tokenVariables";
 
 const px = (n: number) => `${n}px`;
 const scale = (values: Record<string, number>) => Object.fromEntries(Object.entries(values).map(([k, v]) => [k, px(v)]));
+
+/** The house buttons are narrower than Mantine's, and the filled one a little wider than the rest. */
+const BUTTON_PADDING = { filled: 18, other: 16 };
+/** How long the pointer rests on something before its tooltip shows */
+const TOOLTIP_DELAY_MS = 400;
 
 export const theme = createTheme({
   primaryColor: "accent",
@@ -28,20 +34,24 @@ export const theme = createTheme({
   components: {
     Button: Button.extend({
       defaultProps: { size: "md", variant: "default" },
+      classNames: { root: classes.button, label: classes.buttonLabel },
       vars: (_theme, props) => ({
         root: {
           "--button-height": px(props.size === "sm" ? tokens.controlHeight.sm : tokens.controlHeight.md),
+          ...(props.size === "sm" ? {} : { "--button-padding-x": px(props.variant === "filled" ? BUTTON_PADDING.filled : BUTTON_PADDING.other) }),
           ...(props.variant === "filled" ? { "--button-color": tokens.color["accent-ink"] } : {}),
         },
       }),
     }),
     ActionIcon: ActionIcon.extend({
       defaultProps: { size: "lg", variant: "subtle" },
+      classNames: { root: classes.actionIcon },
       vars: () => ({ root: { "--ai-hover": tokens.color.raised, "--ai-color": tokens.color.muted } }),
     }),
     TextInput: TextInput.extend({ defaultProps: { size: "md" } }),
     Input: Input.extend({
       defaultProps: { size: "md" },
+      classNames: { input: classes.input },
       vars: (_theme, props) => ({ wrapper: { "--input-height": px(props.size === "sm" ? tokens.controlHeight.sm : tokens.controlHeight.md) } }),
       styles: { input: { background: tokens.color.sunken, borderColor: tokens.color["line-strong"] } },
     }),
@@ -49,7 +59,31 @@ export const theme = createTheme({
       defaultProps: { radius: "xl", withBorder: true, p: "md" },
       styles: { root: { background: tokens.color.surface, borderColor: tokens.color.line } },
     }),
-    SegmentedControl: SegmentedControl.extend({ defaultProps: { radius: "lg" } }),
+    SegmentedControl: SegmentedControl.extend({
+      defaultProps: { radius: "lg", withItemsBorders: false, transitionDuration: 0 },
+      classNames: { root: classes.segments, control: classes.segmentControl, input: classes.segmentInput, label: classes.segmentLabel, indicator: classes.segmentIndicator },
+    }),
+    Menu: Menu.extend({
+      defaultProps: { position: "bottom-end", offset: 6 },
+      classNames: { dropdown: classes.menu, item: classes.menuItem, divider: classes.menuDivider },
+    }),
+    Tooltip: Tooltip.extend({
+      defaultProps: { position: "bottom-start", offset: 6, openDelay: TOOLTIP_DELAY_MS },
+      classNames: { tooltip: classes.tooltip },
+    }),
+    Modal: Modal.extend({
+      defaultProps: { centered: true, padding: 0 },
+      classNames: { overlay: classes.modalOverlay, content: classes.modalContent, header: classes.modalHeader, title: classes.modalTitle, body: classes.modalBody, close: classes.modalClose },
+    }),
+    Select: Select.extend({
+      defaultProps: { size: "md" },
+      classNames: { dropdown: classes.menu, option: classes.selectOption },
+    }),
+    Title: Title.extend({ classNames: { root: classes.title } }),
+    Badge: Badge.extend({
+      defaultProps: { radius: "round", variant: "default" },
+      classNames: { root: classes.badge, label: classes.badgeLabel },
+    }),
   },
 });
 

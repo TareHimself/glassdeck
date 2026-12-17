@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ToggleGroup } from "radix-ui";
+import { SegmentedControl } from "@mantine/core";
 import { NavLink } from "react-router";
 import styles from "./Segments.module.css";
 
@@ -13,34 +13,31 @@ export function Segments<T extends string>(props: {
   /** Spreads the options evenly across the container's width */
   fill?: boolean;
 }) {
+  const accent = props.options.find((option) => option.value === props.value)?.accent ?? false;
   return (
-    <ToggleGroup.Root
-      type="single"
+    <SegmentedControl
       aria-label={props.label}
-      className={styles.segments}
       data-compact={props.compact || undefined}
       data-fill={props.fill || undefined}
+      data-accent={accent || undefined}
+      fullWidth={props.fill}
+      color={accent ? "accent" : undefined}
       value={props.value}
-      onValueChange={(value) => {
+      onChange={(value) => {
         const picked = props.options.find((option) => option.value === value);
         if (picked) props.onChange(picked.value);
       }}
-    >
-      {props.options.map(({ value, name, accent }) => (
-        <ToggleGroup.Item key={value} value={value} className={styles.segment} data-accent={accent || undefined}>
-          {name}
-        </ToggleGroup.Item>
-      ))}
-    </ToggleGroup.Root>
+      data={props.options.map(({ value, name }) => ({ value, label: name }))}
+    />
   );
 }
 
 /** Segments that go to pages, such as a page's tabs */
 export function SegmentLinks({ label, links }: { label: string; links: { to: string; name: ReactNode; end?: boolean }[] }) {
   return (
-    <nav aria-label={label} className={styles.segments} data-compact>
+    <nav aria-label={label} className={styles.links}>
       {links.map(({ to, name, end }) => (
-        <NavLink key={to} to={to} end={end} className={styles.segment}>
+        <NavLink key={to} to={to} end={end} className={styles.link}>
           {name}
         </NavLink>
       ))}

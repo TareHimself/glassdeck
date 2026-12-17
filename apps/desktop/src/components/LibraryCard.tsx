@@ -133,10 +133,9 @@ function CardMenu({ id, title, href, actions, inUse, onRename, onRenameShown }: 
   const renaming = useRef(false);
   return (
     <Menu
-      onCloseAutoFocus={(e) => {
+      onClosed={() => {
         if (!renaming.current) return;
         renaming.current = false;
-        e.preventDefault();
         onRenameShown();
       }}
       trigger={

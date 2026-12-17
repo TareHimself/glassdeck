@@ -1,59 +1,29 @@
-.segments {
+.links {
   display: flex;
   align-self: flex-start;
-  gap: 4px;
-  padding: 4px;
+  gap: var(--space-xs);
+  padding: var(--space-xs);
   border-radius: var(--radius-lg);
   background: var(--sunken);
   border: 1px solid var(--line);
 }
 
-.segment {
+.link {
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-height: 40px;
-  padding: 0 16px;
+  min-height: var(--control-sm);
+  padding: 0 var(--space-md);
   border-radius: var(--radius-sm);
-  border: 0;
-  background: transparent;
   color: var(--muted);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-a.segment {
+  font-size: var(--text-sm);
   text-decoration: none;
 }
 
-.segment:hover {
+.link:hover {
   color: var(--ink);
 }
 
-.segment[data-state="on"],
-.segment[aria-current="page"] {
+.link[aria-current="page"] {
   background: var(--selected);
   color: var(--ink);
-}
-
-.segment[data-accent][data-state="on"] {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.segments[data-fill] {
-  align-self: stretch;
-}
-
-.segments[data-fill] .segment {
-  flex: 1;
-  justify-content: center;
-  white-space: nowrap;
-}
-
-.segments[data-compact] .segment {
-  min-height: 36px;
-  padding: 0 12px;
-  font-size: 13px;
-  font-weight: 400;
 }

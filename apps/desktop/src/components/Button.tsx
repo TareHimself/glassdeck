@@ -1,16 +1,18 @@
 import type { ButtonHTMLAttributes } from "react";
+import { Button as MantineButton } from "@mantine/core";
 import { Link, type LinkProps } from "react-router";
-import styles from "./Button.module.css";
-import { classes } from "./classes";
 
 export type ButtonVariant = "primary" | "secondary" | "quiet";
 
 type Variant = { variant?: ButtonVariant };
 
-export function Button({ variant = "secondary", className, type = "button", ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & Variant) {
-  return <button type={type} className={classes(styles.button, className)} data-variant={variant} {...rest} />;
+const MANTINE_VARIANT = { primary: "filled", secondary: "default", quiet: "subtle" } as const;
+
+/** `autoFocus` also asks a surrounding dialog, which otherwise focuses its first control, to start on this button. */
+export function Button({ variant = "secondary", type = "button", color: _color, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & Variant) {
+  return <MantineButton type={type} variant={MANTINE_VARIANT[variant]} data-autofocus={rest.autoFocus || undefined} {...rest} />;
 }
 
-export function ButtonLink({ variant = "secondary", className, ...rest }: LinkProps & Variant) {
-  return <Link className={classes(styles.button, className)} data-variant={variant} {...rest} />;
+export function ButtonLink({ variant = "secondary", ...rest }: LinkProps & Variant) {
+  return <MantineButton component={Link} variant={MANTINE_VARIANT[variant]} {...rest} />;
 }

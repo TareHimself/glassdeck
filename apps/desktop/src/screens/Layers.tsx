@@ -91,7 +91,7 @@ function useLayerSearch(layers: LayerItem[]) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const shown = layers.filter((l) => !q || l.layer.name.toLowerCase().includes(q));
-  const box = <TextInput type="search" w={280} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${layers.length} layers`} aria-label="Search layers" />;
+  const box = <TextInput type="search" data-kind="search" w={280} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${layers.length} layers`} aria-label="Search layers" />;
   const none = q && shown.length === 0 ? <Text c="dimmed">No layers match “{query}”</Text> : null;
   return { shown, box, none };
 }

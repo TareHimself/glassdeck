@@ -12,7 +12,9 @@
     "preview-wasm": "node scripts/preview-wasm.mjs",
     "typecheck": "tsc --noEmit",
     "check:ui": "node scripts/check-ui.mjs",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "check:boards": "node scripts/check-boards.mjs",
+    "compare:boards": "node scripts/compare-boards.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "6.3.1",

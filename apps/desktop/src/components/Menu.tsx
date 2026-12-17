@@ -1,55 +1,40 @@
 import type { ReactElement, ReactNode } from "react";
-import { DropdownMenu } from "radix-ui";
+import { Menu as MantineMenu } from "@mantine/core";
 import { Link, type LinkProps } from "react-router";
-import { classes } from "./classes";
-import styles from "./Menu.module.css";
 
 /** A dropdown opened by `trigger`; arrow keys, Escape and clicking outside work as expected. */
 export function Menu({
   trigger,
   className,
-  onCloseAutoFocus,
+  onClosed,
   children,
 }: {
   trigger: ReactElement;
   className?: string;
-  /** Call `preventDefault` to leave focus where an item put it instead of returning it to the trigger */
-  onCloseAutoFocus?: (e: Event) => void;
+  /** After it has closed and focus has gone back to the trigger, such as to move focus elsewhere */
+  onClosed?: () => void;
   children: ReactNode;
 }) {
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          className={classes(styles.menu, className)}
-          align="end"
-          sideOffset={6}
-          onCloseAutoFocus={onCloseAutoFocus}
-        >
-          {children}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+    <MantineMenu onClose={onClosed && (() => requestAnimationFrame(onClosed))} transitionProps={{ duration: 0 }}>
+      <MantineMenu.Target>{trigger}</MantineMenu.Target>
+      <MantineMenu.Dropdown className={className}>{children}</MantineMenu.Dropdown>
+    </MantineMenu>
   );
 }
 
 export function MenuItem({ danger, disabled, onSelect, children }: { danger?: boolean; disabled?: boolean; onSelect?: () => void; children: ReactNode }) {
   return (
-    <DropdownMenu.Item className={styles.item} data-danger={danger || undefined} disabled={disabled} onSelect={onSelect}>
+    <MantineMenu.Item color={danger ? "var(--danger)" : undefined} disabled={disabled} onClick={onSelect}>
       {children}
-    </DropdownMenu.Item>
+    </MantineMenu.Item>
   );
 }
 
 export function MenuLink(props: LinkProps) {
-  return (
-    <DropdownMenu.Item asChild className={styles.item}>
-      <Link {...props} />
-    </DropdownMenu.Item>
-  );
+  return <MantineMenu.Item component={Link} {...props} />;
 }
 
 export function MenuDivider() {
-  return <DropdownMenu.Separator className={styles.divider} />;
+  return <MantineMenu.Divider />;
 }

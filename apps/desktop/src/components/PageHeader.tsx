@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
+import { Anchor, Box, Group, Text, Title } from "@mantine/core";
 import { Link, useLocation } from "react-router";
-import styles from "./PageHeader.module.css";
 
 export type Back = { to: string; label: string };
 
@@ -21,17 +21,21 @@ export const BACK_TO_OVERVIEW = { back: { to: "/", label: "Overview" } satisfies
 
 export function PageHeader(props: { title: ReactNode; back?: Back; id?: string; actions?: ReactNode }) {
   return (
-    <header className={styles.header}>
-      <div className={styles.heading}>
+    <Group component="header" gap="md">
+      <Box flex="1 1 280px">
         {props.back && (
-          <Link className={styles.back} to={props.back.to}>
+          <Anchor component={Link} to={props.back.to} size="sm" underline="never">
             ← {props.back.label}
-          </Link>
+          </Anchor>
         )}
-        <h1 className={styles.title}>{props.title}</h1>
-        {props.id && <div className={styles.subtitle}>{props.id}</div>}
-      </div>
+        <Title order={1}>{props.title}</Title>
+        {props.id && (
+          <Text ff="monospace" size="xs" c="dimmed" mt={2}>
+            {props.id}
+          </Text>
+        )}
+      </Box>
       {props.actions}
-    </header>
+    </Group>
   );
 }

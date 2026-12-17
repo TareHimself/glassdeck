@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
+import { Group, Paper, Title } from "@mantine/core";
+import themeClasses from "../theme.module.css";
 import { classes } from "./classes";
-import styles from "./Card.module.css";
 
 export function Card({
   title,
@@ -17,14 +18,18 @@ export function Card({
   children?: ReactNode;
 }) {
   return (
-    <section aria-label={label} className={classes(styles.card, className)}>
+    <Paper component="section" aria-label={label} className={classes(themeClasses.card, className)}>
       {(title || side) && (
-        <div className={styles.head}>
-          {title && <h2 className={styles.title}>{title}</h2>}
+        <Group justify="space-between" gap="sm" mih={20} wrap="nowrap">
+          {title && (
+            <Title order={2} className={themeClasses.sectionTitle}>
+              {title}
+            </Title>
+          )}
           {side}
-        </div>
+        </Group>
       )}
       {children}
-    </section>
+    </Paper>
   );
 }

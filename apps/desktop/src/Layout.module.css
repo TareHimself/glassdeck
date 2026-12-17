@@ -43,7 +43,7 @@
   width: 18px;
   height: 18px;
   border-radius: var(--radius-lg);
-  background: #f5b84b;
+  background: var(--attention);
   color: var(--accent-ink);
   font-size: 12px;
   font-weight: 700;
@@ -85,7 +85,7 @@
 }
 
 .dot[data-warn] {
-  background: #f5b84b;
+  background: var(--attention);
 }
 
 .detail {

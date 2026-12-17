@@ -1,9 +1,8 @@
 import type { HTMLAttributes } from "react";
-import { classes } from "./classes";
-import styles from "./Tag.module.css";
+import { Badge } from "@mantine/core";
 
 export type TagTone = "plain" | "host" | "active" | "script" | "shader";
 
-export function Tag({ tone = "plain", className, ...rest }: HTMLAttributes<HTMLSpanElement> & { tone?: TagTone }) {
-  return <span className={classes(styles.tag, className)} data-tone={tone} {...rest} />;
+export function Tag({ tone = "plain", color: _color, ...rest }: HTMLAttributes<HTMLSpanElement> & { tone?: TagTone }) {
+  return <Badge component="span" data-tone={tone} {...rest} />;
 }
