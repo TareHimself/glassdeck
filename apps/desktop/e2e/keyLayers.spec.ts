@@ -69,8 +69,14 @@ test("the Layer editor places a picked key on the keys clicked, with a Send key'
   await page.getByRole("textbox", { name: "Layer name" }).fill("Shortcuts");
   await expect(page.getByText("Add a key set to pick its keys.")).toBeVisible();
 
+  await page.getByRole("button", { name: "Add key set" }).click();
+  await expect(page.getByRole("heading", { name: "Add a key set" })).toBeVisible();
   await page.getByRole("searchbox", { name: "Search key sets" }).fill("built");
-  await page.getByRole("option", { name: /Built in/ }).click();
+  await page.getByRole("article", { name: "Built in" }).getByRole("button", { name: "Add" }).click();
+  await expect(page.getByRole("textbox", { name: "Layer name" })).toHaveValue("Shortcuts");
+  await page.getByRole("button", { name: "Add key set" }).click();
+  await expect(page.getByRole("article", { name: "Built in" })).toContainText("In this layer");
+  await page.getByRole("button", { name: "← Shortcuts" }).click();
   await page.getByRole("button", { name: /^Send/ }).click();
   await expect(page.getByText("Click keys to place Send")).toBeVisible();
   await page.getByRole("button", { name: "F8", exact: true }).click();

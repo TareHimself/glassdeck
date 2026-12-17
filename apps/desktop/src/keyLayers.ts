@@ -155,3 +155,27 @@ export function useDraftLayers(draft: Theme | null): { keySets: string[]; edited
   const used = stackedLayers(draft).flatMap((id) => itemsOf(listed).find((l) => l.id === id)?.layer ?? []);
   return { keySets: layerKeySets(used), edited };
 }
+
+/** Router state that carries a layer being edited to the key set picker and back, so unsaved edits come back too. */
+export type LayerDraft = { layer: Layer; editor: string; picked: string | null };
+
+export function layerDraftOf(state: unknown): LayerDraft | null {
+  if (typeof state !== "object" || state === null || !("layerDraft" in state)) return null;
+  const draft: unknown = state.layerDraft;
+  if (typeof draft !== "object" || draft === null || !("layer" in draft) || !("editor" in draft) || typeof draft.editor !== "string") return null;
+  const layer: unknown = draft.layer;
+  if (typeof layer !== "object" || layer === null || !("name" in layer) || typeof layer.name !== "string" || !("sets" in layer) || !("slots" in layer)) return null;
+  const picked = "picked" in draft && typeof draft.picked === "string" ? draft.picked : null;
+  return { layer: layer as Layer, editor: draft.editor, picked };
+}
+
+export function withLayerDraft(state: unknown, draft: LayerDraft): Record<string, unknown> {
+  const rest = typeof state === "object" && state !== null ? state : {};
+  return { ...rest, layerDraft: draft };
+}
+
+export function withoutDraft(state: unknown): Record<string, unknown> {
+  if (typeof state !== "object" || state === null) return {};
+  const { layerDraft: _gone, ...rest } = state as Record<string, unknown>;
+  return rest;
+}

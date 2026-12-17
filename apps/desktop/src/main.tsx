@@ -13,7 +13,7 @@ import { Keyboard } from "./screens/Keyboard";
 import { KeyActuation } from "./screens/KeyActuation";
 import { Overview } from "./screens/Overview";
 import { KeyLayersTab } from "./screens/KeyLayersTab";
-import { KeySets } from "./screens/KeySets";
+import { ChooseKeySet, KeySets } from "./screens/KeySets";
 import { LayerEditor } from "./screens/LayerEditor";
 import { Layers } from "./screens/Layers";
 import { Settings } from "./screens/Settings";
@@ -60,6 +60,7 @@ const router = createBrowserRouter([
       { path: "choose/background", element: <ChooseBackground /> },
       { path: "choose/widget", element: <AddWidget /> },
       { path: "choose/effect", element: <ChooseEffect /> },
+      { path: "choose/key-set", element: <ChooseKeySet /> },
     ],
   },
 ]);

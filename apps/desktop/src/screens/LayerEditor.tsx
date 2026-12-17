@@ -4,10 +4,9 @@ import { commands, type KeySetSummary, type Layer, type LibraryError, type Panel
 import { useBack } from "../components/PageHeader";
 import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
-import { iconOf, itemsOf, keyOf, keysLabel, reloadLayers, useKeySets } from "../keyLayers";
+import { iconOf, itemsOf, keyOf, layerDraftOf, reloadLayers, useKeySets, withLayerDraft, withoutDraft } from "../keyLayers";
 import { describeLibraryError } from "../library";
 import { Card } from "../components/Card";
-import pageStyles from "../components/Page.module.css";
 import styles from "./LayerEditor.module.css";
 
 const LIBRARY = { to: "/layers", label: "Layers" };
@@ -97,15 +96,15 @@ export function LayerEditor() {
   const location = useLocation();
   const navigate = useNavigate();
   const { id } = useParams();
+  const [handed] = useState(() => layerDraftOf(location.state));
   const sets = itemsOf(useKeySets());
   const [layout, setLayout] = useState<PanelLayout | null>(null);
   const [loaded, setLoaded] = useState<Loaded>(id ? { state: "loading" } : { state: "ready" });
-  const [layer, setLayer] = useState<Layer>(EMPTY_LAYER);
+  const [layer, setLayer] = useState<Layer>(handed?.layer ?? EMPTY_LAYER);
   const [saved, setSaved] = useState<string | null>(null);
   const [slot, setSlot] = useState<number | null>(null);
   const [armed, setArmed] = useState<{ set: string; key: string } | null>(null);
-  const [filter, setFilter] = useState(ALL_KEYS);
-  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState(handed?.picked ?? ALL_KEYS);
   const [problem, setProblem] = useState<LibraryError | null>(null);
 
   useEffect(() => {
@@ -118,11 +117,11 @@ export function LayerEditor() {
       if (result.status === "error") return setLoaded({ state: "failed", error: result.error });
       const found = result.data.layers.find((l) => l.id === id);
       if (!found) return setLoaded({ state: "failed", error: { kind: "not_found", id } });
-      setLayer(found.layer);
+      setLayer(handed?.editor === `/layers/${id}` ? handed.layer : found.layer);
       setSaved(JSON.stringify(found.layer));
       setLoaded({ state: "ready" });
     });
-  }, [id]);
+  }, [id, handed]);
 
   useEffect(() => {
     if (!layout || slot !== null || loaded.state !== "ready") return;
@@ -132,7 +131,7 @@ export function LayerEditor() {
 
   if (loaded.state === "failed")
     return (
-      <div className={pageStyles.page}>
+      <div className={styles.page}>
         <Link className={styles.back} to={back.to}>
           {back.label}
         </Link>
@@ -157,7 +156,7 @@ export function LayerEditor() {
     if (result.status === "error") return setProblem(result.error);
     setSaved(JSON.stringify(layer));
     await reloadLayers();
-    if (!id) void navigate(`/layers/${result.data}`, { replace: true, state: location.state });
+    if (!id) void navigate(`/layers/${result.data}`, { replace: true, state: withoutDraft(location.state) });
   };
 
   const press = (i: number) => {
@@ -187,8 +186,7 @@ export function LayerEditor() {
     setFilter(ALL_KEYS);
     setArmed(null);
   };
-  const q = query.trim().toLowerCase();
-  const addable = sets.filter((s) => !(s.id in layer.sets) && s.title.toLowerCase().includes(q));
+  const addSet = () => void navigate("/choose/key-set", { state: withLayerDraft(withoutDraft(location.state), { layer, editor: location.pathname, picked: null }) });
   const palette = layerSets
     .filter((setId) => filter === ALL_KEYS || filter === setId)
     .flatMap((setId) => (sets.find((s) => s.id === setId)?.keys ?? []).map((key) => ({ setId, key })));
@@ -198,7 +196,7 @@ export function LayerEditor() {
   const slotLabel = slot === null ? "" : layout.labels[slot] || "Space";
 
   return (
-    <div className={pageStyles.page}>
+    <div className={styles.page}>
       <header className={styles.header}>
         <Link className={styles.back} to={back.to}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -213,9 +211,11 @@ export function LayerEditor() {
       </header>
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
 
-      <div className={pageStyles.columns}>
-        <section aria-label="Layer preview" className={pageStyles.main}>
-          <KeyPreview layout={layout} label="Layer" looks={looks} onPress={press} />
+      <div className={styles.body}>
+        <section aria-label="Layer preview" className={styles.previewColumn}>
+          <div className={styles.fit}>
+            <KeyPreview layout={layout} label="Layer" looks={looks} onPress={press} />
+          </div>
           <div className={styles.below}>
             {armed && (
               <span className={styles.placing}>
@@ -229,87 +229,9 @@ export function LayerEditor() {
               {placedCount} {placedCount === 1 ? "key placed" : "keys placed"}
             </span>
           </div>
-
-          <section aria-label="Key sets in this layer" className={styles.sets}>
-            <div className={styles.setList}>
-              <div className={styles.setRows}>
-                {[ALL_KEYS, ...layerSets].map((setId) => {
-                  const on = filter === setId;
-                  const all = setId === ALL_KEYS;
-                  const name = all ? "All keys" : setTitle(sets, setId);
-                  return (
-                    <div key={setId} className={styles.setRow} data-on={on || undefined}>
-                      <button type="button" className={styles.setPick} aria-pressed={on} onClick={() => setFilter(setId)}>
-                        <span className={styles.setName}>{name}</span>
-                        <span className={styles.setCount}>{all ? layerSets.reduce((n, s) => n + keyCount(s), 0) : keyCount(setId)}</span>
-                      </button>
-                      {!all && (
-                        <button type="button" className={styles.setRemove} aria-label={`Take ${name} out of this layer`} onClick={() => removeSet(setId)}>
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-                            <path d="M6 6l12 12M18 6L6 18" />
-                          </svg>
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-              <div className={styles.addSet}>
-                <input type="search" className={styles.addSearch} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Add a key set" aria-label="Search key sets" />
-                {q && (
-                  <div role="listbox" aria-label="Key sets" className={styles.addList}>
-                    {addable.map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        role="option"
-                        aria-selected={false}
-                        className={styles.addItem}
-                        onClick={() => {
-                          change({ ...layer, sets: { ...layer.sets, [s.id]: {} } });
-                          setQuery("");
-                          setFilter(s.id);
-                        }}
-                      >
-                        <span className={styles.addName}>{s.title}</span>
-                        <span className={styles.setCount}>{keysLabel(s.keys.length)}</span>
-                      </button>
-                    ))}
-                    {addable.length === 0 && <span className={styles.addNone}>No key sets match</span>}
-                  </div>
-                )}
-              </div>
-            </div>
-            <div className={styles.palette}>
-              {palette.map(({ setId, key }) => {
-                const on = armed?.set === setId && armed.key === key.id;
-                return (
-                  <button key={`${setId}/${key.id}`} type="button" className={styles.chip} aria-pressed={on} onClick={() => setArmed(on ? null : { set: setId, key: key.id })}>
-                    <span className={styles.chipIcon}>
-                      <KeyIcon d={iconOf(setId, key.id)} size={16} />
-                    </span>
-                    <span className={styles.chipText}>
-                      <span className={styles.chipTitle}>{key.title}</span>
-                      <span className={styles.chipSet}>{setTitle(sets, setId)}</span>
-                    </span>
-                    {key.prevents_default && <span className={styles.prevents} title="Prevents the key's default action" />}
-                  </button>
-                );
-              })}
-              {palette.length === 0 && <span className={styles.noPalette}>Add a key set to pick its keys.</span>}
-            </div>
-          </section>
         </section>
 
-        <aside className={pageStyles.aside}>
-          <Card label="Key set settings" title="Key set settings">
-            {layerSets.map((setId) => (
-              <div key={setId} className={styles.setSettings}>
-                <span className={styles.setSettingsName}>{setTitle(sets, setId)}</span>
-                <span className={styles.none}>No settings</span>
-              </div>
-            ))}
-          </Card>
+        <aside className={styles.aside}>
           <Card label={slotLabel} title={slotLabel}>
             {current ? (
               <>
@@ -355,6 +277,59 @@ export function LayerEditor() {
           </Card>
         </aside>
       </div>
+
+      <section aria-label="Key sets in this layer" className={styles.sets}>
+        <div className={styles.setList}>
+          <div className={styles.setRows}>
+            {[ALL_KEYS, ...layerSets].map((setId) => {
+              const on = filter === setId;
+              const all = setId === ALL_KEYS;
+              const name = all ? "All keys" : setTitle(sets, setId);
+              return (
+                <div key={setId} className={styles.setRow} data-on={on || undefined}>
+                  <button type="button" className={styles.setPick} aria-pressed={on} onClick={() => setFilter(setId)}>
+                    <span className={styles.setName}>{name}</span>
+                    <span className={styles.setCount}>{all ? layerSets.reduce((n, s) => n + keyCount(s), 0) : keyCount(setId)}</span>
+                  </button>
+                  {!all && (
+                    <button type="button" className={styles.setRemove} aria-label={`Take ${name} out of this layer`} onClick={() => removeSet(setId)}>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                        <path d="M6 6l12 12M18 6L6 18" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <div className={styles.addSet}>
+            <button type="button" className={styles.addButton} onClick={addSet}>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              Add key set
+            </button>
+          </div>
+        </div>
+        <div className={styles.palette}>
+          {palette.map(({ setId, key }) => {
+            const on = armed?.set === setId && armed.key === key.id;
+            return (
+              <button key={`${setId}/${key.id}`} type="button" className={styles.chip} aria-pressed={on} onClick={() => setArmed(on ? null : { set: setId, key: key.id })}>
+                <span className={styles.chipIcon}>
+                  <KeyIcon d={iconOf(setId, key.id)} size={16} />
+                </span>
+                <span className={styles.chipText}>
+                  <span className={styles.chipTitle}>{key.title}</span>
+                  <span className={styles.chipSet}>{setTitle(sets, setId)}</span>
+                </span>
+                {key.prevents_default && <span className={styles.prevents} title="Prevents the key's default action" />}
+              </button>
+            );
+          })}
+          {palette.length === 0 && <span className={styles.noPalette}>Add a key set to pick its keys.</span>}
+        </div>
+      </section>
     </div>
   );
 }
