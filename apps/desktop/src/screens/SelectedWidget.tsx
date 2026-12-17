@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Group, Text, Title } from "@mantine/core";
 import { BACK_TO_OVERVIEW } from "../components/PageHeader";
 import { commands, type OptionsPanel, type ThemeWidget, type Value, type WidgetSummary } from "../bindings";
 import { describeLibraryError } from "../library";
 import { chooseSecret, useSecrets } from "../secrets";
 import { OptionControls } from "./OptionControls";
 import { Card } from "../components/Card";
-import styles from "./SelectedWidget.module.css";
+import { Button, ButtonLink } from "../components/Button";
+import { editorClass } from "../components/EditorParts";
 
 const CONFIG_SCRIPT = "config.luau";
 
@@ -43,10 +44,10 @@ function Options({ id, chosen, onChange }: { id: string; chosen: Record<string, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, chosenKey, secretsChosen]);
 
-  if (source.state === "failed") return <div className={styles.failed}>{source.reason}</div>;
+  if (source.state === "failed") return <Text className={editorClass.failed}>{source.reason}</Text>;
   if (!panel) return null;
-  if (panel.state === "failed") return <div className={styles.failed}>{panel.reason}</div>;
-  if (panel.items.length === 0) return <div className={styles.none}>This widget has no options.</div>;
+  if (panel.state === "failed") return <Text className={editorClass.failed}>{panel.reason}</Text>;
+  if (panel.items.length === 0) return <NoOptions />;
   return (
     <OptionControls
       items={panel.items}
@@ -54,6 +55,14 @@ function Options({ id, chosen, onChange }: { id: string; chosen: Record<string, 
       onChange={(path, value) => onChange({ ...chosen, [path]: value })}
       onSecret={(path, value) => void chooseSecret(id, path, value)}
     />
+  );
+}
+
+function NoOptions() {
+  return (
+    <Text fz={13} c="dimmed">
+      This widget has no options.
+    </Text>
   );
 }
 
@@ -70,25 +79,25 @@ export function SelectedWidget({
 }) {
   return (
     <Card>
-      <div className={styles.head}>
-        <div className={styles.names}>
-          <h2 className={styles.title}>{summary?.title ?? widget.package}</h2>
-        </div>
-        <button type="button" className={styles.remove} onClick={onRemove}>
+      <Group gap={10} wrap="nowrap">
+        <Title order={2} flex={1} miw={0} fz={16} fw={600}>
+          {summary?.title ?? widget.package}
+        </Title>
+        <Button size="compact" variant="danger" onClick={onRemove}>
           Remove
-        </button>
+        </Button>
         {summary && (
-          <Link className={styles.edit} to={`/widgets/${widget.package}`} state={BACK_TO_OVERVIEW}>
+          <ButtonLink size="compact" to={`/widgets/${widget.package}`} state={BACK_TO_OVERVIEW}>
             Edit
-          </Link>
+          </ButtonLink>
         )}
-      </div>
+      </Group>
       {!summary ? (
-        <div className={styles.failed}>{widget.package} isn't in the library</div>
+        <Text className={editorClass.failed}>{widget.package} isn't in the library</Text>
       ) : summary.has_options ? (
         <Options id={widget.package} chosen={widget.options ?? {}} onChange={onOptions} />
       ) : (
-        <div className={styles.none}>This widget has no options.</div>
+        <NoOptions />
       )}
     </Card>
   );

@@ -12,6 +12,7 @@ import { convertedPercent, type Converting } from "../conversions";
 import { describeLibraryError } from "../library";
 import { VideoCutter, type Chosen } from "./VideoCutter";
 import { Card } from "../components/Card";
+import { editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
 import styles from "./VideoPage.module.css";
 
@@ -171,7 +172,7 @@ export function VideoPage({ id }: { id: string }) {
       {applying.problem && <Problem>{applying.problem}</Problem>}
       {conversion?.state === "failed" && <Problem>{CONVERSION_FAILED}</Problem>}
 
-      <div className={pageStyles.columns}>
+      <div className={editorClass.topColumns}>
         <section aria-label="Preview" className={pageStyles.main}>
           <div className={styles.stage}>
             {video && !unplayable && (
@@ -222,7 +223,7 @@ export function VideoPage({ id }: { id: string }) {
           {unplayable && <span className={styles.muted}>This video can't play in the app</span>}
         </section>
 
-        <aside className={pageStyles.aside}>
+        <aside className={editorClass.aside}>
           <Card
             title="Video"
             side={

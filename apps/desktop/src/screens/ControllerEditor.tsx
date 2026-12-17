@@ -9,9 +9,8 @@ import { describeLibraryError } from "../library";
 import { openedAs, useSourceEditor, type Check } from "../sourceEditor";
 import { ResourceGallery } from "./ResourceGallery";
 import { Card } from "../components/Card";
+import { PackageDetails, editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
-import { classes } from "../components/classes";
-import styles from "./WidgetEditor.module.css";
 
 const BACK = { to: "/key-layers", label: "Key layers" };
 const SCRIPT_ORDER = ["keyboard.luau", "host.luau", "bridge.luau"];
@@ -79,9 +78,9 @@ export function ControllerEditor() {
 
       {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
 
-      <div className={classes(pageStyles.columns, pageStyles.stretch)}>
+      <div className={editorClass.columns}>
         <SourcePanel
-          className={styles.source}
+          className={editorClass.source}
           tabs={SCRIPT_ORDER}
           tab={tab}
           onTab={setTab}
@@ -98,14 +97,9 @@ export function ControllerEditor() {
           }}
         />
 
-        <aside className={pageStyles.aside}>
+        <aside className={editorClass.aside}>
           <Card label="Details">
-            <div className={styles.details}>
-              <label htmlFor="ke-title">Title</label>
-              <label htmlFor="ke-version">Version</label>
-              <input id="ke-title" type="text" value={editor.title} onChange={(e) => editor.setTitle(e.target.value)} />
-              <input id="ke-version" type="text" data-mono value={editor.version} spellCheck={false} onChange={(e) => editor.setVersion(e.target.value)} />
-            </div>
+            <PackageDetails idPrefix="ke" title={editor.title} version={editor.version} onTitle={editor.setTitle} onVersion={editor.setVersion} />
           </Card>
         </aside>
       </div>

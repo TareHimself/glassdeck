@@ -16,8 +16,8 @@ import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, typ
 import { OptionControls, type Chosen } from "./OptionControls";
 import { chooseSecret } from "../secrets";
 import { Card } from "../components/Card";
+import { editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
-import { classes } from "../components/classes";
 import styles from "./CanvasEditor.module.css";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
@@ -208,7 +208,7 @@ export function CanvasEditor({ id }: { id: string }) {
       {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
       {applying.problem && <Problem>{applying.problem}</Problem>}
 
-      <div className={classes(pageStyles.columns, pageStyles.stretch)}>
+      <div className={editorClass.columns}>
         <SourcePanel
           className={styles.source}
           tabs={FILES}

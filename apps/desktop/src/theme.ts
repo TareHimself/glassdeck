@@ -4,10 +4,17 @@ import tokens from "./tokens.json";
 import { tokenVariables } from "./tokenVariables";
 
 const px = (n: number) => `${n}px`;
+
+/** compact is the 40px button that sits beside a card's title. */
+function buttonSize(size: unknown, variant: unknown): Record<string, string> {
+  if (size === "compact") return { "--button-height": "40px", "--button-padding-x": px(BUTTON_PADDING.compact), "--button-radius": px(tokens.radius.md), "--button-fz": px(tokens.fontSize.md) };
+  if (size === "sm") return { "--button-height": px(tokens.controlHeight.sm), "--button-padding-x": px(BUTTON_PADDING.small) };
+  return { "--button-height": px(tokens.controlHeight.md), "--button-padding-x": px(variant === "filled" ? BUTTON_PADDING.filled : BUTTON_PADDING.other) };
+}
 const scale = (values: Record<string, number>) => Object.fromEntries(Object.entries(values).map(([k, v]) => [k, px(v)]));
 
 /** The house buttons are narrower than Mantine's, and the filled one a little wider than the rest. */
-const BUTTON_PADDING = { filled: 18, other: 16, small: 18 };
+const BUTTON_PADDING = { filled: 18, other: 16, small: 18, compact: 12 };
 /** How long the pointer rests on something before its tooltip shows */
 const TOOLTIP_DELAY_MS = 400;
 
@@ -37,8 +44,7 @@ export const theme = createTheme({
       classNames: { root: classes.button, label: classes.buttonLabel },
       vars: (_theme, props) => ({
         root: {
-          "--button-height": px(props.size === "sm" ? tokens.controlHeight.sm : tokens.controlHeight.md),
-          "--button-padding-x": px(props.size === "sm" ? BUTTON_PADDING.small : props.variant === "filled" ? BUTTON_PADDING.filled : BUTTON_PADDING.other),
+          ...buttonSize(props.size, props.variant),
           ...(props.variant === "filled" ? { "--button-color": tokens.color["accent-ink"] } : {}),
         },
       }),

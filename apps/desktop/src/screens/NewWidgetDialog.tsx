@@ -74,7 +74,8 @@ function DimsInput({ name, dims, onChange }: { name: string; dims: Dims; onChang
   const field = (axis: keyof Dims, label: string, limit: number) => (
     <Input
       type="number"
-      variant="number"
+      variant="code"
+      style={{ width: 76 }}
       aria-label={`${name} ${label}`}
       step={1}
       value={draft[axis]}

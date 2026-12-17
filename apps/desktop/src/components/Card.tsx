@@ -18,9 +18,9 @@ export function Card({
   children?: ReactNode;
 }) {
   return (
-    <Paper component="section" aria-label={label} className={classes(themeClasses.card, className)}>
+    <Paper component="section" aria-label={label} p={16} className={classes(themeClasses.card, className)}>
       {(title || side) && (
-        <Group justify="space-between" gap="sm" mih={20} wrap="nowrap">
+        <Group justify="space-between" gap="sm" wrap="nowrap">
           {title && (
             <Title order={2} className={themeClasses.sectionTitle}>
               {title}

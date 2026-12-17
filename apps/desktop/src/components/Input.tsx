@@ -5,7 +5,8 @@ import themeClasses from "../theme.module.css";
 /** Where a search's text starts: its left padding, the magnifier and the gap after it */
 const SEARCH_TEXT_START = 40;
 
-export type InputVariant = "plain" | "mono" | "search" | "inline" | "number";
+/** compact is 40px tall; code is compact with code text. */
+export type InputVariant = "plain" | "mono" | "search" | "inline" | "compact" | "code";
 
 const SEARCH_ICON = (
   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
+import { Box, Group, Text } from "@mantine/core";
 import { useParams } from "react-router";
 import { useApplyTheme } from "../applying";
 import { commands, type Draws, type EffectCheck, type Program } from "../bindings";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
-import { classes } from "../components/classes";
+import { PackageDetails, Setting, editorClass } from "../components/EditorParts";
+import { Input } from "../components/Input";
 import { LiveEffectStrip } from "../components/EffectStrip";
 import { IncompatibleNote } from "../components/Incompatible";
 import pageStyles from "../components/Page.module.css";
@@ -20,8 +22,6 @@ import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
 import { EDIT_SETTLE_MS, listOf, openedAs, useSourceEditor, type Check } from "../sourceEditor";
 import { ResourceGallery } from "./ResourceGallery";
-import widgetStyles from "./WidgetEditor.module.css";
-import styles from "./EffectEditor.module.css";
 
 const LIBRARY = { to: "/effects", label: "Effects" };
 const SCRIPT_ORDER = ["keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
@@ -170,9 +170,9 @@ export function EffectEditor() {
       {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
       {applying.problem && <Problem>{applying.problem}</Problem>}
 
-      <div className={classes(pageStyles.columns, pageStyles.stretch)}>
+      <div className={editorClass.columns}>
         <SourcePanel
-          className={widgetStyles.source}
+          className={editorClass.source}
           tabs={order}
           tips={TIPS[program]}
           tab={tab}
@@ -195,37 +195,46 @@ export function EffectEditor() {
           }
         />
 
-        <aside className={pageStyles.aside}>
-          <Card label="Preview" title="Preview" side={<span className={styles.hint}>Click or type</span>}>
-            <div className={styles.stage}>
-              <LiveEffectStrip className={styles.strip} keys={keys} picture={preview.picture} onKey={press} outlined={draws === "around_key" ? pressed : null} />
+        <aside className={editorClass.aside}>
+          <Card label="Preview" title="Preview" side={
+              <Text fz={12} c="dimmed">
+                Click or type
+              </Text>
+            }
+          >
+            <Box pos="relative">
+              <LiveEffectStrip className={editorClass.previewStrip} keys={keys} picture={preview.picture} onKey={press} outlined={draws === "around_key" ? pressed : null} />
               <RunNote status={runStatus} />
-            </div>
+            </Box>
           </Card>
 
           <Card label="Settings">
-            <div className={styles.setting}>
-              <span className={styles.label}>Draws</span>
-              <Segments compact fill label="Draws" options={DRAWS} value={draws} onChange={setDraws} />
-            </div>
-            <div className={styles.setting}>
-              <label htmlFor="ee-linger" className={styles.label}>
-                Linger
-              </label>
-              <div className={styles.linger}>
-                <input id="ee-linger" type="number" min={0} max={MAX_LINGER} step={0.1} value={lingerText} onChange={(e) => setLingerText(e.target.value)} aria-invalid={linger === null || undefined} />
-                <span className={styles.unit}>seconds</span>
-              </div>
-            </div>
+            <Setting label="Draws">
+              <Segments compact label="Draws" options={DRAWS} value={draws} onChange={setDraws} />
+            </Setting>
+            <Setting label="Linger" htmlFor="ee-linger">
+              <Group gap={8}>
+                <Input
+                  id="ee-linger"
+                  type="number"
+                  variant="code"
+                  style={{ width: 80 }}
+                  min={0}
+                  max={MAX_LINGER}
+                  step={0.1}
+                  value={lingerText}
+                  onChange={(e) => setLingerText(e.target.value)}
+                  aria-invalid={linger === null || undefined}
+                />
+                <Text fz={13} c="dimmed">
+                  seconds
+                </Text>
+              </Group>
+            </Setting>
           </Card>
 
           <Card label="Details">
-            <div className={widgetStyles.details}>
-              <label htmlFor="ee-title">Title</label>
-              <label htmlFor="ee-version">Version</label>
-              <input id="ee-title" type="text" value={editor.title} onChange={(e) => editor.setTitle(e.target.value)} />
-              <input id="ee-version" type="text" data-mono value={editor.version} spellCheck={false} onChange={(e) => editor.setVersion(e.target.value)} />
-            </div>
+            <PackageDetails idPrefix="ee" title={editor.title} version={editor.version} onTitle={editor.setTitle} onVersion={editor.setVersion} />
           </Card>
         </aside>
       </div>

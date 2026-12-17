@@ -10,6 +10,7 @@ import { Problem } from "../components/Problem";
 import { describeLibraryError } from "../library";
 import { chooseLabel, usePicker } from "../picking";
 import { Card } from "../components/Card";
+import { editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
 import styles from "./VideoPage.module.css";
 
@@ -53,7 +54,7 @@ export function ImagePage({ id }: { id: string }) {
       {applying.problem && <Problem>{applying.problem}</Problem>}
       {replacing.problem && <Problem>{describeLibraryError(replacing.problem)}</Problem>}
 
-      <div className={pageStyles.columns}>
+      <div className={editorClass.topColumns}>
         <section aria-label="Preview" className={pageStyles.main}>
           <div className={styles.stage}>
             <img className={styles.video} alt={background.title} src={`${convertFileSrc(path)}?at=${loaded.at}`} />
@@ -61,7 +62,7 @@ export function ImagePage({ id }: { id: string }) {
           </div>
         </section>
 
-        <aside className={pageStyles.aside}>
+        <aside className={editorClass.aside}>
           <Card
             title="Image"
             side={

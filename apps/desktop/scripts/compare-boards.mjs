@@ -62,6 +62,20 @@ const PAGES = [
       create: `[role=dialog] :is(a, button):has-text("${create}")`,
     },
   })),
+  ...[
+    ["EffectEditor.dc.html", "/effects/effect.local.user.sparkle", "ee"],
+    ["WidgetEditor.dc.html", "/widgets/widget.local.user.clock", "we"],
+  ].map(([board, route, prefix]) => ({
+    board,
+    app: route,
+    elements: {
+      back: "main header a",
+      titleLabel: `label[for="${prefix}-title"]`,
+      titleInput: { both: `#${prefix}-title`, look: BOX_LOOK },
+      versionInput: { both: `#${prefix}-version`, look: ["fontSize", "fontFamily", "backgroundColor", "borderRadius"] },
+      ...(prefix === "ee" ? { linger: { both: "#ee-linger", look: ["fontSize", "backgroundColor", "borderRadius"] } } : { sizes: '[role=group][aria-label="Size"]' }),
+    },
+  })),
 ];
 
 const TOLERANCE_PX = 1;

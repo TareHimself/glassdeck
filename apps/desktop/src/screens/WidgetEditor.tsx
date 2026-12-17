@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Box } from "@mantine/core";
 import { useParams } from "react-router";
 import { commands, events, PANEL_SIZE, type Dims, type PreviewRun, type Sizing, type Value, type WidgetCheck } from "../bindings";
 import { nextPreviewRun } from "../previews";
@@ -16,9 +17,8 @@ import { OptionControls, type Chosen } from "./OptionControls";
 import { chooseSecret } from "../secrets";
 import { ResourceGallery } from "./ResourceGallery";
 import { Card } from "../components/Card";
+import { CardNote, ChoiceGrid, PackageDetails, editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
-import { classes } from "../components/classes";
-import styles from "./WidgetEditor.module.css";
 
 const LIBRARY = { to: "/widgets", label: "Widgets" };
 const SCRIPT_ORDER = ["keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
@@ -183,9 +183,9 @@ export function WidgetEditor() {
       <IncompatibleNote pkg={widget} />
       {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
 
-      <div className={classes(pageStyles.columns, pageStyles.stretch)}>
+      <div className={editorClass.columns}>
         <SourcePanel
-          className={styles.source}
+          className={editorClass.source}
           tabs={SCRIPT_ORDER}
           tab={tab}
           onTab={setTab}
@@ -203,54 +203,47 @@ export function WidgetEditor() {
           }}
         />
 
-        <aside className={pageStyles.aside}>
+        <aside className={editorClass.aside}>
           <Card
             label="Preview"
             title="Preview"
             side={
               size && (
-                <span className={styles.note}>
+                <CardNote>
                   {size.w} × {size.h}
                   {scale < 1 ? `  at ${Math.round(scale * 100)}%` : ""}
-                </span>
+                </CardNote>
               )
             }
           >
-            <div className={styles.stage}>
+            <div className={editorClass.wallpaperStage}>
               {size && (
-                <div className={styles.box} style={{ width: size.w * scale, height: size.h * scale }}>
+                <div className={editorClass.outlinedBox} style={{ width: size.w * scale, height: size.h * scale }}>
                   {frame.state === "frame" && <img alt={`${widget.title} preview`} src={`data:image/png;base64,${frame.png}`} />}
                 </div>
               )}
               <RunNote status={runStatus} />
             </div>
-            <div role="group" aria-label="Size" className={styles.sizes}>
-              {sizes.map((s, i) => (
-                <button key={s.name} type="button" className={styles.size} aria-pressed={i === sizeIndex} onClick={() => setSizeIndex(i)}>
-                  <span className={styles.sizeName}>{s.name}</span>
-                  <span className={styles.sizeDims}>
-                    {s.dims.w}×{s.dims.h}
-                  </span>
-                </button>
-              ))}
-            </div>
+            <ChoiceGrid
+              label="Size"
+              choices={sizes.map((s, i) => ({ key: String(i), value: i, name: s.name, detail: `${s.dims.w}×${s.dims.h}` }))}
+              chosen={String(sizeIndex)}
+              onChoose={setSizeIndex}
+            />
           </Card>
 
           <Card label="Details">
-            <div className={styles.details}>
-              <label htmlFor="we-title">Title</label>
-              <label htmlFor="we-version">Version</label>
-              <input id="we-title" type="text" value={editor.title} onChange={(e) => editor.setTitle(e.target.value)} />
-              <input id="we-version" type="text" data-mono value={editor.version} spellCheck={false} onChange={(e) => editor.setVersion(e.target.value)} />
-            </div>
+            <PackageDetails idPrefix="we" title={editor.title} version={editor.version} onTitle={editor.setTitle} onVersion={editor.setVersion} />
           </Card>
 
           {panel && !(panel.state === "ready" && panel.items.length === 0) && (
-            <Card label="Options" title="Options" side={<span className={styles.note}>from config.luau</span>}>
+            <Card label="Options" title="Options" side={<CardNote>from config.luau</CardNote>}>
               {panel.state === "ready" ? (
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
               ) : (
-                <div className={styles.failed}>{panel.reason}</div>
+                <Box p={12} className={editorClass.failed}>
+                  {panel.reason}
+                </Box>
               )}
             </Card>
           )}

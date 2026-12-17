@@ -2,7 +2,6 @@
   "screenCss": [
     "src/screens/BackgroundOptionsDrawer.module.css",
     "src/screens/CanvasEditor.module.css",
-    "src/screens/EffectEditor.module.css",
     "src/screens/KeyActuation.module.css",
     "src/screens/Keyboard.module.css",
     "src/screens/KeyLayersTab.module.css",
@@ -12,18 +11,14 @@
     "src/screens/OptionControls.module.css",
     "src/screens/Overview.module.css",
     "src/screens/ResourceGallery.module.css",
-    "src/screens/SelectedWidget.module.css",
     "src/screens/SelectionFrame.module.css",
     "src/screens/Sprites.module.css",
     "src/screens/VideoCutter.module.css",
-    "src/screens/VideoPage.module.css",
-    "src/screens/WidgetEditor.module.css"
+    "src/screens/VideoPage.module.css"
   ],
   "rawControls": [
     "src/screens/BackgroundOptionsDrawer.tsx",
     "src/screens/CanvasEditor.tsx",
-    "src/screens/ControllerEditor.tsx",
-    "src/screens/EffectEditor.tsx",
     "src/screens/KeyActuation.tsx",
     "src/screens/Keyboard.tsx",
     "src/screens/KeyLayersTab.tsx",
@@ -34,12 +29,10 @@
     "src/screens/OptionControls.tsx",
     "src/screens/Overview.tsx",
     "src/screens/ResourceGallery.tsx",
-    "src/screens/SelectedWidget.tsx",
     "src/screens/SelectionFrame.tsx",
     "src/screens/Sprites.tsx",
     "src/screens/VideoCutter.tsx",
-    "src/screens/VideoPage.tsx",
-    "src/screens/WidgetEditor.tsx"
+    "src/screens/VideoPage.tsx"
   ],
   "rawColours": [
     "src/components/ApplyToKeyboard.module.css",
@@ -81,7 +74,6 @@
     "src/screens/Sprites.module.css",
     "src/screens/VideoCutter.module.css",
     "src/screens/VideoPage.module.css",
-    "src/screens/WidgetEditor.module.css",
     "src/screens/Widgets.tsx"
   ]
 }
