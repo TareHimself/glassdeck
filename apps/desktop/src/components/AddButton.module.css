@@ -2,7 +2,7 @@
   flex: none;
   width: 36px;
   height: 36px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--ink);

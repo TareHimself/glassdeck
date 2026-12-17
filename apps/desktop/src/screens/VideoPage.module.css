@@ -1,7 +1,7 @@
 .stage {
   position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: var(--radius);
+  border-radius: var(--radius-xl);
   overflow: hidden;
   border: 1px solid #2a303b;
   background: #07080b;
@@ -33,13 +33,13 @@
 .bar {
   width: 46%;
   height: 6px;
-  border-radius: var(--radius-tiny);
+  border-radius: var(--radius-xs);
   background: var(--line);
 }
 
 .barFill {
   height: 100%;
-  border-radius: var(--radius-tiny);
+  border-radius: var(--radius-xs);
   background: var(--ok);
 }
 
@@ -61,7 +61,7 @@
 .play {
   width: 44px;
   height: 44px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);
@@ -80,7 +80,7 @@
   position: relative;
   flex: 1 1 200px;
   height: 6px;
-  border-radius: var(--radius-tiny);
+  border-radius: var(--radius-xs);
   background: var(--line);
 }
 
@@ -89,14 +89,14 @@
   left: 0;
   top: 0;
   bottom: 0;
-  border-radius: var(--radius-tiny);
+  border-radius: var(--radius-xs);
   background: var(--accent);
 }
 
 .small {
   min-height: 36px;
   padding: 0 12px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   font-size: 13px;
 }
 
@@ -128,7 +128,7 @@
   flex: none;
   width: 96px;
   height: 54px;
-  border-radius: var(--radius-inner);
+  border-radius: var(--radius-sm);
   overflow: hidden;
   background: var(--sunken);
 }

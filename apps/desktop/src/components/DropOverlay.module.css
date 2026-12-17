@@ -17,7 +17,7 @@
   align-items: center;
   justify-content: center;
   gap: 18px;
-  border-radius: var(--radius-large);
+  border-radius: var(--radius-xxl);
   border: 2px dashed var(--accent);
   background: rgba(106, 168, 255, 0.06);
 }
@@ -29,7 +29,7 @@
 
 .card {
   width: 360px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-xl);
   background: var(--surface);
   border: 1px solid var(--line-strong);
   overflow: hidden;

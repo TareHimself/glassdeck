@@ -76,7 +76,7 @@
   position: relative;
   width: min(calc(var(--w) * 0.4px), 88cqw, calc(85cqh * var(--w) / var(--h)));
   aspect-ratio: var(--w) / var(--h);
-  border-radius: var(--radius-inner);
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 

@@ -21,7 +21,10 @@ import { Settings } from "./screens/Settings";
 import { AddWidget, Widgets } from "./screens/Widgets";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
+import "@mantine/core/styles.css";
 import "./theme.css";
+import { MantineProvider } from "@mantine/core";
+import { cssVariablesResolver, theme } from "./theme";
 
 /** The editors bring Monaco, the biggest part of the app, so they load the first time one opens. */
 const editors = {
@@ -96,7 +99,9 @@ if (!root) {
 
 createRoot(root).render(
   <StrictMode>
-    <RouterProvider router={router} />
-    <QuitDialog />
+    <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver} forceColorScheme="dark">
+      <RouterProvider router={router} />
+      <QuitDialog />
+    </MantineProvider>
   </StrictMode>,
 );

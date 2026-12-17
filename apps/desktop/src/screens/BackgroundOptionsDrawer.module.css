@@ -1,7 +1,7 @@
 .drawer {
   background: var(--surface);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
+  border-radius: var(--radius-xl);
   display: flex;
   flex-direction: column;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
@@ -18,7 +18,7 @@
 .thumb {
   width: 64px;
   height: 36px;
-  border-radius: var(--radius-inner);
+  border-radius: var(--radius-sm);
   flex: none;
 }
 
@@ -39,7 +39,7 @@
 .close {
   width: 36px;
   height: 36px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--ink);

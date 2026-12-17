@@ -36,13 +36,13 @@
 .bar {
   width: 56%;
   height: 6px;
-  border-radius: var(--radius-tiny);
+  border-radius: var(--radius-xs);
   background: var(--line);
 }
 
 .barFill {
   height: 100%;
-  border-radius: var(--radius-tiny);
+  border-radius: var(--radius-xs);
   background: var(--ok);
 }
 
@@ -82,7 +82,7 @@
   font: inherit;
   cursor: pointer;
   text-decoration: none;
-  border-radius: var(--radius);
+  border-radius: var(--radius-xl);
   border: 1px dashed #343b48;
   color: var(--muted);
   font-weight: 500;

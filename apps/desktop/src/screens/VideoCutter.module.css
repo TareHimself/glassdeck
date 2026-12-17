@@ -6,7 +6,7 @@
 
 .stage {
   aspect-ratio: 16 / 9;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
   border: 1px solid #2a303b;
   background: #07080b;
   display: flex;
@@ -38,7 +38,7 @@
   position: absolute;
   box-sizing: border-box;
   border: 2px solid var(--accent-soft);
-  border-radius: var(--radius-tiny);
+  border-radius: var(--radius-xs);
 }
 
 .cropRow {
@@ -64,7 +64,7 @@
   flex: none;
   width: 44px;
   height: 44px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);
@@ -84,7 +84,7 @@
   flex: 1;
   height: 44px;
   cursor: pointer;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   overflow: hidden;
   background:
     repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 8.33%),
@@ -137,7 +137,7 @@
   appearance: none;
   width: 12px;
   height: 44px;
-  border-radius: var(--radius-inner);
+  border-radius: var(--radius-sm);
   background: var(--accent-soft);
   border: 2px solid var(--bg);
   cursor: ew-resize;

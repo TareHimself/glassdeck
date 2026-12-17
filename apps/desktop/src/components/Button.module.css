@@ -5,7 +5,7 @@
   gap: 8px;
   min-height: 44px;
   padding: 0 16px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);

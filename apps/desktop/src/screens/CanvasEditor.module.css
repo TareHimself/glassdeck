@@ -19,7 +19,7 @@
 .stage {
   position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: var(--radius);
+  border-radius: var(--radius-xl);
   overflow: hidden;
   border: 1px solid #2a303b;
   background: var(--sunken);
@@ -42,7 +42,7 @@
 .area {
   position: absolute;
   border: 1px dashed rgba(255, 255, 255, 0.35);
-  border-radius: var(--radius-inner);
+  border-radius: var(--radius-sm);
 }
 
 .controls {
@@ -55,7 +55,7 @@
 .play {
   width: 44px;
   height: 44px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);
@@ -68,7 +68,7 @@
 .control {
   min-height: 44px;
   padding: 0 14px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);
@@ -132,7 +132,7 @@
   flex: none;
   width: 20px;
   height: 20px;
-  border-radius: var(--radius-inner);
+  border-radius: var(--radius-sm);
   border: 1px solid rgba(255, 255, 255, 0.15);
 }
 

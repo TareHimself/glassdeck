@@ -97,7 +97,7 @@
 .clear {
   width: 32px;
   height: 32px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--muted);
@@ -107,7 +107,7 @@
 .face {
   flex: none;
   box-sizing: border-box;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   display: flex;
@@ -144,7 +144,7 @@
   display: block;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   background: none;
   cursor: pointer;
 }
@@ -169,7 +169,7 @@
   z-index: 50;
   width: 340px;
   padding: 6px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
   background: var(--surface);
   border: 1px solid var(--line-strong);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
@@ -191,7 +191,7 @@
   align-items: center;
   gap: 10px;
   padding: 4px 8px 4px 4px;
-  border-radius: var(--radius-inner);
+  border-radius: var(--radius-sm);
   border: 0;
   background: transparent;
   color: var(--ink);
@@ -209,7 +209,7 @@
   flex: none;
   width: 26px;
   height: 26px;
-  border-radius: var(--radius-inner);
+  border-radius: var(--radius-sm);
   background: var(--sunken);
   display: flex;
   align-items: center;
@@ -229,7 +229,7 @@
 
 .addLook {
   min-height: 32px;
-  border-radius: var(--radius-inner);
+  border-radius: var(--radius-sm);
   border: 1px dashed var(--line-strong);
   background: none;
   color: var(--muted);
@@ -247,7 +247,7 @@
   display: flex;
   justify-content: center;
   padding: 12px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
   background: var(--bg);
   min-height: 72px;
 }
@@ -256,7 +256,7 @@
   display: flex;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
   background: none;
   cursor: pointer;
   transition: transform 0.08s;
@@ -297,7 +297,7 @@
   align-items: center;
   gap: 10px;
   padding: 6px 8px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink);

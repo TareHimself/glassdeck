@@ -14,7 +14,7 @@
   font: inherit;
   cursor: pointer;
   text-decoration: none;
-  border-radius: var(--radius);
+  border-radius: var(--radius-xl);
   border: 1px dashed #343b48;
   color: var(--muted);
   font-weight: 500;

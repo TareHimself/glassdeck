@@ -7,7 +7,7 @@
 
 .note {
   padding: 12px 14px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
   background: #2b2414;
   color: var(--warn);
   display: flex;

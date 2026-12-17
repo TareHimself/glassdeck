@@ -1,7 +1,7 @@
 .input {
   min-height: 44px;
   padding: 0 12px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--ink);
@@ -16,7 +16,7 @@
 .input[data-variant="search"] {
   width: var(--search-width, 220px);
   padding: 0 14px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
 }
 
 .input[data-variant="inline"] {

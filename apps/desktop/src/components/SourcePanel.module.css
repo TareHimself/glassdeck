@@ -4,7 +4,7 @@
   flex-direction: column;
   background: var(--sunken);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-xl);
   overflow: hidden;
 }
 
@@ -20,7 +20,7 @@
 .tab {
   min-height: 36px;
   padding: 0 14px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -52,7 +52,7 @@
 .extraTab {
   min-height: 36px;
   padding: 0 14px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -143,7 +143,7 @@
 .logClear {
   min-height: 28px;
   padding: 0 10px;
-  border-radius: var(--radius-inner);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line-strong);
   background: transparent;
   color: var(--ink);

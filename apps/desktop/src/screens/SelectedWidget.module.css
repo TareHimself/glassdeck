@@ -17,7 +17,7 @@
 
 .edit {
   padding: 8px 12px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-strong);
   text-decoration: none;
   font-weight: 500;
@@ -25,7 +25,7 @@
 
 .remove {
   padding: 8px 12px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
   background: transparent;
   color: var(--danger);

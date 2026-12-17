@@ -34,7 +34,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-xl);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--ink);
@@ -52,7 +52,7 @@
 .choiceWell,
 .stage {
   height: 132px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   background: repeating-conic-gradient(#171b22 0 25%, #12151b 0 50%) 0 0 / 20px 20px;
   display: flex;
   align-items: center;
@@ -87,7 +87,7 @@
   align-self: flex-start;
   gap: 2px;
   padding: 3px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
   background: var(--sunken);
   border: 1px solid #2a303b;
 }
@@ -95,7 +95,7 @@
 .option {
   min-height: 34px;
   padding: 0 12px;
-  border-radius: var(--radius-inner);
+  border-radius: var(--radius-sm);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -146,7 +146,7 @@
 .stage {
   width: 216px;
   height: 144px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
 }
 
 .playRow,
@@ -160,7 +160,7 @@
 .play {
   width: 36px;
   height: 36px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--ink);
@@ -203,7 +203,7 @@
   min-height: 40px;
   box-sizing: border-box;
   padding: 0 10px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--ink);
@@ -237,7 +237,7 @@
   align-items: center;
   gap: 4px;
   padding: 4px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line);
   background: var(--sunken);
   color: var(--ink);
@@ -258,7 +258,7 @@
 .stripWell {
   width: 48px;
   height: 32px;
-  border-radius: var(--radius-tiny);
+  border-radius: var(--radius-xs);
   background: #1b2029;
   display: flex;
   align-items: center;
@@ -287,7 +287,7 @@
   flex-wrap: wrap;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
   background: var(--sunken);
   border: 1px solid var(--line-strong);
 }
@@ -312,7 +312,7 @@
 
 .sheetWell {
   padding: 12px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
   background: repeating-conic-gradient(#171b22 0 25%, #12151b 0 50%) 0 0 / 20px 20px;
   display: flex;
   justify-content: center;

@@ -12,7 +12,7 @@
 .stage {
   position: relative;
   height: 220px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -24,7 +24,7 @@
 }
 
 .box {
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   outline: 1px dashed rgba(255, 255, 255, 0.35);
   display: flex;
 }
@@ -50,7 +50,7 @@
 
 .size {
   min-height: 44px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid #2a303b;
   background: var(--sunken);
   color: var(--ink);
@@ -94,7 +94,7 @@
   min-width: 0;
   min-height: 40px;
   padding: 0 10px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--ink);

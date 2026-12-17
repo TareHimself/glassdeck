@@ -9,7 +9,7 @@
 
 .strip {
   height: 264px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-lg);
 }
 
 .setting {
@@ -34,7 +34,7 @@
   width: 80px;
   min-height: 40px;
   padding: 0 10px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--ink);

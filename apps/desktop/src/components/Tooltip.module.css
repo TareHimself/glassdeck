@@ -1,6 +1,6 @@
 .tooltip {
   padding: 6px 10px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-strong);
   background: var(--selected);
   color: var(--ink);

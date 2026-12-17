@@ -26,7 +26,7 @@
 .panel {
   position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: var(--radius-large);
+  border-radius: var(--radius-xxl);
   overflow: hidden;
   container-type: inline-size;
   border: 1px solid #2a303b;
@@ -115,7 +115,7 @@
   flex: none;
   width: 64px;
   height: 36px;
-  border-radius: var(--radius-inner);
+  border-radius: var(--radius-sm);
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -137,7 +137,7 @@
   flex: none;
   width: 64px;
   height: 36px;
-  border-radius: var(--radius-inner);
+  border-radius: var(--radius-sm);
 }
 
 .currentText {
@@ -165,7 +165,7 @@
 
 .twoButtons > * {
   min-height: 40px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
 }
 
 .linkButton {
@@ -213,7 +213,7 @@
   gap: 10px;
   min-height: 44px;
   padding: 6px 8px;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-md);
 }
 
 .widgetName {
