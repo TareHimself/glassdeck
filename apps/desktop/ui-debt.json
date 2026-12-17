@@ -1,7 +1,6 @@
 {
   "screenCss": [
     "src/screens/KeyActuation.module.css",
-    "src/screens/Keyboard.module.css",
     "src/screens/KeyLayersTab.module.css",
     "src/screens/KeyLibrary.module.css",
     "src/screens/KeySetEditor.module.css",
@@ -13,7 +12,6 @@
   ],
   "rawControls": [
     "src/screens/KeyActuation.tsx",
-    "src/screens/Keyboard.tsx",
     "src/screens/KeyLayersTab.tsx",
     "src/screens/KeySetEditor.tsx",
     "src/screens/KeySetPage.tsx",
@@ -46,8 +44,6 @@
     "src/mock/frames.ts",
     "src/monaco.ts",
     "src/screens/KeyActuation.module.css",
-    "src/screens/Keyboard.module.css",
-    "src/screens/Keyboard.tsx",
     "src/screens/KeyLayersTab.module.css",
     "src/screens/KeyLayersTab.tsx",
     "src/screens/KeyLibrary.module.css",

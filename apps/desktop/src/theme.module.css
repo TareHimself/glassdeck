@@ -16,7 +16,22 @@
   border-color: var(--accent);
 }
 
-.button[data-danger] {
+.button[data-size="row"] {
+  font-weight: 600;
+}
+
+.button[data-attention] {
+  background: var(--attention);
+  color: var(--accent-ink);
+}
+
+.button[data-danger="solid"] {
+  border-color: transparent;
+  background: var(--danger-solid);
+  color: var(--accent-ink);
+}
+
+.button[data-danger="outline"] {
   border-color: var(--danger-line);
   background: transparent;
   color: var(--danger);

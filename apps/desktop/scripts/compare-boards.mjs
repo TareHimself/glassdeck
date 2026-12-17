@@ -4,11 +4,11 @@ const [boards, app] = process.argv.slice(2);
 if (!boards || !app) throw new Error("usage: node scripts/compare-boards.mjs <boards URL> <mock app URL>");
 
 const TEXT_LOOK = ["fontSize", "fontWeight", "color", "backgroundColor", "borderRadius"];
-const BOX_LOOK = ["backgroundColor", "borderRadius"];
+const BOX_LOOK = ["backgroundColor", "borderRadius", "fontSize", "fontWeight"];
 const ICON_LOOK = ["color", "backgroundColor", "borderRadius"];
 
 /** The board draws the search as a styled label around a bare input; Mantine styles the input inside a bare wrapper. */
-const SEARCH = { board: "[data-search-box]", app: "[data-search-box] input", look: BOX_LOOK, box: { both: "[data-search-box]" } };
+const SEARCH = { board: "[data-search-box]", app: "[data-search-box] input", look: ["backgroundColor", "borderRadius"], box: { both: "[data-search-box]" } };
 
 const PAGES = [
   {
@@ -82,7 +82,7 @@ const PAGES = [
     elements: {
       back: "main header a",
       stage: { both: 'section[aria-label="Preview"] > div:first-child', look: ["borderRadius", "borderTopColor"] },
-      play: { both: 'button[aria-label="Pause"], button[aria-label="Play"]', look: BOX_LOOK },
+      play: { both: 'button[aria-label="Pause"], button[aria-label="Play"]', look: ["backgroundColor", "borderRadius"] },
       replace: { both: 'button:has-text("Replace file")', look: BOX_LOOK },
       frame: { both: 'button:has-text("Use this frame")', sizeOnly: true, look: BOX_LOOK },
       saved: { both: 'main header button:has-text("Saved")', look: BOX_LOOK },
@@ -108,13 +108,25 @@ const PAGES = [
       back: "main header a",
       source: { both: 'section[aria-label="Source"]', anyHeight: true, look: ["borderRadius"] },
       stage: { both: 'section[aria-label="Preview"] > div:first-child', look: ["borderRadius", "borderTopColor"] },
-      play: { both: 'section[aria-label="Preview"] button[aria-label="Pause"], section[aria-label="Preview"] button[aria-label="Play"]', look: BOX_LOOK },
+      play: { both: 'section[aria-label="Preview"] button[aria-label="Pause"], section[aria-label="Preview"] button[aria-label="Play"]', look: ["backgroundColor", "borderRadius"] },
       restart: { both: 'button:has-text("Restart")', look: BOX_LOOK },
       keys: { both: 'button:has-text("Keys")', look: BOX_LOOK },
       area: { both: 'button:has-text("Widget area")', look: BOX_LOOK },
       inputs: { both: 'h2:has-text("Inputs, live")', look: TEXT_LOOK },
       apply: { both: 'main header button:has-text("Apply to keyboard")', look: BOX_LOOK },
     },
+  },
+  {
+    board: "KeyboardPageB.dc.html",
+    app: "/keyboard",
+    elements: {
+      title: "main h1",
+      software: 'section[aria-label="Software"] h2',
+      softwareCard: { both: 'section[aria-label="Software"] > div', look: BOX_LOOK },
+      details: { both: 'section[aria-label="Details"] > div', look: BOX_LOOK },
+      restore: { both: 'button:has-text("Restore")', sizeOnly: true, look: BOX_LOOK },
+    },
+    knownGaps: { details: "the board lists the keyboard's system version, which the keyboard doesn't report" },
   },
 ];
 
