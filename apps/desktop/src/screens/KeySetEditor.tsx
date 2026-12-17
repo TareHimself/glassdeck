@@ -1,3 +1,4 @@
+import { forgetFaces } from "../keyLayers";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useParams } from "react-router";
 import { Popover } from "radix-ui";
@@ -198,7 +199,10 @@ export function KeySetEditor() {
         setKeyTab(first.design ? "designed" : "scripted");
       }
     },
-    saved: () => setAdded([]),
+    saved: () => {
+      setAdded([]);
+      forgetFaces(id);
+    },
     edited: (summary) => JSON.stringify(designedOf(summary)) !== JSON.stringify(designed),
     refuse: (): LibraryError | null => {
       const lookless = designedRef.current.find((key) => !key.design.look);
@@ -332,8 +336,7 @@ export function KeySetEditor() {
         actions={
           <>
             <Button onClick={() => void editor.runCheck()}>Check</Button>
-            <Button onClick={() => void editor.pack()}>Pack .deck</Button>
-            <Button variant="primary" onClick={() => void (editor.dirty && editor.save())}>
+            <Button variant="primary" className={editor.dirty ? undefined : styles.saved} onClick={() => void (editor.dirty && editor.save())}>
               {editor.dirty ? "Save" : "Saved"}
             </Button>
           </>
@@ -411,14 +414,6 @@ export function KeySetEditor() {
                   {face(current.kind, current.id, current.title, 72, pressed)}
                 </button>
               )}
-            </div>
-          </Card>
-          <Card label="Details">
-            <div className={styles.details}>
-              <label htmlFor="ke-title">Title</label>
-              <label htmlFor="ke-version">Version</label>
-              <Input id="ke-title" type="text" value={editor.title} onChange={(e) => editor.setTitle(e.target.value)} />
-              <Input id="ke-version" type="text" data-mono value={editor.version} spellCheck={false} onChange={(e) => editor.setVersion(e.target.value)} />
             </div>
           </Card>
         </aside>

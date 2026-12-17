@@ -75,11 +75,6 @@
 
 .titleField > label,
 .tintRow > label,
-.details > label {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-}
 
 .note {
   font-family: var(--mono);
@@ -271,11 +266,6 @@
   transform: scale(0.92);
 }
 
-.details {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 110px;
-  gap: 10px;
-}
 
 .keyTabs {
   display: flex;
@@ -338,4 +328,11 @@
 
 .keys .keySearch {
   width: 100%;
+}
+
+.saved[data-variant],
+.saved[data-variant]:hover {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--accent-ink);
 }

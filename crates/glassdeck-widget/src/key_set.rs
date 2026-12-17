@@ -154,6 +154,18 @@ impl KeySet {
         drawn.map(|(_, pixmap)| pixmap).context("the key drew nothing")
     }
 
+    /// Each key's first look, for previews: one run of the set, each key in its own slot.
+    pub fn draw_each(installed: Installed, keys: Vec<ShownKey>, font: &Font) -> Result<Vec<(String, Pixmap)>> {
+        let mut set = Self::start(installed);
+        let names: BTreeMap<usize, String> = keys.iter().map(|k| (k.slot, k.key.clone())).collect();
+        set.show(keys);
+        let drawn = set.draw(font);
+        if let Some(error) = set.error() {
+            bail!("{error}");
+        }
+        Ok(drawn.into_iter().filter_map(|(shown, pixmap)| names.get(&shown.slot).map(|name| (name.clone(), pixmap))).collect())
+    }
+
     pub fn wants_frame(&self) -> bool {
         self.run.as_ref().is_ok_and(|running| running.shown.values().any(|shown| shown.ui.wants_frame()))
     }
@@ -614,6 +626,17 @@ mod tests {
         let up = KeySet::draw_alone(installed.clone(), shown(0, "play", "#ff0000"), false, font).unwrap();
         let down = KeySet::draw_alone(installed, shown(0, "play", "#ff0000"), true, font).unwrap();
         assert_eq!((red_columns(&up), red_columns(&down)), (5, 10));
+    }
+
+    #[test]
+    fn each_key_of_a_set_draws_by_its_name() {
+        let designed = r##"[{ "id": "replay", "title": "Replay", "look": "icons/replay.svg" }]"##;
+        let (_scratch, installed) = designed_set("each", PLAY, designed, &[("icons/replay.svg", WHITE_SQUARE)]);
+        let keys = vec![shown(0, "play", "#ff0000"), ShownKey { slot: 1, key: "replay".into(), options: Options::new(), set_options: Options::new(), size: (8, 8) }];
+        let mut drawn = KeySet::draw_each(installed, keys, crate::built_in_font()).unwrap();
+        drawn.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(drawn.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["play", "replay"]);
+        assert_eq!(red_columns(&drawn[0].1), 5);
     }
 
     #[test]

@@ -179,3 +179,70 @@ export function withoutDraft(state: unknown): Record<string, unknown> {
   const { layerDraft: _gone, ...rest } = state as Record<string, unknown>;
   return rest;
 }
+
+/** What a key shows: a built-in key's icon, or a key set's key as its set draws it. */
+export type Face = { kind: "icon"; d: string } | { kind: "drawn"; src: string };
+
+const stampOf = (set: KeySetSummary) => `${set.id}|${set.version}|${JSON.stringify(set.keys)}`;
+const useFaceStore = create<{ drawn: Record<string, Record<string, string>> }>(() => ({ drawn: {} }));
+const drawing = new Set<string>();
+let keySize: Promise<{ w: number; h: number }> | null = null;
+
+function panelKeySize() {
+  keySize ??= commands.panelLayout().then((layout) => {
+    const key = layout.keys[1] ?? layout.keys[0];
+    return { w: key?.w ?? 64, h: key?.h ?? 64 };
+  });
+  return keySize;
+}
+
+async function drawFaces(set: KeySetSummary) {
+  const stamp = stampOf(set);
+  if (drawing.has(stamp) || useFaceStore.getState().drawn[stamp]) return;
+  drawing.add(stamp);
+  const { w, h } = await panelKeySize();
+  const result = await commands.drawSetKeys(set.id, w, h);
+  drawing.delete(stamp);
+  if (result.status === "error") return console.error(`drawing ${set.id}'s keys`, result.error);
+  useFaceStore.setState((s) => ({ drawn: { ...s.drawn, [stamp]: Object.fromEntries(result.data.map((k) => [k.key, k.face])) } }));
+}
+
+/** Drops the drawn faces of `id`, after its script changed. */
+export function forgetFaces(id: string) {
+  useFaceStore.setState((s) => ({ drawn: Object.fromEntries(Object.entries(s.drawn).filter(([stamp]) => !stamp.startsWith(`${id}|`))) }));
+}
+
+/** Each key's face in `sets`, drawing the sets' keys the first time they're asked for. */
+export function useFaces(sets: KeySetSummary[]): (set: string, key: string) => Face | null {
+  const drawn = useFaceStore((s) => s.drawn);
+  const wanted = sets.filter((s) => !s.built_in && !s.problem);
+  const stamps = wanted.map(stampOf).join("\n");
+  useEffect(() => {
+    for (const set of wanted) void drawFaces(set);
+  }, [stamps]);
+  return (setId, key) => {
+    const icon = iconOf(setId, key);
+    if (icon) return { kind: "icon", d: icon };
+    const set = sets.find((s) => s.id === setId);
+    const src = set ? drawn[stampOf(set)]?.[key] : undefined;
+    return src ? { kind: "drawn", src } : null;
+  };
+}
+
+const BUILT_IN_WHAT: Record<string, Record<string, string>> = {
+  builtin: {
+    image: "Shows a picture; the key types as usual",
+    send: "Shows a label and types a key you pick",
+    blank: "Dark, and types nothing",
+    lock: "Locks the PC (Win+L)",
+    dim: "Screen brightness down",
+    bright: "Screen brightness up",
+    sleep: "Puts the PC to sleep",
+  },
+};
+
+/** What pressing a key does, in a few words. */
+export function whatKeyDoes(set: KeySetSummary, key: SetKey): string {
+  if (set.built_in) return BUILT_IN_WHAT[set.id]?.[key.id] ?? "Icon only";
+  return key.prevents_default ? "Replaces the key's own code" : "The key still types as usual";
+}

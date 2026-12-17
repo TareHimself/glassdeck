@@ -520,6 +520,14 @@ async fn draw_set_key(id: String, key: String, w: u32, h: u32, pressed: bool) ->
     in_library(move |root| key_layers::draw_set_key(root, &id, &key, (w, h), pressed, &key_set_scratch())).await
 }
 
+/// Every key of a saved key set as it draws itself, for the libraries and the layer editor.
+#[tauri::command]
+#[specta::specta]
+async fn draw_set_keys(id: String, w: u32, h: u32) -> Result<Vec<key_layers::DrawnKey>, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| key_layers::draw_set_keys(root, &id, (w, h), &key_set_scratch())).await
+}
+
 /// luau-check over a key set's scripts, typed as a key set's.
 #[tauri::command]
 #[specta::specta]
@@ -1447,6 +1455,7 @@ fn bindings() -> Builder<tauri::Wry> {
             read_key_set,
             save_key_set,
             draw_set_key,
+            draw_set_keys,
             check_key_set,
             create_controller,
             read_controller,

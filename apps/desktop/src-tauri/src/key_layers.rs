@@ -223,11 +223,12 @@ fn built_in_sets() -> Vec<KeySetSummary> {
     ]
 }
 
-/// The library's key sets after the built-in ones, each with the keys its script declares.
+/// The library's key sets, each with the keys its script declares, then the built-in ones.
 pub fn list_key_sets(root: &Path, scratch: &Path) -> Result<KeySetList, LibraryError> {
     let (mut sets, unreadable) = library::list_packages(root, PackageType::KeySet, |folder| summarize_key_set(folder, scratch))?;
     sets.sort_by_key(|s| s.title.to_lowercase());
-    Ok(KeySetList { sets: built_in_sets().into_iter().chain(sets).collect(), unreadable })
+    sets.extend(built_in_sets());
+    Ok(KeySetList { sets, unreadable })
 }
 
 fn summarize_key_set(folder: &Path, scratch: &Path) -> Result<Option<KeySetSummary>, LibraryError> {
@@ -323,6 +324,38 @@ pub fn draw_set_key(root: &Path, id: &QualifiedId, key: &str, (w, h): (u32, u32)
 }
 
 fn draw_alone(folder: &Path, id: &QualifiedId, key: &str, size: (u32, u32), pressed: bool, scratch: &Path) -> anyhow::Result<Vec<u8>> {
+    let shown = glassdeck_widget::key_set::ShownKey { slot: 0, key: key.to_owned(), options: Map::new(), set_options: Map::new(), size };
+    let drawn = with_board(folder, id, scratch, |installed| glassdeck_widget::key_set::KeySet::draw_alone(installed, shown, pressed, glassdeck_widget::built_in_font()))?;
+    Ok(drawn.encode_png()?)
+}
+
+/// A key's look as its set draws it, as a `data:` PNG URL.
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct DrawnKey {
+    pub key: String,
+    pub face: String,
+}
+
+/// Every key of the saved set, each drawn once at `w` by `h` pixels.
+pub fn draw_set_keys(root: &Path, id: &QualifiedId, (w, h): (u32, u32), scratch: &Path) -> Result<Vec<DrawnKey>, LibraryError> {
+    let folder = library::typed_folder(root, id, PackageType::KeySet)?;
+    let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
+    let keys = declared(&folder, id, scratch).map_err(failed)?;
+    let shown = keys
+        .iter()
+        .enumerate()
+        .map(|(slot, key)| glassdeck_widget::key_set::ShownKey { slot, key: key.id.clone(), options: Map::new(), set_options: Map::new(), size: (w, h) })
+        .collect();
+    let drawn = with_board(&folder, id, scratch, |installed| glassdeck_widget::key_set::KeySet::draw_each(installed, shown, glassdeck_widget::built_in_font())).map_err(failed)?;
+    drawn
+        .into_iter()
+        .map(|(key, pixmap)| Ok(DrawnKey { key, face: format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(pixmap.encode_png()?)) }))
+        .collect::<anyhow::Result<_>>()
+        .map_err(failed)
+}
+
+/// Runs `run` on the folder packed and made into a board in `scratch`, then removes both.
+fn with_board<T>(folder: &Path, id: &QualifiedId, scratch: &Path, run: impl FnOnce(glassdeck_widget::Installed) -> anyhow::Result<T>) -> anyhow::Result<T> {
     fs::create_dir_all(scratch)?;
     let deck_path = scratch.join(glassdeck_package::Deck::file_name(id));
     let board_path = deck_path.with_extension("board");
@@ -330,11 +363,10 @@ fn draw_alone(folder: &Path, id: &QualifiedId, key: &str, size: (u32, u32), pres
     let board = deck.write_board(&board_path, glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre)?;
     drop(deck);
     let installed = glassdeck_widget::Installed { package: Rc::new(board), modified: std::time::SystemTime::now() };
-    let shown = glassdeck_widget::key_set::ShownKey { slot: 0, key: key.to_owned(), options: Map::new(), set_options: Map::new(), size };
-    let drawn = glassdeck_widget::key_set::KeySet::draw_alone(installed, shown, pressed, glassdeck_widget::built_in_font());
+    let result = run(installed);
     let _ = fs::remove_file(&deck_path);
     let _ = fs::remove_file(&board_path);
-    Ok(drawn?.encode_png()?)
+    result
 }
 
 #[derive(Clone, Debug, Deserialize, Type)]
@@ -418,7 +450,17 @@ mod tests {
         assert_eq!(made.problem, None);
         assert_eq!(made.keys, [SetKey { id: "main".into(), title: "Spotify".into(), prevents_default: true, design: None }]);
         let listed = list_key_sets(&root, &root.join(".scratch")).unwrap();
-        assert_eq!(listed.sets.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["builtin", "media-icons", "key_set.local.user.spotify"]);
+        assert_eq!(listed.sets.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["key_set.local.user.spotify", "builtin", "media-icons"]);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn each_key_of_a_set_comes_back_drawn() {
+        let root = scratch("drawn");
+        let made = create_key_set(&root, NewKeySet { title: "Spotify".into(), id: "local.user.spotify".into() }, &root.join(".scratch")).unwrap();
+        let drawn = draw_set_keys(&root, &QualifiedId::parse(&made.id).unwrap(), (16, 16), &root.join(".scratch")).unwrap();
+        assert_eq!(drawn.iter().map(|k| k.key.as_str()).collect::<Vec<_>>(), ["main"]);
+        assert!(drawn[0].face.starts_with("data:image/png;base64,"));
         fs::remove_dir_all(&root).unwrap();
     }
 

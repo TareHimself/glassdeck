@@ -8,7 +8,7 @@ import { sameTheme, setDraft, useSeededDraft } from "../draft";
 import { describeError, shownTheme, themeProblem, useGlassdeckd } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { useUpdating } from "../keyboardUpdate";
-import { dropped, iconOf, itemsOf, keyOf, keysLabel, ordered, priorityOf, PRIORITIES, useDraftLayers, useKeySets, useLayers, type DropTarget } from "../keyLayers";
+import { dropped, itemsOf, keyOf, keysLabel, ordered, priorityOf, PRIORITIES, useDraftLayers, useFaces, useKeySets, useLayers, type DropTarget } from "../keyLayers";
 import { describeLibraryError } from "../library";
 import { ApplyDraft } from "./Overview";
 import { KEY_LAYERS_PATH, OverviewHeader } from "./OverviewHeader";
@@ -74,6 +74,7 @@ export function KeyLayersTab() {
   const setsListed = useKeySets();
   const layers = itemsOf(layersListed);
   const sets = itemsOf(setsListed);
+  const faceOf = useFaces(sets);
   const [layout, setLayout] = useState<PanelLayout | null>(null);
   const [view, setView] = useState<View>("base");
   const [picked, setSelected] = useState<string | null>(null);
@@ -143,7 +144,7 @@ export function KeyLayersTab() {
     const top = mine ?? live.map((e) => placedAt(e.layer, i)).find(Boolean);
     const known = top ? keyOf(sets, top.set, top.key) : null;
     return {
-      cap: top ? { kind: "placed", icon: iconOf(top.set, top.key), title: known?.key.title ?? top.key } : { kind: "plain", dim: !!selectedLayer && !isFn },
+      cap: top ? { kind: "placed", face: faceOf(top.set, top.key), title: known?.key.title ?? top.key } : { kind: "plain", dim: !!selectedLayer && !isFn },
       background: isFn && view === "fn" ? "rgba(106,168,255,.45)" : undefined,
       border: mine ? "2px solid #8dbcff" : undefined,
     };

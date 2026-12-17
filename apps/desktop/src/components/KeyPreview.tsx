@@ -1,9 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
 import { PANEL_SIZE, type PanelLayout, type PanelRect } from "../bindings";
+import type { Face } from "../keyLayers";
 import styles from "./KeyPreview.module.css";
 
-/** What one key cap shows: its own label, or a placed key's icon and title. */
-export type Cap = { kind: "plain"; dim?: boolean } | { kind: "placed"; icon: string | null; title: string };
+/** What one key cap shows: its own label, or a placed key's face and title. */
+export type Cap = { kind: "plain"; dim?: boolean } | { kind: "placed"; face: Face | null; title: string };
 
 export type CapLook = { cap: Cap; border?: string; background?: string; cursor?: string };
 
@@ -33,15 +34,22 @@ export function KeyPreview(props: { layout: PanelLayout; label: string; looks: C
             aria-label={cap.kind === "placed" ? `${keyName(layout, i)}, ${cap.title}` : keyName(layout, i)}
             onClick={() => props.onPress(i)}
           >
-            {cap.kind === "placed" ? (
+            {cap.kind === "placed" && cap.face?.kind === "drawn" ? (
+              <>
+                <img className={styles.drawn} src={cap.face.src} alt="" />
+                <span aria-hidden="true" className={styles.corner}>
+                  {layout.labels[i]}
+                </span>
+              </>
+            ) : cap.kind === "placed" ? (
               <>
                 <span aria-hidden="true" className={styles.corner}>
                   {layout.labels[i]}
                 </span>
                 <span className={styles.face}>
-                  {cap.icon && (
+                  {cap.face?.kind === "icon" && (
                     <svg viewBox="0 0 24 24" className={styles.icon} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d={cap.icon} />
+                      <path d={cap.face.d} />
                     </svg>
                   )}
                   <span className={styles.caption}>{cap.title}</span>
@@ -58,16 +66,17 @@ export function KeyPreview(props: { layout: PanelLayout; label: string; looks: C
 }
 
 /** A small, still keyboard: the keys a layer places lit, with their icons. */
-export function MiniKeyboard({ layout, placed, label }: { layout: PanelLayout; placed: (key: number) => { icon: string | null; title: string } | null; label: string }) {
+export function MiniKeyboard({ layout, placed, label }: { layout: PanelLayout; placed: (key: number) => { face: Face | null; title: string } | null; label: string }) {
   return (
     <div className={styles.mini} aria-label={label}>
       {layout.keys.map((rect, i) => {
         const key = placed(i);
         return (
           <span key={i} title={layout.labels[i]} className={styles.miniKey} data-placed={key ? true : undefined} style={placedOnPanel(rect)}>
-            {key?.icon && (
+            {key?.face?.kind === "drawn" && <img className={styles.drawn} src={key.face.src} alt="" />}
+            {key?.face?.kind === "icon" && (
               <svg viewBox="0 0 24 24" className={styles.miniIcon} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d={key.icon} />
+                <path d={key.face.d} />
               </svg>
             )}
           </span>

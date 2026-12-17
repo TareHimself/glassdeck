@@ -294,6 +294,9 @@
 }
 
 .chipIcon {
+  overflow: hidden;
+  font-size: 8px;
+  box-sizing: border-box;
   width: 28px;
   height: 28px;
   flex: none;
@@ -345,6 +348,9 @@
 }
 
 .placedIcon {
+  overflow: hidden;
+  font-size: 8px;
+  box-sizing: border-box;
   width: 40px;
   height: 40px;
   flex: none;

@@ -38,6 +38,8 @@ export const commands = {
 	readKeySet: (id: string, options?: InvokeOptions) => typedError<KeySetSource, LibraryError>(__TAURI_INVOKE("read_key_set", { id }, options)),
 	saveKeySet: (id: string, edit: SourceEdit, designed: DesignedKeyEdit[], options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("save_key_set", { id, edit, designed }, options)),
 	drawSetKey: (id: string, key: string, w: number, h: number, pressed: boolean, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("draw_set_key", { id, key, w, h, pressed }, options)),
+	/**  Every key of a saved key set as it draws itself, for the libraries and the layer editor. */
+	drawSetKeys: (id: string, w: number, h: number, options?: InvokeOptions) => typedError<DrawnKey[], LibraryError>(__TAURI_INVOKE("draw_set_keys", { id, w, h }, options)),
 	/**  luau-check over a key set's scripts, typed as a key set's. */
 	checkKeySet: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_key_set", { id }, options)),
 	/**  A new controller, under the first free id. */
@@ -450,6 +452,12 @@ export type DesignedKeyEdit = {
 export type Dims = {
 	w: number,
 	h: number,
+};
+
+/**  A key's look as its set draws it, as a `data:` PNG URL. */
+export type DrawnKey = {
+	key: string,
+	face: string,
 };
 
 /**  Where an effect draws each press, as the app shows it. */

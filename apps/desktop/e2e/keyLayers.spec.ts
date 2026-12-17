@@ -112,18 +112,30 @@ test("the Layers library searches and deletes layers", async ({ page }) => {
   await expect(page.getByRole("article")).toHaveCount(3);
 });
 
-test("the Key sets library lists the built-in sets first, and a new key set opens in the code editor", async ({ page }) => {
+test("the Key sets library lists the library's sets before the built-in ones, with each key as it draws itself", async ({ page }) => {
   await page.goto("/key-sets");
   const cards = page.getByRole("article");
-  await expect(cards.first()).toContainText("Built in");
-  await expect(cards.first()).toContainText("+3");
-  await expect(cards.first().locator("[title]")).toHaveCount(4);
-  await page.getByRole("button", { name: "Show all 7 keys" }).click();
-  await expect(cards.first().locator("[title]")).toHaveCount(7);
-  await page.getByRole("button", { name: "Show only 4 keys" }).first().click();
-  await expect(cards.first().locator("[title]")).toHaveCount(4);
+  await expect(cards.first()).toHaveAttribute("aria-label", "OBS");
+  await expect(cards.last()).toHaveAttribute("aria-label", "Media icons");
+  await expect(page.getByRole("article", { name: "OBS" }).locator("img")).toHaveCount(4);
   await expect(page.getByRole("link", { name: "Edit Built in" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Edit OBS" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Show all 7 keys" }).click();
+  await expect(page.getByRole("heading", { name: "Built in" })).toBeVisible();
+  await expect(page.getByText("Locks the PC (Win+L)")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Edit code" })).toHaveCount(0);
+  await page.getByRole("searchbox", { name: "Search keys" }).fill("dim");
+  await expect(page.getByText("Screen brightness down")).toBeVisible();
+  await expect(page.getByText("Locks the PC (Win+L)")).toHaveCount(0);
+  await page.getByRole("link", { name: "Key sets" }).first().click();
+
+  await page.getByRole("link", { name: "Show all 5 keys" }).click();
+  await expect(page.getByText("Replaces the key's own code")).toHaveCount(3);
+  await expect(page.getByText("The key still types as usual")).toHaveCount(2);
+  await page.getByRole("link", { name: "Edit code" }).click();
+  await expect(page.getByRole("tab", { name: "keyboard.luau" })).toBeVisible();
+  await page.goto("/key-sets");
 
   await page.getByRole("button", { name: "New key set" }).click();
   await page.getByLabel("Title").fill("Teams");

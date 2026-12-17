@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { commands, type LibraryError, type PanelLayout } from "../bindings";
 import { MiniKeyboard } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
-import { iconOf, itemsOf, keyOf, keysLabel, reloadLayers, useKeySets, useLayers } from "../keyLayers";
+import { itemsOf, keyOf, keysLabel, reloadLayers, useFaces, useKeySets, useLayers } from "../keyLayers";
 import { describeLibraryError } from "../library";
 import pageStyles from "../components/Page.module.css";
 import styles from "./KeyLibrary.module.css";
@@ -23,6 +23,7 @@ function TrashIcon() {
 export function Layers() {
   const listed = useLayers();
   const sets = itemsOf(useKeySets());
+  const faceOf = useFaces(sets);
   const [layout, setLayout] = useState<PanelLayout | null>(null);
   const [query, setQuery] = useState("");
   const [problem, setProblem] = useState<LibraryError | null>(null);
@@ -73,7 +74,7 @@ export function Layers() {
                   placed={(i) => {
                     const slot = layout.slots[i];
                     const placed = slot ? layer.slots[slot] : undefined;
-                    return placed ? { icon: iconOf(placed.set, placed.key), title: keyOf(sets, placed.set, placed.key)?.key.title ?? placed.key } : null;
+                    return placed ? { face: faceOf(placed.set, placed.key), title: keyOf(sets, placed.set, placed.key)?.key.title ?? placed.key } : null;
                   }}
                 />
               )}

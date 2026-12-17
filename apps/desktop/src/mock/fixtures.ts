@@ -204,12 +204,12 @@ export const PANEL_LAYOUT: PanelLayout = { keys: KEYS, labels: KEY_LABELS, slots
 const SET_KEYS = (keys: [string, string, boolean][]): SetKey[] => keys.map(([id, title, prevents_default]) => ({ id, title, prevents_default, design: null }));
 const DESIGNED = (id: string, title: string, look: string, tint: string | null = null): SetKey => ({ id, title, prevents_default: false, design: { look, tint } });
 
-/** Built-in sets first, then the library's, as `list_key_sets` sends them. */
+/** The library's sets, then the built-in ones, as `list_key_sets` sends them. */
 export const KEY_SETS: KeySetSummary[] = [
-  { id: "builtin", title: "Built in", version: "", built_in: true, problem: null, keys: SET_KEYS([["image", "Image", false], ["send", "Send", true], ["blank", "Blank", true], ["lock", "Lock", true], ["dim", "Dim", true], ["bright", "Bright", true], ["sleep", "Sleep", true]]) },
-  { id: "media-icons", title: "Media icons", version: "", built_in: true, problem: null, keys: SET_KEYS([["prev", "Previous", false], ["play", "Play", false], ["next", "Next", false], ["mute", "Mute", false], ["vol-down", "Volume down", false], ["vol-up", "Volume up", false]]) },
   { id: "key_set.local.user.obs", title: "OBS", version: "1.0.0", built_in: false, problem: null, keys: [...SET_KEYS([["record", "Record", true], ["scene-1", "Scene 1", true], ["scene-2", "Scene 2", true]]), DESIGNED("replay", "Replay", "icons/replay.svg"), DESIGNED("clip", "Clip", "icons/camera.svg", "#3ecf8eff")] },
   { id: "key_set.local.user.spotify", title: "Spotify", version: "1.0.0", built_in: false, problem: null, keys: SET_KEYS([["prev", "Previous", true], ["play", "Play", true], ["next", "Next", true]]) },
+  { id: "builtin", title: "Built in", version: "", built_in: true, problem: null, keys: SET_KEYS([["image", "Image", false], ["send", "Send", true], ["blank", "Blank", true], ["lock", "Lock", true], ["dim", "Dim", true], ["bright", "Bright", true], ["sleep", "Sleep", true]]) },
+  { id: "media-icons", title: "Media icons", version: "", built_in: true, problem: null, keys: SET_KEYS([["prev", "Previous", false], ["play", "Play", false], ["next", "Next", false], ["mute", "Mute", false], ["vol-down", "Volume down", false], ["vol-up", "Volume up", false]]) },
 ];
 
 const placed = (set: string, key: string, options: Record<string, Value> = {}): Placed => ({ set, key, options });

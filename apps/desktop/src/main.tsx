@@ -14,6 +14,7 @@ import { KeyActuation } from "./screens/KeyActuation";
 import { Overview } from "./screens/Overview";
 import { KeyLayersTab } from "./screens/KeyLayersTab";
 import { ChooseKeySet, KeySets } from "./screens/KeySets";
+import { KeySetPage } from "./screens/KeySetPage";
 import { LayerEditor } from "./screens/LayerEditor";
 import { Layers } from "./screens/Layers";
 import { Settings } from "./screens/Settings";
@@ -42,6 +43,7 @@ const router = createBrowserRouter([
       { path: "effects", element: <Effects /> },
       { path: "layers", element: <Layers /> },
       { path: "key-sets", element: <KeySets /> },
+      { path: "key-sets/:id/keys", element: <KeySetPage /> },
       { path: "keyboard", element: <Keyboard /> },
       { path: "keyboard/actuation", element: <KeyActuation /> },
       { path: "settings", element: <Settings /> },

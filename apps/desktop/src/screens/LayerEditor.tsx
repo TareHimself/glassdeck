@@ -4,7 +4,8 @@ import { commands, type KeySetSummary, type Layer, type LibraryError, type Panel
 import { useBack } from "../components/PageHeader";
 import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
-import { iconOf, itemsOf, keyOf, layerDraftOf, reloadLayers, useKeySets, withLayerDraft, withoutDraft } from "../keyLayers";
+import { itemsOf, keyOf, layerDraftOf, reloadLayers, useFaces, useKeySets, withLayerDraft, withoutDraft } from "../keyLayers";
+import { KeyFace } from "../components/KeyFace";
 import { describeLibraryError } from "../library";
 import { Card } from "../components/Card";
 import styles from "./LayerEditor.module.css";
@@ -17,15 +18,6 @@ const BUILT_IN = "builtin";
 type Loaded = { state: "loading" } | { state: "ready" } | { state: "failed"; error: LibraryError };
 
 const EMPTY_LAYER: Layer = { name: "New layer", sets: {}, slots: {} };
-
-function KeyIcon({ d, size }: { d: string | null; size: number }) {
-  if (!d) return null;
-  return (
-    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  );
-}
 
 function setTitle(sets: KeySetSummary[], id: string): string {
   return sets.find((s) => s.id === id)?.title ?? id;
@@ -98,6 +90,7 @@ export function LayerEditor() {
   const { id } = useParams();
   const [handed] = useState(() => layerDraftOf(location.state));
   const sets = itemsOf(useKeySets());
+  const faceOf = useFaces(sets);
   const [layout, setLayout] = useState<PanelLayout | null>(null);
   const [loaded, setLoaded] = useState<Loaded>(id ? { state: "loading" } : { state: "ready" });
   const [layer, setLayer] = useState<Layer>(handed?.layer ?? EMPTY_LAYER);
@@ -170,7 +163,7 @@ export function LayerEditor() {
     const placed = placedAt(i);
     const isFn = slotNameAt(i) === null;
     return {
-      cap: placed ? { kind: "placed", icon: iconOf(placed.set, placed.key), title: keyOf(sets, placed.set, placed.key)?.key.title ?? placed.key } : { kind: "plain" },
+      cap: placed ? { kind: "placed", face: faceOf(placed.set, placed.key), title: keyOf(sets, placed.set, placed.key)?.key.title ?? placed.key } : { kind: "plain" },
       background: isFn ? "rgba(6,4,20,.15)" : undefined,
       border: i === slot ? "2px solid #ffd27a" : placed ? "2px solid #8dbcff" : undefined,
       cursor: armed && !isFn ? "copy" : "pointer",
@@ -237,7 +230,7 @@ export function LayerEditor() {
               <>
                 <div className={styles.placed}>
                   <span className={styles.placedIcon}>
-                    <KeyIcon d={iconOf(current.set, current.key)} size={20} />
+                    <KeyFace face={faceOf(current.set, current.key)} title={currentKey?.key.title ?? current.key} icon="20px" />
                   </span>
                   <span className={styles.placedText}>
                     <span className={styles.placedTitle}>{currentKey?.key.title ?? current.key}</span>
@@ -317,7 +310,7 @@ export function LayerEditor() {
             return (
               <button key={`${setId}/${key.id}`} type="button" className={styles.chip} aria-pressed={on} onClick={() => setArmed(on ? null : { set: setId, key: key.id })}>
                 <span className={styles.chipIcon}>
-                  <KeyIcon d={iconOf(setId, key.id)} size={16} />
+                  <KeyFace face={faceOf(setId, key.id)} title={key.title} icon="16px" />
                 </span>
                 <span className={styles.chipText}>
                   <span className={styles.chipTitle}>{key.title}</span>
