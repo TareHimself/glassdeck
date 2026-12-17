@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { commands, type KeySetSummary, type Layer, type LibraryError, type PanelLayout, type Placed, type Value } from "../bindings";
 import { useBack } from "../components/PageHeader";
@@ -18,6 +18,9 @@ const BUILT_IN = "builtin";
 type Loaded = { state: "loading" } | { state: "ready" } | { state: "failed"; error: LibraryError };
 
 const EMPTY_LAYER: Layer = { name: "New layer", sets: {}, slots: {} };
+
+/** A key being dragged from the palette, where the pointer is, and the key under it that it would land on. */
+type Dragged = { set: string; key: string; x: number; y: number; over: number | null };
 
 function setTitle(sets: KeySetSummary[], id: string): string {
   return sets.find((s) => s.id === id)?.title ?? id;
@@ -96,7 +99,7 @@ export function LayerEditor() {
   const [layer, setLayer] = useState<Layer>(handed?.layer ?? EMPTY_LAYER);
   const [saved, setSaved] = useState<string | null>(null);
   const [slot, setSlot] = useState<number | null>(null);
-  const [armed, setArmed] = useState<{ set: string; key: string } | null>(null);
+  const [dragged, setDragged] = useState<Dragged | null>(null);
   const [filter, setFilter] = useState(handed?.picked ?? ALL_KEYS);
   const [problem, setProblem] = useState<LibraryError | null>(null);
 
@@ -155,8 +158,33 @@ export function LayerEditor() {
   const press = (i: number) => {
     const name = slotNameAt(i);
     if (!name) return;
-    if (armed) change({ ...layer, slots: { ...layer.slots, [name]: { set: armed.set, key: armed.key, options: {} } } });
     setSlot(i);
+  };
+
+  const grab = (e: ReactPointerEvent, set: string, key: string) => {
+    e.preventDefault();
+    const at = (m: { clientX: number; clientY: number }): Dragged => ({ set, key, x: m.clientX, y: m.clientY, over: placeableAt(m.clientX, m.clientY) });
+    setDragged(at(e));
+    const move = (m: PointerEvent) => setDragged(at(m));
+    const up = (m: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setDragged(null);
+      const target = placeableAt(m.clientX, m.clientY);
+      const name = target === null ? null : slotNameAt(target);
+      if (target === null || !name) return;
+      setLayer((l) => ({ ...l, slots: { ...l.slots, [name]: { set, key, options: {} } } }));
+      setProblem(null);
+      setSlot(target);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  const placeableAt = (x: number, y: number): number | null => {
+    const cap = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-key]");
+    const i = cap ? Number(cap.dataset.key) : null;
+    return i !== null && slotNameAt(i) !== null ? i : null;
   };
 
   const looks: CapLook[] = layout.keys.map((_, i) => {
@@ -165,8 +193,7 @@ export function LayerEditor() {
     return {
       cap: placed ? { kind: "placed", face: faceOf(placed.set, placed.key), title: keyOf(sets, placed.set, placed.key)?.key.title ?? placed.key } : { kind: "plain" },
       background: isFn ? "rgba(6,4,20,.15)" : undefined,
-      border: i === slot ? "2px solid #ffd27a" : placed ? "2px solid #8dbcff" : undefined,
-      cursor: armed && !isFn ? "copy" : "pointer",
+      border: dragged?.over === i ? "2px dashed #ffd27a" : i === slot ? "2px solid #ffd27a" : placed ? "2px solid #8dbcff" : undefined,
     };
   });
 
@@ -177,7 +204,6 @@ export function LayerEditor() {
     const slots = Object.fromEntries(Object.entries(layer.slots).filter(([, p]) => p.set !== setId));
     change({ ...layer, sets: rest, slots });
     setFilter(ALL_KEYS);
-    setArmed(null);
   };
   const addSet = () => void navigate("/choose/key-set", { state: withLayerDraft(withoutDraft(location.state), { layer, editor: location.pathname, picked: null }) });
   const palette = layerSets
@@ -210,14 +236,6 @@ export function LayerEditor() {
             <KeyPreview layout={layout} label="Layer" looks={looks} onPress={press} />
           </div>
           <div className={styles.below}>
-            {armed && (
-              <span className={styles.placing}>
-                Click keys to place {keyOf(sets, armed.set, armed.key)?.key.title ?? armed.key}
-                <button type="button" className={styles.placingDone} onClick={() => setArmed(null)}>
-                  Done
-                </button>
-              </span>
-            )}
             <span className={styles.count}>
               {placedCount} {placedCount === 1 ? "key placed" : "keys placed"}
             </span>
@@ -265,7 +283,7 @@ export function LayerEditor() {
                 </button>
               </>
             ) : (
-              <span className={styles.empty}>Nothing here in this layer. Pick a key below the preview, then click here.</span>
+              <span className={styles.empty}>Nothing here in this layer. Drag a key here from below.</span>
             )}
           </Card>
         </aside>
@@ -306,9 +324,9 @@ export function LayerEditor() {
         </div>
         <div className={styles.palette}>
           {palette.map(({ setId, key }) => {
-            const on = armed?.set === setId && armed.key === key.id;
+            const held = dragged?.set === setId && dragged.key === key.id;
             return (
-              <button key={`${setId}/${key.id}`} type="button" className={styles.chip} aria-pressed={on} onClick={() => setArmed(on ? null : { set: setId, key: key.id })}>
+              <button key={`${setId}/${key.id}`} type="button" className={styles.chip} data-held={held || undefined} aria-label={`Drag ${key.title} onto a key`} onPointerDown={(e) => grab(e, setId, key.id)}>
                 <span className={styles.chipIcon}>
                   <KeyFace face={faceOf(setId, key.id)} title={key.title} icon="16px" />
                 </span>
@@ -323,6 +341,14 @@ export function LayerEditor() {
           {palette.length === 0 && <span className={styles.noPalette}>Add a key set to pick its keys.</span>}
         </div>
       </section>
+      {dragged && (
+        <div className={styles.ghost} style={{ left: dragged.x, top: dragged.y }} aria-hidden="true">
+          <span className={styles.chipIcon}>
+            <KeyFace face={faceOf(dragged.set, dragged.key)} title={keyOf(sets, dragged.set, dragged.key)?.key.title ?? dragged.key} icon="16px" />
+          </span>
+          <span className={styles.chipTitle}>{keyOf(sets, dragged.set, dragged.key)?.key.title ?? dragged.key}</span>
+        </div>
+      )}
     </div>
   );
 }

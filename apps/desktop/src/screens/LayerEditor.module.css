@@ -136,27 +136,7 @@
   min-height: 36px;
 }
 
-.placing {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 6px 0 12px;
-  border-radius: var(--radius-small);
-  background: #1f2633;
-  color: var(--ink);
-}
 
-.placingDone {
-  min-height: 30px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--radius-inner);
-  background: var(--sunken);
-  color: var(--muted);
-  font-size: 12px;
-  cursor: pointer;
-}
 
 .count {
   margin-left: auto;
@@ -274,6 +254,8 @@
 
 .chip {
   min-width: 0;
+  cursor: grab;
+  touch-action: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -287,7 +269,7 @@
   cursor: pointer;
 }
 
-.chip[aria-pressed="true"] {
+.chip[data-held] {
   border-color: var(--accent-soft);
   background: #1f2633;
 }
@@ -470,4 +452,20 @@
 .empty {
   color: var(--muted);
   font-size: 13px;
+}
+
+.ghost {
+  position: fixed;
+  z-index: 10;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 6px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--accent-soft);
+  background: #1f2633;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  cursor: grabbing;
 }

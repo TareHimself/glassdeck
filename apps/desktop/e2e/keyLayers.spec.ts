@@ -63,7 +63,7 @@ test("an edited layer the theme uses needs applying again", async ({ page }) => 
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeVisible();
 });
 
-test("the Layer editor places a picked key on the keys clicked, with a Send key's code and label", async ({ page }) => {
+test("the Layer editor places a key dragged onto the keyboard, with a Send key's code and label", async ({ page }) => {
   await page.goto("/layers");
   await page.getByRole("link", { name: "New layer" }).click();
   await page.getByRole("textbox", { name: "Layer name" }).fill("Shortcuts");
@@ -77,12 +77,13 @@ test("the Layer editor places a picked key on the keys clicked, with a Send key'
   await page.getByRole("button", { name: "Add key set" }).click();
   await expect(page.getByRole("article", { name: "Built in" })).toContainText("In this layer");
   await page.getByRole("button", { name: "← Shortcuts" }).click();
-  await page.getByRole("button", { name: /^Send/ }).click();
-  await expect(page.getByText("Click keys to place Send")).toBeVisible();
-  await page.getByRole("button", { name: "F8", exact: true }).click();
-  await page.getByRole("button", { name: "F9", exact: true }).click();
-  await page.getByRole("button", { name: "Done" }).click();
+  const send = page.getByRole("button", { name: "Drag Send onto a key" });
+  await send.click();
+  await expect(page.getByText("0 keys placed")).toBeVisible();
+  await send.dragTo(page.getByRole("button", { name: "F8", exact: true }));
+  await send.dragTo(page.getByRole("button", { name: "F9", exact: true }));
   await expect(page.getByText("2 keys placed")).toBeVisible();
+  await expect(page.getByText("Click keys to place")).toHaveCount(0);
 
   await page.getByRole("textbox", { name: "Code" }).fill("kc_f13");
   await page.getByLabel("Label").fill("Go");
@@ -97,7 +98,7 @@ test("the Layer editor places a picked key on the keys clicked, with a Send key'
   expect(saved?.slots.KC_F9).toEqual({ set: "builtin", key: "send", options: { code: "KC_F13", label: "Go" } });
 
   await page.getByRole("button", { name: "Remove from this layer" }).click();
-  await expect(page.getByText("Nothing here in this layer. Pick a key below the preview, then click here.")).toBeVisible();
+  await expect(page.getByText("Nothing here in this layer. Drag a key here from below.")).toBeVisible();
   await page.getByRole("button", { name: "Take Built in out of this layer" }).click();
   await expect(page.getByText("0 keys placed")).toBeVisible();
 });

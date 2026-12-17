@@ -30,6 +30,7 @@ export function KeyPreview(props: { layout: PanelLayout; label: string; looks: C
             key={i}
             type="button"
             className={styles.key}
+            data-key={i}
             style={{ ...placedOnPanel(rect), border: look.border, background: look.background, cursor: look.cursor }}
             aria-label={cap.kind === "placed" ? `${keyName(layout, i)}, ${cap.title}` : keyName(layout, i)}
             onClick={() => props.onPress(i)}
