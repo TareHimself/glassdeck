@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { KeyFace } from "../components/KeyFace";
+import { Anchor, Box, Group, Stack, Text, Title } from "@mantine/core";
+import { ButtonLink } from "../components/Button";
+import { Input } from "../components/Input";
+import { BuiltInPill, KeyFaceTile } from "../components/KeyFaceTile";
 import { Problem } from "../components/Problem";
 import { itemsOf, keysLabel, useFaces, useKeySets, whatKeyDoes } from "../keyLayers";
 import { describeLibraryError } from "../library";
-import pageStyles from "../components/Page.module.css";
-import styles from "./KeyLibrary.module.css";
 
 /** Every key of one key set, with what it shows and what pressing it does. */
 export function KeySetPage() {
@@ -22,43 +23,40 @@ export function KeySetPage() {
   const shown = set.keys.filter((k) => !q || k.title.toLowerCase().includes(q));
 
   return (
-    <div className={pageStyles.page}>
-      <Link className={styles.backTo} to="/key-sets">
+    <Stack gap={18}>
+      <Anchor component={Link} to="/key-sets" fz={13} c="dimmed" style={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 6 }}>
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path d="M9 2L4 7l5 5" />
         </svg>
         Key sets
-      </Link>
-      <header className={styles.header}>
-        <h1 className={styles.title}>{set.title}</h1>
-        {set.built_in && <span className={styles.builtInLarge}>Built in</span>}
-        <span className={styles.keyCount}>{keysLabel(set.keys.length)}</span>
-        <div className={styles.spacer} />
-        <input type="search" className={styles.search} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${set.keys.length} keys`} aria-label="Search keys" />
-        {!set.built_in && (
-          <Link className={styles.editCode} to={`/key-sets/${set.id}`}>
-            Edit code
-          </Link>
-        )}
-      </header>
+      </Anchor>
+      <Group component="header" gap="lg">
+        <Title order={1}>{set.title}</Title>
+        {set.built_in && <BuiltInPill size="big" />}
+        <Text fz={13} c="dimmed">
+          {keysLabel(set.keys.length)}
+        </Text>
+        <Box flex={1} />
+        <Input type="search" variant="search" style={{ width: 280, flex: "none" }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${set.keys.length} keys`} aria-label="Search keys" />
+        {!set.built_in && <ButtonLink to={`/key-sets/${set.id}`}>Edit code</ButtonLink>}
+      </Group>
       {set.problem && <Problem>{set.problem}</Problem>}
-      <div className={styles.keyGrid}>
-        {shown.map((key) => {
-          const face = faceOf(set.id, key.id);
-          return (
-            <div key={key.id} className={styles.keyRow}>
-              <span title={key.title} className={styles.bigFace} data-drawn={face?.kind === "drawn" || undefined}>
-                <KeyFace face={face} title={key.title} icon="46%" />
-              </span>
-              <div className={styles.keyText}>
-                <span className={styles.keyTitle}>{key.title}</span>
-                <span className={styles.keyWhat}>{whatKeyDoes(set, key)}</span>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      {q && shown.length === 0 && <p className={styles.none}>No keys match “{query}”</p>}
-    </div>
+      <Box style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 10 }}>
+        {shown.map((key) => (
+          <Group key={key.id} gap={12} wrap="nowrap" p={10} bg="var(--surface)" style={{ border: "1px solid var(--line)", borderRadius: "var(--radius-lg)" }}>
+            <KeyFaceTile face={faceOf(set.id, key.id)} title={key.title} size="big" />
+            <Stack gap={0} miw={0}>
+              <Text fw={600} fz={13}>
+                {key.title}
+              </Text>
+              <Text fz={12} c="dimmed">
+                {whatKeyDoes(set, key)}
+              </Text>
+            </Stack>
+          </Group>
+        ))}
+      </Box>
+      {q && shown.length === 0 && <Text c="var(--faint)">No keys match “{query}”</Text>}
+    </Stack>
   );
 }

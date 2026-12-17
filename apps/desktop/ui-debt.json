@@ -1,6 +1,5 @@
 {
   "screenCss": [
-    "src/screens/KeyLibrary.module.css",
     "src/screens/KeySetEditor.module.css",
     "src/screens/LayerEditor.module.css",
     "src/screens/Overview.module.css",
@@ -10,8 +9,6 @@
   ],
   "rawControls": [
     "src/screens/KeySetEditor.tsx",
-    "src/screens/KeySetPage.tsx",
-    "src/screens/KeySets.tsx",
     "src/screens/LayerEditor.tsx",
     "src/screens/Overview.tsx",
     "src/screens/ResourceGallery.tsx",
@@ -39,7 +36,6 @@
     "src/mock/fixtures.ts",
     "src/mock/frames.ts",
     "src/monaco.ts",
-    "src/screens/KeyLibrary.module.css",
     "src/screens/KeySetEditor.module.css",
     "src/screens/LayerEditor.module.css",
     "src/screens/LayerEditor.tsx",

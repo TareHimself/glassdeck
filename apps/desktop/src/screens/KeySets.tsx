@@ -1,34 +1,26 @@
-import { useState } from "react";
-import { Link, Navigate, useLocation, useNavigate } from "react-router";
+import { useState, type ReactNode } from "react";
+import { Anchor, Box, Group, Paper, Stack, Text, Title } from "@mantine/core";
+import { Navigate, useLocation, useNavigate } from "react-router";
 import type { KeySetSummary } from "../bindings";
 import { Problem } from "../components/Problem";
-import { KeyFace } from "../components/KeyFace";
+import { BuiltInPill, KeyFaceTile, MoreKeysTile } from "../components/KeyFaceTile";
+import { Button, ButtonLink } from "../components/Button";
+import { Input } from "../components/Input";
 import { itemsOf, keysLabel, layerDraftOf, useFaces, useKeySets, withLayerDraft, type Face } from "../keyLayers";
 import { describeLibraryError } from "../library";
 import { NewKeySetDialog } from "./NewKeySetDialog";
-import pageStyles from "../components/Page.module.css";
-import styles from "./KeyLibrary.module.css";
 
 const SHOWN_KEYS = 4;
 
 function KeyFaces({ set, faceOf }: { set: KeySetSummary; faceOf: (set: string, key: string) => Face | null }) {
   const hidden = set.keys.length - SHOWN_KEYS;
   return (
-    <div className={styles.icons}>
-      {set.keys.slice(0, SHOWN_KEYS).map((key) => {
-        const face = faceOf(set.id, key.id);
-        return (
-          <span key={key.id} title={key.title} className={styles.icon} data-drawn={face?.kind === "drawn" || undefined}>
-            <KeyFace face={face} title={key.title} icon="46%" />
-          </span>
-        );
-      })}
-      {hidden > 0 && (
-        <Link className={styles.more} to={`/key-sets/${set.id}/keys`} aria-label={`Show all ${set.keys.length} keys`}>
-          +{hidden}
-        </Link>
-      )}
-    </div>
+    <Group gap={6}>
+      {set.keys.slice(0, SHOWN_KEYS).map((key) => (
+        <KeyFaceTile key={key.id} face={faceOf(set.id, key.id)} title={key.title} />
+      ))}
+      {hidden > 0 && <MoreKeysTile to={`/key-sets/${set.id}/keys`} hidden={hidden} total={set.keys.length} />}
+    </Group>
   );
 }
 
@@ -36,28 +28,50 @@ type CardUse = { kind: "edit" } | { kind: "add"; inLayer: boolean; onAdd: () => 
 
 function KeySetCard({ set, use, faceOf }: { set: KeySetSummary; use: CardUse; faceOf: (set: string, key: string) => Face | null }) {
   return (
-    <article className={styles.card} aria-label={set.title}>
-      <KeyFaces set={set} faceOf={faceOf} />
-      <div className={styles.nameRow}>
-        <h2 className={styles.name}>{set.title}</h2>
-        {set.built_in && <span className={styles.builtIn}>Built in</span>}
-      </div>
-      {set.problem && <div className={styles.problem}>{set.problem}</div>}
-      <div className={styles.footer}>
-        <span className={styles.count}>{keysLabel(set.keys.length)}</span>
-        {use.kind === "edit" && !set.built_in && (
-          <Link className={styles.edit} to={`/key-sets/${set.id}`} aria-label={`Edit ${set.title}`}>
-            Edit
-          </Link>
+    <Paper component="article" aria-label={set.title}>
+      <Stack gap="md">
+        <KeyFaces set={set} faceOf={faceOf} />
+        <Group gap="sm" wrap="nowrap">
+          <Title order={2} flex={1} miw={0}>
+            {set.title}
+          </Title>
+          {set.built_in && <BuiltInPill />}
+        </Group>
+        {set.problem && (
+          <Text fz={12} c="var(--danger)">
+            {set.problem}
+          </Text>
         )}
-        {use.kind === "add" && use.inLayer && <span className={styles.inLayer}>In this layer</span>}
-        {use.kind === "add" && !use.inLayer && (
-          <button type="button" className={styles.add} onClick={use.onAdd}>
-            Add
-          </button>
-        )}
-      </div>
-    </article>
+        <Group gap="sm">
+          <Text size="xs" c="dimmed" flex={1} truncate>
+            {keysLabel(set.keys.length)}
+          </Text>
+          {use.kind === "edit" && !set.built_in && (
+            <ButtonLink size="sm" to={`/key-sets/${set.id}`} aria-label={`Edit ${set.title}`}>
+              Edit
+            </ButtonLink>
+          )}
+          {use.kind === "add" && use.inLayer && (
+            <Text size="xs" c="var(--faint)">
+              In this layer
+            </Text>
+          )}
+          {use.kind === "add" && !use.inLayer && (
+            <Button size="sm" variant="primary" onClick={use.onAdd}>
+              Add
+            </Button>
+          )}
+        </Group>
+      </Stack>
+    </Paper>
+  );
+}
+
+function KeySetGrid({ children }: { children: ReactNode }) {
+  return (
+    <Box style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 14 }}>
+      {children}
+    </Box>
   );
 }
 
@@ -65,8 +79,8 @@ function useSearch(sets: KeySetSummary[]) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const shown = sets.filter((s) => !q || s.title.toLowerCase().includes(q));
-  const box = <input type="search" className={styles.search} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${sets.length} key sets`} aria-label="Search key sets" />;
-  const none = q && shown.length === 0 ? <p className={styles.none}>No key sets match “{query}”</p> : null;
+  const box = <Input type="search" variant="search" style={{ width: 280, flex: "none" }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${sets.length} key sets`} aria-label="Search key sets" />;
+  const none = q && shown.length === 0 ? <Text c="var(--faint)">No key sets match “{query}”</Text> : null;
   return { shown, box, none };
 }
 
@@ -78,15 +92,16 @@ export function KeySets() {
   const faceOf = useFaces(itemsOf(listed));
 
   return (
-    <div className={pageStyles.page}>
-      <header className={styles.header}>
-        <h1 className={styles.title}>Key sets</h1>
-        <div className={styles.spacer} />
+    <Stack gap={18}>
+      <Group component="header" gap="lg">
+        <Title order={1} flex={1}>
+          Key sets
+        </Title>
         {box}
-        <button type="button" className={styles.new} onClick={() => setCreating(true)}>
+        <Button variant="primary" onClick={() => setCreating(true)}>
           New key set
-        </button>
-      </header>
+        </Button>
+      </Group>
 
       {listed.state === "failed" && <Problem>{describeLibraryError(listed.error)}</Problem>}
       {listed.state === "ready" &&
@@ -96,14 +111,14 @@ export function KeySets() {
           </Problem>
         ))}
 
-      <div className={styles.grid} data-small>
+      <KeySetGrid>
         {shown.map((set) => (
           <KeySetCard key={set.id} set={set} use={{ kind: "edit" }} faceOf={faceOf} />
         ))}
-      </div>
+      </KeySetGrid>
       {none}
       {creating && <NewKeySetDialog onClose={() => setCreating(false)} />}
-    </div>
+    </Stack>
   );
 }
 
@@ -122,24 +137,23 @@ export function ChooseKeySet() {
   const add = (set: KeySetSummary) => backTo({ ...draft, layer: { ...layer, sets: { ...layer.sets, [set.id]: {} } }, picked: set.id });
 
   return (
-    <div className={pageStyles.page}>
-      <header className={styles.header}>
-        <div>
-          <button type="button" className={styles.backLink} onClick={() => backTo({ ...draft, picked: null })}>
+    <Stack gap={18}>
+      <Group component="header" gap="lg">
+        <Box flex={1}>
+          <Anchor component="button" type="button" fz={13} fw={500} c="dimmed" onClick={() => backTo({ ...draft, picked: null })}>
             ← {layer.name}
-          </button>
-          <h1 className={styles.title}>Add a key set</h1>
-        </div>
-        <div className={styles.spacer} />
+          </Anchor>
+          <Title order={1}>Add a key set</Title>
+        </Box>
         {box}
-      </header>
+      </Group>
       {listed.state === "failed" && <Problem>{describeLibraryError(listed.error)}</Problem>}
-      <div className={styles.grid} data-small>
+      <KeySetGrid>
         {shown.map((set) => (
           <KeySetCard key={set.id} set={set} use={{ kind: "add", inLayer: set.id in layer.sets, onAdd: () => add(set) }} faceOf={faceOf} />
         ))}
-      </div>
+      </KeySetGrid>
       {none}
-    </div>
+    </Stack>
   );
 }

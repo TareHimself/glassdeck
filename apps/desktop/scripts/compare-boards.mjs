@@ -154,6 +154,27 @@ const PAGES = [
     height: 1400,
     knownGaps: { apply: "the mock keyboard is up to date, and the board shows Apply" },
   },
+  {
+    board: "KeySets.dc.html",
+    app: "/key-sets",
+    elements: {
+      title: "main h1",
+      search: SEARCH,
+      create: { both: 'main header :is(a, button):has-text("New key set")', look: BOX_LOOK },
+      card: { both: "main article", anyHeight: true, look: BOX_LOOK },
+      name: "main article h2",
+      edit: { both: 'main article :is(a, button):has-text("Edit")', look: BOX_LOOK },
+    },
+  },
+  {
+    board: "KeySetPage.dc.html",
+    app: "/key-sets/key_set.local.user.obs/keys",
+    elements: {
+      back: 'main a:has-text("Key sets")',
+      search: SEARCH,
+      editCode: { both: 'main header a:has-text("Edit code")', look: BOX_LOOK },
+    },
+  },
 ];
 
 const TOLERANCE_PX = 1;
