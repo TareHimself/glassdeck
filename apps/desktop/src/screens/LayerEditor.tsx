@@ -1,19 +1,26 @@
-import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { useEffect, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Box, FileButton, Group, Stack, Text, Title } from "@mantine/core";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { commands, type KeySetSummary, type Layer, type LibraryError, type PanelLayout, type Placed, type Value } from "../bindings";
 import { useBack } from "../components/PageHeader";
 import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
 import { itemsOf, keyOf, layerDraftOf, reloadLayers, useFaces, useKeySets, withLayerDraft, withoutDraft } from "../keyLayers";
-import { KeyFace } from "../components/KeyFace";
 import { describeLibraryError } from "../library";
 import { Card } from "../components/Card";
-import styles from "./LayerEditor.module.css";
+import { Button } from "../components/Button";
+import { Input } from "../components/Input";
+import { DragGhost, KeyChip, KeyIcon, LayerBack, LayerName, SetRow, layerClass } from "../components/LayerEditorParts";
 
 const LIBRARY = { to: "/layers", label: "Layers" };
 const ALL_KEYS = "all";
 const MAX_PICTURE_BYTES = 256 * 1024;
 const BUILT_IN = "builtin";
+const PLUS = (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+    <path d="M12 5v14M5 12h14" />
+  </svg>
+);
 
 type Loaded = { state: "loading" } | { state: "ready" } | { state: "failed"; error: LibraryError };
 
@@ -43,46 +50,60 @@ function PlacedOptions({ placed, onChange }: { placed: Placed; onChange: (option
   if (placed.set === BUILT_IN && placed.key === "send") {
     return (
       <>
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Code</span>
-          <input className={styles.input} data-mono value={text("code")} placeholder="KC_F13" spellCheck={false} onChange={(e) => set("code", e.target.value.trim().toUpperCase())} />
-        </label>
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Label</span>
-          <input className={styles.input} value={text("label")} onChange={(e) => set("label", e.target.value)} />
-        </label>
+        <Field label="Code">
+          <Input variant="code" value={text("code")} placeholder="KC_F13" spellCheck={false} onChange={(e) => set("code", e.target.value.trim().toUpperCase())} />
+        </Field>
+        <Field label="Label">
+          <Input variant="compact" value={text("label")} onChange={(e) => set("label", e.target.value)} />
+        </Field>
       </>
     );
   }
   if (placed.set === BUILT_IN && placed.key === "image") {
     const picture = text("picture");
     return (
-      <div className={styles.field}>
-        <span className={styles.fieldLabel}>Picture</span>
-        <div className={styles.pictureRow}>
-          {picture && <img className={styles.picture} alt="The key's picture" src={`data:image/png;base64,${picture}`} />}
-          <label className={styles.pickPicture}>
-            {picture ? "Change" : "Choose a PNG"}
-            <input
-              type="file"
-              accept="image/png"
-              hidden
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                e.target.value = "";
-                if (!file) return;
-                const big = file.size > MAX_PICTURE_BYTES;
-                setTooBig(big);
-                if (!big) set("picture", await readPicture(file));
-              }}
-            />
-          </label>
-        </div>
-        {tooBig && <span className={styles.error}>The picture is over 256 KiB</span>}
-      </div>
+      <Stack gap={6}>
+        <Text fz={12} fw={600} c="dimmed">
+          Picture
+        </Text>
+        <Group gap={10}>
+          {picture && <img className={layerClass.picture} alt="The key's picture" src={`data:image/png;base64,${picture}`} />}
+          <FileButton
+            accept="image/png"
+            onChange={async (file) => {
+              if (!file) return;
+              const big = file.size > MAX_PICTURE_BYTES;
+              setTooBig(big);
+              if (!big) set("picture", await readPicture(file));
+            }}
+          >
+            {(props) => (
+              <Button size="sm" {...props}>
+                {picture ? "Change" : "Choose a PNG"}
+              </Button>
+            )}
+          </FileButton>
+        </Group>
+        {tooBig && (
+          <Text fz={12} c="var(--danger)">
+            The picture is over 256 KiB
+          </Text>
+        )}
+      </Stack>
     );
   }
   return null;
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Stack component="label" gap={6}>
+      <Text span fz={12} fw={600} c="dimmed">
+        {label}
+      </Text>
+      {children}
+    </Stack>
+  );
 }
 
 /** One layer: which keys it places where, from the key sets it uses. */
@@ -127,12 +148,10 @@ export function LayerEditor() {
 
   if (loaded.state === "failed")
     return (
-      <div className={styles.page}>
-        <Link className={styles.back} to={back.to}>
-          {back.label}
-        </Link>
+      <Stack gap={16}>
+        <LayerBack to={back.to} label={back.label} />
         <Problem>{describeLibraryError(loaded.error)}</Problem>
-      </div>
+      </Stack>
     );
   if (loaded.state === "loading" || !layout) return null;
 
@@ -192,8 +211,8 @@ export function LayerEditor() {
     const isFn = slotNameAt(i) === null;
     return {
       cap: placed ? { kind: "placed", face: faceOf(placed.set, placed.key), title: keyOf(sets, placed.set, placed.key)?.key.title ?? placed.key } : { kind: "plain" },
-      background: isFn ? "rgba(6,4,20,.15)" : undefined,
-      border: dragged?.over === i ? "2px dashed #ffd27a" : i === slot ? "2px solid #ffd27a" : placed ? "2px solid #8dbcff" : undefined,
+      background: isFn ? "var(--fn-dim)" : undefined,
+      border: dragged?.over === i ? "2px dashed var(--slot-ring)" : i === slot ? "2px solid var(--slot-ring)" : placed ? "2px solid var(--accent-soft)" : undefined,
     };
   });
 
@@ -214,53 +233,61 @@ export function LayerEditor() {
   const currentKey = current ? keyOf(sets, current.set, current.key) : null;
   const slotLabel = slot === null ? "" : layout.labels[slot] || "Space";
 
+  const removePlaced = () => {
+    const name = slot === null ? null : slotNameAt(slot);
+    if (!name) return;
+    const { [name]: _gone, ...rest } = layer.slots;
+    change({ ...layer, slots: rest });
+  };
+  const draggedTitle = dragged ? (keyOf(sets, dragged.set, dragged.key)?.key.title ?? dragged.key) : "";
+
   return (
-    <div className={styles.page}>
-      <header className={styles.header}>
-        <Link className={styles.back} to={back.to}>
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
-            <path d="M10 3L5 8l5 5" />
-          </svg>
-          {back.label}
-        </Link>
-        <input className={styles.name} value={layer.name} onChange={(e) => change({ ...layer, name: e.target.value })} aria-label="Layer name" />
-        <button type="button" className={styles.save} data-saved={!dirty && id ? true : undefined} onClick={() => void (dirty || !id ? save() : undefined)}>
+    <Stack h="100%" mih={600} gap={16}>
+      <Group component="header" gap="12px 16px">
+        <LayerBack to={back.to} label={back.label} />
+        <LayerName value={layer.name} onChange={(name) => change({ ...layer, name })} />
+        <Button variant={dirty || !id ? "primary" : "secondary"} className={dirty || !id ? undefined : layerClass.savedQuiet} onClick={() => void (dirty || !id ? save() : undefined)}>
           {dirty || !id ? "Save" : "Saved"}
-        </button>
-      </header>
+        </Button>
+      </Group>
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
 
-      <div className={styles.body}>
-        <section aria-label="Layer preview" className={styles.previewColumn}>
-          <div className={styles.fit}>
+      <Group align="stretch" gap={20} wrap="nowrap" flex={1} mih={0}>
+        <Stack component="section" aria-label="Layer preview" gap={12} flex={1} miw={0} mih={0}>
+          <div className={layerClass.fit}>
             <KeyPreview layout={layout} label="Layer" looks={looks} onPress={press} />
           </div>
-          <div className={styles.below}>
-            <span className={styles.count}>
+          <Group gap="8px 12px" mih={36} justify="flex-end">
+            <Text fz={13} c="dimmed">
               {placedCount} {placedCount === 1 ? "key placed" : "keys placed"}
-            </span>
-          </div>
-        </section>
+            </Text>
+          </Group>
+        </Stack>
 
-        <aside className={styles.aside}>
-          <Card label={slotLabel} title={slotLabel}>
+        <Stack component="aside" gap={14} w={320} mih={0} style={{ flex: "none", overflowY: "auto" }}>
+          <Card label={slotLabel}>
+            <Title order={2} fz={16} fw={600}>
+              {slotLabel}
+            </Title>
             {current ? (
               <>
-                <div className={styles.placed}>
-                  <span className={styles.placedIcon}>
-                    <KeyFace face={faceOf(current.set, current.key)} title={currentKey?.key.title ?? current.key} icon="20px" />
-                  </span>
-                  <span className={styles.placedText}>
-                    <span className={styles.placedTitle}>{currentKey?.key.title ?? current.key}</span>
-                    <span className={styles.placedSet}>{setTitle(sets, current.set)}</span>
-                  </span>
-                </div>
-                <div className={styles.defaultAction}>
-                  <span className={styles.defaultLabel}>Default action</span>
-                  <span className={styles.defaultValue} data-prevented={currentKey?.key.prevents_default || undefined}>
+                <Group gap={10} wrap="nowrap">
+                  <KeyIcon face={faceOf(current.set, current.key)} title={currentKey?.key.title ?? current.key} size="big" />
+                  <Box flex={1} miw={0}>
+                    <Text fw={500}>{currentKey?.key.title ?? current.key}</Text>
+                    <Text fz={12} c="dimmed">
+                      {setTitle(sets, current.set)}
+                    </Text>
+                  </Box>
+                </Group>
+                <Group justify="space-between" gap={10} fz={13}>
+                  <Text span inherit c="dimmed">
+                    Default action
+                  </Text>
+                  <Text span inherit fw={500} c={currentKey?.key.prevents_default ? "var(--prevents)" : undefined}>
                     {currentKey?.key.prevents_default ? "Prevented" : "Sent"}
-                  </span>
-                </div>
+                  </Text>
+                </Group>
                 <PlacedOptions
                   key={`${slot}/${current.set}/${current.key}`}
                   placed={current}
@@ -269,86 +296,70 @@ export function LayerEditor() {
                     if (name) change({ ...layer, slots: { ...layer.slots, [name]: { ...current, options } } });
                   }}
                 />
-                <button
-                  type="button"
-                  className={styles.unplace}
-                  onClick={() => {
-                    const name = slot === null ? null : slotNameAt(slot);
-                    if (!name) return;
-                    const { [name]: _gone, ...rest } = layer.slots;
-                    change({ ...layer, slots: rest });
-                  }}
-                >
+                <Button variant="danger" size="compact" onClick={removePlaced}>
                   Remove from this layer
-                </button>
+                </Button>
               </>
             ) : (
-              <span className={styles.empty}>Nothing here in this layer. Drag a key here from below.</span>
+              <Text fz={13} c="dimmed">
+                Nothing here in this layer. Drag a key here from below.
+              </Text>
             )}
           </Card>
-        </aside>
-      </div>
+        </Stack>
+      </Group>
 
-      <section aria-label="Key sets in this layer" className={styles.sets}>
-        <div className={styles.setList}>
-          <div className={styles.setRows}>
+      <section aria-label="Key sets in this layer" className={layerClass.sets}>
+        <div className={layerClass.setList}>
+          <div className={layerClass.setRows}>
             {[ALL_KEYS, ...layerSets].map((setId) => {
-              const on = filter === setId;
               const all = setId === ALL_KEYS;
-              const name = all ? "All keys" : setTitle(sets, setId);
               return (
-                <div key={setId} className={styles.setRow} data-on={on || undefined}>
-                  <button type="button" className={styles.setPick} aria-pressed={on} onClick={() => setFilter(setId)}>
-                    <span className={styles.setName}>{name}</span>
-                    <span className={styles.setCount}>{all ? layerSets.reduce((n, s) => n + keyCount(s), 0) : keyCount(setId)}</span>
-                  </button>
-                  {!all && (
-                    <button type="button" className={styles.setRemove} aria-label={`Take ${name} out of this layer`} onClick={() => removeSet(setId)}>
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-                        <path d="M6 6l12 12M18 6L6 18" />
-                      </svg>
-                    </button>
-                  )}
-                </div>
+                <SetRow
+                  key={setId}
+                  name={all ? "All keys" : setTitle(sets, setId)}
+                  count={all ? layerSets.reduce((n, s) => n + keyCount(s), 0) : keyCount(setId)}
+                  on={filter === setId}
+                  onPick={() => setFilter(setId)}
+                  onRemove={all ? null : () => removeSet(setId)}
+                />
               );
             })}
           </div>
-          <div className={styles.addSet}>
-            <button type="button" className={styles.addButton} onClick={addSet}>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
-                <path d="M12 5v14M5 12h14" />
-              </svg>
+          <div className={layerClass.addSet}>
+            <Button size="sm" onClick={addSet}>
+              {PLUS}
               Add key set
-            </button>
+            </Button>
           </div>
         </div>
-        <div className={styles.palette}>
-          {palette.map(({ setId, key }) => {
-            const held = dragged?.set === setId && dragged.key === key.id;
-            return (
-              <button key={`${setId}/${key.id}`} type="button" className={styles.chip} data-held={held || undefined} aria-label={`Drag ${key.title} onto a key`} onPointerDown={(e) => grab(e, setId, key.id)}>
-                <span className={styles.chipIcon}>
-                  <KeyFace face={faceOf(setId, key.id)} title={key.title} icon="16px" />
-                </span>
-                <span className={styles.chipText}>
-                  <span className={styles.chipTitle}>{key.title}</span>
-                  <span className={styles.chipSet}>{setTitle(sets, setId)}</span>
-                </span>
-                {key.prevents_default && <span className={styles.prevents} title="Prevents the key's default action" />}
-              </button>
-            );
-          })}
-          {palette.length === 0 && <span className={styles.noPalette}>Add a key set to pick its keys.</span>}
+        <div className={layerClass.palette}>
+          {palette.map(({ setId, key }) => (
+            <KeyChip
+              key={`${setId}/${key.id}`}
+              title={key.title}
+              setName={setTitle(sets, setId)}
+              face={faceOf(setId, key.id)}
+              held={dragged?.set === setId && dragged.key === key.id}
+              prevents={key.prevents_default}
+              onGrab={(e) => grab(e, setId, key.id)}
+            />
+          ))}
+          {palette.length === 0 && (
+            <Text fz={13} c="var(--faint)" style={{ gridColumn: "1 / -1" }}>
+              Add a key set to pick its keys.
+            </Text>
+          )}
         </div>
       </section>
       {dragged && (
-        <div className={styles.ghost} style={{ left: dragged.x, top: dragged.y }} aria-hidden="true">
-          <span className={styles.chipIcon}>
-            <KeyFace face={faceOf(dragged.set, dragged.key)} title={keyOf(sets, dragged.set, dragged.key)?.key.title ?? dragged.key} icon="16px" />
-          </span>
-          <span className={styles.chipTitle}>{keyOf(sets, dragged.set, dragged.key)?.key.title ?? dragged.key}</span>
-        </div>
+        <DragGhost x={dragged.x} y={dragged.y}>
+          <KeyIcon face={faceOf(dragged.set, dragged.key)} title={draggedTitle} />
+          <Text fz={13} truncate>
+            {draggedTitle}
+          </Text>
+        </DragGhost>
       )}
-    </div>
+    </Stack>
   );
 }

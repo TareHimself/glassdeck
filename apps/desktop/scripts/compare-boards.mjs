@@ -180,6 +180,23 @@ const PAGES = [
     appOpens: ['[role=radiogroup][aria-label="Kind of key"] input[value="designed"]', '[role=tabpanel] button:has-text("Replay")'],
   },
   {
+    board: "LayerEditor.dc.html",
+    app: "/layers/music",
+    elements: {
+      back: { both: 'main header a:has-text("Layers")', look: TEXT_LOOK },
+      name: { both: 'input[aria-label="Layer name"]', look: BOX_LOOK },
+      save: { both: 'main header button:has-text("Save")', look: BOX_LOOK },
+      preview: 'section[aria-label="Layer preview"]',
+      slot: { both: "aside section", look: BOX_LOOK, anyHeight: true },
+      slotTitle: "aside section h2",
+      sets: { both: 'section[aria-label="Key sets in this layer"]', look: BOX_LOOK },
+      allKeys: { both: 'section[aria-label="Key sets in this layer"] button[aria-pressed]:has-text("All keys")', look: ["fontSize", "color", "borderRadius"] },
+      addSet: { both: ':is(a, button):has-text("Add key set")', look: BOX_LOOK },
+      chip: { both: 'button[aria-label^="Drag "]', look: BOX_LOOK },
+    },
+    boardOpens: ['button[aria-label$=" settings"][aria-pressed="true"]'],
+  },
+  {
     board: "KeySets.dc.html",
     app: "/key-sets",
     elements: {
