@@ -1,5 +1,5 @@
 import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { commands, type ControllerSummary, type LayerItem, type PanelLayout, type StackEntry, type Theme } from "../bindings";
 import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
@@ -18,7 +18,12 @@ import { Card } from "../components/Card";
 import { Segments } from "../components/Segments";
 import { AddButton } from "../components/AddButton";
 
-type View = "base" | "fn";
+export type View = "base" | "fn";
+
+/** Route state for the keys tab: which stack it shows. */
+export function viewOf(state: unknown): View {
+  return (state as { view?: unknown } | null)?.view === "fn" ? "fn" : "base";
+}
 
 type Dragging = DropTarget & { id: string };
 
@@ -38,11 +43,11 @@ function targetAt(x: number, y: number, stack: StackEntry[]): DropTarget | null 
   return priority ? { over: null, priority, after: true } : null;
 }
 
-function stackOf(theme: Theme, view: View): StackEntry[] {
+export function stackOf(theme: Theme, view: View): StackEntry[] {
   return (view === "fn" ? theme.stacks?.fn : theme.stacks?.base) ?? [];
 }
 
-function withStack(theme: Theme, view: View, stack: StackEntry[]): Theme {
+export function withStack(theme: Theme, view: View, stack: StackEntry[]): Theme {
   return { ...theme, stacks: { ...theme.stacks, [view]: stack } };
 }
 
@@ -76,10 +81,9 @@ export function KeyLayersTab() {
   const sets = itemsOf(setsListed);
   const faceOf = useFaces(sets);
   const [layout, setLayout] = useState<PanelLayout | null>(null);
-  const [view, setView] = useState<View>("base");
-  const [picked, setSelected] = useState<string | null>(null);
-  const [picking, setPicking] = useState(false);
-  const [query, setQuery] = useState("");
+  const location = useLocation();
+  const [view, setView] = useState<View>(() => viewOf(location.state));
+  const [picked, setSelected] = useState<string | null>(() => (location.state as { added?: string } | null)?.added ?? null);
   const [drag, setDrag] = useState<Dragging | null>(null);
   const { apply, applying, problem } = useApplyTheme();
   const navigate = useNavigate();
@@ -150,8 +154,6 @@ export function KeyLayersTab() {
     };
   });
 
-  const q = query.trim().toLowerCase();
-  const pickable = layers.filter((l) => !q || l.layer.name.toLowerCase().includes(q));
   const stackName = view === "fn" ? "Fn" : "Base";
 
   const newController = async () => {
@@ -199,53 +201,9 @@ export function KeyLayersTab() {
           <Card
             title={view === "fn" ? "Fn layers" : "Base layers"}
             side={
-              <AddButton
-                aria-expanded={picking}
-                aria-label="Add a layer"
-                onClick={() => {
-                  setPicking(!picking);
-                  setQuery("");
-                }}
-              />
+              <AddButton aria-label="Add a layer" onClick={() => void navigate("/choose/layer", { state: { view } })} />
             }
           >
-            {picking && (
-              <div className={styles.picker}>
-                <input type="search" className={styles.pickSearch} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${layers.length} layers`} aria-label="Search layers" />
-                <div role="listbox" aria-label="Layers" className={styles.pickList}>
-                  {pickable.map((l) => {
-                    const inThis = stack.some((e) => e.layer === l.id);
-                    return (
-                      <button
-                        key={l.id}
-                        type="button"
-                        role="option"
-                        aria-selected={false}
-                        aria-disabled={inThis}
-                        className={styles.pickItem}
-                        onClick={() => {
-                          if (inThis) return;
-                          update([...stack, { layer: l.id, priority: "normal", controlled: false }]);
-                          setSelected(l.id);
-                          setPicking(false);
-                          setQuery("");
-                        }}
-                      >
-                        <span className={styles.pickText}>
-                          <span className={styles.pickName}>{l.layer.name}</span>
-                          <span className={styles.pickSub}>{keysLabel(Object.keys(l.layer.slots).length)}</span>
-                        </span>
-                        <span className={styles.pickSub}>{inThis ? "Added" : ""}</span>
-                      </button>
-                    );
-                  })}
-                  {pickable.length === 0 && <span className={styles.noMatch}>No layers match “{query}”</span>}
-                </div>
-                <Link className={styles.newLayer} to="/layers/new" state={BACK_HERE}>
-                  New layer
-                </Link>
-              </div>
-            )}
             <div className={styles.groups}>
               {PRIORITIES.map(({ id: priority, name }) => {
                 const mates = stack.filter((e) => priorityOf(e) === priority);

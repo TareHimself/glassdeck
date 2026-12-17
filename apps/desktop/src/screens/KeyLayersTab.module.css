@@ -11,99 +11,17 @@
   margin-left: auto;
 }
 
-.picker {
-  margin: 2px 4px 6px;
-  padding: 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-control);
-  background: var(--sunken);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
 
-.pickSearch {
-  min-height: 38px;
-  padding: 0 10px;
-  border-radius: var(--radius-small);
-  border: 1px solid var(--line-strong);
-  background: var(--bg);
-  color: var(--ink);
-  font-size: 13px;
-}
 
-.pickList {
-  max-height: 220px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
 
-.pickItem {
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-inner);
-  background: transparent;
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
-}
 
-.pickItem:hover {
-  background: var(--raised);
-}
 
-.pickItem[aria-disabled="true"] {
-  color: #6f7a8b;
-  cursor: default;
-  background: transparent;
-}
 
-.pickText {
-  flex: 1;
-  min-width: 0;
-}
 
-.pickName {
-  display: block;
-  font-weight: 500;
-  font-size: 13px;
-}
 
-.pickSub {
-  display: block;
-  font-size: 12px;
-  color: #6f7a8b;
-}
 
-.noMatch {
-  padding: 8px;
-  color: #6f7a8b;
-  font-size: 13px;
-}
 
-.newLayer {
-  min-height: 38px;
-  border-radius: var(--radius-small);
-  border: 1px dashed var(--line-strong);
-  color: var(--ink);
-  text-decoration: none;
-  font-size: 13px;
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
 
-.newLayer:hover {
-  color: var(--ink);
-  border-color: var(--accent);
-}
 
 .groups {
   max-height: 560px;

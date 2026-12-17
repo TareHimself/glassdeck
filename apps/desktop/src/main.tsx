@@ -16,7 +16,7 @@ import { KeyLayersTab } from "./screens/KeyLayersTab";
 import { ChooseKeySet, KeySets } from "./screens/KeySets";
 import { KeySetPage } from "./screens/KeySetPage";
 import { LayerEditor } from "./screens/LayerEditor";
-import { Layers } from "./screens/Layers";
+import { ChooseLayer, Layers } from "./screens/Layers";
 import { Settings } from "./screens/Settings";
 import { AddWidget, Widgets } from "./screens/Widgets";
 import "@fontsource-variable/inter";
@@ -63,6 +63,7 @@ const router = createBrowserRouter([
       { path: "choose/widget", element: <AddWidget /> },
       { path: "choose/effect", element: <ChooseEffect /> },
       { path: "choose/key-set", element: <ChooseKeySet /> },
+      { path: "choose/layer", element: <ChooseLayer /> },
     ],
   },
 ]);
