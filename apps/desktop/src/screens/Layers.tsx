@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { commands, type KeySetSummary, type LayerItem, type LibraryError, type PanelLayout } from "../bindings";
 import type { Face } from "../keyLayers";
@@ -9,8 +9,7 @@ import { MiniKeyboard } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
 import { itemsOf, keyOf, keysLabel, reloadLayers, useFaces, useKeySets, useLayers } from "../keyLayers";
 import { describeLibraryError } from "../library";
-import pageStyles from "../components/Page.module.css";
-import styles from "./KeyLibrary.module.css";
+import { ActionIcon, Anchor, Button, Group, Paper, SimpleGrid, Stack, Text, TextInput, Title } from "@mantine/core";
 
 function TrashIcon() {
   return (
@@ -28,7 +27,8 @@ type CardUse = { kind: "edit"; onDelete: () => void } | { kind: "add"; added: bo
 function LayerCard({ item, layout, sets, faceOf, use }: { item: LayerItem; layout: PanelLayout | null; sets: KeySetSummary[]; faceOf: (set: string, key: string) => Face | null; use: CardUse }) {
   const { id, layer } = item;
   return (
-    <article className={styles.card} aria-label={layer.name}>
+    <Paper component="article" aria-label={layer.name}>
+      <Stack gap="md">
       {layout && (
         <MiniKeyboard
           layout={layout}
@@ -40,29 +40,42 @@ function LayerCard({ item, layout, sets, faceOf, use }: { item: LayerItem; layou
           }}
         />
       )}
-      <div className={styles.nameRow}>
-        <h2 className={styles.name}>{layer.name}</h2>
-      </div>
-      <div className={styles.footer}>
-        <span className={styles.count}>{keysLabel(Object.keys(layer.slots).length)}</span>
+      <Title order={2}>{layer.name}</Title>
+      <Group gap="sm">
+        <Text size="xs" c="dimmed" flex={1} truncate>
+          {keysLabel(Object.keys(layer.slots).length)}
+        </Text>
         {use.kind === "edit" && (
           <>
-            <Link className={styles.edit} to={`/layers/${id}`} aria-label={`Edit ${layer.name}`}>
+            <Button size="sm" component={Link} to={`/layers/${id}`} aria-label={`Edit ${layer.name}`}>
               Edit
-            </Link>
-            <button type="button" className={styles.delete} aria-label={`Delete ${layer.name}`} title="Delete layer" onClick={use.onDelete}>
+            </Button>
+            <ActionIcon aria-label={`Delete ${layer.name}`} title="Delete layer" onClick={use.onDelete}>
               <TrashIcon />
-            </button>
+            </ActionIcon>
           </>
         )}
-        {use.kind === "add" && use.added && <span className={styles.inLayer}>Added</span>}
-        {use.kind === "add" && !use.added && (
-          <button type="button" className={styles.add} aria-label={`Add ${layer.name}`} onClick={use.onAdd}>
-            Add
-          </button>
+        {use.kind === "add" && use.added && (
+          <Text size="xs" c="dimmed">
+            Added
+          </Text>
         )}
-      </div>
-    </article>
+        {use.kind === "add" && !use.added && (
+          <Button size="sm" variant="filled" aria-label={`Add ${layer.name}`} onClick={use.onAdd}>
+            Add
+          </Button>
+        )}
+      </Group>
+      </Stack>
+    </Paper>
+  );
+}
+
+function LayerGrid({ children }: { children: ReactNode }) {
+  return (
+    <SimpleGrid type="container" cols={{ base: 1, "680px": 2, "1020px": 3, "1360px": 4 }} spacing="md">
+      {children}
+    </SimpleGrid>
   );
 }
 
@@ -78,8 +91,8 @@ function useLayerSearch(layers: LayerItem[]) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const shown = layers.filter((l) => !q || l.layer.name.toLowerCase().includes(q));
-  const box = <input type="search" className={styles.search} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${layers.length} layers`} aria-label="Search layers" />;
-  const none = q && shown.length === 0 ? <p className={styles.none}>No layers match “{query}”</p> : null;
+  const box = <TextInput type="search" w={280} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${layers.length} layers`} aria-label="Search layers" />;
+  const none = q && shown.length === 0 ? <Text c="dimmed">No layers match “{query}”</Text> : null;
   return { shown, box, none };
 }
 
@@ -99,15 +112,16 @@ export function Layers() {
   };
 
   return (
-    <div className={pageStyles.page}>
-      <header className={styles.header}>
-        <h1 className={styles.title}>Layers</h1>
-        <div className={styles.spacer} />
+    <Stack gap="lg">
+      <Group component="header" gap="lg">
+        <Title order={1} flex={1}>
+          Layers
+        </Title>
         {box}
-        <Link className={styles.new} to="/layers/new">
+        <Button variant="filled" component={Link} to="/layers/new">
           New layer
-        </Link>
-      </header>
+        </Button>
+      </Group>
 
       {listed.state === "failed" && <Problem>{describeLibraryError(listed.error)}</Problem>}
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
@@ -118,13 +132,13 @@ export function Layers() {
           </Problem>
         ))}
 
-      <div className={styles.grid}>
+      <LayerGrid>
         {shown.map((item) => (
           <LayerCard key={item.id} item={item} layout={layout} sets={sets} faceOf={faceOf} use={{ kind: "edit", onDelete: () => void remove(item.id) }} />
         ))}
-      </div>
+      </LayerGrid>
       {none}
-    </div>
+    </Stack>
   );
 }
 
@@ -149,24 +163,23 @@ export function ChooseLayer() {
   };
 
   return (
-    <div className={pageStyles.page}>
-      <header className={styles.header}>
-        <div>
-          <button type="button" className={styles.backLink} onClick={() => back()}>
+    <Stack gap="lg">
+      <Group component="header" gap="lg">
+        <Stack gap={0} flex={1}>
+          <Anchor component="button" type="button" c="dimmed" size="sm" fw={500} ta="left" onClick={() => back()}>
             ← Key layers
-          </button>
-          <h1 className={styles.title}>Add a layer</h1>
-        </div>
-        <div className={styles.spacer} />
+          </Anchor>
+          <Title order={1}>Add a layer</Title>
+        </Stack>
         {box}
-      </header>
+      </Group>
       {listed.state === "failed" && <Problem>{describeLibraryError(listed.error)}</Problem>}
-      <div className={styles.grid}>
+      <LayerGrid>
         {shown.map((item) => (
           <LayerCard key={item.id} item={item} layout={layout} sets={sets} faceOf={faceOf} use={{ kind: "add", added: stack.some((e) => e.layer === item.id), onAdd: () => add(item.id) }} />
         ))}
-      </div>
+      </LayerGrid>
       {none}
-    </div>
+    </Stack>
   );
 }

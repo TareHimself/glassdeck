@@ -41,7 +41,6 @@
     "src/screens/KeySetPage.tsx",
     "src/screens/KeySets.tsx",
     "src/screens/LayerEditor.tsx",
-    "src/screens/Layers.tsx",
     "src/screens/NewWidgetDialog.tsx",
     "src/screens/OptionControls.tsx",
     "src/screens/Overview.tsx",

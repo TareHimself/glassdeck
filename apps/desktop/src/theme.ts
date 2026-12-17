@@ -1,4 +1,4 @@
-import { Button, createTheme, Paper, SegmentedControl, type CSSVariablesResolver, type MantineColorsTuple } from "@mantine/core";
+import { ActionIcon, Button, createTheme, Input, Paper, TextInput, SegmentedControl, type CSSVariablesResolver, type MantineColorsTuple } from "@mantine/core";
 import tokens from "./tokens.json";
 import { tokenVariables } from "./tokenVariables";
 
@@ -14,7 +14,11 @@ export const theme = createTheme({
   },
   fontFamily: tokens.font.body,
   fontFamilyMonospace: tokens.font.mono,
-  headings: { fontFamily: tokens.font.body, fontWeight: "700" },
+  headings: {
+    fontFamily: tokens.font.body,
+    fontWeight: "700",
+    sizes: { h1: { fontSize: px(tokens.fontSize.title), lineHeight: "1.1" }, h2: { fontSize: px(tokens.fontSize.md), fontWeight: "600", lineHeight: String(tokens.lineHeight) } },
+  },
   fontSizes: scale(tokens.fontSize),
   lineHeights: { xs: String(tokens.lineHeight), sm: String(tokens.lineHeight), md: String(tokens.lineHeight), lg: String(tokens.lineHeight), xl: String(tokens.lineHeight) },
   radius: scale(tokens.radius),
@@ -31,7 +35,20 @@ export const theme = createTheme({
         },
       }),
     }),
-    Paper: Paper.extend({ defaultProps: { radius: "xl", withBorder: true, p: "lg" } }),
+    ActionIcon: ActionIcon.extend({
+      defaultProps: { size: "lg", variant: "subtle" },
+      vars: () => ({ root: { "--ai-hover": tokens.color.raised, "--ai-color": tokens.color.muted } }),
+    }),
+    TextInput: TextInput.extend({ defaultProps: { size: "md" } }),
+    Input: Input.extend({
+      defaultProps: { size: "md" },
+      vars: (_theme, props) => ({ wrapper: { "--input-height": px(props.size === "sm" ? tokens.controlHeight.sm : tokens.controlHeight.md) } }),
+      styles: { input: { background: tokens.color.sunken, borderColor: tokens.color["line-strong"] } },
+    }),
+    Paper: Paper.extend({
+      defaultProps: { radius: "xl", withBorder: true, p: "md" },
+      styles: { root: { background: tokens.color.surface, borderColor: tokens.color.line } },
+    }),
     SegmentedControl: SegmentedControl.extend({ defaultProps: { radius: "lg" } }),
   },
 });
