@@ -140,6 +140,20 @@ const PAGES = [
       reset: { both: 'button:has-text("Reset")', xOnly: true, look: BOX_LOOK },
     },
   },
+  {
+    board: "KeysOverviewTab.dc.html",
+    app: "/key-layers",
+    elements: {
+      title: "main h1",
+      preview: 'section[aria-label="Keyboard preview"]',
+      firmware: { both: '[aria-label="Firmware layer"]', look: BOX_LOOK },
+      layersTitle: 'h2:has-text("Base layers")',
+      apply: { board: "main header button.apply", app: "main header button:last-of-type", look: BOX_LOOK },
+      tabs: { both: '[aria-label="Overview"]', look: BOX_LOOK },
+    },
+    height: 1400,
+    knownGaps: { apply: "the mock keyboard is up to date, and the board shows Apply" },
+  },
 ];
 
 const TOLERANCE_PX = 1;
@@ -179,7 +193,8 @@ const browser = await chromium.launch({ executablePath: process.env.PW_CHROME ||
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const problems = [];
 const gaps = [];
-for (const { board, app: route, appOpens, boardOpens, elements, knownGaps = {} } of PAGES) {
+for (const { board, app: route, appOpens, boardOpens, elements, knownGaps = {}, height = 900 } of PAGES) {
+  await page.setViewportSize({ width: 1440, height });
   const b = await measure(page, new URL(board, boards).href, elements, "board", boardOpens);
   const a = await measure(page, new URL(route, app).href, elements, "app", appOpens);
   for (const name of Object.keys(elements)) {

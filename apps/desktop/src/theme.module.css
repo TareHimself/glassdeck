@@ -255,6 +255,14 @@
   position: relative;
 }
 
+.card[data-list] {
+  gap: 2px;
+}
+
+.card[data-list] > .cardHead {
+  padding: 0 0 2px 8px;
+}
+
 .sectionTitle {
   color: var(--muted);
   font-size: var(--text-sm);

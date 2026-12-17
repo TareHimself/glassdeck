@@ -1,5 +1,5 @@
 import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Link, useLocation, useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { commands, type ControllerSummary, type LayerItem, type PanelLayout, type StackEntry, type Theme } from "../bindings";
 import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
@@ -13,7 +13,9 @@ import { describeLibraryError } from "../library";
 import { ApplyDraft } from "./Overview";
 import { KEY_LAYERS_PATH, OverviewHeader } from "./OverviewHeader";
 import pageStyles from "../components/Page.module.css";
-import styles from "./KeyLayersTab.module.css";
+import styles from "../components/LayerStackList.module.css";
+import { Button, ButtonLink } from "../components/Button";
+import { UnstyledButton } from "@mantine/core";
 import { Card } from "../components/Card";
 import { Segments } from "../components/Segments";
 import { AddButton } from "../components/AddButton";
@@ -148,8 +150,8 @@ export function KeyLayersTab() {
     const known = top ? keyOf(sets, top.set, top.key) : null;
     return {
       cap: top ? { kind: "placed", face: faceOf(top.set, top.key), title: known?.key.title ?? top.key } : { kind: "plain", dim: !!selectedLayer && !isFn },
-      background: isFn && view === "fn" ? "rgba(106,168,255,.45)" : undefined,
-      border: mine ? "2px solid #8dbcff" : undefined,
+      background: isFn && view === "fn" ? "var(--fn-cap)" : undefined,
+      border: mine ? "2px solid var(--accent-soft)" : undefined,
     };
   });
 
@@ -198,6 +200,7 @@ export function KeyLayersTab() {
 
         <aside className={pageStyles.aside}>
           <Card
+            list
             title={view === "fn" ? "Fn layers" : "Base layers"}
             side={
               <AddButton aria-label="Add a layer" onClick={() => void navigate("/choose/layer", { state: { view } })} />
@@ -225,7 +228,7 @@ export function KeyLayersTab() {
                       return (
                         <div key={entry.layer} data-layer={entry.layer} className={styles.row} data-selected={isSelected || undefined} data-moving={drag?.id === entry.layer || undefined} data-drop={dropEdge}>
                           <div className={styles.rowLine}>
-                            <button type="button" className={styles.grip} aria-label={`Drag ${layerName} to reorder or change priority`} onPointerDown={(e) => grab(e, entry.layer)}>
+                            <UnstyledButton className={styles.grip} aria-label={`Drag ${layerName} to reorder or change priority`} onPointerDown={(e) => grab(e, entry.layer)}>
                               <svg width="12" height="16" viewBox="0 0 12 16" aria-hidden="true" fill="currentColor">
                                 <circle cx="3.5" cy="3" r="1.4" />
                                 <circle cx="8.5" cy="3" r="1.4" />
@@ -234,16 +237,15 @@ export function KeyLayersTab() {
                                 <circle cx="3.5" cy="13" r="1.4" />
                                 <circle cx="8.5" cy="13" r="1.4" />
                               </svg>
-                            </button>
-                            <button type="button" className={styles.pick} aria-pressed={isSelected} onClick={() => setSelected(isSelected ? null : entry.layer)}>
+                            </UnstyledButton>
+                            <UnstyledButton className={styles.pick} aria-pressed={isSelected} onClick={() => setSelected(isSelected ? null : entry.layer)}>
                               <div className={styles.rowName}>{layerName}</div>
                               <div className={styles.rowSub}>
                                 {item ? keysLabel(Object.keys(item.layer.slots).length) : "Missing layer"}
                                 {entry.controlled && !controllerId && " · Off until the controller turns it on"}
                               </div>
-                            </button>
-                            <button
-                              type="button"
+                            </UnstyledButton>
+                            <UnstyledButton
                               className={styles.remove}
                               aria-label={`Remove ${layerName} from ${stackName}`}
                               title={`Remove from ${stackName}, the layer stays in Layers`}
@@ -255,22 +257,24 @@ export function KeyLayersTab() {
                               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
                                 <path d="M6 6l12 12M18 6L6 18" />
                               </svg>
-                            </button>
+                            </UnstyledButton>
                           </div>
                           {isSelected && (
                             <div className={styles.rowTools}>
-                              <div role="group" aria-label={`How ${layerName} turns on`} className={styles.turnsOn}>
-                                <button type="button" aria-pressed={!entry.controlled} className={styles.turnsOnButton} onClick={() => patch(entry.layer, { controlled: false })}>
-                                  Always
-                                </button>
-                                <button type="button" aria-pressed={!!entry.controlled} className={styles.turnsOnButton} onClick={() => patch(entry.layer, { controlled: true })}>
-                                  Controlled
-                                </button>
-                              </div>
+                              <Segments
+                                compact
+                                label={`How ${layerName} turns on`}
+                                options={[
+                                  { value: "always", name: "Always" },
+                                  { value: "controlled", name: "Controlled" },
+                                ]}
+                                value={entry.controlled ? "controlled" : "always"}
+                                onChange={(how) => patch(entry.layer, { controlled: how === "controlled" })}
+                              />
                               {item && (
-                                <Link className={styles.edit} to={`/layers/${item.id}`} state={BACK_HERE}>
+                                <ButtonLink size="compact" to={`/layers/${item.id}`} state={BACK_HERE}>
                                   Edit
-                                </Link>
+                                </ButtonLink>
                               )}
                             </div>
                           )}
@@ -298,17 +302,17 @@ export function KeyLayersTab() {
                 <>
                   <span className={styles.controllerName}>{controller.summary?.title ?? (controller.missing ? `${controllerId} (missing)` : "")}</span>
                   {!controller.missing && (
-                    <Link className={styles.controllerEdit} to={`/controllers/${controllerId}`} state={BACK_HERE}>
+                    <ButtonLink size="compact" to={`/controllers/${controllerId}`} state={BACK_HERE}>
                       Edit
-                    </Link>
+                    </ButtonLink>
                   )}
                 </>
               ) : (
                 <>
                   <span className={styles.controllerName} />
-                  <button type="button" className={styles.controllerEdit} onClick={() => void newController()}>
+                  <Button size="compact" onClick={() => void newController()}>
                     New
-                  </button>
+                  </Button>
                 </>
               )}
             </div>

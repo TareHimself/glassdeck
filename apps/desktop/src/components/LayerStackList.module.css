@@ -11,18 +11,6 @@
   margin-left: auto;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
 .groups {
   max-height: 560px;
   overflow-y: auto;
@@ -56,7 +44,7 @@
   min-height: 40px;
   border: 1px dashed var(--line);
   border-radius: var(--radius-md);
-  color: #6f7a8b;
+  color: var(--faint);
   font-size: 12px;
   display: flex;
   align-items: center;
@@ -76,7 +64,7 @@
 }
 
 .row[data-selected] {
-  background: #1f2633;
+  background: var(--row-selected);
 }
 
 .row[data-moving] {
@@ -104,7 +92,7 @@
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: #6f7a8b;
+  color: var(--faint);
   cursor: grab;
   touch-action: none;
   display: flex;
@@ -165,51 +153,6 @@
   padding: 0 2px 4px 38px;
 }
 
-.turnsOn {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-md);
-  background: var(--sunken);
-  border: 1px solid var(--line);
-}
-
-.turnsOnButton {
-  min-height: 32px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.turnsOnButton[aria-pressed="true"] {
-  background: var(--selected);
-  color: var(--ink);
-}
-
-.edit {
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line-strong);
-  background: var(--sunken);
-  color: var(--ink);
-  text-decoration: none;
-  font-size: 12px;
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-}
-
-.edit:hover {
-  color: var(--ink);
-  border-color: var(--accent);
-}
-
 .bottom {
   display: flex;
   align-items: center;
@@ -223,7 +166,7 @@
   flex: none;
   width: 28px;
   height: 44px;
-  color: #6f7a8b;
+  color: var(--faint);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -258,23 +201,3 @@
   white-space: nowrap;
 }
 
-.controllerEdit {
-  min-height: 32px;
-  padding: 0 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line-strong);
-  background: var(--sunken);
-  color: var(--ink);
-  text-decoration: none;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-}
-
-.controllerEdit:hover {
-  color: var(--ink);
-  border-color: var(--accent);
-}

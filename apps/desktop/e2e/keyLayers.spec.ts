@@ -36,7 +36,7 @@ test("the Key layers tab shows each stack's layers by priority and applies the c
   await page.getByRole("searchbox", { name: "Search layers" }).fill("stream");
   await page.getByRole("button", { name: "Add Streaming" }).click();
   await expect(page.getByRole("heading", { name: "Fn layers" })).toBeVisible();
-  await page.getByRole("group", { name: "How Streaming turns on" }).getByRole("button", { name: "Controlled" }).click();
+  await page.getByRole("radiogroup", { name: "How Streaming turns on" }).getByRole("radio", { name: "Controlled" }).click();
   await expect(page.getByRole("link", { name: "Edit" })).toHaveAttribute("href", "/layers/streaming");
 
   await page.getByRole("button", { name: "Apply to keyboard" }).click();
@@ -178,7 +178,7 @@ test("New makes the theme a controller and opens its code, and the row then edit
   await page.getByRole("button", { name: "Remove Music from Base" }).click();
   await page.getByRole("button", { name: "Add a layer" }).click();
   await page.getByRole("button", { name: "Add Music" }).click();
-  await page.getByRole("group", { name: "How Music turns on" }).getByRole("button", { name: "Controlled" }).click();
+  await page.getByRole("radiogroup", { name: "How Music turns on" }).getByRole("radio", { name: "Controlled" }).click();
   await expect(page.getByText("Off until the controller turns it on")).toBeVisible();
 
   await page.getByRole("button", { name: "New", exact: true }).click();
