@@ -246,7 +246,7 @@ export function LayerEditor() {
       <Group component="header" gap="12px 16px">
         <LayerBack to={back.to} label={back.label} />
         <LayerName value={layer.name} onChange={(name) => change({ ...layer, name })} />
-        <Button variant={dirty || !id ? "primary" : "secondary"} className={dirty || !id ? undefined : layerClass.savedQuiet} onClick={() => void (dirty || !id ? save() : undefined)}>
+        <Button variant={dirty || !id ? "primary" : "done"} onClick={() => void (dirty || !id ? save() : undefined)}>
           {dirty || !id ? "Save" : "Saved"}
         </Button>
       </Group>

@@ -197,6 +197,26 @@ const PAGES = [
     boardOpens: ['button[aria-label$=" settings"][aria-pressed="true"]'],
   },
   {
+    board: "Main.dc.html",
+    app: "/",
+    elements: {
+      title: "main h1",
+      tabs: { both: '[aria-label="Overview"]', look: BOX_LOOK },
+      upToDate: { both: 'main header button:has-text("Keyboard up to date")', look: [...BOX_LOOK, "color"] },
+      preview: { both: 'section[aria-label="Keyboard preview"]', anyHeight: true },
+      aside: { both: "main aside", anyHeight: true, look: [] },
+      stream: { both: 'aside section:has(h2:has-text("Stream"))', look: BOX_LOOK },
+      streamTitle: 'aside h2:has-text("Stream")',
+      background: { both: 'aside section:has(h2:has-text("Background"))', anyHeight: true, look: BOX_LOOK },
+      change: { both: 'aside a:has-text("Change")', look: BOX_LOOK },
+      options: { both: 'aside button:has-text("Options"), aside a:has-text("Options")', look: BOX_LOOK },
+      effect: { both: 'aside section:has(h2:has-text("Key effect"))', sizeOnly: true, look: BOX_LOOK },
+      effectEdit: { both: 'aside section:has(h2:has-text("Key effect")) a:has-text("Edit")', xOnly: true, look: BOX_LOOK },
+      widgets: { both: 'aside section:has(h2:has-text("Widgets"))', xOnly: true, look: BOX_LOOK },
+      widgetRow: { both: 'aside section:has(h2:has-text("Widgets")) button[aria-pressed]', sizeOnly: true, look: ["fontSize", "borderRadius"] },
+    },
+  },
+  {
     board: "KeySets.dc.html",
     app: "/key-sets",
     elements: {

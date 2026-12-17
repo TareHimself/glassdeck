@@ -20,7 +20,7 @@
   inset: 4px;
   box-sizing: border-box;
   border-radius: 50%;
-  background: #ffffff;
+  background: var(--grip);
   border: 2px solid var(--accent);
 }
 
@@ -88,8 +88,8 @@
   gap: 6px;
   border-radius: var(--radius-sm);
   background: var(--surface);
-  border: 1px solid #2f3643;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-toolbar);
   white-space: nowrap;
   pointer-events: auto;
 }
@@ -107,22 +107,19 @@
 .geometry {
   font-family: var(--mono);
   font-size: 10.5px;
-  color: #cfe2ff;
+  color: var(--geometry);
 }
 
 .divider {
   width: 1px;
   height: 14px;
-  background: #2f3643;
+  background: var(--line-strong);
 }
 
 .remove {
   width: 22px;
   height: 22px;
-  padding: 0;
-  border: 0;
   border-radius: var(--radius-sm);
-  background: transparent;
   color: var(--danger);
   display: flex;
   align-items: center;

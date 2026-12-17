@@ -35,12 +35,6 @@
   outline: none;
 }
 
-.savedQuiet {
-  background: transparent;
-  color: var(--muted);
-  cursor: default;
-}
-
 .fit {
   flex: 1;
   min-height: 0;

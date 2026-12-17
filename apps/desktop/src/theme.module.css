@@ -384,3 +384,12 @@
   background: var(--ok);
   color: var(--accent-ink);
 }
+
+.button[data-done],
+.button[data-done]:disabled {
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+  opacity: 1;
+  cursor: default;
+}

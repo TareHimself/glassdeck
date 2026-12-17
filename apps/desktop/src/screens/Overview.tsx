@@ -20,7 +20,7 @@ import {
   type ThemeWidget,
   type WidgetSummary,
 } from "../bindings";
-import { Button } from "../components/Button";
+import { Button, ButtonLink } from "../components/Button";
 import { BACK_TO_OVERVIEW } from "../components/PageHeader";
 import { Select } from "../components/Select";
 import { Segments } from "../components/Segments";
@@ -41,12 +41,14 @@ import { Latest, useLatest } from "../latest";
 import { dragTo, nudged, snapTargets, wholeArea, type Box, type Drag, type Guide } from "../placement";
 import { BackgroundOptionsDrawer, useBackgroundOptionsSource } from "./BackgroundOptionsDrawer";
 import { SelectedWidget } from "./SelectedWidget";
-import { gripsFor, SelectionFrame } from "./SelectionFrame";
+import { gripsFor, SelectionFrame } from "../components/SelectionFrame";
 import { addedWidget } from "./Widgets";
 import { OverviewHeader } from "./OverviewHeader";
 import { useDraftLayers } from "../keyLayers";
 import pageStyles from "../components/Page.module.css";
-import styles from "./Overview.module.css";
+import { overviewClass } from "../components/OverviewParts";
+import { thumbClass } from "../components/Thumbs";
+import { Anchor, Group, SimpleGrid, Stack, Text, UnstyledButton } from "@mantine/core";
 import { Card } from "../components/Card";
 import { AddLink } from "../components/AddButton";
 
@@ -67,7 +69,7 @@ function onLayer(rect: { x: number; y: number; w: number; h: number }) {
 function EffectThumb({ id }: { id: string }) {
   const still = useEffectStill(id);
   if (still.state !== "ready" || !still.picture) return null;
-  return <img className={styles.effectStill} alt="" src={pngUrl(still.picture.png)} />;
+  return <img className={overviewClass.effectStill} alt="" src={pngUrl(still.picture.png)} />;
 }
 
 
@@ -141,9 +143,9 @@ export function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyS
     case "set up":
       return (
         <>
-          <Link className={styles.setUp} to="/keyboard">
+          <Anchor component={Link} to="/keyboard" fz={13}>
             Set up the keyboard to apply
-          </Link>
+          </Anchor>
           <Button variant="primary" disabled>
             Apply to keyboard
           </Button>
@@ -151,7 +153,7 @@ export function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyS
       );
     case "up to date":
       return (
-        <Button variant="quiet" className={styles.upToDate} disabled>
+        <Button variant="done" disabled>
           Keyboard up to date
         </Button>
       );
@@ -171,7 +173,7 @@ export function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyS
 }
 
 function tileOf(tile: Tile | undefined, title: string) {
-  if (tile && "png" in tile) return <img className={styles.tile} alt={title} src={`data:image/png;base64,${tile.png}`} />;
+  if (tile && "png" in tile) return <img className={overviewClass.tile} alt={title} src={`data:image/png;base64,${tile.png}`} />;
   return <span title={tile?.stopped}>{title}</span>;
 }
 
@@ -200,7 +202,7 @@ function WidgetTile({ tile, title }: { tile: Latest<Tile | undefined>; title: st
 function EffectLayer({ picture }: { picture: Latest<EffectPicture | null> }) {
   const shown = useLatest(picture);
   if (!shown) return null;
-  return <img className={styles.effect} alt="" data-layer="key-effect" src={pngUrl(shown.png)} style={onLayer({ x: shown.x, y: shown.y, w: shown.width, h: shown.height })} />;
+  return <img className={overviewClass.effect} alt="" data-layer="key-effect" src={pngUrl(shown.png)} style={onLayer({ x: shown.x, y: shown.y, w: shown.width, h: shown.height })} />;
 }
 
 /** Every placed widget running at once, and why they couldn't start, if they couldn't. */
@@ -368,7 +370,7 @@ function StreamCard({ chosen, attached, streams }: { chosen: string | null; atta
     <Card
       title="Stream"
       side={
-        <span className={styles.live} data-live={attached || undefined} data-hidden={!chosen || undefined} aria-hidden={!chosen || undefined}>
+        <span className={overviewClass.live} data-live={attached || undefined} data-hidden={!chosen || undefined} aria-hidden={!chosen || undefined}>
           Live
         </span>
       }
@@ -406,28 +408,30 @@ function BackgroundCard({
 }) {
   return (
     <Card title="Background">
-      <div className={styles.current}>
-        <BackgroundThumb className={styles.thumb} background={background} />
-        <div className={styles.currentText}>
-          <div className={styles.currentTitle}>{background.title}</div>
-        </div>
+      <Group gap={12} wrap="nowrap">
+        <BackgroundThumb className={thumbClass.small} background={background} />
+        <Text fw={600} flex={1} miw={0}>
+          {background.title}
+        </Text>
         <IncompatibleSign pkg={background} size={18} />
-      </div>
-      <div className={styles.twoButtons} data-count={3}>
-        <Link className={styles.linkButton} to="/choose/background">
+      </Group>
+      <SimpleGrid cols={3} spacing={8}>
+        <ButtonLink size="compact" to="/choose/background">
           Change
-        </Link>
+        </ButtonLink>
         {editable ? (
-          <Link className={styles.linkButton} to={`/backgrounds/${background.id}`} state={BACK_TO_OVERVIEW}>
+          <ButtonLink size="compact" to={`/backgrounds/${background.id}`} state={BACK_TO_OVERVIEW}>
             Edit
-          </Link>
+          </ButtonLink>
         ) : (
-          <Button disabled>Edit</Button>
+          <Button size="compact" disabled>
+            Edit
+          </Button>
         )}
-        <Button className={styles.optionsButton} disabled={!hasOptions} onClick={onOptions}>
+        <Button size="compact" className={overviewClass.optionsButton} disabled={!hasOptions} onClick={onOptions}>
           Options
         </Button>
-      </div>
+      </SimpleGrid>
       {runsOn && <Segments fill label="Runs on" options={RUNS_ON} value={runsOn} onChange={onRunsOn} />}
     </Card>
   );
@@ -436,25 +440,27 @@ function BackgroundCard({
 function EffectCard({ id, title, saved }: { id: string | null; title: string; saved: EffectSummary | undefined }) {
   return (
     <Card title="Key effect">
-      <div className={styles.current}>
-        <div className={styles.effectThumb}>{id && <EffectThumb id={id} />}</div>
-        <div className={styles.currentText}>
-          <div className={styles.currentTitle}>{title}</div>
-        </div>
+      <Group gap={12} wrap="nowrap">
+        <div className={overviewClass.effectThumb}>{id && <EffectThumb id={id} />}</div>
+        <Text fw={600} flex={1} miw={0}>
+          {title}
+        </Text>
         <IncompatibleSign pkg={saved} size={18} />
-      </div>
-      <div className={styles.twoButtons}>
-        <Link className={styles.linkButton} to="/choose/effect">
+      </Group>
+      <SimpleGrid cols={2} spacing={8}>
+        <ButtonLink size="compact" to="/choose/effect">
           Change
-        </Link>
+        </ButtonLink>
         {saved ? (
-          <Link className={styles.linkButton} to={`/effects/${saved.id}`} state={BACK_TO_OVERVIEW}>
+          <ButtonLink size="compact" to={`/effects/${saved.id}`} state={BACK_TO_OVERVIEW}>
             Edit
-          </Link>
+          </ButtonLink>
         ) : (
-          <Button disabled>Edit</Button>
+          <Button size="compact" disabled>
+            Edit
+          </Button>
         )}
-      </div>
+      </SimpleGrid>
     </Card>
   );
 }
@@ -469,20 +475,22 @@ type WidgetsCardProps = {
 
 function WidgetsCard({ widgets, selected, onSelect, titleOf, summaryOf }: WidgetsCardProps) {
   return (
-    <Card title="Widgets" side={<AddLink label="Add widget" to="/choose/widget" />}>
-      <div className={styles.widgetList}>
+    <Card title="Widgets" list side={<AddLink label="Add widget" to="/choose/widget" />}>
+      <Stack gap={2} mah={232} style={{ overflowY: "auto" }}>
         {widgets.map((widget, i) => (
-          <button key={i} type="button" className={styles.widgetRow} aria-pressed={selected === i} onClick={() => onSelect(i)}>
-            <span className={styles.widgetName}>
-              <span className={styles.widgetTitle}>{titleOf(widget.package)}</span>
+          <UnstyledButton key={i} className={overviewClass.widgetRow} aria-pressed={selected === i} onClick={() => onSelect(i)}>
+            <Group gap={8} flex={1} miw={0} wrap="nowrap">
+              <Text fw={500} miw={0} truncate>
+                {titleOf(widget.package)}
+              </Text>
               <IncompatibleSign pkg={summaryOf(widget.package)} />
-            </span>
-            <span className={styles.geometry}>
+            </Group>
+            <Text ff="monospace" fz={12} c="dimmed" style={{ whiteSpace: "nowrap" }}>
               {widget.x}, {widget.y} {widget.w}×{widget.h}
-            </span>
-          </button>
+            </Text>
+          </UnstyledButton>
         ))}
-      </div>
+      </Stack>
     </Card>
   );
 }
@@ -614,7 +622,7 @@ export function Overview() {
         {waiting !== null ? (
           <div className={pageStyles.columns}>
             <section aria-label="Keyboard preview" className={pageStyles.main}>
-              <div className={styles.panel}>
+              <div className={overviewClass.panel}>
                 <Loading label={waiting} />
               </div>
             </section>
@@ -661,13 +669,13 @@ export function Overview() {
 
       <div className={pageStyles.columns}>
         <section aria-label="Keyboard preview" className={pageStyles.main}>
-          <div className={styles.stage}>
-            <div className={styles.panel} ref={panelRef} onPointerDown={() => setSelected(null)}>
-              <BackgroundThumb className={styles.layer} background={background} values={draft.background.options ?? {}} live={!liveStream} />
-              {liveStream && <StreamLayer key={liveStream} className={styles.layer} name={liveStream} />}
+          <div className={overviewClass.stage}>
+            <div className={overviewClass.panel} ref={panelRef} onPointerDown={() => setSelected(null)}>
+              <BackgroundThumb className={overviewClass.layer} background={background} values={draft.background.options ?? {}} live={!liveStream} />
+              {liveStream && <StreamLayer key={liveStream} className={overviewClass.layer} name={liveStream} />}
               {/* Over the background and under the widgets and keys, as on the keyboard */}
               <EffectLayer picture={effectPreview.picture} />
-              {area && <div className={styles.area} style={placed(area)} />}
+              {area && <div className={overviewClass.area} style={placed(area)} />}
               {layout &&
                 placedWidgets.map((widget, i) => {
                   const box = ghost?.index === i ? ghost.box : widget;
@@ -678,7 +686,7 @@ export function Overview() {
                       tabIndex={0}
                       aria-label={`Select ${titleOf(widget.package)}`}
                       aria-pressed={selected === i}
-                      className={styles.widget}
+                      className={overviewClass.widget}
                       style={placed(box)}
                       onPointerDown={(e) => startDrag(e, i, { kind: "move" })}
                       onKeyDown={(e) => {
@@ -692,10 +700,9 @@ export function Overview() {
                 })}
               {showKeys &&
                 layout?.keys.map((key, i) => (
-                  <button
+                  <UnstyledButton
                     key={i}
-                    type="button"
-                    className={styles.key}
+                    className={overviewClass.key}
                     style={placed(key)}
                     aria-label={`Press ${layout.labels[i] || "Space"}`}
                     onPointerDown={(e) => {
@@ -706,11 +713,11 @@ export function Overview() {
                     onPointerLeave={(e) => e.buttons > 0 && press(i, false)}
                   >
                     {layout.labels[i]}
-                  </button>
+                  </UnstyledButton>
                 ))}
             </div>
-            <div className={styles.controls}>
-              {ghost?.guides.map((guide) => <span key={`${guide.axis}${guide.at}`} className={styles.guide} style={guideStyle(guide)} />)}
+            <div className={overviewClass.controls}>
+              {ghost?.guides.map((guide) => <span key={`${guide.axis}${guide.at}`} className={overviewClass.guide} style={guideStyle(guide)} />)}
               {selected !== null && selectedWidget && (
                 <WidgetFrame
                   index={selected}

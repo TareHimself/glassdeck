@@ -5,7 +5,7 @@ import type { Face } from "../keyLayers";
 import { KeyFace } from "./KeyFace";
 import styles from "./LayerEditorParts.module.css";
 
-export const layerClass = { savedQuiet: styles.savedQuiet, fit: styles.fit, sets: styles.sets, setList: styles.setList, setRows: styles.setRows, addSet: styles.addSet, palette: styles.palette, picture: styles.picture };
+export const layerClass = { fit: styles.fit, sets: styles.sets, setList: styles.setList, setRows: styles.setRows, addSet: styles.addSet, palette: styles.palette, picture: styles.picture };
 
 export function LayerBack({ to, label }: { to: string; label: string }) {
   return (

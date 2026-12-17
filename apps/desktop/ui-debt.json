@@ -1,14 +1,10 @@
 {
   "screenCss": [
-    "src/screens/Overview.module.css",
     "src/screens/ResourceGallery.module.css",
-    "src/screens/SelectionFrame.module.css",
     "src/screens/Sprites.module.css"
   ],
   "rawControls": [
-    "src/screens/Overview.tsx",
     "src/screens/ResourceGallery.tsx",
-    "src/screens/SelectionFrame.tsx",
     "src/screens/Sprites.tsx"
   ],
   "rawColours": [
@@ -32,10 +28,8 @@
     "src/mock/fixtures.ts",
     "src/mock/frames.ts",
     "src/monaco.ts",
-    "src/screens/Overview.module.css",
     "src/screens/ResourceGallery.module.css",
     "src/screens/ResourceGallery.tsx",
-    "src/screens/SelectionFrame.module.css",
     "src/screens/Sprites.module.css",
     "src/screens/Widgets.tsx"
   ]
