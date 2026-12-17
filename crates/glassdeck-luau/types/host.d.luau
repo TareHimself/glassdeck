@@ -6,7 +6,7 @@ declare script: {
     -- on your PC.
     resources: HostResources,
     -- Calls `callback` when the package starts and whenever someone changes an option. `options` has a value
-    -- for each option in `options.luau`, and `changed` has `true` for each one that changed.
+    -- for each option in `config.luau`, and `changed` has `true` for each one that changed.
     on_options: (callback: (options: Options, changed: Changed) -> ()) -> (),
     -- Calls `callback` when the keyboard is unplugged or plugged back in. It isn't called when the script
     -- starts. A script starts as if the keyboard were plugged in, and gets `false` straight away if it isn't.

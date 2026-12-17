@@ -21,8 +21,8 @@ import { classes } from "../components/classes";
 import styles from "./WidgetEditor.module.css";
 
 const LIBRARY = { to: "/widgets", label: "Widgets" };
-const SCRIPT_ORDER = ["keyboard.luau", "options.luau", "host.luau", "bridge.luau"];
-const OPTIONS_SCRIPT = "options.luau";
+const SCRIPT_ORDER = ["keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
+const CONFIG_SCRIPT = "config.luau";
 const RESOURCES_TAB = "Resources";
 const PREVIEW_ROOM = { w: 300, h: 200 };
 
@@ -89,7 +89,7 @@ export function WidgetEditor() {
   );
   const messageProblems = useMemo(() => ({ file: BRIDGE_SCRIPT, items: messageTypes.problems }), [messageTypes.problems]);
   const [chosen, setChosen] = useState<Chosen>({});
-  const panel = useOptionsPanel(id, files[OPTIONS_SCRIPT], chosen);
+  const panel = useOptionsPanel(id, files[CONFIG_SCRIPT], chosen);
   const started = useRef(false);
 
   const run = useRef<PreviewRun | null>(null);
@@ -246,7 +246,7 @@ export function WidgetEditor() {
           </Card>
 
           {panel && !(panel.state === "ready" && panel.items.length === 0) && (
-            <Card label="Options" title="Options" side={<span className={styles.note}>from options.luau</span>}>
+            <Card label="Options" title="Options" side={<span className={styles.note}>from config.luau</span>}>
               {panel.state === "ready" ? (
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
               ) : (

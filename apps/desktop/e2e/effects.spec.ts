@@ -59,7 +59,7 @@ test("the editor plays a pressed key, outlines where it draws, and marks empty s
   await page.goto("/effects/effect.local.user.sparkle");
   await expect(page.getByRole("heading", { name: "Sparkle" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "keyboard.luau" }).getByRole("img")).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: /options\.luau/ }).getByRole("img", { name: "Empty, so it doesn't run" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /config\.luau/ }).getByRole("img", { name: "Empty, so it doesn't run" })).toBeVisible();
 
   const keys = page.getByRole("group", { name: "Keys" });
   const preview = page.getByRole("region", { name: "Preview" });

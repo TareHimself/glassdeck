@@ -1,5 +1,5 @@
 //! The module host: runs the host side of the active theme's background and of each of its widgets,
-//! and hands what each sends to the Link. A host side is a package's options (from `options.luau`)
+//! and hands what each sends to the Link. A host side is a package's options (from `config.luau`)
 //! and its `host.luau`; the keyboard half gets the options too, without the secrets. Picks up new
 //! themes and package installs while running, and restarts only what changed, and what failed.
 
@@ -597,7 +597,7 @@ mod tests {
         let (mut host, folder) = host("secrets", &[]);
         let store = Arc::new(glassdeck_platform::secrets::MemorySecrets::default());
         host.secrets = store.clone();
-        let package = pack_widget(&folder, &host.packages, "weather", &[("options.luau", TOKEN_OPTIONS), ("host.luau", HEARS_TOKEN)]);
+        let package = pack_widget(&folder, &host.packages, "weather", &[("config.luau", TOKEN_OPTIONS), ("host.luau", HEARS_TOKEN)]);
         let placement = glassdeck_luau::placement::Placement { x: 0, y: 0, w: 64, h: 32 };
         host.theme.widgets.push((placement, theme::Entry { package: package.clone(), options: Chosen::default() }));
         let name = glassdeck_platform::secrets::SecretName::new(package.as_str(), "token").unwrap();
@@ -637,7 +637,7 @@ mod tests {
     #[test]
     fn a_pushed_theme_cant_hold_a_secrets_value() {
         let (mut host, folder) = host("secret-values", &[]);
-        let package = pack_widget(&folder, &host.packages, "weather", &[("options.luau", TOKEN_OPTIONS), ("host.luau", HEARS_TOKEN)]);
+        let package = pack_widget(&folder, &host.packages, "weather", &[("config.luau", TOKEN_OPTIONS), ("host.luau", HEARS_TOKEN)]);
         let placement = glassdeck_luau::placement::Placement { x: 0, y: 0, w: 64, h: 32 };
         let chosen = |json: serde_json::Value| json.as_object().cloned().unwrap();
         host.theme.widgets.push((placement, theme::Entry { package, options: chosen(serde_json::json!({ "city": "Paris" })) }));

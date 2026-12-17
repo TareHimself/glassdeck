@@ -1,5 +1,5 @@
 //! The CLI's edits to the active theme: read it from glassdeckd, change one thing, and put it back.
-//! Options run the package's own `options.luau` here, as the app does.
+//! Options run the package's own `config.luau` here, as the app does.
 
 use std::path::{Path, PathBuf};
 

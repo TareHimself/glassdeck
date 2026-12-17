@@ -71,7 +71,7 @@ pub fn packages(folder: &Path) -> Result<Packages> {
 }
 
 /// A secret's value lives in the OS's secret store, so a pushed theme that holds one is refused
-/// before it reaches `theme.json`. A package whose `options.luau` fails is let through, as its
+/// before it reaches `theme.json`. A package whose `config.luau` fails is let through, as its
 /// host side reports that when it starts.
 pub fn refuse_secret_values(theme: &ActiveTheme, packages: &HashMap<QualifiedId, Installed>) -> Result<()> {
     for entry in theme.entries().filter(|entry| !entry.options.is_empty()) {

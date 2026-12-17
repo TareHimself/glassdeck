@@ -8,9 +8,9 @@ import { OptionControls } from "./OptionControls";
 import { Card } from "../components/Card";
 import styles from "./SelectedWidget.module.css";
 
-const OPTIONS_SCRIPT = "options.luau";
+const CONFIG_SCRIPT = "config.luau";
 
-/** The selected widget's `options.luau`, read once per widget. */
+/** The selected widget's `config.luau`, read once per widget. */
 function useOptionsSource(id: string): { state: "loading" } | { state: "ready"; source: string } | { state: "failed"; reason: string } {
   const [source, setSource] = useState<ReturnType<typeof useOptionsSource>>({ state: "loading" });
   useEffect(() => {
@@ -19,7 +19,7 @@ function useOptionsSource(id: string): { state: "loading" } | { state: "ready"; 
     void commands.readWidget(id).then((result) => {
       if (!current) return;
       if (result.status === "error") return setSource({ state: "failed", reason: describeLibraryError(result.error) });
-      setSource({ state: "ready", source: result.data.files.find((f) => f.name === OPTIONS_SCRIPT)?.text ?? "" });
+      setSource({ state: "ready", source: result.data.files.find((f) => f.name === CONFIG_SCRIPT)?.text ?? "" });
     });
     return () => {
       current = false;

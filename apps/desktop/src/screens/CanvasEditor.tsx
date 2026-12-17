@@ -21,8 +21,8 @@ import { classes } from "../components/classes";
 import styles from "./CanvasEditor.module.css";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
-const FILES = ["canvas.slang", "keyboard.luau", "options.luau", "host.luau", "bridge.luau"];
-const OPTIONS_SCRIPT = "options.luau";
+const FILES = ["canvas.slang", "keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
+const CONFIG_SCRIPT = "config.luau";
 /** How long the button says the preview was set */
 const PREVIEW_SET_SHOWN_MS = 1500;
 
@@ -109,7 +109,7 @@ export function CanvasEditor({ id }: { id: string }) {
   const messageTypes = useMessageTypes(id, files, loaded.state === "ready");
   const definitions = useMemo(() => (check.state === "checking" ? null : { check, messages: messageTypes.version }), [check, messageTypes.version]);
   const messageProblems = useMemo(() => ({ file: BRIDGE_SCRIPT, items: messageTypes.problems }), [messageTypes.problems]);
-  const panel = useOptionsPanel(id, files[OPTIONS_SCRIPT], chosen);
+  const panel = useOptionsPanel(id, files[CONFIG_SCRIPT], chosen);
   const started = useRef(false);
 
   useEffect(() => {
@@ -272,7 +272,7 @@ export function CanvasEditor({ id }: { id: string }) {
           </Card>
 
           {hasOptions && (
-            <Card label="Options" title="Options" side={<span className={styles.note}>from options.luau</span>}>
+            <Card label="Options" title="Options" side={<span className={styles.note}>from config.luau</span>}>
               {panel.state === "ready" ? (
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
               ) : (

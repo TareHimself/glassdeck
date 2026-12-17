@@ -11,7 +11,7 @@ export function serverFor(file: string): LspServer | null {
       return "luau_keyboard";
     case "host.luau":
       return "luau_host";
-    case "options.luau":
+    case "config.luau":
       return "luau_options";
     case "bridge.luau":
       return "luau_bridge";

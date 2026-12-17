@@ -136,7 +136,7 @@ pub const PAGES: &[Spec] = &[
     Spec {
         group: None,
         slug: "options",
-        title: "options.luau",
+        title: "config.luau",
         label: Some("Options"),
         shows: &[
             (OA, "option"),
@@ -168,7 +168,7 @@ fn chip(script: ScriptApi) -> &'static str {
         ScriptApi::ShaderEffect => "shader effect",
         ScriptApi::Canvas => "canvas",
         ScriptApi::Host => "host.luau",
-        ScriptApi::Options => "options.luau",
+        ScriptApi::Options => "config.luau",
         ScriptApi::Bridge => "bridge.luau",
     }
 }
@@ -959,7 +959,7 @@ fn statement(text: &str, from: &str) -> Option<String> {
 }
 
 /// The scripts in the editor's tab order; the app writes a package's other files, so the docs leave them out.
-const EDITOR_TABS: [&str; 6] = ["canvas.slang", "effect.slang", "keyboard.luau", "options.luau", "host.luau", "bridge.luau"];
+const EDITOR_TABS: [&str; 6] = ["canvas.slang", "effect.slang", "keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
 
 /// `<!-- package <folder> <picture> <file> -->`: the sample's picture beside its scripts, with `file` marked
 fn package(from: &str, args: &str, repo: &impl Repo) -> Result<String> {
@@ -998,7 +998,7 @@ fn luau_library() -> String {
     }
     write!(
         out,
-        "\nIn `options.luau` there's no {}. It runs again every time a value changes, and it has to declare the same options each time, so nothing in it can depend on the clock or on chance.\n\nNo script can use {}.",
+        "\nIn `config.luau` there's no {}. It runs again every time a value changes, and it has to declare the same options each time, so nothing in it can depend on the clock or on chance.\n\nNo script can use {}.",
         or_list(&missing_in_options.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>()),
         code(&mut REMOVED.iter().map(|name| name.to_string()))
     )
@@ -1125,7 +1125,7 @@ end
         }
 
         fn list(&self, _folder: &str) -> Result<Vec<String>> {
-            Ok(vec!["options.luau".into(), "keyboard.luau".into(), "assets/".into(), "manifest.json".into()])
+            Ok(vec!["config.luau".into(), "keyboard.luau".into(), "assets/".into(), "manifest.json".into()])
         }
 
         fn exists(&self, path: &str) -> bool {
@@ -1219,9 +1219,9 @@ end
         let pages = built(&written("guides/clock.md", "<!-- sample content/widgets/clock/keyboard.luau script.on_draw -->\n<!-- sample content/widgets/clock/keyboard.luau script.every -->\n<!-- package content/widgets/clock clock.png keyboard.luau -->\n<!-- luau -->\n")).unwrap();
         let clock = page_text(&pages, "guides/clock.md");
         assert!(clock.starts_with("```luau title=\"keyboard.luau\"\nscript.on_draw(function(ui)\n    -- content/widgets/clock/keyboard.luau\n    ui:text(\"hi\")\nend)\n```\n```luau title=\"keyboard.luau\"\nscript.every(1, script.redraw)\n```\n"), "{clock}");
-        assert!(clock.contains("![The clock sample on the keyboard](../pictures/clock.png)\n\n<pre class=\"package-files\">clock/\n<span class=\"marked\">keyboard.luau</span>\noptions.luau</pre>\n</aside>"), "{clock}");
+        assert!(clock.contains("![The clock sample on the keyboard](../pictures/clock.png)\n\n<pre class=\"package-files\">clock/\n<span class=\"marked\">keyboard.luau</span>\nconfig.luau</pre>\n</aside>"), "{clock}");
         assert!(clock.contains("| `math` | `abs`, "), "{clock}");
-        assert!(clock.contains("In `options.luau` there's no `math.random`, `math.randomseed` or `os`."), "{clock}");
+        assert!(clock.contains("In `config.luau` there's no `math.random`, `math.randomseed` or `os`."), "{clock}");
         assert!(built(&written("index.md", "<!-- sample content/x.png -->\n")).is_err());
         assert!(built(&written("index.md", "<!-- sample content/x.luau nothing -->\n")).is_err());
         assert!(built(&written("index.md", "<!-- package content/widgets/clock none.png keyboard.luau -->\n")).is_err());

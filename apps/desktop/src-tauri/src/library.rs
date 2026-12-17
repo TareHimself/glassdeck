@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use glassdeck_package::{
-    API, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, PackageId, PackageType, QualifiedId, Resize, Size, Version,
+    API, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, CONFIG_SCRIPT, PackageId, PackageType, QualifiedId, Resize, Size, Version,
     WidgetSize, new_manifest, read_script, write_details,
 };
 use glassdeck_paths::DataFolder;
@@ -236,7 +236,7 @@ pub(crate) fn luau_string(text: &str) -> String {
 }
 
 /// The files a new widget starts with, by name: a `keyboard.luau` that draws its title, and an empty
-/// `options.luau` and `host.luau`, which mean no options and no host half until something is written there.
+/// `config.luau` and `host.luau`, which mean no options and no host half until something is written there.
 fn starting_files(new: &ValidNewWidget) -> Vec<(&'static str, String)> {
     let details = write_details::<DeckFormat>(&Kind::Widget(widget_size(new.sizing))).expect("a widget's details serialize");
     let deck = new_manifest(&new.id, &new.title, &first_version(), Some(API), PackageType::Widget, Some(details));
@@ -244,7 +244,7 @@ fn starting_files(new: &ValidNewWidget) -> Vec<(&'static str, String)> {
         (MANIFEST, manifest_text(&deck)),
         (KEYBOARD_SCRIPT, keyboard_script(new)),
     ];
-    files.push((OPTIONS_SCRIPT, String::new()));
+    files.push((CONFIG_SCRIPT, String::new()));
     files.push((HOST_SCRIPT, String::new()));
     files
 }
@@ -271,7 +271,7 @@ fn summarize(folder: &Path) -> Result<Option<WidgetSummary>, LibraryError> {
         title: deck.title.clone(),
         version: deck.version.to_string(),
         sizing,
-        has_options: has_script(folder, OPTIONS_SCRIPT)?,
+        has_options: has_script(folder, CONFIG_SCRIPT)?,
         runs_on_host: has_script(folder, HOST_SCRIPT)?,
         preview: crate::stills::still_of(folder),
         older_api: crate::trial::older_api(folder),
@@ -524,7 +524,7 @@ pub fn import_widget(root: &Path, deck: &Path) -> Result<WidgetSummary, LibraryE
 }
 
 /// The scripts the widget editor shows, in tab order.
-pub const SCRIPTS: [&str; 4] = [KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, glassdeck_package::BRIDGE_SCRIPT];
+pub const SCRIPTS: [&str; 4] = [KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT, glassdeck_package::BRIDGE_SCRIPT];
 
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 pub struct SourceFile {
@@ -639,7 +639,7 @@ mod tests {
     fn a_new_widget_has_every_script_and_its_manifest_reads_back() {
         let files = starting_files(&parse_new(new(Sizing::Any { size: SIZE })).unwrap());
         let names: Vec<&str> = files.iter().map(|(n, _)| *n).collect();
-        assert_eq!(names, [MANIFEST, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT]);
+        assert_eq!(names, [MANIFEST, KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT]);
         let deck = DeckManifest::parse(files[0].1.as_bytes()).unwrap();
         assert_eq!(deck.api, Some(API));
         assert_eq!(sizing_of(deck.manifest().unwrap().widget().unwrap()), Sizing::Any { size: SIZE });

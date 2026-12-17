@@ -124,7 +124,7 @@ function useRunErrorMarker(error: ScriptError | null, tab: string) {
 const TAB_TIPS: Record<string, string> = {
   "canvas.slang": "Shader",
   "keyboard.luau": "Runs on the keyboard",
-  "options.luau": "Options",
+  "config.luau": "Options",
   "host.luau": "Runs on this device",
   "bridge.luau": "Messages",
 };

@@ -1209,7 +1209,7 @@ fn format_luau(text: String) -> Result<String, format::FormatError> {
     format::format_luau(&text)
 }
 
-/// Type-checks the widget's `options.luau` and `host.luau` as saved, skipping blank ones.
+/// Type-checks the widget's `config.luau` and `host.luau` as saved, skipping blank ones.
 #[tauri::command]
 #[specta::specta]
 async fn check_widget(known: State<'_, lsp::PackageTypes>, id: String) -> Result<WidgetCheck, LibraryError> {

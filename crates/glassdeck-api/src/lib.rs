@@ -12,7 +12,7 @@
 //! `PUT /theme` makes a whole theme the active one; glassdeckd acts only on what differs from the
 //! running one. glassdeckd is a bridge: the app keeps the library, and glassdeckd keeps copies of
 //! only the active theme's packages, as does the keyboard. The options panel types are for the app,
-//! which runs `options.luau` itself.
+//! which runs `config.luau` itself.
 //!
 //! Every request carries `Authorization: Bearer <token>`, with the token from [`ApiFile`]. A
 //! refusal answers with an [`ApiError`] and the status code its [`ErrorCode`] names.
@@ -38,7 +38,7 @@ pub fn api_file() -> Result<PathBuf> {
 }
 
 /// Where glassdeckd keeps its copies of the active theme's packages, as `<id>.deck`. Clients may
-/// read them, such as to run a package's `options.luau`; only glassdeckd writes here.
+/// read them, such as to run a package's `config.luau`; only glassdeckd writes here.
 pub fn active_packages() -> Result<PathBuf> {
     Ok(DataFolder::find()?.active())
 }

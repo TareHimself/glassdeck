@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use glassdeck_package::{
-    API, Content, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, OPTIONS_SCRIPT, PackageId, PackageType, QualifiedId, SourceCanvas,
+    API, Content, Deck, DeckFormat, DeckManifest, HOST_SCRIPT, KEYBOARD_SCRIPT, Kind, MANIFEST, CONFIG_SCRIPT, PackageId, PackageType, QualifiedId, SourceCanvas,
     new_manifest, pack_folder, write_details,
 };
 use glassdeck_slang::pack::CANVAS_SOURCE;
@@ -109,7 +109,7 @@ fn starting_files(new: &ValidNewBackground) -> Vec<(&'static str, String)> {
         ValidContent::Canvas => files.extend([
             (CANVAS_SOURCE, CANVAS_TEMPLATE.to_owned()),
             (KEYBOARD_SCRIPT, CANVAS_SCRIPT_TEMPLATE.to_owned()),
-            (OPTIONS_SCRIPT, String::new()),
+            (CONFIG_SCRIPT, String::new()),
             (HOST_SCRIPT, String::new()),
         ]),
         ValidContent::Video { record, .. } => files.push((VIDEO_RECORD, videos::record_text(record))),
@@ -198,7 +198,7 @@ pub fn typed_background(root: &Path, id: &QualifiedId, kind: BackgroundKind) -> 
 }
 
 /// The files the canvas editor shows, in tab order.
-pub const CANVAS_FILES: [&str; 5] = [CANVAS_SOURCE, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, glassdeck_package::BRIDGE_SCRIPT];
+pub const CANVAS_FILES: [&str; 5] = [CANVAS_SOURCE, KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT, glassdeck_package::BRIDGE_SCRIPT];
 
 /// A canvas as the editor opens it: its summary and every file, a missing one as empty.
 #[derive(Clone, Debug, Serialize, Type)]
@@ -239,7 +239,7 @@ pub fn set_preview_time(root: &Path, id: &QualifiedId, at: f32) -> Result<Backgr
 
 /// The files a new canvas starts with, for previewing it before it exists.
 pub fn canvas_template() -> Vec<SourceFile> {
-    [(CANVAS_SOURCE, CANVAS_TEMPLATE), (KEYBOARD_SCRIPT, CANVAS_SCRIPT_TEMPLATE), (OPTIONS_SCRIPT, ""), (HOST_SCRIPT, "")]
+    [(CANVAS_SOURCE, CANVAS_TEMPLATE), (KEYBOARD_SCRIPT, CANVAS_SCRIPT_TEMPLATE), (CONFIG_SCRIPT, ""), (HOST_SCRIPT, "")]
         .into_iter()
         .map(|(name, text)| SourceFile { name: name.into(), text: text.into() })
         .collect()
@@ -265,7 +265,7 @@ pub fn check_canvas(root: &Path, id: &QualifiedId, native: &Path) -> Result<(Can
         shader,
         path: CANVAS_SOURCE,
         keyboard: text(KEYBOARD_SCRIPT),
-        options: text(OPTIONS_SCRIPT),
+        options: text(CONFIG_SCRIPT),
         host: text(HOST_SCRIPT),
         messages: text(glassdeck_package::BRIDGE_SCRIPT),
     };
@@ -340,7 +340,7 @@ mod tests {
         assert!(conversion.is_none());
         assert_eq!((made.id.as_str(), made.kind), ("background.local.user.aurora", BackgroundKind::Canvas));
         let folder = root.join("background.local.user.aurora");
-        for name in [CANVAS_SOURCE, KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT] {
+        for name in [CANVAS_SOURCE, KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT] {
             assert!(folder.join(name).is_file(), "{name}");
         }
         assert!(matches!(create_background(&root, new("Aurora", "local.user.aurora", NewContent::Canvas)), Err(LibraryError::AlreadyExists { .. })));

@@ -53,7 +53,7 @@ pub const MANIFEST: &str = "manifest.json";
 pub const KEYBOARD_SCRIPT: &str = "keyboard.luau";
 pub const HOST_SCRIPT: &str = "host.luau";
 /// What the user can set, declared in Luau; only the host runs it, so it never reaches the keyboard.
-pub const OPTIONS_SCRIPT: &str = "options.luau";
+pub const CONFIG_SCRIPT: &str = "config.luau";
 /// The messages between the package's two halves, as Luau types; read by both, so on both sides
 pub const BRIDGE_SCRIPT: &str = "bridge.luau";
 /// A canvas's compiled GLSL ES 3.00 fragment shader
@@ -247,7 +247,7 @@ impl<F: Format> Package<F> {
 
 impl Deck {
     pub fn options_script(&self) -> Result<Option<String>> {
-        self.text(OPTIONS_SCRIPT)
+        self.text(CONFIG_SCRIPT)
     }
 
     pub fn host_script(&self) -> Result<Option<String>> {
@@ -274,7 +274,7 @@ impl Deck {
 
     /// Whether the host runs part of this package: it has options or a host half.
     pub fn runs_on_host(&self) -> bool {
-        self.entries.contains_key(OPTIONS_SCRIPT) || self.entries.contains_key(HOST_SCRIPT)
+        self.entries.contains_key(CONFIG_SCRIPT) || self.entries.contains_key(HOST_SCRIPT)
     }
 
     /// Writes the `.board` the keyboard gets: what it runs, without what only the host uses. `compiler`
@@ -772,7 +772,7 @@ pub(crate) mod tests {
     #[test]
     fn a_shader_effects_board_has_its_code_and_a_script_effect_isnt_compiled() {
         let scratch = Scratch::new("effect-board");
-        let deck = effect_deck(&scratch, "shader", &[KEYBOARD_SCRIPT, OPTIONS_SCRIPT]).unwrap();
+        let deck = effect_deck(&scratch, "shader", &[KEYBOARD_SCRIPT, CONFIG_SCRIPT]).unwrap();
         let board = deck.write_board(&scratch.0.join("glow.board"), TestCompiler { scripted: true }, crate::BoardPictures::AsTheyAre).unwrap();
         let mut names: Vec<&str> = board.entry_names().collect();
         names.sort();
@@ -809,13 +809,13 @@ pub(crate) mod tests {
             assert!(error.contains("can't hold") && error.contains(name), "{error}");
         }
         let scratch = Scratch::new("deck-scripts");
-        assert!(canvas_deck(&scratch, &[KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT]).is_ok());
+        assert!(canvas_deck(&scratch, &[KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT]).is_ok());
     }
 
     #[test]
     fn a_board_has_a_canvass_code_and_neither_its_source_nor_host_files() {
         let scratch = Scratch::new("board");
-        let deck = canvas_deck(&scratch, &[KEYBOARD_SCRIPT, OPTIONS_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT]).unwrap();
+        let deck = canvas_deck(&scratch, &[KEYBOARD_SCRIPT, CONFIG_SCRIPT, HOST_SCRIPT, BRIDGE_SCRIPT]).unwrap();
         let error = format!("{:#}", deck.write_board(&scratch.0.join("glow.board"), NothingToCompile, crate::BoardPictures::AsTheyAre).err().unwrap());
         assert!(error.contains("nothing to compile it"), "{error}");
         let board = deck.write_board(&scratch.0.join("glow.board"), TestCompiler { scripted: true }, crate::BoardPictures::AsTheyAre).unwrap();

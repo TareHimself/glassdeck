@@ -1,4 +1,4 @@
-//! A widget's options panel, from its `options.luau` and the values chosen so far, as the app draws it.
+//! A widget's options panel, from its `config.luau` and the values chosen so far, as the app draws it.
 
 use glassdeck_api::{OptionKind, OptionView, PanelItem, SecretView};
 use glassdeck_luau::options::{Item, Kind, OptionsScript, Panel, Values, format_color, read_values};
@@ -9,7 +9,7 @@ use specta::Type;
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum OptionsPanel {
     Ready { items: Vec<PanelItem> },
-    /// `options.luau` didn't run; the message says why, for showing as it is
+    /// `config.luau` didn't run; the message says why, for showing as it is
     Failed { reason: String },
 }
 

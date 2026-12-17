@@ -116,7 +116,7 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
   return { loaded, files, setFiles, title, setTitle, version, setVersion, check, runCheck, problem, setProblem, filesSaved, dirty, save, pack };
 }
 
-/** The panel package `id`'s `options.luau` makes with `chosen`, made again a moment after the script is edited. */
+/** The panel package `id`'s `config.luau` makes with `chosen`, made again a moment after the script is edited. */
 export function useOptionsPanel(id: string, source: string | undefined, chosen: Chosen): OptionsPanel | null {
   const [panel, setPanel] = useState<OptionsPanel | null>(null);
   const chosenKey = JSON.stringify(chosen);

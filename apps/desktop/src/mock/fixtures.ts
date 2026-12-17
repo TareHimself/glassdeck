@@ -152,7 +152,7 @@ option("speed", "Speed", field.range(1, 0.25, 2))
 export const CANVAS_FILES: SourceFile[] = [
   { name: "canvas.slang", text: CANVAS_SLANG },
   { name: "keyboard.luau", text: "" },
-  { name: "options.luau", text: "" },
+  { name: "config.luau", text: "" },
   { name: "host.luau", text: "" },
   { name: "bridge.luau", text: "" },
 ];

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { fromHsva, parseColor, toHsva } from "../src/color";
 
-test("colours are read as options.luau reads them", () => {
+test("colours are read as config.luau reads them", () => {
   expect(parseColor("#F80")).toBe("#ff8800ff");
   expect(parseColor("#FF8000")).toBe("#ff8000ff");
   expect(parseColor("#ff800080")).toBe("#ff800080");

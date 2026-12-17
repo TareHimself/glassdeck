@@ -289,7 +289,7 @@ pub struct CheckedScripts {
     pub types: ScriptTypes,
 }
 
-/// Type-checks a widget's `options.luau` and `host.luau`, unless blank. `keyboard.luau` keeps the widget
+/// Type-checks a widget's `config.luau` and `host.luau`, unless blank. `keyboard.luau` keeps the widget
 /// API's own rules.
 pub fn widget_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScripts> {
     scripted_problems(luau, folder, ScriptTypes::widget)
@@ -331,7 +331,7 @@ fn scripted_problems(luau: &LuauChecker, folder: &Path, types_of: fn(String, Hal
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glassdeck_package::{HOST_SCRIPT, OPTIONS_SCRIPT};
+    use glassdeck_package::{HOST_SCRIPT, CONFIG_SCRIPT};
 
     #[test]
     fn type_problems_only_stop_a_package_thats_promised_to_work() {
@@ -351,18 +351,18 @@ mod tests {
         let write = |name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
         let script_problems = || {
             let checked = widget_problems(&luau, &folder).unwrap();
-            checked.check.problems.into_iter().filter(|p| p.starts_with("host.luau") || p.starts_with("options.luau")).collect::<Vec<_>>()
+            checked.check.problems.into_iter().filter(|p| p.starts_with("host.luau") || p.starts_with("config.luau")).collect::<Vec<_>>()
         };
 
-        write(OPTIONS_SCRIPT, "option('city', field.text('London'))\nsecret('token', 'API token')\nlocal function never() return current.token end\n");
+        write(CONFIG_SCRIPT, "option('city', field.text('London'))\nsecret('token', 'API token')\nlocal function never() return current.token end\n");
         let refused = widget_problems(&luau, &folder).err().expect("refused without host.luau").to_string();
         assert!(refused.contains("only host.luau can read secrets"), "{refused}");
 
         write(HOST_SCRIPT, "script.on_options(function(options)\n  local token: string? = options.token\n  local city: string = options.city\nend)\n");
         let problems = script_problems();
-        assert!(problems.len() == 1 && problems[0].starts_with("options.luau:3:"), "only current.token is wrong: {problems:?}");
+        assert!(problems.len() == 1 && problems[0].starts_with("config.luau:3:"), "only current.token is wrong: {problems:?}");
 
-        write(OPTIONS_SCRIPT, "option('city', field.text('London'))\nsecret('token', 'API token')\n");
+        write(CONFIG_SCRIPT, "option('city', field.text('London'))\nsecret('token', 'API token')\n");
         assert_eq!(script_problems(), Vec::<String>::new());
         write(HOST_SCRIPT, "script.on_options(function(options) local token: string = options.token end)\n");
         assert_eq!(script_problems().len(), 1, "a secret is nil until it's set");

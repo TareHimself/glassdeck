@@ -1,4 +1,4 @@
-//! `options.luau`: what the user can set for a package, declared with calls like
+//! `config.luau`: what the user can set for a package, declared with calls like
 //! `option("speed", field.range(0.08, 0, 0.5))` and `secret("token")`. It runs in a VM holding only `field`,
 //! `color` and `current` (the values so far), first with no stored values to learn the defaults, then again
 //! whenever a value changes. Every run must declare the same options; values only change what's shown.
@@ -210,7 +210,7 @@ impl Panel {
             return Ok(());
         }
         let plural = if paths.len() == 1 { "" } else { "s" };
-        bail!("options.luau declares the secret{plural} {}, but only host.luau can read secrets, and this package has none", paths.join(", "))
+        bail!("config.luau declares the secret{plural} {}, but only host.luau can read secrets, and this package has none", paths.join(", "))
     }
 
     pub fn defaults(&self) -> Values {
@@ -251,7 +251,7 @@ impl Panel {
 
 impl Panel {
     /// `options.d.luau`: `Options` (what `host.luau` gets), `Changed` (the same shape, as booleans),
-    /// `Current` (what `options.luau` and `keyboard.luau` read: `Options` without its secrets) and `CurrentChanged`.
+    /// `Current` (what `config.luau` and `keyboard.luau` read: `Options` without its secrets) and `CurrentChanged`.
     pub fn definitions(&self) -> String {
         fn fields(items: &[Item], depth: usize, leaf: &dyn Fn(Leaf) -> Option<String>, out: &mut String) {
             let indent = "    ".repeat(depth);
@@ -327,7 +327,7 @@ impl OptionsScript {
             let missing: Vec<_> = expected.iter().filter(|e| !got.contains(e)).map(|e| e.0.as_str()).collect();
             let extra: Vec<_> = got.iter().filter(|g| !expected.contains(g)).map(|g| g.0.as_str()).collect();
             bail!(
-                "options.luau declared different options for these values (missing: {}; new: {}); every run must declare the same options, and only visibility may change",
+                "config.luau declared different options for these values (missing: {}; new: {}); every run must declare the same options, and only visibility may change",
                 list_or_none(&missing),
                 list_or_none(&extra)
             );
@@ -739,7 +739,7 @@ fn execute(source: &str, values: &Values) -> Result<Panel> {
     let current = guarded_table(lua, "", &secrets)?;
     lua.globals().set("current", &current).lua_context("injecting current")?;
     install_structure(lua, &state, &current, &secrets, values)?;
-    vm.load::<()>(source, "options.luau")?;
+    vm.load::<()>(source, "config.luau")?;
 
     let mut state = state.take();
     ensure!(state.sections.is_empty(), "a section didn't finish");
@@ -799,7 +799,7 @@ fn guarded_table(lua: &Lua, section: &str, secrets: &SecretPaths) -> Result<Tabl
         .create_function(move |_, (_, key): (Table, String)| -> mlua::Result<()> {
             let path = if section.is_empty() { key } else { format!("{section}.{key}") };
             if secrets.borrow().contains(&path) {
-                return Err(mlua::Error::runtime(format!("current.{path} is a secret, and options.luau can't read secrets")));
+                return Err(mlua::Error::runtime(format!("current.{path} is a secret, and config.luau can't read secrets")));
             }
             Err(mlua::Error::runtime(format!("current.{path} isn't declared yet; options read only those declared above them")))
         })

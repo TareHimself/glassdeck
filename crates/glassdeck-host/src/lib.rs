@@ -1,4 +1,4 @@
-//! A package's host half: its options (from `options.luau`) and its `host.luau`, which talks to the
+//! A package's host half: its options (from `config.luau`) and its `host.luau`, which talks to the
 //! keyboard half over `bridge`. Each half hears the options in its own `script.on_options`, and only
 //! `host.luau` gets the secrets. glassdeckd runs these for the active setup and sends what they make over
 //! the Link; the desktop app runs one in each preview.
@@ -104,7 +104,7 @@ impl Scrub {
     }
 }
 
-/// A package's `options.luau`, and what it last sent the keyboard half.
+/// A package's `config.luau`, and what it last sent the keyboard half.
 pub struct PackageOptions {
     script: OptionsScript,
     first: Panel,
@@ -116,7 +116,7 @@ pub struct PackageOptions {
 impl PackageOptions {
     pub fn new(source: &str) -> Result<Self> {
         let script = OptionsScript::new(source);
-        let first = script.first_pass().context("options.luau")?;
+        let first = script.first_pass().context("config.luau")?;
         Ok(Self { script, first, encoder: Vm::new()?, for_keyboard: Slot::default() })
     }
 
@@ -124,7 +124,7 @@ impl PackageOptions {
         &self.first
     }
 
-    /// Runs `options.luau` on `values` (resolved by `first`), and gives `keyboard.luau` its
+    /// Runs `config.luau` on `values` (resolved by `first`), and gives `keyboard.luau` its
     /// `{ options, changed }` without the secrets. A change to secrets alone gives it nothing.
     pub fn apply(&self, values: &Values, changed: Option<&BTreeSet<String>>) -> Result<()> {
         self.script.run(&self.first, values)?;

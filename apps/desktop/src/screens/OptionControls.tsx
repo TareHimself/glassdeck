@@ -7,7 +7,7 @@ import styles from "./OptionControls.module.css";
 
 export type Chosen = { [path: string]: Value };
 
-/** Whether a chosen value differs from what `options.luau` gives by default. */
+/** Whether a chosen value differs from what `config.luau` gives by default. */
 function changedFromDefault(option: OptionView, chosen: Chosen): boolean {
   return option.path in chosen && chosen[option.path] !== option.kind.default;
 }
@@ -184,7 +184,7 @@ function FoldingSection({ label, children }: { label: string; children: React.Re
 }
 
 /**
- * Chosen values show at once; the panel from `options.luau` catches up after its next run.
+ * Chosen values show at once; the panel from `config.luau` catches up after its next run.
  * `marks` dots each option changed from its default; `foldable` lets sections fold.
  */
 export function OptionControls({

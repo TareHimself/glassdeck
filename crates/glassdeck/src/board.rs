@@ -27,7 +27,7 @@ pub fn pack(folder: &Path, out: &Path) -> Result<Deck> {
     if is_shader_effect_folder(folder) {
         return pack_shader_effect(&compilers()?, &checker()?, folder, out);
     }
-    if [glassdeck_package::OPTIONS_SCRIPT, glassdeck_package::HOST_SCRIPT].iter().any(|script| folder.join(script).is_file()) {
+    if [glassdeck_package::CONFIG_SCRIPT, glassdeck_package::HOST_SCRIPT].iter().any(|script| folder.join(script).is_file()) {
         glassdeck_slang::pack::check_package_scripts(&checker()?, folder)?;
     }
     pack_folder(folder, out)

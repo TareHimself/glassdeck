@@ -18,7 +18,7 @@ export function isBlankScript(text: string): boolean {
 export function useMessageTypes(id: string, files: Record<string, string>, loaded: boolean) {
   const [types, setTypes] = useState<{ version: number; problems: MessageProblem[] }>({ version: 0, problems: [] });
   const bridge = files[BRIDGE_SCRIPT];
-  const options = files["options.luau"] ?? "";
+  const options = files["config.luau"] ?? "";
   // Only whether it's blank matters, so typing in it doesn't count as a change
   const key = JSON.stringify([bridge, isBlankScript(options)]);
   const latest = useRef(options);

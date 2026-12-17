@@ -170,7 +170,7 @@ function effect(id: string): EffectSummary {
 function effectFiles(id: string): SourceFile[] {
   const scripts = [
     { name: "keyboard.luau", text: id.endsWith(".sparkle") ? SPARKLE_KEYBOARD : "" },
-    { name: "options.luau", text: "" },
+    { name: "config.luau", text: "" },
     { name: "host.luau", text: "" },
     { name: "bridge.luau", text: "" },
   ];
@@ -484,7 +484,7 @@ function widgetFiles(id: string): SourceFile[] {
   const clock = id.endsWith(".clock");
   return [
     { name: "keyboard.luau", text: clock ? CLOCK_KEYBOARD : id.endsWith(".now-playing") ? NOW_PLAYING_KEYBOARD : id.endsWith(".pomodoro") ? POMODORO_KEYBOARD : "" },
-    { name: "options.luau", text: clock ? CLOCK_OPTIONS : id.endsWith(".weather") ? WEATHER_OPTIONS : "" },
+    { name: "config.luau", text: clock ? CLOCK_OPTIONS : id.endsWith(".weather") ? WEATHER_OPTIONS : "" },
     { name: "host.luau", text: id.endsWith(".weather") ? "script.on_options(function(options) end)\n" : "" },
     { name: "bridge.luau", text: "" },
   ];
@@ -581,7 +581,7 @@ const MOCK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><c
 /** A canvas's files: Aurora's declare options, the rest are the template. */
 function canvasFiles(id: string): SourceFile[] {
   if (!id.endsWith(".aurora")) return CANVAS_FILES;
-  return CANVAS_FILES.map((f) => (f.name === "options.luau" ? { ...f, text: AURORA_OPTIONS } : f));
+  return CANVAS_FILES.map((f) => (f.name === "config.luau" ? { ...f, text: AURORA_OPTIONS } : f));
 }
 
 function optionsPanel(id: string, source: string, values: Args): OptionsPanel {

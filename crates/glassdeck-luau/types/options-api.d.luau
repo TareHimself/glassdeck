@@ -1,4 +1,4 @@
--- In `options.luau` you declare the options people can set for the package in the app. It runs again whenever
+-- In `config.luau` you declare the options people can set for the package in the app. It runs again whenever
 -- a value changes, with the values in `current`. Every run has to declare the same options, and `current` can
 -- only change how they show.
 
@@ -81,5 +81,5 @@ declare section: ((key: string, body: () -> ()) -> ()) & ((key: string, label: s
 declare function heading(text: string): ()
 -- Declares a secret, such as an API token. People type it into the app, which keeps it in the computer's
 -- secret store. Only your `host.luau` can read it, as `options.<key>`, and it's `nil` until someone sets it.
--- It has no default, and `options.luau` can't read it. Without a label, the app makes one from the key.
+-- It has no default, and `config.luau` can't read it. Without a label, the app makes one from the key.
 declare secret: ((key: string) -> OptionHandle) & ((key: string, label: string) -> OptionHandle)

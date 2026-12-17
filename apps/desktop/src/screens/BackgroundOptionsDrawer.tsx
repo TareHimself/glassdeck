@@ -6,9 +6,9 @@ import styles from "./BackgroundOptionsDrawer.module.css";
 import { OptionControls, type Chosen } from "./OptionControls";
 import { chooseSecret, useSecrets } from "../secrets";
 
-const OPTIONS_SCRIPT = "options.luau";
+const CONFIG_SCRIPT = "config.luau";
 
-/** The canvas background's `options.luau`, or null when it has none (or isn't a canvas). */
+/** The canvas background's `config.luau`, or null when it has none (or isn't a canvas). */
 export function useBackgroundOptionsSource(background: Pick<BackgroundSummary, "id" | "kind">): string | null {
   const [source, setSource] = useState<string | null>(null);
   useEffect(() => {
@@ -17,7 +17,7 @@ export function useBackgroundOptionsSource(background: Pick<BackgroundSummary, "
     let current = true;
     void commands.readCanvas(background.id).then((result) => {
       if (!current || result.status === "error") return;
-      const text = result.data.files.find((f) => f.name === OPTIONS_SCRIPT)?.text ?? "";
+      const text = result.data.files.find((f) => f.name === CONFIG_SCRIPT)?.text ?? "";
       setSource(text.trim() ? text : null);
     });
     return () => {

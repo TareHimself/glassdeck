@@ -145,7 +145,7 @@ export const commands = {
 	setSpriteTiming: (id: string, half: Half, path: string, delays: number[], options?: InvokeOptions) => typedError<ResourceList, LibraryError>(__TAURI_INVOKE("set_sprite_timing", { id, half, path, delays }, options)),
 	/**  Makes the PNG at `path` a sprite, cut as `cutting` says. */
 	useAsSprite: (id: string, half: Half, path: string, cutting: Cutting, options?: InvokeOptions) => typedError<Renamed, LibraryError>(__TAURI_INVOKE("use_as_sprite", { id, half, path, cutting }, options)),
-	/**  Type-checks the widget's `options.luau` and `host.luau` as saved, skipping blank ones. */
+	/**  Type-checks the widget's `config.luau` and `host.luau` as saved, skipping blank ones. */
 	checkWidget: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_widget", { id }, options)),
 	/**  A Luau script formatted the repo's way, for the editors to save. */
 	formatLuau: (text: string, options?: InvokeOptions) => typedError<string, FormatError>(__TAURI_INVOKE("format_luau", { text }, options)),
@@ -915,7 +915,7 @@ export type OptionView = {
 };
 
 export type OptionsPanel = { state: "ready"; items: PanelItem[] } | 
-/**  `options.luau` didn't run; the message says why, for showing as it is */
+/**  `config.luau` didn't run; the message says why, for showing as it is */
 { state: "failed"; reason: string };
 
 /**  What's known now about a package that's just been tried, which is newer than its summary. */

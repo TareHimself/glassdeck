@@ -24,7 +24,7 @@ import widgetStyles from "./WidgetEditor.module.css";
 import styles from "./EffectEditor.module.css";
 
 const LIBRARY = { to: "/effects", label: "Effects" };
-const SCRIPT_ORDER = ["keyboard.luau", "options.luau", "host.luau", "bridge.luau"];
+const SCRIPT_ORDER = ["keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
 const SHADER_ORDER = ["effect.slang", ...SCRIPT_ORDER];
 const RESOURCES_TAB = "Resources";
 const TIPS: Record<Program, Record<string, string>> = { script: { "keyboard.luau": "Draws each press" }, shader: { "effect.slang": "Draws each press" } };
