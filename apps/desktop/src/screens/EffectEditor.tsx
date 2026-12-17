@@ -21,7 +21,7 @@ import { describeLibraryError } from "../library";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
 import { EDIT_SETTLE_MS, listOf, openedAs, useSourceEditor, type Check } from "../sourceEditor";
-import { ResourceGallery } from "./ResourceGallery";
+import { ResourceGallery } from "../components/ResourceGallery";
 
 const LIBRARY = { to: "/effects", label: "Effects" };
 const SCRIPT_ORDER = ["keyboard.luau", "config.luau", "host.luau", "bridge.luau"];

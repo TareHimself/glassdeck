@@ -17,7 +17,7 @@ import { Segments } from "../components/Segments";
 import { SourcePanel, useDebugLog, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
 import { openedAs, useSourceEditor, type Check } from "../sourceEditor";
-import { ResourceGallery, useThumbs } from "./ResourceGallery";
+import { ResourceGallery, useThumbs } from "../components/ResourceGallery";
 
 const LIBRARY = { to: "/key-sets", label: "Key sets" };
 const SCRIPT = "keyboard.luau";

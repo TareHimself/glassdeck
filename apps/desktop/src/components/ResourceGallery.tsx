@@ -5,6 +5,8 @@ import { BROWSING, nextMode, type GalleryMode, type Target } from "../galleryMod
 import { describeLibraryError, type Answer } from "../library";
 import { fileSrc } from "../previews";
 import { changedLine, movesFor, rewrite, usageLine, usages, type ResourceMove } from "../resourceRefs";
+import { Box, Input as MantineInput, UnstyledButton } from "@mantine/core";
+import { Button } from "./Button";
 import styles from "./ResourceGallery.module.css";
 import { AddGifDialog, SHEET_SUFFIX, SpritePlayer, TimingDialog, UseAsSpriteDialog, sizeText, spriteFacts } from "./Sprites";
 
@@ -119,8 +121,8 @@ export function ResourcePreview({ id, file, thumb, size }: { id: string; file: R
 function FolderIcon() {
   return (
     <svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true">
-      <path d="M6 14a4 4 0 0 1 4-4h12l5 5h19a4 4 0 0 1 4 4v23a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z" fill="#3a4559" />
-      <path d="M6 20h44v22a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z" fill="#56647d" />
+      <path d="M6 14a4 4 0 0 1 4-4h12l5 5h19a4 4 0 0 1 4 4v23a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z" style={{ fill: "var(--folder-back)" }} />
+      <path d="M6 20h44v22a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z" style={{ fill: "var(--folder-front)" }} />
     </svg>
   );
 }
@@ -368,12 +370,11 @@ export function ResourceGallery({
         <label htmlFor="rg-search" className={styles.hidden}>
           Search resources
         </label>
-        <input id="rg-search" type="search" placeholder="Search" className={styles.search} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <MantineInput component="input" id="rg-search" type="search" placeholder="Search" style={{ flex: "1 1 200px" }} classNames={{ input: styles.search }} value={query} onChange={(e) => setQuery(e.target.value)} />
         <div role="group" aria-label="Show" className={styles.halves}>
           {HALVES.map((h) => (
-            <button
+            <UnstyledButton
               key={h.half}
-              type="button"
               className={styles.half}
               aria-pressed={h.half === half}
               data-drop-half={h.half}
@@ -386,12 +387,12 @@ export function ResourceGallery({
               }}
             >
               {h.name}
-            </button>
+            </UnstyledButton>
           ))}
         </div>
-        <button type="button" className={styles.add} onClick={() => void pickFiles()}>
+        <Button size="sm" onClick={() => void pickFiles()}>
           Add files
-        </button>
+        </Button>
       </div>
 
       <nav aria-label="Folder" className={styles.crumbs}>
@@ -405,8 +406,7 @@ export function ResourceGallery({
                   ›
                 </span>
               )}
-              <button
-                type="button"
+              <UnstyledButton
                 className={styles.crumb}
                 aria-current={current ? "location" : undefined}
                 data-drop-half={half}
@@ -418,7 +418,7 @@ export function ResourceGallery({
                 }}
               >
                 {name}
-              </button>
+              </UnstyledButton>
             </span>
           );
         })}
@@ -429,33 +429,33 @@ export function ResourceGallery({
       <div className={styles.grid}>
         {empty && (
           <div className={styles.empty}>
-            <svg width="44" height="44" viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="#6f7a8b" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="44" height="44" viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="currentColor" style={{ color: "var(--faint)" }} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="6" y="8" width="28" height="24" rx="4" />
               <circle cx="15" cy="16" r="3" />
               <path d="M8 29l9-8 6 5 4-3 7 6" />
             </svg>
             <div className={styles.emptyTitle}>No resources yet</div>
             <div className={styles.emptyNote}>Drop pictures, fonts or data files here</div>
-            <button type="button" className={styles.add} onClick={() => void pickFiles()}>
+            <Button size="sm" onClick={() => void pickFiles()}>
               Add files
-            </button>
+            </Button>
           </div>
         )}
         {searching && shownFiles.length === 0 && <div className={styles.noMatch}>Nothing matches “{query.trim()}”</div>}
 
         {shownFolders.map((f) => {
-          const Tile = renaming?.path === f.path ? "div" : "button";
+          const renamingThis = renaming?.path === f.path;
           return (
-          <Tile
+          <UnstyledButton
             key={f.path}
-            type={Tile === "button" ? "button" : undefined}
+            component={renamingThis ? "div" : "button"}
             className={styles.tile}
             aria-label={`Folder ${baseName(f.path)}`}
             data-drop-half={half}
             data-drop-folder={f.path}
             data-over={isOver({ half, folder: f.path }) && dragging?.path !== f.path ? "" : undefined}
             data-dragged={dragging?.path === f.path && dragging.half === half ? "" : undefined}
-            onPointerDown={(e) => startDrag(e, f.path, true)}
+            onPointerDown={(e: ReactPointerEvent) => startDrag(e, f.path, true)}
             onClick={openTile(() => setFolder(f.path))}
           >
             {isOver({ half, folder: f.path }) && dragging?.path !== f.path && <span className={styles.moveHere}>Move here</span>}
@@ -470,7 +470,7 @@ export function ResourceGallery({
                 <span className={styles.count}>{countText(inHalf.filter((x) => x.path.startsWith(`${f.path}/`)).length)}</span>
               </span>
             )}
-          </Tile>
+          </UnstyledButton>
           );
         })}
 
@@ -484,17 +484,17 @@ export function ResourceGallery({
         )}
 
         {shownFiles.map((f) => {
-          const Tile = renaming?.path === f.path ? "div" : "button";
+          const renamingThis = renaming?.path === f.path;
           return (
-          <Tile
+          <UnstyledButton
             key={f.path}
-            type={Tile === "button" ? "button" : undefined}
+            component={renamingThis ? "div" : "button"}
             className={styles.tile}
             aria-label={f.path}
-            aria-pressed={Tile === "button" ? f.path === selected?.path : undefined}
+            aria-pressed={renamingThis ? undefined : f.path === selected?.path}
             data-active={f.path === selected?.path ? "" : undefined}
             data-dragged={dragging?.path === f.path && dragging.half === half ? "" : undefined}
-            onPointerDown={(e) => startDrag(e, f.path, false)}
+            onPointerDown={(e: ReactPointerEvent) => startDrag(e, f.path, false)}
             onClick={openTile(() => setPicked(f.path))}
           >
             <span className={styles.well}>
@@ -505,22 +505,22 @@ export function ResourceGallery({
             ) : (
               <span className={styles.name}>{shownName(f.path)}</span>
             )}
-          </Tile>
+          </UnstyledButton>
           );
         })}
 
         {!empty && !searching && !naming && (
-          <button type="button" className={styles.newFolder} onClick={() => toMode({ kind: "naming", name: "new folder" })}>
+          <UnstyledButton className={styles.newFolder} onClick={() => toMode({ kind: "naming", name: "new folder" })}>
             <span aria-hidden="true" className={styles.plus}>
               +
             </span>
             New folder
-          </button>
+          </UnstyledButton>
         )}
 
         {dropping && (
           <div className={styles.dropping}>
-            <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="#6aa8ff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="currentColor" style={{ color: "var(--accent)" }} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
               <path d="M20 6v20M12 18l8 8 8-8M8 32h24" />
             </svg>
             <div className={styles.droppingTitle}>Add to {folder ? baseName(folder) : halfName(half)}</div>
@@ -538,8 +538,7 @@ export function ResourceGallery({
         {toast && (
           <div role="status" className={styles.toast}>
             <span>{toast.text}</span>
-            <button
-              type="button"
+            <UnstyledButton
               className={styles.undo}
               onClick={() => {
                 const undo = toast.undo;
@@ -548,7 +547,7 @@ export function ResourceGallery({
               }}
             >
               Undo
-            </button>
+            </UnstyledButton>
           </div>
         )}
       </div>
@@ -581,24 +580,24 @@ export function ResourceGallery({
           </div>
           <div className={styles.drawerActions}>
             {cuttable && (
-              <button type="button" className={styles.primary} onClick={() => toMode({ kind: "cutting", file: selected })}>
+              <Button variant="primary" size="sm" onClick={() => toMode({ kind: "cutting", file: selected })}>
                 Use as sprite
-              </button>
+              </Button>
             )}
             {selectedSprite && (
-              <button type="button" className={styles.primary} onClick={() => toMode({ kind: "timing", file: selected })}>
+              <Button variant="primary" size="sm" onClick={() => toMode({ kind: "timing", file: selected })}>
                 Edit timing
-              </button>
+              </Button>
             )}
-            <button type="button" className={styles.action} onClick={() => void navigator.clipboard.writeText(snippet)}>
+            <Button size="sm" onClick={() => void navigator.clipboard.writeText(snippet)}>
               Copy
-            </button>
-            <button type="button" className={styles.action} onClick={() => toMode({ kind: "renaming", path: selected.path, name: shownName(selected.path) })}>
+            </Button>
+            <Button size="sm" onClick={() => toMode({ kind: "renaming", path: selected.path, name: shownName(selected.path) })}>
               Rename
-            </button>
-            <button type="button" className={styles.danger} onClick={() => void remove(selected.path)}>
+            </Button>
+            <Button variant="danger" size="sm" onClick={() => void remove(selected.path)}>
               Delete
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -640,7 +639,8 @@ function RenameField({ value, label, onChange, onDone }: { value: string; label:
     input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
   }, []);
   return (
-    <input
+    <Box
+      component="input"
       ref={field}
       type="text"
       aria-label={label}

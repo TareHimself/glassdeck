@@ -7,7 +7,7 @@ import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
 import { openedAs, useSourceEditor, type Check } from "../sourceEditor";
-import { ResourceGallery } from "./ResourceGallery";
+import { ResourceGallery } from "../components/ResourceGallery";
 import { Card } from "../components/Card";
 import { PackageDetails, editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";

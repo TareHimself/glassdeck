@@ -1,12 +1,6 @@
 {
-  "screenCss": [
-    "src/screens/ResourceGallery.module.css",
-    "src/screens/Sprites.module.css"
-  ],
-  "rawControls": [
-    "src/screens/ResourceGallery.tsx",
-    "src/screens/Sprites.tsx"
-  ],
+  "screenCss": [],
+  "rawControls": [],
   "rawColours": [
     "src/components/ApplyToKeyboard.module.css",
     "src/components/ColorField.module.css",
@@ -28,9 +22,6 @@
     "src/mock/fixtures.ts",
     "src/mock/frames.ts",
     "src/monaco.ts",
-    "src/screens/ResourceGallery.module.css",
-    "src/screens/ResourceGallery.tsx",
-    "src/screens/Sprites.module.css",
     "src/screens/Widgets.tsx"
   ]
 }

@@ -15,7 +15,7 @@ import { describeLibraryError } from "../library";
 import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check } from "../sourceEditor";
 import { OptionControls, type Chosen } from "../components/OptionControls";
 import { chooseSecret } from "../secrets";
-import { ResourceGallery } from "./ResourceGallery";
+import { ResourceGallery } from "../components/ResourceGallery";
 import { Card } from "../components/Card";
 import { CardNote, ChoiceGrid, PackageDetails, editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";

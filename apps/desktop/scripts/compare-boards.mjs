@@ -217,6 +217,16 @@ const PAGES = [
     },
   },
   {
+    board: "GalleryFolder.dc.html",
+    app: "/widgets/widget.local.user.clock",
+    appOpens: ['[role=tablist] [role=tab]:has-text("Resources")'],
+    elements: {
+      search: { board: 'input[aria-label="Search resources"], input[type=search]', app: "#rg-search", xOnly: true, look: BOX_LOOK },
+      show: { both: '[role=group][aria-label="Show"]', xOnly: true, look: ["backgroundColor", "borderRadius"] },
+      addFiles: { both: 'button:has-text("Add files")', xOnly: true, look: BOX_LOOK },
+    },
+  },
+  {
     board: "KeySets.dc.html",
     app: "/key-sets",
     elements: {

@@ -3,7 +3,7 @@ import { ActionIcon, Popover, Text, UnstyledButton } from "@mantine/core";
 import type { ResourceFile } from "../bindings";
 import { Input } from "./Input";
 import { Tag } from "./Tag";
-import { ResourcePreview, type Thumb } from "../screens/ResourceGallery";
+import { ResourcePreview, type Thumb } from "./ResourceGallery";
 import styles from "./KeySetParts.module.css";
 
 /** An icon takes half the key, as the keyboard draws a designed key's SVG */
