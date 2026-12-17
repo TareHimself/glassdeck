@@ -118,7 +118,6 @@ export function KeyLayersTab() {
     e.preventDefault();
     const entry = stack.find((x) => x.layer === id);
     if (!entry) return;
-    setSelected(id);
     setDrag({ id, over: id, priority: priorityOf(entry), after: false });
     const move = (m: PointerEvent) => {
       const target = targetAt(m.clientX, m.clientY, stack);
@@ -207,7 +206,7 @@ export function KeyLayersTab() {
             <div className={styles.groups}>
               {PRIORITIES.map(({ id: priority, name }) => {
                 const mates = stack.filter((e) => priorityOf(e) === priority);
-                const empty = !mates.some((e) => !drag || e.layer !== drag.id);
+                const empty = mates.length === 0;
                 return (
                   <div key={priority} className={styles.group}>
                     <div data-priority={priority} className={styles.groupName} data-drop={(drag && drag.priority === priority && !drag.over) || undefined}>
