@@ -9,6 +9,8 @@ const ICON_LOOK = ["color", "backgroundColor", "borderRadius"];
 
 /** The board draws the search as a styled label around a bare input; Mantine styles the input inside a bare wrapper. */
 const SEARCH = { board: "[data-search-box]", app: "[data-search-box] input", look: ["backgroundColor", "borderRadius"], box: { both: "[data-search-box]" } };
+/** Where a search's typed text starts, so its text never sits under the magnifier */
+const SEARCH_TEXT = { both: "[data-search-box] input", look: ["textStart"], box: { both: "[data-search-box] svg" } };
 
 const PAGES = [
   {
@@ -17,6 +19,7 @@ const PAGES = [
     elements: {
       title: "h1",
       search: SEARCH,
+      searchText: SEARCH_TEXT,
       newLayer: ':is(a, button):has-text("New layer")',
       card: "article",
       edit: '[aria-label^="Edit "]',
@@ -38,6 +41,7 @@ const PAGES = [
     elements: {
       title: "h1",
       search: SEARCH,
+      searchText: SEARCH_TEXT,
       filter: `[aria-label="${filter}"]`,
       ...(imports ? { importDeck: ':is(a, button):has-text("Import .deck")' } : {}),
       create: `main header :is(a, button):has-text("${create}")`,
@@ -155,11 +159,33 @@ const PAGES = [
     knownGaps: { apply: "the mock keyboard is up to date, and the board shows Apply" },
   },
   {
+    board: "KeySetEditor.dc.html",
+    app: "/key-sets/key_set.local.user.obs",
+    elements: {
+      back: "main header a",
+      title: "main h1",
+      check: { both: 'main header button:has-text("Check")', look: BOX_LOOK },
+      save: { both: 'main header button:has-text("Save")', look: BOX_LOOK },
+      editing: { board: '[role=tablist][aria-label="Editing"]', app: '[role=radiogroup][aria-label="Editing"]', look: ["backgroundColor", "borderRadius"] },
+      keys: { both: 'section[aria-label="Keys in this set"]', anyHeight: true, look: BOX_LOOK },
+      kinds: { board: '[role=tablist][aria-label="Kind of key"]', app: '[role=radiogroup][aria-label="Kind of key"]' },
+      add: { both: 'section[aria-label="Keys in this set"] button[aria-label^="Add"]', look: BOX_LOOK },
+      search: { board: 'section[aria-label="Keys in this set"] [data-search-box]', app: 'section[aria-label="Keys in this set"] [data-search-box] input', look: ["backgroundColor", "borderRadius"] },
+      searchText: { both: 'section[aria-label="Keys in this set"] [data-search-box] input', look: ["textStart"], box: { both: 'section[aria-label="Keys in this set"] [data-search-box] svg' } },
+      preview: { both: 'section[aria-label="Preview"]', anyHeight: true, look: BOX_LOOK },
+      design: { both: 'section[aria-label="Design"]', look: BOX_LOOK },
+      lookButton: { both: 'button[aria-label^="Change look"]', look: ["borderRadius"] },
+      keyTitle: { both: "#dk-title", look: BOX_LOOK },
+    },
+    appOpens: ['[role=radiogroup][aria-label="Kind of key"] input[value="designed"]', '[role=tabpanel] button:has-text("Replay")'],
+  },
+  {
     board: "KeySets.dc.html",
     app: "/key-sets",
     elements: {
       title: "main h1",
       search: SEARCH,
+      searchText: SEARCH_TEXT,
       create: { both: 'main header :is(a, button):has-text("New key set")', look: BOX_LOOK },
       card: { both: "main article", anyHeight: true, look: BOX_LOOK },
       name: "main article h2",
@@ -172,6 +198,7 @@ const PAGES = [
     elements: {
       back: 'main a:has-text("Key sets")',
       search: SEARCH,
+      searchText: SEARCH_TEXT,
       editCode: { both: 'main header a:has-text("Edit code")', look: BOX_LOOK },
     },
   },
@@ -191,7 +218,8 @@ async function read(page, selector, props) {
   return handle.evaluate((el, props) => {
     const r = el.getBoundingClientRect();
     const c = getComputedStyle(el);
-    return { box: [r.x, r.y, r.width, r.height].map(Math.round), style: Object.fromEntries(props.map((p) => [p, c[p]])) };
+    const value = (p) => (p === "textStart" ? `${Math.round(r.x + parseFloat(c.paddingLeft))}px` : c[p]);
+    return { box: [r.x, r.y, r.width, r.height].map(Math.round), style: Object.fromEntries(props.map((p) => [p, value(p)])) };
   }, props);
 }
 

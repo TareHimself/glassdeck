@@ -1,9 +1,12 @@
 import { forgetFaces } from "../keyLayers";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Box, Group, Stack, Text } from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
 import { useParams } from "react-router";
-import { Popover } from "radix-ui";
 import { commands, type DesignedKeyEdit, type KeySetSummary, type LibraryError, type ResourceFile, type ResourceList, type SetKey, type WidgetCheck } from "../bindings";
 import { AddButton } from "../components/AddButton";
+import { ClearTint, KeyRow, KeySetKeyFace, LookPicker, PressStage, keySetClass, lookName } from "../components/KeySetParts";
+import themeClasses from "../theme.module.css";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { ColorField } from "../components/ColorField";
@@ -12,19 +15,16 @@ import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { Segments } from "../components/Segments";
 import { SourcePanel, useDebugLog, type StatusTone } from "../components/SourcePanel";
-import { Tag } from "../components/Tag";
 import { describeLibraryError } from "../library";
 import { openedAs, useSourceEditor, type Check } from "../sourceEditor";
-import { ResourceGallery, ResourcePreview, useThumbs, type Thumb } from "./ResourceGallery";
-import pageStyles from "../components/Page.module.css";
-import styles from "./KeySetEditor.module.css";
+import { ResourceGallery, useThumbs } from "./ResourceGallery";
 
 const LIBRARY = { to: "/key-sets", label: "Key sets" };
 const SCRIPT = "keyboard.luau";
 const SCRIPT_ORDER = [SCRIPT];
 const PRESS_MS = 140;
-/** An icon takes half the key, as the keyboard draws a designed key's SVG */
-const ICON_SHARE = 0.5;
+const WIDE = { gridTemplateColumns: "minmax(0, 1fr) 320px", gridTemplateRows: "auto auto 1fr", gridTemplateAreas: '"switch side" "main side" "main keys"' };
+const NARROW = { gridTemplateColumns: "minmax(0, 1fr)", gridTemplateRows: "auto", gridTemplateAreas: '"switch" "main" "side" "keys"' };
 
 type Mode = "editor" | "resources";
 type KeyKind = "scripted" | "designed";
@@ -48,8 +48,6 @@ function checkLine(check: Check<WidgetCheck>): string {
 
 /** What `ui:image` and `ui:sprite` can draw: a keyboard PNG, SVG or sprite. */
 const isLook = (file: ResourceFile) => file.half === "keyboard" && (file.sprite?.state === "ready" || /\.(svg|png)$/i.test(file.path));
-const lookKind = (file: ResourceFile) => (file.sprite ? "Sprite" : (file.path.split(".").pop() ?? "").toUpperCase());
-const lookName = (path: string) => path.replace(/\.sprite\.json$/, "");
 
 const designedOf = (summary: KeySetSummary): DesignedKeyEdit[] => summary.keys.flatMap((key) => (key.design ? [{ id: key.id, title: key.title, design: key.design }] : []));
 const scriptedOf = (summary: KeySetSummary): SetKey[] => summary.keys.filter((key) => !key.design);
@@ -72,98 +70,6 @@ script.key("${id}", {
 `;
 }
 
-/** Multiplies each pixel's colour by `tint` (`#rrggbbaa`), as the keyboard does. */
-function Tinted({ tint, size, children }: { tint: string | null; size: number; children: ReactNode }) {
-  const id = `tint-${useId().replace(/[^a-z0-9]/gi, "")}`;
-  if (!tint) return children;
-  const [r, g, b, a] = [1, 3, 5, 7].map((at) => parseInt(tint.slice(at, at + 2), 16) / 255);
-  return (
-    <>
-      <svg className={styles.filters} aria-hidden="true">
-        <filter id={id} colorInterpolationFilters="sRGB">
-          <feColorMatrix type="matrix" values={`${r} 0 0 0 0  0 ${g} 0 0 0  0 0 ${b} 0 0  0 0 0 ${a} 0`} />
-        </filter>
-      </svg>
-      <span className={styles.tinted} style={{ width: size, height: size, filter: `url(#${id})` }}>
-        {children}
-      </span>
-    </>
-  );
-}
-
-/** A key's face at `size` pixels: a designed key's look, or a scripted key as the saved set draws it. */
-function KeyFace({ setId, look, tint, thumb, drawn, title, size }: { setId: string; look?: ResourceFile; tint?: string | null; thumb?: Thumb; drawn?: string; title: string; size: number }) {
-  const icon = look?.path.toLowerCase().endsWith(".svg");
-  const inner = icon ? Math.round(size * ICON_SHARE) : size;
-  return (
-    <span className={styles.face} style={{ width: size, height: size }} title={title}>
-      {look ? (
-        <Tinted tint={tint ?? null} size={inner}>
-          <ResourcePreview id={setId} file={look} thumb={thumb} size={inner} />
-        </Tinted>
-      ) : drawn ? (
-        <img src={drawn} alt="" className={styles.drawn} />
-      ) : (
-        <span className={styles.initial}>{title.slice(0, 1)}</span>
-      )}
-    </span>
-  );
-}
-
-function LookPicker({ setId, looks, thumbs, chosen, onPick, onAdd, children }: { setId: string; looks: ResourceFile[]; thumbs: Map<string, Thumb>; chosen: string; onPick: (path: string) => void; onAdd: () => void; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const shown = looks.filter((f) => f.path.toLowerCase().includes(query.trim().toLowerCase()));
-  return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger className={styles.lookButton} aria-label={`Change look, now ${chosen ? lookName(chosen) : "none"}`} title="Change look">
-        {children}
-        <span aria-hidden="true" className={styles.lookCaret}>
-          ▾
-        </span>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content className={styles.lookMenu} align="start" sideOffset={6} collisionPadding={8}>
-          <Input type="search" placeholder="Search resources" aria-label="Search resources" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <div role="listbox" aria-label="Resources" className={styles.lookList}>
-            {shown.map((file) => (
-              <button
-                key={file.path}
-                type="button"
-                role="option"
-                aria-selected={file.path === chosen}
-                className={styles.lookOption}
-                onClick={() => {
-                  onPick(file.path);
-                  setOpen(false);
-                  setQuery("");
-                }}
-              >
-                <span className={styles.lookThumb}>
-                  <ResourcePreview id={setId} file={file} thumb={thumbs.get(`${file.half}:${file.path}`)} size={18} />
-                </span>
-                <span className={styles.lookPath}>{lookName(file.path)}</span>
-                <Tag>{lookKind(file)}</Tag>
-              </button>
-            ))}
-            {shown.length === 0 && <div className={styles.none}>{looks.length === 0 ? "No pictures in the keyboard's resources" : "No resources match"}</div>}
-          </div>
-          <button
-            type="button"
-            className={styles.addLook}
-            onClick={() => {
-              setOpen(false);
-              onAdd();
-            }}
-          >
-            Add to resources…
-          </button>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
-  );
-}
-
 /** A key set: its scripted keys in keyboard.luau, its designed keys' looks, and its resources. */
 export function KeySetEditor() {
   const back = useBack(LIBRARY);
@@ -184,6 +90,7 @@ export function KeySetEditor() {
   const [drawn, setDrawn] = useState<Map<string, Drawn>>(new Map());
   const [pressed, setPressed] = useState(false);
   const log = useDebugLog();
+  const narrow = useMediaQuery("(max-width: 900px)") ?? false;
 
   const editor = useSourceEditor({
     id,
@@ -248,10 +155,10 @@ export function KeySetEditor() {
   if (loaded.state === "loading") return <PageHeader back={back} title="" />;
   if (loaded.state === "failed")
     return (
-      <div className={pageStyles.page}>
+      <Stack gap={18}>
         <PageHeader back={back} title="" />
         <Problem>{describeLibraryError(loaded.error)}</Problem>
-      </div>
+      </Stack>
     );
 
   const keySet = loaded.summary;
@@ -320,15 +227,15 @@ export function KeySetEditor() {
     if (kind === "designed") {
       const key = designed.find((k) => k.id === keyId);
       const look = key ? lookOf(key.design.look) : undefined;
-      return <KeyFace setId={id} look={look} tint={key?.design.tint} thumb={thumbOf(look)} title={title} size={size} />;
+      return <KeySetKeyFace setId={id} look={look} tint={key?.design.tint} thumb={thumbOf(look)} title={title} size={size} />;
     }
     const looks = drawn.get(keyId);
-    return <KeyFace setId={id} drawn={(down ? looks?.down : null) ?? looks?.up} title={title} size={size} />;
+    return <KeySetKeyFace setId={id} drawn={(down ? looks?.down : null) ?? looks?.up} title={title} size={size} />;
   };
   const current = designedKey ? { kind: "designed" as const, ...designedKey } : scriptedKey ? { kind: "scripted" as const, ...scriptedKey } : null;
 
   return (
-    <div className={pageStyles.page}>
+    <Stack gap={18}>
       <PageHeader
         back={back}
         title={keySet.title}
@@ -336,7 +243,7 @@ export function KeySetEditor() {
         actions={
           <>
             <Button onClick={() => void editor.runCheck()}>Check</Button>
-            <Button variant="primary" className={editor.dirty ? undefined : styles.saved} onClick={() => void (editor.dirty && editor.save())}>
+            <Button variant={editor.dirty ? "primary" : "saved"} onClick={() => void (editor.dirty && editor.save())}>
               {editor.dirty ? "Save" : "Saved"}
             </Button>
           </>
@@ -346,8 +253,8 @@ export function KeySetEditor() {
       {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
       {keySet.problem && <Problem>{keySet.problem}</Problem>}
 
-      <div className={styles.layout}>
-        <div className={styles.switch}>
+      <Box style={{ display: "grid", gap: 16, alignItems: "start", ...(narrow ? NARROW : WIDE) }}>
+        <Box style={{ gridArea: "switch", justifySelf: "start" }}>
           <Segments
             label="Editing"
             compact
@@ -358,40 +265,42 @@ export function KeySetEditor() {
             value={mode}
             onChange={setMode}
           />
-        </div>
+        </Box>
 
-        <div className={styles.main}>
+        <Stack gap={0} miw={0} style={{ gridArea: "main", alignSelf: "stretch" }}>
           {mode === "resources" ? (
-            <section aria-label="Resources" className={styles.resources}>
+            <Stack component="section" aria-label="Resources" gap={0} mih={600}>
               <ResourceGallery id={id} files={files} shown onScripts={setFiles} onChanged={() => setResourcesVersion((v) => v + 1)} />
-            </section>
+            </Stack>
           ) : designedKey ? (
-            <Card label="Design" className={styles.design}>
-              <div className={styles.designHead}>
-                <LookPicker setId={id} looks={looks} thumbs={thumbs} chosen={designedKey.design.look} onPick={(look) => editDesigned({ look })} onAdd={() => void addLook()}>
-                  {face("designed", designedKey.id, designedKey.title, 96)}
-                </LookPicker>
-                <div className={styles.titleField}>
-                  <label htmlFor="dk-title">Title</label>
-                  <Input id="dk-title" type="text" value={designedKey.title} onChange={(e) => editDesigned({ title: e.target.value })} />
-                  <span className={styles.note}>
-                    {designedKey.id} · {designedKey.design.look ? lookName(designedKey.design.look) : "No look"}
-                  </span>
-                </div>
-              </div>
-              <div className={styles.tintRow}>
-                <label htmlFor="dk-tint">Tint</label>
-                <ColorField id="dk-tint" value={designedKey.design.tint} alpha onChange={(tint) => editDesigned({ tint })} />
-                {designedKey.design.tint && (
-                  <button type="button" className={styles.clear} aria-label="Remove tint" title="Remove tint" onClick={() => editDesigned({ tint: null })}>
-                    ×
-                  </button>
-                )}
-              </div>
+            <Card label="Design">
+              <Stack gap={18}>
+                <Group gap={16} wrap="nowrap">
+                  <LookPicker setId={id} looks={looks} thumbs={thumbs} chosen={designedKey.design.look} onPick={(look) => editDesigned({ look })} onAdd={() => void addLook()}>
+                    {face("designed", designedKey.id, designedKey.title, 96)}
+                  </LookPicker>
+                  <Stack gap={6} flex={1} miw={0}>
+                    <Text component="label" htmlFor="dk-title" className={themeClasses.sectionTitle}>
+                      Title
+                    </Text>
+                    <Input id="dk-title" type="text" variant="compact" value={designedKey.title} onChange={(e) => editDesigned({ title: e.target.value })} />
+                    <Text ff="monospace" fz={12} c="var(--faint)">
+                      {designedKey.id} · {designedKey.design.look ? lookName(designedKey.design.look) : "No look"}
+                    </Text>
+                  </Stack>
+                </Group>
+                <Group gap={8}>
+                  <Text component="label" htmlFor="dk-tint" fz={12} c="dimmed" w={80}>
+                    Tint
+                  </Text>
+                  <ColorField id="dk-tint" value={designedKey.design.tint} alpha onChange={(tint) => editDesigned({ tint })} />
+                  {designedKey.design.tint && <ClearTint onClick={() => editDesigned({ tint: null })} />}
+                </Group>
+              </Stack>
             </Card>
           ) : (
             <SourcePanel
-              className={styles.source}
+              className={keySetClass.source}
               tabs={SCRIPT_ORDER}
               tab={tab}
               onTab={setTab}
@@ -404,59 +313,59 @@ export function KeySetEditor() {
               tips={{ [SCRIPT]: "Declares and draws the scripted keys" }}
             />
           )}
-        </div>
+        </Stack>
 
-        <aside className={styles.side}>
-          <Card title="Preview" side={<span className={styles.hint}>Click to press</span>}>
-            <div className={styles.stage}>
-              {current && (
-                <button type="button" className={styles.pressable} data-down={pressed || undefined} aria-label={`Press ${current.title}`} onClick={press}>
-                  {face(current.kind, current.id, current.title, 72, pressed)}
-                </button>
-              )}
-            </div>
+        <Stack component="aside" gap={14} miw={0} style={{ gridArea: "side" }}>
+          <Card label="Preview" title="Preview" side={<Text fz={12} c="dimmed">Click to press</Text>}>
+            <PressStage label={current?.title ?? null} down={pressed} onPress={press}>
+              {current && face(current.kind, current.id, current.title, 72, pressed)}
+            </PressStage>
           </Card>
-        </aside>
+        </Stack>
 
-        <Card label="Keys in this set" className={styles.keys}>
-          <div className={styles.keyTabs}>
-            <Segments
-              label="Kind of key"
-              compact
-              fill
-              options={[
-                { value: "scripted", name: <>Scripted <span className={styles.count}>{matching(scripted).length}</span></> },
-                { value: "designed", name: <>Designed <span className={styles.count}>{matching(designed).length}</span></> },
-              ]}
-              value={keyTab}
-              onChange={setKeyTab}
-            />
-            <AddButton aria-label={keyTab === "scripted" ? "Add a scripted key" : "Add a designed key"} onClick={keyTab === "scripted" ? addScripted : addDesigned} />
-          </div>
-          <Input type="search" variant="search" className={styles.keySearch} placeholder="Search keys" aria-label="Search keys" value={keyQuery} onChange={(e) => setKeyQuery(e.target.value)} />
-          <div role="tabpanel" className={styles.keyList}>
-            {listed.map((key) => {
-              const on = picked?.kind === keyTab && picked.id === key.id;
-              return (
-                <button
+        <Box miw={0} style={{ gridArea: "keys" }}>
+          <Card label="Keys in this set">
+            <Stack gap={10}>
+            <Group gap={8} wrap="nowrap">
+              <Box flex={1} miw={0}>
+                <Segments
+                  label="Kind of key"
+                  compact
+                  fill
+                  options={[
+                    { value: "scripted", name: <>Scripted <Text span fz={12} c="dimmed">{matching(scripted).length}</Text></> },
+                    { value: "designed", name: <>Designed <Text span fz={12} c="dimmed">{matching(designed).length}</Text></> },
+                  ]}
+                  value={keyTab}
+                  onChange={setKeyTab}
+                />
+              </Box>
+              <AddButton aria-label={keyTab === "scripted" ? "Add a scripted key" : "Add a designed key"} onClick={keyTab === "scripted" ? addScripted : addDesigned} />
+            </Group>
+            <Input type="search" variant="search" style={{ width: "100%" }} placeholder="Search keys" aria-label="Search keys" value={keyQuery} onChange={(e) => setKeyQuery(e.target.value)} />
+            <Stack role="tabpanel" gap={6} mah={420} style={{ overflow: "auto" }}>
+              {listed.map((key) => (
+                <KeyRow
                   key={key.id}
-                  type="button"
-                  className={styles.keyRow}
-                  aria-current={on || undefined}
-                  onClick={() => {
+                  on={picked?.kind === keyTab && picked.id === key.id}
+                  title={key.title}
+                  face={face(keyTab, key.id, key.title, 32)}
+                  onPick={() => {
                     setPicked({ kind: keyTab, id: key.id });
                     setMode("editor");
                   }}
-                >
-                  {face(keyTab, key.id, key.title, 32)}
-                  <span className={styles.keyTitle}>{key.title}</span>
-                </button>
-              );
-            })}
-            {listed.length === 0 && <div className={styles.none}>{query ? "No keys match" : keyTab === "scripted" ? "No scripted keys" : "No designed keys"}</div>}
-          </div>
-        </Card>
-      </div>
-    </div>
+                />
+              ))}
+              {listed.length === 0 && (
+                <Text p={8} fz={12} c="dimmed">
+                  {query ? "No keys match" : keyTab === "scripted" ? "No scripted keys" : "No designed keys"}
+                </Text>
+              )}
+            </Stack>
+            </Stack>
+          </Card>
+        </Box>
+      </Box>
+    </Stack>
   );
 }

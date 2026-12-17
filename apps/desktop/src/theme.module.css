@@ -378,3 +378,9 @@
   font-weight: 600;
   color: var(--muted);
 }
+
+.button[data-saved] {
+  border-color: transparent;
+  background: var(--ok);
+  color: var(--accent-ink);
+}

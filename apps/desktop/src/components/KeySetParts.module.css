@@ -1,109 +1,3 @@
-.layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  grid-template-rows: auto auto 1fr;
-  grid-template-areas:
-    "switch side"
-    "main side"
-    "main keys";
-  gap: 16px;
-  align-items: start;
-}
-
-@media (max-width: 900px) {
-  .layout {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto;
-    grid-template-areas: "switch" "main" "side" "keys";
-  }
-}
-
-.switch {
-  grid-area: switch;
-  justify-self: start;
-}
-
-.main {
-  grid-area: main;
-  align-self: stretch;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.source {
-  flex: 1;
-  min-height: 600px;
-}
-
-.resources {
-  min-height: 600px;
-  display: flex;
-  flex-direction: column;
-}
-
-.side {
-  grid-area: side;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.keys {
-  grid-area: keys;
-  min-width: 0;
-}
-
-.design {
-  gap: 18px;
-}
-
-.designHead {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.titleField {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
-}
-
-.titleField > label,
-.tintRow > label,
-
-.note {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.tintRow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.tintRow > label {
-  width: 80px;
-  font-size: 12px;
-  font-weight: 400;
-}
-
-.clear {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line-strong);
-  background: var(--sunken);
-  color: var(--muted);
-  cursor: pointer;
-}
-
 .face {
   flex: none;
   box-sizing: border-box;
@@ -142,11 +36,7 @@
 .lookButton {
   position: relative;
   display: block;
-  padding: 0;
-  border: 0;
   border-radius: var(--radius-md);
-  background: none;
-  cursor: pointer;
 }
 
 .lookCaret {
@@ -166,13 +56,12 @@
 }
 
 .lookMenu {
-  z-index: 50;
   width: 340px;
   padding: 6px;
   border-radius: var(--radius-lg);
   background: var(--surface);
   border: 1px solid var(--line-strong);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-popover);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -192,12 +81,7 @@
   gap: 10px;
   padding: 4px 8px 4px 4px;
   border-radius: var(--radius-sm);
-  border: 0;
-  background: transparent;
   color: var(--ink);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
 }
 
 .lookOption:hover,
@@ -231,16 +115,9 @@
   min-height: 32px;
   border-radius: var(--radius-sm);
   border: 1px dashed var(--line-strong);
-  background: none;
   color: var(--muted);
-  font: inherit;
   font-size: 12px;
-  cursor: pointer;
-}
-
-.hint {
-  font-size: 12px;
-  color: var(--muted);
+  text-align: center;
 }
 
 .stage {
@@ -254,41 +131,12 @@
 
 .pressable {
   display: flex;
-  padding: 0;
-  border: 0;
   border-radius: var(--radius-lg);
-  background: none;
-  cursor: pointer;
   transition: transform 0.08s;
 }
 
 .pressable[data-down] {
   transform: scale(0.92);
-}
-
-
-.keyTabs {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.keyTabs > :first-child {
-  flex: 1;
-  min-width: 0;
-}
-
-.count {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.keyList {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 420px;
-  overflow: auto;
 }
 
 .keyRow {
@@ -299,12 +147,8 @@
   padding: 6px 8px;
   border-radius: var(--radius-md);
   border: 1px solid transparent;
-  background: transparent;
   color: var(--ink);
-  font: inherit;
   font-size: 13px;
-  text-align: left;
-  cursor: pointer;
 }
 
 .keyRow[aria-current="true"] {
@@ -312,27 +156,13 @@
   background: var(--raised);
 }
 
-.keyTitle {
+.source {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-height: 600px;
 }
 
-.none {
-  padding: 8px;
-  font-size: 12px;
+.clearTint {
+  --ai-size: 32px;
+  background: var(--sunken);
   color: var(--muted);
-}
-
-.keys .keySearch {
-  width: 100%;
-}
-
-.saved[data-variant],
-.saved[data-variant]:hover {
-  background: var(--ok);
-  border-color: var(--ok);
-  color: var(--accent-ink);
 }
