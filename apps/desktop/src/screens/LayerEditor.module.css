@@ -28,8 +28,7 @@
   padding: 6px;
   container-type: size;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-start;
 }
 
 .fit > * {
