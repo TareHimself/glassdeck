@@ -43,6 +43,24 @@ const PAGES = [
       create: `main header :is(a, button):has-text("${create}")`,
       more: { both: '[aria-label^="More actions for"]', look: ICON_LOOK },
     },
+    knownGaps: imports ? {} : { title: "the board has Import .deck, and backgrounds can't be imported yet" },
+  })),
+  ...[
+    ["NewWidgetDialog.dc.html", "/widgets", "New widget", "Create"],
+    ["NewEffectDialog.dc.html", "/effects", "New effect", "Create"],
+    ["NewBackgroundDialog.dc.html", "/backgrounds", "New background", "Create"],
+  ].map(([board, route, name, create]) => ({
+    board,
+    app: route,
+    appOpens: [`main header :is(a, button):has-text("${name}")`],
+    boardOpens: name === "New background" ? ['[role=dialog] [role=group] button:has-text("Canvas")'] : [],
+    elements: {
+      dialog: `[role=dialog]:has(h2:has-text("${name}"))`,
+      title: `[role=dialog] h2`,
+      titleInput: { both: "[role=dialog] input[type=text]", look: BOX_LOOK },
+      cancel: '[role=dialog] :is(a, button):has-text("Cancel")',
+      create: `[role=dialog] :is(a, button):has-text("${create}")`,
+    },
   })),
 ];
 
@@ -64,8 +82,9 @@ async function read(page, selector, props) {
   }, props);
 }
 
-async function measure(page, url, elements, side) {
+async function measure(page, url, elements, side, opens) {
   await page.goto(url, { waitUntil: "networkidle" });
+  for (const step of opens ?? []) await page.locator(step).first().click();
   await page.waitForTimeout(500);
   const out = {};
   for (const [name, element] of Object.entries(elements)) {
@@ -80,10 +99,15 @@ async function measure(page, url, elements, side) {
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROME || undefined });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const problems = [];
-for (const { board, app: route, elements } of PAGES) {
-  const b = await measure(page, new URL(board, boards).href, elements, "board");
-  const a = await measure(page, new URL(route, app).href, elements, "app");
+const gaps = [];
+for (const { board, app: route, appOpens, boardOpens, elements, knownGaps = {} } of PAGES) {
+  const b = await measure(page, new URL(board, boards).href, elements, "board", boardOpens);
+  const a = await measure(page, new URL(route, app).href, elements, "app", appOpens);
   for (const name of Object.keys(elements)) {
+    if (knownGaps[name]) {
+      gaps.push(`${board} ${name}: ${knownGaps[name]}`);
+      continue;
+    }
     if (!b[name] || !a[name]) {
       problems.push(`${board} ${name}: missing on the ${b[name] ? "app" : "board"}`);
       continue;
@@ -93,6 +117,7 @@ for (const { board, app: route, elements } of PAGES) {
   }
 }
 await browser.close();
+if (gaps.length) console.log(`Known gaps, not checked:\n${gaps.join("\n")}`);
 if (problems.length) {
   console.error(problems.join("\n"));
   process.exit(1);

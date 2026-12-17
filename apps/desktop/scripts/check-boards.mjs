@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [dir, ...flags] = process.argv.slice(2);
-if (!dir) throw new Error("usage: node scripts/check-boards.mjs <canvas folder> [--write-debt]");
+if (!dir) throw new Error("usage: node scripts/check-boards.mjs <canvas folder> [--write-debt | --prune]");
 const debtPath = join(dir, "board-debt.json");
 const SHARED = new Set(["tokens.css", "ui.css"]);
 const COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(rgba?|hsla?)\(/g;
@@ -21,6 +21,11 @@ if (flags.includes("--write-debt")) {
 }
 
 const debt = JSON.parse(readFileSync(debtPath, "utf8"));
+if (flags.includes("--prune")) {
+  for (const [name, { colours }] of Object.entries(found)) if (colours < (debt[name] ?? 0)) debt[name] = colours;
+  for (const name of Object.keys(debt)) if (!debt[name]) delete debt[name];
+  writeFileSync(debtPath, JSON.stringify(debt, null, 1) + "\n");
+}
 const problems = [];
 for (const [name, { colours, linked }] of Object.entries(found)) {
   if (!linked) problems.push(`${name}: link ./tokens.css and ./ui.css`);

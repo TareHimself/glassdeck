@@ -17,9 +17,9 @@ const stayOpen = () => {};
 export function Dialog({ title, width, onClose, header, children }: Props) {
   const closable = onClose !== undefined;
   return (
-    <Modal.Root opened onClose={onClose ?? stayOpen} size={width} closeOnEscape={closable} closeOnClickOutside={closable} transitionProps={{ duration: 0 }}>
+    <Modal.Root opened centered onClose={onClose ?? stayOpen} size={width} closeOnEscape={closable} closeOnClickOutside={closable} transitionProps={{ duration: 0 }}>
       <Modal.Overlay />
-      <Modal.Content>
+      <Modal.Content p={0}>
         <Modal.Header>
           <Modal.Title>{title}</Modal.Title>
           {header}

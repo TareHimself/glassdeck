@@ -5,7 +5,7 @@ import themeClasses from "../theme.module.css";
 /** Where a search's text starts: its left padding, the magnifier and the gap after it */
 const SEARCH_TEXT_START = 40;
 
-export type InputVariant = "plain" | "mono" | "search" | "inline";
+export type InputVariant = "plain" | "mono" | "search" | "inline" | "number";
 
 const SEARCH_ICON = (
   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -32,7 +32,7 @@ export function Input({ variant = "plain", size: _size, ...rest }: ComponentProp
 
 export function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
   return (
-    <Stack gap={6} maw={440}>
+    <Stack gap={6}>
       <MantineInput.Label htmlFor={htmlFor} className={themeClasses.fieldLabel}>
         {label}
       </MantineInput.Label>

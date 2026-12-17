@@ -4,9 +4,10 @@ import { commands, type LibraryError } from "../bindings";
 import { Button } from "../components/Button";
 import { Dialog, DialogActions } from "../components/Dialog";
 import { Field, Input } from "../components/Input";
+
+import { ItemId } from "../components/NewItem";
 import { Problem } from "../components/Problem";
 import { describeLibraryError, slug } from "../library";
-import styles from "./NewEffectDialog.module.css";
 
 const ID_PREFIX = "local.user";
 
@@ -38,7 +39,7 @@ export function NewKeySetDialog({ onClose }: { onClose: () => void }) {
             setProblem(null);
           }}
         />
-        <span className={styles.id}>key_set.{id}</span>
+        <ItemId>key_set.{id}</ItemId>
       </Field>
 
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}

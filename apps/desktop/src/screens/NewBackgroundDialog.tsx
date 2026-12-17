@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Group, Paper, Stack, Text } from "@mantine/core";
 import { useNavigate } from "react-router";
 import { commands, type BackgroundKind, type LibraryError, type NewContent, type VideoFacts } from "../bindings";
 import type { DroppedFile } from "../fileDrop";
@@ -7,22 +8,39 @@ import { Button } from "../components/Button";
 import { Dialog, DialogActions } from "../components/Dialog";
 import { Field, Input } from "../components/Input";
 import { Loading } from "../components/Loading";
+import { ItemId, NewItemColumns, PreviewStage, newItemClass } from "../components/NewItem";
 import { Problem } from "../components/Problem";
 import { Segments } from "../components/Segments";
 import { describeLibraryError, slug } from "../library";
 import { chooseLabel, lastChosen, usePicker } from "../picking";
 import { CanvasIcon, ImageIcon, KIND_NAMES, VideoIcon } from "./backgroundKinds";
 import { VideoCutter, type Chosen, type Cut } from "./VideoCutter";
-import styles from "./NewBackgroundDialog.module.css";
 
 const ID_PREFIX = "local.user";
+
+function FilePicker({ label, path, choose, children }: { label: string; path?: string; choose: ReactNode; children?: ReactNode }) {
+  return (
+    <Paper bg="var(--sunken)" p={12} radius="lg">
+      <Stack gap={8}>
+        <Text fw={500}>{label}</Text>
+        <Group gap={10} wrap="nowrap">
+          <Text flex={1} miw={0} ff="monospace" fz={12} style={{ overflowWrap: "anywhere" }}>
+            {path}
+          </Text>
+          {choose}
+        </Group>
+        {children}
+      </Stack>
+    </Paper>
+  );
+}
 
 const KINDS: { value: BackgroundKind; name: ReactNode }[] = [
   {
     value: "canvas",
     name: (
       <>
-        <CanvasIcon />
+        <CanvasIcon size={16} />
         {KIND_NAMES.canvas}
       </>
     ),
@@ -31,7 +49,7 @@ const KINDS: { value: BackgroundKind; name: ReactNode }[] = [
     value: "video",
     name: (
       <>
-        <VideoIcon />
+        <VideoIcon size={16} />
         {KIND_NAMES.video}
       </>
     ),
@@ -40,7 +58,7 @@ const KINDS: { value: BackgroundKind; name: ReactNode }[] = [
     value: "image",
     name: (
       <>
-        <ImageIcon />
+        <ImageIcon size={16} />
         {KIND_NAMES.image}
       </>
     ),
@@ -132,24 +150,25 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
 
   return (
     <Dialog title="New background" width={880} onClose={onClose} header={<Segments compact label="Type" options={KINDS} value={kind} onChange={setKind} />}>
-      <div className={styles.body}>
-        <div className={styles.preview}>
-          {kind === "canvas" && (
-            <div className={styles.stage}>
-              <canvas ref={canvasFrame.ref} className={styles.canvas} data-hidden={!canvasFrame.drawing || undefined} />
-            </div>
-          )}
-          {kind === "canvas" && canvasFrame.error && <Problem>{canvasFrame.error}</Problem>}
-          {kind === "video" && (chosenVideo ? <VideoCutter video={chosenVideo} onCut={setCut} /> : <div className={styles.stage} />)}
-          {kind === "image" && (
-            <div className={styles.stage}>
-              {picture && <img className={styles.canvas} alt="How the picture fills the keyboard" src={`data:image/jpeg;base64,${picture.value}`} />}
-              {pictures.picking.state === "loading" && <Loading label="Fitting the picture to the keyboard" />}
-            </div>
-          )}
-        </div>
-
-        <div className={styles.form}>
+      <NewItemColumns
+        preview={
+          <>
+            {kind === "canvas" && (
+              <PreviewStage>
+                <canvas ref={canvasFrame.ref} className={newItemClass.fill} data-hidden={!canvasFrame.drawing || undefined} />
+              </PreviewStage>
+            )}
+            {kind === "canvas" && canvasFrame.error && <Problem>{canvasFrame.error}</Problem>}
+            {kind === "video" && (chosenVideo ? <VideoCutter video={chosenVideo} onCut={setCut} /> : <PreviewStage />)}
+            {kind === "image" && (
+              <PreviewStage>
+                {picture && <img className={newItemClass.fill} alt="How the picture fills the keyboard" src={`data:image/jpeg;base64,${picture.value}`} />}
+                {pictures.picking.state === "loading" && <Loading label="Fitting the picture to the keyboard" />}
+              </PreviewStage>
+            )}
+          </>
+        }
+      >
           <Field label="Title" htmlFor="nb-title">
             <Input
               id="nb-title"
@@ -161,47 +180,51 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
                 setProblem(null);
               }}
             />
-            <span className={styles.id}>background.{id}</span>
+            <ItemId>background.{id}</ItemId>
           </Field>
 
           {kind === "image" && (
-            <div className={styles.file}>
-              <span className={styles.label}>Picture</span>
-              <div className={styles.fileRow}>
-                <span className={styles.path}>{pictures.picking.state === "loading" ? pictures.picking.path : picture?.path}</span>
-                <Button className={styles.choose} disabled={pictures.busy} onClick={() => void pictures.choose()}>
+            <FilePicker
+              label="Picture"
+              path={pictures.picking.state === "loading" ? pictures.picking.path : picture?.path}
+              choose={
+                <Button size="sm" disabled={pictures.busy} onClick={() => void pictures.choose()}>
                   {chooseLabel(pictures.picking, "Choose")}
                 </Button>
-              </div>
-            </div>
+              }
+            />
           )}
 
           {kind === "video" && (
-            <div className={styles.file}>
-              <span className={styles.label}>Video file</span>
-              <div className={styles.fileRow}>
-                <span className={styles.path}>{video?.path}</span>
-                <Button className={styles.choose} onClick={() => void chooseVideo()}>
+            <FilePicker
+              label="Video file"
+              path={video?.path}
+              choose={
+                <Button size="sm" onClick={() => void chooseVideo()}>
                   Choose
                 </Button>
-              </div>
+              }
+            >
               {video && (
                 <>
-                  <div className={styles.facts}>
+                  <Group gap="4px 12px" fz={12} c="dimmed">
                     <span>{video.facts.codec}</span>
                     <span>
                       {video.facts.width} × {video.facts.height}
                     </span>
                     <span>{Math.round(video.facts.fps ?? 0)} fps</span>
                     {video.facts.length !== null && <span>{clock(video.facts.length)}</span>}
-                  </div>
-                  {cut && reencodes(video.facts, cut) && <span className={styles.note}>Cropped and re-encoded on create</span>}
+                  </Group>
+                  {cut && reencodes(video.facts, cut) && (
+                    <Text fz={12} c="var(--note)">
+                      Cropped and re-encoded on create
+                    </Text>
+                  )}
                 </>
               )}
-            </div>
+            </FilePicker>
           )}
-        </div>
-      </div>
+      </NewItemColumns>
 
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
       {kind === "image" && pictures.problem && <Problem>{describeLibraryError(pictures.problem)}</Problem>}

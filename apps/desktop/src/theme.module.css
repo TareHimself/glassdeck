@@ -8,6 +8,10 @@
   font-weight: 600;
 }
 
+.button[data-variant="subtle"] {
+  color: var(--ink);
+}
+
 .button:where(:disabled, [data-disabled]) {
   opacity: 0.5;
   background: var(--button-bg);
@@ -47,6 +51,12 @@
   color: var(--muted);
   font-size: var(--text-md);
   font-weight: 500;
+}
+
+.segmentInner {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
 }
 
 .segments[data-compact] .segmentLabel {
@@ -120,6 +130,11 @@
   font-size: var(--text-xs);
   white-space: nowrap;
   box-shadow: var(--shadow-tooltip);
+}
+
+.paper {
+  background: var(--surface);
+  border-color: var(--line);
 }
 
 .modalOverlay {
@@ -307,4 +322,13 @@
 
 .radioCard[data-list-row] + .radioCard[data-list-row] {
   border-top: 1px solid var(--line);
+}
+
+.input[data-kind="number"] {
+  width: 76px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 10px;
+  font-family: var(--mono);
+  font-size: var(--text-md);
 }

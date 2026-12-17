@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const src = join(root, "src");
@@ -34,6 +34,10 @@ if (process.argv.includes("--prune")) {
   writeFileSync(debtPath, JSON.stringify(debt, null, 2) + "\n");
 }
 const problems = [];
+for (const file of files(src).filter((f) => f.endsWith(".tsx") || f.endsWith(".ts"))) {
+  for (const [, css] of readFileSync(file, "utf8").matchAll(/from "(\.{1,2}\/[^"]+\.css)"/g))
+    if (!existsSync(join(dirname(file), css))) problems.push(`${relative(root, file).replaceAll("\\", "/")}: imports ${css}, which does not exist`);
+}
 for (const [rule, { says }] of Object.entries(RULES)) {
   const listed = new Set(debt[rule] ?? []);
   for (const path of found[rule]) if (!listed.has(path)) problems.push(`${path}: ${says}`);

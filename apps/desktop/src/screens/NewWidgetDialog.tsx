@@ -1,13 +1,14 @@
 import { useState } from "react";
+import { Group, Stack, Text } from "@mantine/core";
 import { useNavigate } from "react-router";
 import { commands, PANEL_SIZE, SMALLEST_WIDGET, WIDGET_AREA, type Dims, type LibraryError, type Sizing } from "../bindings";
 import { Button } from "../components/Button";
 import { Dialog, DialogActions } from "../components/Dialog";
 import { Field, Input } from "../components/Input";
+import { ItemId, PreviewStage, newItemClass } from "../components/NewItem";
 import { Problem } from "../components/Problem";
 import { Segments } from "../components/Segments";
 import { describeLibraryError, slug } from "../library";
-import styles from "./NewWidgetDialog.module.css";
 
 const ID_PREFIX = "local.user";
 
@@ -71,9 +72,9 @@ function DimsInput({ name, dims, onChange }: { name: string; dims: Dims; onChang
     onChange(next);
   };
   const field = (axis: keyof Dims, label: string, limit: number) => (
-    <input
+    <Input
       type="number"
-      className={styles.number}
+      variant="number"
       aria-label={`${name} ${label}`}
       step={1}
       value={draft[axis]}
@@ -85,12 +86,14 @@ function DimsInput({ name, dims, onChange }: { name: string; dims: Dims; onChang
     />
   );
   return (
-    <div className={styles.row}>
-      <span className={styles.rowName}>{name}</span>
+    <Group gap={8} wrap="nowrap">
+      <Text flex={1} c="dimmed">
+        {name}
+      </Text>
       {field("w", "width", PANEL_SIZE.w)}
-      <span className={styles.times}>×</span>
+      <Text c="dimmed">×</Text>
       {field("h", "height", PANEL_SIZE.h)}
-    </div>
+    </Group>
   );
 }
 
@@ -113,13 +116,13 @@ export function NewWidgetDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog title="New widget" width={600} onClose={onClose}>
-      <div className={styles.area} style={{ aspectRatio: `${WIDGET_AREA.w} / ${WIDGET_AREA.h}` }}>
-        {mode === "range" && <div className={styles.bound} style={centred(dims.max)} />}
-        {mode === "range" && <div className={styles.bound} style={centred(dims.min)} />}
-        <div className={styles.box} style={centred(dims.size)}>
+      <PreviewStage wallpaper className={newItemClass.sizes} style={{ aspectRatio: `${WIDGET_AREA.w} / ${WIDGET_AREA.h}` }}>
+        {mode === "range" && <div className={newItemClass.bound} style={centred(dims.max)} />}
+        {mode === "range" && <div className={newItemClass.bound} style={centred(dims.min)} />}
+        <div className={newItemClass.box} style={centred(dims.size)}>
           {title}
         </div>
-      </div>
+      </PreviewStage>
 
       <Field label="Title" htmlFor="nw-title">
         <Input
@@ -132,18 +135,18 @@ export function NewWidgetDialog({ onClose }: { onClose: () => void }) {
             setProblem(null);
           }}
         />
-        <span className={styles.id}>widget.{id}</span>
+        <ItemId>widget.{id}</ItemId>
       </Field>
 
-      <div className={styles.size}>
-        <div className={styles.sizeHead}>
-          <span className={styles.label}>Size</span>
+      <Stack gap={10}>
+        <Group justify="space-between" gap={12}>
+          <Text fw={500}>Size</Text>
           <Segments compact label="Resizing" options={MODES} value={mode} onChange={setMode} />
-        </div>
+        </Group>
         {boundsOf(mode).map(({ bound, name }) => (
           <DimsInput key={bound} name={name} dims={dims[bound]} onChange={(next) => setDims({ ...dims, [bound]: next })} />
         ))}
-      </div>
+      </Stack>
 
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
 

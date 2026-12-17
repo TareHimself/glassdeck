@@ -5,17 +5,17 @@ import { Button } from "../components/Button";
 import { Dialog, DialogActions } from "../components/Dialog";
 import { EffectStrip } from "../components/EffectStrip";
 import { Field, Input } from "../components/Input";
+import { ItemId, NewItemColumns, newItemClass } from "../components/NewItem";
 import { Problem } from "../components/Problem";
 import { Segments } from "../components/Segments";
 import { useStartingStill, useStripKeys } from "../effects";
 import { describeLibraryError, slug } from "../library";
-import styles from "./NewEffectDialog.module.css";
 
 const ID_PREFIX = "local.user";
 
 function ScriptIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="#6fd3e0" strokeWidth="1.8" strokeLinecap="round">
+    <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="var(--tag-script-ink)" strokeWidth="1.8" strokeLinecap="round">
       <path d="M4 6h12M4 10h8M4 14h10" />
     </svg>
   );
@@ -23,7 +23,7 @@ function ScriptIcon() {
 
 function ShaderIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="#c79bff" strokeWidth="1.8">
+    <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="var(--tag-shader-ink)" strokeWidth="1.8">
       <path d="M7 5l-4 5 4 5M13 5l4 5-4 5" />
     </svg>
   );
@@ -70,9 +70,7 @@ export function NewEffectDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog title="New effect" width={880} onClose={onClose} header={<Segments compact label="Written as" options={PROGRAMS} value={program} onChange={setProgram} />}>
-      <div className={styles.columns}>
-        <EffectStrip className={styles.preview} keys={keys} picture={still.state === "ready" ? still.picture : null} />
-        <div className={styles.fields}>
+      <NewItemColumns preview={<EffectStrip className={newItemClass.strip} keys={keys} picture={still.state === "ready" ? still.picture : null} />}>
           <Field label="Title" htmlFor="ne-title">
             <Input
               id="ne-title"
@@ -84,10 +82,9 @@ export function NewEffectDialog({ onClose }: { onClose: () => void }) {
                 setProblem(null);
               }}
             />
-            <span className={styles.id}>effect.{id}</span>
+            <ItemId>effect.{id}</ItemId>
           </Field>
-        </div>
-      </div>
+      </NewItemColumns>
 
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
 

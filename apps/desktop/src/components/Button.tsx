@@ -4,7 +4,7 @@ import { Link, type LinkProps } from "react-router";
 
 export type ButtonVariant = "primary" | "secondary" | "quiet";
 
-type Variant = { variant?: ButtonVariant };
+type Variant = { variant?: ButtonVariant; size?: "sm" | "md" };
 
 const MANTINE_VARIANT = { primary: "filled", secondary: "default", quiet: "subtle" } as const;
 
