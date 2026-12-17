@@ -128,6 +128,18 @@ const PAGES = [
     },
     knownGaps: { details: "the board lists the keyboard's system version, which the keyboard doesn't report" },
   },
+  {
+    board: "KeyTravelSlider.dc.html",
+    app: "/keyboard/actuation",
+    elements: {
+      title: "main h1",
+      pause: { both: 'main header button:has-text("Pause")', look: BOX_LOOK },
+      keys: { both: 'section[aria-label="Keys"]', anyHeight: true, look: BOX_LOOK },
+      slider: { both: "input[type=range]", xOnly: true, look: ["accentColor"] },
+      number: { both: 'input[type=number][aria-label="Actuation point"]', xOnly: true, look: BOX_LOOK },
+      reset: { both: 'button:has-text("Reset")', xOnly: true, look: BOX_LOOK },
+    },
+  },
 ];
 
 const TOLERANCE_PX = 1;
@@ -135,7 +147,7 @@ const TOLERANCE_PX = 1;
 function spec(element, side) {
   if (typeof element === "string") return { box: element, look: element, props: TEXT_LOOK };
   const pick = (s) => s.both ?? s[side];
-  return { box: pick(element.box ?? element), look: pick(element), props: element.look ?? TEXT_LOOK, sizeOnly: element.sizeOnly ?? false, anyHeight: element.anyHeight ?? false };
+  return { box: pick(element.box ?? element), look: pick(element), props: element.look ?? TEXT_LOOK, sizeOnly: element.sizeOnly ?? false, anyHeight: element.anyHeight ?? false, xOnly: element.xOnly ?? false };
 }
 
 async function read(page, selector, props) {
@@ -154,10 +166,10 @@ async function measure(page, url, elements, side, opens) {
   await page.waitForTimeout(500);
   const out = {};
   for (const [name, element] of Object.entries(elements)) {
-    const { box, look, props, sizeOnly, anyHeight } = spec(element, side);
+    const { box, look, props, sizeOnly, anyHeight, xOnly } = spec(element, side);
     const boxed = await read(page, box, []);
     const looked = await read(page, look, props);
-    const measured = boxed && (sizeOnly ? boxed.box.slice(2) : anyHeight ? boxed.box.slice(0, 3) : boxed.box);
+    const measured = boxed && (sizeOnly ? boxed.box.slice(2) : anyHeight ? boxed.box.slice(0, 3) : xOnly ? [boxed.box[0], boxed.box[2]] : boxed.box);
     out[name] = boxed && looked ? { box: measured, style: looked.style } : null;
   }
   return out;

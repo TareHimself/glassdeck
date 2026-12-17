@@ -3,6 +3,7 @@ import type { OptionView, PanelItem, SecretView, Value } from "../bindings";
 import { parseColor } from "../color";
 import { ColorField } from "./ColorField";
 import { Input } from "./Input";
+import { Range } from "./Range";
 import { Select } from "./Select";
 import styles from "./OptionControls.module.css";
 
@@ -47,9 +48,9 @@ function Control({ option, changed, onChange }: { option: OptionView; changed: b
               {kind.unit ? ` ${kind.unit}` : ""}
             </span>
           </div>
-          <input
+          <Range
             id={id}
-            type="range"
+            className={styles.rangeInput}
             min={kind.min ?? 0}
             max={kind.max ?? 1}
             step={kind.step ?? "any"}

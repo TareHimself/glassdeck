@@ -1,18 +1,18 @@
 import { useEffect, useState } from "react";
-import { commands, type KeyTravel as Key, type PanelLayout, type PanelRect, type TravelRead } from "../bindings";
+import { commands, type KeyTravel as Key, type PanelLayout, type TravelRead } from "../bindings";
 import { Button } from "../components/Button";
-import { classes } from "../components/classes";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { describeKeyboardError } from "../keyboard";
-import { heightOf, NO_HISTORY, nextHistories, scaleOf, tracePoints, type KeyHistory } from "../keyTravel";
+import { NO_HISTORY, nextHistories, scaleOf, type KeyHistory } from "../keyTravel";
 import { Card } from "../components/Card";
-import styles from "./KeyActuation.module.css";
+import { Group, Stack, Text, Title } from "@mantine/core";
+import { Input } from "../components/Input";
+import { KeyMap, TravelTrace } from "../components/KeyTravel";
+import { Range } from "../components/Range";
 
 /** The pause between one read finishing and the next starting. */
 const READ_GAP_MS = 30;
-const TRACE_WIDTH = 800;
-const TRACE_HEIGHT = 200;
 const LOWEST_ACTUATION = 200;
 const DEEPEST_ACTUATION = 1200;
 
@@ -48,75 +48,6 @@ function useReading(on: boolean): Reading {
   return reading;
 }
 
-type Box = { left: number; top: number; width: number; height: number };
-
-function boxOf(rect: PanelRect): Box {
-  return { left: rect.x ?? 0, top: rect.y ?? 0, width: rect.w ?? 0, height: rect.h ?? 0 };
-}
-
-function percentOf(value: number, scale: number): string {
-  return `${Math.min(100, (value / scale) * 100)}%`;
-}
-
-function KeyMap({ layout, keys, scale, selected, onPick }: { layout: PanelLayout; keys: Key[]; scale: number; selected: number; onPick: (key: number) => void }) {
-  const boxes = layout.keys.map(boxOf);
-  const left = Math.min(...boxes.map((b) => b.left));
-  const top = Math.min(...boxes.map((b) => b.top));
-  const width = Math.max(...boxes.map((b) => b.left + b.width)) - left;
-  const height = Math.max(...boxes.map((b) => b.top + b.height)) - top;
-  return (
-    <Card label="Keys">
-      <div className={styles.map} style={{ aspectRatio: `${width} / ${height}` }}>
-        {boxes.map((box, i) => {
-          const key = keys[i];
-          const label = layout.labels[i] || "Space";
-          return (
-            <button
-              key={i}
-              type="button"
-              className={styles.key}
-              aria-label={label}
-              aria-pressed={selected === i}
-              onClick={() => onPick(i)}
-              style={{
-                left: `${((box.left - left) / width) * 100}%`,
-                top: `${((box.top - top) / height) * 100}%`,
-                width: `${(box.width / width) * 100}%`,
-                height: `${(box.height / height) * 100}%`,
-              }}
-            >
-              {key && (
-                <>
-                  <span className={styles.fill} data-pressed={key.pressed || undefined} style={{ height: percentOf(key.travel, scale) }} />
-                  <span className={styles.actuation} data-set={key.overridden || undefined} style={{ bottom: percentOf(key.actuation, scale) }} />
-                </>
-              )}
-              <span className={styles.keyLabel}>{label}</span>
-            </button>
-          );
-        })}
-      </div>
-      <div className={styles.legend}>
-        <span className={styles.legendItem}>
-          <span className={styles.swatch} />
-          Travel
-        </span>
-        <span className={styles.legendItem}>
-          <span className={styles.swatch} data-pressed />
-          Pressed
-        </span>
-        <span className={styles.legendItem}>
-          <span className={styles.line} />
-          Actuation point
-        </span>
-        <span className={styles.legendItem}>
-          <span className={styles.line} data-set />
-          Set here
-        </span>
-      </div>
-    </Card>
-  );
-}
 
 /** A typed or dragged point, until it's sent. */
 type Draft = number | null;
@@ -147,41 +78,42 @@ function ActuationControl({ index, keyNow }: { index: number; keyNow: Key }) {
   };
   return (
     <>
-      <div className={styles.control}>
-        <label htmlFor="actuation" className={styles.controlName}>
+      <Group gap={12} py={12} style={{ borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)" }}>
+        <Text component="label" htmlFor="actuation" fz={13} fw={600}>
           Actuation point
-        </label>
-        <input
+        </Text>
+        <Range
           id="actuation"
-          type="range"
           min={LOWEST_ACTUATION}
           max={DEEPEST_ACTUATION}
           step={10}
           value={shown}
-          className={styles.slider}
+          style={{ flex: "1 1 260px" }}
           onChange={(e) => setDraft(Number(e.target.value))}
           onPointerUp={sendDraft}
           onKeyUp={sendDraft}
         />
-        <input
+        <Input
           type="number"
+          variant="code"
           aria-label="Actuation point"
           min={LOWEST_ACTUATION}
           max={DEEPEST_ACTUATION}
           value={typed ?? String(shown)}
-          className={styles.number}
-          data-set={keyNow.overridden || undefined}
+          style={{ width: 76, color: keyNow.overridden ? "var(--accent-soft)" : undefined }}
           onChange={(e) => setTyped(e.target.value)}
           onBlur={sendTyped}
           onKeyDown={(e) => {
             if (e.key === "Enter") sendTyped();
           }}
         />
-        <span className={styles.keymap}>Keymap {keyNow.keymap_actuation}</span>
-        <Button className={styles.reset} disabled={!keyNow.overridden} onClick={() => void send(null)}>
+        <Text fz={12} c="dimmed">
+          Keymap {keyNow.keymap_actuation}
+        </Text>
+        <Button size="sm" disabled={!keyNow.overridden} onClick={() => void send(null)}>
           Reset
         </Button>
-      </div>
+      </Group>
       {problem && <Problem>{problem}</Problem>}
     </>
   );
@@ -195,44 +127,31 @@ function Selected({ index, label, keyNow, history, scale }: { index: number; lab
   const short = history.highest > 0 && history.highest < keyNow.actuation;
   const stats: [string, string, string?][] = [
     ["Travel", String(keyNow.travel)],
-    ["Actuation point", String(keyNow.actuation), keyNow.overridden ? styles.set : undefined],
+    ["Actuation point", String(keyNow.actuation), keyNow.overridden ? "var(--accent-soft)" : undefined],
     releaseStat(keyNow),
     ["Last peak", history.lastPeak === null ? "-" : String(history.lastPeak)],
-    ["Highest", history.highest > 0 ? String(history.highest) : "-", short ? styles.short : undefined],
-    ["State", keyNow.pressed ? "Pressed" : "Up", keyNow.pressed ? styles.pressed : styles.up],
+    ["Highest", history.highest > 0 ? String(history.highest) : "-", short ? "var(--attention)" : undefined],
+    ["State", keyNow.pressed ? "Pressed" : "Up", keyNow.pressed ? "var(--accent-soft)" : "var(--muted)"],
   ];
   return (
     <Card label="Selected key">
-      <div className={styles.stats}>
-        <h2 className={styles.keyName}>{label}</h2>
+      <Group gap={24} align="baseline">
+        <Title order={2} fz={20} fw={700} miw={48}>
+          {label}
+        </Title>
         {stats.map(([name, value, tone]) => (
-          <div key={name} className={styles.stat}>
-            <span className={styles.statName}>{name}</span>
-            <span className={classes(styles.statValue, tone)}>{value}</span>
-          </div>
+          <Stack key={name} gap={0}>
+            <Text fz={12} c="dimmed">
+              {name}
+            </Text>
+            <Text ff="monospace" fz={18} c={tone ?? "var(--ink)"}>
+              {value}
+            </Text>
+          </Stack>
         ))}
-      </div>
+      </Group>
       <ActuationControl key={index} index={index} keyNow={keyNow} />
-      <svg viewBox={`0 0 ${TRACE_WIDTH} ${TRACE_HEIGHT}`} preserveAspectRatio="none" role="img" aria-label={`Travel of ${label} over the last 4 seconds`} className={styles.trace}>
-        <line x1="0" x2={TRACE_WIDTH} y1={heightOf(keyNow.actuation, scale, TRACE_HEIGHT)} y2={heightOf(keyNow.actuation, scale, TRACE_HEIGHT)} className={styles.actuationLine} />
-        {keyNow.release.kind === "at" && (
-          <line x1="0" x2={TRACE_WIDTH} y1={heightOf(keyNow.release.travel, scale, TRACE_HEIGHT)} y2={heightOf(keyNow.release.travel, scale, TRACE_HEIGHT)} className={styles.releaseLine} />
-        )}
-        <polyline points={tracePoints(history.trace, scale, TRACE_WIDTH, TRACE_HEIGHT)} className={styles.travelLine} />
-      </svg>
-      <div className={styles.legend}>
-        <span>Last 4 seconds</span>
-        <span className={styles.legendItem}>
-          <span className={styles.dashed} />
-          Actuation point
-        </span>
-        {keyNow.release.kind === "at" && (
-          <span className={styles.legendItem}>
-            <span className={styles.dotted} />
-            Release point
-          </span>
-        )}
-      </div>
+      <TravelTrace label={label} keyNow={keyNow} history={history} scale={scale} />
     </Card>
   );
 }
@@ -255,27 +174,35 @@ export function KeyActuation() {
   const scale = scaleOf(histories);
   const keyNow = keys[selected];
   return (
-    <div className={styles.page}>
+    <Stack gap={20} w="100%" maw={1040} mx="auto">
       <PageHeader
         title="Key actuation"
         back={{ to: "/keyboard", label: "Keyboard" }}
         actions={
-          <div className={styles.actions}>
-            {read?.state === "keys" && <span className={styles.mode}>Actuation mode {read.actuation_mode}</span>}
-            <Button className={styles.pause} onClick={() => setPaused(!paused)}>
+          <Group gap={12}>
+            {read?.state === "keys" && (
+              <Text fz={13} c="dimmed">
+                Actuation mode {read.actuation_mode}
+              </Text>
+            )}
+            <Button size="sm" onClick={() => setPaused(!paused)}>
               {paused ? "Resume" : "Pause"}
             </Button>
-          </div>
+          </Group>
         }
       />
       {problem && <Problem>{problem}</Problem>}
-      {read?.state === "not_reported" && <div className={styles.hint}>The key scanner's firmware ({read.firmware}) doesn't report key travel.</div>}
+      {read?.state === "not_reported" && (
+        <Text fz={13} c="dimmed" pl={16}>
+          The key scanner's firmware ({read.firmware}) doesn't report key travel.
+        </Text>
+      )}
       {layout && read?.state === "keys" && (
         <>
           <KeyMap layout={layout} keys={keys} scale={scale} selected={selected} onPick={setPicked} />
           {keyNow && <Selected index={selected} label={layout.labels[selected] || "Space"} keyNow={keyNow} history={histories[selected] ?? NO_HISTORY} scale={scale} />}
         </>
       )}
-    </div>
+    </Stack>
   );
 }

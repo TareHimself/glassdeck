@@ -1,0 +1,4 @@
+.range {
+  min-height: 32px;
+  accent-color: var(--accent);
+}

@@ -88,10 +88,8 @@
   color: var(--muted);
 }
 
-.range > input {
+.rangeInput {
   width: 100%;
-  min-height: 32px;
-  accent-color: var(--accent);
 }
 
 .section {
