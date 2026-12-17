@@ -1,0 +1,42 @@
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+
+const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const src = join(root, "src");
+const debtPath = join(root, "ui-debt.json");
+
+const RULES = {
+  screenCss: { says: "screens are laid out with Mantine, not their own CSS file", finds: (path) => path.startsWith("src/screens/") && path.endsWith(".module.css") },
+  rawControls: { says: "screens use Mantine controls, not raw <button>, <input>, <select> or <textarea>", finds: (path, text) => path.startsWith("src/screens/") && path.endsWith(".tsx") && /<(button|input|select|textarea)\b/.test(text) },
+  rawColours: { says: "colours come from tokens.json, not hex, rgb() or hsl() written in place", finds: (path, text) => !TOKEN_FILES.has(path) && /\.(css|tsx?)$/.test(path) && /#[0-9a-fA-F]{3,8}\b|\b(rgba?|hsla?)\(/.test(text) },
+};
+const TOKEN_FILES = new Set(["src/tokens.json", "src/tokenVariables.ts", "src/theme.ts", "src/bindings.ts"]);
+
+function files(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));
+}
+
+const found = Object.fromEntries(Object.keys(RULES).map((rule) => [rule, []]));
+for (const file of files(src)) {
+  const path = relative(root, file).replaceAll("\\", "/");
+  const text = readFileSync(file, "utf8");
+  for (const [rule, { finds }] of Object.entries(RULES)) if (finds(path, text)) found[rule].push(path);
+}
+
+if (process.argv.includes("--write-debt")) {
+  writeFileSync(debtPath, JSON.stringify(found, null, 2) + "\n");
+  process.exit(0);
+}
+
+const debt = JSON.parse(readFileSync(debtPath, "utf8"));
+const problems = [];
+for (const [rule, { says }] of Object.entries(RULES)) {
+  const listed = new Set(debt[rule] ?? []);
+  for (const path of found[rule]) if (!listed.has(path)) problems.push(`${path}: ${says}`);
+  for (const path of listed) if (!found[rule].includes(path)) problems.push(`${path}: is clean now, take it out of ui-debt.json "${rule}"`);
+}
+if (problems.length) {
+  console.error(problems.join("\n"));
+  process.exit(1);
+}
+console.log(`UI check passed. Still to move: ${Object.entries(found).map(([rule, list]) => `${list.length} ${rule}`).join(", ")}.`);

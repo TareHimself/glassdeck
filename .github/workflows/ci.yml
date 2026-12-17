@@ -95,6 +95,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm preview-wasm
       - run: pnpm typecheck
+      - run: pnpm check:ui
       # Against the mock backend, in the runner's own Edge.
       - run: pnpm exec playwright test
 
