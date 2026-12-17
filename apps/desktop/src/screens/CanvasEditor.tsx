@@ -16,9 +16,11 @@ import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, typ
 import { OptionControls, type Chosen } from "../components/OptionControls";
 import { chooseSecret } from "../secrets";
 import { Card } from "../components/Card";
-import { editorClass } from "../components/EditorParts";
+import { CardSideNote, editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
-import styles from "./CanvasEditor.module.css";
+import { MediaStage, PlayButton, mediaClass } from "../components/MediaParts";
+import { LiveInputs } from "../components/LiveInputs";
+import { Box, Group, Stack, Text } from "@mantine/core";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
 const FILES = ["canvas.slang", "keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
@@ -68,19 +70,6 @@ const VECTOR_WIDTH = 4;
 /** Three or four components read as a color, as the canvases write them with `color.hex`; anything else as numbers. */
 function isColor(input: InputReading): boolean {
   return input.values.length === 3 || input.values.length === 4;
-}
-
-function PlayIcon({ playing }: { playing: boolean }) {
-  return playing ? (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
-      <rect x="3" y="2" width="3.5" height="12" rx="1" />
-      <rect x="9.5" y="2" width="3.5" height="12" rx="1" />
-    </svg>
-  ) : (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
-      <path d="M4 2.5v11l9-5.5z" />
-    </svg>
-  );
 }
 
 export function CanvasEditor({ id }: { id: string }) {
@@ -210,7 +199,7 @@ export function CanvasEditor({ id }: { id: string }) {
 
       <div className={editorClass.columns}>
         <SourcePanel
-          className={styles.source}
+          className={editorClass.codeSide}
           tabs={FILES}
           tab={tab}
           onTab={setTab}
@@ -224,59 +213,45 @@ export function CanvasEditor({ id }: { id: string }) {
           runError={markedError(runStatus)}
         />
 
-        <div className={styles.side}>
-          <section aria-label="Preview" className={styles.preview}>
-            <div className={styles.stage}>
-              <canvas ref={live.ref} className={styles.frame} aria-label={`${background.title} preview`} data-hidden={frame.state !== "frame" || undefined} />
-              {showArea && layout && <div className={styles.area} style={placed(layout.widget_area)} />}
-              {showKeys && layout?.keys.map((key, i) => <div key={i} className={styles.key} style={placed(key)} />)}
+        <div className={editorClass.previewSide}>
+          <Stack component="section" aria-label="Preview" gap={10}>
+            <MediaStage tone="sunken">
+              <canvas ref={live.ref} className={mediaClass.fill} aria-label={`${background.title} preview`} data-hidden={frame.state !== "frame" || undefined} />
+              {showArea && layout && <div className={mediaClass.areaOutline} style={placed(layout.widget_area)} />}
+              {showKeys && layout?.keys.map((key, i) => <div key={i} className={mediaClass.keyOutline} style={placed(key)} />)}
               <RunNote status={runStatus} />
-            </div>
-            <div className={styles.controls}>
-              <button type="button" className={styles.play} aria-label={playing ? "Pause" : "Play"} onClick={togglePlay}>
-                <PlayIcon playing={playing} />
-              </button>
-              <button type="button" className={styles.control} onClick={() => void commands.restartCanvas()}>
-                Restart
-              </button>
-              <span className={styles.time}>frame.time {frame.state === "frame" ? frame.time.toFixed(2) : "0.00"} s</span>
-              <button type="button" className={styles.control} disabled={frame.state !== "frame"} onClick={() => frame.state === "frame" && void choosePreviewFrame(frame.time)}>
+            </MediaStage>
+            <Group gap={8}>
+              <PlayButton playing={playing} disabled={false} onClick={togglePlay} />
+              <Button onClick={() => void commands.restartCanvas()}>Restart</Button>
+              <Text ff="monospace" fz={13} c="dimmed" px={6} style={{ whiteSpace: "nowrap" }}>
+                frame.time {frame.state === "frame" ? frame.time.toFixed(2) : "0.00"} s
+              </Text>
+              <Button disabled={frame.state !== "frame"} onClick={() => frame.state === "frame" && void choosePreviewFrame(frame.time)}>
                 {previewSet ? "Preview set" : "Use this frame"}
-              </button>
-              <div className={styles.spacer} />
-              <button type="button" className={styles.control} aria-pressed={showKeys} onClick={() => setShowKeys(!showKeys)}>
+              </Button>
+              <Box flex={1} />
+              <Button aria-pressed={showKeys} onClick={() => setShowKeys(!showKeys)}>
                 Keys
-              </button>
-              <button type="button" className={styles.control} aria-pressed={showArea} onClick={() => setShowArea(!showArea)}>
+              </Button>
+              <Button aria-pressed={showArea} onClick={() => setShowArea(!showArea)}>
                 Widget area
-              </button>
-            </div>
-          </section>
+              </Button>
+            </Group>
+          </Stack>
 
-          <Card label="Inputs" title="Inputs, live" side={<span className={styles.note}>set by keyboard.luau</span>}>
-            <div className={styles.inputs}>
-              {colors.map((input) => (
-                <div key={input.name} className={styles.input}>
-                  <span className={styles.swatch} style={{ background: hexOf(input.values) }} />
-                  <span className={styles.inputName}>{input.name}</span>
-                  <span className={styles.muted}>{hexOf(input.values)}</span>
-                </div>
-              ))}
-              {numbers.map((input) => (
-                <div key={input.name} className={styles.input} data-wide={input.values.length > VECTOR_WIDTH || undefined}>
-                  <span className={styles.inputName}>{input.name}</span>
-                  <span className={styles.number}>{numbersOf(input.values)}</span>
-                </div>
-              ))}
-            </div>
+          <Card label="Inputs" title="Inputs, live" side={<CardSideNote>set by keyboard.luau</CardSideNote>}>
+            <LiveInputs colors={colors.map((input) => ({ name: input.name, hex: hexOf(input.values) }))} numbers={numbers.map((input) => ({ name: input.name, text: numbersOf(input.values), wide: input.values.length > VECTOR_WIDTH }))} />
           </Card>
 
           {hasOptions && (
-            <Card label="Options" title="Options" side={<span className={styles.note}>from config.luau</span>}>
+            <Card label="Options" title="Options" side={<CardSideNote>from config.luau</CardSideNote>}>
               {panel.state === "ready" ? (
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
               ) : (
-                <div className={styles.failed}>{panel.reason}</div>
+                <Text ff="monospace" fz={12} c="var(--danger)" style={{ overflowWrap: "anywhere" }}>
+                  {panel.reason}
+                </Text>
               )}
             </Card>
           )}

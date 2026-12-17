@@ -2,7 +2,7 @@ import { CONVERSION_FAILED } from "../previews";
 import { useApplyTheme } from "../applying";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { commands, events, type LibraryError, type VideoBackground, type VideoFacts } from "../bindings";
 import { Button } from "../components/Button";
 import { Dialog, DialogActions } from "../components/Dialog";
@@ -10,11 +10,12 @@ import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { convertedPercent, type Converting } from "../conversions";
 import { describeLibraryError } from "../library";
-import { VideoCutter, type Chosen } from "./VideoCutter";
+import { VideoCutter, type Chosen } from "../components/VideoCutter";
 import { Card } from "../components/Card";
 import { editorClass } from "../components/EditorParts";
+import { ConvertingOverlay, FactGrid, FromPath, MediaStage, PathRow, PlayButton, TrackBar, mediaClass } from "../components/MediaParts";
+import { Group, Text } from "@mantine/core";
 import pageStyles from "../components/Page.module.css";
-import styles from "./VideoPage.module.css";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
 
@@ -48,12 +49,11 @@ function ReplaceDialog({ id, onClose }: { id: string; onClose: () => void }) {
 
   return (
     <Dialog title="Replace video" width={720} onClose={onClose}>
-      <div className={styles.fileRow}>
-        <span className={styles.path}>{video?.path}</span>
-        <Button className={styles.small} onClick={() => void choose()}>
+      <PathRow path={video?.path}>
+        <Button size="sm" onClick={() => void choose()}>
           Choose
         </Button>
-      </div>
+      </PathRow>
       {video && <VideoCutter video={video} onCut={(cut) => setVideo({ ...video, cut })} />}
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
       <DialogActions>
@@ -69,26 +69,13 @@ function ReplaceDialog({ id, onClose }: { id: string; onClose: () => void }) {
 }
 
 function Facts({ facts, from }: { facts: VideoFacts; from: string }) {
-  return (
-    <div className={styles.facts}>
-      <span className={styles.muted}>Codec</span>
-      <span>{facts.codec}</span>
-      <span className={styles.muted}>Size</span>
-      <span>
-        {facts.width} × {facts.height}
-      </span>
-      <span className={styles.muted}>Frame rate</span>
-      <span>{Math.round(facts.fps ?? 0)} fps</span>
-      {facts.length !== null && (
-        <>
-          <span className={styles.muted}>Length</span>
-          <span>{clock(facts.length)}</span>
-        </>
-      )}
-      <span className={styles.muted}>From</span>
-      <span className={styles.from}>{from}</span>
-    </div>
-  );
+  const rows: [string, ReactNode][] = [
+    ["Codec", facts.codec],
+    ["Size", `${facts.width} × ${facts.height}`],
+    ["Frame rate", `${Math.round(facts.fps ?? 0)} fps`],
+  ];
+  if (facts.length !== null) rows.push(["Length", clock(facts.length)]);
+  return <FactGrid facts={rows} from={from} />;
 }
 
 export function VideoPage({ id }: { id: string }) {
@@ -174,11 +161,11 @@ export function VideoPage({ id }: { id: string }) {
 
       <div className={editorClass.topColumns}>
         <section aria-label="Preview" className={pageStyles.main}>
-          <div className={styles.stage}>
+          <MediaStage>
             {video && !unplayable && (
               <video
                 ref={player}
-                className={styles.video}
+                className={mediaClass.fill}
                 src={convertFileSrc(video.path)}
                 autoPlay
                 loop
@@ -189,58 +176,41 @@ export function VideoPage({ id }: { id: string }) {
                 onError={() => setUnplayable(true)}
               />
             )}
-            {video && unplayable && preview && <img className={styles.video} alt="" src={`data:image/jpeg;base64,${preview}`} />}
-            {converting && (
-              <div className={styles.converting}>
-                <span className={styles.convertingTitle}>Converting</span>
-                <div className={styles.bar}>
-                  <div className={styles.barFill} style={{ width: `${(converting.fraction ?? 0) * 100}%` }} />
-                </div>
-                {convertedPercent(converting) && <span className={styles.percent}>{convertedPercent(converting)}</span>}
-              </div>
-            )}
-          </div>
-          <div className={styles.controls}>
-            <button type="button" className={styles.play} aria-label={playing ? "Pause" : "Play"} disabled={!video || unplayable} onClick={togglePlay}>
-              {playing ? (
-                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
-                  <rect x="3" y="2" width="3.5" height="12" rx="1" />
-                  <rect x="9.5" y="2" width="3.5" height="12" rx="1" />
-                </svg>
-              ) : (
-                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
-                  <path d="M4 2.5v11l9-5.5z" />
-                </svg>
-              )}
-            </button>
-            <div className={styles.progress}>
-              <div className={styles.progressFill} style={{ width: length ? `${(time / length) * 100}%` : 0 }} />
-            </div>
-            <span className={styles.clock}>
+            {video && unplayable && preview && <img className={mediaClass.fill} alt="" src={`data:image/jpeg;base64,${preview}`} />}
+            {converting && <ConvertingOverlay fraction={converting.fraction ?? 0} percent={convertedPercent(converting)} />}
+          </MediaStage>
+          <Group gap={10}>
+            <PlayButton playing={playing} disabled={!video || unplayable} onClick={togglePlay} />
+            <TrackBar fraction={length ? time / length : 0} className={editorClass.grow} />
+            <Text ff="monospace" fz={13} c="dimmed" style={{ whiteSpace: "nowrap" }}>
               {clock(time)} / {clock(length)}
-            </span>
-          </div>
-          {unplayable && <span className={styles.muted}>This video can't play in the app</span>}
+            </Text>
+          </Group>
+          {unplayable && (
+            <Text fz={13} c="dimmed">
+              This video can't play in the app
+            </Text>
+          )}
         </section>
 
         <aside className={editorClass.aside}>
           <Card
             title="Video"
             side={
-              <Button className={styles.small} disabled={converting !== null} onClick={() => setReplacing(true)}>
+              <Button size="sm" disabled={converting !== null} onClick={() => setReplacing(true)}>
                 Replace file
               </Button>
             }
           >
-            {video ? <Facts facts={video.facts} from={record.from} /> : <span className={styles.from}>{record.from}</span>}
+            {video ? <Facts facts={video.facts} from={record.from} /> : <FromPath from={record.from} />}
           </Card>
           <Card title="Preview image">
-            <div className={styles.still}>
-              <div className={styles.thumb}>{preview && <img alt="" src={`data:image/jpeg;base64,${preview}`} />}</div>
+            <Group gap={12} wrap="nowrap">
+              <div className={mediaClass.thumb}>{preview && <img alt="" src={`data:image/jpeg;base64,${preview}`} />}</div>
               <Button disabled={!video || unplayable} onClick={() => void grabFrame()}>
                 Use this frame
               </Button>
-            </div>
+            </Group>
           </Card>
         </aside>
       </div>

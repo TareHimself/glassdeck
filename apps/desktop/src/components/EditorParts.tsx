@@ -53,4 +53,13 @@ export function ChoiceGrid<T>({ label, choices, chosen, onChoose }: { label: str
   );
 }
 
-export const editorClass = { columns: styles.columns, topColumns: styles.topColumns, aside: styles.aside, source: styles.source, wallpaperStage: styles.wallpaperStage, outlinedBox: styles.outlinedBox, failed: styles.failed, previewStrip: styles.previewStrip };
+export const editorClass = { grow: styles.grow, codeSide: styles.codeSide, previewSide: styles.previewSide, columns: styles.columns, topColumns: styles.topColumns, aside: styles.aside, source: styles.source, wallpaperStage: styles.wallpaperStage, outlinedBox: styles.outlinedBox, failed: styles.failed, previewStrip: styles.previewStrip };
+
+/** The small mono note beside a card's title, saying where its values come from. */
+export function CardSideNote({ children }: { children: ReactNode }) {
+  return (
+    <Text span ff="monospace" fz={12} c="dimmed">
+      {children}
+    </Text>
+  );
+}

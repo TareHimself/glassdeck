@@ -12,6 +12,10 @@
   color: var(--ink);
 }
 
+.button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+
 .button[data-danger] {
   border-color: var(--danger-line);
   background: transparent;

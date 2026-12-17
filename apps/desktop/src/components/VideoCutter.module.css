@@ -7,8 +7,8 @@
 .stage {
   aspect-ratio: 16 / 9;
   border-radius: var(--radius-lg);
-  border: 1px solid #2a303b;
-  background: #07080b;
+  border: 1px solid var(--frame);
+  background: var(--stage);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -31,7 +31,7 @@
 
 .cropped {
   position: absolute;
-  background: rgba(5, 6, 9, 0.62);
+  background: var(--crop-shade);
 }
 
 .kept {
@@ -60,24 +60,6 @@
   gap: 10px;
 }
 
-.play {
-  flex: none;
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
-  color: var(--ink);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.play:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
 
 .trim {
   position: relative;
@@ -87,15 +69,15 @@
   border-radius: var(--radius-md);
   overflow: hidden;
   background:
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 8.33%),
-    linear-gradient(90deg, #22333f, #0e1a24 40%, #2b3b48 70%, #1b2a35);
+    repeating-linear-gradient(90deg, var(--trim-tick) 0 1px, transparent 1px 8.33%),
+    linear-gradient(90deg, var(--trim-1), var(--trim-2) 40%, var(--trim-3) 70%, var(--trim-4));
 }
 
 .trimmed {
   position: absolute;
   top: 0;
   bottom: 0;
-  background: rgba(5, 6, 9, 0.7);
+  background: var(--trim-shade);
 }
 
 .loop {

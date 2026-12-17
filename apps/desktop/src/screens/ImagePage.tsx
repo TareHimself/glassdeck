@@ -12,7 +12,7 @@ import { chooseLabel, usePicker } from "../picking";
 import { Card } from "../components/Card";
 import { editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
-import styles from "./VideoPage.module.css";
+import { FactGrid, MediaStage, mediaClass } from "../components/MediaParts";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
 
@@ -56,29 +56,22 @@ export function ImagePage({ id }: { id: string }) {
 
       <div className={editorClass.topColumns}>
         <section aria-label="Preview" className={pageStyles.main}>
-          <div className={styles.stage}>
-            <img className={styles.video} alt={background.title} src={`${convertFileSrc(path)}?at=${loaded.at}`} />
+          <MediaStage>
+            <img className={mediaClass.fill} alt={background.title} src={`${convertFileSrc(path)}?at=${loaded.at}`} />
             {replacing.picking.state === "loading" && <Loading label="Fitting the new picture to the keyboard" />}
-          </div>
+          </MediaStage>
         </section>
 
         <aside className={editorClass.aside}>
           <Card
             title="Image"
             side={
-              <Button className={styles.small} disabled={replacing.busy} onClick={() => void replacing.choose()}>
+              <Button size="sm" disabled={replacing.busy} onClick={() => void replacing.choose()}>
                 {chooseLabel(replacing.picking, "Replace file")}
               </Button>
             }
           >
-            <div className={styles.facts}>
-              <span className={styles.muted}>Size</span>
-              <span>
-                {width} × {height}
-              </span>
-              <span className={styles.muted}>From</span>
-              <span className={styles.from}>{record.from}</span>
-            </div>
+            <FactGrid facts={[["Size", `${width} × ${height}`]]} from={record.from} />
           </Card>
         </aside>
       </div>

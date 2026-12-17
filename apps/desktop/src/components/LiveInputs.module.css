@@ -1,0 +1,52 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 20px;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+}
+
+.row[data-wide] {
+  grid-column: 1 / -1;
+  align-items: flex-start;
+}
+
+.name {
+  flex: 1;
+}
+
+.row[data-wide] .name {
+  flex: none;
+}
+
+.swatch {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--swatch-edge);
+}
+
+.hex {
+  color: var(--muted);
+}
+
+.number {
+  color: var(--number);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.row[data-wide] .number {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

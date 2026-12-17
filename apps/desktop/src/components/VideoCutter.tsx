@@ -1,6 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { commands, type VideoFacts } from "../bindings";
+import { PlayButton } from "./MediaParts";
 import styles from "./VideoCutter.module.css";
 
 /** The bindings type floats as nullable; a cut the editor makes always has all three. */
@@ -30,18 +31,6 @@ function cropBox(aspect: number, crop: number) {
   return { axis: "y" as const, start: (1 - kept) * crop * 100, size: kept * 100 };
 }
 
-function PlayIcon({ playing }: { playing: boolean }) {
-  return playing ? (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
-      <rect x="3" y="2" width="3.5" height="12" rx="1" />
-      <rect x="9.5" y="2" width="3.5" height="12" rx="1" />
-    </svg>
-  ) : (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
-      <path d="M4 2.5v11l9-5.5z" />
-    </svg>
-  );
-}
 
 /**
  * The chosen video playing in a loop between the trim handles, with its crop, a crop slider, and the
@@ -160,9 +149,7 @@ export function VideoCutter({ video, onCut }: { video: Chosen; onCut: (cut: Cut)
       )}
 
       <div className={styles.timeline}>
-        <button type="button" className={styles.play} aria-label={playing ? "Pause" : "Play"} disabled={!playable} onClick={togglePlay}>
-          <PlayIcon playing={playing} />
-        </button>
+        <PlayButton playing={playing} disabled={!playable} onClick={togglePlay} />
         <div className={styles.trim} onPointerDown={seekOnBar}>
           <div className={styles.trimmed} style={{ left: 0, width: `${(cut.start / length) * 100}%` }} />
           <div className={styles.trimmed} style={{ right: 0, width: `${((length - cut.end) / length) * 100}%` }} />

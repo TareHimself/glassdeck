@@ -14,7 +14,7 @@ import { Segments } from "../components/Segments";
 import { describeLibraryError, slug } from "../library";
 import { chooseLabel, lastChosen, usePicker } from "../picking";
 import { CanvasIcon, ImageIcon, KIND_NAMES, VideoIcon } from "./backgroundKinds";
-import { VideoCutter, type Chosen, type Cut } from "./VideoCutter";
+import { VideoCutter, type Chosen, type Cut } from "../components/VideoCutter";
 
 const ID_PREFIX = "local.user";
 

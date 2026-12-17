@@ -76,6 +76,46 @@ const PAGES = [
       ...(prefix === "ee" ? { linger: { both: "#ee-linger", look: ["fontSize", "backgroundColor", "borderRadius"] } } : { sizes: '[role=group][aria-label="Size"]' }),
     },
   })),
+  {
+    board: "VideoBackground.dc.html",
+    app: "/backgrounds/background.local.user.rain",
+    elements: {
+      back: "main header a",
+      stage: { both: 'section[aria-label="Preview"] > div:first-child', look: ["borderRadius", "borderTopColor"] },
+      play: { both: 'button[aria-label="Pause"], button[aria-label="Play"]', look: BOX_LOOK },
+      replace: { both: 'button:has-text("Replace file")', look: BOX_LOOK },
+      frame: { both: 'button:has-text("Use this frame")', sizeOnly: true, look: BOX_LOOK },
+      saved: { both: 'main header button:has-text("Saved")', look: BOX_LOOK },
+      apply: { both: 'main header button:has-text("Apply to keyboard")', look: BOX_LOOK },
+    },
+  },
+  {
+    board: "ImageBackground.dc.html",
+    app: "/backgrounds/background.local.user.mountain-dawn",
+    elements: {
+      back: "main header a",
+      stage: { both: 'section[aria-label="Preview"] > div:first-child', look: ["borderRadius", "borderTopColor"] },
+      replace: { both: 'button:has-text("Replace file")', look: BOX_LOOK },
+      saved: { both: 'main header button:has-text("Saved")', look: BOX_LOOK },
+      apply: { both: 'main header button:has-text("Apply to keyboard")', look: BOX_LOOK },
+    },
+    knownGaps: { saved: "the board has a Save button, but a replaced picture saves at once" },
+  },
+  {
+    board: "CanvasEditor.dc.html",
+    app: "/backgrounds/background.local.user.aurora",
+    elements: {
+      back: "main header a",
+      source: { both: 'section[aria-label="Source"]', anyHeight: true, look: ["borderRadius"] },
+      stage: { both: 'section[aria-label="Preview"] > div:first-child', look: ["borderRadius", "borderTopColor"] },
+      play: { both: 'section[aria-label="Preview"] button[aria-label="Pause"], section[aria-label="Preview"] button[aria-label="Play"]', look: BOX_LOOK },
+      restart: { both: 'button:has-text("Restart")', look: BOX_LOOK },
+      keys: { both: 'button:has-text("Keys")', look: BOX_LOOK },
+      area: { both: 'button:has-text("Widget area")', look: BOX_LOOK },
+      inputs: { both: 'h2:has-text("Inputs, live")', look: TEXT_LOOK },
+      apply: { both: 'main header button:has-text("Apply to keyboard")', look: BOX_LOOK },
+    },
+  },
 ];
 
 const TOLERANCE_PX = 1;
@@ -83,7 +123,7 @@ const TOLERANCE_PX = 1;
 function spec(element, side) {
   if (typeof element === "string") return { box: element, look: element, props: TEXT_LOOK };
   const pick = (s) => s.both ?? s[side];
-  return { box: pick(element.box ?? element), look: pick(element), props: element.look ?? TEXT_LOOK };
+  return { box: pick(element.box ?? element), look: pick(element), props: element.look ?? TEXT_LOOK, sizeOnly: element.sizeOnly ?? false, anyHeight: element.anyHeight ?? false };
 }
 
 async function read(page, selector, props) {
@@ -102,10 +142,11 @@ async function measure(page, url, elements, side, opens) {
   await page.waitForTimeout(500);
   const out = {};
   for (const [name, element] of Object.entries(elements)) {
-    const { box, look, props } = spec(element, side);
+    const { box, look, props, sizeOnly, anyHeight } = spec(element, side);
     const boxed = await read(page, box, []);
     const looked = await read(page, look, props);
-    out[name] = boxed && looked ? { box: boxed.box, style: looked.style } : null;
+    const measured = boxed && (sizeOnly ? boxed.box.slice(2) : anyHeight ? boxed.box.slice(0, 3) : boxed.box);
+    out[name] = boxed && looked ? { box: measured, style: looked.style } : null;
   }
   return out;
 }
