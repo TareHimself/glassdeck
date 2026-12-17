@@ -3,7 +3,7 @@ import { Input as MantineInput, Stack } from "@mantine/core";
 import themeClasses from "../theme.module.css";
 
 /** Where a search's text starts: its left padding, the magnifier and the gap after it */
-const SEARCH_TEXT_START = 40;
+const SEARCH_TEXT_START = 43;
 
 /** compact is 40px tall; code is compact with code text. */
 export type InputVariant = "plain" | "mono" | "search" | "inline" | "compact" | "code";

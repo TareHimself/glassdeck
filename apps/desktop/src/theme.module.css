@@ -297,14 +297,15 @@
 }
 
 .input[data-kind="search"] {
+  padding-left: var(--input-left-section-width);
   padding-right: 14px;
   border-radius: var(--radius-lg);
   font-size: 15px;
 }
 
 .searchIcon {
-  justify-content: flex-end;
-  padding-right: 10px;
+  justify-content: flex-start;
+  padding-left: 14px;
   color: var(--muted);
 }
 
