@@ -10,7 +10,7 @@ const PLUS = (
 
 export function AddButton({ color: _color, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { "aria-label": string }) {
   return (
-    <ActionIcon variant="default" size="lg" radius="md" data-add {...props}>
+    <ActionIcon variant="default" size="lg" radius="md" data-boxed {...props}>
       {PLUS}
     </ActionIcon>
   );
@@ -18,8 +18,17 @@ export function AddButton({ color: _color, ...props }: ButtonHTMLAttributes<HTML
 
 export function AddLink({ to, label }: { to: string; label: string }) {
   return (
-    <ActionIcon component={Link} variant="default" size="lg" radius="md" data-add aria-label={label} to={to}>
+    <ActionIcon component={Link} variant="default" size="lg" radius="md" data-boxed aria-label={label} to={to}>
       {PLUS}
+    </ActionIcon>
+  );
+}
+
+/** The boxed × that closes a drawer. */
+export function CloseBox({ onClick }: { onClick: () => void }) {
+  return (
+    <ActionIcon variant="default" size="lg" radius="md" data-boxed aria-label="Close" onClick={onClick} fz={18}>
+      ×
     </ActionIcon>
   );
 }

@@ -20,7 +20,7 @@
   height: 20px;
   margin: 0;
   border-radius: 50%;
-  border: 2px solid #7d8796;
+  border: 2px solid var(--toggle-ring);
   background: var(--sunken);
   cursor: pointer;
 }
@@ -30,25 +30,13 @@
   background: radial-gradient(circle, var(--accent) 4.5px, var(--sunken) 5.5px);
 }
 
-.row > input[type="number"],
-.row > input[type="text"],
-.row > input[type="password"] {
-  min-height: 40px;
-  min-width: 0;
+.field {
   width: 160px;
-  padding: 0 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line-strong);
-  background: var(--sunken);
-  color: var(--ink);
+  min-width: 0;
 }
 
-.row > input[type="password"]:focus {
-  border-color: var(--accent);
-  outline: none;
-}
-
-.row > input[type="password"]::-ms-reveal {
+.field :is(input[type="password"])::-ms-reveal,
+.field[type="password"]::-ms-reveal {
   display: none;
 }
 

@@ -139,3 +139,10 @@
     animation: none;
   }
 }
+
+.small {
+  width: 64px;
+  height: 36px;
+  flex: none;
+  border-radius: var(--radius-sm);
+}

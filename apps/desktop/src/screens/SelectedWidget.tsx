@@ -4,7 +4,7 @@ import { BACK_TO_OVERVIEW } from "../components/PageHeader";
 import { commands, type OptionsPanel, type ThemeWidget, type Value, type WidgetSummary } from "../bindings";
 import { describeLibraryError } from "../library";
 import { chooseSecret, useSecrets } from "../secrets";
-import { OptionControls } from "./OptionControls";
+import { OptionControls } from "../components/OptionControls";
 import { Card } from "../components/Card";
 import { Button, ButtonLink } from "../components/Button";
 import { editorClass } from "../components/EditorParts";

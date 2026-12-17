@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
+import { Box, Group, Paper, Stack, Text } from "@mantine/core";
+import { CloseBox } from "../components/AddButton";
 import { commands, type BackgroundSummary, type OptionsPanel, type Value } from "../bindings";
 import { Button } from "../components/Button";
-import { BackgroundThumb } from "../components/Thumbs";
-import styles from "./BackgroundOptionsDrawer.module.css";
-import { OptionControls, type Chosen } from "./OptionControls";
+import { BackgroundThumb, thumbClass } from "../components/Thumbs";
+import { OptionControls, type Chosen } from "../components/OptionControls";
 import { chooseSecret, useSecrets } from "../secrets";
 
 const CONFIG_SCRIPT = "config.luau";
@@ -57,19 +58,23 @@ export function BackgroundOptionsDrawer({
   }, [source, chosenKey, secretsChosen]);
 
   return (
-    <section className={styles.drawer} aria-label={`${background.title} options`}>
-      <div className={styles.head}>
-        <BackgroundThumb className={styles.thumb} background={background} values={chosen} />
-        <div className={styles.names}>
-          <div className={styles.title}>{background.title}</div>
-          <div className={styles.subtitle}>Background options</div>
-        </div>
-        <button type="button" className={styles.close} aria-label="Close" onClick={onClose}>
-          ×
-        </button>
-      </div>
-      <div className={styles.body}>
-        {panel?.state === "failed" && <div className={styles.failed}>{panel.reason}</div>}
+    <Paper component="section" p={0} aria-label={`${background.title} options`} style={{ borderColor: "var(--line-strong)", boxShadow: "var(--shadow-drawer)" }}>
+      <Group gap={12} wrap="nowrap" px={16} py={14} style={{ borderBottom: "1px solid var(--line)" }}>
+        <BackgroundThumb className={thumbClass.small} background={background} values={chosen} />
+        <Stack gap={0} flex={1} miw={0}>
+          <Text fw={600}>{background.title}</Text>
+          <Text fz={12} c="dimmed">
+            Background options
+          </Text>
+        </Stack>
+        <CloseBox onClick={onClose} />
+      </Group>
+      <Box px={16} pt={12} pb={14}>
+        {panel?.state === "failed" && (
+          <Text fz={13} c="var(--danger)">
+            {panel.reason}
+          </Text>
+        )}
         {panel?.state === "ready" && (
           <OptionControls
             items={panel.items}
@@ -80,14 +85,14 @@ export function BackgroundOptionsDrawer({
             onSecret={(path, value) => void chooseSecret(background.id, path, value)}
           />
         )}
-      </div>
-      <div className={styles.foot}>
+      </Box>
+      <Group gap={8} px={16} py={12} style={{ borderTop: "1px solid var(--line)" }}>
         <Button onClick={() => onChange({})}>Reset to defaults</Button>
-        <span className={styles.spacer} />
+        <Box flex={1} />
         <Button variant="primary" onClick={onClose}>
           Done
         </Button>
-      </div>
-    </section>
+      </Group>
+    </Paper>
   );
 }

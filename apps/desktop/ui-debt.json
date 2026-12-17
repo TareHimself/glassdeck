@@ -1,6 +1,5 @@
 {
   "screenCss": [
-    "src/screens/BackgroundOptionsDrawer.module.css",
     "src/screens/CanvasEditor.module.css",
     "src/screens/KeyActuation.module.css",
     "src/screens/Keyboard.module.css",
@@ -8,7 +7,6 @@
     "src/screens/KeyLibrary.module.css",
     "src/screens/KeySetEditor.module.css",
     "src/screens/LayerEditor.module.css",
-    "src/screens/OptionControls.module.css",
     "src/screens/Overview.module.css",
     "src/screens/ResourceGallery.module.css",
     "src/screens/SelectionFrame.module.css",
@@ -17,7 +15,6 @@
     "src/screens/VideoPage.module.css"
   ],
   "rawControls": [
-    "src/screens/BackgroundOptionsDrawer.tsx",
     "src/screens/CanvasEditor.tsx",
     "src/screens/KeyActuation.tsx",
     "src/screens/Keyboard.tsx",
@@ -26,7 +23,6 @@
     "src/screens/KeySetPage.tsx",
     "src/screens/KeySets.tsx",
     "src/screens/LayerEditor.tsx",
-    "src/screens/OptionControls.tsx",
     "src/screens/Overview.tsx",
     "src/screens/ResourceGallery.tsx",
     "src/screens/SelectionFrame.tsx",
@@ -55,7 +51,6 @@
     "src/mock/fixtures.ts",
     "src/mock/frames.ts",
     "src/monaco.ts",
-    "src/screens/BackgroundOptionsDrawer.module.css",
     "src/screens/CanvasEditor.module.css",
     "src/screens/KeyActuation.module.css",
     "src/screens/Keyboard.module.css",
@@ -66,7 +61,6 @@
     "src/screens/KeySetEditor.module.css",
     "src/screens/LayerEditor.module.css",
     "src/screens/LayerEditor.tsx",
-    "src/screens/OptionControls.module.css",
     "src/screens/Overview.module.css",
     "src/screens/ResourceGallery.module.css",
     "src/screens/ResourceGallery.tsx",

@@ -13,7 +13,7 @@ import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
 import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check } from "../sourceEditor";
-import { OptionControls, type Chosen } from "./OptionControls";
+import { OptionControls, type Chosen } from "../components/OptionControls";
 import { chooseSecret } from "../secrets";
 import { Card } from "../components/Card";
 import { editorClass } from "../components/EditorParts";

@@ -5,7 +5,7 @@ import { useSaveShortcut } from "./components/SourcePanel";
 import { formatScripts } from "./formatting";
 import { describeLibraryError, type Answer } from "./library";
 import { useSecrets } from "./secrets";
-import type { Chosen } from "./screens/OptionControls";
+import type { Chosen } from "./components/OptionControls";
 
 /** How long an edit has to stay before the preview or options run it. */
 export const EDIT_SETTLE_MS = 400;

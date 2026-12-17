@@ -1,8 +1,9 @@
 import { useState } from "react";
 import type { OptionView, PanelItem, SecretView, Value } from "../bindings";
 import { parseColor } from "../color";
-import { ColorField } from "../components/ColorField";
-import { Select } from "../components/Select";
+import { ColorField } from "./ColorField";
+import { Input } from "./Input";
+import { Select } from "./Select";
 import styles from "./OptionControls.module.css";
 
 export type Chosen = { [path: string]: Value };
@@ -66,9 +67,11 @@ function Control({ option, changed, onChange }: { option: OptionView; changed: b
             {kind.unit ? ` (${kind.unit})` : ""}
             {changed && <span role="img" aria-label="Changed" className={styles.changed} />}
           </span>
-          <input
+          <Input
             id={id}
             type="number"
+            variant="compact"
+            className={styles.field}
             min={kind.min ?? undefined}
             max={kind.max ?? undefined}
             step={kind.step ?? "any"}
@@ -81,9 +84,11 @@ function Control({ option, changed, onChange }: { option: OptionView; changed: b
       return (
         <label className={styles.row}>
           <Label option={option} changed={changed} />
-          <input
+          <Input
             id={id}
             type="text"
+            variant="compact"
+            className={styles.field}
             placeholder={kind.placeholder ?? undefined}
             maxLength={kind.max_length ?? undefined}
             value={typeof option.value === "string" ? option.value : ""}
@@ -148,9 +153,11 @@ function SecretField({ secret, onChoose }: { secret: SecretView; onChoose: (valu
           </button>
         </span>
       ) : (
-        <input
+        <Input
           id={id}
           type="password"
+          variant="compact"
+          className={styles.field}
           autoComplete="off"
           autoFocus={replacing}
           placeholder={replacing ? undefined : "Not set"}

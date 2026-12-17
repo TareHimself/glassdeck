@@ -295,13 +295,13 @@
   font-weight: 500;
 }
 
-.actionIcon[data-add] {
+.actionIcon[data-boxed] {
   --ai-size: var(--control-sm);
   background: var(--sunken);
   color: var(--ink);
 }
 
-.actionIcon[data-add]:hover {
+.actionIcon[data-boxed]:hover {
   background: var(--raised);
 }
 

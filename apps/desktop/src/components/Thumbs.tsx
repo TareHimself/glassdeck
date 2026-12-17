@@ -237,3 +237,4 @@ export function WidgetThumb({
     </div>
   );
 }
+export const thumbClass = { small: styles.small };
