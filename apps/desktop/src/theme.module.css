@@ -50,7 +50,7 @@
 }
 
 .segments[data-compact] .segmentLabel {
-  min-height: var(--control-sm);
+  min-height: 34px;
   padding: 0 var(--space-md);
   font-size: var(--text-sm);
   font-weight: 400;
@@ -249,8 +249,15 @@
 }
 
 .input[data-kind="search"] {
-  padding: 0 14px;
+  padding-right: 14px;
   border-radius: var(--radius-lg);
+  font-size: 15px;
+}
+
+.searchIcon {
+  justify-content: flex-end;
+  padding-right: 10px;
+  color: var(--muted);
 }
 
 .input[data-kind="inline"] {
@@ -279,4 +286,25 @@
 
 .title[data-order="1"] {
   letter-spacing: -0.02em;
+}
+
+.radio {
+  --radio-icon-size: 9px;
+  background: var(--sunken);
+  border-color: var(--control-border);
+}
+
+.radio[data-checked] {
+  background: var(--sunken);
+}
+
+.radioCard[data-list-row] {
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  padding: 10px var(--space-lg);
+}
+
+.radioCard[data-list-row] + .radioCard[data-list-row] {
+  border-top: 1px solid var(--line);
 }

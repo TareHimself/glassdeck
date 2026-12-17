@@ -11,7 +11,7 @@
 .link {
   display: flex;
   align-items: center;
-  min-height: var(--control-sm);
+  min-height: 34px;
   padding: 0 var(--space-md);
   border-radius: var(--radius-sm);
   color: var(--muted);

@@ -6,10 +6,11 @@ import { setDraft, useSeededDraft } from "../draft";
 import { KEY_LAYERS_PATH } from "./OverviewHeader";
 import { stackOf, viewOf, withStack } from "./KeyLayersTab";
 import { MiniKeyboard } from "../components/KeyPreview";
+import { Input } from "../components/Input";
 import { Problem } from "../components/Problem";
 import { itemsOf, keyOf, keysLabel, reloadLayers, useFaces, useKeySets, useLayers } from "../keyLayers";
 import { describeLibraryError } from "../library";
-import { ActionIcon, Anchor, Button, Group, Paper, SimpleGrid, Stack, Text, TextInput, Title } from "@mantine/core";
+import { ActionIcon, Anchor, Button, Group, Paper, SimpleGrid, Stack, Text, Title } from "@mantine/core";
 
 function TrashIcon() {
   return (
@@ -91,7 +92,7 @@ function useLayerSearch(layers: LayerItem[]) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const shown = layers.filter((l) => !q || l.layer.name.toLowerCase().includes(q));
-  const box = <TextInput type="search" data-kind="search" w={280} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${layers.length} layers`} aria-label="Search layers" />;
+  const box = <Input type="search" variant="search" style={{ width: 280, flex: "none" }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${layers.length} layers`} aria-label="Search layers" />;
   const none = q && shown.length === 0 ? <Text c="dimmed">No layers match “{query}”</Text> : null;
   return { shown, box, none };
 }

@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { commands, type AppLogError, type Keyboard, type OnClose, type SettingsError } from "../bindings";
+import { Group, Paper, Radio, Stack, Text, Title } from "@mantine/core";
 import { Button } from "../components/Button";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { Tooltip } from "../components/Tooltip";
 import { describeKeyboardError, useKeyboard } from "../keyboard";
-import pageStyles from "../components/Page.module.css";
-import { classes } from "../components/classes";
 import styles from "./Settings.module.css";
 
 const ON_CLOSE: { value: OnClose; name: string; detail?: string }[] = [
@@ -57,27 +56,33 @@ export function Settings() {
   };
 
   return (
-    <div className={classes(pageStyles.page, pageStyles.narrow)}>
+    <Stack gap="xl" w="100%" maw={760} mx="auto">
       <PageHeader title="Settings" />
       {problem && <Problem>{problem}</Problem>}
-      <section className={styles.section}>
-        <h2 id="on-close" className={styles.label}>
+      <Stack component="section" gap="sm">
+        <Title order={2} id="on-close" pl="lg" c="dimmed" fz="sm">
           When you close the window
-        </h2>
-        <div role="radiogroup" aria-labelledby="on-close" className={styles.group}>
+        </Title>
+        <Paper role="radiogroup" aria-labelledby="on-close" p={0} style={{ overflow: "hidden" }}>
           {ON_CLOSE.map(({ value, name, detail }) => (
-            <label key={value} className={styles.choice}>
-              <input type="radio" name="on-close" checked={onClose === value} onChange={() => void choose(value)} />
-              <span className={styles.text}>
-                <span className={styles.name}>{name}</span>
-                {detail && <span className={styles.detail}>{detail}</span>}
-              </span>
-            </label>
+            <Radio.Card key={value} checked={onClose === value} onClick={() => void choose(value)} data-list-row>
+              <Group gap="md" wrap="nowrap">
+                <Radio.Indicator />
+                <Stack gap={0}>
+                  <Text fw={500}>{name}</Text>
+                  {detail && (
+                    <Text fz="sm" c="dimmed">
+                      {detail}
+                    </Text>
+                  )}
+                </Stack>
+              </Group>
+            </Radio.Card>
           ))}
-        </div>
-      </section>
+        </Paper>
+      </Stack>
       <Logs />
-    </div>
+    </Stack>
   );
 }
 

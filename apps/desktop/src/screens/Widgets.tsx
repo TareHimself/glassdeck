@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import { Stack } from "@mantine/core";
 import { useNavigate } from "react-router";
 import { commands, type LibraryError, type UnreadablePackage, type WidgetSummary } from "../bindings";
 import { Button } from "../components/Button";
 import { IncompatibleSign } from "../components/Incompatible";
+import { LibraryGrid, NewTile, NoMatch, previewClass } from "../components/LibraryGrid";
 import { LibraryCard, type CardUse } from "../components/LibraryCard";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
@@ -17,8 +19,6 @@ import { describeLibraryError, describeUnreadable, sizeLabel } from "../library"
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { NewWidgetDialog } from "./NewWidgetDialog";
-import pageStyles from "../components/Page.module.css";
-import styles from "./Widgets.module.css";
 
 type Library = { state: "loading" } | { state: "ready"; widgets: WidgetSummary[]; unreadable: UnreadablePackage[] } | { state: "failed"; error: LibraryError };
 type Filter = "all" | "in-use" | "host";
@@ -51,7 +51,7 @@ function WidgetCard({ widget, inUse, use }: { widget: WidgetSummary; inUse: stri
       inUse={inUse}
       use={use}
       preview={(live) => (
-        <WidgetThumb className={styles.preview} widget={widget} live={live && !incompatible} quiet={incompatible} badge>
+        <WidgetThumb className={previewClass.strip} widget={widget} live={live && !incompatible} quiet={incompatible} badge>
           <IncompatibleSign pkg={widget} badge />
         </WidgetThumb>
       )}
@@ -97,7 +97,7 @@ function useShown(widgets: WidgetSummary[], using: Set<string>) {
       <Segments compact label="Filter widgets" options={options} value={filter} onChange={setFilter} />
     </SearchRow>
   );
-  const noMatch = widgets.length > 0 && shown.length === 0 && <div className={styles.noMatch}>No widgets match.</div>;
+  const noMatch = widgets.length > 0 && shown.length === 0 && <NoMatch>No widgets match.</NoMatch>;
   return { shown, search, noMatch };
 }
 
@@ -117,7 +117,7 @@ export function Widgets() {
   };
 
   return (
-    <div className={pageStyles.page}>
+    <Stack gap={18}>
       <PageHeader
         title="Widgets"
         actions={
@@ -136,20 +136,15 @@ export function Widgets() {
       {library.state === "ready" &&
         library.unreadable.map((unreadable) => <Problem key={unreadable.id}>{describeUnreadable(unreadable)}</Problem>)}
 
-      <div className={styles.grid}>
+      <LibraryGrid>
         {shown.map((widget) => (
           <WidgetCard key={widget.id} widget={widget} inUse={active.has(widget.id) ? "Active" : null} use={{ kind: "edit", href: `/widgets/${widget.id}`, actions }} />
         ))}
-        <button type="button" className={styles.newTile} onClick={() => setCreating(true)}>
-          <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M14 6v16M6 14h16" />
-          </svg>
-          New widget
-        </button>
-      </div>
+        <NewTile label="New widget" onClick={() => setCreating(true)} />
+      </LibraryGrid>
       {noMatch}
       {creating && <NewWidgetDialog onClose={() => setCreating(false)} />}
-    </div>
+    </Stack>
   );
 }
 
@@ -169,17 +164,17 @@ export function AddWidget() {
   };
 
   return (
-    <div className={pageStyles.page}>
+    <Stack gap={18}>
       <PageHeader back={{ to: "/", label: "Overview" }} title="Add a widget" />
       {search}
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
       {problem && <Problem>{problem}</Problem>}
-      <div className={styles.grid}>
+      <LibraryGrid>
         {shown.map((widget) => (
           <WidgetCard key={widget.id} widget={widget} inUse={placed.has(widget.id) ? "Active" : null} use={{ kind: "pick", onPick: () => void pick(widget) }} />
         ))}
-      </div>
+      </LibraryGrid>
       {noMatch}
-    </div>
+    </Stack>
   );
 }

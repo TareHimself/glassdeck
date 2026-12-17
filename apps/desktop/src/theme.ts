@@ -1,4 +1,4 @@
-import { ActionIcon, Badge, Select, Title, Button, createTheme, Input, Menu, Modal, Paper, SegmentedControl, TextInput, Tooltip, type CSSVariablesResolver, type MantineColorsTuple } from "@mantine/core";
+import { ActionIcon, Badge, RadioCard, RadioIndicator, Select, Title, Button, createTheme, Input, Menu, Modal, Paper, SegmentedControl, TextInput, Tooltip, type CSSVariablesResolver, type MantineColorsTuple } from "@mantine/core";
 import classes from "./theme.module.css";
 import tokens from "./tokens.json";
 import { tokenVariables } from "./tokenVariables";
@@ -78,6 +78,14 @@ export const theme = createTheme({
     Select: Select.extend({
       defaultProps: { size: "md" },
       classNames: { dropdown: classes.menu, option: classes.selectOption },
+    }),
+    RadioIndicator: RadioIndicator.extend({
+      defaultProps: { variant: "outline", size: "sm" },
+      classNames: { indicator: classes.radio },
+    }),
+    RadioCard: RadioCard.extend({
+      defaultProps: { radius: 0, withBorder: false },
+      classNames: { card: classes.radioCard },
     }),
     Title: Title.extend({ classNames: { root: classes.title } }),
     Badge: Badge.extend({

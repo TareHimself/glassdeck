@@ -29,6 +29,10 @@ if (process.argv.includes("--write-debt")) {
 }
 
 const debt = JSON.parse(readFileSync(debtPath, "utf8"));
+if (process.argv.includes("--prune")) {
+  for (const rule of Object.keys(RULES)) debt[rule] = (debt[rule] ?? []).filter((path) => found[rule].includes(path));
+  writeFileSync(debtPath, JSON.stringify(debt, null, 2) + "\n");
+}
 const problems = [];
 for (const [rule, { says }] of Object.entries(RULES)) {
   const listed = new Set(debt[rule] ?? []);
