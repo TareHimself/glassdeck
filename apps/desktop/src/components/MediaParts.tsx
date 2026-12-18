@@ -83,7 +83,7 @@ export function FactGrid({ facts, from }: { facts: [string, ReactNode][]; from: 
   );
 }
 
-export function FromPath({ from }: { from: string }) {
+function FromPath({ from }: { from: string }) {
   return (
     <Text as="span" mono size="sm" style={{ overflowWrap: "anywhere" }}>
       {from}

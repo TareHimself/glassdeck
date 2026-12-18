@@ -15,7 +15,8 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-md);
-  background: var(--cover);
+  z-index: 2;
+  background: var(--converting-scrim);
 }
 
 .convertingLabel {

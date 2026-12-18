@@ -298,8 +298,12 @@ function pressAt(read: number, every: number, peak: number): number {
   return into < PRESS_READS ? Math.round(peak * Math.sin((Math.PI * into) / PRESS_READS)) : 0;
 }
 
+/** `?still-travel` holds every read at the top of an L press, so screenshots of it don't move. */
+const travelHeld = () => new URLSearchParams(window.location.search).has("still-travel");
+const HELD_READ = Math.floor(PRESS_READS / 2);
+
 function mockKeyTravel(): TravelRead {
-  const read = travelReads++;
+  const read = travelHeld() ? HELD_READ : travelReads++;
   const l = PANEL_LAYOUT.labels.indexOf("L");
   const j = PANEL_LAYOUT.labels.indexOf("J");
   const lTravel = pressAt(read, L_EVERY, L_PEAKS[Math.floor(read / L_EVERY) % L_PEAKS.length] ?? 0);
@@ -1178,7 +1182,7 @@ function messageProblems(source: string) {
 
 /** An image background as its page reads it; `from`: the picture's file name. */
 function imageBackground(id: string, from: string) {
-  return { background: background(id), record: { from }, path: `C:\\mock\\${id}\\image.png`, width: 1920, height: 1080 };
+  return { background: background(id), record: { from }, path: `data:image/jpeg;base64,${pictureFrame()}`, width: 1920, height: 1080 };
 }
 
 /** Lets a test put the fake keyboard in another state, as glassdeckd would report it. */

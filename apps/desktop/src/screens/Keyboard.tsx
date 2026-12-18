@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { commands, type BackupSummary, type Crash, type Keyboard as KeyboardInfo, type Scanner, type UpdateChange } from "../bindings";
-import { Button, ButtonAnchor, ButtonLink, Inline, Stack, Text } from "../ui";
+import { Button, ButtonAnchor, ButtonLink, Inline, Stack, Surface, Text } from "../ui";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, dismissCrash, importBackup, installedOf, mine, nextRun, refreshKeyboard, restartKeyScanner, rowState, scannerSerial, shownCrash, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
@@ -364,13 +364,14 @@ function Restore() {
 
 function KeyActuationLink() {
   return (
-    <RowGroup name="Key actuation" label={false}>
-      <Row name="Key actuation">
-        <ButtonLink to="/keyboard/actuation" size="row">
-          Open
-        </ButtonLink>
-      </Row>
-    </RowGroup>
+    <Surface as="section" aria-label="Key actuation" className="flex items-center gap-lg px-lg py-md">
+      <Text weight="semibold" className="flex-1">
+        Key actuation
+      </Text>
+      <ButtonLink to="/keyboard/actuation" size="sm">
+        Open
+      </ButtonLink>
+    </Surface>
   );
 }
 

@@ -1,6 +1,6 @@
 import { checkLibrary, useApplyTheme } from "../applying";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { fileSrc } from "../previews";
 import { useEffect, useState } from "react";
 import { commands, type ImageBackground, type LibraryError } from "../bindings";
 import { Button, Card } from "../ui";
@@ -56,7 +56,7 @@ export function ImagePage({ id }: { id: string }) {
       <div className={editorClass.topColumns}>
         <section aria-label="Preview" className={pageStyles.main}>
           <MediaStage>
-            <img className={mediaClass.fill} alt={background.title} src={`${convertFileSrc(path)}?at=${loaded.at}`} />
+            <img className={mediaClass.fill} alt={background.title} src={fileSrc(path, loaded.at)} />
             {replacing.picking.state === "loading" && <Loading label="Fitting the new picture to the keyboard" />}
           </MediaStage>
         </section>

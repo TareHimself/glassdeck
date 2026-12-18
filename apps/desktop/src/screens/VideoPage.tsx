@@ -11,7 +11,7 @@ import { convertedPercent, type Converting } from "../conversions";
 import { describeLibraryError } from "../library";
 import { VideoCutter, type Chosen } from "../components/VideoCutter";
 import { editorClass } from "../components/EditorParts";
-import { ConvertingOverlay, FactGrid, FromPath, MediaStage, PathRow, PlayButton, TrackBar, mediaClass } from "../components/MediaParts";
+import { ConvertingOverlay, FactGrid, MediaStage, PathRow, PlayButton, TrackBar, mediaClass } from "../components/MediaParts";
 import pageStyles from "../components/Page.module.css";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
@@ -199,7 +199,7 @@ export function VideoPage({ id }: { id: string }) {
               </Button>
             }
           >
-            {video ? <Facts facts={video.facts} from={record.from} /> : <FromPath from={record.from} />}
+            {video ? <Facts facts={video.facts} from={record.from} /> : <FactGrid facts={[]} from={record.from} />}
           </Card>
           <Card title="Preview image">
             <Inline gap="md">
