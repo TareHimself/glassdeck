@@ -2,6 +2,7 @@ import { loader } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import { LUAU, registerLanguages, SLANG } from "./languages";
+import tokens from "./tokens.json";
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 loader.config({ monaco });
@@ -9,29 +10,35 @@ registerLanguages(monaco);
 
 export const THEME = "glassdeck";
 
+const c = tokens.color;
+/** Monaco takes token colours without the leading # */
+const hex = (colour: string) => colour.slice(1);
+/** A line highlight Monaco draws but nobody sees */
+const NO_HIGHLIGHT = `${c.surface}00`;
+
 monaco.editor.defineTheme(THEME, {
   base: "vs-dark",
   inherit: true,
   rules: [
-    { token: "", foreground: "d6dce6" },
-    { token: "comment", foreground: "6f7a8b" },
-    { token: "keyword", foreground: "c79bff" },
-    { token: "string", foreground: "9fe0a8" },
-    { token: "number", foreground: "f5b678" },
-    { token: "type", foreground: "6fd3e0" },
-    { token: "annotation", foreground: "f0c674" },
-    { token: "string.escape", foreground: "d7f5a8" },
-    { token: "delimiter", foreground: "98a2b3" },
-    { token: "identifier", foreground: "d6dce6" },
+    { token: "", foreground: hex(c["code-text"]) },
+    { token: "comment", foreground: hex(c["code-comment"]) },
+    { token: "keyword", foreground: hex(c["code-keyword"]) },
+    { token: "string", foreground: hex(c["code-string"]) },
+    { token: "number", foreground: hex(c["code-number"]) },
+    { token: "type", foreground: hex(c["code-type"]) },
+    { token: "annotation", foreground: hex(c["code-annotation"]) },
+    { token: "string.escape", foreground: hex(c["code-escape"]) },
+    { token: "delimiter", foreground: hex(c["code-punctuation"]) },
+    { token: "identifier", foreground: hex(c["code-text"]) },
   ],
   colors: {
-    "editor.background": "#12151b",
-    "editor.foreground": "#d6dce6",
-    "editorLineNumber.foreground": "#566071",
-    "editorLineNumber.activeForeground": "#a1abb9",
-    "editor.lineHighlightBackground": "#161a2100",
-    "editor.lineHighlightBorder": "#161a2100",
-    "editorGutter.background": "#12151b",
+    "editor.background": c.sunken,
+    "editor.foreground": c["code-text"],
+    "editorLineNumber.foreground": c["code-gutter"],
+    "editorLineNumber.activeForeground": c.muted,
+    "editor.lineHighlightBackground": NO_HIGHLIGHT,
+    "editor.lineHighlightBorder": NO_HIGHLIGHT,
+    "editorGutter.background": c.sunken,
   },
 });
 

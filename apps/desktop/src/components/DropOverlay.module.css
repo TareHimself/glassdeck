@@ -5,7 +5,7 @@
   padding: var(--space-xl);
   box-sizing: border-box;
   display: flex;
-  background: rgba(13, 15, 19, 0.82);
+  background: var(--drop-scrim);
   backdrop-filter: blur(6px);
   pointer-events: none;
 }
@@ -19,12 +19,12 @@
   gap: var(--space-lg);
   border-radius: var(--radius-xxl);
   border: 2px dashed var(--accent);
-  background: rgba(106, 168, 255, 0.06);
+  background: var(--drop-accept);
 }
 
 .zone[data-refused] {
   border-color: var(--danger);
-  background: rgba(255, 138, 122, 0.05);
+  background: var(--drop-refuse);
 }
 
 .card {
@@ -33,7 +33,7 @@
   background: var(--surface);
   border: 1px solid var(--line-strong);
   overflow: hidden;
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-drawer);
 }
 
 .thumb {
@@ -47,17 +47,17 @@
   z-index: 1;
   padding: var(--space-xs) var(--space-sm);
   border-radius: var(--radius-round);
-  background: rgba(8, 10, 14, 0.72);
+  background: var(--badge-scrim);
   font-size: var(--text-xs);
   font-weight: 600;
 }
 
 .kind[data-kind="video"] {
-  color: #f5b678;
+  color: var(--kind-video);
 }
 
 .kind[data-kind="image"] {
-  color: #7fd4a8;
+  color: var(--kind-image);
 }
 
 .file {

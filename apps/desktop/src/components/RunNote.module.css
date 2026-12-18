@@ -5,12 +5,12 @@
   z-index: 2;
   padding: var(--space-xs) var(--space-md);
   border-radius: var(--radius-md);
-  background: rgba(8, 10, 14, 0.82);
+  background: var(--converting-scrim);
   font-size: var(--text-xs);
   font-weight: 600;
-  color: #f5c36b;
+  color: var(--warn);
 }
 
 .note[data-state="failed"] {
-  color: #ff8a7a;
+  color: var(--danger);
 }

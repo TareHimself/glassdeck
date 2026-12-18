@@ -4,9 +4,9 @@
   border-radius: var(--radius-xxl);
   overflow: hidden;
   container-type: inline-size;
-  border: 1px solid #2a303b;
+  border: 1px solid var(--frame);
   box-shadow: 0 0 0 6px var(--surface);
-  background: radial-gradient(circle 50cqw at 30% 40%, rgba(214, 107, 120, 0.55), transparent), radial-gradient(circle 56cqw at 80% 70%, rgba(13, 92, 133, 0.7), transparent), linear-gradient(180deg, #0f0a29, #3d1c73);
+  background: radial-gradient(circle 50cqw at 30% 40%, var(--wall-warm), transparent), radial-gradient(circle 56cqw at 80% 70%, var(--wall-cool), transparent), linear-gradient(180deg, var(--wall-top), var(--wall-bottom));
 }
 
 .key {
@@ -14,9 +14,9 @@
   margin: 0;
   box-sizing: border-box;
   border-radius: 0.7cqw;
-  background: rgba(6, 4, 20, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: rgba(255, 255, 255, 0.88);
+  background: var(--key-glass);
+  border: 1px solid var(--cap-edge);
+  color: var(--cap-ink);
   font-family: var(--font);
   font-size: 0.9cqw;
   display: flex;
@@ -59,25 +59,25 @@
   border-radius: var(--radius-md);
   overflow: hidden;
   container-type: inline-size;
-  border: 1px solid #2a303b;
-  background: linear-gradient(180deg, #0f0a29, #3d1c73);
+  border: 1px solid var(--frame);
+  background: linear-gradient(180deg, var(--wall-top), var(--wall-bottom));
 }
 
 .miniKey {
   position: absolute;
   box-sizing: border-box;
   border-radius: 0.7cqw;
-  background: rgba(6, 4, 20, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.92);
+  background: var(--key-glass);
+  border: 1px solid var(--cap-edge);
+  color: var(--cap-ink);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .miniKey[data-placed] {
-  background: rgba(141, 188, 255, 0.28);
-  border: 1px solid rgba(141, 188, 255, 0.7);
+  background: var(--key-pressed);
+  border: 1px solid var(--key-pressed-line);
 }
 
 .miniIcon {

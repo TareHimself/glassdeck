@@ -34,7 +34,7 @@ export function addedWidget(state: unknown): number | null {
 
 function HostIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="#8dbcff" strokeWidth="2">
+    <svg width="14" height="14" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="var(--accent-soft)" strokeWidth="2">
       <rect x="2" y="3" width="18" height="12" rx="2" />
       <path d="M8 19h6M11 15v4" />
     </svg>

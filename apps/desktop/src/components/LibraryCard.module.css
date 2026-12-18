@@ -63,7 +63,7 @@
   height: 40px;
   border-radius: var(--radius-md);
   border: 0;
-  background: rgba(8, 10, 14, 0.72);
+  background: var(--badge-scrim);
   color: var(--ink);
   cursor: pointer;
   display: flex;

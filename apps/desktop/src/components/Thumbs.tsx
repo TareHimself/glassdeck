@@ -24,7 +24,7 @@ const STARTING: LiveStatus = { state: "starting" };
 export function Ring() {
   return (
     <span className={styles.loading} role="status" aria-label="Loading the thumbnail">
-      <svg className={styles.ring} viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="#8dbcff" strokeWidth="1.8">
+      <svg className={styles.ring} viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="var(--accent-soft)" strokeWidth="1.8">
         <circle cx="11" cy="11" r="9" opacity="0.18" />
         <path d="M11 2a9 9 0 0 1 9 9" strokeLinecap="round" />
       </svg>

@@ -5,7 +5,7 @@ export function WarningIcon({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
       <path d="M8 1.5l7 12.5H1z" fill="currentColor" />
-      <path d="M8 6v4M8 12v.01" stroke="var(--mark, #0d0f13)" strokeWidth="1.6" strokeLinecap="round" />
+      <path d="M8 6v4M8 12v.01" stroke="var(--mark, var(--bg))" strokeWidth="1.6" strokeLinecap="round" />
     </svg>
   );
 }

@@ -9,26 +9,7 @@
     "src/Layout.module.css"
   ],
   "rawColours": [
-    "src/components/ApplyToKeyboard.module.css",
     "src/components/ColorField.module.css",
-    "src/components/ColorField.tsx",
-    "src/components/DropOverlay.module.css",
-    "src/components/EffectStrip.module.css",
-    "src/components/Incompatible.module.css",
-    "src/components/KeyPreview.module.css",
-    "src/components/LibraryCard.module.css",
-    "src/components/Loading.module.css",
-    "src/components/PreviewBadge.module.css",
-    "src/components/PreviewBadge.tsx",
-    "src/components/Problem.module.css",
-    "src/components/RunNote.module.css",
-    "src/components/SourcePanel.module.css",
-    "src/components/Thumbs.module.css",
-    "src/components/Thumbs.tsx",
-    "src/mock/backend.ts",
-    "src/mock/fixtures.ts",
-    "src/mock/frames.ts",
-    "src/monaco.ts",
-    "src/screens/Widgets.tsx"
+    "src/components/ColorField.tsx"
   ]
 }

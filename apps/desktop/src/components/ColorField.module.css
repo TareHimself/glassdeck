@@ -24,7 +24,7 @@
 .chip,
 .track {
   overflow: hidden;
-  background: repeating-conic-gradient(#5b6270 0 25%, #2b313c 0 50%) 0 0 / 8px 8px;
+  background: repeating-conic-gradient(var(--alpha-light) 0 25%, var(--alpha-dark) 0 50%) 0 0 / 8px 8px;
 }
 
 .chip {
@@ -54,9 +54,9 @@
   width: 260px;
   padding: var(--space-md);
   border-radius: var(--radius-xl);
-  background: #1b2029;
+  background: var(--popover);
   border: 1px solid var(--line-strong);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-popover);
   outline: none;
   display: flex;
   flex-direction: column;
@@ -81,9 +81,9 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  border: 3px solid #fff;
+  border: 3px solid var(--grip);
   background: var(--opaque);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-thumb);
 }
 
 .knob {

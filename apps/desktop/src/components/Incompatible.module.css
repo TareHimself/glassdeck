@@ -8,7 +8,7 @@
 .note {
   padding: var(--space-md) var(--space-lg);
   border-radius: var(--radius-lg);
-  background: #2b2414;
+  background: var(--warn-bg);
   color: var(--warn);
   display: flex;
   flex-direction: column;

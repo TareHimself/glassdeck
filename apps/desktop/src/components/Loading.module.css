@@ -6,7 +6,7 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-md);
-  background: rgba(7, 8, 11, 0.7);
+  background: var(--frame-scrim);
   color: var(--ink);
   font-size: var(--text-md);
   font-weight: 500;
@@ -16,8 +16,8 @@
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  border: 3px solid rgba(141, 188, 255, 0.22);
-  border-top-color: #8dbcff;
+  border: 3px solid var(--spinner-track);
+  border-top-color: var(--accent-soft);
   animation: spin 0.9s linear infinite;
 }
 

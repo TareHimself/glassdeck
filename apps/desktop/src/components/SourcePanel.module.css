@@ -33,7 +33,7 @@
 }
 
 .tab[data-inert] {
-  color: #7d8798;
+  color: var(--disabled);
 }
 
 .tab[aria-selected="true"] {
@@ -182,7 +182,7 @@
 
 .logAt {
   flex: none;
-  color: #566071;
+  color: var(--faint);
 }
 
 .logSource {
@@ -192,7 +192,7 @@
 }
 
 .logSource[data-source="host"] {
-  color: #6fd3e0;
+  color: var(--tag-host-ink);
 }
 
 .logSource[data-source="pack"] {
