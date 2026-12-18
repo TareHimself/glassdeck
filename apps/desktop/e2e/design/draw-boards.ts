@@ -1,6 +1,7 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { test } from "@playwright/test";
+import { settledPicture } from "./settled";
 import { DESIGN_STATES } from "./states";
 
 const BOARDS = "http://boards.test";
@@ -20,9 +21,6 @@ for (const state of DESIGN_STATES) {
       for (const button of document.querySelectorAll("button")) if (button.textContent?.startsWith("Mock: ") && button.parentElement) button.parentElement.style.display = "none";
     });
     await state.boardSteps?.(page);
-    await page.evaluate(() => document.fonts.ready);
-    await page.mouse.move(1439, 899);
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await page.screenshot({ path: join(import.meta.dirname, `${state.name}.png`), animations: "disabled", caret: "hide" });
+    await writeFile(join(import.meta.dirname, `${state.name}.png`), await settledPicture(page));
   });
 }

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { compare } from "./design/compare";
+import { settledPicture } from "./design/settled";
 import { DESIGN_STATES } from "./design/states";
 
 /** What a key's own script draws, which the boards only sketch. */
@@ -14,11 +15,7 @@ for (const state of DESIGN_STATES) {
     await page.addInitScript((library) => localStorage.setItem("glassdeck.mock.library", library), JSON.stringify(state.library));
     await page.goto(state.app, { waitUntil: "networkidle" });
     await state.appSteps?.(page);
-    await page.evaluate(() => document.fonts.ready);
-    if (state.notOnBoard) await page.locator(state.notOnBoard).evaluateAll((all) => all.forEach((el) => ((el as HTMLElement).style.display = "none")));
-    await page.mouse.move(1439, 899);
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    const app = await page.screenshot({ animations: "disabled", caret: "hide" });
+    const app = await settledPicture(page);
     const faces = await page.locator(`${DRAWN_BY_SCRIPTS}, ${CODE}`).evaluateAll((all) => all.map((el) => el.getBoundingClientRect()).map(({ x, y, width, height }) => ({ x, y, w: width, h: height })));
     const board = readFileSync(join(import.meta.dirname, "design", `${state.name}.png`));
     const found = await compare(await context.newPage(), board, app, faces);
