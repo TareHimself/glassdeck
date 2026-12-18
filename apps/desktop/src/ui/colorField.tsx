@@ -1,7 +1,8 @@
-import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
-import { Popover, Slider } from "radix-ui";
+import { useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { Dialog, DialogTrigger, Popover, Pressable, Slider, SliderThumb, SliderTrack } from "react-aria-components";
 import { fromHsva, parseColor, toHsva, type Hsva } from "../color";
-import styles from "./ColorField.module.css";
+import styles from "./colorField.module.css";
+import { OVERLAY_OFFSET } from "./overlay";
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 const percentOf = (alpha: number) => Math.round(alpha * 100);
@@ -74,14 +75,16 @@ function Shades({ color, onChange }: { color: Hsva; onChange: (color: Hsva) => v
   );
 }
 
-function Track({ label, className, value, max, unit, onChange }: { label: string; className?: string; value: number; max: number; unit: string; onChange: (value: number) => void }) {
+function Track({ label, className, value, max, unit, onChange }: { label: string; className?: string; value: number; max: number; unit: "degree" | "percent"; onChange: (value: number) => void }) {
   return (
-    <Slider.Root className={styles.slider} min={0} max={max} step={1} value={[value]} onValueChange={([next]) => next !== undefined && onChange(next)}>
-      <Slider.Track className={styles.track}>
-        <span className={className} />
-      </Slider.Track>
-      <Slider.Thumb className={styles.thumb} aria-label={label} aria-valuetext={`${value}${unit}`} data-track={label} />
-    </Slider.Root>
+    <Slider aria-label={label} className={styles.slider} minValue={0} maxValue={max} step={1} value={value} onChange={onChange} formatOptions={{ style: "unit", unit, unitDisplay: "narrow" }}>
+      <SliderTrack className={styles.rail}>
+        <span className={styles.track}>
+          <span className={className} />
+        </span>
+        <SliderThumb className={styles.thumb} data-track={label} />
+      </SliderTrack>
+    </Slider>
   );
 }
 
@@ -97,7 +100,6 @@ export function ColorField({ id, value: chosen, alpha, onChange }: { id: string;
   // The hue and saturation aren't in the value of a grey, so what was picked is used while it still makes the value
   const [picked, setPicked] = useState(() => toHsva(value));
   const color = fromHsva(picked) === value ? picked : toHsva(value);
-  const content = useRef<HTMLDivElement>(null);
   const opaque = value.slice(0, 7);
   const percent = percentOf(color.a);
   const pick = (next: Hsva) => {
@@ -105,38 +107,27 @@ export function ColorField({ id, value: chosen, alpha, onChange }: { id: string;
     onChange(fromHsva(next));
   };
   return (
-    <Popover.Root>
-      <Popover.Trigger id={id} className={styles.field}>
-        <span className={styles.chip}>
-          <span style={{ background: chosen ?? "transparent" }} />
-        </span>
-        <span className={styles.code}>{chosen === null ? "None" : opaque}</span>
-        {chosen !== null && percent < 100 && <span className={styles.percent}>{percent}%</span>}
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          ref={content}
-          className={styles.picker}
-          align="end"
-          sideOffset={6}
-          collisionPadding={8}
-          aria-label="Colour"
-          tabIndex={-1}
-          onOpenAutoFocus={(e) => {
-            e.preventDefault();
-            content.current?.focus();
-          }}
-          style={{ "--hue": `hsl(${color.h} 100% 50%)`, "--opaque": opaque } as CSSProperties}
-        >
+    <DialogTrigger>
+      <Pressable>
+        <button type="button" id={id} className={styles.field}>
+          <span className={styles.chip}>
+            <span style={{ background: chosen ?? "transparent" }} />
+          </span>
+          <span className={styles.code}>{chosen === null ? "None" : opaque}</span>
+          {chosen !== null && percent < 100 && <span className={styles.percent}>{percent}%</span>}
+        </button>
+      </Pressable>
+      <Popover placement="bottom end" offset={OVERLAY_OFFSET} containerPadding={8} className={styles.popover}>
+        <Dialog aria-label="Colour" className={styles.picker} style={{ "--hue": `hsl(${color.h} 100% 50%)`, "--opaque": opaque } as CSSProperties}>
           <Shades color={color} onChange={pick} />
-          <Track label="Hue" className={styles.hues} value={Math.round(color.h)} max={359} unit="°" onChange={(h) => pick({ ...color, h })} />
-          {alpha && <Track label="Opacity" className={styles.opacities} value={percent} max={100} unit="%" onChange={(p) => pick({ ...color, a: p / 100 })} />}
+          <Track label="Hue" className={styles.hues} value={Math.round(color.h)} max={359} unit="degree" onChange={(h) => pick({ ...color, h })} />
+          {alpha && <Track label="Opacity" className={styles.opacities} value={percent} max={100} unit="percent" onChange={(p) => pick({ ...color, a: p / 100 })} />}
           <div className={styles.typed}>
             <TypedValue label="Hex" shown={opaque} parse={parseOpaque} onChange={(hex) => onChange(`${hex}${value.slice(7)}`)} />
             {alpha && <TypedValue label="Opacity percent" className={styles.typedPercent} shown={`${percent}%`} parse={parsePercent} onChange={(p) => pick({ ...color, a: p / 100 })} />}
           </div>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+        </Dialog>
+      </Popover>
+    </DialogTrigger>
   );
 }

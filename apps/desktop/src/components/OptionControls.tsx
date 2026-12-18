@@ -1,8 +1,7 @@
 import { useState } from "react";
 import type { OptionView, PanelItem, SecretView, Value } from "../bindings";
 import { parseColor } from "../color";
-import { ColorField } from "./ColorField";
-import { Input, Range, Select } from "../ui";
+import { ColorField, Input, Range, Select } from "../ui";
 import styles from "./OptionControls.module.css";
 
 export type Chosen = { [path: string]: Value };

@@ -13,7 +13,7 @@ const RULES = {
   rawSizes: { says: "spacing, text sizes and corners come from tokens.json, not px or numbers written in place", finds: (path, text) => !TOKEN_FILES.has(path) && /\.(css|tsx)$/.test(path) && (WRITTEN_SIZE.test(text) || WRITTEN_SIZE_PROP.test(text)) },
   mantine: { says: "the app uses src/ui, not Mantine", finds: (path, text) => /\.tsx?$/.test(path) && /from "@mantine\//.test(text) },
   radix: { says: "the app uses src/ui, not Radix", finds: (path, text) => /\.tsx?$/.test(path) && /from "radix-ui"/.test(text) },
-  rawColours: { says: "colours come from tokens.json, not hex, rgb() or hsl() written in place", finds: (path, text) => !TOKEN_FILES.has(path) && !path.startsWith(MOCK_CONTENT) && /\.(css|tsx?)$/.test(path) && /#[0-9a-fA-F]{3,8}\b|\b(rgba?|hsla?)\(/.test(text) },
+  rawColours: { says: "colours come from tokens.json, not hex, rgb() or hsl() written in place", finds: (path, text) => !TOKEN_FILES.has(path) && !path.startsWith(MOCK_CONTENT) && !path.startsWith(COLOUR_PICKER) && /\.(css|tsx?)$/.test(path) && /#[0-9a-fA-F]{3,8}\b|\b(rgba?|hsla?)\(/.test(text) },
 };
 const WRITTEN_SIZE = /(?<![\w-])(?:font-size|row-gap|column-gap|gap|padding(?:-[a-z]+)?|margin(?:-[a-z]+)?|border-radius)\s*:\s*[^;"}`]*?(?<![\w.])[1-9]\d*(?:\.\d+)?px/;
 const WRITTEN_SIZE_PROP = /\b(?:gap|rowGap|columnGap|p[xytblr]?|m[xytblr]?|fz|radius)=\{[1-9][\d.]*\}|\b(?:gap|rowGap|columnGap|padding|margin|fontSize|borderRadius)(?:Top|Bottom|Left|Right|Inline|Block)?: [1-9][\d.]*\b/;
@@ -24,7 +24,9 @@ const ARBITRARY_VALUE = /(?<![\w$-])((?:[a-z]+-)+\[[^\]\s"'`]+\])(?![\w:-])/g;
 const COMPONENT_SIZE = /^(?:min-|max-)?(?:w|h|size)-\[\d+(?:\.\d+)?px\]$/;
 /** Mock mode draws pretend keyboard content: pictures, not app colours */
 const MOCK_CONTENT = "src/mock/";
-const TOKEN_FILES = new Set(["src/tokens.json", "src/ui/tokens.css", "src/tokenVariables.ts", "src/theme.ts", "src/bindings.ts"]);
+/** The colour picker draws the colours themselves (a hue spectrum, black to white), not app colours */
+const COLOUR_PICKER = "src/ui/colorField.";
+const TOKEN_FILES = new Set(["src/tokens.json", "src/ui/tokens.css", "src/tokenVariables.ts", "src/bindings.ts"]);
 
 function files(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));

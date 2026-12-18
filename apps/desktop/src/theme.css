@@ -3,7 +3,9 @@
     color-scheme: dark;
   }
 
-  * {
+  *,
+  *::before,
+  *::after {
     box-sizing: border-box;
   }
 
@@ -18,11 +20,13 @@
     background: var(--bg);
     color: var(--ink);
     font: 14px/1.45 var(--font);
+    -webkit-font-smoothing: antialiased;
   }
 
   button,
   input,
-  select {
+  select,
+  textarea {
     font: inherit;
   }
 

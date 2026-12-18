@@ -7,15 +7,7 @@
     "src/components/VideoCutter.module.css",
     "src/Layout.module.css"
   ],
-  "rawColours": [
-    "src/components/ColorField.module.css",
-    "src/components/ColorField.tsx"
-  ],
-  "mantine": [
-    "src/main.tsx",
-    "src/theme.ts"
-  ],
-  "radix": [
-    "src/components/ColorField.tsx"
-  ]
+  "rawColours": [],
+  "mantine": [],
+  "radix": []
 }

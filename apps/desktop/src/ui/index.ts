@@ -11,6 +11,7 @@ export { Progress } from "./progress";
 export { Range } from "./range";
 export { UiRouter } from "./router";
 export { SegmentLinks, Segments } from "./segments";
+export { ColorField } from "./colorField";
 export { Select, type SelectOption } from "./select";
 export { Tag, type TagTone } from "./tag";
 export { QuietButton, QuietLink, SectionTitle, Text, TextLink, Title, type TextSize, type TextTone } from "./text";

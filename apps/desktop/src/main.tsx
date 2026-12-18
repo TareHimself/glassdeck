@@ -1,5 +1,4 @@
 import "./layers.css";
-import "@mantine/core/styles.layer.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Outlet, RouterProvider } from "react-router";
@@ -26,8 +25,6 @@ import "@fontsource-variable/jetbrains-mono";
 import "./theme.css";
 import "./ui/index.css";
 import { UiRouter } from "./ui";
-import { MantineProvider } from "@mantine/core";
-import { cssVariablesResolver, theme } from "./theme";
 
 /** The editors bring Monaco, the biggest part of the app, so they load the first time one opens. */
 const editors = {
@@ -121,9 +118,7 @@ if (!root) {
 
 createRoot(root).render(
   <StrictMode>
-    <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver} forceColorScheme="dark">
       <RouterProvider router={router} />
       <QuitDialog />
-    </MantineProvider>
   </StrictMode>,
 );

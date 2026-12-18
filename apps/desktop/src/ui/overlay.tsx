@@ -24,7 +24,7 @@ import { asTrigger } from "./trigger";
 /** How long the pointer rests on something before its tooltip shows */
 const TOOLTIP_DELAY_MS = 400;
 /** The gap between a trigger and what it opens */
-const OVERLAY_OFFSET = 6;
+export const OVERLAY_OFFSET = 6;
 
 export const popoverClass = "min-w-[190px] rounded-lg border border-line-strong bg-popover p-sm shadow-popover outline-none";
 const ITEM = "flex min-h-control-row cursor-pointer items-center gap-sm rounded-sm px-md text-md no-underline outline-none data-focused:bg-selected data-disabled:cursor-default data-disabled:text-disabled";

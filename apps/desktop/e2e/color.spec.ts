@@ -47,8 +47,8 @@ test("the hue stays where it was when the colour is dragged to black and back", 
   const hue = picker.getByRole("slider", { name: "Hue" });
   await hue.focus();
   await page.keyboard.press("Home");
-  for (let i = 0; i < 3; i++) await page.keyboard.press("PageUp");
-  await expect(hue).toHaveAttribute("aria-valuenow", "30");
+  await page.keyboard.press("PageUp");
+  await expect(hue).toHaveValue("36");
 
   const shades = picker.getByRole("slider", { name: "Saturation and brightness" });
   const box = await shades.boundingBox();
@@ -57,10 +57,10 @@ test("the hue stays where it was when the colour is dragged to black and back", 
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height + 40);
   await expect(field).toHaveText("#000000");
-  await expect(hue).toHaveAttribute("aria-valuenow", "30");
+  await expect(hue).toHaveValue("36");
   await page.mouse.move(box.x + box.width + 40, box.y - 40);
   await page.mouse.up();
-  await expect(field).toHaveText("#ff8000");
+  await expect(field).toHaveText("#ff9900");
 
   await shades.focus();
   await page.keyboard.press("Shift+ArrowLeft");

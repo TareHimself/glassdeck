@@ -49,8 +49,11 @@
   color: var(--muted);
 }
 
-.picker {
+.popover {
   z-index: 30;
+}
+
+.picker {
   width: 260px;
   padding: var(--space-md);
   border-radius: var(--radius-xl);
@@ -97,18 +100,31 @@
 }
 
 .slider {
-  position: relative;
-  height: 16px;
-  display: flex;
-  align-items: center;
   touch-action: none;
   cursor: pointer;
 }
 
+/* Inset by half a thumb, so the thumb stays inside the track at both ends */
+.rail {
+  position: relative;
+  height: 16px;
+  margin: 0 var(--space-sm);
+}
+
 .track {
-  flex: 1;
-  height: 12px;
+  position: absolute;
+  inset: 2px calc(-1 * var(--space-sm));
   border-radius: var(--radius-sm);
+}
+
+.thumb {
+  top: 50%;
+  translate: 0 -50%;
+}
+
+.thumb[data-focus-visible] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .hues {
