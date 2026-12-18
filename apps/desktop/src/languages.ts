@@ -27,9 +27,10 @@ const luauGrammar: Grammar = {
       [/0[bB][01_]+/, "number"],
       [/(\d[\d_]*)?\.?\d[\d_]*([eE][-+]?\d+)?/, "number"],
       // `obj:method(...)` is a call; `name: Type` and `-> Type` are annotations
-      [/(:)(\s*)([A-Za-z_]\w*)(?=\s*[({"'`[])/, ["delimiter", "", "identifier"]],
+      [/(:)(\s*)([A-Za-z_]\w*)(?=\s*[({"'`[])/, ["delimiter", "", "function"]],
       [/(::|:|->)(\s*)/, { token: "delimiter", next: "@typeAnnotation" }],
       [/(type)(\s+)([A-Za-z_]\w*)/, ["keyword", "", "type"]],
+      [/[A-Za-z_]\w*(?=\()/, { cases: { "@keywords": "keyword", "@default": "function" } }],
       [IDENT, { cases: { "@keywords": "keyword", "@default": "identifier" } }],
       [/\.\.\.|\.\.=?|\/\/=?|[-+*/%^]=|==|~=|<=|>=|[-+*/%^#<>=]/, "delimiter"],
       [/[{}()[\],.;]/, "delimiter"],

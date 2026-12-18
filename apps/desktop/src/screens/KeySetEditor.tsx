@@ -4,10 +4,11 @@ import { useParams } from "react-router";
 import { commands, type DesignedKeyEdit, type KeySetSummary, type LibraryError, type ResourceFile, type ResourceList, type SetKey, type WidgetCheck } from "../bindings";
 import { AddButton } from "../components/AddButton";
 import { ClearTint, KeyRow, KeySetKeyFace, LookPicker, PressStage, keySetClass, lookName } from "../components/KeySetParts";
-import { Button, Card, ColorField, Inline, Input, Segments, Stack, Text, useMediaQuery } from "../ui";
+import { Button, Card, ColorField, Inline, Input, Segments, Stack, Surface, Text, useMediaQuery } from "../ui";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog, type StatusTone } from "../components/SourcePanel";
+import { keyLines, type LineRange } from "../keyLines";
 import { describeLibraryError } from "../library";
 import { openedAs, useSourceEditor, type Check } from "../sourceEditor";
 import { ResourceGallery, useThumbs } from "../components/ResourceGallery";
@@ -16,6 +17,7 @@ const LIBRARY = { to: "/key-sets", label: "Key sets" };
 const CONFIG = "config.luau";
 const SCRIPT = "keyboard.luau";
 const SCRIPT_ORDER = [CONFIG, SCRIPT];
+const NO_LINES: LineRange[] = [];
 const PRESS_MS = 140;
 const WIDE = { gridTemplateColumns: "minmax(0, 1fr) 320px", gridTemplateRows: "auto auto 1fr", gridTemplateAreas: '"switch side" "main side" "main keys"' };
 const NARROW = { gridTemplateColumns: "minmax(0, 1fr)", gridTemplateRows: "auto", gridTemplateAreas: '"switch" "main" "side" "keys"' };
@@ -150,6 +152,14 @@ export function KeySetEditor() {
   const lookOf = (path: string) => looks.find((f) => f.path === path);
   const thumbOf = (file: ResourceFile | undefined) => (file ? thumbs.get(`${file.half}:${file.path}`) : undefined);
 
+  const open = files[tab] ?? "";
+  const pickedScript = picked?.kind === "scripted" ? picked.id : null;
+  const highlighted = useMemo(() => (pickedScript ? keyLines(open, pickedScript) : NO_LINES), [open, pickedScript]);
+  const lookUsers = (file: ResourceFile) => {
+    const users = designed.filter((key) => key.design.look === file.path).map((key) => key.title);
+    return users.length > 0 ? `Look of ${users.join(", ")}` : null;
+  };
+
   if (loaded.state === "loading") return <PageHeader back={back} title="" />;
   if (loaded.state === "failed")
     return (
@@ -267,9 +277,9 @@ export function KeySetEditor() {
 
         <Stack gap="0" className="min-w-0" style={{ gridArea: "main", alignSelf: "stretch" }}>
           {mode === "resources" ? (
-            <Stack as="section" gap="0" aria-label="Resources" style={{ minHeight: 600 }}>
-              <ResourceGallery id={id} files={files} shown onScripts={setFiles} onChanged={() => setResourcesVersion((v) => v + 1)} />
-            </Stack>
+            <Surface as="section" aria-label="Resources" className={keySetClass.resources}>
+              <ResourceGallery id={id} files={files} shown sides="keyboard" first={designedKey?.design.look} usedBy={lookUsers} onScripts={setFiles} onChanged={() => setResourcesVersion((v) => v + 1)} />
+            </Surface>
           ) : designedKey ? (
             <Card label="Design">
               <Stack gap="lg">
@@ -278,7 +288,7 @@ export function KeySetEditor() {
                     {face("designed", designedKey.id, designedKey.title, 96)}
                   </LookPicker>
                   <Stack gap="sm" grow>
-                    <Text as="label" size="sm" tone="muted" htmlFor="dk-title">
+                    <Text as="label" size="sm" tone="muted" weight="semibold" htmlFor="dk-title">
                       Title
                     </Text>
                     <Input id="dk-title" type="text" variant="compact" value={designedKey.title} onChange={(e) => editDesigned({ title: e.target.value })} />
@@ -308,6 +318,7 @@ export function KeySetEditor() {
               log={log.lines}
               onClearLog={log.clear}
               language={{ packageId: id, definitions }}
+              highlighted={highlighted}
               tips={{ [CONFIG]: "Declares the scripted keys and their options", [SCRIPT]: "Runs the scripted keys" }}
             />
           )}

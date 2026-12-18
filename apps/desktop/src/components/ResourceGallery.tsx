@@ -5,7 +5,7 @@ import { BROWSING, nextMode, type GalleryMode, type Target } from "../galleryMod
 import { describeLibraryError, type Answer } from "../library";
 import { fileSrc } from "../previews";
 import { changedLine, movesFor, rewrite, usageLine, usages, type ResourceMove } from "../resourceRefs";
-import { Button, classes, Input, PlainButton, plainClass } from "../ui";
+import { Button, classes, Input, PlainButton, plainClass, Segments } from "../ui";
 import styles from "./ResourceGallery.module.css";
 import { AddGifDialog, SHEET_SUFFIX, SpritePlayer, TimingDialog, UseAsSpriteDialog, sizeText, spriteFacts } from "./Sprites";
 
@@ -15,6 +15,16 @@ const HALVES: { half: Half; name: string }[] = [
   { half: "keyboard", name: "Keyboard" },
   { half: "host", name: "Host" },
 ];
+type Show = "all" | "icons" | "gifs" | "pictures";
+const SHOWS: { value: Show; name: string }[] = [
+  { value: "all", name: "All" },
+  { value: "icons", name: "Icons" },
+  { value: "gifs", name: "GIFs" },
+  { value: "pictures", name: "Pictures" },
+];
+const showOf = (path: string): Show => (/\.svg$/i.test(path) ? "icons" : /\.gif$/i.test(path) || path.endsWith(SHEET_SUFFIX) ? "gifs" : IMAGE.test(path) ? "pictures" : "all");
+const withoutExtension = (path: string) => path.replace(/\.[^./]+$/, "");
+
 const IMAGE = /\.(svg|png|jpe?g|gif|webp)$/i;
 const GIF = /\.gif$/i;
 const FONT = /\.(ttf|otf)$/i;
@@ -52,12 +62,15 @@ function shownName(path: string): string {
   return name.endsWith(SHEET_SUFFIX) ? name.slice(0, -SHEET_SUFFIX.length) : name;
 }
 
+function kindName(path: string): string {
+  const ext = path.split(".").pop()?.toUpperCase() ?? "";
+  return ext === "JPG" ? "JPEG" : ext;
+}
+
 function factsOf(file: ResourceFile, thumb: Thumb | undefined): string {
   if (file.sprite) return spriteFacts(file, file.sprite);
-  const ext = file.path.split(".").pop()?.toUpperCase() ?? "";
-  const kind = ext === "JPG" ? "JPEG" : ext;
   const dims = thumb && thumb.w > 0 ? `${thumb.w} × ${thumb.h}, ` : "";
-  return `${kind}, ${dims}${sizeText(file.bytes)}`;
+  return `${kindName(file.path)}, ${dims}${sizeText(file.bytes)}`;
 }
 
 /** An SVG's own size: its width and height, else its viewBox's; the browser would say 150 × 150 for one with neither. */
@@ -140,6 +153,9 @@ export function ResourceGallery({
   id,
   files,
   shown,
+  sides = "both",
+  first,
+  usedBy,
   onScripts,
   onChanged,
 }: {
@@ -147,6 +163,12 @@ export function ResourceGallery({
   files: Files;
   /** Its tab is open, so files dropped on the window come here */
   shown: boolean;
+  /** A key set has no host side, so it filters by kind instead */
+  sides?: "both" | "keyboard";
+  /** The file picked when it opens */
+  first?: string;
+  /** What uses a file besides the scripts, if anything does */
+  usedBy?: (file: ResourceFile) => string | null;
   onScripts: (files: Files) => void;
   onChanged: () => void;
 }) {
@@ -154,7 +176,8 @@ export function ResourceGallery({
   const [half, setHalf] = useState<Half>("keyboard");
   const [folder, setFolder] = useState("");
   const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(first ?? null);
+  const [show, setShow] = useState<Show>("all");
   const [mode, setMode] = useState<GalleryMode>(BROWSING);
   /** The mode as last set, for handlers that run before the gallery draws it */
   const modeRef = useRef<GalleryMode>(BROWSING);
@@ -186,17 +209,18 @@ export function ResourceGallery({
 
   const all = useMemo(() => list?.files ?? [], [list]);
   const thumbs = useThumbs(id, all);
-  const inHalf = all.filter((f) => f.half === half);
-  const foldersInHalf = (list?.folders ?? []).filter((f) => f.half === half);
+  const oneSided = sides === "keyboard";
+  const inHalf = all.filter((f) => f.half === half && (show === "all" || showOf(f.path) === show));
+  const foldersInHalf = (list?.folders ?? []).filter((f) => f.half === half && (show === "all" || inHalf.some((file) => file.path.startsWith(`${f.path}/`))));
   const prefix = folder ? `${folder}/` : "";
   const searching = query.trim() !== "";
   const shownFiles = searching
     ? inHalf.filter((f) => f.path.toLowerCase().includes(query.trim().toLowerCase()))
     : inHalf.filter((f) => f.path.startsWith(prefix) && !f.path.slice(prefix.length).includes("/"));
   const shownFolders = searching ? [] : foldersInHalf.filter((f) => f.path.startsWith(prefix) && !f.path.slice(prefix.length).includes("/"));
-  const empty = !searching && inHalf.length === 0 && foldersInHalf.length === 0;
-  const selected = shownFiles.find((f) => f.path === picked) ?? shownFiles[0] ?? null;
-  const crumbs = [halfName(half), ...(folder ? folder.split("/") : [])];
+  const empty = !searching && show === "all" && inHalf.length === 0 && foldersInHalf.length === 0;
+  const selected = (oneSided ? all : shownFiles).find((f) => f.path === picked) ?? (oneSided ? null : shownFiles[0]) ?? null;
+  const crumbs = [oneSided ? "resources" : halfName(half), ...(folder ? folder.split("/") : [])];
 
   /** Runs a change, then takes its list as the gallery's and has the editor's types read again. */
   const change = async <T,>(call: Promise<Answer<T>>, listOf: (value: T) => ResourceList): Promise<T | null> => {
@@ -370,13 +394,14 @@ export function ResourceGallery({
   const cuttingThumb = mode.kind === "cutting" ? thumbs.get(`${mode.file.half}:${mode.file.path}`) : undefined;
 
   return (
-    <div className={styles.gallery} data-dragging={dragging ? "" : undefined}>
+    <div className={styles.gallery} data-sides={sides} data-dragging={dragging ? "" : undefined}>
       <div className={styles.toolbar}>
         <label htmlFor="rg-search" className={styles.hidden}>
           Search resources
         </label>
         <Input id="rg-search" type="search" placeholder="Search" className="h-control-sm rounded-md text-md" style={{ flex: "1 1 200px" }} value={query} onChange={(e) => setQuery(e.target.value)} />
-        <div role="group" aria-label="Show" className={styles.halves}>
+        {oneSided && <Segments compact label="Show" options={SHOWS} value={show} onChange={setShow} />}
+        {!oneSided && <div role="group" aria-label="Show" className={styles.halves}>
           {HALVES.map((h) => (
             <PlainButton
               className={styles.half}
@@ -394,7 +419,7 @@ export function ResourceGallery({
               {h.name}
             </PlainButton>
           ))}
-        </div>
+        </div>}
         <Button size="sm" onClick={() => void pickFiles()}>
           Add files
         </Button>
@@ -427,8 +452,8 @@ export function ResourceGallery({
             </span>
           );
         })}
-        <span className={styles.spacer} />
-        <span className={styles.path}>{`assets/${half}/${prefix}`}</span>
+        {!oneSided && <span className={styles.spacer} />}
+        {!oneSided && <span className={styles.path}>{`assets/${half}/${prefix}`}</span>}
       </nav>
 
       <div className={styles.grid}>
@@ -472,7 +497,7 @@ export function ResourceGallery({
             ) : (
               <span className={styles.folderName}>
                 <span className={styles.name}>{baseName(f.path)}</span>
-                <span className={styles.count}>{countText(inHalf.filter((x) => x.path.startsWith(`${f.path}/`)).length)}</span>
+                <span className={styles.count}>{(oneSided ? String : countText)(inHalf.filter((x) => x.path.startsWith(`${f.path}/`)).length)}</span>
               </span>
             )}
           </Tile>
@@ -573,15 +598,15 @@ export function ResourceGallery({
       {selected && !empty && (
         <div className={styles.drawer} aria-label="Selected resource">
           <span className={styles.drawerThumb}>
-            <ResourcePreview id={id} file={selected} thumb={thumbs.get(`${selected.half}:${selected.path}`)} size={56} />
+            <ResourcePreview id={id} file={selected} thumb={thumbs.get(`${selected.half}:${selected.path}`)} size={oneSided ? 36 : 56} />
           </span>
           <div className={styles.drawerText}>
             <div className={styles.drawerHead}>
-              <span className={styles.drawerName}>{selected.sprite ? selected.path.slice(0, -SHEET_SUFFIX.length) : selected.path}</span>
-              <span className={styles.facts}>{factsOf(selected, thumbs.get(`${selected.half}:${selected.path}`))}</span>
+              <span className={styles.drawerName}>{selected.sprite ? selected.path.slice(0, -SHEET_SUFFIX.length) : oneSided ? withoutExtension(selected.path) : selected.path}</span>
+              <span className={styles.facts}>{oneSided && !selected.sprite ? kindName(selected.path) : factsOf(selected, thumbs.get(`${selected.half}:${selected.path}`))}</span>
             </div>
             <code className={styles.snippet}>{snippet}</code>
-            <span className={styles.facts}>{usageLine(usages(files, selected))}</span>
+            <span className={styles.facts}>{usedBy?.(selected) ?? usageLine(usages(files, selected))}</span>
           </div>
           <div className={styles.drawerActions}>
             {cuttable && (

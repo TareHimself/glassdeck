@@ -14,10 +14,10 @@ export function KeyFaceTile({ face, title, size = "small" }: { face: Face | null
 
 /** The dashed tile that stands for the keys a card leaves out; with `to`, it opens them all. */
 export function MoreKeysTile({ to, hidden, total }: { to?: string; hidden: number; total: number }) {
-  if (!to) return <span className={styles.more}>+{hidden}</span>;
+  if (!to) return <span className={styles.more}>{`+${hidden}`}</span>;
   return (
     <Link className={styles.more} to={to} aria-label={`Show all ${total} keys`}>
-      +{hidden}
+      {`+${hidden}`}
     </Link>
   );
 }

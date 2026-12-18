@@ -192,6 +192,16 @@
   cursor: grab;
 }
 
+.chipText {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.chipText > * {
+  line-height: inherit;
+}
+
 .chip[data-held] {
   border-color: var(--accent-soft);
   background: var(--row-selected);

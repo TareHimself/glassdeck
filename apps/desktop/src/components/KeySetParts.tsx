@@ -129,7 +129,7 @@ export function KeyRow({ on, onPick, face, title }: { on: boolean; onPick: () =>
   );
 }
 
-export const keySetClass = { source: styles.source };
+export const keySetClass = { source: styles.source, resources: styles.resources };
 
 export function ClearTint({ onClick }: { onClick: () => void }) {
   return (

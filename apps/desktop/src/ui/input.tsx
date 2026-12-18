@@ -12,15 +12,15 @@ const SEARCH_ICON = (
 );
 
 /** A search shows a magnifier before its text. */
-export function Input({ variant = "plain", className, ...rest }: Omit<ComponentProps<"input">, "size"> & { variant?: InputVariant }) {
+export function Input({ variant = "plain", className, style, ...rest }: Omit<ComponentProps<"input">, "size"> & { variant?: InputVariant }) {
   if (variant === "search")
     return (
-      <label className={classes(SEARCH_BOX, className)}>
+      <label className={classes(SEARCH_BOX, className)} style={style}>
         {SEARCH_ICON}
         <input className={SEARCH_INPUT} {...rest} />
       </label>
     );
-  return <input data-kind={variant} className={classes(INPUT_BASE, INPUT_VARIANT[variant], className)} {...rest} />;
+  return <input data-kind={variant} className={classes(INPUT_BASE, INPUT_VARIANT[variant], className)} style={style} {...rest} />;
 }
 
 export function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {

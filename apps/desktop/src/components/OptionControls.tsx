@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { OptionView, PanelItem, SecretView, Value } from "../bindings";
 import { parseColor } from "../color";
-import { ColorField, Input, Range, Select } from "../ui";
+import { ColorField, Input, Range, Segments, Select } from "../ui";
 import styles from "./OptionControls.module.css";
 
 export type Chosen = { [path: string]: Value };
@@ -21,7 +21,7 @@ function Label({ option, changed }: { option: OptionView; changed: boolean }) {
   );
 }
 
-function Control({ option, changed, onChange }: { option: OptionView; changed: boolean; onChange: (value: Value) => void }) {
+function Control({ option, changed, segmented, onChange }: { option: OptionView; changed: boolean; segmented: boolean; onChange: (value: Value) => void }) {
   const id = `option-${option.path}`;
   const kind = option.kind;
   switch (kind.type) {
@@ -95,6 +95,13 @@ function Control({ option, changed, onChange }: { option: OptionView; changed: b
         </label>
       );
     case "choice":
+      if (segmented)
+        return (
+          <div className={`${styles.row} ${styles.choiceRow}`}>
+            <Label option={option} changed={changed} />
+            <Segments compact label={option.label} options={kind.values.map((v) => ({ value: v, name: v }))} value={typeof option.value === "string" ? option.value : kind.default} onChange={onChange} />
+          </div>
+        );
       return (
         <div className={styles.row}>
           <label id={`${id}-label`}>
@@ -189,6 +196,9 @@ function FoldingSection({ label, children }: { label: string; children: React.Re
   );
 }
 
+/** `panel` fills the options panel; `rows` and `stacked` fit a layer's cards, with choices side by side. */
+export type OptionsLayout = "panel" | "rows" | "stacked";
+
 /**
  * Chosen values show at once; the panel from `config.luau` catches up after its next run.
  * `marks` dots each option changed from its default; `foldable` lets sections fold.
@@ -200,6 +210,7 @@ export function OptionControls({
   onSecret,
   marks = false,
   foldable = false,
+  layout = "panel",
 }: {
   items: PanelItem[];
   chosen: Chosen;
@@ -207,9 +218,10 @@ export function OptionControls({
   onSecret: (path: string, value: string) => void;
   marks?: boolean;
   foldable?: boolean;
+  layout?: OptionsLayout;
 }) {
   return (
-    <div className={styles.list}>
+    <div className={styles.list} data-layout={layout}>
       {items.map((item) => {
         if (item.item === "heading") {
           return (
@@ -219,7 +231,7 @@ export function OptionControls({
           );
         }
         if (item.item === "section") {
-          const inner = <OptionControls items={item.items} chosen={chosen} onChange={onChange} onSecret={onSecret} marks={marks} foldable={foldable} />;
+          const inner = <OptionControls items={item.items} chosen={chosen} onChange={onChange} onSecret={onSecret} marks={marks} foldable={foldable} layout={layout} />;
           if (foldable) {
             return (
               <FoldingSection key={item.path} label={item.label}>
@@ -247,6 +259,7 @@ export function OptionControls({
           <div key={item.path}>
             <Control
               option={item.path in chosen ? { ...item, value: chosen[item.path] ?? item.value } : item}
+              segmented={layout !== "panel"}
               changed={marks && changedFromDefault(item, chosen)}
               onChange={(value) => onChange(item.path, value)}
             />

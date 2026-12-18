@@ -5,7 +5,7 @@ export type ButtonSize = "sm" | "compact" | "row" | "md";
 
 /** Each group sets its own properties only, so no two classes on a button fight over one. */
 export const BUTTON_BASE =
-  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-sm border leading-none whitespace-nowrap no-underline aria-pressed:border-accent disabled:cursor-not-allowed";
+  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-sm border whitespace-nowrap no-underline aria-pressed:border-accent disabled:cursor-not-allowed";
 
 export const BUTTON_VARIANT: Record<ButtonVariant, string> = {
   primary: "border-transparent bg-accent text-accent-ink disabled:opacity-50",
@@ -33,10 +33,10 @@ export const BUTTON_WEIGHT: Record<ButtonVariant, "font-medium" | "font-semibold
 };
 
 export const BUTTON_SIZE: Record<ButtonSize, string> = {
-  md: "min-h-control-md rounded-lg px-lg text-md",
-  sm: "min-h-control-sm rounded-lg px-lg text-sm",
-  compact: "min-h-control-row rounded-md px-md text-md",
-  row: "min-h-control-row rounded-lg px-lg text-md",
+  md: "min-h-control-md rounded-lg px-lg text-md leading-none",
+  sm: "min-h-control-sm rounded-lg px-lg text-sm leading-none",
+  compact: "min-h-control-row rounded-md px-md text-md leading-none",
+  row: "min-h-control-row rounded-lg px-lg text-md leading-none",
 };
 
 /** A row button reads as heavy whatever its variant */

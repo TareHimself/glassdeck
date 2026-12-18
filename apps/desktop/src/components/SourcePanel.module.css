@@ -12,11 +12,16 @@
   display: flex;
   overflow-x: auto;
   scrollbar-width: none;
-  mask-image: linear-gradient(to right, var(--ink) calc(100% - var(--space-xl)), transparent);
   gap: var(--space-xs);
   padding: var(--space-sm);
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+}
+
+@media (max-width: 900px) {
+  .tabs {
+    mask-image: linear-gradient(to right, var(--ink) calc(100% - var(--space-xl)), transparent);
+  }
 }
 
 .tab {
@@ -86,7 +91,7 @@
 
 .code {
   flex: 1;
-  min-height: 460px;
+  min-height: var(--code-height, 460px);
 }
 
 .status {
@@ -213,4 +218,8 @@
 .languageNote {
   font-size: var(--text-xs);
   color: var(--muted);
+}
+
+.highlighted {
+  background: var(--accent-wash);
 }

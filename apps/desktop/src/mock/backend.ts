@@ -5,6 +5,7 @@ import type {
   ControllerSummary,
   KeyTravel,
   KeySetSummary,
+  LayerItem,
   SetKey,
   Layer,
   NewKeySet,
@@ -80,19 +81,23 @@ out vec4 color;
 void main() { color = vec4(0.0, 0.0, 0.0, 1.0); }
 `;
 
+/** A library a test puts in place of the usual samples, with `localStorage["glassdeck.mock.library"]`. */
+export type MockLibrary = Partial<{ layers: LayerItem[]; keySets: KeySetSummary[]; stacks: Theme["stacks"]; controllers: ControllerSummary[]; keyLabels: string[]; options: Record<string, { set: PanelItem[]; keys: Record<string, PanelItem[]> }>; resources: Record<string, MockResource[]> }>;
+const library = JSON.parse(localStorage.getItem("glassdeck.mock.library") ?? "{}") as MockLibrary;
+
 /** The app's native side, faked in memory for running the frontend in a plain browser. */
 const state = {
   widgets: structuredClone(WIDGETS),
   backgrounds: structuredClone(BACKGROUNDS),
   effects: structuredClone(EFFECTS),
-  layers: structuredClone(LAYERS),
-  keySets: structuredClone(KEY_SETS),
+  layers: library.layers ?? structuredClone(LAYERS),
+  keySets: library.keySets ?? structuredClone(KEY_SETS),
   keySetFiles: new Map<string, SourceFile[]>(),
-  controllers: [] as ControllerSummary[],
+  controllers: library.controllers ?? ([] as ControllerSummary[]),
   controllerFiles: new Map<string, SourceFile[]>(),
   /** The key effect preview's run, while one is shown */
   effectRun: null as number | null,
-  theme: structuredClone(THEME),
+  theme: { ...structuredClone(THEME), ...(library.stacks && { stacks: library.stacks }) },
   status: structuredClone(STATUS),
   /** What's been saved in each package, or changed by another program. */
   contents: new Map<string, string>(),
@@ -529,7 +534,7 @@ const resources = new Map<string, MockResources>();
 function resourcesOf(id: string): MockResources {
   let found = resources.get(id);
   if (!found) {
-    const files = id.endsWith(".now-playing") ? structuredClone(NOW_PLAYING_RESOURCES) : id.endsWith(".obs") ? structuredClone(OBS_RESOURCES) : [];
+    const files: MockResource[] = library.resources?.[id] ?? (id.endsWith(".now-playing") ? structuredClone(NOW_PLAYING_RESOURCES) : id.endsWith(".obs") ? structuredClone(OBS_RESOURCES) : []);
     const folders = [...new Set(files.flatMap((f) => f.path.split("/").slice(0, -1).map((_, i, all) => `${f.half}:${all.slice(0, i + 1).join("/")}`)))].map((at) => {
       const [half, path] = at.split(":") as [Half, string];
       return { half, path };
@@ -651,6 +656,8 @@ const OBS = "key_set.local.user.obs";
 /** As `key_set_options`: only OBS declares options, as the board's config.luau does. */
 function keySetOptions(id: string, setValues: Args, key: string | null, keyValues: Args): KeySetOptions {
   const ready = (items: PanelItem[]): OptionsPanel => ({ state: "ready", items });
+  const given = library.options?.[id];
+  if (given) return { set: ready(given.set), key: ready((key && given.keys[key]) || []) };
   if (id !== OBS) return { set: ready([]), key: ready([]) };
   const accent = (setValues.accent as string | undefined) ?? "#6aa8ffff";
   const set = ready([{ item: "option", path: "accent", label: "Current scene outline", kind: { type: "color", default: "#6aa8ffff", alpha: false }, value: accent, visible: true, hint: null }]);
@@ -973,7 +980,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     checkConverted(id as string);
     return null;
   },
-  panel_layout: () => PANEL_LAYOUT,
+  panel_layout: () => ({ ...PANEL_LAYOUT, labels: library.keyLabels ?? PANEL_LAYOUT.labels }),
   preview_widget_layer: ({ widgets, run }) => {
     showWidgetLayer(widgets as PlacedSource[], run as number);
     return null;

@@ -480,3 +480,15 @@
   font-family: var(--mono);
   font-size: var(--text-xs);
 }
+
+.gallery[data-sides="keyboard"] {
+  background: var(--sunken);
+}
+
+.gallery[data-sides="keyboard"] .toolbar {
+  background: var(--surface);
+}
+
+.gallery[data-sides="keyboard"] .crumb {
+  font-size: var(--text-sm);
+}

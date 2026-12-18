@@ -94,7 +94,7 @@ export function KeyChip({ chip, title, setName, face, prevents }: { chip: ChipDa
   return (
     <PlainButton className={styles.chip} ref={setNodeRef} data-held={isDragging || undefined} {...attributes} {...listeners} aria-label={`Drag ${title} onto a key`}>
       <KeyIcon face={face} title={title} />
-      <div className="min-w-0 flex-1" style={{ lineHeight: 1.2 }}>
+      <div className={styles.chipText}>
         <Text inherit truncate>
           {title}
         </Text>

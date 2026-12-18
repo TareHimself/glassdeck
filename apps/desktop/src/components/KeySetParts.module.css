@@ -157,6 +157,13 @@
 }
 
 .source {
+  --code-height: 600px;
   flex: 1;
+}
+
+.resources {
+  display: flex;
+  flex-direction: column;
   min-height: 600px;
+  overflow: hidden;
 }

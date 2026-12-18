@@ -152,3 +152,32 @@
 .foldMark[data-open] {
   transform: none;
 }
+
+.list:not([data-layout="panel"]) {
+  gap: var(--space-md);
+  font-size: var(--text-sm);
+}
+
+.list:not([data-layout="panel"]) .row {
+  min-height: 0;
+}
+
+.list:not([data-layout="panel"]) .label {
+  color: var(--muted);
+}
+
+.choiceRow {
+  flex-wrap: wrap;
+  cursor: default;
+}
+
+.list[data-layout="stacked"] .label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.list[data-layout="stacked"] .choiceRow {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-sm);
+}

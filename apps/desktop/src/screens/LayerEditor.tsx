@@ -2,7 +2,7 @@ import { DndContext, type DragEndEvent, type DragOverEvent } from "@dnd-kit/core
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { commands, type KeySetOptions, type KeySetSummary, type Layer, type LibraryError, type OptionsPanel, type PanelLayout, type Placed, type Value } from "../bindings";
-import { OptionControls } from "../components/OptionControls";
+import { OptionControls, type OptionsLayout } from "../components/OptionControls";
 import { useBack } from "../components/PageHeader";
 import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
@@ -61,15 +61,15 @@ function useLayerOptions(layer: Layer, picked: Placed | undefined): Record<strin
 const isOptions = (shown: Shown | undefined): shown is KeySetOptions => !!shown && "set" in shown;
 const shows = (panel: OptionsPanel | undefined) => panel?.state === "failed" || (panel?.state === "ready" && panel.items.length > 0);
 
-function Panel({ panel, chosen, onChange }: { panel: OptionsPanel; chosen: Record<string, Value>; onChange: (path: string, value: Value) => void }) {
+function Panel({ panel, layout, chosen, onChange }: { panel: OptionsPanel; layout: OptionsLayout; chosen: Record<string, Value>; onChange: (path: string, value: Value) => void }) {
   if (panel.state === "failed") return <Problem>{panel.reason}</Problem>;
-  return <OptionControls items={panel.items} chosen={chosen} onChange={onChange} onSecret={NO_SECRETS} />;
+  return <OptionControls layout={layout} items={panel.items} chosen={chosen} onChange={onChange} onSecret={NO_SECRETS} />;
 }
 
 function Shown({ shown, panel, chosen, onChange }: { shown: Shown | undefined; panel: "set" | "key"; chosen: Record<string, Value>; onChange: (path: string, value: Value) => void }) {
   if (!shown) return null;
   if (!isOptions(shown)) return <Problem>{describeLibraryError(shown)}</Problem>;
-  return shows(shown[panel]) ? <Panel panel={shown[panel]} chosen={chosen} onChange={onChange} /> : null;
+  return shows(shown[panel]) ? <Panel panel={shown[panel]} layout={panel === "key" ? "stacked" : "rows"} chosen={chosen} onChange={onChange} /> : null;
 }
 
 function setTitle(sets: KeySetSummary[], id: string): string {

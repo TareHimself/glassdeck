@@ -161,10 +161,10 @@ export function ChooseLayer() {
   return (
     <Stack gap="lg">
       <Inline gap="lg" wrap as="header">
-        <Stack gap="0" className="flex-1">
+        <div className="flex-1">
           <QuietButton onClick={() => back()}>← Key layers</QuietButton>
           <Title>Add a layer</Title>
-        </Stack>
+        </div>
         {box}
       </Inline>
       {listed.state === "failed" && <Problem>{describeLibraryError(listed.error)}</Problem>}
