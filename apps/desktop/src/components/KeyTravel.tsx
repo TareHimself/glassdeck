@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Group } from "@mantine/core";
 import type { KeyTravel as Key, PanelLayout, PanelRect } from "../bindings";
 import { heightOf, tracePoints, type KeyHistory } from "../keyTravel";
-import { Card } from "./Card";
+import { Card } from "../ui";
 import styles from "./KeyTravel.module.css";
 
 const TRACE_WIDTH = 800;

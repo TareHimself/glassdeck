@@ -1,8 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { ActionIcon, Popover, Text, UnstyledButton } from "@mantine/core";
 import type { ResourceFile } from "../bindings";
-import { Input } from "./Input";
-import { Tag } from "./Tag";
+import { Input, Tag } from "../ui";
 import { ResourcePreview, type Thumb } from "./ResourceGallery";
 import styles from "./KeySetParts.module.css";
 

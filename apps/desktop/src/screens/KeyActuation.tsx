@@ -1,15 +1,12 @@
 import { useEffect, useState } from "react";
 import { commands, type KeyTravel as Key, type PanelLayout, type TravelRead } from "../bindings";
-import { Button } from "../components/Button";
+import { Button, Card, Input, Range } from "../ui";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { describeKeyboardError } from "../keyboard";
 import { NO_HISTORY, nextHistories, scaleOf, type KeyHistory } from "../keyTravel";
-import { Card } from "../components/Card";
 import { Group, Stack, Text, Title } from "@mantine/core";
-import { Input } from "../components/Input";
 import { KeyMap, TravelTrace } from "../components/KeyTravel";
-import { Range } from "../components/Range";
 
 /** The pause between one read finishing and the next starting. */
 const READ_GAP_MS = 30;

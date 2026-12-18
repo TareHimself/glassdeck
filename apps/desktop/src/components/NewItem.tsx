@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Stack, Text } from "@mantine/core";
-import { classes } from "./classes";
+import { classes } from "../ui";
 import styles from "./NewItem.module.css";
 
 /** A New dialog's preview on the left and its fields on the right, stacking when narrow. */

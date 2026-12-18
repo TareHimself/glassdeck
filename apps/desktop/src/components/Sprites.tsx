@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { commands, type GifFacts, type Half, type LibraryError, type ResourceFile, type ResourceList, type SpriteView } from "../bindings";
 import { Box, UnstyledButton } from "@mantine/core";
-import { Button } from "./Button";
-import { Dialog } from "./Dialog";
+import { Button, Dialog } from "../ui";
 import { Problem } from "./Problem";
 import { describeLibraryError } from "../library";
 import { fileSrc } from "../previews";

@@ -15,10 +15,8 @@ import { ApplyDraft } from "./Overview";
 import { KEY_LAYERS_PATH, OverviewHeader } from "./OverviewHeader";
 import pageStyles from "../components/Page.module.css";
 import styles from "../components/LayerStackList.module.css";
-import { Button, ButtonLink } from "../components/Button";
+import { Button, ButtonLink, Card, Segments } from "../ui";
 import { UnstyledButton } from "@mantine/core";
-import { Card } from "../components/Card";
-import { Segments } from "../components/Segments";
 import { AddButton } from "../components/AddButton";
 import { announcements, dragPoint, underPointer, useDragSensors } from "../components/Drag";
 

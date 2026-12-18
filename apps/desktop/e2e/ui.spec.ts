@@ -51,8 +51,6 @@ test("a select opens its list and picks with the keyboard", async ({ page }) => 
 });
 
 test("a tooltip shows on hover", async ({ page }) => {
-  await page.mouse.move(0, 0);
-  await page.mouse.move(1, 1);
   await page.getByRole("button", { name: "Tooltip" }).hover();
   await expect(page.getByRole("tooltip")).toHaveText("Runs on this PC");
   await expect(page.getByRole("tooltip")).toHaveScreenshot("tooltip.png");

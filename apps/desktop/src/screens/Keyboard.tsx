@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { commands, type BackupSummary, type Crash, type Keyboard as KeyboardInfo, type Scanner, type UpdateChange } from "../bindings";
-import { Button, ButtonLink } from "../components/Button";
+import { Button, ButtonLink } from "../ui";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, dismissCrash, importBackup, installedOf, mine, nextRun, refreshKeyboard, restartKeyScanner, rowState, scannerSerial, shownCrash, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";

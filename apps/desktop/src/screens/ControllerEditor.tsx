@@ -1,14 +1,13 @@
 import { useMemo, useState } from "react";
 import { useParams } from "react-router";
 import { commands, type WidgetCheck } from "../bindings";
-import { Button } from "../components/Button";
+import { Button, Card } from "../ui";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
 import { openedAs, useSourceEditor, type Check } from "../sourceEditor";
 import { ResourceGallery } from "../components/ResourceGallery";
-import { Card } from "../components/Card";
 import { PackageDetails, editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
 

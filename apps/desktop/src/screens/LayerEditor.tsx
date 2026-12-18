@@ -8,9 +8,7 @@ import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
 import { itemsOf, keyOf, layerDraftOf, reloadLayers, useFaces, useKeySets, withLayerDraft, withoutDraft } from "../keyLayers";
 import { describeLibraryError } from "../library";
-import { Card } from "../components/Card";
-import { Button } from "../components/Button";
-import { Input } from "../components/Input";
+import { Button, Card, Input } from "../ui";
 import { DragGhost, KeyChip, KeyIcon, LayerBack, LayerName, SetRow, layerClass, type ChipData } from "../components/LayerEditorParts";
 import { announcements, underPointer, useDragSensors } from "../components/Drag";
 

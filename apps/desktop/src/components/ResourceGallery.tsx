@@ -6,7 +6,7 @@ import { describeLibraryError, type Answer } from "../library";
 import { fileSrc } from "../previews";
 import { changedLine, movesFor, rewrite, usageLine, usages, type ResourceMove } from "../resourceRefs";
 import { Box, Input as MantineInput, UnstyledButton } from "@mantine/core";
-import { Button } from "./Button";
+import { Button } from "../ui";
 import styles from "./ResourceGallery.module.css";
 import { AddGifDialog, SHEET_SUFFIX, SpritePlayer, TimingDialog, UseAsSpriteDialog, sizeText, spriteFacts } from "./Sprites";
 

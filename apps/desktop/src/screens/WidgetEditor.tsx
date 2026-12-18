@@ -3,7 +3,7 @@ import { Box } from "@mantine/core";
 import { useParams } from "react-router";
 import { commands, events, PANEL_SIZE, type Dims, type PreviewRun, type Sizing, type Value, type WidgetCheck } from "../bindings";
 import { nextPreviewRun } from "../previews";
-import { Button } from "../components/Button";
+import { Button, Card } from "../ui";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
 import { RunNote } from "../components/RunNote";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
@@ -16,7 +16,6 @@ import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, typ
 import { OptionControls, type Chosen } from "../components/OptionControls";
 import { chooseSecret } from "../secrets";
 import { ResourceGallery } from "../components/ResourceGallery";
-import { Card } from "../components/Card";
 import { CardNote, ChoiceGrid, PackageDetails, editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
 

@@ -1,13 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { commands, type LibraryError, type Program } from "../bindings";
-import { Button } from "../components/Button";
-import { Dialog, DialogActions } from "../components/Dialog";
+import { Button, ButtonRow, Dialog, Field, Input, Segments } from "../ui";
 import { EffectStrip } from "../components/EffectStrip";
-import { Field, Input } from "../components/Input";
 import { ItemId, NewItemColumns, newItemClass } from "../components/NewItem";
 import { Problem } from "../components/Problem";
-import { Segments } from "../components/Segments";
 import { useStartingStill, useStripKeys } from "../effects";
 import { describeLibraryError, slug } from "../library";
 
@@ -88,14 +85,14 @@ export function NewEffectDialog({ onClose }: { onClose: () => void }) {
 
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
 
-      <DialogActions>
+      <ButtonRow>
         <Button variant="quiet" onClick={onClose}>
           Cancel
         </Button>
         <Button variant="primary" disabled={creating} onClick={() => void create()}>
           Create
         </Button>
-      </DialogActions>
+      </ButtonRow>
     </Dialog>
   );
 }

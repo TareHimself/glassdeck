@@ -4,14 +4,12 @@ import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { commands, events, type LibraryError, type VideoBackground, type VideoFacts } from "../bindings";
-import { Button } from "../components/Button";
-import { Dialog, DialogActions } from "../components/Dialog";
+import { Button, ButtonRow, Card, Dialog } from "../ui";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { convertedPercent, type Converting } from "../conversions";
 import { describeLibraryError } from "../library";
 import { VideoCutter, type Chosen } from "../components/VideoCutter";
-import { Card } from "../components/Card";
 import { editorClass } from "../components/EditorParts";
 import { ConvertingOverlay, FactGrid, FromPath, MediaStage, PathRow, PlayButton, TrackBar, mediaClass } from "../components/MediaParts";
 import { Group, Text } from "@mantine/core";
@@ -56,14 +54,14 @@ function ReplaceDialog({ id, onClose }: { id: string; onClose: () => void }) {
       </PathRow>
       {video && <VideoCutter video={video} onCut={(cut) => setVideo({ ...video, cut })} />}
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
-      <DialogActions>
+      <ButtonRow>
         <Button variant="quiet" onClick={onClose}>
           Cancel
         </Button>
         <Button variant="primary" disabled={!video} onClick={() => void convert()}>
           Convert
         </Button>
-      </DialogActions>
+      </ButtonRow>
     </Dialog>
   );
 }

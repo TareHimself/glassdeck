@@ -2,12 +2,9 @@ import { useState } from "react";
 import { Group, Stack, Text } from "@mantine/core";
 import { useNavigate } from "react-router";
 import { commands, PANEL_SIZE, SMALLEST_WIDGET, WIDGET_AREA, type Dims, type LibraryError, type Sizing } from "../bindings";
-import { Button } from "../components/Button";
-import { Dialog, DialogActions } from "../components/Dialog";
-import { Field, Input } from "../components/Input";
+import { Button, ButtonRow, Dialog, Field, Input, Segments } from "../ui";
 import { ItemId, PreviewStage, newItemClass } from "../components/NewItem";
 import { Problem } from "../components/Problem";
-import { Segments } from "../components/Segments";
 import { describeLibraryError, slug } from "../library";
 
 const ID_PREFIX = "local.user";
@@ -151,14 +148,14 @@ export function NewWidgetDialog({ onClose }: { onClose: () => void }) {
 
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
 
-      <DialogActions>
+      <ButtonRow>
         <Button variant="quiet" onClick={onClose}>
           Cancel
         </Button>
         <Button variant="primary" disabled={creating} onClick={() => void create()}>
           Create
         </Button>
-      </DialogActions>
+      </ButtonRow>
     </Dialog>
   );
 }

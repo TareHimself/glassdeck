@@ -1,7 +1,6 @@
 import { commands } from "../bindings";
 import { didntComplete, useQuit, waitingFor } from "../quit";
-import { Button } from "./Button";
-import { Dialog, DialogActions } from "./Dialog";
+import { Button, ButtonRow, Dialog } from "../ui";
 import { Spinner } from "./Loading";
 import styles from "./QuitDialog.module.css";
 
@@ -23,12 +22,12 @@ export function QuitDialog() {
     case "failed":
       return (
         <Dialog key="failed" title={didntComplete(quit.task)} width={480}>
-          <DialogActions>
+          <ButtonRow>
             <Button onClick={() => void commands.quitApp()}>Quit</Button>
             <Button variant="primary" autoFocus onClick={() => void commands.keepOpen()}>
               Keep open
             </Button>
-          </DialogActions>
+          </ButtonRow>
         </Dialog>
       );
   }

@@ -2,9 +2,7 @@ import { useState } from "react";
 import type { OptionView, PanelItem, SecretView, Value } from "../bindings";
 import { parseColor } from "../color";
 import { ColorField } from "./ColorField";
-import { Input } from "./Input";
-import { Range } from "./Range";
-import { Select } from "./Select";
+import { Input, Range, Select } from "../ui";
 import styles from "./OptionControls.module.css";
 
 export type Chosen = { [path: string]: Value };
@@ -100,11 +98,12 @@ function Control({ option, changed, onChange }: { option: OptionView; changed: b
     case "choice":
       return (
         <div className={styles.row}>
-          <label htmlFor={id}>
+          <label id={`${id}-label`}>
             <Label option={option} changed={changed} />
           </label>
           <Select
             id={id}
+            labelledBy={`${id}-label`}
             className={styles.choice}
             value={typeof option.value === "string" ? option.value : kind.default}
             onChange={onChange}

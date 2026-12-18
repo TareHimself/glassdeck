@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Stack } from "@mantine/core";
 import { useNavigate } from "react-router";
 import { commands, type EffectSummary, type Program } from "../bindings";
-import { Button } from "../components/Button";
+import { Button, Segments, Tag } from "../ui";
 import { EffectStrip, LiveEffectStrip } from "../components/EffectStrip";
 import { IncompatibleSign } from "../components/Incompatible";
 import { LibraryCard, type CardUse } from "../components/LibraryCard";
@@ -10,8 +10,6 @@ import { LibraryGrid, NewTile, NoMatch, previewClass } from "../components/Libra
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SearchRow } from "../components/SearchRow";
-import { Segments } from "../components/Segments";
-import { Tag } from "../components/Tag";
 import { setDraft, useSeededDraft } from "../draft";
 import { choiceId, choiceTitle, RING, STILL_LABEL, useEffectPreview, useEffects, useEffectStill, useStripKeys, previewedOf, type EffectChoice, type LayerKey } from "../effects";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";

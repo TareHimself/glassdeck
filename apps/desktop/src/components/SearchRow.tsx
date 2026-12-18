@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Group } from "@mantine/core";
-import { Input } from "./Input";
+import { Input } from "../ui";
 import styles from "./SearchRow.module.css";
 
 /** A library page's search, with its filters beside it. */

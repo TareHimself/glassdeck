@@ -1,8 +1,7 @@
 import { crashLine, incompatibleLabel, useIncompatible, type Triable } from "../incompatible";
-import { classes } from "./classes";
+import { classes, Tooltip } from "../ui";
 import { WarningIcon } from "./PreviewBadge";
 import badgeStyles from "./PreviewBadge.module.css";
-import { Tooltip } from "./Tooltip";
 import styles from "./Incompatible.module.css";
 
 /** A warning sign with why on hover, if `pkg` is incompatible. `badge`: over a card's picture, rather than in a line of text. */

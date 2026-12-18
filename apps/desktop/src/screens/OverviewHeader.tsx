@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Box, Group, Title } from "@mantine/core";
-import { SegmentLinks } from "../components/Segments";
+import { SegmentLinks } from "../ui";
 
 export const KEY_LAYERS_PATH = "/key-layers";
 

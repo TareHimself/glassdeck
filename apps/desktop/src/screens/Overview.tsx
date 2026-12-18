@@ -20,10 +20,8 @@ import {
   type ThemeWidget,
   type WidgetSummary,
 } from "../bindings";
-import { Button, ButtonLink } from "../components/Button";
+import { Button, ButtonLink, Card, Segments, Select } from "../ui";
 import { BACK_TO_OVERVIEW } from "../components/PageHeader";
-import { Select } from "../components/Select";
-import { Segments } from "../components/Segments";
 import { IncompatibleSign } from "../components/Incompatible";
 import { BackgroundThumb, StreamLayer } from "../components/Thumbs";
 import { Loading } from "../components/Loading";
@@ -49,7 +47,6 @@ import pageStyles from "../components/Page.module.css";
 import { overviewClass } from "../components/OverviewParts";
 import { thumbClass } from "../components/Thumbs";
 import { Anchor, Group, SimpleGrid, Stack, Text, UnstyledButton } from "@mantine/core";
-import { Card } from "../components/Card";
 import { AddLink } from "../components/AddButton";
 
 

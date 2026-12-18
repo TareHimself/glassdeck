@@ -5,8 +5,7 @@ import { commands, type OptionsPanel, type ThemeWidget, type Value, type WidgetS
 import { describeLibraryError } from "../library";
 import { chooseSecret, useSecrets } from "../secrets";
 import { OptionControls } from "../components/OptionControls";
-import { Card } from "../components/Card";
-import { Button, ButtonLink } from "../components/Button";
+import { Button, ButtonLink, Card } from "../ui";
 import { editorClass } from "../components/EditorParts";
 
 const CONFIG_SCRIPT = "config.luau";

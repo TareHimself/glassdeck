@@ -4,13 +4,10 @@ import { useNavigate } from "react-router";
 import { commands, type BackgroundKind, type LibraryError, type NewContent, type VideoFacts } from "../bindings";
 import type { DroppedFile } from "../fileDrop";
 import { useLiveCanvas } from "../previews";
-import { Button } from "../components/Button";
-import { Dialog, DialogActions } from "../components/Dialog";
-import { Field, Input } from "../components/Input";
+import { Button, ButtonRow, Dialog, Field, Input, Segments } from "../ui";
 import { Loading } from "../components/Loading";
 import { ItemId, NewItemColumns, PreviewStage, newItemClass } from "../components/NewItem";
 import { Problem } from "../components/Problem";
-import { Segments } from "../components/Segments";
 import { describeLibraryError, slug } from "../library";
 import { chooseLabel, lastChosen, usePicker } from "../picking";
 import { CanvasIcon, ImageIcon, KIND_NAMES, VideoIcon } from "./backgroundKinds";
@@ -229,14 +226,14 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
       {kind === "image" && pictures.problem && <Problem>{describeLibraryError(pictures.problem)}</Problem>}
 
-      <DialogActions>
+      <ButtonRow>
         <Button variant="quiet" onClick={onClose}>
           Cancel
         </Button>
         <Button variant="primary" disabled={creating || content() === null} onClick={() => void create()}>
           {kind === "video" ? "Convert" : "Create"}
         </Button>
-      </DialogActions>
+      </ButtonRow>
     </Dialog>
   );
 }

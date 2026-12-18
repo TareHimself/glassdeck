@@ -1,9 +1,7 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router";
 import { useHoverPlay } from "./hoverPlay";
-import { Input } from "./Input";
-import { Menu, MenuDivider, MenuItem, MenuLink } from "./Menu";
-import { Tag } from "./Tag";
+import { Input, Menu, MenuDivider, MenuItem, MenuLink, Tag } from "../ui";
 import styles from "./LibraryCard.module.css";
 
 export type CardActions = {

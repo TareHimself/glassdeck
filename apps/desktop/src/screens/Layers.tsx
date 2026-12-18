@@ -6,7 +6,7 @@ import { setDraft, useSeededDraft } from "../draft";
 import { KEY_LAYERS_PATH } from "./OverviewHeader";
 import { stackOf, viewOf, withStack } from "./KeyLayersTab";
 import { MiniKeyboard } from "../components/KeyPreview";
-import { Input } from "../components/Input";
+import { Input } from "../ui";
 import { Problem } from "../components/Problem";
 import { itemsOf, keyOf, keysLabel, reloadLayers, useFaces, useKeySets, useLayers } from "../keyLayers";
 import { describeLibraryError } from "../library";

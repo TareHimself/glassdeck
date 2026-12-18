@@ -7,13 +7,10 @@ import { commands, type DesignedKeyEdit, type KeySetSummary, type LibraryError, 
 import { AddButton } from "../components/AddButton";
 import { ClearTint, KeyRow, KeySetKeyFace, LookPicker, PressStage, keySetClass, lookName } from "../components/KeySetParts";
 import themeClasses from "../theme.module.css";
-import { Button } from "../components/Button";
-import { Card } from "../components/Card";
+import { Button, Card, Input, Segments } from "../ui";
 import { ColorField } from "../components/ColorField";
-import { Input } from "../components/Input";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { Segments } from "../components/Segments";
 import { SourcePanel, useDebugLog, type StatusTone } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
 import { openedAs, useSourceEditor, type Check } from "../sourceEditor";

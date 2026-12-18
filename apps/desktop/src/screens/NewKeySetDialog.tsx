@@ -1,9 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { commands, type LibraryError } from "../bindings";
-import { Button } from "../components/Button";
-import { Dialog, DialogActions } from "../components/Dialog";
-import { Field, Input } from "../components/Input";
+import { Button, ButtonRow, Dialog, Field, Input } from "../ui";
 
 import { ItemId } from "../components/NewItem";
 import { Problem } from "../components/Problem";
@@ -44,14 +42,14 @@ export function NewKeySetDialog({ onClose }: { onClose: () => void }) {
 
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
 
-      <DialogActions>
+      <ButtonRow>
         <Button variant="quiet" onClick={onClose}>
           Cancel
         </Button>
         <Button variant="primary" disabled={creating} onClick={() => void create()}>
           Create
         </Button>
-      </DialogActions>
+      </ButtonRow>
     </Dialog>
   );
 }

@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { Anchor, Box, Group, Stack, Text, Title } from "@mantine/core";
-import { ButtonLink } from "../components/Button";
-import { Input } from "../components/Input";
+import { ButtonLink, Input } from "../ui";
 import { BuiltInPill, KeyFaceTile } from "../components/KeyFaceTile";
 import { Problem } from "../components/Problem";
 import { itemsOf, keysLabel, useFaces, useKeySets, whatKeyDoes } from "../keyLayers";

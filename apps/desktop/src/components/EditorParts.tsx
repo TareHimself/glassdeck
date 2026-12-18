@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Stack, Text, UnstyledButton } from "@mantine/core";
-import { Input } from "./Input";
+import { Input } from "../ui";
 import themeClasses from "../theme.module.css";
 import styles from "./EditorParts.module.css";
 

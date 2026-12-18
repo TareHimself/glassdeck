@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from "react";
+import { cloneElement, useEffect, useRef, useState, type HTMLAttributes, type PointerEvent, type ReactElement, type ReactNode } from "react";
 import {
   Dialog as AriaDialog,
   DialogTrigger,
@@ -77,11 +77,40 @@ export function MenuDivider() {
   return <Separator className="mx-sm my-xs border-0 border-t border-line-strong" />;
 }
 
-/** Shows `label` under `children` on hover or keyboard focus, lined up with their `align` edge. */
-export function Tooltip({ label, align = "start", children }: { label: string; align?: "start" | "end"; children: ReactElement }) {
+/**
+ * Shows `label` under `children` on hover or keyboard focus, lined up with their `align` edge.
+ * React Aria only counts a hover once the mouse has moved on the page, and the browser reports the
+ * pointer entering before the move that caused it, so the mouse is followed here too.
+ */
+export function Tooltip({ label, align = "start", children }: { label: string; align?: "start" | "end"; children: ReactElement<HTMLAttributes<HTMLElement>> }) {
+  const [open, setOpen] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  const cancel = () => window.clearTimeout(timer.current);
+  useEffect(() => cancel, []);
+  const trigger = cloneElement(children, {
+    onPointerEnter: (e: PointerEvent<HTMLElement>) => {
+      children.props.onPointerEnter?.(e);
+      if (e.pointerType !== "mouse") return;
+      cancel();
+      timer.current = window.setTimeout(() => setOpen(true), TOOLTIP_DELAY_MS);
+    },
+    onPointerLeave: (e: PointerEvent<HTMLElement>) => {
+      children.props.onPointerLeave?.(e);
+      cancel();
+      setOpen(false);
+    },
+  });
   return (
-    <TooltipTrigger delay={TOOLTIP_DELAY_MS} closeDelay={0}>
-      <Focusable>{asTrigger(children)}</Focusable>
+    <TooltipTrigger
+      isOpen={open}
+      onOpenChange={(next) => {
+        cancel();
+        setOpen(next);
+      }}
+      delay={TOOLTIP_DELAY_MS}
+      closeDelay={0}
+    >
+      <Focusable>{asTrigger(trigger)}</Focusable>
       <AriaTooltip
         placement={align === "start" ? "bottom start" : "bottom end"}
         offset={OVERLAY_OFFSET}

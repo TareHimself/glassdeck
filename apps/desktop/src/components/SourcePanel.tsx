@@ -6,9 +6,8 @@ import { useLanguageServers, type LanguageSupport } from "../lsp/useLanguageServ
 import { isBlankScript } from "../messageTypes";
 import { languageOf, THEME } from "../monaco";
 import { errorLine, type RunStatus } from "../runStatus";
-import { classes } from "./classes";
+import { classes, Tooltip } from "../ui";
 import styles from "./SourcePanel.module.css";
-import { Tooltip } from "./Tooltip";
 import tokens from "../tokens.json";
 
 const LOG_LIMIT = 500;

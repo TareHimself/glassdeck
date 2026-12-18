@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Box, Group, Paper, Stack, Text } from "@mantine/core";
 import { CloseBox } from "../components/AddButton";
 import { commands, type BackgroundSummary, type OptionsPanel, type Value } from "../bindings";
-import { Button } from "../components/Button";
+import { Button } from "../ui";
 import { BackgroundThumb, thumbClass } from "../components/Thumbs";
 import { OptionControls, type Chosen } from "../components/OptionControls";
 import { chooseSecret, useSecrets } from "../secrets";
