@@ -1,3 +1,4 @@
+import { useDroppable } from "@dnd-kit/core";
 import type { CSSProperties, ReactNode } from "react";
 import { PANEL_SIZE, type PanelLayout, type PanelRect } from "../bindings";
 import type { Face } from "../keyLayers";
@@ -16,53 +17,60 @@ export function placedOnPanel(rect: PanelRect): CSSProperties {
 
 const keyName = (layout: PanelLayout, i: number) => layout.labels[i] || "Space";
 
+/** The drop target id of key `i`. */
+const keyDropId = (i: number) => `key:${i}`;
+
 /** The panel with each key as a button, drawn as the key layers would show it. */
-export function KeyPreview(props: { layout: PanelLayout; label: string; looks: CapLook[]; onPress: (key: number) => void; children?: ReactNode }) {
+export function KeyPreview(props: { layout: PanelLayout; label: string; looks: CapLook[]; onPress: (key: number) => void; takesDrop?: (key: number) => boolean; children?: ReactNode }) {
   const { layout } = props;
   return (
     <div className={styles.panel} aria-label={props.label}>
       {props.children}
-      {layout.keys.map((rect, i) => {
-        const look = props.looks[i] ?? { cap: { kind: "plain" } };
-        const cap = look.cap;
-        return (
-          <button
-            key={i}
-            type="button"
-            className={styles.key}
-            data-key={i}
-            style={{ ...placedOnPanel(rect), border: look.border, background: look.background, cursor: look.cursor }}
-            aria-label={cap.kind === "placed" ? `${keyName(layout, i)}, ${cap.title}` : keyName(layout, i)}
-            onClick={() => props.onPress(i)}
-          >
-            {cap.kind === "placed" && cap.face?.kind === "drawn" ? (
-              <>
-                <img className={styles.drawn} src={cap.face.src} alt="" />
-                <span aria-hidden="true" className={styles.corner}>
-                  {layout.labels[i]}
-                </span>
-              </>
-            ) : cap.kind === "placed" ? (
-              <>
-                <span aria-hidden="true" className={styles.corner}>
-                  {layout.labels[i]}
-                </span>
-                <span className={styles.face}>
-                  {cap.face?.kind === "icon" && (
-                    <svg viewBox="0 0 24 24" className={styles.icon} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d={cap.face.d} />
-                    </svg>
-                  )}
-                  <span className={styles.caption}>{cap.title}</span>
-                </span>
-              </>
-            ) : (
-              <span style={{ opacity: cap.dim ? 0.45 : 1 }}>{layout.labels[i]}</span>
-            )}
-          </button>
-        );
-      })}
+      {layout.keys.map((rect, i) => (
+        <KeyCap key={i} layout={layout} index={i} rect={rect} look={props.looks[i] ?? { cap: { kind: "plain" } }} takesDrop={props.takesDrop?.(i) ?? false} onPress={() => props.onPress(i)} />
+      ))}
     </div>
+  );
+}
+
+function KeyCap({ layout, index: i, rect, look, takesDrop, onPress }: { layout: PanelLayout; index: number; rect: PanelRect; look: CapLook; takesDrop: boolean; onPress: () => void }) {
+  const { setNodeRef } = useDroppable({ id: keyDropId(i), disabled: !takesDrop, data: { key: i, name: keyName(layout, i) } });
+  const cap = look.cap;
+  return (
+    <button
+      ref={setNodeRef}
+      type="button"
+      className={styles.key}
+      data-key={i}
+      style={{ ...placedOnPanel(rect), border: look.border, background: look.background, cursor: look.cursor }}
+      aria-label={cap.kind === "placed" ? `${keyName(layout, i)}, ${cap.title}` : keyName(layout, i)}
+      onClick={onPress}
+    >
+      {cap.kind === "placed" && cap.face?.kind === "drawn" ? (
+        <>
+          <img className={styles.drawn} src={cap.face.src} alt="" />
+          <span aria-hidden="true" className={styles.corner}>
+            {layout.labels[i]}
+          </span>
+        </>
+      ) : cap.kind === "placed" ? (
+        <>
+          <span aria-hidden="true" className={styles.corner}>
+            {layout.labels[i]}
+          </span>
+          <span className={styles.face}>
+            {cap.face?.kind === "icon" && (
+              <svg viewBox="0 0 24 24" className={styles.icon} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={cap.face.d} />
+              </svg>
+            )}
+            <span className={styles.caption}>{cap.title}</span>
+          </span>
+        </>
+      ) : (
+        <span style={{ opacity: cap.dim ? 0.45 : 1 }}>{layout.labels[i]}</span>
+      )}
+    </button>
   );
 }
 

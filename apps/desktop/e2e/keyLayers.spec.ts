@@ -48,6 +48,39 @@ test("the Key layers tab shows each stack's layers by priority and applies the c
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeVisible();
 });
 
+/** dnd-kit swallows a click that comes in the moment a drag ends, as a test's can. */
+const applyAfterDrop = async (page: Page) => {
+  await expect(async () => {
+    await page.getByRole("button", { name: "Apply to keyboard" }).click({ timeout: 1000 });
+    await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeVisible({ timeout: 1000 });
+  }).toPass();
+};
+
+test("a layer's grip drags it to another priority, by mouse or by keyboard", async ({ page }) => {
+  await toKeyLayers(page);
+  const grip = page.getByRole("button", { name: "Drag Desk to reorder or change priority" });
+  const low = await page.getByText("Low", { exact: true }).boundingBox();
+  if (!low) throw new Error("the Low group isn't laid out");
+  await grip.hover();
+  await page.mouse.down();
+  await page.mouse.move(low.x + low.width / 2, low.y + low.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.getByText("Drag a layer here")).toBeVisible();
+  await applyAfterDrop(page);
+  expect(await page.evaluate(() => window.glassdeckMock?.appliedTheme().stacks?.base)).toEqual([entry("music", "high"), entry("desk", "low")]);
+
+  await grip.focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("status").filter({ hasText: "Desk moved to Normal priority." })).toBeAttached();
+  await expect(page.getByText("Drag a layer here")).toBeVisible();
+  await applyAfterDrop(page);
+  expect(await page.evaluate(() => window.glassdeckMock?.appliedTheme().stacks?.base)).toEqual([entry("music", "high"), entry("desk", "normal")]);
+});
+
 test("an edited layer the theme uses needs applying again", async ({ page }) => {
   await toKeyLayers(page);
   await page.getByRole("button", { name: "Remove Desk from Base" }).click();
@@ -82,8 +115,8 @@ test("the Layer editor places a key dragged onto the keyboard, with a Send key's
   const send = page.getByRole("button", { name: "Drag Send onto a key" });
   await send.click();
   await expect(page.getByText("0 keys placed")).toBeVisible();
-  await send.dragTo(page.getByRole("button", { name: "F8", exact: true }));
-  await send.dragTo(page.getByRole("button", { name: "F9", exact: true }));
+  await send.dragTo(page.getByRole("button", { name: "F8", exact: true }), { steps: 6 });
+  await send.dragTo(page.getByRole("button", { name: "F9", exact: true }), { steps: 6 });
   await expect(page.getByText("2 keys placed")).toBeVisible();
   await expect(page.getByText("Click keys to place")).toHaveCount(0);
 
@@ -96,6 +129,7 @@ test("the Layer editor places a key dragged onto the keyboard, with a Send key's
 
   const saved = await page.evaluate(() => window.glassdeckMock?.layers().find((l) => l.id === "shortcuts")?.layer);
   expect(saved?.sets).toEqual({ builtin: {} });
+  expect(Object.keys(saved?.slots ?? {})).toEqual(["KC_F8", "KC_F9"]);
   expect(saved?.slots.KC_F8).toEqual({ set: "builtin", key: "send", options: {} });
   expect(saved?.slots.KC_F9).toEqual({ set: "builtin", key: "send", options: { code: "KC_F13", label: "Go" } });
 

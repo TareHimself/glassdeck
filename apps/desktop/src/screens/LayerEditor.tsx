@@ -1,4 +1,5 @@
-import { useEffect, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { DndContext, type DragEndEvent, type DragOverEvent } from "@dnd-kit/core";
+import { useEffect, useState, type ReactNode } from "react";
 import { Box, FileButton, Group, Stack, Text, Title } from "@mantine/core";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { commands, type KeySetSummary, type Layer, type LibraryError, type PanelLayout, type Placed, type Value } from "../bindings";
@@ -10,7 +11,8 @@ import { describeLibraryError } from "../library";
 import { Card } from "../components/Card";
 import { Button } from "../components/Button";
 import { Input } from "../components/Input";
-import { DragGhost, KeyChip, KeyIcon, LayerBack, LayerName, SetRow, layerClass } from "../components/LayerEditorParts";
+import { DragGhost, KeyChip, KeyIcon, LayerBack, LayerName, SetRow, layerClass, type ChipData } from "../components/LayerEditorParts";
+import { announcements, underPointer, useDragSensors } from "../components/Drag";
 
 const LIBRARY = { to: "/layers", label: "Layers" };
 const ALL_KEYS = "all";
@@ -26,8 +28,10 @@ type Loaded = { state: "loading" } | { state: "ready" } | { state: "failed"; err
 
 const EMPTY_LAYER: Layer = { name: "New layer", sets: {}, slots: {} };
 
-/** A key being dragged from the palette, where the pointer is, and the key under it that it would land on. */
-type Dragged = { set: string; key: string; x: number; y: number; over: number | null };
+/** A key being dragged from the palette, and the key under it that it would land on. */
+type Dragged = ChipData & { over: number | null };
+
+const PLACED = announcements("placed on");
 
 function setTitle(sets: KeySetSummary[], id: string): string {
   return sets.find((s) => s.id === id)?.title ?? id;
@@ -121,6 +125,7 @@ export function LayerEditor() {
   const [saved, setSaved] = useState<string | null>(null);
   const [slot, setSlot] = useState<number | null>(null);
   const [dragged, setDragged] = useState<Dragged | null>(null);
+  const sensors = useDragSensors();
   const [filter, setFilter] = useState(handed?.picked ?? ALL_KEYS);
   const [problem, setProblem] = useState<LibraryError | null>(null);
 
@@ -180,30 +185,23 @@ export function LayerEditor() {
     setSlot(i);
   };
 
-  const grab = (e: ReactPointerEvent, set: string, key: string) => {
-    e.preventDefault();
-    const at = (m: { clientX: number; clientY: number }): Dragged => ({ set, key, x: m.clientX, y: m.clientY, over: placeableAt(m.clientX, m.clientY) });
-    setDragged(at(e));
-    const move = (m: PointerEvent) => setDragged(at(m));
-    const up = (m: PointerEvent) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      setDragged(null);
-      const target = placeableAt(m.clientX, m.clientY);
-      const name = target === null ? null : slotNameAt(target);
-      if (target === null || !name) return;
-      setLayer((l) => ({ ...l, slots: { ...l.slots, [name]: { set, key, options: {} } } }));
-      setProblem(null);
-      setSlot(target);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+  const keyUnder = (event: DragOverEvent): number | null => {
+    const over = event.over?.data.current as { key: number } | undefined;
+    return over ? over.key : null;
   };
-
-  const placeableAt = (x: number, y: number): number | null => {
-    const cap = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-key]");
-    const i = cap ? Number(cap.dataset.key) : null;
-    return i !== null && slotNameAt(i) !== null ? i : null;
+  const follow = (event: DragOverEvent) => {
+    const { set, key } = event.active.data.current as ChipData;
+    setDragged({ set, key, over: keyUnder(event) });
+  };
+  const place = (event: DragEndEvent) => {
+    setDragged(null);
+    const chip = event.active.data.current as ChipData;
+    const target = keyUnder(event);
+    const name = target === null ? null : slotNameAt(target);
+    if (target === null || !name) return;
+    setLayer((l) => ({ ...l, slots: { ...l.slots, [name]: { set: chip.set, key: chip.key, options: {} } } }));
+    setProblem(null);
+    setSlot(target);
   };
 
   const looks: CapLook[] = layout.keys.map((_, i) => {
@@ -242,124 +240,120 @@ export function LayerEditor() {
   const draggedTitle = dragged ? (keyOf(sets, dragged.set, dragged.key)?.key.title ?? dragged.key) : "";
 
   return (
-    <Stack h="100%" mih={600} gap={16}>
-      <Group component="header" gap="12px 16px">
-        <LayerBack to={back.to} label={back.label} />
-        <LayerName value={layer.name} onChange={(name) => change({ ...layer, name })} />
-        <Button variant={dirty || !id ? "primary" : "done"} onClick={() => void (dirty || !id ? save() : undefined)}>
-          {dirty || !id ? "Save" : "Saved"}
-        </Button>
-      </Group>
-      {problem && <Problem>{describeLibraryError(problem)}</Problem>}
+    <DndContext sensors={sensors} collisionDetection={underPointer} accessibility={{ announcements: PLACED }} onDragStart={follow} onDragOver={follow} onDragEnd={place} onDragCancel={() => setDragged(null)}>
+      <Stack h="100%" mih={600} gap={16}>
+        <Group component="header" gap="12px 16px">
+          <LayerBack to={back.to} label={back.label} />
+          <LayerName value={layer.name} onChange={(name) => change({ ...layer, name })} />
+          <Button variant={dirty || !id ? "primary" : "done"} onClick={() => void (dirty || !id ? save() : undefined)}>
+            {dirty || !id ? "Save" : "Saved"}
+          </Button>
+        </Group>
+        {problem && <Problem>{describeLibraryError(problem)}</Problem>}
 
-      <Group align="stretch" gap={20} wrap="nowrap" flex={1} mih={0}>
-        <Stack component="section" aria-label="Layer preview" gap={12} flex={1} miw={0} mih={0}>
-          <div className={layerClass.fit}>
-            <KeyPreview layout={layout} label="Layer" looks={looks} onPress={press} />
-          </div>
-          <Group gap="8px 12px" mih={36} justify="flex-end">
-            <Text fz={13} c="dimmed">
-              {placedCount} {placedCount === 1 ? "key placed" : "keys placed"}
-            </Text>
-          </Group>
-        </Stack>
-
-        <Stack component="aside" gap={14} w={320} mih={0} style={{ flex: "none", overflowY: "auto" }}>
-          <Card label={slotLabel}>
-            <Title order={2} fz={16} fw={600}>
-              {slotLabel}
-            </Title>
-            {current ? (
-              <>
-                <Group gap={10} wrap="nowrap">
-                  <KeyIcon face={faceOf(current.set, current.key)} title={currentKey?.key.title ?? current.key} size="big" />
-                  <Box flex={1} miw={0}>
-                    <Text fw={500}>{currentKey?.key.title ?? current.key}</Text>
-                    <Text fz={12} c="dimmed">
-                      {setTitle(sets, current.set)}
-                    </Text>
-                  </Box>
-                </Group>
-                <Group justify="space-between" gap={10} fz={13}>
-                  <Text span inherit c="dimmed">
-                    Default action
-                  </Text>
-                  <Text span inherit fw={500} c={currentKey?.key.prevents_default ? "var(--prevents)" : undefined}>
-                    {currentKey?.key.prevents_default ? "Prevented" : "Sent"}
-                  </Text>
-                </Group>
-                <PlacedOptions
-                  key={`${slot}/${current.set}/${current.key}`}
-                  placed={current}
-                  onChange={(options) => {
-                    const name = slot === null ? null : slotNameAt(slot);
-                    if (name) change({ ...layer, slots: { ...layer.slots, [name]: { ...current, options } } });
-                  }}
-                />
-                <Button variant="danger" size="compact" onClick={removePlaced}>
-                  Remove from this layer
-                </Button>
-              </>
-            ) : (
+        <Group align="stretch" gap={20} wrap="nowrap" flex={1} mih={0}>
+          <Stack component="section" aria-label="Layer preview" gap={12} flex={1} miw={0} mih={0}>
+            <div className={layerClass.fit}>
+              <KeyPreview layout={layout} label="Layer" looks={looks} onPress={press} takesDrop={(i) => slotNameAt(i) !== null} />
+            </div>
+            <Group gap="8px 12px" mih={36} justify="flex-end">
               <Text fz={13} c="dimmed">
-                Nothing here in this layer. Drag a key here from below.
+                {placedCount} {placedCount === 1 ? "key placed" : "keys placed"}
+              </Text>
+            </Group>
+          </Stack>
+
+          <Stack component="aside" gap={14} w={320} mih={0} style={{ flex: "none", overflowY: "auto" }}>
+            <Card label={slotLabel}>
+              <Title order={2} fz={16} fw={600}>
+                {slotLabel}
+              </Title>
+              {current ? (
+                <>
+                  <Group gap={10} wrap="nowrap">
+                    <KeyIcon face={faceOf(current.set, current.key)} title={currentKey?.key.title ?? current.key} size="big" />
+                    <Box flex={1} miw={0}>
+                      <Text fw={500}>{currentKey?.key.title ?? current.key}</Text>
+                      <Text fz={12} c="dimmed">
+                        {setTitle(sets, current.set)}
+                      </Text>
+                    </Box>
+                  </Group>
+                  <Group justify="space-between" gap={10} fz={13}>
+                    <Text span inherit c="dimmed">
+                      Default action
+                    </Text>
+                    <Text span inherit fw={500} c={currentKey?.key.prevents_default ? "var(--prevents)" : undefined}>
+                      {currentKey?.key.prevents_default ? "Prevented" : "Sent"}
+                    </Text>
+                  </Group>
+                  <PlacedOptions
+                    key={`${slot}/${current.set}/${current.key}`}
+                    placed={current}
+                    onChange={(options) => {
+                      const name = slot === null ? null : slotNameAt(slot);
+                      if (name) change({ ...layer, slots: { ...layer.slots, [name]: { ...current, options } } });
+                    }}
+                  />
+                  <Button variant="danger" size="compact" onClick={removePlaced}>
+                    Remove from this layer
+                  </Button>
+                </>
+              ) : (
+                <Text fz={13} c="dimmed">
+                  Nothing here in this layer. Drag a key here from below.
+                </Text>
+              )}
+            </Card>
+          </Stack>
+        </Group>
+
+        <section aria-label="Key sets in this layer" className={layerClass.sets}>
+          <div className={layerClass.setList}>
+            <div className={layerClass.setRows}>
+              {[ALL_KEYS, ...layerSets].map((setId) => {
+                const all = setId === ALL_KEYS;
+                return (
+                  <SetRow
+                    key={setId}
+                    name={all ? "All keys" : setTitle(sets, setId)}
+                    count={all ? layerSets.reduce((n, s) => n + keyCount(s), 0) : keyCount(setId)}
+                    on={filter === setId}
+                    onPick={() => setFilter(setId)}
+                    onRemove={all ? null : () => removeSet(setId)}
+                  />
+                );
+              })}
+            </div>
+            <div className={layerClass.addSet}>
+              <Button size="sm" onClick={addSet}>
+                {PLUS}
+                Add key set
+              </Button>
+            </div>
+          </div>
+          <div className={layerClass.palette}>
+            {palette.map(({ setId, key }) => (
+              <KeyChip key={`${setId}/${key.id}`} chip={{ set: setId, key: key.id }} title={key.title} setName={setTitle(sets, setId)} face={faceOf(setId, key.id)} prevents={key.prevents_default} />
+            ))}
+            {palette.length === 0 && (
+              <Text fz={13} c="var(--faint)" style={{ gridColumn: "1 / -1" }}>
+                Add a key set to pick its keys.
               </Text>
             )}
-          </Card>
-        </Stack>
-      </Group>
-
-      <section aria-label="Key sets in this layer" className={layerClass.sets}>
-        <div className={layerClass.setList}>
-          <div className={layerClass.setRows}>
-            {[ALL_KEYS, ...layerSets].map((setId) => {
-              const all = setId === ALL_KEYS;
-              return (
-                <SetRow
-                  key={setId}
-                  name={all ? "All keys" : setTitle(sets, setId)}
-                  count={all ? layerSets.reduce((n, s) => n + keyCount(s), 0) : keyCount(setId)}
-                  on={filter === setId}
-                  onPick={() => setFilter(setId)}
-                  onRemove={all ? null : () => removeSet(setId)}
-                />
-              );
-            })}
           </div>
-          <div className={layerClass.addSet}>
-            <Button size="sm" onClick={addSet}>
-              {PLUS}
-              Add key set
-            </Button>
-          </div>
-        </div>
-        <div className={layerClass.palette}>
-          {palette.map(({ setId, key }) => (
-            <KeyChip
-              key={`${setId}/${key.id}`}
-              title={key.title}
-              setName={setTitle(sets, setId)}
-              face={faceOf(setId, key.id)}
-              held={dragged?.set === setId && dragged.key === key.id}
-              prevents={key.prevents_default}
-              onGrab={(e) => grab(e, setId, key.id)}
-            />
-          ))}
-          {palette.length === 0 && (
-            <Text fz={13} c="var(--faint)" style={{ gridColumn: "1 / -1" }}>
-              Add a key set to pick its keys.
-            </Text>
+        </section>
+        <DragGhost>
+          {dragged && (
+            <>
+              <KeyIcon face={faceOf(dragged.set, dragged.key)} title={draggedTitle} />
+              <Text fz={13} truncate>
+                {draggedTitle}
+              </Text>
+            </>
           )}
-        </div>
-      </section>
-      {dragged && (
-        <DragGhost x={dragged.x} y={dragged.y}>
-          <KeyIcon face={faceOf(dragged.set, dragged.key)} title={draggedTitle} />
-          <Text fz={13} truncate>
-            {draggedTitle}
-          </Text>
         </DragGhost>
-      )}
-    </Stack>
+      </Stack>
+    </DndContext>
   );
 }

@@ -1,6 +1,7 @@
-import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { DndContext, useDraggable, useDroppable, type DragMoveEvent, type Over } from "@dnd-kit/core";
+import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { commands, type ControllerSummary, type LayerItem, type PanelLayout, type StackEntry, type Theme } from "../bindings";
+import { commands, type ControllerSummary, type LayerItem, type LayerPriority, type PanelLayout, type StackEntry, type Theme } from "../bindings";
 import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
 import { applyState, useApplyTheme, useNeedsApplying } from "../applying";
@@ -19,6 +20,7 @@ import { UnstyledButton } from "@mantine/core";
 import { Card } from "../components/Card";
 import { Segments } from "../components/Segments";
 import { AddButton } from "../components/AddButton";
+import { announcements, dragPoint, underPointer, useDragSensors } from "../components/Drag";
 
 export type View = "base" | "fn";
 
@@ -31,18 +33,57 @@ type Dragging = DropTarget & { id: string };
 
 const BACK_HERE = { back: { to: KEY_LAYERS_PATH, label: "Key layers" } };
 
-function targetAt(x: number, y: number, stack: StackEntry[]): DropTarget | null {
-  const element = document.elementFromPoint(x, y);
-  const row = element?.closest<HTMLElement>("[data-layer]");
-  if (row) {
-    const entry = stack.find((e) => e.layer === row.dataset.layer);
-    if (!entry) return null;
-    const box = row.getBoundingClientRect();
-    return { over: entry.layer, priority: priorityOf(entry), after: y > box.top + box.height / 2 };
-  }
-  const group = element?.closest<HTMLElement>("[data-priority]");
-  const priority = PRIORITIES.find((p) => p.id === group?.dataset.priority)?.id;
-  return priority ? { over: null, priority, after: true } : null;
+/** What a drop target says it is, as its droppable data. */
+type DropData = { kind: "layer"; layer: string; name: string } | { kind: "priority"; priority: LayerPriority; name: string };
+
+const MOVED = announcements("moved to");
+
+function targetOf(event: DragMoveEvent, stack: StackEntry[]): DropTarget | null {
+  const data = event.over?.data.current as DropData | undefined;
+  if (!event.over || !data) return null;
+  if (data.kind === "priority") return { over: null, priority: data.priority, after: true };
+  const entry = stack.find((e) => e.layer === data.layer);
+  if (!entry) return null;
+  return { over: entry.layer, priority: priorityOf(entry), after: belowMiddle(event, event.over) };
+}
+
+function belowMiddle(event: DragMoveEvent, over: Over): boolean {
+  const point = dragPoint(event);
+  return !!point && point.y > over.rect.top + over.rect.height / 2;
+}
+
+function StackRow({ layer, name, selected, moving, drop, children }: { layer: string; name: string; selected: boolean; moving: boolean; drop: "before" | "after" | undefined; children: ReactNode }) {
+  const { setNodeRef } = useDroppable({ id: `layer:${layer}`, data: { kind: "layer", layer, name } satisfies DropData });
+  return (
+    <div ref={setNodeRef} className={styles.row} data-selected={selected || undefined} data-moving={moving || undefined} data-drop={drop}>
+      {children}
+    </div>
+  );
+}
+
+function PriorityDrop({ priority, name, id, className, children, ...rest }: { priority: LayerPriority; name: string; id: string; className: string | undefined; children: ReactNode; "data-drop"?: true; "data-dragging"?: true }) {
+  const { setNodeRef } = useDroppable({ id, data: { kind: "priority", priority, name: `${name} priority` } satisfies DropData });
+  return (
+    <div ref={setNodeRef} className={className} {...rest}>
+      {children}
+    </div>
+  );
+}
+
+function StackGrip({ layer, name }: { layer: string; name: string }) {
+  const { setNodeRef, listeners, attributes } = useDraggable({ id: layer, data: { name } });
+  return (
+    <UnstyledButton ref={setNodeRef} className={styles.grip} {...attributes} {...listeners} aria-label={`Drag ${name} to reorder or change priority`}>
+      <svg width="12" height="16" viewBox="0 0 12 16" aria-hidden="true" fill="currentColor">
+        <circle cx="3.5" cy="3" r="1.4" />
+        <circle cx="8.5" cy="3" r="1.4" />
+        <circle cx="3.5" cy="8" r="1.4" />
+        <circle cx="8.5" cy="8" r="1.4" />
+        <circle cx="3.5" cy="13" r="1.4" />
+        <circle cx="8.5" cy="13" r="1.4" />
+      </svg>
+    </UnstyledButton>
+  );
 }
 
 export function stackOf(theme: Theme, view: View): StackEntry[] {
@@ -87,6 +128,7 @@ export function KeyLayersTab() {
   const [view, setView] = useState<View>(() => viewOf(location.state));
   const [picked, setSelected] = useState<string | null>(() => (location.state as { added?: string } | null)?.added ?? null);
   const [drag, setDrag] = useState<Dragging | null>(null);
+  const sensors = useDragSensors();
   const { apply, applying, problem } = useApplyTheme();
   const navigate = useNavigate();
   const controllerId = draft?.stacks?.controller ?? null;
@@ -116,24 +158,15 @@ export function KeyLayersTab() {
   const patch = (id: string, change: Partial<StackEntry>) => update(stack.map((e) => (e.layer === id ? { ...e, ...change } : e)));
   const state = applyState({ converting: false, needsSetup, onKeyboard: cantShow === null, unsaved: !!shown && !sameTheme(draft, shown), changed: changed || draftLayers.edited, applying });
 
-  const grab = (e: ReactPointerEvent, id: string) => {
-    e.preventDefault();
-    const entry = stack.find((x) => x.layer === id);
-    if (!entry) return;
-    setDrag({ id, over: id, priority: priorityOf(entry), after: false });
-    const move = (m: PointerEvent) => {
-      const target = targetAt(m.clientX, m.clientY, stack);
-      if (target) setDrag({ id, ...target });
-    };
-    const up = (m: PointerEvent) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      setDrag(null);
-      const target = targetAt(m.clientX, m.clientY, stack);
-      if (target) update(dropped(stack, id, target));
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+  const follow = (event: DragMoveEvent) => {
+    const id = String(event.active.id);
+    const target = targetOf(event, stack);
+    if (target) setDrag({ id, ...target });
+  };
+  const drop = (event: DragMoveEvent) => {
+    setDrag(null);
+    const target = targetOf(event, stack);
+    if (target) update(dropped(stack, String(event.active.id), target));
   };
 
   const fnKeys = layout.slots.flatMap((slot, i) => (slot === null ? [i] : []));
@@ -206,96 +239,100 @@ export function KeyLayersTab() {
               <AddButton aria-label="Add a layer" onClick={() => void navigate("/choose/layer", { state: { view } })} />
             }
           >
-            <div className={styles.groups}>
-              {PRIORITIES.map(({ id: priority, name }) => {
-                const mates = stack.filter((e) => priorityOf(e) === priority);
-                const empty = mates.length === 0;
-                return (
-                  <div key={priority} className={styles.group}>
-                    <div data-priority={priority} className={styles.groupName} data-drop={(drag && drag.priority === priority && !drag.over) || undefined}>
-                      {name}
-                    </div>
-                    {empty && (
-                      <div data-priority={priority} className={styles.emptyGroup} data-dragging={drag ? true : undefined}>
-                        Drag a layer here
-                      </div>
-                    )}
-                    {mates.map((entry) => {
-                      const item = layerById(entry.layer);
-                      const layerName = item?.layer.name ?? entry.layer;
-                      const isSelected = entry.layer === selected;
-                      const dropEdge = drag && drag.over === entry.layer && drag.id !== entry.layer ? (drag.after ? "after" : "before") : undefined;
-                      return (
-                        <div key={entry.layer} data-layer={entry.layer} className={styles.row} data-selected={isSelected || undefined} data-moving={drag?.id === entry.layer || undefined} data-drop={dropEdge}>
-                          <div className={styles.rowLine}>
-                            <UnstyledButton className={styles.grip} aria-label={`Drag ${layerName} to reorder or change priority`} onPointerDown={(e) => grab(e, entry.layer)}>
-                              <svg width="12" height="16" viewBox="0 0 12 16" aria-hidden="true" fill="currentColor">
-                                <circle cx="3.5" cy="3" r="1.4" />
-                                <circle cx="8.5" cy="3" r="1.4" />
-                                <circle cx="3.5" cy="8" r="1.4" />
-                                <circle cx="8.5" cy="8" r="1.4" />
-                                <circle cx="3.5" cy="13" r="1.4" />
-                                <circle cx="8.5" cy="13" r="1.4" />
-                              </svg>
-                            </UnstyledButton>
-                            <UnstyledButton className={styles.pick} aria-pressed={isSelected} onClick={() => setSelected(isSelected ? null : entry.layer)}>
-                              <div className={styles.rowName}>{layerName}</div>
-                              <div className={styles.rowSub}>
-                                {item ? keysLabel(Object.keys(item.layer.slots).length) : "Missing layer"}
-                                {entry.controlled && !controllerId && " · Off until the controller turns it on"}
-                              </div>
-                            </UnstyledButton>
-                            <UnstyledButton
-                              className={styles.remove}
-                              aria-label={`Remove ${layerName} from ${stackName}`}
-                              title={`Remove from ${stackName}, the layer stays in Layers`}
-                              onClick={() => {
-                                update(stack.filter((e) => e.layer !== entry.layer));
-                                if (isSelected) setSelected(null);
-                              }}
-                            >
-                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                                <path d="M6 6l12 12M18 6L6 18" />
-                              </svg>
-                            </UnstyledButton>
-                          </div>
-                          {isSelected && (
-                            <div className={styles.rowTools}>
-                              <Segments
-                                compact
-                                label={`How ${layerName} turns on`}
-                                options={[
-                                  { value: "always", name: "Always" },
-                                  { value: "controlled", name: "Controlled" },
-                                ]}
-                                value={entry.controlled ? "controlled" : "always"}
-                                onChange={(how) => patch(entry.layer, { controlled: how === "controlled" })}
-                              />
-                              {item && (
-                                <ButtonLink size="compact" to={`/layers/${item.id}`} state={BACK_HERE}>
-                                  Edit
-                                </ButtonLink>
-                              )}
+            <DndContext
+              sensors={sensors}
+              collisionDetection={underPointer}
+              accessibility={{ announcements: MOVED }}
+              onDragStart={(event) => {
+                const entry = stack.find((x) => x.layer === event.active.id);
+                if (entry) setDrag({ id: entry.layer, over: entry.layer, priority: priorityOf(entry), after: false });
+              }}
+              onDragMove={follow}
+              onDragEnd={drop}
+              onDragCancel={() => setDrag(null)}
+            >
+              <div className={styles.groups}>
+                {PRIORITIES.map(({ id: priority, name }) => {
+                  const mates = stack.filter((e) => priorityOf(e) === priority);
+                  const empty = mates.length === 0;
+                  return (
+                    <div key={priority} className={styles.group}>
+                      <PriorityDrop id={`priority:${priority}`} priority={priority} name={name} className={styles.groupName} data-drop={(drag && drag.priority === priority && !drag.over) || undefined}>
+                        {name}
+                      </PriorityDrop>
+                      {empty && (
+                        <PriorityDrop id={`empty:${priority}`} priority={priority} name={name} className={styles.emptyGroup} data-dragging={drag ? true : undefined}>
+                          Drag a layer here
+                        </PriorityDrop>
+                      )}
+                      {mates.map((entry) => {
+                        const item = layerById(entry.layer);
+                        const layerName = item?.layer.name ?? entry.layer;
+                        const isSelected = entry.layer === selected;
+                        const dropEdge = drag && drag.over === entry.layer && drag.id !== entry.layer ? (drag.after ? "after" : "before") : undefined;
+                        return (
+                          <StackRow key={entry.layer} layer={entry.layer} name={layerName} selected={isSelected} moving={drag?.id === entry.layer} drop={dropEdge}>
+                            <div className={styles.rowLine}>
+                              <StackGrip layer={entry.layer} name={layerName} />
+                              <UnstyledButton className={styles.pick} aria-pressed={isSelected} onClick={() => setSelected(isSelected ? null : entry.layer)}>
+                                <div className={styles.rowName}>{layerName}</div>
+                                <div className={styles.rowSub}>
+                                  {item ? keysLabel(Object.keys(item.layer.slots).length) : "Missing layer"}
+                                  {entry.controlled && !controllerId && " · Off until the controller turns it on"}
+                                </div>
+                              </UnstyledButton>
+                              <UnstyledButton
+                                className={styles.remove}
+                                aria-label={`Remove ${layerName} from ${stackName}`}
+                                title={`Remove from ${stackName}, the layer stays in Layers`}
+                                onClick={() => {
+                                  update(stack.filter((e) => e.layer !== entry.layer));
+                                  if (isSelected) setSelected(null);
+                                }}
+                              >
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                                  <path d="M6 6l12 12M18 6L6 18" />
+                                </svg>
+                              </UnstyledButton>
                             </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })}
-              <div className={styles.bottom} title="Built in, always at the bottom">
-                <span className={styles.lock}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M8 11V8a4 4 0 0 1 8 0v3" />
-                  </svg>
-                </span>
-                <span className={styles.bottomText}>
-                  <span className={styles.rowName}>Keyboard</span>
-                  <span className={styles.rowSub}>Built in · The normal key look</span>
-                </span>
+                            {isSelected && (
+                              <div className={styles.rowTools}>
+                                <Segments
+                                  compact
+                                  label={`How ${layerName} turns on`}
+                                  options={[
+                                    { value: "always", name: "Always" },
+                                    { value: "controlled", name: "Controlled" },
+                                  ]}
+                                  value={entry.controlled ? "controlled" : "always"}
+                                  onChange={(how) => patch(entry.layer, { controlled: how === "controlled" })}
+                                />
+                                {item && (
+                                  <ButtonLink size="compact" to={`/layers/${item.id}`} state={BACK_HERE}>
+                                    Edit
+                                  </ButtonLink>
+                                )}
+                              </div>
+                            )}
+                          </StackRow>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+                <div className={styles.bottom} title="Built in, always at the bottom">
+                  <span className={styles.lock}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M8 11V8a4 4 0 0 1 8 0v3" />
+                    </svg>
+                  </span>
+                  <span className={styles.bottomText}>
+                    <span className={styles.rowName}>Keyboard</span>
+                    <span className={styles.rowSub}>Built in · The normal key look</span>
+                  </span>
+                </div>
               </div>
-            </div>
+            </DndContext>
             <div className={styles.controller}>
               <span className={styles.controllerLabel}>Controller</span>
               {controllerId ? (

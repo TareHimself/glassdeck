@@ -196,11 +196,15 @@
   border: 1px solid var(--frame);
 }
 
-.ghost {
-  position: fixed;
-  z-index: 10;
+.ghostHolder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   pointer-events: none;
-  transform: translate(-50%, -50%);
+}
+
+.ghost {
+  width: max-content;
   display: flex;
   align-items: center;
   gap: 8px;

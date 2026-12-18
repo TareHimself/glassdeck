@@ -1,8 +1,10 @@
-import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import { DragOverlay, useDraggable } from "@dnd-kit/core";
+import type { ReactNode } from "react";
 import { Box, Text, UnstyledButton } from "@mantine/core";
 import { Link } from "react-router";
 import type { Face } from "../keyLayers";
 import { KeyFace } from "./KeyFace";
+import { centerOnPointer } from "./Drag";
 import styles from "./LayerEditorParts.module.css";
 
 export const layerClass = { fit: styles.fit, sets: styles.sets, setList: styles.setList, setRows: styles.setRows, addSet: styles.addSet, palette: styles.palette, picture: styles.picture };
@@ -55,9 +57,13 @@ export function SetRow({ name, count, on, onPick, onRemove }: { name: string; co
 }
 
 /** A key in the palette, dragged onto the keyboard to place it. */
-export function KeyChip({ title, setName, face, held, prevents, onGrab }: { title: string; setName: string; face: Face | null; held: boolean; prevents: boolean; onGrab: (e: ReactPointerEvent) => void }) {
+/** A palette key as dnd-kit carries it. */
+export type ChipData = { set: string; key: string };
+
+export function KeyChip({ chip, title, setName, face, prevents }: { chip: ChipData; title: string; setName: string; face: Face | null; prevents: boolean }) {
+  const { setNodeRef, listeners, attributes, isDragging } = useDraggable({ id: `${chip.set}/${chip.key}`, data: { ...chip, name: title } });
   return (
-    <UnstyledButton className={styles.chip} data-held={held || undefined} aria-label={`Drag ${title} onto a key`} onPointerDown={onGrab}>
+    <UnstyledButton ref={setNodeRef} className={styles.chip} data-held={isDragging || undefined} {...attributes} {...listeners} aria-label={`Drag ${title} onto a key`}>
       <KeyIcon face={face} title={title} />
       <Box flex={1} miw={0} lh={1.2}>
         <Text inherit truncate>
@@ -72,11 +78,15 @@ export function KeyChip({ title, setName, face, held, prevents, onGrab }: { titl
   );
 }
 
-/** What follows the pointer while a key is dragged. */
-export function DragGhost({ x, y, children }: { x: number; y: number; children: ReactNode }) {
+/** What follows the pointer, centred on it, while a key is dragged. */
+export function DragGhost({ children }: { children: ReactNode }) {
   return (
-    <div className={styles.ghost} style={{ left: x, top: y }} aria-hidden="true">
-      {children}
-    </div>
+    <DragOverlay dropAnimation={null} modifiers={[centerOnPointer]} className={styles.ghostHolder}>
+      {children && (
+        <div className={styles.ghost} aria-hidden="true">
+          {children}
+        </div>
+      )}
+    </DragOverlay>
   );
 }
