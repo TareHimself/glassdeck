@@ -1,0 +1,57 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&amp;display=swap">
+<style>
+  body { margin: 0; }
+  .cover { position: relative; width: 960px; height: 288px; overflow: hidden; background: var(--bg); font-family: var(--font); }
+  .cover svg { position: absolute; left: 0; top: 0; }
+  .wall { fill: var(--wall-bottom); }
+  .accent { fill: var(--accent); }
+  .canvas { fill: var(--kind-canvas); }
+  .video { fill: var(--kind-video); }
+  .strip { fill: var(--line-strong); }
+  .cap { fill: var(--cap-bottom); }
+  .key { rx: var(--radius-md); }
+  .block { rx: var(--radius-xl); }
+  .text { position: absolute; left: 48px; bottom: 44px; max-width: 440px; }
+  .name { margin: 0; color: var(--ink); font-size: 80px; line-height: 0.95; font-weight: 700; letter-spacing: -0.02em; }
+  .tagline { margin: var(--space-md) 0 0; color: var(--muted); font-size: var(--text-md); }
+</style>
+</head>
+<body>
+<div class="cover">
+  <svg width="960" height="288" viewBox="0 0 960 288" aria-hidden="true">
+    <!--
+      blocks: wall-bottom slab 216x240 (radius-xl), accent 120x104, kind-canvas 120x120, kind-video 96x56, line-strong strip 248x56
+      arrangement: one tall slab bleeding off the top with satellites to its right, like the glass screen over the keys
+      pattern: geometric modular, tiles cut by radius-md like key caps, some two-wide, because the brand is a keyboard
+      scales: key 40px with 8px gaps (space-sm), radius-md keys, radius-xl blocks
+    -->
+    <rect class="wall block" x="496" y="-12" width="216" height="252"/>
+    <rect class="accent block" x="728" y="24" width="120" height="104"/>
+    <rect class="canvas block" x="864" y="24" width="120" height="120"/>
+    <rect class="video block" x="728" y="144" width="96" height="56"/>
+    <rect class="strip block" x="728" y="216" width="248" height="56"/>
+    <g>
+      <rect class="cap key" x="512" y="144" width="40" height="40"/>
+      <rect class="cap key" x="560" y="144" width="40" height="40"/>
+      <rect class="cap key" x="608" y="144" width="88" height="40"/>
+      <rect class="cap key" x="512" y="192" width="88" height="40"/>
+      <rect class="cap key" x="608" y="192" width="40" height="40"/>
+      <rect class="cap key" x="656" y="192" width="40" height="40"/>
+      <rect class="cap key" x="840" y="160" width="40" height="40"/>
+      <rect class="cap key" x="888" y="160" width="88" height="40"/>
+      <rect class="accent key" x="744" y="224" width="40" height="40"/>
+      <rect class="video key" x="792" y="224" width="40" height="40"/>
+    </g>
+  </svg>
+  <div class="text">
+    <h1 class="name">Glassdeck</h1>
+    <p class="tagline">The desktop app for a keyboard with a glass screen.</p>
+  </div>
+</div>
+</body>
+</html>

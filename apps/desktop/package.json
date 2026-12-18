@@ -14,6 +14,7 @@
     "check:ui": "node scripts/check-ui.mjs",
     "tauri": "tauri",
     "check:boards": "node scripts/check-boards.mjs",
+    "design:build": "node scripts/design-system.mjs",
     "compare:boards": "node scripts/compare-boards.mjs"
   },
   "dependencies": {

@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { buildDesignSystem } from "./design-system.mjs";
 
 const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const src = join(root, "src");
@@ -42,6 +43,13 @@ for (const [rule, { says }] of Object.entries(RULES)) {
   const listed = new Set(debt[rule] ?? []);
   for (const path of found[rule]) if (!listed.has(path)) problems.push(`${path}: ${says}`);
   for (const path of listed) if (!found[rule].includes(path)) problems.push(`${path}: is clean now, take it out of ui-debt.json "${rule}"`);
+}
+const tokenNames = new Set([...buildDesignSystem().files["tokens.css"].matchAll(/^\s+--([a-z0-9-]+):/gm)].map((m) => m[1]));
+for (const file of files(join(root, "design")).filter((f) => /\.(css|html)$/.test(f))) {
+  const text = readFileSync(file, "utf8");
+  const own = new Set([...text.matchAll(/--([a-zA-Z0-9-]+)\s*:/g)].map((m) => m[1]));
+  for (const [, name] of text.matchAll(/var\(--([a-zA-Z0-9-]+)/g))
+    if (!tokenNames.has(name) && !own.has(name)) problems.push(`${relative(root, file).replaceAll("\\", "/")}: --${name} is not a design token`);
 }
 if (problems.length) {
   console.error(problems.join("\n"));
