@@ -1,17 +1,6 @@
 import type { ReactNode } from "react";
-import { Stack, Text, UnstyledButton } from "@mantine/core";
-import { Input } from "../ui";
-import themeClasses from "../theme.module.css";
+import { Input, PlainButton, SettingLabel, Stack, Text } from "../ui";
 import styles from "./EditorParts.module.css";
-
-/** A small muted label over an editor setting. */
-export function SettingLabel({ htmlFor, children }: { htmlFor?: string; children: ReactNode }) {
-  return (
-    <Text component={htmlFor ? "label" : "span"} htmlFor={htmlFor} className={themeClasses.settingLabel}>
-      {children}
-    </Text>
-  );
-}
 
 export function Setting({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
   return (
@@ -44,10 +33,10 @@ export function ChoiceGrid<T>({ label, choices, chosen, onChoose }: { label: str
   return (
     <div role="group" aria-label={label} className={styles.choices} style={{ gridTemplateColumns: `repeat(${choices.length}, minmax(0, 1fr))` }}>
       {choices.map((c) => (
-        <UnstyledButton key={c.key} className={styles.choice} aria-pressed={c.key === chosen} onClick={() => onChoose(c.value)}>
+        <PlainButton className={styles.choice} key={c.key} aria-pressed={c.key === chosen} onClick={() => onChoose(c.value)}>
           <span className={styles.choiceName}>{c.name}</span>
           <span className={styles.choiceDetail}>{c.detail}</span>
-        </UnstyledButton>
+        </PlainButton>
       ))}
     </div>
   );
@@ -58,7 +47,7 @@ export const editorClass = { grow: styles.grow, codeSide: styles.codeSide, previ
 /** The small mono note beside a card's title, saying where its values come from. */
 export function CardSideNote({ children }: { children: ReactNode }) {
   return (
-    <Text span ff="monospace" fz="xs" c="dimmed">
+    <Text as="span" mono size="xs" tone="muted">
       {children}
     </Text>
   );

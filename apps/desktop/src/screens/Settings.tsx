@@ -1,12 +1,9 @@
 import { useEffect, useState } from "react";
 import { commands, type AppLogError, type Keyboard, type OnClose, type SettingsError } from "../bindings";
-import { Group, Paper, Radio, Stack, Text, Title } from "@mantine/core";
-import { Button } from "../components/Button";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { Tooltip } from "../components/Tooltip";
 import { describeKeyboardError, useKeyboard } from "../keyboard";
-import styles from "./Settings.module.css";
+import { Button, RadioRows, SectionTitle, Stack, Surface, Tooltip, classes } from "../ui";
 
 const ON_CLOSE: { value: OnClose; name: string; detail?: string }[] = [
   { value: "tray", name: "Keep running in the tray" },
@@ -56,35 +53,21 @@ export function Settings() {
   };
 
   return (
-    <Stack gap="xl" w="100%" maw={760} mx="auto">
+    <Stack gap="xl" className="mx-auto w-full" style={{ maxWidth: 760 }}>
       <PageHeader title="Settings" />
       {problem && <Problem>{problem}</Problem>}
-      <Stack component="section" gap="sm">
-        <Title order={2} id="on-close" pl="lg" c="dimmed" fz="sm">
+      <Stack as="section" gap="sm">
+        <SectionTitle className="pl-lg" id="on-close">
           When you close the window
-        </Title>
-        <Paper role="radiogroup" aria-labelledby="on-close" p={0} style={{ overflow: "hidden" }}>
-          {ON_CLOSE.map(({ value, name, detail }) => (
-            <Radio.Card key={value} checked={onClose === value} onClick={() => void choose(value)} data-list-row>
-              <Group gap="md" wrap="nowrap">
-                <Radio.Indicator />
-                <Stack gap={0}>
-                  <Text fw={500}>{name}</Text>
-                  {detail && (
-                    <Text fz="sm" c="dimmed">
-                      {detail}
-                    </Text>
-                  )}
-                </Stack>
-              </Group>
-            </Radio.Card>
-          ))}
-        </Paper>
+        </SectionTitle>
+        <RadioRows labelledBy="on-close" value={onClose} onChange={(value) => void choose(value)} options={ON_CLOSE} />
       </Stack>
       <Logs />
     </Stack>
   );
 }
+
+const LOG_ROW = "flex min-h-control-lg items-center gap-md px-lg py-md";
 
 function Logs() {
   const blocked = keyboardLogsBlocked(useKeyboard((s) => s.keyboard));
@@ -104,34 +87,32 @@ function Logs() {
   };
 
   const button = (
-    <Button className={styles.action} disabled={blocked !== null || downloading} onClick={() => void download()}>
+    <Button disabled={blocked !== null || downloading} onClick={() => void download()}>
       Download from keyboard…
     </Button>
   );
   return (
-    <section className={styles.section} aria-labelledby="logs">
-      <h2 id="logs" className={styles.label}>
+    <Stack as="section" gap="sm" aria-labelledby="logs">
+      <SectionTitle className="pl-lg" id="logs">
         Logs
-      </h2>
+      </SectionTitle>
       {problem && <Problem>{problem}</Problem>}
-      <div className={styles.row}>
-        <span className={styles.name}>App log</span>
-        <Button className={styles.action} onClick={() => void reveal()}>
-          Show in folder
-        </Button>
-      </div>
-      <div className={styles.row} aria-disabled={blocked !== null}>
-        <span className={styles.name}>Keyboard logs</span>
+      <Surface className={LOG_ROW}>
+        <span className="flex-1 font-semibold">App log</span>
+        <Button onClick={() => void reveal()}>Show in folder</Button>
+      </Surface>
+      <Surface className={classes(LOG_ROW, blocked !== null && "bg-sunken text-muted")}>
+        <span className="flex-1 font-semibold">Keyboard logs</span>
         {blocked === null ? (
           button
         ) : (
           <Tooltip label={blocked} align="end" side="top">
-            <span className={styles.blocked} tabIndex={0}>
+            <span className="inline-flex rounded-md *:disabled:pointer-events-none" tabIndex={0}>
               {button}
             </span>
           </Tooltip>
         )}
-      </div>
-    </section>
+      </Surface>
+    </Stack>
   );
 }

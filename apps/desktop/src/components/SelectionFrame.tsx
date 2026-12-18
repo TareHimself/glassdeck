@@ -1,7 +1,7 @@
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
-import { UnstyledButton } from "@mantine/core";
 import { GRIP_SIDES, type Grip } from "../placement";
 import styles from "./SelectionFrame.module.css";
+import { PlainButton } from "../ui";
 
 const GRIPS = Object.keys(GRIP_SIDES) as Grip[];
 
@@ -43,11 +43,11 @@ export function SelectionFrame(props: {
       >
         <span className={styles.geometry}>{props.geometry}</span>
         <span className={styles.divider} />
-        <UnstyledButton className={styles.remove} aria-label={`Remove ${props.title}`} onClick={props.onRemove}>
+        <PlainButton className={styles.remove} aria-label={`Remove ${props.title}`} onClick={props.onRemove}>
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
             <path d="M2.5 4h9M5.5 4V2.5h3V4M3.8 4l.6 7.5h5.2l.6-7.5" />
           </svg>
-        </UnstyledButton>
+        </PlainButton>
       </div>
     </div>
   );

@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
-import { Stack } from "@mantine/core";
 import { useNavigate } from "react-router";
 import { commands, type BackgroundKind, type BackgroundSummary, type LibraryError, type UnreadablePackage } from "../bindings";
-import { Button, Segments } from "../ui";
+import { Button, Segments, Stack } from "../ui";
 import { IncompatibleSign } from "../components/Incompatible";
 import { BackgroundBadges, ConvertingCover } from "../components/BackgroundBadges";
 import { LibraryCard, type CardUse } from "../components/LibraryCard";

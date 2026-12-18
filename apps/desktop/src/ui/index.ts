@@ -1,11 +1,12 @@
-export { Button, ButtonLink, ButtonRow, IconButton, IconLink, buttonClass, type ButtonSize, type ButtonVariant } from "./button";
+export { Button, ButtonAnchor, ButtonLink, ButtonRow, IconButton, IconLink, PlainButton, PlainLink, buttonClass, plainClass, type ButtonSize, type ButtonVariant } from "./button";
 export { Card, Surface, surfaceClass } from "./card";
 export { RadioRows } from "./choice";
 export { classes } from "./classes";
 export { FilePicker } from "./file";
 export { Field, Input, SettingLabel, type InputVariant } from "./input";
-export { CardGrid, Columns, Row, Stack, type Space } from "./layout";
+export { CardGrid, Columns, Inline, Stack, type Space } from "./layout";
 export { Dialog, Menu, MenuDivider, MenuItem, MenuLink, Popover, Tooltip, popoverClass } from "./overlay";
+export { useMediaQuery } from "./media";
 export { Progress } from "./progress";
 export { Range } from "./range";
 export { UiRouter } from "./router";

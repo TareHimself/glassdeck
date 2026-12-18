@@ -1,27 +1,26 @@
 import { DragOverlay, useDraggable } from "@dnd-kit/core";
 import type { ReactNode } from "react";
-import { Box, Text, UnstyledButton } from "@mantine/core";
-import { Link } from "react-router";
 import type { Face } from "../keyLayers";
 import { KeyFace } from "./KeyFace";
 import { centerOnPointer } from "./Drag";
 import styles from "./LayerEditorParts.module.css";
+import { PlainButton, PlainLink, Text } from "../ui";
 
 export const layerClass = { fit: styles.fit, sets: styles.sets, setList: styles.setList, setRows: styles.setRows, addSet: styles.addSet, palette: styles.palette, picture: styles.picture };
 
 export function LayerBack({ to, label }: { to: string; label: string }) {
   return (
-    <UnstyledButton component={Link} to={to} className={styles.back}>
+    <PlainLink className={styles.back} to={to}>
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
         <path d="M10 3L5 8l5 5" />
       </svg>
       {label}
-    </UnstyledButton>
+    </PlainLink>
   );
 }
 
 export function LayerName({ value, onChange }: { value: string; onChange: (name: string) => void }) {
-  return <Box component="input" className={styles.name} value={value} onChange={(e) => onChange(e.target.value)} aria-label="Layer name" />;
+  return <input className={styles.name} value={value} onChange={(e) => onChange(e.target.value)} aria-label="Layer name" />;
 }
 
 /** A key's face in a framed square: small in the palette, big for the picked key. */
@@ -37,20 +36,20 @@ export function KeyIcon({ face, title, size = "small" }: { face: Face | null; ti
 export function SetRow({ name, count, on, onPick, onRemove }: { name: string; count: number; on: boolean; onPick: () => void; onRemove: (() => void) | null }) {
   return (
     <div className={styles.setRow} data-on={on || undefined}>
-      <UnstyledButton className={styles.setPick} aria-pressed={on} onClick={onPick}>
-        <Text span inherit flex={1} miw={0} truncate>
+      <PlainButton className={styles.setPick} aria-pressed={on} onClick={onPick}>
+        <Text as="span" inherit truncate className="flex-1 min-w-0">
           {name}
         </Text>
-        <Text span fz="xs" c="var(--faint)">
+        <Text as="span" size="xs" tone="faint">
           {count}
         </Text>
-      </UnstyledButton>
+      </PlainButton>
       {onRemove && (
-        <UnstyledButton className={styles.setRemove} aria-label={`Take ${name} out of this layer`} onClick={onRemove}>
+        <PlainButton className={styles.setRemove} aria-label={`Take ${name} out of this layer`} onClick={onRemove}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
             <path d="M6 6l12 12M18 6L6 18" />
           </svg>
-        </UnstyledButton>
+        </PlainButton>
       )}
     </div>
   );
@@ -63,18 +62,18 @@ export type ChipData = { set: string; key: string };
 export function KeyChip({ chip, title, setName, face, prevents }: { chip: ChipData; title: string; setName: string; face: Face | null; prevents: boolean }) {
   const { setNodeRef, listeners, attributes, isDragging } = useDraggable({ id: `${chip.set}/${chip.key}`, data: { ...chip, name: title } });
   return (
-    <UnstyledButton ref={setNodeRef} className={styles.chip} data-held={isDragging || undefined} {...attributes} {...listeners} aria-label={`Drag ${title} onto a key`}>
+    <PlainButton className={styles.chip} ref={setNodeRef} data-held={isDragging || undefined} {...attributes} {...listeners} aria-label={`Drag ${title} onto a key`}>
       <KeyIcon face={face} title={title} />
-      <Box flex={1} miw={0} lh={1.2}>
+      <div className="min-w-0 flex-1" style={{ lineHeight: 1.2 }}>
         <Text inherit truncate>
           {title}
         </Text>
-        <Text fz="xs" c="var(--faint)">
+        <Text size="xs" tone="faint">
           {setName}
         </Text>
-      </Box>
+      </div>
       {prevents && <span className={styles.prevents} title="Prevents the key's default action" />}
-    </UnstyledButton>
+    </PlainButton>
   );
 }
 

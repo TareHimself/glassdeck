@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type PointerEvent as ReactPointerEvent } from "react";
 import { commands, type Half, type ResourceFile, type ResourceList } from "../bindings";
 import { usePathDrop } from "../fileDrop";
 import { BROWSING, nextMode, type GalleryMode, type Target } from "../galleryMode";
 import { describeLibraryError, type Answer } from "../library";
 import { fileSrc } from "../previews";
 import { changedLine, movesFor, rewrite, usageLine, usages, type ResourceMove } from "../resourceRefs";
-import { Box, Input as MantineInput, UnstyledButton } from "@mantine/core";
-import { Button } from "../ui";
+import { Button, classes, Input, PlainButton, plainClass } from "../ui";
 import styles from "./ResourceGallery.module.css";
 import { AddGifDialog, SHEET_SUFFIX, SpritePlayer, TimingDialog, UseAsSpriteDialog, sizeText, spriteFacts } from "./Sprites";
 
@@ -131,6 +130,12 @@ function FolderIcon() {
  * The widget's resources as a gallery: one half at a time, in folders. Moving or renaming a file
  * rewrites what the scripts call it, in the editor's unsaved text.
  */
+/** A tile is a button, except while its name is being typed, when it holds the text box. */
+function Tile({ renaming, className, ...rest }: { renaming: boolean } & ComponentProps<"button">) {
+  if (renaming) return <div className={classes(plainClass, className)} {...(rest as ComponentProps<"div">)} />;
+  return <button type="button" className={classes(plainClass, className)} {...rest} />;
+}
+
 export function ResourceGallery({
   id,
   files,
@@ -370,12 +375,12 @@ export function ResourceGallery({
         <label htmlFor="rg-search" className={styles.hidden}>
           Search resources
         </label>
-        <MantineInput component="input" id="rg-search" type="search" placeholder="Search" style={{ flex: "1 1 200px" }} classNames={{ input: styles.search }} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <Input id="rg-search" type="search" placeholder="Search" className="h-control-sm rounded-md text-md" style={{ flex: "1 1 200px" }} value={query} onChange={(e) => setQuery(e.target.value)} />
         <div role="group" aria-label="Show" className={styles.halves}>
           {HALVES.map((h) => (
-            <UnstyledButton
-              key={h.half}
+            <PlainButton
               className={styles.half}
+              key={h.half}
               aria-pressed={h.half === half}
               data-drop-half={h.half}
               data-drop-folder=""
@@ -387,7 +392,7 @@ export function ResourceGallery({
               }}
             >
               {h.name}
-            </UnstyledButton>
+            </PlainButton>
           ))}
         </div>
         <Button size="sm" onClick={() => void pickFiles()}>
@@ -406,7 +411,7 @@ export function ResourceGallery({
                   ›
                 </span>
               )}
-              <UnstyledButton
+              <PlainButton
                 className={styles.crumb}
                 aria-current={current ? "location" : undefined}
                 data-drop-half={half}
@@ -418,7 +423,7 @@ export function ResourceGallery({
                 }}
               >
                 {name}
-              </UnstyledButton>
+              </PlainButton>
             </span>
           );
         })}
@@ -446,10 +451,10 @@ export function ResourceGallery({
         {shownFolders.map((f) => {
           const renamingThis = renaming?.path === f.path;
           return (
-          <UnstyledButton
-            key={f.path}
-            component={renamingThis ? "div" : "button"}
+          <Tile
+            renaming={renamingThis}
             className={styles.tile}
+            key={f.path}
             aria-label={`Folder ${baseName(f.path)}`}
             data-drop-half={half}
             data-drop-folder={f.path}
@@ -470,7 +475,7 @@ export function ResourceGallery({
                 <span className={styles.count}>{countText(inHalf.filter((x) => x.path.startsWith(`${f.path}/`)).length)}</span>
               </span>
             )}
-          </UnstyledButton>
+          </Tile>
           );
         })}
 
@@ -486,10 +491,10 @@ export function ResourceGallery({
         {shownFiles.map((f) => {
           const renamingThis = renaming?.path === f.path;
           return (
-          <UnstyledButton
-            key={f.path}
-            component={renamingThis ? "div" : "button"}
+          <Tile
+            renaming={renamingThis}
             className={styles.tile}
+            key={f.path}
             aria-label={f.path}
             aria-pressed={renamingThis ? undefined : f.path === selected?.path}
             data-active={f.path === selected?.path ? "" : undefined}
@@ -505,17 +510,17 @@ export function ResourceGallery({
             ) : (
               <span className={styles.name}>{shownName(f.path)}</span>
             )}
-          </UnstyledButton>
+          </Tile>
           );
         })}
 
         {!empty && !searching && !naming && (
-          <UnstyledButton className={styles.newFolder} onClick={() => toMode({ kind: "naming", name: "new folder" })}>
+          <PlainButton className={styles.newFolder} onClick={() => toMode({ kind: "naming", name: "new folder" })}>
             <span aria-hidden="true" className={styles.plus}>
               +
             </span>
             New folder
-          </UnstyledButton>
+          </PlainButton>
         )}
 
         {dropping && (
@@ -538,7 +543,7 @@ export function ResourceGallery({
         {toast && (
           <div role="status" className={styles.toast}>
             <span>{toast.text}</span>
-            <UnstyledButton
+            <PlainButton
               className={styles.undo}
               onClick={() => {
                 const undo = toast.undo;
@@ -547,7 +552,7 @@ export function ResourceGallery({
               }}
             >
               Undo
-            </UnstyledButton>
+            </PlainButton>
           </div>
         )}
       </div>
@@ -639,12 +644,11 @@ function RenameField({ value, label, onChange, onDone }: { value: string; label:
     input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
   }, []);
   return (
-    <Box
-      component="input"
+    <input
+      className={styles.nameField}
       ref={field}
       type="text"
       aria-label={label}
-      className={styles.nameField}
       value={value}
       spellCheck={false}
       onChange={(e) => onChange(e.target.value)}

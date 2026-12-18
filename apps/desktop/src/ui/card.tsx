@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, ElementType, ReactNode } from "react";
 import { classes } from "./classes";
 import { SectionTitle } from "./text";
 
@@ -36,6 +36,7 @@ export function Card({
 }
 
 /** A plain surface for content that lays itself out, such as a list of rows. */
-export function Surface({ className, ...rest }: ComponentProps<"div">) {
-  return <div className={classes(surfaceClass, className)} {...rest} />;
+export function Surface<T extends ElementType = "div">({ as, className, ...rest }: { as?: T; className?: string } & Omit<ComponentProps<T>, "as" | "className">) {
+  const Element = as ?? "div";
+  return <Element className={classes(surfaceClass, className)} {...rest} />;
 }

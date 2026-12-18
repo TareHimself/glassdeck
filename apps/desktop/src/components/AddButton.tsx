@@ -1,7 +1,5 @@
 import type { ButtonHTMLAttributes } from "react";
-import { ActionIcon } from "@mantine/core";
-import { Link } from "react-router";
-import tokens from "../tokens.json";
+import { IconButton, IconLink } from "../ui";
 
 const PLUS = (
   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -9,27 +7,27 @@ const PLUS = (
   </svg>
 );
 
-export function AddButton({ color: _color, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { "aria-label": string }) {
+export function AddButton(props: ButtonHTMLAttributes<HTMLButtonElement> & { "aria-label": string }) {
   return (
-    <ActionIcon variant="default" size={tokens.controlHeight.sm} radius="md" data-boxed {...props}>
+    <IconButton look="boxed" size="sm" {...props}>
       {PLUS}
-    </ActionIcon>
+    </IconButton>
   );
 }
 
 export function AddLink({ to, label }: { to: string; label: string }) {
   return (
-    <ActionIcon component={Link} variant="default" size="lg" radius="md" data-boxed aria-label={label} to={to}>
+    <IconLink look="boxed" size="sm" aria-label={label} to={to}>
       {PLUS}
-    </ActionIcon>
+    </IconLink>
   );
 }
 
 /** The boxed × that closes a drawer. */
 export function CloseBox({ onClick }: { onClick: () => void }) {
   return (
-    <ActionIcon variant="default" size="lg" radius="md" data-boxed aria-label="Close" onClick={onClick} fz="xl">
+    <IconButton look="boxed" size="sm" className="text-xl" aria-label="Close" onClick={onClick}>
       ×
-    </ActionIcon>
+    </IconButton>
   );
 }

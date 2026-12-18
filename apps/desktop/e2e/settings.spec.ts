@@ -5,6 +5,7 @@ import { keyboardLogsBlocked } from "../src/screens/Settings";
 
 const tray = (page: Page) => page.getByRole("radio", { name: "Keep running in the tray" });
 const quit = (page: Page) => page.getByRole("radio", { name: /^Quit Glassdeck/ });
+const choose = (page: Page, name: string) => page.getByText(name, { exact: true }).click();
 const openSettings = (page: Page) => page.getByRole("link", { name: "Settings" }).click();
 
 test("closing the window keeps the app in the tray until Quit is chosen, and the choice is kept", async ({ page }) => {
@@ -15,7 +16,7 @@ test("closing the window keeps the app in the tray until Quit is chosen, and the
   await expect(tray(page)).toBeChecked();
   await expect(page.getByText("Changes you haven't saved or applied are lost")).toBeVisible();
 
-  await quit(page).click();
+  await choose(page, "Quit Glassdeck");
   await expect(quit(page)).toBeChecked();
   await expect(tray(page)).not.toBeChecked();
   await page.getByRole("link", { name: "Overview" }).click();
@@ -29,7 +30,7 @@ test("settings that can't be read say so, and choosing one replaces them", async
   await expect(page.getByRole("alert")).toHaveText("Your settings couldn't be read. Choosing one saves them again.");
   await expect(tray(page)).not.toBeChecked();
   await expect(quit(page)).not.toBeChecked();
-  await tray(page).click();
+  await choose(page, "Keep running in the tray");
   await expect(tray(page)).toBeChecked();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
@@ -38,7 +39,7 @@ test("a choice that can't be saved isn't shown as chosen", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("glassdeck.mock.settings-refused", ""));
   await page.goto("/settings");
   await expect(tray(page)).toBeChecked();
-  await quit(page).click();
+  await choose(page, "Quit Glassdeck");
   await expect(page.getByRole("alert")).toHaveText("That setting couldn't be saved.");
   await expect(tray(page)).toBeChecked();
   await expect(quit(page)).not.toBeChecked();

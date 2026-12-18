@@ -15,8 +15,7 @@ import { ApplyDraft } from "./Overview";
 import { KEY_LAYERS_PATH, OverviewHeader } from "./OverviewHeader";
 import pageStyles from "../components/Page.module.css";
 import styles from "../components/LayerStackList.module.css";
-import { Button, ButtonLink, Card, Segments } from "../ui";
-import { UnstyledButton } from "@mantine/core";
+import { Button, ButtonLink, Card, PlainButton, Segments } from "../ui";
 import { AddButton } from "../components/AddButton";
 import { announcements, dragPoint, underPointer, useDragSensors } from "../components/Drag";
 
@@ -71,7 +70,7 @@ function PriorityDrop({ priority, name, id, className, children, ...rest }: { pr
 function StackGrip({ layer, name }: { layer: string; name: string }) {
   const { setNodeRef, listeners, attributes } = useDraggable({ id: layer, data: { name } });
   return (
-    <UnstyledButton ref={setNodeRef} className={styles.grip} {...attributes} {...listeners} aria-label={`Drag ${name} to reorder or change priority`}>
+    <PlainButton className={styles.grip} ref={setNodeRef} {...attributes} {...listeners} aria-label={`Drag ${name} to reorder or change priority`}>
       <svg width="12" height="16" viewBox="0 0 12 16" aria-hidden="true" fill="currentColor">
         <circle cx="3.5" cy="3" r="1.4" />
         <circle cx="8.5" cy="3" r="1.4" />
@@ -80,7 +79,7 @@ function StackGrip({ layer, name }: { layer: string; name: string }) {
         <circle cx="3.5" cy="13" r="1.4" />
         <circle cx="8.5" cy="13" r="1.4" />
       </svg>
-    </UnstyledButton>
+    </PlainButton>
   );
 }
 
@@ -272,14 +271,14 @@ export function KeyLayersTab() {
                           <StackRow key={entry.layer} layer={entry.layer} name={layerName} selected={isSelected} moving={drag?.id === entry.layer} drop={dropEdge}>
                             <div className={styles.rowLine}>
                               <StackGrip layer={entry.layer} name={layerName} />
-                              <UnstyledButton className={styles.pick} aria-pressed={isSelected} onClick={() => setSelected(isSelected ? null : entry.layer)}>
+                              <PlainButton className={styles.pick} aria-pressed={isSelected} onClick={() => setSelected(isSelected ? null : entry.layer)}>
                                 <div className={styles.rowName}>{layerName}</div>
                                 <div className={styles.rowSub}>
                                   {item ? keysLabel(Object.keys(item.layer.slots).length) : "Missing layer"}
                                   {entry.controlled && !controllerId && " · Off until the controller turns it on"}
                                 </div>
-                              </UnstyledButton>
-                              <UnstyledButton
+                              </PlainButton>
+                              <PlainButton
                                 className={styles.remove}
                                 aria-label={`Remove ${layerName} from ${stackName}`}
                                 title={`Remove from ${stackName}, the layer stays in Layers`}
@@ -291,7 +290,7 @@ export function KeyLayersTab() {
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
                                   <path d="M6 6l12 12M18 6L6 18" />
                                 </svg>
-                              </UnstyledButton>
+                              </PlainButton>
                             </div>
                             {isSelected && (
                               <div className={styles.rowTools}>

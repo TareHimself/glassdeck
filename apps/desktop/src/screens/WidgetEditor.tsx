@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Box } from "@mantine/core";
 import { useParams } from "react-router";
 import { commands, events, PANEL_SIZE, type Dims, type PreviewRun, type Sizing, type Value, type WidgetCheck } from "../bindings";
 import { nextPreviewRun } from "../previews";
-import { Button, Card } from "../ui";
+import { Button, Card, classes } from "../ui";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
 import { RunNote } from "../components/RunNote";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
@@ -240,9 +239,9 @@ export function WidgetEditor() {
               {panel.state === "ready" ? (
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
               ) : (
-                <Box p="md" className={editorClass.failed}>
+                <div className={classes(editorClass.failed, "p-md")}>
                   {panel.reason}
-                </Box>
+                </div>
               )}
             </Card>
           )}

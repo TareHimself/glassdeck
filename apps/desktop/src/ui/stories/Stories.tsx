@@ -17,7 +17,7 @@ import {
   QuietLink,
   RadioRows,
   Range,
-  Row,
+  Inline,
   SegmentLinks,
   Segments,
   Select,
@@ -81,7 +81,7 @@ function FormStory() {
         <Input variant="code" defaultValue="clock/main.luau" aria-label="Code" />
         <Input variant="inline" defaultValue="Layer name" aria-label="Inline" />
       </Columns>
-      <Row gap="lg">
+      <Inline gap="lg">
         <Stack gap="sm" grow>
           <SettingLabel id="story-font-label">Font</SettingLabel>
           <Select labelledBy="story-font-label" value={font} onChange={setFont} options={[{ value: "inter", label: "Inter" }, { value: "mono", label: "JetBrains Mono" }, { value: "", label: "System" }]} />
@@ -90,7 +90,7 @@ function FormStory() {
           <SettingLabel>Speed</SettingLabel>
           <Range min={0} max={100} defaultValue={40} aria-label="Speed" />
         </Stack>
-      </Row>
+      </Inline>
       <RadioRows
         label="When the window closes"
         value={close}
@@ -122,15 +122,15 @@ export function Stories() {
       <Title>Components</Title>
       <Story name="buttons">
         {SIZES.map((size) => (
-          <Row key={size} wrap>
+          <Inline key={size} wrap>
             {VARIANTS.map((variant) => (
               <Button key={variant} variant={variant} size={size}>
                 {variant}
               </Button>
             ))}
-          </Row>
+          </Inline>
         ))}
-        <Row wrap>
+        <Inline wrap>
           <Button disabled>Disabled</Button>
           <Button variant="primary" disabled>
             Disabled
@@ -139,10 +139,10 @@ export function Stories() {
           <Button variant="done" disabled>
             Applied
           </Button>
-        </Row>
+        </Inline>
       </Story>
       <Story name="icon-buttons">
-        <Row>
+        <Inline>
           <IconButton aria-label="More">⋯</IconButton>
           <IconButton aria-label="Add" look="boxed" size="sm">
             +
@@ -153,7 +153,7 @@ export function Stories() {
           <IconButton aria-label="Disabled" disabled>
             ⋯
           </IconButton>
-        </Row>
+        </Inline>
       </Story>
       <Story name="cards">
         <Columns cols={2} gap="md">
@@ -180,29 +180,29 @@ export function Stories() {
             Text {size}
           </Text>
         ))}
-        <Row wrap gap="md">
+        <Inline wrap gap="md">
           {TONES.map((tone) => (
             <Text key={tone} tone={tone}>
               {tone}
             </Text>
           ))}
-        </Row>
+        </Inline>
         <Title>Page title</Title>
         <Title level={2}>Section title</Title>
         <Text mono>script.every(1, draw)</Text>
-        <Row gap="lg">
+        <Inline gap="lg">
           <QuietLink to="/stories">‹ Backgrounds</QuietLink>
           <QuietButton>Back to the list</QuietButton>
-        </Row>
+        </Inline>
       </Story>
       <Story name="tags">
-        <Row>
+        <Inline>
           <Tag>Built in</Tag>
           <Tag tone="host">PC</Tag>
           <Tag tone="active">Active</Tag>
           <Tag tone="script">Luau</Tag>
           <Tag tone="shader">Slang</Tag>
-        </Row>
+        </Inline>
       </Story>
       <Story name="progress">
         <Progress fraction={0.35} label="Converting" />
@@ -212,7 +212,7 @@ export function Stories() {
         <FormStory />
       </Story>
       <Story name="overlays">
-        <Row gap="md">
+        <Inline gap="md">
           <Menu label="Widget" trigger={<Button>Menu</Button>}>
             <MenuItem>Duplicate</MenuItem>
             <MenuLink to="/stories/dialog">Open dialog</MenuLink>
@@ -223,7 +223,7 @@ export function Stories() {
           <Tooltip label="Runs on this PC">
             <Button>Tooltip</Button>
           </Tooltip>
-        </Row>
+        </Inline>
       </Story>
     </main>
   );

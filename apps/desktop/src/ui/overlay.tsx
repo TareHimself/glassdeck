@@ -82,7 +82,7 @@ export function MenuDivider() {
  * React Aria only counts a hover once the mouse has moved on the page, and the browser reports the
  * pointer entering before the move that caused it, so the mouse is followed here too.
  */
-export function Tooltip({ label, align = "start", children }: { label: string; align?: "start" | "end"; children: ReactElement<HTMLAttributes<HTMLElement>> }) {
+export function Tooltip({ label, align = "start", side = "bottom", children }: { label: string; align?: "start" | "end"; side?: "top" | "bottom"; children: ReactElement<HTMLAttributes<HTMLElement>> }) {
   const [open, setOpen] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   const cancel = () => window.clearTimeout(timer.current);
@@ -112,7 +112,7 @@ export function Tooltip({ label, align = "start", children }: { label: string; a
     >
       <Focusable>{asTrigger(trigger)}</Focusable>
       <AriaTooltip
-        placement={align === "start" ? "bottom start" : "bottom end"}
+        placement={`${side} ${align}`}
         offset={OVERLAY_OFFSET}
         className="rounded-md border border-line-strong bg-selected px-md py-sm text-xs whitespace-nowrap text-ink shadow-tooltip"
       >
@@ -142,7 +142,7 @@ export function Popover({
     <DialogTrigger isOpen={open} onOpenChange={onOpenChange}>
       <Pressable>{asTrigger(trigger)}</Pressable>
       <AriaPopover placement="bottom start" offset={OVERLAY_OFFSET} className={classes(popoverClass, className)}>
-        <AriaDialog aria-label={label} className="outline-none">
+        <AriaDialog aria-label={label} className="flex flex-col gap-xs outline-none">
           {children}
         </AriaDialog>
       </AriaPopover>

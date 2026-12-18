@@ -1,22 +1,24 @@
 import type { ReactNode } from "react";
-import { Box, Group, Paper, Stack, Text, Title } from "@mantine/core";
 import type { RowState } from "../keyboard";
 import { TrackBar } from "./MediaParts";
 import styles from "./RowGroup.module.css";
+import { classes, Inline, Stack, Surface, Text, Title } from "../ui";
 
+/** A step's state icon; its bar starts under the title, past the icon and the gap after it */
+const STEP_ICON = 24;
 
 /** A labelled card of rows, with lines between them. */
 export function RowGroup({ name, label = true, highlight, children, after }: { name: string; label?: boolean; highlight?: boolean; children: ReactNode; after?: ReactNode }) {
   return (
-    <Stack component="section" aria-label={name} gap="sm">
+    <Stack as="section" gap="sm" aria-label={name}>
       {label && (
-        <Title order={2} fz="sm" fw={600} c="dimmed" pl="lg">
+        <Title level={2} className="text-sm font-semibold text-muted pl-lg">
           {name}
         </Title>
       )}
-      <Paper p={0} className={styles.group} data-highlight={highlight || undefined} style={{ overflow: "hidden" }}>
+      <Surface className={styles.group} data-highlight={highlight || undefined} style={{ overflow: "hidden" }}>
         {children}
-      </Paper>
+      </Surface>
       {after}
     </Stack>
   );
@@ -24,24 +26,24 @@ export function RowGroup({ name, label = true, highlight, children, after }: { n
 
 export function Row({ name, icon, detail, problem, light, children }: { name: string; icon?: ReactNode; detail?: ReactNode; problem?: boolean; light?: boolean; children?: ReactNode }) {
   return (
-    <Group gap="md" className={styles.row}>
+    <Inline gap="md" wrap className={styles.row}>
       {icon}
-      <Box flex="1 1 170px" miw={0}>
-        <Text fw={light ? 500 : 600}>{name}</Text>
+      <div className="min-w-0" style={{ flex: "1 1 170px" }}>
+        <Text weight={light ? "medium" : "semibold"}>{name}</Text>
         {detail && (
-          <Text role="status" fz="sm" c={problem ? "var(--danger)" : "dimmed"} style={{ overflowWrap: "anywhere" }}>
+          <Text size="sm" role="status" tone={problem ? "danger" : "muted"} style={{ overflowWrap: "anywhere" }}>
             {detail}
           </Text>
         )}
-      </Box>
-      {children && <Group gap="sm">{children}</Group>}
-    </Group>
+      </div>
+      {children && <Inline gap="sm" wrap>{children}</Inline>}
+    </Inline>
   );
 }
 
 export function RowHint({ children }: { children: ReactNode }) {
   return (
-    <Text fz="sm" c="dimmed" pl="lg">
+    <Text size="sm" tone="muted" className="pl-lg">
       {children}
     </Text>
   );
@@ -94,28 +96,28 @@ function StepIcon({ state }: { state: RowState }) {
 export function Step({ title, state, detail, amount, percent, children }: { title: string; state: RowState; detail: string | null; amount?: string; percent?: number; children?: ReactNode }) {
   return (
     <Stack gap="md" className={styles.row}>
-      <Group gap="md" wrap="nowrap">
-        <Group w={24} h={24} justify="center" style={{ flex: "none" }} aria-hidden="true">
+      <Inline gap="md">
+        <span className="flex flex-none items-center justify-center" style={{ width: STEP_ICON, height: STEP_ICON }} aria-hidden="true">
           <StepIcon state={state} />
-        </Group>
-        <Box flex="1 1 170px" miw={0}>
-          <Text fw={600}>{title}</Text>
+        </span>
+        <div className="min-w-0" style={{ flex: "1 1 170px" }}>
+          <Text weight="semibold">{title}</Text>
           {detail && (
-            <Text fz="sm" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+            <Text size="sm" tone="muted" style={{ overflowWrap: "anywhere" }}>
               {detail}
             </Text>
           )}
-        </Box>
+        </div>
         {amount && (
-          <Text ff="monospace" fz="xs" c="dimmed">
+          <Text mono size="xs" tone="muted">
             {amount}
           </Text>
         )}
-      </Group>
+      </Inline>
       {percent !== undefined && (
-        <Box ml={36} role="progressbar" aria-label={title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-          <TrackBar fraction={percent / 100} />
-        </Box>
+        <div style={{ marginLeft: `calc(${STEP_ICON}px + var(--space-md))` }}>
+          <TrackBar fraction={percent / 100} label={title} />
+        </div>
       )}
       {children}
     </Stack>
@@ -125,7 +127,7 @@ export function Step({ title, state, detail, amount, percent, children }: { titl
 /** A box in the warning colours, for what needs the reader before going on. */
 export function Notice({ inset, children }: { inset?: boolean; children: ReactNode }) {
   return (
-    <Stack gap={inset ? 6 : 10} p={inset ? "12px 14px" : 14} mx={inset ? 16 : 0} mb={inset ? 14 : 0} fz={inset ? 13 : undefined} className={styles.notice}>
+    <Stack className={classes(styles.notice, inset ? "mx-lg mb-lg gap-sm px-lg py-md text-sm" : "gap-md p-lg")}>
       {children}
     </Stack>
   );
@@ -134,13 +136,13 @@ export function Notice({ inset, children }: { inset?: boolean; children: ReactNo
 /** Name and value pairs, one per line. */
 export function FactList({ facts }: { facts: [string, string][] }) {
   return (
-    <Box component="dl" m={0} px="lg" py="xs" fz="sm" className={styles.facts}>
+    <dl className={classes(styles.facts, "m-0 px-lg py-xs text-sm")}>
       {facts.map(([name, value], i) => (
-        <Group key={name} justify="space-between" gap="lg" py="sm" wrap="nowrap" style={{ borderTop: i === 0 ? undefined : "1px solid var(--line)" }}>
+        <Inline gap="lg" justify="between" className="py-sm" key={name} style={{ borderTop: i === 0 ? undefined : "1px solid var(--line)" }}>
           <dt>{name}</dt>
           <dd>{value}</dd>
-        </Group>
+        </Inline>
       ))}
-    </Box>
+    </dl>
   );
 }

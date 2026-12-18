@@ -1,16 +1,15 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, Navigate, useLocation, useNavigate } from "react-router";
+import { Navigate, useLocation, useNavigate } from "react-router";
 import { commands, type KeySetSummary, type LayerItem, type LibraryError, type PanelLayout } from "../bindings";
 import type { Face } from "../keyLayers";
 import { setDraft, useSeededDraft } from "../draft";
 import { KEY_LAYERS_PATH } from "./OverviewHeader";
 import { stackOf, viewOf, withStack } from "./KeyLayersTab";
 import { MiniKeyboard } from "../components/KeyPreview";
-import { Input } from "../ui";
+import { Button, ButtonLink, CardGrid, IconButton, Inline, Input, QuietButton, Stack, Surface, Text, Title } from "../ui";
 import { Problem } from "../components/Problem";
 import { itemsOf, keyOf, keysLabel, reloadLayers, useFaces, useKeySets, useLayers } from "../keyLayers";
 import { describeLibraryError } from "../library";
-import { ActionIcon, Anchor, Button, Group, Paper, SimpleGrid, Stack, Text, Title } from "@mantine/core";
 
 function TrashIcon() {
   return (
@@ -28,7 +27,7 @@ type CardUse = { kind: "edit"; onDelete: () => void } | { kind: "add"; added: bo
 function LayerCard({ item, layout, sets, faceOf, use }: { item: LayerItem; layout: PanelLayout | null; sets: KeySetSummary[]; faceOf: (set: string, key: string) => Face | null; use: CardUse }) {
   const { id, layer } = item;
   return (
-    <Paper component="article" aria-label={layer.name}>
+    <Surface as="article" className="p-md" aria-label={layer.name}>
       <Stack gap="md">
       {layout && (
         <MiniKeyboard
@@ -41,42 +40,40 @@ function LayerCard({ item, layout, sets, faceOf, use }: { item: LayerItem; layou
           }}
         />
       )}
-      <Title order={2}>{layer.name}</Title>
-      <Group gap="sm">
-        <Text size="xs" c="dimmed" flex={1} truncate>
+      <Title level={2}>{layer.name}</Title>
+      <Inline gap="sm" wrap>
+        <Text size="xs" tone="muted" truncate className="flex-1">
           {keysLabel(Object.keys(layer.slots).length)}
         </Text>
         {use.kind === "edit" && (
           <>
-            <Button size="sm" component={Link} to={`/layers/${id}`} aria-label={`Edit ${layer.name}`}>
+            <ButtonLink size="sm" to={`/layers/${id}`} aria-label={`Edit ${layer.name}`}>
               Edit
-            </Button>
-            <ActionIcon aria-label={`Delete ${layer.name}`} title="Delete layer" onClick={use.onDelete}>
+            </ButtonLink>
+            <IconButton aria-label={`Delete ${layer.name}`} title="Delete layer" onClick={use.onDelete}>
               <TrashIcon />
-            </ActionIcon>
+            </IconButton>
           </>
         )}
         {use.kind === "add" && use.added && (
-          <Text size="xs" c="dimmed">
+          <Text size="xs" tone="muted">
             Added
           </Text>
         )}
         {use.kind === "add" && !use.added && (
-          <Button size="sm" variant="filled" aria-label={`Add ${layer.name}`} onClick={use.onAdd}>
+          <Button size="sm" variant="primary" aria-label={`Add ${layer.name}`} onClick={use.onAdd}>
             Add
           </Button>
         )}
-      </Group>
+      </Inline>
       </Stack>
-    </Paper>
+    </Surface>
   );
 }
 
 function LayerGrid({ children }: { children: ReactNode }) {
   return (
-    <SimpleGrid type="container" cols={{ base: 1, "680px": 2, "1020px": 3, "1360px": 4 }} spacing="md">
-      {children}
-    </SimpleGrid>
+    <CardGrid>{children}</CardGrid>
   );
 }
 
@@ -93,7 +90,7 @@ function useLayerSearch(layers: LayerItem[]) {
   const q = query.trim().toLowerCase();
   const shown = layers.filter((l) => !q || l.layer.name.toLowerCase().includes(q));
   const box = <Input type="search" variant="search" style={{ width: 280, flex: "none" }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${layers.length} layers`} aria-label="Search layers" />;
-  const none = q && shown.length === 0 ? <Text c="dimmed">No layers match “{query}”</Text> : null;
+  const none = q && shown.length === 0 ? <Text tone="muted">No layers match “{query}”</Text> : null;
   return { shown, box, none };
 }
 
@@ -114,15 +111,15 @@ export function Layers() {
 
   return (
     <Stack gap="lg">
-      <Group component="header" gap="lg">
-        <Title order={1} flex={1}>
+      <Inline gap="lg" wrap as="header">
+        <Title className="flex-1">
           Layers
         </Title>
         {box}
-        <Button variant="filled" component={Link} to="/layers/new">
+        <ButtonLink variant="primary" to="/layers/new">
           New layer
-        </Button>
-      </Group>
+        </ButtonLink>
+      </Inline>
 
       {listed.state === "failed" && <Problem>{describeLibraryError(listed.error)}</Problem>}
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
@@ -165,15 +162,13 @@ export function ChooseLayer() {
 
   return (
     <Stack gap="lg">
-      <Group component="header" gap="lg">
-        <Stack gap={0} flex={1}>
-          <Anchor component="button" type="button" c="dimmed" size="sm" fw={500} ta="left" onClick={() => back()}>
-            ← Key layers
-          </Anchor>
-          <Title order={1}>Add a layer</Title>
+      <Inline gap="lg" wrap as="header">
+        <Stack gap="0" className="flex-1">
+          <QuietButton onClick={() => back()}>← Key layers</QuietButton>
+          <Title>Add a layer</Title>
         </Stack>
         {box}
-      </Group>
+      </Inline>
       {listed.state === "failed" && <Problem>{describeLibraryError(listed.error)}</Problem>}
       <LayerGrid>
         {shown.map((item) => (

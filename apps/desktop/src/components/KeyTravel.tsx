@@ -1,8 +1,7 @@
 import type { ReactNode } from "react";
-import { Group } from "@mantine/core";
 import type { KeyTravel as Key, PanelLayout, PanelRect } from "../bindings";
 import { heightOf, tracePoints, type KeyHistory } from "../keyTravel";
-import { Card } from "../ui";
+import { Card, Inline } from "../ui";
 import styles from "./KeyTravel.module.css";
 
 const TRACE_WIDTH = 800;
@@ -10,14 +9,14 @@ const TRACE_HEIGHT = 200;
 
 function Legend({ children }: { children: ReactNode }) {
   return (
-    <Group gap="lg" fz="xs" c="dimmed">
+    <Inline gap="lg" wrap className="text-xs text-muted">
       {children}
-    </Group>
+    </Inline>
   );
 }
 
 function LegendItem({ children }: { children: ReactNode }) {
-  return <Group gap="sm">{children}</Group>;
+  return <Inline gap="sm" wrap>{children}</Inline>;
 }
 
 type Box = { left: number; top: number; width: number; height: number };

@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 import { commands, type KeyTravel as Key, type PanelLayout, type TravelRead } from "../bindings";
-import { Button, Card, Input, Range } from "../ui";
+import { Button, Card, Inline, Input, Range, Stack, Text, Title } from "../ui";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { describeKeyboardError } from "../keyboard";
 import { NO_HISTORY, nextHistories, scaleOf, type KeyHistory } from "../keyTravel";
-import { Group, Stack, Text, Title } from "@mantine/core";
 import { KeyMap, TravelTrace } from "../components/KeyTravel";
 
 /** The pause between one read finishing and the next starting. */
@@ -75,8 +74,8 @@ function ActuationControl({ index, keyNow }: { index: number; keyNow: Key }) {
   };
   return (
     <>
-      <Group gap="md" py="md" style={{ borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)" }}>
-        <Text component="label" htmlFor="actuation" fz="sm" fw={600}>
+      <Inline gap="md" wrap className="py-md" style={{ borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)" }}>
+        <Text as="label" size="sm" weight="semibold" htmlFor="actuation">
           Actuation point
         </Text>
         <Range
@@ -104,13 +103,13 @@ function ActuationControl({ index, keyNow }: { index: number; keyNow: Key }) {
             if (e.key === "Enter") sendTyped();
           }}
         />
-        <Text fz="xs" c="dimmed">
+        <Text size="xs" tone="muted">
           Keymap {keyNow.keymap_actuation}
         </Text>
         <Button size="sm" disabled={!keyNow.overridden} onClick={() => void send(null)}>
           Reset
         </Button>
-      </Group>
+      </Inline>
       {problem && <Problem>{problem}</Problem>}
     </>
   );
@@ -132,21 +131,21 @@ function Selected({ index, label, keyNow, history, scale }: { index: number; lab
   ];
   return (
     <Card label="Selected key">
-      <Group gap="xl" align="baseline">
-        <Title order={2} fz="xl" fw={700} miw={48}>
+      <Inline gap="xl" wrap align="baseline">
+        <Title level={2} className="text-xl font-bold" style={{ minWidth: 48 }}>
           {label}
         </Title>
         {stats.map(([name, value, tone]) => (
-          <Stack key={name} gap={0}>
-            <Text fz="xs" c="dimmed">
+          <Stack gap="0" key={name}>
+            <Text size="xs" tone="muted">
               {name}
             </Text>
-            <Text ff="monospace" fz="xl" c={tone ?? "var(--ink)"}>
+            <Text mono size="xl" style={{ color: tone ?? "var(--ink)" }}>
               {value}
             </Text>
           </Stack>
         ))}
-      </Group>
+      </Inline>
       <ActuationControl key={index} index={index} keyNow={keyNow} />
       <TravelTrace label={label} keyNow={keyNow} history={history} scale={scale} />
     </Card>
@@ -171,26 +170,26 @@ export function KeyActuation() {
   const scale = scaleOf(histories);
   const keyNow = keys[selected];
   return (
-    <Stack gap="xl" w="100%" maw={1040} mx="auto">
+    <Stack gap="xl" className="mx-auto w-full" style={{ maxWidth: 1040 }}>
       <PageHeader
         title="Key actuation"
         back={{ to: "/keyboard", label: "Keyboard" }}
         actions={
-          <Group gap="md">
+          <Inline gap="md" wrap>
             {read?.state === "keys" && (
-              <Text fz="sm" c="dimmed">
+              <Text size="sm" tone="muted">
                 Actuation mode {read.actuation_mode}
               </Text>
             )}
             <Button size="sm" onClick={() => setPaused(!paused)}>
               {paused ? "Resume" : "Pause"}
             </Button>
-          </Group>
+          </Inline>
         }
       />
       {problem && <Problem>{problem}</Problem>}
       {read?.state === "not_reported" && (
-        <Text fz="sm" c="dimmed" pl="lg">
+        <Text size="sm" tone="muted" className="pl-lg">
           The key scanner's firmware ({read.firmware}) doesn't report key travel.
         </Text>
       )}

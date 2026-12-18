@@ -1,6 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
-import { Stack, Text } from "@mantine/core";
-import { classes } from "../ui";
+import { classes, Stack, Text } from "../ui";
 import styles from "./NewItem.module.css";
 
 /** A New dialog's preview on the left and its fields on the right, stacking when narrow. */
@@ -18,7 +17,7 @@ export function NewItemColumns({ preview, children }: { preview: ReactNode; chil
 /** The id a new item gets from its title. */
 export function ItemId({ children }: { children: ReactNode }) {
   return (
-    <Text ff="monospace" fz="xs" c="dimmed" className={styles.id}>
+    <Text mono size="xs" tone="muted" className={styles.id}>
       {children}
     </Text>
   );

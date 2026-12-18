@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Box, Group, Text } from "@mantine/core";
 import { useParams } from "react-router";
 import { useApplyTheme } from "../applying";
 import { commands, type Draws, type EffectCheck, type Program } from "../bindings";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
-import { Button, Card, Input, Segments } from "../ui";
+import { Button, Card, Inline, Input, Segments, Text } from "../ui";
 import { PackageDetails, Setting, editorClass } from "../components/EditorParts";
 import { LiveEffectStrip } from "../components/EffectStrip";
 import { IncompatibleNote } from "../components/Incompatible";
@@ -194,15 +193,15 @@ export function EffectEditor() {
 
         <aside className={editorClass.aside}>
           <Card label="Preview" title="Preview" side={
-              <Text fz="xs" c="dimmed">
+              <Text size="xs" tone="muted">
                 Click or type
               </Text>
             }
           >
-            <Box pos="relative">
+            <div className="relative">
               <LiveEffectStrip className={editorClass.previewStrip} keys={keys} picture={preview.picture} onKey={press} outlined={draws === "around_key" ? pressed : null} />
               <RunNote status={runStatus} />
-            </Box>
+            </div>
           </Card>
 
           <Card label="Settings">
@@ -210,7 +209,7 @@ export function EffectEditor() {
               <Segments compact label="Draws" options={DRAWS} value={draws} onChange={setDraws} />
             </Setting>
             <Setting label="Linger" htmlFor="ee-linger">
-              <Group gap="sm">
+              <Inline gap="sm" wrap>
                 <Input
                   id="ee-linger"
                   type="number"
@@ -223,10 +222,10 @@ export function EffectEditor() {
                   onChange={(e) => setLingerText(e.target.value)}
                   aria-invalid={linger === null || undefined}
                 />
-                <Text fz="sm" c="dimmed">
+                <Text size="sm" tone="muted">
                   seconds
                 </Text>
-              </Group>
+              </Inline>
             </Setting>
           </Card>
 

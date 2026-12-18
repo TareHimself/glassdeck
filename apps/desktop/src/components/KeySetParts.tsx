@@ -1,7 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
-import { ActionIcon, Popover, Text, UnstyledButton } from "@mantine/core";
 import type { ResourceFile } from "../bindings";
-import { Input, Tag } from "../ui";
+import { IconButton, Input, PlainButton, Popover, Tag, Text } from "../ui";
 import { ResourcePreview, type Thumb } from "./ResourceGallery";
 import styles from "./KeySetParts.module.css";
 
@@ -54,49 +53,52 @@ export function LookPicker({ setId, looks, thumbs, chosen, onPick, onAdd, childr
   const [query, setQuery] = useState("");
   const shown = looks.filter((f) => f.path.toLowerCase().includes(query.trim().toLowerCase()));
   return (
-    <Popover opened={open} onChange={setOpen} position="bottom-start" offset={6} unstyled>
-      <Popover.Target>
-        <UnstyledButton className={styles.lookButton} aria-label={`Change look, now ${chosen ? lookName(chosen) : "none"}`} title="Change look" onClick={() => setOpen((o) => !o)}>
+    <Popover
+      label="Looks"
+      open={open}
+      onOpenChange={setOpen}
+      className={styles.lookMenu}
+      trigger={
+        <PlainButton className={styles.lookButton} aria-label={`Change look, now ${chosen ? lookName(chosen) : "none"}`} title="Change look">
           {children}
           <span aria-hidden="true" className={styles.lookCaret}>
             ▾
           </span>
-        </UnstyledButton>
-      </Popover.Target>
-      <Popover.Dropdown className={styles.lookMenu}>
-          <Input type="search" placeholder="Search resources" aria-label="Search resources" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <div role="listbox" aria-label="Resources" className={styles.lookList}>
-            {shown.map((file) => (
-              <UnstyledButton
-                key={file.path}
-                role="option"
-                aria-selected={file.path === chosen}
-                className={styles.lookOption}
-                onClick={() => {
-                  onPick(file.path);
-                  setOpen(false);
-                  setQuery("");
-                }}
-              >
-                <span className={styles.lookThumb}>
-                  <ResourcePreview id={setId} file={file} thumb={thumbs.get(`${file.half}:${file.path}`)} size={18} />
-                </span>
-                <span className={styles.lookPath}>{lookName(file.path)}</span>
-                <Tag>{lookKind(file)}</Tag>
-              </UnstyledButton>
-            ))}
-            {shown.length === 0 && <Text p="sm" fz="xs" c="dimmed">{looks.length === 0 ? "No pictures in the keyboard's resources" : "No resources match"}</Text>}
-          </div>
-          <UnstyledButton
-            className={styles.addLook}
-            onClick={() => {
-              setOpen(false);
-              onAdd();
-            }}
-          >
-            Add to resources…
-          </UnstyledButton>
-      </Popover.Dropdown>
+        </PlainButton>
+      }
+    >
+        <Input type="search" placeholder="Search resources" aria-label="Search resources" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <div role="listbox" aria-label="Resources" className={styles.lookList}>
+          {shown.map((file) => (
+            <PlainButton
+              className={styles.lookOption}
+              key={file.path}
+              role="option"
+              aria-selected={file.path === chosen}
+              onClick={() => {
+                onPick(file.path);
+                setOpen(false);
+                setQuery("");
+              }}
+            >
+              <span className={styles.lookThumb}>
+                <ResourcePreview id={setId} file={file} thumb={thumbs.get(`${file.half}:${file.path}`)} size={18} />
+              </span>
+              <span className={styles.lookPath}>{lookName(file.path)}</span>
+              <Tag>{lookKind(file)}</Tag>
+            </PlainButton>
+          ))}
+          {shown.length === 0 && <Text size="xs" tone="muted" className="p-sm">{looks.length === 0 ? "No pictures in the keyboard's resources" : "No resources match"}</Text>}
+        </div>
+        <PlainButton
+          className={styles.addLook}
+          onClick={() => {
+            setOpen(false);
+            onAdd();
+          }}
+        >
+          Add to resources…
+        </PlainButton>
     </Popover>
   );
 }
@@ -107,9 +109,9 @@ export function PressStage({ label, down, onPress, children }: { label: string |
   return (
     <div className={styles.stage}>
       {label && (
-        <UnstyledButton className={styles.pressable} data-down={down || undefined} aria-label={`Press ${label}`} onClick={onPress}>
+        <PlainButton className={styles.pressable} data-down={down || undefined} aria-label={`Press ${label}`} onClick={onPress}>
           {children}
-        </UnstyledButton>
+        </PlainButton>
       )}
     </div>
   );
@@ -118,12 +120,12 @@ export function PressStage({ label, down, onPress, children }: { label: string |
 /** One key in the set's key list, ringed while it's the picked one. */
 export function KeyRow({ on, onPick, face, title }: { on: boolean; onPick: () => void; face: ReactNode; title: string }) {
   return (
-    <UnstyledButton className={styles.keyRow} aria-current={on || undefined} onClick={onPick}>
+    <PlainButton className={styles.keyRow} aria-current={on || undefined} onClick={onPick}>
       {face}
-      <Text fz="sm" flex={1} miw={0} truncate>
+      <Text size="sm" truncate className="flex-1 min-w-0">
         {title}
       </Text>
-    </UnstyledButton>
+    </PlainButton>
   );
 }
 
@@ -131,8 +133,8 @@ export const keySetClass = { source: styles.source };
 
 export function ClearTint({ onClick }: { onClick: () => void }) {
   return (
-    <ActionIcon variant="default" radius="md" className={styles.clearTint} aria-label="Remove tint" title="Remove tint" onClick={onClick}>
+    <IconButton look="boxed" size="xxs" className="text-muted" aria-label="Remove tint" title="Remove tint" onClick={onClick}>
       ×
-    </ActionIcon>
+    </IconButton>
   );
 }

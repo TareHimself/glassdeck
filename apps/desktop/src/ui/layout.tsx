@@ -24,7 +24,7 @@ export function Stack<T extends ElementType = "div">({ as, gap = "md", align, ju
 }
 
 /** Children side by side, `gap` apart and centred across; `wrap` lets them flow onto more lines. */
-export function Row<T extends ElementType = "div">({ as, gap = "sm", align = "center", justify, grow, wrap = false, className, ...rest }: Box<T> & FlexProps & { wrap?: boolean }) {
+export function Inline<T extends ElementType = "div">({ as, gap = "sm", align = "center", justify, grow, wrap = false, className, ...rest }: Box<T> & FlexProps & { wrap?: boolean }) {
   const Element = as ?? "div";
   return <Element className={classes("flex", wrap ? "flex-wrap" : "flex-nowrap", GAP[gap], ALIGN[align], justify && JUSTIFY[justify], grow && "min-w-0 flex-1", className)} {...rest} />;
 }

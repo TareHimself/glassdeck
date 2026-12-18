@@ -23,6 +23,7 @@ export function tokensCss(tokens = JSON.parse(readFileSync(join(root, "src", "to
     ...entries(tokens.color).map(([k]) => [`--color-${k}`, `var(--${k})`]),
     ["--color-transparent", "transparent"],
     ["--color-current", "currentColor"],
+    ["--color-inherit", "inherit"],
     ["--spacing-0", "0px"],
     ["--spacing-px", "1px"],
     ...entries(tokens.space).map(([k]) => [`--spacing-${k}`, `var(--space-${k})`]),

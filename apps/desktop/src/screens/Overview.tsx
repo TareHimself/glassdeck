@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
-import { Link, useLocation } from "react-router";
+import { useLocation } from "react-router";
 import {
   BUILT_IN_BACKGROUND,
   BUILT_IN_EFFECT,
@@ -20,7 +20,7 @@ import {
   type ThemeWidget,
   type WidgetSummary,
 } from "../bindings";
-import { Button, ButtonLink, Card, Segments, Select } from "../ui";
+import { Button, ButtonLink, Card, Columns, Inline, PlainButton, Segments, Select, Stack, Text, TextLink } from "../ui";
 import { BACK_TO_OVERVIEW } from "../components/PageHeader";
 import { IncompatibleSign } from "../components/Incompatible";
 import { BackgroundThumb, StreamLayer } from "../components/Thumbs";
@@ -46,7 +46,6 @@ import { useDraftLayers } from "../keyLayers";
 import pageStyles from "../components/Page.module.css";
 import { overviewClass } from "../components/OverviewParts";
 import { thumbClass } from "../components/Thumbs";
-import { Anchor, Group, SimpleGrid, Stack, Text, UnstyledButton } from "@mantine/core";
 import { AddLink } from "../components/AddButton";
 
 
@@ -140,9 +139,9 @@ export function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyS
     case "set up":
       return (
         <>
-          <Anchor component={Link} to="/keyboard" fz="sm">
+          <TextLink to="/keyboard" className="text-sm">
             Set up the keyboard to apply
-          </Anchor>
+          </TextLink>
           <Button variant="primary" disabled>
             Apply to keyboard
           </Button>
@@ -405,14 +404,14 @@ function BackgroundCard({
 }) {
   return (
     <Card title="Background">
-      <Group gap="md" wrap="nowrap">
+      <Inline gap="md">
         <BackgroundThumb className={thumbClass.small} background={background} />
-        <Text fw={600} flex={1} miw={0}>
+        <Text weight="semibold" className="flex-1 min-w-0">
           {background.title}
         </Text>
         <IncompatibleSign pkg={background} size={18} />
-      </Group>
-      <SimpleGrid cols={3} spacing={8}>
+      </Inline>
+      <Columns cols={3} gap="sm">
         <ButtonLink size="compact" to="/choose/background">
           Change
         </ButtonLink>
@@ -428,7 +427,7 @@ function BackgroundCard({
         <Button size="compact" className={overviewClass.optionsButton} disabled={!hasOptions} onClick={onOptions}>
           Options
         </Button>
-      </SimpleGrid>
+      </Columns>
       {runsOn && <Segments fill label="Runs on" options={RUNS_ON} value={runsOn} onChange={onRunsOn} />}
     </Card>
   );
@@ -437,14 +436,14 @@ function BackgroundCard({
 function EffectCard({ id, title, saved }: { id: string | null; title: string; saved: EffectSummary | undefined }) {
   return (
     <Card title="Key effect">
-      <Group gap="md" wrap="nowrap">
+      <Inline gap="md">
         <div className={overviewClass.effectThumb}>{id && <EffectThumb id={id} />}</div>
-        <Text fw={600} flex={1} miw={0}>
+        <Text weight="semibold" className="flex-1 min-w-0">
           {title}
         </Text>
         <IncompatibleSign pkg={saved} size={18} />
-      </Group>
-      <SimpleGrid cols={2} spacing={8}>
+      </Inline>
+      <Columns cols={2} gap="sm">
         <ButtonLink size="compact" to="/choose/effect">
           Change
         </ButtonLink>
@@ -457,7 +456,7 @@ function EffectCard({ id, title, saved }: { id: string | null; title: string; sa
             Edit
           </Button>
         )}
-      </SimpleGrid>
+      </Columns>
     </Card>
   );
 }
@@ -473,19 +472,19 @@ type WidgetsCardProps = {
 function WidgetsCard({ widgets, selected, onSelect, titleOf, summaryOf }: WidgetsCardProps) {
   return (
     <Card title="Widgets" list side={<AddLink label="Add widget" to="/choose/widget" />}>
-      <Stack gap="xs" mah={232} style={{ overflowY: "auto" }}>
+      <Stack gap="xs" className="overflow-y-auto" style={{ maxHeight: 232 }}>
         {widgets.map((widget, i) => (
-          <UnstyledButton key={i} className={overviewClass.widgetRow} aria-pressed={selected === i} onClick={() => onSelect(i)}>
-            <Group gap="sm" flex={1} miw={0} wrap="nowrap">
-              <Text fw={500} miw={0} truncate>
+          <PlainButton className={overviewClass.widgetRow} key={i} aria-pressed={selected === i} onClick={() => onSelect(i)}>
+            <Inline gap="sm" grow>
+              <Text weight="medium" truncate className="min-w-0">
                 {titleOf(widget.package)}
               </Text>
               <IncompatibleSign pkg={summaryOf(widget.package)} />
-            </Group>
-            <Text ff="monospace" fz="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>
+            </Inline>
+            <Text mono size="xs" tone="muted" style={{ whiteSpace: "nowrap" }}>
               {widget.x}, {widget.y} {widget.w}×{widget.h}
             </Text>
-          </UnstyledButton>
+          </PlainButton>
         ))}
       </Stack>
     </Card>
@@ -697,9 +696,9 @@ export function Overview() {
                 })}
               {showKeys &&
                 layout?.keys.map((key, i) => (
-                  <UnstyledButton
-                    key={i}
+                  <PlainButton
                     className={overviewClass.key}
+                    key={i}
                     style={placed(key)}
                     aria-label={`Press ${layout.labels[i] || "Space"}`}
                     onPointerDown={(e) => {
@@ -710,7 +709,7 @@ export function Overview() {
                     onPointerLeave={(e) => e.buttons > 0 && press(i, false)}
                   >
                     {layout.labels[i]}
-                  </UnstyledButton>
+                  </PlainButton>
                 ))}
             </div>
             <div className={overviewClass.controls}>

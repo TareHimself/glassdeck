@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { Link, useParams } from "react-router";
-import { Anchor, Box, Group, Stack, Text, Title } from "@mantine/core";
-import { ButtonLink, Input } from "../ui";
+import { useParams } from "react-router";
+import { ButtonLink, Inline, Input, QuietLink, Stack, Text, Title } from "../ui";
 import { BuiltInPill, KeyFaceTile } from "../components/KeyFaceTile";
 import { Problem } from "../components/Problem";
 import { itemsOf, keysLabel, useFaces, useKeySets, whatKeyDoes } from "../keyLayers";
@@ -23,39 +22,39 @@ export function KeySetPage() {
 
   return (
     <Stack gap="lg">
-      <Anchor component={Link} to="/key-sets" fz="sm" c="dimmed" style={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: "var(--space-sm)" }}>
+      <QuietLink to="/key-sets">
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path d="M9 2L4 7l5 5" />
         </svg>
         Key sets
-      </Anchor>
-      <Group component="header" gap="lg">
-        <Title order={1}>{set.title}</Title>
+      </QuietLink>
+      <Inline gap="lg" wrap as="header">
+        <Title>{set.title}</Title>
         {set.built_in && <BuiltInPill size="big" />}
-        <Text fz="sm" c="dimmed">
+        <Text size="sm" tone="muted">
           {keysLabel(set.keys.length)}
         </Text>
-        <Box flex={1} />
+        <div className="flex-1" />
         <Input type="search" variant="search" style={{ width: 280, flex: "none" }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${set.keys.length} keys`} aria-label="Search keys" />
         {!set.built_in && <ButtonLink to={`/key-sets/${set.id}`}>Edit code</ButtonLink>}
-      </Group>
+      </Inline>
       {set.problem && <Problem>{set.problem}</Problem>}
-      <Box style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: "var(--space-md)" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: "var(--space-md)" }}>
         {shown.map((key) => (
-          <Group key={key.id} gap="md" wrap="nowrap" p="md" bg="var(--surface)" style={{ border: "1px solid var(--line)", borderRadius: "var(--radius-lg)" }}>
+          <Inline gap="md" className="rounded-lg border border-line bg-surface p-md" key={key.id}>
             <KeyFaceTile face={faceOf(set.id, key.id)} title={key.title} size="big" />
-            <Stack gap={0} miw={0}>
-              <Text fw={600} fz="sm">
+            <Stack gap="0" className="min-w-0">
+              <Text weight="semibold" size="sm">
                 {key.title}
               </Text>
-              <Text fz="xs" c="dimmed">
+              <Text size="xs" tone="muted">
                 {whatKeyDoes(set, key)}
               </Text>
             </Stack>
-          </Group>
+          </Inline>
         ))}
-      </Box>
-      {q && shown.length === 0 && <Text c="var(--faint)">No keys match “{query}”</Text>}
+      </div>
+      {q && shown.length === 0 && <Text tone="faint">No keys match “{query}”</Text>}
     </Stack>
   );
 }

@@ -1,6 +1,5 @@
 import { DndContext, type DragEndEvent, type DragOverEvent } from "@dnd-kit/core";
 import { useEffect, useState, type ReactNode } from "react";
-import { Box, FileButton, Group, Stack, Text, Title } from "@mantine/core";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { commands, type KeySetSummary, type Layer, type LibraryError, type PanelLayout, type Placed, type Value } from "../bindings";
 import { useBack } from "../components/PageHeader";
@@ -8,7 +7,7 @@ import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
 import { itemsOf, keyOf, layerDraftOf, reloadLayers, useFaces, useKeySets, withLayerDraft, withoutDraft } from "../keyLayers";
 import { describeLibraryError } from "../library";
-import { Button, Card, Input } from "../ui";
+import { Button, Card, FilePicker, Inline, Input, Stack, Text, Title } from "../ui";
 import { DragGhost, KeyChip, KeyIcon, LayerBack, LayerName, SetRow, layerClass, type ChipData } from "../components/LayerEditorParts";
 import { announcements, underPointer, useDragSensors } from "../components/Drag";
 
@@ -65,29 +64,24 @@ function PlacedOptions({ placed, onChange }: { placed: Placed; onChange: (option
     const picture = text("picture");
     return (
       <Stack gap="sm">
-        <Text fz="xs" fw={600} c="dimmed">
+        <Text size="xs" weight="semibold" tone="muted">
           Picture
         </Text>
-        <Group gap="md">
+        <Inline gap="md" wrap>
           {picture && <img className={layerClass.picture} alt="The key's picture" src={`data:image/png;base64,${picture}`} />}
-          <FileButton
+          <FilePicker
             accept="image/png"
-            onChange={async (file) => {
-              if (!file) return;
+            onPick={async (file) => {
               const big = file.size > MAX_PICTURE_BYTES;
               setTooBig(big);
               if (!big) set("picture", await readPicture(file));
             }}
           >
-            {(props) => (
-              <Button size="sm" {...props}>
-                {picture ? "Change" : "Choose a PNG"}
-              </Button>
-            )}
-          </FileButton>
-        </Group>
+            <Button size="sm">{picture ? "Change" : "Choose a PNG"}</Button>
+          </FilePicker>
+        </Inline>
         {tooBig && (
-          <Text fz="xs" c="var(--danger)">
+          <Text size="xs" tone="danger">
             The picture is over 256 KiB
           </Text>
         )}
@@ -99,8 +93,8 @@ function PlacedOptions({ placed, onChange }: { placed: Placed; onChange: (option
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <Stack component="label" gap="sm">
-      <Text span fz="xs" fw={600} c="dimmed">
+    <Stack as="label" gap="sm">
+      <Text as="span" size="xs" weight="semibold" tone="muted">
         {label}
       </Text>
       {children}
@@ -239,52 +233,52 @@ export function LayerEditor() {
 
   return (
     <DndContext sensors={sensors} collisionDetection={underPointer} accessibility={{ announcements: PLACED }} onDragStart={follow} onDragOver={follow} onDragEnd={place} onDragCancel={() => setDragged(null)}>
-      <Stack h="100%" mih={600} gap="lg">
-        <Group component="header" gap="12px 16px">
+      <Stack gap="lg" className="h-full" style={{ minHeight: 600 }}>
+        <Inline wrap as="header" className="gap-x-lg gap-y-md">
           <LayerBack to={back.to} label={back.label} />
           <LayerName value={layer.name} onChange={(name) => change({ ...layer, name })} />
           <Button variant={dirty || !id ? "primary" : "done"} onClick={() => void (dirty || !id ? save() : undefined)}>
             {dirty || !id ? "Save" : "Saved"}
           </Button>
-        </Group>
+        </Inline>
         {problem && <Problem>{describeLibraryError(problem)}</Problem>}
 
-        <Group align="stretch" gap="xl" wrap="nowrap" flex={1} mih={0}>
-          <Stack component="section" aria-label="Layer preview" gap="md" flex={1} miw={0} mih={0}>
+        <Inline gap="xl" align="stretch" className="flex-1 min-h-0">
+          <Stack as="section" gap="md" grow className="min-h-0" aria-label="Layer preview">
             <div className={layerClass.fit}>
               <KeyPreview layout={layout} label="Layer" looks={looks} onPress={press} takesDrop={(i) => slotNameAt(i) !== null} />
             </div>
-            <Group gap="8px 12px" mih={36} justify="flex-end">
-              <Text fz="sm" c="dimmed">
+            <Inline wrap justify="end" className="min-h-control-sm gap-x-md gap-y-sm">
+              <Text size="sm" tone="muted">
                 {placedCount} {placedCount === 1 ? "key placed" : "keys placed"}
               </Text>
-            </Group>
+            </Inline>
           </Stack>
 
-          <Stack component="aside" gap="lg" w={320} mih={0} style={{ flex: "none", overflowY: "auto" }}>
+          <Stack as="aside" gap="lg" className="min-h-0 flex-none overflow-y-auto" style={{ width: 320 }}>
             <Card label={slotLabel}>
-              <Title order={2} fz="lg" fw={600}>
+              <Title level={2} className="text-lg font-semibold">
                 {slotLabel}
               </Title>
               {current ? (
                 <>
-                  <Group gap="md" wrap="nowrap">
+                  <Inline gap="md">
                     <KeyIcon face={faceOf(current.set, current.key)} title={currentKey?.key.title ?? current.key} size="big" />
-                    <Box flex={1} miw={0}>
-                      <Text fw={500}>{currentKey?.key.title ?? current.key}</Text>
-                      <Text fz="xs" c="dimmed">
+                    <div className="flex-1 min-w-0">
+                      <Text weight="medium">{currentKey?.key.title ?? current.key}</Text>
+                      <Text size="xs" tone="muted">
                         {setTitle(sets, current.set)}
                       </Text>
-                    </Box>
-                  </Group>
-                  <Group justify="space-between" gap="md" fz="sm">
-                    <Text span inherit c="dimmed">
+                    </div>
+                  </Inline>
+                  <Inline gap="md" wrap justify="between" className="text-sm">
+                    <Text as="span" inherit tone="muted">
                       Default action
                     </Text>
-                    <Text span inherit fw={500} c={currentKey?.key.prevents_default ? "var(--prevents)" : undefined}>
+                    <Text as="span" inherit weight="medium" className={currentKey?.key.prevents_default ? "text-prevents" : undefined}>
                       {currentKey?.key.prevents_default ? "Prevented" : "Sent"}
                     </Text>
-                  </Group>
+                  </Inline>
                   <PlacedOptions
                     key={`${slot}/${current.set}/${current.key}`}
                     placed={current}
@@ -298,13 +292,13 @@ export function LayerEditor() {
                   </Button>
                 </>
               ) : (
-                <Text fz="sm" c="dimmed">
+                <Text size="sm" tone="muted">
                   Nothing here in this layer. Drag a key here from below.
                 </Text>
               )}
             </Card>
           </Stack>
-        </Group>
+        </Inline>
 
         <section aria-label="Key sets in this layer" className={layerClass.sets}>
           <div className={layerClass.setList}>
@@ -335,7 +329,7 @@ export function LayerEditor() {
               <KeyChip key={`${setId}/${key.id}`} chip={{ set: setId, key: key.id }} title={key.title} setName={setTitle(sets, setId)} face={faceOf(setId, key.id)} prevents={key.prevents_default} />
             ))}
             {palette.length === 0 && (
-              <Text fz="sm" c="var(--faint)" style={{ gridColumn: "1 / -1" }}>
+              <Text size="sm" tone="faint" style={{ gridColumn: "1 / -1" }}>
                 Add a key set to pick its keys.
               </Text>
             )}
@@ -345,7 +339,7 @@ export function LayerEditor() {
           {dragged && (
             <>
               <KeyIcon face={faceOf(dragged.set, dragged.key)} title={draggedTitle} />
-              <Text fz="sm" truncate>
+              <Text size="sm" truncate>
                 {draggedTitle}
               </Text>
             </>

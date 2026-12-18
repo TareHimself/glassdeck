@@ -1,14 +1,13 @@
 import type { ReactNode } from "react";
-import { Box, Group, Title } from "@mantine/core";
-import { SegmentLinks } from "../ui";
+import { Inline, SegmentLinks, Title } from "../ui";
 
 export const KEY_LAYERS_PATH = "/key-layers";
 
 /** The Overview's title, its Layout and Key layers tabs, and the tab's actions at the end. */
 export function OverviewHeader({ actions }: { actions?: ReactNode }) {
   return (
-    <Group component="header" gap="lg">
-      <Title order={1}>Overview</Title>
+    <Inline gap="lg" wrap as="header">
+      <Title>Overview</Title>
       <SegmentLinks
         label="Overview"
         links={[
@@ -16,8 +15,8 @@ export function OverviewHeader({ actions }: { actions?: ReactNode }) {
           { to: KEY_LAYERS_PATH, name: "Key layers" },
         ]}
       />
-      <Box flex={1} />
+      <div className="flex-1" />
       {actions}
-    </Group>
+    </Inline>
   );
 }

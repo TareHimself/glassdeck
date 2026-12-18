@@ -1,10 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { Anchor, Box, Group, Paper, Stack, Text, Title } from "@mantine/core";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import type { KeySetSummary } from "../bindings";
 import { Problem } from "../components/Problem";
 import { BuiltInPill, KeyFaceTile, MoreKeysTile } from "../components/KeyFaceTile";
-import { Button, ButtonLink, Input } from "../ui";
+import { Button, ButtonLink, Inline, Input, QuietButton, Stack, Surface, Text, Title } from "../ui";
 import { itemsOf, keysLabel, layerDraftOf, useFaces, useKeySets, withLayerDraft, type Face } from "../keyLayers";
 import { describeLibraryError } from "../library";
 import { NewKeySetDialog } from "./NewKeySetDialog";
@@ -14,12 +13,12 @@ const SHOWN_KEYS = 4;
 function KeyFaces({ set, faceOf }: { set: KeySetSummary; faceOf: (set: string, key: string) => Face | null }) {
   const hidden = set.keys.length - SHOWN_KEYS;
   return (
-    <Group gap="sm" wrap="nowrap">
+    <Inline gap="sm">
       {set.keys.slice(0, SHOWN_KEYS).map((key) => (
         <KeyFaceTile key={key.id} face={faceOf(set.id, key.id)} title={key.title} />
       ))}
       {hidden > 0 && <MoreKeysTile to={`/key-sets/${set.id}/keys`} hidden={hidden} total={set.keys.length} />}
-    </Group>
+    </Inline>
   );
 }
 
@@ -27,22 +26,22 @@ type CardUse = { kind: "edit" } | { kind: "add"; inLayer: boolean; onAdd: () => 
 
 function KeySetCard({ set, use, faceOf }: { set: KeySetSummary; use: CardUse; faceOf: (set: string, key: string) => Face | null }) {
   return (
-    <Paper component="article" aria-label={set.title}>
+    <Surface as="article" className="p-md" aria-label={set.title}>
       <Stack gap="md">
         <KeyFaces set={set} faceOf={faceOf} />
-        <Group gap="sm" wrap="nowrap">
-          <Title order={2} flex={1} miw={0}>
+        <Inline gap="sm">
+          <Title level={2} className="flex-1 min-w-0">
             {set.title}
           </Title>
           {set.built_in && <BuiltInPill />}
-        </Group>
+        </Inline>
         {set.problem && (
-          <Text fz="xs" c="var(--danger)">
+          <Text size="xs" tone="danger">
             {set.problem}
           </Text>
         )}
-        <Group gap="sm">
-          <Text size="xs" c="dimmed" flex={1} truncate>
+        <Inline gap="sm" wrap>
+          <Text size="xs" tone="muted" truncate className="flex-1">
             {keysLabel(set.keys.length)}
           </Text>
           {use.kind === "edit" && !set.built_in && (
@@ -51,7 +50,7 @@ function KeySetCard({ set, use, faceOf }: { set: KeySetSummary; use: CardUse; fa
             </ButtonLink>
           )}
           {use.kind === "add" && use.inLayer && (
-            <Text size="xs" c="var(--faint)">
+            <Text size="xs" tone="faint">
               In this layer
             </Text>
           )}
@@ -60,17 +59,17 @@ function KeySetCard({ set, use, faceOf }: { set: KeySetSummary; use: CardUse; fa
               Add
             </Button>
           )}
-        </Group>
+        </Inline>
       </Stack>
-    </Paper>
+    </Surface>
   );
 }
 
 function KeySetGrid({ children }: { children: ReactNode }) {
   return (
-    <Box style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "var(--space-lg)" }}>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "var(--space-lg)" }}>
       {children}
-    </Box>
+    </div>
   );
 }
 
@@ -79,7 +78,7 @@ function useSearch(sets: KeySetSummary[]) {
   const q = query.trim().toLowerCase();
   const shown = sets.filter((s) => !q || s.title.toLowerCase().includes(q));
   const box = <Input type="search" variant="search" style={{ width: 280, flex: "none" }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${sets.length} key sets`} aria-label="Search key sets" />;
-  const none = q && shown.length === 0 ? <Text c="var(--faint)">No key sets match “{query}”</Text> : null;
+  const none = q && shown.length === 0 ? <Text tone="faint">No key sets match “{query}”</Text> : null;
   return { shown, box, none };
 }
 
@@ -92,15 +91,15 @@ export function KeySets() {
 
   return (
     <Stack gap="lg">
-      <Group component="header" gap="lg">
-        <Title order={1} flex={1}>
+      <Inline gap="lg" wrap as="header">
+        <Title className="flex-1">
           Key sets
         </Title>
         {box}
         <Button variant="primary" onClick={() => setCreating(true)}>
           New key set
         </Button>
-      </Group>
+      </Inline>
 
       {listed.state === "failed" && <Problem>{describeLibraryError(listed.error)}</Problem>}
       {listed.state === "ready" &&
@@ -137,15 +136,13 @@ export function ChooseKeySet() {
 
   return (
     <Stack gap="lg">
-      <Group component="header" gap="lg">
-        <Box flex={1}>
-          <Anchor component="button" type="button" fz="sm" fw={500} c="dimmed" onClick={() => backTo({ ...draft, picked: null })}>
-            ← {layer.name}
-          </Anchor>
-          <Title order={1}>Add a key set</Title>
-        </Box>
+      <Inline gap="lg" wrap as="header">
+        <div className="flex-1">
+          <QuietButton onClick={() => backTo({ ...draft, picked: null })}>← {layer.name}</QuietButton>
+          <Title>Add a key set</Title>
+        </div>
         {box}
-      </Group>
+      </Inline>
       {listed.state === "failed" && <Problem>{describeLibraryError(listed.error)}</Problem>}
       <KeySetGrid>
         {shown.map((set) => (

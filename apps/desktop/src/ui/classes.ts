@@ -7,7 +7,7 @@ const names = (group: Record<string, unknown>) => Object.keys(group);
 const merge = extendTailwindMerge({
   extend: {
     theme: {
-      color: [...names(tokens.color), "transparent", "current"],
+      color: [...names(tokens.color), "transparent", "current", "inherit"],
       spacing: [...names(tokens.space), ...names(tokens.controlHeight).map((k) => `control-${k}`), "0", "px"],
       radius: [...names(tokens.radius), "none"],
       text: names(tokens.fontSize),

@@ -3,7 +3,7 @@ import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { commands, PANEL_SIZE, type CanvasCheck, type InputReading, type PanelLayout, type PanelRect, type Value } from "../bindings";
 import { useLiveCanvas } from "../previews";
-import { Button, Card } from "../ui";
+import { Button, Card, Inline, Stack, Text } from "../ui";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
 import { RunNote } from "../components/RunNote";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
@@ -19,7 +19,6 @@ import { CardSideNote, editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
 import { MediaStage, PlayButton, mediaClass } from "../components/MediaParts";
 import { LiveInputs } from "../components/LiveInputs";
-import { Box, Group, Stack, Text } from "@mantine/core";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
 const FILES = ["canvas.slang", "keyboard.luau", "config.luau", "host.luau", "bridge.luau"];
@@ -213,30 +212,30 @@ export function CanvasEditor({ id }: { id: string }) {
         />
 
         <div className={editorClass.previewSide}>
-          <Stack component="section" aria-label="Preview" gap="md">
+          <Stack as="section" gap="md" aria-label="Preview">
             <MediaStage tone="sunken">
               <canvas ref={live.ref} className={mediaClass.fill} aria-label={`${background.title} preview`} data-hidden={frame.state !== "frame" || undefined} />
               {showArea && layout && <div className={mediaClass.areaOutline} style={placed(layout.widget_area)} />}
               {showKeys && layout?.keys.map((key, i) => <div key={i} className={mediaClass.keyOutline} style={placed(key)} />)}
               <RunNote status={runStatus} />
             </MediaStage>
-            <Group gap="sm">
+            <Inline gap="sm" wrap>
               <PlayButton playing={playing} disabled={false} onClick={togglePlay} />
               <Button onClick={() => void commands.restartCanvas()}>Restart</Button>
-              <Text ff="monospace" fz="sm" c="dimmed" px="sm" style={{ whiteSpace: "nowrap" }}>
+              <Text mono size="sm" tone="muted" className="px-sm" style={{ whiteSpace: "nowrap" }}>
                 frame.time {frame.state === "frame" ? frame.time.toFixed(2) : "0.00"} s
               </Text>
               <Button disabled={frame.state !== "frame"} onClick={() => frame.state === "frame" && void choosePreviewFrame(frame.time)}>
                 {previewSet ? "Preview set" : "Use this frame"}
               </Button>
-              <Box flex={1} />
+              <div className="flex-1" />
               <Button aria-pressed={showKeys} onClick={() => setShowKeys(!showKeys)}>
                 Keys
               </Button>
               <Button aria-pressed={showArea} onClick={() => setShowArea(!showArea)}>
                 Widget area
               </Button>
-            </Group>
+            </Inline>
           </Stack>
 
           <Card label="Inputs" title="Inputs, live" side={<CardSideNote>set by keyboard.luau</CardSideNote>}>
@@ -248,7 +247,7 @@ export function CanvasEditor({ id }: { id: string }) {
               {panel.state === "ready" ? (
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
               ) : (
-                <Text ff="monospace" fz="xs" c="var(--danger)" style={{ overflowWrap: "anywhere" }}>
+                <Text mono size="xs" tone="danger" style={{ overflowWrap: "anywhere" }}>
                   {panel.reason}
                 </Text>
               )}

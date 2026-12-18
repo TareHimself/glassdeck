@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { Stack } from "@mantine/core";
 import { useNavigate } from "react-router";
 import { commands, type LibraryError, type UnreadablePackage, type WidgetSummary } from "../bindings";
-import { Button, Segments, Tag } from "../ui";
+import { Button, Segments, Stack, Tag } from "../ui";
 import { IncompatibleSign } from "../components/Incompatible";
 import { LibraryGrid, NewTile, NoMatch, previewClass } from "../components/LibraryGrid";
 import { LibraryCard, type CardUse } from "../components/LibraryCard";

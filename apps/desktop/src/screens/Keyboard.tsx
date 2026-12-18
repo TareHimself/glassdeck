@@ -1,11 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { commands, type BackupSummary, type Crash, type Keyboard as KeyboardInfo, type Scanner, type UpdateChange } from "../bindings";
-import { Button, ButtonLink } from "../ui";
+import { Button, ButtonAnchor, ButtonLink, Inline, Stack, Text } from "../ui";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, dismissCrash, importBackup, installedOf, mine, nextRun, refreshKeyboard, restartKeyScanner, rowState, scannerSerial, shownCrash, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
 import { checkAgain, describeBuild, sameChange, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardUpdate, useUpdating } from "../keyboardUpdate";
-import { Button as MantineButton, Group, List, Stack, Text } from "@mantine/core";
 import { FactList, NewIcon, Notice, Row, RowGroup, RowHint, Step } from "../components/RowGroup";
 
 const ZADIG_URL = "https://zadig.akeo.ie";
@@ -56,22 +55,22 @@ function CurrentBackupStep({ run, keyboard }: { run: Run; keyboard: FluxKeyboard
 function DriverSteps({ need, onTryAgain }: { need: string; onTryAgain: () => void }) {
   return (
     <Notice>
-      <Text fw={600}>{need}</Text>
-      <List type="ordered" spacing={4} c="var(--soft-ink)" pl="xs">
-        <List.Item>Open Zadig and turn on Options › List All Devices</List.Item>
-        <List.Item>
+      <Text weight="semibold">{need}</Text>
+      <ol className="m-0 flex flex-col gap-xs pl-xl text-soft-ink">
+        <li>Open Zadig and turn on Options › List All Devices</li>
+        <li>
           Pick <strong>RP2 Boot (Interface 1)</strong>, driver <strong>WinUSB</strong>, then Install Driver
-        </List.Item>
-        <List.Item>Come back here</List.Item>
-      </List>
-      <Group gap="sm">
+        </li>
+        <li>Come back here</li>
+      </ol>
+      <Inline gap="sm" wrap>
         <Button size="sm" variant="attention" onClick={onTryAgain}>
           Try again
         </Button>
-        <MantineButton component="a" size="sm" variant="default" href={ZADIG_URL} target="_blank" rel="noreferrer" bg="transparent" style={{ borderColor: "var(--warn-line)" }}>
+        <ButtonAnchor size="sm" variant="warnOutline" href={ZADIG_URL}>
           Get Zadig
-        </MantineButton>
-      </Group>
+        </ButtonAnchor>
+      </Inline>
     </Notice>
   );
 }
@@ -259,7 +258,7 @@ function SetUp({ keyboard }: { keyboard: FluxKeyboard }) {
         {!done && <CurrentBackupStep run={run} keyboard={keyboard} />}
         {run.state === "failed" && run.current === null && <Problem>{run.reason}</Problem>}
         <Row light name="Save backups to" detail={
-            <Text span ff="monospace" fz="xs">
+            <Text as="span" mono size="xs">
               {folder}
             </Text>
           }>
@@ -392,7 +391,7 @@ export function Keyboard() {
   const keyboard = useKeyboard((s) => s.keyboard);
   const lookError = useKeyboard((s) => s.lookError);
   return (
-    <Stack gap="xl" w="100%" maw={760} mx="auto">
+    <Stack gap="xl" className="mx-auto w-full" style={{ maxWidth: 760 }}>
       <PageHeader title="Keyboard" />
       {keyboard === null || keyboard.software === "absent" ? (
         <RowHint>{keyboard === null ? (lookError ?? "Looking for the keyboard…") : "No keyboard found. Plug it into this PC."}</RowHint>

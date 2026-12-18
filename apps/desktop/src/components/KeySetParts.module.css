@@ -160,9 +160,3 @@
   flex: 1;
   min-height: 600px;
 }
-
-.clearTint {
-  --ai-size: 32px;
-  background: var(--sunken);
-  color: var(--muted);
-}

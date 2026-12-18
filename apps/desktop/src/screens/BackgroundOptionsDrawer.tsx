@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
-import { Box, Group, Paper, Stack, Text } from "@mantine/core";
 import { CloseBox } from "../components/AddButton";
 import { commands, type BackgroundSummary, type OptionsPanel, type Value } from "../bindings";
-import { Button } from "../ui";
+import { Button, Inline, Stack, Surface, Text } from "../ui";
 import { BackgroundThumb, thumbClass } from "../components/Thumbs";
 import { OptionControls, type Chosen } from "../components/OptionControls";
 import { chooseSecret, useSecrets } from "../secrets";
@@ -58,20 +57,20 @@ export function BackgroundOptionsDrawer({
   }, [source, chosenKey, secretsChosen]);
 
   return (
-    <Paper component="section" p={0} aria-label={`${background.title} options`} style={{ borderColor: "var(--line-strong)", boxShadow: "var(--shadow-drawer)" }}>
-      <Group gap="md" wrap="nowrap" px="lg" py="lg" style={{ borderBottom: "1px solid var(--line)" }}>
+    <Surface as="section" aria-label={`${background.title} options`} style={{ borderColor: "var(--line-strong)", boxShadow: "var(--shadow-drawer)" }}>
+      <Inline gap="md" className="px-lg py-lg" style={{ borderBottom: "1px solid var(--line)" }}>
         <BackgroundThumb className={thumbClass.small} background={background} values={chosen} />
-        <Stack gap={0} flex={1} miw={0}>
-          <Text fw={600}>{background.title}</Text>
-          <Text fz="xs" c="dimmed">
+        <Stack gap="0" grow>
+          <Text weight="semibold">{background.title}</Text>
+          <Text size="xs" tone="muted">
             Background options
           </Text>
         </Stack>
         <CloseBox onClick={onClose} />
-      </Group>
-      <Box px="lg" pt="md" pb="lg">
+      </Inline>
+      <div className="px-lg pt-md pb-lg">
         {panel?.state === "failed" && (
-          <Text fz="sm" c="var(--danger)">
+          <Text size="sm" tone="danger">
             {panel.reason}
           </Text>
         )}
@@ -85,14 +84,14 @@ export function BackgroundOptionsDrawer({
             onSecret={(path, value) => void chooseSecret(background.id, path, value)}
           />
         )}
-      </Box>
-      <Group gap="sm" px="lg" py="md" style={{ borderTop: "1px solid var(--line)" }}>
+      </div>
+      <Inline gap="sm" wrap className="px-lg py-md" style={{ borderTop: "1px solid var(--line)" }}>
         <Button onClick={() => onChange({})}>Reset to defaults</Button>
-        <Box flex={1} />
+        <div className="flex-1" />
         <Button variant="primary" onClick={onClose}>
           Done
         </Button>
-      </Group>
-    </Paper>
+      </Inline>
+    </Surface>
   );
 }

@@ -1,10 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Group, Paper, Stack, Text } from "@mantine/core";
 import { useNavigate } from "react-router";
 import { commands, type BackgroundKind, type LibraryError, type NewContent, type VideoFacts } from "../bindings";
 import type { DroppedFile } from "../fileDrop";
 import { useLiveCanvas } from "../previews";
-import { Button, ButtonRow, Dialog, Field, Input, Segments } from "../ui";
+import { Button, ButtonRow, Dialog, Field, Inline, Input, Segments, Stack, Surface, Text } from "../ui";
 import { Loading } from "../components/Loading";
 import { ItemId, NewItemColumns, PreviewStage, newItemClass } from "../components/NewItem";
 import { Problem } from "../components/Problem";
@@ -17,18 +16,18 @@ const ID_PREFIX = "local.user";
 
 function FilePicker({ label, path, choose, children }: { label: string; path?: string; choose: ReactNode; children?: ReactNode }) {
   return (
-    <Paper bg="var(--sunken)" p="md" radius="lg">
+    <Surface className="rounded-lg bg-sunken p-md">
       <Stack gap="sm">
-        <Text fw={500}>{label}</Text>
-        <Group gap="md" wrap="nowrap">
-          <Text flex={1} miw={0} ff="monospace" fz="xs" style={{ overflowWrap: "anywhere" }}>
+        <Text weight="medium">{label}</Text>
+        <Inline gap="md">
+          <Text mono size="xs" className="flex-1 min-w-0" style={{ overflowWrap: "anywhere" }}>
             {path}
           </Text>
           {choose}
-        </Group>
+        </Inline>
         {children}
       </Stack>
-    </Paper>
+    </Surface>
   );
 }
 
@@ -204,16 +203,16 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
             >
               {video && (
                 <>
-                  <Group gap="4px 12px" fz="xs" c="dimmed">
+                  <Inline wrap className="gap-x-md gap-y-xs text-xs text-muted">
                     <span>{video.facts.codec}</span>
                     <span>
                       {video.facts.width} × {video.facts.height}
                     </span>
                     <span>{Math.round(video.facts.fps ?? 0)} fps</span>
                     {video.facts.length !== null && <span>{clock(video.facts.length)}</span>}
-                  </Group>
+                  </Inline>
                   {cut && reencodes(video.facts, cut) && (
-                    <Text fz="xs" c="var(--note)">
+                    <Text size="xs" className="text-note">
                       Cropped and re-encoded on create
                     </Text>
                   )}

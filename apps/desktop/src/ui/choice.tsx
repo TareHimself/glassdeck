@@ -6,17 +6,22 @@ import { surfaceClass } from "./card";
 /** One choice out of a list of rows, each with a name and an optional line under it. */
 export function RadioRows<T extends string>({
   label,
+  labelledBy,
   options,
   value,
   onChange,
 }: {
-  label: string;
+  /** Its name when no visible heading names it */
+  label?: string;
+  /** The id of the heading that names it */
+  labelledBy?: string;
   options: { value: T; name: ReactNode; detail?: ReactNode }[];
-  value: T;
+  /** Nothing is chosen while it's null, such as before the setting has loaded */
+  value: T | null;
   onChange: (value: T) => void;
 }) {
   return (
-    <RadioGroup aria-label={label} value={value} onChange={(next) => onChange(next as T)} className={classes(surfaceClass, "flex flex-col overflow-hidden")}>
+    <RadioGroup aria-label={label} aria-labelledby={labelledBy} value={value} onChange={(next) => onChange(next as T)} className={classes(surfaceClass, "flex flex-col overflow-hidden")}>
       {options.map((option) => (
         <Radio
           key={option.value}

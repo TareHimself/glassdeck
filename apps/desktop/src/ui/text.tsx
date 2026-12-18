@@ -3,7 +3,7 @@ import { Link, type LinkProps } from "react-router";
 import { classes } from "./classes";
 
 const SIZE = { xs: "text-xs", sm: "text-sm", md: "text-md", lg: "text-lg", xl: "text-xl" } as const;
-const TONE = { ink: "text-ink", soft: "text-ink-soft", muted: "text-muted", faint: "text-faint", accent: "text-accent-soft", ok: "text-ok", warn: "text-warn", danger: "text-danger" } as const;
+const TONE = { inherit: "text-inherit", ink: "text-ink", soft: "text-ink-soft", muted: "text-muted", faint: "text-faint", accent: "text-accent-soft", ok: "text-ok", warn: "text-warn", danger: "text-danger" } as const;
 const WEIGHT = { regular: "font-regular", medium: "font-medium", semibold: "font-semibold", bold: "font-bold" } as const;
 
 export type TextSize = keyof typeof SIZE;
@@ -17,14 +17,16 @@ type TextProps<T extends ElementType> = {
   mono?: boolean;
   /** One line, cut with an ellipsis */
   truncate?: boolean;
+  /** Takes its size from its parent instead of md */
+  inherit?: boolean;
   className?: string;
   children?: ReactNode;
 } & Omit<ComponentProps<T>, "as" | "className" | "children" | "size">;
 
-/** Text in one of the token sizes; a `p` unless `as` says otherwise. */
-export function Text<T extends ElementType = "p">({ as, size, tone, weight, mono, truncate, className, ...rest }: TextProps<T>) {
+/** Text in one of the token sizes, md unless set; a `p` unless `as` says otherwise. */
+export function Text<T extends ElementType = "p">({ as, size = "md", tone, weight, mono, truncate, inherit, className, ...rest }: TextProps<T>) {
   const Element = as ?? "p";
-  return <Element className={classes("m-0", size && SIZE[size], tone && TONE[tone], weight && WEIGHT[weight], mono && "font-mono", truncate && "truncate", className)} {...rest} />;
+  return <Element className={classes("m-0", !inherit && SIZE[size], tone && TONE[tone], weight && WEIGHT[weight], mono && "font-mono", truncate && "truncate", className)} {...rest} />;
 }
 
 /** Level 1 is the page title, level 2 a section or card title. */

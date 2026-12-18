@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
-import { Stack } from "@mantine/core";
 import { useNavigate } from "react-router";
 import { commands, type EffectSummary, type Program } from "../bindings";
-import { Button, Segments, Tag } from "../ui";
+import { Button, Segments, Stack, Tag } from "../ui";
 import { EffectStrip, LiveEffectStrip } from "../components/EffectStrip";
 import { IncompatibleSign } from "../components/Incompatible";
 import { LibraryCard, type CardUse } from "../components/LibraryCard";

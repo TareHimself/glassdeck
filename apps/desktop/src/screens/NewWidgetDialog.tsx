@@ -1,8 +1,7 @@
 import { useState } from "react";
-import { Group, Stack, Text } from "@mantine/core";
 import { useNavigate } from "react-router";
 import { commands, PANEL_SIZE, SMALLEST_WIDGET, WIDGET_AREA, type Dims, type LibraryError, type Sizing } from "../bindings";
-import { Button, ButtonRow, Dialog, Field, Input, Segments } from "../ui";
+import { Button, ButtonRow, Dialog, Field, Inline, Input, Segments, Stack, Text } from "../ui";
 import { ItemId, PreviewStage, newItemClass } from "../components/NewItem";
 import { Problem } from "../components/Problem";
 import { describeLibraryError, slug } from "../library";
@@ -84,14 +83,14 @@ function DimsInput({ name, dims, onChange }: { name: string; dims: Dims; onChang
     />
   );
   return (
-    <Group gap="sm" wrap="nowrap">
-      <Text flex={1} c="dimmed">
+    <Inline gap="sm">
+      <Text tone="muted" className="flex-1">
         {name}
       </Text>
       {field("w", "width", PANEL_SIZE.w)}
-      <Text c="dimmed">×</Text>
+      <Text tone="muted">×</Text>
       {field("h", "height", PANEL_SIZE.h)}
-    </Group>
+    </Inline>
   );
 }
 
@@ -137,10 +136,10 @@ export function NewWidgetDialog({ onClose }: { onClose: () => void }) {
       </Field>
 
       <Stack gap="md">
-        <Group justify="space-between" gap="md">
-          <Text fw={500}>Size</Text>
+        <Inline gap="md" wrap justify="between">
+          <Text weight="medium">Size</Text>
           <Segments compact label="Resizing" options={MODES} value={mode} onChange={setMode} />
-        </Group>
+        </Inline>
         {boundsOf(mode).map(({ bound, name }) => (
           <DimsInput key={bound} name={name} dims={dims[bound]} onChange={(next) => setDims({ ...dims, [bound]: next })} />
         ))}

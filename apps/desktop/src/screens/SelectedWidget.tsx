@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
-import { Group, Text, Title } from "@mantine/core";
 import { BACK_TO_OVERVIEW } from "../components/PageHeader";
 import { commands, type OptionsPanel, type ThemeWidget, type Value, type WidgetSummary } from "../bindings";
 import { describeLibraryError } from "../library";
 import { chooseSecret, useSecrets } from "../secrets";
 import { OptionControls } from "../components/OptionControls";
-import { Button, ButtonLink, Card } from "../ui";
+import { Button, ButtonLink, Card, Inline, Text, Title } from "../ui";
 import { editorClass } from "../components/EditorParts";
 
 const CONFIG_SCRIPT = "config.luau";
@@ -59,7 +58,7 @@ function Options({ id, chosen, onChange }: { id: string; chosen: Record<string, 
 
 function NoOptions() {
   return (
-    <Text fz="sm" c="dimmed">
+    <Text size="sm" tone="muted">
       This widget has no options.
     </Text>
   );
@@ -78,8 +77,8 @@ export function SelectedWidget({
 }) {
   return (
     <Card>
-      <Group gap="md" wrap="nowrap">
-        <Title order={2} flex={1} miw={0} fz="lg" fw={600}>
+      <Inline gap="md">
+        <Title level={2} className="flex-1 min-w-0 text-lg font-semibold">
           {summary?.title ?? widget.package}
         </Title>
         <Button size="compact" variant="danger" onClick={onRemove}>
@@ -90,7 +89,7 @@ export function SelectedWidget({
             Edit
           </ButtonLink>
         )}
-      </Group>
+      </Inline>
       {!summary ? (
         <Text className={editorClass.failed}>{widget.package} isn't in the library</Text>
       ) : summary.has_options ? (

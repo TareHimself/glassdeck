@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { Anchor, Box, Group, Text, Title } from "@mantine/core";
-import { Link, useLocation } from "react-router";
+import { useLocation } from "react-router";
+import { Inline, Text, TextLink, Title } from "../ui";
 
 export type Back = { to: string; label: string };
 
@@ -21,21 +21,21 @@ export const BACK_TO_OVERVIEW = { back: { to: "/", label: "Overview" } satisfies
 
 export function PageHeader(props: { title: ReactNode; back?: Back; id?: string; actions?: ReactNode }) {
   return (
-    <Group component="header" gap="md">
-      <Box flex="1 1 280px">
+    <Inline gap="md" wrap as="header">
+      <div style={{ flex: "1 1 280px" }}>
         {props.back && (
-          <Anchor component={Link} to={props.back.to} size="sm" underline="never">
+          <TextLink to={props.back.to} className="text-sm no-underline">
             ← {props.back.label}
-          </Anchor>
+          </TextLink>
         )}
-        <Title order={1}>{props.title}</Title>
+        <Title>{props.title}</Title>
         {props.id && (
-          <Text ff="monospace" size="xs" c="dimmed" mt="xs">
+          <Text mono size="xs" tone="muted" className="mt-xs">
             {props.id}
           </Text>
         )}
-      </Box>
+      </div>
       {props.actions}
-    </Group>
+    </Inline>
   );
 }

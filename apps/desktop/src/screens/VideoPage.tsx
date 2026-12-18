@@ -4,7 +4,7 @@ import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { commands, events, type LibraryError, type VideoBackground, type VideoFacts } from "../bindings";
-import { Button, ButtonRow, Card, Dialog } from "../ui";
+import { Button, ButtonRow, Card, Dialog, Inline, Text } from "../ui";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { convertedPercent, type Converting } from "../conversions";
@@ -12,7 +12,6 @@ import { describeLibraryError } from "../library";
 import { VideoCutter, type Chosen } from "../components/VideoCutter";
 import { editorClass } from "../components/EditorParts";
 import { ConvertingOverlay, FactGrid, FromPath, MediaStage, PathRow, PlayButton, TrackBar, mediaClass } from "../components/MediaParts";
-import { Group, Text } from "@mantine/core";
 import pageStyles from "../components/Page.module.css";
 
 const LIBRARY = { to: "/backgrounds", label: "Backgrounds" };
@@ -177,15 +176,15 @@ export function VideoPage({ id }: { id: string }) {
             {video && unplayable && preview && <img className={mediaClass.fill} alt="" src={`data:image/jpeg;base64,${preview}`} />}
             {converting && <ConvertingOverlay fraction={converting.fraction ?? 0} percent={convertedPercent(converting)} />}
           </MediaStage>
-          <Group gap="md">
+          <Inline gap="md" wrap>
             <PlayButton playing={playing} disabled={!video || unplayable} onClick={togglePlay} />
-            <TrackBar fraction={length ? time / length : 0} className={editorClass.grow} />
-            <Text ff="monospace" fz="sm" c="dimmed" style={{ whiteSpace: "nowrap" }}>
+            <TrackBar fraction={length ? time / length : 0} label="Played" className={editorClass.grow} />
+            <Text mono size="sm" tone="muted" style={{ whiteSpace: "nowrap" }}>
               {clock(time)} / {clock(length)}
             </Text>
-          </Group>
+          </Inline>
           {unplayable && (
-            <Text fz="sm" c="dimmed">
+            <Text size="sm" tone="muted">
               This video can't play in the app
             </Text>
           )}
@@ -203,12 +202,12 @@ export function VideoPage({ id }: { id: string }) {
             {video ? <Facts facts={video.facts} from={record.from} /> : <FromPath from={record.from} />}
           </Card>
           <Card title="Preview image">
-            <Group gap="md" wrap="nowrap">
+            <Inline gap="md">
               <div className={mediaClass.thumb}>{preview && <img alt="" src={`data:image/jpeg;base64,${preview}`} />}</div>
               <Button disabled={!video || unplayable} onClick={() => void grabFrame()}>
                 Use this frame
               </Button>
-            </Group>
+            </Inline>
           </Card>
         </aside>
       </div>

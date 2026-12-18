@@ -43,11 +43,12 @@ export function Field({ label, htmlFor, children }: { label: string; htmlFor: st
   );
 }
 
-/** A small muted label over a setting's control. */
+/** A small muted label over a setting's control; a label when it names one by `htmlFor`. */
 export function SettingLabel({ htmlFor, id, children }: { htmlFor?: string; id?: string; children: ReactNode }) {
+  const Element = htmlFor ? "label" : "span";
   return (
-    <label htmlFor={htmlFor} id={id} className="text-sm font-semibold text-muted">
+    <Element htmlFor={htmlFor} id={id} className="text-sm font-semibold text-muted">
       {children}
-    </label>
+    </Element>
   );
 }

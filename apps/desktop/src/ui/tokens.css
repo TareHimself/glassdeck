@@ -266,6 +266,7 @@
   --color-tag-shader-ink: var(--tag-shader-ink);
   --color-transparent: transparent;
   --color-current: currentColor;
+  --color-inherit: inherit;
   --spacing-0: 0px;
   --spacing-px: 1px;
   --spacing-xs: var(--space-xs);

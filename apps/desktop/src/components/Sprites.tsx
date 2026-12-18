@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { commands, type GifFacts, type Half, type LibraryError, type ResourceFile, type ResourceList, type SpriteView } from "../bindings";
-import { Box, UnstyledButton } from "@mantine/core";
-import { Button, Dialog } from "../ui";
+import { Button, Dialog, PlainButton } from "../ui";
 import { Problem } from "./Problem";
 import { describeLibraryError } from "../library";
 import { fileSrc } from "../previews";
@@ -143,18 +142,18 @@ export function AddGifDialog({ id, half, folder, source, onDone }: { id: string;
       {facts && size ? (
         <>
           <div role="radiogroup" aria-label="Add it as" className={styles.choices}>
-            <UnstyledButton role="radio" aria-checked={asSprite} className={styles.choice} onClick={() => setAsSprite(true)}>
+            <PlainButton className={styles.choice} role="radio" aria-checked={asSprite} onClick={() => setAsSprite(true)}>
               <span className={styles.choiceWell}>{url && <img src={url} alt="" className={styles.choicePicture} />}</span>
               <span className={styles.choiceName}>Sprite</span>
               <span className={styles.facts}>{`Animated, ${size.w} × ${size.h}, with the GIF's timing`}</span>
-            </UnstyledButton>
-            <UnstyledButton role="radio" aria-checked={!asSprite} className={styles.choice} onClick={() => setAsSprite(false)}>
+            </PlainButton>
+            <PlainButton className={styles.choice} role="radio" aria-checked={!asSprite} onClick={() => setAsSprite(false)}>
               <span className={styles.choiceWell}>
                 <canvas ref={still} className={styles.choicePicture} />
               </span>
               <span className={styles.choiceName}>First frame</span>
               <span className={styles.facts}>{`PNG, ${facts.width} × ${facts.height}, ${sizeText(facts.first_frame_bytes)}`}</span>
-            </UnstyledButton>
+            </PlainButton>
           </div>
           {asSprite && (
             <div className={styles.field}>
@@ -163,9 +162,9 @@ export function AddGifDialog({ id, half, folder, source, onDone }: { id: string;
               </span>
               <div role="group" aria-labelledby="ag-size" className={styles.options}>
                 {sizes.map((o, i) => (
-                  <UnstyledButton key={`${o.w}x${o.h}`} type="button" className={styles.option} data-mono="" aria-pressed={o === size} onClick={() => setStep(i)}>
+                  <PlainButton className={styles.option} key={`${o.w}x${o.h}`} type="button" data-mono="" aria-pressed={o === size} onClick={() => setStep(i)}>
                     {`${o.w} × ${o.h}`}
-                  </UnstyledButton>
+                  </PlainButton>
                 ))}
               </div>
             </div>
@@ -238,11 +237,11 @@ export function TimingDialog({
             <SpriteFrame sprite={sprite} urls={urls} frame={frame} box={128} />
           </span>
           <div className={styles.playRow}>
-            <UnstyledButton className={styles.play} aria-label={playing ? "Pause" : "Play"} onClick={() => setPlaying(!playing)}>
+            <PlainButton className={styles.play} aria-label={playing ? "Pause" : "Play"} onClick={() => setPlaying(!playing)}>
               <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="currentColor">
                 <path d={playing ? "M3 2h3v10H3zM8 2h3v10H8z" : "M3 2v10l9-5z"} />
               </svg>
-            </UnstyledButton>
+            </PlainButton>
             <span className={styles.count}>{`${frame + 1} / ${delays.length}`}</span>
             <span className={styles.spacer} />
             <span className={styles.loop}>{`${(loop / 1000).toFixed(2)} s a loop`}</span>
@@ -254,15 +253,15 @@ export function TimingDialog({
               Delay, every frame
             </label>
             <div className={styles.inline}>
-              <Box component="input" id="st-delay" type="number" min={1} className={styles.number} value={delay} onChange={(e) => setDelay(whole(e.target.value))} />
+              <input className={styles.number} id="st-delay" type="number" min={1} value={delay} onChange={(e) => setDelay(whole(e.target.value))} />
               <span className={styles.facts}>{`ms, ${Math.round((1000 / delay) * 10) / 10} fps`}</span>
             </div>
           </div>
           <div role="group" aria-label="Delay presets" className={styles.options}>
             {PRESETS.map((p) => (
-              <UnstyledButton key={p.name} type="button" className={styles.option} aria-pressed={delay === p.ms} onClick={() => setDelay(p.ms)}>
+              <PlainButton className={styles.option} key={p.name} type="button" aria-pressed={delay === p.ms} onClick={() => setDelay(p.ms)}>
                 {p.name}
-              </UnstyledButton>
+              </PlainButton>
             ))}
           </div>
         </div>
@@ -272,12 +271,12 @@ export function TimingDialog({
         <h3 className={styles.label}>Frames</h3>
         <div role="listbox" aria-label="Frames" className={styles.strip}>
           {delays.map((ms, i) => (
-            <UnstyledButton
+            <PlainButton
+              className={styles.stripFrame}
               key={i}
               type="button"
               role="option"
               aria-selected={selected === i}
-              className={styles.stripFrame}
               data-now={frame === i ? "" : undefined}
               onClick={() => {
                 setSelected(i);
@@ -292,7 +291,7 @@ export function TimingDialog({
               <span className={styles.stripDelay} data-own={own.has(i) ? "" : undefined}>
                 {ms}
               </span>
-            </UnstyledButton>
+            </PlainButton>
           ))}
         </div>
         {selected !== null && (
@@ -300,7 +299,7 @@ export function TimingDialog({
             <label htmlFor="st-frame-delay" className={styles.frameLabel}>
               Frame {selected + 1}
             </label>
-            <Box component="input" id="st-frame-delay" type="number" min={1} className={styles.number} data-own="" value={delays[selected]} onChange={(e) => setOwnDelay(selected, whole(e.target.value))} />
+            <input className={styles.number} id="st-frame-delay" type="number" min={1} data-own="" value={delays[selected]} onChange={(e) => setOwnDelay(selected, whole(e.target.value))} />
             <span className={styles.facts}>ms</span>
             <span className={styles.spacer} />
             <Button onClick={() => dropOwnDelay(selected)}>Use {delay} ms</Button>
@@ -406,25 +405,41 @@ export function UseAsSpriteDialog({
               <label htmlFor="us-across" className={styles.label}>
                 Across
               </label>
-              <Box component="input" id="us-across" type="number" min={1} className={styles.number} data-wrong={fitsAcross ? undefined : ""} value={across} onChange={(e) => {
+              <input
+                className={styles.number}
+                id="us-across"
+                type="number"
+                min={1}
+                data-wrong={fitsAcross ? undefined : ""}
+                value={across}
+                onChange={(e) => {
                   setAcross(whole(e.target.value));
                   setFrames(whole(e.target.value) * down);
-                }} />
+                }}
+              />
             </div>
             <div className={styles.field}>
               <label htmlFor="us-down" className={styles.label}>
                 Down
               </label>
-              <Box component="input" id="us-down" type="number" min={1} className={styles.number} data-wrong={fitsDown ? undefined : ""} value={down} onChange={(e) => {
+              <input
+                className={styles.number}
+                id="us-down"
+                type="number"
+                min={1}
+                data-wrong={fitsDown ? undefined : ""}
+                value={down}
+                onChange={(e) => {
                   setDown(whole(e.target.value));
                   setFrames(across * whole(e.target.value));
-                }} />
+                }}
+              />
             </div>
             <div className={styles.field}>
               <label htmlFor="us-frames" className={styles.label}>
                 Frames
               </label>
-              <Box component="input" id="us-frames" type="number" min={1} className={styles.number} data-wrong={fitsFrames ? undefined : ""} value={frames} onChange={(e) => setFrames(whole(e.target.value))} />
+              <input className={styles.number} id="us-frames" type="number" min={1} data-wrong={fitsFrames ? undefined : ""} value={frames} onChange={(e) => setFrames(whole(e.target.value))} />
             </div>
           </div>
           <span className={styles.facts} data-wrong={fits ? undefined : ""}>
@@ -435,7 +450,7 @@ export function UseAsSpriteDialog({
               Delay, every frame
             </label>
             <div className={styles.inline}>
-              <Box component="input" id="us-delay" type="number" min={1} className={styles.number} value={delay} onChange={(e) => setDelay(whole(e.target.value))} />
+              <input className={styles.number} id="us-delay" type="number" min={1} value={delay} onChange={(e) => setDelay(whole(e.target.value))} />
               <span className={styles.facts}>{`ms, ${Math.round((1000 / delay) * 10) / 10} fps`}</span>
             </div>
           </div>
