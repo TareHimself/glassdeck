@@ -151,3 +151,8 @@
 .optionsButton:enabled {
   border-color: var(--accent);
 }
+
+.panelNote {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}

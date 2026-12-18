@@ -732,6 +732,7 @@ export function Overview() {
               )}
             </div>
           </div>
+          <span className={overviewClass.panelNote}>1920 × 1080 panel, ANSI</span>
         </section>
 
         <aside className={pageStyles.aside}>
