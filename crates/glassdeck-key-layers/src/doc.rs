@@ -303,7 +303,7 @@ mod tests {
         let music = &placed.library[&LayerId("music".into())];
         assert_eq!(music.name, "Music");
         assert_eq!(music.slots[&f7].key, KeyId("prev".into()));
-        assert!(!music.slots[&f7].prevents_default);
+        assert!(music.slots[&f7].prevents_default);
         let send = &music.slots[&Slot::new(20).unwrap()];
         assert!(send.prevents_default);
         assert_eq!(send.options["label"], "Hi");

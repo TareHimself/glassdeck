@@ -487,7 +487,7 @@ pub(crate) mod tests {
         assert_eq!(caps.shown[f9], Shown::Keyboard(caps.keymap.label(1, f9)));
         let mask = caps.key_mask();
         let scripted = |fn_layer, slot| mask.scripted(fn_layer, slot);
-        assert_eq!((scripted(false, f8), scripted(false, f9)), (false, true), "Play keeps F8's code; Blank prevents");
+        assert_eq!((scripted(false, f8), scripted(false, f9)), (true, true), "Play and Blank prevent");
         assert_eq!((scripted(true, f8), scripted(true, f9)), (true, false), "Send prevents; Keyboard is stock");
 
         let restarted = super::tests::caps(&folder);

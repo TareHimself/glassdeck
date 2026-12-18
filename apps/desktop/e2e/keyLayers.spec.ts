@@ -154,7 +154,7 @@ test("the Key sets library lists the library's sets before the built-in ones, wi
   await page.goto("/key-sets");
   const cards = page.getByRole("article");
   await expect(cards.first()).toHaveAttribute("aria-label", "OBS");
-  await expect(cards.last()).toHaveAttribute("aria-label", "Media icons");
+  await expect(cards.last()).toHaveAttribute("aria-label", "Media keys");
   await expect(page.getByRole("article", { name: "OBS" }).locator("img")).toHaveCount(4);
   await expect(page.getByRole("link", { name: "Edit Built in" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Edit OBS" })).toBeVisible();

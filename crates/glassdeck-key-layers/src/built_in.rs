@@ -1,4 +1,4 @@
-//! The key sets Glassdeck ships, which need no package: "Built in" and "Media icons".
+//! The key sets Glassdeck ships, which need no package: "Built in" and "Media keys".
 
 use glassdeck_layout::usage::{SendUsage, send_usage};
 
@@ -16,6 +16,12 @@ const L: u8 = 0x0f;
 const BRIGHTNESS_UP: u16 = 0x6f;
 const BRIGHTNESS_DOWN: u16 = 0x70;
 const SLEEP: u16 = 0x32;
+const PLAY_PAUSE: u16 = 0xcd;
+const NEXT_TRACK: u16 = 0xb5;
+const PREVIOUS_TRACK: u16 = 0xb6;
+const MUTE: u16 = 0xe2;
+const VOLUME_UP: u16 = 0xe9;
+const VOLUME_DOWN: u16 = 0xea;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuiltInKey {
@@ -74,7 +80,7 @@ impl BuiltInKey {
     }
 
     /// What the key holds down on the PC while it's pressed, in the order it presses them. Nothing for
-    /// keys that only change a key's look, and for Blank.
+    /// Image, which only changes a key's look, and for Blank.
     pub fn sends(self, options: &crate::Options) -> Result<Vec<SendUsage>, String> {
         Ok(match self {
             Self::Send => {
@@ -85,13 +91,19 @@ impl BuiltInKey {
             Self::Dim => vec![SendUsage::Consumer(BRIGHTNESS_DOWN)],
             Self::Bright => vec![SendUsage::Consumer(BRIGHTNESS_UP)],
             Self::Sleep => vec![SendUsage::Consumer(SLEEP)],
-            Self::Image | Self::Blank | Self::Previous | Self::Play | Self::Next | Self::Mute | Self::VolumeDown | Self::VolumeUp => Vec::new(),
+            Self::Previous => vec![SendUsage::Consumer(PREVIOUS_TRACK)],
+            Self::Play => vec![SendUsage::Consumer(PLAY_PAUSE)],
+            Self::Next => vec![SendUsage::Consumer(NEXT_TRACK)],
+            Self::Mute => vec![SendUsage::Consumer(MUTE)],
+            Self::VolumeDown => vec![SendUsage::Consumer(VOLUME_DOWN)],
+            Self::VolumeUp => vec![SendUsage::Consumer(VOLUME_UP)],
+            Self::Image | Self::Blank => Vec::new(),
         })
     }
 
-    /// Media icons only change a key's look; the rest replace what it sends.
+    /// Image only changes a key's look; the rest replace what it sends.
     pub fn prevents_default(self) -> bool {
-        !matches!(self, Self::Image | Self::Previous | Self::Play | Self::Next | Self::Mute | Self::VolumeDown | Self::VolumeUp)
+        self != Self::Image
     }
 }
 
@@ -107,9 +119,9 @@ mod tests {
     }
 
     #[test]
-    fn as_the_mock_has_it_send_blank_and_the_shortcuts_prevent() {
-        let prevents: Vec<&str> = ALL.iter().filter(|(_, _, key)| key.prevents_default()).map(|(_, id, _)| *id).collect();
-        assert_eq!(prevents, ["send", "blank", "lock", "dim", "bright", "sleep"]);
+    fn every_key_but_image_prevents() {
+        let keeps: Vec<&str> = ALL.iter().filter(|(_, _, key)| !key.prevents_default()).map(|(_, id, _)| *id).collect();
+        assert_eq!(keeps, ["image"]);
     }
 
     #[test]

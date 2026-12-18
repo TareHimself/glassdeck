@@ -209,7 +209,7 @@ export const KEY_SETS: KeySetSummary[] = [
   { id: "key_set.local.user.obs", title: "OBS", version: "1.0.0", built_in: false, problem: null, keys: [...SET_KEYS([["record", "Record", true], ["scene-1", "Scene 1", true], ["scene-2", "Scene 2", true]]), DESIGNED("replay", "Replay", "icons/replay.svg"), DESIGNED("clip", "Clip", "icons/camera.svg", "#3ecf8eff")] },
   { id: "key_set.local.user.spotify", title: "Spotify", version: "1.0.0", built_in: false, problem: null, keys: SET_KEYS([["prev", "Previous", true], ["play", "Play", true], ["next", "Next", true]]) },
   { id: "builtin", title: "Built in", version: "", built_in: true, problem: null, keys: SET_KEYS([["image", "Image", false], ["send", "Send", true], ["blank", "Blank", true], ["lock", "Lock", true], ["dim", "Dim", true], ["bright", "Bright", true], ["sleep", "Sleep", true]]) },
-  { id: "media-icons", title: "Media icons", version: "", built_in: true, problem: null, keys: SET_KEYS([["prev", "Previous", false], ["play", "Play", false], ["next", "Next", false], ["mute", "Mute", false], ["vol-down", "Volume down", false], ["vol-up", "Volume up", false]]) },
+  { id: "media-icons", title: "Media keys", version: "", built_in: true, problem: null, keys: SET_KEYS([["prev", "Previous", true], ["play", "Play", true], ["next", "Next", true], ["mute", "Mute", true], ["vol-down", "Volume down", true], ["vol-up", "Volume up", true]]) },
 ];
 
 const placed = (set: string, key: string, options: Record<string, Value> = {}): Placed => ({ set, key, options });

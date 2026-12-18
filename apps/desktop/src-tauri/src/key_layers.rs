@@ -214,7 +214,7 @@ fn built_in_sets() -> Vec<KeySetSummary> {
         },
         KeySetSummary {
             id: MEDIA_ICONS_SET.into(),
-            title: "Media icons".into(),
+            title: "Media keys".into(),
             version: String::new(),
             built_in: true,
             keys: keys(&[("prev", "Previous", false), ("play", "Play", false), ("next", "Next", false), ("mute", "Mute", false), ("vol-down", "Volume down", false), ("vol-up", "Volume up", false)]),
