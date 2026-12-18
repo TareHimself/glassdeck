@@ -158,6 +158,11 @@ const SAMPLE_ICONS: Record<string, string> = {
 const SAMPLE_SETS = ["key_set.local.user.media", "key_set.local.user.shortcuts"];
 
 /** A key's face as its set's script might draw it, so the mock's previews look like the keyboard's. */
+/** The real commands take u32 sizes and refuse fractions. */
+function wholePixels(w: unknown, h: unknown) {
+  if (!Number.isInteger(w) || !Number.isInteger(h)) throw new Error(`invalid args: a key size must be whole pixels, got ${w} by ${h}`);
+}
+
 function mockFace(set: string, key: SetKey): string {
   const tile = (fill: string, body: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${body}</svg>`)}`;
   const text = (t: string, size = 22, fill = "#fff") => `<text x="32" y="${32 + size * 0.35}" text-anchor="middle" font-family="sans-serif" font-size="${size}" font-weight="700" fill="${fill}">${t}</text>`;
@@ -795,11 +800,15 @@ const handlers: Record<string, (args: Args) => unknown> = {
     const designs = (designed as DesignedKeyEdit[]).map((k) => ({ id: k.id, title: k.title, prevents_default: false, design: k.design }));
     return Object.assign(set, { title, version, keys: [...scripted, ...designs] });
   },
-  draw_set_keys: ({ id }) => {
+  draw_set_keys: ({ id, w, h }) => {
+    wholePixels(w, h);
     const set = state.keySets.find((s) => s.id === id);
     return (set?.keys ?? []).map((key) => ({ key: key.id, face: mockFace(id as string, key) }));
   },
-  draw_set_key: ({ key, pressed }) => {
+  draw_set_key: ({ id, key, w, h, pressed }) => {
+    wholePixels(w, h);
+    const declared = state.keySets.find((s) => s.id === id)?.keys.find((k) => k.id === key);
+    if (declared && !pressed) return mockFace(id as string, declared);
     const label = (key as string).replace(/-/g, " ");
     const fill = pressed ? "#6aa8ff" : "#e9edf3";
     return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><text x="32" y="38" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="${fill}">${label}</text></svg>`)}`;

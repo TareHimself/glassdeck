@@ -168,10 +168,11 @@ const useFaceStore = create<{ drawn: Record<string, Record<string, string>> }>((
 const drawing = new Set<string>();
 let keySize: Promise<{ w: number; h: number }> | null = null;
 
-function panelKeySize() {
+/** A panel key's size in whole pixels, the size keys are drawn at. */
+export function panelKeySize() {
   keySize ??= commands.panelLayout().then((layout) => {
     const key = layout.keys[1] ?? layout.keys[0];
-    return { w: key?.w ?? 64, h: key?.h ?? 64 };
+    return { w: Math.round(key?.w ?? 64), h: Math.round(key?.h ?? 64) };
   });
   return keySize;
 }

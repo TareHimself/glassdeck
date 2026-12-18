@@ -470,6 +470,10 @@ mod tests {
             assert_eq!(sends.iter().filter(|s| !s.down).count(), held.len(), "{set}/{key} lets them all go");
             let drawn = draw_set_keys(&root, &id, (48, 48), &scratch).unwrap();
             assert!(drawn.iter().all(|k| k.face.starts_with("data:image/png;base64,")), "{set} draws every key");
+            for k in &drawn {
+                let alone = draw_set_key(&root, &id, &k.key, (96, 96), false, &scratch).unwrap_or_else(|e| panic!("{set}/{} draws alone: {e:?}", k.key));
+                assert!(alone.starts_with("data:image/png;base64,"), "{set}/{} draws alone", k.key);
+            }
         }
         fs::remove_dir_all(&root).unwrap();
     }

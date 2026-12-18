@@ -1,4 +1,4 @@
-import { forgetFaces } from "../keyLayers";
+import { forgetFaces, panelKeySize } from "../keyLayers";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { commands, type DesignedKeyEdit, type KeySetSummary, type LibraryError, type ResourceFile, type ResourceList, type SetKey, type WidgetCheck } from "../bindings";
@@ -118,10 +118,7 @@ export function KeySetEditor() {
   }, [id, resourcesVersion]);
 
   useEffect(() => {
-    void commands.panelLayout().then((layout) => {
-      const key = layout.keys[1] ?? layout.keys[0];
-      if (key?.w && key.h) setKeySize({ w: key.w, h: key.h });
-    });
+    void panelKeySize().then(setKeySize);
   }, []);
 
   const scripted = useMemo(() => (summary ? [...scriptedOf(summary), ...added] : added), [summary, added]);
