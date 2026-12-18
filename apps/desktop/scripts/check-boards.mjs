@@ -14,7 +14,7 @@ const SIZE = /(?:font-size|line-height|gap|row-gap|column-gap|padding(?:-[a-z]+)
 const KINDS = ["colours", "sizes"];
 
 const problems = [];
-const { files } = buildDesignSystem();
+const { files } = (await buildDesignSystem());
 for (const path of ["tokens.css", "components/bundle.css"]) {
   let copy = null;
   try {

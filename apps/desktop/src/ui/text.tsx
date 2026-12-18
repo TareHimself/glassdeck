@@ -1,6 +1,7 @@
 import type { ComponentProps, ElementType, ReactNode } from "react";
 import { Link, type LinkProps } from "react-router";
 import { classes } from "./classes";
+import { PAGE_TITLE, QUIET_LINK, SECTION_TITLE } from "./looks";
 
 const SIZE = { xs: "text-xs", sm: "text-sm", md: "text-md", lg: "text-lg", xl: "text-xl" } as const;
 const TONE = { inherit: "text-inherit", ink: "text-ink", soft: "text-ink-soft", muted: "text-muted", faint: "text-faint", accent: "text-accent-soft", ok: "text-ok", warn: "text-warn", danger: "text-danger" } as const;
@@ -33,7 +34,7 @@ export function Text<T extends ElementType = "p">({ as, size = "md", tone, weigh
 export function Title({ level = 1, className, children, ...rest }: { level?: 1 | 2 | 3; className?: string; children: ReactNode } & Omit<ComponentProps<"h1">, "className" | "children">) {
   if (level === 1)
     return (
-      <h1 className={classes("m-0 text-title leading-tight font-bold tracking-tight", className)} {...rest}>
+      <h1 className={classes(PAGE_TITLE, className)} {...rest}>
         {children}
       </h1>
     );
@@ -48,13 +49,11 @@ export function Title({ level = 1, className, children, ...rest }: { level?: 1 |
 /** A small, muted card or section heading. */
 export function SectionTitle({ className, children, ...rest }: { className?: string; children: ReactNode } & Omit<ComponentProps<"h2">, "className" | "children">) {
   return (
-    <h2 className={classes("m-0 text-sm font-semibold text-muted", className)} {...rest}>
+    <h2 className={classes(SECTION_TITLE, className)} {...rest}>
       {children}
     </h2>
   );
 }
-
-const QUIET_LINK = "inline-flex items-center gap-sm self-start text-sm font-medium text-muted no-underline hover:text-ink";
 
 /** A muted link to another page, such as "‹ Backgrounds". */
 export function QuietLink({ className, ...rest }: LinkProps) {

@@ -1,17 +1,8 @@
 import type { ComponentProps, ReactNode } from "react";
 import { classes } from "./classes";
+import { INPUT_BASE, INPUT_VARIANT, SEARCH_BOX, SEARCH_INPUT, SETTING_LABEL, type InputVariant } from "./looks";
 
-/** compact is 40px tall; code is compact with code text. */
-export type InputVariant = "plain" | "mono" | "search" | "inline" | "compact" | "code";
-
-const BASE = "min-w-0 rounded-md border border-line-strong bg-sunken text-ink outline-none placeholder:text-faint focus:border-accent aria-invalid:border-danger";
-const VARIANT: Record<Exclude<InputVariant, "search">, string> = {
-  plain: "h-control-md px-md text-lg",
-  mono: "h-control-md px-md font-mono text-md",
-  inline: "h-control-xxs flex-1 px-sm text-lg font-semibold",
-  compact: "h-control-row px-md text-lg",
-  code: "h-control-row px-md font-mono text-md",
-};
+export type { InputVariant };
 
 const SEARCH_ICON = (
   <svg className="size-[16px] shrink-0" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -24,12 +15,12 @@ const SEARCH_ICON = (
 export function Input({ variant = "plain", className, ...rest }: Omit<ComponentProps<"input">, "size"> & { variant?: InputVariant }) {
   if (variant === "search")
     return (
-      <label className={classes("flex h-control-md min-w-0 items-center gap-md rounded-lg border border-line-strong bg-sunken px-lg text-muted focus-within:border-accent", className)}>
+      <label className={classes(SEARCH_BOX, className)}>
         {SEARCH_ICON}
-        <input className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-lg text-ink outline-none placeholder:text-faint" {...rest} />
+        <input className={SEARCH_INPUT} {...rest} />
       </label>
     );
-  return <input data-kind={variant} className={classes(BASE, VARIANT[variant], className)} {...rest} />;
+  return <input data-kind={variant} className={classes(INPUT_BASE, INPUT_VARIANT[variant], className)} {...rest} />;
 }
 
 export function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
@@ -47,7 +38,7 @@ export function Field({ label, htmlFor, children }: { label: string; htmlFor: st
 export function SettingLabel({ htmlFor, id, children }: { htmlFor?: string; id?: string; children: ReactNode }) {
   const Element = htmlFor ? "label" : "span";
   return (
-    <Element htmlFor={htmlFor} id={id} className="text-sm font-semibold text-muted">
+    <Element htmlFor={htmlFor} id={id} className={SETTING_LABEL}>
       {children}
     </Element>
   );

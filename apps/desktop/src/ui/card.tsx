@@ -1,9 +1,9 @@
 import type { ComponentProps, ElementType, ReactNode } from "react";
 import { classes } from "./classes";
+import { CARD, LIST_CARD, SURFACE } from "./looks";
 import { SectionTitle } from "./text";
 
-/** The card's own box: a raised surface with its border, without layout. */
-export const surfaceClass = "rounded-xl border border-line bg-surface";
+export const surfaceClass = SURFACE;
 
 export function Card({
   title,
@@ -23,7 +23,7 @@ export function Card({
   children?: ReactNode;
 }) {
   return (
-    <section aria-label={label} className={classes(surfaceClass, "relative flex flex-col", list ? "gap-xs p-sm" : "gap-md p-lg", className)}>
+    <section aria-label={label} className={classes(SURFACE, list ? LIST_CARD : CARD, className)}>
       {(title || side) && (
         <div className={classes("flex flex-nowrap items-center justify-between gap-sm", list && "pb-xs pl-sm")}>
           {title && <SectionTitle>{title}</SectionTitle>}

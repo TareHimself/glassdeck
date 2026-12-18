@@ -4,6 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "n
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tokenVariables } from "../src/tokenVariables.ts";
+import { boardClassesCss } from "./board-classes.mjs";
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DESIGN = join(APP, "design");
@@ -100,17 +101,17 @@ function commit() {
 }
 
 /** The design system's files, keyed by path under project/, and the stamp that says which tokens and board styles made them. */
-export function buildDesignSystem({ synced = new Date().toISOString().slice(0, 10) } = {}) {
+export async function buildDesignSystem({ synced = new Date().toISOString().slice(0, 10) } = {}) {
   const tokens = JSON.parse(read(join(APP, "src/tokens.json")));
   const notes = JSON.parse(read(join(DESIGN, "notes.json")));
   const names = Object.keys(tokenVariables(tokens)).map((n) => n.slice(2));
   const users = usersOf(names);
   const unknown = Object.keys(notes).filter((n) => !names.includes(n));
   if (unknown.length) throw new Error(`design/notes.json names tokens that don't exist: ${unknown.join(", ")}`);
-  const source = { source: "github", repo: "TareHimself/glassdeck", ref: commit(), package: "apps/desktop", paths: { tokens: ["apps/desktop/src/tokens.json"], styles: ["apps/desktop/design/ui.css"] }, synced };
+  const source = { source: "github", repo: "TareHimself/glassdeck", ref: commit(), package: "apps/desktop", paths: { tokens: ["apps/desktop/src/tokens.json"], styles: ["apps/desktop/src/ui/looks.ts", "apps/desktop/design/ui.css"] }, synced };
   const json = tokensJson(tokens, notes, users, source);
   const css = tokensCss(tokens, json);
-  const ui = read(join(DESIGN, "ui.css"));
+  const ui = `${await boardClassesCss()}\n${read(join(DESIGN, "ui.css"))}`;
   const stamp = createHash("sha256").update(css).update(ui).digest("hex").slice(0, 16);
   return {
     stamp,
@@ -134,7 +135,7 @@ export function stampOf(text) {
 export function indexFor(previous, by) {
   const now = new Date().toISOString();
   const base = previous ?? { v: 3, layout: "files", createdOnFiles: { v: 1, at: now }, title: TITLE, namespace: NAMESPACE, libraries: [], sections: {}, groups: [], assetGroups: {}, blobs: {}, docs: { readme: "project/README.md", sections: [] } };
-  return { ...base, editing: "code", lastChange: { by, at: now, via: `Claude Code · TareHimself/glassdeck@${commit()}`, note: "Built from apps/desktop/src/tokens.json and design/ui.css by scripts/design-system.mjs." } };
+  return { ...base, editing: "code", lastChange: { by, at: now, via: `Claude Code · TareHimself/glassdeck@${commit()}`, note: "Built from apps/desktop/src/tokens.json, src/ui/looks.ts and design/ui.css by scripts/design-system.mjs." } };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
@@ -142,7 +143,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (!out) throw new Error("usage: node scripts/design-system.mjs <out folder> [--index <the system's current design-system.json>] [--by <name>]");
   const flag = (name) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
   const indexPath = flag("--index");
-  const { stamp, files } = buildDesignSystem();
+  const { stamp, files } = await buildDesignSystem();
   files["design-system.json"] = JSON.stringify(indexFor(indexPath ? JSON.parse(read(indexPath)) : null, flag("--by") ?? "Claude"), null, 1) + "\n";
   for (const [path, text] of Object.entries(files)) {
     const target = join(out, "project", path);
