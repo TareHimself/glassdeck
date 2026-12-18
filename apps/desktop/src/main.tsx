@@ -23,6 +23,7 @@ import { AddWidget, Widgets } from "./screens/Widgets";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "./theme.css";
+import "./ui/index.css";
 import { MantineProvider } from "@mantine/core";
 import { cssVariablesResolver, theme } from "./theme";
 

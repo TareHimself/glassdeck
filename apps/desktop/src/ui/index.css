@@ -1,0 +1,10 @@
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "./tokens.css";
+
+@custom-variant hover (&:where([data-hovered]));
+@custom-variant pressed (&:where([data-pressed]));
+@custom-variant focus-visible (&:where([data-focus-visible]));
+@custom-variant selected (&:where([data-selected]));
+@custom-variant disabled (&:where([data-disabled]));
+@custom-variant invalid (&:where([data-invalid]));
+@custom-variant open (&:where([data-open], [data-expanded]));
