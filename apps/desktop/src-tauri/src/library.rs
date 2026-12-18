@@ -81,6 +81,7 @@ pub enum LibraryError {
     /// A `.deck` to import that holds another type of package
     NotAWidget { reason: String },
     NotAnEffect { reason: String },
+    NotABackground { reason: String },
     /// A key effect setting out of range, such as its linger
     InvalidEffect { reason: String },
     InvalidVersion { reason: String },
@@ -509,6 +510,12 @@ pub fn import_widget(root: &Path, deck: &Path) -> Result<WidgetSummary, LibraryE
     if package.manifest().widget().is_none() {
         return Err(LibraryError::NotAWidget { reason: format!("{} isn't a widget", package.manifest().id) });
     }
+    let folder = unpack_into_library(root, &package)?;
+    summarize(&folder)?.ok_or(LibraryError::NotFound { id: package.id().to_string() })
+}
+
+/// Puts a `.deck` already known to be the right kind into the library as its own folder.
+pub fn unpack_into_library(root: &Path, package: &Deck) -> Result<PathBuf, LibraryError> {
     let folder = root.join(package.id().as_str());
     if folder.exists() {
         return Err(LibraryError::AlreadyExists { id: package.id().to_string() });
@@ -520,7 +527,7 @@ pub fn import_widget(root: &Path, deck: &Path) -> Result<WidgetSummary, LibraryE
     fs::create_dir_all(root).map_err(io(format!("creating {}", root.display())))?;
     package.unpack(&staging).map_err(not_a_package)?;
     fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
-    summarize(&folder)?.ok_or(LibraryError::NotFound { id: package.id().to_string() })
+    Ok(folder)
 }
 
 /// The scripts the widget editor shows, in tab order.

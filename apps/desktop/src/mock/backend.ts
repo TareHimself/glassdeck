@@ -822,6 +822,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return makeEffect(`local.user.ring-copy${n === 1 ? "" : `-${n}`}`, "Ring copy", "shader");
   },
   import_effect: () => null,
+  import_background: () => null,
   preview_effect: ({ run }) => {
     state.effectRun = run as number;
     return null;

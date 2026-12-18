@@ -46,6 +46,7 @@ export function describeLibraryError(error: LibraryError): string {
       return "That file isn't a Glassdeck package.";
     case "not_a_widget":
     case "not_an_effect":
+    case "not_a_background":
       return `That .deck can't be imported: ${error.reason}`;
     case "unreadable":
       return describeUnreadable({ id: error.id, why: error.why });

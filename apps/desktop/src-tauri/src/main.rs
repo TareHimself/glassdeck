@@ -662,6 +662,15 @@ async fn import_effect(app: AppHandle) -> Result<Option<effects::EffectSummary>,
 
 #[tauri::command]
 #[specta::specta]
+async fn import_background(app: AppHandle) -> Result<Option<backgrounds::BackgroundSummary>, LibraryError> {
+    let Some(deck) = pick(app, |dialog| dialog.add_filter("Glassdeck package", &[Deck::EXTENSION]).blocking_pick_file()).await? else {
+        return Ok(None);
+    };
+    in_library(move |root| backgrounds::import_background(root, &deck).map(Some)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 async fn list_backgrounds() -> Result<backgrounds::BackgroundList, LibraryError> {
     in_library(backgrounds::list_backgrounds).await
 }
@@ -1502,6 +1511,7 @@ fn bindings() -> Builder<tauri::Wry> {
             check_effect,
             copy_ring,
             import_effect,
+            import_background,
             preview_effect,
             press_effect_key,
             stop_effect_preview,

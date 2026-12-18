@@ -85,22 +85,30 @@ function useShown(backgrounds: BackgroundSummary[]) {
 
 /** The background library: each one to open in its editor, and new ones made here. */
 export function Backgrounds() {
+  const navigate = useNavigate();
   const theme = useGlassdeckd(shownTheme);
   const { library, reload } = useBackgrounds();
-  const { problem, actions } = usePackageActions(reload);
+  const { problem, run, actions } = usePackageActions(reload);
   const [creating, setCreating] = useState<Creating>({ state: "closed" });
   const drag = useFileDrop((file) => setCreating({ state: "open", file, opened: Date.now() }));
   const { shown, search } = useShown(library.state === "ready" ? library.backgrounds : []);
   const openNew = () => setCreating({ state: "open", file: undefined, opened: Date.now() });
+  const importDeck = async () => {
+    const imported = await run(commands.importBackground());
+    if (imported) void navigate(`/backgrounds/${imported.id}`);
+  };
 
   return (
     <Stack gap="lg">
       <PageHeader
         title="Backgrounds"
         actions={
-          <Button variant="primary" onClick={openNew}>
-            New background
-          </Button>
+          <>
+            <Button onClick={() => void importDeck()}>Import .deck</Button>
+            <Button variant="primary" onClick={openNew}>
+              New background
+            </Button>
+          </>
         }
       />
       {search}

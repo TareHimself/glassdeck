@@ -13,7 +13,7 @@ use serde_json::json;
 use specta::Type;
 
 use crate::library::{
-    LibraryError, SCRIPTS, SourceEdit, SourceFile, UnreadablePackage, first_version, has_script, io, list_packages, manifest_text, read_manifest, read_sources,
+    LibraryError, SCRIPTS, SourceEdit, SourceFile, UnreadablePackage, first_version, has_script, io, unpack_into_library, list_packages, manifest_text, read_manifest, read_sources,
     typed_folder, write_manifest, write_sources,
 };
 
@@ -332,17 +332,7 @@ pub fn import_effect(root: &Path, deck: &Path) -> Result<EffectSummary, LibraryE
     if package.manifest().effect().is_none() {
         return Err(LibraryError::NotAnEffect { reason: format!("{} isn't a key effect", package.manifest().id) });
     }
-    let folder = root.join(package.id().as_str());
-    if folder.exists() {
-        return Err(LibraryError::AlreadyExists { id: package.id().to_string() });
-    }
-    let staging = root.join(format!(".new-{}", package.id()));
-    if staging.exists() {
-        fs::remove_dir_all(&staging).map_err(io(format!("clearing {}", staging.display())))?;
-    }
-    fs::create_dir_all(root).map_err(io(format!("creating {}", root.display())))?;
-    package.unpack(&staging).map_err(crate::library::not_a_package)?;
-    fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
+    let folder = unpack_into_library(root, &package)?;
     summarize(&folder)?.ok_or(LibraryError::NotFound { id: package.id().to_string() })
 }
 

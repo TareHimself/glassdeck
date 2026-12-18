@@ -112,6 +112,7 @@ export const commands = {
 	/**  A shader effect copied from the built-in ring. */
 	copyRing: (options?: InvokeOptions) => typedError<EffectSummary, LibraryError>(__TAURI_INVOKE("copy_ring", undefined, options)),
 	importEffect: (options?: InvokeOptions) => typedError<EffectSummary | null, LibraryError>(__TAURI_INVOKE("import_effect", undefined, options)),
+	importBackground: (options?: InvokeOptions) => typedError<BackgroundSummary | null, LibraryError>(__TAURI_INVOKE("import_background", undefined, options)),
 	/**  Starts drawing a key effect as presses arrive; frames arrive as `EffectPreviewUpdate`s. */
 	previewEffect: (run: PreviewRun, effect: PreviewedEffect, options?: InvokeOptions) => typedError<null, LibraryError>(__TAURI_INVOKE("preview_effect", { run, effect }, options)),
 	/**  A key of the layout going down or up, by its index, for the previewed effect. */
@@ -781,7 +782,7 @@ export type LibraryError = { kind: "invalid_title"; reason: string } | { kind: "
 /**  A file to import that isn't a `.deck` this build reads; the log says why */
 { kind: "not_a_package" } | 
 /**  A `.deck` to import that holds another type of package */
-{ kind: "not_a_widget"; reason: string } | { kind: "not_an_effect"; reason: string } | 
+{ kind: "not_a_widget"; reason: string } | { kind: "not_an_effect"; reason: string } | { kind: "not_a_background"; reason: string } | 
 /**  A key effect setting out of range, such as its linger */
 { kind: "invalid_effect"; reason: string } | { kind: "invalid_version"; reason: string } | 
 /**  A preview time that isn't a number of seconds from 0 on */
