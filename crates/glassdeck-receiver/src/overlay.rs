@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use resvg::tiny_skia::{FilterQuality, Paint, Pattern, Pixmap, SpreadMode, Transform};
 
-use crate::key_icons::{self, Icon};
 use glassdeck_layout::keymap::Keymap;
 
 /// Keycaps as the app's Overview draws them, in panel pixels: a translucent cap with a faint
@@ -27,7 +26,6 @@ const NAME_PX: f32 = 11.0;
 const NAME_PAD: f32 = 9.0;
 const NAME_ALPHA: u8 = 140;
 /// An icon's side, as a share of the key's shorter side
-const ICON_SHARE: f32 = 0.42;
 
 /// What the key labels need: a font and which keyboard layout to place them on.
 #[derive(Clone)]
@@ -48,15 +46,11 @@ pub enum Cap {
     Label(String),
     /// A key a key layer placed: the slot's name small in the top left, and the key's face
     Placed { name: String, face: Face },
-    /// Nothing at all, not even the cap
-    Nothing,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Face {
     Empty,
-    Text(String),
-    Icon(Icon),
     /// Covers the whole cap, under the name
     Picture(Arc<Pixmap>),
 }
@@ -121,7 +115,6 @@ impl Overlay {
                 match look {
                     Cap::Label(label) => canvas.keycap(labels.font, at_origin, label, scale_x, scale_y),
                     Cap::Placed { name, face } => canvas.placed(labels.font, at_origin, name, face, scale_x, scale_y),
-                    Cap::Nothing => {}
                 }
                 let mut pixels = vec![0u32; w * h];
                 for p in &canvas.pixels {
@@ -223,7 +216,7 @@ impl Canvas {
         self.text(font, label, left, baseline, label_px, LABEL_COLOR, LABEL_ALPHA);
     }
 
-    /// A placed key: the cap, the slot's name small in its top left, and the key's face in its middle.
+    /// A placed key: the cap, the key's face over it, and the slot's name small in its top left.
     fn placed(&mut self, font: &Font, cap: Rect, name: &str, face: &Face, scale_x: f32, scale_y: f32) {
         self.cap(cap, KEY_RADIUS * scale_y, CAP_BORDER_WIDTH * scale_y);
         if let Face::Picture(picture) = face {
@@ -233,22 +226,6 @@ impl Canvas {
         let capital_height = font.metrics('H', name_px).height as f32;
         let (left, top) = (cap.x as f32 + NAME_PAD * scale_x, cap.y as f32 + NAME_PAD * scale_y);
         self.text(font, name, left, top + capital_height, name_px, LABEL_COLOR, NAME_ALPHA);
-        match face {
-            Face::Empty | Face::Picture(_) => {}
-            Face::Text(text) => {
-                let px = fitted_size(font, text, LABEL_PX * scale_y, cap.w as f32 - 2.0 * LABEL_SIDE_PAD * scale_x);
-                let (left, baseline) = centred(font, text, px, cap);
-                self.text(font, text, left, baseline, px, LABEL_COLOR, LABEL_ALPHA);
-            }
-            Face::Icon(icon) => {
-                let size = (cap.w.min(cap.h) as f32 * ICON_SHARE).round().max(1.0) as i32;
-                let (x0, y0) = (cap.x + (cap.w - size) / 2, cap.y + (cap.h - size) / 2);
-                for (i, coverage) in key_icons::coverage(*icon, size as u32).into_iter().enumerate() {
-                    let alpha = (u32::from(coverage) * u32::from(LABEL_ALPHA) / 255) as u8;
-                    self.plot(x0 + i as i32 % size, y0 + i as i32 / size, LABEL_COLOR, alpha);
-                }
-            }
-        }
     }
 
     /// `picture` scaled to cover the rounded cap, its middle kept.
@@ -371,17 +348,15 @@ mod tests {
     }
 
     #[test]
-    fn the_iso_enters_lower_half_is_never_drawn_and_nothing_draws_nothing() {
+    fn the_iso_enters_lower_half_is_never_drawn() {
         let labels = Labels { font: crate::built_in_font(), variant: Variant::Iso, keymap: Keymap::default_for(Variant::Iso) };
-        let caps = [(2, Cap::Label("A".into())), (3, Cap::Nothing), (ISO_ENTER_LOWER_HALF, Cap::Label("A".into()))];
+        let caps = [(2, Cap::Label("A".into())), (ISO_ENTER_LOWER_HALF, Cap::Label("A".into()))];
         let changes = Overlay::caps(&labels, &caps, PANEL_WIDTH as usize, PANEL_HEIGHT as usize);
-        assert_eq!(changes.len(), 2, "the lower half is left out");
-        let Change::Label { pixels, .. } = &changes[1] else { panic!("a cap") };
-        assert!(pixels.iter().all(|&p| p == 0), "nothing is drawn");
+        assert_eq!(changes.len(), 1, "the lower half is left out");
     }
 
     #[test]
-    fn a_placed_key_shows_its_name_top_left_and_its_icon_in_the_middle() {
+    fn a_placed_key_shows_its_name_top_left() {
         let font = crate::built_in_font();
         let cap = Rect { x: 0, y: 0, w: 120, h: 120 };
         let ink = |face: &Face| {
@@ -391,9 +366,6 @@ mod tests {
         };
         let name_only = ink(&Face::Empty);
         assert!(name_only.iter().all(|&(x, y)| x < 40 && y < 30), "the name sits top left");
-        let with_icon = ink(&Face::Icon(Icon::Play));
-        let middle = with_icon.iter().filter(|&&(x, y)| (40..80).contains(&x) && (40..80).contains(&y)).count();
-        assert!(middle > 200, "the icon is in the middle: {middle}");
     }
 
     #[test]

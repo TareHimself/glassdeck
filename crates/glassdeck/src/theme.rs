@@ -320,13 +320,13 @@ fn library_layers(theme: &Theme, library: &Path) -> Result<BTreeMap<String, Stri
     Ok(layers)
 }
 
-/// The key set packages the layers use, built-in sets aside.
+/// The key set packages the layers use.
 fn layer_key_sets(layers: &BTreeMap<String, String>) -> Result<Vec<String>> {
     let mut sets = std::collections::BTreeSet::new();
     for path in layers.values() {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
         let layer: glassdeck_key_layers::doc::LayerFile = serde_json::from_str(&text).with_context(|| format!("parsing {path}"))?;
-        sets.extend(layer.sets.into_keys().filter(|set| !glassdeck_key_layers::built_in::BuiltInKey::is_built_in_set(set)));
+        sets.extend(layer.sets.into_keys());
     }
     Ok(sets.into_iter().collect())
 }

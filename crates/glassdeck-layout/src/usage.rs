@@ -107,6 +107,7 @@ pub fn send_usage(code: &str) -> Option<SendUsage> {
         "AUDIO_VOL_DOWN" => 0xea,
         "BRIGHTNESS_UP" => 0x6f,
         "BRIGHTNESS_DOWN" => 0x70,
+        "SYSTEM_SLEEP" => 0x32,
         _ => {
             return usage(code).map(|usage| match usage {
                 Usage::Key(key) => SendUsage::Key(key),

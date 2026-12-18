@@ -99,44 +99,41 @@ test("an edited layer the theme uses needs applying again", async ({ page }) => 
   await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeVisible({ timeout: 1000 });
 });
 
-test("the Layer editor places a key dragged onto the keyboard, with a Send key's code and label", async ({ page }) => {
+test("the Layer editor places a key dragged onto the keyboard", async ({ page }) => {
   await page.goto("/layers");
   await page.getByRole("link", { name: "New layer" }).click();
-  await page.getByRole("textbox", { name: "Layer name" }).fill("Shortcuts");
+  await page.getByRole("textbox", { name: "Layer name" }).fill("Keys");
   await expect(page.getByText("Add a key set to pick its keys.")).toBeVisible();
 
   await page.getByRole("button", { name: "Add key set" }).click();
   await expect(page.getByRole("heading", { name: "Add a key set" })).toBeVisible();
-  await page.getByRole("searchbox", { name: "Search key sets" }).fill("built");
-  await page.getByRole("article", { name: "Built in" }).getByRole("button", { name: "Add" }).click();
-  await expect(page.getByRole("textbox", { name: "Layer name" })).toHaveValue("Shortcuts");
+  await page.getByRole("searchbox", { name: "Search key sets" }).fill("media");
+  await page.getByRole("article", { name: "Media" }).getByRole("button", { name: "Add" }).click();
+  await expect(page.getByRole("textbox", { name: "Layer name" })).toHaveValue("Keys");
   await page.getByRole("button", { name: "Add key set" }).click();
-  await expect(page.getByRole("article", { name: "Built in" })).toContainText("In this layer");
-  await page.getByRole("button", { name: "← Shortcuts" }).click();
-  const send = page.getByRole("button", { name: "Drag Send onto a key" });
-  await send.click();
+  await expect(page.getByRole("article", { name: "Media" })).toContainText("In this layer");
+  await page.getByRole("button", { name: "← Keys" }).click();
+  const play = page.getByRole("button", { name: "Drag Play onto a key" });
+  await play.click();
   await expect(page.getByText("0 keys placed")).toBeVisible();
-  await send.dragTo(page.getByRole("button", { name: "F8", exact: true }), { steps: 6 });
-  await send.dragTo(page.getByRole("button", { name: "F9", exact: true }), { steps: 6 });
+  await play.dragTo(page.getByRole("button", { name: "F8", exact: true }), { steps: 6 });
+  await page.getByRole("button", { name: "Drag Next onto a key" }).dragTo(page.getByRole("button", { name: "F9", exact: true }), { steps: 6 });
   await expect(page.getByText("2 keys placed")).toBeVisible();
-  await expect(page.getByText("Click keys to place")).toHaveCount(0);
-
-  await page.getByRole("textbox", { name: "Code" }).fill("kc_f13");
-  await page.getByLabel("Label").fill("Go");
   await expect(page.getByText("Prevented")).toBeVisible();
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page).toHaveURL(/\/layers\/shortcuts$/);
+  await expect(async () => {
+    await page.getByRole("button", { name: "Save" }).click({ timeout: 1000 });
+    await expect(page).toHaveURL(/\/layers\/keys$/, { timeout: 1000 });
+  }).toPass();
   await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
 
-  const saved = await page.evaluate(() => window.glassdeckMock?.layers().find((l) => l.id === "shortcuts")?.layer);
-  expect(saved?.sets).toEqual({ builtin: {} });
-  expect(Object.keys(saved?.slots ?? {})).toEqual(["KC_F8", "KC_F9"]);
-  expect(saved?.slots.KC_F8).toEqual({ set: "builtin", key: "send", options: {} });
-  expect(saved?.slots.KC_F9).toEqual({ set: "builtin", key: "send", options: { code: "KC_F13", label: "Go" } });
+  const media = "key_set.local.user.media";
+  const saved = await page.evaluate(() => window.glassdeckMock?.layers().find((l) => l.id === "keys")?.layer);
+  expect(saved?.sets).toEqual({ [media]: {} });
+  expect(saved?.slots).toEqual({ KC_F8: { set: media, key: "play", options: {} }, KC_F9: { set: media, key: "next", options: {} } });
 
   await page.getByRole("button", { name: "Remove from this layer" }).click();
   await expect(page.getByText("Nothing here in this layer. Drag a key here from below.")).toBeVisible();
-  await page.getByRole("button", { name: "Take Built in out of this layer" }).click();
+  await page.getByRole("button", { name: "Take Media out of this layer" }).click();
   await expect(page.getByText("0 keys placed")).toBeVisible();
 });
 
@@ -150,25 +147,24 @@ test("the Layers library searches and deletes layers", async ({ page }) => {
   await expect(page.getByRole("article")).toHaveCount(3);
 });
 
-test("the Key sets library lists the library's sets before the built-in ones, with each key as it draws itself", async ({ page }) => {
+test("the Key sets library lists every set by title, with each key as it draws itself, and a card opens its keys", async ({ page }) => {
   await page.goto("/key-sets");
   const cards = page.getByRole("article");
-  await expect(cards.first()).toHaveAttribute("aria-label", "OBS");
-  await expect(cards.last()).toHaveAttribute("aria-label", "Media keys");
+  await expect(cards).toHaveCount(4);
+  await expect(cards.first()).toHaveAttribute("aria-label", "Media");
+  await expect(cards.last()).toHaveAttribute("aria-label", "Spotify");
   await expect(page.getByRole("article", { name: "OBS" }).locator("img")).toHaveCount(4);
-  await expect(page.getByRole("link", { name: "Edit Built in" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Edit OBS" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Edit Media" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Show all/ })).toHaveCount(0);
 
-  await page.getByRole("link", { name: "Show all 7 keys" }).click();
-  await expect(page.getByRole("heading", { name: "Built in" })).toBeVisible();
-  await expect(page.getByText("Locks the PC (Win+L)")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Edit code" })).toHaveCount(0);
+  await page.getByRole("article", { name: "Shortcuts" }).click();
+  await expect(page.getByRole("heading", { name: "Shortcuts" })).toBeVisible();
+  await expect(page.getByText("Replaces the key's own code")).toHaveCount(5);
   await page.getByRole("searchbox", { name: "Search keys" }).fill("dim");
-  await expect(page.getByText("Screen brightness down")).toBeVisible();
-  await expect(page.getByText("Locks the PC (Win+L)")).toHaveCount(0);
+  await expect(page.getByText("Replaces the key's own code")).toHaveCount(1);
   await page.getByRole("link", { name: "Key sets" }).first().click();
 
-  await page.getByRole("link", { name: "Show all 5 keys" }).click();
+  await page.getByRole("link", { name: "OBS", exact: true }).click();
   await expect(page.getByText("Replaces the key's own code")).toHaveCount(3);
   await expect(page.getByText("The key still types as usual")).toHaveCount(2);
   await page.getByRole("link", { name: "Edit code" }).click();

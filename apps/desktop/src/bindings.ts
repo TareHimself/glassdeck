@@ -685,9 +685,7 @@ export type KeySetSource = {
 export type KeySetSummary = {
 	id: string,
 	title: string,
-	/**  Empty for a built-in set */
 	version: string,
-	built_in: boolean,
 	keys: SetKey[],
 	/**  Why its keys can't be listed: its script failed before it declared them */
 	problem: string | null,

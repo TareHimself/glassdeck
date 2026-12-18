@@ -9,7 +9,6 @@ mod indicator;
 mod key_effect;
 mod kept_locale;
 mod key_caps;
-mod key_icons;
 mod scanner_out;
 mod key_presses;
 mod keymap_file;

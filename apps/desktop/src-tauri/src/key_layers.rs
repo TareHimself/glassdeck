@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use base64::Engine;
 
-use glassdeck_key_layers::built_in::{BUILT_IN_SET, MEDIA_ICONS_SET};
 use glassdeck_key_layers::doc::{layer_file_name, LayerFile, PlacedKey, SetSettings, LAYERS_FOLDER, LAYER_FORMAT};
 use glassdeck_layout::keymap::{KeyAction, Keymap};
 use glassdeck_package::{new_manifest, write_details, DeckFormat, DeckManifest, DesignedKey, Kind, KeySetDetails, PackageId, PackageType, QualifiedId, API, KEYBOARD_SCRIPT, MANIFEST};
@@ -187,9 +186,7 @@ pub struct DesignedKeyEdit {
 pub struct KeySetSummary {
     pub id: String,
     pub title: String,
-    /// Empty for a built-in set
     pub version: String,
-    pub built_in: bool,
     pub keys: Vec<SetKey>,
     /// Why its keys can't be listed: its script failed before it declared them
     pub problem: Option<String>,
@@ -201,33 +198,10 @@ pub struct KeySetList {
     pub unreadable: Vec<UnreadablePackage>,
 }
 
-fn built_in_sets() -> Vec<KeySetSummary> {
-    let keys = |list: &[(&str, &str, bool)]| list.iter().map(|&(id, title, prevents_default)| SetKey { id: id.into(), title: title.into(), prevents_default, design: None }).collect();
-    vec![
-        KeySetSummary {
-            id: BUILT_IN_SET.into(),
-            title: "Built in".into(),
-            version: String::new(),
-            built_in: true,
-            keys: keys(&[("image", "Image", false), ("send", "Send", true), ("blank", "Blank", true), ("lock", "Lock", true), ("dim", "Dim", true), ("bright", "Bright", true), ("sleep", "Sleep", true)]),
-            problem: None,
-        },
-        KeySetSummary {
-            id: MEDIA_ICONS_SET.into(),
-            title: "Media keys".into(),
-            version: String::new(),
-            built_in: true,
-            keys: keys(&[("prev", "Previous", false), ("play", "Play", false), ("next", "Next", false), ("mute", "Mute", false), ("vol-down", "Volume down", false), ("vol-up", "Volume up", false)]),
-            problem: None,
-        },
-    ]
-}
-
-/// The library's key sets, each with the keys its script declares, then the built-in ones.
+/// The library's key sets, each with the keys its script declares.
 pub fn list_key_sets(root: &Path, scratch: &Path) -> Result<KeySetList, LibraryError> {
     let (mut sets, unreadable) = library::list_packages(root, PackageType::KeySet, |folder| summarize_key_set(folder, scratch))?;
     sets.sort_by_key(|s| s.title.to_lowercase());
-    sets.extend(built_in_sets());
     Ok(KeySetList { sets, unreadable })
 }
 
@@ -245,7 +219,7 @@ fn summarize_key_set(folder: &Path, scratch: &Path) -> Result<Option<KeySetSumma
         Ok(keys) => (keys, None),
         Err(e) => (Vec::new(), Some(format!("{e:#}"))),
     };
-    Ok(Some(KeySetSummary { id: id.to_string(), title: deck.title.clone(), version: deck.version.to_string(), built_in: false, keys, problem }))
+    Ok(Some(KeySetSummary { id: id.to_string(), title: deck.title.clone(), version: deck.version.to_string(), keys, problem }))
 }
 
 /// Packs the folder and runs its script's top level, as glassdeckd does, for the keys it declares.
@@ -433,13 +407,70 @@ mod tests {
     #[test]
     fn layers_save_under_a_free_id_and_list_back() {
         let root = scratch("layers");
-        let layer = Layer { name: "Music keys".into(), sets: BTreeMap::from([("media-icons".into(), Map::new())]), slots: BTreeMap::from([("KC_F8".into(), Placed { set: "media-icons".into(), key: "play".into(), options: Map::new() })]) };
+        let layer = Layer { name: "Music keys".into(), sets: BTreeMap::from([("key_set.local.user.media".into(), Map::new())]), slots: BTreeMap::from([("KC_F8".into(), Placed { set: "key_set.local.user.media".into(), key: "play".into(), options: Map::new() })]) };
         assert_eq!(save_layer(&root, None, layer.clone()).unwrap(), "music-keys");
         assert_eq!(save_layer(&root, None, layer.clone()).unwrap(), "music-keys-2");
         let listed = list_layers(&root).unwrap();
         assert_eq!(listed.layers.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["music-keys", "music-keys-2"]);
         assert_eq!(listed.layers[0].layer, layer);
         assert!(save_layer(&root, Some("music-keys".into()), Layer { name: " ".into(), ..layer }).is_err(), "a name is needed");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The sample key sets in content/key-sets, copied into a library at `root`.
+    fn sample_sets(root: &Path) {
+        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/key-sets");
+        for name in ["media", "shortcuts"] {
+            let folder = root.join(format!("key_set.local.user.{name}"));
+            fs::create_dir_all(&folder).unwrap();
+            for file in [MANIFEST, KEYBOARD_SCRIPT] {
+                fs::copy(content.join(name).join(file), folder.join(file)).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn the_sample_key_sets_draw_every_key_and_send_their_codes() {
+        use glassdeck_layout::usage::{SendUsage, send_usage};
+        let root = scratch("samples");
+        let scratch = root.join(".scratch");
+        sample_sets(&root);
+        let listed = list_key_sets(&root, &scratch).unwrap();
+        let keys_of = |title: &str| listed.sets.iter().find(|s| s.title == title).unwrap().keys.iter().map(|k| (k.id.clone(), k.prevents_default)).collect::<Vec<_>>();
+        let preventing = |ids: &[&str]| ids.iter().map(|id| (id.to_string(), true)).collect::<Vec<_>>();
+        assert_eq!(keys_of("Media"), preventing(&["mute", "next", "play", "prev", "vol-down", "vol-up"]));
+        assert_eq!(keys_of("Shortcuts"), preventing(&["blank", "bright", "dim", "lock", "sleep"]));
+
+        let code = |code: &str| send_usage(code).unwrap();
+        let expected: [(&str, &str, Vec<SendUsage>); 10] = [
+            ("media", "prev", vec![code("KC_MEDIA_PREV_TRACK")]),
+            ("media", "play", vec![code("KC_MEDIA_PLAY_PAUSE")]),
+            ("media", "next", vec![code("KC_MEDIA_NEXT_TRACK")]),
+            ("media", "mute", vec![code("KC_AUDIO_MUTE")]),
+            ("media", "vol-down", vec![code("KC_AUDIO_VOL_DOWN")]),
+            ("media", "vol-up", vec![code("KC_AUDIO_VOL_UP")]),
+            ("shortcuts", "lock", vec![code("KC_LEFT_GUI"), code("KC_L")]),
+            ("shortcuts", "dim", vec![code("KC_BRIGHTNESS_DOWN")]),
+            ("shortcuts", "bright", vec![code("KC_BRIGHTNESS_UP")]),
+            ("shortcuts", "sleep", vec![code("KC_SYSTEM_SLEEP")]),
+        ];
+        for (set, key, held) in expected {
+            let id = QualifiedId::parse(&format!("key_set.local.user.{set}")).unwrap();
+            let folder = library::typed_folder(&root, &id, PackageType::KeySet).unwrap();
+            let sends = with_board(&folder, &id, &scratch, |installed| {
+                let mut running = glassdeck_widget::key_set::KeySet::start(installed);
+                running.show(vec![glassdeck_widget::key_set::ShownKey { slot: 0, key: key.into(), options: Map::new(), set_options: Map::new(), size: (48, 48) }]);
+                running.press(0, true);
+                running.press(0, false);
+                Ok(running.take_sends())
+            })
+            .unwrap();
+            let downs: Vec<SendUsage> = sends.iter().filter(|s| s.down).map(|s| s.usage).collect();
+            assert_eq!(downs, held, "{set}/{key} holds these down");
+            assert_eq!(sends.iter().filter(|s| !s.down).count(), held.len(), "{set}/{key} lets them all go");
+            let drawn = draw_set_keys(&root, &id, (48, 48), &scratch).unwrap();
+            assert!(drawn.iter().all(|k| k.face.starts_with("data:image/png;base64,")), "{set} draws every key");
+        }
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -450,7 +481,7 @@ mod tests {
         assert_eq!(made.problem, None);
         assert_eq!(made.keys, [SetKey { id: "main".into(), title: "Spotify".into(), prevents_default: true, design: None }]);
         let listed = list_key_sets(&root, &root.join(".scratch")).unwrap();
-        assert_eq!(listed.sets.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["key_set.local.user.spotify", "builtin", "media-icons"]);
+        assert_eq!(listed.sets.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["key_set.local.user.spotify"]);
         fs::remove_dir_all(&root).unwrap();
     }
 

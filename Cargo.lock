@@ -2231,7 +2231,6 @@ dependencies = [
 name = "glassdeck-key-layers"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "glassdeck-layout",
  "serde",
  "serde_json",
@@ -2331,7 +2330,6 @@ name = "glassdeck-receiver"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.23.1",
  "cc",
  "clap 4.6.9",
  "drm",

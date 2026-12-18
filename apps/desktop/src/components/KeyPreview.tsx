@@ -46,7 +46,7 @@ function KeyCap({ layout, index: i, rect, look, takesDrop, onPress }: { layout: 
       aria-label={cap.kind === "placed" ? `${keyName(layout, i)}, ${cap.title}` : keyName(layout, i)}
       onClick={onPress}
     >
-      {cap.kind === "placed" && cap.face?.kind === "drawn" ? (
+      {cap.kind === "placed" && cap.face ? (
         <>
           <img className={styles.drawn} src={cap.face.src} alt="" />
           <span aria-hidden="true" className={styles.corner}>
@@ -59,11 +59,6 @@ function KeyCap({ layout, index: i, rect, look, takesDrop, onPress }: { layout: 
             {layout.labels[i]}
           </span>
           <span className={styles.face}>
-            {cap.face?.kind === "icon" && (
-              <svg viewBox="0 0 24 24" className={styles.icon} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d={cap.face.d} />
-              </svg>
-            )}
             <span className={styles.caption}>{cap.title}</span>
           </span>
         </>
@@ -82,12 +77,7 @@ export function MiniKeyboard({ layout, placed, label }: { layout: PanelLayout; p
         const key = placed(i);
         return (
           <span key={i} title={layout.labels[i]} className={styles.miniKey} data-placed={key ? true : undefined} style={placedOnPanel(rect)}>
-            {key?.face?.kind === "drawn" && <img className={styles.drawn} src={key.face.src} alt="" />}
-            {key?.face?.kind === "icon" && (
-              <svg viewBox="0 0 24 24" className={styles.miniIcon} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d={key.face.d} />
-              </svg>
-            )}
+            {key?.face && <img className={styles.drawn} src={key.face.src} alt="" />}
           </span>
         );
       })}

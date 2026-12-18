@@ -30,7 +30,7 @@ export function useLayers(): Listed<LayerItem> {
   return useLayerStore((s) => s.listed);
 }
 
-/** The key sets, built-in ones first, read again each time a screen using them opens. */
+/** The library's key sets, read again each time a screen using them opens. */
 export function useKeySets(): Listed<KeySetSummary> {
   useEffect(() => {
     void reloadKeySets();
@@ -40,31 +40,6 @@ export function useKeySets(): Listed<KeySetSummary> {
 
 export function itemsOf<T>(listed: Listed<T>): T[] {
   return listed.state === "ready" ? listed.items : [];
-}
-
-/** Icon paths on a 24 px grid, as the mocks draw them. */
-export const ICONS = {
-  prev: "M18 6v12l-9-6z M7 6v12",
-  play: "M8 5v14l11-7z",
-  next: "M6 6v12l9-6z M17 6v12",
-  micoff: "M15 10V6a3 3 0 0 0-5.9-.8 M9 9v2a3 3 0 0 0 5 2.2 M5 11a7 7 0 0 0 11.5 5.3 M19 11a7 7 0 0 1-.4 2.3 M12 18v3 M4 4l16 16",
-  lock: "M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M8 11V8a4 4 0 0 1 8 0v3",
-  dim: "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z M12 4v2 M12 18v2 M4 12h2 M18 12h2",
-  bright: "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2",
-  image: "M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4",
-  moon: "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z",
-  send: "M4 12h13 M12 6l6 6-6 6",
-  blank: "M5 5h14v14H5z",
-} as const;
-
-/** Built-in keys' icons, by set then key. A key set's own keys draw themselves on the keyboard, so they show their title here. */
-const BUILT_IN_ICONS: Record<string, Record<string, string>> = {
-  builtin: { image: ICONS.image, send: ICONS.send, blank: ICONS.blank, lock: ICONS.lock, dim: ICONS.dim, bright: ICONS.bright, sleep: ICONS.moon },
-  "media-icons": { prev: ICONS.prev, play: ICONS.play, next: ICONS.next, mute: ICONS.micoff, "vol-down": ICONS.dim, "vol-up": ICONS.bright },
-};
-
-export function iconOf(set: string, key: string): string | null {
-  return BUILT_IN_ICONS[set]?.[key] ?? null;
 }
 
 /** What a placed key is, from its set's listing: null when the set or key isn't there. */
@@ -121,9 +96,9 @@ export function stackedLayers(theme: Theme): string[] {
   return [...new Set([...(theme.stacks?.base ?? []), ...(theme.stacks?.fn ?? [])].map((e) => e.layer))];
 }
 
-/** The key set packages `layers` use, built-in sets aside. */
+/** The key set packages `layers` use. */
 export function layerKeySets(layers: Layer[]): string[] {
-  return [...new Set(layers.flatMap((l) => Object.keys(l.sets)))].filter((set) => !(set in BUILT_IN_ICONS));
+  return [...new Set(layers.flatMap((l) => Object.keys(l.sets)))];
 }
 
 const APPLIED_LAYERS = "glassdeck.applied-layers";
@@ -185,8 +160,8 @@ export function withoutDraft(state: unknown): Record<string, unknown> {
   return rest;
 }
 
-/** What a key shows: a built-in key's icon, or a key set's key as its set draws it. */
-export type Face = { kind: "icon"; d: string } | { kind: "drawn"; src: string };
+/** What a key shows: the key as its set draws it. */
+export type Face = { src: string };
 
 const stampOf = (set: KeySetSummary) => `${set.id}|${set.version}|${JSON.stringify(set.keys)}`;
 const useFaceStore = create<{ drawn: Record<string, Record<string, string>> }>(() => ({ drawn: {} }));
@@ -220,34 +195,19 @@ export function forgetFaces(id: string) {
 /** Each key's face in `sets`, drawing the sets' keys the first time they're asked for. */
 export function useFaces(sets: KeySetSummary[]): (set: string, key: string) => Face | null {
   const drawn = useFaceStore((s) => s.drawn);
-  const wanted = sets.filter((s) => !s.built_in && !s.problem);
+  const wanted = sets.filter((s) => !s.problem);
   const stamps = wanted.map(stampOf).join("\n");
   useEffect(() => {
     for (const set of wanted) void drawFaces(set);
   }, [stamps]);
   return (setId, key) => {
-    const icon = iconOf(setId, key);
-    if (icon) return { kind: "icon", d: icon };
     const set = sets.find((s) => s.id === setId);
     const src = set ? drawn[stampOf(set)]?.[key] : undefined;
-    return src ? { kind: "drawn", src } : null;
+    return src ? { src } : null;
   };
 }
 
-const BUILT_IN_WHAT: Record<string, Record<string, string>> = {
-  builtin: {
-    image: "Shows a picture; the key types as usual",
-    send: "Shows a label and types a key you pick",
-    blank: "Dark, and types nothing",
-    lock: "Locks the PC (Win+L)",
-    dim: "Screen brightness down",
-    bright: "Screen brightness up",
-    sleep: "Puts the PC to sleep",
-  },
-};
-
 /** What pressing a key does, in a few words. */
-export function whatKeyDoes(set: KeySetSummary, key: SetKey): string {
-  if (set.built_in) return BUILT_IN_WHAT[set.id]?.[key.id] ?? "Icon only";
+export function whatKeyDoes(key: SetKey): string {
   return key.prevents_default ? "Replaces the key's own code" : "The key still types as usual";
 }

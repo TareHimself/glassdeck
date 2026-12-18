@@ -204,21 +204,26 @@ export const PANEL_LAYOUT: PanelLayout = { keys: KEYS, labels: KEY_LABELS, slots
 const SET_KEYS = (keys: [string, string, boolean][]): SetKey[] => keys.map(([id, title, prevents_default]) => ({ id, title, prevents_default, design: null }));
 const DESIGNED = (id: string, title: string, look: string, tint: string | null = null): SetKey => ({ id, title, prevents_default: false, design: { look, tint } });
 
-/** The library's sets, then the built-in ones, as `list_key_sets` sends them. */
+const SAMPLE_SET = (name: string, title: string, keys: [string, string][]): KeySetSummary => ({ id: `key_set.local.user.${name}`, title, version: "1.0.0", problem: null, keys: SET_KEYS(keys.map(([id, title]) => [id, title, true])) });
+
+/** The library's sets, as `list_key_sets` sends them. Media and Shortcuts are the samples in content/key-sets. */
 export const KEY_SETS: KeySetSummary[] = [
-  { id: "key_set.local.user.obs", title: "OBS", version: "1.0.0", built_in: false, problem: null, keys: [...SET_KEYS([["record", "Record", true], ["scene-1", "Scene 1", true], ["scene-2", "Scene 2", true]]), DESIGNED("replay", "Replay", "icons/replay.svg"), DESIGNED("clip", "Clip", "icons/camera.svg", "#3ecf8eff")] },
-  { id: "key_set.local.user.spotify", title: "Spotify", version: "1.0.0", built_in: false, problem: null, keys: SET_KEYS([["prev", "Previous", true], ["play", "Play", true], ["next", "Next", true]]) },
-  { id: "builtin", title: "Built in", version: "", built_in: true, problem: null, keys: SET_KEYS([["image", "Image", false], ["send", "Send", true], ["blank", "Blank", true], ["lock", "Lock", true], ["dim", "Dim", true], ["bright", "Bright", true], ["sleep", "Sleep", true]]) },
-  { id: "media-icons", title: "Media keys", version: "", built_in: true, problem: null, keys: SET_KEYS([["prev", "Previous", true], ["play", "Play", true], ["next", "Next", true], ["mute", "Mute", true], ["vol-down", "Volume down", true], ["vol-up", "Volume up", true]]) },
+  SAMPLE_SET("media", "Media", [["mute", "Mute"], ["next", "Next"], ["play", "Play"], ["prev", "Previous"], ["vol-down", "Volume down"], ["vol-up", "Volume up"]]),
+  { id: "key_set.local.user.obs", title: "OBS", version: "1.0.0", problem: null, keys: [...SET_KEYS([["record", "Record", true], ["scene-1", "Scene 1", true], ["scene-2", "Scene 2", true]]), DESIGNED("replay", "Replay", "icons/replay.svg"), DESIGNED("clip", "Clip", "icons/camera.svg", "#3ecf8eff")] },
+  SAMPLE_SET("shortcuts", "Shortcuts", [["blank", "Blank"], ["bright", "Bright"], ["dim", "Dim"], ["lock", "Lock"], ["sleep", "Sleep"]]),
+  { id: "key_set.local.user.spotify", title: "Spotify", version: "1.0.0", problem: null, keys: SET_KEYS([["prev", "Previous", true], ["play", "Play", true], ["next", "Next", true]]) },
 ];
+
+const MEDIA = "key_set.local.user.media";
+const SHORTCUTS = "key_set.local.user.shortcuts";
 
 const placed = (set: string, key: string, options: Record<string, Value> = {}): Placed => ({ set, key, options });
 
 export const LAYERS: LayerItem[] = [
-  { id: "desk", layer: { name: "Desk", sets: { builtin: {}, "media-icons": {} }, slots: { KC_F5: placed("media-icons", "prev"), KC_F6: placed("media-icons", "play"), KC_F7: placed("builtin", "lock"), KC_F11: placed("media-icons", "vol-down"), KC_F12: placed("media-icons", "vol-up") } } },
+  { id: "desk", layer: { name: "Desk", sets: { [SHORTCUTS]: {}, [MEDIA]: {} }, slots: { KC_F5: placed(MEDIA, "prev"), KC_F6: placed(MEDIA, "play"), KC_F7: placed(SHORTCUTS, "lock"), KC_F11: placed(MEDIA, "vol-down"), KC_F12: placed(MEDIA, "vol-up") } } },
   { id: "music", layer: { name: "Music", sets: { "key_set.local.user.spotify": {} }, slots: { KC_F7: placed("key_set.local.user.spotify", "prev"), KC_F8: placed("key_set.local.user.spotify", "play"), KC_F9: placed("key_set.local.user.spotify", "next") } } },
   { id: "streaming", layer: { name: "Streaming", sets: { "key_set.local.user.obs": {} }, slots: { KC_F1: placed("key_set.local.user.obs", "record"), KC_F2: placed("key_set.local.user.obs", "scene-1"), KC_F3: placed("key_set.local.user.obs", "scene-2"), KC_F4: placed("key_set.local.user.obs", "replay") } } },
-  { id: "fn-tools", layer: { name: "Fn tools", sets: { builtin: {} }, slots: { KC_F1: placed("builtin", "dim"), KC_F2: placed("builtin", "bright"), KC_DELETE: placed("builtin", "sleep") } } },
+  { id: "fn-tools", layer: { name: "Fn tools", sets: { [SHORTCUTS]: {} }, slots: { KC_F1: placed(SHORTCUTS, "dim"), KC_F2: placed(SHORTCUTS, "bright"), KC_DELETE: placed(SHORTCUTS, "sleep") } } },
 ];
 
 export const KEY_SET_FILES: SourceFile[] = [

@@ -6,7 +6,6 @@ use std::fmt;
 use glassdeck_layout::keymap::{KeyAction, Keymap};
 use serde::{Deserialize, Serialize};
 
-use crate::built_in::BuiltInKey;
 use crate::{Entry, Layer, LayerId, Library, Options, Placement, Priority, SetId, KeyId, Slot, Stacks};
 
 pub const LAYER_FORMAT: u32 = 1;
@@ -200,7 +199,7 @@ impl KeyLayersDoc {
         if file.format != LAYER_FORMAT {
             return Err(error(format!("the layer {id} has format {}, not the {LAYER_FORMAT} this build reads", file.format)));
         }
-        if let Some(set) = file.sets.keys().find(|set| !BuiltInKey::is_built_in_set(set) && !self.key_sets.contains_key(*set)) {
+        if let Some(set) = file.sets.keys().find(|set| !self.key_sets.contains_key(*set)) {
             return Err(error(format!("the layer {id} uses the key set {set}, which isn't installed")));
         }
         let sets = file.sets.iter().map(|(set, settings)| (SetId(set.clone()), settings.options.clone())).collect();
@@ -211,12 +210,6 @@ impl KeyLayersDoc {
                 return Err(error(format!("the layer {id} places a key from {} on {name} but doesn't use that key set", placed.set)));
             }
             let prevents_default = self.declared(&placed.set, &placed.key).ok_or_else(|| error(format!("{} has no key {}", placed.set, placed.key)))?;
-            match BuiltInKey::find(&placed.set, &placed.key) {
-                Some(BuiltInKey::Image) => BuiltInKey::picture(&placed.options).map(drop),
-                Some(key) => key.sends(&placed.options).map(drop),
-                None => Ok(()),
-            }
-            .map_err(|why| error(format!("{name} in the layer {id}: {why}")))?;
             let set_options = file.sets[&placed.set].options.clone();
             let placement = Placement { set: SetId(placed.set.clone()), key: KeyId(placed.key.clone()), prevents_default, options: placed.options.clone(), set_options };
             slots.push((slot, placement));
@@ -226,10 +219,7 @@ impl KeyLayersDoc {
 
     /// Whether `set`'s `key` prevents the default action, if the set has that key.
     fn declared(&self, set: &str, key: &str) -> Option<bool> {
-        match BuiltInKey::find(set, key) {
-            Some(built_in) => Some(built_in.prevents_default()),
-            None => self.key_sets.get(set)?.get(key).map(|declared| declared.prevents_default),
-        }
+        self.key_sets.get(set)?.get(key).map(|declared| declared.prevents_default)
     }
 }
 
@@ -278,20 +268,27 @@ fn slot_name_text(name: &SlotName) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::built_in::MEDIA_ICONS_SET;
     use glassdeck_layout::Variant;
 
+    const MEDIA: &str = "key_set.local.user.media";
+    const SHORTCUTS: &str = "key_set.local.user.shortcuts";
+
+    /// `json` with the Media set's `prev` and the Shortcuts set's `blank` installed.
     fn doc(json: &str) -> KeyLayersDoc {
-        serde_json::from_str(json).unwrap()
+        let mut doc: KeyLayersDoc = serde_json::from_str(json).unwrap();
+        let key = |prevents_default| DeclaredKey { title: String::new(), prevents_default };
+        doc.key_sets.insert(MEDIA.into(), [("prev".into(), key(true))].into());
+        doc.key_sets.insert(SHORTCUTS.into(), [("blank".into(), key(true))].into());
+        doc
     }
 
     const MUSIC: &str = r#"{
         "layers": {
             "music": { "format": 1, "name": "Music",
-                "sets": { "media-icons": {}, "builtin": {} },
+                "sets": { "key_set.local.user.media": {}, "key_set.local.user.shortcuts": {} },
                 "slots": {
-                    "KC_F7": { "set": "media-icons", "key": "prev" },
-                    "key:20": { "set": "builtin", "key": "send", "options": { "label": "Hi", "code": "KC_F13" } } } } },
+                    "KC_F7": { "set": "key_set.local.user.media", "key": "prev" },
+                    "key:20": { "set": "key_set.local.user.shortcuts", "key": "blank", "options": { "label": "Hi" } } } } },
         "stacks": { "base": [ { "layer": "music", "priority": "high", "controlled": true } ], "fn": [ { "layer": "music" } ] }
     }"#;
 
@@ -304,9 +301,9 @@ mod tests {
         assert_eq!(music.name, "Music");
         assert_eq!(music.slots[&f7].key, KeyId("prev".into()));
         assert!(music.slots[&f7].prevents_default);
-        let send = &music.slots[&Slot::new(20).unwrap()];
-        assert!(send.prevents_default);
-        assert_eq!(send.options["label"], "Hi");
+        let blank = &music.slots[&Slot::new(20).unwrap()];
+        assert!(blank.prevents_default);
+        assert_eq!(blank.options["label"], "Hi");
         assert_eq!(placed.stacks.base, [Entry { layer: LayerId("music".into()), priority: Priority::High, controlled: true }]);
         assert_eq!(placed.stacks.fn_, [Entry { layer: LayerId("music".into()), priority: Priority::Normal, controlled: false }]);
         assert!(placed.unplaced.is_empty());
@@ -325,17 +322,17 @@ mod tests {
         let refused = |json: String| doc(&json).check().unwrap_err().0;
         assert!(refused(MUSIC.replace("\"layer\": \"music\", \"priority\"", "\"layer\": \"gone\", \"priority\"")).contains("gone"));
         assert!(refused(MUSIC.replace("\"key\": \"prev\"", "\"key\": \"rewind\"")).contains("no key rewind"));
-        assert!(refused(MUSIC.replace("\"media-icons\": {}, ", "")).contains("doesn't use that key set"));
+        assert!(refused(MUSIC.replace("\"key_set.local.user.media\": {}, ", "")).contains("doesn't use that key set"));
         assert!(refused(MUSIC.replace("key:20", "key:96")).contains("isn't a key position"));
         assert!(refused(MUSIC.replace("KC_F7", "F7")).contains("neither a code"));
         assert!(refused(MUSIC.replace("\"format\": 1", "\"format\": 2")).contains("format 2"));
-        assert!(refused(MUSIC.replace(MEDIA_ICONS_SET, "key_set.local.user.spotify")).contains("isn't installed"));
+        assert!(refused(MUSIC.replace(MEDIA, "key_set.local.user.spotify")).contains("isn't installed"));
     }
 
     #[test]
     fn a_plugin_key_is_checked_against_what_its_set_declares() {
         let spotify = "key_set.local.user.spotify";
-        let mut doc = doc(&MUSIC.replace(MEDIA_ICONS_SET, spotify).replace("\"key\": \"prev\"", "\"key\": \"play_pause\""));
+        let mut doc = doc(&MUSIC.replace(MEDIA, spotify).replace("\"key\": \"prev\"", "\"key\": \"play_pause\""));
         let play_pause = DeclaredKey { title: "Play/Pause".into(), prevents_default: true };
         doc.key_sets.insert(spotify.into(), [("play_pause".into(), play_pause)].into());
         let placed = doc.check().unwrap().place(&Keymap::default_for(Variant::Ansi));
@@ -350,17 +347,6 @@ mod tests {
         for bad in ["", "Music", "../x", "a.b", "a b"] {
             assert!(layer_file_name(bad).is_err(), "{bad}");
         }
-    }
-
-    #[test]
-    fn an_image_key_needs_a_small_base64_picture() {
-        let image = |options: &str| MUSIC.replace(r#"{ "set": "media-icons", "key": "prev" }"#, &format!(r#"{{ "set": "builtin", "key": "image", "options": {options} }}"#));
-        assert!(doc(&image(r#"{ "picture": "iVBORw0KGgo=" }"#)).check().is_ok());
-        let refused = |json: String| doc(&json).check().unwrap_err().0;
-        assert!(refused(image("{}")).contains("needs a picture"));
-        assert!(refused(image(r#"{ "picture": "not base64!" }"#)).contains("isn't base64"));
-        let big = "A".repeat(crate::built_in::MAX_PICTURE_BYTES / 3 * 4 + 8);
-        assert!(refused(image(&format!(r#"{{ "picture": "{big}" }}"#))).contains("KiB"));
     }
 
     #[test]

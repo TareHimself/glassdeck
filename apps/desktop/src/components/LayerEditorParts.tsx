@@ -6,7 +6,7 @@ import { centerOnPointer } from "./Drag";
 import styles from "./LayerEditorParts.module.css";
 import { PlainButton, PlainLink, Text } from "../ui";
 
-export const layerClass = { fit: styles.fit, sets: styles.sets, setList: styles.setList, setRows: styles.setRows, addSet: styles.addSet, palette: styles.palette, picture: styles.picture };
+export const layerClass = { fit: styles.fit, sets: styles.sets, setList: styles.setList, setRows: styles.setRows, addSet: styles.addSet, palette: styles.palette };
 
 export function LayerBack({ to, label }: { to: string; label: string }) {
   return (
@@ -27,7 +27,7 @@ export function LayerName({ value, onChange }: { value: string; onChange: (name:
 export function KeyIcon({ face, title, size = "small" }: { face: Face | null; title: string; size?: "small" | "big" }) {
   return (
     <span className={styles.icon} data-size={size}>
-      <KeyFace face={face} title={title} icon={size === "big" ? "20px" : "16px"} />
+      <KeyFace face={face} title={title} />
     </span>
   );
 }

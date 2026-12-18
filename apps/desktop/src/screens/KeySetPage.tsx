@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useParams } from "react-router";
 import { ButtonLink, Inline, Input, QuietLink, Stack, Text, Title } from "../ui";
-import { BuiltInPill, KeyFaceTile } from "../components/KeyFaceTile";
+import { KeyFaceTile } from "../components/KeyFaceTile";
 import { Problem } from "../components/Problem";
 import { itemsOf, keysLabel, useFaces, useKeySets, whatKeyDoes } from "../keyLayers";
 import { describeLibraryError } from "../library";
@@ -30,13 +30,12 @@ export function KeySetPage() {
       </QuietLink>
       <Inline gap="lg" wrap as="header">
         <Title>{set.title}</Title>
-        {set.built_in && <BuiltInPill size="big" />}
         <Text size="sm" tone="muted">
           {keysLabel(set.keys.length)}
         </Text>
         <div className="flex-1" />
         <Input type="search" variant="search" style={{ width: 280, flex: "none" }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${set.keys.length} keys`} aria-label="Search keys" />
-        {!set.built_in && <ButtonLink to={`/key-sets/${set.id}`}>Edit code</ButtonLink>}
+        <ButtonLink to={`/key-sets/${set.id}`}>Edit code</ButtonLink>
       </Inline>
       {set.problem && <Problem>{set.problem}</Problem>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: "var(--space-md)" }}>
@@ -48,7 +47,7 @@ export function KeySetPage() {
                 {key.title}
               </Text>
               <Text size="xs" tone="muted">
-                {whatKeyDoes(set, key)}
+                {whatKeyDoes(key)}
               </Text>
             </Stack>
           </Inline>

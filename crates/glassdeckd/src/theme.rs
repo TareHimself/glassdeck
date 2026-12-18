@@ -10,7 +10,6 @@ use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use glassdeck_api::{LayerPriority, THEME_FORMAT_VERSION, Theme, ThemeStacks};
-use glassdeck_key_layers::built_in::BuiltInKey;
 use glassdeck_key_layers::doc::{DeclaredKeys, EntryDoc, KeyLayersDoc, LayerFile, PriorityDoc, StacksDoc};
 use glassdeck_luau::placement::{Placement, PlacedWidget, check_widgets};
 use glassdeck_package::{Content, Deck, Kind, PackageType, QualifiedId};
@@ -334,7 +333,7 @@ fn key_layers(stacks: &ThemeStacks, layers: &Layers, packages: &HashMap<Qualifie
         })
         .collect::<Result<_>>()?;
     let mut doc = KeyLayersDoc { layers, stacks, key_sets: BTreeMap::new(), controller: stacks_controller.clone() };
-    let sets: BTreeSet<&String> = doc.layers.values().flat_map(|layer| layer.sets.keys()).filter(|set| !BuiltInKey::is_built_in_set(set)).collect();
+    let sets: BTreeSet<&String> = doc.layers.values().flat_map(|layer| layer.sets.keys()).collect();
     let key_sets = sets.into_iter().map(|set| Ok((set.clone(), declared_keys(set, packages)?))).collect::<Result<_>>()?;
     doc.key_sets = key_sets;
     doc.check().map_err(|e| bad_request(format!("{e:#}")))?;
@@ -399,7 +398,7 @@ mod tests {
     use glassdeck_api::{ThemeBackground, ThemeEffect, ThemeWidget};
 
     fn music_layer() -> LayerFile {
-        serde_json::from_str(r#"{ "format": 1, "name": "Music", "sets": { "media-icons": {} }, "slots": { "KC_F8": { "set": "media-icons", "key": "play" } } }"#).unwrap()
+        serde_json::from_str(r#"{ "format": 1, "name": "Music", "sets": {}, "slots": {} }"#).unwrap()
     }
 
     #[test]
@@ -415,11 +414,6 @@ mod tests {
         assert_eq!(active.key_layers.layers.keys().collect::<Vec<_>>(), ["music"], "only what the stacks use is kept");
         assert_eq!(active.key_layers.stacks.base[0].priority, PriorityDoc::High);
         assert!(active.key_layers.stacks.fn_[0].controlled);
-
-        let mut bad = music_layer();
-        bad.slots.values_mut().for_each(|placed| placed.key = "rewind".into());
-        let refused = format!("{:#}", ActiveTheme::check(&theme, &HashMap::new(), &Layers::from([("music".to_owned(), bad)])).unwrap_err());
-        assert!(refused.contains("no key rewind"), "{refused}");
     }
 
     #[test]

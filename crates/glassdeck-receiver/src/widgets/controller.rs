@@ -122,9 +122,10 @@ mod tests {
 
     const DOC: &str = r#"{
         "layers": {
-            "game": { "format": 1, "name": "Game", "sets": { "builtin": {} },
-                "slots": { "KC_F8": { "set": "builtin", "key": "send", "options": { "label": "Go", "code": "KC_F13" } } } } },
+            "game": { "format": 1, "name": "Game", "sets": { "key_set.local.user.shortcuts": {} },
+                "slots": { "KC_F8": { "set": "key_set.local.user.shortcuts", "key": "lock" } } } },
         "stacks": { "base": [ { "layer": "game", "controlled": true } ] },
+        "key_sets": { "key_set.local.user.shortcuts": { "lock": { "title": "Lock", "prevents_default": true } } },
         "controller": "controller.local.user.keys"
     }"#;
 

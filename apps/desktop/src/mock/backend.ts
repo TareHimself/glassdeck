@@ -142,10 +142,23 @@ function setApplied(applied: AppliedPackage[]) {
 
 const notFound = (id: string): LibraryError => ({ kind: "not_found", id });
 
-const MOCK_ICONS: Record<string, string> = { prev: "M18 6v12l-9-6z M7 6v12", play: "M8 5v14l11-7z", next: "M6 6v12l9-6z M17 6v12" };
+/** The Media and Shortcuts samples' icons, as their scripts draw them. */
+const SAMPLE_ICONS: Record<string, string> = {
+  prev: "M18 6v12l-9-6z M7 6v12",
+  play: "M8 5v14l11-7z",
+  next: "M6 6v12l9-6z M17 6v12",
+  mute: "M4 9h4l5-4v14l-5-4H4z M17 9l4 6 M21 9l-4 6",
+  "vol-down": "M4 9h4l5-4v14l-5-4H4z M17 12h4",
+  "vol-up": "M4 9h4l5-4v14l-5-4H4z M17 12h4 M19 10v4",
+  lock: "M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M8 11V8a4 4 0 0 1 8 0v3",
+  dim: "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z M12 4v2 M12 18v2 M4 12h2 M18 12h2",
+  bright: "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2",
+  sleep: "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z",
+};
+const SAMPLE_SETS = ["key_set.local.user.media", "key_set.local.user.shortcuts"];
 
 /** A key's face as its set's script might draw it, so the mock's previews look like the keyboard's. */
-function mockFace(key: SetKey): string {
+function mockFace(set: string, key: SetKey): string {
   const tile = (fill: string, body: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${body}</svg>`)}`;
   const text = (t: string, size = 22, fill = "#fff") => `<text x="32" y="${32 + size * 0.35}" text-anchor="middle" font-family="sans-serif" font-size="${size}" font-weight="700" fill="${fill}">${t}</text>`;
   const stroked = (d: string, color: string, scale: number) => `<g transform="translate(${32 - 12 * scale} ${32 - 12 * scale}) scale(${scale})"><path d="${d}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>`;
@@ -157,7 +170,8 @@ function mockFace(key: SetKey): string {
   if (key.id === "record") return tile("#2a0f14", `<circle cx="32" cy="26" r="9" fill="#ff4d4d"/><text x="32" y="50" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#ff8a7a">REC</text>`);
   const scene = key.id.match(/^scene-(\d+)$/)?.[1];
   if (scene) return tile(`hsl(${(Number(scene) * 47) % 360} 50% 30%)`, text(scene, 26));
-  if (MOCK_ICONS[key.id]) return tile("hsl(140 45% 24%)", stroked(MOCK_ICONS[key.id] ?? "", "#fff", 1.4));
+  if (SAMPLE_SETS.includes(set)) return key.id === "blank" ? tile("#16181d", "") : tile("#16181d", stroked(SAMPLE_ICONS[key.id] ?? "", "#e6e8ee", 1.2));
+  if (SAMPLE_ICONS[key.id]) return tile("hsl(140 45% 24%)", stroked(SAMPLE_ICONS[key.id] ?? "", "#fff", 1.4));
   return tile("#16181d", text(key.title, 11));
 }
 
@@ -765,10 +779,10 @@ const handlers: Record<string, (args: Args) => unknown> = {
     state.layers = state.layers.filter((l) => l.id !== id);
     return null;
   },
-  list_key_sets: () => ({ sets: [...state.keySets].sort((a, b) => Number(a.built_in) - Number(b.built_in) || (a.built_in ? 0 : a.title.localeCompare(b.title))), unreadable: [] }),
+  list_key_sets: () => ({ sets: [...state.keySets].sort((a, b) => a.title.localeCompare(b.title)), unreadable: [] }),
   create_key_set: ({ keySet: created }) => {
     const { title, id } = created as NewKeySet;
-    const made: KeySetSummary = { id: `key_set.${id}`, title, version: "1.0.0", built_in: false, problem: null, keys: [{ id: "main", title, prevents_default: true, design: null }] };
+    const made: KeySetSummary = { id: `key_set.${id}`, title, version: "1.0.0", problem: null, keys: [{ id: "main", title, prevents_default: true, design: null }] };
     state.keySets.push(made);
     return made;
   },
@@ -783,7 +797,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   },
   draw_set_keys: ({ id }) => {
     const set = state.keySets.find((s) => s.id === id);
-    return (set?.keys ?? []).map((key) => ({ key: key.id, face: mockFace(key) }));
+    return (set?.keys ?? []).map((key) => ({ key: key.id, face: mockFace(id as string, key) }));
   },
   draw_set_key: ({ key, pressed }) => {
     const label = (key as string).replace(/-/g, " ");
@@ -1124,7 +1138,7 @@ function fakeLanguageServer(session: number, request: LspRequest) {
 
 /** `?unreadable` adds a package of each type that can't be read. */
 function keySet(id: string): KeySetSummary {
-  const found = state.keySets.find((s) => s.id === id && !s.built_in);
+  const found = state.keySets.find((s) => s.id === id);
   if (!found) throw { kind: "not_found", id } satisfies LibraryError;
   return found;
 }

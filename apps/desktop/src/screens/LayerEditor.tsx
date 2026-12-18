@@ -1,20 +1,18 @@
 import { DndContext, type DragEndEvent, type DragOverEvent } from "@dnd-kit/core";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { commands, type KeySetSummary, type Layer, type LibraryError, type PanelLayout, type Placed, type Value } from "../bindings";
+import { commands, type KeySetSummary, type Layer, type LibraryError, type PanelLayout } from "../bindings";
 import { useBack } from "../components/PageHeader";
 import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
 import { itemsOf, keyOf, layerDraftOf, reloadLayers, useFaces, useKeySets, withLayerDraft, withoutDraft } from "../keyLayers";
 import { describeLibraryError } from "../library";
-import { Button, Card, FilePicker, Inline, Input, Stack, Text, Title } from "../ui";
+import { Button, Card, Inline, Stack, Text, Title } from "../ui";
 import { DragGhost, KeyChip, KeyIcon, LayerBack, LayerName, SetRow, layerClass, type ChipData } from "../components/LayerEditorParts";
 import { announcements, underPointer, useDragSensors } from "../components/Drag";
 
 const LIBRARY = { to: "/layers", label: "Layers" };
 const ALL_KEYS = "all";
-const MAX_PICTURE_BYTES = 256 * 1024;
-const BUILT_IN = "builtin";
 const PLUS = (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
     <path d="M12 5v14M5 12h14" />
@@ -32,74 +30,6 @@ const PLACED = announcements("placed on");
 
 function setTitle(sets: KeySetSummary[], id: string): string {
   return sets.find((s) => s.id === id)?.title ?? id;
-}
-
-function readPicture(file: File): Promise<string> {
-  return new Promise((done, failed) => {
-    const reader = new FileReader();
-    reader.onload = () => done(String(reader.result).replace(/^data:[^,]*,/, ""));
-    reader.onerror = () => failed(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
-/** The options a built-in key needs: Send's code and label, Image's picture. Other keys have none yet. */
-function PlacedOptions({ placed, onChange }: { placed: Placed; onChange: (options: Record<string, Value>) => void }) {
-  const [tooBig, setTooBig] = useState(false);
-  const text = (name: string) => (typeof placed.options[name] === "string" ? (placed.options[name] as string) : "");
-  const set = (name: string, value: Value) => onChange({ ...placed.options, [name]: value });
-  if (placed.set === BUILT_IN && placed.key === "send") {
-    return (
-      <>
-        <Field label="Code">
-          <Input variant="code" value={text("code")} placeholder="KC_F13" spellCheck={false} onChange={(e) => set("code", e.target.value.trim().toUpperCase())} />
-        </Field>
-        <Field label="Label">
-          <Input variant="compact" value={text("label")} onChange={(e) => set("label", e.target.value)} />
-        </Field>
-      </>
-    );
-  }
-  if (placed.set === BUILT_IN && placed.key === "image") {
-    const picture = text("picture");
-    return (
-      <Stack gap="sm">
-        <Text size="xs" weight="semibold" tone="muted">
-          Picture
-        </Text>
-        <Inline gap="md" wrap>
-          {picture && <img className={layerClass.picture} alt="The key's picture" src={`data:image/png;base64,${picture}`} />}
-          <FilePicker
-            accept="image/png"
-            onPick={async (file) => {
-              const big = file.size > MAX_PICTURE_BYTES;
-              setTooBig(big);
-              if (!big) set("picture", await readPicture(file));
-            }}
-          >
-            <Button size="sm">{picture ? "Change" : "Choose a PNG"}</Button>
-          </FilePicker>
-        </Inline>
-        {tooBig && (
-          <Text size="xs" tone="danger">
-            The picture is over 256 KiB
-          </Text>
-        )}
-      </Stack>
-    );
-  }
-  return null;
-}
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <Stack as="label" gap="sm">
-      <Text as="span" size="xs" weight="semibold" tone="muted">
-        {label}
-      </Text>
-      {children}
-    </Stack>
-  );
 }
 
 /** One layer: which keys it places where, from the key sets it uses. */
@@ -279,14 +209,6 @@ export function LayerEditor() {
                       {currentKey?.key.prevents_default ? "Prevented" : "Sent"}
                     </Text>
                   </Inline>
-                  <PlacedOptions
-                    key={`${slot}/${current.set}/${current.key}`}
-                    placed={current}
-                    onChange={(options) => {
-                      const name = slot === null ? null : slotNameAt(slot);
-                      if (name) change({ ...layer, slots: { ...layer.slots, [name]: { ...current, options } } });
-                    }}
-                  />
                   <Button variant="danger" size="compact" onClick={removePlaced}>
                     Remove from this layer
                   </Button>
