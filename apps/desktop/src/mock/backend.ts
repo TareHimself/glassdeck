@@ -39,6 +39,8 @@ import type {
   NewBackground,
   NewWidget,
   OptionsPanel,
+  KeySetOptions,
+  PanelItem,
   PlacedSource,
   QuitState,
   SourceEdit,
@@ -148,8 +150,8 @@ const SAMPLE_ICONS: Record<string, string> = {
   play: "M8 5v14l11-7z",
   next: "M6 6v12l9-6z M17 6v12",
   mute: "M4 9h4l5-4v14l-5-4H4z M17 9l4 6 M21 9l-4 6",
-  "vol-down": "M4 9h4l5-4v14l-5-4H4z M17 12h4",
-  "vol-up": "M4 9h4l5-4v14l-5-4H4z M17 12h4 M19 10v4",
+  vol_down: "M4 9h4l5-4v14l-5-4H4z M17 12h4",
+  vol_up: "M4 9h4l5-4v14l-5-4H4z M17 12h4 M19 10v4",
   lock: "M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M8 11V8a4 4 0 0 1 8 0v3",
   dim: "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z M12 4v2 M12 18v2 M4 12h2 M18 12h2",
   bright: "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2",
@@ -163,7 +165,7 @@ function wholePixels(w: unknown, h: unknown) {
   if (!Number.isInteger(w) || !Number.isInteger(h)) throw new Error(`invalid args: a key size must be whole pixels, got ${w} by ${h}`);
 }
 
-function mockFace(set: string, key: SetKey): string {
+function mockFace(set: string, key: SetKey, options: Args = {}): string {
   const tile = (fill: string, body: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${body}</svg>`)}`;
   const text = (t: string, size = 22, fill = "#fff") => `<text x="32" y="${32 + size * 0.35}" text-anchor="middle" font-family="sans-serif" font-size="${size}" font-weight="700" fill="${fill}">${t}</text>`;
   const stroked = (d: string, color: string, scale: number) => `<g transform="translate(${32 - 12 * scale} ${32 - 12 * scale}) scale(${scale})"><path d="${d}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>`;
@@ -173,8 +175,11 @@ function mockFace(set: string, key: SetKey): string {
     return tile("#16181d", `<g transform="translate(16 16) scale(0.5)"><path d="${look}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></g>`);
   }
   if (key.id === "record") return tile("#2a0f14", `<circle cx="32" cy="26" r="9" fill="#ff4d4d"/><text x="32" y="50" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#ff8a7a">REC</text>`);
-  const scene = key.id.match(/^scene-(\d+)$/)?.[1];
-  if (scene) return tile(`hsl(${(Number(scene) * 47) % 360} 50% 30%)`, text(scene, 26));
+  if (key.id === "scene") {
+    const number = Number(options.number ?? 1);
+    return tile(`hsl(${(number * 47) % 360} 50% 30%)`, text(String(number), 26));
+  }
+  if (key.id === "live") return tile("#16181d", text("LIVE", 20, "#5b6270"));
   if (SAMPLE_SETS.includes(set)) return key.id === "blank" ? tile("#16181d", "") : tile("#16181d", stroked(SAMPLE_ICONS[key.id] ?? "", "#e6e8ee", 1.2));
   if (SAMPLE_ICONS[key.id]) return tile("hsl(140 45% 24%)", stroked(SAMPLE_ICONS[key.id] ?? "", "#fff", 1.4));
   return tile("#16181d", text(key.title, 11));
@@ -641,6 +646,26 @@ function optionsPanel(id: string, source: string, values: Args): OptionsPanel {
   };
 }
 
+const OBS = "key_set.local.user.obs";
+
+/** As `key_set_options`: only OBS declares options, as the board's config.luau does. */
+function keySetOptions(id: string, setValues: Args, key: string | null, keyValues: Args): KeySetOptions {
+  const ready = (items: PanelItem[]): OptionsPanel => ({ state: "ready", items });
+  if (id !== OBS) return { set: ready([]), key: ready([]) };
+  const accent = (setValues.accent as string | undefined) ?? "#6aa8ffff";
+  const set = ready([{ item: "option", path: "accent", label: "Current scene outline", kind: { type: "color", default: "#6aa8ffff", alpha: false }, value: accent, visible: true, hint: null }]);
+  if (key !== "scene") return { set, key: ready([]) };
+  const number = (keyValues.number as number | undefined) ?? 1;
+  const picture = (keyValues.picture as boolean | undefined) ?? true;
+  return {
+    set,
+    key: ready([
+      { item: "option", path: "number", label: "Scene", kind: { type: "number", default: 1, min: 1, max: 12, step: null, unit: null }, value: number, visible: true, hint: null },
+      { item: "option", path: "picture", label: "Show the scene's picture", kind: { type: "toggle", default: true }, value: picture, visible: true, hint: null },
+    ]),
+  };
+}
+
 /** glassdeckd's WHEP sessions, played by a peer in this page sending a drawn monitor. */
 const watching = {
   next: 0,
@@ -796,7 +821,8 @@ const handlers: Record<string, (args: Args) => unknown> = {
     const { title, version, files } = edit as SourceEdit;
     state.keySetFiles.set(id as string, files);
     const set = keySet(id as string);
-    const scripted = set.keys.filter((k) => !k.design);
+    const config = files.find((f) => f.name === "config.luau")?.text ?? "";
+    const scripted = [...config.matchAll(/^key\("([a-z_][a-z0-9_]*)",\s*"([^"]*)"(.*)$/gm)].map(([, id, title, rest]) => ({ id, title, prevents_default: /prevents_default\s*=\s*true/.test(rest ?? ""), design: null }));
     const designs = (designed as DesignedKeyEdit[]).map((k) => ({ id: k.id, title: k.title, prevents_default: false, design: k.design }));
     return Object.assign(set, { title, version, keys: [...scripted, ...designs] });
   },
@@ -804,6 +830,12 @@ const handlers: Record<string, (args: Args) => unknown> = {
     wholePixels(w, h);
     const set = state.keySets.find((s) => s.id === id);
     return (set?.keys ?? []).map((key) => ({ key: key.id, face: mockFace(id as string, key) }));
+  },
+  draw_placed_key: ({ id, key, options, w, h }) => {
+    wholePixels(w, h);
+    const placed = keySet(id as string).keys.find((k) => k.id === key);
+    if (!placed) throw notFound(key as string);
+    return mockFace(id as string, placed, options as Args);
   },
   draw_set_key: ({ id, key, w, h, pressed }) => {
     wholePixels(w, h);
@@ -813,7 +845,8 @@ const handlers: Record<string, (args: Args) => unknown> = {
     const fill = pressed ? "#6aa8ff" : "#e9edf3";
     return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><text x="32" y="38" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="${fill}">${label}</text></svg>`)}`;
   },
-  check_key_set: () => ({ problems: [], checked: 1 }),
+  check_key_set: () => ({ problems: [], checked: 2 }),
+  key_set_options: ({ id, setValues, key, keyValues }) => keySetOptions(id as string, setValues as Args, key as string | null, keyValues as Args),
   create_controller: () => {
     const taken = (id: string) => state.controllers.some((c) => c.id === id);
     let id = "controller.local.user.my-keys";
@@ -1284,7 +1317,7 @@ function sendTried(id: string, older_api: OlderApi | null) {
 
 declare global {
   interface Window {
-    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames; appliedTheme: () => Theme; layers: () => typeof state.layers };
+    glassdeckMock?: { setOffer: typeof setOffer; setBuild: typeof setBuild; refuseUpdate: typeof refuseUpdate; sendUpdate: typeof sendUpdate; askedUpdates: () => typeof keyboard.asked; setQuit: typeof setQuit; quitAsked: () => typeof state.quitAsked; logsAsked: () => typeof state.logsAsked; changeFiles: typeof changeFiles; holdCheck: typeof holdCheck; releaseCheck: typeof releaseCheck; setOnKeyboard: typeof setOnKeyboard; setBlocked: typeof setBlocked; sendTried: typeof sendTried; setKeyboard: typeof setKeyboard; setThemeProblem: typeof setThemeProblem; staleFrame: string; watching: () => number; dragFiles: typeof dragFiles; exported: () => typeof exported; drawStill: typeof drawStill; sendStill: typeof sendStill; sendVideo: typeof sendVideo; startGlassdeckd: () => void; glassdeckdAnswers: () => void; canvasRuns: () => number; canvasOptions: () => unknown[]; playWidgetFrames: typeof playWidgetFrames; appliedTheme: () => Theme; layers: () => typeof state.layers; keySetFiles: (id: string) => SourceFile[] | undefined };
   }
 }
 
@@ -1315,5 +1348,5 @@ export function installMockBackend() {
     },
     { shouldMockEvents: true },
   );
-  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames, appliedTheme: () => state.theme, layers: () => state.layers };
+  window.glassdeckMock = { setOffer, setBuild, refuseUpdate, sendUpdate, askedUpdates: () => keyboard.asked, setQuit, quitAsked: () => state.quitAsked, logsAsked: () => state.logsAsked, changeFiles, holdCheck, releaseCheck, setOnKeyboard, setBlocked, sendTried, setKeyboard, setThemeProblem, staleFrame: STALE_FRAME, watching: () => watching.peers.size, dragFiles, exported: () => exported, drawStill, sendStill, sendVideo, startGlassdeckd, glassdeckdAnswers, canvasRuns: () => state.canvasRuns, canvasOptions: () => state.canvasOptions, playWidgetFrames, appliedTheme: () => state.theme, layers: () => state.layers, keySetFiles: (id) => state.keySetFiles.get(id) };
 }

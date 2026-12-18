@@ -52,7 +52,8 @@ use format::BoardManifest;
 pub const MANIFEST: &str = "manifest.json";
 pub const KEYBOARD_SCRIPT: &str = "keyboard.luau";
 pub const HOST_SCRIPT: &str = "host.luau";
-/// What the user can set, declared in Luau; only the host runs it, so it never reaches the keyboard.
+/// What the user can set, declared in Luau. Only the host runs it, so it never reaches the keyboard,
+/// except a key set's, which also declares its keys.
 pub const CONFIG_SCRIPT: &str = "config.luau";
 /// The messages between the package's two halves, as Luau types; read by both, so on both sides
 pub const BRIDGE_SCRIPT: &str = "bridge.luau";
@@ -222,6 +223,11 @@ impl<F: Format> Package<F> {
         self.text(KEYBOARD_SCRIPT)
     }
 
+    /// A board holds it only for a key set, whose keys and their options it declares.
+    pub fn options_script(&self) -> Result<Option<String>> {
+        self.text(CONFIG_SCRIPT)
+    }
+
     pub fn bridge_script(&self) -> Result<Option<String>> {
         self.text(BRIDGE_SCRIPT)
     }
@@ -246,10 +252,6 @@ impl<F: Format> Package<F> {
 }
 
 impl Deck {
-    pub fn options_script(&self) -> Result<Option<String>> {
-        self.text(CONFIG_SCRIPT)
-    }
-
     pub fn host_script(&self) -> Result<Option<String>> {
         self.text(HOST_SCRIPT)
     }

@@ -424,7 +424,7 @@ mod tests {
         fs::create_dir_all(&source).unwrap();
         let manifest = r#"{ "format": 1, "api": "0.3.0", "id": "local.user.test", "title": "Test", "version": "1.0.0", "type": "key_set", "details": { "format": 1 } }"#;
         fs::write(source.join("manifest.json"), manifest).unwrap();
-        fs::write(source.join("keyboard.luau"), r#"script.key("play", { title = "Play", prevents_default = true, create = function() end })"#).unwrap();
+        fs::write(source.join("config.luau"), r#"key("play", "Play", { prevents_default = true })"#).unwrap();
         let path = folder.join("key_set.local.user.test.deck");
         glassdeck_package::pack_folder(&source, &path).unwrap();
         let set = "key_set.local.user.test";

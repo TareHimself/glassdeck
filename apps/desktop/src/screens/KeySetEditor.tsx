@@ -13,8 +13,9 @@ import { openedAs, useSourceEditor, type Check } from "../sourceEditor";
 import { ResourceGallery, useThumbs } from "../components/ResourceGallery";
 
 const LIBRARY = { to: "/key-sets", label: "Key sets" };
+const CONFIG = "config.luau";
 const SCRIPT = "keyboard.luau";
-const SCRIPT_ORDER = [SCRIPT];
+const SCRIPT_ORDER = [CONFIG, SCRIPT];
 const PRESS_MS = 140;
 const WIDE = { gridTemplateColumns: "minmax(0, 1fr) 320px", gridTemplateRows: "auto auto 1fr", gridTemplateAreas: '"switch side" "main side" "main keys"' };
 const NARROW = { gridTemplateColumns: "minmax(0, 1fr)", gridTemplateRows: "auto", gridTemplateAreas: '"switch" "main" "side" "keys"' };
@@ -46,28 +47,35 @@ const designedOf = (summary: KeySetSummary): DesignedKeyEdit[] => summary.keys.f
 const scriptedOf = (summary: KeySetSummary): SetKey[] => summary.keys.filter((key) => !key.design);
 
 function freeId(prefix: string, taken: string[]): string {
-  for (let n = 1; ; n++) if (!taken.includes(`${prefix}-${n}`)) return `${prefix}-${n}`;
+  for (let n = 1; ; n++) if (!taken.includes(`${prefix}_${n}`)) return `${prefix}_${n}`;
 }
 
-function scriptedKeySource(id: string): string {
+const NEW_SCRIPTED_TITLE = "New scripted key";
+
+const scriptedKeyConfig = (id: string) => `key("${id}", "${NEW_SCRIPTED_TITLE}", { prevents_default = true })\n`;
+
+function scriptedKeyHandlers(id: string): string {
   return `
-script.key("${id}", {
-    title = "New scripted key",
-    prevents_default = false,
-    create = function(key: Key)
-        key.on_draw(function(ui: Ui)
-            ui:text("New key", { size = ui.size, font_size = ui.size.y * 0.25, align = "center" })
-        end)
-    end,
-})
+local ${id}_key = script.keys.${id}
+
+${id}_key.on_pressed(function(key: Key)
+end)
+
+${id}_key.on_released(function(key: Key)
+end)
+
+${id}_key.on_draw(function(key: Key, ui: Ui)
+end)
 `;
 }
+
+const appended = (text: string | undefined, more: string) => `${(text ?? "").trimEnd()}${text?.trim() ? "\n\n" : ""}${more.trimStart()}`;
 
 /** A key set: its scripted keys in keyboard.luau, its designed keys' looks, and its resources. */
 export function KeySetEditor() {
   const back = useBack(LIBRARY);
   const { id = "" } = useParams();
-  const [tab, setTab] = useState(SCRIPT);
+  const [tab, setTab] = useState(CONFIG);
   const [mode, setMode] = useState<Mode>("editor");
   const [designed, setDesigned] = useState<DesignedKeyEdit[]>([]);
   const designedRef = useRef(designed);
@@ -169,13 +177,13 @@ export function KeySetEditor() {
 
   const addScripted = () => {
     const keyId = freeId("scripted", takenIds);
-    setFiles((f) => ({ ...f, [SCRIPT]: `${(f[SCRIPT] ?? "").trimEnd()}\n${scriptedKeySource(keyId)}` }));
-    setAdded((a) => [...a, { id: keyId, title: "New scripted key", prevents_default: false, design: null }]);
+    setFiles((f) => ({ ...f, [CONFIG]: appended(f[CONFIG], scriptedKeyConfig(keyId)), [SCRIPT]: appended(f[SCRIPT], scriptedKeyHandlers(keyId)) }));
+    setAdded((a) => [...a, { id: keyId, title: NEW_SCRIPTED_TITLE, prevents_default: true, design: null }]);
     setPicked({ kind: "scripted", id: keyId });
     setKeyTab("scripted");
     setKeyQuery("");
     setMode("editor");
-    setTab(SCRIPT);
+    setTab(CONFIG);
   };
 
   const addDesigned = () => {
@@ -300,7 +308,7 @@ export function KeySetEditor() {
               log={log.lines}
               onClearLog={log.clear}
               language={{ packageId: id, definitions }}
-              tips={{ [SCRIPT]: "Declares and draws the scripted keys" }}
+              tips={{ [CONFIG]: "Declares the scripted keys and their options", [SCRIPT]: "Runs the scripted keys" }}
             />
           )}
         </Stack>

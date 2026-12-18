@@ -190,7 +190,7 @@ pub(crate) fn needed<F: Format>(kind: &Kind<F::Canvas>) -> Result<Vec<String>> {
 pub(crate) fn may_hold<F: Format>(kind: &Kind<F::Canvas>, name: &EntryName) -> bool {
     match name.kind() {
         EntryKind::Manifest => false,
-        EntryKind::Script(script) => F::SCRIPTS.contains(script),
+        EntryKind::Script(script) => F::SCRIPTS.contains(script) || (matches!(kind, Kind::KeySet(_)) && *script == ScriptFile::Options),
         EntryKind::Resource(resource) => holds_resources(kind) && F::RESOURCES.contains(&resource.kind),
         EntryKind::ShaderSource | EntryKind::Other => {
             F::EXTRAS.contains(&name.as_str())

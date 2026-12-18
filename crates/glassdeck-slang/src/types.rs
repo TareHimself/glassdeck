@@ -21,12 +21,13 @@ const NO_RESOURCES: &str = "export type KeyboardResources = {}\nexport type Host
 const NO_KEYBOARD_OPTIONS: &str = "declare extern type OptionsEvent with\nend\n";
 const ANY_INPUTS: &str = "declare inputs: any\n";
 const ANY_OPTIONS: &str = "export type Options = any\n\nexport type Changed = any\n\nexport type Current = any\n\nexport type CurrentChanged = any\n";
+const ANY_KEYS: &str = "declare extern type KeySetScript extends KeySet with\n    keys: any\nend\n\ndeclare script: KeySetScript\n";
 
 /// Which API a package's `keyboard.luau` gets, with a canvas's or shader effect's inputs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum KeyboardApi {
     Widget,
-    KeySet,
+    KeySet { keys: String },
     Controller,
     ScriptEffect,
     Canvas { inputs: String },
@@ -37,7 +38,7 @@ impl KeyboardApi {
     fn api(&self) -> ScriptApi {
         match self {
             KeyboardApi::Widget => ScriptApi::Widget,
-            KeyboardApi::KeySet => ScriptApi::KeySet,
+            KeyboardApi::KeySet { .. } => ScriptApi::KeySet,
             KeyboardApi::Controller => ScriptApi::Controller,
             KeyboardApi::ScriptEffect => ScriptApi::ScriptEffect,
             KeyboardApi::Canvas { .. } => ScriptApi::Canvas,
@@ -48,7 +49,14 @@ impl KeyboardApi {
     fn inputs(&self) -> Option<&str> {
         match self {
             KeyboardApi::Canvas { inputs } | KeyboardApi::ShaderEffect { inputs } => Some(inputs),
-            KeyboardApi::Widget | KeyboardApi::KeySet | KeyboardApi::Controller | KeyboardApi::ScriptEffect => None,
+            KeyboardApi::Widget | KeyboardApi::KeySet { .. } | KeyboardApi::Controller | KeyboardApi::ScriptEffect => None,
+        }
+    }
+
+    fn keys(&self) -> Option<&str> {
+        match self {
+            KeyboardApi::KeySet { keys } => Some(keys),
+            _ => None,
         }
     }
 }
@@ -107,8 +115,9 @@ impl ScriptTypes {
         Self { keyboard: KeyboardApi::Widget, options, halves, resources: ResourceTypes::read(folder) }
     }
 
-    pub(crate) fn key_set(options: String, halves: HalfTypes, folder: &Path) -> Self {
-        Self { keyboard: KeyboardApi::KeySet, options, halves, resources: ResourceTypes::read(folder) }
+    /// `keys`: `key-set-keys.d.luau`, from its `config.luau` and designed keys.
+    pub(crate) fn key_set(options: String, keys: String, halves: HalfTypes, folder: &Path) -> Self {
+        Self { keyboard: KeyboardApi::KeySet { keys }, options, halves, resources: ResourceTypes::read(folder) }
     }
 
     pub(crate) fn controller(options: String, halves: HalfTypes, folder: &Path) -> Self {
@@ -125,7 +134,7 @@ impl ScriptTypes {
         let halves = ScriptSources::read(folder)?.halves();
         Ok(match package {
             PackageType::Widget => Self::widget(ANY_OPTIONS.into(), halves, folder),
-            PackageType::KeySet => Self::key_set(ANY_OPTIONS.into(), halves, folder),
+            PackageType::KeySet => Self::key_set(ANY_OPTIONS.into(), ANY_KEYS.into(), halves, folder),
             PackageType::Controller => Self::controller(ANY_OPTIONS.into(), halves, folder),
             PackageType::Effect if folder.join(EFFECT_SOURCE).is_file() => Self::shader_effect(ANY_INPUTS.into(), ANY_OPTIONS.into(), halves),
             PackageType::Effect => Self::effect(ANY_OPTIONS.into(), halves, folder),
@@ -140,7 +149,7 @@ impl ScriptTypes {
     /// With the widget's `assets/` as they are now.
     pub fn with_resources(self, folder: &Path) -> Self {
         match self.keyboard {
-            KeyboardApi::Widget | KeyboardApi::KeySet | KeyboardApi::Controller | KeyboardApi::ScriptEffect => Self { resources: ResourceTypes::read(folder), ..self },
+            KeyboardApi::Widget | KeyboardApi::KeySet { .. } | KeyboardApi::Controller | KeyboardApi::ScriptEffect => Self { resources: ResourceTypes::read(folder), ..self },
             KeyboardApi::Canvas { .. } | KeyboardApi::ShaderEffect { .. } => self,
         }
     }
@@ -159,6 +168,7 @@ impl ScriptTypes {
         let api = match script {
             ScriptFile::Keyboard => self.keyboard.api(),
             ScriptFile::Host => ScriptApi::Host,
+            ScriptFile::Options if self.keyboard.keys().is_some() => ScriptApi::KeySetOptions,
             ScriptFile::Options => ScriptApi::Options,
             ScriptFile::Bridge => ScriptApi::Bridge,
         };
@@ -176,6 +186,7 @@ impl ScriptTypes {
             TypeSource::Made(Made::HostBridge) => &self.halves.host_messages,
             TypeSource::Made(Made::Resources) => &self.resources.definitions,
             TypeSource::Made(Made::Inputs) => self.keyboard.inputs().expect("only a canvas's or shader effect's keyboard.luau has inputs"),
+            TypeSource::Made(Made::KeySetKeys) => self.keyboard.keys().expect("only a key set's keyboard.luau has keys"),
         }
     }
 }

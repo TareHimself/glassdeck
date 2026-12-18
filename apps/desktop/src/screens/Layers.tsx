@@ -1,14 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { commands, type KeySetSummary, type LayerItem, type LibraryError, type PanelLayout } from "../bindings";
-import type { Face } from "../keyLayers";
 import { setDraft, useSeededDraft } from "../draft";
 import { KEY_LAYERS_PATH } from "./OverviewHeader";
 import { stackOf, viewOf, withStack } from "./KeyLayersTab";
 import { MiniKeyboard } from "../components/KeyPreview";
 import { Button, ButtonLink, CardGrid, IconButton, Inline, Input, QuietButton, Stack, Surface, Text, Title } from "../ui";
 import { Problem } from "../components/Problem";
-import { itemsOf, keyOf, keysLabel, reloadLayers, useFaces, useKeySets, useLayers } from "../keyLayers";
+import { itemsOf, keyOf, keysLabel, reloadLayers, useKeySets, useLayers, usePlacedFaces } from "../keyLayers";
 import { describeLibraryError } from "../library";
 
 function TrashIcon() {
@@ -24,8 +23,9 @@ function TrashIcon() {
 
 type CardUse = { kind: "edit"; onDelete: () => void } | { kind: "add"; added: boolean; onAdd: () => void };
 
-function LayerCard({ item, layout, sets, faceOf, use }: { item: LayerItem; layout: PanelLayout | null; sets: KeySetSummary[]; faceOf: (set: string, key: string) => Face | null; use: CardUse }) {
+function LayerCard({ item, layout, sets, use }: { item: LayerItem; layout: PanelLayout | null; sets: KeySetSummary[]; use: CardUse }) {
   const { id, layer } = item;
+  const placedFace = usePlacedFaces(sets, [layer]);
   return (
     <Surface as="article" className="p-md" aria-label={layer.name}>
       <Stack gap="md">
@@ -36,7 +36,7 @@ function LayerCard({ item, layout, sets, faceOf, use }: { item: LayerItem; layou
           placed={(i) => {
             const slot = layout.slots[i];
             const placed = slot ? layer.slots[slot] : undefined;
-            return placed ? { face: faceOf(placed.set, placed.key), title: keyOf(sets, placed.set, placed.key)?.key.title ?? placed.key } : null;
+            return slot && placed ? { face: placedFace(0, slot), title: keyOf(sets, placed.set, placed.key)?.key.title ?? placed.key } : null;
           }}
         />
       )}
@@ -98,7 +98,6 @@ function useLayerSearch(layers: LayerItem[]) {
 export function Layers() {
   const listed = useLayers();
   const sets = itemsOf(useKeySets());
-  const faceOf = useFaces(sets);
   const layout = usePanelLayout();
   const [problem, setProblem] = useState<LibraryError | null>(null);
   const { shown, box, none } = useLayerSearch(itemsOf(listed));
@@ -132,7 +131,7 @@ export function Layers() {
 
       <LayerGrid>
         {shown.map((item) => (
-          <LayerCard key={item.id} item={item} layout={layout} sets={sets} faceOf={faceOf} use={{ kind: "edit", onDelete: () => void remove(item.id) }} />
+          <LayerCard key={item.id} item={item} layout={layout} sets={sets} use={{ kind: "edit", onDelete: () => void remove(item.id) }} />
         ))}
       </LayerGrid>
       {none}
@@ -147,7 +146,6 @@ export function ChooseLayer() {
   const draft = useSeededDraft();
   const listed = useLayers();
   const sets = itemsOf(useKeySets());
-  const faceOf = useFaces(sets);
   const layout = usePanelLayout();
   const { shown, box, none } = useLayerSearch(itemsOf(listed));
   const view = viewOf(location.state);
@@ -172,7 +170,7 @@ export function ChooseLayer() {
       {listed.state === "failed" && <Problem>{describeLibraryError(listed.error)}</Problem>}
       <LayerGrid>
         {shown.map((item) => (
-          <LayerCard key={item.id} item={item} layout={layout} sets={sets} faceOf={faceOf} use={{ kind: "add", added: stack.some((e) => e.layer === item.id), onAdd: () => add(item.id) }} />
+          <LayerCard key={item.id} item={item} layout={layout} sets={sets} use={{ kind: "add", added: stack.some((e) => e.layer === item.id), onAdd: () => add(item.id) }} />
         ))}
       </LayerGrid>
       {none}

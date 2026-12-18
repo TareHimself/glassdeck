@@ -126,6 +126,45 @@
   background: var(--raised);
 }
 
+.setGear {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--faint);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.setGear:hover {
+  color: var(--ink);
+}
+
+.setGear[aria-pressed="true"] {
+  background: var(--row-selected);
+  color: var(--accent-soft);
+}
+
+.setSettings {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: var(--space-md) var(--space-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.settingsDone {
+  min-height: 30px;
+  padding: 0 var(--space-md);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
 .palette {
   flex: 1;
   min-width: 0;

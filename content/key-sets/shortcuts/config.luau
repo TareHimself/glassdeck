@@ -1,0 +1,5 @@
+key("blank", "Blank", { prevents_default = true })
+key("lock", "Lock", { prevents_default = true })
+key("dim", "Dim", { prevents_default = true })
+key("bright", "Bright", { prevents_default = true })
+key("sleep", "Sleep", { prevents_default = true })

@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine;
 
 use glassdeck_key_layers::doc::{layer_file_name, LayerFile, PlacedKey, SetSettings, LAYERS_FOLDER, LAYER_FORMAT};
 use glassdeck_layout::keymap::{KeyAction, Keymap};
-use glassdeck_package::{new_manifest, write_details, DeckFormat, DeckManifest, DesignedKey, Kind, KeySetDetails, PackageId, PackageType, QualifiedId, API, KEYBOARD_SCRIPT, MANIFEST};
+use glassdeck_package::{new_manifest, write_details, DeckFormat, DeckManifest, DesignedKey, Kind, KeySetDetails, PackageId, PackageType, QualifiedId, API, CONFIG_SCRIPT, KEYBOARD_SCRIPT, MANIFEST};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use specta::Type;
@@ -222,24 +223,24 @@ fn summarize_key_set(folder: &Path, scratch: &Path) -> Result<Option<KeySetSumma
     Ok(Some(KeySetSummary { id: id.to_string(), title: deck.title.clone(), version: deck.version.to_string(), keys, problem }))
 }
 
-/// Packs the folder and runs its script's top level, as glassdeckd does, for the keys it declares.
+/// Packs the folder and reads the keys its `config.luau` declares, then its designed keys, as glassdeckd does.
 fn declared(folder: &Path, id: &QualifiedId, scratch: &Path) -> anyhow::Result<Vec<SetKey>> {
-    fs::create_dir_all(scratch)?;
-    let deck_path = scratch.join(glassdeck_package::Deck::file_name(id));
-    let deck = Rc::new(glassdeck_package::pack_folder(folder, &deck_path)?);
+    in_own_folder(scratch, |own| declared_in(folder, id, own))
+}
+
+fn declared_in(folder: &Path, id: &QualifiedId, own: &Path) -> anyhow::Result<Vec<SetKey>> {
+    let deck = Rc::new(glassdeck_package::pack_folder(folder, &own.join(glassdeck_package::Deck::file_name(id)))?);
     let declared = glassdeck_widget::key_set::declare(&deck);
     let designed = match &deck.manifest().kind {
         Kind::KeySet(details) => details.designed.clone(),
         _ => Vec::new(),
     };
-    drop(deck);
-    let _ = fs::remove_file(&deck_path);
     let design_of = |id: &str| designed.iter().find(|d| d.id == id).map(|d| KeyDesign { look: d.look.clone(), tint: d.tint.clone() });
     Ok(declared?.into_iter().map(|(id, key)| SetKey { design: design_of(&id), id, title: key.title, prevents_default: key.prevents_default }).collect())
 }
 
-/// The scripts a key set's editor shows: only `keyboard.luau` runs in a key set.
-const SCRIPTS: [&str; 1] = [KEYBOARD_SCRIPT];
+/// The scripts a key set's editor shows: `config.luau` declares the keys, and `keyboard.luau` runs them.
+const SCRIPTS: [&str; 2] = [CONFIG_SCRIPT, KEYBOARD_SCRIPT];
 
 #[derive(Clone, Debug, Serialize, Type)]
 pub struct KeySetSource {
@@ -292,13 +293,21 @@ fn designed_details(designed: Vec<DesignedKeyEdit>) -> Result<Vec<DesignedKey>, 
 
 /// A key as the saved set draws it, as a `data:` PNG URL. `w` and `h` are the key's size in pixels.
 pub fn draw_set_key(root: &Path, id: &QualifiedId, key: &str, (w, h): (u32, u32), pressed: bool, scratch: &Path) -> Result<String, LibraryError> {
-    let folder = library::typed_folder(root, id, PackageType::KeySet)?;
-    let drawn = draw_alone(&folder, id, key, (w, h), pressed, scratch).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })?;
-    Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(drawn)))
+    draw_alone(root, id, glassdeck_widget::key_set::ShownKey { slot: 0, key: key.to_owned(), options: Map::new(), set_options: Map::new(), size: (w, h) }, pressed, scratch)
 }
 
-fn draw_alone(folder: &Path, id: &QualifiedId, key: &str, size: (u32, u32), pressed: bool, scratch: &Path) -> anyhow::Result<Vec<u8>> {
-    let shown = glassdeck_widget::key_set::ShownKey { slot: 0, key: key.to_owned(), options: Map::new(), set_options: Map::new(), size };
+/// A key as a layer places it, drawn with that layer's values for its set and its own options.
+pub fn draw_placed_key(root: &Path, id: &QualifiedId, key: &str, options: Map<String, Json>, set_options: Map<String, Json>, size: (u32, u32), scratch: &Path) -> Result<String, LibraryError> {
+    draw_alone(root, id, glassdeck_widget::key_set::ShownKey { slot: 0, key: key.to_owned(), options, set_options, size }, false, scratch)
+}
+
+fn draw_alone(root: &Path, id: &QualifiedId, shown: glassdeck_widget::key_set::ShownKey, pressed: bool, scratch: &Path) -> Result<String, LibraryError> {
+    let folder = library::typed_folder(root, id, PackageType::KeySet)?;
+    let png = alone_png(&folder, id, shown, pressed, scratch).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })?;
+    Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
+}
+
+fn alone_png(folder: &Path, id: &QualifiedId, shown: glassdeck_widget::key_set::ShownKey, pressed: bool, scratch: &Path) -> anyhow::Result<Vec<u8>> {
     let drawn = with_board(folder, id, scratch, |installed| glassdeck_widget::key_set::KeySet::draw_alone(installed, shown, pressed, glassdeck_widget::built_in_font()))?;
     Ok(drawn.encode_png()?)
 }
@@ -328,19 +337,26 @@ pub fn draw_set_keys(root: &Path, id: &QualifiedId, (w, h): (u32, u32), scratch:
         .map_err(failed)
 }
 
-/// Runs `run` on the folder packed and made into a board in `scratch`, then removes both.
+/// Runs `run` in a new folder under `scratch`, then removes it: several keys of one set draw at once.
+fn in_own_folder<T>(scratch: &Path, run: impl FnOnce(&Path) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let own = scratch.join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+    fs::create_dir_all(&own)?;
+    let made = run(&own);
+    let _ = fs::remove_dir_all(&own);
+    made
+}
+
+/// Runs `run` on the folder packed and made into a board.
 fn with_board<T>(folder: &Path, id: &QualifiedId, scratch: &Path, run: impl FnOnce(glassdeck_widget::Installed) -> anyhow::Result<T>) -> anyhow::Result<T> {
-    fs::create_dir_all(scratch)?;
-    let deck_path = scratch.join(glassdeck_package::Deck::file_name(id));
-    let board_path = deck_path.with_extension("board");
+    in_own_folder(scratch, |own| on_board(folder, id, own, run))
+}
+
+fn on_board<T>(folder: &Path, id: &QualifiedId, own: &Path, run: impl FnOnce(glassdeck_widget::Installed) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    let deck_path = own.join(glassdeck_package::Deck::file_name(id));
     let deck = glassdeck_package::pack_folder(folder, &deck_path)?;
-    let board = deck.write_board(&board_path, glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre)?;
-    drop(deck);
-    let installed = glassdeck_widget::Installed { package: Rc::new(board), modified: std::time::SystemTime::now() };
-    let result = run(installed);
-    let _ = fs::remove_file(&deck_path);
-    let _ = fs::remove_file(&board_path);
-    result
+    let board = deck.write_board(&deck_path.with_extension("board"), glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre)?;
+    run(glassdeck_widget::Installed { package: Rc::new(board), modified: std::time::SystemTime::now() })
 }
 
 #[derive(Clone, Debug, Deserialize, Type)]
@@ -365,7 +381,7 @@ pub fn create_key_set(root: &Path, new: NewKeySet, scratch: &Path) -> Result<Key
     let manifest = new_manifest(&id, &title, &first_version(), Some(API), PackageType::KeySet, Some(details));
     let staging = root.join(format!(".new-{}", qualified.as_str()));
     fs::create_dir_all(&staging).map_err(io(format!("creating {}", staging.display())))?;
-    for (name, text) in [(MANIFEST, manifest_text(&manifest)), (KEYBOARD_SCRIPT, starting_script(&title))] {
+    for (name, text) in [(MANIFEST, manifest_text(&manifest)), (CONFIG_SCRIPT, starting_config(&title)), (KEYBOARD_SCRIPT, starting_script(&title))] {
         let path = staging.join(name);
         fs::write(&path, text).map_err(io(format!("writing {}", path.display())))?;
     }
@@ -373,10 +389,15 @@ pub fn create_key_set(root: &Path, new: NewKeySet, scratch: &Path) -> Result<Key
     summarize_key_set(&folder, scratch)?.ok_or_else(|| LibraryError::Unreadable { folder: folder.display().to_string(), reason: "the new key set didn't read back".into() })
 }
 
+fn starting_config(title: &str) -> String {
+    let title = luau_string(title);
+    format!("key(\"main\", {title}, {{ prevents_default = true }})\n")
+}
+
 fn starting_script(title: &str) -> String {
     let title = luau_string(title);
     format!(
-        "script.key(\"main\", {{\n    title = {title},\n    prevents_default = true,\n    create = function(key: Key)\n        key.on_draw(function(ui: Ui)\n            ui:text({title}, {{ size = ui.size, font_size = ui.size.y * 0.25, align = \"center\" }})\n        end)\n    end,\n}})\n"
+        "script.keys.main.on_draw(function(key: MainKey, ui: Ui)\n    ui:text({title}, {{ size = ui.size, font_size = ui.size.y * 0.25, align = \"center\" }})\nend)\n"
     )
 }
 
@@ -423,7 +444,7 @@ mod tests {
         for name in ["media", "shortcuts"] {
             let folder = root.join(format!("key_set.local.user.{name}"));
             fs::create_dir_all(&folder).unwrap();
-            for file in [MANIFEST, KEYBOARD_SCRIPT] {
+            for file in [MANIFEST, CONFIG_SCRIPT, KEYBOARD_SCRIPT] {
                 fs::copy(content.join(name).join(file), folder.join(file)).unwrap();
             }
         }
@@ -438,7 +459,7 @@ mod tests {
         let listed = list_key_sets(&root, &scratch).unwrap();
         let keys_of = |title: &str| listed.sets.iter().find(|s| s.title == title).unwrap().keys.iter().map(|k| (k.id.clone(), k.prevents_default)).collect::<Vec<_>>();
         let preventing = |ids: &[&str]| ids.iter().map(|id| (id.to_string(), true)).collect::<Vec<_>>();
-        assert_eq!(keys_of("Media"), preventing(&["mute", "next", "play", "prev", "vol-down", "vol-up"]));
+        assert_eq!(keys_of("Media"), preventing(&["mute", "next", "play", "prev", "vol_down", "vol_up"]));
         assert_eq!(keys_of("Shortcuts"), preventing(&["blank", "bright", "dim", "lock", "sleep"]));
 
         let code = |code: &str| send_usage(code).unwrap();
@@ -447,8 +468,8 @@ mod tests {
             ("media", "play", vec![code("KC_MEDIA_PLAY_PAUSE")]),
             ("media", "next", vec![code("KC_MEDIA_NEXT_TRACK")]),
             ("media", "mute", vec![code("KC_AUDIO_MUTE")]),
-            ("media", "vol-down", vec![code("KC_AUDIO_VOL_DOWN")]),
-            ("media", "vol-up", vec![code("KC_AUDIO_VOL_UP")]),
+            ("media", "vol_down", vec![code("KC_AUDIO_VOL_DOWN")]),
+            ("media", "vol_up", vec![code("KC_AUDIO_VOL_UP")]),
             ("shortcuts", "lock", vec![code("KC_LEFT_GUI"), code("KC_L")]),
             ("shortcuts", "dim", vec![code("KC_BRIGHTNESS_DOWN")]),
             ("shortcuts", "bright", vec![code("KC_BRIGHTNESS_UP")]),
@@ -479,6 +500,20 @@ mod tests {
     }
 
     #[test]
+    fn one_set_draws_on_several_threads_at_once() {
+        let root = scratch("at-once");
+        let scratch = root.join(".scratch");
+        sample_sets(&root);
+        let id = QualifiedId::parse("key_set.local.user.media").unwrap();
+        std::thread::scope(|threads| {
+            for _ in 0..8 {
+                threads.spawn(|| draw_set_key(&root, &id, "play", (16, 16), false, &scratch).unwrap());
+            }
+        });
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn a_new_key_set_lists_with_the_key_its_script_declares() {
         let root = scratch("sets");
         let made = create_key_set(&root, NewKeySet { title: "Spotify".into(), id: "local.user.spotify".into() }, &root.join(".scratch")).unwrap();
@@ -500,20 +535,39 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_key_set_lists_the_keys_its_new_script_declares() {
+    fn a_placed_key_draws_with_its_own_and_its_sets_options() {
+        let root = scratch("placed");
+        let scratch = root.join(".scratch");
+        let made = create_key_set(&root, NewKeySet { title: "OBS".into(), id: "local.user.obs-placed".into() }, &scratch).unwrap();
+        let id = QualifiedId::parse(&made.id).unwrap();
+        let file = |name: &str, text: &str| SourceFile { name: name.into(), text: text.into() };
+        let config = "option(\"accent\", field.color(color.hex(\"#ff0000\")))\nkey(\"scene\", \"Scene\", nil, function() option(\"number\", field.number(1)) end)\n";
+        let keyboard = "local accent = color.hex(\"#ff0000\")\nscript.on_options(function(options) accent = options.accent end)\nscript.keys.scene.on_draw(function(key, ui) ui:rect({ size = vector.create(ui.size.x, key.options.number), fill = accent }) end)\n";
+        save_key_set(&root, &id, SourceEdit { title: "OBS".into(), version: "1.0.0".into(), files: vec![file(CONFIG_SCRIPT, config), file(KEYBOARD_SCRIPT, keyboard)] }, Vec::new(), &scratch).unwrap();
+        let draw = |options: Json, set_options: Json| draw_placed_key(&root, &id, "scene", options.as_object().unwrap().clone(), set_options.as_object().unwrap().clone(), (16, 16), &scratch).unwrap();
+        let none = serde_json::json!({});
+        let plain = draw(none.clone(), none.clone());
+        assert_eq!(plain, draw_set_key(&root, &id, "scene", (16, 16), false, &scratch).unwrap());
+        assert_ne!(plain, draw(serde_json::json!({ "number": 9 }), none.clone()), "the key's own option");
+        assert_ne!(plain, draw(none, serde_json::json!({ "accent": "#00ff00ff" })), "the set's option");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_saved_key_set_lists_the_keys_its_new_config_declares() {
         let root = scratch("edit");
         let scratch = root.join(".scratch");
         let made = create_key_set(&root, NewKeySet { title: "OBS".into(), id: "local.user.obs".into() }, &scratch).unwrap();
         let id = QualifiedId::parse(&made.id).unwrap();
         let read = read_key_set(&root, &id, &scratch).unwrap();
-        assert_eq!(read.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), [KEYBOARD_SCRIPT]);
-        let script = "script.key(\"record\", { title = \"Record\", prevents_default = true, create = function(key: Key) end })\nscript.key(\"replay\", { title = \"Replay\", create = function(key: Key) end })\n";
-        let edit = |text: &str| SourceEdit { title: "OBS".into(), version: "1.0.1".into(), files: vec![SourceFile { name: KEYBOARD_SCRIPT.into(), text: text.into() }] };
-        let saved = save_key_set(&root, &id, edit(script), Vec::new(), &scratch).unwrap();
+        assert_eq!(read.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), [CONFIG_SCRIPT, KEYBOARD_SCRIPT]);
+        let config = "key(\"record\", \"Record\", { prevents_default = true })\nkey(\"replay\", \"Replay\")\n";
+        let edit = |text: &str| SourceEdit { title: "OBS".into(), version: "1.0.1".into(), files: vec![SourceFile { name: CONFIG_SCRIPT.into(), text: text.into() }] };
+        let saved = save_key_set(&root, &id, edit(config), Vec::new(), &scratch).unwrap();
         assert_eq!(saved.version, "1.0.1");
         assert_eq!(saved.keys, [SetKey { id: "record".into(), title: "Record".into(), prevents_default: true, design: None }, SetKey { id: "replay".into(), title: "Replay".into(), prevents_default: false, design: None }]);
         let broken = save_key_set(&root, &id, edit("error(\"no\")"), Vec::new(), &scratch).unwrap();
-        assert!(broken.problem.is_some(), "a script that fails before declaring says why");
+        assert!(broken.problem.is_some(), "a config.luau that fails says why");
         assert!(read_key_set(&root, &QualifiedId::parse("widget.local.user.obs").unwrap(), &scratch).is_err(), "only key sets open here");
         fs::remove_dir_all(&root).unwrap();
     }
@@ -527,7 +581,8 @@ mod tests {
         let folder = library::typed_folder(&root, &id, PackageType::KeySet).unwrap();
         fs::create_dir_all(folder.join("assets/keyboard/icons")).unwrap();
         fs::write(folder.join("assets/keyboard/icons/replay.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4" fill="#fff"/></svg>"##).unwrap();
-        let edit = SourceEdit { title: "OBS".into(), version: "1.0.0".into(), files: vec![SourceFile { name: KEYBOARD_SCRIPT.into(), text: String::new() }] };
+        let empty = |name: &str| SourceFile { name: name.into(), text: String::new() };
+        let edit = SourceEdit { title: "OBS".into(), version: "1.0.0".into(), files: vec![empty(CONFIG_SCRIPT), empty(KEYBOARD_SCRIPT)] };
         let design = KeyDesign { look: "icons/replay.svg".into(), tint: Some("#ff0000ff".into()) };
         let replay = DesignedKeyEdit { id: "replay".into(), title: "Replay".into(), design: design.clone() };
         let saved = save_key_set(&root, &id, edit.clone(), vec![replay], &scratch).unwrap();

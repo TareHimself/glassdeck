@@ -182,8 +182,9 @@ mod tests {
         );
         assert_eq!(
             scripts("color.d.luau"),
-            [ScriptApi::Widget, ScriptApi::KeySet, ScriptApi::Controller, ScriptApi::ScriptEffect, ScriptApi::ShaderEffect, ScriptApi::Canvas, ScriptApi::Host, ScriptApi::Options]
+            [ScriptApi::Widget, ScriptApi::KeySet, ScriptApi::Controller, ScriptApi::ScriptEffect, ScriptApi::ShaderEffect, ScriptApi::Canvas, ScriptApi::Host, ScriptApi::Options, ScriptApi::KeySetOptions]
         );
+        assert_eq!(scripts("key-set-config.d.luau"), [ScriptApi::KeySetOptions]);
         assert_eq!(scripts("drawing.d.luau"), [ScriptApi::Widget, ScriptApi::KeySet, ScriptApi::ScriptEffect]);
         assert_eq!(scripts("shader-script.d.luau"), [ScriptApi::ShaderEffect, ScriptApi::Canvas]);
         assert_eq!(scripts("bridge-api.d.luau"), [ScriptApi::Bridge]);

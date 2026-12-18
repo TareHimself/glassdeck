@@ -166,9 +166,9 @@ test("the Key sets library lists every set by title, with each key as it draws i
 
   await page.getByRole("link", { name: "OBS", exact: true }).click();
   await expect(page.getByText("Replaces the key's own code")).toHaveCount(3);
-  await expect(page.getByText("The key still types as usual")).toHaveCount(2);
+  await expect(page.getByText("The key still types as usual")).toHaveCount(3);
   await page.getByRole("link", { name: "Edit code" }).click();
-  await expect(page.getByRole("tab", { name: "keyboard.luau" })).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveText(["config.luau", "keyboard.luau"]);
   await page.goto("/key-sets");
 
   await page.getByRole("button", { name: "New key set" }).click();
@@ -176,18 +176,63 @@ test("the Key sets library lists every set by title, with each key as it draws i
   await page.getByRole("button", { name: "Create" }).click();
   await expect(page).toHaveURL(/\/key-sets\/key_set\.local\.user\.teams$/);
   await expect(page.getByRole("heading", { name: "Teams" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "keyboard.luau" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "config.luau", selected: true })).toBeVisible();
+});
+
+test("a new scripted key is declared in config.luau and handled in keyboard.luau", async ({ page }) => {
+  const obs = "key_set.local.user.obs";
+  await page.goto(`/key-sets/${obs}`);
+  await page.getByRole("button", { name: "Add a scripted key" }).click();
+  await expect(page.getByRole("tab", { name: "config.luau", selected: true })).toBeVisible();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
+  const files = await page.evaluate((id) => window.glassdeckMock?.keySetFiles(id), obs);
+  const text = (name: string) => files?.find((f) => f.name === name)?.text ?? "";
+  expect(text("config.luau")).toContain('key("scripted_1", "New scripted key", { prevents_default = true })');
+  for (const handler of ["on_pressed(function(key: Key)", "on_released(function(key: Key)", "on_draw(function(key: Key, ui: Ui)"]) expect(text("keyboard.luau")).toContain(`scripted_1_key.${handler}`);
+});
+
+test("a layer sets its key sets' options from the gear, and each placed key's on its card", async ({ page }) => {
+  const obs = "key_set.local.user.obs";
+  await page.goto("/layers/streaming");
+  await page.getByRole("button", { name: "F2, Scene" }).click();
+  await expect(page.getByRole("spinbutton", { name: "Scene" })).toHaveValue("1");
+  const face = page.getByRole("button", { name: "F2, Scene" }).locator("img");
+  await expect(face).toHaveAttribute("src", /%3E1%3C/);
+  await page.getByRole("spinbutton", { name: "Scene" }).fill("5");
+  await expect(face).toHaveAttribute("src", /%3E5%3C/);
+  await page.getByRole("button", { name: "F3, Scene" }).click();
+  await expect(page.getByRole("spinbutton", { name: "Scene" })).toHaveValue("2");
+  await page.getByRole("button", { name: "F1, Record" }).click();
+  await expect(page.getByRole("spinbutton", { name: "Scene" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "OBS settings" }).click();
+  await expect(page.getByText("OBS settings", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Drag .* onto a key/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("button", { name: "Drag Record onto a key" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
+  const saved = await page.evaluate(() => window.glassdeckMock?.layers().find((l) => l.id === "streaming")?.layer);
+  expect(saved?.slots.KC_F2).toEqual({ set: obs, key: "scene", options: { number: 5 } });
+});
+
+test("a key set without options has no gear in a layer", async ({ page }) => {
+  await page.goto("/layers/desk");
+  await expect(page.getByRole("button", { name: "Media 6" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /settings$/ })).toHaveCount(0);
 });
 
 test("a designed key picks a look from the resources and a tint, and saves with the set", async ({ page }) => {
   await page.goto("/key-sets/key_set.local.user.obs");
-  await expect(page.getByRole("tab", { name: "keyboard.luau" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "config.luau" })).toBeVisible();
   await page.getByRole("radio", { name: /Designed/ }).click();
   await page.getByRole("button", { name: "Add a designed key" }).click();
   await expect(page.getByLabel("Title", { exact: true }).first()).toHaveValue("New key");
   await page.getByRole("button", { name: /Change look/ }).click();
   await page.getByRole("option", { name: /icons\/star/ }).click();
-  await expect(page.getByText("key-1 · icons/star.svg")).toBeVisible();
+  await expect(page.getByText("key_1 · icons/star.svg")).toBeVisible();
   await expect(page.locator("#dk-tint")).toContainText("None");
   await page.locator("#dk-tint").click();
   await page.getByLabel("Hex").fill("#ff6a5c");

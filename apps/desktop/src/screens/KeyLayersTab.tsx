@@ -9,7 +9,7 @@ import { sameTheme, setDraft, useSeededDraft } from "../draft";
 import { describeError, shownTheme, themeProblem, useGlassdeckd } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { useUpdating } from "../keyboardUpdate";
-import { dropped, itemsOf, keyOf, keysLabel, ordered, priorityOf, PRIORITIES, useDraftLayers, useFaces, useKeySets, useLayers, type DropTarget } from "../keyLayers";
+import { dropped, itemsOf, keyOf, keysLabel, ordered, priorityOf, PRIORITIES, useDraftLayers, useKeySets, useLayers, usePlacedFaces, type DropTarget } from "../keyLayers";
 import { describeLibraryError } from "../library";
 import { ApplyDraft } from "./Overview";
 import { KEY_LAYERS_PATH, OverviewHeader } from "./OverviewHeader";
@@ -119,7 +119,7 @@ export function KeyLayersTab() {
   const setsListed = useKeySets();
   const layers = itemsOf(layersListed);
   const sets = itemsOf(setsListed);
-  const faceOf = useFaces(sets);
+  const placedFace = usePlacedFaces(sets, layers.map((l) => l.layer));
   const [layout, setLayout] = useState<PanelLayout | null>(null);
   const location = useLocation();
   const [view, setView] = useState<View>(() => viewOf(location.state));
@@ -175,11 +175,13 @@ export function KeyLayersTab() {
   };
   const looks: CapLook[] = layout.keys.map((_, i) => {
     const isFn = fnKeys.includes(i);
+    const slot = layout.slots[i];
     const mine = selected ? placedAt(selected, i) : undefined;
-    const top = mine ?? live.map((e) => placedAt(e.layer, i)).find(Boolean);
+    const topLayer = mine ? selected : live.find((e) => placedAt(e.layer, i))?.layer;
+    const top = topLayer ? placedAt(topLayer, i) : undefined;
     const known = top ? keyOf(sets, top.set, top.key) : null;
     return {
-      cap: top ? { kind: "placed", face: faceOf(top.set, top.key), title: known?.key.title ?? top.key } : { kind: "plain", dim: !!selectedLayer && !isFn },
+      cap: slot && top ? { kind: "placed", face: placedFace(layers.findIndex((l) => l.id === topLayer), slot), title: known?.key.title ?? top.key } : { kind: "plain", dim: !!selectedLayer && !isFn },
       background: isFn && view === "fn" ? "var(--fn-cap)" : undefined,
       border: mine ? "2px solid var(--accent-soft)" : undefined,
     };

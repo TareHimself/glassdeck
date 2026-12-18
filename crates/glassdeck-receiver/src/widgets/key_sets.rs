@@ -132,12 +132,21 @@ mod tests {
     use crate::platform::Doorbell;
     use crate::widgets::{Change, Changes, Input};
 
+    const CONFIG: &str = r##"
+        option("account", field.text("b"))
+        key("play", "Play", { prevents_default = true }, function()
+            option("color", field.text("blue"))
+        end)
+    "##;
+
     const SCRIPT: &str = r##"
-        script.key("play", { title = "Play", prevents_default = true, create = function(key, options, set_options)
-            assert(options.color == "red" and set_options.account == "a")
-            key.on_draw(function(ui) ui:rect({ size = ui.size, fill = color.hex("#ff0000") }) end)
-            key.on_press(function(down) if down then script.send("KC_MEDIA_PLAY_PAUSE") end end)
-        end })
+        local account = ""
+        script.on_options(function(options) account = options.account end)
+        script.keys.play.on_draw(function(key, ui)
+            assert(key.options.color == "red" and account == "a")
+            ui:rect({ size = ui.size, fill = color.hex("#ff0000") })
+        end)
+        script.keys.play.on_pressed(function() script.send("KC_MEDIA_PLAY_PAUSE") end)
     "##;
 
     fn install(folder: &Path) {
@@ -146,6 +155,7 @@ mod tests {
         let manifest = r#"{ "format": 1, "api": "0.3.0", "id": "local.user.test", "title": "Test", "version": "1.0.0", "type": "key_set", "details": { "format": 1 } }"#;
         fs::write(source.join("manifest.json"), manifest).unwrap();
         fs::write(source.join("keyboard.luau"), SCRIPT).unwrap();
+        fs::write(source.join("config.luau"), CONFIG).unwrap();
         let deck = glassdeck_package::pack_folder(&source, &folder.join("test.deck")).unwrap();
         fs::create_dir_all(folder.join("packages")).unwrap();
         deck.write_board(&folder.join("packages").join(Board::file_name(deck.id())), glassdeck_package::NothingToCompile, glassdeck_package::BoardPictures::AsTheyAre).unwrap();

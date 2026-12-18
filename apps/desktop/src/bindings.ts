@@ -38,8 +38,12 @@ export const commands = {
 	readKeySet: (id: string, options?: InvokeOptions) => typedError<KeySetSource, LibraryError>(__TAURI_INVOKE("read_key_set", { id }, options)),
 	saveKeySet: (id: string, edit: SourceEdit, designed: DesignedKeyEdit[], options?: InvokeOptions) => typedError<KeySetSummary, LibraryError>(__TAURI_INVOKE("save_key_set", { id, edit, designed }, options)),
 	drawSetKey: (id: string, key: string, w: number, h: number, pressed: boolean, options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("draw_set_key", { id, key, w, h, pressed }, options)),
+	/**  A key as a layer places it, drawn with its own options and the layer's for its set. */
+	drawPlacedKey: (id: string, key: string, options: { [key in string]: Value }, setOptions: { [key in string]: Value }, w: number, h: number, _options?: InvokeOptions) => typedError<string, LibraryError>(__TAURI_INVOKE("draw_placed_key", { id, key, options, setOptions, w, h }, _options)),
 	/**  Every key of a saved key set as it draws itself, for the libraries and the layer editor. */
 	drawSetKeys: (id: string, w: number, h: number, options?: InvokeOptions) => typedError<DrawnKey[], LibraryError>(__TAURI_INVOKE("draw_set_keys", { id, w, h }, options)),
+	/**  A key set's options in a layer: the set's own, and `key`'s when one is picked. */
+	keySetOptions: (id: string, setValues: { [key in string]: Value }, key: string | null, keyValues: { [key in string]: Value }, options?: InvokeOptions) => typedError<KeySetOptions, LibraryError>(__TAURI_INVOKE("key_set_options", { id, setValues, key, keyValues }, options)),
 	/**  luau-check over a key set's scripts, typed as a key set's. */
 	checkKeySet: (id: string, options?: InvokeOptions) => typedError<WidgetCheck, LibraryError>(__TAURI_INVOKE("check_key_set", { id }, options)),
 	/**  A new controller, under the first free id. */
@@ -675,6 +679,13 @@ export type KeyDesign = {
 export type KeySetList = {
 	sets: KeySetSummary[],
 	unreadable: UnreadablePackage[],
+};
+
+/**  A key set's options in one layer: the set's own, and one placed key's. */
+export type KeySetOptions = {
+	set: OptionsPanel,
+	/**  Empty when no key was asked for */
+	key: OptionsPanel,
 };
 
 export type KeySetSource = {

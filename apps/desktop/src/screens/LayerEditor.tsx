@@ -1,14 +1,15 @@
 import { DndContext, type DragEndEvent, type DragOverEvent } from "@dnd-kit/core";
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { commands, type KeySetSummary, type Layer, type LibraryError, type PanelLayout } from "../bindings";
+import { commands, type KeySetOptions, type KeySetSummary, type Layer, type LibraryError, type OptionsPanel, type PanelLayout, type Placed, type Value } from "../bindings";
+import { OptionControls } from "../components/OptionControls";
 import { useBack } from "../components/PageHeader";
 import { KeyPreview, type CapLook } from "../components/KeyPreview";
 import { Problem } from "../components/Problem";
-import { itemsOf, keyOf, layerDraftOf, reloadLayers, useFaces, useKeySets, withLayerDraft, withoutDraft } from "../keyLayers";
+import { itemsOf, keyOf, layerDraftOf, reloadLayers, useFaces, useKeySets, usePlacedFaces, withLayerDraft, withoutDraft } from "../keyLayers";
 import { describeLibraryError } from "../library";
 import { Button, Card, Inline, Stack, Text, Title } from "../ui";
-import { DragGhost, KeyChip, KeyIcon, LayerBack, LayerName, SetRow, layerClass, type ChipData } from "../components/LayerEditorParts";
+import { DragGhost, KeyChip, KeyIcon, LayerBack, LayerName, SetRow, SetSettings, layerClass, type ChipData } from "../components/LayerEditorParts";
 import { announcements, underPointer, useDragSensors } from "../components/Drag";
 
 const LIBRARY = { to: "/layers", label: "Layers" };
@@ -27,6 +28,49 @@ const EMPTY_LAYER: Layer = { name: "New layer", sets: {}, slots: {} };
 type Dragged = ChipData & { over: number | null };
 
 const PLACED = announcements("placed on");
+
+const NO_SECRETS = () => {
+  throw new Error("a key set can't have secrets");
+};
+
+type Shown = KeySetOptions | LibraryError;
+
+/** Each of the layer's sets' options with this layer's values, and the picked key's with its own. */
+function useLayerOptions(layer: Layer, picked: Placed | undefined): Record<string, Shown> {
+  const [shown, setShown] = useState<Record<string, Shown>>({});
+  const asked = JSON.stringify([layer.sets, picked ?? null]);
+  useEffect(() => {
+    let stale = false;
+    const [sets, key] = JSON.parse(asked) as [Layer["sets"], Placed | null];
+    void Promise.all(
+      Object.entries(sets).map(async ([setId, values]) => {
+        const mine = key?.set === setId ? key : null;
+        const result = await commands.keySetOptions(setId, values, mine?.key ?? null, mine?.options ?? {});
+        return [setId, result.status === "ok" ? result.data : result.error] as const;
+      }),
+    ).then((entries) => {
+      if (!stale) setShown(Object.fromEntries(entries));
+    });
+    return () => {
+      stale = true;
+    };
+  }, [asked]);
+  return shown;
+}
+
+const isOptions = (shown: Shown | undefined): shown is KeySetOptions => !!shown && "set" in shown;
+const shows = (panel: OptionsPanel | undefined) => panel?.state === "failed" || (panel?.state === "ready" && panel.items.length > 0);
+
+function Panel({ panel, chosen, onChange }: { panel: OptionsPanel; chosen: Record<string, Value>; onChange: (path: string, value: Value) => void }) {
+  if (panel.state === "failed") return <Problem>{panel.reason}</Problem>;
+  return <OptionControls items={panel.items} chosen={chosen} onChange={onChange} onSecret={NO_SECRETS} />;
+}
+
+function Shown({ shown, panel, chosen, onChange }: { shown: Shown | undefined; panel: "set" | "key"; chosen: Record<string, Value>; onChange: (path: string, value: Value) => void }) {
+  if (!shown) return null;
+  if (!isOptions(shown)) return <Problem>{describeLibraryError(shown)}</Problem>;
+  return shows(shown[panel]) ? <Panel panel={shown[panel]} chosen={chosen} onChange={onChange} /> : null;
+}
 
 function setTitle(sets: KeySetSummary[], id: string): string {
   return sets.find((s) => s.id === id)?.title ?? id;
@@ -50,6 +94,10 @@ export function LayerEditor() {
   const sensors = useDragSensors();
   const [filter, setFilter] = useState(handed?.picked ?? ALL_KEYS);
   const [problem, setProblem] = useState<LibraryError | null>(null);
+  const [settingsFor, setSettingsFor] = useState<string | null>(null);
+  const placedFace = usePlacedFaces(sets, [layer]);
+  const pickedName = layout && slot !== null ? (layout.slots[slot] ?? null) : null;
+  const options = useLayerOptions(layer, pickedName ? layer.slots[pickedName] : undefined);
 
   useEffect(() => {
     void commands.panelLayout().then(setLayout);
@@ -128,9 +176,10 @@ export function LayerEditor() {
 
   const looks: CapLook[] = layout.keys.map((_, i) => {
     const placed = placedAt(i);
-    const isFn = slotNameAt(i) === null;
+    const name = slotNameAt(i);
+    const isFn = name === null;
     return {
-      cap: placed ? { kind: "placed", face: faceOf(placed.set, placed.key), title: keyOf(sets, placed.set, placed.key)?.key.title ?? placed.key } : { kind: "plain" },
+      cap: name && placed ? { kind: "placed", face: placedFace(0, name), title: keyOf(sets, placed.set, placed.key)?.key.title ?? placed.key } : { kind: "plain" },
       background: isFn ? "var(--fn-dim)" : undefined,
       border: dragged?.over === i ? "2px dashed var(--slot-ring)" : i === slot ? "2px solid var(--slot-ring)" : placed ? "2px solid var(--accent-soft)" : undefined,
     };
@@ -159,6 +208,16 @@ export function LayerEditor() {
     const { [name]: _gone, ...rest } = layer.slots;
     change({ ...layer, slots: rest });
   };
+  const setOptions = (setId: string, path: string, value: Value) => change({ ...layer, sets: { ...layer.sets, [setId]: { ...layer.sets[setId], [path]: value } } });
+  const keyOptions = (path: string, value: Value) => {
+    if (!pickedName || !current) return;
+    change({ ...layer, slots: { ...layer.slots, [pickedName]: { ...current, options: { ...current.options, [path]: value } } } });
+  };
+  const hasSettings = (setId: string) => {
+    const shown = options[setId];
+    return !isOptions(shown) || shows(shown.set);
+  };
+  const openSettings = settingsFor && layerSets.includes(settingsFor) ? settingsFor : null;
   const draggedTitle = dragged ? (keyOf(sets, dragged.set, dragged.key)?.key.title ?? dragged.key) : "";
 
   return (
@@ -193,7 +252,7 @@ export function LayerEditor() {
               {current ? (
                 <>
                   <Inline gap="md">
-                    <KeyIcon face={faceOf(current.set, current.key)} title={currentKey?.key.title ?? current.key} size="big" />
+                    <KeyIcon face={pickedName ? placedFace(0, pickedName) : null} title={currentKey?.key.title ?? current.key} size="big" />
                     <div className="flex-1 min-w-0">
                       <Text weight="medium">{currentKey?.key.title ?? current.key}</Text>
                       <Text size="xs" tone="muted">
@@ -209,6 +268,7 @@ export function LayerEditor() {
                       {currentKey?.key.prevents_default ? "Prevented" : "Sent"}
                     </Text>
                   </Inline>
+                  <Shown shown={options[current.set]} panel="key" chosen={current.options} onChange={keyOptions} />
                   <Button variant="danger" size="compact" onClick={removePlaced}>
                     Remove from this layer
                   </Button>
@@ -234,6 +294,7 @@ export function LayerEditor() {
                     count={all ? layerSets.reduce((n, s) => n + keyCount(s), 0) : keyCount(setId)}
                     on={filter === setId}
                     onPick={() => setFilter(setId)}
+                    settings={!all && hasSettings(setId) ? { open: openSettings === setId, onToggle: () => setSettingsFor(openSettings === setId ? null : setId) } : null}
                     onRemove={all ? null : () => removeSet(setId)}
                   />
                 );
@@ -246,16 +307,22 @@ export function LayerEditor() {
               </Button>
             </div>
           </div>
-          <div className={layerClass.palette}>
-            {palette.map(({ setId, key }) => (
-              <KeyChip key={`${setId}/${key.id}`} chip={{ set: setId, key: key.id }} title={key.title} setName={setTitle(sets, setId)} face={faceOf(setId, key.id)} prevents={key.prevents_default} />
-            ))}
-            {palette.length === 0 && (
-              <Text size="sm" tone="faint" style={{ gridColumn: "1 / -1" }}>
-                Add a key set to pick its keys.
-              </Text>
-            )}
-          </div>
+          {openSettings ? (
+            <SetSettings name={setTitle(sets, openSettings)} onDone={() => setSettingsFor(null)}>
+              <Shown shown={options[openSettings]} panel="set" chosen={layer.sets[openSettings] ?? {}} onChange={(path, value) => setOptions(openSettings, path, value)} />
+            </SetSettings>
+          ) : (
+            <div className={layerClass.palette}>
+              {palette.map(({ setId, key }) => (
+                <KeyChip key={`${setId}/${key.id}`} chip={{ set: setId, key: key.id }} title={key.title} setName={setTitle(sets, setId)} face={faceOf(setId, key.id)} prevents={key.prevents_default} />
+              ))}
+              {palette.length === 0 && (
+                <Text size="sm" tone="faint" style={{ gridColumn: "1 / -1" }}>
+                  Add a key set to pick its keys.
+                </Text>
+              )}
+            </div>
+          )}
         </section>
         <DragGhost>
           {dragged && (

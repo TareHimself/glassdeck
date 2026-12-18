@@ -208,8 +208,8 @@ const SAMPLE_SET = (name: string, title: string, keys: [string, string][]): KeyS
 
 /** The library's sets, as `list_key_sets` sends them. Media and Shortcuts are the samples in content/key-sets. */
 export const KEY_SETS: KeySetSummary[] = [
-  SAMPLE_SET("media", "Media", [["mute", "Mute"], ["next", "Next"], ["play", "Play"], ["prev", "Previous"], ["vol-down", "Volume down"], ["vol-up", "Volume up"]]),
-  { id: "key_set.local.user.obs", title: "OBS", version: "1.0.0", problem: null, keys: [...SET_KEYS([["record", "Record", true], ["scene-1", "Scene 1", true], ["scene-2", "Scene 2", true]]), DESIGNED("replay", "Replay", "icons/replay.svg"), DESIGNED("clip", "Clip", "icons/camera.svg", "#3ecf8eff")] },
+  SAMPLE_SET("media", "Media", [["mute", "Mute"], ["next", "Next"], ["play", "Play"], ["prev", "Previous"], ["vol_down", "Volume down"], ["vol_up", "Volume up"]]),
+  { id: "key_set.local.user.obs", title: "OBS", version: "1.0.0", problem: null, keys: [...SET_KEYS([["record", "Record", true], ["live", "Go live", true], ["mute", "Mute mic", false], ["scene", "Scene", true]]), DESIGNED("replay", "Replay", "icons/replay.svg"), DESIGNED("clip", "Clip", "icons/camera.svg", "#3ecf8eff")] },
   SAMPLE_SET("shortcuts", "Shortcuts", [["blank", "Blank"], ["bright", "Bright"], ["dim", "Dim"], ["lock", "Lock"], ["sleep", "Sleep"]]),
   { id: "key_set.local.user.spotify", title: "Spotify", version: "1.0.0", problem: null, keys: SET_KEYS([["prev", "Previous", true], ["play", "Play", true], ["next", "Next", true]]) },
 ];
@@ -220,24 +220,108 @@ const SHORTCUTS = "key_set.local.user.shortcuts";
 const placed = (set: string, key: string, options: Record<string, Value> = {}): Placed => ({ set, key, options });
 
 export const LAYERS: LayerItem[] = [
-  { id: "desk", layer: { name: "Desk", sets: { [SHORTCUTS]: {}, [MEDIA]: {} }, slots: { KC_F5: placed(MEDIA, "prev"), KC_F6: placed(MEDIA, "play"), KC_F7: placed(SHORTCUTS, "lock"), KC_F11: placed(MEDIA, "vol-down"), KC_F12: placed(MEDIA, "vol-up") } } },
+  { id: "desk", layer: { name: "Desk", sets: { [SHORTCUTS]: {}, [MEDIA]: {} }, slots: { KC_F5: placed(MEDIA, "prev"), KC_F6: placed(MEDIA, "play"), KC_F7: placed(SHORTCUTS, "lock"), KC_F11: placed(MEDIA, "vol_down"), KC_F12: placed(MEDIA, "vol_up") } } },
   { id: "music", layer: { name: "Music", sets: { "key_set.local.user.spotify": {} }, slots: { KC_F7: placed("key_set.local.user.spotify", "prev"), KC_F8: placed("key_set.local.user.spotify", "play"), KC_F9: placed("key_set.local.user.spotify", "next") } } },
-  { id: "streaming", layer: { name: "Streaming", sets: { "key_set.local.user.obs": {} }, slots: { KC_F1: placed("key_set.local.user.obs", "record"), KC_F2: placed("key_set.local.user.obs", "scene-1"), KC_F3: placed("key_set.local.user.obs", "scene-2"), KC_F4: placed("key_set.local.user.obs", "replay") } } },
+  { id: "streaming", layer: { name: "Streaming", sets: { "key_set.local.user.obs": { accent: "#6aa8ffff" } }, slots: { KC_F1: placed("key_set.local.user.obs", "record"), KC_F2: placed("key_set.local.user.obs", "scene", { number: 1 }), KC_F3: placed("key_set.local.user.obs", "scene", { number: 2, picture: false }), KC_F4: placed("key_set.local.user.obs", "replay") } } },
   { id: "fn-tools", layer: { name: "Fn tools", sets: { [SHORTCUTS]: {} }, slots: { KC_F1: placed(SHORTCUTS, "dim"), KC_F2: placed(SHORTCUTS, "bright"), KC_DELETE: placed(SHORTCUTS, "sleep") } } },
 ];
 
 export const KEY_SET_FILES: SourceFile[] = [
   {
+    name: "config.luau",
+    text: `-- The scripted keys this set has, and the options a layer sets for them.
+
+-- The set's options, read with script.on_options.
+option("accent", "Current scene outline", field.color(color.hex("#6aa8ff")))
+
+key("record", "Record", { prevents_default = true })
+
+key("live", "Go live", { prevents_default = true })
+
+key("mute", "Mute mic")
+
+key("scene", "Scene", { prevents_default = true }, function()
+    -- Options for one placed Scene key.
+    option("number", "Scene", field.number(1):min(1):max(12))
+    option("picture", "Show the scene's picture", field.toggle(true))
+end)
+`,
+  },
+  {
     name: "keyboard.luau",
-    text: `script.key("record", {
-    title = "Record",
-    prevents_default = true,
-    create = function(key: Key)
-        key.on_draw(function(ui: Ui)
-            ui:text("Record", { size = ui.size, font_size = ui.size.y * 0.25, align = "center" })
-        end)
-    end,
-})
+    text: `-- OBS hotkeys: Record is F13, Go live F14, scenes Ctrl+F1 to Ctrl+F12.
+local recording_since: number? = nil
+local live = false
+local muted = false
+local scene = 1
+local accent = color.hex("#6aa8ff")
+
+script.on_options(function(options: Current)
+    accent = options.accent
+    script.redraw()
+end)
+
+script.every(1, script.redraw)
+
+local record_key = script.keys.record
+local live_key = script.keys.live
+local mute_key = script.keys.mute
+local scene_key = script.keys.scene
+
+record_key.on_pressed(function(key: Key)
+    recording_since = if recording_since then nil else os.time()
+    script.send("KC_F13")
+    script.redraw()
+end)
+
+record_key.on_draw(function(key: Key, ui: Ui)
+    local since = recording_since
+    local dot = if since then color.hex("#ff4d4d") else color.hex("#4a5160")
+    ui:path(path.circle(ui.size * vector.create(0.5, 0.38), ui.size.y * 0.16), { fill = dot })
+    local label = if since then os.date("!%M:%S", os.time() - since) else "REC"
+    ui:text(label, { offset = ui.size * vector.create(0, 0.62), size = ui.size * vector.create(1, 0.25), font_size = ui.size.y * 0.2, align = "center" })
+end)
+
+live_key.on_pressed(function(key: Key)
+    live = not live
+    script.send("KC_F14")
+    script.redraw()
+end)
+
+live_key.on_draw(function(key: Key, ui: Ui)
+    if live then ui:rect({ fill = color.hex("#c4283a") }) end
+    local ink = if live then color.hex("#ffffff") else color.hex("#5b6270")
+    ui:text("LIVE", { size = ui.size, font_size = ui.size.y * 0.34, align = "center", color = ink })
+end)
+
+mute_key.on_pressed(function(key: Key)
+    muted = not muted
+    script.redraw()
+end)
+
+mute_key.on_draw(function(key: Key, ui: Ui)
+    local icon = if muted then script.resources.icons.mic_off else script.resources.icons.mic
+    ui:image(icon, { size = ui.size * 0.46 })
+end)
+
+scene_key.on_pressed(function(key: SceneKey)
+    scene = key.options.number
+    script.hold("KC_LEFT_CTRL")
+    script.send(\`KC_F{scene}\`)
+    script.release("KC_LEFT_CTRL")
+    script.redraw()
+end)
+
+scene_key.on_draw(function(key: SceneKey, ui: Ui)
+    local n = key.options.number
+    if key.options.picture then
+        ui:image((script.resources.scenes :: any)[\`scene_{n}\`], { size = ui.size })
+    end
+    ui:text(\`{n}\`, { size = ui.size, font_size = ui.size.y * 0.34, align = "center" })
+    if scene == n then
+        ui:rect({ stroke = accent, stroke_width = 2, radius = 6 })
+    end
+end)
 `,
   },
 ];

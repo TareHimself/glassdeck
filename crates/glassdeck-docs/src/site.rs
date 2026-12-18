@@ -53,6 +53,7 @@ const SH: &str = "shared.d.luau";
 const CM: &str = "common.d.luau";
 const KO: &str = "keyboard-options.d.luau";
 const KY: &str = "key-set.d.luau";
+const KC: &str = "key-set-config.d.luau";
 const CT: &str = "controller.d.luau";
 
 /// One reference page.
@@ -79,7 +80,7 @@ pub const PAGES: &[Spec] = &[
     Spec { part_of: Some("script"), ..page(&KEYBOARD, "keyboard", "Keyboard", &[(KB, "Keyboard"), (KO, "OptionsEvent")]) },
     Spec { part_of: Some("script"), ..page(&KEYBOARD, "keys", "Keys", &[(KS, "Keys"), (KS, "Key")]) },
     Spec { label: Some("Widget script"), ..page(&KEYBOARD, "script", "script", &[(WI, "script"), (WI, "Widget")]) },
-    Spec { label: Some("Key set script"), ..page(&KEYBOARD, "key-set", "script", &[(KY, "script"), (KY, "KeySet"), (KY, "KeyDefinition"), (KY, "Key")]) },
+    Spec { label: Some("Key set script"), ..page(&KEYBOARD, "key-set", "script", &[(KY, "KeySet"), (KY, "Key"), (KC, "key"), (KC, "KeyFlags")]) },
     Spec { label: Some("Controller script"), ..page(&KEYBOARD, "controller", "layers", &[(CT, "layers"), (CT, "ControlledLayer"), (CT, "script"), (CT, "ControllerScript")]) },
     page(
         &KEYBOARD,
@@ -169,6 +170,7 @@ fn chip(script: ScriptApi) -> &'static str {
         ScriptApi::Canvas => "canvas",
         ScriptApi::Host => "host.luau",
         ScriptApi::Options => "config.luau",
+        ScriptApi::KeySetOptions => "key set config.luau",
         ScriptApi::Bridge => "bridge.luau",
     }
 }

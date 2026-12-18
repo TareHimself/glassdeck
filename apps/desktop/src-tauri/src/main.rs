@@ -520,12 +520,46 @@ async fn draw_set_key(id: String, key: String, w: u32, h: u32, pressed: bool) ->
     in_library(move |root| key_layers::draw_set_key(root, &id, &key, (w, h), pressed, &key_set_scratch())).await
 }
 
+/// A key as a layer places it, drawn with its own options and the layer's for its set.
+#[tauri::command]
+#[specta::specta]
+async fn draw_placed_key(
+    id: String,
+    key: String,
+    options: serde_json::Map<String, serde_json::Value>,
+    set_options: serde_json::Map<String, serde_json::Value>,
+    w: u32,
+    h: u32,
+) -> Result<String, LibraryError> {
+    let id = library::parse_id(&id)?;
+    in_library(move |root| key_layers::draw_placed_key(root, &id, &key, options, set_options, (w, h), &key_set_scratch())).await
+}
+
 /// Every key of a saved key set as it draws itself, for the libraries and the layer editor.
 #[tauri::command]
 #[specta::specta]
 async fn draw_set_keys(id: String, w: u32, h: u32) -> Result<Vec<key_layers::DrawnKey>, LibraryError> {
     let id = library::parse_id(&id)?;
     in_library(move |root| key_layers::draw_set_keys(root, &id, (w, h), &key_set_scratch())).await
+}
+
+/// A key set's options in a layer: the set's own, and `key`'s when one is picked.
+#[tauri::command]
+#[specta::specta]
+async fn key_set_options(
+    id: String,
+    set_values: serde_json::Map<String, serde_json::Value>,
+    key: Option<String>,
+    key_values: serde_json::Map<String, serde_json::Value>,
+) -> Result<options::KeySetOptions, LibraryError> {
+    let id = library::parse_id(&id)?;
+    let folder = in_library(move |root| library::typed_folder(root, &id, glassdeck_package::PackageType::KeySet)).await?;
+    let config = folder.join(glassdeck_package::CONFIG_SCRIPT);
+    let source = if config.is_file() { std::fs::read_to_string(&config).map_err(|e| LibraryError::Io { reason: format!("reading {}: {e}", config.display()) })? } else { String::new() };
+    // It runs the set's script, which mustn't be able to hold up the window
+    tauri::async_runtime::spawn_blocking(move || options::key_set_options(&source, &set_values, key.as_deref(), &key_values))
+        .await
+        .map_err(|e| LibraryError::Io { reason: e.to_string() })
 }
 
 /// luau-check over a key set's scripts, typed as a key set's.
@@ -1464,7 +1498,9 @@ fn bindings() -> Builder<tauri::Wry> {
             read_key_set,
             save_key_set,
             draw_set_key,
+            draw_placed_key,
             draw_set_keys,
+            key_set_options,
             check_key_set,
             create_controller,
             read_controller,

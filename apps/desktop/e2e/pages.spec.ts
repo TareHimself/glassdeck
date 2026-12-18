@@ -30,7 +30,8 @@ const STATES: PageState[] = [
   { name: "widget-resources", path: "/widgets/widget.local.user.clock", setUp: (page) => page.getByRole("tab", { name: "Resources" }).click() },
   { name: "effect-editor", path: "/effects/effect.local.user.sparkle" },
   { name: "choose-background", path: "/choose/background" },
-  { name: "choose-key-set", path: "/choose/key-set" },
+  { name: "choose-key-set", path: "/layers/music", setUp: (page) => page.getByRole("button", { name: "Add key set" }).click() },
+  { name: "layer-editor-options", path: "/layers/streaming", setUp: (page) => page.getByRole("button", { name: "OBS settings" }).click() },
   {
     name: "overview-canvas",
     path: "/",
