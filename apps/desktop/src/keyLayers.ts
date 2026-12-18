@@ -128,6 +128,9 @@ export function layerKeySets(layers: Layer[]): string[] {
 
 const APPLIED_LAYERS = "glassdeck.applied-layers";
 
+/** Bumped when the applied layers are recorded, so the pages reading them draw again. */
+const useAppliedLayersRecorded = create<{ times: number }>(() => ({ times: 0 }));
+
 function layersOf(theme: Theme, items: LayerItem[]): string {
   const used = stackedLayers(theme).sort();
   return JSON.stringify(used.map((id) => [id, items.find((l) => l.id === id)?.layer ?? null]));
@@ -135,13 +138,15 @@ function layersOf(theme: Theme, items: LayerItem[]): string {
 
 /** Called after an Apply that worked: the layers as they were sent. */
 export async function rememberAppliedLayers(theme: Theme) {
-  const items = await reloadLayers();
-  localStorage.setItem(APPLIED_LAYERS, layersOf(theme, items));
+  const applied = layersOf(theme, await reloadLayers());
+  localStorage.setItem(APPLIED_LAYERS, applied);
+  useAppliedLayersRecorded.setState(({ times }) => ({ times: times + 1 }));
 }
 
 /** Whether a layer the draft's stacks use was edited since the last Apply. */
 export function useLayersEdited(draft: Theme | null): boolean {
   const listed = useLayerStore((s) => s.listed);
+  useAppliedLayersRecorded((s) => s.times);
   if (!draft || listed.state !== "ready" || stackedLayers(draft).length === 0) return false;
   const applied = localStorage.getItem(APPLIED_LAYERS);
   return applied !== null && applied !== layersOf(draft, listed.items);

@@ -105,11 +105,11 @@ export function useApplyTheme() {
   const apply = async (theme: Theme): Promise<boolean> => {
     setApplying(true);
     const result = await commands.applyTheme(theme);
+    if (result.status === "ok") await rememberAppliedLayers(theme);
     setApplying(false);
     void refreshWaitingSecrets();
     if (result.status === "ok") {
       setProblem(null);
-      void rememberAppliedLayers(theme);
       return true;
     }
     const error = result.error;

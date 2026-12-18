@@ -95,7 +95,8 @@ test("an edited layer the theme uses needs applying again", async ({ page }) => 
 
   await page.getByRole("link", { name: "Layers" }).click();
   await page.getByRole("link", { name: "Overview" }).first().click();
-  await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeVisible();
+  await page.getByRole("button", { name: "Apply to keyboard" }).click();
+  await expect(page.getByRole("button", { name: "Keyboard up to date" })).toBeVisible({ timeout: 1000 });
 });
 
 test("the Layer editor places a key dragged onto the keyboard, with a Send key's code and label", async ({ page }) => {
