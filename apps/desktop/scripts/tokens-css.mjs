@@ -39,6 +39,11 @@ export function tokensCss(tokens = JSON.parse(readFileSync(join(root, "src", "to
     ["--leading-none", "1"],
     ["--leading-normal", "var(--line-height)"],
     ...entries(tokens.shadow).map(([k, v]) => [`--shadow-${k}`, v]),
+    ["--leading-tight", "1.1"],
+    ["--tracking-tight", "-0.02em"],
+    ["--container-cards-2", "680px"],
+    ["--container-cards-3", "1020px"],
+    ["--container-cards-4", "1360px"],
   ];
   const block = (list) => list.map(([k, v]) => `  ${k}: ${v};`).join("\n");
   return `${HEADER}\n:root {\n${block(own)}\n}\n\n@theme static {\n  --*: initial;\n${block(theme)}\n}\n`;

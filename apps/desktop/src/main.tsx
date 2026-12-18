@@ -1,7 +1,8 @@
-import "@mantine/core/styles.css";
+import "./layers.css";
+import "@mantine/core/styles.layer.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { createBrowserRouter, RouterProvider } from "react-router";
+import { createBrowserRouter, Outlet, RouterProvider } from "react-router";
 import { BareLayout, Layout } from "./Layout";
 import { QuitDialog } from "./components/QuitDialog";
 import { followGlassdeckd } from "./glassdeckd";
@@ -24,6 +25,7 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "./theme.css";
 import "./ui/index.css";
+import { UiRouter } from "./ui";
 import { MantineProvider } from "@mantine/core";
 import { cssVariablesResolver, theme } from "./theme";
 
@@ -36,38 +38,57 @@ const editors = {
   controller: async () => ({ Component: (await import("./screens/ControllerEditor")).ControllerEditor }),
 };
 
+/** Every component in every state, for the screenshot tests; only in mock mode. */
+const stories =
+  import.meta.env.MODE === "mock"
+    ? [
+        { path: "stories", lazy: async () => ({ Component: (await import("./ui/stories/Stories")).Stories }) },
+        { path: "stories/dialog", lazy: async () => ({ Component: (await import("./ui/stories/Stories")).DialogStories }) },
+      ]
+    : [];
+
 const router = createBrowserRouter([
   {
-    element: <Layout />,
+    element: (
+      <UiRouter>
+        <Outlet />
+      </UiRouter>
+    ),
     children: [
-      { index: true, element: <Overview /> },
-      { path: "key-layers", element: <KeyLayersTab /> },
-      { path: "widgets", element: <Widgets /> },
-      { path: "backgrounds", element: <Backgrounds /> },
-      { path: "effects", element: <Effects /> },
-      { path: "layers", element: <Layers /> },
-      { path: "key-sets", element: <KeySets /> },
-      { path: "key-sets/:id/keys", element: <KeySetPage /> },
-      { path: "keyboard", element: <Keyboard /> },
-      { path: "keyboard/actuation", element: <KeyActuation /> },
-      { path: "settings", element: <Settings /> },
-    ],
-  },
-  {
-    element: <BareLayout />,
-    children: [
-      { path: "widgets/:id", lazy: editors.widget },
-      { path: "backgrounds/:id", lazy: editors.background },
-      { path: "effects/:id", lazy: editors.effect },
-      { path: "layers/new", element: <LayerEditor /> },
-      { path: "layers/:id", element: <LayerEditor /> },
-      { path: "key-sets/:id", lazy: editors.keySet },
-      { path: "controllers/:id", lazy: editors.controller },
-      { path: "choose/background", element: <ChooseBackground /> },
-      { path: "choose/widget", element: <AddWidget /> },
-      { path: "choose/effect", element: <ChooseEffect /> },
-      { path: "choose/key-set", element: <ChooseKeySet /> },
-      { path: "choose/layer", element: <ChooseLayer /> },
+      {
+        element: <Layout />,
+        children: [
+          { index: true, element: <Overview /> },
+          { path: "key-layers", element: <KeyLayersTab /> },
+          { path: "widgets", element: <Widgets /> },
+          { path: "backgrounds", element: <Backgrounds /> },
+          { path: "effects", element: <Effects /> },
+          { path: "layers", element: <Layers /> },
+          { path: "key-sets", element: <KeySets /> },
+          { path: "key-sets/:id/keys", element: <KeySetPage /> },
+          { path: "keyboard", element: <Keyboard /> },
+          { path: "keyboard/actuation", element: <KeyActuation /> },
+          { path: "settings", element: <Settings /> },
+        ],
+      },
+      {
+        element: <BareLayout />,
+        children: [
+          { path: "widgets/:id", lazy: editors.widget },
+          { path: "backgrounds/:id", lazy: editors.background },
+          { path: "effects/:id", lazy: editors.effect },
+          { path: "layers/new", element: <LayerEditor /> },
+          { path: "layers/:id", element: <LayerEditor /> },
+          { path: "key-sets/:id", lazy: editors.keySet },
+          { path: "controllers/:id", lazy: editors.controller },
+          { path: "choose/background", element: <ChooseBackground /> },
+          { path: "choose/widget", element: <AddWidget /> },
+          { path: "choose/effect", element: <ChooseEffect /> },
+          { path: "choose/key-set", element: <ChooseKeySet /> },
+          { path: "choose/layer", element: <ChooseLayer /> },
+        ],
+      },
+      ...stories,
     ],
   },
 ]);

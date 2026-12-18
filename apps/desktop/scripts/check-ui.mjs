@@ -19,7 +19,9 @@ const WRITTEN_SIZE = /(?<![\w-])(?:font-size|row-gap|column-gap|gap|padding(?:-[
 const WRITTEN_SIZE_PROP = /\b(?:gap|rowGap|columnGap|p[xytblr]?|m[xytblr]?|fz|radius)=\{[1-9][\d.]*\}|\b(?:gap|rowGap|columnGap|padding|margin|fontSize|borderRadius)(?:Top|Bottom|Left|Right|Inline|Block)?: [1-9][\d.]*\b/;
 const UI_LIBRARY = "src/ui/";
 /** Tailwind classes such as p-[13px] or bg-[#fff] that bypass the tokens */
-const ARBITRARY_VALUE = /(?<![\w$])((?:[a-z]+-)+\[[^\]\s"'`]+\])/g;
+const ARBITRARY_VALUE = /(?<![\w$-])((?:[a-z]+-)+\[[^\]\s"'`]+\])(?![\w:-])/g;
+/** Odd fixed sizes, such as a 26px tag, are allowed inside a component; colours and spacing never are */
+const COMPONENT_SIZE = /^(?:min-|max-)?(?:w|h|size)-\[\d+(?:\.\d+)?px\]$/;
 /** Mock mode draws pretend keyboard content: pictures, not app colours */
 const MOCK_CONTENT = "src/mock/";
 const TOKEN_FILES = new Set(["src/tokens.json", "src/ui/tokens.css", "src/tokenVariables.ts", "src/theme.ts", "src/bindings.ts"]);
@@ -51,7 +53,7 @@ for (const file of files(src).filter((f) => /\.tsx?$/.test(f))) {
   const path = relative(root, file).replaceAll("\\", "/");
   const text = readFileSync(file, "utf8");
   if (!path.startsWith(UI_LIBRARY) && /from "react-aria-components"/.test(text)) problems.push(`${path}: React Aria is used through src/ui, not directly`);
-  for (const [, value] of text.matchAll(ARBITRARY_VALUE)) problems.push(`${path}: ${value} is a value written in place; use a token utility`);
+  for (const [, value] of text.matchAll(ARBITRARY_VALUE)) if (!(path.startsWith(UI_LIBRARY) && COMPONENT_SIZE.test(value))) problems.push(`${path}: ${value} is a value written in place; use a token utility`);
 }
 for (const file of files(src).filter((f) => f.endsWith(".tsx") || f.endsWith(".ts"))) {
   for (const [, css] of readFileSync(file, "utf8").matchAll(/from "(\.{1,2}\/[^"]+\.css)"/g))

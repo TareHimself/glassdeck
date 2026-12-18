@@ -1,0 +1,2 @@
+/* Loaded first so the order holds: app-wide rules, then Mantine's, then utilities, which beat both. */
+@layer base, mantine, utilities;
