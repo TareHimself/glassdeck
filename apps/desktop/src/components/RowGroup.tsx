@@ -8,9 +8,9 @@ import styles from "./RowGroup.module.css";
 /** A labelled card of rows, with lines between them. */
 export function RowGroup({ name, label = true, highlight, children, after }: { name: string; label?: boolean; highlight?: boolean; children: ReactNode; after?: ReactNode }) {
   return (
-    <Stack component="section" aria-label={name} gap={8}>
+    <Stack component="section" aria-label={name} gap="sm">
       {label && (
-        <Title order={2} fz={13} fw={600} c="dimmed" pl={16}>
+        <Title order={2} fz="sm" fw={600} c="dimmed" pl="lg">
           {name}
         </Title>
       )}
@@ -24,24 +24,24 @@ export function RowGroup({ name, label = true, highlight, children, after }: { n
 
 export function Row({ name, icon, detail, problem, light, children }: { name: string; icon?: ReactNode; detail?: ReactNode; problem?: boolean; light?: boolean; children?: ReactNode }) {
   return (
-    <Group gap={12} className={styles.row}>
+    <Group gap="md" className={styles.row}>
       {icon}
       <Box flex="1 1 170px" miw={0}>
         <Text fw={light ? 500 : 600}>{name}</Text>
         {detail && (
-          <Text role="status" fz={13} c={problem ? "var(--danger)" : "dimmed"} style={{ overflowWrap: "anywhere" }}>
+          <Text role="status" fz="sm" c={problem ? "var(--danger)" : "dimmed"} style={{ overflowWrap: "anywhere" }}>
             {detail}
           </Text>
         )}
       </Box>
-      {children && <Group gap={8}>{children}</Group>}
+      {children && <Group gap="sm">{children}</Group>}
     </Group>
   );
 }
 
 export function RowHint({ children }: { children: ReactNode }) {
   return (
-    <Text fz={13} c="dimmed" pl={16}>
+    <Text fz="sm" c="dimmed" pl="lg">
       {children}
     </Text>
   );
@@ -93,21 +93,21 @@ function StepIcon({ state }: { state: RowState }) {
 /** One step of a longer job: its state, what it's doing, and how far along it is. */
 export function Step({ title, state, detail, amount, percent, children }: { title: string; state: RowState; detail: string | null; amount?: string; percent?: number; children?: ReactNode }) {
   return (
-    <Stack gap={10} className={styles.row}>
-      <Group gap={12} wrap="nowrap">
+    <Stack gap="md" className={styles.row}>
+      <Group gap="md" wrap="nowrap">
         <Group w={24} h={24} justify="center" style={{ flex: "none" }} aria-hidden="true">
           <StepIcon state={state} />
         </Group>
         <Box flex="1 1 170px" miw={0}>
           <Text fw={600}>{title}</Text>
           {detail && (
-            <Text fz={13} c="dimmed" style={{ overflowWrap: "anywhere" }}>
+            <Text fz="sm" c="dimmed" style={{ overflowWrap: "anywhere" }}>
               {detail}
             </Text>
           )}
         </Box>
         {amount && (
-          <Text ff="monospace" fz={12} c="dimmed">
+          <Text ff="monospace" fz="xs" c="dimmed">
             {amount}
           </Text>
         )}
@@ -134,9 +134,9 @@ export function Notice({ inset, children }: { inset?: boolean; children: ReactNo
 /** Name and value pairs, one per line. */
 export function FactList({ facts }: { facts: [string, string][] }) {
   return (
-    <Box component="dl" m={0} px={16} py={4} fz={13} className={styles.facts}>
+    <Box component="dl" m={0} px="lg" py="xs" fz="sm" className={styles.facts}>
       {facts.map(([name, value], i) => (
-        <Group key={name} justify="space-between" gap={16} py={9} wrap="nowrap" style={{ borderTop: i === 0 ? undefined : "1px solid var(--line)" }}>
+        <Group key={name} justify="space-between" gap="lg" py="sm" wrap="nowrap" style={{ borderTop: i === 0 ? undefined : "1px solid var(--line)" }}>
           <dt>{name}</dt>
           <dd>{value}</dd>
         </Group>

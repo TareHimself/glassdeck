@@ -3,10 +3,10 @@
   left: 10px;
   bottom: 10px;
   z-index: 2;
-  padding: 5px 10px;
+  padding: var(--space-xs) var(--space-md);
   border-radius: var(--radius-md);
   background: rgba(8, 10, 14, 0.82);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: #f5c36b;
 }

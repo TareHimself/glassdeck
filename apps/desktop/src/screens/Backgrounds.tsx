@@ -94,7 +94,7 @@ export function Backgrounds() {
   const openNew = () => setCreating({ state: "open", file: undefined, opened: Date.now() });
 
   return (
-    <Stack gap={18}>
+    <Stack gap="lg">
       <PageHeader
         title="Backgrounds"
         actions={
@@ -138,7 +138,7 @@ export function ChooseBackground() {
   };
 
   return (
-    <Stack gap={18}>
+    <Stack gap="lg">
       <PageHeader back={{ to: "/", label: "Overview" }} title="Choose a background" />
       {search}
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}

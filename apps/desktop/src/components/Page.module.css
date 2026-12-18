@@ -1,7 +1,7 @@
 .page {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--space-lg);
 }
 
 .narrow {
@@ -13,7 +13,7 @@
 .columns {
   display: flex;
   flex-wrap: wrap;
-  gap: 20px;
+  gap: var(--space-xl);
   align-items: flex-start;
 }
 
@@ -26,7 +26,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-md);
 }
 
 .aside {
@@ -34,5 +34,5 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-lg);
 }

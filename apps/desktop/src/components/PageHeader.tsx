@@ -30,7 +30,7 @@ export function PageHeader(props: { title: ReactNode; back?: Back; id?: string; 
         )}
         <Title order={1}>{props.title}</Title>
         {props.id && (
-          <Text ff="monospace" size="xs" c="dimmed" mt={2}>
+          <Text ff="monospace" size="xs" c="dimmed" mt="xs">
             {props.id}
           </Text>
         )}

@@ -87,7 +87,7 @@ function DimsInput({ name, dims, onChange }: { name: string; dims: Dims; onChang
     />
   );
   return (
-    <Group gap={8} wrap="nowrap">
+    <Group gap="sm" wrap="nowrap">
       <Text flex={1} c="dimmed">
         {name}
       </Text>
@@ -139,8 +139,8 @@ export function NewWidgetDialog({ onClose }: { onClose: () => void }) {
         <ItemId>widget.{id}</ItemId>
       </Field>
 
-      <Stack gap={10}>
-        <Group justify="space-between" gap={12}>
+      <Stack gap="md">
+        <Group justify="space-between" gap="md">
           <Text fw={500}>Size</Text>
           <Segments compact label="Resizing" options={MODES} value={mode} onChange={setMode} />
         </Group>

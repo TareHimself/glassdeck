@@ -214,17 +214,17 @@ export function CanvasEditor({ id }: { id: string }) {
         />
 
         <div className={editorClass.previewSide}>
-          <Stack component="section" aria-label="Preview" gap={10}>
+          <Stack component="section" aria-label="Preview" gap="md">
             <MediaStage tone="sunken">
               <canvas ref={live.ref} className={mediaClass.fill} aria-label={`${background.title} preview`} data-hidden={frame.state !== "frame" || undefined} />
               {showArea && layout && <div className={mediaClass.areaOutline} style={placed(layout.widget_area)} />}
               {showKeys && layout?.keys.map((key, i) => <div key={i} className={mediaClass.keyOutline} style={placed(key)} />)}
               <RunNote status={runStatus} />
             </MediaStage>
-            <Group gap={8}>
+            <Group gap="sm">
               <PlayButton playing={playing} disabled={false} onClick={togglePlay} />
               <Button onClick={() => void commands.restartCanvas()}>Restart</Button>
-              <Text ff="monospace" fz={13} c="dimmed" px={6} style={{ whiteSpace: "nowrap" }}>
+              <Text ff="monospace" fz="sm" c="dimmed" px="sm" style={{ whiteSpace: "nowrap" }}>
                 frame.time {frame.state === "frame" ? frame.time.toFixed(2) : "0.00"} s
               </Text>
               <Button disabled={frame.state !== "frame"} onClick={() => frame.state === "frame" && void choosePreviewFrame(frame.time)}>
@@ -249,7 +249,7 @@ export function CanvasEditor({ id }: { id: string }) {
               {panel.state === "ready" ? (
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
               ) : (
-                <Text ff="monospace" fz={12} c="var(--danger)" style={{ overflowWrap: "anywhere" }}>
+                <Text ff="monospace" fz="xs" c="var(--danger)" style={{ overflowWrap: "anywhere" }}>
                   {panel.reason}
                 </Text>
               )}

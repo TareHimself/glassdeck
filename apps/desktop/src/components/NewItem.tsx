@@ -8,7 +8,7 @@ export function NewItemColumns({ preview, children }: { preview: ReactNode; chil
   return (
     <div className={styles.columns}>
       <div className={styles.preview}>{preview}</div>
-      <Stack gap={18} className={styles.form}>
+      <Stack gap="lg" className={styles.form}>
         {children}
       </Stack>
     </div>
@@ -18,7 +18,7 @@ export function NewItemColumns({ preview, children }: { preview: ReactNode; chil
 /** The id a new item gets from its title. */
 export function ItemId({ children }: { children: ReactNode }) {
   return (
-    <Text ff="monospace" fz={12} c="dimmed" className={styles.id}>
+    <Text ff="monospace" fz="xs" c="dimmed" className={styles.id}>
       {children}
     </Text>
   );

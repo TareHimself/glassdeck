@@ -241,7 +241,7 @@ export function WidgetEditor() {
               {panel.state === "ready" ? (
                 <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
               ) : (
-                <Box p={12} className={editorClass.failed}>
+                <Box p="md" className={editorClass.failed}>
                   {panel.reason}
                 </Box>
               )}

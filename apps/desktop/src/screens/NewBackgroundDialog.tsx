@@ -20,11 +20,11 @@ const ID_PREFIX = "local.user";
 
 function FilePicker({ label, path, choose, children }: { label: string; path?: string; choose: ReactNode; children?: ReactNode }) {
   return (
-    <Paper bg="var(--sunken)" p={12} radius="lg">
-      <Stack gap={8}>
+    <Paper bg="var(--sunken)" p="md" radius="lg">
+      <Stack gap="sm">
         <Text fw={500}>{label}</Text>
-        <Group gap={10} wrap="nowrap">
-          <Text flex={1} miw={0} ff="monospace" fz={12} style={{ overflowWrap: "anywhere" }}>
+        <Group gap="md" wrap="nowrap">
+          <Text flex={1} miw={0} ff="monospace" fz="xs" style={{ overflowWrap: "anywhere" }}>
             {path}
           </Text>
           {choose}
@@ -207,7 +207,7 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
             >
               {video && (
                 <>
-                  <Group gap="4px 12px" fz={12} c="dimmed">
+                  <Group gap="4px 12px" fz="xs" c="dimmed">
                     <span>{video.facts.codec}</span>
                     <span>
                       {video.facts.width} × {video.facts.height}
@@ -216,7 +216,7 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
                     {video.facts.length !== null && <span>{clock(video.facts.length)}</span>}
                   </Group>
                   {cut && reencodes(video.facts, cut) && (
-                    <Text fz={12} c="var(--note)">
+                    <Text fz="xs" c="var(--note)">
                       Cropped and re-encoded on create
                     </Text>
                   )}

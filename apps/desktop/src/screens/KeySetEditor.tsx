@@ -155,7 +155,7 @@ export function KeySetEditor() {
   if (loaded.state === "loading") return <PageHeader back={back} title="" />;
   if (loaded.state === "failed")
     return (
-      <Stack gap={18}>
+      <Stack gap="lg">
         <PageHeader back={back} title="" />
         <Problem>{describeLibraryError(loaded.error)}</Problem>
       </Stack>
@@ -235,7 +235,7 @@ export function KeySetEditor() {
   const current = designedKey ? { kind: "designed" as const, ...designedKey } : scriptedKey ? { kind: "scripted" as const, ...scriptedKey } : null;
 
   return (
-    <Stack gap={18}>
+    <Stack gap="lg">
       <PageHeader
         back={back}
         title={keySet.title}
@@ -253,7 +253,7 @@ export function KeySetEditor() {
       {editor.problem && <Problem>{describeLibraryError(editor.problem)}</Problem>}
       {keySet.problem && <Problem>{keySet.problem}</Problem>}
 
-      <Box style={{ display: "grid", gap: 16, alignItems: "start", ...(narrow ? NARROW : WIDE) }}>
+      <Box style={{ display: "grid", gap: "var(--space-lg)", alignItems: "start", ...(narrow ? NARROW : WIDE) }}>
         <Box style={{ gridArea: "switch", justifySelf: "start" }}>
           <Segments
             label="Editing"
@@ -274,23 +274,23 @@ export function KeySetEditor() {
             </Stack>
           ) : designedKey ? (
             <Card label="Design">
-              <Stack gap={18}>
-                <Group gap={16} wrap="nowrap">
+              <Stack gap="lg">
+                <Group gap="lg" wrap="nowrap">
                   <LookPicker setId={id} looks={looks} thumbs={thumbs} chosen={designedKey.design.look} onPick={(look) => editDesigned({ look })} onAdd={() => void addLook()}>
                     {face("designed", designedKey.id, designedKey.title, 96)}
                   </LookPicker>
-                  <Stack gap={6} flex={1} miw={0}>
+                  <Stack gap="sm" flex={1} miw={0}>
                     <Text component="label" htmlFor="dk-title" className={themeClasses.sectionTitle}>
                       Title
                     </Text>
                     <Input id="dk-title" type="text" variant="compact" value={designedKey.title} onChange={(e) => editDesigned({ title: e.target.value })} />
-                    <Text ff="monospace" fz={12} c="var(--faint)">
+                    <Text ff="monospace" fz="xs" c="var(--faint)">
                       {designedKey.id} · {designedKey.design.look ? lookName(designedKey.design.look) : "No look"}
                     </Text>
                   </Stack>
                 </Group>
-                <Group gap={8}>
-                  <Text component="label" htmlFor="dk-tint" fz={12} c="dimmed" w={80}>
+                <Group gap="sm">
+                  <Text component="label" htmlFor="dk-tint" fz="xs" c="dimmed" w={80}>
                     Tint
                   </Text>
                   <ColorField id="dk-tint" value={designedKey.design.tint} alpha onChange={(tint) => editDesigned({ tint })} />
@@ -315,8 +315,8 @@ export function KeySetEditor() {
           )}
         </Stack>
 
-        <Stack component="aside" gap={14} miw={0} style={{ gridArea: "side" }}>
-          <Card label="Preview" title="Preview" side={<Text fz={12} c="dimmed">Click to press</Text>}>
+        <Stack component="aside" gap="lg" miw={0} style={{ gridArea: "side" }}>
+          <Card label="Preview" title="Preview" side={<Text fz="xs" c="dimmed">Click to press</Text>}>
             <PressStage label={current?.title ?? null} down={pressed} onPress={press}>
               {current && face(current.kind, current.id, current.title, 72, pressed)}
             </PressStage>
@@ -325,16 +325,16 @@ export function KeySetEditor() {
 
         <Box miw={0} style={{ gridArea: "keys" }}>
           <Card label="Keys in this set">
-            <Stack gap={10}>
-            <Group gap={8} wrap="nowrap">
+            <Stack gap="md">
+            <Group gap="sm" wrap="nowrap">
               <Box flex={1} miw={0}>
                 <Segments
                   label="Kind of key"
                   compact
                   fill
                   options={[
-                    { value: "scripted", name: <>Scripted <Text span fz={12} c="dimmed">{matching(scripted).length}</Text></> },
-                    { value: "designed", name: <>Designed <Text span fz={12} c="dimmed">{matching(designed).length}</Text></> },
+                    { value: "scripted", name: <>Scripted <Text span fz="xs" c="dimmed">{matching(scripted).length}</Text></> },
+                    { value: "designed", name: <>Designed <Text span fz="xs" c="dimmed">{matching(designed).length}</Text></> },
                   ]}
                   value={keyTab}
                   onChange={setKeyTab}
@@ -343,7 +343,7 @@ export function KeySetEditor() {
               <AddButton aria-label={keyTab === "scripted" ? "Add a scripted key" : "Add a designed key"} onClick={keyTab === "scripted" ? addScripted : addDesigned} />
             </Group>
             <Input type="search" variant="search" style={{ width: "100%" }} placeholder="Search keys" aria-label="Search keys" value={keyQuery} onChange={(e) => setKeyQuery(e.target.value)} />
-            <Stack role="tabpanel" gap={6} mah={420} style={{ overflow: "auto" }}>
+            <Stack role="tabpanel" gap="sm" mah={420} style={{ overflow: "auto" }}>
               {listed.map((key) => (
                 <KeyRow
                   key={key.id}
@@ -357,7 +357,7 @@ export function KeySetEditor() {
                 />
               ))}
               {listed.length === 0 && (
-                <Text p={8} fz={12} c="dimmed">
+                <Text p="sm" fz="xs" c="dimmed">
                   {query ? "No keys match" : keyTab === "scripted" ? "No scripted keys" : "No designed keys"}
                 </Text>
               )}

@@ -1,6 +1,13 @@
 {
   "screenCss": [],
   "rawControls": [],
+  "rawSizes": [
+    "src/components/LayerStackList.module.css",
+    "src/components/ResourceGallery.module.css",
+    "src/components/RowGroup.tsx",
+    "src/components/VideoCutter.module.css",
+    "src/Layout.module.css"
+  ],
   "rawColours": [
     "src/components/ApplyToKeyboard.module.css",
     "src/components/ColorField.module.css",

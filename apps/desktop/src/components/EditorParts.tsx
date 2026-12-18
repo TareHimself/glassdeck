@@ -15,7 +15,7 @@ export function SettingLabel({ htmlFor, children }: { htmlFor?: string; children
 
 export function Setting({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
   return (
-    <Stack gap={6}>
+    <Stack gap="sm">
       <SettingLabel htmlFor={htmlFor}>{label}</SettingLabel>
       {children}
     </Stack>
@@ -58,7 +58,7 @@ export const editorClass = { grow: styles.grow, codeSide: styles.codeSide, previ
 /** The small mono note beside a card's title, saying where its values come from. */
 export function CardSideNote({ children }: { children: ReactNode }) {
   return (
-    <Text span ff="monospace" fz={12} c="dimmed">
+    <Text span ff="monospace" fz="xs" c="dimmed">
       {children}
     </Text>
   );

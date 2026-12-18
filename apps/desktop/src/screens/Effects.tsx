@@ -122,7 +122,7 @@ export function Effects() {
   };
 
   return (
-    <Stack gap={18}>
+    <Stack gap="lg">
       <PageHeader
         title="Effects"
         actions={
@@ -180,7 +180,7 @@ export function ChooseEffect() {
   };
 
   return (
-    <Stack gap={18}>
+    <Stack gap="lg">
       <PageHeader back={{ to: "/", label: "Overview" }} title="Choose a key effect" />
       {search}
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}

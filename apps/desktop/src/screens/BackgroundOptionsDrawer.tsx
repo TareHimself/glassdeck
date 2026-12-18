@@ -59,19 +59,19 @@ export function BackgroundOptionsDrawer({
 
   return (
     <Paper component="section" p={0} aria-label={`${background.title} options`} style={{ borderColor: "var(--line-strong)", boxShadow: "var(--shadow-drawer)" }}>
-      <Group gap={12} wrap="nowrap" px={16} py={14} style={{ borderBottom: "1px solid var(--line)" }}>
+      <Group gap="md" wrap="nowrap" px="lg" py="lg" style={{ borderBottom: "1px solid var(--line)" }}>
         <BackgroundThumb className={thumbClass.small} background={background} values={chosen} />
         <Stack gap={0} flex={1} miw={0}>
           <Text fw={600}>{background.title}</Text>
-          <Text fz={12} c="dimmed">
+          <Text fz="xs" c="dimmed">
             Background options
           </Text>
         </Stack>
         <CloseBox onClick={onClose} />
       </Group>
-      <Box px={16} pt={12} pb={14}>
+      <Box px="lg" pt="md" pb="lg">
         {panel?.state === "failed" && (
-          <Text fz={13} c="var(--danger)">
+          <Text fz="sm" c="var(--danger)">
             {panel.reason}
           </Text>
         )}
@@ -86,7 +86,7 @@ export function BackgroundOptionsDrawer({
           />
         )}
       </Box>
-      <Group gap={8} px={16} py={12} style={{ borderTop: "1px solid var(--line)" }}>
+      <Group gap="sm" px="lg" py="md" style={{ borderTop: "1px solid var(--line)" }}>
         <Button onClick={() => onChange({})}>Reset to defaults</Button>
         <Box flex={1} />
         <Button variant="primary" onClick={onClose}>

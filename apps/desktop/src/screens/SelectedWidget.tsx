@@ -60,7 +60,7 @@ function Options({ id, chosen, onChange }: { id: string; chosen: Record<string, 
 
 function NoOptions() {
   return (
-    <Text fz={13} c="dimmed">
+    <Text fz="sm" c="dimmed">
       This widget has no options.
     </Text>
   );
@@ -79,8 +79,8 @@ export function SelectedWidget({
 }) {
   return (
     <Card>
-      <Group gap={10} wrap="nowrap">
-        <Title order={2} flex={1} miw={0} fz={16} fw={600}>
+      <Group gap="md" wrap="nowrap">
+        <Title order={2} flex={1} miw={0} fz="lg" fw={600}>
           {summary?.title ?? widget.package}
         </Title>
         <Button size="compact" variant="danger" onClick={onRemove}>

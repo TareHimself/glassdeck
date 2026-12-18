@@ -9,8 +9,11 @@ const debtPath = join(root, "ui-debt.json");
 const RULES = {
   screenCss: { says: "screens are laid out with Mantine, not their own CSS file", finds: (path) => path.startsWith("src/screens/") && path.endsWith(".module.css") },
   rawControls: { says: "screens use Mantine controls, not raw <button>, <input>, <select> or <textarea>", finds: (path, text) => path.startsWith("src/screens/") && path.endsWith(".tsx") && /<(button|input|select|textarea)\b/.test(text) },
+  rawSizes: { says: "spacing, text sizes and corners come from tokens.json, not px or numbers written in place", finds: (path, text) => !TOKEN_FILES.has(path) && /\.(css|tsx)$/.test(path) && (WRITTEN_SIZE.test(text) || WRITTEN_SIZE_PROP.test(text)) },
   rawColours: { says: "colours come from tokens.json, not hex, rgb() or hsl() written in place", finds: (path, text) => !TOKEN_FILES.has(path) && /\.(css|tsx?)$/.test(path) && /#[0-9a-fA-F]{3,8}\b|\b(rgba?|hsla?)\(/.test(text) },
 };
+const WRITTEN_SIZE = /(?<![\w-])(?:font-size|row-gap|column-gap|gap|padding(?:-[a-z]+)?|margin(?:-[a-z]+)?|border-radius)\s*:\s*[^;"}`]*?(?<![\w.])[1-9]\d*(?:\.\d+)?px/;
+const WRITTEN_SIZE_PROP = /\b(?:gap|rowGap|columnGap|p[xytblr]?|m[xytblr]?|fz|radius)=\{[1-9][\d.]*\}|\b(?:gap|rowGap|columnGap|padding|margin|fontSize|borderRadius)(?:Top|Bottom|Left|Right|Inline|Block)?: [1-9][\d.]*\b/;
 const TOKEN_FILES = new Set(["src/tokens.json", "src/tokenVariables.ts", "src/theme.ts", "src/bindings.ts"]);
 
 function files(dir) {

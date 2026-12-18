@@ -23,8 +23,8 @@ export function KeySetPage() {
   const shown = set.keys.filter((k) => !q || k.title.toLowerCase().includes(q));
 
   return (
-    <Stack gap={18}>
-      <Anchor component={Link} to="/key-sets" fz={13} c="dimmed" style={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 6 }}>
+    <Stack gap="lg">
+      <Anchor component={Link} to="/key-sets" fz="sm" c="dimmed" style={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: "var(--space-sm)" }}>
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path d="M9 2L4 7l5 5" />
         </svg>
@@ -33,7 +33,7 @@ export function KeySetPage() {
       <Group component="header" gap="lg">
         <Title order={1}>{set.title}</Title>
         {set.built_in && <BuiltInPill size="big" />}
-        <Text fz={13} c="dimmed">
+        <Text fz="sm" c="dimmed">
           {keysLabel(set.keys.length)}
         </Text>
         <Box flex={1} />
@@ -41,15 +41,15 @@ export function KeySetPage() {
         {!set.built_in && <ButtonLink to={`/key-sets/${set.id}`}>Edit code</ButtonLink>}
       </Group>
       {set.problem && <Problem>{set.problem}</Problem>}
-      <Box style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 10 }}>
+      <Box style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: "var(--space-md)" }}>
         {shown.map((key) => (
-          <Group key={key.id} gap={12} wrap="nowrap" p={10} bg="var(--surface)" style={{ border: "1px solid var(--line)", borderRadius: "var(--radius-lg)" }}>
+          <Group key={key.id} gap="md" wrap="nowrap" p="md" bg="var(--surface)" style={{ border: "1px solid var(--line)", borderRadius: "var(--radius-lg)" }}>
             <KeyFaceTile face={faceOf(set.id, key.id)} title={key.title} size="big" />
             <Stack gap={0} miw={0}>
-              <Text fw={600} fz={13}>
+              <Text fw={600} fz="sm">
                 {key.title}
               </Text>
-              <Text fz={12} c="dimmed">
+              <Text fz="xs" c="dimmed">
                 {whatKeyDoes(set, key)}
               </Text>
             </Stack>

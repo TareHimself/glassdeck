@@ -179,15 +179,15 @@ export function VideoPage({ id }: { id: string }) {
             {video && unplayable && preview && <img className={mediaClass.fill} alt="" src={`data:image/jpeg;base64,${preview}`} />}
             {converting && <ConvertingOverlay fraction={converting.fraction ?? 0} percent={convertedPercent(converting)} />}
           </MediaStage>
-          <Group gap={10}>
+          <Group gap="md">
             <PlayButton playing={playing} disabled={!video || unplayable} onClick={togglePlay} />
             <TrackBar fraction={length ? time / length : 0} className={editorClass.grow} />
-            <Text ff="monospace" fz={13} c="dimmed" style={{ whiteSpace: "nowrap" }}>
+            <Text ff="monospace" fz="sm" c="dimmed" style={{ whiteSpace: "nowrap" }}>
               {clock(time)} / {clock(length)}
             </Text>
           </Group>
           {unplayable && (
-            <Text fz={13} c="dimmed">
+            <Text fz="sm" c="dimmed">
               This video can't play in the app
             </Text>
           )}
@@ -205,7 +205,7 @@ export function VideoPage({ id }: { id: string }) {
             {video ? <Facts facts={video.facts} from={record.from} /> : <FromPath from={record.from} />}
           </Card>
           <Card title="Preview image">
-            <Group gap={12} wrap="nowrap">
+            <Group gap="md" wrap="nowrap">
               <div className={mediaClass.thumb}>{preview && <img alt="" src={`data:image/jpeg;base64,${preview}`} />}</div>
               <Button disabled={!video || unplayable} onClick={() => void grabFrame()}>
                 Use this frame

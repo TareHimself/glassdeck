@@ -197,7 +197,7 @@ export function EffectEditor() {
 
         <aside className={editorClass.aside}>
           <Card label="Preview" title="Preview" side={
-              <Text fz={12} c="dimmed">
+              <Text fz="xs" c="dimmed">
                 Click or type
               </Text>
             }
@@ -213,7 +213,7 @@ export function EffectEditor() {
               <Segments compact label="Draws" options={DRAWS} value={draws} onChange={setDraws} />
             </Setting>
             <Setting label="Linger" htmlFor="ee-linger">
-              <Group gap={8}>
+              <Group gap="sm">
                 <Input
                   id="ee-linger"
                   type="number"
@@ -226,7 +226,7 @@ export function EffectEditor() {
                   onChange={(e) => setLingerText(e.target.value)}
                   aria-invalid={linger === null || undefined}
                 />
-                <Text fz={13} c="dimmed">
+                <Text fz="sm" c="dimmed">
                   seconds
                 </Text>
               </Group>

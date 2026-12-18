@@ -78,8 +78,8 @@ function ActuationControl({ index, keyNow }: { index: number; keyNow: Key }) {
   };
   return (
     <>
-      <Group gap={12} py={12} style={{ borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)" }}>
-        <Text component="label" htmlFor="actuation" fz={13} fw={600}>
+      <Group gap="md" py="md" style={{ borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)" }}>
+        <Text component="label" htmlFor="actuation" fz="sm" fw={600}>
           Actuation point
         </Text>
         <Range
@@ -107,7 +107,7 @@ function ActuationControl({ index, keyNow }: { index: number; keyNow: Key }) {
             if (e.key === "Enter") sendTyped();
           }}
         />
-        <Text fz={12} c="dimmed">
+        <Text fz="xs" c="dimmed">
           Keymap {keyNow.keymap_actuation}
         </Text>
         <Button size="sm" disabled={!keyNow.overridden} onClick={() => void send(null)}>
@@ -135,16 +135,16 @@ function Selected({ index, label, keyNow, history, scale }: { index: number; lab
   ];
   return (
     <Card label="Selected key">
-      <Group gap={24} align="baseline">
-        <Title order={2} fz={20} fw={700} miw={48}>
+      <Group gap="xl" align="baseline">
+        <Title order={2} fz="xl" fw={700} miw={48}>
           {label}
         </Title>
         {stats.map(([name, value, tone]) => (
           <Stack key={name} gap={0}>
-            <Text fz={12} c="dimmed">
+            <Text fz="xs" c="dimmed">
               {name}
             </Text>
-            <Text ff="monospace" fz={18} c={tone ?? "var(--ink)"}>
+            <Text ff="monospace" fz="xl" c={tone ?? "var(--ink)"}>
               {value}
             </Text>
           </Stack>
@@ -174,14 +174,14 @@ export function KeyActuation() {
   const scale = scaleOf(histories);
   const keyNow = keys[selected];
   return (
-    <Stack gap={20} w="100%" maw={1040} mx="auto">
+    <Stack gap="xl" w="100%" maw={1040} mx="auto">
       <PageHeader
         title="Key actuation"
         back={{ to: "/keyboard", label: "Keyboard" }}
         actions={
-          <Group gap={12}>
+          <Group gap="md">
             {read?.state === "keys" && (
-              <Text fz={13} c="dimmed">
+              <Text fz="sm" c="dimmed">
                 Actuation mode {read.actuation_mode}
               </Text>
             )}
@@ -193,7 +193,7 @@ export function KeyActuation() {
       />
       {problem && <Problem>{problem}</Problem>}
       {read?.state === "not_reported" && (
-        <Text fz={13} c="dimmed" pl={16}>
+        <Text fz="sm" c="dimmed" pl="lg">
           The key scanner's firmware ({read.firmware}) doesn't report key travel.
         </Text>
       )}

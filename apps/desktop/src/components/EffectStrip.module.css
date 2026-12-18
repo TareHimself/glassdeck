@@ -27,7 +27,7 @@
   color: rgba(255, 255, 255, 0.85);
   font: inherit;
   font-weight: 700;
-  font-size: 13px;
+  font-size: var(--text-sm);
   touch-action: none;
 }
 

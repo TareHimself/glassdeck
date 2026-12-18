@@ -10,14 +10,14 @@ const TRACE_HEIGHT = 200;
 
 function Legend({ children }: { children: ReactNode }) {
   return (
-    <Group gap={16} fz={12} c="dimmed">
+    <Group gap="lg" fz="xs" c="dimmed">
       {children}
     </Group>
   );
 }
 
 function LegendItem({ children }: { children: ReactNode }) {
-  return <Group gap={6}>{children}</Group>;
+  return <Group gap="sm">{children}</Group>;
 }
 
 type Box = { left: number; top: number; width: number; height: number };

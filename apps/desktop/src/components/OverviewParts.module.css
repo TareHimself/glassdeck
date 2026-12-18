@@ -70,7 +70,7 @@
   inset: 0;
   z-index: 1;
   border: 1px solid var(--accent-soft);
-  border-radius: calc(1cqw - 1px);
+  border-radius: calc(1cqw - var(--radius-xs));
   pointer-events: none;
 }
 
@@ -114,11 +114,11 @@
 }
 
 .live {
-  padding: 3px 10px;
+  padding: var(--space-xs) var(--space-md);
   border-radius: var(--radius-round);
   border: 1px solid var(--live-line);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -137,9 +137,9 @@
 .widgetRow {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-md);
   min-height: 44px;
-  padding: 6px 8px;
+  padding: var(--space-sm) var(--space-sm);
   border-radius: var(--radius-md);
   color: var(--ink);
 }

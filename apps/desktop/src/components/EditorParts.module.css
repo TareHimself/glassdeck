@@ -1,19 +1,19 @@
 .details {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 110px;
-  gap: 10px;
+  gap: var(--space-md);
 }
 
 .note {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
   white-space: nowrap;
 }
 
 .choices {
   display: grid;
-  gap: 6px;
+  gap: var(--space-sm);
 }
 
 .choice {
@@ -41,7 +41,7 @@
 
 .choiceDetail {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 
@@ -72,7 +72,7 @@
 
 .failed {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--danger);
   overflow-wrap: anywhere;
 }
@@ -89,7 +89,7 @@
 .columns {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: var(--space-lg);
   align-items: stretch;
 }
 
@@ -103,7 +103,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-lg);
 }
 
 .grow {
@@ -119,5 +119,5 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-lg);
 }

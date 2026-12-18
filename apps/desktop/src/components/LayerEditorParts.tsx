@@ -41,7 +41,7 @@ export function SetRow({ name, count, on, onPick, onRemove }: { name: string; co
         <Text span inherit flex={1} miw={0} truncate>
           {name}
         </Text>
-        <Text span fz={12} c="var(--faint)">
+        <Text span fz="xs" c="var(--faint)">
           {count}
         </Text>
       </UnstyledButton>
@@ -69,7 +69,7 @@ export function KeyChip({ chip, title, setName, face, prevents }: { chip: ChipDa
         <Text inherit truncate>
           {title}
         </Text>
-        <Text fz={11} c="var(--faint)">
+        <Text fz="xs" c="var(--faint)">
           {setName}
         </Text>
       </Box>

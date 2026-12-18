@@ -1,13 +1,13 @@
 .field,
 .typed > input {
   min-width: 0;
-  padding: 0 10px;
+  padding: 0 var(--space-md);
   border-radius: var(--radius-md);
   border: 1px solid var(--line-strong);
   background: var(--sunken);
   color: var(--ink);
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .field {
@@ -16,7 +16,7 @@
   height: 40px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-md);
   text-align: left;
   cursor: pointer;
 }
@@ -52,7 +52,7 @@
 .picker {
   z-index: 30;
   width: 260px;
-  padding: 12px;
+  padding: var(--space-md);
   border-radius: var(--radius-xl);
   background: #1b2029;
   border: 1px solid var(--line-strong);
@@ -60,7 +60,7 @@
   outline: none;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-md);
 }
 
 .shades {
@@ -88,7 +88,7 @@
 
 .knob {
   position: absolute;
-  margin: -8px;
+  margin: calc(-1 * var(--space-sm));
   pointer-events: none;
 }
 
@@ -121,7 +121,7 @@
 
 .typed {
   display: flex;
-  gap: 8px;
+  gap: var(--space-sm);
 }
 
 .typed > input {

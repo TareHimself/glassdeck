@@ -57,14 +57,14 @@ function DriverSteps({ need, onTryAgain }: { need: string; onTryAgain: () => voi
   return (
     <Notice>
       <Text fw={600}>{need}</Text>
-      <List type="ordered" spacing={4} c="var(--soft-ink)" pl={4}>
+      <List type="ordered" spacing={4} c="var(--soft-ink)" pl="xs">
         <List.Item>Open Zadig and turn on Options › List All Devices</List.Item>
         <List.Item>
           Pick <strong>RP2 Boot (Interface 1)</strong>, driver <strong>WinUSB</strong>, then Install Driver
         </List.Item>
         <List.Item>Come back here</List.Item>
       </List>
-      <Group gap={8}>
+      <Group gap="sm">
         <Button size="sm" variant="attention" onClick={onTryAgain}>
           Try again
         </Button>
@@ -259,7 +259,7 @@ function SetUp({ keyboard }: { keyboard: FluxKeyboard }) {
         {!done && <CurrentBackupStep run={run} keyboard={keyboard} />}
         {run.state === "failed" && run.current === null && <Problem>{run.reason}</Problem>}
         <Row light name="Save backups to" detail={
-            <Text span ff="monospace" fz={12}>
+            <Text span ff="monospace" fz="xs">
               {folder}
             </Text>
           }>

@@ -28,7 +28,7 @@ export function AddLink({ to, label }: { to: string; label: string }) {
 /** The boxed × that closes a drawer. */
 export function CloseBox({ onClick }: { onClick: () => void }) {
   return (
-    <ActionIcon variant="default" size="lg" radius="md" data-boxed aria-label="Close" onClick={onClick} fz={18}>
+    <ActionIcon variant="default" size="lg" radius="md" data-boxed aria-label="Close" onClick={onClick} fz="xl">
       ×
     </ActionIcon>
   );

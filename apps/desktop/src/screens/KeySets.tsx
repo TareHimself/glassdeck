@@ -15,7 +15,7 @@ const SHOWN_KEYS = 4;
 function KeyFaces({ set, faceOf }: { set: KeySetSummary; faceOf: (set: string, key: string) => Face | null }) {
   const hidden = set.keys.length - SHOWN_KEYS;
   return (
-    <Group gap={6}>
+    <Group gap="sm" wrap="nowrap">
       {set.keys.slice(0, SHOWN_KEYS).map((key) => (
         <KeyFaceTile key={key.id} face={faceOf(set.id, key.id)} title={key.title} />
       ))}
@@ -38,7 +38,7 @@ function KeySetCard({ set, use, faceOf }: { set: KeySetSummary; use: CardUse; fa
           {set.built_in && <BuiltInPill />}
         </Group>
         {set.problem && (
-          <Text fz={12} c="var(--danger)">
+          <Text fz="xs" c="var(--danger)">
             {set.problem}
           </Text>
         )}
@@ -69,7 +69,7 @@ function KeySetCard({ set, use, faceOf }: { set: KeySetSummary; use: CardUse; fa
 
 function KeySetGrid({ children }: { children: ReactNode }) {
   return (
-    <Box style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 14 }}>
+    <Box style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "var(--space-lg)" }}>
       {children}
     </Box>
   );
@@ -92,7 +92,7 @@ export function KeySets() {
   const faceOf = useFaces(itemsOf(listed));
 
   return (
-    <Stack gap={18}>
+    <Stack gap="lg">
       <Group component="header" gap="lg">
         <Title order={1} flex={1}>
           Key sets
@@ -137,10 +137,10 @@ export function ChooseKeySet() {
   const add = (set: KeySetSummary) => backTo({ ...draft, layer: { ...layer, sets: { ...layer.sets, [set.id]: {} } }, picked: set.id });
 
   return (
-    <Stack gap={18}>
+    <Stack gap="lg">
       <Group component="header" gap="lg">
         <Box flex={1}>
-          <Anchor component="button" type="button" fz={13} fw={500} c="dimmed" onClick={() => backTo({ ...draft, picked: null })}>
+          <Anchor component="button" type="button" fz="sm" fw={500} c="dimmed" onClick={() => backTo({ ...draft, picked: null })}>
             ← {layer.name}
           </Anchor>
           <Title order={1}>Add a key set</Title>

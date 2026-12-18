@@ -52,19 +52,19 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
 .lookMenu {
   width: 340px;
-  padding: 6px;
+  padding: var(--space-sm);
   border-radius: var(--radius-lg);
   background: var(--surface);
   border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-popover);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 
 .lookList {
@@ -72,14 +72,14 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-xs);
 }
 
 .lookOption {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 4px 8px 4px 4px;
+  gap: var(--space-md);
+  padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-xs);
   border-radius: var(--radius-sm);
   color: var(--ink);
 }
@@ -105,7 +105,7 @@
   flex: 1;
   min-width: 0;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -116,14 +116,14 @@
   border-radius: var(--radius-sm);
   border: 1px dashed var(--line-strong);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   text-align: center;
 }
 
 .stage {
   display: flex;
   justify-content: center;
-  padding: 12px;
+  padding: var(--space-md);
   border-radius: var(--radius-lg);
   background: var(--bg);
   min-height: 72px;
@@ -143,12 +143,12 @@
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-sm);
   border-radius: var(--radius-md);
   border: 1px solid transparent;
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .keyRow[aria-current="true"] {

@@ -86,7 +86,7 @@ export function LookPicker({ setId, looks, thumbs, chosen, onPick, onAdd, childr
                 <Tag>{lookKind(file)}</Tag>
               </UnstyledButton>
             ))}
-            {shown.length === 0 && <Text p={8} fz={12} c="dimmed">{looks.length === 0 ? "No pictures in the keyboard's resources" : "No resources match"}</Text>}
+            {shown.length === 0 && <Text p="sm" fz="xs" c="dimmed">{looks.length === 0 ? "No pictures in the keyboard's resources" : "No resources match"}</Text>}
           </div>
           <UnstyledButton
             className={styles.addLook}
@@ -121,7 +121,7 @@ export function KeyRow({ on, onPick, face, title }: { on: boolean; onPick: () =>
   return (
     <UnstyledButton className={styles.keyRow} aria-current={on || undefined} onClick={onPick}>
       {face}
-      <Text fz={13} flex={1} miw={0} truncate>
+      <Text fz="sm" flex={1} miw={0} truncate>
         {title}
       </Text>
     </UnstyledButton>

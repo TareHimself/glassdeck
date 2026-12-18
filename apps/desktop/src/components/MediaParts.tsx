@@ -21,12 +21,12 @@ export function TrackBar({ fraction, color = "var(--accent)", className }: { fra
 export function ConvertingOverlay({ fraction, percent }: { fraction: number; percent: string | null }) {
   return (
     <div className={styles.converting}>
-      <Text fw={600} fz={15}>
+      <Text fw={600} fz="lg">
         Converting
       </Text>
       <TrackBar fraction={fraction} color="var(--ok)" className={styles.bar} />
       {percent && (
-        <Text ff="monospace" fz={13} c="dimmed">
+        <Text ff="monospace" fz="sm" c="dimmed">
           {percent}
         </Text>
       )}
@@ -54,8 +54,8 @@ export function PlayButton({ playing, disabled, onClick }: { playing: boolean; d
 /** A file's path, with the button that picks another. */
 export function PathRow({ path, children }: { path?: string; children: ReactNode }) {
   return (
-    <Group gap={10} wrap="nowrap">
-      <Text flex={1} miw={0} ff="monospace" fz={13} style={{ overflowWrap: "anywhere" }}>
+    <Group gap="md" wrap="nowrap">
+      <Text flex={1} miw={0} ff="monospace" fz="sm" style={{ overflowWrap: "anywhere" }}>
         {path}
       </Text>
       {children}
@@ -66,16 +66,16 @@ export function PathRow({ path, children }: { path?: string; children: ReactNode
 /** A file's facts as label and value pairs; the last is where it came from, written as a path. */
 export function FactGrid({ facts, from }: { facts: [string, ReactNode][]; from: string }) {
   return (
-    <SimpleGrid cols={2} spacing={16} verticalSpacing={6} fz={13} style={{ gridTemplateColumns: "max-content minmax(0, 1fr)" }}>
+    <SimpleGrid cols={2} spacing={16} verticalSpacing={6} fz="sm" style={{ gridTemplateColumns: "max-content minmax(0, 1fr)" }}>
       {facts.map(([label, value]) => (
         <Fragment key={label}>
-          <Text span fz={13} c="dimmed">
+          <Text span fz="sm" c="dimmed">
             {label}
           </Text>
           <span>{value}</span>
         </Fragment>
       ))}
-      <Text span fz={13} c="dimmed">
+      <Text span fz="sm" c="dimmed">
         From
       </Text>
       <FromPath from={from} />
@@ -85,7 +85,7 @@ export function FactGrid({ facts, from }: { facts: [string, ReactNode][]; from: 
 
 export function FromPath({ from }: { from: string }) {
   return (
-    <Text span ff="monospace" fz={13} style={{ overflowWrap: "anywhere" }}>
+    <Text span ff="monospace" fz="sm" style={{ overflowWrap: "anywhere" }}>
       {from}
     </Text>
   );

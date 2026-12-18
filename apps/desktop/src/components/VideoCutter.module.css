@@ -1,7 +1,7 @@
 .cutter {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-md);
 }
 
 .stage {
@@ -44,8 +44,8 @@
 .cropRow {
   display: flex;
   align-items: center;
-  gap: 12px;
-  font-size: 13px;
+  gap: var(--space-md);
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 
@@ -57,7 +57,7 @@
 .timeline {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-md);
 }
 
 
@@ -93,7 +93,7 @@
   top: 0;
   bottom: 0;
   width: 2px;
-  margin-left: -1px;
+  margin-left: calc(-1 * var(--space-xs));
   background: var(--ink);
   pointer-events: none;
 }
@@ -138,6 +138,6 @@
   display: flex;
   justify-content: space-between;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }

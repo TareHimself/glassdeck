@@ -66,11 +66,11 @@ function PlacedOptions({ placed, onChange }: { placed: Placed; onChange: (option
   if (placed.set === BUILT_IN && placed.key === "image") {
     const picture = text("picture");
     return (
-      <Stack gap={6}>
-        <Text fz={12} fw={600} c="dimmed">
+      <Stack gap="sm">
+        <Text fz="xs" fw={600} c="dimmed">
           Picture
         </Text>
-        <Group gap={10}>
+        <Group gap="md">
           {picture && <img className={layerClass.picture} alt="The key's picture" src={`data:image/png;base64,${picture}`} />}
           <FileButton
             accept="image/png"
@@ -89,7 +89,7 @@ function PlacedOptions({ placed, onChange }: { placed: Placed; onChange: (option
           </FileButton>
         </Group>
         {tooBig && (
-          <Text fz={12} c="var(--danger)">
+          <Text fz="xs" c="var(--danger)">
             The picture is over 256 KiB
           </Text>
         )}
@@ -101,8 +101,8 @@ function PlacedOptions({ placed, onChange }: { placed: Placed; onChange: (option
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <Stack component="label" gap={6}>
-      <Text span fz={12} fw={600} c="dimmed">
+    <Stack component="label" gap="sm">
+      <Text span fz="xs" fw={600} c="dimmed">
         {label}
       </Text>
       {children}
@@ -153,7 +153,7 @@ export function LayerEditor() {
 
   if (loaded.state === "failed")
     return (
-      <Stack gap={16}>
+      <Stack gap="lg">
         <LayerBack to={back.to} label={back.label} />
         <Problem>{describeLibraryError(loaded.error)}</Problem>
       </Stack>
@@ -241,7 +241,7 @@ export function LayerEditor() {
 
   return (
     <DndContext sensors={sensors} collisionDetection={underPointer} accessibility={{ announcements: PLACED }} onDragStart={follow} onDragOver={follow} onDragEnd={place} onDragCancel={() => setDragged(null)}>
-      <Stack h="100%" mih={600} gap={16}>
+      <Stack h="100%" mih={600} gap="lg">
         <Group component="header" gap="12px 16px">
           <LayerBack to={back.to} label={back.label} />
           <LayerName value={layer.name} onChange={(name) => change({ ...layer, name })} />
@@ -251,35 +251,35 @@ export function LayerEditor() {
         </Group>
         {problem && <Problem>{describeLibraryError(problem)}</Problem>}
 
-        <Group align="stretch" gap={20} wrap="nowrap" flex={1} mih={0}>
-          <Stack component="section" aria-label="Layer preview" gap={12} flex={1} miw={0} mih={0}>
+        <Group align="stretch" gap="xl" wrap="nowrap" flex={1} mih={0}>
+          <Stack component="section" aria-label="Layer preview" gap="md" flex={1} miw={0} mih={0}>
             <div className={layerClass.fit}>
               <KeyPreview layout={layout} label="Layer" looks={looks} onPress={press} takesDrop={(i) => slotNameAt(i) !== null} />
             </div>
             <Group gap="8px 12px" mih={36} justify="flex-end">
-              <Text fz={13} c="dimmed">
+              <Text fz="sm" c="dimmed">
                 {placedCount} {placedCount === 1 ? "key placed" : "keys placed"}
               </Text>
             </Group>
           </Stack>
 
-          <Stack component="aside" gap={14} w={320} mih={0} style={{ flex: "none", overflowY: "auto" }}>
+          <Stack component="aside" gap="lg" w={320} mih={0} style={{ flex: "none", overflowY: "auto" }}>
             <Card label={slotLabel}>
-              <Title order={2} fz={16} fw={600}>
+              <Title order={2} fz="lg" fw={600}>
                 {slotLabel}
               </Title>
               {current ? (
                 <>
-                  <Group gap={10} wrap="nowrap">
+                  <Group gap="md" wrap="nowrap">
                     <KeyIcon face={faceOf(current.set, current.key)} title={currentKey?.key.title ?? current.key} size="big" />
                     <Box flex={1} miw={0}>
                       <Text fw={500}>{currentKey?.key.title ?? current.key}</Text>
-                      <Text fz={12} c="dimmed">
+                      <Text fz="xs" c="dimmed">
                         {setTitle(sets, current.set)}
                       </Text>
                     </Box>
                   </Group>
-                  <Group justify="space-between" gap={10} fz={13}>
+                  <Group justify="space-between" gap="md" fz="sm">
                     <Text span inherit c="dimmed">
                       Default action
                     </Text>
@@ -300,7 +300,7 @@ export function LayerEditor() {
                   </Button>
                 </>
               ) : (
-                <Text fz={13} c="dimmed">
+                <Text fz="sm" c="dimmed">
                   Nothing here in this layer. Drag a key here from below.
                 </Text>
               )}
@@ -337,7 +337,7 @@ export function LayerEditor() {
               <KeyChip key={`${setId}/${key.id}`} chip={{ set: setId, key: key.id }} title={key.title} setName={setTitle(sets, setId)} face={faceOf(setId, key.id)} prevents={key.prevents_default} />
             ))}
             {palette.length === 0 && (
-              <Text fz={13} c="var(--faint)" style={{ gridColumn: "1 / -1" }}>
+              <Text fz="sm" c="var(--faint)" style={{ gridColumn: "1 / -1" }}>
                 Add a key set to pick its keys.
               </Text>
             )}
@@ -347,7 +347,7 @@ export function LayerEditor() {
           {dragged && (
             <>
               <KeyIcon face={faceOf(dragged.set, dragged.key)} title={draggedTitle} />
-              <Text fz={13} truncate>
+              <Text fz="sm" truncate>
                 {draggedTitle}
               </Text>
             </>

@@ -9,6 +9,7 @@ import { errorLine, type RunStatus } from "../runStatus";
 import { classes } from "./classes";
 import styles from "./SourcePanel.module.css";
 import { Tooltip } from "./Tooltip";
+import tokens from "../tokens.json";
 
 const LOG_LIMIT = 500;
 
@@ -201,7 +202,7 @@ export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status
           onMount={() => setEditorMounted(true)}
           options={{
             fontFamily: "'JetBrains Mono Variable', 'Cascadia Mono', monospace",
-            fontSize: 13,
+            fontSize: tokens.fontSize.sm,
             lineHeight: 21,
             minimap: { enabled: false },
             scrollBeyondLastLine: false,

@@ -1,7 +1,7 @@
 .columns {
   display: flex;
   flex-wrap: wrap;
-  gap: 20px;
+  gap: var(--space-xl);
   align-items: flex-start;
 }
 

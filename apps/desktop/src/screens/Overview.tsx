@@ -143,7 +143,7 @@ export function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyS
     case "set up":
       return (
         <>
-          <Anchor component={Link} to="/keyboard" fz={13}>
+          <Anchor component={Link} to="/keyboard" fz="sm">
             Set up the keyboard to apply
           </Anchor>
           <Button variant="primary" disabled>
@@ -408,7 +408,7 @@ function BackgroundCard({
 }) {
   return (
     <Card title="Background">
-      <Group gap={12} wrap="nowrap">
+      <Group gap="md" wrap="nowrap">
         <BackgroundThumb className={thumbClass.small} background={background} />
         <Text fw={600} flex={1} miw={0}>
           {background.title}
@@ -440,7 +440,7 @@ function BackgroundCard({
 function EffectCard({ id, title, saved }: { id: string | null; title: string; saved: EffectSummary | undefined }) {
   return (
     <Card title="Key effect">
-      <Group gap={12} wrap="nowrap">
+      <Group gap="md" wrap="nowrap">
         <div className={overviewClass.effectThumb}>{id && <EffectThumb id={id} />}</div>
         <Text fw={600} flex={1} miw={0}>
           {title}
@@ -476,16 +476,16 @@ type WidgetsCardProps = {
 function WidgetsCard({ widgets, selected, onSelect, titleOf, summaryOf }: WidgetsCardProps) {
   return (
     <Card title="Widgets" list side={<AddLink label="Add widget" to="/choose/widget" />}>
-      <Stack gap={2} mah={232} style={{ overflowY: "auto" }}>
+      <Stack gap="xs" mah={232} style={{ overflowY: "auto" }}>
         {widgets.map((widget, i) => (
           <UnstyledButton key={i} className={overviewClass.widgetRow} aria-pressed={selected === i} onClick={() => onSelect(i)}>
-            <Group gap={8} flex={1} miw={0} wrap="nowrap">
+            <Group gap="sm" flex={1} miw={0} wrap="nowrap">
               <Text fw={500} miw={0} truncate>
                 {titleOf(widget.package)}
               </Text>
               <IncompatibleSign pkg={summaryOf(widget.package)} />
             </Group>
-            <Text ff="monospace" fz={12} c="dimmed" style={{ whiteSpace: "nowrap" }}>
+            <Text ff="monospace" fz="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>
               {widget.x}, {widget.y} {widget.w}×{widget.h}
             </Text>
           </UnstyledButton>
