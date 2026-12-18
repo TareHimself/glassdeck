@@ -10,7 +10,6 @@ const APP = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DESIGN = join(APP, "design");
 export const TITLE = "Glassdeck";
 export const NAMESPACE = "glassdeck";
-const LINE_HEIGHT = 1.45;
 
 const px = (n) => `${n}px`;
 const read = (path) => readFileSync(path, "utf8");
@@ -41,7 +40,7 @@ function usage(name, notes, users) {
 
 /** The type's text styles, from the app's sizes: each is a class in tokens.css and a Text style on the canvas. */
 function textStyles(t) {
-  const style = (name, size, weight, usage, extra = {}) => ({ name, fontSize: px(t.fontSize[size]), lineHeight: extra.lineHeight ?? LINE_HEIGHT, fontWeight: weight, usage, ...extra });
+  const style = (name, size, weight, usage, extra = {}) => ({ name, fontSize: px(t.fontSize[size]), lineHeight: extra.lineHeight ?? t.lineHeight, fontWeight: weight, usage, ...extra });
   return [
     style("title", "title", 700, "Page titles.", { lineHeight: 1.1, letterSpacing: "-0.02em" }),
     style("heading", "xl", 700, "Dialog titles."),
@@ -66,12 +65,13 @@ function tokensJson(t, notes, users, source) {
       families: { body: t.font.body, mono: t.font.mono },
       groups: [
         { name: "Text", family: "body", styles: textStyles(t) },
-        { name: "Code", family: "mono", styles: [{ name: "code", fontSize: px(t.fontSize.md), lineHeight: LINE_HEIGHT, fontWeight: 400, usage: "Ids, paths and code. With --mono." }] },
+        { name: "Code", family: "mono", styles: [{ name: "code", fontSize: px(t.fontSize.md), lineHeight: t.lineHeight, fontWeight: 400, usage: "Ids, paths and code. With --mono." }] },
       ],
     },
     spacing: list(Object.entries(t.space).map(([k, v]) => [`space-${k}`, px(v)])),
     radius: list(Object.entries(t.radius).map(([k, v]) => [`radius-${k}`, px(v)])),
     text: list(Object.entries(t.fontSize).map(([k, v]) => [`text-${k}`, px(v)])),
+    weight: list(Object.entries(t.fontWeight).map(([k, v]) => [`weight-${k}`, String(v)])),
     control: list(Object.entries(t.controlHeight).map(([k, v]) => [`control-${k}`, px(v)])),
     shadow: list(Object.entries(t.shadow).map(([k, v]) => [`shadow-${k}`, v])),
   };
@@ -87,6 +87,12 @@ function tokensCss(t, json) {
   const variables = Object.entries(tokenVariables(t)).map(([name, value]) => `  ${name}: ${value};`);
   const styles = json.type.groups.flatMap((g) => g.styles.map((s) => styleRule(s, g.family)));
   return `:root, [data-theme="dark"] {\n${variables.join("\n")}\n}\n\n${styles.join("\n")}\n`;
+}
+
+/** Tailwind's own variables and the ones a component sets on itself are used with a fallback. */
+function undefinedVariables(css) {
+  const set = new Set([...css.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map((m) => m[1]));
+  return [...new Set([...css.matchAll(/var\((--[a-zA-Z0-9-]+)\)/g)].map((m) => m[1]))].filter((name) => !set.has(name));
 }
 
 function componentFiles() {
@@ -112,6 +118,8 @@ export async function buildDesignSystem({ synced = new Date().toISOString().slic
   const json = tokensJson(tokens, notes, users, source);
   const css = tokensCss(tokens, json);
   const ui = `${await boardClassesCss()}\n${read(join(DESIGN, "ui.css"))}`;
+  const missing = undefinedVariables(`${css}\n${ui}`);
+  if (missing.length) throw new Error(`the design system uses variables it never sets: ${missing.join(", ")}`);
   const stamp = createHash("sha256").update(css).update(ui).digest("hex").slice(0, 16);
   return {
     stamp,

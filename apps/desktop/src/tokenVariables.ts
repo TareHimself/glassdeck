@@ -12,6 +12,8 @@ export function tokenVariables(tokens: typeof Tokens): Record<string, string> {
     ...group("text", tokens.fontSize),
     ...group("control", tokens.controlHeight),
     ...Object.entries(tokens.shadow).map(([k, v]) => [`--shadow-${k}`, v]),
+    ...Object.entries(tokens.fontWeight).map(([k, v]) => [`--weight-${k}`, String(v)]),
+    ["--line-height", String(tokens.lineHeight)],
     ["--font", tokens.font.body],
     ["--mono", tokens.font.mono],
   ]);
