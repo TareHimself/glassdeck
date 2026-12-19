@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use glassdeck_proto::connection::Connection;
 use glassdeck_proto::usb::{
     INTERFACE_CLASS, INTERFACE_PROTOCOL, INTERFACE_SUBCLASS, KEYBOARD, NEW_SESSION, ReceivePipe, SendPipe, TRANSFER, UsbConnection,
@@ -106,12 +106,18 @@ struct Function {
     input: u8,
 }
 
+/// The one keyboard among `found`. With two, nothing says which one a session is meant for.
+fn only_keyboard<T>(mut found: Vec<T>) -> Result<T> {
+    match found.len() {
+        0 => bail!("the keyboard isn't on USB (looked for {KEYBOARD})"),
+        1 => Ok(found.remove(0)),
+        n => bail!("{n} keyboards are plugged in; unplug all but one"),
+    }
+}
+
 fn open() -> Result<Function> {
-    let device = nusb::list_devices()
-        .wait()
-        .context("listing USB devices")?
-        .find(is_keyboard)
-        .with_context(|| format!("the keyboard isn't on USB (looked for {KEYBOARD})"))?;
+    let keyboards = nusb::list_devices().wait().context("listing USB devices")?.filter(is_keyboard).collect();
+    let device = only_keyboard(keyboards)?;
     let number = device
         .interfaces()
         .find(|i| (i.class(), i.subclass(), i.protocol()) == (INTERFACE_CLASS, INTERFACE_SUBCLASS, INTERFACE_PROTOCOL))
@@ -204,6 +210,13 @@ mod tests {
         assert_eq!(plugs.try_iter().count(), 1);
         drop(plugs);
         assert!(!tell(&plugged_in));
+    }
+
+    #[test]
+    fn a_session_only_starts_with_exactly_one_keyboard_plugged_in() {
+        assert_eq!(only_keyboard(vec!["desk"]).unwrap(), "desk");
+        assert!(only_keyboard(Vec::<&str>::new()).unwrap_err().to_string().contains("isn't on USB"));
+        assert_eq!(only_keyboard(vec!["desk", "spare"]).unwrap_err().to_string(), "2 keyboards are plugged in; unplug all but one");
     }
 
     #[test]
