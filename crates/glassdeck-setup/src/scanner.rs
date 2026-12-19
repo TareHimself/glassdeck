@@ -980,13 +980,14 @@ fn check_same_keyboard(
     Ok((unless_refused(rom, refusal, NOTHING_WRITTEN)?, live))
 }
 
-/// Flashes a .uf2 firmware that only writes to the firmware's part of flash, and only onto the
-/// keyboard `backup` is of. It's written through the boot ROM connection that was checked, as its
+/// Flashes a .uf2 of Glassdeck's firmware that only writes to the firmware's part of flash, and only
+/// onto the keyboard `backup` is of. It's written through the boot ROM connection that was checked, as its
 /// drive could be another board's.
 pub fn flash(uf2: &Path, backup: &Backup, notes: Notes) -> Result<()> {
     let image = fs::read(uf2).with_context(|| format!("reading {}", uf2.display()))?;
     let image = FirmwareImage::parse(image)
         .with_context(|| format!("{} can't be flashed; nothing was written", uf2.display()))?;
+    said(notes, format!("flashing {}", image.version()));
     let rom = into_boot_rom(backup, notes)?;
     let (mut rom, _) = check_same_keyboard(rom, backup, notes)?;
     write_firmware(&mut rom, image.sectors(), notes).context(
