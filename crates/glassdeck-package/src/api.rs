@@ -42,10 +42,25 @@ impl ApiVersion {
 
     /// Something written for a newer version may use what this one doesn't have. Something older can be tried.
     fn check_not_newer(self, needed: Self) -> Result<()> {
-        ensure!(needed <= self, "it needs a newer Glassdeck, with API {needed} (this one has {self})");
+        ensure!(needed <= self, NeedsNewer { needed, have: self });
         Ok(())
     }
 }
+
+/// A package written for a newer API than this build's. Callers find it in an error's chain with `downcast_ref`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NeedsNewer {
+    pub needed: ApiVersion,
+    pub have: ApiVersion,
+}
+
+impl fmt::Display for NeedsNewer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "it needs a newer Glassdeck, with API {} (this one has {})", self.needed, self.have)
+    }
+}
+
+impl std::error::Error for NeedsNewer {}
 
 /// `needed`, if semver doesn't promise that what's written for it works on this build.
 pub fn unpromised(needed: Option<ApiVersion>) -> Option<ApiVersion> {

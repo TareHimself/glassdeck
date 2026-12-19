@@ -61,13 +61,13 @@ export function describeError(error: GlassdeckdError): string {
     case "not_running":
       return "glassdeckd isn't running";
     case "wont_start":
-      return `glassdeckd won't start: ${error.reason}`;
+      return "glassdeckd won't start. The app log has the details.";
     case "unreachable":
-      return `glassdeckd didn't answer: ${error.reason}`;
+      return "glassdeckd isn't answering.";
     case "refused":
       return error.error.error;
     case "bad_answer":
-      return `glassdeckd sent something unexpected: ${error.reason}`;
+      return "glassdeckd sent an answer the app can't read.";
   }
 }
 

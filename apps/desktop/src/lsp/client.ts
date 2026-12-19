@@ -26,13 +26,13 @@ export function serverFor(file: string): LspServer | null {
 export function describeLspError(error: LspError): string {
   switch (error.kind) {
     case "unavailable":
-      return error.reason;
+      return "The language server isn't available. Reinstall the app.";
     case "library":
       return `the package can't be read (${error.error.kind})`;
     case "no_session":
       return "the language server has stopped";
     case "io":
-      return error.reason;
+      return "The language server stopped working.";
   }
 }
 

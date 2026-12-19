@@ -21,6 +21,7 @@ use tauri::AppHandle;
 use tauri_specta::Event as _;
 
 use crate::keyboard_update::{self, InstalledGlassdeck};
+use crate::logged::logged;
 use crate::quit::Busy;
 
 /// What the stock bridge on the keyboard's computer reports.
@@ -97,7 +98,7 @@ pub enum BootRomRead {
     Waiting { last_crash: Option<Crash> },
     /// Windows has no driver for the boot ROM, so it can't be read or restarted.
     DriverMissing,
-    Failed { reason: String },
+    Failed,
 }
 
 impl From<scanner::BootRomRead> for BootRomRead {
@@ -106,7 +107,7 @@ impl From<scanner::BootRomRead> for BootRomRead {
             scanner::BootRomRead::Stopped { crashes, last_crash } => Self::Stopped { crashes, last_crash: last_crash.map(Crash::from) },
             scanner::BootRomRead::Waiting { last_crash } => Self::Waiting { last_crash: last_crash.map(Crash::from) },
             scanner::BootRomRead::DriverMissing => Self::DriverMissing,
-            scanner::BootRomRead::Failed(e) => Self::Failed { reason: format!("{e:#}") },
+            scanner::BootRomRead::Failed(e) => logged("reading the key scanner's boot ROM", &e, Self::Failed),
         }
     }
 }
@@ -162,7 +163,7 @@ pub fn look(running: &Running, glassdeckd: Option<&Status>) -> Result<Keyboard, 
     }
     let _turn = take_turn()?;
     let link = glassdeckd.map(|status| status.link.connection.clone());
-    let found = scanner::find().map_err(failed)?;
+    let found = scanner::find().map_err(failed("looking for the key scanner"))?;
     let answered = Bridge::open()
         .and_then(|mut b| {
             let (versions, installed) = (bridge::versions(&mut b)?, bridge::glassdeck_installed(&mut b)?);
@@ -181,11 +182,11 @@ pub fn look(running: &Running, glassdeckd: Option<&Status>) -> Result<Keyboard, 
 /// Restarts the key scanner from its boot ROM into the image it has, and waits for it to answer.
 pub fn restart_scanner(running: &Running) -> Result<(), KeyboardError> {
     let _using = running.start()?;
-    scanner::leave_boot_rom().map_err(failed)
+    scanner::leave_boot_rom().map_err(failed("restarting the key scanner"))
 }
 
 fn take_turn() -> Result<Turn, KeyboardError> {
-    Turn::try_take().map_err(failed)?.ok_or(KeyboardError::InUse)
+    Turn::try_take().map_err(failed("taking the keyboard's turn"))?.ok_or(KeyboardError::InUse)
 }
 
 /// Setup's steps as the frontend names them.
@@ -222,7 +223,7 @@ pub enum SetupUpdate {
     /// What the user has to do before the backup can go on; the run has stopped.
     NeedsYou { step: SetupStep, todo: Vec<String> },
     Finished { step: SetupStep },
-    Failed { step: SetupStep, reason: String },
+    Failed { step: SetupStep },
     /// Every step is done and the backup is saved, checked, as this zip.
     BackedUp { file: String },
     /// The run is over, however it ended.
@@ -237,7 +238,8 @@ impl From<Event> for SetupUpdate {
             Event::Progress(step, Note::Progress(text)) => Self::Note { step: step.into(), text, progress: true },
             Event::NeedsYou(step, todo) => Self::NeedsYou { step: step.into(), todo },
             Event::Finished(step) => Self::Finished { step: step.into() },
-            Event::Failed(step, reason) => Self::Failed { step: step.into(), reason },
+            // start_backup logs the whole failure when the run ends.
+            Event::Failed(step, _) => Self::Failed { step: step.into() },
         }
     }
 }
@@ -249,9 +251,13 @@ pub enum KeyboardError {
     Busy,
     /// Another Glassdeck program is using it.
     InUse,
-    /// Not possible yet, and why.
-    Unavailable { reason: String },
-    Failed { reason: String },
+    /// The keyboard packages that come with the app aren't there, or can't be read.
+    PackagesMissing,
+    InstallNotReady,
+    /// The backup checked out, but restoring it isn't built yet.
+    RestoreNotReady,
+    /// What failed is in the log.
+    Failed,
 }
 
 /// Whether a backup or update is running; only one may talk to the keyboard at a time.
@@ -301,12 +307,12 @@ impl Drop for Using {
     }
 }
 
-fn failed(e: anyhow::Error) -> KeyboardError {
-    KeyboardError::Failed { reason: format!("{e:#}") }
+pub fn failed(doing: &str) -> impl FnOnce(anyhow::Error) -> KeyboardError + '_ {
+    move |e| logged(doing, &e, KeyboardError::Failed)
 }
 
 pub fn default_backups() -> Result<PathBuf, KeyboardError> {
-    backups::default_folder().map_err(failed)
+    backups::default_folder().map_err(failed("finding the default backups folder"))
 }
 
 /// The keyboard packages setup installs: `GLASSDECK_PACKAGES`, else `target/packages` for a dev build, else
@@ -321,10 +327,9 @@ pub fn packages_dir() -> anyhow::Result<PathBuf> {
 }
 
 fn read_packages() -> Result<Packages, KeyboardError> {
-    let dir = packages_dir().map_err(failed)?;
-    let read = |name: &str| {
-        Package::read(&dir.join(name)).map_err(|e| KeyboardError::Unavailable { reason: format!("{name} isn't in {}: {e:#}", dir.display()) })
-    };
+    let missing = |e| logged("finding the keyboard packages", &e, KeyboardError::PackagesMissing);
+    let dir = packages_dir().map_err(missing)?;
+    let read = |name: &str| Package::read(&dir.join(name)).with_context(|| format!("reading {name} in {}", dir.display())).map_err(missing);
     Ok(Packages { probe: read("glassdeck-probe.ipk")?, backup: read("glassdeck-backup.ipk")? })
 }
 
@@ -345,8 +350,7 @@ pub fn start_backup(app: AppHandle, running: Running, folder: PathBuf, busy: Bus
             match &result {
                 Ok(BackedUp::Saved(saved)) => emit(&app, SetupUpdate::BackedUp { file: saved.file.display().to_string() }),
                 Ok(BackedUp::WaitingOnYou) => {}
-                // The frontend has already been told, as a Failed update.
-                Err(e) => eprintln!("error: backing up the keyboard: {e:#}"),
+                Err(e) => logged("backing up the keyboard", e, ()),
             }
             drop(using);
             emit(&app, SetupUpdate::Ended);
@@ -355,7 +359,26 @@ pub fn start_backup(app: AppHandle, running: Running, folder: PathBuf, busy: Bus
             }
         })
         .map(|_| ())
-        .map_err(|e| KeyboardError::Failed { reason: format!("starting the backup: {e}") })
+        .map_err(|e| logged("starting the backup", &e.into(), KeyboardError::Failed))
+}
+
+/// Downloads Glassdeck's logs from the keyboard into `zip`, one file per log. A log that isn't there is left out.
+pub fn save_logs(running: &Running, zip: &Path) -> Result<(), KeyboardError> {
+    let _using = running.start()?;
+    let logs = Bridge::open().and_then(|mut b| bridge::logs(&mut b, usize::MAX)).map_err(failed("downloading the keyboard's logs"))?;
+    let zipped = zipped_logs(&logs).context("zipping the keyboard's logs").map_err(failed("saving the keyboard's logs"))?;
+    glassdeck_paths::write_atomically(zip, &zipped).map_err(|e| logged("saving the keyboard's logs", &e.into(), KeyboardError::Failed))
+}
+
+fn zipped_logs(logs: &[bridge::LogTail]) -> anyhow::Result<Vec<u8>> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for log in logs {
+        let Some((lines, _)) = &log.tail else { continue };
+        let name = log.path.rsplit_once('/').map_or(log.path, |(_, name)| name);
+        zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+        std::io::Write::write_all(&mut zip, lines.join("\n").as_bytes())?;
+    }
+    Ok(zip.finish()?.into_inner())
 }
 
 /// One saved backup: a zip in the backups folder.
@@ -386,7 +409,7 @@ impl From<Saved> for BackupSummary {
 
 /// Every backup in `store`, newest first. One that can't be read is reported, not listed.
 pub fn list(store: &Path) -> Result<Vec<BackupSummary>, KeyboardError> {
-    let listing = backups::list(store).map_err(failed)?;
+    let listing = backups::list(store).map_err(failed("listing the backups"))?;
     for (file, why) in &listing.unreadable {
         eprintln!("error: {} isn't a saved backup: {why:#}", file.display());
     }
@@ -394,12 +417,12 @@ pub fn list(store: &Path) -> Result<Vec<BackupSummary>, KeyboardError> {
 }
 
 pub fn import(store: &Path, picked: &Path, keyboard_serial: Option<&str>) -> Result<BackupSummary, KeyboardError> {
-    backups::import(store, picked, keyboard_serial).map(BackupSummary::from).map_err(failed)
+    backups::import(store, picked, keyboard_serial).map(BackupSummary::from).map_err(failed("importing a backup"))
 }
 
 /// Checks the backup a restore would use.
 pub fn check_for_restore(backup: &Path) -> Result<Contents, KeyboardError> {
-    backups::check(backup).map_err(failed)
+    backups::check(backup).map_err(failed("checking the backup for a restore"))
 }
 
 #[cfg(test)]
@@ -432,7 +455,7 @@ mod tests {
     /// The computer answering, with Glassdeck's boot guard there or not.
     fn answered(guard: bool) -> Option<Answered> {
         let computer = Computer { bridge: "1.4.8".into(), display: "1.4.19".into(), free_bytes: 0 };
-        let glassdeck = guard.then(|| InstalledGlassdeck { build: None, offer: keyboard_update::GlassdeckOffer::Unknown { reason: "not asked".into() } });
+        let glassdeck = guard.then(|| InstalledGlassdeck { build: None, offer: keyboard_update::GlassdeckOffer::CantCheck });
         Some(Answered { computer, glassdeck })
     }
 
@@ -472,6 +495,18 @@ mod tests {
         assert_eq!(software(told(waiting(), answered(false), None)), "flux");
         assert_eq!(software(told(waiting(), None, None)), "absent");
         assert_eq!(software(told(in_boot_rom(BootRomRead::DriverMissing), answered(true), None)), "glassdeck");
+    }
+
+    #[test]
+    fn each_log_on_the_keyboard_is_its_own_file_and_missing_ones_are_left_out() {
+        let logs = [
+            bridge::LogTail { path: "/home/root/glassdeck/launch.log", tail: Some((vec!["one".into(), "two".into()], 2)) },
+            bridge::LogTail { path: "/home/root/glassdeck/crash.log", tail: None },
+        ];
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(zipped_logs(&logs).unwrap())).unwrap();
+        assert_eq!(zip.len(), 1);
+        let text = std::io::read_to_string(zip.by_name("launch.log").unwrap()).unwrap();
+        assert_eq!(text, "one\ntwo");
     }
 
     #[test]

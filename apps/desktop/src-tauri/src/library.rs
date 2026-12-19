@@ -11,6 +11,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use specta::Type;
 
+use anyhow::anyhow;
+use glassdeck_package::{NeedsNewer, NewerFormat};
+
+use crate::logged::logged;
+
 /// A widget's smallest side, when it may be any size.
 pub const SMALLEST_WIDGET: u32 = 8;
 
@@ -63,15 +68,18 @@ pub enum LibraryError {
     InvalidSize { reason: String },
     AlreadyExists { id: String },
     NotFound { id: String },
-    /// A background's video file that can't be used
-    BadVideo { reason: String },
+    /// A background's video file that can't be read; the log says why
+    BadVideo,
+    /// A crop or loop that doesn't fit the video
+    InvalidCut { reason: String },
     /// A video background whose files change until its conversion ends
     StillConverting { id: String },
     /// A picture for an image background that can't be read
     BadImage { reason: String },
-    /// A `.deck` to import that isn't a widget package this build reads
+    /// A file to import that isn't a `.deck` this build reads; the log says why
+    NotAPackage,
+    /// A `.deck` to import that holds another type of package
     NotAWidget { reason: String },
-    /// A `.deck` to import that isn't a key effect this build reads
     NotAnEffect { reason: String },
     /// A key effect setting out of range, such as its linger
     InvalidEffect { reason: String },
@@ -79,16 +87,61 @@ pub enum LibraryError {
     /// A preview time that isn't a number of seconds from 0 on
     InvalidTime { reason: String },
     /// The type checker couldn't run, such as its native library missing
-    CheckerUnavailable { reason: String },
-    /// A widget folder in the library that can't be read as one
-    Unreadable { folder: String, reason: String },
+    CheckerUnavailable,
+    /// A folder in the library that can't be opened as its package; `id` is the folder's name
+    Unreadable { id: String, why: Unopenable },
     /// A resource name, move or file the gallery can't use
     InvalidResource { reason: String },
-    Io { reason: String },
+    /// A secret's name or value that can't be kept
+    InvalidSecret { reason: String },
+    /// A package whose board couldn't be built for the keyboard, mostly from its own shaders
+    NotBuilt { reason: String },
+    /// A file or folder that couldn't be read or written; the log says which.
+    Io,
+}
+
+/// Why a library folder can't be opened as its package.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Unopenable {
+    NeedsNewerGlassdeck,
+    ManifestMistake,
+    FilesUnreadable,
 }
 
 pub(crate) fn io(context: String) -> impl FnOnce(std::io::Error) -> LibraryError {
-    move |e| LibraryError::Io { reason: format!("{context}: {e}") }
+    move |e| logged(&context, &e.into(), LibraryError::Io)
+}
+
+pub(crate) fn failed(doing: &str) -> impl FnOnce(anyhow::Error) -> LibraryError + '_ {
+    move |e| logged(doing, &e, LibraryError::Io)
+}
+
+pub(crate) fn not_a_package(e: anyhow::Error) -> LibraryError {
+    logged("importing a .deck", &e, LibraryError::NotAPackage)
+}
+
+pub(crate) fn checker_unavailable(e: anyhow::Error) -> LibraryError {
+    logged("loading the type checker", &e, LibraryError::CheckerUnavailable)
+}
+
+fn unopenable(folder: &Path, why: Unopenable, e: &anyhow::Error) -> LibraryError {
+    let id = folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned());
+    logged(&format!("opening {}", folder.display()), e, LibraryError::Unreadable { id, why })
+}
+
+/// For an error reading the folder's manifest.json.
+pub(crate) fn bad_manifest(folder: &Path) -> impl FnOnce(anyhow::Error) -> LibraryError + '_ {
+    move |e| {
+        let newer = e.chain().any(|cause| cause.is::<NeedsNewer>() || cause.is::<NewerFormat>());
+        let why = if newer { Unopenable::NeedsNewerGlassdeck } else { Unopenable::ManifestMistake };
+        unopenable(folder, why, &e)
+    }
+}
+
+/// For an error reading any of the folder's other files.
+pub(crate) fn unreadable_files(folder: &Path) -> impl FnOnce(anyhow::Error) -> LibraryError + '_ {
+    move |e| unopenable(folder, Unopenable::FilesUnreadable, &e)
 }
 
 /// Where the app keeps the packages it edits, one source folder per package id.
@@ -97,7 +150,7 @@ pub fn root() -> Result<PathBuf, LibraryError> {
 }
 
 pub fn data() -> Result<DataFolder, LibraryError> {
-    DataFolder::find().map_err(|e| LibraryError::Io { reason: e.to_string() })
+    DataFolder::find().map_err(|e| logged("finding the app's folder", &e.into(), LibraryError::Io))
 }
 
 /// The panel's size: the most room a widget can take, as glassdeckd and the keyboard check themes.
@@ -204,15 +257,14 @@ fn keyboard_script(new: &ValidNewWidget) -> String {
 }
 
 fn summarize(folder: &Path) -> Result<Option<WidgetSummary>, LibraryError> {
-    let unreadable = |reason: String| LibraryError::Unreadable { folder: folder.display().to_string(), reason };
     if !folder.join(MANIFEST).is_file() {
         return Ok(None);
     }
-    let (deck, _) = DeckManifest::read(folder).map_err(|e| unreadable(format!("{e:#}")))?;
+    let (deck, _) = DeckManifest::read(folder).map_err(bad_manifest(folder))?;
     if deck.kind != PackageType::Widget {
         return Ok(None);
     }
-    let checked = deck.manifest().map_err(|e| unreadable(format!("{e:#}")))?;
+    let checked = deck.manifest().map_err(bad_manifest(folder))?;
     let sizing = sizing_of(checked.widget().expect("its type is widget"));
     Ok(Some(WidgetSummary {
         id: QualifiedId::new(deck.kind, &deck.id).to_string(),
@@ -228,8 +280,7 @@ fn summarize(folder: &Path) -> Result<Option<WidgetSummary>, LibraryError> {
 
 /// A missing or blank script is the same as none.
 pub(crate) fn has_script(folder: &Path, name: &str) -> Result<bool, LibraryError> {
-    let unreadable = |e: anyhow::Error| LibraryError::Unreadable { folder: folder.display().to_string(), reason: format!("{e:#}") };
-    Ok(read_script(folder, name).map_err(unreadable)?.is_some())
+    Ok(read_script(folder, name).map_err(unreadable_files(folder))?.is_some())
 }
 
 /// A library folder that can't be read. The rest still list.
@@ -237,7 +288,7 @@ pub(crate) fn has_script(folder: &Path, name: &str) -> Result<bool, LibraryError
 pub struct UnreadablePackage {
     /// Its folder's name, which is its id
     pub id: String,
-    pub reason: String,
+    pub why: Unopenable,
 }
 
 #[derive(Clone, Debug, Serialize, Type)]
@@ -274,7 +325,8 @@ pub(crate) fn list_packages<T>(
         match summarize(&entry.path()) {
             Ok(package) => packages.extend(package),
             Err(_) if QualifiedId::parse(&id).is_ok_and(|id| id.package_type() != kind) => {}
-            Err(LibraryError::Unreadable { reason, .. } | LibraryError::Io { reason }) => unreadable.push(UnreadablePackage { id, reason }),
+            Err(LibraryError::Unreadable { why, .. }) => unreadable.push(UnreadablePackage { id, why }),
+            Err(LibraryError::Io) => unreadable.push(UnreadablePackage { id, why: Unopenable::FilesUnreadable }),
             Err(other) => return Err(other),
         }
     }
@@ -295,7 +347,7 @@ pub fn create_widget(root: &Path, new: NewWidget) -> Result<WidgetSummary, Libra
         fs::write(&path, text).map_err(io(format!("writing {}", path.display())))?;
     }
     fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
-    summarize(&folder)?.ok_or_else(|| LibraryError::Unreadable { folder: folder.display().to_string(), reason: "the new widget didn't read back".into() })
+    summarize(&folder)?.ok_or_else(|| unreadable_files(&folder)(anyhow!("the new widget didn't read back")))
 }
 
 /// A package's id as the frontend sends it, parsed where a command takes it.
@@ -351,7 +403,7 @@ pub(crate) fn editing() -> MutexGuard<'static, ()> {
 pub(crate) fn read_manifest(folder: &Path) -> Result<serde_json::Map<String, serde_json::Value>, LibraryError> {
     let path = folder.join(MANIFEST);
     let text = fs::read_to_string(&path).map_err(io(format!("reading {}", path.display())))?;
-    serde_json::from_str(&text).map_err(|e| LibraryError::Unreadable { folder: folder.display().to_string(), reason: e.to_string() })
+    serde_json::from_str(&text).map_err(|e| bad_manifest(folder)(e.into()))
 }
 
 pub(crate) fn write_manifest(folder: &Path, deck: &serde_json::Map<String, serde_json::Value>) -> Result<(), LibraryError> {
@@ -418,19 +470,18 @@ pub fn rename_package(root: &Path, id: &QualifiedId, title: &str) -> Result<(), 
 /// Moves the package's folder to the Recycle Bin, so a mistaken delete can be undone there.
 pub fn delete_package(root: &Path, id: &QualifiedId) -> Result<(), LibraryError> {
     let folder = package_folder(root, id)?.path;
-    trash::delete(&folder).map_err(|e| LibraryError::Io { reason: format!("moving {} to the Recycle Bin: {e}", folder.display()) })
+    trash::delete(&folder).map_err(|e| failed(&format!("moving {} to the Recycle Bin", folder.display()))(e.into()))
 }
 
 pub fn export_widget(folder: &Path, out: &Path) -> Result<Deck, LibraryError> {
-    glassdeck_package::pack_folder(folder, out).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
+    glassdeck_package::pack_folder(folder, out).map_err(failed("packing a widget"))
 }
 
 /// Unpacks a widget `.deck` as a source folder.
 pub fn import_widget(root: &Path, deck: &Path) -> Result<WidgetSummary, LibraryError> {
-    let not_a_widget = |reason: String| LibraryError::NotAWidget { reason };
-    let package = Deck::open(deck).map_err(|e| not_a_widget(format!("{e:#}")))?;
+    let package = Deck::open(deck).map_err(not_a_package)?;
     if package.manifest().widget().is_none() {
-        return Err(not_a_widget(format!("{} is a background, not a widget", package.manifest().id)));
+        return Err(LibraryError::NotAWidget { reason: format!("{} isn't a widget", package.manifest().id) });
     }
     let folder = root.join(package.id().as_str());
     if folder.exists() {
@@ -441,7 +492,7 @@ pub fn import_widget(root: &Path, deck: &Path) -> Result<WidgetSummary, LibraryE
         fs::remove_dir_all(&staging).map_err(io(format!("clearing {}", staging.display())))?;
     }
     fs::create_dir_all(root).map_err(io(format!("creating {}", root.display())))?;
-    package.unpack(&staging).map_err(|e| not_a_widget(format!("{e:#}")))?;
+    package.unpack(&staging).map_err(not_a_package)?;
     fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
     summarize(&folder)?.ok_or(LibraryError::NotFound { id: package.id().to_string() })
 }
@@ -489,7 +540,7 @@ pub(crate) fn write_sources(folder: &Path, edit: SourceEdit, names: &[&str]) -> 
     }
     let version = Version::parse(edit.version.trim()).map_err(|e| LibraryError::InvalidVersion { reason: e.to_string() })?;
     if let Some(stray) = edit.files.iter().find(|f| !names.contains(&f.name.as_str())) {
-        return Err(LibraryError::Io { reason: format!("{} isn't a file the editor writes", stray.name) });
+        return Err(failed("saving a widget")(anyhow!("{} isn't a file the editor writes", stray.name)));
     }
     let _editing = editing();
     for file in &edit.files {

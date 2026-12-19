@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 
-pub use api::{API, API_FINGERPRINT, ApiVersion, check_api, unpromised};
+pub use api::{API, API_FINGERPRINT, ApiVersion, NeedsNewer, check_api, unpromised};
 pub use blocked::{BlockList, Blocked, Unpromised};
 pub use canvas::{
     ArmCode, Canvas, CanvasCode, CanvasFiles, CanvasSource, InputField, InputKind, MAX_PASSES, MAX_TARGETS, Pass, RenderTarget, TargetFormat,
@@ -37,7 +37,7 @@ pub use format::{BoardFormat, CANVAS_SOURCE, DeckFormat, Format, LICENSE, MadeFr
 pub use folder::{DeckManifest, folder_resources, sprite_note, is_blank_script, new_manifest, pack_folder, read_script};
 pub use murrine::{MURRINE_CANVAS_CODE, MURRINE_CODE, MURRINE_EFFECT_CODE, MurrineCode, MurrineFunction};
 pub use manifest::{
-    Content, EffectArea, EffectDetails, EffectProgram, FrameRate, Kind, Manifest, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
+    Content, EffectArea, EffectDetails, EffectProgram, FrameRate, Kind, Manifest, NewerFormat, PackageId, PackageType, ProbedCodec, QualifiedId, ProbedVideo, Resize, Size, SpecMismatch, Version, VideoFormat,
     WidgetSize, check, write_details,
 };
 pub use resource::{Resource, ResourceKind, ResourceName, ResourceTree, TreeEntry, path_key, resource_definitions, resource_key};

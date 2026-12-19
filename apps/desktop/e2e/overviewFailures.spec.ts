@@ -5,14 +5,14 @@ const failing = (page: Page, commands: Record<string, unknown>) =>
 
 const effectCard = (page: Page) => page.locator("section", { has: page.getByRole("heading", { name: "Key effect", exact: true }) });
 
-test("a theme that can't be read says why", async ({ page }) => {
-  await failing(page, { theme: { kind: "bad_answer", reason: "the theme isn't JSON" } });
+test("a theme that can't be read says so", async ({ page }) => {
+  await failing(page, { theme: { kind: "bad_answer" } });
   await page.goto("/");
-  await expect(page.getByRole("alert").filter({ hasText: "glassdeckd sent something unexpected: the theme isn't JSON" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "glassdeckd sent an answer the app can't read." })).toBeVisible();
 });
 
 test("while glassdeckd starts, the Overview waits for it instead of saying it isn't running", async ({ page }) => {
-  const notRunning = { kind: "not_running", reason: "nothing listens on its port" };
+  const notRunning = { kind: "not_running" };
   await failing(page, { theme: notRunning, status: notRunning });
   await page.goto("/");
   const main = page.getByRole("main");
@@ -27,18 +27,18 @@ test("while glassdeckd starts, the Overview waits for it instead of saying it is
   await expect(main.getByRole("status")).toHaveCount(0);
 });
 
-test("a library that can't be listed says why once, and nothing reads as missing", async ({ page }) => {
-  const denied = { kind: "io", reason: "reading the library: access denied" };
+test("a library that can't be listed says so once, and nothing reads as missing", async ({ page }) => {
+  const denied = { kind: "io" };
   await failing(page, { list_backgrounds: denied, list_widgets: denied, list_effects: denied });
   await page.goto("/");
-  await expect(page.getByRole("alert").filter({ hasText: "reading the library: access denied" })).toHaveCount(1);
+  await expect(page.getByRole("alert").filter({ hasText: "Something went wrong. The app log has the details." })).toHaveCount(1);
   await expect(effectCard(page)).toContainText("effect.local.user.sparkle");
   await expect(page.getByText("Missing effect")).toHaveCount(0);
 });
 
-test("widget previews that can't start say why", async ({ page }) => {
-  await failing(page, { preview_widget_layer: { kind: "io", reason: "the library's folder is gone" } });
+test("widget previews that can't start say so", async ({ page }) => {
+  await failing(page, { preview_widget_layer: { kind: "io" } });
   await page.goto("/");
-  await expect(page.getByRole("alert").filter({ hasText: "the library's folder is gone" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Something went wrong. The app log has the details." })).toBeVisible();
   await expect(page.getByRole("button", { name: "Select Clock" })).toContainText("Clock");
 });

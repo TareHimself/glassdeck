@@ -66,8 +66,8 @@ test("a duplicate that fails reads the library again, so the half copy it left s
     await page.goto(path);
     await page.getByRole("button", { name: `More actions for ${title}` }).click();
     await page.getByRole("menuitem", { name: "Duplicate" }).click();
-    await expect(page.getByText("the disk is full")).toBeVisible();
-    await expect(page.getByText(`${id}-copy: it has no manifest.json`)).toBeVisible();
+    await expect(page.getByText("Something went wrong. The app log has the details.")).toBeVisible();
+    await expect(page.getByText(`${id}-copy can't be opened. Its manifest.json has a mistake.`)).toBeVisible();
   }
 });
 
@@ -77,7 +77,7 @@ test("a package that can't be read says why and doesn't hide the others", async 
     ["/backgrounds", "background.local.user.newer", "Aurora"],
   ]) {
     await page.goto(`${path}?unreadable`);
-    await expect(page.getByText(`${id}: manifest format 2 needs a newer Glassdeck (this one has 1)`)).toBeVisible();
+    await expect(page.getByText(`${id} can't be opened. It needs a newer Glassdeck.`)).toBeVisible();
     await expect(page.getByRole("link", { name: new RegExp(title) }).first()).toBeVisible();
   }
 });

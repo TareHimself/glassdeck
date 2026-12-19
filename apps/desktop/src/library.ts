@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BUILT_IN_BACKGROUND, commands, type BackgroundSummary, type LibraryError, type Sizing } from "./bindings";
+import { BUILT_IN_BACKGROUND, commands, type BackgroundSummary, type LibraryError, type Sizing, type Unopenable, type UnreadablePackage } from "./bindings";
 
 /** A library command's result, as the bindings give it. */
 export type Answer<T> = { status: "ok"; data: T } | { status: "error"; error: LibraryError };
@@ -23,26 +23,43 @@ export function describeLibraryError(error: LibraryError): string {
     case "invalid_size":
     case "invalid_version":
     case "invalid_time":
-    case "checker_unavailable":
     case "invalid_resource":
     case "invalid_effect":
-    case "io":
+    case "invalid_secret":
+    case "invalid_cut":
+    case "bad_image":
+    case "not_built":
       return error.reason;
+    case "checker_unavailable":
+      return "Type checking isn't available. Reinstall the app.";
+    case "io":
+      return "Something went wrong. The app log has the details.";
     case "already_exists":
       return `A package with the id ${error.id} already exists`;
     case "not_found":
       return `Nothing with the id ${error.id} in the library`;
     case "bad_video":
-    case "bad_image":
-      return error.reason;
+      return "That video can't be read.";
     case "still_converting":
       return "Wait for the video to finish converting";
+    case "not_a_package":
+      return "That file isn't a Glassdeck package.";
     case "not_a_widget":
     case "not_an_effect":
       return `That .deck can't be imported: ${error.reason}`;
     case "unreadable":
-      return `${error.folder} can't be read: ${error.reason}`;
+      return describeUnreadable({ id: error.id, why: error.why });
   }
+}
+
+const UNOPENABLE: Record<Unopenable, string> = {
+  needs_newer_glassdeck: "It needs a newer Glassdeck.",
+  manifest_mistake: "Its manifest.json has a mistake.",
+  files_unreadable: "Its files can't be read.",
+};
+
+export function describeUnreadable({ id, why }: UnreadablePackage): string {
+  return `${id} can't be opened. ${UNOPENABLE[why]}`;
 }
 
 export function sizeLabel(sizing: Sizing): string {

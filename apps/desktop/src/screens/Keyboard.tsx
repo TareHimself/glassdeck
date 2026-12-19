@@ -214,7 +214,7 @@ function KeyScanner({ scanner }: { scanner: Scanner }) {
       name="Key scanner"
       after={
         <>
-          {read.state === "failed" && <Problem>{read.reason}</Problem>}
+          {read.state === "failed" && <Problem>The key scanner's boot ROM can't be read.</Problem>}
           {problem && <Problem>{problem}</Problem>}
         </>
       }

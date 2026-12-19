@@ -12,6 +12,7 @@ mod images;
 mod keyboard;
 mod keyboard_update;
 mod library;
+mod logged;
 mod lsp;
 mod options;
 mod outbox;
@@ -39,6 +40,8 @@ use glassdeck_slang::compile::{AstcPictures, Compilers, build_board};
 use glassdeck_slang::types::HalfTypes;
 use glassdeck_package::{Board, Deck, PackageType};
 use glassdeckd::{Glassdeckd, GlassdeckdError, GlassdeckdUpdate};
+use anyhow::Context as _;
+use logged::logged;
 use library::{Dims, LibraryError, NewWidget, SourceFile, SourceEdit, WidgetSource, WidgetSummary};
 use options::OptionsPanel;
 use outbox::{Inputs, Outbox};
@@ -164,19 +167,15 @@ async fn back_up_keyboard(app: AppHandle, running: State<'_, keyboard::Running>,
 #[tauri::command]
 #[specta::specta]
 fn install_glassdeck() -> Result<(), keyboard::KeyboardError> {
-    Err(keyboard::KeyboardError::Unavailable {
-        reason: "Installing from the app isn't ready yet".into(),
-    })
+    Err(keyboard::KeyboardError::InstallNotReady)
 }
 
 /// Checks the backup a restore would use in full; restoring itself isn't built yet.
 #[tauri::command]
 #[specta::specta]
 async fn restore_flux_software(backup: String) -> Result<(), keyboard::KeyboardError> {
-    let contents = in_keyboard("checking the backup", move || keyboard::check_for_restore(Path::new(&backup))).await?;
-    Err(keyboard::KeyboardError::Unavailable {
-        reason: format!("The backup of {} checked out, but restoring isn't ready yet", contents.serial),
-    })
+    in_keyboard("checking the backup", move || keyboard::check_for_restore(Path::new(&backup))).await?;
+    Err(keyboard::KeyboardError::RestoreNotReady)
 }
 
 /// Restarts the key scanner from its boot ROM, and waits for its firmware to answer.
@@ -214,7 +213,32 @@ async fn export_backup(app: AppHandle, file: String) -> Result<Option<String>, k
         return Ok(None);
     };
     in_keyboard("exporting the backup", move || {
-        std::fs::copy(&source, &target).map_err(|e| keyboard::KeyboardError::Failed { reason: format!("copying the backup: {e}") })?;
+        std::fs::copy(&source, &target).with_context(|| format!("copying {} to {}", source.display(), target.display())).map_err(keyboard::failed("exporting the backup"))?;
+        Ok(Some(target.display().to_string()))
+    })
+    .await
+}
+
+/// Shows the app's log selected in Explorer.
+#[tauri::command]
+#[specta::specta]
+fn reveal_app_log() -> Result<(), logged::AppLogError> {
+    let data = DataFolder::find().map_err(|e| logged("finding the app's folder", &e.into(), logged::AppLogError::Failed))?;
+    let file = logged::app_log(&data.logs())?;
+    reveal_in_explorer(&file).map_err(|e| logged("showing the app log in Explorer", &e.into(), logged::AppLogError::Failed))
+}
+
+/// Downloads Glassdeck's logs from the keyboard into a zip the user picks. `None` when the dialog is cancelled.
+#[tauri::command]
+#[specta::specta]
+async fn save_keyboard_logs(app: AppHandle, running: State<'_, keyboard::Running>) -> Result<Option<String>, keyboard::KeyboardError> {
+    let name = format!("glassdeck-keyboard-logs-{}.zip", chrono::Local::now().format("%Y-%m-%d-%H%M"));
+    let Some(target) = pick(app, move |dialog| dialog.set_file_name(&name).add_filter("Zip", &["zip"]).blocking_save_file()).await? else {
+        return Ok(None);
+    };
+    let running = running.inner().clone();
+    in_keyboard("saving the keyboard's logs", move || {
+        keyboard::save_logs(&running, &target)?;
         Ok(Some(target.display().to_string()))
     })
     .await
@@ -224,14 +248,14 @@ async fn export_backup(app: AppHandle, file: String) -> Result<Option<String>, k
 async fn in_keyboard<T: Send + 'static>(doing: &str, call: impl FnOnce() -> Result<T, keyboard::KeyboardError> + Send + 'static) -> Result<T, keyboard::KeyboardError> {
     tauri::async_runtime::spawn_blocking(call)
         .await
-        .map_err(|e| keyboard::KeyboardError::Failed { reason: format!("{doing}: {e}") })?
+        .map_err(|e| logged(doing, &e.into(), keyboard::KeyboardError::Failed))?
 }
 
 /// Shows the backup's zip selected in Explorer.
 #[tauri::command]
 #[specta::specta]
 fn reveal_backup(file: String) -> Result<(), keyboard::KeyboardError> {
-    reveal_in_explorer(Path::new(&file)).map_err(|e| keyboard::KeyboardError::Failed { reason: format!("opening Explorer: {e}") })
+    reveal_in_explorer(Path::new(&file)).map_err(|e| logged("showing the backup in Explorer", &e.into(), keyboard::KeyboardError::Failed))
 }
 
 /// Opens Explorer with `path` selected. Explorer only reads `/select,"path"`, which `Command::arg` can't write: it
@@ -287,14 +311,15 @@ enum ApplyError {
     /// A package couldn't be packed from the library
     Library { error: LibraryError },
     /// A secret typed into the app couldn't be stored
-    Secrets { reason: String },
+    /// Secrets couldn't be kept in Windows' credential store; the log says why
+    Secrets,
     Glassdeckd { error: GlassdeckdError },
 }
 
 /// Where Apply leaves each package for glassdeckd to read, overwritten on every Apply.
 fn outbox() -> Result<PathBuf, LibraryError> {
     let folder = library::data()?.cache().join("outbox");
-    std::fs::create_dir_all(&folder).map_err(|e| LibraryError::Io { reason: format!("creating {}: {e}", folder.display()) })?;
+    std::fs::create_dir_all(&folder).map_err(library::io(format!("creating {}", folder.display())))?;
     Ok(folder)
 }
 
@@ -333,7 +358,7 @@ async fn apply_theme(
     }
     let copies = copies.inner().clone();
     let packages = in_library(move |root| {
-        let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
+        let failed = |e: anyhow::Error| library::failed("applying the theme")(e);
         let native = native_libraries()?;
         let mut outbox = Outbox::open(outbox()?).map_err(failed)?;
         let builder = outbox::builder(&native).map_err(failed)?;
@@ -352,10 +377,11 @@ async fn apply_theme(
             if !current {
                 let pictures = match &mut pictures {
                     Some(loaded) => loaded,
-                    None => pictures.insert(AstcPictures::load(&native).map_err(|e| LibraryError::Io { reason: format!("loading the picture encoder: {e:#}") })?),
+                    None => pictures.insert(AstcPictures::load(&native).map_err(library::failed("loading the picture encoder"))?),
                 };
                 let packed = export(&package, &deck, &native)?;
-                build_board(&packed, &board, || Compilers::load(&native), pictures, runs_on).map_err(failed)?;
+                // Most of these are in the package's own shaders, which the user has to see to fix.
+                build_board(&packed, &board, || Compilers::load(&native), pictures, runs_on).map_err(|e| LibraryError::NotBuilt { reason: format!("{e:#}") })?;
                 outbox.record(&id, inputs, &deck, &board).map_err(failed)?;
             }
             paths.insert(id, PushedPackage { deck: deck.display().to_string(), board: board.display().to_string() });
@@ -365,7 +391,7 @@ async fn apply_theme(
     })
     .await
     .map_err(|error| ApplyError::Library { error })?;
-    secrets.store_chosen().map_err(|e| ApplyError::Secrets { reason: format!("{e:#}") })?;
+    secrets.store_chosen().map_err(|e| logged("keeping the chosen secrets", &e, ApplyError::Secrets))?;
     let theme = glassdeckd.put_theme(&ThemePush { theme, packages }).await.map_err(|error| ApplyError::Glassdeckd { error })?;
     busy.completed();
     Ok(Applied { theme })
@@ -383,7 +409,7 @@ fn export(package: &library::PackageFolder, out: &Path, native: &Path) -> Result
 async fn in_library<T: Send + 'static>(call: impl FnOnce(&Path) -> Result<T, LibraryError> + Send + 'static) -> Result<T, LibraryError> {
     tauri::async_runtime::spawn_blocking(move || call(&library::root()?))
         .await
-        .map_err(|e| LibraryError::Io { reason: e.to_string() })?
+        .map_err(|e| library::failed("running a library call")(e.into()))?
 }
 
 /// What the library has of each of `ids`.
@@ -723,7 +749,7 @@ async fn lsp_start(sessions: State<'_, lsp::Sessions>, types: State<'_, lsp::Pac
     let package = in_library(move |root| library::package_folder(root, &library::parse_id(&id)?)).await.map_err(|error| lsp::LspError::Library { error })?;
     let (id, folder) = (package.id, package.path);
     let native = native_libraries().map_err(|error| lsp::LspError::Library { error })?;
-    let types = types.current(&id, &folder).map_err(|e| lsp::LspError::Io { reason: format!("{e:#}") })?;
+    let types = types.current(&id, &folder).map_err(|e| logged("reading a package's types", &e, lsp::LspError::Io))?;
     let launch = lsp::launch(server, &types, &folder, &native, &lsp::temporary_root())?;
     let settings = launch.settings.clone();
     let session = sessions.start(launch)?;
@@ -772,7 +798,7 @@ async fn delete_package(secrets: State<'_, Arc<ChosenSecrets>>, id: String) -> R
     let id = library::parse_id(&id)?;
     let deleted = id.clone();
     in_library(move |root| library::delete_package(root, &deleted)).await?;
-    secrets.forget(id.as_str()).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })
+    secrets.forget(id.as_str()).map_err(library::failed("forgetting a package's secrets"))
 }
 
 #[tauri::command]
@@ -781,7 +807,7 @@ async fn reveal_package(id: String) -> Result<(), LibraryError> {
     let id = library::parse_id(&id)?;
     in_library(move |root| {
         let folder = library::package_folder(root, &id)?.path;
-        reveal_in_explorer(&folder).map_err(|e| LibraryError::Io { reason: format!("opening Explorer: {e}") })
+        reveal_in_explorer(&folder).map_err(|e| library::failed("showing a package in Explorer")(e.into()))
     })
     .await
 }
@@ -830,7 +856,7 @@ async fn resource_file(app: AppHandle, id: String, half: resources::Half, path: 
 
 /// Lets the webview load `file` through the asset protocol, whose scope starts empty.
 fn allow_file(app: &AppHandle, file: &Path) -> Result<(), LibraryError> {
-    app.asset_protocol_scope().allow_file(file).map_err(|e| LibraryError::Io { reason: format!("allowing {} for the app to show: {e}", file.display()) })
+    app.asset_protocol_scope().allow_file(file).map_err(|e| library::failed(&format!("allowing {} for the app to show", file.display()))(e.into()))
 }
 
 /// Copies files from disk into a folder of the half ("" for its top).
@@ -961,9 +987,8 @@ fn native_libraries() -> Result<PathBuf, LibraryError> {
     if let Some(dir) = std::env::var_os("GLASSDECK_NATIVE") {
         return Ok(PathBuf::from(dir));
     }
-    let unavailable = |reason: String| LibraryError::CheckerUnavailable { reason };
-    let exe = std::env::current_exe().map_err(|e| unavailable(format!("finding this program: {e}")))?;
-    let beside = exe.parent().ok_or_else(|| unavailable("this program has no folder".into()))?;
+    let exe = std::env::current_exe().map_err(|e| library::checker_unavailable(anyhow::Error::from(e).context("finding this program")))?;
+    let beside = exe.parent().ok_or_else(|| library::checker_unavailable(anyhow::anyhow!("this program has no folder")))?;
     Ok(glassdeck_paths::cargo_target(beside).map_or_else(|| beside.to_path_buf(), |target| target.join("native")))
 }
 
@@ -997,7 +1022,7 @@ async fn refresh_half_types(
     let [bridge, options] = [&bridge, &options].map(|s| Some(s.as_str()).filter(|s| !glassdeck_package::is_blank_script(s)));
     let halves = HalfTypes::of(bridge, options);
     let problems = halves.bridge_problems().iter().map(|p| MessageProblem { line: p.line, column: p.column, message: p.message.clone() }).collect();
-    known.set_halves(id, &folder, halves).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })?;
+    known.set_halves(id, &folder, halves).map_err(library::failed("keeping a package's half types"))?;
     Ok(problems)
 }
 
@@ -1016,9 +1041,8 @@ async fn check_widget(known: State<'_, lsp::PackageTypes>, id: String) -> Result
     let widget = id.clone();
     let checked = in_library(move |root| {
         let folder = library::widget_folder(root, &widget)?;
-        let unavailable = |reason: String| LibraryError::CheckerUnavailable { reason };
-        let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?).map_err(|e| unavailable(format!("{e:#}")))?;
-        glassdeck_slang::pack::widget_problems(&luau, &folder).map_err(|e| unavailable(format!("{e:#}")))
+        let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?).map_err(library::checker_unavailable)?;
+        glassdeck_slang::pack::widget_problems(&luau, &folder).map_err(library::checker_unavailable)
     })
     .await?;
     known.set(id, checked.types);
@@ -1048,7 +1072,7 @@ fn choose_secret(
     path: String,
     value: String,
 ) -> Result<(), LibraryError> {
-    let refused = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
+    let refused = |e: anyhow::Error| LibraryError::InvalidSecret { reason: format!("{e:#}") };
     secrets.choose(SecretName::new(&id, &path).map_err(refused)?, Secret::new(value).map_err(refused)?);
     widget.send(preview::Command::SecretChosen(id.clone()));
     layer.send(widget_layer::Command::SecretChosen(id.clone()));
@@ -1184,7 +1208,7 @@ async fn pick_image(app: AppHandle) -> Result<Option<String>, LibraryError> {
 async fn preview_image(path: String) -> Result<String, LibraryError> {
     tauri::async_runtime::spawn_blocking(move || images::preview(Path::new(&path)))
         .await
-        .map_err(|e| LibraryError::Io { reason: format!("previewing the picture: {e}") })?
+        .map_err(|e| library::failed("previewing a picture")(e.into()))?
 }
 
 /// What Media Foundation reads on Windows without extra codecs.
@@ -1201,27 +1225,27 @@ async fn import_widget(app: AppHandle) -> Result<Option<WidgetSummary>, LibraryE
 }
 
 /// A file dialog that couldn't be shown or gave a path that isn't a file's, as opposed to one that was cancelled.
-struct PickFailed(String);
+struct PickFailed(anyhow::Error);
 
 impl From<PickFailed> for LibraryError {
-    fn from(PickFailed(reason): PickFailed) -> Self {
-        LibraryError::Io { reason }
+    fn from(PickFailed(why): PickFailed) -> Self {
+        library::failed("picking a file")(why)
     }
 }
 
 impl From<PickFailed> for keyboard::KeyboardError {
-    fn from(PickFailed(reason): PickFailed) -> Self {
-        keyboard::KeyboardError::Failed { reason }
+    fn from(PickFailed(why): PickFailed) -> Self {
+        logged("picking a file", &why, keyboard::KeyboardError::Failed)
     }
 }
 
 /// Shows a file dialog off the async runtime, which it would block.
 async fn in_dialog<T: Send + 'static>(app: AppHandle, show: impl FnOnce(FileDialogBuilder<tauri::Wry>) -> T + Send + 'static) -> Result<T, PickFailed> {
-    tauri::async_runtime::spawn_blocking(move || show(app.dialog().file())).await.map_err(|e| PickFailed(format!("the file dialog: {e}")))
+    tauri::async_runtime::spawn_blocking(move || show(app.dialog().file())).await.map_err(|e| PickFailed(anyhow::Error::from(e).context("the file dialog")))
 }
 
 fn path_of(picked: FilePath) -> Result<PathBuf, PickFailed> {
-    picked.into_path().map_err(|e| PickFailed(format!("the picked file: {e}")))
+    picked.into_path().map_err(|e| PickFailed(anyhow::Error::from(e).context("the picked file")))
 }
 
 /// The path picked in a file dialog, or `None` when it was cancelled.
@@ -1336,6 +1360,8 @@ fn bindings() -> Builder<tauri::Wry> {
             import_backup,
             export_backup,
             reveal_backup,
+            reveal_app_log,
+            save_keyboard_logs,
         ])
         .events(collect_events![GlassdeckdUpdate, PreviewUpdate, EffectPreviewUpdate, CanvasUpdate, VideoUpdate, WidgetLayerUpdate, lsp::LspMessage, lsp::LspExited, stills::StillUpdate, trial::PackageTried, keyboard::SetupUpdate, keyboard_update::UpdateProgress, QuitState])
         .constant("PANEL_SIZE", library::panel_size())
@@ -1374,7 +1400,7 @@ fn main() {
         }
     };
     if !glassdeck_platform::log::has_output()
-        && let Err(e) = glassdeck_platform::log::to_file(&data.logs().join("app.log"))
+        && let Err(e) = glassdeck_platform::log::to_file(&data.logs().join(logged::APP_LOG))
     {
         show_cant_start(&format!("{e:#}"));
         std::process::exit(1);

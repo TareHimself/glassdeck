@@ -190,6 +190,10 @@ export const commands = {
 	exportBackup: (file: string, options?: InvokeOptions) => typedError<string | null, KeyboardError>(__TAURI_INVOKE("export_backup", { file }, options)),
 	/**  Shows the backup's zip selected in Explorer. */
 	revealBackup: (file: string, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("reveal_backup", { file }, options)),
+	/**  Shows the app's log selected in Explorer. */
+	revealAppLog: (options?: InvokeOptions) => typedError<null, AppLogError>(__TAURI_INVOKE("reveal_app_log", undefined, options)),
+	/**  Downloads Glassdeck's logs from the keyboard into a zip the user picks. `None` when the dialog is cancelled. */
+	saveKeyboardLogs: (options?: InvokeOptions) => typedError<string | null, KeyboardError>(__TAURI_INVOKE("save_keyboard_logs", undefined, options)),
 };
 
 /** Events */
@@ -235,6 +239,10 @@ export type ApiError = {
 	error: string,
 };
 
+export type AppLogError = 
+/**  A dev build writes to its console instead, and a built app only once it has started. */
+{ kind: "not_written" } | { kind: "failed" };
+
 export type AppSettings = {
 	on_close: OnClose,
 };
@@ -257,8 +265,11 @@ export type AppliedPackage = {
 export type ApplyError = 
 /**  A package couldn't be packed from the library */
 { kind: "library"; error: LibraryError } | 
-/**  A secret typed into the app couldn't be stored */
-{ kind: "secrets"; reason: string } | { kind: "glassdeckd"; error: GlassdeckdError };
+/**
+ *  A secret typed into the app couldn't be stored
+ *  Secrets couldn't be kept in Windows' credential store; the log says why
+ */
+{ kind: "secrets" } | { kind: "glassdeckd"; error: GlassdeckdError };
 
 export type BackgroundKind = "canvas" | "video" | "image";
 
@@ -313,7 +324,7 @@ export type BootRomRead =
 /**  There for something else, such as a flash that didn't finish. */
 { state: "waiting"; last_crash: Crash | null } | 
 /**  Windows has no driver for the boot ROM, so it can't be read or restarted. */
-{ state: "driver_missing" } | { state: "failed"; reason: string };
+{ state: "driver_missing" } | { state: "failed" };
 
 export type CanvasChange = 
 /**
@@ -359,7 +370,9 @@ export type Computer = {
 	free_bytes: number,
 };
 
-export type ConversionState = { state: "converting"; fraction: number | null } | { state: "failed"; reason: string };
+export type ConversionState = { state: "converting"; fraction: number | null } | 
+/**  The log says why */
+{ state: "failed" };
 
 export type ConvertedVideo = {
 	path: string,
@@ -527,21 +540,25 @@ export type GlassdeckBuild = {
 export type GlassdeckOffer = { state: "unfinished" } | { state: "up_to_date" } | { state: "replug" } | { state: "starting" } | { state: "app_is_older" } | { state: "glassdeckd_first" } | 
 /**  `commit` is what `change.to` was built from. */
 { state: "update"; change: UpdateChange; commit: string } | 
-/**  Why it can't tell, such as when the app has no package. */
-{ state: "unknown"; reason: string };
+/**  The package that comes with the app isn't there, or can't be read. */
+{ state: "package_missing" } | 
+/**  The package that comes with the app was built for another version of it. */
+{ state: "package_from_other_version" } | 
+/**  The keyboard or the update store didn't answer; the log says why. */
+{ state: "cant_check" };
 
 /**  Why a call to glassdeckd didn't get an answer. */
 export type GlassdeckdError = 
 /**  No readable `api.json`, or nothing answers at its port, so glassdeckd isn't running */
-{ kind: "not_running"; reason: string } | 
+{ kind: "not_running" } | 
 /**  glassdeckd wasn't running, and starting it from beside the app didn't work */
-{ kind: "wont_start"; reason: string } | 
+{ kind: "wont_start" } | 
 /**  glassdeckd stopped answering partway, or took too long */
-{ kind: "unreachable"; reason: string } | 
+{ kind: "unreachable" } | 
 /**  glassdeckd answered with a refusal */
 { kind: "refused"; error: ApiError } | 
 /**  glassdeckd answered with something that isn't what the API promises */
-{ kind: "bad_answer"; reason: string };
+{ kind: "bad_answer" };
 
 /**  What the frontend hears about the connection to glassdeckd and what it sends. */
 export type GlassdeckdUpdate = { state: "starting" } | { state: "connected" } | { state: "message"; event: Event } | { state: "lost"; error: GlassdeckdError };
@@ -616,8 +633,12 @@ export type KeyboardError =
 { kind: "busy" } | 
 /**  Another Glassdeck program is using it. */
 { kind: "in_use" } | 
-/**  Not possible yet, and why. */
-{ kind: "unavailable"; reason: string } | { kind: "failed"; reason: string };
+/**  The keyboard packages that come with the app aren't there, or can't be read. */
+{ kind: "packages_missing" } | { kind: "install_not_ready" } | 
+/**  The backup checked out, but restoring it isn't built yet. */
+{ kind: "restore_not_ready" } | 
+/**  What failed is in the log. */
+{ kind: "failed" };
 
 /**  Whether glassdeckd can talk to the keyboard. */
 export type KeyboardLink = { state: "connected" } | 
@@ -636,26 +657,34 @@ export type LibraryCopy = { state: "found"; content_hash: string } |
 { state: "missing" };
 
 export type LibraryError = { kind: "invalid_title"; reason: string } | { kind: "invalid_id"; reason: string } | { kind: "invalid_size"; reason: string } | { kind: "already_exists"; id: string } | { kind: "not_found"; id: string } | 
-/**  A background's video file that can't be used */
-{ kind: "bad_video"; reason: string } | 
+/**  A background's video file that can't be read; the log says why */
+{ kind: "bad_video" } | 
+/**  A crop or loop that doesn't fit the video */
+{ kind: "invalid_cut"; reason: string } | 
 /**  A video background whose files change until its conversion ends */
 { kind: "still_converting"; id: string } | 
 /**  A picture for an image background that can't be read */
 { kind: "bad_image"; reason: string } | 
-/**  A `.deck` to import that isn't a widget package this build reads */
-{ kind: "not_a_widget"; reason: string } | 
-/**  A `.deck` to import that isn't a key effect this build reads */
-{ kind: "not_an_effect"; reason: string } | 
+/**  A file to import that isn't a `.deck` this build reads; the log says why */
+{ kind: "not_a_package" } | 
+/**  A `.deck` to import that holds another type of package */
+{ kind: "not_a_widget"; reason: string } | { kind: "not_an_effect"; reason: string } | 
 /**  A key effect setting out of range, such as its linger */
 { kind: "invalid_effect"; reason: string } | { kind: "invalid_version"; reason: string } | 
 /**  A preview time that isn't a number of seconds from 0 on */
 { kind: "invalid_time"; reason: string } | 
 /**  The type checker couldn't run, such as its native library missing */
-{ kind: "checker_unavailable"; reason: string } | 
-/**  A widget folder in the library that can't be read as one */
-{ kind: "unreadable"; folder: string; reason: string } | 
+{ kind: "checker_unavailable" } | 
+/**  A folder in the library that can't be opened as its package; `id` is the folder's name */
+{ kind: "unreadable"; id: string; why: Unopenable } | 
 /**  A resource name, move or file the gallery can't use */
-{ kind: "invalid_resource"; reason: string } | { kind: "io"; reason: string };
+{ kind: "invalid_resource"; reason: string } | 
+/**  A secret's name or value that can't be kept */
+{ kind: "invalid_secret"; reason: string } | 
+/**  A package whose board couldn't be built for the keyboard, mostly from its own shaders */
+{ kind: "not_built"; reason: string } | 
+/**  A file or folder that couldn't be read or written; the log says which. */
+{ kind: "io" };
 
 export type LinkStatus = {
 	/**  The keyboard's address, such as `10.0.0.186:7878` */
@@ -670,12 +699,14 @@ export type LogSource =
 "pack" | "keyboard" | "host";
 
 export type LspError = 
-/**  The server isn't installed beside the app, or wouldn't start */
-{ kind: "unavailable"; reason: string } | 
+/**  The server isn't installed beside the app, or wouldn't start; the log says why */
+{ kind: "unavailable" } | 
 /**  The package the editor asked about can't be found in the library */
 { kind: "library"; error: LibraryError } | 
 /**  The session has stopped, or never existed */
-{ kind: "no_session"; session: LspSession } | { kind: "io"; reason: string };
+{ kind: "no_session"; session: LspSession } | 
+/**  Its files or pipes failed; the log says how */
+{ kind: "io" };
 
 /**  A server's process ended; its session is gone. */
 export type LspExited = {
@@ -926,9 +957,7 @@ export type SecretView = {
 };
 
 /**  Why they couldn't be read or saved. */
-export type SettingsError = {
-	reason: string,
-};
+export type SettingsError = { kind: "unreadable" } | { kind: "not_saved" };
 
 /**  Setup's steps as the frontend names them. */
 export type SetupStep = "scanner_found" | "scanner_driver" | "scanner_backup" | "bridge_found" | "probe" | "linux_backup";
@@ -937,7 +966,7 @@ export type SetupUpdate = { state: "started"; step: SetupStep } |
 /**  Something that happened, or with `progress`, how far a transfer has got. */
 { state: "note"; step: SetupStep; text: string; progress: boolean } | 
 /**  What the user has to do before the backup can go on; the run has stopped. */
-{ state: "needs_you"; step: SetupStep; todo: string[] } | { state: "finished"; step: SetupStep } | { state: "failed"; step: SetupStep; reason: string } | 
+{ state: "needs_you"; step: SetupStep; todo: string[] } | { state: "finished"; step: SetupStep } | { state: "failed"; step: SetupStep } | 
 /**  Every step is done and the backup is saved, checked, as this zip. */
 { state: "backed_up"; file: string } | 
 /**  The run is over, however it ended. */
@@ -1086,11 +1115,14 @@ export type ThemeWidget = {
 	options?: { [key in string]: Value },
 };
 
+/**  Why a library folder can't be opened as its package. */
+export type Unopenable = "needs_newer_glassdeck" | "manifest_mistake" | "files_unreadable";
+
 /**  A library folder that can't be read. The rest still list. */
 export type UnreadablePackage = {
 	/**  Its folder's name, which is its id */
 	id: string,
-	reason: string,
+	why: Unopenable,
 };
 
 /**  The update the user is shown, which they send back to accept it. */
@@ -1104,7 +1136,7 @@ export type UpdateChange = {
 
 export type UpdateProgress = { state: "stage"; stage: UpdateStage } | 
 /**  How far the upload has got. */
-{ state: "sent"; text: string } | { state: "finished" } | { state: "failed"; stage: UpdateStage; nothing_changed: boolean; reason: string };
+{ state: "sent"; text: string } | { state: "finished" } | { state: "failed"; stage: UpdateStage; nothing_changed: boolean };
 
 export type UpdateStage = "checking" | "uploading" | "starting" | "staying_up";
 

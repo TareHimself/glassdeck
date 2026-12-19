@@ -13,7 +13,7 @@ import { WidgetThumb } from "../components/Thumbs";
 import { placeWidget, useSeededDraft } from "../draft";
 import { shownTheme, useGlassdeckd } from "../glassdeckd";
 import { useIncompatible } from "../incompatible";
-import { describeLibraryError, sizeLabel } from "../library";
+import { describeLibraryError, describeUnreadable, sizeLabel } from "../library";
 import { usePackageActions } from "../packageActions";
 import { matchesQuery } from "../search";
 import { NewWidgetDialog } from "./NewWidgetDialog";
@@ -133,11 +133,7 @@ export function Widgets() {
       {library.state === "failed" && <Problem>{describeLibraryError(library.error)}</Problem>}
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
       {library.state === "ready" &&
-        library.unreadable.map(({ id, reason }) => (
-          <Problem key={id}>
-            {id}: {reason}
-          </Problem>
-        ))}
+        library.unreadable.map((unreadable) => <Problem key={unreadable.id}>{describeUnreadable(unreadable)}</Problem>)}
 
       <div className={styles.grid}>
         {shown.map((widget) => (

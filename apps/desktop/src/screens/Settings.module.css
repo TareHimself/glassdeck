@@ -71,3 +71,37 @@
   font-size: 13px;
   color: var(--muted);
 }
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.row > .name {
+  flex: 1;
+  font-weight: 600;
+}
+
+.row[aria-disabled="true"] {
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.action {
+  white-space: nowrap;
+}
+
+.blocked {
+  display: inline-flex;
+  border-radius: var(--radius);
+}
+
+.blocked > button:disabled {
+  pointer-events: none;
+}

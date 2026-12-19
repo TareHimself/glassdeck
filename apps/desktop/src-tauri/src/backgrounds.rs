@@ -135,12 +135,11 @@ fn summarize(folder: &Path) -> Result<Option<BackgroundSummary>, LibraryError> {
     if !folder.join(MANIFEST).is_file() {
         return Ok(None);
     }
-    let unreadable = |reason: String| LibraryError::Unreadable { folder: folder.display().to_string(), reason };
-    let (deck, _) = DeckManifest::read(folder).map_err(|e| unreadable(format!("{e:#}")))?;
+    let (deck, _) = DeckManifest::read(folder).map_err(crate::library::bad_manifest(folder))?;
     if deck.kind != PackageType::Background {
         return Ok(None);
     }
-    let kind = kind_of(folder).ok_or_else(|| unreadable(format!("a background folder holds {CANVAS_SOURCE} or {VIDEO_RECORD}")))?;
+    let kind = kind_of(folder).ok_or_else(|| crate::library::unreadable_files(folder)(anyhow::anyhow!("a background folder holds {CANVAS_SOURCE} or {VIDEO_RECORD}")))?;
     Ok(Some(BackgroundSummary {
         id: QualifiedId::new(PackageType::Background, &deck.id).to_string(),
         title: deck.title,
@@ -189,7 +188,7 @@ pub fn create_background(root: &Path, new: NewBackground) -> Result<(BackgroundS
 
 /// The summary of a folder known to hold a background.
 pub fn background_summary(folder: &Path) -> Result<BackgroundSummary, LibraryError> {
-    summarize(folder)?.ok_or_else(|| LibraryError::Unreadable { folder: folder.display().to_string(), reason: "it isn't a background".into() })
+    summarize(folder)?.ok_or_else(|| crate::library::unreadable_files(folder)(anyhow::anyhow!("it isn't a background")))
 }
 
 /// The folder of a background of one kind, by qualified id.
@@ -257,9 +256,8 @@ pub struct CanvasCheck {
 /// The types are `None` when the shader or options don't work.
 pub fn check_canvas(root: &Path, id: &QualifiedId, native: &Path) -> Result<(CanvasCheck, Option<ScriptTypes>), LibraryError> {
     let folder = canvas_folder(root, id)?;
-    let unavailable = |e: anyhow::Error| LibraryError::CheckerUnavailable { reason: format!("{e:#}") };
-    let slang = glassdeck_slang::Slang::load(native).map_err(unavailable)?;
-    let luau = glassdeck_luau_check::LuauChecker::load(native).map_err(unavailable)?;
+    let slang = glassdeck_slang::Slang::load(native).map_err(crate::library::checker_unavailable)?;
+    let luau = glassdeck_luau_check::LuauChecker::load(native).map_err(crate::library::checker_unavailable)?;
     let files = read_sources(&folder, &CANVAS_FILES)?;
     let text = |name: &str| files.iter().find(|f| f.name == name).map(|f| f.text.as_str()).filter(|t| !glassdeck_package::is_blank_script(t));
     let shader = text(CANVAS_SOURCE).unwrap_or_default();
@@ -275,7 +273,7 @@ pub fn check_canvas(root: &Path, id: &QualifiedId, native: &Path) -> Result<(Can
         Ok(compiled) => compiled,
         Err(e) => return Ok((CanvasCheck { shader_error: Some(format!("{e:#}")), problems: Vec::new(), checked: 0 }, None)),
     };
-    let check = glassdeck_slang::pack::canvas_problems(&luau, &compiled.types, &sources).map_err(unavailable)?;
+    let check = glassdeck_slang::pack::canvas_problems(&luau, &compiled.types, &sources).map_err(crate::library::checker_unavailable)?;
     Ok((CanvasCheck { shader_error: None, problems: check.problems, checked: check.checked.len() as u32 }, Some(compiled.types)))
 }
 
@@ -292,12 +290,11 @@ pub fn save_converted_details(folder: &Path) -> Result<(), LibraryError> {
 /// are, which check a canvas.
 pub fn export_background(background: &PackageFolder, out: &Path, native: &Path) -> Result<Deck, LibraryError> {
     let folder = &background.path;
-    let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
+    let failed = crate::library::failed("exporting a background");
     match kind_of(folder) {
         Some(BackgroundKind::Canvas) => {
-            let unavailable = |e: anyhow::Error| LibraryError::CheckerUnavailable { reason: format!("{e:#}") };
-            let compilers = Compilers::load(native).map_err(unavailable)?;
-            let luau = glassdeck_luau_check::LuauChecker::load(native).map_err(unavailable)?;
+            let compilers = Compilers::load(native).map_err(crate::library::checker_unavailable)?;
+            let luau = glassdeck_luau_check::LuauChecker::load(native).map_err(crate::library::checker_unavailable)?;
             pack_canvas(&compilers, &luau, folder, out).map_err(failed)
         }
         Some(BackgroundKind::Video) => {
@@ -312,7 +309,7 @@ pub fn export_background(background: &PackageFolder, out: &Path, native: &Path) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::{duplicate_package, list_widgets, rename_package};
+    use crate::library::{Unopenable, duplicate_package, list_widgets, rename_package};
 
     fn scratch(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("glassdeck-backgrounds-{name}-{}", std::process::id()));
@@ -375,7 +372,7 @@ mod tests {
         let names = |unreadable: &[UnreadablePackage]| unreadable.iter().map(|u| u.id.clone()).collect::<Vec<_>>();
         assert_eq!(widgets.widgets.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), ["local.user.clock", "local.user.newer"]);
         assert_eq!(names(&widgets.unreadable), ["odd name", "widget.local.user.broken", "widget.local.user.future"]);
-        assert!(widgets.unreadable[2].reason.contains("manifest format 2 is from another version of Glassdeck"), "{:?}", widgets.unreadable[2]);
+        assert_eq!(widgets.unreadable[2].why, Unopenable::NeedsNewerGlassdeck, "{:?}", widgets.unreadable[2]);
         let backgrounds = list_backgrounds(&root).unwrap();
         assert_eq!(backgrounds.backgrounds.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(), ["Aurora"]);
         assert_eq!(names(&backgrounds.unreadable), ["background.local.user.empty", "odd name"]);
