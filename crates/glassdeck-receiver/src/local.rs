@@ -15,7 +15,7 @@ use glassdeck_proto::{Mode, StreamInfo};
 use crate::mailbox::{Mailbox, ShownFrame, Timing};
 use crate::mp4::{ReadAt, VideoTrack};
 use crate::platform::{self, CanvasBackground, Decoder, ImageBackground, KeySink, Registrar};
-use crate::playout::{PlayoutClock, steady_micros, wait_until};
+use crate::playout::{PlayoutClock, steady_micros, wait_until_or_stopped};
 
 /// Local files need no network buffer, only enough lead for the decoder's first pictures.
 const LOCAL_PLAYOUT_DELAY_US: u64 = 100_000;
@@ -169,7 +169,7 @@ fn play_video(background: &Board, entry: Entry, mailbox: &Mailbox, stop: &Atomic
             let pts_us = lap * track.duration_us + sample.pts_us;
             for picture in decoder.decode(&access_unit, pts_us)? {
                 let clock = *clock.get_or_insert(PlayoutClock::start(picture.time_us, steady_micros(), LOCAL_PLAYOUT_DELAY_US));
-                let late_us = wait_until(clock.due_us(picture.time_us));
+                let late_us = wait_until_or_stopped(clock.due_us(picture.time_us), stop);
                 mailbox.put(ShownFrame { picture: platform::decoded(picture), timing: Timing::Paced { late_us } });
             }
         }
