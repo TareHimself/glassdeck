@@ -6,12 +6,13 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use glassdeck_gpu::job::{Display, Job};
 use glassdeck_layout::Variant;
 use glassdeck_package::{Board, PackageType, QualifiedId};
 use glassdeck_proto::{BUILT_IN_EFFECT, ScriptKind};
 
+use crate::blocked::BlockedPackages;
 use crate::effect_feed::EffectFeed;
 use crate::platform::{KeyEffects, Registrar};
 use crate::unfinished_start::Start;
@@ -97,6 +98,7 @@ pub struct KeyEffectSlot {
     layout: Variant,
     /// The file key effects draw text with
     font: Option<PathBuf>,
+    blocked: Arc<BlockedPackages>,
 }
 
 /// The running effect, and what the selected effect's host half sent: its latest options, and the latest
@@ -124,8 +126,8 @@ impl Slot {
 
 impl KeyEffectSlot {
     /// Starts the effect the keyboard last chose: none if the host never chose one.
-    pub fn start_saved(registrar: Registrar, feed: Arc<EffectFeed>, packages: &Path, state: &Path, layout: Variant, font: Option<PathBuf>, start: Start) -> Self {
-        let slot = Self { slot: Mutex::default(), registrar, feed, packages: packages.to_owned(), state: state.to_owned(), layout, font };
+    pub fn start_saved(registrar: Registrar, feed: Arc<EffectFeed>, packages: &Path, state: &Path, layout: Variant, font: Option<PathBuf>, blocked: Arc<BlockedPackages>, start: Start) -> Self {
+        let slot = Self { slot: Mutex::default(), registrar, feed, packages: packages.to_owned(), state: state.to_owned(), layout, font, blocked };
         if start == Start::Remembered
             && let Err(e) = read_saved(state).and_then(|saved| slot.run(&saved))
         {
@@ -143,6 +145,11 @@ impl KeyEffectSlot {
 
     fn run(&self, selection: &EffectSelection) -> Result<()> {
         let choice = selection.choice(&self.packages, self.layout)?;
+        if let Some(KeyEffectChoice::Scripted { board, .. }) = &choice
+            && let Some(error) = self.blocked.error(&Board::open(board)?)
+        {
+            bail!("it isn't run, because it's blocked: {error}");
+        }
         let mut slot = self.lock();
         if let Some(old) = slot.running.take() {
             old.stop();
@@ -211,6 +218,14 @@ fn stopped_by_itself(feed: Arc<EffectFeed>) -> impl FnOnce(anyhow::Error) + Send
         eprintln!("error: the key effects stopped: {e:#}");
         feed.off();
     }
+}
+
+/// The remembered key effect's board file, if it's a package.
+pub fn remembered_board(state: &Path) -> Result<Option<String>> {
+    Ok(match read_saved(state)? {
+        EffectSelection::Package(id) => Some(Board::file_name(&id)),
+        EffectSelection::Off | EffectSelection::BuiltIn => None,
+    })
 }
 
 fn read_saved(state: &Path) -> Result<EffectSelection> {

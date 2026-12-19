@@ -54,7 +54,7 @@ mod platform;
 
 use std::collections::{BTreeSet, HashMap};
 use std::net::{SocketAddr, TcpListener};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -64,7 +64,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use glassdeck_gpu::job::{KeyboardLayout, PanelRotation};
 use glassdeck_luau::placement::{Placement, PlacedWidget};
-use glassdeck_package::QualifiedId;
+use glassdeck_package::{Board, QualifiedId};
 use glassdeck_proto::connection::{Connection, Reading};
 use glassdeck_proto::{Action, Message, Mode, PACED_PLAYOUT_DELAY_US, PutFile, ScriptTarget, SessionState, StreamInfo, WidgetSlot, step, unix_micros};
 
@@ -149,6 +149,31 @@ fn main() {
     platform::exit_now(status)
 }
 
+/// Blocks every package the keyboard remembered: starts kept stopping with them on, and which did it isn't known.
+fn block_remembered(state: &Path, packages: &Path, blocked: &BlockedPackages) {
+    let mut boards = BTreeSet::new();
+    match director::remembered_board(state) {
+        Ok(board) => boards.extend(board),
+        Err(e) => eprintln!("error: can't block the remembered background: {e:#}"),
+    }
+    match key_effect::remembered_board(state) {
+        Ok(board) => boards.extend(board),
+        Err(e) => eprintln!("error: can't block the remembered key effect: {e:#}"),
+    }
+    match widgets::remembered_boards(state) {
+        Ok(remembered) => boards.extend(remembered),
+        Err(e) => eprintln!("error: can't block the remembered widgets: {e:#}"),
+    }
+    for file in boards {
+        match Board::open(&packages.join(&file)) {
+            Ok(board) => {
+                blocked.stopped_starts(&board);
+            }
+            Err(e) => eprintln!("error: can't block {file}: {e:#}"),
+        }
+    }
+}
+
 fn run() -> Result<()> {
     let cli = Cli::parse();
     update::exit_when_replaced()?;
@@ -164,8 +189,13 @@ fn run() -> Result<()> {
     let changes = Arc::new(Changes::new(compositor.doorbell()));
     let effect_feed = Arc::new(EffectFeed::new(compositor.doorbell()));
     let upstream = Upstream::start().context("starting to send to the host")?;
-    let start = unfinished_start::begin(&cli.state);
-    let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant, font_file, start));
+    let blocked = Arc::new(BlockedPackages::open(&cli.state, Arc::clone(&upstream)));
+    let last_starts = unfinished_start::begin(&cli.state);
+    if last_starts == unfinished_start::LastStarts::KeptStopping {
+        block_remembered(&cli.state, &cli.packages, &blocked);
+    }
+    let start = last_starts.start();
+    let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant, font_file, Arc::clone(&blocked), start));
     let background_keys = Arc::new(BackgroundKeys::default());
     let scanner = Arc::new(ScannerOut::default());
     let caps = Arc::new(Mutex::new(KeyCaps::start(labels, keymap.clone(), Arc::clone(&changes), Arc::clone(&scanner), &cli.state)));
@@ -188,7 +218,6 @@ fn run() -> Result<()> {
     }
     let folders = Folders { packages: cli.packages.clone() };
     let locale = kept_locale::KeptLocale::restore(&cli.state);
-    let blocked = Arc::new(BlockedPackages::open(&cli.state, Arc::clone(&upstream)));
     let config = widgets::Config {
         packages: cli.packages.clone(),
         state: cli.state.clone(),

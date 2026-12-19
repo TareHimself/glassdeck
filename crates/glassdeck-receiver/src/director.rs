@@ -593,6 +593,14 @@ pub fn lock(director: &SharedDirector) -> std::sync::MutexGuard<'_, Director> {
     director.lock().expect("director poisoned")
 }
 
+/// The remembered background's board file, if it's a package.
+pub fn remembered_board(state: &Path) -> Result<Option<String>> {
+    Ok(match read_recent(state)? {
+        Some(Selection::File(chosen)) => Some(chosen.name.file_name()),
+        Some(Selection::BuiltIn) | None => None,
+    })
+}
+
 fn read_recent(state: &Path) -> Result<Option<Selection>> {
     match fs::read_to_string(state.join(RECENT_FILE)) {
         Ok(text) => Selection::read_remembered(&text).map(Some),

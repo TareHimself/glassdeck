@@ -590,6 +590,11 @@ fn read_layout(state: &Path) -> Result<Vec<PlacedWidget>> {
         .collect()
 }
 
+/// The remembered widgets' board files.
+pub fn remembered_boards(state: &Path) -> Result<Vec<String>> {
+    Ok(read_layout(state)?.iter().map(|placed| Board::file_name(&placed.package)).collect())
+}
+
 fn write_layout(state: &Path, layout: &[PlacedWidget]) -> Result<()> {
     fs::create_dir_all(state).with_context(|| format!("creating {}", state.display()))?;
     let saved: Vec<SavedWidget> = layout
@@ -702,6 +707,23 @@ mod tests {
         restarted.seen = None;
         restarted.rescan();
         assert_eq!(errors(&restarted), [false, false], "it was edited, so it's tried again");
+    }
+
+    #[test]
+    fn a_widget_that_was_on_while_starts_kept_stopping_isnt_run_until_its_edited() {
+        let Keyboard { folder, blocked, host } = &mut keyboard("stopped-starts", "0.3.0", WORKS);
+        let board = Board::open(&folder.join("packages").join(Board::file_name(&host.layout[0].package))).unwrap();
+        assert!(blocked.stopped_starts(&board));
+        assert!(!blocked.stopped_starts(&board), "it's already blocked");
+        host.handle(Input::BlockedChanged);
+        assert_eq!(errors(host), [true, true]);
+        let glassdeck_proto::Message::Blocked { packages } = blocked.message() else { unreachable!() };
+        assert_eq!((packages[0].made_for.as_str(), packages[0].crashed_on.as_str()), ("0.3.0", glassdeck_package::API.to_string().as_str()));
+
+        install(folder, "0.3.0", "script.on_draw(function(ui) end) -- edited");
+        host.seen = None;
+        host.rescan();
+        assert_eq!(errors(host), [false, false]);
     }
 
     #[test]

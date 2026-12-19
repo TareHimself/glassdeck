@@ -416,6 +416,13 @@ impl Board {
         Some(Unpromised { package: self.id.clone(), deck: self.about.digest.clone(), made_for })
     }
 
+    /// Its entry on the blocked list, whatever API it's made for. One with no script or shader counts as
+    /// made for this build's.
+    pub fn blocked_for(&self, error: &str) -> Blocked {
+        let made_for = BoardFormat::api(&self.about).unwrap_or(API);
+        Blocked::on_this_api(self.id.clone(), self.about.digest.clone(), made_for, error)
+    }
+
     pub fn was_made_from(&self, deck: &Deck) -> Result<bool> {
         Ok(self.about.digest == deck.digest()?)
     }

@@ -11,6 +11,8 @@ use crate::upstream::Upstream;
 
 /// In the keyboard's state folder
 const BLOCKED_FILE: &str = "blocked.json";
+/// Why a package that was on is blocked; which of them stopped the keyboard isn't known.
+const STOPPED_STARTS: &str = "The keyboard stopped more than once while starting with this on. Change the package to try it again.";
 
 pub struct BlockedPackages {
     list: Mutex<BlockList>,
@@ -35,7 +37,18 @@ impl BlockedPackages {
     /// Blocks a package that crashed, and tells the host. Returns whether it wasn't blocked already.
     pub fn crashed(&self, package: &Unpromised, error: &str) -> bool {
         println!("Blocked: {} was made for API {}, and crashed: {error}", package.package, package.made_for);
-        let added = self.add([package.crashed(error)]);
+        self.block(package.crashed(error))
+    }
+
+    /// Blocks a package that was on while starts kept not finishing, and tells the host. Returns whether it
+    /// wasn't blocked already.
+    pub fn stopped_starts(&self, board: &Board) -> bool {
+        println!("Blocked: {} was on while the keyboard kept stopping as it started", board.id());
+        self.block(board.blocked_for(STOPPED_STARTS))
+    }
+
+    fn block(&self, blocked: Blocked) -> bool {
+        let added = self.add([blocked]);
         // With no host connected, it's told on the next connect.
         if added && let Err(e) = self.upstream.send(&self.message()) {
             eprintln!("Blocked: the host isn't told yet: {e:#}");

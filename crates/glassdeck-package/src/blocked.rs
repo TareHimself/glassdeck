@@ -1,5 +1,6 @@
-//! Packages that aren't run any more: each was made for an older API, with no promise that it would
-//! work on this one, and crashed. A change to the package, or to the API, means it's tried again.
+//! Packages that aren't run any more. Each was made for an older API, with no promise that it would
+//! work on this one, and crashed, or was on while the keyboard kept stopping as it started. A change to
+//! the package, or to the API, means it's tried again.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -27,11 +28,7 @@ pub struct Unpromised {
 impl Unpromised {
     pub fn crashed(&self, error: &str) -> Blocked {
         let Self { package, deck, made_for } = self.clone();
-        let mut end = error.len().min(MAX_ERROR_BYTES);
-        while !error.is_char_boundary(end) {
-            end -= 1;
-        }
-        Blocked { package, deck, made_for, crashed_on: API, error: error[..end].to_owned() }
+        Blocked::on_this_api(package, deck, made_for, error)
     }
 }
 
@@ -45,6 +42,14 @@ pub struct Blocked {
 }
 
 impl Blocked {
+    pub(crate) fn on_this_api(package: QualifiedId, deck: String, made_for: ApiVersion, error: &str) -> Self {
+        let mut end = error.len().min(MAX_ERROR_BYTES);
+        while !error.is_char_boundary(end) {
+            end -= 1;
+        }
+        Self { package, deck, made_for, crashed_on: API, error: error[..end].to_owned() }
+    }
+
     /// As the Link carries it.
     pub fn to_wire(&self) -> BlockedPackage {
         let Self { package, deck, made_for, crashed_on, error } = self;
