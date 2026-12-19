@@ -473,11 +473,11 @@ pub fn default_backups() -> Result<PathBuf, KeyboardError> {
     backups::default_folder().map_err(failed("finding the default backups folder"))
 }
 
-/// The keyboard packages setup installs: `GLASSDECK_PACKAGES`, else `target/packages` for a dev build, else
-/// `packages` next to this program.
+/// The keyboard packages setup installs: `GLASSDECK_PACKAGES` in a dev build, else `target/packages` for a dev
+/// build, else `packages` next to this program.
 pub fn packages_dir() -> anyhow::Result<PathBuf> {
-    if let Some(dir) = std::env::var_os("GLASSDECK_PACKAGES") {
-        return Ok(PathBuf::from(dir));
+    if let Some(dir) = glassdeck_paths::dev_folder("GLASSDECK_PACKAGES") {
+        return Ok(dir);
     }
     let exe = std::env::current_exe().context("finding this program")?;
     let beside = exe.parent().context("this program has no folder")?;

@@ -738,7 +738,7 @@ mod tests {
 
     /// `GLASSDECK_NATIVE`, else the workspace's `target/native`, where native/build.py puts them.
     fn native_for_tests() -> Option<PathBuf> {
-        let native = std::env::var_os("GLASSDECK_NATIVE").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"), PathBuf::from);
+        let native = crate::chosen_native_libraries().unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"));
         if native.is_dir() {
             return Some(native);
         }

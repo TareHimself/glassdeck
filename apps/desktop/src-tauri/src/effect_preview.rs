@@ -579,7 +579,7 @@ mod tests {
 
     /// Slang's native libraries, as `glassdeck_slang`'s tests find them.
     fn native() -> PathBuf {
-        std::env::var_os("GLASSDECK_NATIVE").map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"), PathBuf::from)
+        crate::chosen_native_libraries().unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/native"))
     }
 
     /// A still of `source`, drawn as the app draws one.
