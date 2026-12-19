@@ -629,15 +629,29 @@ pub fn backup(dir: &Path, notes: Notes) -> Result<String> {
     let usb_serial = pipe.serial.as_deref().map(Serial::parse).transpose()?;
     fs::create_dir(dir)
         .with_context(|| format!("creating {} (it must not exist yet)", dir.display()))?;
-    let mut summary = save_settings(
+    let summary = save_settings(
         &mut pipe,
         CommandSet::of(&firmware),
         &dir.join(SETTINGS),
         notes,
     )?;
 
-    let mut rom = reboot_to_boot_rom(pipe, notes)?;
-    let flash = read_flash(&mut rom, 0, FLASH_SIZE, notes)?;
+    let rom = reboot_to_boot_rom(pipe, notes)?;
+    let manifest = read_and_reboot(rom, |rom| save_flash_backup(rom, dir, summary, firmware, usb_serial, notes))?;
+    said(notes, "the key scanner is rebooting into its firmware");
+    Ok(manifest.describe())
+}
+
+/// Reads the whole flash into the backup folder `dir`, finishes the backup and checks it.
+fn save_flash_backup(
+    rom: &mut BootRom,
+    dir: &Path,
+    mut summary: String,
+    firmware: String,
+    usb_serial: Option<Serial>,
+    notes: Notes,
+) -> Result<Manifest> {
+    let flash = read_flash(rom, 0, FLASH_SIZE, notes)?;
     let cal = flash_image::factory_calibration(partition(&flash))
         .context("the flash dump's factory calibration")?;
     write_new(&dir.join(FLASH_DUMP), &flash, notes)?;
@@ -656,9 +670,46 @@ pub fn backup(dir: &Path, notes: Notes) -> Result<String> {
     };
     write_new(&dir.join(MANIFEST), manifest.encode().as_bytes(), notes)?;
     Backup::load(dir).context("checking the backup just written")?;
-    rom.reboot().context("rebooting into the firmware")?;
-    said(notes, "the key scanner is rebooting into its firmware");
-    Ok(manifest.describe())
+    Ok(manifest)
+}
+
+/// A boot ROM connection that can start the firmware in flash.
+trait Reboots: Sized {
+    fn reboot(self) -> Result<()>;
+}
+
+impl Reboots for BootRom {
+    fn reboot(self) -> Result<()> {
+        BootRom::reboot(self)
+    }
+}
+
+/// What a read through the boot ROM gave, once the key scanner was told to start its firmware. A
+/// failed read comes back as it was; if the reboot failed as well, the error says both.
+fn after_reboot<T>(read: Result<T>, reboot: Result<()>) -> Result<T> {
+    match (read, reboot) {
+        (read, Ok(())) => read,
+        (Ok(_), Err(reboot)) => Err(reboot.context("rebooting into the firmware")),
+        (Err(read), Err(reboot)) => Err(reboot.context(format!(
+            "{read:#}. Rebooting into the firmware failed too, so the key scanner is still in its boot ROM \
+             and the keyboard can't type; unplug the keyboard and plug it back in"
+        ))),
+    }
+}
+
+/// Runs `read`, which writes nothing to flash, then starts the firmware whether it failed or not.
+fn read_and_reboot<R: Reboots, T>(mut rom: R, read: impl FnOnce(&mut R) -> Result<T>) -> Result<T> {
+    let read = read(&mut rom);
+    after_reboot(read, rom.reboot())
+}
+
+/// Runs `read`, which writes nothing to flash, and stays in the boot ROM for what comes next. If it
+/// fails there is no next, so the firmware is started.
+fn read_or_reboot<R: Reboots, T>(mut rom: R, read: impl FnOnce(&mut R) -> Result<T>) -> Result<(R, T)> {
+    match read(&mut rom) {
+        Ok(value) => Ok((rom, value)),
+        Err(e) => after_reboot(Err(e), rom.reboot()),
+    }
 }
 
 fn enter_bootloader(pipe: &mut impl Pipe, notes: Notes) -> Result<()> {
@@ -911,11 +962,11 @@ fn read_partition(rom: &mut BootRom, notes: Notes) -> Result<Vec<u8>> {
 /// Reads the keyboard's settings partition and checks its factory calibration is the backup's.
 /// On a mismatch it reboots the keyboard and stops.
 fn check_same_keyboard(
-    mut rom: BootRom,
+    rom: BootRom,
     backup: &Backup,
     notes: Notes,
 ) -> Result<(BootRom, Vec<u8>)> {
-    let live = read_partition(&mut rom, notes)?;
+    let (rom, live) = read_or_reboot(rom, |rom| read_partition(rom, notes))?;
     let refusal = refuse_write(&compare_calibration(&live, &backup.calibration));
     Ok((unless_refused(rom, refusal, NOTHING_WRITTEN)?, live))
 }
@@ -1070,9 +1121,10 @@ pub fn restore(backup: &Backup, settings: bool, notes: Notes) -> Result<()> {
     } else {
         refuse_firmware_only(&live_partition)
     };
-    let mut rom = unless_refused(rom, refusal, NOTHING_WRITTEN)?;
+    let rom = unless_refused(rom, refusal, NOTHING_WRITTEN)?;
 
-    let firmware = read_flash(&mut rom, 0, PARTITION_OFFSET as u32, notes)?;
+    let (mut rom, firmware) = read_or_reboot(rom, |rom| read_flash(rom, 0, PARTITION_OFFSET as u32, notes))
+        .context(NOTHING_WRITTEN)?;
     let firmware = changed_sectors(&backup.flash[..PARTITION_OFFSET], &firmware, 0);
     let settings_changed = if settings {
         changed_sectors(partition(&backup.flash), &live_partition, PARTITION_OFFSET)
@@ -1140,8 +1192,8 @@ pub fn restore_calibration(
         (1, []) => {
             let pipe = UsbPipe::open()?;
             check_serial(pipe.serial.as_deref(), serial).context(NOTHING_WRITTEN)?;
-            let mut rom = reboot_to_boot_rom(pipe, notes)?;
-            let flash = save_flash(&mut rom, save_current, notes)?;
+            let rom = reboot_to_boot_rom(pipe, notes)?;
+            let (rom, flash) = read_or_reboot(rom, |rom| save_flash(rom, save_current, notes)).context(NOTHING_WRITTEN)?;
             (rom, partition(&flash).to_vec(), NOTHING_WRITTEN)
         }
         (0, [port]) if in_boot_rom == InBootRom::PutFirmwareBack => {
@@ -1152,8 +1204,8 @@ pub fn restore_calibration(
             let saved = || format!("the calibration wasn't written, but the firmware may have been; the flash from before is in {}", save_current.display());
             let pipe = start_backup_firmware(rom, port, backup, &flash, notes).with_context(saved)?;
             check_serial(pipe.serial.as_deref(), serial).with_context(saved)?;
-            let mut rom = reboot_to_boot_rom(pipe, notes).with_context(saved)?;
-            let live = read_partition(&mut rom, notes).with_context(saved)?;
+            let rom = reboot_to_boot_rom(pipe, notes).with_context(saved)?;
+            let (rom, live) = read_or_reboot(rom, |rom| read_partition(rom, notes)).with_context(saved)?;
             (rom, live, ONLY_FIRMWARE_WRITTEN)
         }
         (0, [_]) => bail!(
@@ -1577,6 +1629,53 @@ pub mod tests {
         for (name, live, allowed) in cases {
             assert_eq!(refuse_firmware_only(&live).is_none(), allowed, "{name}");
         }
+    }
+
+    /// A boot ROM connection whose reads and reboot fail as told, and which says whether it was rebooted.
+    struct FakeRom<'a> {
+        rebooted: &'a std::cell::Cell<bool>,
+        reboot: Result<(), &'static str>,
+    }
+
+    impl Reboots for FakeRom<'_> {
+        fn reboot(self) -> Result<()> {
+            self.rebooted.set(true);
+            self.reboot.map_err(|why| anyhow!(why))
+        }
+    }
+
+    #[test]
+    fn a_backup_that_fails_in_the_boot_rom_still_starts_the_firmware_again() {
+        let disk_full = |_: &mut FakeRom| -> Result<()> { Err(anyhow!("disk full").context("writing flash.bin")) };
+        let rebooted = std::cell::Cell::new(false);
+        let failed = read_and_reboot(FakeRom { rebooted: &rebooted, reboot: Ok(()) }, disk_full).unwrap_err();
+        assert!(rebooted.get());
+        assert_eq!(format!("{failed:#}"), "writing flash.bin: disk full", "the read's own error");
+
+        let rebooted = std::cell::Cell::new(false);
+        let failed = read_and_reboot(FakeRom { rebooted: &rebooted, reboot: Err("unplugged") }, disk_full).unwrap_err();
+        assert!(rebooted.get());
+        let both = format!("{failed:#}");
+        assert!(both.starts_with("writing flash.bin: disk full. Rebooting into the firmware failed too"), "{both}");
+        assert!(both.ends_with("plug it back in: unplugged"), "{both}");
+
+        let rebooted = std::cell::Cell::new(false);
+        assert_eq!(read_and_reboot(FakeRom { rebooted: &rebooted, reboot: Ok(()) }, |_| Ok(7)).unwrap(), 7);
+        assert!(rebooted.get(), "a backup that worked reboots too");
+        let failed = read_and_reboot(FakeRom { rebooted: &rebooted, reboot: Err("unplugged") }, |_| Ok(7)).unwrap_err();
+        assert_eq!(format!("{failed:#}"), "rebooting into the firmware: unplugged");
+    }
+
+    #[test]
+    fn a_read_before_a_write_only_starts_the_firmware_again_when_it_fails() {
+        let rebooted = std::cell::Cell::new(false);
+        let (_rom, read) = read_or_reboot(FakeRom { rebooted: &rebooted, reboot: Ok(()) }, |_| Ok(7)).unwrap();
+        assert_eq!(read, 7);
+        assert!(!rebooted.get(), "it stays in the boot ROM for the write");
+
+        let failed = read_or_reboot(FakeRom { rebooted: &rebooted, reboot: Ok(()) }, |_| -> Result<()> { bail!("unreadable") });
+        assert_eq!(failed.err().unwrap().to_string(), "unreadable");
+        assert!(rebooted.get());
     }
 
     #[test]
