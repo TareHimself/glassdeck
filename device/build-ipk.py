@@ -17,6 +17,8 @@ import tarfile
 import time
 from pathlib import Path
 
+import package_guard
+
 SCRIPTS = {"preinst", "postinst", "prerm", "postrm"}
 USB_PACKET = 512
 GLASSDECK = "data/usr/lib/glassdeck"
@@ -117,6 +119,8 @@ def main() -> None:
     control = args.package / "control"
     if not (control / "control").is_file():
         raise SystemExit(f"{control / 'control'} is missing")
+    if problems := package_guard.problems(args.package):
+        raise SystemExit("This package could break the keyboard, so it wasn't built:\n" + "\n".join(problems))
     if args.commit:
         add_build(args.package, args.commit)
     mtime = int(time.time())

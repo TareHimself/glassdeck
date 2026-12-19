@@ -113,6 +113,8 @@ Run the app from a normal terminal. On Windows, programs started by a packaged a
 
 ### 3. Put Glassdeck on the keyboard
 
+Read [Safety](device/README.md#safety) first. Some mistakes on the keyboard can't be undone.
+
 The keyboard's programs build in Docker against the stock keyboard's glibc 2.36. Run these from the repo root in Git Bash or WSL. They build the keyboard's programs and every `.ipk` into `target/packages`.
 
 ```sh
@@ -146,7 +148,7 @@ Tests that need a GPU or `ffmpeg` on `PATH` are ignored by default. Add `-- --ig
 | `apps/desktop/` | The desktop app. `src-tauri/` is in the workspace, `src/` is its React frontend |
 | `apps/docs/` | The docs site |
 | `native/` | C++ wrappers over Slang and Luau's Analysis library, the shader compiler, and their silo recipes |
-| `device/` | Keyboard build scripts and `.ipk` packaging |
+| `device/` | The keyboard's hardware and safety rules, its build scripts and `.ipk` packaging |
 | `firmware/` | The key scanner's firmware, its own Cargo workspace |
 | `notices/` | Each build's third-party notices, and the check that keeps their licences to an accepted list |
 | `builds/` | Puts each CI build's files together for download |

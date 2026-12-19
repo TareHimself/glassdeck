@@ -114,6 +114,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The keyboard package guard
+        run: python3 device/test_package_guard.py
       - name: Rust, for the RP2040
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update --target thumbv6m-none-eabi
