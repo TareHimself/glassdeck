@@ -158,7 +158,10 @@ export async function followUpdates(): Promise<() => void> {
   return events.updateProgress.listen(({ payload }) => {
     const apply = () => useKeyboardUpdate.setState(({ run }) => ({ run: nextUpdate(run, payload) }));
     // Once it's over, the page shows what's offered, which has to be up to date first.
-    if (payload.state === "finished" || payload.state === "failed") void refreshKeyboard().then(apply);
-    else apply();
+    if (payload.state === "finished" || payload.state === "failed") {
+      void refreshKeyboard()
+        .catch((e: unknown) => console.error("looking at the keyboard after an update:", e))
+        .then(apply);
+    } else apply();
   });
 }

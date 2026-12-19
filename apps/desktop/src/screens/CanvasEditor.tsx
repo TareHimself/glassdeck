@@ -14,7 +14,7 @@ import { SourcePanel, useDebugLog, useSavedRunErrors, type StatusTone } from "..
 import { describeLibraryError } from "../library";
 import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, type Check } from "../sourceEditor";
 import { OptionControls, type Chosen } from "../components/OptionControls";
-import { chooseSecret } from "../secrets";
+import { useChooseSecret } from "../secrets";
 import { CardSideNote, editorClass } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
 import { MediaStage, PlayButton, mediaClass } from "../components/MediaParts";
@@ -155,6 +155,7 @@ export function CanvasEditor({ id }: { id: string }) {
     void commands.playCanvas(!playing);
   };
 
+  const secret = useChooseSecret(id);
   const choose = (path: string, value: Value) => {
     const next = { ...chosen, [path]: value };
     setChosen(next);
@@ -244,8 +245,13 @@ export function CanvasEditor({ id }: { id: string }) {
 
           {hasOptions && (
             <Card label="Options" title="Options" side={<CardSideNote>from config.luau</CardSideNote>}>
+              {secret.problem && (
+                <Text mono size="xs" tone="danger" style={{ overflowWrap: "anywhere" }}>
+                  {secret.problem}
+                </Text>
+              )}
               {panel.state === "ready" ? (
-                <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={(path, value) => void chooseSecret(id, path, value)} />
+                <OptionControls items={panel.items} chosen={chosen} onChange={choose} onSecret={secret.choose} />
               ) : (
                 <Text mono size="xs" tone="danger" style={{ overflowWrap: "anywhere" }}>
                   {panel.reason}

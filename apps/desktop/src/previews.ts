@@ -69,10 +69,15 @@ export function useStill(id: string, fromSummary: Still | null | undefined): Thu
 export const jpegUrl = (base64: string) => `data:image/jpeg;base64,${base64}`;
 export const pngUrl = (base64: string) => `data:image/png;base64,${base64}`;
 
-function canvasFiles(id: string): Promise<SourceFile[]> {
+/** Rejects with why the canvas can't be read, as the user is told. */
+async function canvasFiles(id: string): Promise<SourceFile[]> {
   if (id === BUILT_IN_BACKGROUND) return commands.canvasTemplate();
-  return commands.readCanvas(id).then((r) => (r.status === "ok" ? r.data.files : []));
+  const read = await commands.readCanvas(id);
+  if (read.status === "error") throw new Error(describeLibraryError(read.error));
+  return read.data.files;
 }
+
+const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 let lastRun = 0;
 
@@ -110,8 +115,12 @@ function startOwner() {
     const current = claims.at(-1);
     if (current && payload.run === current.run) current.onChange(payload.change);
   });
-  owner.run = nextPreviewRun();
-  void commands.previewCanvas(owner.wanted.id, owner.wanted.files, owner.wanted.values, owner.run);
+  const run = nextPreviewRun();
+  owner.run = run;
+  commands.previewCanvas(owner.wanted.id, owner.wanted.files, owner.wanted.values, run).catch((e: unknown) => {
+    console.error("starting a canvas preview:", e);
+    if (claims.at(-1) === owner && owner.run === run) owner.onChange({ state: "failed", error: { file: null, line: null, message: reasonOf(e), syntax: false } });
+  });
 }
 
 export function claimCanvas(onChange: (change: CanvasChange) => void): CanvasClaim {
@@ -161,7 +170,7 @@ export function useLiveCanvas(onChange?: (change: CanvasChange) => void) {
     if (!element) return;
     const report = (text: string) => listener.current?.({ state: "log", source: "keyboard", level: "error", text });
     const fail = (e: unknown) => {
-      const reason = e instanceof Error ? e.message : String(e);
+      const reason = reasonOf(e);
       report(reason);
       setStatus(broken(reason));
     };
@@ -219,7 +228,9 @@ export function useLiveCanvas(onChange?: (change: CanvasChange) => void) {
     claim.current?.options(values);
   }, []);
 
-  return { ref: setElement, status, drawing: status.state === "playing", show, options };
+  const fail = useCallback((reason: string) => setStatus(broken(reason)), []);
+
+  return { ref: setElement, status, drawing: status.state === "playing", show, options, fail };
 }
 
 /** The canvas `id` drawn live into a `<canvas>`, while mounted. */
@@ -228,16 +239,20 @@ export function useLivePackageCanvas(id: string, values: Values = {}) {
   const latestValues = useRef(values);
   latestValues.current = values;
   const valuesKey = JSON.stringify(values);
-  const { show, options } = live;
+  const { show, options, fail } = live;
   useEffect(() => {
     let alive = true;
-    void canvasFiles(id).then((files) => {
-      if (alive && files.length > 0) show(files, latestValues.current, id);
-    });
+    canvasFiles(id).then(
+      (files) => alive && show(files, latestValues.current, id),
+      (e: unknown) => {
+        console.error(`reading the canvas ${id}:`, e);
+        if (alive) fail(reasonOf(e));
+      },
+    );
     return () => {
       alive = false;
     };
-  }, [id, show]);
+  }, [id, show, fail]);
   useEffect(() => {
     options(latestValues.current);
   }, [valuesKey, options]);

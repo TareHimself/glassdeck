@@ -162,3 +162,19 @@ test("Use this frame makes the moment on screen the canvas's still", async ({ pa
   await expect(page.getByRole("button", { name: "Preview set" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Use this frame" })).toBeVisible({ timeout: 3000 });
 });
+
+for (const [what, fail, reason] of [
+  ["can't be read", { read_canvas: { kind: "io" } }, "Something went wrong. The app log has the details."],
+  ["can't start", { preview_canvas: "the preview isn't allowed" }, "the preview isn't allowed"],
+] as const) {
+  test(`a hovered canvas whose preview ${what} shows why instead of starting forever`, async ({ page }) => {
+    await page.addInitScript((failing) => localStorage.setItem("glassdeck.mock.fail", failing), JSON.stringify(fail));
+    await page.goto("/backgrounds");
+    const card = page.getByRole("link", { name: /Aurora/ });
+    await card.hover();
+    const problem = card.getByRole("img", { name: "Preview failed" });
+    await expect(problem).toBeVisible({ timeout: HOVER_PLAY_DELAY_MS + 3000 });
+    await expect(problem).toHaveAttribute("title", reason);
+    await expect(card.getByRole("status", { name: "Starting the preview" })).toHaveCount(0);
+  });
+}

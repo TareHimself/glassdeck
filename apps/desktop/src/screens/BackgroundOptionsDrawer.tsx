@@ -4,7 +4,7 @@ import { commands, type BackgroundSummary, type OptionsPanel, type Value } from 
 import { Button, Inline, Stack, Surface, Text } from "../ui";
 import { BackgroundThumb, thumbClass } from "../components/Thumbs";
 import { OptionControls, type Chosen } from "../components/OptionControls";
-import { chooseSecret, useSecrets } from "../secrets";
+import { useChooseSecret, useSecrets } from "../secrets";
 
 const CONFIG_SCRIPT = "config.luau";
 
@@ -47,6 +47,7 @@ export function BackgroundOptionsDrawer({
   const [panel, setPanel] = useState<OptionsPanel | null>(null);
   const chosenKey = JSON.stringify(chosen);
   const secretsChosen = useSecrets((s) => s.chosen);
+  const secret = useChooseSecret(background.id);
   useEffect(() => {
     let current = true;
     void commands.widgetOptions(background.id, source, chosen).then((p) => current && setPanel(p));
@@ -74,6 +75,11 @@ export function BackgroundOptionsDrawer({
             {panel.reason}
           </Text>
         )}
+        {secret.problem && (
+          <Text size="sm" tone="danger">
+            {secret.problem}
+          </Text>
+        )}
         {panel?.state === "ready" && (
           <OptionControls
             items={panel.items}
@@ -81,7 +87,7 @@ export function BackgroundOptionsDrawer({
             marks
             foldable
             onChange={(path: string, value: Value) => onChange({ ...chosen, [path]: value })}
-            onSecret={(path, value) => void chooseSecret(background.id, path, value)}
+            onSecret={secret.choose}
           />
         )}
       </div>
