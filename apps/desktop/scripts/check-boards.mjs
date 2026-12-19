@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildDesignSystem, NAMESPACE } from "./design-system.mjs";
 
@@ -24,6 +24,9 @@ for (const path of ["tokens.css", "components/bundle.css"]) {
     continue;
   }
   if (copy !== files[path]) problems.push(`ds/${NAMESPACE}/${path} is older than the code: run scripts/design-system.mjs, update the design system and copy it onto the canvas`);
+}
+for (const path of Object.keys(files).filter((p) => p.startsWith("fonts/"))) {
+  if (!existsSync(join(COPY, path))) problems.push(`ds/${NAMESPACE}/${path} is missing: copy the design system onto the canvas`);
 }
 const tokenNames = new Set([...files["tokens.css"].matchAll(/^\s+--([a-z0-9-]+):/gm)].map((m) => m[1]));
 

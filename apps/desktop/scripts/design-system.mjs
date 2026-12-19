@@ -11,6 +11,15 @@ const DESIGN = join(APP, "design");
 export const TITLE = "Glassdeck";
 export const NAMESPACE = "glassdeck";
 
+const LATIN = "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD";
+
+/** The font files the app itself loads. A preview can't count on the web for them, and then shows a Windows font instead. */
+const FONTS = [
+  { family: "Inter Variable", package: "inter", file: "inter-latin-wght-normal.woff2", weight: "100 900" },
+  { family: "JetBrains Mono Variable", package: "jetbrains-mono", file: "jetbrains-mono-latin-wght-normal.woff2", weight: "100 800" },
+];
+const fontPackage = (font) => join(APP, "node_modules/@fontsource-variable", font.package);
+
 const px = (n) => `${n}px`;
 const read = (path) => readFileSync(path, "utf8");
 
@@ -61,7 +70,7 @@ function tokensJson(t, notes, users, source) {
     meta: source,
     color: { themes: [{ id: "dark", name: "Dark" }], ...list(Object.entries(t.color)) },
     type: {
-      fonts: [],
+      fonts: FONTS.map(({ family, file, weight }) => ({ family, file: `fonts/${file}`, weight, style: "normal", unicodeRange: LATIN })),
       families: { body: t.font.body, mono: t.font.mono },
       groups: [
         { name: "Text", family: "body", styles: textStyles(t) },
@@ -86,7 +95,8 @@ function styleRule(s, family) {
 function tokensCss(t, json) {
   const variables = Object.entries(tokenVariables(t)).map(([name, value]) => `  ${name}: ${value};`);
   const styles = json.type.groups.flatMap((g) => g.styles.map((s) => styleRule(s, g.family)));
-  return `:root, [data-theme="dark"] {\n${variables.join("\n")}\n}\n\n${styles.join("\n")}\n`;
+  const faces = FONTS.map(({ family, file, weight }) => `@font-face { font-family: "${family}"; font-style: normal; font-display: swap; font-weight: ${weight}; src: url("fonts/${file}") format("woff2"); unicode-range: ${LATIN}; }`);
+  return `${faces.join("\n")}\n\n:root, [data-theme="dark"] {\n${variables.join("\n")}\n}\n\n${styles.join("\n")}\n`;
 }
 
 /** Tailwind's own variables and the ones a component sets on itself are used with a fallback. */
@@ -100,6 +110,13 @@ function componentFiles() {
   const files = {};
   for (const comp of readdirSync(root)) for (const file of readdirSync(join(root, comp))) files[`components/${comp}/${file}`] = read(join(root, comp, file));
   return files;
+}
+
+function fontFiles() {
+  return Object.fromEntries(FONTS.flatMap((font) => [
+    [`fonts/${font.file}`, readFileSync(join(fontPackage(font), "files", font.file))],
+    [`licenses/${font.package}.txt`, read(join(fontPackage(font), "LICENSE"))],
+  ]));
 }
 
 function commit() {
@@ -129,6 +146,7 @@ export async function buildDesignSystem({ synced = new Date().toISOString().slic
       "components/bundle.css": `/* stamp: ${stamp} */\n${ui}`,
       "README.md": read(join(DESIGN, "README.md")),
       ...componentFiles(),
+      ...fontFiles(),
       "components/Cover/preview.html": read(join(DESIGN, "cover.html")),
     },
   };
@@ -153,10 +171,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const indexPath = flag("--index");
   const { stamp, files } = await buildDesignSystem();
   files["design-system.json"] = JSON.stringify(indexFor(indexPath ? JSON.parse(read(indexPath)) : null, flag("--by") ?? "Claude"), null, 1) + "\n";
-  for (const [path, text] of Object.entries(files)) {
+  for (const [path, content] of Object.entries(files)) {
     const target = join(out, "project", path);
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, text);
+    writeFileSync(target, content);
   }
   console.log(`Wrote ${Object.keys(files).length} files to ${relative(process.cwd(), join(out, "project")) || "."}, stamp ${stamp}.`);
 }
