@@ -242,12 +242,45 @@ pub fn canvas_problems(luau: &LuauChecker, types: &ScriptTypes, sources: &Canvas
     )
 }
 
+/// The drawing options with every field marked `read`. Without it Luau refuses a table made before the call,
+/// as `ui:row(card, ...)`, because the call could put another kind of value in it. The type files stay
+/// without it, as luau-lsp can't read it.
+fn read_only_options(file: &LuauFile) -> String {
+    if file.name != "drawing.d.luau" {
+        return file.text.to_owned();
+    }
+    let mut in_type = false;
+    let mut text = String::with_capacity(file.text.len() + 1024);
+    for line in file.text.lines() {
+        in_type = if line.starts_with(' ') || line.starts_with('}') { in_type } else { line.starts_with("export type ") };
+        if in_type && !line.trim_start().starts_with("--") { text.push_str(&mark_fields(line)) } else { text.push_str(line) }
+        text.push('\n');
+    }
+    text
+}
+
+fn mark_fields(line: &str) -> String {
+    let mut pieces = line.split(": ").peekable();
+    let mut marked = String::new();
+    while let Some(piece) = pieces.next() {
+        if pieces.peek().is_none() {
+            marked.push_str(piece);
+            break;
+        }
+        let name = piece.rfind(|c: char| !c.is_ascii_alphanumeric() && c != '_').map_or(0, |at| at + 1);
+        marked.push_str(&format!("{}read {}: ", &piece[..name], &piece[name..]));
+    }
+    marked
+}
+
 fn check_scripts(luau: &LuauChecker, types: &ScriptTypes, bridge: Option<&str>, scripts: &[(ScriptFile, Option<&str>)]) -> Result<ScriptCheck> {
     let mut problems: Vec<String> = types.bridge_problems().iter().map(ToString::to_string).collect();
     let mut checked: Vec<&'static str> = bridge.iter().map(|_| BRIDGE_SCRIPT).collect();
     for &(script, text) in scripts {
         if let Some(text) = text {
-            problems.extend(luau.check(&types.definitions(script), LuauFile { name: script.name(), text })?);
+            let definitions: Vec<(&str, String)> = types.definitions(script).iter().map(|file| (file.name, read_only_options(file))).collect();
+            let definitions: Vec<LuauFile> = definitions.iter().map(|(name, text)| LuauFile { name, text }).collect();
+            problems.extend(luau.check(&definitions, LuauFile { name: script.name(), text })?);
             checked.push(script.name());
         }
     }
@@ -289,8 +322,7 @@ pub struct CheckedScripts {
     pub types: ScriptTypes,
 }
 
-/// Type-checks a widget's `config.luau` and `host.luau`, unless blank. `keyboard.luau` keeps the widget
-/// API's own rules.
+/// Type-checks each of a widget's scripts, unless blank.
 pub fn widget_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScripts> {
     scripted_problems(luau, folder, ScriptTypes::widget)
 }
@@ -308,7 +340,12 @@ pub fn key_set_problems(luau: &LuauChecker, folder: &Path) -> Result<CheckedScri
         None => KeySetConfig { panel: Panel { items: Vec::new() }, keys: Vec::new() },
     };
     let types = ScriptTypes::key_set(config.panel.definitions(), config.key_definitions(), scripts.halves(), folder);
-    let mut check = check_scripts(luau, &types, scripts.bridge.as_deref(), &[(ScriptFile::Options, scripts.options.as_deref())])?;
+    let mut check = check_scripts(
+        luau,
+        &types,
+        scripts.bridge.as_deref(),
+        &[(ScriptFile::Keyboard, scripts.keyboard.as_deref()), (ScriptFile::Options, scripts.options.as_deref())],
+    )?;
     check.problems.extend(types.resource_problems().iter().cloned());
     Ok(CheckedScripts { check, types })
 }
@@ -330,7 +367,7 @@ fn scripted_problems(luau: &LuauChecker, folder: &Path, types_of: fn(String, Hal
         luau,
         &types,
         scripts.bridge.as_deref(),
-        &[(ScriptFile::Options, scripts.options.as_deref()), (ScriptFile::Host, scripts.host.as_deref())],
+        &[(ScriptFile::Keyboard, scripts.keyboard.as_deref()), (ScriptFile::Options, scripts.options.as_deref()), (ScriptFile::Host, scripts.host.as_deref())],
     )?;
     check.problems.extend(types.resource_problems().iter().cloned());
     Ok(CheckedScripts { check, types })
@@ -413,11 +450,56 @@ mod tests {
         for name in ["media", "shortcuts"] {
             let folder = samples.join(name);
             let checked = key_set_problems(&luau, &folder).unwrap();
-            assert_eq!(checked.check.problems, Vec::<String>::new(), "{name}/config.luau");
-            let text = std::fs::read_to_string(folder.join("keyboard.luau")).unwrap();
-            let problems = luau.check(&checked.types.definitions(ScriptFile::Keyboard), LuauFile { name: "keyboard.luau", text: &text }).unwrap();
-            assert_eq!(problems, Vec::<String>::new(), "{name}/keyboard.luau");
+            assert_eq!(checked.check.problems, Vec::<String>::new(), "{name}");
+            assert!(checked.check.checked.contains(&"keyboard.luau"), "{name}");
         }
+    }
+
+    #[test]
+    fn every_sample_widget_and_effect_type_checks_cleanly() {
+        let luau = LuauChecker::load(&crate::test_native()).unwrap();
+        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        for kind in ["widgets", "effects"] {
+            for folder in std::fs::read_dir(content.join(kind)).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_dir()) {
+                check_package_scripts(&luau, &folder).unwrap_or_else(|e| panic!("{}: {e:#}", folder.display()));
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_fields_of_drawing_types_are_marked_read() {
+        let text = "-- a: note\nexport type Pad = {\n    -- top: it\n    top: number?,\n    sides: { left: number? },\n}\n\nexport type Dot = { x: number, y: number }\ndeclare path: {\n    new: () -> Path,\n}\n";
+        let marked = "-- a: note\nexport type Pad = {\n    -- top: it\n    read top: number?,\n    read sides: { read left: number? },\n}\n\nexport type Dot = { read x: number, read y: number }\ndeclare path: {\n    new: () -> Path,\n}\n";
+        assert_eq!(read_only_options(&LuauFile { name: "drawing.d.luau", text }), marked);
+        assert_eq!(read_only_options(&LuauFile { name: "keyboard.d.luau", text }), text);
+    }
+
+    #[test]
+    fn options_built_as_a_variable_are_accepted() {
+        let luau = LuauChecker::load(&crate::test_native()).unwrap();
+        let folder = std::env::temp_dir().join(format!("glassdeck-option-types-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let text = "script.on_draw(function(ui: Ui)\n  local padding = { top = 1, bottom = 1, left = 2, right = 2 }\n  local card = { padding = padding, fill = color.hex('#ffffff'), radius = 4 }\n  ui:row(card, function() end)\nend)\n";
+        std::fs::write(folder.join("keyboard.luau"), text).unwrap();
+        assert_eq!(widget_problems(&luau, &folder).unwrap().check.problems, Vec::<String>::new());
+        std::fs::write(folder.join("keyboard.luau"), text.replace("top = 1", "top = 'one'")).unwrap();
+        assert!(!widget_problems(&luau, &folder).unwrap().check.problems.is_empty());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_keyboard_script_with_calls_that_are_gone_is_refused_in_every_kind_of_package() {
+        let luau = LuauChecker::load(&crate::test_native()).unwrap();
+        let folder = std::env::temp_dir().join(format!("glassdeck-keyboard-types-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for check in [widget_problems, effect_problems, key_set_problems, controller_problems] {
+            std::fs::write(folder.join("keyboard.luau"), "local started: number = os.time()\n").unwrap();
+            assert_eq!(check(&luau, &folder).unwrap().check.problems, Vec::<String>::new());
+            std::fs::write(folder.join("keyboard.luau"), "bridge.on.options(function(options) end)\n").unwrap();
+            let problems = check(&luau, &folder).unwrap().check.problems;
+            assert!(problems.iter().any(|p| p.starts_with("keyboard.luau:1:")), "{problems:?}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
