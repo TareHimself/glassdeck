@@ -534,7 +534,7 @@ function widgetFiles(id: string): SourceFile[] {
 
 /** A sheet's cells, laid out in its one part */
 type MockSprite = { w: number; h: number; columns: number; rows: number; delays: number[] };
-type MockResource = { half: Half; path: string; text: string; bytes?: number[]; sprite?: MockSprite };
+type MockResource = { half: Half; path: string; text: string; bytes?: number[]; /** Where the file is on disk, for a test that serves it itself */ at?: string; sprite?: MockSprite };
 type MockResources = { files: MockResource[]; folders: { half: Half; path: string }[]; deleted: Map<string, MockResources> };
 
 /** Each widget's resources: Now playing has some, the rest none. */
@@ -1003,6 +1003,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   read_resource: ({ id, half, path }) => resourcesOf(id as string).files.find((f) => f.half === half && f.path === path)?.text ?? "",
   resource_file: ({ id, half, path }) => {
     const file = resourcesOf(id as string).files.find((f) => f.half === half && f.path === path);
+    if (file?.at) return file.at;
     if (!file?.bytes) throw { kind: "invalid_resource", reason: `${path as string} isn't in the resources` } satisfies LibraryError;
     return pngDataUrl(file.bytes);
   },

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { commands, type GifFacts, type Half, type LibraryError, type ResourceFile, type ResourceList, type SpriteView } from "../bindings";
 import { Button, Dialog, Input, PlainButton, Segments } from "../ui";
 import { Problem } from "./Problem";
+import { cssUrl } from "../cssUrl";
 import { describeLibraryError } from "../library";
 import { fileSrc } from "../previews";
 import styles from "./Sprites.module.css";
@@ -73,7 +74,7 @@ export function SpriteFrame({ sprite, urls, frame, box }: { sprite: ReadySprite;
           style={{
             width: w,
             height: h,
-            backgroundImage: url ? `url(${url})` : undefined,
+            backgroundImage: url ? cssUrl(url) : undefined,
             backgroundSize: `${part.columns * w}px ${part.rows * h}px`,
             backgroundPosition: `${-(left % part.columns) * w}px ${-Math.floor(left / part.columns) * h}px`,
           }}
@@ -371,7 +372,7 @@ export function UseAsSpriteDialog({
         <div className={styles.sheetSide}>
           <span className={styles.label}>Frames</span>
           <div className={styles.sheetWell}>
-            <div className={styles.sheet} style={{ width: picture.w * scale, height: picture.h * scale, backgroundImage: `url(${picture.url})` }}>
+            <div className={styles.sheet} style={{ width: picture.w * scale, height: picture.h * scale, backgroundImage: cssUrl(picture.url) }}>
               {fitsAcross && fitsDown && (
                 <div className={styles.cuts} style={{ gridTemplateColumns: `repeat(${across}, 1fr)`, gridTemplateRows: `repeat(${down}, 1fr)` }}>
                   {Array.from({ length: cells }, (_, i) => (

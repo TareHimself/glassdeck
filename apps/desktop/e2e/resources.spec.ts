@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { ResourceFile } from "../src/bindings";
+import { cssUrl } from "../src/cssUrl";
 import { BROWSING, GALLERY_MOVES, nextMode, type GalleryMode } from "../src/galleryMode";
 
 const WIDGET = "/widgets/widget.local.user.now-playing";
@@ -172,6 +173,28 @@ test("a PNG becomes a sprite once it splits evenly", async ({ page }) => {
   await expect(details).toContainText("Sprite, 10 frames of 96 × 64, 1 part");
   await expect(details).toContainText("sprite.auto(script.resources.run)");
   await expect(page.getByRole("button", { name: "run.png" })).toBeHidden();
+});
+
+test("a sprite whose file path has brackets and a quote shows its picture", async ({ page }) => {
+  const at = "C:\\Decks\\Sam's (old)\\run (1).sprite.1.png";
+  const resources = [
+    { half: "keyboard", path: "run (1).sprite.json", text: "{}", sprite: { w: 8, h: 8, columns: 2, rows: 1, delays: [100, 100] } },
+    { half: "keyboard", path: "run (1).sprite.1.png", text: "", at },
+  ];
+  await page.addInitScript((resources) => localStorage.setItem("glassdeck.mock.library", JSON.stringify({ resources: { "widget.local.user.now-playing": resources } })), resources);
+  const onePixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  await page.route("http://asset.localhost/**", (route) => route.fulfill({ contentType: "image/png", body: onePixel }));
+  const loaded = page.waitForResponse((response) => decodeURIComponent(response.url()).includes(at));
+  await page.goto(WIDGET);
+  await page.getByRole("tab", { name: "Resources" }).click();
+  const frame = page.getByRole("button", { name: "run (1).sprite.json" }).locator("span[style*='background-image']");
+  await expect(frame).toHaveCSS("background-image", /^url\("http:\/\/asset\.localhost\/.*run%20\(1\)\.sprite\.1\.png\?v=\d+"\)$/);
+  expect((await loaded).ok()).toBe(true);
+});
+
+test("a CSS url() value is quoted, with a quote, backslash or line break in it escaped", () => {
+  expect(cssUrl("http://asset.localhost/it's%20(1).png")).toBe(`url("http://asset.localhost/it's%20(1).png")`);
+  expect(cssUrl('a"b\\c\nd')).toBe('url("a\\22 b\\5c c\\a d")');
 });
 
 test("a file dialog that fails says so", async ({ page }) => {
