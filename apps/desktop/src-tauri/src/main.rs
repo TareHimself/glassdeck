@@ -267,20 +267,13 @@ async fn save_keyboard_logs(app: AppHandle, running: State<'_, keyboard::Running
 
 const KEEP_KEY_ACTUATIONS_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Sends moved actuation points the key scanner lost, for as long as the app runs. A failure is
-/// logged when it differs from the last one, so an unplugged keyboard doesn't fill the log.
+/// Sends moved actuation points the key scanner lost, for as long as the app runs.
 fn keep_key_actuations(app: AppHandle) {
     std::thread::spawn(move || {
-        let mut last_failure = None;
         loop {
             std::thread::sleep(KEEP_KEY_ACTUATIONS_EVERY);
-            let kept = keyboard::keep_key_actuations(&app.state::<keyboard::Running>(), &app.state::<key_actuations::KeyActuations>()).err().map(|e| format!("{e:?}"));
-            if let Some(failure) = &kept
-                && last_failure.as_ref() != Some(failure)
-            {
-                eprintln!("sending moved actuation points: {failure}");
-            }
-            last_failure = kept;
+            // What fails is logged where it happens, and the next round tries again
+            let _ = keyboard::keep_key_actuations(&app.state::<keyboard::Running>(), &app.state::<key_actuations::KeyActuations>());
         }
     });
 }
@@ -555,11 +548,11 @@ async fn key_set_options(
     let id = library::parse_id(&id)?;
     let folder = in_library(move |root| library::typed_folder(root, &id, glassdeck_package::PackageType::KeySet)).await?;
     let config = folder.join(glassdeck_package::CONFIG_SCRIPT);
-    let source = if config.is_file() { std::fs::read_to_string(&config).map_err(|e| LibraryError::Io { reason: format!("reading {}: {e}", config.display()) })? } else { String::new() };
+    let source = if config.is_file() { std::fs::read_to_string(&config).map_err(library::io(format!("reading {}", config.display())))? } else { String::new() };
     // It runs the set's script, which mustn't be able to hold up the window
     tauri::async_runtime::spawn_blocking(move || options::key_set_options(&source, &set_values, key.as_deref(), &key_values))
         .await
-        .map_err(|e| LibraryError::Io { reason: e.to_string() })
+        .map_err(|e| library::failed("reading a key set's options")(e.into()))
 }
 
 /// luau-check over a key set's scripts, typed as a key set's.
@@ -570,9 +563,8 @@ async fn check_key_set(known: State<'_, lsp::PackageTypes>, id: String) -> Resul
     let key_set = id.clone();
     let checked = in_library(move |root| {
         let folder = library::typed_folder(root, &key_set, glassdeck_package::PackageType::KeySet)?;
-        let unavailable = |reason: String| LibraryError::CheckerUnavailable { reason };
-        let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?).map_err(|e| unavailable(format!("{e:#}")))?;
-        glassdeck_slang::pack::key_set_problems(&luau, &folder).map_err(|e| unavailable(format!("{e:#}")))
+        let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?).map_err(library::checker_unavailable)?;
+        glassdeck_slang::pack::key_set_problems(&luau, &folder).map_err(library::checker_unavailable)
     })
     .await?;
     known.set(id, checked.types);
@@ -618,9 +610,8 @@ async fn check_controller(known: State<'_, lsp::PackageTypes>, id: String) -> Re
     let controller = id.clone();
     let checked = in_library(move |root| {
         let folder = library::typed_folder(root, &controller, glassdeck_package::PackageType::Controller)?;
-        let unavailable = |reason: String| LibraryError::CheckerUnavailable { reason };
-        let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?).map_err(|e| unavailable(format!("{e:#}")))?;
-        glassdeck_slang::pack::controller_problems(&luau, &folder).map_err(|e| unavailable(format!("{e:#}")))
+        let luau = glassdeck_luau_check::LuauChecker::load(&native_libraries()?).map_err(library::checker_unavailable)?;
+        glassdeck_slang::pack::controller_problems(&luau, &folder).map_err(library::checker_unavailable)
     })
     .await?;
     known.set(id, checked.types);

@@ -1130,13 +1130,13 @@ const handlers: Record<string, (args: Args) => unknown> = {
   },
   key_travel: () => {
     if (keyboard.running) throw { kind: "busy" };
-    if (keyboard.software === "absent") throw { kind: "failed", reason: "no key scanner on USB (looked for 3761:4015); is the keyboard plugged in?" };
+    if (keyboard.software === "absent") throw { kind: "failed" } satisfies KeyboardError;
     if (keyboard.software !== "glassdeck") return { state: "not_reported", firmware: "1.4.9.D" };
     return mockKeyTravel();
   },
   set_key_actuation: ({ key, to }) => {
     if (keyboard.running) throw { kind: "busy" };
-    if (keyboard.software !== "glassdeck") throw { kind: "unavailable", reason: "The key scanner's firmware (1.4.9.D) can't move actuation points." };
+    if (keyboard.software !== "glassdeck") throw { kind: "cant_move_actuation", firmware: "1.4.9.D" } satisfies KeyboardError;
     if (to === null) movedActuations.delete(key as number);
     else movedActuations.set(key as number, to as number);
     return null;

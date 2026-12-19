@@ -375,8 +375,8 @@ pub fn layer_files(root: &Path, ids: &[String]) -> Result<std::collections::BTre
 pub fn layer_key_sets<'a>(paths: impl IntoIterator<Item = &'a String>) -> Result<std::collections::BTreeSet<String>, LibraryError> {
     let mut sets = std::collections::BTreeSet::new();
     for path in paths {
-        let text = fs::read_to_string(path).map_err(|e| LibraryError::Io { reason: format!("reading {path}: {e}") })?;
-        let layer: glassdeck_key_layers::doc::LayerFile = serde_json::from_str(&text).map_err(|e| LibraryError::Io { reason: format!("{path}: {e}") })?;
+        let text = fs::read_to_string(path).map_err(io(format!("reading {path}")))?;
+        let layer: glassdeck_key_layers::doc::LayerFile = serde_json::from_str(&text).map_err(|e| failed(&format!("reading {path}"))(e.into()))?;
         sets.extend(layer.sets.into_keys());
     }
     Ok(sets)

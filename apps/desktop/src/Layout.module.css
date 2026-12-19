@@ -110,6 +110,7 @@
 }
 
 .addressRow .detail {
+  font-family: var(--mono);
   flex: 1;
   min-width: 0;
 }

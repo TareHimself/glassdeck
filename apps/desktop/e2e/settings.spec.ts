@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { QuitState } from "../src/bindings";
+import { keyboardLogsBlocked } from "../src/keyboard";
 import { didntComplete, waitingFor } from "../src/quit";
-import { keyboardLogsBlocked } from "../src/screens/Settings";
 
 const tray = (page: Page) => page.getByRole("radio", { name: "Keep running in the tray" });
 const quit = (page: Page) => page.getByRole("radio", { name: /^Quit Glassdeck/ });

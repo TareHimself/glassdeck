@@ -9,7 +9,7 @@ import { MiniKeyboard } from "../components/KeyPreview";
 import { Button, ButtonLink, CardGrid, IconButton, Inline, Input, QuietButton, Stack, Surface, Text, Title } from "../ui";
 import { Problem } from "../components/Problem";
 import { itemsOf, keyOf, keysLabel, reloadLayers, useKeySets, useLayers, usePlacedFaces } from "../keyLayers";
-import { describeLibraryError } from "../library";
+import { describeLibraryError, describeUnreadable } from "../library";
 
 function TrashIcon() {
   return (
@@ -124,11 +124,7 @@ export function Layers() {
       {listed.state === "failed" && <Problem>{describeLibraryError(listed.error)}</Problem>}
       {problem && <Problem>{describeLibraryError(problem)}</Problem>}
       {listed.state === "ready" &&
-        listed.unreadable.map(({ id, reason }) => (
-          <Problem key={id}>
-            {id}: {reason}
-          </Problem>
-        ))}
+        listed.unreadable.map((unreadable) => <Problem key={unreadable.id}>{describeUnreadable(unreadable)}</Problem>)}
 
       <LayerGrid>
         {shown.map((item) => (

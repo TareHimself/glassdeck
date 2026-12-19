@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { commands, type AppLogError, type Keyboard, type OnClose, type SettingsError } from "../bindings";
+import { commands, type AppLogError, type OnClose, type SettingsError } from "../bindings";
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
-import { describeKeyboardError, useKeyboard } from "../keyboard";
+import { describeKeyboardError, keyboardLogsBlocked, useKeyboard } from "../keyboard";
 import { Button, RadioRows, SectionTitle, Stack, Surface, Tooltip, classes } from "../ui";
 
 const ON_CLOSE: { value: OnClose; name: string; detail?: string }[] = [
@@ -26,13 +26,6 @@ export function describeAppLogError(error: AppLogError): string {
     case "failed":
       return "The app log's folder couldn't be opened.";
   }
-}
-
-/** Why the keyboard's logs can't be downloaded, or null when they can. They come over its computer's bridge, from Glassdeck. */
-export function keyboardLogsBlocked(keyboard: Keyboard | null): string | null {
-  if (keyboard?.software === "flux") return "Set up Glassdeck on the keyboard to download them";
-  if (keyboard?.software === "glassdeck" && keyboard.computer !== null) return null;
-  return "Connect the keyboard to download them";
 }
 
 export function Settings() {

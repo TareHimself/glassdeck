@@ -5,7 +5,7 @@ import { Problem } from "../components/Problem";
 import { KeyFaceTile, MoreKeysTile } from "../components/KeyFaceTile";
 import { Button, ButtonLink, Inline, Input, QuietButton, Stack, Surface, Text, Title } from "../ui";
 import { itemsOf, keysLabel, layerDraftOf, useFaces, useKeySets, withLayerDraft, type Face } from "../keyLayers";
-import { describeLibraryError } from "../library";
+import { describeLibraryError, describeUnreadable } from "../library";
 import { NewKeySetDialog } from "./NewKeySetDialog";
 
 const SHOWN_KEYS = 4;
@@ -112,11 +112,7 @@ export function KeySets() {
 
       {listed.state === "failed" && <Problem>{describeLibraryError(listed.error)}</Problem>}
       {listed.state === "ready" &&
-        listed.unreadable.map(({ id, reason }) => (
-          <Problem key={id}>
-            {id}: {reason}
-          </Problem>
-        ))}
+        listed.unreadable.map((unreadable) => <Problem key={unreadable.id}>{describeUnreadable(unreadable)}</Problem>)}
 
       <KeySetGrid>
         {shown.map((set) => (

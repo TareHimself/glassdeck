@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use anyhow::anyhow;
 use base64::Engine;
 
 use glassdeck_key_layers::doc::{layer_file_name, LayerFile, PlacedKey, SetSettings, LAYERS_FOLDER, LAYER_FORMAT};
@@ -15,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use specta::Type;
 
-use crate::library::{self, first_version, io, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage};
+use crate::logged::logged;
+use crate::library::{self, failed, first_version, io, luau_string, manifest_text, LibraryError, SourceEdit, SourceFile, UnreadablePackage, Unopenable};
 
 const LAYER_EXTENSION: &str = ".layer.json";
 
@@ -91,7 +93,10 @@ pub fn list_layers(root: &Path) -> Result<LayerList, LibraryError> {
         let Some(id) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(LAYER_EXTENSION)).map(str::to_owned) else { continue };
         match read_layer_file(&path) {
             Ok(file) => layers.push(LayerItem { id, layer: file.into() }),
-            Err(reason) => unreadable.push(UnreadablePackage { id, reason }),
+            Err(e) => {
+                let why = logged(&format!("reading {}", path.display()), &e, Unopenable::FilesUnreadable);
+                unreadable.push(UnreadablePackage { id, why });
+            },
         }
     }
     layers.sort_by(|a, b| (a.layer.name.to_lowercase(), &a.id).cmp(&(b.layer.name.to_lowercase(), &b.id)));
@@ -99,9 +104,8 @@ pub fn list_layers(root: &Path) -> Result<LayerList, LibraryError> {
     Ok(LayerList { layers, unreadable })
 }
 
-fn read_layer_file(path: &Path) -> Result<LayerFile, String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+fn read_layer_file(path: &Path) -> anyhow::Result<LayerFile> {
+    Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
 }
 
 /// Saves `layer` as `id`, or as a new layer named for it when `id` is None. Returns its id.
@@ -117,8 +121,8 @@ pub fn save_layer(root: &Path, id: Option<String>, layer: Layer) -> Result<Strin
     let file = LayerFile::from(layer);
     let folder = layers_folder(root);
     fs::create_dir_all(&folder).map_err(io(format!("creating {}", folder.display())))?;
-    let text = serde_json::to_vec_pretty(&file).map_err(|e| LibraryError::Io { reason: e.to_string() })?;
-    glassdeck_paths::write_atomically(&path, &text).map_err(|e| LibraryError::Io { reason: format!("writing {}: {e:#}", path.display()) })?;
+    let text = serde_json::to_vec_pretty(&file).map_err(|e| failed("writing a layer")(e.into()))?;
+    glassdeck_paths::write_atomically(&path, &text).map_err(|e| failed(&format!("writing {}", path.display()))(e.into()))?;
     Ok(id)
 }
 
@@ -152,7 +156,7 @@ pub fn delete_layer(root: &Path, id: &str) -> Result<(), LibraryError> {
     if !path.is_file() {
         return Err(LibraryError::NotFound { id: id.to_owned() });
     }
-    trash::delete(&path).map_err(|e| LibraryError::Io { reason: format!("moving {} to the Recycle Bin: {e}", path.display()) })
+    trash::delete(&path).map_err(|e| failed(&format!("moving {} to the Recycle Bin", path.display()))(e.into()))
 }
 
 /// One key a set offers, as the screens list it.
@@ -207,11 +211,10 @@ pub fn list_key_sets(root: &Path, scratch: &Path) -> Result<KeySetList, LibraryE
 }
 
 fn summarize_key_set(folder: &Path, scratch: &Path) -> Result<Option<KeySetSummary>, LibraryError> {
-    let unreadable = |reason: String| LibraryError::Unreadable { folder: folder.display().to_string(), reason };
     if !folder.join(MANIFEST).is_file() {
         return Ok(None);
     }
-    let (deck, _) = DeckManifest::read(folder).map_err(|e| unreadable(format!("{e:#}")))?;
+    let (deck, _) = DeckManifest::read(folder).map_err(library::bad_manifest(folder))?;
     if deck.kind != PackageType::KeySet {
         return Ok(None);
     }
@@ -263,7 +266,7 @@ pub fn save_key_set(root: &Path, id: &QualifiedId, edit: SourceEdit, designed: V
     library::write_sources(&folder, edit, &SCRIPTS)?;
     let mut manifest = library::read_manifest(&folder)?;
     let details = manifest.entry("details").or_insert_with(|| Json::Object(Map::new()));
-    let Json::Object(details) = details else { return Err(LibraryError::Io { reason: "the manifest's details aren't an object".into() }) };
+    let Json::Object(details) = details else { return Err(failed(&format!("saving {}", folder.display()))(anyhow!("the manifest's details aren't an object"))) };
     if designed.is_empty() {
         details.remove("designed");
     } else {
@@ -303,7 +306,7 @@ pub fn draw_placed_key(root: &Path, id: &QualifiedId, key: &str, options: Map<St
 
 fn draw_alone(root: &Path, id: &QualifiedId, shown: glassdeck_widget::key_set::ShownKey, pressed: bool, scratch: &Path) -> Result<String, LibraryError> {
     let folder = library::typed_folder(root, id, PackageType::KeySet)?;
-    let png = alone_png(&folder, id, shown, pressed, scratch).map_err(|e| LibraryError::Io { reason: format!("{e:#}") })?;
+    let png = alone_png(&folder, id, shown, pressed, scratch).map_err(failed("drawing a key"))?;
     Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
 }
 
@@ -322,19 +325,18 @@ pub struct DrawnKey {
 /// Every key of the saved set, each drawn once at `w` by `h` pixels.
 pub fn draw_set_keys(root: &Path, id: &QualifiedId, (w, h): (u32, u32), scratch: &Path) -> Result<Vec<DrawnKey>, LibraryError> {
     let folder = library::typed_folder(root, id, PackageType::KeySet)?;
-    let failed = |e: anyhow::Error| LibraryError::Io { reason: format!("{e:#}") };
-    let keys = declared(&folder, id, scratch).map_err(failed)?;
+    let keys = declared(&folder, id, scratch).map_err(failed("reading a key set's keys"))?;
     let shown = keys
         .iter()
         .enumerate()
         .map(|(slot, key)| glassdeck_widget::key_set::ShownKey { slot, key: key.id.clone(), options: Map::new(), set_options: Map::new(), size: (w, h) })
         .collect();
-    let drawn = with_board(&folder, id, scratch, |installed| glassdeck_widget::key_set::KeySet::draw_each(installed, shown, glassdeck_widget::built_in_font())).map_err(failed)?;
+    let drawn = with_board(&folder, id, scratch, |installed| glassdeck_widget::key_set::KeySet::draw_each(installed, shown, glassdeck_widget::built_in_font())).map_err(failed("drawing a key set"))?;
     drawn
         .into_iter()
         .map(|(key, pixmap)| Ok(DrawnKey { key, face: format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(pixmap.encode_png()?)) }))
         .collect::<anyhow::Result<_>>()
-        .map_err(failed)
+        .map_err(failed("drawing a key set"))
 }
 
 /// Runs `run` in a new folder under `scratch`, then removes it: several keys of one set draw at once.
@@ -386,7 +388,7 @@ pub fn create_key_set(root: &Path, new: NewKeySet, scratch: &Path) -> Result<Key
         fs::write(&path, text).map_err(io(format!("writing {}", path.display())))?;
     }
     fs::rename(&staging, &folder).map_err(io(format!("moving {} into place", folder.display())))?;
-    summarize_key_set(&folder, scratch)?.ok_or_else(|| LibraryError::Unreadable { folder: folder.display().to_string(), reason: "the new key set didn't read back".into() })
+    summarize_key_set(&folder, scratch)?.ok_or_else(|| library::unreadable_files(&folder)(anyhow!("the new key set didn't read back")))
 }
 
 fn starting_config(title: &str) -> String {

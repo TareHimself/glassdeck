@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::Context as _;
+use anyhow::{Context as _, anyhow};
 use glassdeck_api::{KeyboardLink, Status};
 use glassdeck_scanner_proto::usb::{ActuationOverride, OverrideDepth};
 use glassdeck_setup::bridge::{self, Bridge, Package};
@@ -238,6 +238,10 @@ pub enum TravelRead {
     NotReported { firmware: String },
 }
 
+const READING_TRAVEL: &str = "reading the keys' travel";
+const SETTING_ACTUATION: &str = "moving an actuation point";
+const KEEPING_ACTUATION: &str = "sending moved actuation points again";
+
 /// Reads each key's travel from the key scanner's RAM.
 pub fn key_travel(running: &Running) -> Result<TravelRead, KeyboardError> {
     let _looking = running.looking.lock().unwrap_or_else(PoisonError::into_inner);
@@ -245,7 +249,7 @@ pub fn key_travel(running: &Running) -> Result<TravelRead, KeyboardError> {
         return Err(KeyboardError::Busy);
     }
     let _turn = take_turn()?;
-    Ok(match scanner::key_travel().map_err(failed)? {
+    Ok(match scanner::key_travel().map_err(failed(READING_TRAVEL))? {
         scanner::TravelRead::Keys { keys, actuation_mode } => {
             TravelRead::Keys { keys: keys.into_iter().map(KeyTravel::from).collect(), actuation_mode }
         }
@@ -257,29 +261,25 @@ pub fn key_travel(running: &Running) -> Result<TravelRead, KeyboardError> {
 /// so the app sends it again if the key scanner can't take it now.
 pub fn set_key_actuation(running: &Running, kept: &KeyActuations, key: u8, to: Option<u16>) -> Result<(), KeyboardError> {
     let to = match to {
-        Some(depth) => Some(OverrideDepth::new(depth).ok_or_else(|| KeyboardError::Failed {
-            reason: format!("an actuation point must be at least {}", OverrideDepth::MIN),
-        })?),
+        Some(depth) => Some(OverrideDepth::new(depth).ok_or_else(|| failed(SETTING_ACTUATION)(anyhow!("an actuation point must be at least {}", OverrideDepth::MIN)))?),
         None => None,
     };
-    kept.save(key, to).map_err(|reason| KeyboardError::Failed { reason })?;
+    kept.save(key, to).map_err(|reason| failed(SETTING_ACTUATION)(anyhow!(reason)))?;
     let _looking = running.looking.lock().unwrap_or_else(PoisonError::into_inner);
     if running.is_running() {
         return Err(KeyboardError::Busy);
     }
     let _turn = take_turn()?;
-    match scanner::set_key_actuations(&[ActuationOverride { key, to }]).map_err(failed)? {
+    match scanner::set_key_actuations(&[ActuationOverride { key, to }]).map_err(failed(SETTING_ACTUATION))? {
         scanner::ActuationsSet::Set => Ok(()),
-        scanner::ActuationsSet::NotSupported { firmware } => Err(KeyboardError::Unavailable {
-            reason: format!("The key scanner's firmware ({firmware}) can't move actuation points."),
-        }),
+        scanner::ActuationsSet::NotSupported { firmware } => Err(KeyboardError::CantMoveActuation { firmware }),
     }
 }
 
 /// Sends the actuation points the key scanner lost, as after it restarts. Does nothing while the
 /// keyboard is busy or nothing is moved.
 pub fn keep_key_actuations(running: &Running, kept: &KeyActuations) -> Result<(), KeyboardError> {
-    let moved = kept.get().map_err(|reason| KeyboardError::Failed { reason })?;
+    let moved = kept.get().map_err(|reason| failed(KEEPING_ACTUATION)(anyhow!(reason)))?;
     if moved.is_empty() {
         return Ok(());
     }
@@ -287,17 +287,17 @@ pub fn keep_key_actuations(running: &Running, kept: &KeyActuations) -> Result<()
     if running.is_running() {
         return Ok(());
     }
-    let Some(_turn) = Turn::try_take().map_err(failed)? else {
+    let Some(_turn) = Turn::try_take().map_err(failed(KEEPING_ACTUATION))? else {
         return Ok(());
     };
-    let scanner::TravelRead::Keys { keys, .. } = scanner::key_travel().map_err(failed)? else {
+    let scanner::TravelRead::Keys { keys, .. } = scanner::key_travel().map_err(failed(KEEPING_ACTUATION))? else {
         return Ok(());
     };
     let changes = key_actuations::out_of_step(&moved, &keys);
     if changes.is_empty() {
         return Ok(());
     }
-    scanner::set_key_actuations(&changes).map_err(failed)?;
+    scanner::set_key_actuations(&changes).map_err(failed(KEEPING_ACTUATION))?;
     Ok(())
 }
 
@@ -372,6 +372,8 @@ pub enum KeyboardError {
     InstallNotReady,
     /// The backup checked out, but restoring it isn't built yet.
     RestoreNotReady,
+    /// The key scanner's firmware has no way to move actuation points.
+    CantMoveActuation { firmware: String },
     /// What failed is in the log.
     Failed,
 }

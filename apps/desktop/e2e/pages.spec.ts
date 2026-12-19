@@ -54,7 +54,7 @@ const STATES: PageState[] = [
   },
   { name: "backgrounds-converting", path: "/backgrounds", setUp: converting(0.81) },
   { name: "video-converting", path: "/backgrounds/background.local.user.rain", setUp: converting(0.42) },
-  { name: "overview-library-unreadable", path: "/", failing: { list_backgrounds: { kind: "io", reason: "reading the library: access denied" } } },
+  { name: "overview-library-unreadable", path: "/", failing: { list_backgrounds: { kind: "io" } } },
   { name: "widgets-unreadable", path: "/widgets?unreadable" },
   { name: "overview-keyboard-unreachable", path: "/", setUp: (page) => page.evaluate(() => window.glassdeckMock?.setKeyboard({ state: "unreachable" })) },
   {

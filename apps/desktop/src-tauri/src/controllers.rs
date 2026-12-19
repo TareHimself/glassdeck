@@ -50,7 +50,7 @@ pub struct ControllerSource {
 }
 
 fn summary(folder: &Path, id: &QualifiedId) -> Result<ControllerSummary, LibraryError> {
-    let (deck, _) = DeckManifest::read(folder).map_err(|e| LibraryError::Unreadable { folder: folder.display().to_string(), reason: format!("{e:#}") })?;
+    let (deck, _) = DeckManifest::read(folder).map_err(library::bad_manifest(folder))?;
     Ok(ControllerSummary { id: id.to_string(), title: deck.title, version: deck.version.to_string() })
 }
 

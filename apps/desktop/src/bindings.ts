@@ -400,10 +400,6 @@ export type Computer = {
 	free_bytes: number,
 };
 
-export type ConversionState = { state: "converting"; fraction: number | null } | 
-/**  The log says why */
-{ state: "failed" };
-
 export type ControllerSource = {
 	controller: ControllerSummary,
 	files: SourceFile[],
@@ -414,6 +410,10 @@ export type ControllerSummary = {
 	title: string,
 	version: string,
 };
+
+export type ConversionState = { state: "converting"; fraction: number | null } | 
+/**  The log says why */
+{ state: "failed" };
 
 export type ConvertedVideo = {
 	path: string,
@@ -739,6 +739,8 @@ export type KeyboardError =
 { kind: "packages_missing" } | { kind: "install_not_ready" } | 
 /**  The backup checked out, but restoring it isn't built yet. */
 { kind: "restore_not_ready" } | 
+/**  The key scanner's firmware has no way to move actuation points. */
+{ kind: "cant_move_actuation"; firmware: string } | 
 /**  What failed is in the log. */
 { kind: "failed" };
 
@@ -1291,12 +1293,12 @@ export type ThemeWidget = {
 	options?: { [key in string]: Value },
 };
 
-/**  Why a library folder can't be opened as its package. */
-export type Unopenable = "needs_newer_glassdeck" | "manifest_mistake" | "files_unreadable";
-
 export type TravelRead = 
 /**  In the order of `PanelLayout::keys`. */
 { state: "keys"; keys: KeyTravel[]; actuation_mode: number } | { state: "not_reported"; firmware: string };
+
+/**  Why a library folder can't be opened as its package. */
+export type Unopenable = "needs_newer_glassdeck" | "manifest_mistake" | "files_unreadable";
 
 /**  A library folder that can't be read. The rest still list. */
 export type UnreadablePackage = {
