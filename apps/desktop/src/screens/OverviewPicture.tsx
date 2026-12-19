@@ -66,7 +66,7 @@ class Tiles {
   }
 }
 
-/** Outlives both tabs, so switching between them doesn't blank the widgets. */
+/** Outlives the Overview, so coming back to it doesn't blank the widgets. */
 const TILES = new Tiles();
 
 /** One widget's tile: a new frame draws this again, and not the whole picture. */

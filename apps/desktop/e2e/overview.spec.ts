@@ -256,3 +256,29 @@ test("both tabs draw the same keyboard, with its note in the same place", async 
   await expect(page.getByRole("heading", { name: "Base layers" })).toBeVisible();
   await expect.poll(() => previewParts(page)).toEqual(layout);
 });
+
+test("switching tabs keeps the keyboard that's there and loads nothing again", async ({ page }) => {
+  const preview = page.getByRole("region", { name: "Keyboard preview" });
+  const tabs = page.getByRole("navigation", { name: "Overview" });
+  await expect(preview.locator("[data-key] img").first()).toBeVisible();
+  await expect(preview.getByRole("img", { name: "Clock" })).toBeVisible();
+  await preview.evaluate((element) => {
+    const watched = [element, ...element.querySelectorAll("canvas, [data-key], img[alt='Clock']")];
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (command: string, ...rest: unknown[]) => unknown } }).__TAURI_INTERNALS__;
+    const invoke = internals.invoke;
+    const seen = { called: [] as string[], gone: () => watched.filter((part) => !part.isConnected).length };
+    internals.invoke = (command, ...rest) => {
+      // The mock sends its widgets' frames through here too
+      if (command !== "plugin:event|emit") seen.called.push(command);
+      return invoke(command, ...rest);
+    };
+    Object.assign(window, { seen });
+  });
+  const seen = () => page.evaluate(() => (({ called, gone }) => ({ called, gone: gone() }))((window as unknown as { seen: { called: string[]; gone: () => number } }).seen));
+
+  await tabs.getByRole("link", { name: "Key layers" }).click();
+  await expect(page.getByRole("heading", { name: "Base layers" })).toBeVisible();
+  await tabs.getByRole("link", { name: "Layout" }).click();
+  await expect(widgetsCard(page)).toBeVisible();
+  expect(await seen()).toEqual({ called: [], gone: 0 });
+});

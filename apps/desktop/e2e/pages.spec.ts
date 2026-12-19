@@ -47,6 +47,9 @@ const STATES: PageState[] = [
       await card(page, "Stream").getByRole("button", { name: /Stream/ }).click();
       await page.getByRole("option", { name: "monitor-1" }).click();
       await expect(card(page, "Stream").getByText("Live")).toHaveAttribute("data-live", "true");
+      await expect(page.getByLabel("monitor-1 live")).not.toHaveAttribute("data-hidden");
+      // The mock's stream moves, so no two pictures of it are the same
+      await page.addStyleTag({ content: "video { visibility: hidden }" });
     },
   },
   { name: "backgrounds-converting", path: "/backgrounds", setUp: converting(0.81) },

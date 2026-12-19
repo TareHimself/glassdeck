@@ -13,7 +13,6 @@ import { ChooseEffect, Effects } from "./screens/Effects";
 import { Keyboard } from "./screens/Keyboard";
 import { KeyActuation } from "./screens/KeyActuation";
 import { Overview } from "./screens/Overview";
-import { KeyLayersTab } from "./screens/KeyLayersTab";
 import { ChooseKeySet, KeySets } from "./screens/KeySets";
 import { KeySetPage } from "./screens/KeySetPage";
 import { LayerEditor } from "./screens/LayerEditor";
@@ -55,8 +54,7 @@ const router = createBrowserRouter([
       {
         element: <Layout />,
         children: [
-          { index: true, element: <Overview /> },
-          { path: "key-layers", element: <KeyLayersTab /> },
+          { element: <Overview />, children: [{ index: true }, { path: "key-layers" }] },
           { path: "widgets", element: <Widgets /> },
           { path: "backgrounds", element: <Backgrounds /> },
           { path: "effects", element: <Effects /> },

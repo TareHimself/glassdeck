@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
-import { useLocation } from "react-router";
+import { useLocation, useMatch } from "react-router";
 import {
   BUILT_IN_BACKGROUND,
   BUILT_IN_EFFECT,
@@ -33,7 +33,8 @@ import { SelectedWidget } from "./SelectedWidget";
 import { placedOnPanel } from "../components/KeyPreview";
 import { gripsFor, SelectionFrame } from "../components/SelectionFrame";
 import { addedWidget } from "./Widgets";
-import { OverviewHeader } from "./OverviewHeader";
+import { useKeyLayersTab } from "./KeyLayersTab";
+import { KEY_LAYERS_PATH, OverviewHeader } from "./OverviewHeader";
 import { OverviewPicture, UnderPicture, useKeyLooks, useOverviewPicture } from "./OverviewPicture";
 import { useDraftLayers } from "../keyLayers";
 import pageStyles from "../components/Page.module.css";
@@ -111,7 +112,7 @@ function useWidth(): [(element: HTMLElement | null) => void, number] {
 }
 
 /** The Overview's Apply to keyboard, which sends the draft. */
-export function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyState, "converting">; updating: boolean; onApply: () => void }) {
+function ApplyDraft({ state, updating, onApply }: { state: Exclude<ApplyState, "converting">; updating: boolean; onApply: () => void }) {
   switch (state) {
     case "set up":
       return (
@@ -416,7 +417,9 @@ function waitingFor(connection: Connection, theme: ActiveTheme): string | null {
   }
 }
 
+/** One page for both tabs, so switching between them keeps the keyboard and everything it has loaded. */
 export function Overview() {
+  const onKeyLayers = useMatch(KEY_LAYERS_PATH) !== null;
   const connection = useGlassdeckd((s) => s.connection);
   const active = useGlassdeckd((s) => s.theme);
   const needsSetup = useKeyboard((s) => s.keyboard?.software === "flux");
@@ -426,7 +429,8 @@ export function Overview() {
   const draft = useSeededDraft();
   const picture = useOverviewPicture(draft);
   const { layout, library, background, known, streams, attached } = picture;
-  const { looks } = useKeyLooks(draft, layout, "base");
+  const keyLayers = useKeyLayersTab(draft);
+  const { looks, fnKeys } = useKeyLooks(draft, layout, onKeyLayers ? keyLayers.view : "base", onKeyLayers ? keyLayers.selected : null);
   const [showKeys, setShowKeys] = useState(true);
   const added = addedWidget(useLocation().state);
   const [selected, setSelected] = useState<number | null>(added);
@@ -443,12 +447,13 @@ export function Overview() {
   const placedWidgets = draft?.widgets ?? [];
   const summaryOf = (id: string) => library.widgets.find((w) => w.id === id);
   const { ghost, startDrag } = useWidgetDrag({ panel, layout, widgets: placedWidgets, summaryOf, select: setSelected });
-  useArrowNudge(selected, panel);
+  useArrowNudge(onKeyLayers ? null : selected, panel);
 
   const edited = useMemo(() => !!draft && !!shown && !sameTheme(draft, shown), [draft, shown]);
   const effectId = draft?.effect?.package ?? null;
+  const controllerId = draft?.stacks?.controller ?? null;
   const draftLayers = useDraftLayers(draft);
-  const changed = useNeedsApplying(draft ? [draft.background.package, ...placedWidgets.map((w) => w.package), ...(effectId ? [effectId] : []), ...draftLayers.keySets] : []);
+  const changed = useNeedsApplying(draft ? [draft.background.package, ...placedWidgets.map((w) => w.package), ...(effectId ? [effectId] : []), ...draftLayers.keySets, ...(controllerId ? [controllerId] : [])] : []);
   const optionsSource = useBackgroundOptionsSource(background);
   const canRunOnHost = known?.kind === "canvas" && known.id !== BUILT_IN_BACKGROUND;
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -495,13 +500,20 @@ export function Overview() {
     setDraft((d) => ({ ...d, widgets: (d.widgets ?? []).filter((_, i) => i !== index) }));
     setSelected(null);
   };
+  const editing = {
+    selected,
+    clear: () => setSelected(null),
+    grab: (e: ReactPointerEvent, index: number) => startDrag(e, index, { kind: "move" }),
+    select: setSelected,
+    remove: removeWidget,
+  };
 
   return (
     <div className={pageStyles.page}>
       <OverviewHeader
         actions={
           <>
-            <Button onClick={() => setShowKeys(!showKeys)}>{showKeys ? "Hide keys" : "Show keys"}</Button>
+            {!onKeyLayers && <Button onClick={() => setShowKeys(!showKeys)}>{showKeys ? "Hide keys" : "Show keys"}</Button>}
             <ApplyDraft state={applyState({ converting: false, needsSetup, onKeyboard: cantShow === null, unsaved: edited, changed: changed || draftLayers.edited, applying })} updating={updating} onApply={() => void apply()} />
           </>
         }
@@ -513,7 +525,7 @@ export function Overview() {
         cantShow !== null && <Problem>{`The keyboard isn't using this theme, because its saved packages can't be used. Apply it again to replace them. ${cantShow}`}</Problem>
       )}
       {active.state === "failed" && <Problem>{describeError(active.error)}</Problem>}
-      {library.problems.map((text) => (
+      {[...library.problems, ...(onKeyLayers ? keyLayers.problems : [])].map((text) => (
         <Problem key={text}>{text}</Problem>
       ))}
       {picture.tilesFailed && <Problem>{describeLibraryError(picture.tilesFailed)}</Problem>}
@@ -524,20 +536,15 @@ export function Overview() {
             <OverviewPicture
               picture={picture}
               theme={draft}
-              looks={showKeys ? looks : null}
+              looks={showKeys || onKeyLayers ? looks : null}
+              onPress={(key) => onKeyLayers && fnKeys.includes(key) && keyLayers.toggleFn()}
               panelRef={panelRef}
               boxOf={(widget, i) => (ghost?.index === i ? ghost.box : widget)}
-              editing={{
-                selected,
-                clear: () => setSelected(null),
-                grab: (e, i) => startDrag(e, i, { kind: "move" }),
-                select: setSelected,
-                remove: removeWidget,
-              }}
+              editing={onKeyLayers ? undefined : editing}
             />
             <div className={overviewClass.controls}>
               {ghost?.guides.map((guide) => <span key={`${guide.axis}${guide.at}`} className={overviewClass.guide} style={guideStyle(guide)} />)}
-              {selected !== null && selectedWidget && (
+              {!onKeyLayers && selected !== null && selectedWidget && (
                 <WidgetFrame
                   index={selected}
                   widget={selectedWidget}
@@ -551,11 +558,13 @@ export function Overview() {
               )}
             </div>
           </div>
-          <UnderPicture />
+          <UnderPicture>{onKeyLayers && keyLayers.under}</UnderPicture>
         </section>
 
         <aside className={pageStyles.aside}>
-          {optionsOpen && optionsSource ? (
+          {onKeyLayers ? (
+            keyLayers.aside
+          ) : optionsOpen && optionsSource ? (
             <BackgroundOptionsDrawer
               background={background}
               source={optionsSource}
