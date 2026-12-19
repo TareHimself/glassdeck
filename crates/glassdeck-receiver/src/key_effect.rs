@@ -14,6 +14,7 @@ use glassdeck_proto::{BUILT_IN_EFFECT, ScriptKind};
 
 use crate::effect_feed::EffectFeed;
 use crate::platform::{KeyEffects, Registrar};
+use crate::unfinished_start::Start;
 use crate::whole_file;
 
 /// The file in the state folder that remembers the chosen effect
@@ -123,9 +124,11 @@ impl Slot {
 
 impl KeyEffectSlot {
     /// Starts the effect the keyboard last chose: none if the host never chose one.
-    pub fn start_saved(registrar: Registrar, feed: Arc<EffectFeed>, packages: &Path, state: &Path, layout: Variant, font: Option<PathBuf>) -> Self {
+    pub fn start_saved(registrar: Registrar, feed: Arc<EffectFeed>, packages: &Path, state: &Path, layout: Variant, font: Option<PathBuf>, start: Start) -> Self {
         let slot = Self { slot: Mutex::default(), registrar, feed, packages: packages.to_owned(), state: state.to_owned(), layout, font };
-        if let Err(e) = read_saved(state).and_then(|saved| slot.run(&saved)) {
+        if start == Start::Remembered
+            && let Err(e) = read_saved(state).and_then(|saved| slot.run(&saved))
+        {
             eprintln!("error: starting the remembered key effect: {e:#}");
         }
         slot

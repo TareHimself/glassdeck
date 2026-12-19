@@ -30,6 +30,7 @@ use glassdeck_proto::ScriptTarget;
 use crate::blocked::BlockedPackages;
 use crate::key_caps::{ControllerWanted, KeyCaps, ShownScripts};
 use crate::scanner_out::ScannerOut;
+use crate::unfinished_start::Start;
 use crate::platform::Doorbell;
 use crate::upstream::Upstream;
 use crate::whole_file;
@@ -210,6 +211,7 @@ pub struct Config {
     pub packages: PathBuf,
     /// Where the keyboard keeps its own state: the widget layout, here
     pub state: PathBuf,
+    pub start: Start,
     pub font: &'static Font,
     /// Whether widgets go to the compositor as pixels or as scenes for its GPU
     pub drawing: Drawing,
@@ -250,10 +252,13 @@ struct Host {
 
 impl Host {
     fn new(config: Config, changes: Arc<Changes>, upstream: Arc<Upstream>) -> Self {
-        let layout = read_layout(&config.state).unwrap_or_else(|e| {
-            eprintln!("error: forgetting the saved widget layout: {e:#}");
-            Vec::new()
-        });
+        let layout = match config.start {
+            Start::Remembered => read_layout(&config.state).unwrap_or_else(|e| {
+                eprintln!("error: forgetting the saved widget layout: {e:#}");
+                Vec::new()
+            }),
+            Start::Bare => Vec::new(),
+        };
         let key_sets = KeySets::new(Arc::clone(&config.caps), Arc::clone(&config.scanner));
         let controllers = Controllers::new(Arc::clone(&config.caps));
         Self {
@@ -626,6 +631,10 @@ mod tests {
     }
 
     fn start(folder: &Path) -> (Arc<BlockedPackages>, Host) {
+        start_with(folder, Start::Remembered)
+    }
+
+    fn start_with(folder: &Path, start: Start) -> (Arc<BlockedPackages>, Host) {
         let blocked = Arc::new(BlockedPackages::open(&folder.join("state"), Arc::default()));
         let changes = Arc::new(Changes::new(Arc::new(Doorbell::new().unwrap())));
         let keymap = glassdeck_layout::keymap::Keymap::default_for(glassdeck_layout::Variant::Ansi);
@@ -634,6 +643,7 @@ mod tests {
         let config = Config {
             packages: folder.join("packages"),
             state: folder.join("state"),
+            start,
             font: glassdeck_widget::built_in_font(),
             drawing: Drawing::Cpu,
             blocked: Arc::clone(&blocked),
@@ -641,6 +651,20 @@ mod tests {
             scanner,
         };
         (blocked, Host::new(config, changes, Arc::default()))
+    }
+
+    #[test]
+    fn a_bare_start_runs_no_remembered_widgets_and_keeps_them_for_the_next() {
+        let keyboard = keyboard("bare-start", "0.3.0", FAILS_ON_A_TIMER);
+        let layout_file = keyboard.folder.join("state").join(LAYOUT_FILE);
+        let saved = fs::read(&layout_file).unwrap();
+
+        let (_, bare) = start_with(&keyboard.folder, Start::Bare);
+        assert!(bare.layout.is_empty());
+        assert_eq!(fs::read(&layout_file).unwrap(), saved);
+
+        let (_, remembered) = start_with(&keyboard.folder, Start::Remembered);
+        assert_eq!(remembered.layout.len(), 2);
     }
 
     /// With two copies of a widget made for `api`

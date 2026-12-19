@@ -5,15 +5,13 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::thread;
-use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use glassdeck_package::keyboard_build::{BUILD_FILE, Build, BuildId, RUNNING_FILE, RUNNING_FOLDER, RunState, Running, Versions};
 
+use crate::unfinished_start::UP_AFTER;
 use crate::whole_file;
 
-/// As long as the launcher's `CONFIRM_AFTER_S`.
-const UP_AFTER: Duration = Duration::from_secs(60);
 /// Restarting the keyboard clears /run, so this has what the first receiver since then came with. The
 /// launcher that's running came with it too.
 const STARTED_WITH: &str = "/run/glassdeck-started-with";

@@ -38,6 +38,7 @@ mod screenshot;
 mod sessions;
 mod stats;
 mod update;
+mod unfinished_start;
 mod upstream;
 #[cfg(any(target_os = "linux", test))]
 mod usb_link;
@@ -163,7 +164,8 @@ fn run() -> Result<()> {
     let changes = Arc::new(Changes::new(compositor.doorbell()));
     let effect_feed = Arc::new(EffectFeed::new(compositor.doorbell()));
     let upstream = Upstream::start().context("starting to send to the host")?;
-    let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant, font_file));
+    let start = unfinished_start::begin(&cli.state);
+    let effects = Arc::new(KeyEffectSlot::start_saved(compositor.effects_registrar(), Arc::clone(&effect_feed), &cli.packages, &cli.state, variant, font_file, start));
     let background_keys = Arc::new(BackgroundKeys::default());
     let scanner = Arc::new(ScannerOut::default());
     let caps = Arc::new(Mutex::new(KeyCaps::start(labels, keymap.clone(), Arc::clone(&changes), Arc::clone(&scanner), &cli.state)));
@@ -190,6 +192,7 @@ fn run() -> Result<()> {
     let config = widgets::Config {
         packages: cli.packages.clone(),
         state: cli.state.clone(),
+        start,
         font,
         drawing: compositor.widget_drawing(),
         blocked: Arc::clone(&blocked),
@@ -220,6 +223,7 @@ fn run() -> Result<()> {
         background_keys,
         Arc::clone(&upstream),
         screen_owners,
+        start,
     )?;
     let (producers, progress) = (Arc::clone(&mailboxes), Arc::clone(&uploads));
     thread::Builder::new()
