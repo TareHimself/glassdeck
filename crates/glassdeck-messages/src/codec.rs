@@ -126,9 +126,13 @@ pub fn encode(shape: &Shape, value: &Value) -> Vec<u8> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Malformed(pub &'static str);
 
+/// The most list items that take no bytes (empty records) in one message. Nothing else bounds them.
+const MAX_EMPTY_ITEMS: u64 = 4096;
+
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
+    empty_items_left: u64,
 }
 
 impl Reader<'_> {
@@ -154,6 +158,21 @@ impl Reader<'_> {
     fn f32(&mut self) -> Result<f32, Malformed> {
         Ok(f32::from_le_bytes(self.take(4)?.try_into().expect("four bytes")))
     }
+
+    /// A list's count, refused unless that many items of `item` can still be in the message.
+    fn item_count(&mut self, item: &Shape) -> Result<u64, Malformed> {
+        let count = self.varint()?;
+        match fewest_bytes(item) {
+            0 => self.empty_items_left = self.empty_items_left.checked_sub(count).ok_or(Malformed("it lists too many empty items"))?,
+            each => {
+                let fit = (self.bytes.len() - self.at) / each;
+                if count > fit as u64 {
+                    return Err(Malformed("a list says it has more items than there are bytes left"));
+                }
+            }
+        }
+        Ok(count)
+    }
 }
 
 /// How many flag bits a value's top level has, so its flag bytes can be skipped to reach its values.
@@ -164,6 +183,19 @@ fn flag_count(shape: &Shape) -> usize {
         Shape::Record(fields) => fields.iter().map(|(_, f)| flag_count(f)).sum(),
         _ => 0,
     }
+}
+
+/// The fewest bytes a value takes as a list's item, flag bytes included.
+fn fewest_bytes(shape: &Shape) -> usize {
+    fn values(shape: &Shape) -> usize {
+        match shape {
+            Shape::Optional(_) | Shape::Boolean => 0,
+            Shape::Number | Shape::String | Shape::List(_) => 1,
+            Shape::Color | Shape::Vector => 16,
+            Shape::Record(fields) => fields.iter().map(|(_, f)| values(f)).sum(),
+        }
+    }
+    flag_count(shape).div_ceil(8) + values(shape)
 }
 
 fn read(shape: &Shape, flags: &[u8], next_flag: &mut usize, r: &mut Reader) -> Result<Value, Malformed> {
@@ -195,9 +227,8 @@ fn read(shape: &Shape, flags: &[u8], next_flag: &mut usize, r: &mut Reader) -> R
         }
         Shape::Color | Shape::Vector => Value::Vector([r.f32()?, r.f32()?, r.f32()?, r.f32()?]),
         Shape::List(item) => {
-            let count = r.varint()?;
             let mut items = Vec::new();
-            for _ in 0..count {
+            for _ in 0..r.item_count(item)? {
                 items.push(decode_from(item, r)?);
             }
             Value::List(items)
@@ -214,7 +245,7 @@ fn decode_from(shape: &Shape, r: &mut Reader) -> Result<Value, Malformed> {
 
 /// A message's bytes as its shape's values.
 pub fn decode(shape: &Shape, bytes: &[u8]) -> Result<Value, Malformed> {
-    let mut r = Reader { bytes, at: 0 };
+    let mut r = Reader { bytes, at: 0, empty_items_left: MAX_EMPTY_ITEMS };
     let value = decode_from(shape, &mut r)?;
     if r.at != bytes.len() {
         return Err(Malformed("there's more after it"));
@@ -257,5 +288,41 @@ mod tests {
         let shape = shape_of("export type m = KeyboardEvent<{ title: string }>");
         assert!(decode(&shape, &[0x05, b'a']).is_err());
         assert!(decode(&shape, &[0x01, b'a', 0xff]).is_err());
+    }
+
+    fn counted(count: u64, rest: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        varint(&mut bytes, count);
+        bytes.extend_from_slice(rest);
+        bytes
+    }
+
+    #[test]
+    fn a_list_longer_than_its_bytes_is_refused_before_its_read() {
+        let too_many = Err(Malformed("a list says it has more items than there are bytes left"));
+        let numbers = shape_of("export type m = HostEvent<{ list: { number } }>");
+        assert!(decode(&numbers, &counted(2, &[1, 2, 1, 4])).is_ok());
+        assert_eq!(decode(&numbers, &counted(3, &[1, 2, 1, 4])), too_many);
+        assert_eq!(decode(&numbers, &counted(u64::MAX, &[1, 2])), too_many);
+
+        let colors = shape_of("export type m = HostEvent<{ list: { Color } }>");
+        assert!(decode(&colors, &counted(2, &[0; 32])).is_ok());
+        assert_eq!(decode(&colors, &counted(2, &[0; 31])), too_many);
+    }
+
+    #[test]
+    fn empty_items_are_counted_across_the_whole_message() {
+        let too_many = Err(Malformed("it lists too many empty items"));
+        let empties = shape_of("export type m = HostEvent<{ list: { {} } }>");
+        let full = Value::Record(vec![Value::List(vec![Value::Record(Vec::new()); MAX_EMPTY_ITEMS as usize])]);
+        assert_eq!(decode(&empties, &counted(MAX_EMPTY_ITEMS, &[])), Ok(full));
+        assert_eq!(decode(&empties, &counted(MAX_EMPTY_ITEMS + 1, &[])), too_many);
+        assert_eq!(decode(&empties, &counted(1 << 63, &[])), too_many);
+
+        let nested = shape_of("export type m = HostEvent<{ lists: { { {} } } }>");
+        let halves = [counted(MAX_EMPTY_ITEMS / 2, &[]), counted(MAX_EMPTY_ITEMS / 2, &[])].concat();
+        assert!(decode(&nested, &counted(2, &halves)).is_ok());
+        let over = [halves, counted(1, &[])].concat();
+        assert_eq!(decode(&nested, &counted(3, &over)), too_many);
     }
 }

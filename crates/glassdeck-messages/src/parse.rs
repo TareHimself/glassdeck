@@ -29,6 +29,13 @@ enum Written {
     Optional(Box<Written>),
 }
 
+/// How deep a message's types nest, braces, `?` and named types each a level. Reading a type, and every message of it, goes one call deeper per level.
+const MAX_SHAPE_DEPTH: usize = 32;
+
+fn too_deep() -> String {
+    format!("this nests more than {MAX_SHAPE_DEPTH} levels deep")
+}
+
 fn tokens(source: &str) -> Result<Vec<Spanned>, Problem> {
     let chars: Vec<char> = source.chars().collect();
     let (mut i, mut line, mut column) = (0, 1u32, 1u32);
@@ -128,16 +135,19 @@ impl Parser {
         }
     }
 
-    fn written(&mut self) -> Result<Written, Problem> {
+    fn written(&mut self, depth: usize) -> Result<Written, Problem> {
         let base = if self.is('{') {
-            self.next();
+            let brace = self.next();
+            if depth == MAX_SHAPE_DEPTH {
+                return Err(Self::problem(&brace, too_deep()));
+            }
             if self.is('}') {
                 self.next();
                 Written::Record(Vec::new())
             } else if matches!(&self.peek().token, Token::Name(_)) && self.tokens[self.at + 1].token == Token::Symbol(':') {
-                self.record()?
+                self.record(depth + 1)?
             } else {
-                let item = self.written()?;
+                let item = self.written(depth + 1)?;
                 self.symbol('}')?;
                 Written::List(Box::new(item))
             }
@@ -168,7 +178,7 @@ impl Parser {
     }
 
     /// `name: type` fields after the opening brace, through the closing one.
-    fn record(&mut self) -> Result<Written, Problem> {
+    fn record(&mut self, depth: usize) -> Result<Written, Problem> {
         let mut fields: Vec<(String, Written)> = Vec::new();
         loop {
             let (field, at) = self.name("a field name")?;
@@ -176,7 +186,7 @@ impl Parser {
                 return Err(Self::problem(&at, format!("{field} is already a field here")));
             }
             self.symbol(':')?;
-            fields.push((field, self.written()?));
+            fields.push((field, self.written(depth)?));
             if self.is(',') || self.is(';') {
                 self.next();
             }
@@ -212,7 +222,7 @@ fn item(p: &mut Parser) -> Result<Item, Problem> {
     }
     p.symbol('=')?;
     if !exported {
-        return Ok(Item::Shape { name, written: p.written()?, at });
+        return Ok(Item::Shape { name, written: p.written(0)?, at });
     }
     let (wrapper, wrapper_at) = p.name("KeyboardState<...>, KeyboardEvent<...> or HostEvent<...>")?;
     let kind = ScriptKind::ALL
@@ -220,7 +230,7 @@ fn item(p: &mut Parser) -> Result<Item, Problem> {
         .find(|k| k.wrapper() == wrapper)
         .ok_or_else(|| Parser::problem(&wrapper_at, format!("{wrapper} isn't a kind of message: use KeyboardState, KeyboardEvent or HostEvent")))?;
     p.symbol('<')?;
-    let written = p.written()?;
+    let written = p.written(0)?;
     p.symbol('>')?;
     Ok(Item::Message { name, kind, written, at })
 }
@@ -231,12 +241,20 @@ struct Resolver<'a> {
 }
 
 impl Resolver<'_> {
-    fn resolve(&mut self, written: &Written, seen: &mut Vec<String>) -> Option<Shape> {
+    /// `at` is the line and column a problem with no place of its own is marked at: the declaration's name, or the last named type on the way in.
+    fn resolve(&mut self, written: &Written, seen: &mut Vec<String>, depth: usize, at: (u32, u32)) -> Option<Shape> {
+        if depth > MAX_SHAPE_DEPTH {
+            self.problems.push(Problem { line: at.0, column: at.1, message: too_deep() });
+            return None;
+        }
+        let inside = depth + 1;
         Some(match written {
             Written::Plain(shape) => shape.clone(),
-            Written::List(item) => Shape::List(Box::new(self.resolve(item, seen)?)),
-            Written::Optional(inner) => Shape::Optional(Box::new(self.resolve(inner, seen)?)),
-            Written::Record(fields) => Shape::Record(fields.iter().map(|(name, w)| Some((name.clone(), self.resolve(w, seen)?))).collect::<Option<_>>()?),
+            Written::List(item) => Shape::List(Box::new(self.resolve(item, seen, inside, at)?)),
+            Written::Optional(inner) => Shape::Optional(Box::new(self.resolve(inner, seen, inside, at)?)),
+            Written::Record(fields) => {
+                Shape::Record(fields.iter().map(|(name, w)| Some((name.clone(), self.resolve(w, seen, inside, at)?))).collect::<Option<_>>()?)
+            }
             Written::Named { name, line, column } => {
                 let problem = |message: String| Problem { line: *line, column: *column, message };
                 let Some(named) = self.shapes.get(name) else {
@@ -250,7 +268,7 @@ impl Resolver<'_> {
                     return None;
                 }
                 seen.push(name.clone());
-                let shape = self.resolve(named, seen);
+                let shape = self.resolve(named, seen, inside, (*line, *column));
                 seen.pop();
                 shape?
             }
@@ -291,14 +309,14 @@ pub fn parse(source: &str) -> Result<Messages, Vec<Problem>> {
                 continue;
             }
             names.push(name);
-            if let Some(shape) = resolver.resolve(written, &mut Vec::new()) {
+            if let Some(shape) = resolver.resolve(written, &mut Vec::new(), 0, (at.line, at.column)) {
                 messages.push(Message { name: name.clone(), kind: *kind, shape });
             }
         }
     }
     for item in &items {
-        if let Item::Shape { name, written, .. } = item {
-            resolver.resolve(written, &mut vec![name.clone()]);
+        if let Item::Shape { name, written, at } = item {
+            resolver.resolve(written, &mut vec![name.clone()], 0, (at.line, at.column));
         }
     }
     problems.extend(resolver.problems);
@@ -363,6 +381,27 @@ export type skip = HostEvent<{}>
     fn a_shape_that_contains_itself_is_refused() {
         let problems = parse("type Node = { next: Node? }\nexport type n = KeyboardState<Node>\n").unwrap_err();
         assert!(problems.iter().any(|p| p.message == "Node contains itself"), "{problems:#?}");
+    }
+
+    fn nests_too_deep(source: &str) -> bool {
+        parse(source).is_err_and(|problems| problems.iter().any(|p| p.message == "this nests more than 32 levels deep"))
+    }
+
+    #[test]
+    fn types_nest_only_so_deep_however_they_are_written() {
+        let braces = |depth: usize| format!("export type m = HostEvent<{}number{}>", "{".repeat(depth), "}".repeat(depth));
+        assert!(parse(&braces(MAX_SHAPE_DEPTH)).is_ok());
+        assert!(nests_too_deep(&braces(MAX_SHAPE_DEPTH + 1)));
+        assert!(nests_too_deep(&format!("export type m = HostEvent<{}", "{".repeat(100_000))));
+
+        let chain = |links: usize, link: &str| {
+            let named: String = (1..=links).map(|i| format!("type T{i} = {}\n", link.replace("T", &format!("T{}", i - 1)))).collect();
+            format!("type T0 = number\n{named}export type m = HostEvent<T{links}>\n")
+        };
+        assert!(parse(&chain((MAX_SHAPE_DEPTH - 1) / 2, "{ T }")).is_ok());
+        assert!(nests_too_deep(&chain((MAX_SHAPE_DEPTH - 1) / 2 + 1, "{ T }")));
+        assert!(nests_too_deep(&chain(100_000, "T")));
+        assert!(nests_too_deep(&chain(100_000, "T?")));
     }
 
     #[test]
