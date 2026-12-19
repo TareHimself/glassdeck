@@ -28,47 +28,10 @@
   border-bottom: 1px solid var(--line);
 }
 
-.halves {
-  display: flex;
-  gap: var(--space-xs);
-  padding: var(--space-xs);
-  border-radius: var(--radius-lg);
-  background: var(--sunken);
-  border: 1px solid var(--line);
-}
-
-.half {
-  min-height: 34px;
-  padding: 0 var(--space-md);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--text-sm);
-  white-space: nowrap;
-}
-
-.half[aria-pressed="true"] {
-  background: var(--selected);
-  color: var(--ink);
-}
-
-.half[data-over] {
+.toolbar [data-over] {
   outline: 2px solid var(--accent);
   background: var(--accent-wash);
   color: var(--ink);
-}
-
-.add {
-  min-height: 36px;
-  padding: 0 var(--space-md);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  cursor: pointer;
 }
 
 .crumbs {
@@ -177,7 +140,7 @@
 
 .well {
   height: 96px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--popover);
   display: flex;
   align-items: center;
@@ -223,6 +186,7 @@
 }
 
 .nameField {
+  outline: none;
   min-width: 0;
   min-height: 26px;
   padding: 0 var(--space-sm);
@@ -303,6 +267,12 @@
 .droppingTitle {
   font-size: var(--text-xl);
   font-weight: 700;
+}
+
+.droppingPath {
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+  color: var(--muted);
 }
 
 .chips {
@@ -416,43 +386,6 @@
   gap: var(--space-sm);
 }
 
-.action {
-  min-height: 36px;
-  padding: 0 var(--space-lg);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line-strong);
-  background: var(--sunken);
-  color: var(--ink);
-  font: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-
-.primary {
-  min-height: 36px;
-  padding: 0 var(--space-lg);
-  border-radius: var(--radius-md);
-  border: 0;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.danger {
-  min-height: 36px;
-  padding: 0 var(--space-lg);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--danger-line);
-  background: transparent;
-  color: var(--danger);
-  font: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-
 .ghost {
   position: fixed;
   width: 120px;
@@ -468,7 +401,7 @@
 
 .ghostWell {
   height: 72px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--popover);
   display: flex;
   align-items: center;

@@ -16,6 +16,8 @@
 
 .panel {
   position: relative;
+  /* Keeps the selected widget's ring under its handles, which are outside the panel */
+  isolation: isolate;
   aspect-ratio: 16 / 9;
   border-radius: var(--radius-xxl);
   overflow: hidden;
@@ -69,8 +71,9 @@
   position: absolute;
   inset: 0;
   z-index: 1;
-  border: 1px solid var(--accent-soft);
-  border-radius: calc(1cqw - var(--radius-xs));
+  --edge: 1px;
+  border: var(--edge) solid var(--accent-soft);
+  border-radius: calc(1cqw - var(--edge));
   pointer-events: none;
 }
 

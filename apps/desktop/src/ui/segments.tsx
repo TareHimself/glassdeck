@@ -8,7 +8,7 @@ import { SEGMENT, SEGMENT_CURRENT_PAGE, SEGMENT_PICKED, SEGMENT_PICKED_ACCENT, S
 export function Segments<T extends string>(props: {
   label: string;
   /** `accent` shows the option in the accent colour while it's on */
-  options: { value: T; name: ReactNode; accent?: boolean }[];
+  options: { value: T; name: ReactNode; accent?: boolean; data?: Record<`data-${string}`, string | undefined> }[];
   value: T;
   onChange: (value: T) => void;
   compact?: boolean;
@@ -27,10 +27,11 @@ export function Segments<T extends string>(props: {
       }}
       className={classes(SEGMENT_TRACK, props.fill && "self-stretch")}
     >
-      {props.options.map(({ value, name, accent }) => (
+      {props.options.map(({ value, name, accent, data }) => (
         <ToggleButton
           key={value}
           id={value}
+          {...data}
           className={classes(
             SEGMENT,
             SEGMENT_SIZE[props.compact ? "compact" : "normal"],

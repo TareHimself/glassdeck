@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes } from "react";
-import { IconButton, IconLink } from "../ui";
+import { CloseIcon, IconButton, IconLink } from "../ui";
 
 const PLUS = (
   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -26,8 +26,8 @@ export function AddLink({ to, label }: { to: string; label: string }) {
 /** The boxed × that closes a drawer. */
 export function CloseBox({ onClick }: { onClick: () => void }) {
   return (
-    <IconButton look="boxed" size="sm" className="text-xl" aria-label="Close" onClick={onClick}>
-      ×
+    <IconButton look="boxed" size="sm" aria-label="Close" onClick={onClick}>
+      <CloseIcon />
     </IconButton>
   );
 }

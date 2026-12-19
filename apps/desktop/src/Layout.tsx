@@ -8,7 +8,7 @@ import styles from "./Layout.module.css";
 /** The line under the link state: the keyboard's address, hidden until asked for, or a reason. */
 type Detail = { kind: "address"; address: string } | { kind: "text"; text: string };
 
-function linkSummary(connection: Connection): { on: boolean; label: string; detail: Detail } {
+function linkSummary(connection: Connection): { on: boolean; label: string; detail: Detail; warn?: boolean } {
   switch (connection.state) {
     case "connecting":
     case "syncing":
@@ -19,7 +19,7 @@ function linkSummary(connection: Connection): { on: boolean; label: string; deta
       return { on: false, label: "No glassdeckd", detail: { kind: "text", text: describeError(connection.error) } };
     case "connected": {
       const { link } = connection.status;
-      return { on: link.connection.state === "connected", label: keyboardLabel(link.connection), detail: { kind: "address", address: link.keyboard } };
+      return { on: link.connection.state === "connected", warn: link.connection.state === "incompatible", label: keyboardLabel(link.connection), detail: { kind: "address", address: link.keyboard } };
     }
   }
 }
@@ -161,7 +161,7 @@ export function Layout() {
         <div className={styles.spacer} />
         <div className={styles.link}>
           <div className={styles.linkState}>
-            <span className={styles.dot} data-on={(!needsSetup && link.on) || undefined} data-warn={needsSetup || undefined} />
+            <span className={styles.dot} data-on={(!needsSetup && link.on) || undefined} data-warn={needsSetup || link.warn || undefined} />
             {needsSetup ? "Keyboard needs setup" : link.label}
           </div>
           {link.detail.kind === "address" ? <Address address={link.detail.address} /> : <div className={styles.detail}>{link.detail.text}</div>}

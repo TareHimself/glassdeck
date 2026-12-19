@@ -111,6 +111,7 @@ function Control({ option, changed, segmented, onChange }: { option: OptionView;
             id={id}
             labelledBy={`${id}-label`}
             className={styles.choice}
+            compact
             value={typeof option.value === "string" ? option.value : kind.default}
             onChange={onChange}
             options={kind.values.map((v) => ({ value: v, label: v }))}

@@ -353,7 +353,7 @@ function Restore() {
               </Button>
             </>
           ) : (
-            <Button size="row" variant="danger" disabled={!newest || updating} onClick={() => setConfirming(true)}>
+            <Button size="row" variant={!newest || updating ? "secondary" : "danger"} disabled={!newest || updating} onClick={() => setConfirming(true)}>
               Restore
             </Button>
           )}

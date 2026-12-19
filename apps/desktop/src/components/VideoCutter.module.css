@@ -93,7 +93,7 @@
   top: 0;
   bottom: 0;
   width: 2px;
-  margin-left: calc(-1 * var(--space-xs));
+  transform: translateX(-50%);
   background: var(--ink);
   pointer-events: none;
 }
@@ -134,7 +134,7 @@
 }
 
 .times {
-  padding-left: 54px;
+  padding-left: calc(var(--control-md) + var(--space-md));
   display: flex;
   justify-content: space-between;
   font-family: var(--mono);

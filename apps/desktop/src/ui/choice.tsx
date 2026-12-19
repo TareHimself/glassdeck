@@ -28,8 +28,8 @@ export function RadioRows<T extends string>({
           value={option.value}
           className="group flex min-h-control-lg cursor-pointer items-center gap-md px-lg py-md outline-none not-first:border-t not-first:border-line data-focus-visible:bg-raised"
         >
-          <span className="flex size-[18px] shrink-0 items-center justify-center rounded-round border border-control-border bg-sunken">
-            <span className="hidden size-[9px] rounded-round bg-accent group-data-selected:block" />
+          <span className="flex size-[20px] shrink-0 items-center justify-center rounded-round border border-control-border bg-sunken group-data-selected:border-accent">
+            <span className="hidden size-[10px] rounded-round bg-accent group-data-selected:block" />
           </span>
           <span className="flex flex-col">
             <span className="font-medium">{option.name}</span>

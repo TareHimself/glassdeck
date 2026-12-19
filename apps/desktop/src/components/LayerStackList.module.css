@@ -42,7 +42,7 @@
 .emptyGroup {
   margin: var(--space-xs) var(--space-xs);
   min-height: 40px;
-  border: 1px dashed var(--line);
+  border: 1px dashed var(--line-strong);
   border-radius: var(--radius-md);
   color: var(--faint);
   font-size: var(--text-xs);

@@ -3,6 +3,7 @@ import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks"
 import { BUILT_IN_BACKGROUND } from "../bindings";
 import type {
   ControllerSummary,
+  ConvertedVideo,
   KeyTravel,
   KeySetSummary,
   LayerItem,
@@ -82,14 +83,14 @@ void main() { color = vec4(0.0, 0.0, 0.0, 1.0); }
 `;
 
 /** A library a test puts in place of the usual samples, with `localStorage["glassdeck.mock.library"]`. */
-export type MockLibrary = Partial<{ layers: LayerItem[]; keySets: KeySetSummary[]; stacks: Theme["stacks"]; controllers: ControllerSummary[]; keyLabels: string[]; options: Record<string, { set: PanelItem[]; keys: Record<string, PanelItem[]> }>; resources: Record<string, MockResource[]> }>;
+export type MockLibrary = Partial<{ widgets: WidgetSummary[]; backgrounds: BackgroundSummary[]; effects: EffectSummary[]; theme: Partial<Theme>; keyboard: Partial<{ build: GlassdeckBuild; offer: GlassdeckOffer; backups: BackupSummary[]; scannerFirmware: string; serial: string; freeBytes: number }>; layers: LayerItem[]; keySets: KeySetSummary[]; stacks: Theme["stacks"]; controllers: ControllerSummary[]; keyLabels: string[]; options: Record<string, { set: PanelItem[]; keys: Record<string, PanelItem[]> }>; resources: Record<string, MockResource[]>; /** A widget's scripts, by file name */ files: Record<string, Record<string, string>>; /** The one frame a canvas preview shows */ canvas: { time: number; inputs: { name: string; values: number[] }[] }; videos: Record<string, ConvertedVideo> }>;
 const library = JSON.parse(localStorage.getItem("glassdeck.mock.library") ?? "{}") as MockLibrary;
 
 /** The app's native side, faked in memory for running the frontend in a plain browser. */
 const state = {
-  widgets: structuredClone(WIDGETS),
-  backgrounds: structuredClone(BACKGROUNDS),
-  effects: structuredClone(EFFECTS),
+  widgets: library.widgets ?? structuredClone(WIDGETS),
+  backgrounds: library.backgrounds ?? structuredClone(BACKGROUNDS),
+  effects: library.effects ?? structuredClone(EFFECTS),
   layers: library.layers ?? structuredClone(LAYERS),
   keySets: library.keySets ?? structuredClone(KEY_SETS),
   keySetFiles: new Map<string, SourceFile[]>(),
@@ -97,7 +98,7 @@ const state = {
   controllerFiles: new Map<string, SourceFile[]>(),
   /** The key effect preview's run, while one is shown */
   effectRun: null as number | null,
-  theme: { ...structuredClone(THEME), ...(library.stacks && { stacks: library.stacks }) },
+  theme: { ...structuredClone(THEME), ...library.theme, ...(library.stacks && { stacks: library.stacks }) },
   status: structuredClone(STATUS),
   /** What's been saved in each package, or changed by another program. */
   contents: new Map<string, string>(),
@@ -257,7 +258,7 @@ function background(id: string): BackgroundSummary {
 
 const glassdeckd = (update: GlassdeckdUpdate) => void emit("glassdeckd-update", update);
 
-const MOCK_SERIAL = "E6614103E7452D2F";
+const MOCK_SERIAL = library.keyboard?.serial ?? "E6614103E7452D2F";
 const BACKUPS_FOLDER = "C:\\Users\\you\\AppData\\Roaming\\Glassdeck\\backups";
 
 /** A checked backup of the mock keyboard, saved as glassdeck-setup's archive would name it. */
@@ -285,6 +286,7 @@ const keyboard = {
   refuse: null as KeyboardError | null,
   /** What was asked for, in order. */
   asked: [] as (UpdateChange | "check again")[],
+  ...library.keyboard,
 };
 
 function startMockUpdate(asked: UpdateChange | "check again") {
@@ -356,7 +358,7 @@ function mockKeyTravel(): TravelRead {
 }
 
 function mockKeyboard(): Keyboard {
-  const computer = { bridge: "1.4.8", display: "1.4.19", free_bytes: 5_900_000_000 };
+  const computer = { bridge: "1.4.8", display: "1.4.19", free_bytes: library.keyboard?.freeBytes ?? 5_900_000_000 };
   switch (keyboard.software) {
     case "absent":
       return { software: "absent" };
@@ -365,7 +367,7 @@ function mockKeyboard(): Keyboard {
     case "flux":
       return { software: "flux", scanner: mockScanner("1.4.9.D"), computer };
     case "glassdeck":
-      return { software: "glassdeck", scanner: mockScanner("glassdeck-scanner 0.0.1"), computer, glassdeck: { build: keyboard.build, offer: keyboard.offer } };
+      return { software: "glassdeck", scanner: mockScanner(library.keyboard?.scannerFirmware ?? "glassdeck-scanner 0.0.1"), computer, glassdeck: { build: keyboard.build, offer: keyboard.offer } };
   }
 }
 
@@ -425,6 +427,12 @@ function startCanvas(id: string, run: number) {
     }, 150);
   }
   send(run, { state: "program", fragment: MOCK_SHADER, width: 480, height: 270, passes: [], targets: [] });
+  const still = library.canvas;
+  if (still) {
+    send(run, { state: "frame", time: still.time, delta: 0, index: 0, inputs: [] });
+    send(run, { state: "inputs", inputs: still.inputs });
+    return;
+  }
   const started = performance.now();
   let index = 0;
   let last = 0;
@@ -515,12 +523,13 @@ function showWidget(id: string, files: SourceFile[], size: Dims, run: number) {
 
 function widgetFiles(id: string): SourceFile[] {
   const clock = id.endsWith(".clock");
-  return [
+  const files = [
     { name: "keyboard.luau", text: clock ? CLOCK_KEYBOARD : id.endsWith(".now-playing") ? NOW_PLAYING_KEYBOARD : id.endsWith(".pomodoro") ? POMODORO_KEYBOARD : "" },
     { name: "config.luau", text: clock ? CLOCK_OPTIONS : id.endsWith(".weather") ? WEATHER_OPTIONS : "" },
     { name: "host.luau", text: id.endsWith(".weather") ? "script.on_options(function(options) end)\n" : "" },
     { name: "bridge.luau", text: "" },
   ];
+  return files.map((f) => ({ ...f, text: library.files?.[id]?.[f.name] ?? f.text }));
 }
 
 /** A sheet's cells, laid out in its one part */
@@ -611,13 +620,16 @@ const MOCK_GIF_FRAMES = 12;
 
 const MOCK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="20" fill="#ffd166"/></svg>';
 
-/** A canvas's files: Aurora's declare options, the rest are the template. */
+/** A canvas's files: Aurora's and the sample library's declare options, the rest are the template. */
 function canvasFiles(id: string): SourceFile[] {
-  if (!id.endsWith(".aurora")) return CANVAS_FILES;
-  return CANVAS_FILES.map((f) => (f.name === "config.luau" ? { ...f, text: AURORA_OPTIONS } : f));
+  const options = id.endsWith(".aurora") || library.options?.[id] ? AURORA_OPTIONS : "";
+  const keyboard = library.canvas?.inputs.map(({ name, values }) => `inputs.${name} = {${values.join(", ")}}`).join("\n") ?? "";
+  return CANVAS_FILES.map((f) => (f.name === "config.luau" ? { ...f, text: options || f.text } : f.name === "keyboard.luau" ? { ...f, text: keyboard || f.text } : f));
 }
 
 function optionsPanel(id: string, source: string, values: Args): OptionsPanel {
+  const sample = library.options?.[id];
+  if (sample) return { state: "ready", items: sample.set };
   if (!source.trim()) return { state: "ready", items: [] };
   if (source === WEATHER_OPTIONS) {
     return {
@@ -971,7 +983,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   restart_canvas: () => undefined,
   press_canvas_key: () => null,
   stop_canvas: () => stopCanvas(),
-  read_video: ({ id }) => ({ background: background(id as string), record: { from: "rain-window.mp4", cut: { crop: 0.5, start: 0, end: 42 } }, video: null, conversion: conversions.get(id as string) ?? null }),
+  read_video: ({ id }) => ({ background: background(id as string), record: { from: "rain-window.mp4", cut: { crop: 0.5, start: 0, end: 42 } }, video: library.videos?.[id as string] ?? null, conversion: conversions.get(id as string) ?? null }),
   video_conversions: () => Object.fromEntries(conversions),
   video_facts: () => ({ codec: "HEVC", width: 3840, height: 1600, fps: 30, length: 42, fits_panel: false }),
   video_frame: () => canvasFrame("video", 0),

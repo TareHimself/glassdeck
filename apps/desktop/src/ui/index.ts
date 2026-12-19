@@ -1,4 +1,4 @@
-export { Button, ButtonAnchor, ButtonLink, ButtonRow, IconButton, IconLink, PlainButton, PlainLink, buttonClass, plainClass, type ButtonSize, type ButtonVariant } from "./button";
+export { Button, ButtonAnchor, ButtonLink, ButtonRow, CloseIcon, IconButton, IconLink, PlainButton, PlainLink, buttonClass, plainClass, type ButtonSize, type ButtonVariant } from "./button";
 export { Card, Surface, surfaceClass } from "./card";
 export { RadioRows } from "./choice";
 export { classes } from "./classes";

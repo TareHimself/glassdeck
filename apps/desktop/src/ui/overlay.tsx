@@ -17,7 +17,7 @@ import {
 } from "react-aria-components";
 import type { LinkProps } from "react-router";
 import { useHref } from "react-router";
-import { IconButton } from "./button";
+import { CloseIcon, IconButton } from "./button";
 import { classes } from "./classes";
 import { asTrigger } from "./trigger";
 
@@ -152,6 +152,9 @@ export function Popover({
 
 const stayOpen = () => {};
 
+/** React Aria hides a dialog until an on-screen keyboard opens, 600ms on a touch PC that has none. */
+const SHOWN_AT_ONCE = "opacity-100! [clip:auto]! [clip-path:none]! [mask-image:none]!";
+
 /** A dialog over the page, open while it's rendered. With `onClose`, Escape, the close button or a click outside it dismisses it. */
 export function Dialog({
   title,
@@ -175,9 +178,9 @@ export function Dialog({
       isDismissable={closable}
       isKeyboardDismissDisabled={!closable}
       onOpenChange={(open) => !open && (onClose ?? stayOpen)()}
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-overlay p-xl"
+      className={classes("fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-overlay p-xl", SHOWN_AT_ONCE)}
     >
-      <Modal style={{ width }} className="max-w-full rounded-xxl border border-line-strong bg-surface shadow-dialog outline-none">
+      <Modal style={{ width }} className={classes("max-w-full rounded-xxl border border-line-strong bg-surface shadow-dialog outline-none", SHOWN_AT_ONCE)}>
         <AriaDialog className="flex flex-col outline-none">
           <div className="flex flex-wrap items-center gap-md px-xl pt-xl">
             <Heading slot="title" className="m-0 flex-auto text-xl font-bold">
@@ -185,8 +188,8 @@ export function Dialog({
             </Heading>
             {header}
             {closable && (
-              <IconButton aria-label="Close" size="row" className="text-xl" onClick={onClose}>
-                ×
+              <IconButton aria-label="Close" size="row" onClick={onClose}>
+                <CloseIcon />
               </IconButton>
             )}
           </div>

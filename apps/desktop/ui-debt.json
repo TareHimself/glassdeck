@@ -4,7 +4,6 @@
   "rawSizes": [
     "src/components/LayerStackList.module.css",
     "src/components/ResourceGallery.module.css",
-    "src/components/VideoCutter.module.css",
     "src/Layout.module.css"
   ],
   "rawColours": [],

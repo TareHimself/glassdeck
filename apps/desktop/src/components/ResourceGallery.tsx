@@ -219,7 +219,7 @@ export function ResourceGallery({
     : inHalf.filter((f) => f.path.startsWith(prefix) && !f.path.slice(prefix.length).includes("/"));
   const shownFolders = searching ? [] : foldersInHalf.filter((f) => f.path.startsWith(prefix) && !f.path.slice(prefix.length).includes("/"));
   const empty = !searching && show === "all" && inHalf.length === 0 && foldersInHalf.length === 0;
-  const selected = (oneSided ? all : shownFiles).find((f) => f.path === picked) ?? (oneSided ? null : shownFiles[0]) ?? null;
+  const selected = (searching ? shownFiles : oneSided ? all : inHalf).find((f) => f.path === picked) ?? (oneSided ? null : shownFiles[0]) ?? null;
   const crumbs = [oneSided ? "resources" : halfName(half), ...(folder ? folder.split("/") : [])];
 
   /** Runs a change, then takes its list as the gallery's and has the editor's types read again. */
@@ -401,25 +401,23 @@ export function ResourceGallery({
         </label>
         <Input id="rg-search" type="search" placeholder="Search" className="h-control-sm rounded-md text-md" style={{ flex: "1 1 200px" }} value={query} onChange={(e) => setQuery(e.target.value)} />
         {oneSided && <Segments compact label="Show" options={SHOWS} value={show} onChange={setShow} />}
-        {!oneSided && <div role="group" aria-label="Show" className={styles.halves}>
-          {HALVES.map((h) => (
-            <PlainButton
-              className={styles.half}
-              key={h.half}
-              aria-pressed={h.half === half}
-              data-drop-half={h.half}
-              data-drop-folder=""
-              data-over={isOver({ half: h.half, folder: "" }) && h.half !== half ? "" : undefined}
-              onClick={() => {
-                setHalf(h.half);
-                setFolder("");
-                setPicked(null);
-              }}
-            >
-              {h.name}
-            </PlainButton>
-          ))}
-        </div>}
+        {!oneSided && (
+          <Segments
+            compact
+            label="Show"
+            options={HALVES.map((h) => ({
+              value: h.half,
+              name: h.name,
+              data: { "data-drop-half": h.half, "data-drop-folder": "", "data-over": isOver({ half: h.half, folder: "" }) && h.half !== half ? "" : undefined },
+            }))}
+            value={half}
+            onChange={(next) => {
+              setHalf(next);
+              setFolder("");
+              setPicked(null);
+            }}
+          />
+        )}
         <Button size="sm" onClick={() => void pickFiles()}>
           Add files
         </Button>
@@ -473,6 +471,15 @@ export function ResourceGallery({
         )}
         {searching && shownFiles.length === 0 && <div className={styles.noMatch}>Nothing matches “{query.trim()}”</div>}
 
+        {naming && (
+          <div className={styles.tile} data-active="">
+            <span className={styles.well}>
+              <FolderIcon />
+            </span>
+            <RenameField value={naming.name} label="Folder name" onChange={(name) => toMode({ kind: "naming", name })} onDone={(keep) => (keep ? void commitFolder() : toMode(BROWSING))} />
+          </div>
+        )}
+
         {shownFolders.map((f) => {
           const renamingThis = renaming?.path === f.path;
           return (
@@ -503,15 +510,6 @@ export function ResourceGallery({
           </Tile>
           );
         })}
-
-        {naming && (
-          <div className={styles.tile} data-active="">
-            <span className={styles.well}>
-              <FolderIcon />
-            </span>
-            <RenameField value={naming.name} label="Folder name" onChange={(name) => toMode({ kind: "naming", name })} onDone={(keep) => (keep ? void commitFolder() : toMode(BROWSING))} />
-          </div>
-        )}
 
         {shownFiles.map((f) => {
           const renamingThis = renaming?.path === f.path;
@@ -554,7 +552,7 @@ export function ResourceGallery({
               <path d="M20 6v20M12 18l8 8 8-8M8 32h24" />
             </svg>
             <div className={styles.droppingTitle}>Add to {folder ? baseName(folder) : halfName(half)}</div>
-            <div className={styles.path}>{`assets/${half}/${prefix}`}</div>
+            <div className={styles.droppingPath}>{`assets/${half}/${prefix}`}</div>
             <div className={styles.chips}>
               {dropping.map((p) => (
                 <span key={p} className={styles.chip}>

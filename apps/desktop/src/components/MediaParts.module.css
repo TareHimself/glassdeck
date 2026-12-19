@@ -1,6 +1,7 @@
 .stage {
   position: relative;
   aspect-ratio: 16 / 9;
+  container-type: inline-size;
   border-radius: var(--radius-xl);
   overflow: hidden;
   border: 1px solid var(--frame);
@@ -55,7 +56,7 @@
 .keyOutline {
   position: absolute;
   box-sizing: border-box;
-  border-radius: 0.7%;
+  border-radius: 0.7cqw;
   border: 1px solid var(--key-outline);
 }
 

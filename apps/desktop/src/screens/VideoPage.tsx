@@ -1,10 +1,10 @@
 import { CONVERSION_FAILED } from "../previews";
 import { useApplyTheme } from "../applying";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { commands, events, type LibraryError, type VideoBackground, type VideoFacts } from "../bindings";
 import { Button, ButtonRow, Card, Dialog, Inline, Text } from "../ui";
+import { fileSrc } from "../previews";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { convertedPercent, type Converting } from "../conversions";
@@ -163,7 +163,7 @@ export function VideoPage({ id }: { id: string }) {
               <video
                 ref={player}
                 className={mediaClass.fill}
-                src={convertFileSrc(video.path)}
+                src={fileSrc(video.path)}
                 autoPlay
                 loop
                 muted
@@ -177,7 +177,7 @@ export function VideoPage({ id }: { id: string }) {
             {converting && <ConvertingOverlay fraction={converting.fraction ?? 0} percent={convertedPercent(converting)} />}
           </MediaStage>
           <Inline gap="md" wrap>
-            <PlayButton playing={playing} disabled={!video || unplayable} onClick={togglePlay} />
+            <PlayButton playing={playing && video !== null} disabled={!video || unplayable} onClick={togglePlay} />
             <TrackBar fraction={length ? time / length : 0} label="Played" className={editorClass.grow} />
             <Text mono size="sm" tone="muted" style={{ whiteSpace: "nowrap" }}>
               {clock(time)} / {clock(length)}

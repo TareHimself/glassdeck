@@ -2,8 +2,8 @@
   flex: none;
   box-sizing: border-box;
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-strong);
-  background: var(--sunken);
+  border: 1px solid var(--cap-edge);
+  background: var(--cap-drawn);
   display: flex;
   align-items: center;
   justify-content: center;

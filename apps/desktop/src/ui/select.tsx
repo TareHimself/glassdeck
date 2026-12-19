@@ -17,6 +17,7 @@ export function Select({
   labelledBy,
   id,
   mono = false,
+  compact = false,
   className,
 }: {
   value: string;
@@ -28,6 +29,8 @@ export function Select({
   labelledBy?: string;
   id?: string;
   mono?: boolean;
+  /** As tall as a compact Input */
+  compact?: boolean;
   className?: string;
 }) {
   return (
@@ -41,7 +44,8 @@ export function Select({
     >
       <AriaButton
         className={classes(
-          "flex h-control-md w-full cursor-pointer items-center justify-between gap-sm rounded-md border border-line-strong bg-sunken px-md text-left text-lg text-ink outline-none data-focus-visible:border-accent",
+          "flex w-full cursor-pointer items-center justify-between gap-sm rounded-md border border-line-strong bg-sunken px-md text-left text-lg text-ink outline-none data-focus-visible:border-accent",
+          compact ? "h-control-row" : "h-control-md",
           mono && "font-mono text-md",
         )}
       >

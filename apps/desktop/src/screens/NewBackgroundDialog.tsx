@@ -181,7 +181,7 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
 
           {kind === "image" && (
             <FilePicker
-              label="Picture"
+              label="Image file"
               path={pictures.picking.state === "loading" ? pictures.picking.path : picture?.path}
               choose={
                 <Button size="sm" disabled={pictures.busy} onClick={() => void pictures.choose()}>

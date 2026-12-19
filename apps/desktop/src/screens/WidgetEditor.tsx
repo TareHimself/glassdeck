@@ -171,7 +171,7 @@ export function WidgetEditor() {
           <>
             <Button onClick={() => void editor.runCheck()}>Check</Button>
             <Button onClick={() => void editor.pack()}>Pack .deck</Button>
-            <Button variant="primary" onClick={() => void (editor.dirty && editor.save())}>
+            <Button variant={editor.dirty ? "primary" : "saved"} onClick={() => void (editor.dirty && editor.save())}>
               {editor.dirty ? "Save" : "Saved"}
             </Button>
           </>

@@ -37,6 +37,14 @@ export function IconLink({ look, size, className, ...rest }: LinkProps & IconLoo
   return <Link className={iconButtonClass({ look, size }, className)} {...rest} />;
 }
 
+export function CloseIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M3 3l10 10M13 3L3 13" />
+    </svg>
+  );
+}
+
 /** A row of buttons, such as a dialog's Cancel and main action at its bottom right. */
 export function ButtonRow({ align = "end", className, children }: { align?: "start" | "end"; className?: string; children: React.ReactNode }) {
   return <div className={classes("flex flex-wrap items-center gap-sm", align === "end" ? "justify-end" : "justify-start", className)}>{children}</div>;
