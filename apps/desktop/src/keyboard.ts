@@ -123,6 +123,7 @@ export function describeKeyboardError(error: KeyboardError | string): string {
 
 const FOLDER_KEY = "glassdeck.backupsFolder";
 const DISMISSED_KEY = "glassdeck.dismissedCrashes";
+const SERIAL_KEY = "glassdeck.keyboardSerial";
 
 type Store = {
   /** null until the first look. */
@@ -136,14 +137,21 @@ type Store = {
   run: Run;
   /** The ids of the key scanner crashes dismissed on this PC. */
   dismissed: string[];
+  /** The serial the key scanner last reported on this PC, for while it can't say. */
+  rememberedSerial: string | null;
 };
 
-export const useKeyboard = create<Store>(() => ({ keyboard: null, lookError: null, folder: null, backups: [], backupsError: null, run: IDLE, dismissed: [] }));
+export const useKeyboard = create<Store>(() => ({ keyboard: null, lookError: null, folder: null, backups: [], backupsError: null, run: IDLE, dismissed: [], rememberedSerial: null }));
 
 export async function refreshKeyboard() {
   const looked = await commands.keyboard();
-  if (looked.status === "ok") useKeyboard.setState({ keyboard: looked.data, lookError: null });
-  else useKeyboard.setState({ lookError: describeKeyboardError(looked.error) });
+  if (looked.status === "error") {
+    useKeyboard.setState({ lookError: describeKeyboardError(looked.error) });
+    return;
+  }
+  const rememberedSerial = serialToRemember(useKeyboard.getState().rememberedSerial, looked.data);
+  if (rememberedSerial !== null) localStorage.setItem(SERIAL_KEY, rememberedSerial);
+  useKeyboard.setState({ keyboard: looked.data, lookError: null, rememberedSerial });
 }
 
 export async function refreshBackups() {
@@ -186,7 +194,7 @@ export async function followKeyboard(): Promise<() => void> {
   });
   const saved = localStorage.getItem(FOLDER_KEY);
   const folder = saved ?? (await commands.defaultBackupsFolder().then((r) => (r.status === "ok" ? r.data : null)));
-  useKeyboard.setState({ folder, dismissed: JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]") as string[] });
+  useKeyboard.setState({ folder, dismissed: JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]") as string[], rememberedSerial: localStorage.getItem(SERIAL_KEY) });
   void refreshBackups();
   void refreshKeyboard();
   const timer = window.setInterval(lookIfShown, LOOK_EVERY_MS);
@@ -203,9 +211,24 @@ export function scannerSerial(scanner: Scanner): string | null {
   return scanner.state === "running" ? scanner.serial : null;
 }
 
-function serialOf(keyboard: Keyboard | null): string | null {
+function reportedSerial(keyboard: Keyboard | null): string | null {
   if (!keyboard || keyboard.software === "absent") return null;
   return keyboard.software === "unknown" ? keyboard.serial : scannerSerial(keyboard.scanner);
+}
+
+/** The serial to remember after a look: what the keyboard reports now, else what was remembered. */
+export function serialToRemember(remembered: string | null, keyboard: Keyboard | null): string | null {
+  return reportedSerial(keyboard) ?? remembered;
+}
+
+/** Whether a keyboard is there whose key scanner isn't running its firmware, which alone says the serial. */
+function scannerCantSay(keyboard: Keyboard | null): boolean {
+  return (keyboard?.software === "flux" || keyboard?.software === "glassdeck") && keyboard.scanner.state !== "running";
+}
+
+/** This keyboard's serial: the one it reports, or the remembered one while its key scanner can't say. */
+export function serialOf({ keyboard, rememberedSerial }: Pick<Store, "keyboard" | "rememberedSerial">): string | null {
+  return reportedSerial(keyboard) ?? (scannerCantSay(keyboard) ? rememberedSerial : null);
 }
 
 /** `crash`, unless it was dismissed on this PC. */
@@ -234,7 +257,7 @@ export function installedOf(keyboard: Keyboard | null): InstalledGlassdeck | nul
 
 /** This keyboard's saved backups, newest first. */
 export function mine(store: Store): BackupSummary[] {
-  const serial = serialOf(store.keyboard);
+  const serial = serialOf(store);
   return serial ? store.backups.filter((b) => b.serial === serial) : [];
 }
 
@@ -245,12 +268,12 @@ export function backedUp(store: Store): boolean {
 
 /** Adds a backup made elsewhere (a zip, or with `folder` a backup folder); why it was refused, or null. */
 export async function importBackup(folder: boolean): Promise<string | null> {
-  const { folder: store, keyboard } = useKeyboard.getState();
-  if (!store) return "Pick where backups go first";
+  const store = useKeyboard.getState();
+  if (!store.folder) return "Pick where backups go first";
   const picked = await commands.pickBackup(folder);
   if (picked.status === "error") return describeKeyboardError(picked.error);
   if (!picked.data) return null;
-  const result = await commands.importBackup(store, picked.data, serialOf(keyboard));
+  const result = await commands.importBackup(store.folder, picked.data, serialOf(store));
   if (result.status === "error") return describeKeyboardError(result.error);
   await refreshBackups();
   return null;

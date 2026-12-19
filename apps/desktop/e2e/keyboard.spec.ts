@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { BACKUP_ROWS, IDLE, nextRun, rowState, RUN_MOVES, type Run, type RunEvent } from "../src/keyboard";
+import type { Keyboard, Scanner } from "../src/bindings";
+import { BACKUP_ROWS, IDLE, nextRun, rowState, RUN_MOVES, serialOf, serialToRemember, type Run, type RunEvent } from "../src/keyboard";
 
 /** Loads the app with the mock keyboard running Flux software or Glassdeck. */
 async function withKeyboard(page: Page, software: "flux" | "glassdeck" | "unknown", driver: "missing" | "ready" = "missing") {
@@ -156,6 +157,50 @@ test("importing a backup made elsewhere unlocks Install", async ({ page }) => {
   await expect(backups.getByRole("button", { name: "Show in folder" })).toBeVisible();
   await expect(backups.getByRole("button", { name: "Export" })).toBeVisible();
   await expect(section(page, "Software").getByRole("button", { name: "Install Glassdeck" })).toBeEnabled();
+});
+
+const MOCK_SERIAL = "E6614103E7452D2F";
+
+test("a key scanner stopped in its boot ROM still shows this keyboard's backups and offers Restore", async ({ page }) => {
+  await withKeyboard(page, "glassdeck");
+  await page.goto("/keyboard");
+  await expect(section(page, "Details").getByText(MOCK_SERIAL)).toBeVisible();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("glassdeck.keyboardSerial"))).toBe(MOCK_SERIAL);
+
+  await withScanner(page, "stopped");
+  const backup = { serial: MOCK_SERIAL, file: "C:\\backups\\one.zip", created: 1_795_800_000, firmware: "1.4.9.D", display: "1.4.19", bytes: 148_570_911 };
+  await page.addInitScript((library) => localStorage.setItem("glassdeck.mock.library", library), JSON.stringify({ keyboard: { backups: [backup, { ...backup, serial: "ANOTHER", file: "C:\\backups\\other.zip" }] } }));
+  await page.reload();
+  await expect(section(page, "Key scanner").getByText("Crashed 3 times and stopped")).toBeVisible();
+  await expect(section(page, "Backups").getByRole("button", { name: "Show in folder" })).toHaveCount(1);
+  const restore = section(page, "Restore Flux software");
+  await expect(restore.getByText(/From the backup of/)).toBeVisible();
+  await expect(restore.getByRole("button", { name: "Restore", exact: true })).toBeEnabled();
+});
+
+test("the remembered serial is the one last reported, and is only used while the key scanner can't say", () => {
+  const computer = { bridge: "1.4.8", display: "1.4.19", free_bytes: 0 };
+  const running = (serial: string | null): Scanner => ({ state: "running", firmware: "1.4.9.D", serial, last_crash: null });
+  const glassdeck = (scanner: Scanner): Keyboard => ({ software: "glassdeck", scanner, computer, glassdeck: null });
+  const inBootRom = glassdeck({ state: "in_boot_rom", read: { state: "waiting", last_crash: null } });
+  const missing: Keyboard = { software: "flux", scanner: { state: "missing" }, computer };
+  const absent: Keyboard = { software: "absent" };
+
+  expect(serialToRemember(null, glassdeck(running("A")))).toBe("A");
+  expect(serialToRemember("A", glassdeck(running("B")))).toBe("B");
+  expect(serialToRemember("A", { software: "unknown", serial: "B", firmware: "1.4.9.D" })).toBe("B");
+  for (const cant of [inBootRom, missing, absent, null, glassdeck(running(null))]) {
+    expect(serialToRemember("A", cant)).toBe("A");
+    expect(serialToRemember(null, cant)).toBeNull();
+  }
+
+  expect(serialOf({ keyboard: glassdeck(running("B")), rememberedSerial: "A" })).toBe("B");
+  expect(serialOf({ keyboard: inBootRom, rememberedSerial: "A" })).toBe("A");
+  expect(serialOf({ keyboard: missing, rememberedSerial: "A" })).toBe("A");
+  expect(serialOf({ keyboard: inBootRom, rememberedSerial: null })).toBeNull();
+  for (const keyboard of [absent, null, glassdeck(running(null)), { software: "unknown", serial: null, firmware: "1.4.9.D" } satisfies Keyboard]) {
+    expect(serialOf({ keyboard, rememberedSerial: "A" })).toBeNull();
+  }
 });
 
 test("on Flux software, the sidebar flags the keyboard and Overview can't apply", async ({ page }) => {
