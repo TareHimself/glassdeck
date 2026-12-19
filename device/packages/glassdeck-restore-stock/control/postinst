@@ -14,7 +14,10 @@ if [ ! -x "$RESCUE" ]; then
     log "no rescue copy at $RESCUE; nothing changed. Reinstall the factory garfield package instead."
     exit 1
 fi
-cp -p "$RESCUE" "$LAUNCHER.tmp" && chmod +x "$LAUNCHER.tmp" && mv -f "$LAUNCHER.tmp" "$LAUNCHER"
+if ! { cp -p "$RESCUE" "$LAUNCHER.tmp" && chmod +x "$LAUNCHER.tmp" && mv -f "$LAUNCHER.tmp" "$LAUNCHER"; }; then
+    log "couldn't put the stock launcher back; nothing changed, and the boot counter stays"
+    exit 1
+fi
 rm -f "$GLASSDECK/armed" /etc/init.d/S04glassdeck-guard
 sync
 log "stock launcher restored; reboot to run stock"
