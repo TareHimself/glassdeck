@@ -79,14 +79,16 @@ test("text typed while a save is formatting stays, and a second Ctrl+S doesn't s
   await expect(code).toContainText("Draws the time");
   await code.click();
   await page.keyboard.press("Control+End");
-  await page.keyboard.type("\n--early");
+  await page.keyboard.press("Enter");
+  await page.keyboard.insertText("--early");
+  await expect(code).toContainText("--early");
   await page.evaluate(() => window.glassdeckMock?.holdCommand("format_luau"));
   await page.keyboard.press("Control+s");
   await expect.poll(heldFormats).toBeGreaterThan(0);
   const oneSave = await heldFormats();
 
   await page.keyboard.press("Control+s");
-  await page.keyboard.type("later");
+  await page.keyboard.insertText("later");
   await expect(code).toContainText("--earlylater");
   expect(await heldFormats()).toBe(oneSave);
 
