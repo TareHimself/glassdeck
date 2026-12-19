@@ -127,7 +127,7 @@ function KeyScanner({ scanner }: { scanner: Scanner }) {
         problem={!restarting}
       >
         {read.state !== "driver_missing" && (
-          <Button variant="primary" size="row" disabled={restarting} onClick={() => void restart()}>
+          <Button variant="primary" size="compact" disabled={restarting} onClick={() => void restart()}>
             Restart key scanner
           </Button>
         )}
@@ -241,7 +241,7 @@ function SetUp({ keyboard }: { keyboard: FluxKeyboard }) {
     <>
       <RowGroup name="Software" after={installProblem && <Problem>{installProblem}</Problem>}>
         <Row name="Glassdeck" detail={done ? "Ready to install" : "Back up first"}>
-          <Button variant="primary" size="row" disabled={!done || run.state === "running"} onClick={() => void install()}>
+          <Button variant="primary" size="compact" disabled={!done || run.state === "running"} onClick={() => void install()}>
             Install Glassdeck
           </Button>
         </Row>
@@ -250,7 +250,7 @@ function SetUp({ keyboard }: { keyboard: FluxKeyboard }) {
       <Backups>
         <Row name="Back up this keyboard" detail={backingUp(run) ? "Backing up…" : done ? "Backed up" : "None yet"}>
           {!backingUp(run) && !done && (
-            <Button variant="primary" size="row" disabled={!folder} onClick={() => void startBackup()}>
+            <Button variant="primary" size="compact" disabled={!folder} onClick={() => void startBackup()}>
               Back up
             </Button>
           )}
@@ -289,31 +289,31 @@ function Software({ keyboard }: { keyboard: GlassdeckKeyboard }) {
       <Row name={view.name} icon={change && <NewIcon />} detail={view.status} problem={view.problem}>
         {change && asking && (
           <>
-            <Button size="row" onClick={() => setConfirming(null)}>
+            <Button size="compact" onClick={() => setConfirming(null)}>
               Cancel
             </Button>
-            <Button variant="primary" size="row" onClick={() => start(change)}>
+            <Button variant="primary" size="compact" onClick={() => start(change)}>
               Update now
             </Button>
           </>
         )}
         {change && !asking && (
-          <Button variant="primary" size="row" onClick={() => (warnings.length > 0 ? setConfirming(change) : start(change))}>
+          <Button variant="primary" size="compact" onClick={() => (warnings.length > 0 ? setConfirming(change) : start(change))}>
             Update
           </Button>
         )}
         {view.action?.kind === "update_off" && (
-          <Button size="row" disabled>
+          <Button size="compact" disabled>
             Update
           </Button>
         )}
         {view.action?.kind === "try_again" && (
-          <Button variant="primary" size="row" onClick={() => void tryAgain()}>
+          <Button variant="primary" size="compact" onClick={() => void tryAgain()}>
             Try again
           </Button>
         )}
         {view.action?.kind === "check_again" && (
-          <Button variant="primary" size="row" onClick={() => void checkAgain()}>
+          <Button variant="primary" size="compact" onClick={() => void checkAgain()}>
             Check again
           </Button>
         )}
@@ -345,15 +345,15 @@ function Restore() {
         <Row name="Restore Flux software" detail={newest ? `From the backup of ${backupDate(newest)}` : "Back up first"}>
           {newest && confirming && !updating ? (
             <>
-              <Button size="row" onClick={() => setConfirming(false)}>
+              <Button size="compact" onClick={() => setConfirming(false)}>
                 Cancel
               </Button>
-              <Button size="row" variant="dangerSolid" onClick={() => void restore(newest)}>
+              <Button size="compact" variant="dangerSolid" onClick={() => void restore(newest)}>
                 Restore now
               </Button>
             </>
           ) : (
-            <Button size="row" variant={!newest || updating ? "secondary" : "danger"} disabled={!newest || updating} onClick={() => setConfirming(true)}>
+            <Button size="compact" variant={!newest || updating ? "secondary" : "danger"} disabled={!newest || updating} onClick={() => setConfirming(true)}>
               Restore
             </Button>
           )}

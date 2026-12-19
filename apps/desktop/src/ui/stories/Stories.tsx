@@ -34,7 +34,7 @@ import {
 } from "..";
 
 const VARIANTS: ButtonVariant[] = ["primary", "secondary", "quiet", "attention", "danger", "dangerSolid", "saved", "done"];
-const SIZES: ButtonSize[] = ["md", "sm", "compact", "row"];
+const SIZES: ButtonSize[] = ["md", "sm", "compact"];
 const TEXT_SIZES: TextSize[] = ["xs", "sm", "md", "lg", "xl"];
 const TONES: TextTone[] = ["ink", "soft", "muted", "faint", "accent", "ok", "warn", "danger"];
 

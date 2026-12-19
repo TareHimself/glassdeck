@@ -16,8 +16,7 @@ A button runs one action. Pick one variant, then one size.
 | Size | Class | Use |
 | --- | --- | --- |
 | Default | no class | Page headers and dialogs. |
-| Row | `row` | Setting rows. |
-| Compact | `compact` | Inside rows and cards. |
+| Compact | `compact` | Inside setting rows and cards. |
 | Small | `small` | Toolbars and card footers. |
 
 ## Status looks
@@ -30,4 +29,4 @@ These say what state something is in. Don't pick them for a plain action.
 - `warn-outline`: goes ahead despite a warning.
 - `danger solid`: only in the dialog that confirms a delete.
 
-Labels are a verb and an object, in sentence case. The app's version is `Button` in `src/ui/Button.tsx`.
+Labels are a verb and an object, in sentence case. The app's version is `Button` in `src/ui/button.tsx`.

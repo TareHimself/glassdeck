@@ -1,19 +1,19 @@
 // The class recipes the components are made of. scripts/design-system.mjs builds the boards' classes from these too, so a board button is the app's button.
 
 export type ButtonVariant = "primary" | "secondary" | "quiet" | "attention" | "warnOutline" | "danger" | "dangerSolid" | "saved" | "done";
-export type ButtonSize = "sm" | "compact" | "row" | "md";
+export type ButtonSize = "sm" | "compact" | "md";
 
 /** Each group sets its own properties only, so no two classes on a button fight over one. */
 export const BUTTON_BASE =
   "inline-flex shrink-0 cursor-pointer items-center justify-center gap-sm border whitespace-nowrap no-underline aria-pressed:border-accent disabled:cursor-not-allowed";
 
 export const BUTTON_VARIANT: Record<ButtonVariant, string> = {
-  primary: "border-transparent bg-accent text-accent-ink disabled:opacity-50",
+  primary: "border-transparent bg-accent text-accent-ink not-disabled:hover:bg-accent-soft disabled:opacity-50",
   secondary: "border-line-strong bg-surface text-ink hover:bg-raised disabled:opacity-50",
   quiet: "border-transparent bg-transparent text-ink hover:bg-raised disabled:opacity-50",
   attention: "border-transparent bg-attention text-accent-ink disabled:opacity-50",
   warnOutline: "border-warn-line bg-transparent text-ink hover:bg-raised disabled:opacity-50",
-  danger: "border-danger-line bg-transparent text-danger disabled:opacity-50",
+  danger: "border-danger-line bg-transparent text-danger not-disabled:hover:bg-danger-bg disabled:opacity-50",
   dangerSolid: "border-transparent bg-danger-solid text-accent-ink disabled:opacity-50",
   saved: "border-transparent bg-ok text-accent-ink disabled:opacity-50",
   done: "border-line-strong bg-transparent text-muted disabled:cursor-default",
@@ -36,11 +36,7 @@ export const BUTTON_SIZE: Record<ButtonSize, string> = {
   md: "min-h-control-md rounded-lg px-lg text-md leading-none",
   sm: "min-h-control-sm rounded-lg px-lg text-sm leading-none",
   compact: "min-h-control-row rounded-md px-md text-md leading-none",
-  row: "min-h-control-row rounded-lg px-lg text-md leading-none",
 };
-
-/** A row button reads as heavy whatever its variant */
-export const ROW_WEIGHT = "font-semibold";
 
 export const ICON_BUTTON_BASE = "inline-flex shrink-0 cursor-pointer items-center justify-center border p-0 no-underline disabled:cursor-not-allowed disabled:opacity-50";
 

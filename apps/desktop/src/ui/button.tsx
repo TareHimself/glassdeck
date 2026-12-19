@@ -1,14 +1,14 @@
 import type { ButtonHTMLAttributes, ComponentProps } from "react";
 import { Link, type LinkProps } from "react-router";
 import { classes } from "./classes";
-import { BUTTON_BASE, BUTTON_SIZE, BUTTON_VARIANT, BUTTON_WEIGHT, ICON_BUTTON_BASE, ICON_LOOK, ICON_SIZE, ROW_WEIGHT, type ButtonSize, type ButtonVariant } from "./looks";
+import { BUTTON_BASE, BUTTON_SIZE, BUTTON_VARIANT, BUTTON_WEIGHT, ICON_BUTTON_BASE, ICON_LOOK, ICON_SIZE, type ButtonSize, type ButtonVariant } from "./looks";
 
 export type { ButtonSize, ButtonVariant };
 
 type Look = { variant?: ButtonVariant; size?: ButtonSize };
 
 export const buttonClass = ({ variant = "secondary", size = "md" }: Look, className?: string) =>
-  classes(BUTTON_BASE, BUTTON_SIZE[size], BUTTON_VARIANT[variant], size === "row" ? ROW_WEIGHT : BUTTON_WEIGHT[variant], className);
+  classes(BUTTON_BASE, BUTTON_SIZE[size], BUTTON_VARIANT[variant], BUTTON_WEIGHT[variant], className);
 
 export function Button({ variant, size, type = "button", className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & Look & { ref?: ComponentProps<"button">["ref"] }) {
   return <button type={type} className={buttonClass({ variant, size }, className)} {...rest} />;
