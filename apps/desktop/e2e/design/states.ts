@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { MockLibrary } from "../../src/mock/backend";
-import { ADD_LAYER_LIBRARY, BOARD_LIBRARY, CANVAS_LIBRARY, CHOOSE_BACKGROUND_LIBRARY, EDITOR_LIBRARY, EMPTY_GALLERY_LIBRARY, GALLERY_LIBRARY, KEYBOARD_LIBRARY, THEME_LIBRARY, UPDATED_KEYBOARD_LIBRARY } from "./library";
+import { ADD_LAYER_LIBRARY, BOARD_LIBRARY, CANVAS_LIBRARY, CHOOSE_BACKGROUND_LIBRARY, EDITOR_LIBRARY, EMPTY_GALLERY_LIBRARY, GALLERY_LIBRARY, KEYBOARD_LIBRARY, OVERVIEW_LIBRARY, THEME_LIBRARY, UPDATED_KEYBOARD_LIBRARY } from "./library";
 
 type Steps = (page: Page) => Promise<unknown>;
 
@@ -70,7 +70,7 @@ const READ_TRAVEL: Steps = async (page) => {
 const OBS = "/key-sets/key_set.local.user.obs";
 
 export const DESIGN_STATES: DesignState[] = [
-  { name: "key-layers", library: BOARD_LIBRARY, board: "KeysOverviewTab", app: "/key-layers", appSteps: press(/^Music/) },
+  { name: "key-layers", library: OVERVIEW_LIBRARY, board: "KeysOverviewTab", app: "/key-layers", appSteps: press(/^Music/) },
   { name: "add-layer", library: ADD_LAYER_LIBRARY, board: "LayersSelect", app: "/key-layers", appSteps: (page) => page.getByLabel("Add a layer").click() },
   { name: "layers", library: BOARD_LIBRARY, board: "LayersLibrary", app: "/layers" },
   { name: "layer-set-settings", library: BOARD_LIBRARY, board: "LayerEditor", app: "/layers/music", appSteps: steps(press(/^F8/), press("Spotify settings")) },
@@ -88,7 +88,7 @@ export const DESIGN_STATES: DesignState[] = [
   { name: "backgrounds", library: THEME_LIBRARY, board: "Backgrounds", app: "/backgrounds" },
   { name: "choose-background", library: CHOOSE_BACKGROUND_LIBRARY, board: "BackgroundSelect", app: "/choose/background" },
   { name: "effects", library: THEME_LIBRARY, board: "EffectsLibrary", app: "/effects" },
-  { name: "overview", height: 1100, library: THEME_LIBRARY, board: "Main", app: "/", appSteps: (page) => page.getByRole("button", { name: "Select Clock" }).focus().then(() => page.keyboard.press("Enter")) },
+  { name: "overview", height: 1100, library: OVERVIEW_LIBRARY, board: "Main", app: "/", appSteps: (page) => page.getByRole("button", { name: "Select Clock" }).focus().then(() => page.keyboard.press("Enter")) },
   { name: "keyboard", library: KEYBOARD_LIBRARY, board: "KeyboardPageB", app: "/keyboard", appSteps: (page) => page.evaluate(() => window.glassdeckMock?.setKeyboard({ state: "incompatible", keyboard: null, host: "0.1.0", behind: "keyboard" })) },
   { name: "new-widget", library: THEME_LIBRARY, board: "NewWidgetDialog", boardSteps: titled("Weather"), app: "/widgets", appSteps: steps(press("New widget"), titled("Weather")), dialogOnly: true },
   { name: "new-effect", library: THEME_LIBRARY, board: "NewEffectDialog", boardSteps: titled("Sparkle"), app: "/effects", appSteps: steps(press("New effect"), titled("Sparkle")), dialogOnly: true },
@@ -104,7 +104,7 @@ export const DESIGN_STATES: DesignState[] = [
   { name: "new-background-video", library: THEME_LIBRARY, board: "NewBackgroundDialog", boardSteps: titled("Rain on glass"), app: "/backgrounds", appSteps: steps(RAIN_WINDOW, titled("Rain on glass")), dialogOnly: true },
   { name: "keyboard-updating", library: KEYBOARD_LIBRARY, board: "KeyboardPageBUpdating", app: "/keyboard", appSteps: steps(press("Update"), UPLOADING) },
   { name: "key-actuation", height: 1180, library: UPDATED_KEYBOARD_LIBRARY, board: "KeyTravelSlider", app: "/keyboard/actuation?still-travel", appSteps: steps(READ_TRAVEL, press("Pause")) },
-  { name: "background-options", height: 1100, library: THEME_LIBRARY, board: "BgOptionsDrawer", app: "/", appSteps: press("Options") },
+  { name: "background-options", height: 1100, library: OVERVIEW_LIBRARY, board: "BgOptionsDrawer", app: "/", appSteps: press("Options") },
   { name: "gallery-folder", library: GALLERY_LIBRARY, board: "GalleryFolder", app: WEATHER, appSteps: RAIN },
   { name: "gallery-top", library: GALLERY_LIBRARY, board: "ResourceGrid", app: WEATHER, appSteps: steps(RAIN, ROOT) },
   { name: "gallery-empty", library: EMPTY_GALLERY_LIBRARY, board: "GalleryEmpty", app: WEATHER, appSteps: tab("Resources") },

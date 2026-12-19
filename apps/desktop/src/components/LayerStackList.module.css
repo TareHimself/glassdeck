@@ -1,16 +1,3 @@
-.below {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-sm) var(--space-md);
-  color: var(--muted);
-  font-size: var(--text-sm);
-}
-
-.panelNote {
-  margin-left: auto;
-}
-
 .groups {
   max-height: 560px;
   overflow-y: auto;

@@ -1,25 +1,23 @@
 import { DndContext, useDraggable, useDroppable, type DragMoveEvent, type Over } from "@dnd-kit/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { commands, type ControllerSummary, type LayerItem, type LayerPriority, type PanelLayout, type StackEntry, type Theme } from "../bindings";
-import { KeyPreview, type CapLook } from "../components/KeyPreview";
+import { commands, type ControllerSummary, type LayerItem, type LayerPriority, type StackEntry, type Theme } from "../bindings";
 import { Problem } from "../components/Problem";
 import { applyState, useApplyTheme, useNeedsApplying } from "../applying";
 import { sameTheme, setDraft, useSeededDraft } from "../draft";
 import { describeError, shownTheme, themeProblem, useGlassdeckd } from "../glassdeckd";
 import { useKeyboard } from "../keyboard";
 import { useUpdating } from "../keyboardUpdate";
-import { dropped, itemsOf, keyOf, keysLabel, ordered, priorityOf, PRIORITIES, useDraftLayers, useKeySets, useLayers, usePlacedFaces, type DropTarget } from "../keyLayers";
+import { dropped, itemsOf, keysLabel, priorityOf, PRIORITIES, useDraftLayers, useKeySets, useLayers, type DropTarget } from "../keyLayers";
 import { describeLibraryError } from "../library";
 import { ApplyDraft } from "./Overview";
+import { OverviewPicture, stackOf, UnderPicture, useKeyLooks, useOverviewPicture, type View } from "./OverviewPicture";
 import { KEY_LAYERS_PATH, OverviewHeader } from "./OverviewHeader";
 import pageStyles from "../components/Page.module.css";
 import styles from "../components/LayerStackList.module.css";
 import { Button, ButtonLink, Card, PlainButton, Segments } from "../ui";
 import { AddButton } from "../components/AddButton";
 import { announcements, dragPoint, underPointer, useDragSensors } from "../components/Drag";
-
-export type View = "base" | "fn";
 
 /** Route state for the keys tab: which stack it shows. */
 export function viewOf(state: unknown): View {
@@ -83,10 +81,6 @@ function StackGrip({ layer, name }: { layer: string; name: string }) {
   );
 }
 
-export function stackOf(theme: Theme, view: View): StackEntry[] {
-  return (view === "fn" ? theme.stacks?.fn : theme.stacks?.base) ?? [];
-}
-
 export function withStack(theme: Theme, view: View, stack: StackEntry[]): Theme {
   return { ...theme, stacks: { ...theme.stacks, [view]: stack } };
 }
@@ -118,9 +112,8 @@ export function KeyLayersTab() {
   const layersListed = useLayers();
   const setsListed = useKeySets();
   const layers = itemsOf(layersListed);
-  const sets = itemsOf(setsListed);
-  const placedFace = usePlacedFaces(sets, layers.map((l) => l.layer));
-  const [layout, setLayout] = useState<PanelLayout | null>(null);
+  const picture = useOverviewPicture(draft);
+  const { layout } = picture;
   const location = useLocation();
   const [view, setView] = useState<View>(() => viewOf(location.state));
   const [picked, setSelected] = useState<string | null>(() => (location.state as { added?: string } | null)?.added ?? null);
@@ -130,11 +123,10 @@ export function KeyLayersTab() {
   const navigate = useNavigate();
   const controllerId = draft?.stacks?.controller ?? null;
   const controller = useController(controllerId);
+  const stack = draft ? stackOf(draft, view) : [];
+  const selected = stack.some((e) => e.layer === picked) ? picked : null;
+  const { looks, fnKeys } = useKeyLooks(draft, layout, view, selected);
   const [creating, setCreating] = useState<string | null>(null);
-
-  useEffect(() => {
-    void commands.panelLayout().then(setLayout);
-  }, []);
 
   const layerById = (id: string): LayerItem | undefined => layers.find((l) => l.id === id);
   const draftLayers = useDraftLayers(draft);
@@ -149,8 +141,6 @@ export function KeyLayersTab() {
     );
   }
 
-  const stack = stackOf(draft, view);
-  const selected = stack.some((e) => e.layer === picked) ? picked : null;
   const update = (next: StackEntry[]) => setDraft((d) => withStack(d, view, next));
   const patch = (id: string, change: Partial<StackEntry>) => update(stack.map((e) => (e.layer === id ? { ...e, ...change } : e)));
   const state = applyState({ converting: false, needsSetup, onKeyboard: cantShow === null, unsaved: !!shown && !sameTheme(draft, shown), changed: changed || draftLayers.edited, applying });
@@ -165,27 +155,6 @@ export function KeyLayersTab() {
     const target = targetOf(event, stack);
     if (target) update(dropped(stack, String(event.active.id), target));
   };
-
-  const fnKeys = layout.slots.flatMap((slot, i) => (slot === null ? [i] : []));
-  const live = ordered(stack).filter((e) => !e.controlled);
-  const selectedLayer = selected ? layerById(selected)?.layer : undefined;
-  const placedAt = (layerId: string, key: number) => {
-    const slot = layout.slots[key];
-    return slot ? layerById(layerId)?.layer.slots[slot] : undefined;
-  };
-  const looks: CapLook[] = layout.keys.map((_, i) => {
-    const isFn = fnKeys.includes(i);
-    const slot = layout.slots[i];
-    const mine = selected ? placedAt(selected, i) : undefined;
-    const topLayer = mine ? selected : live.find((e) => placedAt(e.layer, i))?.layer;
-    const top = topLayer ? placedAt(topLayer, i) : undefined;
-    const known = top ? keyOf(sets, top.set, top.key) : null;
-    return {
-      cap: slot && top ? { kind: "placed", face: placedFace(layers.findIndex((l) => l.id === topLayer), slot), title: known?.key.title ?? top.key } : { kind: "plain", dim: !!selectedLayer && !isFn },
-      background: isFn && view === "fn" ? "var(--fn-cap)" : undefined,
-      border: mine ? "2px solid var(--accent-soft)" : undefined,
-    };
-  });
 
   const stackName = view === "fn" ? "Fn" : "Base";
 
@@ -203,19 +172,20 @@ export function KeyLayersTab() {
       {problem && <Problem>{problem}</Problem>}
       {layersListed.state === "failed" && <Problem>{describeLibraryError(layersListed.error)}</Problem>}
       {setsListed.state === "failed" && <Problem>{describeLibraryError(setsListed.error)}</Problem>}
+      {picture.tilesFailed && <Problem>{describeLibraryError(picture.tilesFailed)}</Problem>}
       {creating && <Problem>{creating}</Problem>}
 
       <div className={pageStyles.columns}>
         <section aria-label="Keyboard preview" className={pageStyles.main}>
-          <KeyPreview
-            layout={layout}
-            label="Keyboard"
+          <OverviewPicture
+            picture={picture}
+            theme={draft}
             looks={looks}
             onPress={(i) => {
               if (fnKeys.includes(i)) setView(view === "fn" ? "base" : "fn");
             }}
           />
-          <div className={styles.below}>
+          <UnderPicture>
             <Segments
               compact
               label="Firmware layer"
@@ -226,8 +196,7 @@ export function KeyLayersTab() {
               value={view}
               onChange={setView}
             />
-            <span className={styles.panelNote}>1920 × 1080 panel, ANSI</span>
-          </div>
+          </UnderPicture>
         </section>
 
         <aside className={pageStyles.aside}>

@@ -230,3 +230,29 @@ test("a background without options has its Options button turned off", async ({ 
 test("the stream, which covers the background, comes before it", async ({ page }) => {
   await expect(page.locator("aside").getByRole("heading", { name: /^(Stream|Background|Widgets)$/ })).toHaveText(["Stream", "Background", "Widgets"]);
 });
+
+/** Every part of the keyboard preview and the note under it, with where it is in the window. */
+const previewParts = (page: Page) =>
+  page.getByRole("region", { name: "Keyboard preview" }).evaluate((preview) => {
+    const place = (element: Element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return [x, y, width, height].map(Math.round).join(" ");
+    };
+    const parts = (selector: string) => [...preview.querySelectorAll(selector)].map((element) => `${place(element)} ${element.getAttribute("alt") ?? element.textContent}`);
+    const note = [...preview.querySelectorAll("span")].filter((span) => span.textContent?.includes("panel, ANSI"));
+    return { background: parts("canvas"), widgets: parts("img[alt]:not([alt=''])"), keys: parts("[data-key]"), drawnKeys: parts("[data-key] img"), note: note.map(place) };
+  });
+
+test("both tabs draw the same keyboard, with its note in the same place", async ({ page }) => {
+  const preview = page.getByRole("region", { name: "Keyboard preview" });
+  await expect(preview.locator("[data-key] img").first()).toBeVisible();
+  await expect(preview.getByRole("img", { name: "Clock" })).toBeVisible();
+  const layout = await previewParts(page);
+  expect(layout.background).toHaveLength(1);
+  expect(layout.keys.length).toBeGreaterThan(80);
+  expect(layout.note).toHaveLength(1);
+
+  await page.getByRole("navigation", { name: "Overview" }).getByRole("link", { name: "Key layers" }).click();
+  await expect(page.getByRole("heading", { name: "Base layers" })).toBeVisible();
+  await expect.poll(() => previewParts(page)).toEqual(layout);
+});

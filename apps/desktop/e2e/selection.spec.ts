@@ -13,7 +13,7 @@ async function toolbarGeometry(page: Page) {
 
 test("selecting a widget moves nothing in the preview, even when its card makes the page scroll", async ({ page }) => {
   await page.goto("/");
-  const panel = preview(page).locator(":scope > div");
+  const panel = preview(page).locator(":scope > div").first();
   const widget = page.getByRole("button", { name: "Select Clock" });
   const tile = widget.locator(":scope > *").first();
   await expect(widget).toBeVisible();

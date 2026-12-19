@@ -177,6 +177,9 @@ export const THEME_LIBRARY: MockLibrary = {
   },
 };
 
+/** As the theme library, with the key layers boards' layers on the keys */
+export const OVERVIEW_LIBRARY: MockLibrary = { ...BOARD_LIBRARY, ...THEME_LIBRARY, options: { ...BOARD_LIBRARY.options, ...THEME_LIBRARY.options }, keyLabels: PANEL_LAYOUT.labels };
+
 const { "background.local.user.gradient": _, ...WIDGET_OPTIONS } = THEME_LIBRARY.options!;
 const svg = (body: string, kb: number) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${body}</svg>`.padEnd(Math.round(kb * 1024));
 const CLOUD = '<path d="M12 42h34a11 11 0 0 0 0-22 15 15 0 0 0-29 4 9 9 0 0 0-5 18z"/>';

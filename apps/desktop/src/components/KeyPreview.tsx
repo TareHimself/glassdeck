@@ -26,14 +26,21 @@ export function KeyPreview(props: { layout: PanelLayout; label: string; looks: C
   return (
     <div className={styles.panel} aria-label={props.label}>
       {props.children}
-      {layout.keys.map((rect, i) => (
-        <KeyCap key={i} layout={layout} index={i} rect={rect} look={props.looks[i] ?? { cap: { kind: "plain" } }} takesDrop={props.takesDrop?.(i) ?? false} onPress={() => props.onPress(i)} />
-      ))}
+      <KeyCaps layout={layout} looks={props.looks} onPress={props.onPress} takesDrop={props.takesDrop} />
     </div>
   );
 }
 
-function KeyCap({ layout, index: i, rect, look, takesDrop, onPress }: { layout: PanelLayout; index: number; rect: PanelRect; look: CapLook; takesDrop: boolean; onPress: () => void }) {
+type KeyCapsProps = { layout: PanelLayout; looks: CapLook[]; onPress?: (key: number) => void; /** The pointer pressing a key, then letting go of it */ onHold?: (key: number, down: boolean) => void; takesDrop?: (key: number) => boolean };
+
+/** Every key, for a panel that draws its own background. */
+export function KeyCaps({ layout, looks, onPress, onHold, takesDrop }: KeyCapsProps) {
+  return layout.keys.map((rect, i) => (
+    <KeyCap key={i} layout={layout} index={i} rect={rect} look={looks[i] ?? { cap: { kind: "plain" } }} takesDrop={takesDrop?.(i) ?? false} onPress={() => onPress?.(i)} onHold={(down) => onHold?.(i, down)} />
+  ));
+}
+
+function KeyCap({ layout, index: i, rect, look, takesDrop, onPress, onHold }: { layout: PanelLayout; index: number; rect: PanelRect; look: CapLook; takesDrop: boolean; onPress: () => void; onHold: (down: boolean) => void }) {
   const { setNodeRef } = useDroppable({ id: keyDropId(i), disabled: !takesDrop, data: { key: i, name: keyName(layout, i) } });
   const cap = look.cap;
   return (
@@ -45,6 +52,12 @@ function KeyCap({ layout, index: i, rect, look, takesDrop, onPress }: { layout: 
       style={{ ...placedOnPanel(rect), border: look.border, background: look.background, cursor: look.cursor }}
       aria-label={cap.kind === "placed" ? `${keyName(layout, i)}, ${cap.title}` : keyName(layout, i)}
       onClick={onPress}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        onHold(true);
+      }}
+      onPointerUp={() => onHold(false)}
+      onPointerLeave={(e) => e.buttons > 0 && onHold(false)}
     >
       {cap.kind === "placed" && cap.face ? (
         <>
