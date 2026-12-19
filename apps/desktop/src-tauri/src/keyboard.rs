@@ -568,6 +568,37 @@ impl From<Saved> for BackupSummary {
     }
 }
 
+/// The backups the window was last given, which are the only files it may ask to be shown.
+#[derive(Default)]
+pub struct ListedBackups(Mutex<Vec<String>>);
+
+impl ListedBackups {
+    pub fn replace(&self, listed: &[BackupSummary]) {
+        *self.lock() = listed.iter().map(|backup| backup.file.clone()).collect();
+    }
+
+    pub fn add(&self, backup: &BackupSummary) {
+        self.lock().push(backup.file.clone());
+    }
+
+    /// `file` as a backup the window was given that is still there.
+    pub fn find(&self, file: &str) -> Result<PathBuf, KeyboardError> {
+        let found = listed_backup(&self.lock(), file).map_err(failed("finding the backup to show"))?;
+        if !found.is_file() {
+            return Err(failed("finding the backup to show")(anyhow!("{} is no longer there", found.display())));
+        }
+        Ok(found)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn listed_backup(listed: &[String], file: &str) -> anyhow::Result<PathBuf> {
+    listed.iter().find(|one| *one == file).map(PathBuf::from).ok_or_else(|| anyhow!("{file:?} isn't a backup the window was given"))
+}
+
 /// Every backup in `store`, newest first. One that can't be read is reported, not listed.
 pub fn list(store: &Path) -> Result<Vec<BackupSummary>, KeyboardError> {
     let listing = backups::list(store).map_err(failed("listing the backups"))?;
@@ -619,6 +650,18 @@ mod tests {
         assert_eq!(updates.so_far().len(), 2, "kept after the run, for a window that loads later");
         updates.start();
         assert!(updates.so_far().is_empty());
+    }
+
+    #[test]
+    fn only_a_backup_the_window_was_given_can_be_shown() {
+        let listed = ["C:\\backups\\E66 2026-11-27 21.04.zip".to_string()];
+        assert_eq!(listed_backup(&listed, &listed[0]).unwrap(), PathBuf::from(&listed[0]));
+        for other in ["C:\\Windows\\notepad.exe", "C:\\backups\\one.zip\" /e,C:\\Windows", "C:\\backups", ""] {
+            assert!(listed_backup(&listed, other).is_err(), "{other}");
+        }
+        let gone = ListedBackups::default();
+        gone.add(&BackupSummary { serial: "E66".into(), file: listed[0].clone(), created: 0, firmware: "1.4.9.D".into(), display: None, bytes: 0 });
+        assert!(gone.find(&listed[0]).is_err(), "the file isn't there");
     }
 
     fn scanned(firmware: &str) -> Scanner {

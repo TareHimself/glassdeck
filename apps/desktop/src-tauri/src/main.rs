@@ -154,8 +154,10 @@ async fn pick_backups_folder(app: AppHandle) -> Result<Option<String>, keyboard:
 
 #[tauri::command]
 #[specta::specta]
-async fn keyboard_backups(folder: String) -> Result<Vec<keyboard::BackupSummary>, keyboard::KeyboardError> {
-    in_keyboard("listing the backups", move || keyboard::list(Path::new(&folder))).await
+async fn keyboard_backups(listed: State<'_, keyboard::ListedBackups>, folder: String) -> Result<Vec<keyboard::BackupSummary>, keyboard::KeyboardError> {
+    let backups = in_keyboard("listing the backups", move || keyboard::list(Path::new(&folder))).await?;
+    listed.replace(&backups);
+    Ok(backups)
 }
 
 /// Starts backing up the keyboard into `folder`; progress arrives as `SetupUpdate`s.
@@ -232,8 +234,15 @@ async fn pick_backup(app: AppHandle, folder: bool) -> Result<Option<String>, key
 /// if one is: a backup of another keyboard is refused then.
 #[tauri::command]
 #[specta::specta]
-async fn import_backup(folder: String, picked: String, serial: Option<String>) -> Result<keyboard::BackupSummary, keyboard::KeyboardError> {
-    in_keyboard("importing the backup", move || keyboard::import(Path::new(&folder), Path::new(&picked), serial.as_deref())).await
+async fn import_backup(
+    listed: State<'_, keyboard::ListedBackups>,
+    folder: String,
+    picked: String,
+    serial: Option<String>,
+) -> Result<keyboard::BackupSummary, keyboard::KeyboardError> {
+    let imported = in_keyboard("importing the backup", move || keyboard::import(Path::new(&folder), Path::new(&picked), serial.as_deref())).await?;
+    listed.add(&imported);
+    Ok(imported)
 }
 
 /// Saves a copy of a backup where the user picks. `None` when the dialog is cancelled.
@@ -300,8 +309,18 @@ async fn in_keyboard<T: Send + 'static>(doing: &str, call: impl FnOnce() -> Resu
 /// Shows the backup's zip selected in Explorer.
 #[tauri::command]
 #[specta::specta]
-fn reveal_backup(file: String) -> Result<(), keyboard::KeyboardError> {
-    reveal_in_explorer(Path::new(&file)).map_err(|e| logged("showing the backup in Explorer", &e.into(), keyboard::KeyboardError::Failed))
+fn reveal_backup(listed: State<'_, keyboard::ListedBackups>, file: String) -> Result<(), keyboard::KeyboardError> {
+    let backup = listed.find(&file)?;
+    reveal_in_explorer(&backup).map_err(|e| logged("showing the backup in Explorer", &e.into(), keyboard::KeyboardError::Failed))
+}
+
+/// Explorer's argument to select `path`. A `"` would end the quoted path and start another argument; no Windows path has one.
+fn select_argument(path: &Path) -> std::io::Result<String> {
+    let path = path.display().to_string();
+    if path.contains('"') {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{path:?} has a quote, so it isn't a path")));
+    }
+    Ok(format!("/select,\"{path}\""))
 }
 
 /// Opens Explorer with `path` selected. Explorer only reads `/select,"path"`, which `Command::arg` can't write: it
@@ -309,7 +328,7 @@ fn reveal_backup(file: String) -> Result<(), keyboard::KeyboardError> {
 #[cfg(windows)]
 fn reveal_in_explorer(path: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
-    std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn().map(|_| ())
+    std::process::Command::new("explorer").raw_arg(select_argument(path)?).spawn().map(|_| ())
 }
 
 #[cfg(not(windows))]
@@ -1676,6 +1695,7 @@ fn main() {
         .manage(Glassdeckd::new(data.glassdeckd_log()))
         .manage(keyboard::Running::default())
         .manage(keyboard::BackupUpdates::default())
+        .manage(keyboard::ListedBackups::default())
         .manage(key_actuations::KeyActuations::open(&data.app()))
         .manage(LibraryCopies::default())
         .manage(Arc::clone(&secrets))
@@ -1734,6 +1754,12 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_with_a_quote_is_never_handed_to_explorer() {
+        assert_eq!(select_argument(Path::new("C:\\my backups\\one.zip")).unwrap(), "/select,\"C:\\my backups\\one.zip\"");
+        assert!(select_argument(Path::new("C:\\backups\\one.zip\" /e,C:\\Windows")).is_err());
+    }
 
     #[test]
     fn committed_bindings_match_the_rust_types() {
