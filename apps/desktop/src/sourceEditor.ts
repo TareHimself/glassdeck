@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { commands, type LibraryError, type OptionsPanel, type SourceEdit, type SourceFile } from "./bindings";
 import { checkLibrary } from "./applying";
+import { askLater } from "./askLater";
 import { useSaveShortcut } from "./components/SourcePanel";
 import { formatScripts } from "./formatting";
 import { describeLibraryError, type Answer } from "./library";
@@ -134,8 +135,7 @@ export function useOptionsPanel(id: string, source: string | undefined, chosen: 
   useEffect(() => {
     const edited = lastSource.current !== source;
     lastSource.current = source;
-    const timer = setTimeout(() => void commands.widgetOptions(id, source ?? "", chosen).then(setPanel), edited ? EDIT_SETTLE_MS : 0);
-    return () => clearTimeout(timer);
+    return askLater(edited ? EDIT_SETTLE_MS : 0, () => commands.widgetOptions(id, source ?? "", chosen), setPanel);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, source, chosenKey, secretsChosen]);
   return panel;

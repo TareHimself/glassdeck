@@ -95,3 +95,23 @@ test("text typed while a save is formatting stays, and a second Ctrl+S doesn't s
   await expect(code).toContainText("--earlylater");
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
 });
+
+test("the options an older config.luau makes don't replace the newer one's when they answer late", async ({ page }) => {
+  const heldOptions = () => page.evaluate(() => window.glassdeckMock?.heldCalls("widget_options"));
+  const options = page.getByRole("region", { name: "Options" });
+  await page.goto("/backgrounds/background.local.user.aurora");
+  await expect(options).toBeVisible();
+  await page.getByRole("tab", { name: "config.luau" }).click();
+  await page.locator(".view-lines").click();
+  await page.evaluate(() => window.glassdeckMock?.holdCommand("widget_options"));
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await expect.poll(heldOptions).toBe(1);
+  await page.keyboard.press("Control+z");
+  await expect.poll(heldOptions).toBe(2);
+
+  await page.evaluate(() => window.glassdeckMock?.releaseCommand("widget_options", "newest"));
+  await page.evaluate(() => window.glassdeckMock?.releaseCommand("widget_options", "oldest"));
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(options).toBeVisible();
+});

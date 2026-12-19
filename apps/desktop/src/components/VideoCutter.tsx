@@ -1,5 +1,6 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { askLater } from "../askLater";
 import { commands, type VideoFacts } from "../bindings";
 import { PlayButton } from "./MediaParts";
 import styles from "./VideoCutter.module.css";
@@ -58,12 +59,9 @@ export function VideoCutter({ video, onCut }: { video: Chosen; onCut: (cut: Cut)
 
   useEffect(() => {
     if (playable) return;
-    const timer = setTimeout(() => {
-      void commands.videoFrame(path, time).then((result) => {
-        if (result.status === "ok") setStill(result.data);
-      });
-    }, FRAME_SETTLE_MS);
-    return () => clearTimeout(timer);
+    return askLater(FRAME_SETTLE_MS, () => commands.videoFrame(path, time), (result) => {
+      if (result.status === "ok") setStill(result.data);
+    });
   }, [playable, path, time]);
 
   const seek = (seconds: number) => {

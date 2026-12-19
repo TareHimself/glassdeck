@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { askLater } from "./askLater";
 import { commands, type MessageProblem } from "./bindings";
 
 export const BRIDGE_SCRIPT = "bridge.luau";
@@ -32,14 +33,14 @@ export function useMessageTypes(id: string, files: Record<string, string>, loade
       return;
     }
     if (written.current === key) return;
-    const timer = window.setTimeout(() => {
+    const refresh = () => {
       written.current = key;
-      void commands.refreshHalfTypes(id, bridge, latest.current).then((result) => {
-        if (result.status === "ok") setTypes((t) => ({ version: t.version + 1, problems: result.data }));
-        else console.error("updating the message types:", result.error);
-      });
-    }, SETTLE_MS);
-    return () => window.clearTimeout(timer);
+      return commands.refreshHalfTypes(id, bridge, latest.current);
+    };
+    return askLater(SETTLE_MS, refresh, (result) => {
+      if (result.status === "ok") setTypes((t) => ({ version: t.version + 1, problems: result.data }));
+      else console.error("updating the message types:", result.error);
+    });
   }, [id, loaded, bridge, key]);
 
   return types;

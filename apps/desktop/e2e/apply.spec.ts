@@ -219,6 +219,23 @@ test("Apply clicked twice while it saves an edit saves and applies once", async 
   expect(await calls("apply_theme")).toBe(1);
 });
 
+test("a theme asked for before one was applied doesn't replace it when it answers late", async ({ page }) => {
+  await page.goto("/effects/effect.local.user.glow");
+  await expect(page.getByRole("heading", { name: "Glow" })).toBeVisible();
+  await expect(canApply(page)).toBeEnabled();
+  await page.evaluate(() => {
+    window.glassdeckMock?.holdCommand("theme");
+    window.glassdeckMock?.glassdeckdAnswers();
+  });
+  await expect.poll(() => page.evaluate(() => window.glassdeckMock?.heldCalls("theme"))).toBe(1);
+  await canApply(page).click();
+  await expect(upToDate(page)).toBeDisabled();
+
+  await page.evaluate(() => window.glassdeckMock?.stopHolding("theme"));
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(upToDate(page)).toBeDisabled();
+});
+
 test("the theme's key effect reads Keyboard up to date in its editor", async ({ page }) => {
   await page.goto("/effects/effect.local.user.sparkle");
   await expect(page.getByRole("heading", { name: "Sparkle" })).toBeVisible();
