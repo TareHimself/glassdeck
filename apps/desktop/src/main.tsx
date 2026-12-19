@@ -54,7 +54,7 @@ const router = createBrowserRouter([
       {
         element: <Layout />,
         children: [
-          { element: <Overview />, children: [{ index: true }, { path: "key-layers" }] },
+          { element: <Overview />, children: [{ index: true, element: null }, { path: "key-layers", element: null }] },
           { path: "widgets", element: <Widgets /> },
           { path: "backgrounds", element: <Backgrounds /> },
           { path: "effects", element: <Effects /> },
