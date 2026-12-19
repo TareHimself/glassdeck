@@ -6,7 +6,7 @@ If setup is interrupted, running it again carries on where it stopped. Backups g
 
 ## Limits
 
-- Flashing the key scanner needs a backup of the same keyboard. It rejects a `.uf2` with any block outside the first 15 MiB of flash, which keeps the write away from the factory calibration. [firmware/README.md](../../firmware/README.md) has the rules and the commands.
+- Flashing the key scanner needs a backup of the same keyboard. It rejects a `.uf2` that isn't Glassdeck's key scanner firmware, or that has any block outside the first 15 MiB of flash, which keeps the factory calibration safe. [firmware/README.md](../../firmware/README.md) has the rules and the commands.
 - Reading the key scanner's flash goes through the RP2040 boot ROM, which needs the WinUSB driver installed with Zadig once per PC. When it's missing, setup stops and lists the steps.
 - The stock keyboard's USB bridge can only move files inside `/home`, and the stock system installs any `.ipk` left in `/home/root` as root. So the crate uses the bridge only for the first-day steps (install a package, run the probe, take the backup), and has no general upload, download or delete.
 - Going back to an earlier Glassdeck build is never automatic, because glassdeckd, the app or the library may have to go back too.

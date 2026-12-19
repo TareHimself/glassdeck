@@ -52,8 +52,8 @@ pub enum ScannerCommand {
         #[arg(long)]
         put_firmware_back: bool,
     },
-    /// Flash a .uf2 firmware. Refuses unless it only writes to the firmware's part of flash, and
-    /// --backup is of this keyboard
+    /// Flash Glassdeck's key scanner firmware from a .uf2. Refuses any other firmware, a write
+    /// outside the firmware's part of flash, and a --backup that isn't of this keyboard
     Flash {
         /// For example firmware/target/thumbv6m-none-eabi/release/glassdeck-scanner.uf2
         uf2: PathBuf,

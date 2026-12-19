@@ -53,7 +53,7 @@ glassdeck scanner version
 
 `keyboard update` installs `target/packages/glassdeck-bootstrap.ipk` and waits until the new build has been up for a minute. It keeps the old and new builds in `%APPDATA%\Glassdeck\keyboard-updates`, which the app shares, so `keyboard rollback` can put the last working build back. It stops before uploading if the keyboard has no finished backup, or if rolling back wouldn't be possible, and prints why. Use `keyboard update` rather than `keyboard install` for Glassdeck itself, so the build is kept for `rollback`.
 
-`scanner` commands work on the key scanner (the RP2040). `scanner flash` needs `--backup` with a backup of this keyboard, and rejects a UF2 that writes outside the firmware's part of flash. Never copy a `.uf2` onto the boot ROM's drive yourself, because that skips the checks that protect the factory calibration. See [firmware/README.md](../../firmware/README.md).
+`scanner` commands work on the key scanner (the RP2040). `scanner flash` needs `--backup` with a backup of this keyboard, and rejects a UF2 that isn't Glassdeck's key scanner firmware or that writes outside the firmware's part of flash. Never copy a `.uf2` onto the boot ROM's drive yourself, because that skips the checks that protect the factory calibration. See [firmware/README.md](../../firmware/README.md).
 
 The package paths default to `target/packages/...` in the current folder, so run these from the repo root after building the packages (see the [main README](../../README.md)), or pass `--package`.
 
