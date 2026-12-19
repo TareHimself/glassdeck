@@ -128,5 +128,47 @@ restore_stock
 check "a restore-stock that couldn't write the launcher fails" '[ $? -ne 0 ]'
 check "a failed restore-stock keeps the boot counter" '[ -f "$ARMED" ] && [ -f "$GUARD" ]'
 
+# The launcher's own functions, taken out of it as device/test-launcher-take-over.sh does.
+LAUNCH_SRC=$PACKAGES/glassdeck-bootstrap/data/usr/lib/glassdeck/glassdeck-launch.sh
+L=$T/launcher
+mkdir -p "$L"
+{
+    echo "LOG=$L/launch.log; FFS=$L/ffs; GADGET=$L/gadget; SAVED_UDC=$L/udc"
+    echo 'log() { echo "$*" >> "$LOG"; }'
+    grep -E '^(RESTART_DELAY_S|MAX_RESTART_DELAY_S|CONFIRM_AFTER_S|LOG_LINES_KEPT|EP1_WAIT_S)=' "$LAUNCH_SRC"
+    for f in trim_log next_restart_delay usb_udc usb_bind_when_ready; do
+        sed -n "/^$f() {\$/,/^}\$/p" "$LAUNCH_SRC"
+    done
+} > "$L/functions.sh"
+. "$L/functions.sh"
+for f in trim_log next_restart_delay usb_bind_when_ready; do
+    grep -q "^$f() {" "$L/functions.sh" || { echo "FAIL: no $f() in $LAUNCH_SRC"; fail=1; }
+done
+
+check "a receiver that stayed up restarts after the short delay" '[ "$(next_restart_delay 32 "$CONFIRM_AFTER_S")" = "$RESTART_DELAY_S" ]'
+check "a receiver that stopped early waits twice as long" '[ "$(next_restart_delay 2 0)" = 4 ] && [ "$(next_restart_delay 4 5)" = 8 ]'
+check "the wait between restarts stops growing at its limit" '[ "$(next_restart_delay 32 0)" = "$MAX_RESTART_DELAY_S" ] && [ "$(next_restart_delay "$MAX_RESTART_DELAY_S" 0)" = "$MAX_RESTART_DELAY_S" ]'
+
+seq 1 $((LOG_LINES_KEPT + 500)) > "$L/big.log"
+trim_log "$L/big.log"
+check "a long log is cut to its last lines" '[ "$(wc -l < "$L/big.log")" -eq "$LOG_LINES_KEPT" ] && [ "$(tail -n 1 "$L/big.log")" = "$((LOG_LINES_KEPT + 500))" ]'
+check "cutting a log leaves no scratch file" '[ ! -e "$L/big.log.tmp" ]'
+seq 1 10 > "$L/full.log"
+mkdir "$L/full.log.tmp"
+trim_log "$L/full.log" 2>/dev/null
+check "a log that can't be copied is emptied" '[ ! -s "$L/full.log" ]'
+trim_log "$L/missing.log"
+check "cutting a log that isn't there makes none" '[ ! -e "$L/missing.log" ]'
+
+mkdir -p "$L/ffs" "$L/gadget"
+sleep 0 &
+receiver=$!
+wait "$receiver"
+began=$(date +%s)
+usb_bind_when_ready
+bound=$?
+check "the wait for the USB function ends when the receiver has stopped" '[ "$bound" -ne 0 ] && [ "$(($(date +%s) - began))" -lt "$EP1_WAIT_S" ]'
+check "the stopped receiver left the USB controller unbound" '[ ! -e "$L/gadget/UDC" ]'
+
 [ "$fail" -eq 0 ] && echo "all passed"
 exit "$fail"
