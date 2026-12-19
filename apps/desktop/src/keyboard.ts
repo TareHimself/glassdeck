@@ -43,8 +43,12 @@ export const RUN_MOVES: Record<RunEvent["state"], readonly Run["state"][]> = {
   refused: ["idle", "needs_you", "failed", "backed_up"],
 };
 
+export function canTake(run: Run, event: RunEvent): boolean {
+  return RUN_MOVES[event.state].includes(run.state);
+}
+
 export function nextRun(run: Run, event: RunEvent): Run {
-  if (!RUN_MOVES[event.state].includes(run.state)) throw new Error(`a backup that's ${run.state} can't take ${event.state}`);
+  if (!canTake(run, event)) throw new Error(`a backup that's ${run.state} can't take ${event.state}`);
   const finished = run.state === "running" ? run.finished : [];
   switch (event.state) {
     case "started":
@@ -183,18 +187,67 @@ function lookIfShown() {
   if (!document.hidden && useKeyboard.getState().run.state !== "running") void refreshKeyboard();
 }
 
+/** The run after the back end's updates of its last run, in order. */
+export function replayedRun(updates: SetupUpdate[]): Run {
+  return updates.reduce<Run>(nextRun, IDLE);
+}
+
+/** Whether the run is being read from the back end, and whether an update arrived that the read may lack. */
+const catchingUp = { reading: false, stale: false };
+
+/** Sets the run to what the back end's updates say, reading them again if one arrived meanwhile. */
+async function catchUpWithBackup() {
+  if (catchingUp.reading) {
+    catchingUp.stale = true;
+    return;
+  }
+  catchingUp.reading = true;
+  try {
+    do {
+      catchingUp.stale = false;
+      const run = replayedRun(await commands.backupUpdates());
+      if (!catchingUp.stale) useKeyboard.setState({ run });
+    } while (catchingUp.stale);
+  } finally {
+    catchingUp.reading = false;
+  }
+}
+
+function catchUp() {
+  void catchUpWithBackup().catch((e: unknown) => console.error("catching up with the backup:", e));
+}
+
+/** An update that isn't a move from where this window thinks the run is means it missed some, so it catches up. */
+function hearSetupUpdate(update: SetupUpdate) {
+  const { run } = useKeyboard.getState();
+  if (catchingUp.reading || !canTake(run, update)) catchUp();
+  else useKeyboard.setState({ run: nextRun(run, update) });
+  if (update.state === "ended") {
+    void refreshBackups();
+    void refreshKeyboard();
+  }
+}
+
+function storedDismissed(): string[] {
+  const stored = localStorage.getItem(DISMISSED_KEY);
+  if (stored === null) return [];
+  try {
+    const ids: unknown = JSON.parse(stored);
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) throw new Error("it isn't a list of crash ids");
+    return ids;
+  } catch (e) {
+    console.error(`reading the dismissed crashes (${DISMISSED_KEY}):`, e);
+    return [];
+  }
+}
+
 /** Looks at the keyboard now, every few seconds while the window shows, and when it's shown again; follows backup runs. */
 export async function followKeyboard(): Promise<() => void> {
-  const unlisten = await events.setupUpdate.listen(({ payload }) => {
-    useKeyboard.setState(({ run }) => ({ run: nextRun(run, payload) }));
-    if (payload.state === "ended") {
-      void refreshBackups();
-      void refreshKeyboard();
-    }
-  });
+  const unlisten = await events.setupUpdate.listen(({ payload }) => hearSetupUpdate(payload));
+  catchUp();
   const saved = localStorage.getItem(FOLDER_KEY);
   const folder = saved ?? (await commands.defaultBackupsFolder().then((r) => (r.status === "ok" ? r.data : null)));
-  useKeyboard.setState({ folder, dismissed: JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]") as string[], rememberedSerial: localStorage.getItem(SERIAL_KEY) });
+  useKeyboard.setState({ folder, dismissed: storedDismissed(), rememberedSerial: localStorage.getItem(SERIAL_KEY) });
   void refreshBackups();
   void refreshKeyboard();
   const timer = window.setInterval(lookIfShown, LOOK_EVERY_MS);

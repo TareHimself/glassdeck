@@ -186,6 +186,8 @@ export const commands = {
 	/**  Asks for a folder to keep keyboard backups in. `None` when the dialog is cancelled. */
 	pickBackupsFolder: (options?: InvokeOptions) => typedError<string | null, KeyboardError>(__TAURI_INVOKE("pick_backups_folder", undefined, options)),
 	keyboardBackups: (folder: string, options?: InvokeOptions) => typedError<BackupSummary[], KeyboardError>(__TAURI_INVOKE("keyboard_backups", { folder }, options)),
+	/**  The last backup run's updates so far, for a window that missed some: replayed, they give where it is. */
+	backupUpdates: (options?: InvokeOptions) => __TAURI_INVOKE<SetupUpdate[]>("backup_updates", undefined, options),
 	/**  Starts backing up the keyboard into `folder`; progress arrives as `SetupUpdate`s. */
 	backUpKeyboard: (folder: string, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("back_up_keyboard", { folder }, options)),
 	installGlassdeck: (options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("install_glassdeck", undefined, options)),

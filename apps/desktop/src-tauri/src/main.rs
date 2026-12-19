@@ -161,10 +161,22 @@ async fn keyboard_backups(folder: String) -> Result<Vec<keyboard::BackupSummary>
 /// Starts backing up the keyboard into `folder`; progress arrives as `SetupUpdate`s.
 #[tauri::command]
 #[specta::specta]
-async fn back_up_keyboard(app: AppHandle, running: State<'_, keyboard::Running>, folder: String) -> Result<(), keyboard::KeyboardError> {
+async fn back_up_keyboard(
+    app: AppHandle,
+    running: State<'_, keyboard::Running>,
+    updates: State<'_, keyboard::BackupUpdates>,
+    folder: String,
+) -> Result<(), keyboard::KeyboardError> {
     let busy = Busy::start(&app, Task::Backup);
-    let running = running.inner().clone();
-    in_keyboard("starting the backup", move || keyboard::start_backup(app, running, PathBuf::from(folder), busy)).await
+    let (running, updates) = (running.inner().clone(), updates.inner().clone());
+    in_keyboard("starting the backup", move || keyboard::start_backup(app, running, updates, PathBuf::from(folder), busy)).await
+}
+
+/// The last backup run's updates so far, for a window that missed some: replayed, they give where it is.
+#[tauri::command]
+#[specta::specta]
+fn backup_updates(updates: State<'_, keyboard::BackupUpdates>) -> Vec<keyboard::SetupUpdate> {
+    updates.so_far()
 }
 
 #[tauri::command]
@@ -1577,6 +1589,7 @@ fn bindings() -> Builder<tauri::Wry> {
             default_backups_folder,
             pick_backups_folder,
             keyboard_backups,
+            backup_updates,
             back_up_keyboard,
             install_glassdeck,
             update_glassdeck,
@@ -1662,6 +1675,7 @@ fn main() {
         .manage(tray::Minimized::default())
         .manage(Glassdeckd::new(data.glassdeckd_log()))
         .manage(keyboard::Running::default())
+        .manage(keyboard::BackupUpdates::default())
         .manage(key_actuations::KeyActuations::open(&data.app()))
         .manage(LibraryCopies::default())
         .manage(Arc::clone(&secrets))

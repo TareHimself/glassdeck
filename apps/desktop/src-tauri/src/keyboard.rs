@@ -330,7 +330,7 @@ impl From<Step> for SetupStep {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Type, tauri_specta::Event)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, tauri_specta::Event)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum SetupUpdate {
     Started { step: SetupStep },
@@ -358,6 +358,46 @@ impl From<Event> for SetupUpdate {
             Event::Failed(step, _) => Self::Failed { step: step.into() },
         }
     }
+}
+
+/// The updates of the last backup run that say where it is, for a window that missed some. Kept
+/// until the next run starts.
+#[derive(Clone, Default)]
+pub struct BackupUpdates(Arc<Mutex<Vec<SetupUpdate>>>);
+
+impl BackupUpdates {
+    pub fn so_far(&self) -> Vec<SetupUpdate> {
+        self.lock().clone()
+    }
+
+    fn start(&self) {
+        self.lock().clear();
+    }
+
+    fn record(&self, update: &SetupUpdate) {
+        let mut updates = self.lock();
+        *updates = recorded(std::mem::take(&mut updates), update);
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<SetupUpdate>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// `updates` with `update`. Only the latest progress of a transfer is kept, and no other notes, since
+/// they don't change where the run is.
+fn recorded(mut updates: Vec<SetupUpdate>, update: &SetupUpdate) -> Vec<SetupUpdate> {
+    match update {
+        SetupUpdate::Note { progress: false, .. } => return updates,
+        SetupUpdate::Note { progress: true, .. } => {
+            if matches!(updates.last(), Some(SetupUpdate::Note { .. })) {
+                updates.pop();
+            }
+        }
+        _ => {}
+    }
+    updates.push(update.clone());
+    updates
 }
 
 #[derive(Clone, Debug, Serialize, Type)]
@@ -453,10 +493,13 @@ fn read_packages() -> Result<Packages, KeyboardError> {
 
 /// Starts the backup on its own thread; its steps arrive as [`SetupUpdate`]s, ending with
 /// [`SetupUpdate::Ended`].
-pub fn start_backup(app: AppHandle, running: Running, folder: PathBuf, busy: Busy) -> Result<(), KeyboardError> {
+pub fn start_backup(app: AppHandle, running: Running, updates: BackupUpdates, folder: PathBuf, busy: Busy) -> Result<(), KeyboardError> {
     let packages = read_packages()?;
     let using = running.start()?;
+    updates.start();
     let emit = move |app: &AppHandle, update: SetupUpdate| {
+        // Recorded first, so a window that asks after hearing it finds it there.
+        updates.record(&update);
         if let Err(e) = update.emit(app) {
             eprintln!("emitting a setup update: {e}");
         }
@@ -556,6 +599,26 @@ mod tests {
         assert!(matches!(running.start_with(|| panic!("it doesn't take a turn")), Err(KeyboardError::Busy)));
         drop(Using { busy: Arc::clone(&running.busy), turn: None });
         assert!(!running.is_running());
+    }
+
+    #[test]
+    fn a_backup_runs_updates_keep_where_it_is_and_only_the_latest_progress() {
+        let step = SetupStep::ScannerBackup;
+        let progress = |text: &str| SetupUpdate::Note { step, text: text.into(), progress: true };
+        let said = SetupUpdate::Note { step, text: "found it".into(), progress: false };
+        let heard = [SetupUpdate::Started { step }, said, progress("1 / 16 MiB"), progress("2 / 16 MiB"), SetupUpdate::Finished { step }, SetupUpdate::Ended];
+        let kept = heard.iter().fold(Vec::new(), recorded);
+        assert_eq!(kept, [SetupUpdate::Started { step }, progress("2 / 16 MiB"), SetupUpdate::Finished { step }, SetupUpdate::Ended]);
+    }
+
+    #[test]
+    fn a_new_backup_run_forgets_the_last_ones_updates() {
+        let updates = BackupUpdates::default();
+        updates.record(&SetupUpdate::Started { step: SetupStep::Probe });
+        updates.record(&SetupUpdate::Ended);
+        assert_eq!(updates.so_far().len(), 2, "kept after the run, for a window that loads later");
+        updates.start();
+        assert!(updates.so_far().is_empty());
     }
 
     fn scanned(firmware: &str) -> Scanner {
