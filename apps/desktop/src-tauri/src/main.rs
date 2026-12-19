@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod awake;
 mod backgrounds;
 mod canvas_preview;
 mod controllers;

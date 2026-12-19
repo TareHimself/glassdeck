@@ -21,6 +21,7 @@ use specta::Type;
 use tauri::AppHandle;
 use tauri_specta::Event as _;
 
+use crate::awake::Awake;
 use crate::key_actuations::{self, KeyActuations};
 use crate::keyboard_update::{self, InstalledGlassdeck};
 use crate::logged::logged;
@@ -432,18 +433,18 @@ impl Running {
     }
 
     /// Takes the keyboard for a backup or update, until what it returns is dropped. Waits for a look
-    /// to finish.
+    /// to finish. The PC is kept awake for as long.
     pub fn start(&self) -> Result<Using, KeyboardError> {
-        self.start_with(take_turn)
+        self.start_with(take_turn, Awake::hold)
     }
 
-    fn start_with(&self, take_turn: impl FnOnce() -> Result<Turn, KeyboardError>) -> Result<Using, KeyboardError> {
+    fn start_with(&self, take_turn: impl FnOnce() -> Result<Turn, KeyboardError>, keep_awake: impl FnOnce() -> Awake) -> Result<Using, KeyboardError> {
         if self.busy.swap(true, Ordering::SeqCst) {
             return Err(KeyboardError::Busy);
         }
         let _looking = self.looking.lock().unwrap_or_else(PoisonError::into_inner);
         match take_turn() {
-            Ok(turn) => Ok(Using { busy: Arc::clone(&self.busy), turn: Some(turn) }),
+            Ok(turn) => Ok(Using { busy: Arc::clone(&self.busy), turn: Some(turn), _awake: keep_awake() }),
             Err(e) => {
                 self.busy.store(false, Ordering::SeqCst);
                 Err(e)
@@ -455,6 +456,8 @@ impl Running {
 pub struct Using {
     busy: Arc<AtomicBool>,
     turn: Option<Turn>,
+    /// The PC may sleep again once the keyboard is free.
+    _awake: Awake,
 }
 
 impl Drop for Using {
@@ -624,12 +627,25 @@ mod tests {
     #[test]
     fn only_one_thing_runs_and_a_failed_start_doesnt_leave_it_busy() {
         let running = Running::default();
-        assert!(matches!(running.start_with(|| Err(KeyboardError::InUse)), Err(KeyboardError::InUse)));
+        let never_awake = || -> Awake { panic!("nothing started, so the PC isn't kept awake") };
+        assert!(matches!(running.start_with(|| Err(KeyboardError::InUse), never_awake), Err(KeyboardError::InUse)));
         assert!(!running.is_running());
         running.busy.store(true, Ordering::SeqCst);
-        assert!(matches!(running.start_with(|| panic!("it doesn't take a turn")), Err(KeyboardError::Busy)));
-        drop(Using { busy: Arc::clone(&running.busy), turn: None });
+        assert!(matches!(running.start_with(|| panic!("it doesn't take a turn"), never_awake), Err(KeyboardError::Busy)));
+        drop(Using { busy: Arc::clone(&running.busy), turn: None, _awake: Awake::until(|| {}) });
         assert!(!running.is_running());
+    }
+
+    #[test]
+    fn the_pc_is_kept_awake_exactly_while_the_keyboard_is_taken() {
+        let running = Running::default();
+        let asleep = Arc::new(AtomicBool::new(false));
+        let may_sleep = Arc::clone(&asleep);
+        running.busy.store(true, Ordering::SeqCst);
+        let using = Using { busy: Arc::clone(&running.busy), turn: None, _awake: Awake::until(move || may_sleep.store(true, Ordering::SeqCst)) };
+        assert!(running.is_running() && !asleep.load(Ordering::SeqCst));
+        drop(using);
+        assert!(!running.is_running() && asleep.load(Ordering::SeqCst));
     }
 
     #[test]
