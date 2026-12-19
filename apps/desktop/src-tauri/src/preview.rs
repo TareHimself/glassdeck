@@ -13,7 +13,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use base64::Engine;
 use glassdeck_host::{HostSide, Media, Services, Sources, Stores, Wake};
 use glassdeck_luau::options::{Secrets, changed_secrets, read_values};
@@ -26,7 +26,7 @@ use specta::Type;
 use tauri::AppHandle;
 use tauri_specta::Event as _;
 
-use crate::library::{Dims, SourceFile};
+use crate::library::{Dims, SCRIPTS, SourceFile};
 use crate::secrets::ChosenSecrets;
 use glassdeck_platform::secrets::MemorySecrets;
 
@@ -373,6 +373,9 @@ pub(crate) fn show(
     size: Dims,
     values: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Running> {
+    if let Some(stray) = files.iter().find(|file| !SCRIPTS.contains(&file.name.as_str())) {
+        bail!("{} isn't a file the editor writes", stray.name);
+    }
     let source = cx.scratch.join(slot).join("source");
     if source.exists() {
         fs::remove_dir_all(&source).with_context(|| format!("clearing {}", source.display()))?;
@@ -624,6 +627,25 @@ secret(\"token\", \"Token\")
         let errors = seen.iter().filter(|u| matches!(u, PreviewChange::Log { level: LogLevel::Error, text, .. } if text.contains("boom"))).count();
         assert_eq!(errors, 1);
 
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_file_the_editor_doesnt_write_is_refused_before_anything_is_written() {
+        let root = std::env::temp_dir().join(format!("glassdeck-preview-stray-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let folder = new_widget(&root);
+        let outside = root.join("outside.luau");
+        let (cx, _) = session();
+        for name in [outside.to_string_lossy().into_owned(), "../outside.luau".into(), "manifest.json".into()] {
+            let stray = SourceFile { name: name.clone(), text: "-- stray\n".into() };
+            let Err(refusal) = show(&cx, "stray", &folder, &[stray], Dims { w: 320, h: 160 }, &serde_json::Map::new()) else {
+                panic!("{name} was written");
+            };
+            assert_eq!(refusal.to_string(), format!("{name} isn't a file the editor writes"));
+        }
+        assert!(!outside.exists());
+        assert!(!cx.scratch.join("stray").exists(), "the scratch folder wasn't touched");
         fs::remove_dir_all(&root).unwrap();
     }
 
