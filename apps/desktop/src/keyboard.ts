@@ -104,6 +104,34 @@ export function transfer(progress: string | null): { percent: number; amount: st
   return { percent: Math.min(100, Math.round((done / total) * 100)), amount: `${done.toFixed(1)} / ${Number(total.toFixed(1))} ${m[3]}` };
 }
 
+/** Something the page asked the app to do to the keyboard and waits for: Install, or Restore. */
+export type Request = { state: "idle" } | { state: "running" } | { state: "refused"; reason: string };
+
+export type RequestEvent = { state: "started" } | { state: "done" } | { state: "refused"; reason: string };
+
+/** The request states each event may arrive in. */
+export const REQUEST_MOVES: Record<RequestEvent["state"], readonly Request["state"][]> = {
+  started: ["idle", "refused"],
+  done: ["running"],
+  refused: ["running"],
+};
+
+export function canRequest(request: Request, event: RequestEvent): boolean {
+  return REQUEST_MOVES[event.state].includes(request.state);
+}
+
+export function nextRequest(request: Request, event: RequestEvent): Request {
+  if (!canRequest(request, event)) throw new Error(`a request that's ${request.state} can't take ${event.state}`);
+  switch (event.state) {
+    case "started":
+      return { state: "running" };
+    case "done":
+      return { state: "idle" };
+    case "refused":
+      return { state: "refused", reason: event.reason };
+  }
+}
+
 /** Tauri itself rejects with a plain string (a command it won't run), not one of our errors. */
 export function describeKeyboardError(error: KeyboardError | string): string {
   if (typeof error === "string") return error;
@@ -143,9 +171,36 @@ type Store = {
   dismissed: string[];
   /** The serial the key scanner last reported on this PC, for while it can't say. */
   rememberedSerial: string | null;
+  install: Request;
+  restore: Request;
 };
 
-export const useKeyboard = create<Store>(() => ({ keyboard: null, lookError: null, folder: null, backups: [], backupsError: null, run: IDLE, dismissed: [], rememberedSerial: null }));
+export const useKeyboard = create<Store>(() => ({ keyboard: null, lookError: null, folder: null, backups: [], backupsError: null, run: IDLE, dismissed: [], rememberedSerial: null, install: { state: "idle" }, restore: { state: "idle" } }));
+
+type Answered = { status: "ok" } | { status: "error"; error: KeyboardError };
+
+/** Sends `command` unless this request is already running, and keeps how it went. */
+async function request(which: "install" | "restore", command: () => Promise<Answered>) {
+  const move = (event: RequestEvent) => useKeyboard.setState((s) => ({ [which]: nextRequest(s[which], event) }));
+  if (!canRequest(useKeyboard.getState()[which], { state: "started" })) return;
+  move({ state: "started" });
+  try {
+    const answered = await command();
+    move(answered.status === "error" ? { state: "refused", reason: describeKeyboardError(answered.error) } : { state: "done" });
+  } catch (e) {
+    console.error(`asking the app to ${which}:`, e);
+    move({ state: "refused", reason: String(e) });
+  }
+}
+
+export const installGlassdeck = () => request("install", () => commands.installGlassdeck());
+
+export const restoreFluxSoftware = (backup: BackupSummary) => request("restore", () => commands.restoreFluxSoftware(backup.file));
+
+/** Whether a backup, an install or a restore is running. A backup waiting on the user has stopped, so it doesn't count. */
+export function keyboardTaken({ run, install, restore }: Pick<Store, "run" | "install" | "restore">): boolean {
+  return run.state === "running" || install.state === "running" || restore.state === "running";
+}
 
 export async function refreshKeyboard() {
   const looked = await commands.keyboard();

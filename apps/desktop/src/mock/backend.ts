@@ -1408,9 +1408,26 @@ export function installMockBackend() {
       const handler = handlers[cmd];
       if (!handler) throw new Error(`mock backend: no handler for ${cmd}`);
       commandCalls.set(cmd, (commandCalls.get(cmd) ?? 0) + 1);
-      const answer = handler((payload ?? {}) as Args);
       const waiting = heldCalls.get(cmd);
-      return waiting ? new Promise((answered) => waiting.push(() => answered(answer))) : answer;
+      if (!waiting) return handler((payload ?? {}) as Args);
+      let outcome: () => unknown;
+      try {
+        const answer = handler((payload ?? {}) as Args);
+        outcome = () => answer;
+      } catch (refusal) {
+        outcome = () => {
+          throw refusal;
+        };
+      }
+      return new Promise((answered, refused) =>
+        waiting.push(() => {
+          try {
+            answered(outcome());
+          } catch (refusal) {
+            refused(refusal);
+          }
+        }),
+      );
     },
     { shouldMockEvents: true },
   );

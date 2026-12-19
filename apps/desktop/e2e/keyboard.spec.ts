@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Keyboard, Scanner, SetupUpdate } from "../src/bindings";
-import { BACKUP_ROWS, canTake, IDLE, nextRun, replayedRun, rowState, RUN_MOVES, serialOf, serialToRemember, type Run, type RunEvent } from "../src/keyboard";
+import { BACKUP_ROWS, canRequest, canTake, IDLE, keyboardTaken, nextRequest, nextRun, replayedRun, REQUEST_MOVES, rowState, RUN_MOVES, serialOf, serialToRemember, type Request, type RequestEvent, type Run, type RunEvent } from "../src/keyboard";
 
 /** Loads the app with the mock keyboard running Flux software or Glassdeck. */
 async function withKeyboard(page: Page, software: "flux" | "glassdeck" | "unknown", driver: "missing" | "ready" = "missing") {
@@ -279,6 +279,84 @@ test("a damaged list of dismissed crashes doesn't stop the app looking at the ke
   await page.addInitScript(() => localStorage.setItem("glassdeck.dismissedCrashes", "{not a list"));
   await page.goto("/keyboard");
   await expect(section(page, "Key scanner").getByRole("status")).toHaveText(MOCK_CRASH);
+});
+
+const hold = (page: Page, command: string) => page.evaluate((c) => window.glassdeckMock!.holdCommand(c), command);
+const release = (page: Page, command: string) => page.evaluate((c) => window.glassdeckMock!.releaseCommand(c, "oldest"), command);
+const calls = (page: Page, command: string) => page.evaluate((c) => window.glassdeckMock!.commandCalls(c), command);
+
+test("Install can't be started twice, or while a backup runs", async ({ page }) => {
+  await withKeyboard(page, "flux");
+  await page.goto("/keyboard");
+  await section(page, "Backups").getByRole("button", { name: "Import zip" }).click();
+  const software = section(page, "Software");
+  const install = software.getByRole("button", { name: "Install Glassdeck" });
+  await expect(install).toBeEnabled();
+
+  await hold(page, "install_glassdeck");
+  await install.click();
+  await expect(install).toBeDisabled();
+  await install.dispatchEvent("click");
+  expect(await calls(page, "install_glassdeck")).toBe(1);
+  await release(page, "install_glassdeck");
+  await expect(software.getByRole("alert")).toContainText("Installing from the app isn't ready yet");
+  await expect(install).toBeEnabled();
+
+  await sendSetup(page, { state: "started", step: "scanner_driver" });
+  await expect(install).toBeDisabled();
+  await sendSetup(page, { state: "needs_you", step: "scanner_driver", todo: ["Install WinUSB"] });
+  await sendSetup(page, { state: "ended" });
+  await expect(install).toBeEnabled();
+});
+
+test("Restore can't be started twice, or during a backup", async ({ page }) => {
+  await withKeyboard(page, "glassdeck");
+  await page.goto("/keyboard");
+  await section(page, "Backups").getByRole("button", { name: "Import folder" }).click();
+  const restore = section(page, "Restore Flux software");
+  const start = restore.getByRole("button", { name: "Restore", exact: true });
+
+  await hold(page, "restore_flux_software");
+  await start.click();
+  await restore.getByRole("button", { name: "Restore now" }).click();
+  await expect(start).toBeDisabled();
+  await expect(restore.getByRole("button", { name: "Restore now" })).toHaveCount(0);
+  await release(page, "restore_flux_software");
+  await expect(restore.getByRole("alert")).toContainText("checked out, but restoring isn't ready yet");
+  await expect(start).toBeEnabled();
+  expect(await calls(page, "restore_flux_software")).toBe(1);
+
+  await start.click();
+  await expect(restore.getByRole("button", { name: "Restore now" })).toBeVisible();
+  await sendSetup(page, { state: "started", step: "scanner_found" });
+  await expect(restore.getByRole("button", { name: "Restore now" })).toHaveCount(0);
+  await expect(start).toBeDisabled();
+});
+
+test("a request takes each event only in the states its table lists", () => {
+  const requests: Record<Request["state"], Request> = { idle: { state: "idle" }, running: { state: "running" }, refused: { state: "refused", reason: "busy" } };
+  const events: Record<RequestEvent["state"], RequestEvent> = { started: { state: "started" }, done: { state: "done" }, refused: { state: "refused", reason: "busy" } };
+  for (const [event, from] of Object.entries(REQUEST_MOVES) as [RequestEvent["state"], readonly Request["state"][]][]) {
+    for (const state of Object.keys(requests) as Request["state"][]) {
+      const move = () => nextRequest(requests[state], events[event]);
+      expect(canRequest(requests[state], events[event]), `${event} in ${state}`).toBe(from.includes(state));
+      if (from.includes(state)) expect(move, `${event} in ${state}`).not.toThrow();
+      else expect(move, `${event} in ${state}`).toThrow();
+    }
+  }
+  expect(nextRequest(requests.idle, events.started)).toEqual({ state: "running" });
+  expect(nextRequest(requests.running, events.done)).toEqual({ state: "idle" });
+  expect(nextRequest(requests.running, events.refused)).toEqual({ state: "refused", reason: "busy" });
+});
+
+test("the keyboard is taken while a backup, an install or a restore runs", () => {
+  const free = { run: IDLE, install: { state: "idle" }, restore: { state: "refused", reason: "not ready" } } satisfies Parameters<typeof keyboardTaken>[0];
+  expect(keyboardTaken(free)).toBe(false);
+  expect(keyboardTaken({ ...free, run: { state: "backed_up", file: "one.zip" } })).toBe(false);
+  expect(keyboardTaken({ ...free, run: { state: "running", finished: [], current: null, progress: null } })).toBe(true);
+  expect(keyboardTaken({ ...free, run: { state: "needs_you", finished: [], current: "scanner_driver", todo: [] } })).toBe(false);
+  expect(keyboardTaken({ ...free, install: { state: "running" } })).toBe(true);
+  expect(keyboardTaken({ ...free, restore: { state: "running" } })).toBe(true);
 });
 
 test("replaying the back end's updates gives where the backup run is", () => {
