@@ -1,13 +1,16 @@
 import type { ReactNode } from "react";
+import { GridHoverPlay, useHoverPlay } from "./hoverPlay";
 import styles from "./LibraryGrid.module.css";
 import { PlainButton, Text } from "../ui";
 
-/** Cards in as many columns of at least `minColWidth` as fit. */
+/** Cards in as many columns of at least `minColWidth` as fit. One of them plays at a time. */
 export function LibraryGrid({ minColWidth = 260, children }: { minColWidth?: number; children: ReactNode }) {
   return (
-    <div className="grid gap-lg" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(${minColWidth}px, 100%), 1fr))` }}>
-      {children}
-    </div>
+    <GridHoverPlay value={useHoverPlay()}>
+      <div className="grid gap-lg" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(${minColWidth}px, 100%), 1fr))` }}>
+        {children}
+      </div>
+    </GridHoverPlay>
   );
 }
 

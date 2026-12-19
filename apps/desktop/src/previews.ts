@@ -266,7 +266,7 @@ export function useWidgetPreview(id: string | null, size: Dims): WidgetLive {
     });
     return () => {
       void listening.then((unlisten) => unlisten());
-      void commands.stopPreview();
+      void commands.stopPreview(run);
     };
   }, [id, size.w, size.h]);
   return live;

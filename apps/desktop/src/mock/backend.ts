@@ -910,8 +910,8 @@ const handlers: Record<string, (args: Args) => unknown> = {
     if (down && state.effectRun !== null) playEffect(state.effectRun, key as number);
     return null;
   },
-  stop_effect_preview: () => {
-    state.effectRun = null;
+  stop_effect_preview: ({ run }) => {
+    if (state.effectRun === run) state.effectRun = null;
     return null;
   },
   effect_still: () => ringAround(PANEL_LAYOUT.labels.indexOf("J"), 0.5),

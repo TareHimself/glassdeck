@@ -118,6 +118,20 @@ test("library cards play once hovered for a moment, and stop when left", async (
   }
 });
 
+test("only one card of a grid plays: hovering another takes over from one that kept focus", async ({ page }) => {
+  await page.goto("/widgets");
+  const focused = page.getByRole("link", { name: /Clock/ });
+  const hovered = page.getByRole("link", { name: /Now playing/ });
+  const playing = page.getByRole("img", { name: "Previewing" });
+  await focused.focus();
+  await expect(focused.getByRole("img", { name: "Previewing" })).toBeVisible();
+  await hovered.hover();
+  await expect(hovered.getByRole("img", { name: "Previewing" })).toBeVisible();
+  await expect(playing).toHaveCount(1);
+  await page.mouse.move(0, 0);
+  await expect(playing).toHaveCount(0);
+});
+
 test("a card whose widget is broken shows why instead of loading forever", async ({ page }) => {
   await page.goto("/widgets");
   const card = page.getByRole("link", { name: /Pomodoro/ });

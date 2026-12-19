@@ -111,7 +111,7 @@ export function WidgetEditor() {
     });
     return () => {
       void listening.then((unlisten) => unlisten());
-      void commands.stopPreview();
+      if (run.current !== null) void commands.stopPreview(run.current);
     };
   }, []);
 

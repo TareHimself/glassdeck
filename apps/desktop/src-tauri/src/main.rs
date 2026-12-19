@@ -1328,8 +1328,8 @@ fn preview_options(preview: State<'_, Preview>, values: serde_json::Map<String, 
 
 #[tauri::command]
 #[specta::specta]
-fn stop_preview(preview: State<'_, Preview>) {
-    preview.send(preview::Command::Stop);
+fn stop_preview(preview: State<'_, Preview>, run: preview::PreviewRun) {
+    preview.send(preview::Command::Stop(run));
 }
 
 async fn effect_source(effect: PreviewedEffect) -> Result<EffectSource, LibraryError> {
@@ -1362,8 +1362,8 @@ fn press_effect_key(preview: State<'_, EffectPreview>, key: u16, down: bool) {
 
 #[tauri::command]
 #[specta::specta]
-fn stop_effect_preview(preview: State<'_, EffectPreview>) {
-    preview.send(effect_preview::Command::Stop);
+fn stop_effect_preview(preview: State<'_, EffectPreview>, run: preview::PreviewRun) {
+    preview.send(effect_preview::Command::Stop(run));
 }
 
 /// A press of J, as a library card shows the effect. `None` if it draws nothing there then.

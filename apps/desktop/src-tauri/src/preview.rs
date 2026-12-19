@@ -57,6 +57,35 @@ pub enum LogLevel {
 #[serde(transparent)]
 pub struct PreviewRun(pub u32);
 
+/// Which run a preview shows, so a stop ends only the run it names.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ShownRun {
+    run: Option<PreviewRun>,
+    /// A run whose stop got here before its start, which then mustn't start.
+    stopped_first: Option<PreviewRun>,
+}
+
+impl ShownRun {
+    /// Whether `run` starts. It becomes the shown run if so.
+    pub fn show(&mut self, run: PreviewRun) -> bool {
+        if self.stopped_first.take() == Some(run) {
+            return false;
+        }
+        self.run = Some(run);
+        true
+    }
+
+    /// Whether `run` was the shown run, which is then over.
+    pub fn stop(&mut self, run: PreviewRun) -> bool {
+        if self.run == Some(run) {
+            self.run = None;
+            return true;
+        }
+        self.stopped_first = Some(run);
+        false
+    }
+}
+
 /// Something the widget preview did, in the run it belongs to.
 #[derive(Clone, Debug, Serialize, Type, tauri_specta::Event)]
 pub struct PreviewUpdate {
@@ -83,7 +112,7 @@ pub enum Command {
     Options(serde_json::Map<String, serde_json::Value>),
     /// A secret of this package was typed in: its host.luau gets it
     SecretChosen(String),
-    Stop,
+    Stop(PreviewRun),
     /// A `net` answer arrived for host.luau
     Answered,
     /// The window was shown or hidden; hidden, nothing is drawn
@@ -166,11 +195,15 @@ fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake, secrets: Arc<ChosenSec
         Err(e) => return eprintln!("preview: {e:#}"),
     };
     let mut running: Option<Running> = None;
+    let mut shown = ShownRun::default();
     let mut hidden = false;
     loop {
         let wait = if hidden { HIDDEN_WAIT } else { running.as_ref().map_or(IDLE, |r| wait_for(r, Instant::now())) };
         match rx.recv_timeout(wait) {
             Ok(Command::Show { run, folder, files, size, values }) => {
+                if !shown.show(run) {
+                    continue;
+                }
                 current.set(run);
                 let working = running.as_ref().is_some_and(|r| r.instance.error().is_none());
                 match show(&cx, EDITOR_SLOT, &folder, &files, size, &values) {
@@ -200,7 +233,11 @@ fn run(app: AppHandle, rx: Receiver<Command>, wake: Wake, secrets: Arc<ChosenSec
                     secret_chosen(&cx, r, &package);
                 }
             }
-            Ok(Command::Stop) => running = None,
+            Ok(Command::Stop(run)) => {
+                if shown.stop(run) {
+                    running = None;
+                }
+            }
             Ok(Command::Visible(visible)) => hidden = !visible,
             Ok(Command::Answered) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
@@ -477,6 +514,27 @@ mod tests {
         let new = NewWidget { title: "Sky".into(), id: "local.user.sky".into(), sizing: Sizing::Fixed { size } };
         create_widget(root, new).unwrap();
         root.join("widget.local.user.sky")
+    }
+
+    #[test]
+    fn a_stop_ends_only_the_run_it_names() {
+        let (first, second) = (PreviewRun(1), PreviewRun(2));
+        let mut shown = ShownRun::default();
+        assert!(shown.show(first));
+        assert!(shown.show(second), "a new run replaces the last");
+        assert!(!shown.stop(first), "the first run is no longer the one shown");
+        assert!(shown.stop(second));
+        assert!(!shown.stop(second), "it's already over");
+    }
+
+    #[test]
+    fn a_run_stopped_before_it_starts_never_starts() {
+        let (early, next) = (PreviewRun(1), PreviewRun(2));
+        let mut shown = ShownRun::default();
+        assert!(!shown.stop(early));
+        assert!(!shown.show(early));
+        assert!(shown.show(next), "the run after it starts");
+        assert!(shown.stop(next));
     }
 
     #[test]

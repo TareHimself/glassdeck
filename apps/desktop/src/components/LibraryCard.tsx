@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router";
-import { useHoverPlay } from "./hoverPlay";
+import { useGridHoverPlay } from "./hoverPlay";
 import { Input, Menu, MenuDivider, MenuItem, MenuLink, Tag } from "../ui";
 import styles from "./LibraryCard.module.css";
 
@@ -45,7 +45,7 @@ function DotsIcon() {
 
 /** A widget or background in the library: its preview, title and tags; opened to edit, or picked. */
 export function LibraryCard({ id, title, version, preview, tags, inUse, inUseTag = "row", use }: Props) {
-  const { live, start, stop } = useHoverPlay();
+  const { live, start, stop } = useGridHoverPlay();
   const [renaming, setRenaming] = useState(false);
   const renameField = useRef<HTMLInputElement>(null);
   const body = (name: ReactNode) => (

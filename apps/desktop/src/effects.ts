@@ -143,6 +143,10 @@ export function useEffectPreview(effect: PreviewedEffect | null, key: string, on
   log.current = onLog;
   const latest = useRef(effect);
   latest.current = effect;
+  const stopCurrent = () => {
+    if (current.current !== null) void commands.stopEffectPreview(current.current);
+    current.current = null;
+  };
 
   useEffect(() => {
     const listening = events.effectPreviewUpdate.listen(({ payload }) => {
@@ -162,7 +166,7 @@ export function useEffectPreview(effect: PreviewedEffect | null, key: string, on
     });
     return () => {
       void listening.then((unlisten) => unlisten());
-      void commands.stopEffectPreview();
+      stopCurrent();
     };
   }, []);
 
@@ -171,8 +175,7 @@ export function useEffectPreview(effect: PreviewedEffect | null, key: string, on
     picture.set(null);
     setRun({ state: "running" });
     if (!wanted) {
-      current.current = null;
-      void commands.stopEffectPreview();
+      stopCurrent();
       return;
     }
     const started = nextPreviewRun();

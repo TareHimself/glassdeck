@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 /** How long a card is hovered or focused before its preview starts running, so passing over doesn't start one. */
 export const HOVER_PLAY_DELAY_MS = 600;
@@ -17,4 +17,13 @@ export function useHoverPlay() {
     setLive((was) => (was === key ? null : was));
   }, []);
   return { live, start, stop };
+}
+
+/** A grid's one hover play, so only one of its cards plays at a time. */
+export const GridHoverPlay = createContext<ReturnType<typeof useHoverPlay> | null>(null);
+
+export function useGridHoverPlay() {
+  const play = useContext(GridHoverPlay);
+  if (!play) throw new Error("a library card must be inside a LibraryGrid");
+  return play;
 }
