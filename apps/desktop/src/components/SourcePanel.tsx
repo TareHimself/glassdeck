@@ -122,6 +122,16 @@ function useRunErrorMarker(error: ScriptError | null, tab: string) {
   }, [error, tab]);
 }
 
+/** Monaco keeps a file's text by its name alone, so without this the next package's `keyboard.luau` would open with this one's. */
+function useForgetFilesOnLeaving() {
+  useEffect(
+    () => () => {
+      for (const model of monaco.editor.getModels()) model.dispose();
+    },
+    [],
+  );
+}
+
 const NO_LINES: LineRange[] = [];
 
 function useHighlightedLines(lines: LineRange[], editor: monaco.editor.IStandaloneCodeEditor | null, tab: string) {
@@ -160,6 +170,7 @@ export function SourcePanel({ className, tabs, tab, onTab, files, onEdit, status
   const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
   const editorMounted = editor !== null;
   const languageUnavailable = useLanguageServers(language, tab, editorMounted);
+  useForgetFilesOnLeaving();
   useRunErrorMarker(runError, `${tab}:${editorMounted}`);
   useProblemMarkers(problems, `${tab}:${editorMounted}`);
   useHighlightedLines(highlighted, editor, tab);

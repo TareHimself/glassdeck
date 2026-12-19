@@ -59,3 +59,15 @@ test("the debug log doesn't scroll the page when an editor opens", async ({ page
   await expect(page.getByLabel("Debug log")).toBeAttached();
   await expect(page.getByRole("link", { name: "← Key sets" })).toBeInViewport();
 });
+
+test("an editor shows its own package's files after another package's editor", async ({ page }) => {
+  const code = page.locator(".view-lines");
+  await page.goto("/widgets/widget.local.user.clock");
+  await expect(code).toContainText("Draws the time");
+  await page.getByRole("tab", { name: "config.luau" }).click();
+  await expect(code).not.toContainText("Draws the time");
+  await page.getByRole("link", { name: "← Widgets" }).click();
+  await page.getByRole("link", { name: /Pomodoro/ }).first().click();
+  await expect(code).toContainText("nil.label");
+  await expect(code).not.toContainText("Draws the time");
+});
