@@ -99,9 +99,22 @@ function tokensCss(t, json) {
   return `${faces.join("\n")}\n\n:root, [data-theme="dark"] {\n${variables.join("\n")}\n}\n\n${styles.join("\n")}\n`;
 }
 
+/** The variables a design system page makes itself from tokens.json. It never loads tokens.css. */
+function pageVariables(json) {
+  const lists = Object.values(json).flatMap((family) => (Array.isArray(family?.tokens) ? family.tokens.map((t) => t.name) : []));
+  return new Set([...lists, ...Object.keys(json.type.families).map((key) => `font-${key}`)].map((name) => `--${name}`));
+}
+
+/** The tokens tokens.json has no place for under our names, so bundle.css sets them. */
+function variablesThePageLacks(tokens, json) {
+  const made = pageVariables(json);
+  const lacking = Object.entries(tokenVariables(tokens)).filter(([name]) => !made.has(name));
+  return `:root { ${lacking.map(([name, value]) => `${name}: ${value};`).join(" ")} }`;
+}
+
 /** Tailwind's own variables and the ones a component sets on itself are used with a fallback. */
-function undefinedVariables(css) {
-  const set = new Set([...css.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map((m) => m[1]));
+function undefinedVariables(css, alreadySet) {
+  const set = new Set([...alreadySet, ...[...css.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map((m) => m[1])]);
   return [...new Set([...css.matchAll(/var\((--[a-zA-Z0-9-]+)\)/g)].map((m) => m[1]))].filter((name) => !set.has(name));
 }
 
@@ -134,8 +147,8 @@ export async function buildDesignSystem({ synced = new Date().toISOString().slic
   const source = { source: "github", repo: "TareHimself/glassdeck", ref: commit(), package: "apps/desktop", paths: { tokens: ["apps/desktop/src/tokens.json"], styles: ["apps/desktop/src/ui/looks.ts", "apps/desktop/design/ui.css"] }, synced };
   const json = tokensJson(tokens, notes, users, source);
   const css = tokensCss(tokens, json);
-  const ui = `${await boardClassesCss()}\n${read(join(DESIGN, "ui.css"))}`;
-  const missing = undefinedVariables(`${css}\n${ui}`);
+  const ui = `${variablesThePageLacks(tokens, json)}\n${await boardClassesCss()}\n${read(join(DESIGN, "ui.css"))}`;
+  const missing = undefinedVariables([ui, ...Object.values(componentFiles())].join("\n"), pageVariables(json));
   if (missing.length) throw new Error(`the design system uses variables it never sets: ${missing.join(", ")}`);
   const stamp = createHash("sha256").update(css).update(ui).digest("hex").slice(0, 16);
   return {
