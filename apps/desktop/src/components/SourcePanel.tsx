@@ -41,7 +41,7 @@ export function useSaveShortcut(save: () => void) {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        latest.current();
+        if (!e.repeat) latest.current();
       }
     };
     window.addEventListener("keydown", onKey, true);

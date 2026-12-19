@@ -83,14 +83,14 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
   const dirty =
     loaded.state === "ready" && (title !== loaded.summary.title || version !== loaded.summary.version || !filesSaved || (parts.edited?.(loaded.summary) ?? false));
 
-  const save = async (): Promise<boolean> => {
+  const saveOnce = async (): Promise<boolean> => {
     const refused = parts.refuse?.() ?? null;
     if (refused) {
       setProblem(refused);
       return false;
     }
     const formatted = await formatScripts(files);
-    setFiles(formatted);
+    setFiles((now) => (sameFiles(now, files) ? formatted : now));
     const result = await parts.save({ title, version, files: listOf(formatted, parts.order) });
     if (result.status === "error") {
       setProblem(result.error);
@@ -103,6 +103,15 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
     parts.saved?.(result.data);
     await runCheck();
     return true;
+  };
+
+  const saving = useRef<Promise<boolean> | null>(null);
+  /** One save at a time: asking again while one runs gets that one's answer. */
+  const save = (): Promise<boolean> => {
+    saving.current ??= saveOnce().finally(() => {
+      saving.current = null;
+    });
+    return saving.current;
   };
 
   useSaveShortcut(() => void (dirty && save()));

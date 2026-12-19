@@ -71,3 +71,27 @@ test("an editor shows its own package's files after another package's editor", a
   await expect(code).toContainText("nil.label");
   await expect(code).not.toContainText("Draws the time");
 });
+
+test("text typed while a save is formatting stays, and a second Ctrl+S doesn't start another save", async ({ page }) => {
+  const code = page.locator(".view-lines");
+  const heldFormats = () => page.evaluate(() => window.glassdeckMock?.heldCalls("format_luau"));
+  await page.goto("/widgets/widget.local.user.clock");
+  await expect(code).toContainText("Draws the time");
+  await code.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("\n--early");
+  await page.evaluate(() => window.glassdeckMock?.holdCommand("format_luau"));
+  await page.keyboard.press("Control+s");
+  await expect.poll(heldFormats).toBeGreaterThan(0);
+  const oneSave = await heldFormats();
+
+  await page.keyboard.press("Control+s");
+  await page.keyboard.type("later");
+  await expect(code).toContainText("--earlylater");
+  expect(await heldFormats()).toBe(oneSave);
+
+  await page.evaluate(() => window.glassdeckMock?.stopHolding("format_luau"));
+  await expect.poll(() => page.evaluate(() => window.glassdeckMock?.commandCalls("save_widget"))).toBe(1);
+  await expect(code).toContainText("--earlylater");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+});

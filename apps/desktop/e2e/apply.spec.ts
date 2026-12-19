@@ -203,6 +203,22 @@ test("a key effect that isn't on the keyboard applies from its editor, then read
   await expect(page.getByRole("button", { name: "Apply to keyboard" })).toBeEnabled();
 });
 
+test("Apply clicked twice while it saves an edit saves and applies once", async ({ page }) => {
+  const calls = (command: string) => page.evaluate((command) => window.glassdeckMock?.commandCalls(command), command);
+  await page.goto("/effects/effect.local.user.glow");
+  await expect(page.getByRole("heading", { name: "Glow" })).toBeVisible();
+  await page.getByRole("region", { name: "Settings" }).getByLabel("Linger").fill("1.5");
+  await page.evaluate(() => window.glassdeckMock?.holdCommand("save_effect"));
+  await page.getByRole("button", { name: "Apply to keyboard" }).dblclick();
+  await expect.poll(() => page.evaluate(() => window.glassdeckMock?.heldCalls("save_effect"))).toBe(1);
+  await expect(page.getByRole("button", { name: "Applying…" })).toBeDisabled();
+
+  await page.evaluate(() => window.glassdeckMock?.stopHolding("save_effect"));
+  await expect(upToDate(page)).toBeDisabled();
+  expect(await calls("save_effect")).toBe(1);
+  expect(await calls("apply_theme")).toBe(1);
+});
+
 test("the theme's key effect reads Keyboard up to date in its editor", async ({ page }) => {
   await page.goto("/effects/effect.local.user.sparkle");
   await expect(page.getByRole("heading", { name: "Sparkle" })).toBeVisible();
