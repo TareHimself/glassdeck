@@ -61,19 +61,28 @@ fn key_scanners() -> Result<usize> {
         .count())
 }
 
+/// The one device among `found`, or how many there were. With two keyboards plugged in, nothing says
+/// which one a backup or an update is meant for.
+pub(crate) fn only<T>(mut found: Vec<T>) -> Result<T, usize> {
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        count => Err(count),
+    }
+}
+
 impl UsbPipe {
     fn open() -> Result<Self> {
-        let mut found: Vec<_> = nusb::list_devices()
+        let found = nusb::list_devices()
             .wait()
             .context("listing USB devices")?
             .filter(|d| d.vendor_id() == VID && d.product_id() == PID)
             .collect();
-        let info = match found.len() {
-            0 => bail!(
+        let info = match only(found) {
+            Ok(info) => info,
+            Err(0) => bail!(
                 "no key scanner on USB (looked for {VID:04x}:{PID:04x}); is the keyboard plugged in?"
             ),
-            1 => found.remove(0),
-            n => bail!("{n} key scanners are plugged in; unplug all but one"),
+            Err(n) => bail!("{n} key scanners are plugged in; unplug all but one"),
         };
         let serial = info.serial_number().map(str::to_owned);
         let port = Port::of(&info)?;
@@ -1424,6 +1433,13 @@ pub mod tests {
             damaged.to_string(),
             "crashed, but the record of it is damaged: the crash record's checksum doesn't match"
         );
+    }
+
+    #[test]
+    fn only_one_device_is_ever_picked() {
+        assert_eq!(only(vec!["desk"]), Ok("desk"));
+        assert_eq!(only(Vec::<&str>::new()), Err(0));
+        assert_eq!(only(vec!["desk", "spare"]), Err(2));
     }
 
     #[test]

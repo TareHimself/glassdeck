@@ -19,6 +19,7 @@ use nusb::MaybeFuture;
 use nusb::transfer::{Buffer, Bulk, In, Out};
 use sha2::{Digest, Sha256};
 
+use crate::scanner::only;
 use crate::usb_command::{self, Pipe};
 use crate::{Note, Notes, said};
 
@@ -76,6 +77,14 @@ const BACKUP_WAIT: Duration = Duration::from_secs(3 * 60 * 60);
 const POLL: Duration = Duration::from_secs(2);
 const REAPPEAR_WAIT: Duration = Duration::from_secs(30);
 
+fn only_keyboard<T>(found: Vec<T>) -> Result<T> {
+    match only(found) {
+        Ok(keyboard) => Ok(keyboard),
+        Err(0) => bail!("the keyboard's stock bridge isn't on USB (looked for {KEYBOARD}); is the keyboard plugged in and booted?"),
+        Err(n) => bail!("{n} keyboards are plugged in; unplug all but one"),
+    }
+}
+
 pub struct Bridge {
     /// `None` between dropping a stalled connection and opening a new one.
     endpoints: Option<Endpoints>,
@@ -88,13 +97,12 @@ struct Endpoints {
 
 impl Bridge {
     pub fn open() -> Result<Self> {
-        let info = nusb::list_devices()
+        let found = nusb::list_devices()
             .wait()
             .context("listing USB devices")?
-            .find(|d| d.vendor_id() == KEYBOARD.vendor && d.product_id() == KEYBOARD.product)
-            .with_context(|| {
-                format!("the keyboard's stock bridge isn't on USB (looked for {KEYBOARD}); is the keyboard plugged in and booted?")
-            })?;
+            .filter(|d| d.vendor_id() == KEYBOARD.vendor && d.product_id() == KEYBOARD.product)
+            .collect();
+        let info = only_keyboard(found)?;
         let device = info.open().wait().context("opening the stock bridge")?;
         let interface = device.claim_interface(BRIDGE_INTERFACE).wait().context(
             "claiming the stock bridge's interface; on Windows it needs the WinUSB driver",
@@ -762,6 +770,13 @@ fn check_backup(dir: &Path) -> Result<Vec<String>> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn the_bridge_only_opens_with_exactly_one_keyboard_plugged_in() {
+        assert_eq!(only_keyboard(vec!["desk"]).unwrap(), "desk");
+        assert!(only_keyboard(Vec::<&str>::new()).unwrap_err().to_string().contains("isn't on USB"));
+        assert_eq!(only_keyboard(vec!["desk", "spare"]).unwrap_err().to_string(), "2 keyboards are plugged in; unplug all but one");
+    }
 
     /// A finished Linux backup with one small partition, in the new folder `dir`.
     pub fn saved_backup(dir: &Path) {
