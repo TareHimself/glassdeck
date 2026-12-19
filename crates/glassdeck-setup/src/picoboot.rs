@@ -27,6 +27,8 @@ const EXCLUSIVE: u8 = 1;
 const NOT_EXCLUSIVE: u8 = 0;
 /// The smallest flash erase.
 pub const SECTOR: u32 = 4096;
+/// What every byte of erased flash reads as.
+pub const ERASED: u8 = 0xFF;
 /// Flash reads must start on a 256-byte page.
 const READ_CHUNK: u32 = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -56,6 +58,14 @@ fn check_rewrite(area: Area, offset: u32, len: usize) -> Result<()> {
     let found = if offset < PARTITION_OFFSET as u32 { Area::Firmware } else { Area::Settings };
     ensure!(found == area, "the sector at {offset:#08x} is in the {found:?} part of flash, and this write is only for {area:?}");
     Ok(())
+}
+
+/// The address and length of the sector at `offset`, as PICOBOOT's erase and write take them.
+fn sector_range(offset: u32) -> [u8; 8] {
+    let mut args = [0u8; 8];
+    args[..4].copy_from_slice(&(FLASH_BASE + offset).to_le_bytes());
+    args[4..].copy_from_slice(&SECTOR.to_le_bytes());
+    args
 }
 
 /// A physical USB port. The boot ROM can't say which board it's on, but a board stays on its port
@@ -195,20 +205,27 @@ impl BootRom {
         Ok(data)
     }
 
+    /// Erases the 4 KiB sector at `offset` and reads it back. Refuses a sector outside `area`.
+    pub fn erase_sector(&mut self, area: Area, offset: u32) -> Result<()> {
+        check_rewrite(area, offset, SECTOR as usize)?;
+        self.exclusive(EXCLUSIVE)?;
+        self.simple(EXIT_XIP, &[])?;
+        self.simple(FLASH_ERASE, &sector_range(offset))?;
+        let back = self.read_flash(offset, SECTOR, |_| {})?;
+        if back.iter().any(|&byte| byte != ERASED) {
+            bail!("the sector at {offset:#08x} isn't empty after erasing it");
+        }
+        Ok(())
+    }
+
     /// Erases the 4 KiB sector at `offset`, writes `data` into it and reads it back. Refuses a
     /// sector outside `area`.
     pub fn rewrite_sector(&mut self, area: Area, offset: u32, data: &[u8]) -> Result<()> {
         check_rewrite(area, offset, data.len())?;
-        let range = |len: u32| {
-            let mut args = [0u8; 8];
-            args[..4].copy_from_slice(&(FLASH_BASE + offset).to_le_bytes());
-            args[4..].copy_from_slice(&len.to_le_bytes());
-            args
-        };
         self.exclusive(EXCLUSIVE)?;
         self.simple(EXIT_XIP, &[])?;
-        self.simple(FLASH_ERASE, &range(SECTOR))?;
-        self.command(WRITE, &range(SECTOR), SECTOR)?;
+        self.simple(FLASH_ERASE, &sector_range(offset))?;
+        self.command(WRITE, &sector_range(offset), SECTOR)?;
         let mut buf = Buffer::new(data.len());
         buf.extend_from_slice(data);
         self.out
@@ -250,6 +267,11 @@ mod tests {
             assert!(check_rewrite(Area::Settings, offset, sector).is_ok(), "{offset:#08x}");
         }
         assert!(check_rewrite(Area::Settings, partition - SECTOR, sector).is_err());
+    }
+
+    #[test]
+    fn a_sectors_range_is_its_address_then_one_sectors_length() {
+        assert_eq!(sector_range(0x3000), [0x00, 0x30, 0x00, 0x10, 0x00, 0x10, 0x00, 0x00]);
     }
 
     #[test]

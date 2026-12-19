@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use glassdeck_scanner_proto::crash::{
     CRASH_SECTOR, CRASHES_BEFORE_STOPPING, CrashRecord, CrashSector, HEAD_LEN, ParseError,
 };
@@ -929,9 +929,10 @@ pub fn flash(uf2: &Path, backup: &Backup, notes: Notes) -> Result<()> {
         .with_context(|| format!("{} can't be flashed; nothing was written", uf2.display()))?;
     let rom = into_boot_rom(backup, notes)?;
     let (mut rom, _) = check_same_keyboard(rom, backup, notes)?;
-    write_sectors(&mut rom, Area::Firmware, image.sectors(), notes).context(
-        "the firmware is only partly written. Put the backup's back with `glassdeck scanner restore`. If it \
-         can't find the key scanner, plug the keyboard in with its reset button pressed and try again",
+    write_firmware(&mut rom, image.sectors(), notes).context(
+        "the firmware is only partly written, so the key scanner waits in its boot ROM and the keyboard can't \
+         type. Put the backup's back with `glassdeck scanner restore`. If it can't find the key scanner, plug \
+         the keyboard in with its reset button pressed and try again",
     )?;
     rom.reboot().context("the firmware is written, but rebooting into it failed")?;
     said(
@@ -953,30 +954,110 @@ fn changed_sectors(wanted: &[u8], current: &[u8], base: usize) -> Vec<usize> {
         .collect()
 }
 
-/// Writes each 4 KiB sector at its flash offset, reading it back.
-fn write_sectors<'a>(
-    rom: &mut BootRom,
-    area: Area,
-    sectors: impl ExactSizeIterator<Item = (u32, &'a [u8])>,
+/// What a write does to flash through the boot ROM.
+trait SectorWrites {
+    fn erase_sector(&mut self, area: Area, at: u32) -> Result<()>;
+    fn rewrite_sector(&mut self, area: Area, at: u32, data: &[u8]) -> Result<()>;
+}
+
+impl SectorWrites for BootRom {
+    fn erase_sector(&mut self, area: Area, at: u32) -> Result<()> {
+        BootRom::erase_sector(self, area, at)
+    }
+
+    fn rewrite_sector(&mut self, area: Area, at: u32, data: &[u8]) -> Result<()> {
+        BootRom::rewrite_sector(self, area, at, data)
+    }
+}
+
+/// Where boot2 and its checksum are. The boot ROM starts nothing from flash unless they match.
+const BOOT_SECTOR: u32 = 0;
+
+#[derive(Debug, PartialEq, Eq)]
+enum FirmwareStep<'a> {
+    Erase(u32),
+    Write(u32, &'a [u8]),
+}
+
+/// The boot sector is erased first and written last, so a write that stops partway leaves the key
+/// scanner in its boot ROM instead of starting half a firmware.
+fn firmware_write_order<'a>(sectors: impl Iterator<Item = (u32, &'a [u8])>) -> Result<Vec<FirmwareStep<'a>>> {
+    let mut boot = None;
+    let mut rest = Vec::new();
+    for (at, data) in sectors {
+        if at == BOOT_SECTOR {
+            boot = Some(data);
+        } else {
+            rest.push(FirmwareStep::Write(at, data));
+        }
+    }
+    let Some(boot) = boot else {
+        ensure!(
+            rest.is_empty(),
+            "a firmware write without the first sector of flash can't be stopped safely; {NOTHING_WRITTEN}"
+        );
+        return Ok(rest);
+    };
+    let first = [FirmwareStep::Erase(BOOT_SECTOR)];
+    let last = [FirmwareStep::Write(BOOT_SECTOR, boot)];
+    Ok(first.into_iter().chain(rest).chain(last).collect())
+}
+
+/// Firmware sectors that differ, and the boot sector with them, as [`firmware_write_order`] needs it
+/// even when it's the same.
+fn with_boot_sector(mut changed: Vec<usize>) -> Vec<usize> {
+    if !changed.is_empty() && !changed.contains(&(BOOT_SECTOR as usize)) {
+        changed.insert(0, BOOT_SECTOR as usize);
+    }
+    changed
+}
+
+/// Writes firmware sectors in [`firmware_write_order`], reading each back.
+fn write_firmware<'a>(
+    rom: &mut impl SectorWrites,
+    sectors: impl Iterator<Item = (u32, &'a [u8])>,
     notes: Notes,
 ) -> Result<()> {
-    let count = sectors.len();
-    for (i, (at, data)) in sectors.enumerate() {
-        notes(Note::Progress(format!(
-            "writing sector {} of {count} ({at:#08x})",
-            i + 1
-        )));
-        rom.rewrite_sector(area, at, data)?;
+    let steps = firmware_write_order(sectors)?;
+    let count = steps.len();
+    for (i, step) in steps.into_iter().enumerate() {
+        let step_of = format!("step {} of {count}", i + 1);
+        match step {
+            FirmwareStep::Erase(at) => {
+                notes(Note::Progress(format!("erasing sector {at:#08x} ({step_of})")));
+                rom.erase_sector(Area::Firmware, at)?;
+            }
+            FirmwareStep::Write(at, data) => {
+                notes(Note::Progress(format!("writing sector {at:#08x} ({step_of})")));
+                rom.rewrite_sector(Area::Firmware, at, data)?;
+            }
+        }
     }
     Ok(())
 }
 
-/// Writes these sectors from the backup.
-fn rewrite(rom: &mut BootRom, area: Area, backup: &Backup, sectors: &[usize], notes: Notes) -> Result<()> {
-    let from_backup = sectors
+fn sectors_of<'a>(backup: &'a Backup, sectors: &'a [usize]) -> impl ExactSizeIterator<Item = (u32, &'a [u8])> {
+    sectors
         .iter()
-        .map(|&at| (at as u32, &backup.flash[at..at + SECTOR as usize]));
-    write_sectors(rom, area, from_backup, notes)
+        .map(|&at| (at as u32, &backup.flash[at..at + SECTOR as usize]))
+}
+
+/// Writes the backup's firmware where `changed` says it differs.
+fn rewrite_firmware(rom: &mut impl SectorWrites, backup: &Backup, changed: Vec<usize>, notes: Notes) -> Result<()> {
+    write_firmware(rom, sectors_of(backup, &with_boot_sector(changed)), notes)
+}
+
+/// Writes these sectors of the backup's settings partition, reading each back.
+fn rewrite_settings(rom: &mut impl SectorWrites, backup: &Backup, sectors: &[usize], notes: Notes) -> Result<()> {
+    let count = sectors.len();
+    for (i, (at, data)) in sectors_of(backup, sectors).enumerate() {
+        notes(Note::Progress(format!(
+            "writing sector {} of {count} ({at:#08x})",
+            i + 1
+        )));
+        rom.rewrite_sector(Area::Settings, at, data)?;
+    }
+    Ok(())
 }
 
 /// Puts the backup's firmware (and with `settings`, its settings partition) back, rewriting
@@ -1001,8 +1082,11 @@ pub fn restore(backup: &Backup, settings: bool, notes: Notes) -> Result<()> {
     if firmware.is_empty() && settings_changed.is_empty() {
         said(notes, "flash already matches the backup");
     }
-    rewrite(&mut rom, Area::Firmware, backup, &firmware, notes)?;
-    rewrite(&mut rom, Area::Settings, backup, &settings_changed, notes)?;
+    rewrite_firmware(&mut rom, backup, firmware, notes).context(
+        "the backup's firmware is only partly written, so the key scanner waits in its boot ROM and the \
+         keyboard can't type. Run this again",
+    )?;
+    rewrite_settings(&mut rom, backup, &settings_changed, notes)?;
     rom.reboot()
         .context("rebooting into the restored firmware")?;
     let what = if settings {
@@ -1084,7 +1168,7 @@ pub fn restore_calibration(
     let mut rom = unless_refused(rom, refusal, written)?;
 
     let sectors = changed_sectors(partition(&backup.flash), &live, PARTITION_OFFSET);
-    rewrite(&mut rom, Area::Settings, backup, &sectors, notes).context(
+    rewrite_settings(&mut rom, backup, &sectors, notes).context(
         "putting the settings partition back. If this says a factory calibration can't be read when you \
          run it again, that's expected: save the flash to another new file. If it says there's nothing to \
          put back, run `glassdeck scanner restore --settings` to finish",
@@ -1124,7 +1208,7 @@ fn start_backup_firmware(
     notes: Notes,
 ) -> Result<UsbPipe> {
     let sectors = changed_sectors(&backup.flash[..PARTITION_OFFSET], &flash[..PARTITION_OFFSET], 0);
-    rewrite(&mut rom, Area::Firmware, backup, &sectors, notes)?;
+    rewrite_firmware(&mut rom, backup, sectors, notes)?;
     rom.reboot().context("rebooting into the backup's firmware")?;
     let pipe = wait_for_firmware("the backup's firmware")?;
     if pipe.port != *port {
@@ -1346,6 +1430,105 @@ pub mod tests {
         current[4 * SECTOR as usize - 1] = 0;
         assert_eq!(changed_sectors(&wanted, &current, 0x1000), [0x2000, 0x4000]);
         assert!(changed_sectors(&wanted, &wanted, 0).is_empty());
+    }
+
+    const OLD: u8 = 0x11;
+    const NEW: u8 = 0x22;
+
+    /// Flash that stops answering after `steps_left` erases and writes. A write that fails leaves
+    /// its sector erased, as the erase comes first.
+    struct FailingFlash {
+        sectors: Vec<Vec<u8>>,
+        steps_left: usize,
+    }
+
+    impl FailingFlash {
+        fn holding(byte: u8, sectors: usize, steps_left: usize) -> Self {
+            Self { sectors: vec![vec![byte; SECTOR as usize]; sectors], steps_left }
+        }
+
+        fn step(&mut self, area: Area, at: u32) -> Result<&mut Vec<u8>> {
+            assert_eq!(area, Area::Firmware);
+            let sector = &mut self.sectors[(at / SECTOR) as usize];
+            sector.fill(picoboot::ERASED);
+            ensure!(self.steps_left > 0, "unplugged");
+            self.steps_left -= 1;
+            Ok(sector)
+        }
+    }
+
+    impl SectorWrites for FailingFlash {
+        fn erase_sector(&mut self, area: Area, at: u32) -> Result<()> {
+            self.step(area, at).map(drop)
+        }
+
+        fn rewrite_sector(&mut self, area: Area, at: u32, data: &[u8]) -> Result<()> {
+            self.step(area, at)?.copy_from_slice(data);
+            Ok(())
+        }
+    }
+
+    /// The boot ROM's check of boot2: a CRC-32 (polynomial 0x04C11DB7, from all ones, nothing
+    /// reflected) of its first 252 bytes against its last four.
+    fn boot_rom_starts(boot2: &[u8]) -> bool {
+        let crc = boot2[..252].iter().fold(u32::MAX, |crc, &byte| {
+            (0..8).fold(crc ^ (u32::from(byte) << 24), |crc, _| {
+                if crc & 0x8000_0000 == 0 { crc << 1 } else { (crc << 1) ^ 0x04C1_1DB7 }
+            })
+        });
+        crc.to_le_bytes() == boot2[252..256]
+    }
+
+    #[test]
+    fn an_erased_boot_sector_keeps_the_key_scanner_in_its_boot_rom() {
+        assert!(!boot_rom_starts(&[picoboot::ERASED; 256]));
+        let mut boot2 = [0u8; 256];
+        boot2[252..].copy_from_slice(&0x7065_399Au32.to_le_bytes());
+        assert!(boot_rom_starts(&boot2), "the check itself passes a boot2 with its own checksum");
+    }
+
+    #[test]
+    fn the_boot_sector_is_erased_first_and_written_last() {
+        let new = vec![NEW; SECTOR as usize];
+        let sectors = |at: &[u32]| at.iter().map(|&at| (at, new.as_slice())).collect::<Vec<_>>();
+        let order = firmware_write_order(sectors(&[0, 0x1000, 0x3000]).into_iter()).unwrap();
+        assert_eq!(
+            order,
+            [
+                FirmwareStep::Erase(0),
+                FirmwareStep::Write(0x1000, &new),
+                FirmwareStep::Write(0x3000, &new),
+                FirmwareStep::Write(0, &new)
+            ]
+        );
+        assert!(firmware_write_order(std::iter::empty()).unwrap().is_empty());
+        let refusal = firmware_write_order(sectors(&[0x1000]).into_iter()).unwrap_err();
+        assert!(refusal.to_string().contains(NOTHING_WRITTEN));
+    }
+
+    #[test]
+    fn a_restore_always_takes_the_boot_sector_with_it() {
+        assert_eq!(with_boot_sector(vec![0x2000, 0x5000]), [0, 0x2000, 0x5000]);
+        assert_eq!(with_boot_sector(vec![0, 0x2000]), [0, 0x2000]);
+        assert!(with_boot_sector(Vec::new()).is_empty(), "nothing differs, so nothing is written");
+    }
+
+    #[test]
+    fn a_firmware_write_that_stops_never_leaves_a_boot_sector_over_half_a_firmware() {
+        const SECTORS: usize = 5;
+        let new = vec![NEW; SECTOR as usize];
+        let image: Vec<(u32, &[u8])> = (0..SECTORS as u32).map(|i| (i * SECTOR, new.as_slice())).collect();
+        let steps = firmware_write_order(image.iter().copied()).unwrap().len();
+        for steps_left in 0..=steps {
+            let mut flash = FailingFlash::holding(OLD, SECTORS, steps_left);
+            let written = write_firmware(&mut flash, image.iter().copied(), &mut |_| {});
+            let (boot, rest) = flash.sectors.split_first().unwrap();
+            let whole = rest.iter().all(|sector| *sector == new);
+            assert_eq!(written.is_ok(), steps_left == steps, "{steps_left} steps");
+            assert_eq!(*boot == new, written.is_ok(), "{steps_left} steps");
+            assert!(written.is_ok() || boot.iter().all(|&byte| byte == picoboot::ERASED), "{steps_left} steps");
+            assert!(whole || *boot != new, "{steps_left} steps");
+        }
     }
 
     #[test]
