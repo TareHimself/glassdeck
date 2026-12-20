@@ -797,26 +797,20 @@ fn execute(source: &str, values: &Values) -> Result<Panel> {
 /// Runs `config.luau`. With `keys` (each key's values), it's a key set's, and `key(...)` declares keys.
 fn run_config(source: &str, values: &Values, keys: Option<&KeyValues>) -> Result<(Panel, Vec<ConfigKey>)> {
     let vm = Vm::with(Standard::Repeatable)?;
-    let state = Rc::new(RefCell::new(State::default()));
     let lua = vm.lua();
     install_fields(lua)?;
     lua.globals().set("color", crate::color::color_api(lua)?).lua_context("installing color")?;
     vm.seal()?;
-    let secrets = SecretPaths::default();
-    let current = guarded_table(lua, "", &secrets)?;
-    lua.globals().set("current", &current).lua_context("injecting current")?;
-    let scope = Scope {
-        values: Rc::new(RefCell::new(values.clone())),
-        tables: Rc::new(RefCell::new(BTreeMap::from([(None, current)]))),
-        secrets,
-    };
-    install_structure(lua, &state, &scope)?;
+    let set = Scope::new(lua, values.clone())?;
+    lua.globals().set("current", &set.current).lua_context("injecting current")?;
+    let scopes: Scopes = Rc::new(RefCell::new(vec![Rc::clone(&set)]));
+    install_structure(lua, &scopes)?;
     let declared = Rc::new(RefCell::new(Vec::new()));
     if let Some(keys) = keys {
-        install_key(lua, &state, &scope, keys, &declared)?;
+        install_key(lua, &scopes, keys, &declared)?;
     }
     vm.load::<()>(source, "config.luau")?;
-    let panel = panel_of(state.take())?;
+    let panel = panel_of(set.state.take())?;
     Ok((panel, declared.take()))
 }
 
@@ -829,12 +823,48 @@ fn panel_of(mut state: State) -> Result<Panel> {
     Ok(Panel { items: finish(top, &state) })
 }
 
-/// What `option` and the rest fill: the values chosen so far, `current` and its sections' tables, and
-/// the secrets `current` refuses. A key's body in a key set gets a scope of its own.
+/// What `option` and the rest fill: the options declared so far, the values chosen for them, `current` and
+/// its sections' tables, and the secrets `current` refuses.
 struct Scope {
-    values: Rc<RefCell<Values>>,
-    tables: Rc<RefCell<BTreeMap<Option<OptionPath>, Table>>>,
+    state: Rc<RefCell<State>>,
+    values: Values,
+    current: Table,
+    sections: RefCell<BTreeMap<OptionPath, Table>>,
     secrets: SecretPaths,
+}
+
+/// The set's own scope, then a key's while its body runs.
+type Scopes = Rc<RefCell<Vec<Rc<Scope>>>>;
+
+impl Scope {
+    fn new(lua: &Lua, values: Values) -> Result<Rc<Self>> {
+        let secrets = SecretPaths::default();
+        let current = guarded_table(lua, "", &secrets)?;
+        Ok(Rc::new(Self { state: Rc::default(), values, current, sections: RefCell::default(), secrets }))
+    }
+
+    fn table(&self, section: Option<&OptionPath>) -> Table {
+        match section {
+            None => self.current.clone(),
+            Some(path) => self.sections.borrow()[path].clone(),
+        }
+    }
+
+    /// Runs `body` with this scope the innermost one, and takes it off again even if the body fails:
+    /// a script can catch that with `pcall` and carry on.
+    fn run(self: &Rc<Self>, lua: &Lua, scopes: &Scopes, body: &Function) -> mlua::Result<()> {
+        let outer = innermost(scopes);
+        scopes.borrow_mut().push(Rc::clone(self));
+        lua.globals().set("current", &self.current)?;
+        let ran = body.call::<()>(());
+        scopes.borrow_mut().pop();
+        lua.globals().set("current", &outer.current)?;
+        ran
+    }
+}
+
+fn innermost(scopes: &Scopes) -> Rc<Scope> {
+    Rc::clone(scopes.borrow().last().expect("the set's own scope is never taken off"))
 }
 
 /// Each placed key's values, by key id.
@@ -1006,14 +1036,11 @@ fn runtime(e: anyhow::Error) -> mlua::Error {
     mlua::Error::runtime(format!("{e:#}"))
 }
 
-/// `option`, `secret`, `section` and `heading`, which record into `state` and fill `current` as they go.
-fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, scope: &Scope) -> Result<()> {
+/// `option`, `secret`, `section` and `heading`, which record into the innermost scope and fill `current` as they go.
+fn install_structure(lua: &Lua, scopes: &Scopes) -> Result<()> {
     let globals = lua.globals();
-    let (tables, secrets) = (&scope.tables, &scope.secrets);
 
-    let recording = Rc::clone(state);
-    let known = Rc::clone(tables);
-    let values = Rc::clone(&scope.values);
+    let recording = Rc::clone(scopes);
     let option = lua
         .create_function(move |lua, (key, second, third): (String, Value, Option<Value>)| {
             check_key(&key).map_err(runtime)?;
@@ -1029,21 +1056,21 @@ fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, scope: &Scope) -> Re
                 .map_err(|_| mlua::Error::runtime(format!("option {key} needs a field such as field.range(...) or field.color(...)")))?
                 .0
                 .clone();
-            let mut state = recording.borrow_mut();
-            let parent = state.parent().cloned();
+            let scope = innermost(&recording);
+            let mut state = scope.state.borrow_mut();
+            let table = scope.table(state.parent());
             let path = state.claim(&key)?;
-            let value = values.borrow().get(path.as_str()).cloned().unwrap_or_else(|| kind.default_value());
-            known.borrow()[&parent].raw_set(key, value.to_lua(lua)?)?;
+            let value = scope.values.get(path.as_str()).cloned().unwrap_or_else(|| kind.default_value());
+            table.raw_set(key, value.to_lua(lua)?)?;
             let index = state.options.len();
             state.options.push(OptionItem { path, label, kind, visible: true, hint: None });
             state.items().push(Built::Option(index));
-            Ok(Handle { state: Rc::clone(&recording), declared: Declared::Option(index) })
+            Ok(Handle { state: Rc::clone(&scope.state), declared: Declared::Option(index) })
         })
         .lua_context("creating option")?;
     globals.set("option", option).lua_context("installing option")?;
 
-    let recording = Rc::clone(state);
-    let secret_paths = Rc::clone(secrets);
+    let recording = Rc::clone(scopes);
     let secret = lua
         .create_function(move |_, (key, label, rest): (String, Option<Value>, Variadic<Value>)| {
             check_key(&key).map_err(runtime)?;
@@ -1054,20 +1081,19 @@ fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, scope: &Scope) -> Re
                 Some(label) => text(&label).map_err(|why| mlua::Error::runtime(format!("secret {key}: the label {why}")))?,
                 None => label_from_key(&key),
             };
-            let mut state = recording.borrow_mut();
+            let scope = innermost(&recording);
+            let mut state = scope.state.borrow_mut();
             let path = state.claim(&key)?;
-            secret_paths.borrow_mut().insert(path.to_string());
+            scope.secrets.borrow_mut().insert(path.to_string());
             let index = state.secrets.len();
             state.secrets.push(SecretItem { path, label, visible: true, hint: None });
             state.items().push(Built::Secret(index));
-            Ok(Handle { state: Rc::clone(&recording), declared: Declared::Secret(index) })
+            Ok(Handle { state: Rc::clone(&scope.state), declared: Declared::Secret(index) })
         })
         .lua_context("creating secret")?;
     globals.set("secret", secret).lua_context("installing secret")?;
 
-    let recording = Rc::clone(state);
-    let known = Rc::clone(tables);
-    let secret_paths = Rc::clone(secrets);
+    let recording = Rc::clone(scopes);
     let section = lua
         .create_function(move |lua, (key, second, third): (String, Value, Option<Function>)| {
             check_key(&key).map_err(runtime)?;
@@ -1076,18 +1102,19 @@ fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, scope: &Scope) -> Re
                 (None, Value::Function(body)) => (label_from_key(&key), body),
                 (None, _) => return Err(mlua::Error::runtime(format!("section {key} needs a function holding its options"))),
             };
+            let scope = innermost(&recording);
             let path = {
-                let mut state = recording.borrow_mut();
-                let parent = state.parent().cloned();
+                let mut state = scope.state.borrow_mut();
+                let outer = scope.table(state.parent());
                 let path = state.claim(&key)?;
-                let table = guarded_table(lua, path.as_str(), &secret_paths).map_err(runtime)?;
-                known.borrow()[&parent].raw_set(key, &table)?;
-                known.borrow_mut().insert(Some(path.clone()), table);
+                let table = guarded_table(lua, path.as_str(), &scope.secrets).map_err(runtime)?;
+                outer.raw_set(key, &table)?;
+                scope.sections.borrow_mut().insert(path.clone(), table);
                 state.sections.push(Frame { path: path.clone(), label, items: Vec::new() });
                 path
             };
             body.call::<()>(())?;
-            let mut state = recording.borrow_mut();
+            let mut state = scope.state.borrow_mut();
             let frame = state.sections.pop().expect("the section's frame");
             debug_assert_eq!(frame.path, path);
             state.items().push(Built::Section(frame));
@@ -1096,10 +1123,10 @@ fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, scope: &Scope) -> Re
         .lua_context("creating section")?;
     globals.set("section", section).lua_context("installing section")?;
 
-    let recording = Rc::clone(state);
+    let recording = Rc::clone(scopes);
     let heading = lua
         .create_function(move |_, text: String| {
-            recording.borrow_mut().items().push(Built::Heading(text));
+            innermost(&recording).state.borrow_mut().items().push(Built::Heading(text));
             Ok(())
         })
         .lua_context("creating heading")?;
@@ -1109,14 +1136,15 @@ fn install_structure(lua: &Lua, state: &Rc<RefCell<State>>, scope: &Scope) -> Re
 
 /// `key(id, title, { prevents_default }, body)`, at the top of a key set's `config.luau`. Its body runs in a
 /// scope of its own: its options and its `current` are that key's.
-fn install_key(lua: &Lua, state: &Rc<RefCell<State>>, scope: &Scope, keys: &KeyValues, declared: &Rc<RefCell<Vec<ConfigKey>>>) -> Result<()> {
-    let recording = Rc::clone(state);
-    let (values, tables, secrets) = (Rc::clone(&scope.values), Rc::clone(&scope.tables), Rc::clone(&scope.secrets));
-    let (keys, declared) = (keys.clone(), Rc::clone(declared));
+fn install_key(lua: &Lua, scopes: &Scopes, keys: &KeyValues, declared: &Rc<RefCell<Vec<ConfigKey>>>) -> Result<()> {
+    let (scopes, keys, declared) = (Rc::clone(scopes), keys.clone(), Rc::clone(declared));
     let key = lua
         .create_function(move |lua, (id, title, flags, body): (String, String, Option<Table>, Option<Function>)| {
             check_key(&id).map_err(|e| mlua::Error::runtime(format!("key {id:?}: {e:#}")))?;
-            if !recording.borrow().sections.is_empty() {
+            if scopes.borrow().len() > 1 {
+                return Err(mlua::Error::runtime(format!("key {id} is inside another key; keys are declared at the top of config.luau")));
+            }
+            if innermost(&scopes).state.borrow().parent().is_some() {
                 return Err(mlua::Error::runtime(format!("key {id} is inside a section; keys are declared at the top of config.luau")));
             }
             if declared.borrow().iter().any(|k: &ConfigKey| k.id == id) {
@@ -1126,20 +1154,11 @@ fn install_key(lua: &Lua, state: &Rc<RefCell<State>>, scope: &Scope, keys: &KeyV
                 Some(flags) => flags.get::<Option<bool>>("prevents_default")?.unwrap_or(false),
                 None => false,
             };
-            let own = guarded_table(lua, "", &secrets).map_err(runtime)?;
-            let outer_state = std::mem::take(&mut *recording.borrow_mut());
-            let outer_tables = std::mem::replace(&mut *tables.borrow_mut(), BTreeMap::from([(None, own.clone())]));
-            let outer_values = std::mem::replace(&mut *values.borrow_mut(), keys.get(&id).cloned().unwrap_or_default());
-            let outer_current: Table = lua.globals().get("current")?;
-            lua.globals().set("current", own)?;
+            let scope = Scope::new(lua, keys.get(&id).cloned().unwrap_or_default()).map_err(runtime)?;
             if let Some(body) = body {
-                body.call::<()>(())?;
+                scope.run(lua, &scopes, &body)?;
             }
-            lua.globals().set("current", outer_current)?;
-            *values.borrow_mut() = outer_values;
-            *tables.borrow_mut() = outer_tables;
-            let own_state = std::mem::replace(&mut *recording.borrow_mut(), outer_state);
-            let panel = panel_of(own_state).map_err(|e| mlua::Error::runtime(format!("key {id}: {e:#}")))?;
+            let panel = panel_of(scope.state.take()).map_err(|e| mlua::Error::runtime(format!("key {id}: {e:#}")))?;
             declared.borrow_mut().push(ConfigKey { id, title, prevents_default, panel });
             Ok(())
         })
@@ -1438,4 +1457,24 @@ mod tests {
         assert!(OptionsScript::new("key('a', 'A')").first_pass().is_err(), "only key sets have key");
     }
 
+
+    #[test]
+    fn a_key_that_fails_under_pcall_leaves_the_sets_own_options_alone() {
+        let source = r#"
+            option("accent", field.toggle(true))
+            pcall(function() key("a", "A", nil, function() option("lost", field.toggle(true)) error("x") end) end)
+            option("after", field.toggle(current.accent))
+            key("b", "B", nil, function() option("kept", field.toggle(true)) end)
+        "#;
+        let config = KeySetScript::new(source).first_pass().unwrap();
+        let paths = |panel: &Panel| panel.options().iter().map(|o| o.path.to_string()).collect::<Vec<_>>();
+        assert_eq!(paths(&config.panel), ["accent", "after"]);
+        assert_eq!(config.keys.iter().map(|k| (k.id.as_str(), paths(&k.panel))).collect::<Vec<_>>(), [("b", vec!["kept".to_owned()])]);
+    }
+
+    #[test]
+    fn a_key_inside_another_key_is_refused() {
+        let error = KeySetScript::new(r#"key("a", "A", nil, function() key("b", "B") end)"#).first_pass().unwrap_err();
+        assert!(format!("{error:#}").contains("key b is inside another key"), "{error:#}");
+    }
 }
