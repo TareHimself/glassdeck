@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { usePanelLayout } from "../panelLayout";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { commands, type KeySetSummary, type LayerItem, type LibraryError, type PanelLayout } from "../bindings";
@@ -7,10 +7,11 @@ import { KEY_LAYERS_PATH } from "./OverviewHeader";
 import { viewOf, withStack } from "./KeyLayersTab";
 import { stackOf } from "./OverviewPicture";
 import { MiniKeyboard } from "../components/KeyPreview";
-import { Button, ButtonLink, CardGrid, IconButton, Inline, Input, QuietButton, Stack, Surface, Text, Title } from "../ui";
+import { Button, ButtonLink, CardGrid, IconButton, Inline, QuietButton, Stack, Surface, Text, Title } from "../ui";
 import { Problem } from "../components/Problem";
 import { itemsOf, keyOf, keysLabel, reloadLayers, useKeySets, useLayers, usePlacedFaces } from "../keyLayers";
 import { describeLibraryError, describeUnreadable } from "../library";
+import { useHeaderSearch } from "../components/HeaderSearch";
 
 function TrashIcon() {
   return (
@@ -73,20 +74,7 @@ function LayerCard({ item, layout, sets, use }: { item: LayerItem; layout: Panel
   );
 }
 
-function LayerGrid({ children }: { children: ReactNode }) {
-  return (
-    <CardGrid>{children}</CardGrid>
-  );
-}
-
-function useLayerSearch(layers: LayerItem[]) {
-  const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
-  const shown = layers.filter((l) => !q || l.layer.name.toLowerCase().includes(q));
-  const box = <Input type="search" variant="search" style={{ width: 280, flex: "none" }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${layers.length} layers`} aria-label="Search layers" />;
-  const none = q && shown.length === 0 ? <Text tone="muted">No layers match “{query}”</Text> : null;
-  return { shown, box, none };
-}
+const useLayerSearch = (layers: LayerItem[]) => useHeaderSearch(layers, (item) => item.layer.name, "layers");
 
 /** The library's key layers: each to edit or delete, and new ones made here. */
 export function Layers() {
@@ -119,11 +107,11 @@ export function Layers() {
       {listed.state === "ready" &&
         listed.unreadable.map((unreadable) => <Problem key={unreadable.id}>{describeUnreadable(unreadable)}</Problem>)}
 
-      <LayerGrid>
+      <CardGrid>
         {shown.map((item) => (
           <LayerCard key={item.id} item={item} layout={layout} sets={sets} use={{ kind: "edit", onDelete: () => void remove(item.id) }} />
         ))}
-      </LayerGrid>
+      </CardGrid>
       {none}
     </Stack>
   );
@@ -158,11 +146,11 @@ export function ChooseLayer() {
         {box}
       </Inline>
       {listed.state === "failed" && <Problem>{describeLibraryError(listed.error)}</Problem>}
-      <LayerGrid>
+      <CardGrid>
         {shown.map((item) => (
           <LayerCard key={item.id} item={item} layout={layout} sets={sets} use={{ kind: "add", added: stack.some((e) => e.layer === item.id), onAdd: () => add(item.id) }} />
         ))}
-      </LayerGrid>
+      </CardGrid>
       {none}
     </Stack>
   );

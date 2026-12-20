@@ -3,6 +3,7 @@ import type { ResourceFile } from "../bindings";
 import { IconButton, Input, PlainButton, Popover, Tag, Text } from "../ui";
 import { ResourcePreview, type Thumb } from "./ResourceGallery";
 import styles from "./KeySetParts.module.css";
+import { matchesQuery } from "../search";
 
 /** An icon takes half the key, as the keyboard draws a designed key's SVG */
 const ICON_SHARE = 0.5;
@@ -51,7 +52,7 @@ export function KeySetKeyFace({ setId, look, tint, thumb, drawn, title, size }: 
 export function LookPicker({ setId, looks, thumbs, chosen, onPick, onAdd, children }: { setId: string; looks: ResourceFile[]; thumbs: Map<string, Thumb>; chosen: string; onPick: (path: string) => void; onAdd: () => void; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const shown = looks.filter((f) => f.path.toLowerCase().includes(query.trim().toLowerCase()));
+  const shown = looks.filter((f) => matchesQuery(query, f.path));
   return (
     <Popover
       label="Looks"
