@@ -37,6 +37,7 @@ chmod +x /usr/lib/glassdeck/*
 cp -p /usr/lib/glassdeck/S04glassdeck-guard /etc/init.d/S04glassdeck-guard.tmp \
     && mv -f /etc/init.d/S04glassdeck-guard.tmp /etc/init.d/S04glassdeck-guard \
     || refuse "couldn't install the boot counter"
+: > "$GLASSDECK/unproven" || refuse "couldn't mark this build as one the PC hasn't reached yet"
 echo 0 > "$GLASSDECK/armed" || refuse "couldn't arm the boot counter"
 sync
 
@@ -59,6 +60,6 @@ if pgrep -f "$LAUNCH" >/dev/null 2>&1; then
     $detach nohup "$LAUNCH" </dev/null >/dev/null 2>&1 &
     log "installed; the new launcher takes over from the running one"
 else
-    log "installed; Glassdeck starts at the next boot (two boots without a receiver go back to stock)"
+    log "installed; Glassdeck starts at the next boot (two boots the PC doesn't reach it in go back to stock)"
 fi
 exit 0

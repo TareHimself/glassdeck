@@ -18,7 +18,7 @@ if ! { cp -p "$RESCUE" "$LAUNCHER.tmp" && chmod +x "$LAUNCHER.tmp" && mv -f "$LA
     log "couldn't put the stock launcher back; nothing changed, and the boot counter stays"
     exit 1
 fi
-rm -f "$GLASSDECK/armed" /etc/init.d/S04glassdeck-guard
+rm -f "$GLASSDECK/armed" "$GLASSDECK/unproven" /etc/init.d/S04glassdeck-guard
 sync
 log "stock launcher restored; reboot to run stock"
 exit 0

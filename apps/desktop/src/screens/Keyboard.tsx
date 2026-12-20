@@ -4,7 +4,7 @@ import { Button, ButtonAnchor, ButtonLink, Inline, Stack, Surface, Text } from "
 import { PageHeader } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { BACKUP_ROWS, backedUp, backingUp, describeKeyboardError, changeFolder, dismissCrash, importBackup, installedOf, installGlassdeck, mine, nextRun, refreshKeyboard, restartKeyScanner, restoreFluxSoftware, rowState, scannerSerial, shownCrash, transfer, useKeyboard, type Row as BackupStep, type RowState, type Run } from "../keyboard";
-import { checkAgain, describeBuild, sameChange, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardBusy, useKeyboardUpdate } from "../keyboardUpdate";
+import { checkAgain, describeBuild, sameChange, sendAgain, softwareView, startUpdate, tryAgain, updateWarnings, useKeyboardBusy, useKeyboardUpdate } from "../keyboardUpdate";
 import { FactList, NewIcon, Notice, Row, RowGroup, RowHint, Step } from "../components/RowGroup";
 
 const ZADIG_URL = "https://zadig.akeo.ie";
@@ -311,6 +311,11 @@ function Software({ keyboard }: { keyboard: GlassdeckKeyboard }) {
         {view.action?.kind === "check_again" && (
           <Button variant="primary" size="compact" onClick={() => void checkAgain()}>
             Check again
+          </Button>
+        )}
+        {view.action?.kind === "send_again" && (
+          <Button variant="primary" size="compact" onClick={() => void sendAgain()}>
+            Send again
           </Button>
         )}
       </Row>

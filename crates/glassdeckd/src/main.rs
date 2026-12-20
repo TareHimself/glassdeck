@@ -66,8 +66,6 @@ enum Command {
     Source {
         #[arg(long)]
         uplink: SocketAddr,
-        #[arg(long)]
-        token: String,
     },
 }
 
@@ -76,7 +74,7 @@ fn main() -> ExitCode {
         Command::Run { keyboard, log } => run(keyboard, log),
         Command::Install => system::install(),
         Command::Uninstall => system::uninstall(),
-        Command::Source { uplink, token } => worker::run(uplink, &token),
+        Command::Source { uplink } => worker::run(uplink),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -8,8 +8,9 @@ use crate::update::{Allow, History, Store};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Offer {
-    /// The last update hasn't been confirmed.
-    Unfinished,
+    /// The last update hasn't been confirmed. While the keyboard runs another build, the update never
+    /// started there, so it can be sent again.
+    Unfinished { on_another_build: bool },
     UpToDate,
     /// It's up to date, but its startup scripts are new, and only run once it's replugged.
     Replug,
@@ -58,8 +59,8 @@ pub fn offer(store: &Store, package: &Build, reported: &Reported, glassdeckd: Op
 }
 
 fn decide(history: &History, package: &Build, running: Option<&Running>, saved: bool, glassdeckd: Option<&Versions>) -> Offer {
-    if history.trying.is_some() {
-        return Offer::Unfinished;
+    if let Some(trying) = &history.trying {
+        return Offer::Unfinished { on_another_build: running.is_some_and(|running| running.build.id != trying.build) };
     }
     if let Some(running) = running.filter(|running| running.build.id == package.id) {
         return match running.state {
@@ -177,8 +178,9 @@ mod tests {
         assert!(matches!(decided(&none, &up("a", OURS), None), Offer::Update(_)), "only a version change needs glassdeckd");
 
         let unfinished = none.try_build(&id("b"), None);
-        for running in [&same, &older, &up("a", OURS)] {
-            assert_eq!(decided(&unfinished, running, Some(&OURS)), Offer::Unfinished);
+        for (running, on_another_build) in [(&same, false), (&older, true), (&up("a", OURS), true)] {
+            assert_eq!(decided(&unfinished, running, Some(&OURS)), Offer::Unfinished { on_another_build });
         }
+        assert_eq!(decide(&unfinished, &package, None, false, Some(&OURS)), Offer::Unfinished { on_another_build: false });
     }
 }

@@ -60,6 +60,7 @@ check "a first install succeeds" '[ $? -eq 0 ]'
 check "a first install keeps the stock launcher as the rescue copy" 'is_stock "$RESCUE"'
 check "a first install puts Glassdeck's launcher in place" 'is_stand_in "$LAUNCHER"'
 check "a first install arms the boot counter" '[ "$(cat "$ARMED")" = 0 ] && [ -f "$GUARD" ]'
+check "an install marks its build as one the PC hasn't reached" '[ -e "$GLASSDECK/unproven" ]'
 
 new_root update-with-new-stand-in
 install
@@ -133,17 +134,23 @@ LAUNCH_SRC=$PACKAGES/glassdeck-bootstrap/data/usr/lib/glassdeck/glassdeck-launch
 L=$T/launcher
 mkdir -p "$L"
 {
-    echo "LOG=$L/launch.log; FFS=$L/ffs; GADGET=$L/gadget; SAVED_UDC=$L/udc"
+    echo "LOG=$L/launch.log; FFS=$L/ffs; GADGET=$L/gadget; SAVED_UDC=$L/udc; UNPROVEN=$L/unproven; PC_CONNECTED=$L/pc-connected"
     echo 'log() { echo "$*" >> "$LOG"; }'
     grep -E '^(RESTART_DELAY_S|MAX_RESTART_DELAY_S|CONFIRM_AFTER_S|LOG_LINES_KEPT|EP1_WAIT_S)=' "$LAUNCH_SRC"
-    for f in trim_log next_restart_delay usb_udc usb_bind_when_ready; do
+    for f in trim_log next_restart_delay usb_udc usb_bind_when_ready boot_is_good; do
         sed -n "/^$f() {\$/,/^}\$/p" "$LAUNCH_SRC"
     done
 } > "$L/functions.sh"
 . "$L/functions.sh"
-for f in trim_log next_restart_delay usb_bind_when_ready; do
+for f in trim_log next_restart_delay usb_bind_when_ready boot_is_good; do
     grep -q "^$f() {" "$L/functions.sh" || { echo "FAIL: no $f() in $LAUNCH_SRC"; fail=1; }
 done
+
+check "a build the PC reached before is good without the PC" 'boot_is_good'
+: > "$UNPROVEN"
+check "a build that was just installed isn't good until the PC connects" '! boot_is_good'
+: > "$PC_CONNECTED"
+check "a build that was just installed is good once the PC connected" 'boot_is_good'
 
 check "a receiver that stayed up restarts after the short delay" '[ "$(next_restart_delay 32 "$CONFIRM_AFTER_S")" = "$RESTART_DELAY_S" ]'
 check "a receiver that stopped early waits twice as long" '[ "$(next_restart_delay 2 0)" = 4 ] && [ "$(next_restart_delay 4 5)" = 8 ]'

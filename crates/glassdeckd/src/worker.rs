@@ -72,11 +72,19 @@ const CONNECT_GRACE: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-pub fn run(uplink: SocketAddr, token: &str) -> Result<()> {
-    let request: WorkerRequest = serde_json::from_reader(std::io::stdin()).context("reading the source request")?;
+/// What glassdeckd writes to a new worker's stdin. The token goes here and not on the command line,
+/// which other programs can read.
+#[derive(Serialize, Deserialize)]
+struct WorkerStart {
+    token: String,
+    request: WorkerRequest,
+}
+
+pub fn run(uplink: SocketAddr) -> Result<()> {
+    let WorkerStart { token, request } = serde_json::from_reader(std::io::stdin()).context("reading what to start")?;
     let mut socket = TcpStream::connect(uplink).with_context(|| format!("connecting to glassdeckd at {uplink}"))?;
     socket.set_nodelay(true)?;
-    socket.write_all(handshake(token).as_bytes())?;
+    socket.write_all(handshake(&token).as_bytes())?;
     let (frames, play): (_, Play) = match request {
         WorkerRequest::Source { request } => (None, Box::new(|out| sources::build(request).and_then(|source| pipeline::run(source, out)))),
         WorkerRequest::HostCanvas { board } => {
@@ -147,6 +155,10 @@ pub fn handshake(token: &str) -> String {
     format!("{token}\n")
 }
 
+fn source_args(uplink: SocketAddr) -> [String; 3] {
+    ["source".into(), "--uplink".into(), uplink.to_string()]
+}
+
 struct SocketOut(TcpStream);
 
 impl StreamOut for SocketOut {
@@ -170,14 +182,14 @@ impl WorkerProcess {
         let listener = TcpListener::bind("127.0.0.1:0").context("listening for the source worker")?;
         let address = listener.local_addr()?;
         let mut child = Command::new(std::env::current_exe()?)
-            .args(["source", "--uplink", &address.to_string(), "--token", token])
+            .args(source_args(address))
             .stdin(Stdio::piped())
             .stderr(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .context("starting a source worker")?;
         let mut stdin = child.stdin.take().expect("stdin is piped");
-        stdin.write_all(&serde_json::to_vec(request)?)?;
+        stdin.write_all(&serde_json::to_vec(&WorkerStart { token: token.to_owned(), request: request.clone() })?)?;
         drop(stdin);
         let last_error = forward_stderr(label.clone(), child.stderr.take().expect("stderr is piped"));
         println!("{label}: {request}");
@@ -383,6 +395,16 @@ fn forward_stderr(label: String, stderr: impl Read + Send + 'static) -> Arc<Mute
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_token_reaches_a_worker_on_stdin_and_never_on_its_command_line() {
+        let token = "a-secret-token";
+        let start = WorkerStart { token: token.into(), request: WorkerRequest::HostCanvas { board: "a.board".into() } };
+        let stdin = serde_json::to_string(&start).unwrap();
+        let read: WorkerStart = serde_json::from_str(&stdin).unwrap();
+        assert_eq!((read.token.as_str(), read.request), (token, start.request));
+        assert!(source_args("127.0.0.1:9".parse().unwrap()).iter().all(|arg| !arg.contains(token)));
+    }
 
     #[test]
     fn only_known_control_bytes_are_read() {

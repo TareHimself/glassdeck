@@ -5,6 +5,7 @@
 mod controller;
 pub mod flat;
 mod key_sets;
+mod outside;
 
 use std::collections::HashMap;
 use std::fs;
@@ -30,10 +31,12 @@ use glassdeck_proto::ScriptTarget;
 use crate::blocked::BlockedPackages;
 use crate::key_caps::{ControllerWanted, KeyCaps, ShownScripts};
 use crate::scanner_out::ScannerOut;
+use crate::unfinished_start::Start;
 use crate::platform::Doorbell;
 use crate::upstream::Upstream;
 use crate::whole_file;
 use controller::Controllers;
+use outside::{Outside, ReceiverSide};
 use glassdeck_proto::ScriptKind;
 use key_sets::KeySets;
 
@@ -210,6 +213,7 @@ pub struct Config {
     pub packages: PathBuf,
     /// Where the keyboard keeps its own state: the widget layout, here
     pub state: PathBuf,
+    pub start: Start,
     pub font: &'static Font,
     /// Whether widgets go to the compositor as pixels or as scenes for its GPU
     pub drawing: Drawing,
@@ -220,16 +224,39 @@ pub struct Config {
     pub scanner: Arc<ScannerOut>,
 }
 
+/// What the scripts' thread needs to run them.
+struct Scripts {
+    packages: PathBuf,
+    font: &'static Font,
+    drawing: Drawing,
+}
+
 pub fn start(config: Config, changes: Arc<Changes>, upstream: Arc<Upstream>) -> Result<Sender<Input>> {
     let (inbox, inputs) = mpsc::channel();
-    thread::Builder::new().name("widgets".into()).spawn(move || Host::new(config, changes, upstream).run(inputs))?;
+    thread::Builder::new().name("widgets".into()).spawn(move || {
+        let (scripts, layout, outside) = split(config, changes, upstream);
+        Host::new(scripts, layout, Box::new(outside)).run(inputs)
+    })?;
     Ok(inbox)
 }
 
+/// What the scripts need, the layout they start with, and the rest of the receiver as they reach it.
+fn split(config: Config, changes: Arc<Changes>, upstream: Arc<Upstream>) -> (Scripts, Vec<PlacedWidget>, ReceiverSide) {
+    let Config { packages, state, start, font, drawing, blocked, caps, scanner } = config;
+    let layout = match start {
+        Start::Remembered => read_layout(&state).unwrap_or_else(|e| {
+            eprintln!("error: forgetting the saved widget layout: {e:#}");
+            Vec::new()
+        }),
+        Start::Bare => Vec::new(),
+    };
+    (Scripts { packages, font, drawing }, layout, ReceiverSide { changes, upstream, blocked, caps, scanner, state })
+}
+
 struct Host {
-    config: Config,
-    changes: Arc<Changes>,
-    upstream: Arc<Upstream>,
+    config: Scripts,
+    /// The only way the scripts reach the rest of the receiver
+    outside: Box<dyn Outside>,
     instances: Vec<Instance>,
     /// What the host last asked for, kept across restarts
     layout: Vec<PlacedWidget>,
@@ -249,17 +276,12 @@ struct Host {
 }
 
 impl Host {
-    fn new(config: Config, changes: Arc<Changes>, upstream: Arc<Upstream>) -> Self {
-        let layout = read_layout(&config.state).unwrap_or_else(|e| {
-            eprintln!("error: forgetting the saved widget layout: {e:#}");
-            Vec::new()
-        });
-        let key_sets = KeySets::new(Arc::clone(&config.caps), Arc::clone(&config.scanner));
-        let controllers = Controllers::new(Arc::clone(&config.caps));
+    fn new(config: Scripts, layout: Vec<PlacedWidget>, outside: Box<dyn Outside>) -> Self {
+        let key_sets = KeySets::new();
+        let controllers = Controllers::new();
         Self {
             config,
-            changes,
-            upstream,
+            outside,
             instances: Vec::new(),
             layout,
             seen: None,
@@ -313,9 +335,9 @@ impl Host {
         for instance in &self.instances {
             if let Some(error) = instance.crash()
                 && let Some(package) = instance.installed.package.unpromised()
-                && self.config.blocked.error(&instance.installed.package).is_none()
+                && self.outside.blocked_error(&instance.installed.package).is_none()
             {
-                added |= self.config.blocked.crashed(&package, error);
+                added |= self.outside.crashed(&package, error);
             }
         }
         if added {
@@ -327,7 +349,7 @@ impl Host {
     fn stop_blocked(&mut self) {
         for instance in &mut self.instances {
             if instance.error().is_none()
-                && let Some(error) = self.config.blocked.error(&instance.installed.package)
+                && let Some(error) = self.outside.blocked_error(&instance.installed.package)
             {
                 instance.block(&error);
             }
@@ -335,7 +357,7 @@ impl Host {
     }
 
     fn start_instance(&self, instance: usize, widget: &PlacedWidget, installed: Installed, saved: Option<Vec<u8>>) -> Instance {
-        match self.config.blocked.error(&installed.package) {
+        match self.outside.blocked_error(&installed.package) {
             Some(error) => Instance::blocked(instance, widget, installed, &error),
             None => Instance::start(instance, widget, installed, saved, None),
         }
@@ -346,7 +368,7 @@ impl Host {
         for (instance, running) in self.instances.iter_mut().enumerate() {
             let instance = u16::try_from(instance).expect("layouts hold at most u16::MAX widgets");
             for sent in running.take_messages() {
-                self.upstream.script_message(ScriptTarget::Widget(instance), sent.message, sent.payload);
+                self.outside.script_message(ScriptTarget::Widget(instance), sent.message, sent.payload);
             }
         }
     }
@@ -367,9 +389,9 @@ impl Host {
             Input::Resource { instance, name, data } => self.store_live(instance, &name, data),
             Input::SetWidgets(layout) => self.set_layout(layout),
             Input::BlockedChanged => self.stop_blocked(),
-            Input::ShownKeys(shown) => self.key_sets.show(shown, &self.config.packages),
+            Input::ShownKeys(shown) => self.key_sets.show(shown, &self.config.packages, &*self.outside),
             Input::KeyPress { set, slot, down } => self.key_sets.press(&set, slot, down),
-            Input::Controller(wanted) => self.controllers.want(wanted, &self.config.packages),
+            Input::Controller(wanted) => self.controllers.want(wanted, &self.config.packages, &*self.outside),
             Input::ControllerMessage { kind, message, payload } => self.controllers.message(kind, message, payload),
         }
     }
@@ -412,11 +434,11 @@ impl Host {
             let live = u16::try_from(instance).ok().and_then(|instance| self.live.get(&instance)).unwrap_or(&none);
             if let Some(look) = running.draw(self.config.font, live, self.config.drawing) {
                 let Placement { x, y, w, h } = running.placement;
-                self.changes.put(Change::Put { layer: layer_of(instance), at: Rect { x, y, w, h }, look });
+                self.outside.put(Change::Put { layer: layer_of(instance), at: Rect { x, y, w, h }, look });
             }
         }
-        self.key_sets.publish(self.config.font);
-        self.controllers.publish();
+        self.key_sets.publish(self.config.font, &*self.outside);
+        self.controllers.publish(&*self.outside);
     }
 
     /// Kept by instance number, not in the instance, so a resource that arrives before its widget
@@ -437,7 +459,7 @@ impl Host {
     }
 
     fn take_down(&self, instance: usize) {
-        self.changes.put(Change::Remove { layer: layer_of(instance) });
+        self.outside.put(Change::Remove { layer: layer_of(instance) });
     }
 
     /// Saves a new layout from the host and runs it; an unchanged one isn't written again.
@@ -445,9 +467,7 @@ impl Host {
         if layout == self.layout {
             return;
         }
-        if let Err(e) = write_layout(&self.config.state, &layout) {
-            eprintln!("error: saving the widget layout: {e:#}");
-        }
+        self.outside.remember_layout(&layout);
         self.layout = layout;
         self.seen = None;
         self.rescan();
@@ -459,8 +479,8 @@ impl Host {
             return;
         }
         self.seen = Some(snapshot);
-        self.key_sets.reload(&self.config.packages);
-        self.controllers.reload(&self.config.packages);
+        self.key_sets.reload(&self.config.packages, &*self.outside);
+        self.controllers.reload(&self.config.packages, &*self.outside);
         match self.load() {
             Ok(packages) => self.apply(self.layout.clone(), packages),
             Err(e) => {
@@ -585,6 +605,11 @@ fn read_layout(state: &Path) -> Result<Vec<PlacedWidget>> {
         .collect()
 }
 
+/// The remembered widgets' board files.
+pub fn remembered_boards(state: &Path) -> Result<Vec<String>> {
+    Ok(read_layout(state)?.iter().map(|placed| Board::file_name(&placed.package)).collect())
+}
+
 fn write_layout(state: &Path, layout: &[PlacedWidget]) -> Result<()> {
     fs::create_dir_all(state).with_context(|| format!("creating {}", state.display()))?;
     let saved: Vec<SavedWidget> = layout
@@ -626,6 +651,10 @@ mod tests {
     }
 
     fn start(folder: &Path) -> (Arc<BlockedPackages>, Host) {
+        start_with(folder, Start::Remembered)
+    }
+
+    fn start_with(folder: &Path, start: Start) -> (Arc<BlockedPackages>, Host) {
         let blocked = Arc::new(BlockedPackages::open(&folder.join("state"), Arc::default()));
         let changes = Arc::new(Changes::new(Arc::new(Doorbell::new().unwrap())));
         let keymap = glassdeck_layout::keymap::Keymap::default_for(glassdeck_layout::Variant::Ansi);
@@ -634,13 +663,29 @@ mod tests {
         let config = Config {
             packages: folder.join("packages"),
             state: folder.join("state"),
+            start,
             font: glassdeck_widget::built_in_font(),
             drawing: Drawing::Cpu,
             blocked: Arc::clone(&blocked),
             caps: Arc::new(Mutex::new(caps)),
             scanner,
         };
-        (blocked, Host::new(config, changes, Arc::default()))
+        let (scripts, layout, outside) = split(config, changes, Arc::default());
+        (blocked, Host::new(scripts, layout, Box::new(outside)))
+    }
+
+    #[test]
+    fn a_bare_start_runs_no_remembered_widgets_and_keeps_them_for_the_next() {
+        let keyboard = keyboard("bare-start", "0.3.0", FAILS_ON_A_TIMER);
+        let layout_file = keyboard.folder.join("state").join(LAYOUT_FILE);
+        let saved = fs::read(&layout_file).unwrap();
+
+        let (_, bare) = start_with(&keyboard.folder, Start::Bare);
+        assert!(bare.layout.is_empty());
+        assert_eq!(fs::read(&layout_file).unwrap(), saved);
+
+        let (_, remembered) = start_with(&keyboard.folder, Start::Remembered);
+        assert_eq!(remembered.layout.len(), 2);
     }
 
     /// With two copies of a widget made for `api`
@@ -678,6 +723,23 @@ mod tests {
         restarted.seen = None;
         restarted.rescan();
         assert_eq!(errors(&restarted), [false, false], "it was edited, so it's tried again");
+    }
+
+    #[test]
+    fn a_widget_that_was_on_while_starts_kept_stopping_isnt_run_until_its_edited() {
+        let Keyboard { folder, blocked, host } = &mut keyboard("stopped-starts", "0.3.0", WORKS);
+        let board = Board::open(&folder.join("packages").join(Board::file_name(&host.layout[0].package))).unwrap();
+        assert!(blocked.stopped_starts(&board));
+        assert!(!blocked.stopped_starts(&board), "it's already blocked");
+        host.handle(Input::BlockedChanged);
+        assert_eq!(errors(host), [true, true]);
+        let glassdeck_proto::Message::Blocked { packages } = blocked.message() else { unreachable!() };
+        assert_eq!((packages[0].made_for.as_str(), packages[0].crashed_on.as_str()), ("0.3.0", glassdeck_package::API.to_string().as_str()));
+
+        install(folder, "0.3.0", "script.on_draw(function(ui) end) -- edited");
+        host.seen = None;
+        host.rescan();
+        assert_eq!(errors(host), [false, false]);
     }
 
     #[test]

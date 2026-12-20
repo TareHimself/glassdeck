@@ -23,6 +23,7 @@ use crate::local::LocalBackground;
 use crate::mailbox::{FeedId, Mailbox, Mailboxes};
 use crate::platform::{BuiltInCanvas, HostCanvasScript, Registrar};
 use crate::screen::{BackgroundName, Effect, Event, RunsOn, Screen, Selection, step};
+use crate::unfinished_start::Start;
 use crate::local::BackgroundKeys;
 use crate::upstream::Upstream;
 use crate::whole_file;
@@ -144,13 +145,17 @@ impl Director {
         background_keys: Arc<BackgroundKeys>,
         upstream: Arc<Upstream>,
         on_screen: Receiver<FeedId>,
+        start: Start,
     ) -> Result<SharedDirector> {
         fs::create_dir_all(&packages).with_context(|| format!("creating the packages folder {}", packages.display()))?;
         fs::create_dir_all(&state).with_context(|| format!("creating the state folder {}", state.display()))?;
-        let remembered = read_recent(&state).unwrap_or_else(|e| {
-            eprintln!("error: forgetting the remembered background: {e:#}");
-            None
-        });
+        let remembered = match start {
+            Start::Remembered => read_recent(&state).unwrap_or_else(|e| {
+                eprintln!("error: forgetting the remembered background: {e:#}");
+                None
+            }),
+            Start::Bare => None,
+        };
         let (screen, effects) = Screen::at_boot(remembered);
         let (stopped, reports) = mpsc::channel::<Stopped>();
         let director = Arc::new(Mutex::new(Self {
@@ -586,6 +591,14 @@ enum Restart {
 
 pub fn lock(director: &SharedDirector) -> std::sync::MutexGuard<'_, Director> {
     director.lock().expect("director poisoned")
+}
+
+/// The remembered background's board file, if it's a package.
+pub fn remembered_board(state: &Path) -> Result<Option<String>> {
+    Ok(match read_recent(state)? {
+        Some(Selection::File(chosen)) => Some(chosen.name.file_name()),
+        Some(Selection::BuiltIn) | None => None,
+    })
 }
 
 fn read_recent(state: &Path) -> Result<Option<Selection>> {

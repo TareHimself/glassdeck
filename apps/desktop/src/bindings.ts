@@ -198,6 +198,11 @@ export const commands = {
 	updateGlassdeck: (change: UpdateChange, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("update_glassdeck", { change }, options)),
 	/**  Carries on confirming the last update; progress arrives as `UpdateProgress`es. */
 	checkUpdateAgain: (options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("check_update_again", undefined, options)),
+	/**
+	 *  Installs the last update again, when the keyboard still runs another build; progress arrives as
+	 *  `UpdateProgress`es.
+	 */
+	sendUpdateAgain: (options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("send_update_again", undefined, options)),
 	/**  Checks the backup a restore would use in full; restoring itself isn't built yet. */
 	restoreFluxSoftware: (backup: string, options?: InvokeOptions) => typedError<null, KeyboardError>(__TAURI_INVOKE("restore_flux_software", { backup }, options)),
 	/**  Restarts the key scanner from its boot ROM, and waits for its firmware to answer. */
@@ -593,7 +598,7 @@ export type GlassdeckBuild = {
 };
 
 /**  What the app can do about Glassdeck on the keyboard, as glassdeck-setup's [`Offer`]. */
-export type GlassdeckOffer = { state: "unfinished" } | { state: "up_to_date" } | { state: "replug" } | { state: "starting" } | { state: "app_is_older" } | { state: "glassdeckd_first" } | 
+export type GlassdeckOffer = { state: "unfinished"; on_another_build: boolean } | { state: "up_to_date" } | { state: "replug" } | { state: "starting" } | { state: "app_is_older" } | { state: "glassdeckd_first" } | 
 /**  `commit` is what `change.to` was built from. */
 { state: "update"; change: UpdateChange; commit: string } | 
 /**  The package that comes with the app isn't there, or can't be read. */

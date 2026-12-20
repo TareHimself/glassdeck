@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use anyhow::{Context, Result};
@@ -14,10 +13,11 @@ use glassdeck_package::{Board, PackageType, QualifiedId};
 use glassdeck_widget::Installed;
 use glassdeck_widget::controller::Controller;
 
-use crate::key_caps::{ControllerWanted, KeyCaps};
+use super::outside::Outside;
+use crate::key_caps::ControllerWanted;
 
+#[derive(Default)]
 pub struct Controllers {
-    caps: Arc<Mutex<KeyCaps>>,
     wanted: ControllerWanted,
     running: Option<Controller>,
     /// The host half's latest value of each state, given again to a controller that starts again
@@ -25,12 +25,12 @@ pub struct Controllers {
 }
 
 impl Controllers {
-    pub fn new(caps: Arc<Mutex<KeyCaps>>) -> Self {
-        Self { caps, wanted: ControllerWanted::default(), running: None, states: BTreeMap::new() }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Starts the controller `wanted` names, or tells the running one the layers' new names.
-    pub fn want(&mut self, wanted: ControllerWanted, packages: &Path) {
+    pub fn want(&mut self, wanted: ControllerWanted, packages: &Path, outside: &dyn Outside) {
         let same = wanted.package == self.wanted.package;
         self.wanted = wanted;
         match &mut self.running {
@@ -39,17 +39,17 @@ impl Controllers {
                 if !same {
                     self.states.clear();
                 }
-                self.start(packages);
+                self.start(packages, outside);
             }
         }
     }
 
     /// Starts the controller again if its package was installed or replaced since it started.
-    pub fn reload(&mut self, packages: &Path) {
+    pub fn reload(&mut self, packages: &Path, outside: &dyn Outside) {
         let Some(package) = &self.wanted.package else { return };
         let on_disk = QualifiedId::parse(package).ok().and_then(|id| fs::metadata(packages.join(Board::file_name(&id))).and_then(|m| m.modified()).ok());
         if on_disk != self.running.as_ref().map(|running| running.installed.modified) {
-            self.start(packages);
+            self.start(packages, outside);
         }
     }
 
@@ -73,14 +73,14 @@ impl Controllers {
     }
 
     /// Hands the key caps what the controller turned on, if that changed.
-    pub fn publish(&mut self) {
+    pub fn publish(&mut self, outside: &dyn Outside) {
         if let Some(on) = self.running.as_mut().and_then(Controller::take_on) {
-            self.caps.lock().expect("key caps poisoned").set_controlled(on);
+            outside.controlled(on);
         }
     }
 
     /// A controller that starts turns on only what it turns on itself; one that can't start turns nothing on.
-    fn start(&mut self, packages: &Path) {
+    fn start(&mut self, packages: &Path, outside: &dyn Outside) {
         self.running = None;
         if let Some(package) = &self.wanted.package {
             match open(package, packages) {
@@ -95,7 +95,7 @@ impl Controllers {
             }
         }
         let on = self.running.as_mut().and_then(Controller::take_on).unwrap_or_default();
-        self.caps.lock().expect("key caps poisoned").set_controlled(on);
+        outside.controlled(on);
     }
 }
 
@@ -115,10 +115,14 @@ mod tests {
     use glassdeck_layout::keymap::{KeyAction, Keymap};
     use glassdeck_package::{BoardPictures, NothingToCompile};
 
+    use std::sync::{Arc, Mutex};
+
     use super::*;
+    use crate::key_caps::KeyCaps;
     use crate::platform::Doorbell;
     use crate::scanner_out::ScannerOut;
     use crate::widgets::Changes;
+    use crate::widgets::outside::ReceiverSide;
 
     const DOC: &str = r#"{
         "layers": {
@@ -155,7 +159,9 @@ mod tests {
         let keymap = Keymap::default_for(Variant::Ansi);
         let f8 = keymap.base().iter().position(|a| matches!(a, KeyAction::Key { code, .. } if code == "KC_F8")).unwrap();
         let changes = Arc::new(Changes::new(Arc::new(Doorbell::new().unwrap())));
-        let caps = Arc::new(Mutex::new(KeyCaps::start(None, keymap, changes, Arc::new(ScannerOut::default()), &folder)));
+        let scanner = Arc::new(ScannerOut::default());
+        let caps = Arc::new(Mutex::new(KeyCaps::start(None, keymap, Arc::clone(&changes), Arc::clone(&scanner), &folder)));
+        let outside = &ReceiverSide::for_tests(changes, Arc::clone(&caps), scanner, &folder);
         let (widgets, inputs) = std::sync::mpsc::channel();
         caps.lock().unwrap().run_scripts_on(widgets);
         caps.lock().unwrap().set_layers(DOC.as_bytes()).unwrap();
@@ -167,20 +173,20 @@ mod tests {
         assert_eq!(wanted.names, ["Game".to_owned()].into());
         let scripted = |caps: &Arc<Mutex<KeyCaps>>| caps.lock().unwrap().key_mask().layers[0][f8 / 8] & (1 << (f8 % 8)) != 0;
 
-        let mut controllers = Controllers::new(Arc::clone(&caps));
-        controllers.want(wanted.clone(), &packages);
+        let mut controllers = Controllers::new();
+        controllers.want(wanted.clone(), &packages, outside);
         assert!(!scripted(&caps), "Game is off until the controller turns it on");
         controllers.message(ScriptKind::KeyboardState, 0, focus("Steam"));
-        controllers.publish();
+        controllers.publish(outside);
         assert!(scripted(&caps), "Game's Send key takes F8");
 
-        controllers.reload(&packages);
+        controllers.reload(&packages, outside);
         assert!(scripted(&caps), "nothing changed on disk, so it kept running");
         install(&packages, &folder);
-        controllers.reload(&packages);
+        controllers.reload(&packages, outside);
         assert!(scripted(&caps), "the new copy heard the kept focus state");
         controllers.message(ScriptKind::KeyboardState, 0, focus("Code"));
-        controllers.publish();
+        controllers.publish(outside);
         assert!(!scripted(&caps));
         fs::remove_dir_all(&folder).unwrap();
     }

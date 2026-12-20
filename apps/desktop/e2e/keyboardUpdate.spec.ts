@@ -5,6 +5,8 @@ const CHANGE: UpdateChange = { from: "9bae0a09583e728d", to: "b1c7ccbf88df79ac",
 const NEW_BUILD = "b1c7ccbf88df79ac (cf82ed0)";
 const REMINDER = "Keep the keyboard plugged in and the app open";
 const NOT_CONFIRMED = "Update not confirmed. Check the keyboard.";
+const NOT_INSTALLED = "Update not installed. The keyboard still has the version from before.";
+const UNFINISHED: GlassdeckOffer = { state: "unfinished", on_another_build: false };
 const OLDER_APP = "If you go back later, the app may not work with the keyboard until you update it again.";
 
 const software = (page: Page) => page.getByRole("region", { name: "Software", exact: true });
@@ -154,7 +156,7 @@ test("an update that can't be confirmed is checked again, not installed again", 
   await open(page, update());
   await button(page, "Update").click();
   await stage(page, "uploading");
-  await send(page, { state: "failed", stage: "uploading", nothing_changed: false }, { state: "unfinished" });
+  await send(page, { state: "failed", stage: "uploading", nothing_changed: false }, UNFINISHED);
   await expect(status(page)).toHaveText(NOT_CONFIRMED);
   await expect(heading(page, "Upload failed")).toBeVisible();
   await expect(heading(page, "Uploading…")).toHaveCount(0);
@@ -173,7 +175,7 @@ test("an update that can't be confirmed is checked again, not installed again", 
 });
 
 test("an update the app was closed during can be checked when it's opened again", async ({ page }) => {
-  await open(page, { state: "unfinished" });
+  await open(page, UNFINISHED);
   await expect(status(page)).toHaveText(NOT_CONFIRMED);
   await expect(heading(page, "Couldn't confirm the install")).toBeVisible();
   await expect(heading(page, "Installing…")).toHaveCount(0);
@@ -184,6 +186,24 @@ test("an update the app was closed during can be checked when it's opened again"
   await button(page, "Check again").click();
   await expect(heading(page, "Installing…")).toBeVisible();
   expect(await asked(page)).toEqual(["check again", "check again"]);
+});
+
+test("an update that never reached the keyboard is sent again", async ({ page }) => {
+  await open(page, { state: "unfinished", on_another_build: true });
+  await expect(status(page)).toHaveText(NOT_INSTALLED);
+  await expect(heading(page, "Couldn't confirm the install")).toHaveCount(0);
+  await expect(software(page).getByRole("button")).toHaveText(["Send again"]);
+  await button(page, "Send again").click();
+  expect(await asked(page)).toEqual(["send again"]);
+  await expect(heading(page, "Checking…")).toBeVisible();
+  await stage(page, "uploading");
+  await send(page, { state: "failed", stage: "uploading", nothing_changed: false });
+  await expect(heading(page, "Upload failed")).toBeVisible();
+  await expect(software(page).getByRole("button")).toHaveText(["Send again"]);
+
+  await look(page, UNFINISHED);
+  await expect(status(page)).toHaveText(NOT_CONFIRMED);
+  await expect(software(page).getByRole("button")).toHaveText(["Check again"]);
 });
 
 test("the page says what else has to happen", async ({ page }) => {
