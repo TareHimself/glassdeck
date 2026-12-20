@@ -98,14 +98,6 @@ jobs:
       - run: pnpm check:ui
       # Against the mock backend, in the runner's own Edge.
       - run: pnpm exec playwright test
-      - name: Screenshots that didn't match, with their diffs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: playwright-results
-          path: apps/desktop/test-results
-          if-no-files-found: ignore
-          retention-days: 7
 
   firmware:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
