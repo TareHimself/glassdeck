@@ -988,7 +988,7 @@ script.on_draw(function(ui) {call} end)"), *error)));
             assert!(error.contains("memory"), "{error}");
         }
         let text = "script.on_draw(function(ui) ui:text('0', { font_size = 200000 }) end)";
-        assert!(errors("text", text).iter().all(|e| e.contains("200000 is more than 512")));
+        assert!(errors("huge-text", text).iter().all(|e| e.contains("200000 is more than 512")));
         let least = "script.on_draw(function(ui) ui:text('00000', { size = 1, overflow = 'shrink', min_font_size = 200000 }) end)";
         assert!(errors("least", least).iter().all(|e| e.contains("200000 is more than 512")));
         let fill = "script.on_draw(function(ui) ui:row({ size = 1e6 }, function() ui:text('0', { font_size = 'fill' }) end) end)";
