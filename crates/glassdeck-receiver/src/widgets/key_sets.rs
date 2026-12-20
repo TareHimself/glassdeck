@@ -4,38 +4,34 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use fontdue::Font;
-use glassdeck_layout::usage::SendUsage;
 use glassdeck_package::{Board, PackageType, QualifiedId};
-use glassdeck_scanner_proto::serial::{SendKey, SentKey};
 use glassdeck_widget::Installed;
 use glassdeck_widget::key_set::{KeySend, KeySet};
 
-use crate::key_caps::{KeyCaps, ShownScripts};
-use crate::scanner_out::ScannerOut;
+use super::outside::Outside;
+use crate::key_caps::ShownScripts;
 
+#[derive(Default)]
 pub struct KeySets {
-    caps: Arc<Mutex<KeyCaps>>,
-    scanner: Arc<ScannerOut>,
     shown: ShownScripts,
     running: BTreeMap<String, KeySet>,
 }
 
 impl KeySets {
-    pub fn new(caps: Arc<Mutex<KeyCaps>>, scanner: Arc<ScannerOut>) -> Self {
-        Self { caps, scanner, shown: ShownScripts::new(), running: BTreeMap::new() }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Starts the sets newly shown, from `packages`, and stops the ones no longer shown.
-    pub fn show(&mut self, shown: ShownScripts, packages: &Path) {
+    pub fn show(&mut self, shown: ShownScripts, packages: &Path, outside: &dyn Outside) {
         let gone: Vec<String> = self.running.keys().filter(|set| !shown.contains_key(*set)).cloned().collect();
         for set in gone {
             let stopped = self.running.remove(&set).expect("listed from running");
-            self.send(stopped.unload());
+            send(stopped.unload(), outside);
         }
         for (set, keys) in &shown {
             if !self.running.contains_key(set) {
@@ -55,10 +51,10 @@ impl KeySets {
     }
 
     /// Stops every set and starts them again from `packages`, as after an install.
-    pub fn reload(&mut self, packages: &Path) {
+    pub fn reload(&mut self, packages: &Path, outside: &dyn Outside) {
         let shown = std::mem::take(&mut self.shown);
-        self.show(ShownScripts::new(), packages);
-        self.show(shown, packages);
+        self.show(ShownScripts::new(), packages, outside);
+        self.show(shown, packages, outside);
     }
 
     pub fn press(&mut self, set: &str, slot: usize, down: bool) {
@@ -82,31 +78,21 @@ impl KeySets {
     }
 
     /// Puts what the keys drew on their caps, and sends what the scripts pressed.
-    pub fn publish(&mut self, font: &Font) {
+    pub fn publish(&mut self, font: &Font, outside: &dyn Outside) {
         let mut sends = Vec::new();
         for (set, running) in &mut self.running {
-            let drawn = running.draw(font);
-            if !drawn.is_empty() {
-                let mut caps = self.caps.lock().expect("key caps poisoned");
-                for (key, picture) in drawn {
-                    caps.scripted_drawn(set, &key, picture);
-                }
+            for (key, picture) in running.draw(font) {
+                outside.key_drawn(set, &key, picture);
             }
             sends.extend(running.take_sends());
         }
-        self.send(sends);
+        send(sends, outside);
     }
+}
 
-    fn send(&self, sends: Vec<KeySend>) {
-        for KeySend { usage, down } in sends {
-            let key = match usage {
-                SendUsage::Key(key) => SentKey::Keyboard(key),
-                SendUsage::Consumer(usage) => SentKey::Consumer(usage),
-            };
-            if let Err(e) = self.scanner.send(SendKey { key, down }) {
-                eprintln!("error: {e:#}");
-            }
-        }
+fn send(sends: Vec<KeySend>, outside: &dyn Outside) {
+    for sent in sends {
+        outside.send_key(sent);
     }
 }
 
@@ -127,8 +113,13 @@ mod tests {
     use glassdeck_layout::Variant;
     use glassdeck_layout::keymap::Keymap;
 
+    use std::sync::{Arc, Mutex};
+
     use super::*;
+    use crate::key_caps::KeyCaps;
     use crate::overlay::Labels;
+    use crate::scanner_out::ScannerOut;
+    use crate::widgets::outside::ReceiverSide;
     use crate::platform::Doorbell;
     use crate::widgets::{Change, Changes, Input};
 
@@ -177,9 +168,10 @@ mod tests {
         let Ok(Input::ShownKeys(shown)) = inputs.try_recv() else { panic!("shown keys") };
         changes.take();
 
-        let mut key_sets = KeySets::new(Arc::clone(&caps), scanner);
-        key_sets.show(shown, &folder.join("packages"));
-        key_sets.publish(glassdeck_widget::built_in_font());
+        let outside = ReceiverSide::for_tests(Arc::clone(&changes), Arc::clone(&caps), scanner, &folder);
+        let mut key_sets = KeySets::new();
+        key_sets.show(shown, &folder.join("packages"), &outside);
+        key_sets.publish(glassdeck_widget::built_in_font(), &outside);
         let drawn = changes.take();
         assert_eq!(drawn.len(), 1, "the one shown key's cap");
         let Change::Label { pixels, .. } = &drawn[0] else { panic!("a cap") };

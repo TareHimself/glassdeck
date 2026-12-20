@@ -1,0 +1,102 @@
+//! The rest of the receiver, as the scripts' thread reaches it. Everything a widget, key set or
+//! controller script does outside its own thread goes through `Outside`, so the scripts can run
+//! somewhere that has none of the receiver's own rights.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use glassdeck_layout::usage::SendUsage;
+use glassdeck_luau::placement::PlacedWidget;
+use glassdeck_package::{Board, Unpromised};
+use glassdeck_proto::ScriptTarget;
+use glassdeck_scanner_proto::serial::{SendKey, SentKey};
+use glassdeck_widget::key_set::{KeySend, ShownKey};
+use resvg::tiny_skia::Pixmap;
+
+use super::{Change, Changes, write_layout};
+use crate::blocked::BlockedPackages;
+use crate::key_caps::KeyCaps;
+use crate::scanner_out::ScannerOut;
+use crate::upstream::Upstream;
+
+pub trait Outside {
+    /// A widget's new look on the key layer, or its layer taken down.
+    fn put(&self, change: Change);
+    /// A message from a script to its host half.
+    fn script_message(&self, from: ScriptTarget, message: u16, payload: Vec<u8>);
+    /// Why `package` isn't run, if it's blocked.
+    fn blocked_error(&self, package: &Board) -> Option<String>;
+    /// Blocks a package that crashed. Returns whether it wasn't blocked already.
+    fn crashed(&self, package: &Unpromised, error: &str) -> bool;
+    /// What a key set's key drew, for its cap.
+    fn key_drawn(&self, set: &str, key: &ShownKey, picture: Pixmap);
+    /// The Controlled layers the controller has on.
+    fn controlled(&self, on: BTreeSet<String>);
+    /// A key a script asked the PC to get.
+    fn send_key(&self, send: KeySend);
+    /// The host's new widget layout, to run again after a restart.
+    fn remember_layout(&self, layout: &[PlacedWidget]);
+}
+
+/// The receiver itself, for scripts that run in its own process.
+pub struct ReceiverSide {
+    pub changes: Arc<Changes>,
+    pub upstream: Arc<Upstream>,
+    pub blocked: Arc<BlockedPackages>,
+    pub caps: Arc<Mutex<KeyCaps>>,
+    pub scanner: Arc<ScannerOut>,
+    pub state: PathBuf,
+}
+
+impl Outside for ReceiverSide {
+    fn put(&self, change: Change) {
+        self.changes.put(change);
+    }
+
+    fn script_message(&self, from: ScriptTarget, message: u16, payload: Vec<u8>) {
+        self.upstream.script_message(from, message, payload);
+    }
+
+    fn blocked_error(&self, package: &Board) -> Option<String> {
+        self.blocked.error(package)
+    }
+
+    fn crashed(&self, package: &Unpromised, error: &str) -> bool {
+        self.blocked.crashed(package, error)
+    }
+
+    fn key_drawn(&self, set: &str, key: &ShownKey, picture: Pixmap) {
+        self.caps.lock().expect("key caps poisoned").scripted_drawn(set, key, picture);
+    }
+
+    fn controlled(&self, on: BTreeSet<String>) {
+        self.caps.lock().expect("key caps poisoned").set_controlled(on);
+    }
+
+    fn send_key(&self, KeySend { usage, down }: KeySend) {
+        let key = match usage {
+            SendUsage::Key(key) => SentKey::Keyboard(key),
+            SendUsage::Consumer(usage) => SentKey::Consumer(usage),
+        };
+        if let Err(e) = self.scanner.send(SendKey { key, down }) {
+            eprintln!("error: {e:#}");
+        }
+    }
+
+    fn remember_layout(&self, layout: &[PlacedWidget]) {
+        if let Err(e) = write_layout(&self.state, layout) {
+            eprintln!("error: saving the widget layout: {e:#}");
+        }
+    }
+}
+
+#[cfg(test)]
+impl ReceiverSide {
+    /// With nothing blocked and no host, keeping its state in `folder`.
+    pub fn for_tests(changes: Arc<Changes>, caps: Arc<Mutex<KeyCaps>>, scanner: Arc<ScannerOut>, folder: &std::path::Path) -> Self {
+        let upstream: Arc<Upstream> = Arc::default();
+        let blocked = Arc::new(BlockedPackages::open(folder, Arc::clone(&upstream)));
+        Self { changes, upstream, blocked, caps, scanner, state: folder.to_owned() }
+    }
+}
