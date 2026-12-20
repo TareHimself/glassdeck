@@ -8,6 +8,8 @@ export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
   reporter: "list",
+  // The reference pictures are only on the PC that made them, not in the repo
+  ignoreSnapshots: !!process.env.CI,
   expect: { toHaveScreenshot: { animations: "disabled", caret: "hide", maxDiffPixels: 0 } },
   use: {
     baseURL: `http://localhost:${PORT}`,

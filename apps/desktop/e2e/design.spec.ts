@@ -20,6 +20,7 @@ const around = ({ x, y, width, height }: { x: number; y: number; width: number; 
   { x: x + width, y, w: VIEW.width - x - width, h: height },
 ];
 
+test.skip(!!process.env.CI, "the boards' pictures aren't in the repo");
 test.use({ launchOptions: { args: [GREY_TEXT] } });
 
 for (const state of DESIGN_STATES) {
