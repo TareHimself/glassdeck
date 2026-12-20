@@ -20,6 +20,7 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
+pub use glassdeck_key_layers::{LayerId, LayerPriority, StackEntry};
 use glassdeck_paths::DataFolder;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
@@ -203,27 +204,6 @@ pub struct ThemeStacks {
     /// Controlled layers on and off. Without one they stay off.
     #[serde(default)]
     pub controller: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(deny_unknown_fields)]
-pub struct StackEntry {
-    /// A layer's id in the library, such as `music`
-    pub layer: String,
-    #[serde(default)]
-    pub priority: LayerPriority,
-    /// Off until the theme's controller turns it on; otherwise on whenever the theme is
-    #[serde(default)]
-    pub controlled: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum LayerPriority {
-    High,
-    #[default]
-    Normal,
-    Low,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]

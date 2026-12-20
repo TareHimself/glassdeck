@@ -1,12 +1,16 @@
 //! Which key layer shows on each key, and which keys the key scanner hands to scripts. Pure: the
-//! receiver and the app's Overview preview both resolve keys with it.
+//! receiver and the app's Overview preview (through `glassdeck-preview`) both resolve keys with it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use glassdeck_layout::keymap::Keymap;
+use serde::{Deserialize, Serialize};
+use specta::Type;
 
 pub mod doc;
+pub mod preview;
 
 /// The key scanner's keymap and masks both have room for this many keys per firmware layer.
 pub const MAX_SLOTS: usize = 96;
@@ -50,8 +54,9 @@ impl Slot {
 }
 
 /// Ordered from the top of a stack down, so sorting puts High first.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Priority {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerPriority {
     High,
     #[default]
     Normal,
@@ -68,7 +73,9 @@ pub struct SetId(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct KeyId(pub String);
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// A layer's id in the library, such as `music`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
+#[serde(transparent)]
 pub struct LayerId(pub String);
 
 /// One key from a key set, put on one slot of a layer, with its per-key settings.
@@ -78,44 +85,49 @@ pub struct Placement {
     pub key: KeyId,
     /// The key's own declaration: while it shows, the slot's stock code isn't sent
     pub prevents_default: bool,
-    pub options: Options,
+    pub options: Arc<Options>,
     /// Its key set's settings in the layer that places it
-    pub set_options: Options,
+    pub set_options: Arc<Options>,
 }
 
-/// A library item: the key sets it uses, each with its set-wide settings, and their keys on slots.
+/// A library layer's keys, on slots.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layer {
     pub name: String,
-    pub sets: Vec<(SetId, Options)>,
     pub slots: BTreeMap<Slot, Placement>,
 }
 
 pub type Library = BTreeMap<LayerId, Layer>;
 
 /// One layer in one stack.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Entry {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct StackEntry {
     pub layer: LayerId,
-    pub priority: Priority,
+    #[serde(default)]
+    pub priority: LayerPriority,
     /// Off until the theme's controller turns it on; otherwise on whenever the theme is
+    #[serde(default)]
     pub controlled: bool,
 }
 
 /// Each firmware layer's library layers, top first. Keyboard is the bottom of both and isn't listed.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Stacks {
-    pub base: Vec<Entry>,
-    pub fn_: Vec<Entry>,
+    #[serde(default)]
+    pub base: Vec<StackEntry>,
+    #[serde(default, rename = "fn")]
+    pub fn_: Vec<StackEntry>,
 }
 
 impl Stacks {
     /// A new theme's stacks: Fn starts as a copy of Base, so holding Fn only does what the keymap's Fn layer does.
-    pub fn new(base: Vec<Entry>) -> Self {
+    pub fn new(base: Vec<StackEntry>) -> Self {
         Self { fn_: base.clone(), base }
     }
 
-    pub fn on(&self, layer: FwLayer) -> &[Entry] {
+    pub fn on(&self, layer: FwLayer) -> &[StackEntry] {
         match layer {
             FwLayer::Base => &self.base,
             FwLayer::Fn => &self.fn_,
@@ -134,11 +146,16 @@ impl fmt::Display for MissingLayer {
 
 impl std::error::Error for MissingLayer {}
 
-/// The stack's active layers, top first: by priority, then in the stack's own order.
-pub fn active<'a>(stack: &[Entry], library: &'a Library, controlled_on: &BTreeSet<LayerId>) -> Result<Vec<&'a Layer>, MissingLayer> {
-    let mut on: Vec<&Entry> = stack.iter().filter(|e| !e.controlled || controlled_on.contains(&e.layer)).collect();
+/// The stack's entries whose layers are on, top first: by priority, then in the stack's own order.
+pub fn on_top_first<'a>(stack: &'a [StackEntry], controlled_on: &BTreeSet<LayerId>) -> Vec<&'a StackEntry> {
+    let mut on: Vec<&StackEntry> = stack.iter().filter(|e| !e.controlled || controlled_on.contains(&e.layer)).collect();
     on.sort_by_key(|e| e.priority);
-    on.into_iter().map(|e| library.get(&e.layer).ok_or_else(|| MissingLayer(e.layer.clone()))).collect()
+    on
+}
+
+/// The stack's active layers, top first.
+pub fn active<'a>(stack: &[StackEntry], library: &'a Library, controlled_on: &BTreeSet<LayerId>) -> Result<Vec<&'a Layer>, MissingLayer> {
+    on_top_first(stack, controlled_on).into_iter().map(|e| library.get(&e.layer).ok_or_else(|| MissingLayer(e.layer.clone()))).collect()
 }
 
 /// The names a controller switches Controlled layers by, from either stack.
@@ -165,8 +182,14 @@ pub enum Shown {
 pub fn shown(active: &[&Layer], keymap: &Keymap, on: FwLayer, slot: Slot, shift: bool) -> Shown {
     match top(active, slot) {
         Some(placement) => Shown::Placed(placement.clone()),
-        None if shift => Shown::Keyboard(keymap.shifted_label(on.keymap_layer(), slot.index())),
-        None => Shown::Keyboard(keymap.label(on.keymap_layer(), slot.index())),
+        None => Shown::Keyboard(keyboard_label(keymap, on, slot, shift)),
+    }
+}
+
+pub fn keyboard_label(keymap: &Keymap, on: FwLayer, slot: Slot, shift: bool) -> String {
+    match shift {
+        true => keymap.shifted_label(on.keymap_layer(), slot.index()),
+        false => keymap.label(on.keymap_layer(), slot.index()),
     }
 }
 
@@ -196,12 +219,12 @@ impl KeyBits {
 }
 
 /// The slots whose shown placement prevents the default action. A placement on top that doesn't
-/// prevent leaves its slot stock, whatever is under it.
-pub fn mask(active: &[&Layer]) -> KeyBits {
+/// prevent leaves its slot stock, whatever is under it, and so does one whose key set has `stopped`.
+pub fn mask(active: &[&Layer], stopped: &BTreeSet<SetId>) -> KeyBits {
     let slots: BTreeSet<Slot> = active.iter().flat_map(|layer| layer.slots.keys().copied()).collect();
     slots
         .into_iter()
-        .filter(|&slot| top(active, slot).is_some_and(|p| p.prevents_default))
+        .filter(|&slot| top(active, slot).is_some_and(|p| p.prevents_default && !stopped.contains(&p.set)))
         .fold(KeyBits::default(), KeyBits::with)
 }
 
@@ -219,15 +242,15 @@ mod tests {
     }
 
     fn key(name: &str, prevents_default: bool) -> Placement {
-        Placement { set: SetId("set".into()), key: KeyId(name.into()), prevents_default, options: Options::new(), set_options: Options::new() }
+        Placement { set: SetId("set".into()), key: KeyId(name.into()), prevents_default, options: Arc::default(), set_options: Arc::default() }
     }
 
     fn layer(slots: &[(usize, Placement)]) -> Layer {
-        Layer { name: String::new(), sets: Vec::new(), slots: slots.iter().map(|(i, p)| (slot(*i), p.clone())).collect() }
+        Layer { name: String::new(), slots: slots.iter().map(|(i, p)| (slot(*i), p.clone())).collect() }
     }
 
-    fn entry(name: &str, priority: Priority, controlled: bool) -> Entry {
-        Entry { layer: LayerId(name.into()), priority, controlled }
+    fn entry(name: &str, priority: LayerPriority, controlled: bool) -> StackEntry {
+        StackEntry { layer: LayerId(name.into()), priority, controlled }
     }
 
     fn id(name: &str) -> LayerId {
@@ -249,7 +272,7 @@ mod tests {
     #[test]
     fn priority_ranks_before_the_stack_order() {
         let library = library();
-        let stack = [entry("desk", Priority::Normal, false), entry("music", Priority::Low, false), entry("game", Priority::High, false)];
+        let stack = [entry("desk", LayerPriority::Normal, false), entry("music", LayerPriority::Low, false), entry("game", LayerPriority::High, false)];
         let active = active(&stack, &library, &BTreeSet::new()).unwrap();
         assert_eq!(active, [&library[&id("game")], &library[&id("desk")], &library[&id("music")]]);
     }
@@ -257,7 +280,7 @@ mod tests {
     #[test]
     fn the_stack_order_breaks_priority_ties() {
         let library = library();
-        let stack = [entry("music", Priority::Normal, false), entry("desk", Priority::Normal, false)];
+        let stack = [entry("music", LayerPriority::Normal, false), entry("desk", LayerPriority::Normal, false)];
         let active = active(&stack, &library, &BTreeSet::new()).unwrap();
         assert_eq!(active, [&library[&id("music")], &library[&id("desk")]]);
     }
@@ -265,7 +288,7 @@ mod tests {
     #[test]
     fn a_controlled_layer_is_off_until_turned_on() {
         let library = library();
-        let stack = [entry("music", Priority::Normal, true), entry("desk", Priority::Normal, false)];
+        let stack = [entry("music", LayerPriority::Normal, true), entry("desk", LayerPriority::Normal, false)];
         assert_eq!(active(&stack, &library, &BTreeSet::new()).unwrap(), [&library[&id("desk")]]);
         let on = BTreeSet::from([id("music")]);
         assert_eq!(active(&stack, &library, &on).unwrap(), [&library[&id("music")], &library[&id("desk")]]);
@@ -277,7 +300,7 @@ mod tests {
         library.get_mut(&id("music")).unwrap().name = "Music".into();
         library.get_mut(&id("game")).unwrap().name = "Music".into();
         library.get_mut(&id("desk")).unwrap().name = "Desk".into();
-        let stacks = Stacks { base: vec![entry("music", Priority::Normal, true), entry("desk", Priority::Normal, false)], fn_: vec![entry("game", Priority::High, true)] };
+        let stacks = Stacks { base: vec![entry("music", LayerPriority::Normal, true), entry("desk", LayerPriority::Normal, false)], fn_: vec![entry("game", LayerPriority::High, true)] };
         assert_eq!(controlled_names(&stacks, &library), BTreeSet::from(["Music".to_owned()]), "Desk is Always");
         let on = controlled_on(&stacks, &library, &BTreeSet::from(["Music".to_owned(), "Desk".to_owned()]));
         assert_eq!(on, BTreeSet::from([id("game"), id("music")]));
@@ -285,7 +308,7 @@ mod tests {
 
     #[test]
     fn a_stack_naming_a_layer_the_library_lacks_fails() {
-        let stack = [entry("gone", Priority::Normal, false)];
+        let stack = [entry("gone", LayerPriority::Normal, false)];
         assert_eq!(active(&stack, &library(), &BTreeSet::new()), Err(MissingLayer(id("gone"))));
     }
 
@@ -335,7 +358,7 @@ mod tests {
     #[test]
     fn the_mask_holds_the_shown_placements_that_prevent() {
         let library = library();
-        let mask = mask(&[&library[&id("game")], &library[&id("music")], &library[&id("desk")]]);
+        let mask = mask(&[&library[&id("game")], &library[&id("music")], &library[&id("desk")]], &BTreeSet::new());
         let set: Vec<usize> = (0..MAX_SLOTS).filter(|&i| mask.contains(slot(i))).collect();
         assert_eq!(set, [8, 9, 10]);
     }
@@ -344,18 +367,24 @@ mod tests {
     fn a_top_placement_that_doesnt_prevent_keeps_its_slot_stock() {
         let top = layer(&[(8, key("flash", false))]);
         let library = library();
-        assert!(!mask(&[&top, &library[&id("music")]]).contains(slot(8)));
-        assert!(mask(&[&library[&id("music")], &top]).contains(slot(8)));
+        assert!(!mask(&[&top, &library[&id("music")]], &BTreeSet::new()).contains(slot(8)));
+        assert!(mask(&[&library[&id("music")], &top], &BTreeSet::new()).contains(slot(8)));
+    }
+
+    #[test]
+    fn a_stopped_key_set_leaves_its_slots_stock() {
+        let library = library();
+        assert_eq!(mask(&[&library[&id("music")]], &BTreeSet::from([SetId("set".into())])), KeyBits::default());
     }
 
     #[test]
     fn with_no_layers_nothing_is_masked() {
-        assert_eq!(mask(&[]), KeyBits::default());
+        assert_eq!(mask(&[], &BTreeSet::new()), KeyBits::default());
     }
 
     #[test]
     fn fn_starts_as_a_copy_of_base() {
-        let stacks = Stacks::new(vec![entry("game", Priority::High, true), entry("desk", Priority::Normal, false)]);
+        let stacks = Stacks::new(vec![entry("game", LayerPriority::High, true), entry("desk", LayerPriority::Normal, false)]);
         assert_eq!(stacks.on(FwLayer::Fn), stacks.on(FwLayer::Base));
     }
 

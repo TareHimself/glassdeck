@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use glassdeck_key_layers::SetId;
 use glassdeck_layout::usage::SendUsage;
 use glassdeck_luau::placement::PlacedWidget;
 use glassdeck_package::{Board, Unpromised};
@@ -33,6 +34,8 @@ pub trait Outside {
     fn key_drawn(&self, set: &str, key: &ShownKey, picture: Pixmap);
     /// The Controlled layers the controller has on.
     fn controlled(&self, on: BTreeSet<String>);
+    /// The shown key sets whose script isn't running.
+    fn key_sets_stopped(&self, sets: BTreeSet<SetId>);
     /// A key a script asked the PC to get.
     fn send_key(&self, send: KeySend);
     /// The host's new widget layout, to run again after a restart.
@@ -72,6 +75,10 @@ impl Outside for ReceiverSide {
 
     fn controlled(&self, on: BTreeSet<String>) {
         self.caps.lock().expect("key caps poisoned").set_controlled(on);
+    }
+
+    fn key_sets_stopped(&self, sets: BTreeSet<SetId>) {
+        self.caps.lock().expect("key caps poisoned").set_stopped(sets);
     }
 
     fn send_key(&self, KeySend { usage, down }: KeySend) {

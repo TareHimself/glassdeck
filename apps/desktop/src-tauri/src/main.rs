@@ -433,7 +433,7 @@ async fn apply_theme(
     for id in &used {
         conversions.check_done(id).map_err(|error| ApplyError::Library { error })?;
     }
-    let stacked: Vec<String> = theme.stacks.base.iter().chain(&theme.stacks.fn_).map(|entry| entry.layer.clone()).collect();
+    let stacked: Vec<String> = theme.stacks.base.iter().chain(&theme.stacks.fn_).map(|entry| entry.layer.0.clone()).collect();
     let layers = in_library(move |root| library::layer_files(root, &stacked)).await.map_err(|error| ApplyError::Library { error })?;
     used.extend(library::layer_key_sets(layers.values()).map_err(|error| ApplyError::Library { error })?);
     let copies = copies.inner().clone();

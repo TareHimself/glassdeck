@@ -9,8 +9,9 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
-use glassdeck_api::{LayerPriority, THEME_FORMAT_VERSION, Theme, ThemeStacks};
-use glassdeck_key_layers::doc::{DeclaredKeys, EntryDoc, KeyLayersDoc, LayerFile, PriorityDoc, StacksDoc};
+use glassdeck_api::{THEME_FORMAT_VERSION, Theme, ThemeStacks};
+use glassdeck_key_layers::Stacks;
+use glassdeck_key_layers::doc::{DeclaredKeys, KeyLayersDoc, LayerFile};
 use glassdeck_luau::placement::{Placement, PlacedWidget, check_widgets};
 use glassdeck_package::{Content, Deck, Kind, PackageType, QualifiedId};
 use glassdeck_proto::{BUILT_IN_BACKGROUND, BUILT_IN_EFFECT, RunsOn, WidgetSlot};
@@ -309,22 +310,8 @@ fn by_reason(problems: impl Iterator<Item = (String, String)>) -> Option<String>
 /// The layers `stacks` use, from `layers`, with the stacks and the keys of the key sets they use, once they check out.
 fn key_layers(stacks: &ThemeStacks, layers: &Layers, packages: &HashMap<QualifiedId, Installed>) -> Result<KeyLayersDoc> {
     let stacks_controller = &stacks.controller;
-    let entries = |stack: &[glassdeck_api::StackEntry]| -> Vec<EntryDoc> {
-        stack
-            .iter()
-            .map(|e| EntryDoc {
-                layer: e.layer.clone(),
-                priority: match e.priority {
-                    LayerPriority::High => PriorityDoc::High,
-                    LayerPriority::Normal => PriorityDoc::Normal,
-                    LayerPriority::Low => PriorityDoc::Low,
-                },
-                controlled: e.controlled,
-            })
-            .collect()
-    };
-    let stacks = StacksDoc { base: entries(&stacks.base), fn_: entries(&stacks.fn_) };
-    let used: BTreeSet<&String> = stacks.base.iter().chain(&stacks.fn_).map(|e| &e.layer).collect();
+    let stacks = Stacks { base: stacks.base.clone(), fn_: stacks.fn_.clone() };
+    let used: BTreeSet<&String> = stacks.base.iter().chain(&stacks.fn_).map(|e| &e.layer.0).collect();
     let layers = used
         .into_iter()
         .map(|id| {
@@ -404,7 +391,7 @@ mod tests {
     #[test]
     fn the_stacks_layers_must_come_with_the_theme_and_check_out() {
         let mut theme = Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT);
-        let entry = glassdeck_api::StackEntry { layer: "music".into(), priority: LayerPriority::High, controlled: true };
+        let entry = glassdeck_api::StackEntry { layer: glassdeck_api::LayerId("music".into()), priority: glassdeck_api::LayerPriority::High, controlled: true };
         theme.stacks = ThemeStacks { base: vec![entry.clone()], fn_: vec![entry], controller: None };
         let refused = format!("{:#}", ActiveTheme::check(&theme, &HashMap::new(), &Layers::new()).unwrap_err());
         assert!(refused.contains("the layer music"), "{refused}");
@@ -412,7 +399,7 @@ mod tests {
         let layers = Layers::from([("music".to_owned(), music_layer()), ("unused".to_owned(), music_layer())]);
         let active = ActiveTheme::check(&theme, &HashMap::new(), &layers).unwrap();
         assert_eq!(active.key_layers.layers.keys().collect::<Vec<_>>(), ["music"], "only what the stacks use is kept");
-        assert_eq!(active.key_layers.stacks.base[0].priority, PriorityDoc::High);
+        assert_eq!(active.key_layers.stacks.base[0].priority, glassdeck_api::LayerPriority::High);
         assert!(active.key_layers.stacks.fn_[0].controlled);
     }
 
@@ -432,7 +419,7 @@ mod tests {
             serde_json::from_str(&format!(r#"{{ "format": 1, "name": "Keys", "sets": {{ "{set}": {{}} }}, "slots": {{ "KC_F8": {{ "set": "{set}", "key": "{key}" }} }} }}"#)).unwrap()
         };
         let mut theme = Theme::starting(BUILT_IN_BACKGROUND, BUILT_IN_EFFECT);
-        theme.stacks.base = vec![glassdeck_api::StackEntry { layer: "keys".into(), priority: LayerPriority::High, controlled: false }];
+        theme.stacks.base = vec![glassdeck_api::StackEntry { layer: glassdeck_api::LayerId("keys".into()), priority: glassdeck_api::LayerPriority::High, controlled: false }];
         let layers = Layers::from([("keys".to_owned(), layer("play"))]);
 
         let refused = format!("{:#}", ActiveTheme::check(&theme, &HashMap::new(), &layers).unwrap_err());

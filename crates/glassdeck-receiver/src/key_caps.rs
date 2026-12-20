@@ -7,44 +7,57 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use anyhow::{Context, Result};
-use glassdeck_key_layers::doc::{CheckedDoc, KeyLayersDoc};
-use glassdeck_key_layers::{FwLayer, Library, Shown, Slot, Stacks};
+use glassdeck_key_layers::doc::{CheckedDoc, KeyLayersDoc, Placed};
+use glassdeck_key_layers::{FwLayer, SetId, Shown, Slot};
 use glassdeck_layout::keymap::Keymap;
 use glassdeck_layout::{PANEL_HEIGHT, PANEL_WIDTH};
+use glassdeck_package::{Board, QualifiedId};
 use glassdeck_scanner_proto::serial::KeyMask;
 use glassdeck_widget::key_set::ShownKey;
 use resvg::tiny_skia::Pixmap;
 
 use crate::overlay::{Cap, Face, Labels, Overlay};
 use crate::scanner_out::ScannerOut;
+use crate::unfinished_start::Start;
 use crate::whole_file;
-use crate::widgets::Input;
-use crate::widgets::Changes;
+use crate::widgets::{Changes, Input};
 
 const SAVED: &str = "key-layers.json";
 
 pub struct KeyCaps {
     /// None when the receiver shows no labels, and so no keys
     labels: Option<Labels>,
-    keymap: Keymap,
-    doc: Option<CheckedDoc>,
-    library: Library,
-    stacks: Stacks,
-    layer: FwLayer,
-    shift: bool,
-    shown: Vec<Shown>,
-    changes: Arc<Changes>,
-    scanner: Arc<ScannerOut>,
-    saved: PathBuf,
-    /// The widget thread, which runs key sets' scripts, once it's started
-    scripts: Option<Sender<Input>>,
-    /// The key sets' keys shown, as the widget thread was last told
-    scripted: ShownScripts,
+    inputs: Inputs,
+    /// What the panel, the key scanner and the widget thread were last told
+    told: Told,
     /// Keys down now that a key set answered, by slot, with that key set
     pressed: BTreeMap<usize, String>,
+    changes: Arc<Changes>,
+    scanner: Arc<ScannerOut>,
+    /// The widget thread, which runs the scripts
+    scripts: Sender<Input>,
+    saved: PathBuf,
+}
+
+/// Everything that decides what the keys show and do.
+struct Inputs {
+    keymap: Keymap,
+    doc: CheckedDoc,
+    /// `doc` on `keymap`'s slots
+    placed: Placed,
+    layer: FwLayer,
+    shift: bool,
     /// The Controlled layers' names the controller turned on
     controlled: BTreeSet<String>,
-    /// The controller and the names it may switch, as the widget thread was last told
+    /// Key sets whose script isn't running, whose keys are Keyboard's own again
+    stopped: BTreeSet<SetId>,
+}
+
+/// What follows from the inputs.
+struct Told {
+    caps: Vec<Shown>,
+    scripted: ShownScripts,
+    mask: KeyMask,
     controller: ControllerWanted,
 }
 
@@ -58,64 +71,79 @@ pub struct ControllerWanted {
 /// Shown keys from key set packages, by key set.
 pub type ShownScripts = BTreeMap<String, Vec<ShownKey>>;
 
+impl Inputs {
+    fn new(keymap: Keymap) -> Self {
+        Self { keymap, doc: CheckedDoc::default(), placed: Placed::default(), layer: FwLayer::Base, shift: false, controlled: BTreeSet::new(), stopped: BTreeSet::new() }
+    }
+
+    /// `cap_size` is how big a slot's cap is drawn, for the slots that are.
+    fn told(&self, cap_size: impl Fn(usize) -> Option<(u32, u32)>) -> Told {
+        let Placed { library, stacks, .. } = &self.placed;
+        let on = glassdeck_key_layers::controlled_on(stacks, library, &self.controlled);
+        let active = |layer| glassdeck_key_layers::active(stacks.on(layer), library, &on).expect("a checked doc's stacks only name layers it has");
+        let mut caps = glassdeck_key_layers::view(&active(self.layer), &self.keymap, self.layer, self.shift);
+        let mut scripted = ShownScripts::new();
+        for (slot, cap) in caps.iter_mut().enumerate() {
+            let Shown::Placed(p) = cap else { continue };
+            if let Some(size) = cap_size(slot) {
+                let key = ShownKey { slot, key: p.key.0.clone(), options: Arc::clone(&p.options), set_options: Arc::clone(&p.set_options), size };
+                scripted.entry(p.set.0.clone()).or_default().push(key);
+            }
+            if self.stopped.contains(&p.set) {
+                let slot = Slot::new(slot).expect("a slot of the view");
+                *cap = Shown::Keyboard(glassdeck_key_layers::keyboard_label(&self.keymap, self.layer, slot, self.shift));
+            }
+        }
+        let mask = |layer| glassdeck_key_layers::mask(&active(layer), &self.stopped).0;
+        let controller = ControllerWanted { package: self.doc.controller().map(str::to_owned), names: glassdeck_key_layers::controlled_names(stacks, library) };
+        Told { caps, scripted, mask: KeyMask { layers: [mask(FwLayer::Base), mask(FwLayer::Fn)] }, controller }
+    }
+
+    /// `slot`'s own label, which a placed key's cap has small in its corner.
+    fn name(&self, slot: usize) -> String {
+        self.keymap.label(self.layer.keymap_layer(), slot)
+    }
+}
+
 impl KeyCaps {
-    /// The layers kept from last time, drawn over the labels the key layer starts with.
-    pub fn start(labels: Option<Labels>, keymap: Keymap, changes: Arc<Changes>, scanner: Arc<ScannerOut>, state: &Path) -> Self {
-        let shown = glassdeck_key_layers::view(&[], &keymap, FwLayer::Base, false);
-        let mut caps = Self {
-            labels,
-            keymap,
-            doc: None,
-            library: Library::new(),
-            stacks: Stacks::default(),
-            layer: FwLayer::Base,
-            shift: false,
-            shown,
-            changes,
-            scanner,
-            saved: state.join(SAVED),
-            scripts: None,
-            scripted: ShownScripts::new(),
-            pressed: BTreeMap::new(),
-            controlled: BTreeSet::new(),
-            controller: ControllerWanted::default(),
-        };
-        match kept(&caps.saved) {
-            Ok(Some(doc)) => caps.use_doc(doc),
-            Ok(None) => {}
-            Err(e) => eprintln!("error: the kept key layers: {e:#}; showing none until the host sends them"),
+    /// Drawn over the labels the key layer starts with. The layers kept from last time come back unless
+    /// it's a bare start; then they stay kept for the next one.
+    pub fn start(labels: Option<Labels>, keymap: Keymap, changes: Arc<Changes>, scanner: Arc<ScannerOut>, scripts: Sender<Input>, state: &Path, start: Start) -> Self {
+        let inputs = Inputs::new(keymap);
+        let told = inputs.told(|_| None);
+        let mut caps = Self { labels, inputs, told, pressed: BTreeMap::new(), changes, scanner, scripts, saved: state.join(SAVED) };
+        match start {
+            Start::Bare => {}
+            Start::Remembered => match kept(&caps.saved) {
+                Ok(Some(doc)) => caps.use_doc(doc),
+                Ok(None) => {}
+                Err(e) => eprintln!("error: the kept key layers: {e:#}; showing none until the host sends them"),
+            },
         }
         caps
     }
 
     pub fn follow(&mut self, layer: FwLayer, shift: bool) {
-        if (layer, shift) != (self.layer, self.shift) {
-            (self.layer, self.shift) = (layer, shift);
-            self.redraw();
-        }
-    }
-
-    /// Shows the host's layers and keeps them for the next start.
-    /// From now on, key sets' keys run on the widget thread.
-    pub fn run_scripts_on(&mut self, widgets: Sender<Input>) {
-        self.scripts = Some(widgets);
-        self.scripted.clear();
-        self.publish_scripted();
-        if let Some(scripts) = &self.scripts
-            && self.controller != ControllerWanted::default()
-        {
-            let _ = scripts.send(Input::Controller(self.controller.clone()));
+        if (layer, shift) != (self.inputs.layer, self.inputs.shift) {
+            (self.inputs.layer, self.inputs.shift) = (layer, shift);
+            self.tell();
         }
     }
 
     /// The controller turned these Controlled layers on, by name, and every other one off.
     pub fn set_controlled(&mut self, names: BTreeSet<String>) {
-        if names == self.controlled {
-            return;
+        if names != self.inputs.controlled {
+            self.inputs.controlled = names;
+            self.tell();
         }
-        self.controlled = names;
-        self.redraw();
-        self.send_mask();
+    }
+
+    /// The shown key sets whose script isn't running. Their keys are Keyboard's own until it runs again.
+    pub fn set_stopped(&mut self, sets: BTreeSet<SetId>) {
+        if sets != self.inputs.stopped {
+            self.inputs.stopped = sets;
+            self.tell();
+        }
     }
 
     /// A key went down or up: the key set whose key is shown there hears it, and its release goes to
@@ -123,9 +151,7 @@ impl KeyCaps {
     pub fn press(&mut self, slot: usize, down: bool) {
         let set = if down { self.placed_set(slot) } else { self.pressed.remove(&slot) };
         let Some(set) = set else { return };
-        if let Some(scripts) = &self.scripts {
-            let _ = scripts.send(Input::KeyPress { set: set.clone(), slot, down });
-        }
+        self.tell_scripts(Input::KeyPress { set: set.clone(), slot, down });
         if down {
             self.pressed.insert(slot, set);
         }
@@ -133,51 +159,22 @@ impl KeyCaps {
 
     /// The key set whose key is shown on `slot`, if a layer placed one there.
     fn placed_set(&self, slot: usize) -> Option<String> {
-        let Some(Shown::Placed(placement)) = self.shown.get(slot) else { return None };
+        let Some(Shown::Placed(placement)) = self.told.caps.get(slot) else { return None };
         Some(placement.set.0.clone())
     }
 
     /// A key set's key drew `picture`; it goes on the cap if the key is still shown there.
     pub fn scripted_drawn(&mut self, set: &str, key: &ShownKey, picture: Pixmap) {
-        let Some(labels) = &self.labels else { return };
-        let still_shown = matches!(self.shown.get(key.slot), Some(Shown::Placed(p)) if p.set.0 == set && p.key.0 == key.key && p.options == key.options && p.set_options == key.set_options);
-        if !still_shown {
-            return;
-        }
-        let name = self.keymap.label(self.layer.keymap_layer(), key.slot);
-        let cap = Cap::Placed { name, face: Face::Picture(Arc::new(picture)) };
-        for change in Overlay::caps(labels, &[(key.slot, cap)], PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
-            self.changes.put(change);
+        let still_shown = matches!(self.told.caps.get(key.slot), Some(Shown::Placed(p)) if p.set.0 == set && p.key.0 == key.key && p.options == key.options && p.set_options == key.set_options);
+        if still_shown {
+            self.draw(&[(key.slot, Cap::Placed { name: self.inputs.name(key.slot), face: Face::Picture(Arc::new(picture)) })]);
         }
     }
 
-    /// The key sets' keys shown now, by key set.
-    fn shown_scripts(&self) -> ShownScripts {
-        let Some(labels) = &self.labels else { return ShownScripts::new() };
-        let mut scripts = ShownScripts::new();
-        for (slot, shown) in self.shown.iter().enumerate() {
-            let Shown::Placed(p) = shown else { continue };
-            let Some(size) = Overlay::cap_size(labels, slot, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) else { continue };
-            let key = ShownKey { slot, key: p.key.0.clone(), options: p.options.clone(), set_options: p.set_options.clone(), size };
-            scripts.entry(p.set.0.clone()).or_default().push(key);
-        }
-        scripts
-    }
-
-    fn publish_scripted(&mut self) {
-        let scripted = self.shown_scripts();
-        if scripted == self.scripted {
-            return;
-        }
-        if let Some(scripts) = &self.scripts {
-            let _ = scripts.send(Input::ShownKeys(scripted.clone()));
-        }
-        self.scripted = scripted;
-    }
-
+    /// Shows the host's layers and keeps them for the next start.
     pub fn set_layers(&mut self, payload: &[u8]) -> Result<()> {
         let doc = checked(payload)?;
-        if self.doc.as_ref() == Some(&doc) {
+        if self.inputs.doc == doc {
             return Ok(());
         }
         whole_file::write(&self.saved, payload).context("keeping the key layers")?;
@@ -189,84 +186,71 @@ impl KeyCaps {
         if let Some(labels) = &mut self.labels {
             labels.keymap = keymap.clone();
         }
-        self.keymap = keymap;
-        if let Some(doc) = self.doc.take() {
-            self.use_doc(doc);
-        } else {
-            self.redraw();
-        }
+        self.inputs.keymap = keymap;
+        self.use_doc(self.inputs.doc.clone());
     }
 
+    /// A new controller starts with every Controlled layer off.
     fn use_doc(&mut self, doc: CheckedDoc) {
-        let placed = doc.place(&self.keymap);
+        let placed = doc.place(&self.inputs.keymap);
         if !placed.unplaced.is_empty() {
             println!("Key layers: no key sends {}, so nothing goes there", placed.unplaced.join(", "));
         }
-        let controller = ControllerWanted { package: doc.controller().map(str::to_owned), names: glassdeck_key_layers::controlled_names(&placed.stacks, &placed.library) };
-        (self.library, self.stacks, self.doc) = (placed.library, placed.stacks, Some(doc));
-        self.redraw();
-        self.send_mask();
-        self.publish_controller(controller);
+        if doc.controller() != self.inputs.doc.controller() {
+            self.inputs.controlled.clear();
+        }
+        (self.inputs.placed, self.inputs.doc) = (placed, doc);
+        self.tell();
     }
 
-    fn send_mask(&self) {
-        if let Err(e) = self.scanner.set_mask(self.key_mask()) {
+    /// The keys whose shown placement prevents the default action, on each firmware layer.
+    #[cfg(test)]
+    pub fn key_mask(&self) -> KeyMask {
+        self.told.mask
+    }
+
+    /// Tells the panel, the key scanner and the widget thread what changed for each.
+    fn tell(&mut self) {
+        let next = self.inputs.told(|slot| Overlay::cap_size(self.labels.as_ref()?, slot, PANEL_WIDTH as usize, PANEL_HEIGHT as usize));
+        let before = std::mem::replace(&mut self.told, next);
+        let redrawn = glassdeck_key_layers::changed(&before.caps, &self.told.caps);
+        self.draw(&redrawn.into_iter().map(|slot| (slot.index(), self.cap(slot.index()))).collect::<Vec<_>>());
+        if before.scripted != self.told.scripted {
+            self.tell_scripts(Input::ShownKeys(self.told.scripted.clone()));
+        }
+        if before.controller != self.told.controller {
+            self.tell_scripts(Input::Controller(self.told.controller.clone()));
+        }
+        if let Err(e) = self.scanner.set_mask(self.told.mask) {
             eprintln!("error: {e:#}");
         }
     }
 
-    /// A new controller starts with every Controlled layer off.
-    fn publish_controller(&mut self, wanted: ControllerWanted) {
-        if wanted == self.controller {
-            return;
-        }
-        if wanted.package != self.controller.package {
-            self.set_controlled(BTreeSet::new());
-        }
-        if let Some(scripts) = &self.scripts {
-            let _ = scripts.send(Input::Controller(wanted.clone()));
-        }
-        self.controller = wanted;
+    /// The widget thread only goes away as the receiver stops.
+    fn tell_scripts(&self, input: Input) {
+        let _ = self.scripts.send(input);
     }
 
-    /// The Controlled layers that are on now.
-    fn controlled_on(&self) -> BTreeSet<glassdeck_key_layers::LayerId> {
-        glassdeck_key_layers::controlled_on(&self.stacks, &self.library, &self.controlled)
-    }
-
-    /// The keys whose shown placement prevents the default action, on each firmware layer.
-    pub fn key_mask(&self) -> KeyMask {
-        let on = self.controlled_on();
-        let mask = |layer: FwLayer| {
-            let active = glassdeck_key_layers::active(self.stacks.on(layer), &self.library, &on)
-                .expect("a checked doc's stacks only name layers it has");
-            glassdeck_key_layers::mask(&active).0
-        };
-        KeyMask { layers: [mask(FwLayer::Base), mask(FwLayer::Fn)] }
-    }
-
-    fn redraw(&mut self) {
-        let on = self.controlled_on();
-        let active = glassdeck_key_layers::active(self.stacks.on(self.layer), &self.library, &on)
-            .expect("a checked doc's stacks only name layers it has");
-        let shown = glassdeck_key_layers::view(&active, &self.keymap, self.layer, self.shift);
-        let changed = glassdeck_key_layers::changed(&self.shown, &shown);
-        if let Some(labels) = &self.labels {
-            let caps: Vec<(usize, Cap)> = changed.iter().map(|&slot| (slot.index(), self.cap(slot, &shown[slot.index()]))).collect();
-            for change in Overlay::caps(labels, &caps, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
-                self.changes.put(change);
-            }
+    fn draw(&self, caps: &[(usize, Cap)]) {
+        let Some(labels) = &self.labels else { return };
+        for change in Overlay::caps(labels, caps, PANEL_WIDTH as usize, PANEL_HEIGHT as usize) {
+            self.changes.put(change);
         }
-        self.shown = shown;
-        self.publish_scripted();
     }
 
-    fn cap(&self, slot: Slot, shown: &Shown) -> Cap {
-        match shown {
+    /// A placed key's cap is empty until its key set draws it.
+    fn cap(&self, slot: usize) -> Cap {
+        match &self.told.caps[slot] {
             Shown::Keyboard(label) => Cap::Label(label.clone()),
-            Shown::Placed(_) => cap_of(self.keymap.label(self.layer.keymap_layer(), slot.index())),
+            Shown::Placed(_) => Cap::Placed { name: self.inputs.name(slot), face: Face::Empty },
         }
     }
+}
+
+/// The board files of the packages the kept layers run.
+pub fn remembered_boards(state: &Path) -> Result<Vec<String>> {
+    let Some(doc) = kept(&state.join(SAVED))? else { return Ok(Vec::new()) };
+    doc.packages().into_iter().map(|id| Ok(Board::file_name(&QualifiedId::parse(id)?))).collect()
 }
 
 fn kept(path: &Path) -> Result<Option<CheckedDoc>> {
@@ -280,11 +264,6 @@ fn kept(path: &Path) -> Result<Option<CheckedDoc>> {
 fn checked(bytes: &[u8]) -> Result<CheckedDoc> {
     let doc: KeyLayersDoc = serde_json::from_slice(bytes).context("reading the key layers")?;
     Ok(doc.check()?)
-}
-
-/// A placed key's cap until its key set draws it, with `name` the slot's own label.
-fn cap_of(name: String) -> Cap {
-    Cap::Placed { name, face: Face::Empty }
 }
 
 #[cfg(test)]
@@ -332,11 +311,10 @@ pub(crate) mod tests {
         let keymap = Keymap::default_for(Variant::Ansi);
         let labels = Labels { font: glassdeck_widget::built_in_font(), variant: Variant::Ansi, keymap: keymap.clone() };
         let changes = Arc::new(Changes::new(Arc::new(crate::platform::Doorbell::new().unwrap())));
-        let mut caps = KeyCaps::start(Some(labels), keymap, changes, Arc::new(ScannerOut::default()), &folder);
         let (widgets, inputs) = std::sync::mpsc::channel();
-        caps.run_scripts_on(widgets);
+        let mut caps = KeyCaps::start(Some(labels), keymap, changes, Arc::new(ScannerOut::default()), widgets, &folder, Start::Remembered);
         caps.set_layers(PLUGIN_DOC.as_bytes()).unwrap();
-        let f8 = slot_of(&caps.keymap, "KC_F8");
+        let f8 = slot_of(&caps.inputs.keymap, "KC_F8");
 
         let Ok(Input::ShownKeys(shown)) = inputs.try_recv() else { panic!("the widget thread hears what's shown") };
         let keys = &shown["key_set.local.user.test"];
@@ -354,13 +332,17 @@ pub(crate) mod tests {
     }
 
     fn caps(folder: &Path) -> KeyCaps {
+        caps_from(folder, Start::Remembered)
+    }
+
+    fn caps_from(folder: &Path, start: Start) -> KeyCaps {
         let keymap = Keymap::default_for(Variant::Ansi);
         let changes = Arc::new(Changes::new(Arc::new(crate::platform::Doorbell::new().unwrap())));
-        KeyCaps::start(None, keymap, changes, Arc::new(ScannerOut::default()), folder)
+        KeyCaps::start(None, keymap, changes, Arc::new(ScannerOut::default()), std::sync::mpsc::channel().0, folder, start)
     }
 
     fn placed_key(caps: &KeyCaps, slot: usize) -> Option<&str> {
-        match &caps.shown[slot] {
+        match &caps.told.caps[slot] {
             Shown::Placed(p) => Some(&p.key.0),
             Shown::Keyboard(_) => None,
         }
@@ -370,14 +352,14 @@ pub(crate) mod tests {
     fn layers_show_follow_fn_and_come_back_after_a_restart() {
         let folder = scratch("restart");
         let mut caps = caps(&folder);
-        let (f8, f9) = (slot_of(&caps.keymap, "KC_F8"), slot_of(&caps.keymap, "KC_F9"));
+        let (f8, f9) = (slot_of(&caps.inputs.keymap, "KC_F8"), slot_of(&caps.inputs.keymap, "KC_F9"));
         assert_eq!(placed_key(&caps, f8), None);
         caps.set_layers(DOC.as_bytes()).unwrap();
         assert_eq!(placed_key(&caps, f8), Some("play"), "the controlled game layer is off");
         assert_eq!(placed_key(&caps, f9), Some("blank"));
         caps.follow(FwLayer::Fn, false);
         assert_eq!(placed_key(&caps, f8), Some("lock"), "Fn's stack has the game layer always on");
-        assert_eq!(caps.shown[f9], Shown::Keyboard(caps.keymap.label(1, f9)));
+        assert_eq!(caps.told.caps[f9], Shown::Keyboard(caps.inputs.keymap.label(1, f9)));
         let mask = caps.key_mask();
         let scripted = |fn_layer, slot| mask.scripted(fn_layer, slot);
         assert_eq!((scripted(false, f8), scripted(false, f9)), (true, true), "Play and Blank prevent");
@@ -393,9 +375,9 @@ pub(crate) mod tests {
         let folder = scratch("bad");
         let mut caps = caps(&folder);
         caps.set_layers(DOC.as_bytes()).unwrap();
-        let before = caps.shown.clone();
+        let before = caps.told.caps.clone();
         assert!(caps.set_layers(DOC.replace("\"key\": \"play\"", "\"key\": \"rewind\"").as_bytes()).is_err());
-        assert_eq!(caps.shown, before);
+        assert_eq!(caps.told.caps, before);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -404,7 +386,7 @@ pub(crate) mod tests {
         let folder = scratch("remap");
         let mut caps = caps(&folder);
         caps.set_layers(DOC.as_bytes()).unwrap();
-        let f8 = slot_of(&caps.keymap, "KC_F8");
+        let f8 = slot_of(&caps.inputs.keymap, "KC_F8");
         let text = include_str!("../../glassdeck-layout/keymaps/default.json").replace("\"KC_F8\"", "\"KC_SWAP\"").replace("\"KC_ESCAPE\"", "\"KC_F8\"").replace("\"KC_SWAP\"", "\"KC_ESCAPE\"");
         let remapped = Keymap::parse(&text, Variant::Ansi).unwrap();
         let moved_to = slot_of(&remapped, "KC_F8");
@@ -412,6 +394,63 @@ pub(crate) mod tests {
         caps.set_keymap(remapped);
         assert_eq!(placed_key(&caps, moved_to), Some("play"));
         assert_eq!(placed_key(&caps, f8), None);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_bare_start_shows_no_kept_layers_and_keeps_them_for_the_next() {
+        let folder = scratch("bare");
+        caps(&folder).set_layers(DOC.as_bytes()).unwrap();
+        let mut bare = caps_from(&folder, Start::Bare);
+        let f8 = slot_of(&bare.inputs.keymap, "KC_F8");
+        assert_eq!((placed_key(&bare, f8), bare.key_mask()), (None, KeyMask::default()));
+        assert_eq!(placed_key(&caps(&folder), f8), Some("play"), "they're still kept");
+
+        bare.set_layers(DOC.as_bytes()).unwrap();
+        assert_eq!(placed_key(&bare, f8), Some("play"), "the host sent them");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    fn with_controller(id: &str) -> String {
+        DOC.replacen("\"stacks\"", &format!("\"controller\": \"controller.local.user.{id}\", \"stacks\""), 1)
+    }
+
+    #[test]
+    fn the_remembered_packages_are_the_key_sets_and_the_controller() {
+        let folder = scratch("remembered");
+        assert!(remembered_boards(&folder).unwrap().is_empty());
+        caps(&folder).set_layers(with_controller("keys").as_bytes()).unwrap();
+        let expected = ["controller.local.user.keys", "key_set.local.user.media", "key_set.local.user.shortcuts"];
+        assert_eq!(remembered_boards(&folder).unwrap(), expected.map(|id| Board::file_name(&QualifiedId::parse(id).unwrap())));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_key_sets_keys_are_keyboards_own_until_it_runs_again() {
+        let folder = scratch("stopped");
+        let mut caps = caps(&folder);
+        caps.set_layers(DOC.as_bytes()).unwrap();
+        let (f8, f9) = (slot_of(&caps.inputs.keymap, "KC_F8"), slot_of(&caps.inputs.keymap, "KC_F9"));
+        caps.set_stopped([SetId("key_set.local.user.media".into())].into());
+        assert_eq!(caps.told.caps[f8], Shown::Keyboard(caps.inputs.keymap.label(0, f8)));
+        assert_eq!((caps.key_mask().scripted(false, f8), caps.key_mask().scripted(false, f9)), (false, true));
+        caps.set_stopped(BTreeSet::new());
+        assert_eq!(placed_key(&caps, f8), Some("play"));
+        assert!(caps.key_mask().scripted(false, f8));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_new_controller_starts_with_every_controlled_layer_off() {
+        let folder = scratch("new-controller");
+        let mut caps = caps(&folder);
+        let doc = |id| with_controller(id).replace("\"controlled\": true", "\"controlled\": true, \"priority\": \"high\"");
+        caps.set_layers(doc("one").as_bytes()).unwrap();
+        let f8 = slot_of(&caps.inputs.keymap, "KC_F8");
+        caps.set_controlled(["Game".to_owned()].into());
+        assert_eq!(placed_key(&caps, f8), Some("lock"));
+        caps.set_layers(doc("two").as_bytes()).unwrap();
+        assert_eq!(placed_key(&caps, f8), Some("play"));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

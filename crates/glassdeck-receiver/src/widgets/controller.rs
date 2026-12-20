@@ -2,17 +2,15 @@
 //! what it turns on goes to the key caps.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
-use std::rc::Rc;
 use std::time::Instant;
 
-use anyhow::{Context, Result};
 use glassdeck_proto::ScriptKind;
-use glassdeck_package::{Board, PackageType, QualifiedId};
-use glassdeck_widget::Installed;
+use glassdeck_package::PackageType;
+use glassdeck_widget::PackageScript;
 use glassdeck_widget::controller::Controller;
 
+use super::installed;
 use super::outside::Outside;
 use crate::key_caps::ControllerWanted;
 
@@ -47,8 +45,7 @@ impl Controllers {
     /// Starts the controller again if its package was installed or replaced since it started.
     pub fn reload(&mut self, packages: &Path, outside: &dyn Outside) {
         let Some(package) = &self.wanted.package else { return };
-        let on_disk = QualifiedId::parse(package).ok().and_then(|id| fs::metadata(packages.join(Board::file_name(&id))).and_then(|m| m.modified()).ok());
-        if on_disk != self.running.as_ref().map(|running| running.installed.modified) {
+        if installed::modified(package, packages) != self.running.as_ref().map(|running| running.installed().modified) {
             self.start(packages, outside);
         }
     }
@@ -68,6 +65,10 @@ impl Controllers {
         }
     }
 
+    pub fn script(&mut self) -> Option<&mut dyn PackageScript> {
+        self.running.as_mut().map(|running| running as &mut dyn PackageScript)
+    }
+
     pub fn next_timer(&self) -> Option<Instant> {
         self.running.as_ref().and_then(Controller::next_timer)
     }
@@ -83,9 +84,12 @@ impl Controllers {
     fn start(&mut self, packages: &Path, outside: &dyn Outside) {
         self.running = None;
         if let Some(package) = &self.wanted.package {
-            match open(package, packages) {
+            match installed::open(package, PackageType::Controller, packages) {
                 Ok(installed) => {
-                    let mut running = Controller::start(installed, self.wanted.names.clone());
+                    let mut running = match outside.blocked_error(&installed.package) {
+                        Some(error) => Controller::blocked(installed, &error),
+                        None => Controller::start(installed, self.wanted.names.clone()),
+                    };
                     for (&message, payload) in &self.states {
                         running.deliver_message(message, payload);
                     }
@@ -99,28 +103,20 @@ impl Controllers {
     }
 }
 
-/// The installed controller package `package` names.
-fn open(package: &str, packages: &Path) -> Result<Installed> {
-    let id = QualifiedId::parse(package)?;
-    anyhow::ensure!(id.package_type() == PackageType::Controller, "{package} isn't a controller");
-    let path = packages.join(Board::file_name(&id));
-    let modified = fs::metadata(&path).and_then(|m| m.modified()).with_context(|| format!("{} isn't installed", path.display()))?;
-    let package = Board::open(&path)?;
-    Ok(Installed { package: Rc::new(package), modified })
-}
-
 #[cfg(test)]
 mod tests {
     use glassdeck_layout::Variant;
     use glassdeck_layout::keymap::{KeyAction, Keymap};
-    use glassdeck_package::{BoardPictures, NothingToCompile};
+    use glassdeck_package::{Board, BoardPictures, NothingToCompile};
 
+    use std::fs;
     use std::sync::{Arc, Mutex};
 
     use super::*;
     use crate::key_caps::KeyCaps;
     use crate::platform::Doorbell;
     use crate::scanner_out::ScannerOut;
+    use crate::unfinished_start::Start;
     use crate::widgets::Changes;
     use crate::widgets::outside::ReceiverSide;
 
@@ -160,10 +156,9 @@ mod tests {
         let f8 = keymap.base().iter().position(|a| matches!(a, KeyAction::Key { code, .. } if code == "KC_F8")).unwrap();
         let changes = Arc::new(Changes::new(Arc::new(Doorbell::new().unwrap())));
         let scanner = Arc::new(ScannerOut::default());
-        let caps = Arc::new(Mutex::new(KeyCaps::start(None, keymap, Arc::clone(&changes), Arc::clone(&scanner), &folder)));
-        let outside = &ReceiverSide::for_tests(changes, Arc::clone(&caps), scanner, &folder);
         let (widgets, inputs) = std::sync::mpsc::channel();
-        caps.lock().unwrap().run_scripts_on(widgets);
+        let caps = Arc::new(Mutex::new(KeyCaps::start(None, keymap, Arc::clone(&changes), Arc::clone(&scanner), widgets, &folder, Start::Remembered)));
+        let outside = &ReceiverSide::for_tests(changes, Arc::clone(&caps), scanner, &folder);
         caps.lock().unwrap().set_layers(DOC.as_bytes()).unwrap();
         let wanted = inputs.try_iter().find_map(|input| match input {
             crate::widgets::Input::Controller(wanted) => Some(wanted),

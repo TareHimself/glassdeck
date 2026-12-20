@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -23,7 +24,7 @@ use resvg::tiny_skia::Pixmap;
 
 use crate::Installed;
 use crate::draw::{self, Measurer, ResourceCache};
-use crate::instance::contained;
+use crate::run::{PackageScript, ScriptRun};
 use crate::text::Scrolls;
 use crate::ui::Ui;
 use crate::vectors::vector;
@@ -33,8 +34,8 @@ use crate::vectors::vector;
 pub struct ShownKey {
     pub slot: usize,
     pub key: String,
-    pub options: Options,
-    pub set_options: Options,
+    pub options: Arc<Options>,
+    pub set_options: Arc<Options>,
     pub size: (u32, u32),
 }
 
@@ -93,9 +94,43 @@ impl Declared {
 }
 
 pub struct KeySet {
-    pub label: String,
-    pub installed: Installed,
-    run: Result<Box<Running>, String>,
+    installed: Installed,
+    run: ScriptRun<Running>,
+    presses: SharedPresses,
+}
+
+impl PackageScript for KeySet {
+    fn installed(&self) -> &Installed {
+        &self.installed
+    }
+
+    fn error(&self) -> Option<&str> {
+        self.run.error()
+    }
+
+    fn crash(&self) -> Option<&str> {
+        self.run.crash()
+    }
+
+    fn block(&mut self, error: &str) {
+        self.run.block(error);
+    }
+}
+
+/// What the script pressed. Kept outside the run, so keys held by a script that stopped are let go.
+#[derive(Default)]
+struct Presses {
+    sends: Vec<KeySend>,
+    held: BTreeSet<SendUsageKey>,
+}
+
+type SharedPresses = Rc<RefCell<Presses>>;
+
+impl Presses {
+    fn let_go(&mut self) {
+        let held = std::mem::take(&mut self.held);
+        self.sends.extend(held.into_iter().map(|key| KeySend { usage: usage_of(key), down: false }));
+    }
 }
 
 struct Running {
@@ -128,8 +163,6 @@ struct Live {
     handlers: Rc<RefCell<BTreeMap<String, Handlers>>>,
     options: Event,
     redraw_all: Rc<Cell<bool>>,
-    sends: Rc<RefCell<Vec<KeySend>>>,
-    held: Rc<RefCell<BTreeSet<SendUsageKey>>>,
     vm: Vm,
 }
 
@@ -153,33 +186,31 @@ fn usage_of((page, usage): SendUsageKey) -> SendUsage {
 impl KeySet {
     /// Never fails: a set whose script can't start shows nothing and logs why.
     pub fn start(installed: Installed) -> Self {
-        let label = format!("key set {}", installed.package.id());
-        let run = contained(|| Live::start(&installed.package)).map(|live| Box::new(Running { live, shown: BTreeMap::new(), set_values: None })).map_err(|e| {
-            eprintln!("error: {label}: {e:#}");
-            format!("{e:#}")
-        });
-        Self { label, installed, run }
+        let presses = SharedPresses::default();
+        let run = ScriptRun::start(label(&installed), || Ok(Running { live: Live::start(&installed.package, &presses)?, shown: BTreeMap::new(), set_values: None }));
+        Self { installed, run, presses }
     }
 
-    pub fn error(&self) -> Option<&str> {
-        self.run.as_ref().err().map(String::as_str)
+    /// One that isn't run, because its package is blocked.
+    pub fn blocked(installed: Installed, error: &str) -> Self {
+        Self { run: ScriptRun::blocked(label(&installed), error), installed, presses: SharedPresses::default() }
     }
 
     /// Starts the keys newly shown and stops the ones no longer shown or shown differently.
     pub fn show(&mut self, keys: Vec<ShownKey>) {
-        self.with_running(|running| running.show(keys));
+        self.run.with(|running| running.show(keys));
     }
 
     pub fn press(&mut self, slot: usize, down: bool) {
-        self.with_running(|running| running.press(slot, down));
+        self.run.with(|running| running.press(slot, down));
     }
 
     pub fn tick(&mut self, now: Instant, frame_dt: Option<Duration>) {
-        self.with_running(|running| running.tick(now, frame_dt));
+        self.run.with(|running| running.tick(now, frame_dt));
     }
 
     pub fn next_timer(&self) -> Option<Instant> {
-        let running = self.run.as_ref().ok()?;
+        let running = self.run.running()?;
         running.live.vm.next_timer().into_iter().chain(running.shown.values().filter_map(|shown| shown.ui.redraw_at())).min()
     }
 
@@ -211,42 +242,34 @@ impl KeySet {
     }
 
     pub fn wants_frame(&self) -> bool {
-        self.run.as_ref().is_ok_and(|running| running.shown.values().any(|shown| shown.ui.wants_frame()))
+        self.run.running().is_some_and(|running| running.shown.values().any(|shown| shown.ui.wants_frame()))
     }
 
     /// The new look of each shown key that asked for a redraw, by slot.
     pub fn draw(&mut self, font: &Font) -> Vec<(ShownKey, Pixmap)> {
         let package = Rc::clone(&self.installed.package);
-        let mut drawn = Vec::new();
-        self.with_running(|running| {
-            drawn = running.draw(&package, font)?;
-            Ok(())
-        });
-        drawn
+        self.run.with(|running| running.draw(&package, font)).unwrap_or_default()
     }
 
+    /// The presses the script asked for since the last call. Once it has stopped, whatever it held is let go.
     pub fn take_sends(&mut self) -> Vec<KeySend> {
-        self.run.as_ref().map(|running| std::mem::take(&mut *running.live.sends.borrow_mut())).unwrap_or_default()
+        let mut presses = self.presses.borrow_mut();
+        if self.run.error().is_some() {
+            presses.let_go();
+        }
+        std::mem::take(&mut presses.sends)
     }
 
     /// Stops every key, then lets go of whatever the script still holds.
     pub fn unload(mut self) -> Vec<KeySend> {
         self.show(Vec::new());
-        let mut sends = self.take_sends();
-        if let Ok(running) = &self.run {
-            sends.extend(running.live.held.borrow().iter().map(|&held| KeySend { usage: usage_of(held), down: false }));
-        }
-        sends
+        self.presses.borrow_mut().let_go();
+        self.take_sends()
     }
+}
 
-    fn with_running(&mut self, act: impl FnOnce(&mut Running) -> Result<()>) {
-        if let Ok(running) = &mut self.run
-            && let Err(e) = contained(|| act(running))
-        {
-            eprintln!("error: {}: {e:#}", self.label);
-            self.run = Err(format!("{e:#}"));
-        }
-    }
+fn label(installed: &Installed) -> String {
+    format!("key set {}", installed.package.id())
 }
 
 impl Running {
@@ -345,15 +368,13 @@ impl Running {
 }
 
 impl Live {
-    fn start<F: Format>(package: &Rc<Package<F>>) -> Result<Self> {
+    fn start<F: Format>(package: &Rc<Package<F>>, presses: &SharedPresses) -> Result<Self> {
         let declared = Declared::read(package)?;
         let source = package.keyboard_script()?.unwrap_or_default();
         let bridge = package.bridge_script()?;
         let handlers = Rc::new(RefCell::new(declared.ids().map(|id| (id.to_owned(), Handlers::default())).collect::<BTreeMap<_, _>>()));
         let options = Event::new("options");
         let redraw_all = Rc::new(Cell::new(false));
-        let sends = Rc::new(RefCell::new(Vec::new()));
-        let held = Rc::new(RefCell::new(BTreeSet::new()));
         let start = KeyboardStart { source: &source, bridge: bridge.as_deref(), sending: Sending::Nothing, print: None, live: false };
         let KeyboardVm { vm, .. } = start_keyboard(start, &[&options], |vm, api| {
             let lua = vm.lua();
@@ -361,11 +382,11 @@ impl Live {
             lua.globals().set("sprite", crate::sprite::sprite_api(lua, PackageResources::of(package))?).lua_context("installing sprite")?;
             install_keys_api(lua, api, &handlers)?;
             install_redraw(lua, api, &redraw_all)?;
-            install_send_api(lua, api, &sends, &held)?;
+            install_send_api(lua, api, presses)?;
             vm.install_resources(api, ResourceKind::Keyboard, &[], &PackageResources::of(package))
         })?;
         draw_designed(&vm, package)?;
-        Ok(Self { declared, handlers, options, redraw_all, sends, held, vm })
+        Ok(Self { declared, handlers, options, redraw_all, vm })
     }
 
     fn create(&self, key: ShownKey) -> Result<Shown> {
@@ -478,32 +499,34 @@ fn install_redraw(lua: &Lua, api: &Table, redraw_all: &Rc<Cell<bool>>) -> Result
 }
 
 /// `script.send`, `script.hold` and `script.release`.
-fn install_send_api(lua: &Lua, api: &Table, sends: &Rc<RefCell<Vec<KeySend>>>, held: &Rc<RefCell<BTreeSet<SendUsageKey>>>) -> Result<()> {
+fn install_send_api(lua: &Lua, api: &Table, presses: &SharedPresses) -> Result<()> {
     let parse = |code: &str| send_usage(code).ok_or_else(|| mlua::Error::runtime(format!("{code} isn't a key code the keyboard can send, such as KC_F13 or KC_MEDIA_PLAY_PAUSE")));
-    let queue = Rc::clone(sends);
+    let pressing = Rc::clone(presses);
     let send = lua
         .create_function(move |_, code: String| {
             let usage = parse(&code)?;
-            queue.borrow_mut().extend([KeySend { usage, down: true }, KeySend { usage, down: false }]);
+            pressing.borrow_mut().sends.extend([KeySend { usage, down: true }, KeySend { usage, down: false }]);
             Ok(())
         })
         .lua_context("creating script.send")?;
-    let (queue, holding) = (Rc::clone(sends), Rc::clone(held));
+    let pressing = Rc::clone(presses);
     let hold = lua
         .create_function(move |_, code: String| {
             let usage = parse(&code)?;
-            if holding.borrow_mut().insert(usage_key(usage)) {
-                queue.borrow_mut().push(KeySend { usage, down: true });
+            let mut presses = pressing.borrow_mut();
+            if presses.held.insert(usage_key(usage)) {
+                presses.sends.push(KeySend { usage, down: true });
             }
             Ok(())
         })
         .lua_context("creating script.hold")?;
-    let (queue, holding) = (Rc::clone(sends), Rc::clone(held));
+    let pressing = Rc::clone(presses);
     let release = lua
         .create_function(move |_, code: String| {
             let usage = parse(&code)?;
-            if holding.borrow_mut().remove(&usage_key(usage)) {
-                queue.borrow_mut().push(KeySend { usage, down: false });
+            let mut presses = pressing.borrow_mut();
+            if presses.held.remove(&usage_key(usage)) {
+                presses.sends.push(KeySend { usage, down: false });
             }
             Ok(())
         })
@@ -610,7 +633,7 @@ mod tests {
 
     fn shown(slot: usize, key: &str, color: &str) -> ShownKey {
         let options = serde_json::json!({ "color": color }).as_object().unwrap().clone();
-        ShownKey { slot, key: key.into(), options, set_options: Options::new(), size: (10, 4) }
+        ShownKey { slot, key: key.into(), options: Arc::new(options), set_options: Arc::default(), size: (10, 4) }
     }
 
     fn red_columns(pixmap: &Pixmap) -> usize {
@@ -652,7 +675,7 @@ mod tests {
         let font = crate::built_in_font();
         let mut set = KeySet::start(installed);
         let set_options = serde_json::json!({ "pressed_width": 3 }).as_object().unwrap().clone();
-        set.show(vec![ShownKey { slot: 1, key: "play".into(), options: Options::new(), set_options, size: (10, 4) }]);
+        set.show(vec![ShownKey { slot: 1, key: "play".into(), options: Arc::default(), set_options: Arc::new(set_options), size: (10, 4) }]);
         set.press(1, true);
         assert_eq!(red_columns(&set.draw(font)[0].1), 3, "the set's options, and the key's default colour");
     }
@@ -699,7 +722,7 @@ mod tests {
         assert_eq!(declared["replay"], DeclaredKey { title: "Replay".into(), prevents_default: false });
 
         let mut set = KeySet::start(installed);
-        set.show(vec![ShownKey { slot: 2, key: "replay".into(), options: Options::new(), set_options: Options::new(), size: (8, 8) }]);
+        set.show(vec![ShownKey { slot: 2, key: "replay".into(), options: Arc::default(), set_options: Arc::default(), size: (8, 8) }]);
         let drawn = set.draw(crate::built_in_font());
         assert_eq!(set.error(), None);
         let middle = drawn[0].1.pixel(4, 4).unwrap();
@@ -720,7 +743,7 @@ mod tests {
     fn each_key_of_a_set_draws_by_its_name() {
         let designed = r##"[{ "id": "replay", "title": "Replay", "look": "icons/replay.svg" }]"##;
         let (_scratch, installed) = designed_set("each", Some(CONFIG), PLAY, designed, &[("icons/replay.svg", WHITE_SQUARE)]);
-        let keys = vec![shown(0, "play", "#ff0000"), ShownKey { slot: 1, key: "replay".into(), options: Options::new(), set_options: Options::new(), size: (8, 8) }];
+        let keys = vec![shown(0, "play", "#ff0000"), ShownKey { slot: 1, key: "replay".into(), options: Arc::default(), set_options: Arc::default(), size: (8, 8) }];
         let mut drawn = KeySet::draw_each(installed, keys, crate::built_in_font()).unwrap();
         drawn.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(drawn.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["play", "replay"]);
@@ -735,5 +758,22 @@ mod tests {
         let designed = r#"[{ "id": "play", "title": "Play", "look": "icons/replay.svg" }]"#;
         let (_scratch, installed) = designed_set("clash", Some(CONFIG), PLAY, designed, &[("icons/replay.svg", WHITE_SQUARE)]);
         assert!(format!("{:#}", declare(&installed.package).unwrap_err()).contains("has the id of a key config.luau declares"));
+    }
+
+    #[test]
+    fn a_set_that_breaks_lets_go_of_the_keys_it_held() {
+        let script = r#"
+            script.keys.play.on_pressed(function() script.hold("KC_LEFT_SHIFT") end)
+            script.keys.play.on_released(function() error("broke") end)
+        "#;
+        let (_scratch, installed) = key_set("breaks-holding", CONFIG, script);
+        let mut set = KeySet::start(installed);
+        set.show(vec![shown(0, "play", "#ff0000")]);
+        set.press(0, true);
+        assert_eq!(set.take_sends().iter().map(|send| send.down).collect::<Vec<_>>(), [true]);
+        set.press(0, false);
+        assert!(set.error().is_some_and(|e| e.contains("broke")));
+        assert_eq!(set.take_sends().iter().map(|send| send.down).collect::<Vec<_>>(), [false]);
+        assert_eq!(set.take_sends(), []);
     }
 }
