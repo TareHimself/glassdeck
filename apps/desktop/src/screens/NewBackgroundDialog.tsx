@@ -1,19 +1,16 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { clock } from "../clock";
-import { useNavigate } from "react-router";
-import { commands, type BackgroundKind, type LibraryError, type NewContent, type VideoFacts } from "../bindings";
+import { commands, type BackgroundKind, type NewContent, type VideoFacts } from "../bindings";
 import type { DroppedFile } from "../fileDrop";
 import { useLiveCanvas } from "../previews";
-import { Button, ButtonRow, Dialog, Field, Inline, Input, Segments, Stack, Surface, Text } from "../ui";
+import { Button, Dialog, Inline, Segments, Stack, Surface, Text } from "../ui";
 import { Loading } from "../components/Loading";
-import { ItemId, NewItemColumns, PreviewStage, newItemClass } from "../components/NewItem";
+import { NewItemColumns, PreviewStage, newItemClass, useNewItem, NewItemTitle, NewItemEnd } from "../components/NewItem";
 import { Problem } from "../components/Problem";
-import { describeLibraryError, slug } from "../library";
+import { describeLibraryError } from "../library";
 import { chooseLabel, lastChosen, usePicker } from "../picking";
 import { CanvasIcon, ImageIcon, KIND_NAMES, VideoIcon } from "./backgroundKinds";
 import { VideoCutter, type Chosen, type Cut } from "../components/VideoCutter";
-
-const ID_PREFIX = "local.user";
 
 function FilePicker({ label, path, choose, children }: { label: string; path?: string; choose: ReactNode; children?: ReactNode }) {
   return (
@@ -78,36 +75,34 @@ function useStartingCanvas() {
   return { ...live, error };
 }
 
+const BACKGROUND = { kind: "background", unnamed: "background", route: "/backgrounds" };
+
 /** `file`: one dropped on the window, chosen already. */
 export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onClose: () => void }) {
-  const navigate = useNavigate();
+  const item = useNewItem(BACKGROUND);
   const [kind, setKind] = useState<BackgroundKind>(file?.kind ?? "canvas");
-  const [title, setTitle] = useState("");
   const [video, setVideo] = useState<{ path: string; facts: VideoFacts } | null>(null);
   const [cut, setCut] = useState<Cut | null>(null);
   const pictures = usePicker(commands.pickImage, commands.previewImage);
   const picture = lastChosen(pictures.picking);
-  const [problem, setProblem] = useState<LibraryError | null>(null);
-  const [creating, setCreating] = useState(false);
   const canvasFrame = useStartingCanvas();
-  const id = `${ID_PREFIX}.${slug(title) || "background"}`;
 
   const chooseVideo = async () => {
     const picked = await commands.pickVideo();
-    if (picked.status === "error") return setProblem(picked.error);
+    if (picked.status === "error") return item.setProblem(picked.error);
     if (picked.data) await takeVideo(picked.data);
   };
 
   const takeVideo = async (path: string) => {
     const facts = await commands.videoFacts(path);
     if (facts.status === "error") {
-      setProblem(facts.error);
+      item.setProblem(facts.error);
       return;
     }
-    setProblem(null);
+    item.setProblem(null);
     setVideo({ path, facts: facts.data });
     setCut(facts.data.length === null ? null : { crop: 0.5, start: 0, end: facts.data.length });
-    if (!title) setTitle(fileTitle(path));
+    item.suggestTitle(fileTitle(path));
   };
 
   useEffect(() => {
@@ -119,7 +114,8 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
 
   const pictureFile = picture?.path;
   useEffect(() => {
-    if (pictureFile) setTitle((current) => current || fileTitle(pictureFile));
+    if (pictureFile) item.suggestTitle(fileTitle(pictureFile));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pictureFile]);
 
   const content = (): NewContent | null => {
@@ -136,11 +132,7 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
   const create = async () => {
     const chosen = content();
     if (!chosen) return;
-    setCreating(true);
-    const result = await commands.createBackground({ title, id, content: chosen });
-    setCreating(false);
-    if (result.status === "ok") navigate(`/backgrounds/${result.data.id}`);
-    else setProblem(result.error);
+    await item.create((title, id) => commands.createBackground({ title, id, content: chosen }));
   };
 
   const chosenVideo: Chosen | null = video && cut ? { ...video, cut } : null;
@@ -166,19 +158,7 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
           </>
         }
       >
-          <Field label="Title" htmlFor="nb-title">
-            <Input
-              id="nb-title"
-              type="text"
-              value={title}
-              autoFocus
-              onChange={(e) => {
-                setTitle(e.target.value);
-                setProblem(null);
-              }}
-            />
-            <ItemId>background.{id}</ItemId>
-          </Field>
+          <NewItemTitle item={item} inputId="nb-title" />
 
           {kind === "image" && (
             <FilePicker
@@ -223,17 +203,9 @@ export function NewBackgroundDialog({ file, onClose }: { file?: DroppedFile; onC
           )}
       </NewItemColumns>
 
-      {problem && <Problem>{describeLibraryError(problem)}</Problem>}
-      {kind === "image" && pictures.problem && <Problem>{describeLibraryError(pictures.problem)}</Problem>}
-
-      <ButtonRow>
-        <Button variant="quiet" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button variant="primary" disabled={creating || content() === null} onClick={() => void create()}>
-          {kind === "video" ? "Convert" : "Create"}
-        </Button>
-      </ButtonRow>
+      <NewItemEnd item={item} create={kind === "video" ? "Convert" : "Create"} ready={content() !== null} onCreate={() => void create()} onClose={onClose}>
+        {kind === "image" && pictures.problem && <Problem>{describeLibraryError(pictures.problem)}</Problem>}
+      </NewItemEnd>
     </Dialog>
   );
 }

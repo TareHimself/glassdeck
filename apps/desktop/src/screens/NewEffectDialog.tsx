@@ -1,14 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { useNavigate } from "react-router";
-import { commands, type LibraryError, type Program } from "../bindings";
-import { Button, ButtonRow, Dialog, Field, Input, Segments } from "../ui";
+import { commands, type Program } from "../bindings";
+import { Dialog, Segments } from "../ui";
 import { EffectStrip } from "../components/EffectStrip";
-import { ItemId, NewItemColumns, newItemClass } from "../components/NewItem";
-import { Problem } from "../components/Problem";
+import { NewItemColumns, newItemClass, useNewItem, NewItemTitle, NewItemEnd } from "../components/NewItem";
 import { useStartingStill, useStripKeys } from "../effects";
-import { describeLibraryError, slug } from "../library";
-
-const ID_PREFIX = "local.user";
 
 function ScriptIcon() {
   return (
@@ -47,52 +42,22 @@ const PROGRAMS: { value: Program; name: ReactNode }[] = [
   },
 ];
 
+const EFFECT = { kind: "effect", unnamed: "effect", route: "/effects" };
+
 export function NewEffectDialog({ onClose }: { onClose: () => void }) {
-  const navigate = useNavigate();
   const keys = useStripKeys() ?? [];
   const [program, setProgram] = useState<Program>("script");
   const still = useStartingStill(program);
-  const [title, setTitle] = useState("");
-  const [problem, setProblem] = useState<LibraryError | null>(null);
-  const [creating, setCreating] = useState(false);
-  const id = `${ID_PREFIX}.${slug(title) || "effect"}`;
-
-  const create = async () => {
-    setCreating(true);
-    const result = await commands.createEffect({ title, id, program });
-    setCreating(false);
-    if (result.status === "ok") void navigate(`/effects/${result.data.id}`);
-    else setProblem(result.error);
-  };
+  const item = useNewItem(EFFECT);
+  const create = () => item.create((title, id) => commands.createEffect({ title, id, program }));
 
   return (
     <Dialog title="New effect" width={880} onClose={onClose} header={<Segments compact label="Written as" options={PROGRAMS} value={program} onChange={setProgram} />}>
       <NewItemColumns preview={<EffectStrip className={newItemClass.strip} keys={keys} picture={still.state === "ready" ? still.picture : null} />}>
-          <Field label="Title" htmlFor="ne-title">
-            <Input
-              id="ne-title"
-              type="text"
-              value={title}
-              autoFocus
-              onChange={(e) => {
-                setTitle(e.target.value);
-                setProblem(null);
-              }}
-            />
-            <ItemId>effect.{id}</ItemId>
-          </Field>
+          <NewItemTitle item={item} inputId="ne-title" />
       </NewItemColumns>
 
-      {problem && <Problem>{describeLibraryError(problem)}</Problem>}
-
-      <ButtonRow>
-        <Button variant="quiet" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button variant="primary" disabled={creating} onClick={() => void create()}>
-          Create
-        </Button>
-      </ButtonRow>
+      <NewItemEnd item={item} onCreate={() => void create()} onClose={onClose} />
     </Dialog>
   );
 }

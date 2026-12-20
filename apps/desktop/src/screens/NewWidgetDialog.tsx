@@ -1,12 +1,7 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
-import { commands, PANEL_SIZE, SMALLEST_WIDGET, WIDGET_AREA, type Dims, type LibraryError, type Sizing } from "../bindings";
-import { Button, ButtonRow, Dialog, Field, Inline, Input, Segments, Stack, Text } from "../ui";
-import { ItemId, PreviewStage, newItemClass } from "../components/NewItem";
-import { Problem } from "../components/Problem";
-import { describeLibraryError, slug } from "../library";
-
-const ID_PREFIX = "local.user";
+import { commands, PANEL_SIZE, SMALLEST_WIDGET, WIDGET_AREA, type Dims, type Sizing } from "../bindings";
+import { Dialog, Inline, Input, Segments, Stack, Text } from "../ui";
+import { PreviewStage, newItemClass, useNewItem, NewItemTitle, NewItemEnd } from "../components/NewItem";
 
 type Mode = Sizing["kind"];
 type Bound = "min" | "size" | "max";
@@ -94,22 +89,13 @@ function DimsInput({ name, dims, onChange }: { name: string; dims: Dims; onChang
   );
 }
 
+const WIDGET = { kind: "widget", unnamed: "widget", route: "/widgets" };
+
 export function NewWidgetDialog({ onClose }: { onClose: () => void }) {
-  const navigate = useNavigate();
-  const [title, setTitle] = useState("");
+  const item = useNewItem(WIDGET);
   const [mode, setMode] = useState<Mode>("range");
   const [dims, setDims] = useState(START);
-  const [problem, setProblem] = useState<LibraryError | null>(null);
-  const [creating, setCreating] = useState(false);
-  const id = `${ID_PREFIX}.${slug(title) || "widget"}`;
-
-  const create = async () => {
-    setCreating(true);
-    const result = await commands.createWidget({ title, id, sizing: sizingOf(mode, dims) });
-    setCreating(false);
-    if (result.status === "ok") navigate(`/widgets/${result.data.id}`);
-    else setProblem(result.error);
-  };
+  const create = () => item.create((title, id) => commands.createWidget({ title, id, sizing: sizingOf(mode, dims) }));
 
   return (
     <Dialog title="New widget" width={600} onClose={onClose}>
@@ -117,23 +103,11 @@ export function NewWidgetDialog({ onClose }: { onClose: () => void }) {
         {mode === "range" && <div className={newItemClass.bound} style={centred(dims.max)} />}
         {mode === "range" && <div className={newItemClass.bound} style={centred(dims.min)} />}
         <div className={newItemClass.box} style={centred(dims.size)}>
-          {title}
+          {item.title}
         </div>
       </PreviewStage>
 
-      <Field label="Title" htmlFor="nw-title">
-        <Input
-          id="nw-title"
-          type="text"
-          value={title}
-          autoFocus
-          onChange={(e) => {
-            setTitle(e.target.value);
-            setProblem(null);
-          }}
-        />
-        <ItemId>widget.{id}</ItemId>
-      </Field>
+      <NewItemTitle item={item} inputId="nw-title" />
 
       <Stack gap="md">
         <Inline gap="md" wrap justify="between">
@@ -145,16 +119,7 @@ export function NewWidgetDialog({ onClose }: { onClose: () => void }) {
         ))}
       </Stack>
 
-      {problem && <Problem>{describeLibraryError(problem)}</Problem>}
-
-      <ButtonRow>
-        <Button variant="quiet" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button variant="primary" disabled={creating} onClick={() => void create()}>
-          Create
-        </Button>
-      </ButtonRow>
+      <NewItemEnd item={item} onCreate={() => void create()} onClose={onClose} />
     </Dialog>
   );
 }
