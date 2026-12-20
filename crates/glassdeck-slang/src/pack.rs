@@ -415,6 +415,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
     fn a_key_sets_keys_are_typed_from_its_config() {
         let luau = LuauChecker::load(&crate::test_native()).unwrap();
         let folder = std::env::temp_dir().join(format!("glassdeck-key-set-types-{}", std::process::id()));
@@ -444,6 +445,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
     fn the_sample_key_sets_type_check_cleanly() {
         let luau = LuauChecker::load(&crate::test_native()).unwrap();
         let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/key-sets");
@@ -456,6 +458,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
     fn every_sample_widget_and_effect_type_checks_cleanly() {
         let luau = LuauChecker::load(&crate::test_native()).unwrap();
         let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
@@ -475,6 +478,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
     fn options_built_as_a_variable_are_accepted() {
         let luau = LuauChecker::load(&crate::test_native()).unwrap();
         let folder = std::env::temp_dir().join(format!("glassdeck-option-types-{}", std::process::id()));
@@ -488,6 +492,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs the native libraries in GLASSDECK_NATIVE or target/native"]
     fn a_keyboard_script_with_calls_that_are_gone_is_refused_in_every_kind_of_package() {
         let luau = LuauChecker::load(&crate::test_native()).unwrap();
         let folder = std::env::temp_dir().join(format!("glassdeck-keyboard-types-{}", std::process::id()));
