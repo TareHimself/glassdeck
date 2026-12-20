@@ -230,6 +230,7 @@ fn run() -> Result<()> {
     };
     let widgets = widgets::start(config, Arc::clone(&changes), Arc::clone(&upstream))?;
     caps.lock().expect("key caps poisoned").run_scripts_on(widgets.clone());
+    let over_usb = cli.usb_function.is_some();
     let listener: Box<dyn Listener> = match &cli.usb_function {
         Some(function) => Box::new(platform::start_usb_link(function)?),
         None => {
@@ -257,7 +258,7 @@ fn run() -> Result<()> {
     let (producers, progress) = (Arc::clone(&mailboxes), Arc::clone(&uploads));
     thread::Builder::new()
         .name("receive".into())
-        .spawn(move || accept_loop(&*listener, &producers, &director, &widgets, &folders, &upstream, &blocked, &progress, &effects, &locale, &caps))?;
+        .spawn(move || accept_loop(&*listener, over_usb, &producers, &director, &widgets, &folders, &upstream, &blocked, &progress, &effects, &locale, &caps))?;
     compose_loop(&mailboxes, &changes, &uploads, &effect_feed, &on_screen, compositor)
 }
 
@@ -368,6 +369,7 @@ fn keymap(path: Option<&std::path::Path>, variant: Variant) -> Keymap {
 /// The receiver is a server: one sender at a time, and a broken connection is reported, not fatal.
 fn accept_loop(
     listener: &dyn Listener,
+    over_usb: bool,
     mailboxes: &Mailboxes,
     director: &SharedDirector,
     widgets: &Sender<Input>,
@@ -387,6 +389,10 @@ fn accept_loop(
     loop {
         let result = listener.accept().and_then(|(session, from)| {
             println!("Sender connected from {from}");
+            // Over TCP the keyboard only listens to itself, so that isn't the PC.
+            if over_usb {
+                platform::report_pc_connected();
+            }
             upstream.connected(Arc::clone(&session));
             let (pieces, arriving) = mpsc::sync_channel(QUEUED_PIECES);
             let served = thread::scope(|scope| {

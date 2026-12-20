@@ -1,6 +1,7 @@
 #!/bin/sh
 # Boot counter, installed as /etc/init.d/S04glassdeck-guard. While Glassdeck is armed, each boot
-# counts up; the launcher resets the count once the receiver has stayed up. After two boots
+# counts up; the launcher resets the count once the receiver has stayed up, and for a build that was
+# just installed, once the PC has connected to it too. After two boots
 # that never got there, this puts the stock launcher back, so unplugging and replugging the
 # keyboard twice always returns it to stock.
 [ "${1:-start}" = start ] || exit 0

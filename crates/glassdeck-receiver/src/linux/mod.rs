@@ -50,7 +50,7 @@ pub fn exit_now(status: i32) -> ! {
     unsafe { _exit(status) }
 }
 
-pub use running::report as report_running_build;
+pub use running::{report as report_running_build, report_pc_connected};
 
 
 /// Sets the system clock: the keyboard has no battery-backed one, so it starts at 1970 on every boot.

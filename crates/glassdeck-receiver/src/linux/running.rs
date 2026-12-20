@@ -15,8 +15,17 @@ use crate::whole_file;
 /// Restarting the keyboard clears /run, so this has what the first receiver since then came with. The
 /// launcher that's running came with it too.
 const STARTED_WITH: &str = "/run/glassdeck-started-with";
+/// The launcher confirms a build that was just installed only once this is there. Restarting the keyboard clears /run.
+const PC_CONNECTED: &str = "/run/glassdeck-pc-connected";
 /// A new one each time it's read
 const RANDOM_ID: &str = "/proc/sys/kernel/random/uuid";
+
+/// The PC opened the Link over USB, so this build's USB works.
+pub fn report_pc_connected() {
+    if let Err(e) = fs::write(PC_CONNECTED, "") {
+        eprintln!("error: can't say the PC connected, so a build that was just installed isn't confirmed: {e}");
+    }
+}
 
 /// Without this, an update can't be confirmed, but everything else works.
 pub fn report() {

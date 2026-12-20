@@ -10,6 +10,10 @@ cd /
 GLASSDECK=/home/root/glassdeck
 RESCUE=$GLASSDECK/rescue/flux-weston-autolaunch.sh
 ARMED=$GLASSDECK/armed
+# There from an install until the PC has reached the build it installed
+UNPROVEN=$GLASSDECK/unproven
+# The receiver makes it when the PC opens the Link over USB; restarting the keyboard clears /run.
+PC_CONNECTED=/run/glassdeck-pc-connected
 LOG=$GLASSDECK/launch.log
 CRASH_LOG=$GLASSDECK/crash.log
 BIN=/usr/lib/glassdeck
@@ -128,6 +132,12 @@ ROOT=$(state_root)
 mkdir -p "$ROOT/packages" "$ROOT/state"
 log "receiver keeps packages and state in $ROOT"
 
+# A build that was just installed can stay up with USB that doesn't work, and the PC couldn't reach it to
+# put another one in. So its first good boot also needs the PC to have connected.
+boot_is_good() {
+    [ ! -e "$UNPROVEN" ] || [ -e "$PC_CONNECTED" ]
+}
+
 # The boot counter (S04glassdeck-guard) falls back to stock after two boots that aren't confirmed. One
 # receiver process that stays up this long confirms this one; one that keeps restarting never does.
 confirm_when_up() {
@@ -143,8 +153,13 @@ confirm_when_up() {
         fi
         last=$running
     done
+    boot_is_good || log "the receiver has been up ${CONFIRM_AFTER_S}s; this build is new, so it's confirmed once the PC connects"
+    until boot_is_good; do
+        sleep 1
+    done
     if [ -f "$ARMED" ]; then
         echo 0 > "$ARMED"
+        rm -f "$UNPROVEN"
         sync
         log "confirmed: the receiver has been up ${CONFIRM_AFTER_S}s"
     fi

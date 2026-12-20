@@ -30,6 +30,9 @@ pub fn exit_now(status: i32) -> ! {
 /// Only the keyboard's comes from a package.
 pub fn report_running_build() {}
 
+/// Only the keyboard has a launcher to tell.
+pub fn report_pc_connected() {}
+
 /// The USB link needs FunctionFS, so it only runs on the keyboard.
 pub fn start_usb_link(_function: &std::path::Path) -> anyhow::Result<std::sync::Arc<crate::sessions::UsbSessions>> {
     anyhow::bail!("--usb-function only works on the keyboard")
