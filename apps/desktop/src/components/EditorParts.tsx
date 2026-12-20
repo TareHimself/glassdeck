@@ -1,5 +1,10 @@
 import type { ReactNode } from "react";
-import { Input, PlainButton, SettingLabel, Stack, Text } from "../ui";
+import type { LibraryError } from "../bindings";
+import { describeLibraryError } from "../library";
+import { Button, Input, PlainButton, SettingLabel, Stack, Text } from "../ui";
+import { PageHeader, type Back } from "./PageHeader";
+import pageStyles from "./Page.module.css";
+import { Problem } from "./Problem";
 import styles from "./EditorParts.module.css";
 
 export function Setting({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
@@ -50,5 +55,32 @@ export function CardSideNote({ children }: { children: ReactNode }) {
     <Text as="span" mono size="xs" tone="muted">
       {children}
     </Text>
+  );
+}
+
+/** An editor's page before its package has opened, or when it couldn't. */
+export function EditorUnopened({ back, loaded }: { back: Back; loaded: { state: "loading" } | { state: "failed"; error: LibraryError } }) {
+  return (
+    <div className={pageStyles.page}>
+      <PageHeader back={back} title="" />
+      {loaded.state === "failed" && <Problem>{describeLibraryError(loaded.error)}</Problem>}
+    </div>
+  );
+}
+
+type EditorRun = { dirty: boolean; runCheck: () => Promise<unknown>; pack: () => Promise<unknown>; save: () => Promise<unknown> };
+
+/** An editor's header buttons. Save is the main one unless `apply`, an Apply button, comes after it. */
+export function EditorActions({ editor, pack = true, apply }: { editor: EditorRun; pack?: boolean; apply?: ReactNode }) {
+  const saveLook = apply ? undefined : editor.dirty ? "primary" : "saved";
+  return (
+    <>
+      <Button onClick={() => void editor.runCheck()}>Check</Button>
+      {pack && <Button onClick={() => void editor.pack()}>Pack .deck</Button>}
+      <Button variant={saveLook} onClick={() => void (editor.dirty && editor.save())}>
+        {editor.dirty ? "Save" : "Saved"}
+      </Button>
+      {apply}
+    </>
   );
 }

@@ -4,14 +4,15 @@ import { useParams } from "react-router";
 import { commands, type DesignedKeyEdit, type KeySetSummary, type LibraryError, type ResourceFile, type ResourceList, type SetKey } from "../bindings";
 import { AddButton } from "../components/AddButton";
 import { ClearTint, KeyRow, KeySetKeyFace, LookPicker, PressStage, keySetClass, lookName } from "../components/KeySetParts";
-import { Button, Card, ColorField, Inline, Input, Segments, Stack, Surface, Text, useMediaQuery } from "../ui";
+import { Card, ColorField, Inline, Input, Segments, Stack, Surface, Text, useMediaQuery } from "../ui";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog } from "../components/SourcePanel";
 import { keyLines, type LineRange } from "../keyLines";
 import { describeLibraryError } from "../library";
-import { openedAs, useSourceEditor, luauStatus } from "../sourceEditor";
+import { openedAs, useSourceEditor, luauStatus, sourceProps } from "../sourceEditor";
 import { ResourceGallery, useThumbs } from "../components/ResourceGallery";
+import { EditorUnopened, EditorActions } from "../components/EditorParts";
 
 const LIBRARY = { to: "/key-sets", label: "Key sets" };
 const CONFIG = "config.luau";
@@ -146,14 +147,7 @@ export function KeySetEditor() {
     return users.length > 0 ? `Look of ${users.join(", ")}` : null;
   };
 
-  if (loaded.state === "loading") return <PageHeader back={back} title="" />;
-  if (loaded.state === "failed")
-    return (
-      <Stack gap="lg">
-        <PageHeader back={back} title="" />
-        <Problem>{describeLibraryError(loaded.error)}</Problem>
-      </Stack>
-    );
+  if (loaded.state !== "ready") return <EditorUnopened back={back} loaded={loaded} />;
 
   const keySet = loaded.summary;
   const takenIds = [...scripted.map((k) => k.id), ...designed.map((k) => k.id)];
@@ -234,12 +228,7 @@ export function KeySetEditor() {
         title={keySet.title}
         id={`${keySet.id} ${keySet.version}`}
         actions={
-          <>
-            <Button onClick={() => void editor.runCheck()}>Check</Button>
-            <Button variant={editor.dirty ? "primary" : "saved"} onClick={() => void (editor.dirty && editor.save())}>
-              {editor.dirty ? "Save" : "Saved"}
-            </Button>
-          </>
+          <EditorActions editor={editor} pack={false} />
         }
       />
 
@@ -297,12 +286,8 @@ export function KeySetEditor() {
               tabs={SCRIPT_ORDER}
               tab={tab}
               onTab={setTab}
-              files={files}
-              onEdit={(name, text) => setFiles((f) => ({ ...f, [name]: text }))}
+              {...sourceProps(editor, log, id, definitions)}
               status={luauStatus(check)}
-              log={log.lines}
-              onClearLog={log.clear}
-              language={{ packageId: id, definitions }}
               highlighted={highlighted}
               tips={{ [CONFIG]: "Declares the scripted keys and their options", [SCRIPT]: "Runs the scripted keys" }}
             />

@@ -1,14 +1,14 @@
 import { useMemo, useState } from "react";
 import { useParams } from "react-router";
 import { commands } from "../bindings";
-import { Button, Card } from "../ui";
+import { Card } from "../ui";
 import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
-import { openedAs, useSourceEditor, luauStatus } from "../sourceEditor";
+import { openedAs, useSourceEditor, luauStatus, sourceProps } from "../sourceEditor";
 import { ResourceGallery } from "../components/ResourceGallery";
-import { PackageDetails, editorClass } from "../components/EditorParts";
+import { PackageDetails, editorClass, EditorUnopened, EditorActions } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
 
 const BACK = { to: "/key-layers", label: "Key layers" };
@@ -32,14 +32,7 @@ export function ControllerEditor() {
   const [resourcesVersion, setResourcesVersion] = useState(0);
   const definitions = useMemo(() => (check.state === "checking" ? null : { check, resources: resourcesVersion }), [check, resourcesVersion]);
 
-  if (loaded.state === "loading") return <PageHeader back={back} title="" />;
-  if (loaded.state === "failed")
-    return (
-      <div className={pageStyles.page}>
-        <PageHeader back={back} title="" />
-        <Problem>{describeLibraryError(loaded.error)}</Problem>
-      </div>
-    );
+  if (loaded.state !== "ready") return <EditorUnopened back={back} loaded={loaded} />;
 
   const { summary: controller } = loaded;
 
@@ -50,13 +43,7 @@ export function ControllerEditor() {
         title={controller.title}
         id={`${controller.id} ${controller.version}`}
         actions={
-          <>
-            <Button onClick={() => void editor.runCheck()}>Check</Button>
-            <Button onClick={() => void editor.pack()}>Pack .deck</Button>
-            <Button variant="primary" onClick={() => void (editor.dirty && editor.save())}>
-              {editor.dirty ? "Save" : "Saved"}
-            </Button>
-          </>
+          <EditorActions editor={editor} />
         }
       />
 
@@ -68,12 +55,8 @@ export function ControllerEditor() {
           tabs={SCRIPT_ORDER}
           tab={tab}
           onTab={setTab}
-          files={files}
-          onEdit={(name, text) => setFiles((f) => ({ ...f, [name]: text }))}
+          {...sourceProps(editor, log, id, definitions)}
           status={luauStatus(check)}
-          log={log.lines}
-          onClearLog={log.clear}
-          language={{ packageId: id, definitions }}
           tips={{ "keyboard.luau": "Turns layers on and off" }}
           extra={{
             name: RESOURCES_TAB,

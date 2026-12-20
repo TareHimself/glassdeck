@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { commands, events, PANEL_SIZE, type Dims, type PreviewRun, type Sizing, type Value } from "../bindings";
 import { nextPreviewRun } from "../previews";
-import { Button, Card, classes } from "../ui";
+import { Card, classes } from "../ui";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
 import { RunNote } from "../components/RunNote";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
@@ -11,11 +11,11 @@ import { PageHeader, useBack } from "../components/PageHeader";
 import { Problem } from "../components/Problem";
 import { SourcePanel, useDebugLog, useSavedRunErrors } from "../components/SourcePanel";
 import { describeLibraryError } from "../library";
-import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, luauStatus, CONFIG_SCRIPT } from "../sourceEditor";
+import { EDIT_SETTLE_MS, listOf, openedAs, useOptionsPanel, useSourceEditor, luauStatus, CONFIG_SCRIPT, sourceProps } from "../sourceEditor";
 import { OptionControls, type Chosen } from "../components/OptionControls";
 import { useChooseSecret } from "../secrets";
 import { ResourceGallery } from "../components/ResourceGallery";
-import { CardNote, ChoiceGrid, PackageDetails, editorClass } from "../components/EditorParts";
+import { CardNote, ChoiceGrid, PackageDetails, editorClass, EditorUnopened, EditorActions } from "../components/EditorParts";
 import pageStyles from "../components/Page.module.css";
 
 const LIBRARY = { to: "/widgets", label: "Widgets" };
@@ -134,14 +134,7 @@ export function WidgetEditor() {
     void commands.previewOptions(next);
   };
 
-  if (loaded.state === "loading") return <PageHeader back={back} title="" />;
-  if (loaded.state === "failed")
-    return (
-      <div className={pageStyles.page}>
-        <PageHeader back={back} title="" />
-        <Problem>{describeLibraryError(loaded.error)}</Problem>
-      </div>
-    );
+  if (loaded.state !== "ready") return <EditorUnopened back={back} loaded={loaded} />;
 
   const { summary: widget } = loaded;
   const scale = size ? Math.min(1, PREVIEW_ROOM.w / size.w, PREVIEW_ROOM.h / size.h) : 1;
@@ -153,13 +146,7 @@ export function WidgetEditor() {
         title={widget.title}
         id={`${widget.id} ${widget.version}`}
         actions={
-          <>
-            <Button onClick={() => void editor.runCheck()}>Check</Button>
-            <Button onClick={() => void editor.pack()}>Pack .deck</Button>
-            <Button variant={editor.dirty ? "primary" : "saved"} onClick={() => void (editor.dirty && editor.save())}>
-              {editor.dirty ? "Save" : "Saved"}
-            </Button>
-          </>
+          <EditorActions editor={editor} />
         }
       />
 
@@ -172,12 +159,8 @@ export function WidgetEditor() {
           tabs={SCRIPT_ORDER}
           tab={tab}
           onTab={setTab}
-          files={files}
-          onEdit={(name, text) => setFiles((f) => ({ ...f, [name]: text }))}
+          {...sourceProps(editor, log, id, definitions)}
           status={luauStatus(check)}
-          log={log.lines}
-          onClearLog={log.clear}
-          language={{ packageId: id, definitions }}
           problems={messageProblems}
           runError={markedError(runStatus)}
           extra={{

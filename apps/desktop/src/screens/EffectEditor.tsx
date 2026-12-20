@@ -3,8 +3,8 @@ import { useParams } from "react-router";
 import { useApplyTheme } from "../applying";
 import { commands, type Draws, type EffectCheck, type Program } from "../bindings";
 import { ApplyToKeyboard } from "../components/ApplyToKeyboard";
-import { Button, Card, Inline, Input, Segments, Text } from "../ui";
-import { PackageDetails, Setting, editorClass } from "../components/EditorParts";
+import { Card, Inline, Input, Segments, Text } from "../ui";
+import { PackageDetails, Setting, editorClass, EditorUnopened, EditorActions } from "../components/EditorParts";
 import { LiveEffectStrip } from "../components/EffectStrip";
 import { IncompatibleNote } from "../components/Incompatible";
 import pageStyles from "../components/Page.module.css";
@@ -16,7 +16,7 @@ import { forgetEffectStill, useEffectPreview, useStripKeys, type LayerKey } from
 import { describeLibraryError } from "../library";
 import { BRIDGE_SCRIPT, useMessageTypes } from "../messageTypes";
 import { errorLine, markedError, RUNNING, type RunStatus } from "../runStatus";
-import { EDIT_SETTLE_MS, listOf, openedAs, useSourceEditor, type Check } from "../sourceEditor";
+import { EDIT_SETTLE_MS, listOf, openedAs, useSourceEditor, type Check, sourceProps } from "../sourceEditor";
 import { ResourceGallery } from "../components/ResourceGallery";
 
 const LIBRARY = { to: "/effects", label: "Effects" };
@@ -135,14 +135,7 @@ export function EffectEditor() {
     preview.press(index, down);
   };
 
-  if (loaded.state === "loading") return <PageHeader back={back} title="" />;
-  if (loaded.state === "failed")
-    return (
-      <div className={pageStyles.page}>
-        <PageHeader back={back} title="" />
-        <Problem>{describeLibraryError(loaded.error)}</Problem>
-      </div>
-    );
+  if (loaded.state !== "ready") return <EditorUnopened back={back} loaded={loaded} />;
 
   const { summary: effect } = loaded;
 
@@ -153,12 +146,7 @@ export function EffectEditor() {
         title={effect.title}
         id={`${effect.id} ${effect.version}`}
         actions={
-          <>
-            <Button onClick={() => void editor.runCheck()}>Check</Button>
-            <Button onClick={() => void editor.pack()}>Pack .deck</Button>
-            <Button onClick={() => void (editor.dirty && editor.save())}>{editor.dirty ? "Save" : "Saved"}</Button>
-            <ApplyToKeyboard place="effect" id={id} unsaved={editor.dirty} save={editor.save} apply={applying} converting={null} />
-          </>
+          <EditorActions editor={editor} apply={<ApplyToKeyboard place="effect" id={id} unsaved={editor.dirty} save={editor.save} apply={applying} converting={null} />} />
         }
       />
 
@@ -173,12 +161,8 @@ export function EffectEditor() {
           tips={TIPS[program]}
           tab={tab}
           onTab={setTab}
-          files={files}
-          onEdit={(name, text) => setFiles((f) => ({ ...f, [name]: text }))}
+          {...sourceProps(editor, log, id, definitions)}
           status={statusOf(check, program)}
-          log={log.lines}
-          onClearLog={log.clear}
-          language={{ packageId: id, definitions }}
           problems={messageProblems}
           runError={markedError(runStatus)}
           extra={

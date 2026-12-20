@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { commands, type LibraryError, type OptionsPanel, type SourceEdit, type SourceFile, type WidgetCheck } from "./bindings";
 import { checkLibrary } from "./applying";
 import { askLater } from "./askLater";
-import { useSaveShortcut, type StatusTone } from "./components/SourcePanel";
+import { useSaveShortcut, type LogLine, type StatusTone } from "./components/SourcePanel";
 import { formatScripts } from "./formatting";
 import { describeLibraryError, type Answer } from "./library";
 import { useSecrets } from "./secrets";
@@ -126,6 +126,17 @@ export function useSourceEditor<S extends Titled, C>(parts: EditorParts<S, C>) {
   };
 
   return { loaded, files, setFiles, title, setTitle, version, setVersion, check, runCheck, problem, setProblem, filesSaved, dirty, save, pack };
+}
+
+/** The source panel props every editor fills the same way. */
+export function sourceProps(editor: { files: Files; setFiles: (change: (files: Files) => Files) => void }, log: { lines: LogLine[]; clear: () => void }, packageId: string, definitions: object | null) {
+  return {
+    files: editor.files,
+    onEdit: (name: string, text: string) => editor.setFiles((files) => ({ ...files, [name]: text })),
+    log: log.lines,
+    onClearLog: log.clear,
+    language: { packageId, definitions },
+  };
 }
 
 /** What a source panel's status line says about a package's Luau check. */
